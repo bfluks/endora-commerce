@@ -118,7 +118,7 @@ import type { AttributeOptionResult } from './commands/attribute-commands.js';
 import type { Category } from './entities/category.entity.js';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { CatalogRequestVisibility } from './hidden-product-guard.js';
-import type { HiddenProducts, ProductVisibilityClause } from './services/admin-product-visibility.js';
+import { isNarrowed, type HiddenProducts, type ProductVisibilityClause } from './services/admin-product-visibility.js';
 import { adminProductListVisibility } from '@endora-commerce/contracts';
 
 /**
@@ -1551,11 +1551,14 @@ export async function registerCatalogAdminRoutes(
   // ===== Feature 002 — Attachments admin CRUD (US3) ==========================
   if (deps.attachmentService) {
     const att = deps.attachmentService;
+    /** Spec 193 (FR-031) — a type's `usageCount` counts the caller's visible products' attachments only. */
+    const attachmentClauseOf = async (request: FastifyRequest): Promise<ProductVisibilityClause> =>
+      adminService.productClause(await requestVisibility.scopeOf(request), '"pa"."product_id"');
 
     app.get(
       '/api/v1/admin/catalog/attachment-types',
       { preHandler: requireAdmin('catalog:read') },
-      async () => ({ data: await att.listTypes() }),
+      async (request) => ({ data: await att.listTypesCounting(await attachmentClauseOf(request)) }),
     );
 
     app.post(
@@ -1585,7 +1588,7 @@ export async function registerCatalogAdminRoutes(
       },
       async (request) => {
         const body = updateAttachmentTypeRequestSchema.parse(request.body);
-        const type = await att.updateType(request.params.id, body);
+        const type = await att.updateType(request.params.id, body, await attachmentClauseOf(request));
         await auditEmit(request, {
           action: 'attachment_type.update',
           objectType: 'attachment_type',
@@ -1599,7 +1602,7 @@ export async function registerCatalogAdminRoutes(
       '/api/v1/admin/catalog/attachment-types/:id',
       { preHandler: requireAdmin('catalog:write') },
       async (request, reply) => {
-        await att.deleteType(request.params.id);
+        await att.deleteType(request.params.id, !isNarrowed(await requestVisibility.scopeOf(request)));
         await auditEmit(request, {
           action: 'attachment_type.delete',
           objectType: 'attachment_type',

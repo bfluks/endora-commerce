@@ -13,8 +13,9 @@ import { withModuleOff } from '../../helpers/off-state.js';
  * Spec 193 T047 — FR-031, threat model TM-6: no catalog admin answer counts a product hidden from
  * a restricted caller. An attribute set's `productCount` (list and detail), an attribute's usage
  * and its scope-change preview are counted over visible products only; the platform
- * administrator's counts are unchanged. The attribute set and attribute deletes still refuse while
- * any product uses them, and give a restricted caller that refusal without a count.
+ * administrator's counts are unchanged; so is an attachment type's `usageCount` (list and update
+ * answer). The attribute set, attribute, attribute option and attachment type deletes still refuse
+ * while any product uses them, and give a restricted caller that refusal without a count.
  *
  * The category tree carries no product count on an admin route (`catalogCategoryReadPort`'s
  * `countLiveProductsByCategory` is a system read), so there is none to narrow here.
@@ -26,6 +27,7 @@ describe('catalog admin aggregates — counted over visible products (spec 193, 
   let fx: CatalogVisibilityFixture;
   let setId: string;
   let hiddenId: string;
+  let shownId: string;
   const attributeKey = `vis_agg_${randomUUID().slice(0, 6)}`;
 
   const get = async (url: string, cookies: Record<string, string>) => {
@@ -81,6 +83,7 @@ describe('catalog admin aggregates — counted over visible products (spec 193, 
     const hidden = make('AGH');
     await em.persist([shown, hidden]).flush();
     hiddenId = hidden.id;
+    shownId = shown.id;
     for (const product of [shown, hidden]) {
       em.create(ProductValueOverride, {
         productId: product.id,
@@ -182,6 +185,79 @@ describe('catalog admin aggregates — counted over visible products (spec 193, 
       });
     },
   );
+
+  describe('an attachment type used by a visible and a hidden product', () => {
+    const T = `${C}/attachment-types`;
+    let typeId: string;
+    let typeCode: string;
+
+    beforeAll(async () => {
+      typeCode = `vis_att_${randomUUID().slice(0, 6)}`;
+      const created = await h.app.inject({ method: 'POST', url: T, cookies: ADMIN, payload: { code: typeCode, name: { 'en-US': 'Visibility' } } });
+      expect(created.statusCode, created.body).toBe(201);
+      typeId = created.json().data.id;
+      const conn = h.em().getConnection();
+      const assetId = randomUUID();
+      await conn.execute(
+        `insert into assets (id, kind, filename, mime_type, size_bytes, storage_url, created_at, updated_at)
+         values (?, 'pdf', 'vis.pdf', 'application/pdf', 1024, 'https://cdn.test/vis.pdf', now(), now())`,
+        [assetId],
+      );
+      for (const productId of [shownId, hiddenId]) {
+        await conn.execute(
+          `insert into product_attachments (id, product_id, asset_id, attachment_type_id, name, position, hidden, created_at, updated_at)
+           values (?, ?, ?, ?, 'Sheet', 0, false, now(), now())`,
+          [randomUUID(), productId, assetId, typeId],
+        );
+      }
+    });
+
+    const usageIn = async (cookies: Record<string, string>) => {
+      const list = await get(T, cookies);
+      expect(list.status, list.raw).toBe(200);
+      const patched = await h.app.inject({ method: 'PATCH', url: `${T}/${typeId}`, cookies, payload: { position: 3 } });
+      expect(patched.statusCode, patched.body).toBe(200);
+      return {
+        list: (list.body.data as Array<{ id: string; usageCount: number }>).find((t) => t.id === typeId)!.usageCount,
+        patch: patched.json().data.usageCount as number,
+      };
+    };
+
+    it('usageCount counts visible products\' attachments only, in the list and the update answer', async () => {
+      expect(await usageIn(ADMIN)).toEqual({ list: 2, patch: 2 });
+      expect(await usageIn(fx.restricted.cookies)).toEqual({ list: 1, patch: 1 });
+      expect(await usageIn(fx.noCategory.cookies)).toEqual({ list: 0, patch: 0 });
+    });
+
+    it('the "still in use" refusal gives a restricted caller no count; the platform administrator keeps it', async () => {
+      const del = (cookies: Record<string, string>) => h.app.inject({ method: 'DELETE', url: `${T}/${typeId}`, cookies });
+      const admin = await del(ADMIN);
+      expect(admin.statusCode, admin.body).toBe(409);
+      expect(admin.json().error.code).toBe('ATTACHMENT_TYPE_IN_USE');
+      expect(admin.json().error.details).toEqual([{ path: 'usageCount', issue: '2' }]);
+      for (const role of [fx.restricted, fx.noCategory]) {
+        const res = await del(role.cookies);
+        expect(res.statusCode, res.body).toBe(409);
+        const error = res.json().error;
+        expect(error.code).toBe('ATTACHMENT_TYPE_IN_USE');
+        expect(error.details ?? null).toBeNull();
+        expect(String(error.message).split(typeCode).join('')).not.toMatch(/\d/);
+      }
+      expect((await get(T, ADMIN)).body.data.some((t: { id: string }) => t.id === typeId)).toBe(true);
+    });
+
+    it.each(['deactivated', 'platform-unavailable'] as const)(
+      'while %s: the restricted caller\'s counts and refusal are the platform administrator\'s (FR-073)',
+      async (axis) => {
+        await withModuleOff('product_visibility_rules', axis, async () => {
+          expect(await usageIn(fx.restricted.cookies)).toEqual({ list: 2, patch: 2 });
+          const res = await h.app.inject({ method: 'DELETE', url: `${T}/${typeId}`, cookies: fx.restricted.cookies });
+          expect(res.statusCode, res.body).toBe(409);
+          expect(res.json().error.details).toEqual([{ path: 'usageCount', issue: '2' }]);
+        });
+      },
+    );
+  });
 
   describe('an attribute option still carried by a hidden product', () => {
     let optionUrl: string;
