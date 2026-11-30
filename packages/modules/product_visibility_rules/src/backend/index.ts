@@ -274,10 +274,12 @@ export function registerModule(ctx: ModuleContext): void {
   }
 
   /**
-   * The reactivation hook on every catalog status writer, in the
+   * The reactivation hook on every hookable catalog status writer, in the
    * writer's transaction: a product that becomes active again on a governed channel leaves it with
    * the governor token and is marked, so it is back only once the rule re-admits it. The bus skips
-   * the hook while this module is off (FR-073).
+   * the hook while this module is off (FR-073). A bulk edit's product write
+   * (`product.bulk_update.item`) is not hookable; `catalog` refuses it instead when it would switch
+   * on a product on a governed channel (`PRODUCT_REACTIVATION_GOVERNED`, FR-059).
    */
   const reactivation = ({ em, data }: { em: EntityManager; data: ProductStatusHookData }) =>
     ctx.cradle<ProductVisibilityRulesCradle>().productVisibilityWebsiteRules.applyStatusWrite(em, data);
