@@ -425,6 +425,13 @@ change is one bridge statement, one audit row and one `sales_channels.membership
 ~20 000 × (insert/delete + audit + event) ≈ 40 – 80 s in transactions of 500, plus 20 000 index
 updates in `search`'s own queue. Steady state: a handful per change.
 
+**Measured (T098, R-16):** the write path meets the estimate once batched — 34 288 admissions'
+membership writes, ledger and status reads in ≈ 7 s (`addManyToChannel` / `removeManyFromChannel`,
+2026-11-30; one write per product before: ≈ 3.9 ms each). The index updates are **not** in
+search's own queue: `sales_channels.membership_changed` is dispatched to the search subscriber
+inside the apply, one awaited `upsertProduct` per event (≈ 262 ms per product with a live
+Meilisearch and 4 channels), which bounds a large attach — open, see R-16.
+
 **Rejected**: (a) applying a fresh evaluation at confirm — may move products the preview did not
 announce (SC-004); (b) a synchronous preview — Principle X, seconds of work; (c) evicting on
 deactivation instead of on reactivation — deactivations made while the module was off would leave a
@@ -518,10 +525,9 @@ whole file at 50 000 products / 150 000 variants / 3 currencies, run 2 in bracke
   | select-all (`resolve-ids`, 1 111 matches) | 71.5 → 71.8 ms | — | met |
   | global search (`catalog.product`, 12 hits) | 71.7 → 75.8 ms | — | met |
 
-  Not profiled: the deep page, which answers the same total and badges, stays inside the budget, so
-  the excess is not simply the count statements carrying the predicate. Absolute latencies stay under
-  300 ms. The `+ 50 ms` half of the budget is an architect-set number the owner may override; it is
-  asserted (soft) and fails on those two surfaces.
+  Method of this table: 30 iterations, unrestricted then restricted in two blocks. The excess was
+  later traced to the predicate running three times per restricted request (see *T098 follow-up*
+  below); the deep-page row was within only because its unrestricted side pays for the offset.
 - Website rule attach (`catalogue_price PLN > 0` on a new, empty channel): the preview evaluates
   **19 418 products/s** (50 003 in 2.6 s); the apply admits **115 products/s** (34 288 in 297 s; run 2
   107/s). Each admission is one governor-token membership write plus its ledger row; the two reads
@@ -531,14 +537,72 @@ whole file at 50 000 products / 150 000 variants / 3 currencies, run 2 in bracke
   10 289 admissions: apply 117.8 s and 110.3 s with the reads, 107.5 s and 106.7 s without, i.e.
   **≈ 6 % (3 – 10 %)** of the apply — under the 15 % at which they would be batched per transaction,
   so they are not.
-- Against the stated bounds: R-11's cost estimate (20 000 membership changes in 40 – 80 s) is
-  **not met** — at ~110 admissions/s 20 000 take ~180 s, the per-product membership write (bridge
-  row, audit row, event) dominating, not the two reads. FR-061 / SC-005 (a rule change reflected on
-  the governed channel within 5 minutes): the apply of 34 288 admissions took 297 s and 320 s —
-  **at the bound** (met in one run, missed by 20 s in the other), before the search index's own
-  queue, which this bench does not measure. A change of ≤ ~30 000 products fits; a larger one does
-  not without a batched membership write.
+- Against the stated bounds: FR-061 / SC-005 (a rule change on the governed channel within
+  5 minutes) — the apply of 34 288 admissions took 297 s and 320 s. What dominates it is in the
+  follow-up below (not the membership write, as first assumed here).
 - Restricted global search p95 75.8 ms: under the constitution's 200 ms product-search target.
+
+**T098 follow-up (2026-11-30, coordinator ruling "fix the shortfalls; the targets stay"; same
+machine and container; on `c66b1ba092`).**
+
+*Where the apply's time goes.* The bench now times the post-commit dispatch of
+`sales_channels.membership_changed` to **all** its subscribers (search, page revalidation), which
+`EventBus.run` awaits one by one after each batch commits. Before any change, at 15 000 products /
+10 289 admissions: apply 126.0 s, of which dispatch **86.3 s (8.4 ms per event)** and everything
+else 39.7 s (3.9 ms per admission). In the bench no Meilisearch answers (every upsert fails on a
+refused connection after its database reads), so 8.4 ms is the floor of that cost. With a live
+Meilisearch 1.11 (one run, 1 500 products, 1 031 admissions, 4 channels, after the batching below,
+every Meilisearch task succeeded): apply **270.4 s, dispatch 270.2 s — 262 ms per event, 3.8
+admissions/s**; `upsertProduct` waits for one Meilisearch task per channel. At that rate 34 288
+admissions take about 2.5 h.
+
+*Batching (done).* The kernel gained `addManyToChannel` / `removeManyFromChannel` (set-based, per
+entity the single call's outcome, audit row and event); the apply and the reconcile write a
+channel's joins and leaves per batch, the admissions ledger in one statement per batch, the
+admitted channel status read once per batch. The apply's own work: **39.7 s → 1.9 s** at 10 289
+admissions, **≈ 7 s at 34 288** — R-11's write estimate (20 000 in 40 – 80 s) is met for the
+write path. End to end at 50 000 products / 34 288 admissions (two runs, bench default):
+apply **215 s and 258 s** (160 and 133 admissions/s), of which dispatch 208 s and 251 s.
+Under FR-061's 5 minutes **only because no Meilisearch answers in the bench**; with a live search
+index the apply is bounded by the search subscriber (≈ 262 ms per product at 4 channels), so
+FR-061 / SC-005 is **not met** for a large rule change. No batched membership event exists in
+`@endora-commerce/contracts`, and `search` is not among this plan's touched owners: the consumer
+side (a batched upsert, or the index updates in search's own queue as this estimate assumed) is
+handed back as a decision.
+
+*Restricted first page and counts.* `EXPLAIN ANALYZE` at 50 000 products (category `PLN > 0` /
+`EUR ≥ 0`, 48 574 visible): the predicate is a parallel hash semi-join over the flags,
+**≈ 22 – 31 ms per statement**, and a restricted list with no other filter ran it three times —
+total 23 ms, page 27 ms, badges 31 ms — against 6 + 10 + 10 ms unrestricted (**+55 ms in the
+database**). The catalog list now sums the total from the badge rows when visibility is the only
+narrowing (any status / archived mode; a [PG] case compares it with `resolve-ids`' own count):
+two passes, **+32 ms in the database**. Shapes measured and rejected: `union all` per currency
+87 ms, `exists … or exists …` 170 ms, `count(*) over ()` on the page 52 ms, one materialized CTE
+for page and badges 61 ms (more than the two statements, no parallel plan), index-only scans
+forced 29 ms (no gain). The remaining cost is the predicate itself (≈ 77 000 flag rows hashed per
+statement at this size).
+
+HTTP p95, unrestricted → restricted, after the change (100 iterations, unrestricted and
+restricted interleaved, so a drifting background load weighs on both — the method of the first
+table above was 30 in two blocks, and its noise was ± 50 ms on unchanged surfaces):
+
+| Surface | Run E | Run F | + 50 ms budget |
+| --- | --- | --- | --- |
+| first page | 54.8 → 85.0 ms (+30) | 66.4 → 108.6 ms (+42) | met |
+| counts | 44.4 → 77.6 ms (+33) | 54.2 → 104.8 ms (+51) | met in E, **missed by 0.6 ms** in F |
+| deep page | 75.8 → 98.5 ms (+23) | 94.7 → 119.2 ms (+25) | met |
+| search | 92.3 → 121.6 ms (+29) | 103.4 → 136.6 ms (+33) | met |
+| select-all | 102.3 → 111.9 ms (+10) | 83.2 → 92.3 ms (+9) | met |
+| global search | 75.8 → 75.3 ms | 73.0 → 78.0 ms (+5) | met |
+
+Every surface ≤ 300 ms. Predicate in isolation (interleaved): count 6.2 → 33.8 / 5.7 → 22.1 ms,
+deep page 10.8 → 52.9 / 10.3 → 54.1 ms. Rebuild 7.7 – 9.3 s, targeted 78 – 95 ms. The counts
+surface sits at the budget (+33 / +51 ms): the bench is green in run E and red by 0.6 ms in run F.
+
+*Bench fixture.* Without an `analyze` after the fixture's bulk insert, the first restricted list
+request took 32 – 36 s in two runs (slowest statement: the restricted count); with it, no request
+passed 0.21 s. Not reproduced outside the bench — a risk to watch after a bulk import that
+precedes autovacuum's analyze.
 
 ## R-17 Threat-model amendments (`threat-model.md`, TM-1 – TM-16)
 

@@ -394,7 +394,7 @@ Stream A owns `packages/modules/catalog/**` and `PL/backend/services/price-book-
 **Verification (5b)**: `pnpm --filter @endora-commerce/mod-catalog exec vitest run src/backend/hookable-status-writers.test.ts`;
 `pnpm --filter backend exec vitest run test/integration/catalog/visibility-assistant-tools.test.ts test/integration/catalog/visibility-cross-references.test.ts test/integration/catalog/visibility-error-details.test.ts test/integration/catalog/visibility-aggregates.test.ts test/integration/catalog/visibility-off-state.test.ts test/contract/catalog/visibility-route-inventory.test.ts`;
 `pnpm --filter backend run check:port-dependencies && pnpm --filter backend run check:port-catches && pnpm --filter backend run check:module-boundary`;
-`PERF_RUN=true` bench of T035 extended to HTTP pages (budget R-16) — recorded.
+`PERF_RUN=true` bench of T035 extended to HTTP pages (budget R-16) — not done in 5b; done and recorded by T098 (research R-16).
 
 ## Phase 5c — [A] Other admin product read paths (FR-083 – FR-085, SC-009; TM-9 — OQ-H signed off)
 

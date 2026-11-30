@@ -43,7 +43,7 @@ import { clearWebsiteRules, createChannel, websiteRules } from '../../integratio
 const shouldRun = process.env['PERF_RUN'] === 'true';
 const productCount = Number(process.env['PERF_PRODUCTS'] ?? '50000');
 const variantsPer = Number(process.env['PERF_VARIANTS_PER'] ?? '9');
-const iterations = Number(process.env['PERF_ITERATIONS'] ?? '30');
+const iterations = Number(process.env['PERF_ITERATIONS'] ?? '100');
 const CURRENCIES = ['PLN', 'EUR', 'USD'] as const;
 
 function p95(samples: number[]): number {
@@ -92,6 +92,10 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
         [base, i, `{${productIds.join(',')}}`, i],
       );
     }
+    // A catalogue of this size has planner statistics in production. Without this, the first
+    // restricted list request after the fixture took 32 – 36 s in two runs (T098); with it, none
+    // passed 0.25 s.
+    await sql(`analyze "products", "product_variants", "price_list_matrix_entries"`);
   }, 60 * 60_000);
 
   afterAll(async () => {
@@ -149,20 +153,32 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
     } as AdminProductVisibilityScope;
     const predicate = scopePort(h).productPredicate(scope, { productId: '"p"."id"' });
     if (predicate.kind !== 'sql') throw new Error('expected a sql predicate');
-    const time = async (statement: string, params: unknown[]) => {
-      const samples: number[] = [];
+    // Unrestricted and restricted interleaved, so a background load weighs on both sides alike.
+    const time = async (kind: string, unrestricted: string, restricted: string, params: unknown[]) => {
+      const samples = { unrestricted: [] as number[], restricted: [] as number[] };
       for (let i = 0; i < iterations; i += 1) {
-        const started = performance.now();
-        await sql(statement, params);
-        samples.push(performance.now() - started);
+        for (const [who, statement, p] of [
+          ['unrestricted', unrestricted, []],
+          ['restricted', restricted, params],
+        ] as const) {
+          const started = performance.now();
+          await sql(statement, [...p]);
+          samples[who].push(performance.now() - started);
+        }
       }
-      return p95(samples);
+      results[`${kind}_unrestricted_p95_ms`] = p95(samples.unrestricted);
+      results[`${kind}_restricted_p95_ms`] = p95(samples.restricted);
     };
     const where = `p."deleted_at" is null`;
-    results['count_unrestricted_p95_ms'] = await time(`select count(*) from "products" p where ${where}`, []);
-    results['count_restricted_p95_ms'] = await time(`select count(*) from "products" p where ${where} and (${predicate.fragment.sql})`, predicate.fragment.params);
-    results['page_unrestricted_p95_ms'] = await time(`select p."id" from "products" p where ${where} order by p."id" limit 50 offset 20000`, []);
-    results['page_restricted_p95_ms'] = await time(
+    await time(
+      'count',
+      `select count(*) from "products" p where ${where}`,
+      `select count(*) from "products" p where ${where} and (${predicate.fragment.sql})`,
+      predicate.fragment.params,
+    );
+    await time(
+      'page',
+      `select p."id" from "products" p where ${where} order by p."id" limit 50 offset 20000`,
       `select p."id" from "products" p where ${where} and (${predicate.fragment.sql}) order by p."id" limit 50 offset 20000`,
       predicate.fragment.params,
     );
@@ -205,7 +221,11 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
       global_search: {
         method: 'GET',
         url: `/api/v1/admin/global-search?q=${encodeURIComponent(search)}&entityTypes=catalog.product&language=en&limit=12`,
-        total: (b) => b.data.groups.find((g: { entityType: string }) => g.entityType === 'catalog.product')?.hits.length ?? 0,
+        total: (b) => {
+          const group = b.data.groups.find((g: { entityType: string }) => g.entityType === 'catalog.product');
+          if (!group) throw new Error('global search answered no catalog.product group');
+          return group.hits.length as number;
+        },
       },
     };
     for (const [name, s] of Object.entries(surfaces)) {
@@ -223,19 +243,21 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
       if (name.endsWith('_page') || name === 'search') expect(restricted.json().data, name).toHaveLength(50);
       results[`http_${name}_total_unrestricted`] = adminTotal;
       results[`http_${name}_total_restricted`] = restrictedTotal;
-      for (const [who, cookies] of [
-        ['unrestricted', ADMIN],
-        ['restricted', role.cookies],
-      ] as const) {
-        const samples: number[] = [];
-        for (let i = 0; i < iterations; i += 1) {
+      // Interleaved, so a background load drifting during the run weighs on both sides alike.
+      const samples = { unrestricted: [] as number[], restricted: [] as number[] };
+      for (let i = 0; i < iterations; i += 1) {
+        for (const [who, cookies] of [
+          ['unrestricted', ADMIN],
+          ['restricted', role.cookies],
+        ] as const) {
           const started = performance.now();
           const res = await request(cookies);
-          samples.push(performance.now() - started);
+          samples[who].push(performance.now() - started);
           expect(res.statusCode).toBe(200);
         }
-        results[`http_${name}_${who}_p95_ms`] = p95(samples);
       }
+      results[`http_${name}_unrestricted_p95_ms`] = p95(samples.unrestricted);
+      results[`http_${name}_restricted_p95_ms`] = p95(samples.restricted);
     }
     await sql(`delete from "visibility_role_mappings" where "admin_role_id" = ?`, [role.roleId]);
     for (const name of Object.keys(surfaces)) {
@@ -270,8 +292,23 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
     ]);
     const confirmed = await call(h, 'POST', `/website-rules/previews/${previewId}/confirm`, { cookies: ADMIN });
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(202);
+    // How much of the apply is the post-commit dispatch of the membership events to their
+    // subscribers (search, page revalidation), which the bus awaits one by one.
+    const bus = h.eventBus as unknown as { dispatch(name: string, payload: unknown): Promise<void> };
+    const dispatch = bus.dispatch.bind(bus);
+    let dispatchMs = 0;
+    bus.dispatch = async (name, payload) => {
+      const t = performance.now();
+      try {
+        return await dispatch(name, payload);
+      } finally {
+        if (name === 'sales_channels.membership_changed') dispatchMs += performance.now() - t;
+      }
+    };
     started = performance.now();
-    const { applied } = await websiteRules(h).applyPreview(previewId);
+    const { applied } = await websiteRules(h).applyPreview(previewId).finally(() => {
+      bus.dispatch = dispatch;
+    });
     const applyMs = performance.now() - started;
     Object.assign(results, {
       rule_products_evaluated: live!.n,
@@ -280,6 +317,7 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
       rule_admitted: applied,
       rule_apply_ms: Math.round(applyMs),
       rule_admitted_per_s: Math.round(applied / (applyMs / 1000)),
+      rule_apply_event_dispatch_ms: Math.round(dispatchMs),
     });
     expect(applied).toBe(joins!.n);
     expect(applied).toBeGreaterThan(1000);
