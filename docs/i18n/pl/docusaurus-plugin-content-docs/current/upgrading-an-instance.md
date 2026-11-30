@@ -5789,6 +5789,34 @@ podstawie zestawów zmian wydania porównanych z jego migracjami i manifestami. 
 cyklu nie dopisał na tej stronie własnego wpisu. W chwili jej pisania żadna instancja nie była
 aktualizowana przez `pnpm run upgrade 0.112.0`; kolejność kroków nie jest sprawdzona.
 
+### Reguły widoczności produktów są dostarczane wyłączone {#product-visibility-rules}
+
+Nowy moduł `product_visibility_rules` (pakiet `@endora-commerce/mod-product-visibility-rules`)
+ogranicza, które produkty widzi rola administratora, według ceny katalogowej, i pozwala, by produkty
+kanału sprzedaży witryny podążały za nazwaną regułą produktów. **Jest dostarczany wyłączony; nic się
+nie zmienia, dopóki operator go nie włączy.** Do tego czasu żaden odczyt w panelu nie jest zawężany,
+żadna przynależność do kanału sprzedaży nie podlega regule, a ekrany i API modułu nie istnieją.
+
+- **Aby go używać**, zadeklaruj go jak każdy moduł nowy w wydaniu
+  ([Dodawanie modułu, który jest nowy w wydaniu](#adding-a-new-module)). Deklaracja stosuje jego dwie
+  migracje, `Migration20261125T131915ProductVisibilityRulesVisibilityConfiguration`
+  i `Migration20261125T131918ProductVisibilityRulesCataloguePriceFlagsAndWebsiteRule`, które tworzą
+  tylko własne tabele modułu. Wydanie przynosi też
+  `Migration20261125T133746PriceListsCatalogueChangeWatermark` dla `price_lists`, która tworzy jedną
+  sekwencję.
+- **Skonfiguruj go zaraz po pierwszym włączeniu** (**Platforma → Moduły**). Od tej chwili rola, która
+  ma `rfqs:handle`, nie jest przypisana do kategorii widoczności i nie ma żadnego z uprawnień `*`,
+  `product_visibility:manage`, `platform.modules.activate` ani `admin_users:manage`, **nie widzi
+  żadnych produktów**, dopóki nie zostanie przypisana. Najpierw przypisz te role; ekran konfiguracji
+  pokazuje je jako „Brak kategorii — nie widzi żadnych produktów”.
+- **Wyłączenie od razu znosi wszystkie ograniczenia**: każda ograniczona rola widzi wszystkie
+  produkty, dopóki moduł jest wyłączony. Konfiguracja zostaje zachowana i zaczyna znów działać po
+  ponownym włączeniu.
+- Rola z `*` jest zawsze bez ograniczeń i nie można jej przypisać.
+
+Strona modułu, *Reguły widoczności produktów*, wymienia, co moduł zawęża, odrzuca i akceptuje na
+każdej powierzchni panelu oraz kiedy każda zmiana zaczyna działać.
+
 ### CLI MikroORM nie jest obsługiwane {#mikro-orm-cli-removed}
 
 Platforma nie instaluje już `@mikro-orm/cli`, a jej `backend/package.json` nie zawiera już bloku

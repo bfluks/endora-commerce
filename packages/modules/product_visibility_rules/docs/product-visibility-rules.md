@@ -5,17 +5,318 @@ description: Limit which products an administrator role sees by catalogue price,
 
 # Product visibility rules
 
-The `product_visibility_rules` module limits which products an administrator role sees, by the
-products' catalogue prices, and lets a sales channel's product membership follow a named product
-rule (the *website rule*). It ships **switched off**: until an operator switches it on, nothing
-changes.
+The `product_visibility_rules` module does two things:
 
-This page grows with the feature (`specs/193-product-visibility-rules/`); the operator guide is
-written when the configuration screens land.
+- It limits which products an **administrator role** sees in the Admin UI and the admin API, by
+  the products' **catalogue prices**. A role is mapped to a *visibility category*, such as
+  "has a price above zero in EUR", and its users see only the products that meet it.
+- It lets a storefront **sales channel's product membership follow a named product rule** — the
+  *website rule* — instead of being written by hand, by imports and by connectors.
 
-## Switching it on and off
+The two parts are configured separately and either can be used without the other.
 
-The activation control is on **Platform → Modules**. Switching it on applies the role mappings at
-once — an unmapped role that handles quote requests sees no products until it is mapped, so map
-roles right after enabling. Switching it off lifts every restriction at once and keeps the whole
-configuration, which applies again when the module is switched back on.
+## It ships switched off {#ships-off}
+
+The module ships **off**. Deploying a release that contains it changes nothing for any user or any
+sales channel until an operator switches it on: no product list is narrowed, no channel is
+governed, and its screens and API are absent. Nothing can be configured while it is off, so there is
+nothing to prepare before the first enable.
+
+**Configure it right after you first switch it on.** From that moment, every role that handles
+quote requests (holds `rfqs:handle`), is not mapped and holds none of the
+[self-lifting permissions](#self-lifting-permissions) sees **no products** until it is mapped. The
+administrators who configure the module hold `product_visibility:manage`, so they see everything
+throughout. The configuration screen lists the roles in that state as "No category — sees no
+products".
+
+## Switching it on and off {#switching-it-on-and-off}
+
+The activation control is on **Platform → Modules**. Its description says what the switch does:
+
+> Switching it on applies at once: a role that handles quote requests and is not mapped sees no
+> products until it is mapped. Switching it off lifts every product restriction: every restricted
+> role sees all products while it is off. The configuration is kept.
+
+Switching on is one click with no confirmation step; the description beside the switch is the
+warning. Switching off asks for confirmation. Both are recorded with the actor in the module
+lifecycle log.
+
+**While the module is off, every restriction is lifted** — every restricted role sees all products
+— and the platform behaves as if the module were not installed:
+
+- no admin read is narrowed and no catalog write answers a product as absent;
+- no sales-channel membership write is refused or skipped, and no rule is evaluated;
+- channel memberships stay as the rules last left them;
+- the configuration screens and the `/api/v1/admin/product-visibility` API are absent.
+
+The whole configuration is kept. Switching the module on again restores it unchanged, and the
+module then re-checks every governed channel against its rule and rebuilds catalogue prices where
+needed. The configuration screen repeats the warning: "Switching this module off on Platform →
+Modules lifts every product restriction at once".
+
+## Who is restricted {#who-is-restricted}
+
+An administrator's visibility is that of their single role. Each role has one of these effects,
+shown in the **Roles** section of the configuration screen, on the role list and in the role editor:
+
+| Effect shown | When | What its users see |
+| --- | --- | --- |
+| Category: *name* | the role is mapped to a visibility category | only the products that meet one of the category's conditions |
+| All products (mapped to unrestricted) | the role is mapped to **unrestricted** | everything, including products with no catalogue price |
+| No category — sees no products | not mapped, holds `rfqs:handle`, holds no self-lifting permission | nothing; the product list says the role has no product visibility category |
+| All products | not mapped and does not hold `rfqs:handle` | everything, as before |
+| All products — unrestricted, cannot be mapped | `platform_admin`, or a role holding a self-lifting permission | everything |
+| All products — the role's permissions make it unrestricted | a mapped role that later gained a self-lifting permission | everything; the stored mapping has no effect and the screen flags it |
+
+*Restricted* on this page means a role mapped to a category, or an unmapped role that sees no
+products.
+
+### Self-lifting permissions {#self-lifting-permissions}
+
+A role holding any of these permissions could undo its own restriction, so it is **always
+unrestricted and cannot be mapped** — the server refuses mapping it, to a category or to
+unrestricted, with `409 ROLE_NOT_MAPPABLE`:
+
+- `*` (the wildcard),
+- `product_visibility:manage`,
+- `platform.modules.activate`,
+- `admin_users:manage`.
+
+**A role holding `*` is not a restrictable role.** To restrict a group of users, give them a role
+that lists its permissions explicitly and holds none of the four above.
+
+Role administration does not consult this module. A mapped role that gains one of these permissions
+is unrestricted from its users' next request, and the configuration screen flags its mapping as
+having no effect. A role that loses its last one is judged again from the next request: by its
+stored mapping, or — unmapped and holding `rfqs:handle` — it sees no products.
+
+## Configuring {#configuring}
+
+Open the configuration with **⌘K / Ctrl+K → Product visibility rules**, or **Access → Product
+visibility** in the sidebar (`/product-visibility`). Reading it needs `product_visibility:read`;
+changing it needs `product_visibility:manage` **and** a caller who sees every product — a
+restricted administrator gets the screen read-only and `403` from the write API. Every change is
+one audited write, with the actor and the state before and after.
+
+Work through the three sections in this order.
+
+### Catalogue price books {#catalogue-price-books}
+
+A product's **catalogue price** in a currency is the price the platform's price engine gives it at
+quantity 1, with no buyer, from that currency's **base price book** — or, when another book is
+designated for the currency, from that book, with the base price standing where the designated book
+has no line for the product. Each variant of a product has its own catalogue price.
+
+A designation names a regular price book for *everyone*, in that currency, together with a sales
+channel the book is bound to. The screen offers only such books; the API refuses any other with
+`422 DESIGNATION_INVALID`. A draft or out-of-dates book may be designated and is shown as **not in
+force**.
+
+While a designated book is not in force — a draft, outside its dates, deleted, unbound from the
+designated channel, or moved off the *everyone* audience — **the currency has no catalogue price
+at all**: the base book is not used in its place. The screen shows the designation as "Not in
+force:" with the reason. Every restricted role that relies on that currency loses those products
+until the book is in force again or the designation is changed. Price-book administration does not
+refuse these changes; the flag on this screen is what tells you.
+
+A currency without a designation uses its base book. A currency that is deactivated meets no
+condition.
+
+### Visibility categories {#visibility-categories}
+
+A category is a name and one or more conditions. A condition is a currency and a threshold:
+
+- **catalogue price above zero**, or
+- **has a catalogue price, including zero ("no fixed price")**.
+
+A product qualifies for a category when it meets **any** of its conditions. A price of 0 and no
+price are never the same: a product with a row of amount 0 has a price; a product no row prices has
+none. A configurable product is visible when at least one of its variants qualifies, and a restricted
+user sees only its qualifying variants.
+
+The platform ships no categories. Deleting a category a role is mapped to is refused with
+`409 VISIBILITY_CATEGORY_IN_USE`, naming the roles.
+
+### Role mappings {#role-mappings}
+
+Map each role to one category, to **unrestricted**, or to nothing. Removing a mapping asks first:
+"If this role handles quote requests, it will see no products until it is mapped again." A mapping
+applies from its users' next request; nobody has to sign in again.
+
+The overview warns about a restricted role that holds `audit_logs:read`: the audit log names
+products the role cannot see (see [What a restricted administrator sees](#admin-surfaces)).
+
+### The configuration API {#configuration-api}
+
+All routes are under `/api/v1/admin/product-visibility`, and exist only while the module is on.
+
+| Method and path | What it does |
+| --- | --- |
+| `GET /overview` | currencies with their designation and its status, categories, every role's effect and warnings, product rules and their channels |
+| `POST /categories`, `PATCH /categories/:id`, `DELETE /categories/:id` | categories (`If-Match` on the version) |
+| `PUT /role-mappings/:roleId` | `{ "target": { "kind": "category", "categoryId": "…" } }`, `{ "target": { "kind": "unrestricted" } }` or `{ "target": null }` |
+| `PUT /designations/:currencyCode`, `DELETE /designations/:currencyCode` | designate `{ "priceListId", "salesChannelId" }`, or go back to the base book |
+| `GET /designations/:currencyCode/options` | the books the currency may designate |
+| `GET /attributes` | the attributes a product rule may use, with their options |
+| `POST /product-rules`, `GET /product-rules/:id`, `PATCH /product-rules/:id`, `DELETE /product-rules/:id` | product rules; `GET` answers the version as `ETag`, `PATCH` takes `If-Match` |
+| `POST /website-rules/previews`, `GET /website-rules/previews/:id`, `POST /website-rules/previews/:id/confirm` | preview, poll and confirm an attach or a change |
+| `DELETE /website-rules/attachments/:salesChannelId` | detach a rule from a channel |
+
+## Website rules {#website-rules}
+
+Open **Access → Website rules** (`/product-visibility/website-rules`, or ⌘K → *Website rules*).
+
+A **product rule** is a named definition that combines, with "all of" or "any of":
+
+- conditions on **boolean and choice attributes** that are neither language- nor channel-scoped
+  (a product with no value for the attribute does not meet the condition), and
+- **catalogue-price conditions**, as in a visibility category.
+
+Attaching a rule to a storefront sales channel makes it that channel's **website rule**: from then
+on an active, non-archived product is on the channel exactly when it meets the rule. A channel has
+at most one website rule; a rule may govern several channels. Inactive, archived and deleted
+products never join a channel because of a rule.
+
+**Attaching, and changing an attached rule, always go through a preview.** The screen shows how
+many products would join and leave each channel, and nothing is applied until you confirm. Only the
+administrator who asked for a preview can confirm it, within 15 minutes; a preview of a rule that
+changed since, or of a channel that got another rule meanwhile, is refused as stale and you ask for a
+new one. An administrator may hold three previews at a time.
+
+A saved rule opens in the rule editor. A rule that governs no channel saves directly. A rule that
+governs a channel changes only through a preview of each channel's joining and leaving products,
+confirmed as above; if someone else saved the rule in between, the editor offers "Load the current
+version". A rule with grouped conditions, which only the API can create, cannot be changed in the
+editor.
+
+**Detaching** keeps the channel's products as the rule last left them, and the channel accepts
+manual edits again.
+
+### What a governed channel refuses {#governed-channel}
+
+On a governed channel the rule is the only writer of product membership:
+
+- A **manual** change — adding or removing a product on the channel screen, or a bulk update that
+  names the channel — is refused with `409 CHANNEL_MEMBERSHIP_GOVERNED`, naming the rule, and
+  nothing changes.
+- **Automatic** writers — product create (the default channel binding), duplicate, import and
+  connectors — **skip** the governed channel and write the rest as before.
+- A new product, or a product made active again (globally, by un-archiving, or by its channel
+  status on that channel moving to active), is **not on the channel until the rule admits it**,
+  within 5 minutes; it is never exposed before. The first channel-status write after admission does
+  not count as a reactivation. A per-language status change never does.
+- Channel-scoped and per-language values written for a product the rule has not admitted yet are
+  stored, and the product appears with them on admission. Unrestricted administrators can read
+  those pending values.
+- A product may be on **no channel at all** — when its only channel is governed and the rule has not
+  admitted it, or when the rule removed it from its only channel. It is never moved to the default
+  channel instead. Outside governed channels the "at least one channel" rule holds as before.
+- Deleting a channel whose products would fall back to a governed default channel is refused with
+  `422 ENTITY_WOULD_HAVE_ZERO_CHANNELS`.
+
+Membership changes made by a rule are recorded in the membership audit with the source
+`website_rule:<rule id>`.
+
+### Connectors {#connectors}
+
+A connector that writes product membership through the platform's sales-channel membership port
+needs **no change**: on a governed channel its writes are skipped, its other writes proceed, and the
+result lists the skipped channels. Values it writes through the catalog's scope port for a
+not-yet-admitted product are stored instead of being reported as invalid scopes. A connector that
+wants to avoid writing against a rule can resolve `productRuleGovernancePort` (declared as an
+optional dependency): `governedChannels()` lists the governed channels and their rules, and
+`meetsRule(salesChannelId, productIds)` answers whether products meet a channel's rule. For the
+platform mechanism behind this, see *Sales-channel membership governors* in the Architecture
+section of this site.
+
+## When a change takes effect {#timing}
+
+| Change | Admin product reads | Governed channel membership |
+| --- | --- | --- |
+| Category, condition, role mapping, a user's role | next request | not affected |
+| Designated book enters or leaves force (dates, deleted, unbound, audience, draft) | next request | within 5 minutes |
+| Designation changed to another book or channel | the currency contributes **nothing** to any category until its catalogue prices are rebuilt, within 150 s: restricted users briefly see fewer products, never more | the rule keeps its previous evaluation until the rebuild is done, then follows within 5 minutes; no product drops and re-appears because of the rebuild |
+| A product or variant price row on the base or designated book | within 60 s (usually within 5 s) | within 5 minutes |
+| A catalogue-wide row on the designated book (all products, a category, an attribute), or a category membership or attribute value such a row selects by | within 150 s | within 5 minutes |
+| An attribute value a rule uses, or the rule itself | not affected | within 5 minutes, storefront search index included |
+
+So for up to 60 s after a price change (150 s after a catalogue-wide one) the admin product list
+and search may still show a product that lost its qualifying price, or not yet show one that gained
+it. While catalogue prices are being rebuilt, the configuration screen says "Updating catalogue
+prices — results may be incomplete for a few minutes".
+
+## What a restricted administrator sees {#admin-surfaces}
+
+Every admin surface that returns product data, and what it does for a restricted administrator.
+Unrestricted administrators, and everyone while the module is off, see exactly what they saw
+before. A product hidden from a user answers **exactly as a product that does not exist** — same
+status, same error code — never as "forbidden", and nothing is written.
+
+| Surface | Treatment | Reason |
+| --- | --- | --- |
+| Product list `GET /api/v1/admin/catalog/products`: page, `total`, status counts | **Narrowed** in the statement that pages; answers `visibility` (shown as a banner) | the list is the disclosure |
+| Select all (`resolve-ids`), `batch-by-id`, a product's variants | **Narrowed** | same products by another route |
+| Admin global search | **Narrowed**; "more results" counts only visible products | same |
+| Every route addressed by a product id — detail, sub-resources, update, archive, restore, duplicate, a hidden variant of a visible product | **Absent** | hidden must look like non-existent |
+| Saving a visible product with variants the user does not see | those variants are left unchanged | the user never saw them |
+| Bulk update | hidden ids treated as absent; a queued run re-checks each product for its requester when it writes | same |
+| Bulk operations: list, detail, undo | only operations whose selection holds no hidden product; undo of another answers not found | an operation names its products |
+| Links, grouped items, bundle options of a visible product | hidden targets **left out**; naming one answers not found | same |
+| Attribute set `productCount` and its "still in use" refusal; attribute usage and scope-change preview | **Narrowed** counts | no answer counts hidden products |
+| Attribute delete refused as in use (`409 ATTRIBUTE_IN_USE`) | counts **every** product using the attribute | the delete must be refused while any product uses it |
+| Assistant tools of `catalog` and the inventory "set stock" tool | **Narrowed**: hidden is not found and not written; the scope is read again when an action is confirmed | same as the list |
+| Price book grid `GET /api/v1/admin/price-books/:id/lines` | **Narrowed**, `totalLines` included; only qualifying variant lines | lists products |
+| Price-book row export `GET /api/v1/admin/price-books/:id/rows` | **Narrowed** | lists products |
+| Price-book row write `PUT /api/v1/admin/price-books/:id/rows` with `mode: "replace"` | rows of hidden products are **kept**; the dry run does not reveal them | a narrowed export must not delete what it could not show |
+| Book `rowCount`, `tierStarts` (book and book list), a price-history entry's `lineCount` | **Recounted** over the rows the user can list | no number may reveal hidden rows |
+| Price history of a product `…/:id/price-history/products/:productId` | a hidden product answers as one with no history | a read with amounts |
+| Lines of a price change `…/:id/price-history/:changeId/lines` | hidden products' lines **left out** | lists products |
+| Price-book row writes by id (merge, upsert, `delete`), book duplicate | **Accepted**; a duplicate copies every row | price work by product id is not part of the restriction |
+| Price-book reads by product id: `GET /api/v1/admin/price-books?productId=`, `…/:id/product-lines`, `…/base-prices?productId=` | **Accepted** | they list nothing the caller did not name |
+| SEO edits by product id | **Accepted** | as above |
+| Inventory lists: `GET /api/v1/admin/inventory`, `/levels`, `/low-stock`, `/legacy`, `/availability-notifications`; warehouse totals `GET /api/v1/admin/warehouses` and `/:id` | **Narrowed**, counts and paging included | they list products by id, SKU and name |
+| Inventory writes by product id (`PUT /levels`, thresholds, inventory import) | **Accepted** | stock is not price or assortment |
+| Products CSV and stock CSV export and import (`/api/v1/admin/export/products.csv`, `/import/products`, `/export/stock.csv`, `/import/stock`) | **Refused** `403` (also for a role with no category) | a whole-catalogue file; a per-product answer cannot be given |
+| Audit log, admin notifications | **Accepted**; the overview warns about restricted roles holding `audit_logs:read` | an investigation surface |
+| Product feeds; product inputs and mentions in CMS, blog, CRM, projects, tasks | **Accepted** | not admin product reads |
+
+Admin product list answers are sent `Cache-Control: private, no-store` whatever the module's state,
+so no browser or proxy cache serves one user's answer to another.
+
+### Accepted oracles {#accepted-oracles}
+
+A few answers tell a restricted user that *something* exists that they cannot see. They are
+accepted:
+
+- **SKU or URL key "already taken".** The refusal names the key (and channel), never the holder's id
+  or name. A URL key held by a hidden product's redirect is simply taken: no takeover is offered.
+- **Price-book row writes**: `PRICE_BOOK_ROW_LIMIT` counts every row of the book, hidden ones
+  included, and `PRICE_BOOK_ROW_OVERLAP` refuses a row that overlaps a hidden product's row,
+  without naming it.
+- **The user's own category name** in the product list's `visibility` answer.
+
+Connector and CSV-import refusals keep naming the product holding a key: they run without an
+administrator's scope, and the CSV import is refused to restricted users.
+
+## Not in this release {#not-in-this-release}
+
+Order and quote **lines** are not checked against a user's category yet: admin order create,
+preview, reorder, clone-to-quote and quote-request lines accept any product as before, and the
+"no fixed price" marker is not shown. Converting an accepted quote into a cart, and the admin order
+paths, still treat a product a website rule keeps off a channel like any other product that is not
+on that channel.
+
+## For module and overlay authors {#for-module-authors}
+
+- `adminProductVisibilityPort` (`AdminProductVisibilityPort` in `@endora-commerce/contracts`)
+  answers a caller's scope (`resolveScope(adminUserId)`), a SQL predicate to embed in your own
+  statement (`productPredicate`, `variantPredicate`: `none`, `sql` or `deny`), `filterVisible` for a
+  set of ids, and `checkLines`. Declare it as an optional dependency and use
+  `createDegradingAdminProductVisibility` from `@endora-commerce/contracts`, so that with the module
+  absent or off every scope is the system's and nothing is narrowed. A present module whose port
+  throws must fail the request, never answer unfiltered.
+- `productRuleGovernancePort` — see [Connectors](#connectors).
+- The catalog's hidden-product guard answers before API pre-interceptors run, except on the routes
+  that parse their own body or query first (content, scoped values, scopes, editor preference, URL
+  keys, links): there a `phase: 'pre'` interceptor would receive a hidden product's id. Do not
+  register a pre-interceptor on those routes.

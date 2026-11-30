@@ -5542,6 +5542,33 @@ the changesets of the release against its migrations and manifests. No pull requ
 an entry of its own on this page. No instance had been upgraded with `pnpm run upgrade 0.112.0` when it
 was written; the order of the steps is untried.
 
+### Product visibility rules ships off {#product-visibility-rules}
+
+The new module `product_visibility_rules` (package `@endora-commerce/mod-product-visibility-rules`)
+limits which products an administrator role sees by catalogue price, and lets a storefront sales
+channel's products follow a named product rule. **It ships off; nothing changes until an operator
+turns it on.** Until then no admin read is narrowed, no sales-channel membership is governed, and its
+screens and API are absent.
+
+- **To use it**, declare it as any module new in a release
+  ([Adding a module that is new in a release](#adding-a-new-module)). Declaring it applies its two
+  migrations, `Migration20261125T131915ProductVisibilityRulesVisibilityConfiguration` and
+  `Migration20261125T131918ProductVisibilityRulesCataloguePriceFlagsAndWebsiteRule`, which only
+  create the module's own tables. The release also brings
+  `Migration20261125T133746PriceListsCatalogueChangeWatermark` for `price_lists`, which creates one
+  sequence.
+- **Configure it right after you first switch it on** (**Platform → Modules**). From that moment a
+  role that holds `rfqs:handle`, is not mapped to a visibility category and holds none of `*`,
+  `product_visibility:manage`, `platform.modules.activate` or `admin_users:manage` sees **no
+  products** until it is mapped. Map those roles first; the configuration screen lists them as "No
+  category — sees no products".
+- **Switching it off lifts every restriction at once**: every restricted role sees all products
+  while it is off. The configuration is kept and applies again when it is switched back on.
+- A role holding `*` is always unrestricted and cannot be mapped.
+
+The module's own page, *Product visibility rules*, lists what it narrows, refuses and accepts on
+each admin surface, and when each change takes effect.
+
 ### The MikroORM CLI is not supported {#mikro-orm-cli-removed}
 
 The platform no longer installs `@mikro-orm/cli`, and its `backend/package.json` no longer carries

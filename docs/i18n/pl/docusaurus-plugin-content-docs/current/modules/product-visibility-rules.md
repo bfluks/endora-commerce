@@ -5,16 +5,326 @@ description: Ograniczanie, które produkty widzi rola administratora, według ce
 
 # Reguły widoczności produktów
 
-Moduł `product_visibility_rules` ogranicza, które produkty widzi rola administratora, według cen
-katalogowych produktów, i pozwala, by produkty kanału sprzedaży podążały za nazwaną regułą produktową
-(*regułą witryny*). Jest dostarczany **wyłączony**: dopóki operator go nie włączy, nic się nie zmienia.
+Moduł `product_visibility_rules` robi dwie rzeczy:
 
-Ta strona rośnie razem z funkcją (`specs/193-product-visibility-rules/`); przewodnik operatora
-powstanie razem z ekranami konfiguracji.
+- Ogranicza, które produkty widzi **rola administratora** w panelu administracyjnym i w API
+  administracyjnym, według **cen katalogowych** produktów. Rola jest przypisana do *kategorii
+  widoczności*, na przykład „ma cenę powyżej zera w EUR”, a jej użytkownicy widzą tylko produkty,
+  które ją spełniają.
+- Pozwala, by **produkty kanału sprzedaży witryny podążały za nazwaną regułą produktów** —
+  *regułą witryny* — zamiast być zapisywane ręcznie, przez importy i przez konektory.
 
-## Włączanie i wyłączanie
+Obie części konfiguruje się osobno i każdej można używać bez drugiej.
 
-Przełącznik aktywacji jest na **Platforma → Moduły**. Włączenie od razu stosuje mapowania ról —
-niezmapowana rola obsługująca zapytania ofertowe nie widzi żadnych produktów, dopóki nie zostanie
-zmapowana, więc zmapuj role zaraz po włączeniu. Wyłączenie od razu znosi wszystkie ograniczenia i
-zachowuje całą konfigurację, która zaczyna znów działać po ponownym włączeniu modułu.
+## Jest dostarczany wyłączony {#ships-off}
+
+Moduł jest dostarczany **wyłączony**. Wdrożenie wersji, która go zawiera, nie zmienia niczego dla
+żadnego użytkownika ani żadnego kanału sprzedaży, dopóki operator go nie włączy: żadna lista
+produktów nie jest zawężana, żaden kanał nie podlega regule, a ekrany i API modułu nie istnieją.
+Gdy moduł jest wyłączony, nie da się niczego skonfigurować, więc przed pierwszym włączeniem nie ma
+czego przygotowywać.
+
+**Skonfiguruj go zaraz po pierwszym włączeniu.** Od tej chwili każda rola, która obsługuje zapytania
+ofertowe (ma `rfqs:handle`), nie jest przypisana i nie ma żadnego z
+[uprawnień znoszących ograniczenie](#self-lifting-permissions), **nie widzi żadnych produktów**,
+dopóki nie zostanie przypisana. Administratorzy, którzy konfigurują moduł, mają
+`product_visibility:manage`, więc przez cały czas widzą wszystko. Ekran konfiguracji pokazuje role
+w tym stanie jako „Brak kategorii — nie widzi żadnych produktów”.
+
+## Włączanie i wyłączanie {#switching-it-on-and-off}
+
+Przełącznik aktywacji jest na **Platforma → Moduły**. Jego opis mówi, co robi przełącznik:
+
+> Włączenie działa od razu: rola obsługująca zapytania ofertowe, która nie ma przypisania, nie widzi
+> żadnych produktów, dopóki nie zostanie przypisana. Wyłączenie znosi wszystkie ograniczenia
+> produktów: każda ograniczona rola widzi wszystkie produkty, dopóki moduł jest wyłączony.
+> Konfiguracja zostaje zachowana.
+
+Włączenie to jedno kliknięcie bez potwierdzenia; ostrzeżeniem jest opis obok przełącznika.
+Wyłączenie wymaga potwierdzenia. Oba są zapisywane z wykonawcą w dzienniku cyklu życia modułów.
+
+**Gdy moduł jest wyłączony, wszystkie ograniczenia są zniesione** — każda ograniczona rola widzi
+wszystkie produkty — a platforma działa tak, jakby modułu nie zainstalowano:
+
+- żaden odczyt administracyjny nie jest zawężany i żaden zapis katalogu nie traktuje produktu jak
+  nieistniejącego;
+- żaden zapis przynależności do kanału sprzedaży nie jest odrzucany ani pomijany i żadna reguła nie
+  jest obliczana;
+- przynależność do kanałów zostaje taka, jaką reguły ostatnio ustawiły;
+- ekrany konfiguracji i API `/api/v1/admin/product-visibility` nie istnieją.
+
+Cała konfiguracja zostaje zachowana. Ponowne włączenie przywraca ją bez zmian, a moduł sprawdza
+wtedy każdy kanał z regułą i w razie potrzeby przelicza ceny katalogowe. Ekran konfiguracji powtarza
+ostrzeżenie: „Wyłączenie tego modułu w Platforma → Moduły od razu znosi wszystkie ograniczenia
+produktów”.
+
+## Kto jest ograniczony {#who-is-restricted}
+
+Widoczność administratora to widoczność jego jedynej roli. Każda rola ma jeden z poniższych
+skutków, pokazywany w sekcji **Role** ekranu konfiguracji, na liście ról i w edytorze roli:
+
+| Pokazany skutek | Kiedy | Co widzą jej użytkownicy |
+| --- | --- | --- |
+| Kategoria: *nazwa* | rola jest przypisana do kategorii widoczności | tylko produkty spełniające jeden z warunków kategorii |
+| Wszystkie produkty (przypisanie: bez ograniczeń) | rola jest przypisana do **bez ograniczeń** | wszystko, także produkty bez ceny katalogowej |
+| Brak kategorii — nie widzi żadnych produktów | nieprzypisana, ma `rfqs:handle`, nie ma uprawnienia znoszącego ograniczenie | nic; lista produktów mówi, że rola nie ma kategorii widoczności produktów |
+| Wszystkie produkty | nieprzypisana i nie ma `rfqs:handle` | wszystko, jak dotąd |
+| Wszystkie produkty — bez ograniczeń, nie można przypisać | `platform_admin` lub rola z uprawnieniem znoszącym ograniczenie | wszystko |
+| Wszystkie produkty — uprawnienia roli znoszą ograniczenie | przypisana rola, która później dostała uprawnienie znoszące ograniczenie | wszystko; zapisane przypisanie nie działa, a ekran to oznacza |
+
+*Ograniczona* na tej stronie znaczy: rola przypisana do kategorii albo nieprzypisana rola, która nie
+widzi żadnych produktów.
+
+### Uprawnienia znoszące ograniczenie {#self-lifting-permissions}
+
+Rola z którymkolwiek z tych uprawnień mogłaby sama znieść swoje ograniczenie, dlatego jest **zawsze
+bez ograniczeń i nie można jej przypisać** — serwer odrzuca jej przypisanie, do kategorii i do „bez
+ograniczeń”, kodem `409 ROLE_NOT_MAPPABLE`:
+
+- `*` (symbol wieloznaczny),
+- `product_visibility:manage`,
+- `platform.modules.activate`,
+- `admin_users:manage`.
+
+**Rola z `*` nie jest rolą, którą można ograniczyć.** Aby ograniczyć grupę użytkowników, daj im rolę,
+która wymienia swoje uprawnienia jawnie i nie ma żadnego z czterech powyższych.
+
+Administracja rolami nie pyta tego modułu. Przypisana rola, która dostanie jedno z tych uprawnień,
+jest bez ograniczeń od następnego żądania jej użytkowników, a ekran konfiguracji oznacza jej
+przypisanie jako niedziałające. Rola, która straci ostatnie z nich, jest oceniana od nowa od
+następnego żądania: według zapisanego przypisania, a bez przypisania i z `rfqs:handle` — nie widzi
+żadnych produktów.
+
+## Konfiguracja {#configuring}
+
+Konfigurację otwiera **⌘K / Ctrl+K → Reguły widoczności produktów** albo **Dostęp → Widoczność
+produktów** na pasku bocznym (`/product-visibility`). Odczyt wymaga `product_visibility:read`;
+zmiana wymaga `product_visibility:manage` **oraz** wywołującego, który widzi wszystkie produkty —
+ograniczony administrator dostaje ekran tylko do odczytu, a API zapisu odpowiada mu `403`. Każda
+zmiana to jeden zapis w dzienniku zdarzeń, z wykonawcą oraz stanem przed i po.
+
+Przejdź przez trzy sekcje w tej kolejności.
+
+### Cenniki cen katalogowych {#catalogue-price-books}
+
+**Cena katalogowa** produktu w walucie to cena, jaką silnik cen platformy daje mu przy ilości 1,
+bez kupującego, z **cennika bazowego** tej waluty — albo, gdy dla waluty wskazano inny cennik,
+z tego cennika, przy czym tam, gdzie wskazany cennik nie ma wiersza dla produktu, obowiązuje cena
+bazowa. Każdy wariant produktu ma własną cenę katalogową.
+
+Wskazanie to regularny cennik *dla wszystkich*, w tej walucie, razem z kanałem sprzedaży, do którego
+cennik jest przypisany. Ekran oferuje tylko takie cenniki; API odrzuca każdy inny kodem
+`422 DESIGNATION_INVALID`. Cennik w wersji roboczej lub poza datami obowiązywania można wskazać —
+jest wtedy pokazywany jako **nieobowiązujący**.
+
+Dopóki wskazany cennik nie obowiązuje — jest roboczy, poza datami, usunięty, odłączony od wskazanego
+kanału albo przeniesiony poza odbiorców *dla wszystkich* — **waluta nie ma żadnej ceny
+katalogowej**: cennik bazowy nie jest używany w zastępstwie. Ekran pokazuje wskazanie jako „Nie
+obowiązuje:” z powodem. Każda ograniczona rola, która polega na tej walucie, traci te produkty, dopóki
+cennik znów nie zacznie obowiązywać albo wskazanie nie zostanie zmienione. Administracja cennikami
+nie odrzuca takich zmian; mówi o nich dopiero oznaczenie na tym ekranie.
+
+Waluta bez wskazania używa swojego cennika bazowego. Waluta wyłączona nie spełnia żadnego warunku.
+
+### Kategorie widoczności {#visibility-categories}
+
+Kategoria to nazwa i jeden lub więcej warunków. Warunek to waluta i próg:
+
+- **cena katalogowa powyżej zera** albo
+- **ma cenę katalogową, także zero („brak ustalonej ceny”)**.
+
+Produkt należy do kategorii, gdy spełnia **którykolwiek** z jej warunków. Cena 0 i brak ceny nigdy nie
+są tym samym: produkt z wierszem o kwocie 0 ma cenę; produkt, któremu żaden wiersz nie nadaje ceny,
+nie ma jej. Produkt konfigurowalny jest widoczny, gdy kwalifikuje się co najmniej jeden jego wariant,
+a ograniczony użytkownik widzi tylko kwalifikujące się warianty.
+
+Platforma nie dostarcza żadnych kategorii. Usunięcie kategorii, do której przypisano rolę, jest
+odrzucane kodem `409 VISIBILITY_CATEGORY_IN_USE` z nazwami ról.
+
+### Przypisania ról {#role-mappings}
+
+Przypisz każdą rolę do jednej kategorii, do **bez ograniczeń** albo do niczego. Usunięcie
+przypisania najpierw pyta: „Jeśli ta rola obsługuje zapytania ofertowe, nie będzie widzieć żadnych
+produktów, dopóki nie zostanie ponownie przypisana.” Przypisanie działa od następnego żądania jej
+użytkowników; nikt nie musi logować się ponownie.
+
+Przegląd ostrzega o ograniczonej roli, która ma `audit_logs:read`: dziennik zdarzeń wymienia
+produkty, których ta rola nie widzi (zob. [Co widzi ograniczony administrator](#admin-surfaces)).
+
+### API konfiguracji {#configuration-api}
+
+Wszystkie ścieżki są pod `/api/v1/admin/product-visibility` i istnieją tylko wtedy, gdy moduł jest
+włączony.
+
+| Metoda i ścieżka | Co robi |
+| --- | --- |
+| `GET /overview` | waluty ze wskazaniem i jego stanem, kategorie, skutek i ostrzeżenia każdej roli, reguły produktów i ich kanały |
+| `POST /categories`, `PATCH /categories/:id`, `DELETE /categories/:id` | kategorie (`If-Match` z wersją) |
+| `PUT /role-mappings/:roleId` | `{ "target": { "kind": "category", "categoryId": "…" } }`, `{ "target": { "kind": "unrestricted" } }` albo `{ "target": null }` |
+| `PUT /designations/:currencyCode`, `DELETE /designations/:currencyCode` | wskazanie `{ "priceListId", "salesChannelId" }` albo powrót do cennika bazowego |
+| `GET /designations/:currencyCode/options` | cenniki, które waluta może wskazać |
+| `GET /attributes` | atrybuty, których może używać reguła produktów, z ich opcjami |
+| `POST /product-rules`, `GET /product-rules/:id`, `PATCH /product-rules/:id`, `DELETE /product-rules/:id` | reguły produktów; `GET` podaje wersję jako `ETag`, `PATCH` przyjmuje `If-Match` |
+| `POST /website-rules/previews`, `GET /website-rules/previews/:id`, `POST /website-rules/previews/:id/confirm` | podgląd, odpytywanie i potwierdzenie dołączenia albo zmiany |
+| `DELETE /website-rules/attachments/:salesChannelId` | odłączenie reguły od kanału |
+
+## Reguły witryn {#website-rules}
+
+Otwórz **Dostęp → Reguły witryn** (`/product-visibility/website-rules` albo ⌘K → *Reguły witryn*).
+
+**Reguła produktów** to nazwana definicja, która łączy, przez „wszystkie z” albo „dowolny z”:
+
+- warunki na **atrybutach logicznych i wyboru**, które nie zależą ani od języka, ani od kanału
+  (produkt bez wartości atrybutu nie spełnia warunku), oraz
+- **warunki ceny katalogowej**, jak w kategorii widoczności.
+
+Dołączenie reguły do kanału sprzedaży witryny czyni ją **regułą witryny** tego kanału: od tej pory
+aktywny, niezarchiwizowany produkt jest w kanale dokładnie wtedy, gdy spełnia regułę. Kanał ma co
+najwyżej jedną regułę witryny; jedna reguła może obejmować wiele kanałów. Produkty nieaktywne,
+zarchiwizowane i usunięte nigdy nie trafiają do kanału z powodu reguły.
+
+**Dołączenie reguły i zmiana dołączonej reguły zawsze przechodzą przez podgląd.** Ekran pokazuje, ile
+produktów dołączy do każdego kanału i ile go opuści, i nic nie jest stosowane, dopóki nie
+potwierdzisz. Podgląd może potwierdzić tylko administrator, który o niego poprosił, w ciągu 15 minut;
+podgląd reguły, która od tego czasu się zmieniła, albo kanału, który w międzyczasie dostał inną
+regułę, jest odrzucany jako nieaktualny i trzeba poprosić o nowy. Administrator może mieć naraz trzy
+podglądy.
+
+Zapisana reguła otwiera się w edytorze reguł. Reguła, która nie obejmuje żadnego kanału, zapisuje się
+od razu. Reguła, która obejmuje kanał, zmienia się tylko przez podgląd produktów dołączających do
+każdego kanału i opuszczających go, potwierdzony jak wyżej; jeśli w międzyczasie ktoś inny zapisał
+regułę, edytor proponuje „Wczytaj aktualną wersję”. Reguły z grupowanymi warunkami, którą może
+utworzyć tylko API, nie da się zmienić w edytorze.
+
+**Odłączenie** zostawia produkty kanału takie, jakie reguła ostatnio ustawiła, a kanał znów przyjmuje
+ręczne zmiany.
+
+### Czego odmawia kanał z regułą {#governed-channel}
+
+W kanale z regułą reguła jest jedynym, kto zapisuje przynależność produktów:
+
+- **Ręczna** zmiana — dodanie lub usunięcie produktu na ekranie kanału albo aktualizacja zbiorcza,
+  która wymienia kanał — jest odrzucana kodem `409 CHANNEL_MEMBERSHIP_GOVERNED` z nazwą reguły i nic
+  się nie zmienia.
+- Zapisy **automatyczne** — utworzenie produktu (przypisanie do kanału domyślnego), duplikowanie,
+  import i konektory — **pomijają** kanał z regułą, a resztę zapisują jak dotąd.
+- Nowy produkt albo produkt ponownie aktywowany (globalnie, przez przywrócenie z archiwum albo przez
+  zmianę jego statusu w tym kanale na aktywny) **nie jest w kanale, dopóki reguła go nie dopuści**,
+  w ciągu 5 minut; nigdy nie pojawia się wcześniej. Pierwszy zapis statusu w kanale po dopuszczeniu
+  nie liczy się jako ponowna aktywacja. Zmiana statusu dla języka nigdy się nie liczy.
+- Wartości zależne od kanału i od języka zapisane dla produktu, którego reguła jeszcze nie
+  dopuściła, są zachowywane, a produkt pojawia się z nimi po dopuszczeniu. Administratorzy bez
+  ograniczeń mogą odczytać te oczekujące wartości.
+- Produkt może nie być w **żadnym kanale** — gdy jego jedyny kanał ma regułę, która go jeszcze nie
+  dopuściła, albo gdy reguła usunęła go z jego jedynego kanału. Nigdy nie jest w zamian przenoszony do
+  kanału domyślnego. Poza kanałami z regułą zasada „co najmniej jeden kanał” obowiązuje jak dotąd.
+- Usunięcie kanału, którego produkty miałyby przejść do kanału domyślnego z regułą, jest odrzucane
+  kodem `422 ENTITY_WOULD_HAVE_ZERO_CHANNELS`.
+
+Zmiany przynależności wykonane przez regułę są zapisywane w dzienniku przynależności ze źródłem
+`website_rule:<id reguły>`.
+
+### Konektory {#connectors}
+
+Konektor, który zapisuje przynależność produktów przez port przynależności do kanałów sprzedaży
+platformy, **nie wymaga zmian**: w kanale z regułą jego zapisy są pomijane, pozostałe są wykonywane,
+a wynik wymienia pominięte kanały. Wartości, które zapisuje przez port zakresów katalogu dla produktu
+jeszcze niedopuszczonego, są zachowywane zamiast zgłaszania ich jako nieprawidłowe zakresy. Konektor,
+który chce uniknąć zapisów sprzecznych z regułą, może pobrać `productRuleGovernancePort` (zadeklarowany
+jako zależność opcjonalna): `governedChannels()` wymienia kanały z regułą i ich reguły, a
+`meetsRule(salesChannelId, productIds)` mówi, czy produkty spełniają regułę kanału. Mechanizm platformy,
+na którym to działa, opisuje strona *Strażnicy przynależności do kanałów sprzedaży* w sekcji
+Architektura tej witryny.
+
+## Kiedy zmiana zaczyna działać {#timing}
+
+| Zmiana | Odczyty produktów w panelu | Przynależność do kanału z regułą |
+| --- | --- | --- |
+| Kategoria, warunek, przypisanie roli, rola użytkownika | następne żądanie | bez wpływu |
+| Wskazany cennik zaczyna lub przestaje obowiązywać (daty, usunięcie, odłączenie, odbiorcy, wersja robocza) | następne żądanie | w ciągu 5 minut |
+| Wskazanie zmienione na inny cennik lub kanał | waluta **nic** nie wnosi do żadnej kategorii, dopóki jej ceny katalogowe nie zostaną przeliczone, w ciągu 150 s: ograniczeni użytkownicy przez chwilę widzą mniej produktów, nigdy więcej | reguła zachowuje poprzednie obliczenie do końca przeliczania, potem dostosowuje się w ciągu 5 minut; żaden produkt nie znika i nie wraca z powodu przeliczania |
+| Wiersz ceny produktu lub wariantu w cenniku bazowym lub wskazanym | w ciągu 60 s (zwykle w ciągu 5 s) | w ciągu 5 minut |
+| Wiersz ogólnokatalogowy we wskazanym cenniku (wszystkie produkty, kategoria, atrybut) albo przynależność do kategorii lub wartość atrybutu, po której taki wiersz wybiera | w ciągu 150 s | w ciągu 5 minut |
+| Wartość atrybutu używanego przez regułę albo sama reguła | bez wpływu | w ciągu 5 minut, łącznie z indeksem wyszukiwania witryny |
+
+Przez maksymalnie 60 s po zmianie ceny (150 s po zmianie ogólnokatalogowej) lista produktów
+i wyszukiwanie w panelu mogą więc nadal pokazywać produkt, który stracił kwalifikującą cenę, albo
+jeszcze nie pokazywać takiego, który ją zyskał. Podczas przeliczania cen katalogowych ekran
+konfiguracji mówi „Aktualizacja cen katalogowych — przez kilka minut wyniki mogą być niepełne”.
+
+## Co widzi ograniczony administrator {#admin-surfaces}
+
+Każda powierzchnia panelu, która zwraca dane produktów, i co robi dla ograniczonego administratora.
+Administratorzy bez ograniczeń, a gdy moduł jest wyłączony — wszyscy, widzą dokładnie to, co
+wcześniej. Produkt ukryty przed użytkownikiem odpowiada **dokładnie tak jak produkt, który nie
+istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione”, i nic nie jest zapisywane.
+
+| Powierzchnia | Traktowanie | Powód |
+| --- | --- | --- |
+| Lista produktów `GET /api/v1/admin/catalog/products`: strona, `total`, liczniki statusów | **Zawężana** w zapytaniu, które stronicuje; odpowiada polem `visibility` (pokazywanym jako baner) | lista jest tym, co ujawnia produkty |
+| Zaznacz wszystko (`resolve-ids`), `batch-by-id`, warianty produktu | **Zawężane** | te same produkty inną drogą |
+| Globalne wyszukiwanie w panelu | **Zawężane**; „więcej wyników” liczy tylko widoczne produkty | jak wyżej |
+| Każda ścieżka adresowana identyfikatorem produktu — szczegóły, zasoby podrzędne, aktualizacja, archiwizacja, przywrócenie, duplikowanie, ukryty wariant widocznego produktu | **Nieistniejący** | ukryty musi wyglądać jak nieistniejący |
+| Zapis widocznego produktu z wariantami, których użytkownik nie widzi | te warianty zostają bez zmian | użytkownik ich nie widział |
+| Aktualizacja zbiorcza | ukryte identyfikatory traktowane jak nieistniejące; zadanie w kolejce sprawdza każdy produkt dla zlecającego przy zapisie | jak wyżej |
+| Operacje zbiorcze: lista, szczegóły, cofnięcie | tylko operacje, których wybór nie zawiera ukrytego produktu; cofnięcie innej odpowiada „nie znaleziono” | operacja wymienia swoje produkty |
+| Powiązania, elementy grupowane, opcje zestawu widocznego produktu | ukryte cele **pominięte**; wskazanie takiego odpowiada „nie znaleziono” | jak wyżej |
+| `productCount` zestawu atrybutów i odmowa „nadal w użyciu”; użycie atrybutu i podgląd zmiany zakresu | **Zawężane** liczniki | żadna odpowiedź nie liczy ukrytych produktów |
+| Odmowa usunięcia atrybutu w użyciu (`409 ATTRIBUTE_IN_USE`) | liczy **każdy** produkt używający atrybutu | usunięcie musi być odrzucone, dopóki używa go jakikolwiek produkt |
+| Narzędzia asystenta modułu `catalog` i narzędzie „ustaw stan” magazynu | **Zawężane**: ukryty jest nieznaleziony i niezapisywany; zakres jest czytany ponownie przy potwierdzeniu akcji | jak lista |
+| Siatka cennika `GET /api/v1/admin/price-books/:id/lines` | **Zawężana**, łącznie z `totalLines`; tylko wiersze kwalifikujących się wariantów | wymienia produkty |
+| Eksport wierszy cennika `GET /api/v1/admin/price-books/:id/rows` | **Zawężany** | wymienia produkty |
+| Zapis wierszy cennika `PUT /api/v1/admin/price-books/:id/rows` z `mode: "replace"` | wiersze ukrytych produktów są **zachowywane**; przebieg próbny ich nie ujawnia | zawężony eksport nie może usuwać tego, czego nie mógł pokazać |
+| `rowCount`, `tierStarts` cennika (cennik i lista cenników), `lineCount` wpisu historii cen | **Przeliczane** na wierszach, które użytkownik może wylistować | żadna liczba nie może ujawnić ukrytych wierszy |
+| Historia cen produktu `…/:id/price-history/products/:productId` | ukryty produkt odpowiada jak produkt bez historii | odczyt z kwotami |
+| Wiersze zmiany cen `…/:id/price-history/:changeId/lines` | wiersze ukrytych produktów **pominięte** | wymienia produkty |
+| Zapisy wierszy cennika po identyfikatorze (scalenie, upsert, `delete`), duplikowanie cennika | **Akceptowane**; duplikat kopiuje każdy wiersz | praca na cenach po identyfikatorze produktu nie podlega ograniczeniu |
+| Odczyty cenników po identyfikatorze produktu: `GET /api/v1/admin/price-books?productId=`, `…/:id/product-lines`, `…/base-prices?productId=` | **Akceptowane** | nie wymieniają niczego, czego wywołujący nie podał |
+| Edycja SEO po identyfikatorze produktu | **Akceptowana** | jak wyżej |
+| Listy magazynowe: `GET /api/v1/admin/inventory`, `/levels`, `/low-stock`, `/legacy`, `/availability-notifications`; sumy magazynów `GET /api/v1/admin/warehouses` i `/:id` | **Zawężane**, łącznie z licznikami i stronicowaniem | wymieniają produkty po identyfikatorze, SKU i nazwie |
+| Zapisy magazynowe po identyfikatorze produktu (`PUT /levels`, progi, import magazynu) | **Akceptowane** | stan magazynu to nie cena ani asortyment |
+| Eksport i import CSV produktów oraz stanów magazynowych (`/api/v1/admin/export/products.csv`, `/import/products`, `/export/stock.csv`, `/import/stock`) | **Odrzucane** `403` (także dla roli bez kategorii) | plik obejmuje cały katalog; nie da się odpowiedzieć per produkt |
+| Dziennik zdarzeń, powiadomienia administracyjne | **Akceptowane**; przegląd ostrzega o ograniczonych rolach z `audit_logs:read` | to narzędzie dochodzeniowe |
+| Feedy produktowe; produkty wskazywane i wzmiankowane w CMS, blogu, CRM, projektach, zadaniach | **Akceptowane** | to nie są odczyty produktów w panelu |
+
+Odpowiedzi listy produktów w panelu są wysyłane z `Cache-Control: private, no-store` niezależnie od
+stanu modułu, więc żadna pamięć podręczna przeglądarki ani pośrednika nie poda odpowiedzi jednego
+użytkownika innemu.
+
+### Akceptowane wycieki informacji {#accepted-oracles}
+
+Kilka odpowiedzi mówi ograniczonemu użytkownikowi, że *coś* istnieje, choć tego nie widzi. Są
+akceptowane:
+
+- **SKU lub klucz URL „już zajęty”.** Odmowa podaje klucz (i kanał), nigdy identyfikatora ani nazwy
+  posiadacza. Klucz URL zajęty przez przekierowanie ukrytego produktu jest po prostu zajęty: przejęcie
+  nie jest proponowane.
+- **Zapisy wierszy cennika**: `PRICE_BOOK_ROW_LIMIT` liczy każdy wiersz cennika, także ukryte, a
+  `PRICE_BOOK_ROW_OVERLAP` odrzuca wiersz nakładający się na wiersz ukrytego produktu, bez wskazania go.
+- **Nazwa własnej kategorii użytkownika** w polu `visibility` listy produktów.
+
+Odmowy konektora i importu CSV nadal wymieniają produkt, który ma dany klucz: działają bez zakresu
+administratora, a import CSV jest dla ograniczonych użytkowników odrzucany.
+
+## Poza tą wersją {#not-in-this-release}
+
+**Wiersze** zamówień i zapytań ofertowych nie są jeszcze sprawdzane względem kategorii użytkownika:
+tworzenie zamówienia w panelu, podgląd, ponowienie zamówienia, klonowanie do zapytania ofertowego
+i wiersze zapytań ofertowych przyjmują każdy produkt jak dotąd, a oznaczenie „brak ustalonej ceny”
+nie jest pokazywane. Zamiana zaakceptowanej oferty na koszyk i ścieżki zamówień w panelu nadal
+traktują produkt, który reguła witryny trzyma poza kanałem, jak każdy inny produkt spoza tego kanału.
+
+## Dla autorów modułów i nakładek {#for-module-authors}
+
+- `adminProductVisibilityPort` (`AdminProductVisibilityPort` w `@endora-commerce/contracts`) podaje
+  zakres wywołującego (`resolveScope(adminUserId)`), predykat SQL do osadzenia we własnym zapytaniu
+  (`productPredicate`, `variantPredicate`: `none`, `sql` albo `deny`), `filterVisible` dla zbioru
+  identyfikatorów oraz `checkLines`. Zadeklaruj go jako zależność opcjonalną i użyj
+  `createDegradingAdminProductVisibility` z `@endora-commerce/contracts`, aby przy module nieobecnym
+  lub wyłączonym każdy zakres był systemowy i nic nie było zawężane. Obecny moduł, którego port rzuca
+  błąd, musi zakończyć żądanie błędem, nigdy odpowiedzią bez filtra.
+- `productRuleGovernancePort` — zob. [Konektory](#connectors).
+- Strażnik ukrytych produktów katalogu odpowiada przed uruchomieniem przechwytywaczy API typu `pre`,
+  z wyjątkiem ścieżek, które najpierw same parsują treść lub zapytanie (treść, wartości zależne od
+  zakresu, zakresy, preferencje edytora, klucze URL, powiązania): tam przechwytywacz `phase: 'pre'`
+  dostałby identyfikator ukrytego produktu. Nie rejestruj przechwytywacza `pre` na tych ścieżkach.
