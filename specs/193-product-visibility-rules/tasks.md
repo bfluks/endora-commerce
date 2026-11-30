@@ -33,9 +33,11 @@ Abbreviations: `PVR/` = `packages/modules/product_visibility_rules/src/`, `CAT/`
   OQ-D A, OQ-E A, OQ-F A, OQ-G 1, OQ-H signed off, I-2 A, I-3 A, I-4 A, plus Q1 A (first
   channel status write after admission exempt), Q2 A (rule keeps the previous price
   evaluation during a designation rebuild), Q3 (admin reorder / clone-to-quote and checkout of a
-  converted quote also accept rule-excluded products), H2 A (only the channel-row status counts). No task of Phases 1 – 10 is pending an owner answer. **Phase 11 waits for plan.md's Q-S2** (scope of
-the queue); Q-S1, Q-S3, Q-S4 proceed on their defaults (T117 is where Q-S1 can change). The
-  release of the order checks before spec 192 is **not** decided: the gate stands.
+  converted quote also accept rule-excluded products), H2 A (only the channel-row status counts). No task of Phases 1 – 10 is pending an owner answer. Phase 11's owner questions are answered
+  (2026-11-30, spec.md *Session 2026-11-30*): Q-S1 accepted (FR-061 sentence), Q-S2 **yes** (queue
+  every per-product index update — T108 – T111 keep the `product.*`, category and `reindexProducts`
+  rows), Q-S3 accepted, Q-S4 accepted and documented in T115. The release of the order checks before
+  spec 192 is **not** decided: the gate stands.
 - Threat model: `threat-model.md` (TM-1 – TM-16); mapping at the end of this file.
 
 ---
@@ -944,9 +946,10 @@ the targeted backend files of Phases 2 – 9b; full backend suite runs on `maste
 
 ## Phase 11a — `search` index-sync queue, backend (FR-061, SC-005, FR-059; research R-22; owner decision 2026-11-30 "Queue index updates")
 
-After T098, before T099 (the quickstart walk then sees the queued path). **Starts only once the owner
-has answered plan.md Q-S2** (queue every per-product index update, or membership changes only — the
-latter drops the `product.*` / category / merge rows from T110 and T111 and keeps them inline). One stream; it owns
+After T098, before T099 (the quickstart walk then sees the queued path). **Owner answers of
+2026-11-30 (plan.md § *Owner answers — Phase 11*):** Q-S2 yes — every per-product index update is
+queued (`product.*`, category subtree, `reindexProducts`, membership), so T110 and T111 keep all those
+rows and nothing stays inline in queued mode; Q-S1 / Q-S3 / Q-S4 accepted. One stream; it owns
 `packages/modules/search/**`, `CON/search.ts` and `BT/integration/search/index-sync-queue.test.ts`
 (plan.md § *Parallel builders*). `SRCH/` = `packages/modules/search/src/backend/`.
 **[PG]** = needs the Postgres, Redis and Meilisearch services (`pnpm run dev:infra:test`); every
@@ -993,7 +996,12 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
   and the claim script (pending → in-flight) against the real Redis; **off-state** (`module-activation.md`): `search` off ⇒ nothing marked,
   the worker's work gate refuses the job; Meilisearch unreachable (bad host) ⇒ ids kept, the error
   log carries the Meilisearch detail. Keys are namespaced per test file and deleted in `afterAll`;
-  any BullMQ queue built is closed.
+  any BullMQ queue built is closed. **FR-061 / Q-S1 / Q-S3**: with the removal committed and the
+  pass **not yet run**, the storefront search read (`catalog`'s public listing / search route, which
+  hydrates hits through `catalogProductAvailabilityPort.filterAvailable`) and type-ahead return
+  **no** hit for the evicted product — no name, price or URL — while the index still holds its
+  document; only a facet count / `estimatedTotalHits` may still include it; after the pass the
+  document is gone.
 - [ ] T107 [P] **Owner `packages/contracts`.** `SearchIndexProductsSyncedEventSchema` and
   `SEARCH_INDEX_PRODUCTS_SYNCED_EVENT` in `CON/search.ts` (`contracts/events-and-errors.md` §1a), its
   failing schema test first beside the other `search` contract tests; `SearchReindexPort.reindexProducts`
@@ -1062,7 +1070,11 @@ different model than the builder; `product-owner` checks R-22's consistency tabl
 - [ ] T115 [P] **Owner `search` + `product_visibility_rules` (docs).** Search module page en + pl
   (package-root `docs/`): how index updates are queued, the catch-up, the log lines and fields an
   operator reads (`oldestPendingAgeMs`, the `warn` above 4 min, poisoned documents and how to
-  re-index), what needs a worker process. PVR page en + pl: the timing table's storefront-search row
+  re-index), what needs a worker process, and the **Redis-loss durability note (Q-S4, owner
+  2026-11-30)**: the pending set lives in Redis; losing Redis data while
+  `search.reindex_interval_minutes = 0` leaves the index stale until the product changes again or an
+  operator runs *Reindex products* — keep the periodic reindex on (default 10 min) or reindex after
+  a Redis loss; the note names the setting and the action as the admin UI shows them. PVR page en + pl: the timing table's storefront-search row
   (plan.md § *Timing*). `check:module-docs`, `check:docs-translations`.
 - [ ] T116 **Owners `search`, `packages/contracts`, `catalog` (release intent).** Changesets
   (`release-intent.md`): `.changeset/193-search-index-queue.md` — `@endora-commerce/mod-search`
@@ -1144,7 +1156,9 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | FR-087 (CRM opportunity paths) | T080, T083 (one case each; R-19 verified no separate path) |
 | FR-092, FR-093 | T049 (hookable inventory test), T068 (incl. H2 A: a per-language status write never reactivates), T070 |
 | SC-001 – SC-007 | T026, T037, T056, T059, T068, T035/T098, T099 (SC-006 timing) |
-| FR-061 / SC-005 search index (R-22) | T104 – T106, T110, T112 (catch-up invalidation), T114, T117 (commit and catch-up measured) |
+| FR-061 / SC-005 search index (R-22; Q-S1 sentence: evicted product never shown after commit) | T104 – T106 (T106: evicted product hidden before the pass), T110, T112 (catch-up invalidation), T114, T117 (commit and catch-up measured) |
+| Q-S2 (queue every per-product update) | T105, T108 – T111 (T106 `product update` case) |
+| Q-S4 (Redis-loss note for operators) | T115 |
 | SC-008 | T035 (asserted at 50 000 products), T026, T032 |
 | SC-009 | T051 (`sc-009-surfaces.test.ts`) |
 

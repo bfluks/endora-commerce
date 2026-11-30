@@ -4,7 +4,7 @@
 **Created**: 2026-11-24
 **Status**: Draft — owner decisions of 2026-11-24 recorded under *Owner decisions*; all
 clarifications answered under *Clarifications* (OQ-9 left to the architect); clarify exhausted;
-plan and tasks done; analyze clean (round 3, 2026-11-25); build waits for owner go
+plan and tasks done; analyze clean (round 3, 2026-11-25; Phase 11 re-analysed 2026-11-30); build waits for owner go
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
 website rule), with the owner decisions of 2026-11-24.
 **Depends on**: `specs/192-quote-request-draft-share/` (issue #1901) for the quote-request and
@@ -336,6 +336,27 @@ recorded here in generic terms.
   active" (FR-092)? → product-owner clarification, consistent with N1 (no stored value is not
   inactive) and OQ-F, not a new owner question: **yes**, when the inherited global status is
   active; no, when it is inactive. → FR-092.
+
+### Session 2026-11-30 — search index queue (research R-22, plan.md *Owner answers — Phase 11*)
+
+- **Q-S1** — Does FR-061's "including the storefront search index within 5 minutes" still hold now
+  that the membership commits first and the search index catches up through its own queue? →
+  **accepted as proposed**: the sentence now closing FR-061 — a change is applied when the
+  membership has committed; the search index, search and type-ahead reflect it within the same 5
+  minutes, measured from the change; a product leaving the channel is never shown by search or
+  type-ahead after its membership change commits; only facet counts may include it until the index
+  has caught up. SC-005 carries the same wording. → FR-061, SC-005.
+- **Q-S2** — May `search` queue **every** per-product index update (product create, edit, archive,
+  delete, category rename, organisation merge), not only membership changes, so that a saved or
+  edited product appears in storefront search about 1 – 11 s after the save? → **yes**. → FR-061
+  (no new FR: the 5-minute bound is unchanged); research R-22 item 1; tasks T108 – T111.
+- **Q-S3** — During a catch-up, may facet counts and the estimated total include an evicted product
+  (its name, price and URL are never shown)? → **accepted**. → FR-059, FR-061.
+- **Q-S4** — Losing Redis data while `search.reindex_interval_minutes = 0` leaves the index stale
+  until the next change of the product or a manual "Reindex products" → **accepted risk, to be
+  documented for operators**: keep the periodic reindex on, or reindex after a Redis loss. → T115.
+- **Earlier the same day (R-16)** — the restricted admin product list's p95 delta of +33 / +51 ms
+  against the +50 ms budget (SC-007) → **accepted**.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -920,7 +941,11 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   minutes, including the storefront search index. While a currency's designation change is being
   applied, a rule's price condition on that currency MUST keep the previous evaluation until the new
   one is ready; the rebuild alone MUST NOT drop and re-add products on a governed channel (Q-2). The
-  fail-closed treatment of FR-060 applies to admin reads only.
+  fail-closed treatment of FR-060 applies to admin reads only. A change is applied when the governed
+  channel's membership has committed; the storefront search index, search and type-ahead MUST
+  reflect it within the same 5 minutes, measured from the change. A product leaving the channel MUST
+  NOT be shown by search or type-ahead at any point after its membership change commits; only facet
+  counts MAY include it until the index has caught up (owner, 2026-11-30, Q-S1, Q-S3).
 - **FR-062**: A catalogue price change MUST apply to admin read filtering (lists, counts, search,
   by-id answers) within **60 s** when it is a product or variant row on the base or designated book,
   and within **150 s** when it is catalogue-wide (a category, attribute or "all" row, or a category
@@ -1107,7 +1132,9 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   enabling it with no website rule attached changes no channel membership; attaching a rule moves
   exactly the products the preview of FR-053 announced.
 - **SC-005**: A website-governed channel reflects an attribute, price, schedule or rule change on
-  the storefront and in its search index within 5 minutes; every manual or bulk membership write on
+  the storefront and in its search index within 5 minutes, measured from the change (FR-061); a
+  product that left the channel is not shown by search or type-ahead at any point after its
+  membership change commits; every manual or bulk membership write on
   it is refused, a PIM synchronisation never changes its membership, and a new or reactivated
   product never appears on it before the rule admits it.
 - **SC-006**: An administrator configures a category, its role mapping and a website rule in the

@@ -77,3 +77,16 @@ Analyzed `dda1f554a` (read-only). `origin/master` `c3e8a8755`, 0 commits on wide
 | R5 | LOW | spec US4-13 | Omits clone-to-quote | product-owner |
 | R6 | LOW | plan, spec, tasks conflict note | 192 @ `53db5236f` touches `upgrading-an-instance.md` | architect + product-owner |
 | L8 | LOW | spec Status line | Update to "analyze clean (round 3)" | product-owner |
+
+## Round 4 — 2026-11-30 (Phase 11, T104 – T117; research R-22)
+
+Analyzed `9465705aea` plus the owner answers of the same day (Q-S1 – Q-S4, spec.md *Session 2026-11-30*). Read: spec FR-059 / FR-061 / SC-005, plan.md § *Owner answers — Phase 11* and *Timing*, research R-11 / R-16 / R-21 / R-22, tasks T098 – T117 and the traceability tables, `contracts/events-and-errors.md` §1a. Code cross-checked read-only: `search/src/backend/index.ts` (per-product subscriptions, `reindexProducts` — the organisation-merge caller), `catalog/.../routes.public.ts` (hydration through `filterAvailable`).
+
+**Verdict: analyze clean** — 0 CRITICAL, 0 HIGH, 0 MEDIUM, 2 LOW, both fixed in this round.
+
+| ID | Severity | Location | Summary | Fix |
+| --- | --- | --- | --- | --- |
+| S1 | LOW | spec FR-061 / SC-005 vs tasks | The owner's MUST (an evicted product is never shown by search or type-ahead after commit) had no test; T106 only covered index contents before / after a pass | T106 extended (evicted product hidden before the pass, only facet counts may include it); traceability rows added; spec.md FR-061 / SC-005 carry the wording |
+| S2 | LOW | plan.md, tasks.md preamble / Phase 11a | Still said Q-S2 blocks Phase 11 and Phase 11 waits | marked answered; T110 / T111 rows kept; Q-S4 note added to T115 |
+
+Checked and consistent: R-11 (membership commits per batch) and R-16 (+33 / +51 ms accepted, in research) with R-21 (drop at commit) and R-22 (second drop after catch-up, event is a hint); TDD order (T104 → T108, T105 + T107 + T108 → T109, T110 → T111, T112 → T113, T114 → T117; T106 / T110 are failing tests before T111); owners named on every task; no dangling task or contract references; `organisation merge` in Q-S2 is `searchReindexPort.reindexProducts` (R-22 item 1, T110, T111) — no second writer remains. Open for the owner: none. Open for the architect: none (T117's fallback wording returns to the owner only if the catch-up misses).

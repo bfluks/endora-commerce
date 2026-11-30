@@ -909,7 +909,7 @@ depends on (PVR's apply jobs included). The events that mark it are in-process a
 a mark cannot be more durable than its source: a crash between commit and dispatch loses the event
 today too. A lost set (Redis flushed) is repaired by the periodic full reindex
 (`search.reindex_interval_minutes`, default 10); an operator who set it to 0 repairs with *Reindex
-products*. Rejected: a `search`-owned Postgres table — a commit per mark outside any transaction
+products*, and the operator documentation says so (owner, 2026-11-30, Q-S4: accepted risk, to be documented — T115). Rejected: a `search`-owned Postgres table — a commit per mark outside any transaction
 (the subscriber runs after commit) is ≈ 1 – 5 ms with `fsync` on (**estimate**, not measured), i.e.
 34 – 170 s on the dispatch path for 34 288 admissions, plus a migration and a tenancy
 classification, for durability the in-process event cannot give anyway.
