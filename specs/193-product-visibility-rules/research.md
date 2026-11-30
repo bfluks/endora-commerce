@@ -599,6 +599,13 @@ Every surface ≤ 300 ms. Predicate in isolation (interleaved): count 6.2 → 33
 deep page 10.8 → 52.9 / 10.3 → 54.1 ms. Rebuild 7.7 – 9.3 s, targeted 78 – 95 ms. The counts
 surface sits at the budget (+33 / +51 ms): the bench is green in run E and red by 0.6 ms in run F.
 
+*Owner ruling (2026-11-30): accepted.* The owner accepted the restricted counts p95 delta
+(**+33 / +51 ms** over runs E and F against the **+50 ms** budget) as within budget. The residual is
+the visibility predicate itself — the parallel hash semi-join over the flags, run in the two passes
+that remain — and the five alternative query shapes measured above (`union all` per currency,
+`exists … or exists …`, `count(*) over ()`, one materialized CTE, forced index-only scans) were all
+worse or no better.
+
 *Bench fixture.* Without an `analyze` after the fixture's bulk insert, the first restricted list
 request took 32 – 36 s in two runs (slowest statement: the restricted count); with it, no request
 passed 0.21 s. Not reproduced outside the bench — a risk to watch after a bulk import that
