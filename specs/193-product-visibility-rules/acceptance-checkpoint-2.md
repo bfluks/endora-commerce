@@ -65,3 +65,17 @@ Quickstart steps not walked:
 
 - **C3 closed:** module activation stays one click with no confirmation; the FR-076 / TM-13 consequence text in the module description is enough. No platform hook; FR-076 unchanged.
 - **C2 landed:** walk-through follow-ups a918bef15, eb70de483 (roles stacked below 1024 px, currencies behind a disclosure with the base currency pinned, role-editor panel above the editor). Platform has no confirm-on-enable hook (`ModuleActivationSchema`, `ModuleActivationControl.tsx`).
+
+## Status 2026-11-30 (Phase 10)
+
+- **Stale text 1–4:** fixed in the Phase 10 docs commit (T102 leftover marked resolved; T004 stays open with the
+  remaining code `PRODUCT_NOT_IN_VISIBILITY_CATEGORY` stated, it joins with gated T081/T084; quickstart steps name
+  their US-n scenarios; steps added for T103, FR-094 and FR-085).
+- **Stale text 5–6 superseded — owner ruling 2026-11-30 on C2-04:** contract change instead of the deviation. The
+  overview returns `roles[].handlesQuoteRequests`; the unmap confirmation is asked only for roles that hold
+  `rfqs:handle` (or `*`), with definite wording. spec.md FR-024 and quickstart US2 step 4 say so.
+- **Owner ruling 2026-11-30 on bulk edits:** after merging master, a bulk edit's product write
+  (`product.bulk_update.item`, upstream slug `193-admin-form-extensions`, FR-113) is never hookable. A bulk edit
+  therefore refuses, per product, to switch on a product that is a member of a governed channel
+  (`PRODUCT_REACTIVATION_GOVERNED`); the rest of the batch proceeds. FR-059 keeps holding without a window.
+- **C1:** closed (fork CI green except `dco` on db96c0396). **C4:** still open (before checkpoint 3).

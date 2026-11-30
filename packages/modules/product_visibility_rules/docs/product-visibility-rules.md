@@ -144,7 +144,7 @@ that handles quote requests (holds `rfqs:handle`) asks first: "This role handles
 Until it is mapped again it will see no products." Removing any other role's mapping applies at
 once. A mapping applies from its users' next request; nobody has to sign in again.
 
-The overview warns about a restricted role that holds `audit_logs:read`: the audit log names
+The overview warns about a restricted role that holds `audit_log:read`: the audit log names
 products the role cannot see (see [What a restricted administrator sees](#admin-surfaces)).
 
 ### The configuration API {#configuration-api}
@@ -283,7 +283,7 @@ status, same error code — never as "forbidden", and nothing is written.
 | Inventory lists: `GET /api/v1/admin/inventory`, `/levels`, `/low-stock`, `/legacy`, `/availability-notifications`; warehouse totals `GET /api/v1/admin/warehouses` and `/:id` | **Narrowed**, counts and paging included | they list products by id, SKU and name |
 | Inventory writes by product id (`PUT /levels`, thresholds, inventory import) | **Accepted** | stock is not price or assortment |
 | Products CSV and stock CSV export and import (`/api/v1/admin/export/products.csv`, `/import/products`, `/export/stock.csv`, `/import/stock`) | **Refused** `403` (also for a role with no category) | a whole-catalogue file; a per-product answer cannot be given |
-| Audit log, admin notifications | **Accepted**; the overview warns about restricted roles holding `audit_logs:read` | an investigation surface |
+| Audit log, admin notifications | **Accepted**; the overview warns about restricted roles holding `audit_log:read` | an investigation surface |
 | Product feeds; product inputs and mentions in CMS, blog, CRM, projects, tasks | **Accepted** | not admin product reads |
 
 Admin product list answers are sent `Cache-Control: private, no-store` whatever the module's state,

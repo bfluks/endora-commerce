@@ -149,7 +149,7 @@ rola obsługuje zapytania ofertowe. Dopóki nie zostanie ponownie przypisana, ni
 żadnych produktów.” Usunięcie przypisania każdej innej roli działa od razu. Przypisanie działa od
 następnego żądania jej użytkowników; nikt nie musi logować się ponownie.
 
-Przegląd ostrzega o ograniczonej roli, która ma `audit_logs:read`: dziennik zdarzeń wymienia
+Przegląd ostrzega o ograniczonej roli, która ma `audit_log:read`: dziennik zdarzeń wymienia
 produkty, których ta rola nie widzi (zob. [Co widzi ograniczony administrator](#admin-surfaces)).
 
 ### API konfiguracji {#configuration-api}
@@ -290,7 +290,7 @@ istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione�
 | Listy magazynowe: `GET /api/v1/admin/inventory`, `/levels`, `/low-stock`, `/legacy`, `/availability-notifications`; sumy magazynów `GET /api/v1/admin/warehouses` i `/:id` | **Zawężane**, łącznie z licznikami i stronicowaniem | wymieniają produkty po identyfikatorze, SKU i nazwie |
 | Zapisy magazynowe po identyfikatorze produktu (`PUT /levels`, progi, import magazynu) | **Akceptowane** | stan magazynu to nie cena ani asortyment |
 | Eksport i import CSV produktów oraz stanów magazynowych (`/api/v1/admin/export/products.csv`, `/import/products`, `/export/stock.csv`, `/import/stock`) | **Odrzucane** `403` (także dla roli bez kategorii) | plik obejmuje cały katalog; nie da się odpowiedzieć per produkt |
-| Dziennik zdarzeń, powiadomienia administracyjne | **Akceptowane**; przegląd ostrzega o ograniczonych rolach z `audit_logs:read` | to narzędzie dochodzeniowe |
+| Dziennik zdarzeń, powiadomienia administracyjne | **Akceptowane**; przegląd ostrzega o ograniczonych rolach z `audit_log:read` | to narzędzie dochodzeniowe |
 | Feedy produktowe; produkty wskazywane i wzmiankowane w CMS, blogu, CRM, projektach, zadaniach | **Akceptowane** | to nie są odczyty produktów w panelu |
 
 Odpowiedzi listy produktów w panelu są wysyłane z `Cache-Control: private, no-store` niezależnie od
