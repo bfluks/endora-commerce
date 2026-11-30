@@ -16,7 +16,7 @@ mapped or fail-closed role holding `audit_logs:read` (FR-086).
 
 | Method | Path | Body / answer |
 | --- | --- | --- |
-| GET | `/overview` | currencies (active + used-but-inactive) with designation, `designationStatus`, served generation and `building` flag; categories with conditions; roles with `{ effect: 'unrestricted' \| 'mapped_unrestricted' \| 'mapped' \| 'unmappable_unrestricted' \| 'mapping_without_effect' \| 'sees_no_products', categoryId?, warnings: 'audit_logs_read'[] }` (FR-024, FR-026, FR-086); website rules and attachments |
+| GET | `/overview` | currencies (active + used-but-inactive) with designation, `designationStatus`, served generation and `building` flag; categories with conditions; roles with `{ effect: 'unrestricted' \| 'mapped_unrestricted' \| 'mapped' \| 'unmappable_unrestricted' \| 'mapping_without_effect' \| 'sees_no_products', categoryId?, handlesQuoteRequests: boolean, warnings: 'audit_logs_read'[] }` (FR-024, FR-026, FR-086; `handlesQuoteRequests`: holds `rfqs:handle` or `*`, C2-04); website rules and attachments |
 | POST | `/categories` | `{ name, conditions[{ currencyCode, threshold }] (≥1) }` → 201 |
 | PATCH | `/categories/:id` | same fields, partial |
 | DELETE | `/categories/:id` | 409 `VISIBILITY_CATEGORY_IN_USE` with `details[].issue = roleId` (FR-013) |

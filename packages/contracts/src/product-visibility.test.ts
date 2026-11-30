@@ -212,13 +212,26 @@ describe('overview (FR-023, FR-024, FR-026, FR-086)', () => {
         },
       ],
       roles: [
-        { roleId: UUID_2, code: 'sales', name: 'Sales', effect: 'mapped', categoryId: UUID, warnings: ['audit_logs_read'] },
-        { roleId: UUID, code: 'platform_admin', name: 'Admin', effect: 'unmappable_unrestricted', warnings: [] },
+        { roleId: UUID_2, code: 'sales', name: 'Sales', effect: 'mapped', categoryId: UUID, handlesQuoteRequests: true, warnings: ['audit_logs_read'] },
+        { roleId: UUID, code: 'platform_admin', name: 'Admin', effect: 'unmappable_unrestricted', handlesQuoteRequests: true, warnings: [] },
       ],
       productRules: [],
       websiteRuleAttachments: [],
     });
     expect(parsed.roles[0]?.warnings).toEqual(['audit_logs_read']);
+    expect(parsed.roles[0]?.handlesQuoteRequests).toBe(true);
+  });
+
+  it('requires each role to say whether it handles quote requests (C2-04)', () => {
+    expect(
+      productVisibilityOverviewResponseSchema.safeParse({
+        currencies: [],
+        categories: [],
+        roles: [{ roleId: UUID, code: 'x', name: 'x', effect: 'mapped', categoryId: UUID, warnings: [] }],
+        productRules: [],
+        websiteRuleAttachments: [],
+      }).success,
+    ).toBe(false);
   });
 
   it('refuses an unknown warning', () => {
@@ -226,7 +239,7 @@ describe('overview (FR-023, FR-024, FR-026, FR-086)', () => {
       productVisibilityOverviewResponseSchema.safeParse({
         currencies: [],
         categories: [],
-        roles: [{ roleId: UUID, code: 'x', name: 'x', effect: 'mapped', warnings: ['orders_read'] }],
+        roles: [{ roleId: UUID, code: 'x', name: 'x', effect: 'mapped', handlesQuoteRequests: false, warnings: ['orders_read'] }],
         productRules: [],
         websiteRuleAttachments: [],
       }).success,

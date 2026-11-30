@@ -460,6 +460,12 @@ export const productVisibilityOverviewResponseSchema = z.object({
       name: z.string(),
       effect: productVisibilityRoleEffectSchema,
       categoryId: uuidSchema.optional(),
+      /**
+       * The role holds `rfqs:handle` (`PRODUCT_VISIBILITY_FAIL_CLOSED_PERMISSION`) as the platform
+       * resolves it — the code itself or the wildcard `*`. A mappable role with it sees no products
+       * once unmapped (FR-023), so the screen asks before removing its mapping (FR-024, C2-04).
+       */
+      handlesQuoteRequests: z.boolean(),
       warnings: z.array(productVisibilityRoleWarningSchema),
     }),
   ),

@@ -139,9 +139,10 @@ The platform ships no categories. Deleting a category a role is mapped to is ref
 
 ### Role mappings {#role-mappings}
 
-Map each role to one category, to **unrestricted**, or to nothing. Removing a mapping asks first:
-"If this role handles quote requests, it will see no products until it is mapped again." A mapping
-applies from its users' next request; nobody has to sign in again.
+Map each role to one category, to **unrestricted**, or to nothing. Removing the mapping of a role
+that handles quote requests (holds `rfqs:handle`) asks first: "This role handles quote requests.
+Until it is mapped again it will see no products." Removing any other role's mapping applies at
+once. A mapping applies from its users' next request; nobody has to sign in again.
 
 The overview warns about a restricted role that holds `audit_logs:read`: the audit log names
 products the role cannot see (see [What a restricted administrator sees](#admin-surfaces)).
@@ -152,7 +153,7 @@ All routes are under `/api/v1/admin/product-visibility`, and exist only while th
 
 | Method and path | What it does |
 | --- | --- |
-| `GET /overview` | currencies with their designation and its status, categories, every role's effect and warnings, product rules and their channels |
+| `GET /overview` | currencies with their designation and its status, categories, every role's effect, whether it handles quote requests (`handlesQuoteRequests`) and its warnings, product rules and their channels |
 | `POST /categories`, `PATCH /categories/:id`, `DELETE /categories/:id` | categories (`If-Match` on the version) |
 | `PUT /role-mappings/:roleId` | `{ "target": { "kind": "category", "categoryId": "…" } }`, `{ "target": { "kind": "unrestricted" } }` or `{ "target": null }` |
 | `PUT /designations/:currencyCode`, `DELETE /designations/:currencyCode` | designate `{ "priceListId", "salesChannelId" }`, or go back to the base book |

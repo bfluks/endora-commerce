@@ -25,10 +25,10 @@ Step numbers below are this walk's own; each step ends with the spec's acceptanc
 4. Map *rep-domestic* → *domestic*, *rep-export* → *export*, *manager* → *management*,
    *rep-unrestricted* → **unrestricted** (I-2). Mapping *ops-admin* is refused (`ROLE_NOT_MAPPABLE`).
    The role list shows each role's mapping. Then set *rep-export* to no mapping and back: leaving a
-   mapping for none asks first, for **every** mapped role, "If this role handles quote requests, it
-   will see no products until it is mapped again." (i18n `config.roles.unmapMessage`; the overview does
-   not say which roles handle quote requests — tasks.md C2-04 deviation). — *US2-6, US2-12, US1-15;
-   FR-024*
+   mapping for none asks first, because the role handles quote requests, "This role handles quote
+   requests. Until it is mapped again it will see no products." (i18n `config.roles.unmapMessage`;
+   the overview's `handlesQuoteRequests`, tasks.md C2-04). Removing the mapping of a role without
+   `rfqs:handle` applies at once, with no question. — *US2-6, US2-12, US1-15; FR-024*
 
 ## US1 — restricted reads
 

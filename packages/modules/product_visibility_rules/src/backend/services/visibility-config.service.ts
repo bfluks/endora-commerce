@@ -36,7 +36,7 @@ import { VisibilityCategory } from '../entities/visibility-category.entity.js';
 import { VisibilityRoleMapping } from '../entities/visibility-role-mapping.entity.js';
 import { WebsiteRuleAttachment } from '../entities/website-rule-attachment.entity.js';
 import type { CataloguePriceFlagsScheduler } from './catalogue-price-flags-scheduler.js';
-import { isRoleMappable, roleEffect } from './role-visibility.js';
+import { handlesQuoteRequests, isRoleMappable, roleEffect } from './role-visibility.js';
 
 /** RQ-1 A — the reasons a designation is refused; `not_active` and `outside_schedule` are accepted. */
 const REFUSING_REASONS: ReadonlySet<DesignationNotInForceReason> = new Set([
@@ -134,6 +134,7 @@ export class VisibilityConfigService {
           name: role.name,
           effect,
           ...(target?.kind === 'category' ? { categoryId: target.categoryId } : {}),
+          handlesQuoteRequests: handlesQuoteRequests(role),
           warnings: restricted && role.permissions.includes(PRODUCT_VISIBILITY_AUDIT_READ_PERMISSION) ? ['audit_logs_read' as const] : [],
         };
       }),

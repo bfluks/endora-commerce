@@ -50,12 +50,12 @@ function overview(selfEffect: ProductVisibilityOverviewResponse['roles'][number]
       { id: CAT_EXPORT, name: 'export', version: 4, conditions: [{ currencyCode: 'EUR', threshold: 'gte_zero' }], mappedRoleIds: [] },
     ],
     roles: [
-      { roleId: SELF_ROLE, code: 'test_role', name: 'Admin', effect: selfEffect, warnings: [] },
-      { roleId: ROLE_PLATFORM, code: 'platform_admin', name: 'Platform administrator', effect: 'unmappable_unrestricted', warnings: [] },
-      { roleId: ROLE_REP, code: 'rep', name: 'Sales rep', effect: 'sees_no_products', warnings: ['audit_logs_read'] },
-      { roleId: ROLE_MAPPED, code: 'rep_domestic', name: 'Domestic rep', effect: 'mapped', categoryId: CAT_DOMESTIC, warnings: [] },
-      { roleId: ROLE_STALE, code: 'ops', name: 'Ops', effect: 'mapping_without_effect', categoryId: CAT_EXPORT, warnings: [] },
-      { roleId: ROLE_CLERK, code: 'clerk', name: 'Catalog clerk', effect: 'unrestricted', warnings: [] },
+      { roleId: SELF_ROLE, code: 'test_role', name: 'Admin', effect: selfEffect, handlesQuoteRequests: false, warnings: [] },
+      { roleId: ROLE_PLATFORM, code: 'platform_admin', name: 'Platform administrator', effect: 'unmappable_unrestricted', handlesQuoteRequests: true, warnings: [] },
+      { roleId: ROLE_REP, code: 'rep', name: 'Sales rep', effect: 'sees_no_products', handlesQuoteRequests: true, warnings: ['audit_logs_read'] },
+      { roleId: ROLE_MAPPED, code: 'rep_domestic', name: 'Domestic rep', effect: 'mapped', categoryId: CAT_DOMESTIC, handlesQuoteRequests: true, warnings: [] },
+      { roleId: ROLE_STALE, code: 'ops', name: 'Ops', effect: 'mapping_without_effect', categoryId: CAT_EXPORT, handlesQuoteRequests: true, warnings: [] },
+      { roleId: ROLE_CLERK, code: 'clerk', name: 'Catalog clerk', effect: 'unrestricted', handlesQuoteRequests: false, warnings: [] },
     ],
     productRules: [],
     websiteRuleAttachments: [],
@@ -494,6 +494,53 @@ describe('ConfigurationPage (T071)', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(state.calls.some((c) => c.method === 'PUT')).toBe(false);
       expect(select.value).toBe(CAT_DOMESTIC);
+    });
+
+    it('says outright that the role handles quote requests and will see no products (C2-04)', async () => {
+      render();
+      await screen.findByRole('region', { name: k('config.roles.title') });
+      fireEvent.change(within(roleRow('Domestic rep')).getByRole('combobox', { name: k('config.roles.mappingFor') }), { target: { value: '' } });
+      const ask = await screen.findByRole('dialog');
+      expect(within(ask).getByText(k('config.roles.unmapTitle'))).toBeInTheDocument();
+      expect(within(ask).getByText(k('config.roles.unmapMessage'))).toBeInTheDocument();
+      fireEvent.click(within(ask).getByRole('button', { name: k('config.roles.removeMapping') }));
+      await waitFor(() => expect(state.calls.filter((c) => c.method === 'PUT')).toHaveLength(1));
+      expect(state.calls.find((c) => c.method === 'PUT')).toMatchObject({ url: expect.stringContaining(`/role-mappings/${ROLE_MAPPED}`), body: { target: null } });
+    });
+
+    it('removes the mapping of a role that does not handle quote requests at once, without asking (C2-04)', async () => {
+      const o = overview();
+      o.roles = o.roles.map((r) => (r.roleId === ROLE_MAPPED ? { ...r, handlesQuoteRequests: false } : r));
+      state.overview = o;
+      render();
+      await screen.findByRole('region', { name: k('config.roles.title') });
+      fireEvent.change(within(roleRow('Domestic rep')).getByRole('combobox', { name: k('config.roles.mappingFor') }), { target: { value: '' } });
+      await waitFor(() => expect(state.calls.filter((c) => c.method === 'PUT')).toHaveLength(1));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(state.calls.find((c) => c.method === 'PUT')).toMatchObject({ url: expect.stringContaining(`/role-mappings/${ROLE_MAPPED}`), body: { target: null } });
+    });
+
+    it('says a refused removal without asking first, and puts the mapping back (C2-04)', async () => {
+      const o = overview();
+      o.roles = o.roles.map((r) => (r.roleId === ROLE_MAPPED ? { ...r, handlesQuoteRequests: false } : r));
+      state.overview = o;
+      state.refuse = { url: '/role-mappings/', status: 409, code: 'ROLE_NOT_MAPPABLE', message: 'This role always sees every product, so it cannot be mapped.' };
+      render();
+      await screen.findByRole('region', { name: k('config.roles.title') });
+      fireEvent.change(within(roleRow('Domestic rep')).getByRole('combobox', { name: k('config.roles.mappingFor') }), { target: { value: '' } });
+      expect(await screen.findByText('This role always sees every product, so it cannot be mapped.')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByText('ROLE_NOT_MAPPABLE')).toBeNull();
+      const after = within(roleRow('Domestic rep')).getByRole('combobox', { name: k('config.roles.mappingFor') }) as HTMLSelectElement;
+      await waitFor(() => expect(after.value).toBe(CAT_DOMESTIC));
+    });
+
+    it('removes a mapping without effect at once, even from a role that handles quote requests', async () => {
+      render();
+      await screen.findByRole('region', { name: k('config.roles.title') });
+      fireEvent.click(within(roleRow('Ops')).getByRole('button', { name: k('config.roles.removeMappingOf') }));
+      await waitFor(() => expect(state.calls.filter((c) => c.method === 'PUT')).toHaveLength(1));
+      expect(screen.queryByRole('dialog')).toBeNull();
     });
 
     it('does not ask when a mapping changes to a category or to unrestricted', async () => {

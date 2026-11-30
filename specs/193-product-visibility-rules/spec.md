@@ -776,7 +776,9 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
 - **FR-024**: The role list, the role editor and the feature's configuration screen MUST show each
   role's mapping (a category, "unrestricted", "unrestricted — cannot be mapped" for the roles of
   FR-022 and FR-026, or "no category — sees no products") so an administrator can see the effect of
-  the mapping where roles are managed.
+  the mapping where roles are managed. Removing a mapping on the configuration screen asks first for
+  a role that holds the quote-handling permission, as the configuration overview reports it (owner,
+  2026-11-30, C2-04).
 - **FR-025**: A role mapped to **unrestricted** MUST see on every surface exactly what an unrestricted
   user sees (FR-035), including products with no catalogue price; no line of its users is refused and
   no marker is shown to them (I-2).

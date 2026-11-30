@@ -112,7 +112,7 @@
   "config.roles.nowSeesNothing": "Rola {role} nie widzi teraz żadnych produktów",
   "config.roles.nowSeesAll": "Rola {role} widzi teraz wszystkie produkty",
   "config.roles.unmapTitle": "Usunąć przypisanie roli {role}?",
-  "config.roles.unmapMessage": "Jeśli ta rola obsługuje zapytania ofertowe, nie będzie widzieć żadnych produktów, dopóki nie zostanie ponownie przypisana.",
+  "config.roles.unmapMessage": "Ta rola obsługuje zapytania ofertowe. Dopóki nie zostanie ponownie przypisana, nie będzie widzieć żadnych produktów.",
   "config.roles.unmappedNotice": "Role, które nie widzą żadnych produktów, dopóki nie zostaną przypisane: {count}.",
   "config.roles.unmappedLink": "Przejdź do ról",
   "threshold.gt_zero": "cena katalogowa powyżej zera",

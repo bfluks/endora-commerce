@@ -61,7 +61,7 @@ function overview(): ProductVisibilityOverviewResponse {
       { code: 'CZK', active: false, designation: null, designationStatus: null, servedGeneration: 1, building: false },
     ],
     categories: [],
-    roles: [{ roleId: SELF_ROLE, code: 'test_role', name: 'Admin', effect: selfEffect, warnings: [] }],
+    roles: [{ roleId: SELF_ROLE, code: 'test_role', name: 'Admin', effect: selfEffect, handlesQuoteRequests: false, warnings: [] }],
     productRules: [
       { id: RULE_A, name: 'Flag A', version: 2 },
       { id: RULE_EVIL, name: EVIL, version: 1 },

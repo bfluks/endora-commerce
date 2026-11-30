@@ -75,6 +75,31 @@ describe('product visibility configuration API — contract (spec 193)', () => {
     for (const effect of productVisibilityRoleEffectSchema.options) expect(effects.has(effect), effect).toBe(true);
   });
 
+  it('each role says whether it handles quote requests, as the platform resolves rfqs:handle (C2-04)', async () => {
+    const created = await call(h, 'POST', '/categories', {
+      payload: { name: 'Quote handlers', conditions: [{ currencyCode: 'PLN', threshold: 'gte_zero' }] },
+    });
+    const quote = await roleWith(h, ['catalog:read', 'rfqs:handle']);
+    const wildcard = await roleWith(h, ['*']);
+    const other = await roleWith(h, ['catalog:read']);
+    for (const role of [quote, other]) {
+      await call(h, 'PUT', `/role-mappings/${role.roleId}`, { payload: { target: { kind: 'category', categoryId: created.body.data.id } } });
+    }
+    const roleIn = async (roleId: string) => {
+      const overview = productVisibilityOverviewResponseSchema.parse((await call(h, 'GET', '/overview')).body.data);
+      return overview.roles.find((r) => r.roleId === roleId);
+    };
+    expect(await roleIn(quote.roleId)).toMatchObject({ effect: 'mapped', handlesQuoteRequests: true });
+    expect(await roleIn(wildcard.roleId)).toMatchObject({ effect: 'unmappable_unrestricted', handlesQuoteRequests: true });
+    expect(await roleIn(other.roleId)).toMatchObject({ effect: 'mapped', handlesQuoteRequests: false });
+
+    // What the screen says before removing a mapping holds: unmapped, the quote role sees no
+    // products and the other role sees every product.
+    for (const role of [quote, other]) await call(h, 'PUT', `/role-mappings/${role.roleId}`, { payload: { target: null } });
+    expect(await roleIn(quote.roleId)).toMatchObject({ effect: 'sees_no_products', handlesQuoteRequests: true });
+    expect(await roleIn(other.roleId)).toMatchObject({ effect: 'unrestricted', handlesQuoteRequests: false });
+  });
+
   it('the module’s refusals are the platform’s error envelope', async () => {
     const created = await call(h, 'POST', '/categories', {
       payload: { name: 'In use', conditions: [{ currencyCode: 'EUR', threshold: 'gt_zero' }] },

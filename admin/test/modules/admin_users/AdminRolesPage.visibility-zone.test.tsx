@@ -35,9 +35,9 @@ const OVERVIEW: ProductVisibilityOverviewResponse = {
   currencies: [],
   categories: [{ id: CAT, name: 'domestic', version: 1, conditions: [{ currencyCode: 'PLN', threshold: 'gt_zero' }], mappedRoleIds: [DOMESTIC.id] }],
   roles: [
-    { roleId: REP.id, code: REP.code, name: REP.name, effect: 'sees_no_products', warnings: [] },
-    { roleId: DOMESTIC.id, code: DOMESTIC.code, name: DOMESTIC.name, effect: 'mapped', categoryId: CAT, warnings: [] },
-    { roleId: OPS.id, code: OPS.code, name: OPS.name, effect: 'unmappable_unrestricted', warnings: [] },
+    { roleId: REP.id, code: REP.code, name: REP.name, effect: 'sees_no_products', handlesQuoteRequests: true, warnings: [] },
+    { roleId: DOMESTIC.id, code: DOMESTIC.code, name: DOMESTIC.name, effect: 'mapped', categoryId: CAT, handlesQuoteRequests: true, warnings: [] },
+    { roleId: OPS.id, code: OPS.code, name: OPS.name, effect: 'unmappable_unrestricted', handlesQuoteRequests: false, warnings: [] },
   ],
   productRules: [],
   websiteRuleAttachments: [],

@@ -740,6 +740,7 @@ landed red test first.
 - [x] C2-04 Roles: leaving a mapping for none asks first (kit confirm dialog); the status line says what the role now sees
   (only {category} / no products / all products). The overview does not say which roles handle quote requests, so every
   mapped role is asked, with "if" wording (deviation; a pre-write effect needs a contract change).
+  **Resolved** (owner, 2026-11-30): the overview reports `handlesQuoteRequests` per role; only those roles are asked, in definite words.
 - [x] C2-05 Preview flow (attach and change): focus moves to Confirm when ready; buttons and selects `aria-disabled` while
   busy; refusals said in the always-mounted polite region; "This is taking longer than usual." with "New preview" after
   ~75 s; one retry on a transport error; "Nothing will change." for 0/0; "Products leaving the channel:".

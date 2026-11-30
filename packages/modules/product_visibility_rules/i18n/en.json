@@ -112,7 +112,7 @@
   "config.roles.nowSeesNothing": "{role} now sees no products",
   "config.roles.nowSeesAll": "{role} now sees all products",
   "config.roles.unmapTitle": "Remove the mapping of {role}?",
-  "config.roles.unmapMessage": "If this role handles quote requests, it will see no products until it is mapped again.",
+  "config.roles.unmapMessage": "This role handles quote requests. Until it is mapped again it will see no products.",
   "config.roles.unmappedNotice": "Roles that see no products until they are mapped: {count}.",
   "config.roles.unmappedLink": "Go to roles",
   "threshold.gt_zero": "catalogue price above zero",

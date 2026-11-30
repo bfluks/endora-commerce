@@ -77,10 +77,11 @@ export function RolesSection({ overview, writable, onChanged, onStatus }: RolesS
 
   const save = async (role: Role, value: string): Promise<void> => {
     if (pending[role.roleId] !== undefined) return;
-    // Leaving a mapping for none may leave the role with no products at all (FR-023, a role
-    // that handles quote requests): asked first. The overview does not say which roles handle
-    // quote requests, so every mapped role is asked, in words that say "if".
-    if (value === '' && (role.effect === 'mapped' || role.effect === 'mapped_unrestricted')) {
+    // Leaving a mapping for none leaves a role that handles quote requests with no products at
+    // all (FR-023): asked first, for that role only (C2-04). Any other role's removal applies at
+    // once. A mapping without effect is removed at once too: the role stays unrestricted.
+    const mapped = role.effect === 'mapped' || role.effect === 'mapped_unrestricted';
+    if (value === '' && mapped && role.handlesQuoteRequests) {
       const ok = await confirm({
         title: t('config.roles.unmapTitle', { role: role.name }),
         message: t('config.roles.unmapMessage'),

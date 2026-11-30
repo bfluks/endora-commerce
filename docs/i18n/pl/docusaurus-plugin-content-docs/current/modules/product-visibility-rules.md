@@ -144,9 +144,10 @@ odrzucane kodem `409 VISIBILITY_CATEGORY_IN_USE` z nazwami ról.
 ### Przypisania ról {#role-mappings}
 
 Przypisz każdą rolę do jednej kategorii, do **bez ograniczeń** albo do niczego. Usunięcie
-przypisania najpierw pyta: „Jeśli ta rola obsługuje zapytania ofertowe, nie będzie widzieć żadnych
-produktów, dopóki nie zostanie ponownie przypisana.” Przypisanie działa od następnego żądania jej
-użytkowników; nikt nie musi logować się ponownie.
+przypisania roli obsługującej zapytania ofertowe (z uprawnieniem `rfqs:handle`) najpierw pyta: „Ta
+rola obsługuje zapytania ofertowe. Dopóki nie zostanie ponownie przypisana, nie będzie widzieć
+żadnych produktów.” Usunięcie przypisania każdej innej roli działa od razu. Przypisanie działa od
+następnego żądania jej użytkowników; nikt nie musi logować się ponownie.
 
 Przegląd ostrzega o ograniczonej roli, która ma `audit_logs:read`: dziennik zdarzeń wymienia
 produkty, których ta rola nie widzi (zob. [Co widzi ograniczony administrator](#admin-surfaces)).
@@ -158,7 +159,7 @@ włączony.
 
 | Metoda i ścieżka | Co robi |
 | --- | --- |
-| `GET /overview` | waluty ze wskazaniem i jego stanem, kategorie, skutek i ostrzeżenia każdej roli, reguły produktów i ich kanały |
+| `GET /overview` | waluty ze wskazaniem i jego stanem, kategorie, skutek każdej roli, to, czy obsługuje zapytania ofertowe (`handlesQuoteRequests`), i jej ostrzeżenia, reguły produktów i ich kanały |
 | `POST /categories`, `PATCH /categories/:id`, `DELETE /categories/:id` | kategorie (`If-Match` z wersją) |
 | `PUT /role-mappings/:roleId` | `{ "target": { "kind": "category", "categoryId": "…" } }`, `{ "target": { "kind": "unrestricted" } }` albo `{ "target": null }` |
 | `PUT /designations/:currencyCode`, `DELETE /designations/:currencyCode` | wskazanie `{ "priceListId", "salesChannelId" }` albo powrót do cennika bazowego |

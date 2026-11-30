@@ -36,8 +36,8 @@ const OVERVIEW: ProductVisibilityOverviewResponse = {
   ],
   categories: [{ id: CAT, name: 'domestic', version: 1, conditions: [{ currencyCode: 'PLN', threshold: 'gt_zero' }], mappedRoleIds: [] }],
   roles: [
-    { roleId: SELF, code: 'test_role', name: 'Admin', effect: 'unmappable_unrestricted', warnings: [] },
-    { roleId: REP, code: 'rep', name: 'Sales rep', effect: 'sees_no_products', warnings: ['audit_logs_read'] },
+    { roleId: SELF, code: 'test_role', name: 'Admin', effect: 'unmappable_unrestricted', handlesQuoteRequests: false, warnings: [] },
+    { roleId: REP, code: 'rep', name: 'Sales rep', effect: 'sees_no_products', handlesQuoteRequests: true, warnings: ['audit_logs_read'] },
   ],
   productRules: [{ id: RULE, name: 'Flag A', version: 1 }],
   websiteRuleAttachments: [{ salesChannelId: CH_X, productRuleId: RULE, attachedAt: '2026-11-20T10:00:00.000Z' }],

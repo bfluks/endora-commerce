@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { roleEffect, roleScopeKind, isRoleMappable } from './role-visibility.js';
+import { handlesQuoteRequests, roleEffect, roleScopeKind, isRoleMappable } from './role-visibility.js';
 
 /**
  * Research R-13 (FR-020 – FR-026, OQ-G 1, I-2) — what the module does to one role,
@@ -61,5 +61,22 @@ describe('isRoleMappable (FR-022, FR-026)', () => {
     expect(isRoleMappable(role('x', ['*']))).toBe(false);
     expect(isRoleMappable(role('x', ['product_visibility:manage']))).toBe(false);
     expect(isRoleMappable(role('x', ['rfqs:handle', 'catalog:read']))).toBe(true);
+  });
+});
+
+describe('handlesQuoteRequests — what the overview reports (FR-023, FR-024, C2-04)', () => {
+  it('holds rfqs:handle as the platform resolves it: the code itself, or the wildcard', () => {
+    expect(handlesQuoteRequests(role('sales', ['catalog:read', 'rfqs:handle']))).toBe(true);
+    expect(handlesQuoteRequests(role('x', ['*']))).toBe(true);
+    expect(handlesQuoteRequests(role('viewer', ['catalog:read', 'rfqs:read']))).toBe(false);
+    expect(handlesQuoteRequests(role('viewer', []))).toBe(false);
+  });
+
+  it('a mappable role that handles quote requests sees no products once unmapped; any other does not', () => {
+    const quote = role('sales', ['rfqs:handle']);
+    const other = role('viewer', ['catalog:read']);
+    expect(handlesQuoteRequests(quote) && roleEffect(quote, null) === 'sees_no_products').toBe(true);
+    expect(handlesQuoteRequests(other)).toBe(false);
+    expect(roleEffect(other, null)).toBe('unrestricted');
   });
 });
