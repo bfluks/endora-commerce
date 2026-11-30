@@ -3,7 +3,7 @@ import { ERROR_CODES, SALES_CHANNEL_AUDIT_ACTIONS } from '@endora-commerce/contr
 import { setupTestDb, type TestDb } from '../../helpers/test-db.js';
 import { EventBus } from '@endora-commerce/platform/events';
 import { AuditLogService, DefaultChannelReconciler } from '@endora-commerce/platform/composition';
-import { AuditLogEntry, SalesChannel } from '@endora-commerce/platform/kernel';
+import { AuditLogEntry, SalesChannel, type MembershipMutationOptions } from '@endora-commerce/platform/kernel';
 import { HttpError } from '@endora-commerce/platform/http';
 import { SalesChannelMembershipService } from '../../../src/kernel/sales-channels/sales-channel-membership.service.js';
 import { Product } from '../../helpers/package-entities.js';
@@ -16,9 +16,11 @@ import { Product } from '../../helpers/package-entities.js';
  * re-binding exactly the products it would orphan. The governed and token paths are the
  * website rule's ([PG] `product_visibility_rules/website-rule*.test.ts`).
  *
- * One case is not the unit test's to prove: a batch called with no transaction of the caller's
+ * Two cases are not the unit test's to prove: a batch called with no transaction of the caller's
  * opens its own, so a failure part-way leaves no bridge row, no audit row and no event (read from
- * a manager outside the test transaction, against committed rows).
+ * a manager outside the test transaction, against committed rows); and a batch larger than one
+ * set-based statement (1 000 rows) answers exactly what one call per product answers — the bridge
+ * rows, the audit rows, the events and the counts — on two equivalent fixtures.
  */
 describe('membership batch writes against Postgres (spec 193 R-11)', () => {
   let db: TestDb;
@@ -195,4 +197,111 @@ describe('membership batch writes against Postgres (spec 193 R-11)', () => {
     }
   });
 
+  describe('a batch larger than one statement answers what one call per product answers', () => {
+    const N = 1_210;
+    /**
+     * Products on channel B as well — they keep a channel; every other one is orphaned by the
+     * removal, 1 008 of them, so the re-binding insert crosses the boundary too.
+     */
+    const keeps = (i: number) => i % 6 === 0;
+
+    interface Trail {
+      add: { changed: number };
+      remove: { changed: number; fallback: number };
+      rows: string[];
+      audits: string[];
+      events: string[];
+    }
+
+    /** One side: its own fixture, both phases, and everything it left behind named by index and role. */
+    async function side(label: string, batch: boolean): Promise<Trail> {
+      const { def, a, b, products } = await fixture(label, N + 1);
+      const stranger = products.pop()!; // never a member of A: a no-op in the removal
+      const index = new Map([...products, stranger].map((id, i) => [id, i]));
+      const role = new Map([
+        [def.id, 'default'],
+        [a.id, 'A'],
+        [b.id, 'B'],
+      ]);
+      const eventBus = new EventBus();
+      const events: string[] = [];
+      eventBus.on('sales_channels.membership_changed', (payload) => {
+        const p = payload as unknown as { channelId: string; entityId: string; op: string };
+        events.push(`${p.op}:${role.get(p.channelId)}:${index.get(p.entityId)}`);
+      });
+      const svc = new SalesChannelMembershipService(() => db.em(), eventBus, new AuditLogService(() => db.em()));
+
+      // Already members before the add: counted, audited and announced by neither form.
+      for (const id of products.slice(0, 5)) await svc.addToChannel(a.id, 'product', id);
+      await svc.addManyToChannel(b.id, 'product', products.filter((_, i) => keeps(i)));
+      events.length = 0;
+
+      const each = async (
+        ids: string[],
+        one: (id: string) => Promise<{ changed: boolean; fallbackAppliedToDefault?: boolean }>,
+      ): Promise<{ changed: number; fallback: number }> => {
+        let changed = 0;
+        let fallback = 0;
+        for (const id of ids) {
+          const r = await one(id);
+          if (r.changed) changed += 1;
+          if (r.fallbackAppliedToDefault) fallback += 1;
+        }
+        return { changed, fallback };
+      };
+
+      // The add crosses the statement boundary (1 210 ids, one duplicate).
+      const addIds = [...products, products[700]!];
+      const add = batch
+        ? { changed: (await svc.addManyToChannel(a.id, 'product', addIds)).changedIds.length }
+        : { changed: (await each(addIds, (id) => svc.addToChannel(a.id, 'product', id))).changed };
+
+      // The removal: orphans on both sides of the boundary, one duplicate, one non-member.
+      const options: MembershipMutationOptions = { fallbackToDefault: true };
+      const removeIds = [...products, products[1_100]!, stranger];
+      let remove: { changed: number; fallback: number };
+      if (batch) {
+        const r = await svc.removeManyFromChannel(a.id, 'product', removeIds, options);
+        remove = { changed: r.changedIds.length, fallback: r.fallbackAppliedToDefaultIds?.length ?? 0 };
+      } else {
+        remove = await each(removeIds, (id) => svc.removeFromChannel(a.id, 'product', id, options));
+      }
+
+      const rows: string[] = [];
+      for (const [i, id] of [...products, stranger].entries()) {
+        const channels = (await svc.listChannelIdsForEntity('product', id)).map((c) => role.get(c) ?? c).sort();
+        rows.push(`${i}:${channels.join(',')}`);
+      }
+      const entries = await db.em().find(AuditLogEntry, {
+        action: SALES_CHANNEL_AUDIT_ACTIONS.MEMBERSHIP_CHANGED,
+        objectId: { $in: [...products, stranger].map((id) => `${a.id}:product:${id}`) },
+      });
+      const audits = entries
+        .map((e) => e.stateAfter as { entityId: string; op: string; fallbackAppliedToDefault?: boolean })
+        .map((s) => `${index.get(s.entityId)}:${s.op}:${s.fallbackAppliedToDefault === true}`)
+        .sort();
+      return { add, remove, rows, audits, events };
+    }
+
+    it('addManyToChannel and removeManyFromChannel with fallbackToDefault, across the 1 000-row boundary', async () => {
+      try {
+        const single = await side('eq-single', false);
+        const batch = await side('eq-batch', true);
+        expect(batch.add).toEqual({ changed: N - 5 });
+        expect(batch.remove).toEqual({ changed: N, fallback: Array.from({ length: N }, (_, i) => i).filter((i) => !keeps(i)).length });
+        expect(batch.add).toEqual(single.add);
+        expect(batch.remove).toEqual(single.remove);
+        expect(batch.rows).toEqual(single.rows);
+        expect(batch.audits).toEqual(single.audits);
+        expect(batch.events).toEqual(single.events);
+        // Orphans on both sides of the boundary were re-bound to the default.
+        expect(batch.rows[998]).toBe('998:default');
+        expect(batch.rows[1_000]).toBe('1000:default');
+        expect(batch.rows[1_002]).toBe('1002:B');
+        expect(batch.rows[N]).toBe(`${N}:`);
+      } finally {
+        await db.rollbackTx();
+      }
+    }, 300_000);
+  });
 });
