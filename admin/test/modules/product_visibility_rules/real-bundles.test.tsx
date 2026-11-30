@@ -22,6 +22,7 @@ import { setMobileViewport } from '../../setup';
 const MODULE = 'product_visibility_rules';
 const SELF = '00000000-0000-4000-8000-00000000ad02';
 const REP = '00000000-0000-4000-8000-0000000000a2';
+const QUOTE_REP = '00000000-0000-4000-8000-0000000000a3';
 const CAT = '00000000-0000-4000-8000-0000000000c1';
 const RULE = '00000000-0000-4000-8000-0000000000f1';
 const CH_X = '00000000-0000-4000-8000-0000000000e1';
@@ -34,10 +35,11 @@ const OVERVIEW: ProductVisibilityOverviewResponse = {
     { code: 'PLN', active: true, designation: null, designationStatus: null, servedGeneration: 3, building: false },
     { code: 'EUR', active: true, designation: { priceListId: BOOK, salesChannelId: CH_X }, designationStatus: { inForce: false, reason: 'outside_schedule', window: null } as never, servedGeneration: 2, building: true },
   ],
-  categories: [{ id: CAT, name: 'domestic', version: 1, conditions: [{ currencyCode: 'PLN', threshold: 'gt_zero' }], mappedRoleIds: [] }],
+  categories: [{ id: CAT, name: 'domestic', version: 1, conditions: [{ currencyCode: 'PLN', threshold: 'gt_zero' }], mappedRoleIds: [QUOTE_REP] }],
   roles: [
     { roleId: SELF, code: 'test_role', name: 'Admin', effect: 'unmappable_unrestricted', handlesQuoteRequests: false, warnings: [] },
     { roleId: REP, code: 'rep', name: 'Sales rep', effect: 'sees_no_products', handlesQuoteRequests: true, warnings: ['audit_logs_read'] },
+    { roleId: QUOTE_REP, code: 'rep_domestic', name: 'Domestic rep', effect: 'mapped', categoryId: CAT, handlesQuoteRequests: true, warnings: [] },
   ],
   productRules: [{ id: RULE, name: 'Flag A', version: 1 }],
   websiteRuleAttachments: [{ salesChannelId: CH_X, productRuleId: RULE, attachedAt: '2026-11-20T10:00:00.000Z' }],
@@ -126,6 +128,22 @@ describe('the admin screens against the real en and pl bundles (QA)', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: realBundle(language)[MODULE]!['config.categories.save']! }));
       expect(roles).toBeInTheDocument();
       expect(page.textContent ?? '').not.toMatch(PRODUCT_COUNT);
+      expect(missingOwnKeys()).toEqual([]);
+    });
+
+    it(`removing a quote-handling role's mapping says so outright in ${language} (C2-04)`, async () => {
+      const t = realBundle(language)[MODULE]!;
+      const expected = {
+        en: 'This role handles quote requests. Until it is mapped again it will see no products.',
+        pl: 'Ta rola obsługuje zapytania ofertowe. Dopóki nie zostanie ponownie przypisana, nie będzie widzieć żadnych produktów.',
+      }[language];
+      render(<ConfigurationPage />, language);
+      await screen.findByRole('region', { name: t['config.roles.title']! });
+      fireEvent.change(screen.getByRole('combobox', { name: t['config.roles.mappingFor']!.replace('{role}', 'Domestic rep') }), { target: { value: '' } });
+      const ask = await screen.findByRole('dialog');
+      expect(within(ask).getByText(expected)).toBeInTheDocument();
+      expect(ask.textContent ?? '').not.toMatch(/\bif\b|jeśli/i);
+      fireEvent.click(within(ask).getByRole('button', { name: t['config.cancel']! }));
       expect(missingOwnKeys()).toEqual([]);
     });
 
