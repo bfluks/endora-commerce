@@ -189,6 +189,8 @@ skippedGovernedChannelIds?: string[];
 // added to SalesChannelMembershipPort (T098, R-11 — a rule attach's writes, set-based):
 addManyToChannel(channelId, entityType, entityIds: readonly string[], options?): Promise<MembershipBatchResult>;
 removeManyFromChannel(channelId, entityType, entityIds: readonly string[], options?): Promise<MembershipBatchResult>;
+// Both: all or nothing — enlisted in `options.em`'s open transaction, else in a transaction of their own whose
+// commit the cache drops and events follow.
 interface MembershipBatchResult {
   changedIds: string[];                   // per entity the single call's `changed`, in the order given
   fallbackAppliedToDefaultIds?: string[];

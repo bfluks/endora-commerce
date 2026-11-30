@@ -54,8 +54,10 @@ pominięto. Wywołujący, który nie przekazuje żadnego z nich, nie widzi róż
   zbiorczo (spec 193 R-11: podpięcie reguły przenosi dziesiątki tysięcy). Kanał jest rozstrzygany
   raz, jak w tabeli; dla każdej encji wynik, wpis audytu i zdarzenie są takie jak przy pojedynczym
   wywołaniu. `removeManyFromChannel` sprawdza regułę co najmniej jednego kanału dla każdej encji,
-  zanim cokolwiek usunie, więc odrzucona partia niczego nie zapisuje. Wynikiem jest
-  `MembershipBatchResult`: `changedIds`, `fallbackAppliedToDefaultIds` i `skippedGovernedChannelIds`.
+  zanim cokolwiek usunie, więc odrzucona partia niczego nie zapisuje. Partia zapisuje się w całości
+  albo wcale: z `em` w otwartej transakcji dołącza do niej, bez niej otwiera własną, a jej zdarzenia
+  następują po jej zatwierdzeniu. Wynikiem jest `MembershipBatchResult`: `changedIds`,
+  `fallbackAppliedToDefaultIds` i `skippedGovernedChannelIds`.
 - `replaceChannelsForEntity` — najpierw rozstrzygana jest każda para, która by się zmieniła. Pary
   w kanałach z regułą, których wywołujący nie może zapisać, **zostają bez zmian** (pominięte) albo
   odrzucają całe wywołanie; reszta żądanego zbioru jest stosowana.

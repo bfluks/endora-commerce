@@ -15,6 +15,10 @@ import { Product } from '../../helpers/package-entities.js';
  * at-least-one-channel floor (FR-008) refused before anything is deleted, and the fallback
  * re-binding exactly the products it would orphan. The governed and token paths are the
  * website rule's ([PG] `product_visibility_rules/website-rule*.test.ts`).
+ *
+ * One case is not the unit test's to prove: a batch called with no transaction of the caller's
+ * opens its own, so a failure part-way leaves no bridge row, no audit row and no event (read from
+ * a manager outside the test transaction, against committed rows).
  */
 describe('membership batch writes against Postgres (spec 193 R-11)', () => {
   let db: TestDb;
@@ -31,8 +35,11 @@ describe('membership batch writes against Postgres (spec 193 R-11)', () => {
     await db.beginTx();
   });
 
-  async function fixture(label: string): Promise<{ def: SalesChannel; a: SalesChannel; b: SalesChannel; products: string[] }> {
-    const em = db.em();
+  async function fixture(
+    label: string,
+    count = 4,
+    em = db.em(),
+  ): Promise<{ def: SalesChannel; a: SalesChannel; b: SalesChannel; products: string[] }> {
     await new DefaultChannelReconciler(() => em).run();
     const def = await em.findOneOrFail(SalesChannel, { systemDefault: true });
     const channel = (code: string) =>
@@ -49,7 +56,7 @@ describe('membership batch writes against Postgres (spec 193 R-11)', () => {
       });
     const a = channel(`mb-${label}-a`);
     const b = channel(`mb-${label}-b`);
-    const products = [1, 2, 3, 4].map((n) =>
+    const products = Array.from({ length: count }, (_, i) => i + 1).map((n) =>
       em.create(Product, {
         sku: `MB-${label}-${n}`,
         slug: `mb-${label}-${n}`,
@@ -146,4 +153,46 @@ describe('membership batch writes against Postgres (spec 193 R-11)', () => {
       await db.rollbackTx();
     }
   });
+
+  it('without a caller transaction a batch opens its own: a failed audit write leaves no row, no audit row and no event', async () => {
+    // Committed rows, read and written outside the test transaction: the batch's own transaction is
+    // the only one there is.
+    const em = db.orm.em.fork();
+    const label = `own-${Date.now()}`;
+    const { a, products } = await fixture(label, 3, em);
+    try {
+      let writes = 0;
+      class FailingAudit extends AuditLogService {
+        private fail(): void {
+          writes += 1;
+          if (writes === 2) throw new Error('audit write failed');
+        }
+        override record(input: Parameters<AuditLogService['record']>[0]) {
+          this.fail();
+          return super.record(input);
+        }
+        override recordWithin(tx: Parameters<AuditLogService['recordWithin']>[0], input: Parameters<AuditLogService['recordWithin']>[1]) {
+          this.fail();
+          return super.recordWithin(tx, input);
+        }
+      }
+      const eventBus = new EventBus();
+      const events: string[] = [];
+      eventBus.on('sales_channels.membership_changed', (payload) => void events.push((payload as unknown as { entityId: string }).entityId));
+      const svc = new SalesChannelMembershipService(() => db.orm.em.fork(), eventBus, new FailingAudit(() => db.orm.em.fork()));
+
+      await expect(svc.addManyToChannel(a.id, 'product', products)).rejects.toThrow('audit write failed');
+
+      expect(await svc.filterEntityIdsInChannel(a.id, 'product', products)).toEqual([]);
+      const audits = await db.orm.em.fork().find(AuditLogEntry, { objectId: { $in: products.map((id) => `${a.id}:product:${id}`) } });
+      expect(audits).toEqual([]);
+      expect(events).toEqual([]);
+    } finally {
+      const cleanup = db.orm.em.fork();
+      await cleanup.nativeDelete(Product, { id: { $in: products } });
+      await cleanup.nativeDelete(SalesChannel, { code: { $like: `mb-${label}-%` } });
+      await db.rollbackTx();
+    }
+  });
+
 });

@@ -24,7 +24,7 @@ const G = 'ch-governed';
 type Rows = Map<string, Set<string>>;
 
 /** A bridge in memory answering both the single-entity and the set-based statements. */
-function fakeEm(rows: Rows, statements: string[]): EntityManager {
+function fakeEm(rows: Rows, statements: string[], inTransaction = false): EntityManager {
   const setOf = (entityId: string): Set<string> => {
     let set = rows.get(entityId);
     if (!set) {
@@ -84,7 +84,22 @@ function fakeEm(rows: Rows, statements: string[]): EntityManager {
   return {
     getConnection: () => connection,
     getTransactionContext: () => undefined,
-    isInTransaction: () => false,
+    isInTransaction: () => inTransaction,
+    // A transaction over the in-memory bridge: a throw restores the rows it started from.
+    async transactional<T>(work: (tx: EntityManager) => Promise<T>): Promise<T> {
+      const before = new Map([...rows.entries()].map(([k, v]) => [k, new Set(v)]));
+      statements.push('begin');
+      try {
+        const result = await work(fakeEm(rows, statements, true));
+        statements.push('commit');
+        return result;
+      } catch (error) {
+        rows.clear();
+        for (const [k, v] of before) rows.set(k, v);
+        statements.push('rollback');
+        throw error;
+      }
+    },
   } as unknown as EntityManager;
 }
 
@@ -97,7 +112,12 @@ interface Harness {
   token: GovernorWriteToken;
 }
 
-function harness(initial: Record<string, string[]>, governed: readonly string[] = [G]): Harness {
+function harness(
+  initial: Record<string, string[]>,
+  governed: readonly string[] = [G],
+  /** Make the n-th audit entry (1-based) throw, as a failing audit write would. */
+  failAuditAt?: number,
+): Harness {
   const rows: Rows = new Map(Object.entries(initial).map(([k, v]) => [k, new Set(v)]));
   const audits: Array<Record<string, unknown>> = [];
   const events: string[] = [];
@@ -111,7 +131,18 @@ function harness(initial: Record<string, string[]>, governed: readonly string[] 
     governs: async (_em, channelId) => (governed.includes(channelId) ? { ruleLabel: 'Rule' } : null),
   });
   registry.seal();
-  const audit = { record: async (entry: { stateAfter: Record<string, unknown> }) => void audits.push(entry.stateAfter) } as unknown as AuditPort;
+  let written = 0;
+  const push = (entry: { stateAfter: Record<string, unknown> }): void => {
+    written += 1;
+    if (written === failAuditAt) throw new Error('audit write failed');
+    audits.push(entry.stateAfter);
+  };
+  // Enlisted (a batch's own transaction), the entry goes through `recordWithin`; Postgres rolls it
+  // back with the batch — the [PG] membership-batch test proves that half.
+  const audit = {
+    record: async (entry: { stateAfter: Record<string, unknown> }) => push(entry),
+    recordWithin: (_em: EntityManager, entry: { stateAfter: Record<string, unknown> }) => push(entry),
+  } as unknown as AuditPort;
   const eventBus = {
     emit: (_name: string, p: { channelId: string; entityId: string; op: string }) => void events.push(`${p.op}:${p.channelId}:${p.entityId}`),
   } as unknown as EventBus;
@@ -244,4 +275,28 @@ describe('SalesChannelMembershipService batch writes (spec 193 R-11)', () => {
     expect(await h.service.removeManyFromChannel(G, 'product', [])).toEqual({ changedIds: [] });
     expect(h.statements).toEqual([]);
   });
+
+  it('without a caller transaction a batch opens its own: a failed audit write rolls the rows back and announces nothing', async () => {
+    const h = harness({ p1: [A], p2: [A], p3: [A, B] }, [G], 2);
+    await expect(h.service.addManyToChannel(B, 'product', ['p1', 'p2', 'p3'])).rejects.toThrow('audit write failed');
+    expect(snapshot(h.rows)).toEqual({ p1: [A], p2: [A], p3: [A, B] });
+    expect(h.events).toEqual([]);
+    expect(h.statements[0]).toBe('begin');
+    expect(h.statements.at(-1)).toBe('rollback');
+
+    const r = harness({ p1: [A], p2: [A, B] }, [G], 2);
+    await expect(r.service.removeManyFromChannel(A, 'product', ['p1', 'p2'], { fallbackToDefault: true })).rejects.toThrow('audit write failed');
+    expect(snapshot(r.rows)).toEqual({ p1: [A], p2: [A, B] });
+    expect(r.events).toEqual([]);
+  });
+
+  it('without a caller transaction the events follow the commit', async () => {
+    const h = harness({ p1: [A] });
+    const result = await h.service.addManyToChannel(B, 'product', ['p1', 'p2']);
+    expect(result).toEqual({ changedIds: ['p1', 'p2'] });
+    expect(h.statements[0]).toBe('begin');
+    expect(h.statements.at(-1)).toBe('commit');
+    expect(h.events).toEqual([`add:${B}:p1`, `add:${B}:p2`]);
+  });
+
 });

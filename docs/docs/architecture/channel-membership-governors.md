@@ -54,8 +54,11 @@ skipped. A caller that passes none of them sees no difference on an ungoverned c
   set-based (spec 193 R-11: a rule attach moves tens of thousands). The channel is decided once,
   as in the table; per entity the outcome, the audit row and the event are the single call's.
   `removeManyFromChannel` decides the at-least-one-channel floor for every entity before it deletes
-  anything, so a refused batch writes nothing. The result is a `MembershipBatchResult`: the
-  `changedIds`, the `fallbackAppliedToDefaultIds` and `skippedGovernedChannelIds`.
+  anything, so a refused batch writes nothing. A batch is all or nothing: with an `em` in an open
+  transaction it enlists there; without one it opens its own, and its events follow that commit.
+  The result is a
+  `MembershipBatchResult`: the `changedIds`, the `fallbackAppliedToDefaultIds` and
+  `skippedGovernedChannelIds`.
 - `replaceChannelsForEntity` — every pair that would change is decided first. Governed pairs the
   caller may not write are **kept as they are** (skipped) or refuse the whole call; the rest of the
   desired set is applied.
