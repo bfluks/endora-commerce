@@ -5,6 +5,7 @@ import {
   ProductPageRevalidation,
   REVALIDATION_DEBOUNCE_MS,
   REVALIDATION_MAX_PENDING,
+  governedChannelIdsSource,
   productPageChangeHandler,
 } from './product-page-revalidation.js';
 
@@ -228,5 +229,123 @@ describe('product page change subscriptions', () => {
     handler({ attributeKey: 'no_product' });
     handler(null);
     expect(productChanged.mock.calls).toEqual([[P1]]);
+  });
+});
+
+/**
+ * Spec 193 (quickstart walk P10, owner ruling 2026-11-30; FR-059, FR-061) — a membership change
+ * on a channel a website rule governs also drops the storefront's listing and search reads
+ * (`catalog:products`), once per batch: an idle search key would otherwise show the old set to
+ * its first visitor. A channel no rule governs keeps spec 163's 60 s window.
+ */
+describe('listing reads after a governed channel membership change', () => {
+  const GOVERNED = '00000000-0000-4000-8000-0000000000c1';
+  const OPEN = '00000000-0000-4000-8000-0000000000c2';
+  const LISTINGS = 'catalog:products';
+
+  function governedRig(governed: () => Promise<ReadonlySet<string>>) {
+    const revalidate = vi.fn(async (_tags: string[]) => undefined);
+    const governedChannelIds = vi.fn(governed);
+    const warn = vi.fn();
+    const revalidation = new ProductPageRevalidation({
+      revalidator: { enabled: true, revalidate },
+      keysOf: async () => [],
+      governedChannelIds,
+      log: { warn },
+    });
+    return { revalidation, revalidate, governedChannelIds, warn };
+  }
+
+  it('drops the listing reads once per batch when the change is on a governed channel', async () => {
+    const { revalidation, revalidate, governedChannelIds } = governedRig(async () => new Set([GOVERNED]));
+    revalidation.membershipChanged(P1, GOVERNED);
+    revalidation.membershipChanged(P2, GOVERNED);
+    revalidation.membershipChanged(P1, OPEN);
+    await settle(revalidation);
+    expect(governedChannelIds).toHaveBeenCalledTimes(1);
+    expect(tagsOf(revalidate).filter((t) => t === LISTINGS)).toHaveLength(1);
+    expect(tagsOf(revalidate)).toEqual([LISTINGS, tag(P1), tag(P2)].sort());
+  });
+
+  it('leaves the listing reads to their window when no changed channel is governed', async () => {
+    const { revalidation, revalidate, governedChannelIds } = governedRig(async () => new Set([GOVERNED]));
+    revalidation.membershipChanged(P1, OPEN);
+    await settle(revalidation);
+    expect(governedChannelIds).toHaveBeenCalledTimes(1);
+    expect(tagsOf(revalidate)).toEqual([tag(P1)]);
+  });
+
+  it('asks nothing about governed channels for a write that is not a membership change', async () => {
+    const { revalidation, revalidate, governedChannelIds } = governedRig(async () => new Set([GOVERNED]));
+    revalidation.productChanged(P1);
+    await settle(revalidation);
+    expect(governedChannelIds).not.toHaveBeenCalled();
+    expect(tagsOf(revalidate)).toEqual([tag(P1)]);
+  });
+
+  it('sends the listing tag once in each of two batches', async () => {
+    const { revalidation, revalidate } = governedRig(async () => new Set([GOVERNED]));
+    revalidation.membershipChanged(P1, GOVERNED);
+    await settle(revalidation);
+    revalidation.membershipChanged(P2, GOVERNED);
+    await settle(revalidation);
+    expect(tagsOf(revalidate).filter((t) => t === LISTINGS)).toHaveLength(2);
+  });
+
+  it('past the pending cap, drops the shared tag and the listing reads once', async () => {
+    const { revalidation, revalidate } = governedRig(async () => new Set([GOVERNED]));
+    for (let i = 0; i <= REVALIDATION_MAX_PENDING; i += 1) {
+      revalidation.membershipChanged(`00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, GOVERNED);
+    }
+    await settle(revalidation);
+    expect(revalidate).toHaveBeenCalledTimes(1);
+    expect(tagsOf(revalidate)).toEqual(['catalog:product', LISTINGS].sort());
+  });
+
+  it('drops the listing reads when the governed channels cannot be read, and logs it', async () => {
+    const { revalidation, revalidate, warn } = governedRig(async () => {
+      throw new Error('governance down');
+    });
+    revalidation.membershipChanged(P1, OPEN);
+    await settle(revalidation);
+    expect(tagsOf(revalidate)).toEqual([LISTINGS, tag(P1)].sort());
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('with no governed-channel source wired, never drops the listing reads', async () => {
+    const { revalidation, revalidate } = rig();
+    revalidation.membershipChanged(P1, GOVERNED);
+    await settle(revalidation);
+    expect(tagsOf(revalidate)).toEqual([tag(P1)]);
+  });
+
+  describe('governedChannelIdsSource (FR-073: module off ⇒ nothing governed)', () => {
+    it('answers no channel and asks nothing while product_visibility_rules is off', async () => {
+      const governedChannels = vi.fn(async () => [{ salesChannelId: GOVERNED, productRuleId: P1, productRuleName: 'R' }]);
+      const source = governedChannelIdsSource({ isPresent: () => false, port: () => ({ governedChannels }) });
+      expect([...(await source())]).toEqual([]);
+      expect(governedChannels).not.toHaveBeenCalled();
+    });
+
+    it('answers the governed channel ids while the module is on', async () => {
+      const governedChannels = vi.fn(async () => [{ salesChannelId: GOVERNED, productRuleId: P1, productRuleName: 'R' }]);
+      const source = governedChannelIdsSource({ isPresent: () => true, port: () => ({ governedChannels }) });
+      expect([...(await source())]).toEqual([GOVERNED]);
+    });
+
+    it('with the module off, a membership change on a once-governed channel keeps the 60 s window', async () => {
+      const revalidate = vi.fn(async (_tags: string[]) => undefined);
+      const revalidation = new ProductPageRevalidation({
+        revalidator: { enabled: true, revalidate },
+        keysOf: async () => [],
+        governedChannelIds: governedChannelIdsSource({
+          isPresent: () => false,
+          port: () => ({ governedChannels: async () => [{ salesChannelId: GOVERNED, productRuleId: P1, productRuleName: 'R' }] }),
+        }),
+      });
+      revalidation.membershipChanged(P1, GOVERNED);
+      await settle(revalidation);
+      expect(tagsOf(revalidate)).toEqual([tag(P1)]);
+    });
   });
 });

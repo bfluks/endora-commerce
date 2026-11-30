@@ -1,4 +1,4 @@
-import { CATALOG_PRODUCT_STOREFRONT_CACHE_TAGS as TAGS } from '@endora-commerce/contracts';
+import { CATALOG_PRODUCT_STOREFRONT_CACHE_TAGS as TAGS, type ProductRuleGovernancePort } from '@endora-commerce/contracts';
 
 /** At most this many tags in one call to the storefront's revalidate endpoint. */
 const TAGS_PER_CALL = 200;
@@ -20,6 +20,11 @@ export interface ProductPageRevalidationDeps {
   revalidator: { readonly enabled: boolean; revalidate(tags: string[]): Promise<void> };
   /** Every key a product page may have been asked by besides the id: slug, URL keys, former keys. */
   keysOf: (productIds: readonly string[]) => Promise<string[]>;
+  /**
+   * Spec 193 (FR-059, FR-061) — the sales channels a website rule governs, read once per batch
+   * that carries a membership change. Absent ⇒ none is governed. See {@link governedChannelIdsSource}.
+   */
+  governedChannelIds?: () => Promise<ReadonlySet<string>>;
   log?: { warn: (obj: unknown, msg: string) => void };
 }
 
@@ -65,8 +70,25 @@ export function productPageChangeHandler(
   };
 }
 
+/**
+ * Spec 193 (FR-073) — the governed channel ids behind `catalog`'s presence probe of
+ * `product_visibility_rules` (`productRuleGovernancePort`, `degrades-without`): off or absent,
+ * nothing is governed and the port is not asked.
+ */
+export function governedChannelIdsSource(deps: {
+  isPresent: () => boolean;
+  port: () => Pick<ProductRuleGovernancePort, 'governedChannels'>;
+}): () => Promise<ReadonlySet<string>> {
+  return async () => {
+    if (!deps.isPresent()) return new Set();
+    return new Set((await deps.port().governedChannels()).map((g) => g.salesChannelId));
+  };
+}
+
 export class ProductPageRevalidation {
   readonly #pending = new Set<string>();
+  /** Channels whose membership changed in this batch — asked once whether a rule governs one. */
+  readonly #channels = new Set<string>();
   /** Keys that cannot be read from the database any more (a deleted product's former keys). */
   readonly #extraKeys = new Set<string>();
   /** Deleted products: their batch falls back to the shared tag when the keys cannot be read. */
@@ -82,6 +104,20 @@ export class ProductPageRevalidation {
   productChanged(productId: string): void {
     if (!this.deps.revalidator.enabled) return;
     this.#add(productId);
+    this.#schedule();
+  }
+
+  /**
+   * A product joined or left `channelId` (`sales_channels.membership_changed`). Its pages are
+   * dropped as for {@link productChanged}; when a website rule governs the channel, the batch also
+   * drops every listing and search read once (spec 193, owner ruling 2026-11-30): the storefront
+   * then shows the rule's set from the next request, not after an idle key's stale first answer.
+   * A channel no rule governs keeps the listings' 60 s window (spec 163).
+   */
+  membershipChanged(productId: string, channelId: string): void {
+    if (!this.deps.revalidator.enabled) return;
+    this.#add(productId);
+    if (this.deps.governedChannelIds) this.#channels.add(channelId);
     this.#schedule();
   }
 
@@ -127,21 +163,24 @@ export class ProductPageRevalidation {
     const extraKeys = [...this.#extraKeys];
     const removed = this.#removed;
     const overflow = this.#overflow;
+    const channels = [...this.#channels];
+    this.#channels.clear();
     this.#pending.clear();
     this.#extraKeys.clear();
     this.#removed = false;
     this.#overflow = false;
     this.#firstPendingAt = null;
     if (ids.length === 0 && !overflow) return;
-    this.#inFlight = this.#send(ids, extraKeys, removed, overflow).finally(() => {
+    this.#inFlight = this.#send(ids, extraKeys, removed, overflow, channels).finally(() => {
       this.#inFlight = null;
       if (this.#pending.size > 0 || this.#overflow) this.#schedule();
     });
   }
 
-  async #send(ids: string[], extraKeys: string[], removed: boolean, overflow: boolean): Promise<void> {
+  async #send(ids: string[], extraKeys: string[], removed: boolean, overflow: boolean, channels: string[]): Promise<void> {
+    const listings = (await this.#touchesGoverned(channels)) ? [TAGS.listings] : [];
     if (overflow) {
-      await this.#post([TAGS.product]);
+      await this.#post([TAGS.product, ...listings]);
       return;
     }
     const keys = new Set<string>([...ids, ...extraKeys]);
@@ -155,8 +194,24 @@ export class ProductPageRevalidation {
     const tags = [...keys].map(TAGS.productKey).filter((tag) => tag.length <= TAGS.maxLength);
     // A deleted product whose remaining keys are unknown: only the shared tag reaches them.
     if (removed && !keysRead) tags.push(TAGS.product);
+    tags.push(...listings);
     for (let i = 0; i < tags.length; i += TAGS_PER_CALL) {
       await this.#post(tags.slice(i, i + TAGS_PER_CALL));
+    }
+  }
+
+  /**
+   * Whether a changed channel is governed. A failed read counts as governed: dropping the listing
+   * reads once more than needed is harmless, keeping a governed channel's old set is not.
+   */
+  async #touchesGoverned(channels: string[]): Promise<boolean> {
+    if (channels.length === 0 || !this.deps.governedChannelIds) return false;
+    try {
+      const governed = await this.deps.governedChannelIds();
+      return channels.some((id) => governed.has(id));
+    } catch (err) {
+      this.deps.log?.warn({ err, channels: channels.length }, '[catalog] product page revalidation: the governed channels could not be read');
+      return true;
     }
   }
 

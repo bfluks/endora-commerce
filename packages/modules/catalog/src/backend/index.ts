@@ -116,6 +116,7 @@ import { ProductUrlKeyReadService } from './services/url-key-resolution.service.
 import {
   PRODUCT_PAGE_CHANGE_EVENTS,
   ProductPageRevalidation,
+  governedChannelIdsSource,
   productPageChangeHandler,
 } from './services/product-page-revalidation.js';
 import { UrlKeyService } from './services/url-key.service.js';
@@ -755,6 +756,12 @@ export function registerModule(ctx: ModuleContext): void {
               ]);
               return [...products.map((p) => p.slug), ...keys.map((k) => k.key), ...redirects.map((r) => r.key)];
             },
+            // Spec 193 (FR-059, FR-061) — a membership change on a governed channel also drops the
+            // listing and search reads; with `product_visibility_rules` off nothing is governed (FR-073).
+            governedChannelIds: governedChannelIdsSource({
+              isPresent: () => effectiveState.isPresent('product_visibility_rules'),
+              port: () => productRuleGovernance,
+            }),
             log: { warn: (obj, msg) => ctx.log.warn(obj as object, msg) },
           }),
       )
@@ -1581,6 +1588,10 @@ export function registerModule(ctx: ModuleContext): void {
    * product switched off went on showing. Coalesced and best-effort
    * (`ProductPageRevalidation`); `ctx.subscribe` stops it with the module.
    *
+   * Spec 193 (owner ruling 2026-11-30, FR-059, FR-061) — a membership change on a
+   * channel a website rule governs also drops the listing and search reads
+   * (`catalog:products`) once per batch; any other channel keeps their 60 s window.
+   *
    * Feature 172 (FR-035) — a saved content attribute value announces
    * `product.content.updated.v1`, which joins the list: the next product page
    * load shows the change, and nothing re-indexes.
@@ -1599,9 +1610,11 @@ export function registerModule(ctx: ModuleContext): void {
     cradle().catalogProductPageRevalidation.productRemoved(productId, formerKeys);
   });
   ctx.subscribe('sales_channels.membership_changed', (payload) => {
-    const change = payload as { entityType?: unknown; entityId?: unknown };
+    const change = payload as { entityType?: unknown; entityId?: unknown; channelId?: unknown };
     if (change.entityType === 'product' && typeof change.entityId === 'string') {
-      cradle().catalogProductPageRevalidation.productChanged(change.entityId);
+      const revalidation = cradle().catalogProductPageRevalidation;
+      if (typeof change.channelId === 'string') revalidation.membershipChanged(change.entityId, change.channelId);
+      else revalidation.productChanged(change.entityId);
     }
   });
 

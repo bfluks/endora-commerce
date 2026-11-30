@@ -623,3 +623,27 @@ FR-030 / FR-094). They list nothing the caller did not name, so they reveal no h
 their only admin callers sit behind screens (product editor, grid picker) a restricted administrator cannot open
 for a hidden product. The write port's `booksPricingProduct` answers as the system with full counts; it has no
 consumer, and any future consumer that serves an administrator must pass the caller's scope.
+
+## R-21 Storefront listing and search cache after a governed membership change (FR-059, FR-061; owner ruling 2026-11-30)
+
+**Found (quickstart walk P10).** After the rule evicted a product, `/en/search?q=…` (a key visited
+once, earlier) still listed it on its first request, then was correct. The storefront's listing and
+search reads (`listProducts`: catalogue, category, search, home) sit in Next's Data Cache with
+`revalidate: 60` under the tag `catalog:products`, and Next serves an expired entry once while it
+revalidates, so an idle key answers its last stored list, however old, to its first visitor. No
+backend code sent that tag: spec 163 T155 left listings to their 60 s window
+(`specs/163-product-data-scopes/tasks.md`, CACHE-1). The search index itself was current (it follows
+`sales_channels.membership_changed`); the product page and type-ahead were already correct. Website
+rule writes go through the kernel membership port with the governor token and announce
+`sales_channels.membership_changed` after commit, exactly as a manual change does.
+
+**Decision (owner, 2026-11-30): invalidate on governed changes.** `catalog`'s
+`ProductPageRevalidation` takes each `sales_channels.membership_changed` with its channel; when a
+batch carries a change on a channel a website rule governs (`productRuleGovernancePort.governedChannels`,
+read once per batch behind `catalog`'s presence probe of `product_visibility_rules`), it also drops
+`CATALOG_PRODUCT_STOREFRONT_CACHE_TAGS.listings` (`catalog:products`) once. So the storefront shows a
+governed channel's admitted set from the next request on every surface FR-059 names (listings,
+search, type-ahead, URL), and FR-061's 5-minute bound holds for the storefront too. A failed read
+of the governed channels drops the tag (over-invalidating is harmless). A channel no rule governs
+keeps spec 163's 60 s window. Module off: nothing is governed and the port is not asked (FR-073).
+Tests: `packages/modules/catalog/src/backend/services/product-page-revalidation.test.ts`.
