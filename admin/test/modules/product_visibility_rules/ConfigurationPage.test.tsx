@@ -703,6 +703,24 @@ describe('ConfigurationPage (T071)', () => {
       const channel = within(dialog).getByLabelText(k('config.designations.field.channel'), { exact: false });
       expect(channel).toBeDisabled();
       expect(within(dialog).getByText(k('config.channelChoiceDenied'))).toBeInTheDocument();
+      // A book on several channels: nothing is chosen for the operator, and the save says so.
+      const book = await within(dialog).findByLabelText(k('config.designations.field.book'), { exact: false });
+      await waitFor(() => expect(within(book).getAllByRole('option').filter((o) => (o as HTMLOptionElement).value !== '')).toHaveLength(2));
+      fireEvent.change(book, { target: { value: BOOK_B2 } });
+      expect(channel).toHaveValue('');
+      fireEvent.click(within(dialog).getByRole('button', { name: k('config.designations.save') }));
+      expect(await within(dialog).findByText(k('config.designations.error.channelRequired'))).toBeInTheDocument();
+      expect(state.calls.some((c) => c.method === 'PUT')).toBe(false);
+      // A book on exactly one channel leaves nothing to choose: it is designated without a name shown.
+      fireEvent.change(book, { target: { value: BOOK_B } });
+      expect(channel).toHaveValue(CHANNEL_X);
+      expect(within(channel).getByRole('option', { name: k('config.channelHidden') })).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole('button', { name: k('config.designations.save') }));
+      await waitFor(() =>
+        expect(state.calls).toContainEqual(
+          expect.objectContaining({ method: 'PUT', url: '/api/v1/admin/product-visibility/designations/EUR', body: { priceListId: BOOK_B, salesChannelId: CHANNEL_X } }),
+        ),
+      );
     });
   });
 

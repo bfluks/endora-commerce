@@ -358,7 +358,10 @@ function DesignationDialog({ currency, channels, channelsDenied, onClose, onSave
             aria-busy={books === null}
             onChange={(e): void => {
               setBookId(e.target.value);
-              setChannelId('');
+              // A book on exactly one channel leaves nothing to choose, so an operator who may not
+              // read sales channels can still designate it; several hidden names stay unchosen.
+              const onlyChannel = books?.find((b) => b.priceListId === e.target.value)?.salesChannelIds;
+              setChannelId(channelsDenied && onlyChannel?.length === 1 ? onlyChannel[0]! : '');
             }}
           >
             <option value="">{books === null ? t('config.loadingOptions') : t('config.choose')}</option>
@@ -376,7 +379,7 @@ function DesignationDialog({ currency, channels, channelsDenied, onClose, onSave
           required
         >
           {/* Without access to sales channels a choice among hidden names is no choice: the field
-              keeps the current channel and offers no other. */}
+              keeps the current channel, or the book's only one, and offers no other. */}
           <Select value={channelId} disabled={!book || channelsDenied} onChange={(e): void => setChannelId(e.target.value)}>
             <option value="">{t('config.choose')}</option>
             {channelIds.map((id) => (
