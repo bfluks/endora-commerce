@@ -71,7 +71,10 @@ describe('catalog status writers — hook data (spec 193, T049)', () => {
     const id = await product('inactive');
     await system(() => service.updateProductAudited(id, { status: 'active' } as never));
     expect(recorder.calls.at(-1)!.action).toBe('product.update');
-    expect(last()).toEqual({
+    // `product.update` is also `PRODUCT_HOOKABLE_ACTIONS.update` (`specs/193-admin-form-extensions/`):
+    // its own data (`product`, `changedFields`) stays, with `products` beside it.
+    expect(last()).toMatchObject({ product: { id, status: 'active' }, changedFields: ['status'] });
+    expect({ products: last().products }).toEqual({
       products: [
         {
           productId: id,

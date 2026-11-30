@@ -346,7 +346,7 @@ describe('CatalogBulkUpdateService — a product hidden from the scope is re-che
           return id === P2;
         },
         completenessMode: async () => undefined,
-        updateProductAudited: async (id: string) => {
+        updateProductForBulkEdit: async (id: string) => {
           written.push(id);
           return {};
         },
