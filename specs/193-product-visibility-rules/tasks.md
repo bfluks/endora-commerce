@@ -63,6 +63,10 @@ Abbreviations: `PVR/` = `packages/modules/product_visibility_rules/src/`, `CAT/`
   *Build note (Phase 1)*: the `price-lists.ts` half and the spellings (`PRODUCT_VISIBILITY_ERROR_CODES`)
   landed in Phase 1; each code joins `ERROR_CODES`, the manifest and the minted-codes ledger with its
   first raise site (repo convention), and `CHANNEL_MEMBERSHIP_GOVERNED` with the kernel governor (T063).
+  *Status (Phase 10)*: nine of the ten codes are in `ERROR_CODES` (`CON/errors.ts`) with their raise
+  sites; the `price-lists.ts` half is done. **Remaining:** `PRODUCT_NOT_IN_VISIBILITY_CATEGORY` joins
+  `ERROR_CODES`, `PVR/manifest.ts` `errorCodes` and the minted-codes ledger with its first raise site,
+  the order / quote line checks (T081, T084 — gated Phase 9a). Left unticked until then.
 - [x] T005 Migration 1 (configuration): `pnpm --filter backend run migration:new -- --module product_visibility_rules --name visibility_configuration`
   — `visibility_categories`, `visibility_category_conditions`, `visibility_role_mappings`,
   `catalogue_price_designations`, `product_rules`, `website_rule_attachments` (data-model.md §1;
@@ -326,7 +330,7 @@ Stream A owns `packages/modules/catalog/**` and `PL/backend/services/price-book-
   `adminProductVisibilityPort`, no per-row port call). Merge, upsert by id and explicit `delete` stay
   unrestricted (FR-038).
   *Build note*: `PriceBookProductVisibility.hiddenRowIds` is one `filterVisible` call for a set of stored rows (a row is hidden when its product is not visible or its variant does not qualify; a row naming no product is visible; a deleted target reads as hidden, as in T042). The export drops hidden rows before labels, search and count. `writeRows` takes the product scope from `productScopeOf(request)` (not `currentPriceBookScope()`, which is the book scope) and hands `planBatch` the hidden ids in both modes: a `replace` keeps them (they stay in `final`, so the row limit and overlap checks see the real book) and leaves them out of `removed`; an overlap with a hidden row is refused without `rowId` and without its id in the message (FR-082). Tests: `BT/integration/price_lists/book-export-visibility.test.ts`, `PL/backend/services/price-book-batch.test.ts`.
-  *Leftover*: the book header's `rowCount` (`GET /price-books/:id`, list) still counts every row, so it minus the export's count reveals how many rows are hidden; not in FR-094's text (export and dry-run), flagged for the owner.
+  *Leftover* (**resolved**): the book header's `rowCount` (`GET /price-books/:id`, list) counted every row, so it minus the export's count revealed how many rows are hidden. Resolved by checkpoint 1 fix round F1-1 and FR-094's amendment (owner ruling 2026-11-26): `rowCount`, `tierStarts` and a price-history entry's `lineCount` are recounted over the rows a narrowed admin can list.
 
 **Verification (5a)**: `pnpm --filter backend exec vitest run test/contract/catalog/visibility-route-inventory.test.ts test/integration/catalog/visibility-list.test.ts test/integration/catalog/bulk-operations-visibility.test.ts test/integration/price_lists/book-lines-visibility.test.ts test/contract/catalog/admin-list-routes.test.ts test/contract/catalog/products-resolve-ids.test.ts test/contract/catalog/products-admin-list-filters.test.ts test/contract/catalog/admin-product-variants-read.test.ts test/contract/catalog/admin-variants.test.ts`;
 `pnpm --filter @endora-commerce/mod-catalog exec vitest run src/backend/admin-search-provider.test.ts src/backend/services/admin-scope-required.test.ts`;
@@ -861,7 +865,7 @@ Same reviewers (security-engineer re-reviews against TM-15 and the rule-excluded
 
 ## Phase 10 — Documentation, release intent, final verification
 
-- [ ] T094 [P] Module documentation en + pl (`PVR`'s package-root `docs/`, `module-documentation.md`):
+- [x] T094 [P] Module documentation en + pl (`PVR`'s package-root `docs/`, `module-documentation.md`):
   configuration, timing table (plan.md), off-state warning and "default off at upgrade: no restriction
   until enabled" (TM-13, also in the release note), connector note (R-10), accepted oracles (TM-15:
   SKU / URL-key "already taken", line refusal code, own category name), **"a `*` role is not a
@@ -870,9 +874,20 @@ Same reviewers (security-engineer re-reviews against TM-15 and the rule-excluded
   (narrowed / refused / accepted, with reasons — the signed-off OQ-H table plus the TM-6 aggregates),
   the timing bounds of FR-060 / FR-062, "configure right after the first enable" (FR-077, I-3), and
   the FR-076 release note ("ships off; nothing changes until an operator turns it on").
-- [ ] T095 [P] `docs/docs/architecture/` note on the membership governor (kernel) en + pl.
-- [ ] T096 Changesets for every touched package (`release-intent.md`); contract-surface entries for the
+  *Done*: `packages/modules/product_visibility_rules/docs/product-visibility-rules.md` + pl, and the release
+  note as a section of `docs/docs/upgrading-an-instance.md` (`#product-visibility-rules`) + pl. The gated
+  parts (line refusal code, the order / quote line row of the timing table) are not documented as shipped:
+  the page says order and quote lines are not checked in this release; add them with Phase 9a.
+- [x] T095 [P] `docs/docs/architecture/` note on the membership governor (kernel) en + pl.
+  *Done*: `docs/docs/architecture/channel-membership-governors.md` + pl, in the Architecture sidebar.
+- [x] T096 Changesets for every touched package (`release-intent.md`); contract-surface entries for the
   new ports and the kernel options (`contract-surface.md`).
+  *Done*: the branch's changesets already named every touched package (`check:release-intent --since`
+  the merge base: 0 violations); added `193-product-visibility-docs.md` and `193-contract-surface-entries.md`.
+  Contract-surface entries are derived from markers, not listed: the three ports carry `Container name:`
+  and `CATALOG_HOOKABLE_ACTIONS` are `HookableActionRef`s (`check:port-shape` 0 violations). The kernel
+  options are on `@endora-commerce/platform/kernel`, a platform barrel, which the convention keeps off the
+  contract surface — nothing to add there.
 - [x] T097 Regenerate and verify generated artefacts (`composer:generate`, `manifests:generate`,
   lockfile); grep `backend/test/**` for anything derived from moved/added paths (AGENTS.md traps).
 - [ ] T098 Perf: run T035 bench end to end; record restricted vs unrestricted p95 and rebuild times in
