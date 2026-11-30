@@ -308,8 +308,14 @@ export class CatalogBulkUpdateService {
     // refused before anything of this product is written (the item Command below included).
     const fields = req.fields;
     if (fields.scopedStatus) {
-      const governed = await this.governedScopedReactivation(em, product, fields.scopedStatus);
-      if (governed) return this.governedReactivationOutcome(productId, governed);
+      // Per product, like every other step: a governor that cannot answer fails this product
+      // (closed — nothing of it is written), never the whole inline request or queued run.
+      try {
+        const governed = await this.governedScopedReactivation(em, product, fields.scopedStatus);
+        if (governed) return this.governedReactivationOutcome(productId, governed);
+      } catch (err) {
+        return this.classifyPerProductError(productId, err);
+      }
     }
 
     // Partition attributeValues into those allowed for the product's set

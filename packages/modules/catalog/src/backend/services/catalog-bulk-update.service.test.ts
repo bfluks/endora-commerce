@@ -375,6 +375,8 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
     archived?: Record<string, boolean>;
     governing?: boolean;
     membership?: boolean;
+    /** The governor cannot answer (`isGoverned` throws). */
+    governorFails?: boolean;
   } = {}) {
     const stored = { [P1]: 'inactive', [P2]: 'inactive', ...options.stored } as Record<string, 'active' | 'inactive'>;
     const commandEm = { name: 'command' } as unknown as EntityManager;
@@ -409,6 +411,7 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
       listChannelsForEntity: async (_type: string, id: string) => [{ id: id === P1 ? G : F }],
       isGoverned: async (_type: string, channelId: string, opts?: { em?: unknown }) => {
         governedAsked.push({ channelId, em: opts?.em });
+        if (options.governorFails) throw new Error('governor unavailable');
         return options.governing !== false && channelId === G ? { ruleLabel: RULE } : null;
       },
     };
@@ -511,5 +514,20 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
     });
     expect(result.results[0]).toMatchObject({ status: 'succeeded' });
     expect(scoped).toEqual([productId]);
+  });
+
+  it('a governor that cannot answer fails that product (closed, nothing written) and the run goes on', async () => {
+    const { svc, scoped, written } = rig({ cells: { [P1]: 'inactive' }, governorFails: true });
+    const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, {
+      productIds: [P1, P2],
+      fields: { visibility: 'public', scopedStatus: { channelId: G, languageCode: null, value: 'active' } },
+    });
+    // The global path's answer for the same failure (`classifyPerProductError`).
+    expect(result.results[0]).toEqual({ productId: P1, status: 'failed', reason: 'validation_failed', details: { message: 'governor unavailable' } });
+    // P2 is not on G, so its governance is not asked: it is written.
+    expect(result.results[1]).toMatchObject({ productId: P2, status: 'succeeded' });
+    expect(written).toEqual([P2]);
+    expect(scoped).toEqual([P2]);
+    expect(result.summary).toEqual({ succeeded: 1, skipped: 0, failed: 1, total: 2 });
   });
 });
