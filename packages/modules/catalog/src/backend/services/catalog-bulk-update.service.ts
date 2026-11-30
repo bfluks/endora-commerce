@@ -15,6 +15,7 @@ import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kerne
 import type { CatalogAdminService} from './catalog-admin.service.js';
 import { type AdminAuditContext } from './catalog-admin.service.js';
 import { Product } from '../entities/product.entity.js';
+import { ProductChannelScope } from '../entities/product-channel-scope.entity.js';
 import type { AdminProductReadScope } from './admin-product-visibility.js';
 import type { ScopeWriteOptions } from './product-scopes.service.js';
 
@@ -33,6 +34,12 @@ import type { ScopeWriteOptions } from './product-scopes.service.js';
  *    `specs/193-admin-form-extensions/` D-300.8; issue #241), or the Archive /
  *    Restore Command for `fields.archived` (feature 163) — its own audit entry,
  *    none when it changed nothing.
+ *  - Never switches on a product that is on a governed sales channel
+ *    (`specs/193-product-visibility-rules/` FR-059, owner 2026-11-30): its write is not hookable,
+ *    so the website rule could not take the product off the channel until it re-admits it. Such a
+ *    product fails as `governed_reactivation`; the operator changes its status in the product
+ *    editor, whose write the rule does see. Governed is the kernel's answer, "nothing" while the
+ *    governing module is off (FR-073).
  */
 
 export interface BulkUpdateOutcome {
@@ -45,7 +52,8 @@ export interface BulkUpdateOutcome {
     | 'concurrent_modification'
     | 'product_not_found'
     | 'scope_invalid'
-    | 'completeness_gate';
+    | 'completeness_gate'
+    | 'governed_reactivation';
   details?: { code?: string; message?: string; attribute?: string };
   changedFields?: string[];
 }
@@ -93,6 +101,14 @@ export interface BulkScopedStatusWriter {
     request: PatchProductScopesRequest,
     options?: ScopeWriteOptions,
   ): Promise<{ changedFields: string[]; warnings: ScopeWarning[] }>;
+}
+
+/** The developer message of `PRODUCT_REACTIVATION_GOVERNED`; the admin shows its own translated reason. */
+function governedReactivationMessage(rule: string): string {
+  return (
+    `This product is on a sales channel whose products follow the rule "${rule}", so a bulk edit cannot switch it on. ` +
+    'Change its status in the product editor.'
+  );
 }
 
 const MAX_BATCH_SIZE = 200;
@@ -288,9 +304,16 @@ export class CatalogBulkUpdateService {
       }
     }
 
+    // Spec 193 (FR-059, OQ-F) — a channel status to active on a governed channel the product is on,
+    // refused before anything of this product is written (the item Command below included).
+    const fields = req.fields;
+    if (fields.scopedStatus) {
+      const governed = await this.governedScopedReactivation(em, product, fields.scopedStatus);
+      if (governed) return this.governedReactivationOutcome(productId, governed);
+    }
+
     // Partition attributeValues into those allowed for the product's set
     // and those that must be skipped. Build the partial UpdateProductRequest.
-    const fields = req.fields;
     const partial: Record<string, unknown> = {};
     let touchedAny = false;
     let attributeSkipReason: { attribute: string } | null = null;
@@ -384,7 +407,12 @@ export class CatalogBulkUpdateService {
         await this.catalogAdmin.updateProductForBulkEdit(
           productId,
           partial as unknown as Parameters<CatalogAdminService['updateProductForBulkEdit']>[1],
-          { completeness, warnings },
+          {
+            completeness,
+            warnings,
+            // Spec 193 (FR-059) — asked inside the item Command when it switches the product on.
+            beforeReactivation: (txEm) => this.refuseGovernedReactivation(txEm, productId),
+          },
         );
         // The service tracks changedFields internally; from the caller's
         // perspective we report the set of fields we *attempted* to write
@@ -494,6 +522,9 @@ export class CatalogBulkUpdateService {
     // here rather than at the two call sites so a third one inherits it.
     rethrowIfModuleDisabled(err);
     if (err instanceof HttpError) {
+      if (err.code === ERROR_CODES.PRODUCT_REACTIVATION_GOVERNED) {
+        return { productId, status: 'failed', reason: 'governed_reactivation', details: { code: err.code, message: err.message } };
+      }
       if (err.code === ERROR_CODES.PRODUCT_NOT_FOUND) {
         return { productId, status: 'skipped', reason: 'product_not_found' };
       }
@@ -579,6 +610,64 @@ export class CatalogBulkUpdateService {
         { channelId, rule: governed.ruleLabel },
       );
     }
+  }
+
+  /**
+   * Spec 193 (FR-059, owner 2026-11-30) — the governed sales channel `productId` is on, if any:
+   * a channel the product belongs to whose membership a governor (the website rule) decides. `null`
+   * without a membership port, and on every channel while the governing module is off (FR-073).
+   */
+  private async governedMemberChannel(
+    productId: string,
+    options: { em?: EntityManager; channelId?: string } = {},
+  ): Promise<{ channelId: string; rule: string } | null> {
+    if (!this.salesChannelMembership) return null;
+    const channels = await this.salesChannelMembership.listChannelsForEntity('product', productId);
+    for (const channel of channels) {
+      if (options.channelId !== undefined && channel.id !== options.channelId) continue;
+      const governed = await this.salesChannelMembership.isGoverned(
+        'product',
+        channel.id,
+        options.em ? { em: options.em } : {},
+      );
+      if (governed) return { channelId: channel.id, rule: governed.ruleLabel };
+    }
+    return null;
+  }
+
+  /** The item Command's `beforeReactivation`: refuses the write while the product is on a governed channel. */
+  private async refuseGovernedReactivation(em: EntityManager, productId: string): Promise<void> {
+    const governed = await this.governedMemberChannel(productId, { em });
+    if (!governed) return;
+    throw new HttpError(409, ERROR_CODES.PRODUCT_REACTIVATION_GOVERNED, governedReactivationMessage(governed.rule), governed);
+  }
+
+  /**
+   * A bulk channel status that switches the product on at a governed channel it is on (OQ-F): the
+   * channel row only (a language status never counts, H2 A), moving from not active to active —
+   * `inherit` resolves to the global status. A product not on the channel is not refused: its
+   * value is stored pending admission (FR-093).
+   */
+  private async governedScopedReactivation(
+    em: EntityManager,
+    product: Product,
+    field: BulkScopedStatus,
+  ): Promise<{ channelId: string; rule: string } | null> {
+    if (field.languageCode !== null || field.value === 'inactive') return null;
+    const after = field.value === 'inherit' ? product.status : field.value;
+    if (after !== 'active') return null;
+    const cell = await em.findOne(ProductChannelScope, { productId: product.id, salesChannelId: field.channelId });
+    if ((cell?.status ?? product.status) === 'active') return null;
+    return this.governedMemberChannel(product.id, { channelId: field.channelId });
+  }
+
+  private governedReactivationOutcome(productId: string, governed: { rule: string }): BulkUpdateOutcome {
+    return {
+      productId,
+      status: 'failed',
+      reason: 'governed_reactivation',
+      details: { code: ERROR_CODES.PRODUCT_REACTIVATION_GOVERNED, message: governedReactivationMessage(governed.rule) },
+    };
   }
 
   private async applySalesChannels(

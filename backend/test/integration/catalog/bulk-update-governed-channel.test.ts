@@ -18,6 +18,8 @@ import {
  * product named — FR-082), and each membership write passes `onGoverned: 'refuse'`, so a replace
  * that would take a product off a governed channel fails that product and leaves it there. With
  * `product_visibility_rules` off nothing is governed and the edit behaves as before (FR-073).
+ * A status to active of a product on a governed channel fails that product (FR-059, owner
+ * 2026-11-30): `product.bulk_update.item` is not hookable, so the website rule could not act on it.
  */
 describe('bulk update × governed sales channel (spec 193, T067)', () => {
   let h: BackendServerHandle;
@@ -31,6 +33,8 @@ describe('bulk update × governed sales channel (spec 193, T067)', () => {
       cookies: { b2b_session: 'stub-admin-session' },
       payload: { productIds, fields },
     });
+  const statusOf = async (id: string) =>
+    (await h.orm.em.fork().getConnection().execute<Array<{ status: string }>>(`select "status" from "products" where "id" = ?`, [id]))[0]!.status;
   const operations = async () =>
     (await h.orm.em.fork().getConnection().execute<Array<{ n: number }>>(`select count(*)::int as n from "catalog_bulk_operations"`))[0]!.n;
 
@@ -94,4 +98,34 @@ describe('bulk update × governed sales channel (spec 193, T067)', () => {
     });
     expect(await isMember(h, governed, product)).toBe(true);
   });
+
+  it('a status to active of a product on a governed channel fails that product as governed_reactivation; the rest proceed (FR-059)', async () => {
+    const member = await createProduct(h, { color: 'red' }, { status: 'inactive' });
+    await bridgeProduct(h, governed, member);
+    const other = await createProduct(h, { color: 'red' }, { status: 'inactive' });
+    await bridgeProduct(h, free, other);
+    const res = await bulk([member, other], { status: 'active' });
+    expect(res.statusCode, res.body).toBe(200);
+    const data = (res.json() as { data: { summary: Record<string, number>; results: Array<Record<string, unknown>> } }).data;
+    expect(data.summary).toMatchObject({ succeeded: 1, failed: 1 });
+    const refused = data.results.find((r) => r.productId === member) as { details: { code: string; message: string } };
+    expect(refused).toMatchObject({ status: 'failed', reason: 'governed_reactivation' });
+    expect(refused.details).toEqual({ code: 'PRODUCT_REACTIVATION_GOVERNED', message: expect.stringContaining('product editor') });
+    expect(await statusOf(member)).toBe('inactive');
+    expect(await statusOf(other)).toBe('active');
+  });
+
+  it.each(['deactivated', 'platform-unavailable'] as const)(
+    'while %s: nothing is governed and a status to active of a governed-channel member applies (FR-073)',
+    async (axis) => {
+      const member = await createProduct(h, { color: 'red' }, { status: 'inactive' });
+      await bridgeProduct(h, governed, member);
+      await withModuleOff('product_visibility_rules', axis, async () => {
+        const res = await bulk([member], { status: 'active' });
+        expect(res.statusCode, res.body).toBe(200);
+        expect((res.json() as { data: { summary: { succeeded: number } } }).data.summary.succeeded).toBe(1);
+      });
+      expect(await statusOf(member)).toBe('active');
+    },
+  );
 });

@@ -7,10 +7,14 @@
 // act in the same transaction when a product becomes active again — the website rule's admission
 // (`product_visibility_rules`) — registers a `beforeCommit` hook on these refs.
 //
-// `product.bulk_update` is not a Command of its own: every product of a bulk edit runs one of
-// the Commands below (`product.update`, `product.restore`, `product.scopes.update`), so a hook
-// on those sees every bulk write. `product.scoped_values.copy_to_channels` copies text fields
-// only and never a status, so it is not declared.
+// A bulk edit is not hookable (`specs/193-admin-form-extensions/` D-300.8, FR-113): each
+// product's field write runs as `product.bulk_update.item`, which is never declared, so a hook
+// here does not see a bulk status change (its undo, `product.bulk_update.undo`, is declared). A
+// bulk archive / restore and a bulk channel status run `product.restore` / `product.scopes.update`
+// below. `catalog` therefore refuses, per product, a bulk edit that would switch on a product on
+// a governed sales channel (`PRODUCT_REACTIVATION_GOVERNED`, spec 193 FR-059).
+// `product.bulk_update` is an audit summary row, not a Command. `product.scoped_values.copy_to_channels`
+// copies text fields only and never a status, so it is not declared.
 //
 // The data is ids, status codes and booleans — never a name or a value a person typed. The
 // action strings, object types and data shape are a public contract: changing one is a

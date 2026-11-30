@@ -9,24 +9,41 @@ import { manifest } from '../manifest.js';
  * Spec 193 T049 (research R-11, H1) — every catalog Command that can move a product's status (its
  * global status, its archive flag, or a channel-scoped status cell) is declared hookable, so the
  * website rule's admission can act in the same transaction; and each of them supplies its hook
- * data through `withProductStatusHookData`.
+ * data through `withProductStatusHookData`. The one exception is a status writer that must never
+ * be hookable (`specs/193-admin-form-extensions/` FR-113): it is listed in
+ * {@link UNHOOKED_STATUS_WRITERS} with what keeps the website rule's invariant on it instead.
  *
  * The population is every action string a catalog Command writes as a literal (`action: '…'`, a
- * ternary of two literals included). Each one is classified here, both ways: a new action that is
- * not classified fails, and so does a classification whose action is gone. Actions built from a
- * parameter (the link, gallery, grouped, bundle, packaging-unit and attachment helpers) are not
- * seen by this scan; none of them writes a product's status.
+ * ternary of two literals included), and every action named by a constant (`export const
+ * …_ACTION = '…'`) in the files that use that constant. Each one is classified here, both ways: a
+ * new action that is not classified fails, and so does a classification whose action is gone.
+ * Actions built from a parameter (the link, gallery, grouped, bundle, packaging-unit and
+ * attachment helpers) are not seen by this scan; none of them writes a product's status.
  */
 const SRC = fileURLToPath(new URL('..', import.meta.url));
 
 const HOOKED = new Set(Object.values(CATALOG_HOOKABLE_ACTIONS).map((ref) => ref.action));
+
+/**
+ * Status writers that are deliberately not hookable, and what binds them instead. Spec 193 FR-059
+ * forbids any window in which a reactivated product sits on a governed channel unadmitted, so
+ * such a writer must refuse the reactivation itself.
+ */
+const UNHOOKED_STATUS_WRITERS: Record<string, string> = {
+  'product.bulk_update.item':
+    'each product write of a bulk edit, inline and queued (D-300.8, FR-113: never hookable, so the website ' +
+    'rule cannot act on it). Covered by the refusal: a write switching on a product that is on a governed ' +
+    'channel fails that product as PRODUCT_REACTIVATION_GOVERNED (spec 193 FR-059, owner 2026-11-30)',
+};
 
 /** Actions that write no global status, archive flag or channel-scoped status cell — and why. */
 const NOT_STATUS_WRITERS: Record<string, string> = {
   'product.create': 'a new product; the kernel governor keeps it off governed channels (R-10), nothing to reactivate',
   'product.archive': 'archives: a product leaves, never becomes active',
   'product.delete': 'deletes: a product leaves, never becomes active',
-  'product.bulk_update': 'an audit summary only; each product runs product.update / product.restore / product.scopes.update',
+  'product.bulk_update':
+    'an audit summary only; each product runs product.bulk_update.item (not hookable, UNHOOKED_STATUS_WRITERS), ' +
+    'product.archive / product.restore, or product.scopes.update',
   'product.scoped_values.copy_to_channels': 'copies text fields only (copyable), never a status — research R-11',
   'product.media.update': 'gallery and media',
   'product.content.update': 'content blocks',
@@ -72,17 +89,36 @@ function sources(dir: string): string[] {
   });
 }
 
-/** Every literal action, and the files it is written in. */
+/** Every `export const …_ACTION = '…'`: the constant's name and the action it names. */
+function actionConstants(files: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const re = /export\s+const\s+([A-Z][A-Z0-9_]*_ACTION)\s*=\s*'([a-z_.]+)'/g;
+  for (const file of files) {
+    for (const match of readFileSync(file, 'utf8').matchAll(re)) out.set(match[1]!, match[2]!);
+  }
+  return out;
+}
+
+/**
+ * Every action a catalog Command writes, and the files it is written in: the literal ones, and
+ * the ones named by a constant — in each file that uses the constant outside an import.
+ */
 function literalActions(): Map<string, string[]> {
   const out = new Map<string, string[]>();
+  const add = (action: string, file: string) => out.set(action, [...(out.get(action) ?? []), relative(SRC, file)]);
   const re = /action:\s*(?:[A-Za-z_.]+\s*\?\s*)?'([a-z_.]+)'(?:\s*:\s*'([a-z_.]+)')?/g;
-  for (const file of sources(SRC)) {
+  const files = sources(SRC);
+  const constants = actionConstants(files);
+  for (const file of files) {
     const text = readFileSync(file, 'utf8');
     for (const match of text.matchAll(re)) {
       for (const action of [match[1], match[2]]) {
-        if (!action) continue;
-        out.set(action, [...(out.get(action) ?? []), relative(SRC, file)]);
+        if (action) add(action, file);
       }
+    }
+    const code = text.replace(/^import[^;]*;/gms, '').replace(/export\s+const\s+[A-Z][A-Z0-9_]*_ACTION\s*=/g, '');
+    for (const [name, action] of constants) {
+      if (new RegExp(`\\b${name}\\b`).test(code)) add(action, file);
     }
   }
   return out;
@@ -99,10 +135,32 @@ describe('catalog status writers are hookable (spec 193, T049)', () => {
   it('every literal action is classified, and every classification is still written', () => {
     const actions = literalActions();
     expect(actions.size).toBeGreaterThan(20);
-    const unclassified = [...actions.keys()].filter((a) => !HOOKED.has(a) && !(a in NOT_STATUS_WRITERS)).sort();
-    expect(unclassified, 'classify each: hookable (CATALOG_HOOKABLE_ACTIONS) or NOT_STATUS_WRITERS with a reason').toEqual([]);
-    const stale = [...HOOKED, ...Object.keys(NOT_STATUS_WRITERS)].filter((a) => !actions.has(a)).sort();
+    const unclassified = [...actions.keys()]
+      .filter((a) => !HOOKED.has(a) && !(a in NOT_STATUS_WRITERS) && !(a in UNHOOKED_STATUS_WRITERS))
+      .sort();
+    expect(
+      unclassified,
+      'classify each: hookable (CATALOG_HOOKABLE_ACTIONS), UNHOOKED_STATUS_WRITERS or NOT_STATUS_WRITERS, with a reason',
+    ).toEqual([]);
+    const stale = [...HOOKED, ...Object.keys(NOT_STATUS_WRITERS), ...Object.keys(UNHOOKED_STATUS_WRITERS)]
+      .filter((a) => !actions.has(a))
+      .sort();
     expect(stale, 'a classification whose action is no longer written').toEqual([]);
+  });
+
+  it('the constant-named bulk item action is seen by the scan, and no unhooked status writer is hookable', () => {
+    const actions = literalActions();
+    expect(actions.get('product.bulk_update.item')).toContain(join('backend', 'services', 'catalog-admin.service.ts'));
+    for (const action of Object.keys(UNHOOKED_STATUS_WRITERS)) {
+      expect(HOOKED.has(action), action).toBe(false);
+      expect(action in NOT_STATUS_WRITERS, action).toBe(false);
+    }
+  });
+
+  it('the bulk item write is covered by the governed-reactivation refusal (spec 193 FR-059)', () => {
+    const bulk = readFileSync(join(SRC, 'backend', 'services', 'catalog-bulk-update.service.ts'), 'utf8');
+    expect(bulk).toContain('ERROR_CODES.PRODUCT_REACTIVATION_GOVERNED');
+    expect(bulk).toContain('beforeReactivation');
   });
 
   it('every hooked action supplies its hook data through withProductStatusHookData', () => {

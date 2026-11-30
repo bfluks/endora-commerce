@@ -1528,6 +1528,16 @@ export const MINTED_ERROR_CODES: MintedErrorCodes = {
       'service before the attach / change Command. `VERSION_CONFLICT` is not reused: the remedy is a new ' +
       'preview, not a re-read.',
   },
+  PRODUCT_REACTIVATION_GOVERNED: {
+    to: 'catalog',
+    reason:
+      'Minted by `specs/193-product-visibility-rules/` (FR-059, owner decision 2026-11-30) for one product of a ' +
+      'bulk edit that would switch it on (global status inactive \u2192 active, or its channel status on a ' +
+      'governed channel) while it is on a sales channel a website rule governs. The bulk item write ' +
+      '(`product.bulk_update.item`) is not hookable, so the rule cannot act on it; the product fails ' +
+      'per item and the operator uses the product editor. Raised by `catalog`\'s bulk update; ' +
+      '`CHANNEL_MEMBERSHIP_GOVERNED` (the kernel\'s) is not reused: that one refuses a membership write.',
+  },
   CHANNEL_ALREADY_GOVERNED: {
     to: 'product_visibility_rules',
     reason:

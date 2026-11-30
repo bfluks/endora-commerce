@@ -999,6 +999,14 @@ export const ERROR_CODES = {
 
   // Catalog (feature 022 — Products Bulk Edit)
   BULK_TOO_LARGE: 'BULK_TOO_LARGE',
+  /**
+   * Spec 193 (`specs/193-product-visibility-rules/` FR-059, FR-092) — one product of a bulk edit
+   * refused (a per-product `failed`, reason `governed_reactivation`): the edit would switch it on
+   * (global status inactive → active, or the channel status on a governed channel) while it is on
+   * a sales channel a website rule governs. `details` carry `channelId` and the rule label as
+   * `rule`. The operator changes the status in the product editor instead.
+   */
+  PRODUCT_REACTIVATION_GOVERNED: 'PRODUCT_REACTIVATION_GOVERNED',
   // Issue #501 — why an undo of a bulk operation is refused (409), one code per
   // reason: still in flight, already undone, or nothing it can restore.
   BULK_OPERATION_RUNNING: 'BULK_OPERATION_RUNNING',

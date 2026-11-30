@@ -126,12 +126,39 @@ describe('website-rule admission and reactivation (spec 193, T068)', () => {
       await evicted(id);
     });
 
-    it('a bulk update to active removes it and marks', async () => {
+    it('a bulk update to active refuses a governed-channel member, and updates the other product of the batch (owner 2026-11-30)', async () => {
       const id = await product();
       await admitted(id);
       await fx.sql(`update products set status = 'inactive' where id = ?`, [id]);
-      await ok(await api('POST', '/bulk-update', { productIds: [id], fields: { status: 'active' } }));
-      await evicted(id);
+      // Not on the governed channel: the rule does not admit a blue product.
+      const other = await fx.product({ attributeValues: { [colour]: 'blue' } });
+      await fx.sql(`update products set status = 'inactive' where id = ?`, [other]);
+      const res = await api('POST', '/bulk-update', { productIds: [id, other], fields: { status: 'active', returnable: true } });
+      await ok(res);
+      const data = (res.json() as { data: { summary: Record<string, number>; results: Array<Record<string, unknown>> } }).data;
+      expect(data.summary).toMatchObject({ succeeded: 1, failed: 1, total: 2 });
+      expect(data.results.find((r) => r.productId === id)).toMatchObject({
+        status: 'failed',
+        reason: 'governed_reactivation',
+        details: { code: 'PRODUCT_REACTIVATION_GOVERNED' },
+      });
+      // The refused product wrote nothing: still inactive, not returnable, still a member, ledger unchanged.
+      const [row] = await fx.sql<{ status: string; returnable: boolean }>(`select status, returnable from products where id = ?`, [id]);
+      expect(row).toEqual({ status: 'inactive', returnable: false });
+      expect(await isMember(h, governed, id)).toBe(true);
+      expect(await ledger(id)).toEqual({ seen: false });
+      const [updated] = await fx.sql<{ status: string }>(`select status from products where id = ?`, [other]);
+      expect(updated!.status).toBe('active');
+    });
+
+    it('a bulk update to active of an already active member is no reactivation and is not refused', async () => {
+      const id = await product();
+      await admitted(id);
+      const res = await api('POST', '/bulk-update', { productIds: [id], fields: { status: 'active' } });
+      await ok(res);
+      expect((res.json() as { data: { summary: { succeeded: number } } }).data.summary.succeeded).toBe(1);
+      expect(await isMember(h, governed, id)).toBe(true);
+      expect(await ledger(id)).toEqual({ seen: false });
     });
 
     it('a product deactivated is never re-admitted while so (FR-079, N5)', async () => {
@@ -181,6 +208,35 @@ describe('website-rule admission and reactivation (spec 193, T068)', () => {
       expect((await write('active')).refused).toEqual([]);
       expect(await isMember(h, governed, id)).toBe(true);
       expect(await ledger(id)).toEqual({ seen: false });
+    });
+
+    it('a bulk channel status to active on the governed channel refuses a member — even the first write after admission (owner 2026-11-30)', async () => {
+      const id = await product();
+      await admitted(id);
+      await channelStatus(id, 'inactive'); // a stored inactive cell, before the bulk edit
+      await fx.sql(`update website_rule_admissions set post_admission_status_seen = false where product_id = ?`, [id]);
+      const bulkScoped = (value: 'active' | 'inactive' | 'inherit') =>
+        api('POST', '/bulk-update', { productIds: [id], fields: { scopedStatus: { channelId: governed, languageCode: null, value } } });
+      for (const value of ['active', 'inherit'] as const) {
+        const res = await bulkScoped(value); // inherit: the global status is active
+        await ok(res);
+        expect((res.json() as { data: { results: Array<Record<string, unknown>> } }).data.results[0]).toMatchObject({
+          status: 'failed',
+          reason: 'governed_reactivation',
+          details: { code: 'PRODUCT_REACTIVATION_GOVERNED' },
+        });
+      }
+      const [cell] = await fx.sql<{ status: string | null }>(
+        `select status from product_channel_scopes where product_id = ? and sales_channel_id = ?`,
+        [id, governed],
+      );
+      expect(cell!.status).toBe('inactive');
+      expect(await isMember(h, governed, id)).toBe(true);
+      expect(await ledger(id)).toEqual({ seen: false });
+      // Not to active: written as before.
+      const res = await bulkScoped('inactive');
+      await ok(res);
+      expect((res.json() as { data: { summary: { succeeded: number } } }).data.summary.succeeded).toBe(1);
     });
 
     it('a channel status to active through the connector (product.scoped_values.import) is a reactivation', async () => {

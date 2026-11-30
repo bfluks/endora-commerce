@@ -303,6 +303,14 @@ export interface ProductUpdateGate {
    * its actor from the ambient context, whose admin id is `null` for a key).
    */
   apiKeyId?: string | null | undefined;
+  /**
+   * Spec 193 (`specs/193-product-visibility-rules/` FR-059, owner 2026-11-30) — asked on the
+   * write's own em, inside its transaction, when the write switches the product on (global status
+   * inactive → active on a product neither archived nor deleted); it throws to refuse the write,
+   * which then changes nothing. Only the bulk edit passes it: `product.bulk_update.item` is not
+   * hookable (`specs/193-admin-form-extensions/` D-300.8), so the website rule cannot act on it.
+   */
+  beforeReactivation?: ((em: EntityManager) => Promise<void>) | undefined;
 }
 
 /** Issue #241 — value equality for a product field the update compares before it writes. */
@@ -936,6 +944,10 @@ export class CatalogAdminService {
     // write never sets or clears `archivedAt` — `inactive` is plain off and
     // `active` does not restore. Archiving is the Archive / Restore action.
     if (req.status !== undefined && req.status !== product.status) {
+      // Spec 193 (FR-059) — the bulk edit's refusal, before the gate and before the row changes.
+      if (req.status === 'active' && !product.archivedAt && !product.deletedAt && gate?.beforeReactivation) {
+        await gate.beforeReactivation(em);
+      }
       // Feature 163 (FR-060, US6 #3) — a change of the global switch runs the
       // completeness gate over every pair it turns on, before the row changes: in
       // `refuse` one failing pair refuses the whole write (N3). It reads status

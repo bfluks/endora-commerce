@@ -358,3 +358,158 @@ describe('CatalogBulkUpdateService — a product hidden from the scope is re-che
     expect(asked.map((a) => a.scope)).toEqual([restricted, restricted]);
   });
 });
+
+describe('CatalogBulkUpdateService — never switches on a product on a governed channel (spec 193 FR-059, owner 2026-11-30)', () => {
+  const G = '41111111-2222-4333-8444-555555555555';
+  const F = '51111111-2222-4333-8444-555555555555';
+  const RULE = 'Website rule';
+
+  /**
+   * P1 is on the governed channel G, P2 on the free channel F. `stored` is each product's global
+   * status; `cells` its stored channel status on G. `governing` = false stands for the module off:
+   * the kernel answers "not governed" (FR-073).
+   */
+  function rig(options: {
+    stored?: Record<string, 'active' | 'inactive'>;
+    cells?: Record<string, 'active' | 'inactive' | null>;
+    archived?: Record<string, boolean>;
+    governing?: boolean;
+    membership?: boolean;
+  } = {}) {
+    const stored = { [P1]: 'inactive', [P2]: 'inactive', ...options.stored } as Record<string, 'active' | 'inactive'>;
+    const commandEm = { name: 'command' } as unknown as EntityManager;
+    const em = {
+      findOne: async (entity: { name?: string }, where: Record<string, string>) =>
+        entity.name === 'ProductChannelScope'
+          ? options.cells?.[where.productId!] !== undefined
+            ? { status: options.cells[where.productId!] }
+            : null
+          : { id: where.id, attributeSetId: 'set', status: stored[where.id!], archivedAt: options.archived?.[where.id!] ? new Date() : null },
+    };
+    const written: string[] = [];
+    const scoped: string[] = [];
+    const governedAsked: Array<{ channelId: string; em: unknown }> = [];
+    const admin = {
+      hasCommandBus: () => true,
+      isProductHidden: async () => false,
+      completenessMode: async () => undefined,
+      // What `#applyProductUpdate` does with the gate: asked on the Command's em, inside the write,
+      // when the write switches the product on (catalog-admin-bulk-reactivation.test.ts).
+      updateProductForBulkEdit: async (
+        id: string,
+        req: { status?: string },
+        gate?: { beforeReactivation?: (em: EntityManager) => Promise<void> },
+      ) => {
+        if (req.status === 'active' && stored[id] === 'inactive') await gate?.beforeReactivation?.(commandEm);
+        written.push(id);
+        return {};
+      },
+    } as unknown as CatalogAdminService;
+    const membership = {
+      listChannelsForEntity: async (_type: string, id: string) => [{ id: id === P1 ? G : F }],
+      isGoverned: async (_type: string, channelId: string, opts?: { em?: unknown }) => {
+        governedAsked.push({ channelId, em: opts?.em });
+        return options.governing !== false && channelId === G ? { ruleLabel: RULE } : null;
+      },
+    };
+    const svc = new CatalogBulkUpdateService(
+      () => em as unknown as EntityManager,
+      admin,
+      options.membership === false ? undefined : (membership as never),
+      undefined,
+      {
+        writeStatus: async (productId) => {
+          scoped.push(productId);
+          return { changedFields: ['scopedStatus'], warnings: [] };
+        },
+      },
+    );
+    return { svc, written, scoped, governedAsked, commandEm };
+  }
+
+  const refused = (productId: string) => ({
+    productId,
+    status: 'failed',
+    reason: 'governed_reactivation',
+    details: { code: ERROR_CODES.PRODUCT_REACTIVATION_GOVERNED, message: expect.stringContaining('product editor') },
+  });
+
+  it.each([
+    ['inline', {}],
+    ['queued (the worker passes skipBatchLimit)', { skipBatchLimit: true }],
+  ])('%s: status inactive → active fails the governed-channel member and writes the other product', async (_path, opts) => {
+    const { svc, written, governedAsked, commandEm } = rig();
+    const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, { productIds: [P1, P2], fields: { status: 'active' } }, undefined, opts);
+    expect(result.results).toEqual([refused(P1), { productId: P2, status: 'succeeded', changedFields: ['status'] }]);
+    expect(result.summary).toEqual({ succeeded: 1, skipped: 0, failed: 1, total: 2 });
+    // P1's write was refused inside its Command (rolled back); only P2 was written.
+    expect(written).toEqual([P2]);
+    // Asked inside the write's transaction, on its em.
+    expect(governedAsked.every((a) => a.em === commandEm)).toBe(true);
+  });
+
+  it('an already active product, an inactive edit, or no status edit is not refused', async () => {
+    const { svc, written } = rig({ stored: { [P1]: 'active' } });
+    const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, { productIds: [P1], fields: { status: 'active' } });
+    expect(result.results[0]).toMatchObject({ status: 'succeeded' });
+    const other = rig();
+    await other.svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, { productIds: [P1], fields: { status: 'inactive' } });
+    await other.svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, { productIds: [P1], fields: { returnable: true } });
+    expect(written).toEqual([P1]);
+    expect(other.written).toEqual([P1, P1]);
+  });
+
+  it.each([
+    ['the module is off (nothing governed, FR-073)', { governing: false }],
+    ['no membership port is composed', { membership: false }],
+  ])('nothing is refused when %s', async (_name, options) => {
+    const { svc, written } = rig(options);
+    const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, { productIds: [P1, P2], fields: { status: 'active' } });
+    expect(result.summary.failed).toBe(0);
+    expect(written).toEqual([P1, P2]);
+  });
+
+  it('a channel status to active on the governed channel fails a member before anything is written', async () => {
+    const { svc, written, scoped } = rig({ cells: { [P1]: 'inactive' } });
+    const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, {
+      productIds: [P1],
+      fields: { visibility: 'public', scopedStatus: { channelId: G, languageCode: null, value: 'active' } },
+    });
+    expect(result.results).toEqual([refused(P1)]);
+    // Refused before the item Command and the scope write: the visibility edit wrote nothing either.
+    expect(written).toEqual([]);
+    expect(scoped).toEqual([]);
+  });
+
+  it('inherit counts when it resolves to active (the global status is active), not when it resolves to inactive', async () => {
+    const active = rig({ stored: { [P1]: 'active' }, cells: { [P1]: 'inactive' } });
+    const r1 = await active.svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, {
+      productIds: [P1],
+      fields: { scopedStatus: { channelId: G, languageCode: null, value: 'inherit' } },
+    });
+    expect(r1.results).toEqual([refused(P1)]);
+    const inactive = rig({ stored: { [P1]: 'inactive' }, cells: { [P1]: 'inactive' } });
+    const r2 = await inactive.svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, {
+      productIds: [P1],
+      fields: { scopedStatus: { channelId: G, languageCode: null, value: 'inherit' } },
+    });
+    expect(r2.results[0]).toMatchObject({ status: 'succeeded' });
+    expect(inactive.scoped).toEqual([P1]);
+  });
+
+  it.each([
+    ['the cell is already active', { cells: { [P1]: 'active' as const } }, P1, G, null],
+    ['the cell inherits an active global status', { stored: { [P1]: 'active' as const } }, P1, G, null],
+    ['a language status (never a reactivation, H2 A)', { cells: { [P1]: 'inactive' as const } }, P1, G, 'pl-PL'],
+    ['a non-member of the governed channel (stored pending admission, FR-093)', {}, P2, G, null],
+    ['the module is off', { cells: { [P1]: 'inactive' as const }, governing: false }, P1, G, null],
+  ])('a channel status to active is written when %s', async (_name, options, productId, channelId, languageCode) => {
+    const { svc, scoped } = rig(options);
+    const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, {
+      productIds: [productId],
+      fields: { scopedStatus: { channelId, languageCode, value: 'active' } },
+    });
+    expect(result.results[0]).toMatchObject({ status: 'succeeded' });
+    expect(scoped).toEqual([productId]);
+  });
+});

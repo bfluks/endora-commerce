@@ -1025,6 +1025,9 @@ export const bulkUpdateProductResultSchema = z.object({
       // completeness gate in `refuse` mode (FR-061).
       'scope_invalid',
       'completeness_gate',
+      // Spec 193 (FR-059) — a bulk edit never switches on a product on a governed sales channel
+      // (`PRODUCT_REACTIVATION_GOVERNED`); the product editor does.
+      'governed_reactivation',
     ])
     .optional(),
   details: z
