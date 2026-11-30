@@ -358,8 +358,20 @@ presence check on a foreign module id, and governance state would live outside i
   inactive → active (not archived), or the channel status → active on that governed channel —
   fails that product as `governed_reactivation` (`PRODUCT_REACTIVATION_GOVERNED`) and writes nothing
   for it; the other products proceed. Governed is the kernel membership governor's answer, nothing
-  while the module is off (FR-073). Bulk restore (`product.restore`), bulk channel status of a
-  non-member, and the undo (`product.bulk_update.undo`) stay hooked and unchanged.
+  while the module is off (FR-073). The undo (`product.bulk_update.undo`) stays hooked and unchanged.
+
+  **Amended 2026-11-30 (final review, FR-113 collision):** the bulk restore and the bulk channel
+  status ran the hookable `product.restore` / `product.scopes.update` inside a reversible run, so the
+  hook's side rows (a removed membership, a deleted admission, the post-admission flag) outlived an
+  undo. They now run under actions of their own, `product.bulk_update.restore` and
+  `product.bulk_update.scoped_status`, never hookable, on the inline and the queued path; the product
+  editor's and the API's single `product.restore` / `product.scopes.update` stay hookable. A bulk
+  restore that would switch on a product on a governed channel (archived → not archived with global
+  status active, a member of the channel) fails that product as `governed_reactivation` too, refused
+  inside its Command; the bulk channel status is refused before and inside its Command. A bulk
+  channel status of a non-member is still stored pending admission (FR-093). Accepted limitation: the
+  first-write exemption (FR-093, Q1 A) is not honoured by a bulk edit, and a bulk channel-status
+  write does not set `post_admission_status_seen`; the product editor is the path for both.
   removes, **in the same transaction** and with the governor token, every governed membership of a
   product whose status moves to `active` or whose archive is cleared — so a reactivation can never
   expose a stale membership; the job re-admits it within 5 min. **Channel-scoped status**

@@ -1,9 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { EntityManager } from '@mikro-orm/postgresql';
 import type { CatalogProductScopeWritePort, FieldPath } from '@endora-commerce/contracts';
+import { withSystemScope } from '@endora-commerce/platform/tenancy';
+import { CatalogAdminService, type CatalogEventBus } from '../../../../packages/modules/catalog/dist/backend/services/catalog-admin.service.js';
+import { CatalogBulkUpdateService } from '../../../../packages/modules/catalog/dist/backend/services/catalog-bulk-update.service.js';
+import { BulkOperationService } from '../../../../packages/modules/catalog/dist/backend/services/bulk-operation.service.js';
+import { ProductScopesService } from '../../../../packages/modules/catalog/dist/backend/services/product-scopes.service.js';
+import { SYSTEM_PRODUCT_SCOPE } from '../../../../packages/modules/catalog/dist/backend/services/admin-product-visibility.js';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { ADMIN, scopedValuesFixture, type ScopedValuesFixture } from '../../helpers/scoped-values-fixture.js';
 import { createImportProfile } from '../../helpers/import-profile.js';
-import { attachRuleBySql, clearWebsiteRules, isMember, websiteRules } from './website-rule-fixtures.js';
+import { attachRuleBySql, clearWebsiteRules, isMember, membershipPort, websiteRules } from './website-rule-fixtures.js';
 
 /**
  * Spec 193 T068 — the reactivation `beforeCommit` hooks on every catalog Command T049 declares
@@ -18,6 +26,11 @@ import { attachRuleBySql, clearWebsiteRules, isMember, websiteRules } from './we
  * - Inherit: a stored channel status cleared to inherit counts when the global status is active.
  * - Each token removal deletes the admissions row; a re-admission inserts a fresh one, so the
  *   exemption applies again (N2).
+ *
+ * A bulk edit is not hookable (FR-113): its product writes run `product.bulk_update.item`,
+ * `product.bulk_update.restore` and `product.bulk_update.scoped_status`, which the hook never sees,
+ * so `catalog` refuses one that would switch on a governed-channel member (FR-059) and a write it
+ * lets through leaves no website-rule row behind for its undo to miss.
  *
  * Every catalog write also marks the product through `product.updated.v1` (T059), so "not marked"
  * is not asserted; a removal is.
@@ -74,6 +87,25 @@ describe('website-rule admission and reactivation (spec 193, T068)', () => {
     expect(await ledger(id)).toEqual({ seen: false });
     await unmark(id);
   }
+
+  /** The queued bulk path, composed over the harness's own command bus so the module's hooks run as in production. */
+  function queued(): { ops: BulkOperationService; run: <T>(fn: () => Promise<T>) => Promise<T> } {
+    const em = (): EntityManager => h.orm.em.fork();
+    const cradle = h.container.cradle as unknown as Record<string, never>;
+    const commandBus = cradle['commandBus'];
+    const audit = cradle['auditLogService'];
+    const membership = membershipPort(h);
+    const catalogAdmin = new CatalogAdminService(em, h.eventBus as unknown as CatalogEventBus, audit, membership, commandBus);
+    const scopes = new ProductScopesService(em, membership, commandBus);
+    const bulk = new CatalogBulkUpdateService(em, catalogAdmin, membership, audit, scopes);
+    const ops = new BulkOperationService(em, bulk, { events: h.eventBus as unknown as CatalogEventBus }, commandBus);
+    return { ops, run: (fn) => withSystemScope('spec 193 admission — bulk worker', fn) };
+  }
+
+  const audits = async (action: string, id: string): Promise<number> =>
+    (await fx.sql(`select 1 from audit_log_entries where action = ? and object_id = ?`, [action, id])).length;
+  const archivedAt = async (id: string): Promise<Date | null> =>
+    (await fx.sql<{ archived_at: Date | null }>(`select archived_at from products where id = ?`, [id]))[0]!.archived_at;
 
   async function evicted(id: string): Promise<void> {
     expect(await isMember(h, governed, id)).toBe(false);
@@ -161,6 +193,68 @@ describe('website-rule admission and reactivation (spec 193, T068)', () => {
       expect(await ledger(id)).toEqual({ seen: false });
     });
 
+    it('a bulk restore (un-archive) refuses an active governed-channel member and restores a non-member (FR-059, FR-113)', async () => {
+      const id = await product();
+      await admitted(id);
+      // Not on the governed channel: the rule does not admit a blue product.
+      const other = await fx.product({ attributeValues: { [colour]: 'blue' } });
+      await fx.sql(`update products set archived_at = now() where id = any(?::uuid[])`, [`{${id},${other}}`]);
+      const res = await api('POST', '/bulk-update', { productIds: [id, other], fields: { archived: false } });
+      await ok(res);
+      const data = (res.json() as { data: { summary: Record<string, number>; results: Array<Record<string, unknown>> } }).data;
+      expect(data.summary).toMatchObject({ succeeded: 1, failed: 1, total: 2 });
+      expect(data.results.find((r) => r.productId === id)).toMatchObject({
+        status: 'failed',
+        reason: 'governed_reactivation',
+        details: { code: 'PRODUCT_REACTIVATION_GOVERNED' },
+      });
+      // The refused product wrote nothing: still archived, still a member, its admission untouched.
+      expect(await archivedAt(id)).not.toBeNull();
+      expect(await isMember(h, governed, id)).toBe(true);
+      expect(await ledger(id)).toEqual({ seen: false });
+      expect(await audits('product.bulk_update.restore', id)).toBe(0);
+      // The other one is restored under the bulk edit's own action, never the hookable product.restore.
+      expect(await archivedAt(other)).toBeNull();
+      expect(await audits('product.bulk_update.restore', other)).toBe(1);
+      expect(await audits('product.restore', other)).toBe(0);
+    });
+
+    it('a bulk restore of a product that stays off (global status inactive) is no reactivation and is not refused', async () => {
+      const id = await product();
+      await admitted(id);
+      await fx.sql(`update products set status = 'inactive', archived_at = now() where id = ?`, [id]);
+      const res = await api('POST', '/bulk-update', { productIds: [id], fields: { archived: false } });
+      await ok(res);
+      expect((res.json() as { data: { summary: { succeeded: number } } }).data.summary.succeeded).toBe(1);
+      expect(await archivedAt(id)).toBeNull();
+      expect(await isMember(h, governed, id)).toBe(true);
+      expect(await ledger(id)).toEqual({ seen: false });
+    });
+
+    it('a queued bulk restore and its undo leave no website-rule row behind (FR-113)', async () => {
+      const { ops, run } = queued();
+      const member = await product();
+      await admitted(member);
+      const other = await fx.product({ attributeValues: { [colour]: 'blue' } });
+      await fx.sql(`update products set archived_at = now() where id = any(?::uuid[])`, [`{${member},${other}}`]);
+      const op = await ops.create({ requestedByAdminUserId: randomUUID(), payload: { productIds: [member, other], fields: { archived: false } } });
+      await run(() => ops.processById(op.id));
+      const done = await ops.get(SYSTEM_PRODUCT_SCOPE, op.id);
+      expect(done).toMatchObject({ status: 'completed', succeeded: 1, failed: 1 });
+      expect(await archivedAt(member)).not.toBeNull();
+      expect(await archivedAt(other)).toBeNull();
+
+      const undone = await run(() => ops.undo(SYSTEM_PRODUCT_SCOPE, op.id));
+      expect(undone.ok).toBe(true);
+      // Back where it started: both archived, the member still on the channel with its admission.
+      expect(await archivedAt(member)).not.toBeNull();
+      expect(await archivedAt(other)).not.toBeNull();
+      expect(await isMember(h, governed, member)).toBe(true);
+      expect(await ledger(member)).toEqual({ seen: false });
+      expect(await isMember(h, governed, other)).toBe(false);
+      expect(await ledger(other)).toBeNull();
+    });
+
     it('a product deactivated is never re-admitted while so (FR-079, N5)', async () => {
       const id = await product();
       await ok(await api('PATCH', `/${id}`, { status: 'inactive' }));
@@ -233,10 +327,37 @@ describe('website-rule admission and reactivation (spec 193, T068)', () => {
       expect(cell!.status).toBe('inactive');
       expect(await isMember(h, governed, id)).toBe(true);
       expect(await ledger(id)).toEqual({ seen: false });
-      // Not to active: written as before.
+      // Not to active: written as before — under the bulk edit's own action, which the hook never sees
+      // (FR-113): the hook would have taken it as the first write after admission and set the flag.
+      await fx.sql(`update product_channel_scopes set status = null where product_id = ? and sales_channel_id = ?`, [id, governed]);
       const res = await bulkScoped('inactive');
       await ok(res);
       expect((res.json() as { data: { summary: { succeeded: number } } }).data.summary.succeeded).toBe(1);
+      expect(await ledger(id)).toEqual({ seen: false });
+      expect(await audits('product.bulk_update.scoped_status', id)).toBe(1);
+    });
+
+    it('a queued bulk channel status is not hooked: the admission is left as it was (FR-113)', async () => {
+      const { ops, run } = queued();
+      const id = await product();
+      await admitted(id);
+      const before = await audits('product.scopes.update', id);
+      const op = await ops.create({
+        requestedByAdminUserId: randomUUID(),
+        payload: { productIds: [id], fields: { scopedStatus: { channelId: governed, languageCode: null, value: 'inactive' } } },
+      });
+      await run(() => ops.processById(op.id));
+      expect(await ops.get(SYSTEM_PRODUCT_SCOPE, op.id)).toMatchObject({ status: 'completed', succeeded: 1 });
+      const [cell] = await fx.sql<{ status: string | null }>(
+        `select status from product_channel_scopes where product_id = ? and sales_channel_id = ?`,
+        [id, governed],
+      );
+      expect(cell!.status).toBe('inactive');
+      // Not hooked: the flag the hook sets on the first write after admission is still unset.
+      expect(await ledger(id)).toEqual({ seen: false });
+      expect(await audits('product.bulk_update.scoped_status', id)).toBe(1);
+      expect(await audits('product.scopes.update', id)).toBe(before);
+      expect(await isMember(h, governed, id)).toBe(true);
     });
 
     it('a channel status to active through the connector (product.scoped_values.import) is a reactivation', async () => {

@@ -41,7 +41,7 @@ describe('scopedStatusPatch', () => {
 });
 
 describe('CatalogBulkUpdateService — fields.scopedStatus', () => {
-  function service(write: BulkScopedStatusWriter['writeStatus']): {
+  function service(write: BulkScopedStatusWriter['writeStatusForBulkEdit']): {
     svc: CatalogBulkUpdateService;
     calls: Array<{ productId: string; request: PatchProductScopesRequest }>;
   } {
@@ -53,7 +53,7 @@ describe('CatalogBulkUpdateService — fields.scopedStatus', () => {
       undefined,
       undefined,
       {
-        writeStatus: async (productId, request, options) => {
+        writeStatusForBulkEdit: async (productId, request, options) => {
           calls.push({ productId, request });
           return write(productId, request, options);
         },
@@ -156,7 +156,7 @@ describe('CatalogBulkUpdateService — the completeness gate (FR-061, US6 #4)', 
       undefined,
       undefined,
       {
-        writeStatus: async (_id, _request, options) => {
+        writeStatusForBulkEdit: async (_id, _request, options) => {
           modes.push(options?.completeness);
           return { changedFields: ['scopedStatus'], warnings: [] };
         },
@@ -177,7 +177,7 @@ describe('CatalogBulkUpdateService — the completeness gate (FR-061, US6 #4)', 
       undefined,
       undefined,
       {
-        writeStatus: async (id) => {
+        writeStatusForBulkEdit: async (id) => {
           if (id === P1) throw incomplete();
           return { changedFields: ['scopedStatus'], warnings: [] };
         },
@@ -205,7 +205,7 @@ describe('CatalogBulkUpdateService — the completeness gate (FR-061, US6 #4)', 
       undefined,
       undefined,
       {
-        writeStatus: async () => ({
+        writeStatusForBulkEdit: async () => ({
           changedFields: ['scopedStatus'],
           warnings: [{ kind: 'completeness', channelId: C, languageCode: 'de-DE', missing: ['name'] }],
         }),
@@ -372,6 +372,8 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
   function rig(options: {
     stored?: Record<string, 'active' | 'inactive'>;
     cells?: Record<string, 'active' | 'inactive' | null>;
+    /** The cells the scope Command reads on its own transaction; `cells` when absent. */
+    txCells?: Record<string, 'active' | 'inactive' | null>;
     archived?: Record<string, boolean>;
     governing?: boolean;
     membership?: boolean;
@@ -379,16 +381,17 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
     governorFails?: boolean;
   } = {}) {
     const stored = { [P1]: 'inactive', [P2]: 'inactive', ...options.stored } as Record<string, 'active' | 'inactive'>;
-    const commandEm = { name: 'command' } as unknown as EntityManager;
-    const em = {
-      findOne: async (entity: { name?: string }, where: Record<string, string>) =>
+    const finder = (cells: Record<string, 'active' | 'inactive' | null> | undefined) =>
+      async (entity: { name?: string }, where: Record<string, string>) =>
         entity.name === 'ProductChannelScope'
-          ? options.cells?.[where.productId!] !== undefined
-            ? { status: options.cells[where.productId!] }
+          ? cells?.[where.productId!] !== undefined
+            ? { status: cells[where.productId!] }
             : null
-          : { id: where.id, attributeSetId: 'set', status: stored[where.id!], archivedAt: options.archived?.[where.id!] ? new Date() : null },
-    };
+          : { id: where.id, attributeSetId: 'set', status: stored[where.id!], archivedAt: options.archived?.[where.id!] ? new Date() : null };
+    const commandEm = { name: 'command', findOne: finder(options.txCells ?? options.cells) } as unknown as EntityManager;
+    const em = { findOne: finder(options.cells) };
     const written: string[] = [];
+    const restored: string[] = [];
     const scoped: string[] = [];
     const governedAsked: Array<{ channelId: string; em: unknown }> = [];
     const admin = {
@@ -406,6 +409,14 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
         written.push(id);
         return {};
       },
+      // What `#archiveCommand` does with the gate on the bulk restore: asked on the Command's em when
+      // the restore switches the product on (archived, global status active).
+      restoreProductForBulkEdit: async (id: string, gate?: { beforeReactivation?: (em: EntityManager) => Promise<void> }) => {
+        const archived = options.archived?.[id] === true;
+        if (archived && stored[id] === 'active') await gate?.beforeReactivation?.(commandEm);
+        restored.push(id);
+        return { product: {}, changed: archived };
+      },
     } as unknown as CatalogAdminService;
     const membership = {
       listChannelsForEntity: async (_type: string, id: string) => [{ id: id === P1 ? G : F }],
@@ -421,13 +432,16 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
       options.membership === false ? undefined : (membership as never),
       undefined,
       {
-        writeStatus: async (productId) => {
+        // What the scope Command does with `beforeWrite`: asked on its em after the row lock, before
+        // anything is written.
+        writeStatusForBulkEdit: async (productId, _request, opts) => {
+          await opts?.beforeWrite?.(commandEm);
           scoped.push(productId);
           return { changedFields: ['scopedStatus'], warnings: [] };
         },
       },
     );
-    return { svc, written, scoped, governedAsked, commandEm };
+    return { svc, written, restored, scoped, governedAsked, commandEm };
   }
 
   const refused = (productId: string) => ({
@@ -529,5 +543,41 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
     expect(written).toEqual([P2]);
     expect(scoped).toEqual([P2]);
     expect(result.summary).toEqual({ succeeded: 1, skipped: 0, failed: 1, total: 2 });
+  });
+
+  it('the scope write asks again on its own transaction: a cell switched off since the pre-check is refused there', async () => {
+    const { svc, scoped, governedAsked, commandEm } = rig({ cells: { [P1]: 'active' }, txCells: { [P1]: 'inactive' } });
+    const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, {
+      productIds: [P1],
+      fields: { scopedStatus: { channelId: G, languageCode: null, value: 'active' } },
+    });
+    expect(result.results).toEqual([refused(P1)]);
+    expect(scoped).toEqual([]);
+    expect(governedAsked).toEqual([{ channelId: G, em: commandEm }]);
+  });
+
+  it.each([
+    ['inline', {}],
+    ['queued (the worker passes skipBatchLimit)', { skipBatchLimit: true }],
+  ])('%s: a Restore of an active product fails the governed-channel member and restores the other', async (_path, opts) => {
+    const { svc, restored, governedAsked, commandEm } = rig({
+      stored: { [P1]: 'active', [P2]: 'active' },
+      archived: { [P1]: true, [P2]: true },
+    });
+    const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, { productIds: [P1, P2], fields: { archived: false } }, undefined, opts);
+    expect(result.results).toEqual([refused(P1), { productId: P2, status: 'succeeded', changedFields: ['archivedAt'] }]);
+    expect(restored).toEqual([P2]);
+    expect(governedAsked.every((a) => a.em === commandEm)).toBe(true);
+  });
+
+  it.each([
+    ['the product stays off (global status inactive)', { archived: { [P1]: true } }],
+    ['the product is not archived (a no-op)', { stored: { [P1]: 'active' as const } }],
+    ['the module is off (nothing governed, FR-073)', { stored: { [P1]: 'active' as const }, archived: { [P1]: true }, governing: false }],
+  ])('a Restore is not refused when %s', async (_name, options) => {
+    const { svc, restored } = rig(options);
+    const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, { productIds: [P1], fields: { archived: false } });
+    expect(result.results[0]).toMatchObject({ status: 'succeeded' });
+    expect(restored).toEqual([P1]);
   });
 });

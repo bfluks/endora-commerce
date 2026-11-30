@@ -18,8 +18,10 @@ import {
  * product named — FR-082), and each membership write passes `onGoverned: 'refuse'`, so a replace
  * that would take a product off a governed channel fails that product and leaves it there. With
  * `product_visibility_rules` off nothing is governed and the edit behaves as before (FR-073).
- * A status to active of a product on a governed channel fails that product (FR-059, owner
- * 2026-11-30): `product.bulk_update.item` is not hookable, so the website rule could not act on it.
+ * A status to active of a product on a governed channel — global, a Restore of an active product,
+ * or its channel status there — fails that product (FR-059, owner 2026-11-30): the bulk writes
+ * (`product.bulk_update.item`, `.restore`, `.scoped_status`) are not hookable (FR-113), so the
+ * website rule could not act on them.
  */
 describe('bulk update × governed sales channel (spec 193, T067)', () => {
   let h: BackendServerHandle;
@@ -126,6 +128,79 @@ describe('bulk update × governed sales channel (spec 193, T067)', () => {
         expect((res.json() as { data: { summary: { succeeded: number } } }).data.summary.succeeded).toBe(1);
       });
       expect(await statusOf(member)).toBe('active');
+    },
+  );
+
+  const cellOf = async (productId: string, channelId: string) =>
+    (
+      await h.orm.em
+        .fork()
+        .getConnection()
+        .execute<Array<{ status: string | null }>>(
+          `select "status" from "product_channel_scopes" where "product_id" = ? and "sales_channel_id" = ?`,
+          [productId, channelId],
+        )
+    )[0]?.status;
+  const archivedAtOf = async (id: string) =>
+    (await h.orm.em.fork().getConnection().execute<Array<{ archived_at: Date | null }>>(`select "archived_at" from "products" where "id" = ?`, [id]))[0]!
+      .archived_at;
+  const audits = async (action: string, id: string) =>
+    (await h.orm.em.fork().getConnection().execute<Array<{ n: number }>>(
+      `select count(*)::int as n from "audit_log_entries" where "action" = ? and "object_id" = ?`,
+      [action, id],
+    ))[0]!.n;
+
+  it('a channel status to active on the governed channel fails a member there; a restore of an active member fails too (FR-059, FR-113)', async () => {
+    const member = await createProduct(h, { color: 'red' });
+    await bridgeProduct(h, governed, member);
+    await h.orm.em.fork().getConnection().execute(
+      `insert into "product_channel_scopes" ("product_id", "sales_channel_id", "status", "created_at", "updated_at") values (?, ?, 'inactive', now(), now())`,
+      [member, governed],
+    );
+    const scoped = await bulk([member], { scopedStatus: { channelId: governed, languageCode: null, value: 'active' } });
+    expect(scoped.statusCode, scoped.body).toBe(200);
+    expect((scoped.json() as { data: { results: Array<Record<string, unknown>> } }).data.results[0]).toMatchObject({
+      status: 'failed',
+      reason: 'governed_reactivation',
+    });
+    expect(await cellOf(member, governed)).toBe('inactive');
+
+    await h.orm.em.fork().getConnection().execute(`update "products" set "archived_at" = now() where "id" = ?`, [member]);
+    const restore = await bulk([member], { archived: false });
+    expect(restore.statusCode, restore.body).toBe(200);
+    expect((restore.json() as { data: { results: Array<Record<string, unknown>> } }).data.results[0]).toMatchObject({
+      status: 'failed',
+      reason: 'governed_reactivation',
+      details: { code: 'PRODUCT_REACTIVATION_GOVERNED' },
+    });
+    expect(await archivedAtOf(member)).not.toBeNull();
+    expect(await audits('product.bulk_update.restore', member)).toBe(0);
+  });
+
+  it.each(['deactivated', 'platform-unavailable'] as const)(
+    'while %s: a channel status to active and a restore of a governed-channel member apply, under the bulk actions (FR-073)',
+    async (axis) => {
+      const member = await createProduct(h, { color: 'red' });
+      await bridgeProduct(h, governed, member);
+      await h.orm.em.fork().getConnection().execute(
+        `insert into "product_channel_scopes" ("product_id", "sales_channel_id", "status", "created_at", "updated_at") values (?, ?, 'inactive', now(), now())`,
+        [member, governed],
+      );
+      await h.orm.em.fork().getConnection().execute(`update "products" set "archived_at" = now() where "id" = ?`, [member]);
+      await withModuleOff('product_visibility_rules', axis, async () => {
+        const scoped = await bulk([member], { scopedStatus: { channelId: governed, languageCode: null, value: 'active' } });
+        expect(scoped.statusCode, scoped.body).toBe(200);
+        expect((scoped.json() as { data: { summary: { succeeded: number } } }).data.summary.succeeded).toBe(1);
+        const restore = await bulk([member], { archived: false });
+        expect(restore.statusCode, restore.body).toBe(200);
+        expect((restore.json() as { data: { summary: { succeeded: number } } }).data.summary.succeeded).toBe(1);
+      });
+      expect(await cellOf(member, governed)).toBe('active');
+      expect(await archivedAtOf(member)).toBeNull();
+      expect(await audits('product.bulk_update.scoped_status', member)).toBe(1);
+      expect(await audits('product.bulk_update.restore', member)).toBe(1);
+      expect(await audits('product.scopes.update', member)).toBe(0);
+      expect(await audits('product.restore', member)).toBe(0);
     },
   );
 });

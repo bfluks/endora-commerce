@@ -207,10 +207,12 @@ On a governed channel the rule is the only writer of product membership:
   within 5 minutes; it is never exposed before. The first channel-status write after admission does
   not count as a reactivation. A per-language status change never does.
 - A **bulk edit** never switches on a product that is on the channel: a bulk status change to
-  active — globally, or the channel status on that channel — fails for that product, with a reason
-  asking to change its status in the product editor, and the other products of the edit change.
-  The product editor's change is a reactivation as above. A bulk restore from the archive and the
-  undo of a bulk edit are reactivations as above too.
+  active — globally, or the channel status on that channel — and a bulk restore from the archive of
+  a product whose status is active fail for that product, with a reason asking to change it in the
+  product editor, and the other products of the edit change. The product editor's change and its
+  restore are reactivations as above. The undo of a bulk edit is a reactivation as above too.
+  The exemption of the first channel-status write after admission does not apply to a bulk edit:
+  it is refused even then; use the product editor.
 - Channel-scoped and per-language values written for a product the rule has not admitted yet are
   stored, and the product appears with them on admission. Unrestricted administrators can read
   those pending values.

@@ -186,6 +186,7 @@ import type { Command, CommandBus } from '@endora-commerce/platform/commands';
 import { withCallerOptions, type CallerOptions } from '../commands/caller-options.js';
 import {
   PRODUCT_BULK_UPDATE_ITEM_ACTION,
+  PRODUCT_BULK_UPDATE_RESTORE_ACTION,
   productCreateHookData,
   productOutbox,
   productUpdateHookData,
@@ -308,8 +309,10 @@ export interface ProductUpdateGate {
    * Spec 193 (`specs/193-product-visibility-rules/` FR-059, owner 2026-11-30) — asked on the
    * write's own em, inside its transaction, when the write switches the product on (global status
    * inactive → active on a product neither archived nor deleted); it throws to refuse the write,
-   * which then changes nothing. Only the bulk edit passes it: `product.bulk_update.item` is not
-   * hookable (`specs/193-admin-form-extensions/` D-300.8), so the website rule cannot act on it.
+   * which then changes nothing. Only the bulk edit passes it: `product.bulk_update.item` and
+   * `product.bulk_update.restore` (where it is asked when the restore switches the product on) are
+   * not hookable (`specs/193-admin-form-extensions/` D-300.8, FR-113), so the website rule cannot
+   * act on them.
    */
   beforeReactivation?: ((em: EntityManager) => Promise<void>) | undefined;
 }
@@ -1649,10 +1652,27 @@ export class CatalogAdminService {
     return this.#setArchived(id, false, caller);
   }
 
+  /**
+   * Spec 193 (FR-059) and `specs/193-admin-form-extensions/` FR-113 — one product's Restore of a
+   * bulk edit (inline and queued): the {@link restoreProduct} write under its own action,
+   * `product.bulk_update.restore`, which is not hookable — the bulk run is reversible, so no module
+   * hook may act on it. `beforeReactivation` is asked on the Command's em, after the row lock,
+   * when the restore switches the product on (archived → not archived, global status active); it
+   * throws to refuse, and the Command then writes nothing. Same audit state and events otherwise.
+   */
+  async restoreProductForBulkEdit(
+    id: string,
+    gate: Pick<ProductUpdateGate, 'beforeReactivation'> = {},
+  ): Promise<{ product: Product; changed: boolean }> {
+    return this.#setArchived(id, false, undefined, gate);
+  }
+
   async #setArchived(
     id: string,
     archive: boolean,
     caller?: CallerOptions,
+    /** Present = the bulk edit's restore: its own unhookable action, and this gate. */
+    bulk?: Pick<ProductUpdateGate, 'beforeReactivation'>,
   ): Promise<{ product: Product; changed: boolean }> {
     // A non-UUID id would reach PostgreSQL as an invalid `uuid` literal.
     if (!uuidSchema.safeParse(id).success) {
@@ -1663,17 +1683,32 @@ export class CatalogAdminService {
     // when its own scope ends, after commit. `product.archived.v1` is emitted
     // after that, into the scope opened here, so it is dispatched second.
     return this.events.run(async () => {
-      // Spec 193 T049 — `product.restore` is hookable; an archive carries the same data.
-      const product = await this.#runCommand(
-        withProductStatusHookData(this.#archiveCommand(id, archive, outcome), [id]),
-        caller,
-      );
+      // Spec 193 T049 — `product.restore` is hookable; an archive carries the same data. The bulk
+      // edit's restore carries none: its action is not hookable (FR-113).
+      const product = bulk
+        ? await this.#runCommand(this.#bulkRestoreCommand(id, outcome, bulk), caller)
+        : await this.#runCommand(withProductStatusHookData(this.#archiveCommand(id, archive, outcome), [id]), caller);
       if (outcome.changed && archive) this.#emitArchived(product.id);
       return { product, changed: outcome.changed };
     });
   }
 
-  #archiveCommand(id: string, archive: boolean, outcome: { changed: boolean }): Command<Product> {
+  /** The bulk edit's restore: the restore's own Command under `product.bulk_update.restore`. */
+  #bulkRestoreCommand(
+    id: string,
+    outcome: { changed: boolean },
+    gate: Pick<ProductUpdateGate, 'beforeReactivation'>,
+  ): Command<Product> {
+    const restore = this.#archiveCommand(id, false, outcome, gate);
+    return { ...restore, action: PRODUCT_BULK_UPDATE_RESTORE_ACTION, run: (ctx) => restore.run(ctx) };
+  }
+
+  #archiveCommand(
+    id: string,
+    archive: boolean,
+    outcome: { changed: boolean },
+    gate?: Pick<ProductUpdateGate, 'beforeReactivation'>,
+  ): Command<Product> {
     return {
       action: archive ? 'product.archive' : 'product.restore',
       objectType: 'product',
@@ -1693,6 +1728,11 @@ export class CatalogAdminService {
         if ((before !== null) === archive) {
           outcome.changed = false;
           return { result: product, skipAudit: true };
+        }
+        // Spec 193 (FR-059) — the bulk edit's refusal: a restore that switches the product on (it is
+        // not deleted, and its global status is active), before the row changes.
+        if (!archive && product.status === 'active' && gate?.beforeReactivation) {
+          await gate.beforeReactivation(em);
         }
         product.archivedAt = archive ? new Date() : null;
         em.persist(product);

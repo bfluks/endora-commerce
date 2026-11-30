@@ -382,6 +382,10 @@ Stream A owns `packages/modules/catalog/**` and `PL/backend/services/price-book-
   in `CAT/backend/hookable-status-writers.test.ts` lists every Command action whose run writes
   `status` or a channel-scoped cell and fails on one not declared hookable. Contract-surface entry +
   changeset.
+  *Final-review note (2026-11-30, FR-113)*: the bulk restore and the bulk channel status no longer run
+  `product.restore` / `product.scopes.update`; they run `product.bulk_update.restore` and
+  `product.bulk_update.scoped_status`, never hookable, listed with `product.bulk_update.item` in the
+  test's `UNHOOKED_STATUS_WRITERS` (research R-11, amended).
 - [x] T050 [A] Off-state test `BT/integration/catalog/visibility-off-state.test.ts`: module off ⇒ every
   read/write above identical to module-absent; on again ⇒ narrowing back; **TM-3 (4)** module present
   but its port throwing ⇒ 5xx, never unfiltered.
@@ -579,6 +583,14 @@ Stream B owns the files listed in plan.md § *Parallel builders*.
   `CAT/backend/services/catalog-bulk-update.service.test.ts`,
   `CAT/backend/services/catalog-admin-bulk-reactivation.test.ts`,
   `CAT/backend/hookable-status-writers.test.ts` (constant-named actions resolved).
+  *Final-review note (2026-11-30, FR-113)*: "bulk restore … stay hooked" no longer holds. A bulk
+  restore of a product whose global status is active, on a governed channel, fails the same way
+  (refused inside its `product.bulk_update.restore` Command); the bulk channel status runs
+  `product.bulk_update.scoped_status` and is refused inside it too. Neither is hookable, so a bulk
+  run leaves no website-rule row behind its undo. Tests: `admission.test.ts` (bulk restore refused /
+  allowed, queued restore + undo, bulk scoped path not hooked), `bulk-update-governed-channel.test.ts`
+  (both paths, off state), `catalog-bulk-update.service.test.ts`,
+  `catalog-admin-bulk-reactivation.test.ts`.
 - [x] T069 [B] ("hook not run" case built with T068, 116428c22) Off-state test `BT/integration/product_visibility_rules/off-state.governance.test.ts`:
   module off ⇒ no write refused or skipped, hook not run, pending-admission scoped values refused as
   today (FR-073).

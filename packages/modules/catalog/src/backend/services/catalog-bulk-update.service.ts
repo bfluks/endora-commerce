@@ -31,14 +31,17 @@ import type { ScopeWriteOptions } from './product-scopes.service.js';
  *    is the `product.bulk_update.item` Command
  *    (`CatalogAdminService.updateProductForBulkEdit`: the single-product
  *    `product.update` write under an action no module hook can attach to,
- *    `specs/193-admin-form-extensions/` D-300.8; issue #241), or the Archive /
- *    Restore Command for `fields.archived` (feature 163) — its own audit entry,
- *    none when it changed nothing.
+ *    `specs/193-admin-form-extensions/` D-300.8; issue #241), the Archive Command or the
+ *    bulk Restore Command (`product.bulk_update.restore`) for `fields.archived` (feature 163),
+ *    or the bulk scope Command (`product.bulk_update.scoped_status`) for `fields.scopedStatus` —
+ *    its own audit entry, none when it changed nothing. None of them is hookable (FR-113): the
+ *    run is reversible, so no module hook may act on it.
  *  - Never switches on a product that is on a governed sales channel
  *    (`specs/193-product-visibility-rules/` FR-059, owner 2026-11-30): its write is not hookable,
- *    so the website rule could not take the product off the channel until it re-admits it. Such a
- *    product fails as `governed_reactivation`; the operator changes its status in the product
- *    editor, whose write the rule does see. Governed is the kernel's answer, "nothing" while the
+ *    so the website rule could not take the product off the channel until it re-admits it — a
+ *    global status to active, a Restore of an active product, or a channel status to active on
+ *    that channel. Such a product fails as `governed_reactivation`; the operator changes it in the
+ *    product editor, whose write the rule does see. Governed is the kernel's answer, "nothing" while the
  *    governing module is off (FR-073).
  */
 
@@ -91,15 +94,16 @@ export function scopedStatusPatch(field: BulkScopedStatus): PatchProductScopesRe
 
 /**
  * Feature 163 (FR-050–FR-052) — the scope write a bulk scoped-status edit runs per
- * product: `ProductScopesService.writeStatus`, the operator's audited Command
- * `product.scopes.update` (row lock, `409 VERSION_CONFLICT` on a residual race,
- * `product.updated.v1` `['scopedStatus']` after commit).
+ * product: `ProductScopesService.writeStatusForBulkEdit`, the operator's audited scope Command
+ * under `product.bulk_update.scoped_status`, which is not hookable (spec 193 FR-113) (row lock,
+ * `409 VERSION_CONFLICT` on a residual race, `product.updated.v1` `['scopedStatus']` after
+ * commit). `beforeWrite` is asked on the Command's em after the row lock, before any write.
  */
 export interface BulkScopedStatusWriter {
-  writeStatus(
+  writeStatusForBulkEdit(
     productId: string,
     request: PatchProductScopesRequest,
-    options?: ScopeWriteOptions,
+    options?: ScopeWriteOptions & { beforeWrite?: ((em: EntityManager) => Promise<void>) | undefined },
   ): Promise<{ changedFields: string[]; warnings: ScopeWarning[] }>;
 }
 
@@ -107,7 +111,7 @@ export interface BulkScopedStatusWriter {
 function governedReactivationMessage(rule: string): string {
   return (
     `This product is on a sales channel whose products follow the rule "${rule}", so a bulk edit cannot switch it on. ` +
-    'Change its status in the product editor.'
+    'Make this change in the product editor.'
   );
 }
 
@@ -289,15 +293,19 @@ export class CatalogBulkUpdateService {
 
     // Feature 163 (FR-053, research R30.3) — bulk Archive / Restore. `archived` is
     // alone in its request (the schema refuses it beside any other field), and each
-    // product runs the single-product Command — never `updateProduct` — so it gets
-    // its own `product.archive` / `product.restore` entry and its own events. A
+    // product runs its own Command — never `updateProduct` — so it gets its own
+    // `product.archive` / `product.bulk_update.restore` entry and its own events. A
     // product already in the requested state is `succeeded` with no change, no
-    // entry and no event (O-6).
+    // entry and no event (O-6). Spec 193 (FR-059, FR-113) — the restore is not hookable, so
+    // it refuses, inside its Command, a restore that would switch on a product on a governed
+    // channel.
     if (req.fields.archived !== undefined) {
       try {
         const { changed } = req.fields.archived
           ? await this.catalogAdmin.archiveProduct(productId)
-          : await this.catalogAdmin.restoreProduct(productId);
+          : await this.catalogAdmin.restoreProductForBulkEdit(productId, {
+              beforeReactivation: (txEm) => this.refuseGovernedReactivation(txEm, productId),
+            });
         return { productId, status: 'succeeded', changedFields: changed ? ['archivedAt'] : [] };
       } catch (err) {
         return this.classifyPerProductError(productId, err);
@@ -305,7 +313,8 @@ export class CatalogBulkUpdateService {
     }
 
     // Spec 193 (FR-059, OQ-F) — a channel status to active on a governed channel the product is on,
-    // refused before anything of this product is written (the item Command below included).
+    // refused before anything of this product is written (the item Command below included). The
+    // scope Command asks again on its own transaction, after its row lock (`applyScopedStatus`).
     const fields = req.fields;
     if (fields.scopedStatus) {
       // Per product, like every other step: a governor that cannot answer fails this product
@@ -495,11 +504,17 @@ export class CatalogBulkUpdateService {
       };
     }
     try {
-      const written = await this.scopes.writeStatus(
-        productId,
-        scopedStatusPatch(field),
-        completeness ? { completeness } : {},
-      );
+      const written = await this.scopes.writeStatusForBulkEdit(productId, scopedStatusPatch(field), {
+        ...(completeness ? { completeness } : {}),
+        // Spec 193 (FR-059) — the scope write is not hookable (FR-113): the refusal runs inside it.
+        beforeWrite: async (txEm) => {
+          const product = await txEm.findOne(Product, { id: productId });
+          const governed = product ? await this.governedScopedReactivation(txEm, product, field, { inTransaction: true }) : null;
+          if (governed) {
+            throw new HttpError(409, ERROR_CODES.PRODUCT_REACTIVATION_GOVERNED, governedReactivationMessage(governed.rule), governed);
+          }
+        },
+      });
       warnings.push(...written.warnings);
       return { productId, status: 'succeeded', changedFields: written.changedFields };
     } catch (err) {
@@ -658,13 +673,18 @@ export class CatalogBulkUpdateService {
     em: EntityManager,
     product: Product,
     field: BulkScopedStatus,
+    /** `true` inside the scope Command: the governance read runs on its transaction too. */
+    options: { inTransaction?: boolean } = {},
   ): Promise<{ channelId: string; rule: string } | null> {
     if (field.languageCode !== null || field.value === 'inactive') return null;
     const after = field.value === 'inherit' ? product.status : field.value;
     if (after !== 'active') return null;
     const cell = await em.findOne(ProductChannelScope, { productId: product.id, salesChannelId: field.channelId });
     if ((cell?.status ?? product.status) === 'active') return null;
-    return this.governedMemberChannel(product.id, { channelId: field.channelId });
+    return this.governedMemberChannel(product.id, {
+      channelId: field.channelId,
+      ...(options.inTransaction ? { em } : {}),
+    });
   }
 
   private governedReactivationOutcome(productId: string, governed: { rule: string }): BulkUpdateOutcome {

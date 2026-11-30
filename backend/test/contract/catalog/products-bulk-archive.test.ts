@@ -144,7 +144,7 @@ describe('POST /products/bulk-update — fields.archived (spec 163, T156k)', () 
       expect(events.seen).toEqual([]);
     });
 
-    it('archived: false restores, with one product.restore entry and product.updated.v1 only', async () => {
+    it('archived: false restores, with one product.bulk_update.restore entry (never the hookable product.restore, spec 193 FR-113) and product.updated.v1 only', async () => {
       const ids = await seedProducts(2, 'restore', 'inactive');
       expect((await bulk(ids, { archived: true })).statusCode).toBe(200);
       const events = capture(h.eventBus, ids);
@@ -154,7 +154,8 @@ describe('POST /products/bulk-update — fields.archived (spec 163, T156k)', () 
       const stored = await rows(ids);
       for (const id of ids) {
         expect(stored.get(id)).toEqual({ status: 'inactive', archivedAt: null });
-        expect(await h.em().fork().find(AuditLogEntry, { action: 'product.restore', objectId: id })).toHaveLength(1);
+        expect(await h.em().fork().find(AuditLogEntry, { action: 'product.bulk_update.restore', objectId: id })).toHaveLength(1);
+        expect(await h.em().fork().find(AuditLogEntry, { action: 'product.restore', objectId: id })).toHaveLength(0);
         expect(events.seen.filter((e) => e.productId === id)).toEqual([
           { name: 'product.updated.v1', productId: id, changedFields: ['archivedAt'] },
         ]);

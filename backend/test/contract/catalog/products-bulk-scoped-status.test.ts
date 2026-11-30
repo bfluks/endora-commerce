@@ -27,7 +27,8 @@ import { SYSTEM_PRODUCT_SCOPE } from '../../../../packages/modules/catalog/dist/
  *
  * - a selection and one scope → only that scope's row changes on each product; every
  *   other scope row and the global status stay as they were (US5 #1);
- * - each product's change is one `product.scopes.update` audit entry naming the scope,
+ * - each product's change is one `product.bulk_update.scoped_status` audit entry naming the scope
+ *   (the scope write under the bulk edit's own unhookable action, spec 193 FR-113),
  *   and one `product.updated.v1` `['scopedStatus']` (SC-006, FR-082);
  * - a product not in the chosen channel, or a language the channel does not offer, is
  *   skipped as `scope_invalid` and never added to the channel (US5 #3, FR-051);
@@ -117,7 +118,7 @@ describe('POST /products/bulk-update — fields.scopedStatus (spec 163, T073)', 
   async function scopeAudits(productId: string): Promise<Array<{ state_before: unknown; state_after: unknown }>> {
     return conn().execute(
       `select state_before, state_after from audit_log_entries
-        where action = 'product.scopes.update' and object_type = 'product' and object_id = ?
+        where action = 'product.bulk_update.scoped_status' and object_type = 'product' and object_id = ?
         order by acted_at`,
       [productId],
     );
@@ -297,7 +298,7 @@ describe('POST /products/bulk-update — fields.scopedStatus (spec 163, T073)', 
       // S-W2 — each product's entry names the admin who queued the operation, not a null actor.
       const actorRows = await conn().execute<Array<{ actor_admin_user_id: string | null }>>(
         `select distinct actor_admin_user_id from audit_log_entries
-          where action = 'product.scopes.update' and object_id = any(?::text[])`,
+          where action = 'product.bulk_update.scoped_status' and object_id = any(?::text[])`,
         [`{${ids.join(',')}}`],
       );
       expect(actorRows.map((row) => row.actor_admin_user_id)).toEqual([op?.requestedByAdminUserId]);

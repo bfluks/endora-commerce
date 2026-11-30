@@ -214,10 +214,12 @@ W kanale z regułą reguła jest jedynym, kto zapisuje przynależność produkt�
   w ciągu 5 minut; nigdy nie pojawia się wcześniej. Pierwszy zapis statusu w kanale po dopuszczeniu
   nie liczy się jako ponowna aktywacja. Zmiana statusu dla języka nigdy się nie liczy.
 - **Edycja zbiorcza** nigdy nie włącza produktu, który jest w kanale: zbiorcza zmiana statusu na
-  aktywny — globalnie albo statusu w tym kanale — kończy się dla tego produktu niepowodzeniem z
-  powodem proszącym o zmianę jego statusu w edytorze produktu, a pozostałe produkty edycji są
-  zmieniane. Zmiana w edytorze produktu jest ponowną aktywacją jak wyżej. Zbiorcze przywrócenie z
-  archiwum i cofnięcie edycji zbiorczej też są ponowną aktywacją jak wyżej.
+  aktywny — globalnie albo statusu w tym kanale — oraz zbiorcze przywrócenie z archiwum produktu o
+  statusie aktywnym kończą się dla tego produktu niepowodzeniem z powodem proszącym o zmianę w
+  edytorze produktu, a pozostałe produkty edycji są zmieniane. Zmiana i przywrócenie w edytorze
+  produktu są ponowną aktywacją jak wyżej. Cofnięcie edycji zbiorczej też jest ponowną aktywacją jak
+  wyżej. Wyjątek dla pierwszego zapisu statusu w kanale po dopuszczeniu nie dotyczy edycji
+  zbiorczej: jest ona odrzucana także wtedy; użyj edytora produktu.
 - Wartości zależne od kanału i od języka zapisane dla produktu, którego reguła jeszcze nie
   dopuściła, są zachowywane, a produkt pojawia się z nimi po dopuszczeniu. Administratorzy bez
   ograniczeń mogą odczytać te oczekujące wartości.

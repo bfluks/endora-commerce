@@ -38,11 +38,14 @@ function rig(stored: { status: 'active' | 'inactive'; archivedAt?: Date | null }
     // `bumpScopeVersion`: the row's version moved.
     execute: async () => [{ v: '2' }],
   } as unknown as EntityManager;
+  const actions: string[] = [];
   const commandBus = {
-    run: async <T>(command: Command<T>) =>
-      (await command.run({ em, actor: { actorAdminUserId: null, impersonatedCustomerAccountId: null, kind: 'system' } })).result,
+    run: async <T>(command: Command<T>) => {
+      actions.push(command.action);
+      return (await command.run({ em, actor: { actorAdminUserId: null, impersonatedCustomerAccountId: null, kind: 'system' } })).result;
+    },
   } as unknown as CommandBus;
-  const events = { emit: () => undefined } as unknown as CatalogEventBus;
+  const events = { emit: () => undefined, run: <T>(fn: () => Promise<T>) => fn() } as unknown as CatalogEventBus;
   const service = new CatalogAdminService(() => em, events, undefined, undefined, commandBus);
   const asked: EntityManager[] = [];
   const gate = {
@@ -50,7 +53,7 @@ function rig(stored: { status: 'active' | 'inactive'; archivedAt?: Date | null }
       asked.push(txEm);
     },
   };
-  return { service, product, em, asked, gate };
+  return { service, product, em, asked, gate, actions };
 }
 
 describe('CatalogAdminService.updateProductForBulkEdit — beforeReactivation (spec 193 FR-059)', () => {
@@ -86,5 +89,49 @@ describe('CatalogAdminService.updateProductForBulkEdit — beforeReactivation (s
     const { service, asked, gate } = rig({ status: 'inactive' });
     await service.updateProductForBulkEdit(ID, { returnable: true }, gate);
     expect(asked).toEqual([]);
+  });
+});
+
+/**
+ * The bulk edit's Restore (FR-113): `product.bulk_update.restore`, not the hookable `product.restore`,
+ * asks `beforeReactivation` on the Command's em when the restore switches the product on — archived,
+ * global status active — before `archivedAt` is cleared.
+ */
+describe('CatalogAdminService.restoreProductForBulkEdit — its own action, and beforeReactivation (spec 193 FR-059)', () => {
+  it('runs product.bulk_update.restore and asks on the Command em when an active product is restored', async () => {
+    const { service, em, asked, gate, actions, product } = rig({ status: 'active', archivedAt: new Date() });
+    const { changed } = await service.restoreProductForBulkEdit(ID, gate);
+    expect(changed).toBe(true);
+    expect(actions).toEqual(['product.bulk_update.restore']);
+    expect(asked).toEqual([em]);
+    expect(product.archivedAt).toBeNull();
+  });
+
+  it('a refusal propagates before archivedAt is cleared', async () => {
+    const archivedAt = new Date();
+    const { service, product } = rig({ status: 'active', archivedAt });
+    await expect(
+      service.restoreProductForBulkEdit(ID, {
+        beforeReactivation: async () => {
+          throw new Error('refused');
+        },
+      }),
+    ).rejects.toThrow('refused');
+    expect(product.archivedAt).toBe(archivedAt);
+  });
+
+  it.each([
+    ['inactive (it stays off)', { status: 'inactive' as const, archivedAt: new Date() }],
+    ['not archived (a no-op)', { status: 'active' as const }],
+  ])('is not asked when the product is %s', async (_name, stored) => {
+    const { service, asked, gate } = rig(stored);
+    await service.restoreProductForBulkEdit(ID, gate);
+    expect(asked).toEqual([]);
+  });
+
+  it('the single Restore stays the hookable product.restore and asks nothing', async () => {
+    const { service, actions } = rig({ status: 'active', archivedAt: new Date() });
+    await service.restoreProduct(ID);
+    expect(actions).toEqual(['product.restore']);
   });
 });

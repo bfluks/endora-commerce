@@ -34,6 +34,15 @@ const UNHOOKED_STATUS_WRITERS: Record<string, string> = {
     'each product write of a bulk edit, inline and queued (D-300.8, FR-113: never hookable, so the website ' +
     'rule cannot act on it). Covered by the refusal: a write switching on a product that is on a governed ' +
     'channel fails that product as PRODUCT_REACTIVATION_GOVERNED (spec 193 FR-059, owner 2026-11-30)',
+  'product.bulk_update.restore':
+    'each product Restore of a bulk edit, inline and queued (FR-113: the run is reversible, its undo archives ' +
+    'again, so never hookable). Covered by the refusal inside its Command: a restore switching on a product ' +
+    'that is on a governed channel fails that product as PRODUCT_REACTIVATION_GOVERNED (spec 193 FR-059)',
+  'product.bulk_update.scoped_status':
+    'each product channel / channel × language status of a bulk edit, inline and queued (FR-113: the run is ' +
+    'reversible, its undo restores the stored cell, so never hookable). Covered by the refusal before and ' +
+    'inside its Command: a channel status switching the product on at a governed channel it is on fails that ' +
+    'product as PRODUCT_REACTIVATION_GOVERNED (spec 193 FR-059)',
 };
 
 /** Actions that write no global status, archive flag or channel-scoped status cell — and why. */
@@ -42,8 +51,8 @@ const NOT_STATUS_WRITERS: Record<string, string> = {
   'product.archive': 'archives: a product leaves, never becomes active',
   'product.delete': 'deletes: a product leaves, never becomes active',
   'product.bulk_update':
-    'an audit summary only; each product runs product.bulk_update.item (not hookable, UNHOOKED_STATUS_WRITERS), ' +
-    'product.archive / product.restore, or product.scopes.update',
+    'an audit summary only; each product runs product.bulk_update.item, product.bulk_update.restore or ' +
+    'product.bulk_update.scoped_status (none hookable, UNHOOKED_STATUS_WRITERS), or product.archive',
   'product.scoped_values.copy_to_channels': 'copies text fields only (copyable), never a status — research R-11',
   'product.media.update': 'gallery and media',
   'product.content.update': 'content blocks',
@@ -148,9 +157,11 @@ describe('catalog status writers are hookable (spec 193, T049)', () => {
     expect(stale, 'a classification whose action is no longer written').toEqual([]);
   });
 
-  it('the constant-named bulk item action is seen by the scan, and no unhooked status writer is hookable', () => {
+  it('the constant-named bulk actions are seen by the scan, and no unhooked status writer is hookable', () => {
     const actions = literalActions();
     expect(actions.get('product.bulk_update.item')).toContain(join('backend', 'services', 'catalog-admin.service.ts'));
+    expect(actions.get('product.bulk_update.restore')).toContain(join('backend', 'services', 'catalog-admin.service.ts'));
+    expect(actions.get('product.bulk_update.scoped_status')).toContain(join('backend', 'services', 'product-scopes.service.ts'));
     for (const action of Object.keys(UNHOOKED_STATUS_WRITERS)) {
       expect(HOOKED.has(action), action).toBe(false);
       expect(action in NOT_STATUS_WRITERS, action).toBe(false);

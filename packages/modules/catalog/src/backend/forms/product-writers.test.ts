@@ -325,6 +325,12 @@ const LEDGERED: Readonly<Record<string, { readonly writes: readonly ProductField
     writes: ['status', 'audience', 'window'],
     reason: 'WP-P3 — writes the Channel and Channel × language status and the channel audience and window; a scoped rule-check-only writer (D-300.36)',
   },
+  'product.bulk_update.scoped_status': {
+    writes: ['status'],
+    reason:
+      'WP-P3 — the bulk edit’s product.scopes.update under its own unhookable action (spec 193 FR-113): writes one Channel or ' +
+      'Channel × language status; a scoped rule-check-only writer with product.scopes.update (D-300.36)',
+  },
   'catalog.product.merge_reassign': {
     writes: ['audience'],
     reason: 'composite only — rewrites audience allow-lists for an Organization merge; audience admits no tightening (field-rules.md §2, D-300.35)',
@@ -359,6 +365,7 @@ const NOT_A_WRITE: Readonly<Record<string, string>> = {
   'product.delete': 'removes the product; no field value is written to it',
   'product.archive': 'sets archivedAt, which is no field of the set (163 FR-010)',
   'product.restore': 'clears archivedAt, which is no field of the set',
+  'product.bulk_update.restore': 'the bulk edit’s Restore (spec 193 FR-113): clears archivedAt, which is no field of the set',
   'product.url_redirect.delete': 'removes a redirect row; the URL keys are untouched',
   'product.content.update': 'a Page Builder content attribute, stored in its own table; no member of attributeValues.* (D-300.35)',
   'product.bulk_update.undo': 'an undo restores an admitted state; it is not a writer (FR-113, R-22)',
