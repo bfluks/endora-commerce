@@ -498,6 +498,48 @@ and ≤ 300 ms (architect-set, owner may override, recorded like D-5 in
 unrestricted + 50 ms and ≤ 300 ms. The budget against the real catalog list endpoint is asserted when
 the catalog seam lands (Phase 5a).
 
+**Measured (T098, 2026-11-30, on `1bffb8e668`; WSL2, 20 cores / 15 GB, load average 1 – 2.6 at the
+start; Postgres 16 container with fsync off; same bench, `BACKEND_TEST_WORKERS=1`):** two runs of the
+whole file at 50 000 products / 150 000 variants / 3 currencies, run 2 in brackets.
+
+- Rebuild per currency **8.9 – 9.1 s** (9.2 – 9.2 s), bound 150 s — met. Targeted change → flags
+  **71 ms** (82 ms), bound 60 s — met. SC-008 assertion green.
+- Predicate in isolation: count p95 **5.8 → 33.3 ms** (6.7 → 37.1), deep page **17.2 → 38.2 ms**
+  (22.4 → 70.8) — met.
+- The catalog admin list over HTTP (`app.inject`, platform administrator vs a role mapped to a category
+  `PLN > 0` / `EUR ≥ 0` that lets 48 574 of 50 003 products through), p95 unrestricted → restricted:
+
+  | Surface | Run 1 | Run 2 | Restricted ≤ unrestricted + 50 ms, ≤ 300 ms |
+  | --- | --- | --- | --- |
+  | first page (50, with total and badges) | 52.6 → 113.0 ms | 49.9 → 126.2 ms | **not met** (+60 / +76 ms); ≤ 300 met |
+  | deep page (offset 20 000) | 81.4 → 90.7 ms | 69.6 → 91.9 ms | met |
+  | counts (`pageSize=1`: total and badges) | 37.1 → 117.7 ms | 41.1 → 132.2 ms | **not met** (+81 / +91 ms); ≤ 300 met |
+  | search (`q` over 11 111 SKUs) | 106.5 → 111.4 ms | 119.9 → 114.8 ms | met |
+  | select-all (`resolve-ids`, 1 111 matches) | 71.5 → 71.8 ms | — | met |
+  | global search (`catalog.product`, 12 hits) | 71.7 → 75.8 ms | — | met |
+
+  Not profiled: the deep page, which answers the same total and badges, stays inside the budget, so
+  the excess is not simply the count statements carrying the predicate. Absolute latencies stay under
+  300 ms. The `+ 50 ms` half of the budget is an architect-set number the owner may override; it is
+  asserted (soft) and fails on those two surfaces.
+- Website rule attach (`catalogue_price PLN > 0` on a new, empty channel): the preview evaluates
+  **19 418 products/s** (50 003 in 2.6 s); the apply admits **115 products/s** (34 288 in 297 s; run 2
+  107/s). Each admission is one governor-token membership write plus its ledger row; the two reads
+  R-11 added per admitted product (`listChannelStatuses` on the transaction, `findByIds` outside it)
+  were measured by an A/B on the same build (an env switch, not committed, making
+  `#effectiveChannelStatus` answer `null` — the parent commit's admit path) at 15 000 products /
+  10 289 admissions: apply 117.8 s and 110.3 s with the reads, 107.5 s and 106.7 s without, i.e.
+  **≈ 6 % (3 – 10 %)** of the apply — under the 15 % at which they would be batched per transaction,
+  so they are not.
+- Against the stated bounds: R-11's cost estimate (20 000 membership changes in 40 – 80 s) is
+  **not met** — at ~110 admissions/s 20 000 take ~180 s, the per-product membership write (bridge
+  row, audit row, event) dominating, not the two reads. FR-061 / SC-005 (a rule change reflected on
+  the governed channel within 5 minutes): the apply of 34 288 admissions took 297 s and 320 s —
+  **at the bound** (met in one run, missed by 20 s in the other), before the search index's own
+  queue, which this bench does not measure. A change of ≤ ~30 000 products fits; a larger one does
+  not without a batched membership write.
+- Restricted global search p95 75.8 ms: under the constitution's 200 ms product-search target.
+
 ## R-17 Threat-model amendments (`threat-model.md`, TM-1 – TM-16)
 
 Decisions taken from the security review; task numbers in tasks.md § *Threat-model finding → task

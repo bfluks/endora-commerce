@@ -5,6 +5,8 @@ import { setupBackendServer, teardownBackendServer, type BackendServerHandle } f
 import { ensureBaseBookSql } from '../../helpers/price-book-sql.js';
 import { withSystemScope } from '../../../src/tenancy/escape-hatch.js';
 import {
+  ADMIN,
+  call,
   clearConfiguration,
   clearFlags,
   flagsOf,
@@ -14,6 +16,7 @@ import {
   settleFlags,
   waitForMark,
 } from '../../integration/product_visibility_rules/fixtures.js';
+import { clearWebsiteRules, createChannel, websiteRules } from '../../integration/product_visibility_rules/website-rule-fixtures.js';
 
 /**
  * Spec 193 T035 (research R-5, R-16; SC-007, SC-008) — the catalogue-price flags at scale.
@@ -26,6 +29,12 @@ import {
  *  * a targeted price change, from the write to the flags reflecting it (budget ≤ 60 s);
  *  * the predicate in isolation: count and first page of `products` unrestricted vs restricted,
  *    p95 (budget: restricted ≤ unrestricted + 50 ms and ≤ 300 ms, R-16);
+ *  * the same budget over HTTP on the catalog admin list (T098): first page, deep page, counts,
+ *    search, select-all and global search, the platform administrator against a role mapped to a
+ *    category — each asserted to answer a non-empty result (smaller than the administrator's, but
+ *    for global search's capped hit list) before it is timed;
+ *  * a website-rule attach on an empty channel: products evaluated per second (preview) and
+ *    admitted per second (apply), recorded;
  *  * SC-008's other half: while a currency rebuilds after a designation change, no product that
  *    qualifies only through that currency is visible (the scope drops it).
  *
@@ -164,6 +173,118 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
       expect(r, kind).toBeLessThanOrEqual(300);
     }
   }, 10 * 60_000);
+
+  it('the catalog admin list over HTTP costs a restricted admin little (R-16, T098)', async () => {
+    // A real restricted administrator: category (PLN > 0, EUR ≥ 0) mapped to a role holding the
+    // fail-closed permission — the scope comes from the request, as in production.
+    const category = await call(h, 'POST', '/categories', {
+      payload: {
+        name: `bench ${Date.now()}`,
+        conditions: [
+          { currencyCode: 'PLN', threshold: 'gt_zero' },
+          { currencyCode: 'EUR', threshold: 'gte_zero' },
+        ],
+      },
+    });
+    expect([200, 201], JSON.stringify(category.body)).toContain(category.status);
+    const role = await roleWith(h, ['rfqs:handle', 'catalog:read', 'catalog:write'], 'pvrb');
+    const mapped = await call(h, 'PUT', `/role-mappings/${role.roleId}`, { payload: { target: { kind: 'category', categoryId: category.body.data.id } } });
+    expect(mapped.status, JSON.stringify(mapped.body)).toBe(200);
+    const [first] = await sql<{ sku: string }>(`select "sku" from "products" where "id" = ?`, [productIds[0]!]);
+    // `PVR-<stamp>-1`: every product whose number starts with 1 (about a fifth of the corpus).
+    const search = `${first!.sku.slice(0, first!.sku.lastIndexOf('-') + 1)}1`;
+    const LIST = '/api/v1/admin/catalog/products';
+    type Body = any; // eslint-disable-line @typescript-eslint/no-explicit-any -- a bench reads whatever envelope the route answers
+    const surfaces: Record<string, { method: 'GET' | 'POST'; url: string; payload?: unknown; total: (body: Body) => number }> = {
+      first_page: { method: 'GET', url: `${LIST}?pageSize=50&page=0`, total: (b) => b.pagination.total },
+      deep_page: { method: 'GET', url: `${LIST}?pageSize=50&page=400`, total: (b) => b.pagination.total },
+      counts: { method: 'GET', url: `${LIST}?pageSize=1`, total: (b) => b.counts.all },
+      search: { method: 'GET', url: `${LIST}?pageSize=50&page=0&q=${encodeURIComponent(search)}`, total: (b) => b.pagination.total },
+      // Select-all refuses more than 10 000 ids, so it selects `PVR-<stamp>-12…` (about 1 100).
+      select_all: { method: 'POST', url: `${LIST}/resolve-ids`, payload: { q: `${search}2` }, total: (b) => b.data.total },
+      global_search: {
+        method: 'GET',
+        url: `/api/v1/admin/global-search?q=${encodeURIComponent(search)}&entityTypes=catalog.product&language=en&limit=12`,
+        total: (b) => b.data.groups.find((g: { entityType: string }) => g.entityType === 'catalog.product')?.hits.length ?? 0,
+      },
+    };
+    for (const [name, s] of Object.entries(surfaces)) {
+      const request = (cookies: Record<string, string>) =>
+        h.app.inject({ method: s.method, url: s.url, cookies, ...(s.payload !== undefined ? { payload: s.payload as never } : {}) });
+      // Not an empty page or a deny: the restricted answer is a real, smaller result (#140's trap).
+      const admin = await request(ADMIN);
+      const restricted = await request(role.cookies);
+      expect(admin.statusCode, admin.body).toBe(200);
+      expect(restricted.statusCode, restricted.body).toBe(200);
+      const adminTotal = s.total(admin.json());
+      const restrictedTotal = s.total(restricted.json());
+      expect(restrictedTotal, name).toBeGreaterThan(0);
+      if (name !== 'global_search') expect(restrictedTotal, name).toBeLessThan(adminTotal);
+      if (name.endsWith('_page') || name === 'search') expect(restricted.json().data, name).toHaveLength(50);
+      results[`http_${name}_total_unrestricted`] = adminTotal;
+      results[`http_${name}_total_restricted`] = restrictedTotal;
+      for (const [who, cookies] of [
+        ['unrestricted', ADMIN],
+        ['restricted', role.cookies],
+      ] as const) {
+        const samples: number[] = [];
+        for (let i = 0; i < iterations; i += 1) {
+          const started = performance.now();
+          const res = await request(cookies);
+          samples.push(performance.now() - started);
+          expect(res.statusCode).toBe(200);
+        }
+        results[`http_${name}_${who}_p95_ms`] = p95(samples);
+      }
+    }
+    await sql(`delete from "visibility_role_mappings" where "admin_role_id" = ?`, [role.roleId]);
+    for (const name of Object.keys(surfaces)) {
+      const r = results[`http_${name}_restricted_p95_ms`]!;
+      const u = results[`http_${name}_unrestricted_p95_ms`]!;
+      expect.soft(r, name).toBeLessThanOrEqual(u + 50);
+      expect.soft(r, name).toBeLessThanOrEqual(300);
+    }
+  }, 30 * 60_000);
+
+  /**
+   * A rule attach on a channel that starts empty: the preview evaluates every product, the apply
+   * admits the members one governor-token write each (with the admission's channel-status read,
+   * R-11). Evaluated and admitted products per second are reported apart: only the second
+   * carries the per-product writes.
+   */
+  it('website rule attach: evaluation and admission throughput (T098)', async () => {
+    const channel = await createChannel(h, 'pvr-bench');
+    const rule = await call(h, 'POST', '/product-rules', {
+      payload: { name: `bench ${Date.now()}`, definition: { match: 'all', conditions: [{ kind: 'catalogue_price', currencyCode: 'PLN', threshold: 'gt_zero' }] } },
+    });
+    expect(rule.status, JSON.stringify(rule.body)).toBe(201);
+    const preview = await call(h, 'POST', '/website-rules/previews', { payload: { kind: 'attach', productRuleId: rule.body.data.id, salesChannelIds: [channel] } });
+    expect(preview.status, JSON.stringify(preview.body)).toBeLessThan(300);
+    const previewId = preview.body.data.previewId as string;
+    const [live] = await sql<{ n: number }>(`select count(*)::int as n from "products" where "deleted_at" is null`);
+    let started = performance.now();
+    await websiteRules(h).runPreview(previewId);
+    const previewMs = performance.now() - started;
+    const [joins] = await sql<{ n: number }>(`select count(*)::int as n from "website_rule_preview_changes" where "preview_id" = ? and "op" = 'join'`, [
+      previewId,
+    ]);
+    const confirmed = await call(h, 'POST', `/website-rules/previews/${previewId}/confirm`, { cookies: ADMIN });
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(202);
+    started = performance.now();
+    const { applied } = await websiteRules(h).applyPreview(previewId);
+    const applyMs = performance.now() - started;
+    Object.assign(results, {
+      rule_products_evaluated: live!.n,
+      rule_preview_ms: Math.round(previewMs),
+      rule_evaluated_per_s: Math.round(live!.n / (previewMs / 1000)),
+      rule_admitted: applied,
+      rule_apply_ms: Math.round(applyMs),
+      rule_admitted_per_s: Math.round(applied / (applyMs / 1000)),
+    });
+    expect(applied).toBe(joins!.n);
+    expect(applied).toBeGreaterThan(1000);
+    await clearWebsiteRules(h);
+  }, 60 * 60_000);
 
   it('SC-008 — during a designation rebuild nothing qualifies only through the rebuilding currency', async () => {
     const book = await ensureBaseBookSql(h.em(), 'USD');

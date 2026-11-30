@@ -927,7 +927,7 @@ Same reviewers (security-engineer re-reviews against TM-15 and the rule-excluded
   contract surface — nothing to add there.
 - [x] T097 Regenerate and verify generated artefacts (`composer:generate`, `manifests:generate`,
   lockfile); grep `backend/test/**` for anything derived from moved/added paths (AGENTS.md traps).
-- [ ] T098 Perf: run T035 bench end to end; record restricted vs unrestricted p95 and rebuild times in
+- [x] T098 Perf: run T035 bench end to end; record restricted vs unrestricted p95 and rebuild times in
   research.md R-16 and `specs/pricing/read-paths-and-performance.md` §7 (new row).
 - [ ] T099 Walk quickstart.md on a fresh `pnpm run setup` database; record results in the PR, including
   the **SC-006** timing (category + mapping + website rule configured in under 5 minutes, stopwatch
