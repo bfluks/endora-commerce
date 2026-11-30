@@ -46,6 +46,9 @@ const AUDITED_WRITE_HELPERS = ['#auditedWrite'] as const;
  */
 const COMMAND_WRAPPERS: Readonly<Record<string, string>> = {
   withCallerOptions: 'commands/caller-options.ts — the port adds the caller’s source and extensions to a Command a route also runs',
+  withProductStatusHookData:
+    'commands/product-status-hook-data.ts — spec 193 T049: adds the status hook data (and a run that reads it ' +
+    'before and after) to a catalog status writer whose action is collected where that Command is built',
 };
 /** Calls that record an audit row without a bus run. */
 const AUDIT_ONLY_CALLS = new Set(['auditEmit', 'recordAuditFromContext']);
