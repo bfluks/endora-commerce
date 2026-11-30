@@ -15,7 +15,8 @@ import { describe, expect, it } from 'vitest';
  * and compares the files with the ledger below, **in both directions**: an unlisted writer fails,
  * and so does a listed one that no longer writes, so the ledger cannot go stale.
  *
- * A ledger entry other than the membership service is a known bypass, stated with its reason.
+ * A ledger entry other than the membership service is a known bypass, stated with its reason, or a
+ * file the pattern matches through a generic `${target.table}` that names no bridge, stated as such.
  */
 
 const REPO = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../../..');
@@ -30,6 +31,16 @@ const WRITERS: Readonly<Record<string, string>> = {
   'packages/demo-composition/src/composition.ts':
     'The demo seed bridges its own demo products to the demo channels at seed time; a seed, not a ' +
     'runtime writer, and it runs on a demo instance only.',
+  'packages/modules/orders/src/backend/commands/order-merge-reassign.command.ts':
+    'Not a bridge writer: the pattern matches its `update "${target.table}"`, but every target is an ' +
+    'orders table re-pointed to the surviving Organization on a merge (`orders`, ' +
+    '`order_external_references`, `order_transition_effects`, `order_placement_intents`); it never ' +
+    'writes channel-product membership.',
+  'packages/modules/quote_requests/src/backend/commands/quote-request-merge-reassign.command.ts':
+    'Not a bridge writer: the pattern matches its `update "${target.table}"`, but every target is a ' +
+    'quote-request table re-pointed to the surviving Organization on a merge (`quote_requests`, ' +
+    '`quote_request_notifications`, `quote_request_org_policies`); it never writes channel-product ' +
+    'membership.',
 };
 
 /** A write statement whose target is the product bridge, by name or through a bridge registration. */
