@@ -31,6 +31,37 @@ from `catalogueReferencePricePort.resolve`), degrades arrays over 1 000 ids to a
 rebuild, and coalesces rebuilds per currency. A lost event is caught by the drift poll on
 `changeWatermark()` (TM-7 (5)).
 
+## 1a. Event `search.index.products_synced` (new, owner `search`; research R-22)
+
+Emitted by `search`'s `search.index_sync` drain (worker process, outside any event scope, so it
+dispatches at once) **at most once per 30 s while the pending set drains, and once when it becomes
+empty** — never per product. Ids and a count only (`audit-state.md` list 1).
+
+```ts
+// packages/contracts/src/search.ts
+export const SearchIndexProductsSyncedEventSchema = z.object({
+  eventId: z.string(),
+  occurredAt: isoDateTimeSchema,
+  /** Every channel whose index received a document write or delete since the last announcement. */
+  channelIds: z.array(uuidSchema),
+  /** Products synced since the last announcement (documents written or deleted, any channel). */
+  productCount: z.number().int().nonnegative(),
+});
+export const SEARCH_INDEX_PRODUCTS_SYNCED_EVENT = 'search.index.products_synced';
+```
+
+Consumer: `catalog`'s `ProductPageRevalidation` (R-21 as amended) — drops
+`CATALOG_PRODUCT_STOREFRONT_CACHE_TAGS.listings` when any `channelIds` entry is governed
+(`productRuleGovernancePort.governedChannels`, behind `catalog`'s presence probe of
+`product_visibility_rules`); otherwise nothing. **A hint only**, like §1: the consumer reads the
+channel ids, never a document value; an unparsable payload is logged in full and treated as "every
+channel" (over-invalidating is harmless). Not emitted in inline mode (no queue connection), where
+the index is current before R-21's own drop runs.
+
+`SearchReindexPort.reindexProducts` (`packages/contracts/src/search.ts`) keeps its signature; its
+doc changes from "re-read these products" to "queue these products for the next index pass"
+(already "best-effort per product"). Release note in the `search` changeset (T116).
+
 ## 2. Error codes
 
 Registered in `packages/contracts/src/errors.ts` and the owning manifest's `errorCodes`; messages

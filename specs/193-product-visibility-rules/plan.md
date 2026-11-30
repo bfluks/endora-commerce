@@ -12,6 +12,12 @@ were not all re-checked). Spec 192 re-measured on its fork branch
 `carts/docs/carts.md`, `docs/docs/upgrading-an-instance.md` (en + pl; T094 merges there), the OpenAPI baseline and the migrations registry — conflict risk with T003,
 T004, T008, T025, T092, T094 (tasks.md header). Open PR #1914 (quote_requests port): re-measure before 9a.
 
+**Amended 2026-11-30 (owner decision "Queue index updates", after T098)**: `search` joins the
+touched owners — per-product index updates go through a new `search.index_sync` queue (research
+R-22; Phase 11, T104 – T117). Re-measured `packages/modules/search`, `packages/platform/src/events`
+and `packages/platform/src/kernel/sales-channels` at `origin/master` `4d77386d82`: only a version bump
+(`271f1b5c55`) since this branch's base.
+
 **Rebased (2026-11-25, after Phase 3)** onto `origin/master` **`26a40f13a`** (#1910, MikroORM 7.2.11 with legacy decorators): entity decorators come from `@mikro-orm/decorators/legacy`; no file this plan cites by line changed in that drift except entity imports (`price_lists` entities, catalog ordering). Phase 4 on is built on MikroORM 7; earlier line citations stay as measured at `c3e8a8755`.
 
 ## Summary
@@ -51,7 +57,9 @@ order checks before spec 192 merges, and the gate stands.
 **Language/Version**: TypeScript 5.x strict, Node ≥ 22.17 (repo baseline).
 **Primary Dependencies**: existing only — Fastify, MikroORM (PostgreSQL), Zod, BullMQ, ioredis,
 the platform Command Bus and command hooks (`@endora-commerce/platform/commands`), React 19 admin
-with `@endora-commerce/admin-kit`. **No new runtime dependency.**
+with `@endora-commerce/admin-kit`. **No new runtime dependency.** Phase 11 adds `bullmq` and
+`ioredis` as **peer** dependencies of `@endora-commerce/mod-search` (already in the lockfile at
+`5.76.1` / `5.10.1` through the platform, `pwa` and this module; Complexity Tracking).
 **Storage**: PostgreSQL. New module tables (data-model.md): 6 configuration tables, 4 derived
 price-flag tables, 4 website-rule work tables. No column added to another module's table.
 **Testing**: Vitest — co-located module tests (`packages/modules/product_visibility_rules/src/**/*.test.ts`),
@@ -59,16 +67,22 @@ backend contract/integration suites (`backend/test/{contract,integration}/produc
 `…/catalog/`, `…/price_lists/`, `…/sales_channels/`), one perf bench
 (`backend/test/perf/product_visibility_rules/`), admin component tests (`admin/test/modules/product_visibility_rules/`).
 **Target Platform**: backend API + worker, Admin SPA. Storefront code unchanged (it already
-honours channel membership — spec F8).
+honours channel membership — spec F8). The `search.index_sync` consumer runs where `search`'s
+other workers run (`searchRunWorkers`); API processes only mark.
 **Project Type**: modular monorepo; one new module; touched owners: `price_lists` (one read port, one event, the price book grid's
-narrowing), `catalog` (enforcement seam), platform kernel (membership governor), 
-`sales_channels` (manual-write intent), `admin_users` (role-screen zones); gated: `orders`,
+narrowing), `catalog` (enforcement seam; R-21 / R-22 listing-tag drops), platform kernel (membership governor), 
+`sales_channels` (manual-write intent), `admin_users` (role-screen zones), **`search`** (index-sync
+queue, R-22), `packages/contracts` (the `search.index.products_synced` event); gated: `orders`,
 `quote_requests`, `packages/admin-kit`.
 **Performance Goals** (architect-set budgets, owner may override; measured by T035):
 restricted admin list/count page p95 ≤ **unrestricted p95 + 50 ms** and ≤ **300 ms** at 50 000
 products × 3 currencies; targeted price change → admin flags ≤ **60 s** (p95 ≤ 5 s);
 catalogue-wide change or designation change → ≤ **150 s** per currency (the SC-005 bound of the
-price surface); governed-channel membership ≤ **5 min** (FR-061); restricted admin global search
+price surface); governed-channel membership ≤ **5 min** (FR-061) — after R-22 split into the
+**commit** (rule confirm → memberships committed and dispatched: asserted < 300 s, target ≤ 60 s at
+34 288 admissions; dispatch ≤ 2 ms per membership event) and the **index catch-up** (→ pending set
+empty, live Meilisearch, 4 channels: target ≤ 4 min, so the storefront search follows inside the same
+5 minutes); restricted admin global search
 stays under the constitution's product-search target (< 200 ms p95, *Performance & Scale Targets*).
 Scale: 50 000 products / 150 000 variants is inside the constitution's "hundreds of thousands of
 products including variants"; the rebuild bound grows linearly and is re-measured by T098.
@@ -81,25 +95,27 @@ type, 2 module migrations. Owner of the gated phase's files: spec 192 first.
 ## Constitution Check
 
 *Gate before Phase 0; re-checked after Phase 1 design — passes with three recorded deviations
-(Complexity Tracking).*
+(Complexity Tracking). Re-checked 2026-11-30 for Phase 11 (R-22): passes, two more deviations
+recorded (the `search` peer dependencies; storefront search eventually consistent for every
+per-product change).*
 
 | Principle | Verdict | How |
 | --- | --- | --- |
-| I Modular (NN) | Pass | All new state in `product_visibility_rules`. Cross-module only through ports: `catalog` resolves `adminProductVisibilityPort`; the module resolves `catalogueReferencePricePort` (`price_lists`), `permissionService` (`admin_roles`), catalog read ports, `currencyReadPort`; SQL against module tables is produced only by the owner and embedded by the caller (precedent `inventoryStockReadPort`). No table of another module is read or written. |
-| II API-first | Pass | Zod first: new `packages/contracts/src/product-visibility.ts`; additive optional fields on the admin product list/variant schemas (gated phase). `contracts/` lists every shape. |
+| I Modular (NN) | Pass | All new state in `product_visibility_rules` (R-22: the index-sync set and queue are `search`'s own; `catalog` learns of a catch-up from the `search.index.products_synced` event, never by import). Cross-module only through ports: `catalog` resolves `adminProductVisibilityPort`; the module resolves `catalogueReferencePricePort` (`price_lists`), `permissionService` (`admin_roles`), catalog read ports, `currencyReadPort`; SQL against module tables is produced only by the owner and embedded by the caller (precedent `inventoryStockReadPort`). No table of another module is read or written. |
+| II API-first | Pass | Zod first: new `packages/contracts/src/product-visibility.ts`; the R-22 event schema in `packages/contracts/src/search.ts` before its emitter (T107); additive optional fields on the admin product list/variant schemas (gated phase). `contracts/` lists every shape. |
 | III TDD (NN) | Pass | Each phase opens with failing tests; FR → test map in tasks.md. |
 | IV YAGNI / deps | Pass | No dependency. No override table (constraint only, R-12). No per-user visibility. |
 | V / VI / VIII | Pass | Module id `product_visibility_rules` (plural snake_case); tables plural; English artefacts. |
-| VII SEO | N/A | Storefront unchanged; membership already drives listings, PDP and index. |
+| VII SEO / performance | Pass, with R-22 | Storefront code unchanged; membership drives listings, PDP and index. After R-22 the Meilisearch-backed search and type-ahead follow a change after the index catch-up (target ≤ 4 min at 34 288 products, seconds for one product); evicted products are never served meanwhile (hydration through the live membership) — only facet counts may lag. Product search p95 unaffected (reads unchanged). |
 | IX UI reuse | Pass | Admin-kit primitives; role screens through `AdminZone` (`packages/admin-kit/src/zones/AdminZone.tsx`). |
-| X Queues | Pass | Flag refresh, rule preview, rule apply and reconcile are BullMQ workers registered through `ctx.worker`; producers only enqueue; handlers idempotent (generation + marks). Co-location with the API is allowed (low steady volume); the first attach is bulk and SHOULD run in the worker process (noted for deploy). |
-| XI Tenancy (NN) | Pass | All new tables are **platform-global** instance configuration / derived catalogue facts (FR-075); classified in the entity classification ledger. Workers run under `enterSystemScope(reason)`. |
+| X Queues | Pass | Flag refresh, rule preview, rule apply and reconcile are BullMQ workers registered through `ctx.worker`; producers only enqueue; handlers idempotent (generation + marks). Co-location with the API is allowed (low steady volume); the first attach is bulk and SHOULD run in the worker process (noted for deploy). **R-22**: `search`'s per-product index updates move off the event dispatch onto its own `search.index_sync` worker (`ctx.worker`, concurrency 1, one drainer by lease), state in a Redis pending set, BullMQ as the clock — the command-outbox drain's shape. Idempotent: a pass writes current state for ids only. |
+| XI Tenancy (NN) | Pass | All new tables are **platform-global** instance configuration / derived catalogue facts (FR-075); classified in the entity classification ledger. Workers run under `enterSystemScope(reason)`. R-22 adds no table: the pending set holds product ids (platform-global catalogue), the drain opens the system scope only when there is work. |
 | XII Channel scoping (NN) | Pass | Membership read and written only through `SalesChannelMembershipService`; the governor is a check inside that accessor, not a second writer. |
 | XIII Command Bus (NN) | Pass | Every configuration write is a Command (`product_visibility.*`); rule-driven membership writes keep the kernel's existing per-row audit and add a `source` naming the rule (FR-072). |
 | XIV Entity-agnostic | Pass | The kernel governor is entity-type agnostic (a governor declares which entity types it governs). |
 | XV Untouched core | Pass | No deployment names; FR-075. |
 | XVI Palette | Pass | Two palette actions (configuration, website rules). |
-| XVII Toggleable (NN) | Pass, with R-3 | Deactivatable; **activation default off** (R-3, OQ-C). Off ⇒ no narrowing, no refusal, no skip, no evaluation; memberships stay as last computed. Off-state test per surface (T024, T050, T061, T069, T078, T088). |
+| XVII Toggleable (NN) | Pass, with R-3 | Deactivatable; **activation default off** (R-3, OQ-C). Off ⇒ no narrowing, no refusal, no skip, no evaluation; memberships stay as last computed. Off-state test per surface (T024, T050, T061, T069, T078, T088). R-22: `search` off ⇒ nothing marked (`ctx.subscribe`), the drain paused (`ctx.worker`), pending ids drain on re-enable; off-state case in T106. |
 
 ## Project Structure
 
@@ -109,7 +125,8 @@ type, 2 module migrations. Owner of the gated phase's files: spec 192 first.
 specs/193-product-visibility-rules/
 ├── spec.md            # product-owner
 ├── plan.md            # this file
-├── research.md        # R-1 … R-17 decisions with rejected alternatives (R-17: threat-model amendments)
+├── research.md        # R-1 … R-22 decisions with rejected alternatives (R-17: threat-model amendments;
+│                      # R-22: search index queue)
 ├── threat-model.md    # security-engineer (TM-1 … TM-16); mapped to tasks at the end of tasks.md
 ├── data-model.md      # tables, derived tables, states
 ├── quickstart.md      # how to see each user story working
@@ -154,6 +171,12 @@ packages/modules/catalog/src/backend/services/{catalog-admin.service,catalog-adm
 packages/modules/catalog/src/manifest.ts             # nonBindingDependencies entry
 packages/modules/sales_channels/src/backend/routes.admin.ts   # onGoverned: 'refuse'
 packages/modules/admin_users/src/admin/pages/AdminRolesPage.tsx  # zone hosts
+# Phase 11 (R-22):
+packages/modules/search/src/backend/services/{search-indexer,search-index-sync,search-event-subscriber}.ts
+packages/modules/search/src/backend/workers/search-index-sync-worker.ts   # NEW
+packages/modules/search/src/backend/index.ts   packages/modules/search/package.json (peers)
+packages/contracts/src/search.ts               # search.index.products_synced
+packages/modules/catalog/src/backend/{index.ts,services/product-page-revalidation.ts}
 # gated on spec 192:
 packages/modules/orders/src/backend/{routes.ts,services/order-clone-to-quote-service.ts}
 packages/modules/quote_requests/src/backend/services/rfq-admin-service.ts
@@ -188,6 +211,13 @@ every other change is a seam in the owner of the surface it narrows.
 5. **Admission** (FR-059) — automatic writers skip governed channels; a `beforeCommit` command
    hook on catalog's reactivation and restore removes governed memberships in the same transaction;
    the worker re-admits within 5 min (R-11).
+6. **Search index queue** (FR-061, SC-005; owner 2026-11-30) — `search` marks product ids in a
+   Redis pending set instead of upserting inside the event dispatch; a `search.index_sync` worker
+   drains 500 at a time through a batched `SearchIndexer.syncProducts` (one add and one delete task
+   per channel per batch), one drainer, claim before read, so the last state read is the last
+   written; full Meilisearch errors logged; inline where the composition has no queue connection
+   (the test harness). After a drained stretch `search` announces `search.index.products_synced`
+   and `catalog` drops the listings tag for governed channels (R-21 amended) (R-22).
 
 ### Timing per change kind (FR-060 – FR-062; OQ-A)
 
@@ -199,6 +229,7 @@ every other change is a seam in the owner of the surface it narrows.
 | Price row on the base or designated book (product / variant row) | ≤ 60 s (p95 ≤ 5 s) — FR-062 as amended by OQ-A | ≤ 5 min |
 | Catalogue-wide row (all / category / attribute) on the designated book; category membership or attribute value that a row selects by | ≤ 150 s (FR-062) | ≤ 5 min |
 | Order / quote **line** checks (gated phase) | **live** through the engine: exact, next request (R-8) | n/a |
+| Storefront search index after a governed membership change (R-22) | n/a | memberships committed by the apply (≤ 60 s target at 34 288); search / type-ahead show admitted products after the index catch-up (≤ 4 min target, seconds for one product); evicted products never shown meanwhile |
 
 ## Sequencing and spec 192
 
@@ -228,6 +259,13 @@ under N1, R-18). This plan does not wait for it.
 | **A — admin reads** | 5a, 5b, 5c (+ T067, T070, T076, T085) | `packages/modules/catalog/**` (incl. `catalog-bulk-update.service.ts`), `packages/modules/price_lists/src/backend/services/price-book-reads.ts`, `packages/modules/price_lists/src/manifest.ts`; in 5c `packages/modules/inventory/src/backend/{routes.admin,prompt-tools}.ts`, `price_lists/src/backend/routes.price-books.ts` (price-history routes), `import_export/src/backend/services/adapters/products.adapter.ts`; `backend/test/{contract,integration}/catalog/visibility-*`, perf bench |
 | **B — website rule** | 6, 7 | `packages/platform/src/kernel/sales-channels/**`, `packages/platform/src/kernel/ports/sales-channel.ts`, `packages/modules/sales_channels/**`, `product_visibility_rules/src/backend/{services/{product-rule-evaluator,website-rule.service,membership-governor,product-rule-governance}.ts,workers/website-rule-worker.ts}` (incl. the only writer of `website_rule_admissions`, T058), the `sales_channels` part of the FR-082 sweep (T065), `backend/test/integration/product_visibility_rules/{website-*,admission,off-state.website-rule,off-state.governance}.test.ts`, `backend/test/contract/sales_channels/governed-membership.contract.test.ts` |
 
+**Phase 11 (R-22) is one stream**, after T098 and before T099: it owns
+`packages/modules/search/**`, `packages/contracts/src/search.ts`,
+`packages/modules/catalog/src/backend/services/product-page-revalidation{,.test}.ts` and the
+`catalog` subscription block in `catalog/src/backend/index.ts`,
+`backend/test/integration/search/index-sync-queue.test.ts` and the T098 bench. It does not touch the
+kernel or `product_visibility_rules`.
+
 Phases 1 – 4 are one stream (foundation). Cross-stream edges (M4): T067 [A] after T063 [B];
 T070 [A] after T060, T063, T066 [B]; T068 [B] after T049 [A], T058 and T070 [A] (T068's tests drive
 the connector path that T070 opens). T067 (catalog bulk update passes
@@ -239,7 +277,7 @@ hand-merging.
 
 ## Owner answers (2026-11-25, recorded in spec.md *Session 2026-11-25 — plan stage*)
 
-No owner question is open (H2 answered 2026-11-25). Decisions and where the plan applies them:
+No owner question of Phases 1 – 10 is open (H2 answered 2026-11-25); Phase 11's are in § *Open for the owner — Phase 11*. Decisions and where the plan applies them:
 
 | Question | Answer | Plan / tasks |
 | --- | --- | --- |
@@ -260,6 +298,18 @@ No owner question is open (H2 answered 2026-11-25). Decisions and where the plan
 | N1 stored channel status for rule-excluded products (FR-090, FR-091) | the currently stored channel status always counts, whenever it was written; per-language never | ports §2, R-18; T089, T091 |
 | FR-093 writers and read (round 2) | every writer stores pending values; unrestricted admins read them | R-11; T070 |
 | Release of order checks before spec 192 | **not decided** — the gate stands | § *Sequencing* |
+
+### Open for the owner — Phase 11 (R-22, 2026-11-30)
+
+The design proceeds on the defaults below; T111 and T117 are the tasks an answer changes. spec.md
+is the product owner's: the wordings are proposals, not edits.
+
+| Id | Question | Default the plan takes | Changes |
+| --- | --- | --- | --- |
+| Q-S1 | FR-061 / SC-005 say "including the storefront search index within 5 minutes". After R-22 the membership commits first and the index catches up after. | Keep both as written; the plan holds them with commit ≤ 60 s + catch-up ≤ 4 min (T117 measures). Clarifying sentence proposed for FR-061: *"A change is applied when the governed channel's membership has committed; the storefront search index, search and type-ahead MUST reflect it within the same 5 minutes, measured from the change. A product leaving the channel MUST NOT be shown by search or type-ahead at any point after its membership change commits; only facet counts MAY include it until the index has caught up."* | If T117 misses 4 min after tuning: fallback wording, FR-061 *"… within 5 minutes; the storefront search index (search and type-ahead) MUST reflect a change of up to N products within M minutes of the membership change, …"* and SC-005 *"… on the storefront within 5 minutes and in its search index within M minutes …"* with N, M from the measurement |
+| Q-S2 | Scope: R-22 queues **every** per-product index update (product create / edit / archive / delete, category rename, organisation merge), not only rule-driven ones, so a new or edited product reaches storefront search after ≈ 1 – 11 s instead of before the save returns (issue #240's flow included). | Accepted as a consequence of "Queue index updates" (one writer; R-22 rejected f) | If refused: queue only `sales_channels.membership_changed` and accept that a product edited during a catch-up can keep a stale document until the next full reindex (≤ 10 min by default) |
+| Q-S3 | Residual during a catch-up: Meilisearch facet counts and the estimated total may include an evicted product (never its name, price or URL). | Accepted (FR-059 is about exposure; hydration and the Postgres count hold it) | If refused: a membership filter in the Meilisearch query (needs channel-membership fields in the document; a re-index of every channel) |
+| Q-S4 | Durability: the pending set lives in Redis; a Redis data loss with `search.reindex_interval_minutes = 0` leaves the index stale until the next change or a manual *Reindex products*. | Accepted risk, documented (T115) | A `search`-owned table (R-22 rejected alternative; slower dispatch) |
 
 ### TM-9 surfaces (signed off, OQ-H)
 
@@ -282,3 +332,5 @@ No owner question is open (H2 answered 2026-11-25). Decisions and where the plan
 | Kernel change: membership governor inside `SalesChannelMembershipService` (platform package) | FR-054/FR-059 require that **no** writer other than the rule changes a governed channel, including connectors outside this repository that call `salesChannelMembershipPort`; the accessor is the only place every writer passes (Principle XII) | Refusing per caller in `catalog` misses connectors and `sales_channels`' generic routes; a periodic "repair" lets a product appear before admission (FR-059) |
 | Products may end with zero channels when a governor removes or skips (exception to feature 005 FR-008's at-least-one-channel floor, products only, governed channels only) | FR-059 says a new product is on no governed channel until admitted; a rule must be able to remove a product from its only channel | Falling back to the default channel re-adds it to the (possibly governed) default — the exposure FR-059 forbids |
 | Admin filtering lags price/designation changes (accepted by the owner, OQ-A A) | List-scale filtering needs precomputed facts | Live evaluation is seconds per page |
+| `@endora-commerce/mod-search` gains peer dependencies `bullmq ^5`, `ioredis ^5` (R-22) — no new package in the lockfile | The index queue follows Principle X's BullMQ worker pattern; the module had no queue | An in-process timer (the reindex sweep's shape) is per process and has no wake, dedupe or cross-process single drainer; a hand-rolled Redis poller would rebuild what BullMQ and `ctx.worker`'s gates already give |
+| Storefront search becomes eventually consistent for **every** per-product change, not only rule-driven ones (R-22 item 1; owner question Q-S2) | One writer per index is what makes last-write-wins hold; an inline path beside the queue can land a stale document that nothing re-marks | Queueing only `sales_channels.membership_changed` (R-22 rejected f) |
