@@ -2,6 +2,7 @@ import type { ChannelMemberEntityType } from '@endora-commerce/contracts';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { CachedChannel } from '../sales-channels/sales-channels-cache.js';
 import type {
+  MembershipBatchResult,
   MembershipMutationOptions,
   MembershipMutationResult,
 } from '../sales-channels/sales-channel-membership.service.js';
@@ -77,6 +78,29 @@ export interface SalesChannelMembershipPort {
     entityId: string,
     options?: MembershipMutationOptions,
   ): Promise<MembershipMutationResult>;
+
+  /**
+   * `addToChannel` for many entities of one type on one channel, set-based; per entity the
+   * single call's outcome, audit row and event (spec 193 R-11). Additive: the single-entity
+   * methods are unchanged.
+   */
+  addManyToChannel(
+    channelId: string,
+    entityType: ChannelMemberEntityType,
+    entityIds: readonly string[],
+    options?: MembershipMutationOptions,
+  ): Promise<MembershipBatchResult>;
+
+  /**
+   * `removeFromChannel` for many entities of one type on one channel, set-based; FR-008 decided
+   * for every entity before any row is deleted, so a refused batch writes nothing.
+   */
+  removeManyFromChannel(
+    channelId: string,
+    entityType: ChannelMemberEntityType,
+    entityIds: readonly string[],
+    options?: MembershipMutationOptions,
+  ): Promise<MembershipBatchResult>;
 
   /** Bind an entity to the system-default channel when it belongs to none (FR-008). */
   bindToDefaultIfEmpty(

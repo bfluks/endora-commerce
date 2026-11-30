@@ -185,6 +185,15 @@ source?: string;                          // recorded in the membership audit ro
 
 // added to MembershipMutationResult:
 skippedGovernedChannelIds?: string[];
+
+// added to SalesChannelMembershipPort (T098, R-11 — a rule attach's writes, set-based):
+addManyToChannel(channelId, entityType, entityIds: readonly string[], options?): Promise<MembershipBatchResult>;
+removeManyFromChannel(channelId, entityType, entityIds: readonly string[], options?): Promise<MembershipBatchResult>;
+interface MembershipBatchResult {
+  changedIds: string[];                   // per entity the single call's `changed`, in the order given
+  fallbackAppliedToDefaultIds?: string[];
+  skippedGovernedChannelIds?: string[];
+}
 ```
 
 Semantics per method — R-10. Refusal: `409 CHANNEL_MEMBERSHIP_GOVERNED`, `details: [{ path:

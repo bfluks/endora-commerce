@@ -252,8 +252,9 @@ const PUBLISHED_KERNEL_SURFACE: Readonly<Record<string, readonly string[]>> = {
   'sales-channels/sales-channel-resolver.service.js': ['parseHostMap', 'ResolverError'],
   /** Row 52. */
   'sales-channels/no-system-default-channel.error.js': ['NoSystemDefaultChannel'],
-  /** Row 15 is **O**; these two are `SalesChannelMembershipPort`'s own shapes. */
+  /** Row 15 is **O**; these are `SalesChannelMembershipPort`'s own shapes (the batch one: spec 193 R-11). */
   'sales-channels/sales-channel-membership.service.js': [
+    'MembershipBatchResult',
     'MembershipMutationOptions',
     'MembershipMutationResult',
   ],
