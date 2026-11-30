@@ -277,8 +277,10 @@ istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione�
 | Aktualizacja zbiorcza | ukryte identyfikatory traktowane jak nieistniejące; zadanie w kolejce sprawdza każdy produkt dla zlecającego przy zapisie | jak wyżej |
 | Operacje zbiorcze: lista, szczegóły, cofnięcie | tylko operacje, których wybór nie zawiera ukrytego produktu; cofnięcie innej odpowiada „nie znaleziono” | operacja wymienia swoje produkty |
 | Powiązania, elementy grupowane, opcje zestawu widocznego produktu | ukryte cele **pominięte**; wskazanie takiego odpowiada „nie znaleziono” | jak wyżej |
-| `productCount` zestawu atrybutów i odmowa „nadal w użyciu”; użycie atrybutu i podgląd zmiany zakresu | **Zawężane** liczniki | żadna odpowiedź nie liczy ukrytych produktów |
-| Odmowa usunięcia atrybutu w użyciu (`409 ATTRIBUTE_IN_USE`) | odrzucana, dopóki atrybutu używa **jakikolwiek** produkt, także ukryty; odmowa **nie podaje liczby produktów** | usunięcie musi być odrzucone, dopóki używa go jakikolwiek produkt, a liczba obejmowałaby produkty ukryte |
+| `productCount` zestawu atrybutów (lista i szczegóły); użycie atrybutu i podgląd zmiany zakresu | **Zawężane** liczniki | żadna odpowiedź nie liczy ukrytych produktów |
+| Odmowa usunięcia atrybutu, opcji atrybutu i zestawu atrybutów w użyciu (`409 ATTRIBUTE_IN_USE`, `ATTRIBUTE_OPTION_IN_USE`, `ATTRIBUTE_SET_IN_USE`) | odrzucana, dopóki używa go **jakikolwiek** produkt, także ukryty; odmowa **nie podaje liczby produktów** ani w komunikacie, ani w szczegółach | usunięcie musi być odrzucone, dopóki używa go jakikolwiek produkt, a liczba obejmowałaby produkty ukryte |
+| `usageCount` rodzajów załączników — `GET /api/v1/admin/catalog/attachment-types` i odpowiedź `PATCH …/:id` | **Zawężany**: liczy tylko załączniki widocznych produktów | żadna odpowiedź nie liczy ukrytych produktów |
+| Odmowa usunięcia rodzaju załącznika w użyciu (`409 ATTACHMENT_TYPE_IN_USE`) | odrzucana, dopóki rodzaju używa **jakikolwiek** załącznik, także ukrytych produktów; **bez liczby** | jak przy usuwaniu atrybutów |
 | Narzędzia asystenta modułu `catalog` i narzędzie „ustaw stan” magazynu | **Zawężane**: ukryty jest nieznaleziony i niezapisywany; zakres jest czytany ponownie przy potwierdzeniu akcji | jak lista |
 | Siatka cennika `GET /api/v1/admin/price-books/:id/lines` | **Zawężana**, łącznie z `totalLines`; tylko wiersze kwalifikujących się wariantów | wymienia produkty |
 | Eksport wierszy cennika `GET /api/v1/admin/price-books/:id/rows` | **Zawężany** | wymienia produkty |
@@ -290,9 +292,12 @@ istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione�
 | Odczyty cenników po identyfikatorze produktu: `GET /api/v1/admin/price-books?productId=`, `…/:id/product-lines`, `…/base-prices?productId=` | **Akceptowane** | nie wymieniają niczego, czego wywołujący nie podał |
 | Edycja SEO po identyfikatorze produktu | **Akceptowana** | jak wyżej |
 | Listy magazynowe: `GET /api/v1/admin/inventory`, `/levels`, `/low-stock`, `/legacy`, `/availability-notifications`; sumy magazynów `GET /api/v1/admin/warehouses` i `/:id` | **Zawężane**, łącznie z licznikami i stronicowaniem | wymieniają produkty po identyfikatorze, SKU i nazwie |
+| Progi magazynowe produktów `GET /api/v1/admin/inventory/thresholds` i odpowiedź `PATCH` | **Zawężane** `perProduct`; progi globalne i kategorii bez zmian | wymieniają produkty po identyfikatorze |
 | Zapisy magazynowe po identyfikatorze produktu (`PUT /levels`, progi, import magazynu) | **Akceptowane** | stan magazynu to nie cena ani asortyment |
 | Eksport i import CSV produktów oraz stanów magazynowych (`/api/v1/admin/export/products.csv`, `/import/products`, `/export/stock.csv`, `/import/stock`) | **Odrzucane** `403` (także dla roli bez kategorii) | plik obejmuje cały katalog; nie da się odpowiedzieć per produkt |
 | Dziennik zdarzeń, powiadomienia administracyjne | **Akceptowane**; przegląd ostrzega o ograniczonych rolach z `audit_log:read` | to narzędzie dochodzeniowe |
+| Podgląd scalenia organizacji `POST /api/v1/admin/organizations/:id/merge-preview` (`organizations:merge`): ile list odbiorców produktów wskazuje scalaną organizację; sumy modułów w zapisie scalenia i jego wpisie dziennika | **Na razie akceptowane — do dalszej pracy**: liczy każdy produkt, także ukryty | uczestnik scalenia nie wie, kto pyta; zawężenie wymaga zmiany kontraktu uczestnika scalenia |
+| Scalenie organizacji: lista odbiorców ukrytego produktu (`allowed_organization_ids`, globalna i w kanałach) przepisana ze scalanej organizacji na pozostającą | **Akceptowane** | systemowy skutek scalenia, nie odczyt produktu |
 | Feedy produktowe; produkty wskazywane i wzmiankowane w CMS, blogu, CRM, projektach, zadaniach | **Akceptowane** | to nie są odczyty produktów w panelu |
 
 Odpowiedzi listy produktów w panelu są wysyłane z `Cache-Control: private, no-store` niezależnie od
@@ -310,6 +315,13 @@ akceptowane:
 - **Zapisy wierszy cennika**: `PRICE_BOOK_ROW_LIMIT` liczy każdy wiersz cennika, także ukryte, a
   `PRICE_BOOK_ROW_OVERLAP` odrzuca wiersz nakładający się na wiersz ukrytego produktu, bez wskazania go.
 - **Nazwa własnej kategorii użytkownika** w polu `visibility` listy produktów.
+- **Atrybut, opcja, zestaw atrybutów lub rodzaj załącznika nadal w użyciu.** Ich usunięcie jest
+  odrzucane, dopóki używa ich jakikolwiek produkt, więc odmowa mówi użytkownikowi, że co najmniej
+  jeden produkt — być może ukryty — nadal ich używa, bez podania liczby.
+- **Reguła stojąca za odmową zbiorczą.** Edycja zbiorcza odrzucona w kanale z regułą podaje nazwę
+  reguły i kanał: to konfiguracja, nie dane produktu.
+- **Kto czym się zajmuje.** Przegląd mówi każdemu z uprawnieniem `product_visibility:read`, które
+  role obsługują zapytania ofertowe lub czytają dziennik zdarzeń: to konfiguracja.
 
 Odmowy konektora i importu CSV nadal wymieniają produkt, który ma dany klucz: działają bez zakresu
 administratora, a import CSV jest dla ograniczonych użytkowników odrzucany.

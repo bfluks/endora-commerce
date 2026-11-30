@@ -270,8 +270,10 @@ status, same error code — never as "forbidden", and nothing is written.
 | Bulk update | hidden ids treated as absent; a queued run re-checks each product for its requester when it writes | same |
 | Bulk operations: list, detail, undo | only operations whose selection holds no hidden product; undo of another answers not found | an operation names its products |
 | Links, grouped items, bundle options of a visible product | hidden targets **left out**; naming one answers not found | same |
-| Attribute set `productCount` and its "still in use" refusal; attribute usage and scope-change preview | **Narrowed** counts | no answer counts hidden products |
-| Attribute delete refused as in use (`409 ATTRIBUTE_IN_USE`) | refused while **any** product uses the attribute, hidden ones included; the refusal gives **no product count** | the delete must be refused while any product uses it, and a count would include hidden products |
+| Attribute set `productCount` (list and detail); attribute usage and scope-change preview | **Narrowed** counts | no answer counts hidden products |
+| Attribute, attribute option and attribute set deletes refused as in use (`409 ATTRIBUTE_IN_USE`, `ATTRIBUTE_OPTION_IN_USE`, `ATTRIBUTE_SET_IN_USE`) | refused while **any** product uses it, hidden ones included; the refusal gives **no product count**, in its message or its details | the delete must be refused while any product uses it, and a count would include hidden products |
+| Attachment types `usageCount` — `GET /api/v1/admin/catalog/attachment-types` and the `PATCH …/:id` answer | **Narrowed**: counts the attachments of visible products only | no answer counts hidden products |
+| Attachment type delete refused as in use (`409 ATTACHMENT_TYPE_IN_USE`) | refused while **any** attachment uses the type, hidden products' included; **no count** | as the attribute deletes |
 | Assistant tools of `catalog` and the inventory "set stock" tool | **Narrowed**: hidden is not found and not written; the scope is read again when an action is confirmed | same as the list |
 | Price book grid `GET /api/v1/admin/price-books/:id/lines` | **Narrowed**, `totalLines` included; only qualifying variant lines | lists products |
 | Price-book row export `GET /api/v1/admin/price-books/:id/rows` | **Narrowed** | lists products |
@@ -283,9 +285,12 @@ status, same error code — never as "forbidden", and nothing is written.
 | Price-book reads by product id: `GET /api/v1/admin/price-books?productId=`, `…/:id/product-lines`, `…/base-prices?productId=` | **Accepted** | they list nothing the caller did not name |
 | SEO edits by product id | **Accepted** | as above |
 | Inventory lists: `GET /api/v1/admin/inventory`, `/levels`, `/low-stock`, `/legacy`, `/availability-notifications`; warehouse totals `GET /api/v1/admin/warehouses` and `/:id` | **Narrowed**, counts and paging included | they list products by id, SKU and name |
+| Per-product inventory thresholds `GET /api/v1/admin/inventory/thresholds` and the `PATCH` answer | **Narrowed** `perProduct`; the global and per-category thresholds are unchanged | lists products by id |
 | Inventory writes by product id (`PUT /levels`, thresholds, inventory import) | **Accepted** | stock is not price or assortment |
 | Products CSV and stock CSV export and import (`/api/v1/admin/export/products.csv`, `/import/products`, `/export/stock.csv`, `/import/stock`) | **Refused** `403` (also for a role with no category) | a whole-catalogue file; a per-product answer cannot be given |
 | Audit log, admin notifications | **Accepted**; the overview warns about restricted roles holding `audit_log:read` | an investigation surface |
+| Organization merge preview `POST /api/v1/admin/organizations/:id/merge-preview` (`organizations:merge`): how many product audience lists name the merged organization; the merge record's and its audit entry's per-module totals | **Accepted for now — follow-up**: counts every product, hidden ones included | a merge participant is not told who asks; narrowing needs a change to the merge participant contract |
+| Organization merge: a hidden product's audience list (`allowed_organization_ids`, global and per channel) rewritten from the merged organization to the surviving one | **Accepted** | a system-side effect of the merge, not a product read |
 | Product feeds; product inputs and mentions in CMS, blog, CRM, projects, tasks | **Accepted** | not admin product reads |
 
 Admin product list answers are sent `Cache-Control: private, no-store` whatever the module's state,
@@ -302,6 +307,13 @@ accepted:
   included, and `PRICE_BOOK_ROW_OVERLAP` refuses a row that overlaps a hidden product's row,
   without naming it.
 - **The user's own category name** in the product list's `visibility` answer.
+- **A still-used attribute, option, attribute set or attachment type.** Its delete is refused while
+  any product uses it, so the refusal tells the user that at least one product — possibly a hidden
+  one — still uses it, without a count.
+- **The rule behind a bulk refusal.** A bulk edit refused on a governed channel names the governing
+  rule and the channel: configuration, not product data.
+- **Who handles what.** The overview tells any holder of `product_visibility:read` which roles handle
+  quote requests or read the audit log: configuration.
 
 Connector and CSV-import refusals keep naming the product holding a key: they run without an
 administrator's scope, and the CSV import is refused to restricted users.
