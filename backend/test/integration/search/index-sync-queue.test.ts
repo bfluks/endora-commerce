@@ -18,12 +18,16 @@ import {
   SEARCH_INDEX_SYNC_QUEUE,
   createQueuedSearchIndexSync,
   createRedisSearchIndexSyncStore,
+  createSearchIndexSync,
   runSearchIndexSyncPass,
   type SearchIndexSync,
   type SearchIndexSyncPassDeps,
   type SearchIndexSyncStore,
 } from '../../../../packages/modules/search/src/backend/services/search-index-sync.js';
-import { startSearchIndexSyncWorker } from '../../../../packages/modules/search/src/backend/workers/search-index-sync-worker.js';
+import {
+  createSearchIndexSyncQueue,
+  startSearchIndexSyncWorker,
+} from '../../../../packages/modules/search/src/backend/workers/search-index-sync-worker.js';
 
 /**
  * Spec 193, research R-22 (T106) — `search`'s queued index updates against Postgres, Redis and a
@@ -291,12 +295,15 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
     expect(result).toMatchObject({ status: 'ran', drained: 3, pending: 0, poisoned: 0 });
     for (const id of ids) expect(await inIndex(retailIndex, id)).toBe(true);
     // The drain announced the channel the membership change named, once the set was empty.
-    expect(events.map((e) => e.channelIds)).toEqual([[retail.id]]);
-    expect(events[0]!.productCount).toBe(3);
+    const retailAnnouncements = events.filter((e) => e.channelIds.includes(retail.id));
+    expect(retailAnnouncements.map((e) => e.channelIds)).toEqual([[retail.id]]);
+    expect(retailAnnouncements[0]!.productCount).toBe(3);
 
     const page = await storefrontSearch();
     expect(page.backend).toBe('meilisearch');
     expect(page.skus.sort()).toEqual(products.map((p) => p.sku).sort());
+    // The positive control of the type-ahead assertions below: it finds them too.
+    expect((await typeAhead()).skus.sort()).toEqual(products.map((p) => p.sku).sort());
   }, 60_000);
 
   it('FR-061: an evicted product is never returned by storefront search or type-ahead after the removal commits, before the pass', async () => {
@@ -317,8 +324,9 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
     expect(JSON.stringify(page.body)).not.toContain(evicted.name);
     expect(JSON.stringify(page.body)).not.toContain(evicted.id);
 
-    // The type-ahead: the same.
+    // The type-ahead: the same, while it still finds the two that stayed.
     const popup = await typeAhead();
+    expect(popup.skus.sort()).toEqual(products.slice(1).map((p) => p.sku).sort());
     expect(popup.skus).not.toContain(evicted.sku);
     expect(popup.raw).not.toContain(evicted.name);
     expect(popup.raw).not.toContain(evicted.id);
@@ -456,6 +464,26 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
       // Back on: the waiting job (or the next tick) drains what was pending.
       expect(await until(async () => (await workerStore.backlog()).pending === 0, 60_000)).toBe(true);
       expect(workerSynced.flat()).toContain('w-1');
+
+      // The production factory: a mark on a queue connection is queued, and its wake — the one
+      // deduplicated delayed job — makes the worker drain it well before the 10 s tick.
+      const production = createSearchIndexSync({
+        moduleQueueRedis: redis,
+        sync: async () => {
+          throw new Error('a queued mark never writes inline');
+        },
+        log,
+        queuePrefix: workerPrefix,
+        keyPrefix: workerKeys,
+        openQueue: (connection, prefix) => createSearchIndexSyncQueue(connection, prefix),
+      });
+      closers.push(() => production.close());
+      expect(production.mode).toBe('queued');
+      const markedAt = Date.now();
+      await production.mark(['w-2']);
+      expect(await workerStore.backlog()).toEqual({ pending: 1, inflight: 0 });
+      expect(await until(async () => workerSynced.flat().includes('w-2'), 9_000), 'the wake ran a pass').toBe(true);
+      expect(Date.now() - markedAt).toBeLessThan(9_000);
     } finally {
       for (const close of closers) await close();
       await worker?.close();

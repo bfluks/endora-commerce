@@ -1010,6 +1010,13 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
   `upsertProduct` / `deleteProduct` delegate to it; `reindexCategorySubtree` returns the subtree ids
   for marking; `SearchIndexTaskFailed` keeps `meilisearchError` + `indexUid`; HTTP-level client
   errors keep their `cause`. T104 green; existing `search-indexer-*.test.ts` unchanged and green.
+  *Build note*: the existing tests' assertions are unchanged, their fakes now answer the batched
+  reads (`findByIds`, `filterEntityIdsInChannel`, `deleteDocuments`); `cross-module-ports.test.ts`
+  asserts the batched product read (`findByIds(['p1'])`, the kernel `SalesChannel` read answered
+  empty) instead of `findById`; `category-activation.test.ts` spies `syncProducts`. The subtree ids
+  come from a new `categorySubtreeProductIds`; `reindexCategorySubtree` stays and writes the
+  subtree through `syncProducts` in batches. More than one failed task of a batch throws
+  `SearchIndexBatchFailed` (an `AggregateError` carrying each).
 - [x] T109 **Owner `search`** (after T105, T107, T108). `SRCH/services/search-index-sync.ts`: the Redis
   store (`search:index_sync:{pending,inflight,changed_channels,lease,retry_at}`; claim, put-back,
   lease heartbeat and token release as Lua scripts), `createSearchIndexSync` (queued |
@@ -1034,6 +1041,11 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
   T110 green; `check:port-catches`, `check:subscribe-seam`, `check:entry-scope` (the worker's
   `new Worker` site scoped the way `platform/src/commands/outbox/drain-worker.ts` is) and
   `check:queue-names` 0 violations.
+  *Build note*: `check:port-catches` reports one violation, in
+  `catalog/.../product-page-revalidation.ts` `#touchesGoverned` (from `06f2f5becb`, before Phase 11;
+  nothing in `search` is reported) — T113's file. The lease heartbeat's `setInterval` is ledgered in
+  `check:entry-scope`'s `NO_SCOPE_NEEDED`. T106 was written after T111's code was committed, so it
+  did not run red first.
 
 **Verification**: `pnpm run build:packages`; `pnpm --filter @endora-commerce/mod-search run typecheck && pnpm --filter @endora-commerce/mod-search run test`;
 `pnpm --filter @endora-commerce/contracts run test`; `pnpm --filter backend exec vitest run test/integration/search/index-sync-queue.test.ts` [PG];
