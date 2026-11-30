@@ -35,6 +35,7 @@ const sidebars = {
         'architecture/schema-extensions',
         'architecture/permissions',
         'architecture/pim-connector',
+        'architecture/channel-membership-governors',
       ],
     },
     {
