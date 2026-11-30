@@ -205,6 +205,11 @@ On a governed channel the rule is the only writer of product membership:
   status on that channel moving to active), is **not on the channel until the rule admits it**,
   within 5 minutes; it is never exposed before. The first channel-status write after admission does
   not count as a reactivation. A per-language status change never does.
+- A **bulk edit** never switches on a product that is on the channel: a bulk status change to
+  active — globally, or the channel status on that channel — fails for that product, with a reason
+  asking to change its status in the product editor, and the other products of the edit change.
+  The product editor's change is a reactivation as above. A bulk restore from the archive and the
+  undo of a bulk edit are reactivations as above too.
 - Channel-scoped and per-language values written for a product the rule has not admitted yet are
   stored, and the product appears with them on admission. Unrestricted administrators can read
   those pending values.
@@ -263,7 +268,7 @@ status, same error code — never as "forbidden", and nothing is written.
 | Bulk operations: list, detail, undo | only operations whose selection holds no hidden product; undo of another answers not found | an operation names its products |
 | Links, grouped items, bundle options of a visible product | hidden targets **left out**; naming one answers not found | same |
 | Attribute set `productCount` and its "still in use" refusal; attribute usage and scope-change preview | **Narrowed** counts | no answer counts hidden products |
-| Attribute delete refused as in use (`409 ATTRIBUTE_IN_USE`) | counts **every** product using the attribute | the delete must be refused while any product uses it |
+| Attribute delete refused as in use (`409 ATTRIBUTE_IN_USE`) | refused while **any** product uses the attribute, hidden ones included; the refusal gives **no product count** | the delete must be refused while any product uses it, and a count would include hidden products |
 | Assistant tools of `catalog` and the inventory "set stock" tool | **Narrowed**: hidden is not found and not written; the scope is read again when an action is confirmed | same as the list |
 | Price book grid `GET /api/v1/admin/price-books/:id/lines` | **Narrowed**, `totalLines` included; only qualifying variant lines | lists products |
 | Price-book row export `GET /api/v1/admin/price-books/:id/rows` | **Narrowed** | lists products |

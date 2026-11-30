@@ -349,6 +349,17 @@ presence check on a foreign module id, and governance state would live outside i
 
   (all but `copy_to_channels` declared hookable by `catalog`, T049, with a test that fails on an
   undeclared status writer)
+
+  **Amended 2026-11-30 (owner decision, after the merge of `specs/193-admin-form-extensions/`
+  D-300.8 / FR-113):** `product.bulk_update` is an audit summary row, not a Command; each product
+  write of a bulk edit runs `product.bulk_update.item`, which is never hookable. The hook therefore
+  cannot see a bulk status change, so `catalog` refuses it per product instead: a bulk edit (inline,
+  queued, assistant tools) that would switch on a product on a governed channel — global status
+  inactive → active (not archived), or the channel status → active on that governed channel —
+  fails that product as `governed_reactivation` (`PRODUCT_REACTIVATION_GOVERNED`) and writes nothing
+  for it; the other products proceed. Governed is the kernel membership governor's answer, nothing
+  while the module is off (FR-073). Bulk restore (`product.restore`), bulk channel status of a
+  non-member, and the undo (`product.bulk_update.undo`) stay hooked and unchanged.
   removes, **in the same transaction** and with the governor token, every governed membership of a
   product whose status moves to `active` or whose archive is cleared — so a reactivation can never
   expose a stale membership; the job re-admits it within 5 min. **Channel-scoped status**

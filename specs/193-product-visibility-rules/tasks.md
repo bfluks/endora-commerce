@@ -567,6 +567,18 @@ Stream B owns the files listed in plan.md § *Parallel builders*.
   channel before admission, admitted ≤ 5 min (US4-6, FR-059, SC-005); a product deactivated, archived
   or deleted is never re-admitted while so (FR-079, N5); remove + re-admit keeps
   channel-scoped values.
+- [x] T068a [B] (owner decision 2026-11-30, after `specs/193-admin-form-extensions/` D-300.8 made
+  each bulk product write `product.bulk_update.item`, never hookable) A bulk edit — inline, queued,
+  assistant tools — never switches on a product on a governed channel: global status inactive →
+  active, or the channel status → active on that governed channel (the first-write exemption does not
+  apply to a bulk edit), fails that product as `governed_reactivation`
+  (`PRODUCT_REACTIVATION_GOVERNED`, en + pl), writes nothing for it, and the rest proceed. Decided in
+  `catalog` from the kernel membership governor (no hook, no call into PVR); nothing refused while the
+  module is off. Tests: `BT/integration/product_visibility_rules/admission.test.ts` (replaces the
+  bulk eviction case), `BT/integration/catalog/bulk-update-governed-channel.test.ts` (off-state),
+  `CAT/backend/services/catalog-bulk-update.service.test.ts`,
+  `CAT/backend/services/catalog-admin-bulk-reactivation.test.ts`,
+  `CAT/backend/hookable-status-writers.test.ts` (constant-named actions resolved).
 - [x] T069 [B] ("hook not run" case built with T068, 116428c22) Off-state test `BT/integration/product_visibility_rules/off-state.governance.test.ts`:
   module off ⇒ no write refused or skipped, hook not run, pending-admission scoped values refused as
   today (FR-073).

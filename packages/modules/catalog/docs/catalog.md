@@ -486,7 +486,15 @@ modules are present. The payload is sent whole; the strict schemas are
   refs in `CATALOG_HOOKABLE_ACTIONS` (`@endora-commerce/contracts`), listing `catalog` in its
   manifest `dependencies`: `product.update`, `product.restore`, `product.bulk_update.undo`,
   `product.scopes.update`, `product.scoped_values.save` and `product.scoped_values.import` (the
-  connector and CSV path). A bulk edit runs one of these per product. The hook data
+  connector and CSV path). A bulk edit is not hookable: each product's field write runs as
+  `product.bulk_update.item`, which no module hook sees (its undo, `product.bulk_update.undo`, is
+  hookable); an archive or restore and a channel status run `product.archive` / `product.restore`
+  and `product.scopes.update`. So that no product is switched on where a hook could not act, a bulk
+  edit that would switch on a product on a sales channel a website rule governs — global status
+  inactive → active, or the channel status → active on that channel — fails that product
+  (`governed_reactivation`, `PRODUCT_REACTIVATION_GOVERNED`) and changes the others; the operator
+  changes its status in the product editor. With no governing module on, nothing is refused. The
+  hook data
   (`ProductStatusHookData`) holds, per addressed product, its global status, archive and deletion
   flags before and after the write, and every channel-scoped status cell the write moved — the
   channel row (`languageCode: null`) or one language — with `null` for a cell that inherits. It

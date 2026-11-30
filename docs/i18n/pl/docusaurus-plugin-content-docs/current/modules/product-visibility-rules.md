@@ -212,6 +212,11 @@ W kanale z regułą reguła jest jedynym, kto zapisuje przynależność produkt�
   zmianę jego statusu w tym kanale na aktywny) **nie jest w kanale, dopóki reguła go nie dopuści**,
   w ciągu 5 minut; nigdy nie pojawia się wcześniej. Pierwszy zapis statusu w kanale po dopuszczeniu
   nie liczy się jako ponowna aktywacja. Zmiana statusu dla języka nigdy się nie liczy.
+- **Edycja zbiorcza** nigdy nie włącza produktu, który jest w kanale: zbiorcza zmiana statusu na
+  aktywny — globalnie albo statusu w tym kanale — kończy się dla tego produktu niepowodzeniem z
+  powodem proszącym o zmianę jego statusu w edytorze produktu, a pozostałe produkty edycji są
+  zmieniane. Zmiana w edytorze produktu jest ponowną aktywacją jak wyżej. Zbiorcze przywrócenie z
+  archiwum i cofnięcie edycji zbiorczej też są ponowną aktywacją jak wyżej.
 - Wartości zależne od kanału i od języka zapisane dla produktu, którego reguła jeszcze nie
   dopuściła, są zachowywane, a produkt pojawia się z nimi po dopuszczeniu. Administratorzy bez
   ograniczeń mogą odczytać te oczekujące wartości.
@@ -270,7 +275,7 @@ istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione�
 | Operacje zbiorcze: lista, szczegóły, cofnięcie | tylko operacje, których wybór nie zawiera ukrytego produktu; cofnięcie innej odpowiada „nie znaleziono” | operacja wymienia swoje produkty |
 | Powiązania, elementy grupowane, opcje zestawu widocznego produktu | ukryte cele **pominięte**; wskazanie takiego odpowiada „nie znaleziono” | jak wyżej |
 | `productCount` zestawu atrybutów i odmowa „nadal w użyciu”; użycie atrybutu i podgląd zmiany zakresu | **Zawężane** liczniki | żadna odpowiedź nie liczy ukrytych produktów |
-| Odmowa usunięcia atrybutu w użyciu (`409 ATTRIBUTE_IN_USE`) | liczy **każdy** produkt używający atrybutu | usunięcie musi być odrzucone, dopóki używa go jakikolwiek produkt |
+| Odmowa usunięcia atrybutu w użyciu (`409 ATTRIBUTE_IN_USE`) | odrzucana, dopóki atrybutu używa **jakikolwiek** produkt, także ukryty; odmowa **nie podaje liczby produktów** | usunięcie musi być odrzucone, dopóki używa go jakikolwiek produkt, a liczba obejmowałaby produkty ukryte |
 | Narzędzia asystenta modułu `catalog` i narzędzie „ustaw stan” magazynu | **Zawężane**: ukryty jest nieznaleziony i niezapisywany; zakres jest czytany ponownie przy potwierdzeniu akcji | jak lista |
 | Siatka cennika `GET /api/v1/admin/price-books/:id/lines` | **Zawężana**, łącznie z `totalLines`; tylko wiersze kwalifikujących się wariantów | wymienia produkty |
 | Eksport wierszy cennika `GET /api/v1/admin/price-books/:id/rows` | **Zawężany** | wymienia produkty |

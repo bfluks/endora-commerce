@@ -470,7 +470,16 @@ w całości; ścisłe schematy to `CATALOG_WEBHOOK_EVENT_SCHEMAS` w `@endora-com
   z `CATALOG_HOOKABLE_ACTIONS` (`@endora-commerce/contracts`), wymieniając `catalog` w
   `dependencies` swojego manifestu: `product.update`, `product.restore`, `product.bulk_update.undo`,
   `product.scopes.update`, `product.scoped_values.save` i `product.scoped_values.import` (ścieżka
-  konektora i importu CSV). Edycja zbiorcza uruchamia jedno z nich dla każdego produktu. Dane haka
+  konektora i importu CSV). Edycja zbiorcza nie ma haków: zapis pól każdego produktu działa jako
+  `product.bulk_update.item`, którego nie widzi żaden hak modułu (jego cofnięcie,
+  `product.bulk_update.undo`, ma haki); archiwizacja lub przywrócenie i status kanału uruchamiają
+  `product.archive` / `product.restore` i `product.scopes.update`. Aby żaden produkt nie został
+  włączony tam, gdzie hak nie mógłby zadziałać, edycja zbiorcza, która włączyłaby produkt należący do
+  kanału sprzedaży z regułą — status globalny z nieaktywnego na aktywny albo status
+  kanału na aktywny w tym kanale — kończy się dla tego produktu niepowodzeniem
+  (`governed_reactivation`, `PRODUCT_REACTIVATION_GOVERNED`), a pozostałe zmienia; operator zmienia
+  jego status w edytorze produktu. Gdy żaden moduł sterujący nie jest włączony, nic nie jest
+  odrzucane. Dane haka
   (`ProductStatusHookData`) zawierają dla każdego wskazanego produktu jego status globalny oraz flagi
   archiwizacji i usunięcia przed zapisem i po nim, a także każdą komórkę statusu w zakresie kanału,
   którą zapis zmienił — wiersz kanału (`languageCode: null`) albo jeden język — z `null` dla komórki,
