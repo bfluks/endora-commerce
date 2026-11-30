@@ -328,8 +328,10 @@ export class AttributeSetService {
   }
 
   /**
-   * Spec 193 (FR-031) — refused while any product uses the set; the refusal's `productCount` is
-   * the caller's visible products (`visible`).
+   * Spec 193 (FR-031) — refused while any product uses the set, hidden ones included. A caller whose
+   * product scope is narrowed (`visible` not `null`) gets the refusal without a count — in neither
+   * the message nor the details — since the number would disclose hidden products; everyone else
+   * gets the count as before.
    */
   async deleteSet(id: string, visible: ProductVisibilityClause): Promise<void> {
     await this.#audited('attribute_set.delete', id, async (em) => {
@@ -359,13 +361,15 @@ export class AttributeSetService {
         );
       }
       const { productCount: inUse } = await this.#computeCounts(em, id, null);
-      const productCount = visible === null ? inUse : (await this.#computeCounts(em, id, visible)).productCount;
+      if (inUse > 0 && visible !== null) {
+        throw new HttpError(409, ERROR_CODES.ATTRIBUTE_SET_IN_USE, 'Attribute Set is still referenced by products.');
+      }
       try {
         assertNotInUse(inUse);
       } catch (err) {
         if (err instanceof AttributeSetValidationError) {
           throw new HttpError(409, ERROR_CODES.ATTRIBUTE_SET_IN_USE, err.message, [
-            { path: 'productCount', issue: String(productCount) },
+            { path: 'productCount', issue: String(inUse) },
           ]);
         }
         throw err;
