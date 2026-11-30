@@ -851,6 +851,10 @@ decide only storefront per-language visibility, never a sales-team path.
   rule (the line's quote origin is the condition); `carts/manifest.ts` `degrades-without` entry.
 - [ ] T093 `orders`: admin create / preview (`orders/backend/routes.ts:985-1000`), reorder and
   clone-to-quote accept rule-excluded lines; `orders/manifest.ts` entry shared with T081.
+- [ ] T093a Restore the website rules page's help sentence (`rules.page.help`, `PVR/i18n/en.json` +
+  `pl.json`) once FR-090 / FR-091 ship: en "Products the rule leaves out stay available to the sales
+  team.", pl "Produkty pominięte przez regułę pozostają dostępne dla zespołu sprzedaży." It was
+  removed on 2026-11-30 because this phase is not built.
 
 **Verification (9b)**: `pnpm --filter backend exec vitest run test/integration/carts/quote-conversion-rule-excluded.test.ts test/integration/orders/admin-order-rule-excluded.test.ts test/integration/carts/cart-read-equals-placement.test.ts test/contract/carts/cart-conversions.contract.test.ts`;
 `pnpm --filter @endora-commerce/mod-product-visibility-rules exec vitest run src/backend/services/product-rule-governance.test.ts`;

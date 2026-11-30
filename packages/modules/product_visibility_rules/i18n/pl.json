@@ -141,7 +141,7 @@
   "preview.slow": "To trwa dłużej niż zwykle.",
   "preview.again": "Nowy podgląd",
   "rules.page.title": "Reguły witryn",
-  "rules.page.help": "Reguła witryny decyduje, które produkty oferuje kanał sprzedaży: aktywny produkt jest w kanale dokładnie wtedy, gdy spełnia regułę. Produkty pominięte przez regułę pozostają dostępne dla zespołu sprzedaży. Odłączenie reguły zostawia produkty kanału bez zmian.",
+  "rules.page.help": "Reguła witryny decyduje, które produkty oferuje kanał sprzedaży: aktywny produkt jest w kanale dokładnie wtedy, gdy spełnia regułę. Odłączenie reguły zostawia produkty kanału bez zmian.",
   "rules.unknownRule": "Nieznana reguła produktów",
   "rules.channels.title": "Kanały sprzedaży z regułą",
   "rules.channels.description": "Każdy kanał podlega co najwyżej jednej regule produktów.",
