@@ -213,6 +213,8 @@ function CategoryDialog({ draft, currencies, onClose, onSaved }: CategoryDialogP
       title={draft.category ? t('config.categories.editTitle') : t('config.categories.addTitle')}
       onClose={onClose}
       busy={saving}
+      // As wide as the rule editor: the longer threshold option needs the room (walk P10 finding 3).
+      widthClassName="max-w-2xl"
       footer={
         <>
           <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
@@ -237,7 +239,9 @@ function CategoryDialog({ draft, currencies, onClose, onSaved }: CategoryDialogP
           <legend className="text-sm font-medium">{t('config.categories.conditionsLabel')}</legend>
           <p className="text-xs text-muted-foreground">{t('config.categories.conditionsHint')}</p>
           {conditions.map((condition, index) => (
-            <div key={index} className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
+            // A native select cannot wrap: the currency takes only what a code needs, and the
+            // threshold the rest of the row, so its longer option is never clipped.
+            <div key={index} data-price-condition className="grid items-end gap-2 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto]">
               <FormField label={t('config.categories.field.currency')} error={errors?.conditions[index]}>
                 <Select value={condition.currencyCode} onChange={(e): void => update(index, { currencyCode: e.target.value })}>
                   <option value="">{t('config.choose')}</option>

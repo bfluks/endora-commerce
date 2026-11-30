@@ -98,6 +98,13 @@ changing it needs `product_visibility:manage` **and** a caller who sees every pr
 restricted administrator gets the screen read-only and `403` from the write API. Every change is
 one audited write, with the actor and the state before and after.
 
+The screens name sales channels from the sales channel list, which needs `sales_channels:read`.
+Without it they say once that channel names are hidden, and show "Sales channel 1 (name hidden)"
+on the website rules screen and "Sales channel (name hidden)" for a designation, never a channel
+id. Such an administrator can designate a price book that is on exactly one channel, but cannot
+designate one on several channels or attach a rule to a channel: both need the channel to be
+chosen by name.
+
 Work through the three sections in this order.
 
 ### Catalogue price books {#catalogue-price-books}
@@ -254,6 +261,11 @@ So for up to 60 s after a price change (150 s after a catalogue-wide one) the ad
 and search may still show a product that lost its qualifying price, or not yet show one that gained
 it. While catalogue prices are being rebuilt, the configuration screen says "Updating catalogue
 prices — results may be incomplete for a few minutes".
+
+On the storefront, a product joining or leaving a governed channel shows from the next request in
+the product listings, category pages, search and type-ahead, and on the product page: each such
+membership change drops the storefront's cached listing and search answers. On a channel no rule
+governs, listings and search keep the storefront's usual cache window of up to 60 s.
 
 ## What a restricted administrator sees {#admin-surfaces}
 

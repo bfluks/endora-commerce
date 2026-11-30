@@ -103,6 +103,13 @@ zmiana wymaga `product_visibility:manage` **oraz** wywołującego, który widzi 
 ograniczony administrator dostaje ekran tylko do odczytu, a API zapisu odpowiada mu `403`. Każda
 zmiana to jeden zapis w dzienniku zdarzeń, z wykonawcą oraz stanem przed i po.
 
+Ekrany podają nazwy kanałów sprzedaży z listy kanałów, która wymaga `sales_channels:read`. Bez
+tego uprawnienia mówią raz, że nazwy kanałów są ukryte, i pokazują „Kanał sprzedaży 1 (nazwa
+ukryta)” na ekranie reguł witryn oraz „Kanał sprzedaży (nazwa ukryta)” przy wskazaniu, nigdy
+identyfikator kanału. Taki administrator może wskazać cennik przypisany do dokładnie jednego
+kanału, ale nie może wskazać cennika przypisanego do kilku kanałów ani przypisać reguły do kanału:
+w obu przypadkach kanał trzeba wybrać po nazwie.
+
 Przejdź przez trzy sekcje w tej kolejności.
 
 ### Cenniki cen katalogowych {#catalogue-price-books}
@@ -261,6 +268,12 @@ Przez maksymalnie 60 s po zmianie ceny (150 s po zmianie ogólnokatalogowej) lis
 i wyszukiwanie w panelu mogą więc nadal pokazywać produkt, który stracił kwalifikującą cenę, albo
 jeszcze nie pokazywać takiego, który ją zyskał. Podczas przeliczania cen katalogowych ekran
 konfiguracji mówi „Aktualizacja cen katalogowych — przez kilka minut wyniki mogą być niepełne”.
+
+W sklepie produkt dołączający do kanału z regułą lub go opuszczający jest widoczny od następnego
+żądania na listach produktów, stronach kategorii, w wyszukiwaniu i podpowiedziach oraz na stronie
+produktu: każda taka zmiana przynależności usuwa z pamięci podręcznej sklepu zapisane odpowiedzi
+list i wyszukiwania. W kanale bez reguły listy i wyszukiwanie zachowują zwykłe okno pamięci
+podręcznej sklepu, do 60 s.
 
 ## Co widzi ograniczony administrator {#admin-surfaces}
 

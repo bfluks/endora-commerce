@@ -724,6 +724,18 @@ describe('ConfigurationPage (T071)', () => {
     });
   });
 
+  it('gives a condition\'s threshold the rest of the row in a dialog as wide as the rule editor, so its longer option is not clipped', async () => {
+    // Walk P10 finding 3 (category dialog): a native select cannot wrap.
+    render();
+    const section = await screen.findByRole('region', { name: k('config.categories.title') });
+    fireEvent.click(within(section).getByRole('button', { name: k('config.categories.add') }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.className).toContain('max-w-2xl');
+    const row = within(dialog).getByLabelText(k('config.categories.field.threshold')).closest('[data-price-condition]') as HTMLElement;
+    expect(row.className).toContain('sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto]');
+    expect(row.className).not.toContain('sm:grid-cols-[1fr_1fr_auto]');
+  });
+
   it('creates a category from its name and conditions, and refuses an empty name in its own words', async () => {
     render();
     const section = await screen.findByRole('region', { name: k('config.categories.title') });
