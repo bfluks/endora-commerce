@@ -25,6 +25,7 @@ describe('catalog admin aggregates — counted over visible products (spec 193, 
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let setId: string;
+  let hiddenId: string;
   const attributeKey = `vis_agg_${randomUUID().slice(0, 6)}`;
 
   const get = async (url: string, cookies: Record<string, string>) => {
@@ -79,6 +80,7 @@ describe('catalog admin aggregates — counted over visible products (spec 193, 
     const shown = make('AGV');
     const hidden = make('AGH');
     await em.persist([shown, hidden]).flush();
+    hiddenId = hidden.id;
     for (const product of [shown, hidden]) {
       em.create(ProductValueOverride, {
         productId: product.id,
@@ -180,6 +182,73 @@ describe('catalog admin aggregates — counted over visible products (spec 193, 
       });
     },
   );
+
+  describe('an attribute option still carried by a hidden product', () => {
+    let optionUrl: string;
+    let optionKey: string;
+    const VALUE = 'matte';
+
+    beforeAll(async () => {
+      optionKey = `vis_opt_${randomUUID().slice(0, 6)}`;
+      const created = await h.app.inject({
+        method: 'POST',
+        url: `${C}/attributes`,
+        cookies: ADMIN,
+        payload: {
+          key: optionKey,
+          label: { 'en-US': 'Visibility option' },
+          labelDefault: 'Visibility option',
+          type: 'select',
+          isSearchable: false,
+          isFilterable: false,
+          isVariantAxis: false,
+          options: [{ value: VALUE, labelDefault: 'Matte' }],
+        },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const attributeId = created.json().data.id as string;
+      const options = await get(`${C}/attributes/${attributeId}/options`, ADMIN);
+      const option = (options.body.data.items as Array<{ id: string; value: string }>).find((o) => o.value === VALUE)!;
+      optionUrl = `${C}/attributes/${attributeId}/options/${option.id}`;
+      // Only the product hidden from the restricted role carries it.
+      await h
+        .em()
+        .getConnection()
+        .execute(`update "products" set "attribute_values" = "attribute_values" || jsonb_build_object(?::text, ?::text) where "id" = ?`, [
+          optionKey,
+          VALUE,
+          hiddenId,
+        ]);
+    });
+
+    it('the option delete refusal gives a restricted caller no product count; the platform administrator keeps it', async () => {
+      const del = (cookies: Record<string, string>) => h.app.inject({ method: 'DELETE', url: optionUrl, cookies });
+      const admin = await del(ADMIN);
+      expect(admin.statusCode, admin.body).toBe(409);
+      expect(admin.json().error.code).toBe('ATTRIBUTE_OPTION_IN_USE');
+      expect(admin.json().error.details).toEqual({ code: 'products', attributeKey: optionKey, value: VALUE, productCount: 1 });
+      for (const role of [fx.restricted, fx.noCategory]) {
+        const res = await del(role.cookies);
+        // Still refused: a product — here a hidden one — carries the option.
+        expect(res.statusCode, res.body).toBe(409);
+        const error = res.json().error;
+        expect(error.code).toBe('ATTRIBUTE_OPTION_IN_USE');
+        expect(error.details).toEqual({ attributeKey: optionKey, value: VALUE });
+        expect(String(error.message).split(optionKey).join('')).not.toMatch(/\d/);
+      }
+    });
+
+    it.each(['deactivated', 'platform-unavailable'] as const)(
+      'while %s: the restricted caller\'s option delete refusal carries the count, as before (FR-073)',
+      async (axis) => {
+        await withModuleOff('product_visibility_rules', axis, async () => {
+          const res = await h.app.inject({ method: 'DELETE', url: optionUrl, cookies: fx.restricted.cookies });
+          expect(res.statusCode, res.body).toBe(409);
+          expect(res.json().error.details).toEqual({ code: 'products', attributeKey: optionKey, value: VALUE, productCount: 1 });
+        });
+      },
+    );
+  });
 
   it('an attribute\'s scope-change preview counts visible products\' overrides only', async () => {
     const url = `${C}/attributes/${attributeKey}/scope-change-preview?scopable=false`;

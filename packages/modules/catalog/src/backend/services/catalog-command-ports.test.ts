@@ -206,7 +206,7 @@ describe('catalogAttributeCommandPort — the attribute routes’ service method
     expect(calls['deleteAttribute']).toEqual([[SYSTEM_PRODUCT_SCOPE, 'color', opt]]);
     expect(calls['addAttributeOption']).toEqual([['color', { value: 'red', labelDefault: 'Red' }, opt]]);
     expect(calls['patchAttributeOption']).toEqual([['o1', { labelDefault: 'Rot' }, opt]]);
-    expect(calls['removeAttributeOption']).toEqual([['o1', opt]]);
+    expect(calls['removeAttributeOption']).toEqual([[SYSTEM_PRODUCT_SCOPE, 'o1', opt]]);
 
     await expect(port.delete('color', { source: 'X' })).rejects.toMatchObject({ statusCode: 422 });
     expect(calls['deleteAttribute']).toHaveLength(1);

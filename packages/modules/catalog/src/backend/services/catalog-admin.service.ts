@@ -2468,14 +2468,19 @@ export class CatalogAdminService {
     return result;
   }
 
-  /** Feature 012 / US4 — remove one option. Refused while products carry it (FR-025). */
-  async removeAttributeOption(optionId: string, caller?: CallerOptions): Promise<void> {
+  /**
+   * Feature 012 / US4 — remove one option. Refused while products carry it (FR-025). Spec 193
+   * (FR-031) — the refusal still counts every product, and gives a caller with a narrowed `scope`
+   * no count.
+   */
+  async removeAttributeOption(scope: AdminProductReadScope, optionId: string, caller?: CallerOptions): Promise<void> {
     const attr = await this.#attributeByOptionId(optionId);
     await this.#runCommand(
       deleteAttributeOptionCommand(
         this.#attributeCommandDeps(),
         this.#optionCommandTarget(attr),
         optionId,
+        { discloseProductCount: !isNarrowed(scope) },
       ),
       caller,
     );

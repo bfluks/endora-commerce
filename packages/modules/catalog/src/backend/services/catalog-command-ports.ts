@@ -156,7 +156,8 @@ export function createCatalogAttributeCommandPort(deps: {
     },
     async deleteOption(optionId, options = {}) {
       const caller = callerOf(options);
-      await deps.admin().removeAttributeOption(optionId, caller);
+      // A server-side caller has no narrowed product scope: the refusal keeps its count.
+      await deps.admin().removeAttributeOption(SYSTEM_PRODUCT_SCOPE, optionId, caller);
     },
   };
 }

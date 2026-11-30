@@ -1277,7 +1277,7 @@ export async function registerCatalogAdminRoutes(
     '/api/v1/admin/catalog/attributes/:attributeId/options/:optionId',
     { preHandler: requireAdmin('catalog:write') },
     async (request, reply) => {
-      await adminService.removeAttributeOption(request.params.optionId);
+      await adminService.removeAttributeOption(await requestVisibility.scopeOf(request), request.params.optionId);
       return reply.status(204).send();
     },
   );

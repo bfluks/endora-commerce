@@ -776,6 +776,12 @@ export function deleteAttributeOptionCommand(
   deps: AttributeCommandDeps,
   attr: AttributeOptionCommandTarget,
   optionId: string,
+  /**
+   * Spec 193 (FR-031) — whether the "products still carry it" refusal may say how many. `false` for
+   * a caller whose product scope is narrowed: the guard counts every product, hidden ones included,
+   * so the number would disclose them; the refusal is then the token-less, count-free one.
+   */
+  options: { discloseProductCount: boolean },
 ): Command<void> {
   return {
     action: 'catalog.attribute_option.delete',
@@ -821,6 +827,14 @@ export function deleteAttributeOptionCommand(
           ],
         )) as Array<{ count: string }>;
       const productCount = Number(refs[0]?.count ?? '0');
+      if (productCount > 0 && !options.discloseProductCount) {
+        throw new HttpError(
+          409,
+          ERROR_CODES.ATTRIBUTE_OPTION_IN_USE,
+          `Products still carry the value '${existing.value}'.`,
+          { attributeKey: attr.key, value: existing.value },
+        );
+      }
       if (productCount > 0) {
         throw new HttpError(
           409,
