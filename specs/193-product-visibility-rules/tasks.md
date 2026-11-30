@@ -986,7 +986,7 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
   calls `syncProducts([id])` at once and announces nothing; pass summary log fields
   (`drained`, `batches`, `poisoned`, `pending`, `oldestPendingAgeMs`, `durationMs`) and the `warn`
   above 4 min.
-- [ ] T106 [P] [PG] **Owner `search`.** Failing integration test
+- [x] T106 [P] [PG] **Owner `search`.** Failing integration test
   `BT/integration/search/index-sync-queue.test.ts`, queued mode through
   `setupBackendServer({ moduleOverrides: { searchIndexSync: … } })` on the harness's `redis`, passes
   driven with `runSearchIndexSyncPass`: a plain `addManyToChannel` of 3 products on an **ungoverned**
@@ -1025,7 +1025,7 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
   `searchRunWorkers && moduleQueueRedis`, attached through `ctx.worker` (`check:subscribe-seam`),
   `concurrency: 1`, scheduler `search.index_sync.tick` every 10 s, the job runs one pass inside
   `enterSystemScope` only when the set is non-empty; `searchReindexPort.reindexProducts` marks.
-- [ ] T111 **Owner `search`** (after T109, T110). `SRCH/workers/search-index-sync-worker.ts` (queue
+- [x] T111 **Owner `search`** (after T109, T110). `SRCH/workers/search-index-sync-worker.ts` (queue
   `search.index_sync`), `SRCH/index.ts` (subscriptions → `searchIndexSync.mark`; the
   `searchIndexSync` registration; worker via `ctx.worker`; `reindexProducts` → mark),
   `SRCH/services/search-event-subscriber.ts` (handlers mark; full-error `defaultLogger`);

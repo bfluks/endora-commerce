@@ -1,0 +1,468 @@
+import { randomUUID } from 'node:crypto';
+import { Queue, type Worker } from 'bullmq';
+import { Redis } from 'ioredis';
+import { Meilisearch } from 'meilisearch';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { SearchIndexProductsSyncedEvent } from '@endora-commerce/contracts';
+import { SalesChannel, type PlatformLogger, type SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
+import {
+  setupBackendServer,
+  teardownBackendServer,
+  type BackendServerHandle,
+} from '../../helpers/test-server.js';
+import { withModuleOff } from '../../helpers/off-state.js';
+import { searchIndexerNeighbourPorts } from '../../helpers/search-indexer-ports.js';
+import { defineModuleWorker } from '../../../src/kernel/lifecycle/plugin-helpers.js';
+import { SearchIndexer, indexUidFor } from '../../../../packages/modules/search/src/backend/services/search-indexer.js';
+import {
+  SEARCH_INDEX_SYNC_QUEUE,
+  createQueuedSearchIndexSync,
+  createRedisSearchIndexSyncStore,
+  runSearchIndexSyncPass,
+  type SearchIndexSync,
+  type SearchIndexSyncPassDeps,
+  type SearchIndexSyncStore,
+} from '../../../../packages/modules/search/src/backend/services/search-index-sync.js';
+import { startSearchIndexSyncWorker } from '../../../../packages/modules/search/src/backend/workers/search-index-sync-worker.js';
+
+/**
+ * Spec 193, research R-22 (T106) — `search`'s queued index updates against Postgres, Redis and a
+ * live Meilisearch.
+ *
+ * The shared harness composes with no queue connection, so `search` writes the index inline
+ * there; this file opts into the queued path by substituting the module's own `searchIndexSync`
+ * registration with one built on the harness's Redis (`moduleOverrides`, the keys namespaced per
+ * run), and drives the drain with `runSearchIndexSyncPass` — the command outbox's
+ * `runCommandOutboxDrainTick` precedent. The membership writes are plain `addManyToChannel` /
+ * `removeManyFromChannel` on an ungoverned channel: the governor token is private to
+ * `product_visibility_rules`, which is off here.
+ *
+ * **FR-061 / Q-S1 / Q-S3** — a product leaving the channel is never shown by storefront search or
+ * type-ahead once its membership change commits, while the index still holds its document: every
+ * hit is hydrated through `catalogProductAvailabilityPort.filterAvailable`, which reads the live
+ * membership. Only a Meilisearch count (`estimatedTotalHits`, facet counts) may include it until the
+ * drain catches up.
+ */
+
+const meilisearchHost = process.env['MEILISEARCH_URL'] ?? 'http://localhost:7700';
+const meilisearchKey = process.env['MEILISEARCH_API_KEY'] ?? 'devMasterKeyChangeMe';
+const ADMIN = { b2b_session: 'stub-admin-session' };
+const RUN = randomUUID().slice(0, 8);
+const KEY_PREFIX = `search:index_sync:test:${RUN}:`;
+const RETAIL = 'pl_retail';
+
+interface LogLine {
+  level: 'info' | 'warn' | 'error';
+  obj: Record<string, unknown>;
+  msg: string;
+}
+
+describe('search — queued index updates (spec 193, R-22) [PG]', () => {
+  let h: BackendServerHandle;
+  let redis: Redis;
+  let store: SearchIndexSyncStore;
+  let queued: SearchIndexSync;
+  let client: Meilisearch;
+  let membership: SalesChannelMembershipPort;
+  let retail: SalesChannel;
+  let retailIndex: string;
+  let originalBackend: string | undefined;
+  const events: SearchIndexProductsSyncedEvent[] = [];
+  const lines: LogLine[] = [];
+  const products: Array<{ id: string; sku: string; name: string }> = [];
+  /** The phrase every product of this run carries in its name, and nothing else does. */
+  const TOKEN = `qsync${RUN}`;
+
+  const log: PlatformLogger = {
+    info: (obj, msg) => void lines.push({ level: 'info', obj: obj as Record<string, unknown>, msg }),
+    warn: (obj, msg) => void lines.push({ level: 'warn', obj: obj as Record<string, unknown>, msg }),
+    error: (obj, msg) => void lines.push({ level: 'error', obj: obj as Record<string, unknown>, msg }),
+  };
+
+  const passDeps = (overrides: Partial<SearchIndexSyncPassDeps> = {}): SearchIndexSyncPassDeps => ({
+    store,
+    sync: (ids) => h.search.indexer.syncProducts(h.em(), ids),
+    emit: (event) => void events.push(event),
+    log,
+    ...overrides,
+  });
+
+  const pass = (overrides: Partial<SearchIndexSyncPassDeps> = {}) => runSearchIndexSyncPass(passDeps(overrides));
+
+  const inIndex = async (indexUid: string, productId: string): Promise<boolean> => {
+    try {
+      await client.index(indexUid).getDocument(productId);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const pendingIds = async (): Promise<string[]> => redis.zrange(`${KEY_PREFIX}pending`, 0, -1);
+
+  /**
+   * A membership write outside a Command dispatches its event without awaiting the subscribers,
+   * so a mark lands shortly after the call returns: wait for it, with a bound.
+   */
+  const eventually = async (condition: () => Promise<boolean>, ms = 5_000): Promise<boolean> => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (await condition()) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return condition();
+  };
+  const pendingAre = (ids: readonly string[]) => async (): Promise<boolean> =>
+    JSON.stringify((await pendingIds()).sort()) === JSON.stringify([...ids].sort());
+
+  const storefrontSearch = async (): Promise<{ skus: string[]; backend: unknown; body: unknown }> => {
+    const res = await h.app.inject({
+      method: 'GET',
+      url: `/api/v1/catalog/products?limit=50&q=${encodeURIComponent(TOKEN)}`,
+      headers: { 'x-sales-channel': RETAIL },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    return {
+      skus: (res.json() as { data: Array<{ sku: string }> }).data.map((p) => p.sku),
+      backend: res.headers['x-search-backend'],
+      body: res.json(),
+    };
+  };
+
+  const typeAhead = async (): Promise<{ skus: string[]; raw: string }> => {
+    const res = await h.app.inject({
+      method: 'GET',
+      url: `/api/v1/search/suggest?q=${encodeURIComponent(TOKEN)}`,
+      headers: { 'x-sales-channel': RETAIL },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    return { skus: (res.json() as { data: Array<{ sku: string }> }).data.map((p) => p.sku), raw: res.body };
+  };
+
+  beforeAll(async () => {
+    // The results page asks the index for a phrase only with the variable unset (see
+    // `typo-tolerant-search.test.ts`); the harness pins `postgres` for every other file.
+    originalBackend = process.env['CATALOG_SEARCH_BACKEND'];
+    delete process.env['CATALOG_SEARCH_BACKEND'];
+    process.env['MEILISEARCH_URL'] = meilisearchHost;
+    process.env['MEILISEARCH_API_KEY'] = meilisearchKey;
+
+    // The registration is substituted before the harness composes; its store is built on the
+    // harness's own Redis once that exists, and reached per mark.
+    const lateSync: SearchIndexSync = {
+      mode: 'queued',
+      // Marks made while the harness composes (its seeds) find no store yet and are dropped.
+      mark: async (ids, options) => {
+        if (queued !== undefined) await queued.mark(ids, options);
+      },
+      close: async () => undefined,
+    };
+    h = await setupBackendServer({ moduleOverrides: { searchIndexSync: lateSync } });
+    store = createRedisSearchIndexSyncStore(h.redis, { keyPrefix: KEY_PREFIX });
+    // No wake: this file drives the passes itself, so no BullMQ queue is built for the marks.
+    queued = createQueuedSearchIndexSync({ store });
+    redis = new Redis(process.env['REDIS_URL'] ?? 'redis://localhost:6379', { maxRetriesPerRequest: null });
+
+    client = new Meilisearch({ host: meilisearchHost, apiKey: meilisearchKey });
+    membership = (h.container.cradle as unknown as { salesChannelMembershipPort: SalesChannelMembershipPort })
+      .salesChannelMembershipPort;
+    retail = await h.em().findOneOrFail(SalesChannel, { code: RETAIL });
+    retailIndex = indexUidFor(retail);
+    // A settled index for the channel, so the documents read below are this run's writes.
+    await new SearchIndexer({
+      meilisearchHost,
+      meilisearchApiKey: meilisearchKey,
+      attributeRead: h.catalogAttributeRead,
+      ...searchIndexerNeighbourPorts(h),
+    }).reindexChannel(h.em(), retail);
+
+    for (const n of [1, 2, 3]) {
+      const sku = `QSYNC-${RUN}-${n}`;
+      const name = `${TOKEN} probe ${n}`;
+      const created = await h.app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/catalog/products',
+        cookies: ADMIN,
+        payload: { sku, type: 'simple', status: 'active', name, description: 'desc', categoryIds: [], attributeValues: {}, visibility: 'public' },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      products.push({ id: (created.json() as { data: { id: string } }).data.id, sku, name });
+    }
+    // Creating them marked them — the create, then the default-channel binding, which lands after
+    // the response. Wait for the bindings, then drain to a settled start.
+    const defaultChannel = await h.em().findOneOrFail(SalesChannel, { code: 'default' });
+    expect(await eventually(async () => (await store.changedChannels()).includes(defaultChannel.id))).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await pass();
+    expect(await pendingIds()).toEqual([]);
+    events.length = 0;
+    lines.length = 0;
+  }, 180_000);
+
+  afterAll(async () => {
+    if (originalBackend === undefined) delete process.env['CATALOG_SEARCH_BACKEND'];
+    else process.env['CATALOG_SEARCH_BACKEND'] = originalBackend;
+    const keys = await redis.keys(`${KEY_PREFIX}*`);
+    if (keys.length > 0) await redis.del(keys);
+    redis.disconnect();
+    await teardownBackendServer(h);
+  });
+
+  describe('the Redis store', () => {
+    const prefix = `search:index_sync:test:${RUN}:store:`;
+    let s: SearchIndexSyncStore;
+    beforeAll(() => {
+      s = createRedisSearchIndexSyncStore(redis, { keyPrefix: prefix });
+    });
+    afterAll(async () => {
+      const keys = await redis.keys(`${prefix}*`);
+      if (keys.length > 0) await redis.del(keys);
+    });
+
+    it('ZADD LT keeps the first-mark time; the channel is recorded with the mark', async () => {
+      await s.mark(['a', 'b'], 1_000, 'ch-1');
+      await s.mark(['a', 'c'], 2_000);
+      await s.mark(['b'], 500);
+      expect(await redis.zrange(`${prefix}pending`, 0, -1, 'WITHSCORES')).toEqual(['b', '500', 'a', '1000', 'c', '2000']);
+      expect(await s.changedChannels()).toEqual(['ch-1']);
+      expect(await s.oldestPendingAt()).toBe(500);
+    });
+
+    it('claim pops the oldest ids into the in-flight set with their scores; put-back keeps the older score', async () => {
+      const claimed = await s.claim(2);
+      expect(claimed).toEqual([
+        { id: 'b', score: 500 },
+        { id: 'a', score: 1_000 },
+      ]);
+      expect(await s.backlog()).toEqual({ pending: 1, inflight: 2 });
+      // Re-marked while in flight, later: the put-back brings the older time back.
+      await s.mark(['a'], 9_000);
+      await s.putBack(claimed);
+      expect(await redis.zrange(`${prefix}pending`, 0, -1, 'WITHSCORES')).toEqual(['b', '500', 'a', '1000', 'c', '2000']);
+      expect(await s.backlog()).toEqual({ pending: 3, inflight: 0 });
+    });
+
+    it('requeueInflight moves a dead pass\'s ids back; complete drops them', async () => {
+      const claimed = await s.claim(3);
+      expect(claimed.map((e) => e.id)).toEqual(['b', 'a', 'c']);
+      expect(await s.requeueInflight()).toBe(3);
+      expect(await s.backlog()).toEqual({ pending: 3, inflight: 0 });
+      const again = await s.claim(3);
+      await s.complete(again.map((e) => e.id));
+      expect(await s.backlog()).toEqual({ pending: 0, inflight: 0 });
+    });
+
+    it('the lease: NX, extended and released only by its token, and gone after its TTL', async () => {
+      expect(await s.acquireLease('t1', 300)).toBe(true);
+      expect(await s.acquireLease('t2', 300)).toBe(false);
+      expect(await s.extendLease('t2', 60_000)).toBe(false);
+      await s.releaseLease('t2');
+      expect(await s.acquireLease('t2', 300)).toBe(false);
+      expect(await s.extendLease('t1', 300)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      expect(await s.acquireLease('t2', 60_000)).toBe(true);
+      await s.releaseLease('t1');
+      expect(await redis.get(`${prefix}lease`)).toBe('t2');
+      await s.releaseLease('t2');
+      expect(await redis.get(`${prefix}lease`)).toBeNull();
+    });
+
+    it('pops every changed channel at once; the retry state round-trips', async () => {
+      await s.addChangedChannels(['x', 'y']);
+      expect((await s.popChangedChannels()).sort()).toEqual(['ch-1', 'x', 'y']);
+      expect(await s.popChangedChannels()).toEqual([]);
+      await s.setRetryState({ attempt: 3, notBefore: 42 });
+      expect(await s.retryState()).toEqual({ attempt: 3, notBefore: 42 });
+      await s.clearRetryState();
+      expect(await s.retryState()).toBeNull();
+    });
+  });
+
+  it('an addManyToChannel on an ungoverned channel is not in the index after the call, and is after one pass', async () => {
+    const ids = products.map((p) => p.id);
+    for (const id of ids) expect(await inIndex(retailIndex, id), 'not a member of the retail channel yet').toBe(false);
+
+    await membership.addManyToChannel(retail.id, 'product', ids);
+
+    expect(await eventually(pendingAre(ids)), 'each membership change marked its product').toBe(true);
+    for (const id of ids) expect(await inIndex(retailIndex, id), 'the membership change wrote no document').toBe(false);
+
+    const result = await pass();
+    expect(result).toMatchObject({ status: 'ran', drained: 3, pending: 0, poisoned: 0 });
+    for (const id of ids) expect(await inIndex(retailIndex, id)).toBe(true);
+    // The drain announced the channel the membership change named, once the set was empty.
+    expect(events.map((e) => e.channelIds)).toEqual([[retail.id]]);
+    expect(events[0]!.productCount).toBe(3);
+
+    const page = await storefrontSearch();
+    expect(page.backend).toBe('meilisearch');
+    expect(page.skus.sort()).toEqual(products.map((p) => p.sku).sort());
+  }, 60_000);
+
+  it('FR-061: an evicted product is never returned by storefront search or type-ahead after the removal commits, before the pass', async () => {
+    const evicted = products[0]!;
+    await membership.removeManyFromChannel(retail.id, 'product', [evicted.id]);
+
+    // The index still holds the document: the pass has not run.
+    expect(await eventually(pendingAre([evicted.id]))).toBe(true);
+    expect(await inIndex(retailIndex, evicted.id), 'the document is still in the index').toBe(true);
+    const raw = await client.index(retailIndex).search(TOKEN, { limit: 50 });
+    expect(raw.hits.map((hit) => hit['id'])).toContain(evicted.id);
+
+    // The results page: no hit, no name, no price, no URL of the evicted product.
+    const page = await storefrontSearch();
+    expect(page.backend).toBe('meilisearch');
+    expect(page.skus).not.toContain(evicted.sku);
+    expect(page.skus.sort()).toEqual(products.slice(1).map((p) => p.sku).sort());
+    expect(JSON.stringify(page.body)).not.toContain(evicted.name);
+    expect(JSON.stringify(page.body)).not.toContain(evicted.id);
+
+    // The type-ahead: the same.
+    const popup = await typeAhead();
+    expect(popup.skus).not.toContain(evicted.sku);
+    expect(popup.raw).not.toContain(evicted.name);
+    expect(popup.raw).not.toContain(evicted.id);
+
+    // The residual Q-S3 accepts: a Meilisearch count may still include it until the drain catches up.
+    expect(raw.estimatedTotalHits).toBeGreaterThanOrEqual(3);
+
+    await pass();
+    expect(await inIndex(retailIndex, evicted.id), 'the drain deleted the document').toBe(false);
+    expect(await inIndex(retailIndex, products[1]!.id)).toBe(true);
+  }, 60_000);
+
+  it('removeManyFromChannel deletes the documents once a pass runs', async () => {
+    const rest = products.slice(1).map((p) => p.id);
+    await membership.removeManyFromChannel(retail.id, 'product', rest);
+    expect(await eventually(pendingAre(rest))).toBe(true);
+    for (const id of rest) expect(await inIndex(retailIndex, id)).toBe(true);
+    await pass();
+    for (const id of rest) expect(await inIndex(retailIndex, id)).toBe(false);
+  }, 60_000);
+
+  it('a product update re-indexes the product after a pass, not before', async () => {
+    const product = products[1]!;
+    const defaultIndex = indexUidFor(await h.em().findOneOrFail(SalesChannel, { code: 'default' }));
+    const before = (await client.index(defaultIndex).getDocument(product.id)) as { texts: Record<string, { name: string }> };
+    const renamed = `${TOKEN} renamed`;
+    const res = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalog/products/${product.id}`,
+      cookies: ADMIN,
+      payload: { name: renamed },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const announcedBefore = events.length;
+
+    expect(await eventually(pendingAre([product.id]))).toBe(true);
+    const unchanged = (await client.index(defaultIndex).getDocument(product.id)) as { texts: Record<string, { name: string }> };
+    expect(unchanged.texts).toEqual(before.texts);
+
+    await pass();
+    const after = (await client.index(defaultIndex).getDocument(product.id)) as { texts: Record<string, { name: string }> };
+    expect(Object.values(after.texts).map((t) => t.name)).toContain(renamed);
+    // A stretch of product edits names no channel: nothing announced.
+    expect(events).toHaveLength(announcedBefore);
+  }, 60_000);
+
+  it('Meilisearch unreachable: the ids are kept and the error log carries the Meilisearch detail', async () => {
+    const product = products[2]!;
+    const unreachable = new SearchIndexer({
+      meilisearchHost: 'http://127.0.0.1:1',
+      meilisearchApiKey: meilisearchKey,
+      attributeRead: h.catalogAttributeRead,
+      ...searchIndexerNeighbourPorts(h),
+    });
+    await queued.mark([product.id]);
+    lines.length = 0;
+
+    const result = await pass({ sync: (ids) => unreachable.syncProducts(h.em(), ids) });
+
+    expect(result).toMatchObject({ status: 'ran', drained: 0, pending: 1 });
+    expect(await pendingIds()).toEqual([product.id]);
+    const error = lines.find((l) => l.level === 'error');
+    expect(error?.obj).toMatchObject({ module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, productIds: [product.id], attempt: 1 });
+    const detail = error?.obj['error'] as { name: string; message: string; cause?: { message?: string } };
+    expect(detail.name).toBe('MeilisearchRequestError');
+    expect(detail.message).toContain('127.0.0.1:1');
+    expect(detail.cause, 'the network error under the client error is kept').toBeDefined();
+    expect(error?.obj['cause']).toBeTruthy();
+
+    // The back-off holds the next pass; once it has passed, a reachable engine drains the id.
+    expect((await pass()).status).toBe('backoff');
+    await redis.del(`${KEY_PREFIX}retry_at`);
+    await pass();
+    expect(await pendingIds()).toEqual([]);
+  }, 60_000);
+
+  it('with search off nothing is marked, and the worker\'s work gate leaves the job waiting', async () => {
+    const product = products[2]!;
+    const workerPrefix = `search-index-sync-test-${RUN}`;
+    const workerKeys = `search:index_sync:test:${RUN}:worker:`;
+    const workerStore = createRedisSearchIndexSyncStore(redis, { keyPrefix: workerKeys });
+    const workerSynced: string[][] = [];
+    const closers: Array<() => Promise<void>> = [];
+    let worker: Worker | undefined;
+    const queue = new Queue(SEARCH_INDEX_SYNC_QUEUE, { connection: redis, prefix: workerPrefix });
+    const completed: string[] = [];
+    try {
+      expect(
+        await startSearchIndexSyncWorker({
+          runWorkers: true,
+          moduleQueueRedis: redis,
+          queuePrefix: workerPrefix,
+          keyPrefix: workerKeys,
+          sync: async (ids) => void workerSynced.push([...ids]),
+          emit: () => undefined,
+          log,
+          attach: (built) => {
+            worker = defineModuleWorker('search', built);
+            built.on('completed', (job) => void completed.push(job.id ?? ''));
+          },
+          onClose: (close) => closers.push(close),
+        }),
+      ).toBe(true);
+
+      let job: { id?: string | undefined } = {};
+      await withModuleOff('search', 'deactivated', async () => {
+        // A product write while off: the gated subscriptions do not run, so nothing is marked.
+        const res = await h.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/admin/catalog/products/${product.id}`,
+          cookies: ADMIN,
+          payload: { name: `${TOKEN} edited while off` },
+        });
+        expect(res.statusCode, res.body).toBe(200);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(await pendingIds(), 'search off marks nothing').toEqual([]);
+
+        // A job taken while off is refused before the pass runs and left waiting.
+        await workerStore.mark(['w-1'], Date.now());
+        job = await queue.add('tick', {});
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        expect(completed).not.toContain(job.id);
+        expect(workerSynced).toEqual([]);
+        expect(await workerStore.backlog()).toEqual({ pending: 1, inflight: 0 });
+      });
+
+      const until = async (condition: () => Promise<boolean> | boolean, ms: number): Promise<boolean> => {
+        const deadline = Date.now() + ms;
+        while (Date.now() < deadline) {
+          if (await condition()) return true;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        return condition();
+      };
+      // Back on: the waiting job (or the next tick) drains what was pending.
+      expect(await until(async () => (await workerStore.backlog()).pending === 0, 60_000)).toBe(true);
+      expect(workerSynced.flat()).toContain('w-1');
+    } finally {
+      for (const close of closers) await close();
+      await worker?.close();
+      await queue.obliterate({ force: true }).catch(() => undefined);
+      await queue.close();
+      const keys = await redis.keys(`${workerKeys}*`);
+      if (keys.length > 0) await redis.del(keys);
+    }
+  }, 120_000);
+});
