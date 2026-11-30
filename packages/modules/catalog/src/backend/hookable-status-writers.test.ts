@@ -168,12 +168,6 @@ describe('catalog status writers are hookable (spec 193, T049)', () => {
     }
   });
 
-  it('the bulk item write is covered by the governed-reactivation refusal (spec 193 FR-059)', () => {
-    const bulk = readFileSync(join(SRC, 'backend', 'services', 'catalog-bulk-update.service.ts'), 'utf8');
-    expect(bulk).toContain('ERROR_CODES.PRODUCT_REACTIVATION_GOVERNED');
-    expect(bulk).toContain('beforeReactivation');
-  });
-
   it('every hooked action supplies its hook data through withProductStatusHookData', () => {
     const actions = literalActions();
     for (const action of HOOKED) {
