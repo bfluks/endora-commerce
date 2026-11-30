@@ -104,7 +104,7 @@ export interface WebsiteRuleServiceDeps {
   readonly emFactory: () => EntityManager;
   readonly commandBus: CommandBus;
   readonly eventBus: Pick<EventBus, 'run'>;
-  readonly membership: () => Pick<SalesChannelMembershipPort, 'addToChannel' | 'removeFromChannel' | 'filterEntityIdsInChannel'>;
+  readonly membership: () => Pick<SalesChannelMembershipPort, 'addManyToChannel' | 'removeManyFromChannel' | 'removeFromChannel' | 'filterEntityIdsInChannel'>;
   readonly channels: () => Pick<SalesChannelResolutionPort, 'getById' | 'listAll'>;
   readonly products: () => Pick<CatalogProductReadPort, 'findByIds' | 'listPricingRefs' | 'listChannelStatuses'>;
   readonly attributes: () => Pick<CatalogAttributeReadPort, 'listAll'>;
@@ -431,13 +431,19 @@ export class WebsiteRuleService {
       if (rows.length === 0) break;
       const live = await this.#liveIds(rows.filter((r) => r.op === 'join').map((r) => r.product_id));
       applied += await this.#inTransaction(async (tx) => {
-        const governing = new Map<string, boolean>();
-        let changed = 0;
+        // The batch is ordered by channel, then joins before leaves: one set-based write per group.
+        const groups = new Map<string, { join: string[]; leave: string[] }>();
         for (const row of rows) {
-          if (!governing.has(row.sales_channel_id)) governing.set(row.sales_channel_id, await this.#governedBy(tx, row.sales_channel_id, ruleId));
-          if (!governing.get(row.sales_channel_id)) continue;
           if (row.op === 'join' && !live.has(row.product_id)) continue;
-          if (await this.#write(tx, row.sales_channel_id, row.product_id, row.op, ruleId)) changed += 1;
+          let group = groups.get(row.sales_channel_id);
+          if (!group) groups.set(row.sales_channel_id, (group = { join: [], leave: [] }));
+          group[row.op].push(row.product_id);
+        }
+        let changed = 0;
+        for (const [channelId, group] of groups) {
+          if (!(await this.#governedBy(tx, channelId, ruleId))) continue;
+          changed += await this.#writeMany(tx, channelId, group.join, 'join', ruleId);
+          changed += await this.#writeMany(tx, channelId, group.leave, 'leave', ruleId);
         }
         await tx.getConnection().execute(
           `delete from "website_rule_preview_changes" where "preview_id" = ? and ("sales_channel_id", "product_id", "op") in
@@ -744,56 +750,73 @@ export class WebsiteRuleService {
       for (const batch of chunks(writes, this.limits.applyBatch)) {
         changed += await this.#inTransaction(async (tx) => {
           if (!(await this.#governedBy(tx, g.salesChannelId, g.productRuleId))) return 0;
-          let n = 0;
-          for (const [productId, op] of batch) if (await this.#write(tx, g.salesChannelId, productId, op, g.productRuleId)) n += 1;
-          return n;
+          const ids = (op: 'join' | 'leave') => batch.filter(([, o]) => o === op).map(([productId]) => productId);
+          return (
+            (await this.#writeMany(tx, g.salesChannelId, ids('join'), 'join', g.productRuleId)) +
+            (await this.#writeMany(tx, g.salesChannelId, ids('leave'), 'leave', g.productRuleId))
+          );
         });
       }
     }
     return changed;
   }
 
-  /** One governor-token membership write and its admissions-ledger row (N2). */
-  async #write(tx: EntityManager, channelId: string, productId: string, op: 'join' | 'leave', ruleId: string): Promise<boolean> {
+  /**
+   * The governor-token membership writes of one channel and one direction, set-based through the
+   * kernel's batch mutator (R-11: a rule attach moves tens of thousands), and their
+   * admissions-ledger rows (N2): a join records each admitted product's effective channel status
+   * (read for the whole batch, on the admitting transaction), a leave deletes the rows. Answers
+   * how many memberships changed.
+   */
+  async #writeMany(tx: EntityManager, channelId: string, productIds: readonly string[], op: 'join' | 'leave', ruleId: string): Promise<number> {
+    if (productIds.length === 0) return 0;
     const options = { em: tx, governorToken: this.deps.governor.token(), source: websiteRuleAuditSource(ruleId) };
     const conn = tx.getConnection();
     if (op === 'join') {
-      const { changed } = await this.deps.membership().addToChannel(channelId, 'product', productId, options);
-      if (changed) {
-        const admittedStatus = await this.#effectiveChannelStatus(tx, channelId, productId);
-        await conn.execute(
-          `insert into "website_rule_admissions" ("sales_channel_id", "product_id", "admitted_at", "post_admission_status_seen", "admitted_channel_status")
-           values (?, ?, now(), false, ?)
-           on conflict ("sales_channel_id", "product_id") do update set "admitted_at" = excluded."admitted_at",
-             "post_admission_status_seen" = false, "admitted_channel_status" = excluded."admitted_channel_status"`,
-          [channelId, productId, admittedStatus],
-          'run',
-          tx.getTransactionContext(),
-        );
-      }
-      return changed;
-    }
-    const { changed } = await this.deps.membership().removeFromChannel(channelId, 'product', productId, options);
-    if (changed) {
+      const { changedIds } = await this.deps.membership().addManyToChannel(channelId, 'product', productIds, options);
+      if (changedIds.length === 0) return 0;
+      const statuses = await this.#effectiveChannelStatuses(tx, channelId, changedIds);
       await conn.execute(
-        `delete from "website_rule_admissions" where "sales_channel_id" = ? and "product_id" = ?`,
-        [channelId, productId],
+        `insert into "website_rule_admissions" ("sales_channel_id", "product_id", "admitted_at", "post_admission_status_seen", "admitted_channel_status")
+         select ?, t.p, now(), false, t.s from unnest(?::uuid[], ?::varchar[]) as t(p, s)
+         on conflict ("sales_channel_id", "product_id") do update set "admitted_at" = excluded."admitted_at",
+           "post_admission_status_seen" = false, "admitted_channel_status" = excluded."admitted_channel_status"`,
+        [channelId, uuidArray(changedIds), `{${changedIds.map((id) => statuses.get(id) ?? 'NULL').join(',')}}`],
+        'run',
+        tx.getTransactionContext(),
+      );
+      return changedIds.length;
+    }
+    const { changedIds } = await this.deps.membership().removeManyFromChannel(channelId, 'product', productIds, options);
+    if (changedIds.length > 0) {
+      await conn.execute(
+        `delete from "website_rule_admissions" where "sales_channel_id" = ? and "product_id" = any(?::uuid[])`,
+        [channelId, uuidArray(changedIds)],
         'run',
         tx.getTransactionContext(),
       );
     }
-    return changed;
+    return changedIds.length;
   }
 
   /**
-   * The product's effective channel status on the channel (R-11): the stored channel cell, read on
-   * the admitting transaction, else the global status; `null` when the product cannot be read.
+   * Each product's effective channel status on the channel (R-11): the stored channel cell, read
+   * on the admitting transaction, else the global status; absent when the product cannot be read.
+   * Two reads for the whole batch.
    */
-  async #effectiveChannelStatus(tx: EntityManager, channelId: string, productId: string): Promise<ChannelStatus | null> {
-    const stored = (await this.deps.products().listChannelStatuses(channelId, [productId], { em: tx })).get(productId) ?? null;
-    if (stored !== null) return stored;
-    const [product] = await this.deps.products().findByIds([productId]);
-    return product?.status ?? null;
+  async #effectiveChannelStatuses(tx: EntityManager, channelId: string, productIds: readonly string[]): Promise<Map<string, ChannelStatus>> {
+    const stored = await this.deps.products().listChannelStatuses(channelId, productIds, { em: tx });
+    const out = new Map<string, ChannelStatus>();
+    const inherit: string[] = [];
+    for (const id of productIds) {
+      const status = stored.get(id) ?? null;
+      if (status !== null) out.set(id, status);
+      else inherit.push(id);
+    }
+    if (inherit.length > 0) {
+      for (const product of await this.deps.products().findByIds(inherit)) out.set(product.id, product.status);
+    }
+    return out;
   }
 
   /** One transaction inside an EventBus scope: audit, events and cache drops follow the commit (#1926). */

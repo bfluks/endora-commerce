@@ -352,13 +352,14 @@ describe('website rule (spec 193, T056)', () => {
       expect(snapshot).toEqual(expect.arrayContaining([`${channel}:${first}:join`, `${channel}:${second}:join`]));
       expect((await confirm(id)).status).toBe(202);
 
+      // The batch's set-based write (R-11) lands its bridge rows, audit rows and events on the
+      // transaction, then fails: all of it must go.
       const port = membershipPort(h);
-      const original = port.addToChannel.bind(port);
-      let calls = 0;
-      const spy = vi.spyOn(port, 'addToChannel').mockImplementation(async (...args) => {
-        calls += 1;
-        if (calls === 2) throw new Error('bridge write failed');
-        return original(...args);
+      const original = port.addManyToChannel.bind(port);
+      const spy = vi.spyOn(port, 'addManyToChannel').mockImplementation(async (...args) => {
+        const result = await original(...args);
+        expect(result.changedIds).toEqual(expect.arrayContaining([first, second]));
+        throw new Error('bridge write failed');
       });
       const recorder = recordMembershipEvents(h);
       try {
