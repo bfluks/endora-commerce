@@ -873,7 +873,7 @@ Same reviewers (security-engineer re-reviews against TM-15 and the rule-excluded
 - [ ] T095 [P] `docs/docs/architecture/` note on the membership governor (kernel) en + pl.
 - [ ] T096 Changesets for every touched package (`release-intent.md`); contract-surface entries for the
   new ports and the kernel options (`contract-surface.md`).
-- [ ] T097 Regenerate and verify generated artefacts (`composer:generate`, `manifests:generate`,
+- [x] T097 Regenerate and verify generated artefacts (`composer:generate`, `manifests:generate`,
   lockfile); grep `backend/test/**` for anything derived from moved/added paths (AGENTS.md traps).
 - [ ] T098 Perf: run T035 bench end to end; record restricted vs unrestricted p95 and rebuild times in
   research.md R-16 and `specs/pricing/read-paths-and-performance.md` §7 (new row).
