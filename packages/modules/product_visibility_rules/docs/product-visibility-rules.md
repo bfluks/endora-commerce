@@ -205,7 +205,9 @@ On a governed channel the rule is the only writer of product membership:
 - A new product, or a product made active again (globally, by un-archiving, or by its channel
   status on that channel moving to active), is **not on the channel until the rule admits it**,
   within 5 minutes; it is never exposed before. The first channel-status write after admission does
-  not count as a reactivation. A per-language status change never does.
+  not count as a reactivation, as long as the channel status is still what it was at admission; once
+  something else changed it (a bulk edit, for example), a change to active counts. A per-language
+  status change never does.
 - A **bulk edit** never switches on a product that is on the channel: a bulk status change to
   active — globally, or the channel status on that channel — and a bulk restore from the archive of
   a product whose status is active fail for that product, with a reason asking to change it in the

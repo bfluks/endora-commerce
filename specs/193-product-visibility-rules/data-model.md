@@ -169,7 +169,8 @@ Up to channels × products rows; deleted with the preview (expired previews are 
 | `sales_channel_id` | uuid | |
 | `product_id` | uuid | |
 | `admitted_at` | timestamptz | written by the apply job with each governor-token add |
-| `post_admission_status_seen` | boolean not null default false | the first channel status write (scope level `channel`) after admission sets it and is exempt from the reactivation hook |
+| `post_admission_status_seen` | boolean not null default false | the first channel status write (scope level `channel`) after admission sets it and is exempt from the reactivation hook while it starts from `admitted_channel_status` |
+| `admitted_channel_status` | varchar(16) null, `active` \| `inactive` | the product's effective channel status on the channel at admission (stored channel cell, else the global status), written with each governor-token add; `null` = unknown (rows from before R-11's resolution), never exempt |
 
 PK `(sales_channel_id, product_id)`. Writers (N2): the apply job (T058) inserts a row with each
 governor-token add, deletes it with each governor-token remove and deletes every row of a channel on

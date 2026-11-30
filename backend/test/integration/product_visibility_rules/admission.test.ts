@@ -69,6 +69,15 @@ describe('website-rule admission and reactivation (spec 193, T068)', () => {
     return row ?? null;
   }
 
+  /** The effective channel status the admission recorded (R-11); `null` = unknown. */
+  async function admittedStatus(id: string): Promise<string | null> {
+    const [row] = await fx.sql<{ s: string | null }>(
+      `select admitted_channel_status as s from website_rule_admissions where sales_channel_id = ? and product_id = ?`,
+      [governed, id],
+    );
+    return row!.s;
+  }
+
   async function marked(id: string): Promise<boolean> {
     return (await fx.sql(`select 1 from website_rule_stale_products where product_id = ?`, [id])).length > 0;
   }
@@ -358,6 +367,51 @@ describe('website-rule admission and reactivation (spec 193, T068)', () => {
       expect(await audits('product.bulk_update.scoped_status', id)).toBe(1);
       expect(await audits('product.scopes.update', id)).toBe(before);
       expect(await isMember(h, governed, id)).toBe(true);
+    });
+
+    it('a bulk channel status changed since admission: the next editor write to active is a reactivation, not the exempt first write (R-11)', async () => {
+      const id = await product();
+      await admitted(id);
+      const res = await api('POST', '/bulk-update', {
+        productIds: [id],
+        fields: { scopedStatus: { channelId: governed, languageCode: null, value: 'inactive' } },
+      });
+      await ok(res);
+      expect((res.json() as { data: { summary: { succeeded: number } } }).data.summary.succeeded).toBe(1);
+      expect(await ledger(id)).toEqual({ seen: false }); // not hooked (FR-113)
+      await channelStatus(id, 'active'); // before (inactive) is not what the admission recorded (active)
+      await evicted(id);
+      await admitted(id);
+    });
+
+    it('admission records the effective channel status: the inherited global status, or the stored cell (R-11)', async () => {
+      const inherits = await product();
+      await admitted(inherits);
+      expect(await admittedStatus(inherits)).toBe('active');
+      const stored = await product();
+      await channelStatus(stored, 'inactive'); // pending (FR-093)
+      await admitted(stored);
+      expect(await admittedStatus(stored)).toBe('inactive');
+    });
+
+    it('a channel status stored pending admission, then the first write after admission to active stays exempt (FR-093 Q1 A, R-11)', async () => {
+      const id = await product();
+      await channelStatus(id, 'inactive'); // pending
+      await admitted(id);
+      await channelStatus(id, 'active');
+      expect(await isMember(h, governed, id)).toBe(true);
+      expect(await ledger(id)).toEqual({ seen: true }); // every catalog write marks (T059): not asserted
+    });
+
+    it('an admission row with no recorded channel status (backfilled) is never exempt (R-11)', async () => {
+      const id = await product();
+      await admitted(id);
+      await fx.sql(`update website_rule_admissions set admitted_channel_status = null where product_id = ?`, [id]);
+      await channelStatus(id, 'inactive'); // not exempt, not to active: no removal, the flag is set
+      expect(await isMember(h, governed, id)).toBe(true);
+      expect(await ledger(id)).toEqual({ seen: true });
+      await channelStatus(id, 'active');
+      await evicted(id);
     });
 
     it('a channel status to active through the connector (product.scoped_values.import) is a reactivation', async () => {

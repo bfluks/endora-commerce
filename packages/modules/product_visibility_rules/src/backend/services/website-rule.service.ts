@@ -106,7 +106,7 @@ export interface WebsiteRuleServiceDeps {
   readonly eventBus: Pick<EventBus, 'run'>;
   readonly membership: () => Pick<SalesChannelMembershipPort, 'addToChannel' | 'removeFromChannel' | 'filterEntityIdsInChannel'>;
   readonly channels: () => Pick<SalesChannelResolutionPort, 'getById' | 'listAll'>;
-  readonly products: () => Pick<CatalogProductReadPort, 'findByIds' | 'listPricingRefs'>;
+  readonly products: () => Pick<CatalogProductReadPort, 'findByIds' | 'listPricingRefs' | 'listChannelStatuses'>;
   readonly attributes: () => Pick<CatalogAttributeReadPort, 'listAll'>;
   readonly prices: () => Pick<CatalogueReferencePricePort, 'designationStatuses'>;
   /** Holds the write token; kept in the module's closure, never the container (TM-10). */
@@ -486,7 +486,10 @@ export class WebsiteRuleService {
    * (scope level `channel`; a per-language status never counts) whose effective value moves to
    * active — a stored `null` reads the global status — leaves that governed channel. Except the
    * first channel-status write on a channel after the product's admission (Q1 A), which only sets
-   * `post_admission_status_seen`. Each removal is the governor token's, deletes the admissions row
+   * `post_admission_status_seen` — and only while the effective status it starts from is the one
+   * admission recorded (`admitted_channel_status`, R-11): a write the hook never saw in between (a
+   * bulk channel status, FR-113) makes the next one an ordinary write
+   * ({@link channelStatusWriteOutcome}). Each removal is the governor token's, deletes the admissions row
    * (N2) and marks the product, so the rule re-admits it on its next evaluation (SC-005).
    */
   async applyStatusWrite(tx: EntityManager, data: ProductStatusHookData): Promise<void> {
@@ -505,15 +508,15 @@ export class WebsiteRuleService {
     if (attached.length === 0) return;
     const ruleOf = new Map(attached.map((a) => [a.sales_channel_id, a.product_rule_id]));
     const ids = changes.map((p) => p.productId);
-    const ledger = await conn.execute<Array<{ sales_channel_id: string; product_id: string; seen: boolean }>>(
-      `select "sales_channel_id", "product_id", "post_admission_status_seen" as "seen" from "website_rule_admissions"
-        where "product_id" = any(?::uuid[]) for update`,
+    const ledger = await conn.execute<Array<{ sales_channel_id: string; product_id: string; seen: boolean; admitted: ChannelStatus | null }>>(
+      `select "sales_channel_id", "product_id", "post_admission_status_seen" as "seen", "admitted_channel_status" as "admitted"
+         from "website_rule_admissions" where "product_id" = any(?::uuid[]) for update`,
       [uuidArray(ids)],
       'all',
       trx,
     );
     const key = (channelId: string, productId: string) => `${channelId}|${productId}`;
-    const seenBefore = new Map(ledger.map((r) => [key(r.sales_channel_id, r.product_id), r.seen]));
+    const admissions = new Map(ledger.map((r) => [key(r.sales_channel_id, r.product_id), { seen: r.seen, admittedStatus: r.admitted }]));
     const live = (g: ProductGlobalStatus) => g.status === 'active' && !g.archived && !g.deleted;
 
     const removals: Array<{ channelId: string; productId: string }> = [];
@@ -525,13 +528,10 @@ export class WebsiteRuleService {
       }
       for (const cell of p.channelStatuses) {
         if (cell.languageCode !== null || !ruleOf.has(cell.salesChannelId)) continue;
-        if (seenBefore.get(key(cell.salesChannelId, p.productId)) === false) {
-          firstWrites.push({ channelId: cell.salesChannelId, productId: p.productId });
-          continue;
-        }
-        const wasActive = (cell.before ?? p.before.status) === 'active';
-        const isActive = (cell.after ?? p.after.status) === 'active';
-        if (!wasActive && isActive) removals.push({ channelId: cell.salesChannelId, productId: p.productId });
+        const admission = admissions.get(key(cell.salesChannelId, p.productId));
+        const outcome = channelStatusWriteOutcome(admission, cell.before ?? p.before.status, cell.after ?? p.after.status);
+        if (outcome === 'reactivation') removals.push({ channelId: cell.salesChannelId, productId: p.productId });
+        else if (admission?.seen === false) firstWrites.push({ channelId: cell.salesChannelId, productId: p.productId });
       }
     }
 
@@ -760,11 +760,13 @@ export class WebsiteRuleService {
     if (op === 'join') {
       const { changed } = await this.deps.membership().addToChannel(channelId, 'product', productId, options);
       if (changed) {
+        const admittedStatus = await this.#effectiveChannelStatus(tx, channelId, productId);
         await conn.execute(
-          `insert into "website_rule_admissions" ("sales_channel_id", "product_id", "admitted_at", "post_admission_status_seen")
-           values (?, ?, now(), false)
-           on conflict ("sales_channel_id", "product_id") do update set "admitted_at" = excluded."admitted_at", "post_admission_status_seen" = false`,
-          [channelId, productId],
+          `insert into "website_rule_admissions" ("sales_channel_id", "product_id", "admitted_at", "post_admission_status_seen", "admitted_channel_status")
+           values (?, ?, now(), false, ?)
+           on conflict ("sales_channel_id", "product_id") do update set "admitted_at" = excluded."admitted_at",
+             "post_admission_status_seen" = false, "admitted_channel_status" = excluded."admitted_channel_status"`,
+          [channelId, productId, admittedStatus],
           'run',
           tx.getTransactionContext(),
         );
@@ -781,6 +783,17 @@ export class WebsiteRuleService {
       );
     }
     return changed;
+  }
+
+  /**
+   * The product's effective channel status on the channel (R-11): the stored channel cell, read on
+   * the admitting transaction, else the global status; `null` when the product cannot be read.
+   */
+  async #effectiveChannelStatus(tx: EntityManager, channelId: string, productId: string): Promise<ChannelStatus | null> {
+    const stored = (await this.deps.products().listChannelStatuses(channelId, [productId], { em: tx })).get(productId) ?? null;
+    if (stored !== null) return stored;
+    const [product] = await this.deps.products().findByIds([productId]);
+    return product?.status ?? null;
   }
 
   /** One transaction inside an EventBus scope: audit, events and cache drops follow the commit (#1926). */
@@ -887,6 +900,29 @@ export class WebsiteRuleService {
     }
     return out;
   }
+}
+
+type ChannelStatus = 'active' | 'inactive';
+
+/**
+ * What one channel-status write (scope level `channel`, effective values either side) on a
+ * governed channel means for the product's membership (FR-092, FR-093 Q1 A, R-11):
+ *
+ * - `exempt` — the first write after admission (`seen` false) starting from the effective status
+ *   admission recorded: nobody changed it since, so it is the connector's first sync, not a
+ *   reactivation, even inactive → active;
+ * - `reactivation` — otherwise, the effective status moving to active: the membership leaves;
+ * - `none` — anything else.
+ *
+ * A recorded status of `null` (unknown: a row from before R-11) never exempts.
+ */
+export function channelStatusWriteOutcome(
+  admission: { readonly seen: boolean; readonly admittedStatus: ChannelStatus | null } | undefined,
+  before: ChannelStatus,
+  after: ChannelStatus,
+): 'exempt' | 'reactivation' | 'none' {
+  if (admission !== undefined && !admission.seen && admission.admittedStatus !== null && admission.admittedStatus === before) return 'exempt';
+  return before !== 'active' && after === 'active' ? 'reactivation' : 'none';
 }
 
 function view(rule: ProductRule): ProductRuleView {

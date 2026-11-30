@@ -13,9 +13,9 @@ import type { WebsiteRuleService } from './website-rule.service.js';
  * and catalog's read port — no foreign SQL.
  *
  * `excludedOnlyByRule` needs the product's **stored channel status** (scope level `channel`,
- * owner N1). No catalog port reads that cell yet (it belongs to the gated sales-team phase,
- * 9b); until a reader is composed through {@link ProductRuleGovernanceDeps.channelStatuses} the
- * method fails closed — every ref `false`, so no sales-team path admits a rule-excluded product
+ * owner N1). `catalogProductReadPort.listChannelStatuses` reads that cell (added for R-11's
+ * admission record); composing it here belongs to the gated sales-team phase, 9b. Until a reader
+ * is composed through {@link ProductRuleGovernanceDeps.channelStatuses} the method fails closed — every ref `false`, so no sales-team path admits a rule-excluded product
  * on this answer.
  */
 export type StoredChannelStatus = 'active' | 'inactive' | null;

@@ -212,7 +212,9 @@ W kanale z regułą reguła jest jedynym, kto zapisuje przynależność produkt�
 - Nowy produkt albo produkt ponownie aktywowany (globalnie, przez przywrócenie z archiwum albo przez
   zmianę jego statusu w tym kanale na aktywny) **nie jest w kanale, dopóki reguła go nie dopuści**,
   w ciągu 5 minut; nigdy nie pojawia się wcześniej. Pierwszy zapis statusu w kanale po dopuszczeniu
-  nie liczy się jako ponowna aktywacja. Zmiana statusu dla języka nigdy się nie liczy.
+  nie liczy się jako ponowna aktywacja, o ile status w kanale jest nadal taki jak w chwili
+  dopuszczenia; gdy zmieniło go wcześniej coś innego (na przykład edycja zbiorcza), zmiana na aktywny
+  się liczy. Zmiana statusu dla języka nigdy się nie liczy.
 - **Edycja zbiorcza** nigdy nie włącza produktu, który jest w kanale: zbiorcza zmiana statusu na
   aktywny — globalnie albo statusu w tym kanale — oraz zbiorcze przywrócenie z archiwum produktu o
   statusie aktywnym kończą się dla tego produktu niepowodzeniem z powodem proszącym o zmianę w

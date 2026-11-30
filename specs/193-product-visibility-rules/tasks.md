@@ -591,6 +591,14 @@ Stream B owns the files listed in plan.md § *Parallel builders*.
   allowed, queued restore + undo, bulk scoped path not hooked), `bulk-update-governed-channel.test.ts`
   (both paths, off state), `catalog-bulk-update.service.test.ts`,
   `catalog-admin-bulk-reactivation.test.ts`.
+  *Post-admission note (2026-11-30, research R-11 resolved)*: the first-write exemption now also
+  needs the write's effective `before` to equal `website_rule_admissions.admitted_channel_status`
+  (recorded at admission through `catalogProductReadPort.listChannelStatuses`; existing rows `null`,
+  never exempt), so admit → bulk channel status `inactive` → editor `active` evicts again. Migration
+  `Migration20261130T111117ProductVisibilityRulesAdmittedChannelStatus`. Tests: `admission.test.ts`
+  (bulk path, recorded status, Q1 A pending case, null row), `PVR/backend/services/website-rule.reactivation.test.ts`,
+  `CAT/backend/services/catalog-product-read.channel-statuses.test.ts`,
+  `BT/contract/catalog/product-read-port-channel-statuses.test.ts`.
 - [x] T069 [B] ("hook not run" case built with T068, 116428c22) Off-state test `BT/integration/product_visibility_rules/off-state.governance.test.ts`:
   module off ⇒ no write refused or skipped, hook not run, pending-admission scoped values refused as
   today (FR-073).

@@ -371,10 +371,19 @@ presence check on a foreign module id, and governance state would live outside i
   inside its Command; the bulk channel status is refused before and inside its Command. A bulk
   channel status of a non-member is still stored pending admission (FR-093). Accepted limitation
   (owner ruling): the first-write exemption (FR-093, Q1 A) is not honoured by a bulk edit; the
-  product editor is the path. **Open consequence, not ruled:** a bulk channel-status write no longer
-  sets `post_admission_status_seen`, so after admit → bulk channel status `inactive` → product editor
-  channel status `active`, the editor's write is taken as the exempt first write and the product is
-  not evicted (before this amendment the bulk write set the flag and the editor's write evicted it).
+  product editor is the path. **Consequence, resolved 2026-11-30 (coordinator ruling):** a bulk
+  channel-status write no longer sets `post_admission_status_seen`, so after admit → bulk channel
+  status `inactive` → product editor channel status `active` the editor's write was taken as the
+  exempt first write and the product was not evicted. The admissions row now records the product's
+  **effective channel status at admission** (`admitted_channel_status`: the stored channel cell read
+  through `catalogProductReadPort.listChannelStatuses` on the admitting transaction, else the global
+  status), and the first write after admission is exempt only when its effective `before` equals that
+  record — nobody changed the channel status since. Otherwise it is an ordinary write: inactive →
+  active evicts with the governor token and marks; the flag is still set on the first hooked write.
+  A pending status stored before admission (FR-093) is what admission records, so Q1 A holds for it.
+  Rows from before the column read `null` ("unknown") and are never exempt — a computed backfill
+  would record a status a bulk edit may already have changed; `null` costs at most one evict and
+  re-admission. No hook on the bulk path and no catalog → module call.
   removes, **in the same transaction** and with the governor token, every governed membership of a
   product whose status moves to `active` or whose archive is cleared — so a reactivation can never
   expose a stale membership; the job re-admits it within 5 min. **Channel-scoped status**
