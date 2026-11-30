@@ -10,7 +10,7 @@ import { ADMIN, call, roleWith, snapshotInventory, type TestRole } from './fixtu
 /**
  * Spec 193 T051 — analyze M3 for Phase 5c: with `product_visibility_rules` off (deactivated, or
  * unavailable on the platform) every surface it narrows or refuses here — the inventory admin
- * lists and the set-stock tool (FR-083, FR-081), price history (FR-084), the products export
+ * lists, the per-product thresholds and the set-stock tool (FR-083, FR-081), price history (FR-084), the products export
  * and import (FR-085) and the price-book row export (FR-094) — answers a restricted role exactly
  * as it answers with the module never installed: no narrowing, no `403`.
  */
@@ -55,6 +55,13 @@ describe('off state — the other admin reads with the module off are as never i
     ).id;
     warehouseId = (await get('/api/v1/admin/warehouses', ADMIN)).body.items[0].id;
     restoreInventory = await snapshotInventory(h, [fx.visible.id, fx.hidden.id]);
+    const thresholds = await h.app.inject({
+      method: 'PATCH',
+      url: `${INV}/thresholds`,
+      cookies: ADMIN,
+      payload: { perProduct: [{ productId: fx.visible.id, low: 2 }, { productId: fx.hidden.id, low: 3 }] },
+    });
+    expect(thresholds.statusCode, thresholds.body).toBe(200);
     const em = h.em();
     for (const productId of [fx.visible.id, fx.hidden.id]) {
       const set = await h.app.inject({ method: 'PUT', url: `${INV}/levels`, cookies: ADMIN, payload: { productId, warehouseId, onHand: 4 } });
@@ -65,6 +72,12 @@ describe('off state — the other admin reads with the module off are as never i
   }, 5 * 60_000);
 
   afterAll(async () => {
+    await h
+      ?.em()
+      .getConnection()
+      .execute(`delete from "inventory_thresholds" where "scope_kind" = 'product' and "scope_id" = any(?::uuid[])`, [
+        `{${fx.visible.id},${fx.hidden.id}}`,
+      ]);
     await restoreInventory?.();
     await fx?.teardown();
     await teardownBackendServer(h);
@@ -79,6 +92,7 @@ describe('off state — the other admin reads with the module off are as never i
       `${INV}/low-stock`,
       `${INV}/legacy?limit=500`,
       `${INV}/availability-notifications?pageSize=200`,
+      `${INV}/thresholds`,
       `${BOOKS}/${bookId}/rows?pageSize=1000`,
       `${BOOKS}/${bookId}/price-history/products/${fx.hidden.id}`,
       ...changes.map((c) => `${BOOKS}/${bookId}/price-history/${c.id}/lines?limit=100`),

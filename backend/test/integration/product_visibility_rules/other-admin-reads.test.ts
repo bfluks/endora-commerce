@@ -264,6 +264,47 @@ describe('other admin product reads — narrowed by the visibility category (spe
       expect((await get(`${INV}/availability-notifications`, none.cookies)).body).toEqual(expect.objectContaining({ items: [], total: 0 }));
     });
 
+    it('the per-product thresholds list visible products only, in the read and the update answer', async () => {
+      const writer = await roleWith(h, ['rfqs:handle', 'inventory:read', 'inventory:write'], 'cvt');
+      const mapped = await call(h, 'PUT', `/role-mappings/${writer.roleId}`, { payload: { target: { kind: 'category', categoryId: fx.categoryId } } });
+      expect(mapped.status, JSON.stringify(mapped.body)).toBe(200);
+      const none = await roleWith(h, ['rfqs:handle', 'inventory:read'], 'cvn');
+      const ids = `{${fx.visible.id},${fx.hidden.id}}`;
+      try {
+        const seeded = await h.app.inject({
+          method: 'PATCH',
+          url: `${INV}/thresholds`,
+          cookies: ADMIN,
+          payload: { perProduct: [{ productId: fx.visible.id, low: 2 }, { productId: fx.hidden.id, low: 3 }] },
+        });
+        expect(seeded.statusCode, seeded.body).toBe(200);
+        const productIds = (body: { data: { perProduct: Array<{ productId: string }> } }) => body.data.perProduct.map((p) => p.productId);
+        expect(productIds(seeded.json())).toEqual(expect.arrayContaining([fx.visible.id, fx.hidden.id]));
+
+        const read = await get(`${INV}/thresholds`, reader.cookies);
+        expect(read.status, read.raw).toBe(200);
+        expect(productIds(read.body)).toContain(fx.visible.id);
+        for (const mark of marks()) expect(read.raw).not.toContain(mark);
+
+        const patched = await h.app.inject({
+          method: 'PATCH',
+          url: `${INV}/thresholds`,
+          cookies: writer.cookies,
+          payload: { perProduct: [{ productId: fx.visible.id, low: 4 }] },
+        });
+        expect(patched.statusCode, patched.body).toBe(200);
+        expect(productIds(patched.json())).toContain(fx.visible.id);
+        for (const mark of marks()) expect(patched.body).not.toContain(mark);
+
+        expect((await get(`${INV}/thresholds`, none.cookies)).body.data.perProduct).toEqual([]);
+        // The global and per-category thresholds are no product's: the same for everyone.
+        const admin = (await get(`${INV}/thresholds`, ADMIN)).body.data;
+        expect({ global: read.body.data.global, perCategory: read.body.data.perCategory }).toEqual({ global: admin.global, perCategory: admin.perCategory });
+      } finally {
+        await h.em().getConnection().execute(`delete from "inventory_thresholds" where "scope_kind" = 'product' and "scope_id" = any(?::uuid[])`, [ids]);
+      }
+    });
+
     it('FR-081: the set-stock tool answers a hidden product as a missing one and does not write it', async () => {
       const setStock = tool('inventory.set_stock_level');
       const as = ctxOf(fx.restricted.adminUserId);

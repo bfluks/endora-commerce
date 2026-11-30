@@ -342,8 +342,9 @@ export async function registerInventoryAdminRoutes(
   app.get(
     '/api/v1/admin/inventory/thresholds',
     { preHandler: requireAdmin('inventory:read') },
-    async () => {
-      const data = await thresholdAdminService.read();
+    async (request) => {
+      // Spec 193 (FR-083) — the per-product thresholds of visible products only.
+      const data = await thresholdAdminService.read(await visibleOf(request, '"t"."scope_id"'));
       return { data };
     },
   );
@@ -356,11 +357,14 @@ export async function registerInventoryAdminRoutes(
     },
     async (request) => {
       const body = patchInventoryThresholdsRequestSchema.parse(request.body);
-      const data = await thresholdAdminService.patch({
-        ...(body.global ? { global: body.global } : {}),
-        ...(body.perCategory ? { perCategory: body.perCategory } : {}),
-        ...(body.perProduct ? { perProduct: body.perProduct } : {}),
-      });
+      const data = await thresholdAdminService.patch(
+        {
+          ...(body.global ? { global: body.global } : {}),
+          ...(body.perCategory ? { perCategory: body.perCategory } : {}),
+          ...(body.perProduct ? { perProduct: body.perProduct } : {}),
+        },
+        await visibleOf(request, '"t"."scope_id"'),
+      );
       return { data };
     },
   );
