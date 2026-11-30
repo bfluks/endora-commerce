@@ -20,7 +20,7 @@ import { ORDER_MINIMUM_MAX } from './order-minimums.js';
 import { lineQuantitySchema, REQUEST_LINE_ITEMS_MAX } from './line-bounds.js';
 import { productPagePathsSchema } from './product-url-keys.js';
 import type { FieldPath, ScopeLevel } from './product-scope-model.js';
-import type { ProductScopedWriteCell, ProductScopedWriteInput, ProductScopedWriteResult } from './product-scopes.js';
+import type { ProductScopeStatus, ProductScopedWriteCell, ProductScopedWriteInput, ProductScopedWriteResult } from './product-scopes.js';
 import type { AggregateCommandOptions, CustomFieldMerge } from './aggregate-ports.js';
 import type { EntityExtensionReadOptions, WithEntityExtensions } from './entity-extensions.js';
 import { scopeVersionTokenSchema } from './scoped-write-encoding.js';
@@ -2776,6 +2776,25 @@ export interface CatalogProductReadPort {
     productIds: readonly string[],
     options?: CatalogValueOverrideLookupOptions,
   ): Promise<CatalogProductValueOverrideRecord[]>;
+
+  /**
+   * The **stored** channel status (scope level `channel`, feature 163) of each product on
+   * `salesChannelId`: `'active'` / `'inactive'`, or `null` when the cell inherits the global status
+   * (no row, or a row whose status is `null`). Every id asked for is a key; an unknown id answers
+   * `null`. Per-language statuses are not consulted, and no membership, archive or deletion filter
+   * applies — the effective channel status is `stored ?? product.status`, the caller's to compose.
+   *
+   * `options.em` (a MikroORM `EntityManager`, typed `unknown` here because contracts take no ORM
+   * dependency) runs the read on the caller's transaction, so a writer records the value its own
+   * transaction sees. Added by `specs/193-product-visibility-rules/` R-11 (the admission records the
+   * effective channel status); `productRuleGovernancePort.excludedOnlyByRule` (gated, Phase 9b) can
+   * read the same cell through it.
+   */
+  listChannelStatuses(
+    salesChannelId: string,
+    productIds: readonly string[],
+    options?: { em?: unknown },
+  ): Promise<Map<string, ProductScopeStatus | null>>;
 
   /**
    * The ids of products whose own attribute value selects `value` — feature

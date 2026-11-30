@@ -12,6 +12,7 @@ import type {
   CatalogValueOverrideLookupOptions,
   CatalogProductVariantRecord,
   EntityExtensionReadOptions,
+  ProductScopeStatus,
   ProductLinkKind,
   WithEntityExtensions,
 } from '@endora-commerce/contracts';
@@ -180,6 +181,29 @@ export class CatalogProductReadService implements CatalogProductReadPort {
       [uuidArrayLiteral([...new Set(ids)])],
     );
     return rows.map(toPricingRef);
+  }
+
+  /**
+   * Spec 193 R-11 — the stored channel cell (scope level `channel`) per product; `null` = inherit.
+   * One statement, on the caller's entity manager when given so a writer reads its own transaction.
+   */
+  async listChannelStatuses(
+    salesChannelId: string,
+    productIds: readonly string[],
+    options?: { em?: unknown },
+  ): Promise<Map<string, ProductScopeStatus | null>> {
+    const ids = [...new Set(productIds)];
+    const out = new Map<string, ProductScopeStatus | null>(ids.map((id) => [id, null]));
+    const valid = ids.filter(isUuidShape);
+    if (valid.length === 0 || !isUuidShape(salesChannelId)) return out;
+    const em = (options?.em as EntityManager | undefined) ?? this.emFactory();
+    const rows = await em.execute<Array<{ product_id: string; status: ProductScopeStatus | null }>>(
+      `select "product_id", "status" from "product_channel_scopes"
+        where "sales_channel_id" = ? and "product_id" = any(?::uuid[])`,
+      [salesChannelId, uuidArrayLiteral(valid)],
+    );
+    for (const r of rows) out.set(r.product_id, r.status);
+    return out;
   }
 
   async listVariantsByProductIds(
