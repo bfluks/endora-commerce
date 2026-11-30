@@ -1980,13 +1980,31 @@ export class CatalogAdminService {
       if (!filters) {
         return { items: [], page, pageSize, total: 0, counts: await this.#productListCounts(em, visible) };
       }
+      // Spec 193 (R-16) — narrowed by visibility alone (no search, category, channel, stock or
+      // type), the total is a sum of the badge rows, which carry the same clause: the predicate is
+      // then evaluated twice per request (badges, page) instead of three times.
+      const visibilityOnly =
+        visible !== null &&
+        !trimmedQ &&
+        !options.categorySlug?.trim() &&
+        options.categoryId === undefined &&
+        options.salesChannelId === undefined &&
+        options.stock === undefined &&
+        options.type === undefined;
+      const badgeRows = visibilityOnly ? await this.#productListCountRows(em, visible) : null;
       // Both pages run through `em.execute`, so a caller inside a transaction
       // is shown the rows that transaction has written (issue #207).
-      const totalRows = await em.execute<Array<{ count: string | number }>>(
-        `select count(*) as "count" from "products" where ${filters.sql}`,
-        [...filters.params],
-      );
-      total = Number(totalRows[0]?.count ?? 0);
+      if (badgeRows) {
+        total = badgeRows
+          .filter((r) => (!options.status || r.status === options.status) && (archivedMode === 'include' || r.archived === (archivedMode === 'only')))
+          .reduce((sum, r) => sum + (Number(r.count) || 0), 0);
+      } else {
+        const totalRows = await em.execute<Array<{ count: string | number }>>(
+          `select count(*) as "count" from "products" where ${filters.sql}`,
+          [...filters.params],
+        );
+        total = Number(totalRows[0]?.count ?? 0);
+      }
       const idRows = await em.execute<Array<{ id: string }>>(
         `select "id" from "products" where ${filters.sql}
           order by "created_at" desc, "id" desc limit ? offset ?`,
@@ -2002,6 +2020,7 @@ export class CatalogAdminService {
         const byId = new Map(found.map((p) => [p.id, p]));
         items = ids.map((id) => byId.get(id)).filter((p): p is Product => Boolean(p));
       }
+      if (badgeRows) return { items, page, pageSize, total, counts: foldProductListCounts(badgeRows) };
     } else {
       // Feature 163 (R30.4) — the status and the archived mode are two independent
       // filters: `status` reads the status column, `archived` reads `archived_at`.
@@ -2178,25 +2197,18 @@ export class CatalogAdminService {
    * (issue #207).
    */
   async #productListCounts(em: EntityManager, visible: SqlFragment | null): Promise<ProductListCounts> {
+    return foldProductListCounts(await this.#productListCountRows(em, visible));
+  }
+
+  /** The badge statement's rows: products per (status, archived), non-deleted. */
+  async #productListCountRows(em: EntityManager, visible: SqlFragment | null): Promise<ProductListCountRow[]> {
     // Spec 193 (FR-031) — a narrowed scope's badges count visible products only.
-    const rows = (await em.execute(
+    return (await em.execute(
       `select status, (archived_at is not null) as archived, count(*) as count
          from products where deleted_at is null${visible ? ` and ${visible.sql}` : ''}
         group by status, (archived_at is not null)`,
       visible ? [...visible.params] : [],
-    )) as Array<{ status: string; archived: boolean; count: string | number }>;
-    const counts: ProductListCounts = { all: 0, active: 0, inactive: 0, archived: 0 };
-    for (const row of rows) {
-      const n = Number(row.count) || 0;
-      if (row.archived) {
-        counts.archived += n;
-        continue;
-      }
-      counts.all += n;
-      if (row.status === 'active') counts.active += n;
-      else if (row.status === 'inactive') counts.inactive += n;
-    }
-    return counts;
+    )) as ProductListCountRow[];
   }
 
   /**
@@ -2990,4 +3002,30 @@ function assertOrderMinimumAllowed(type: string, value: number | null | undefine
       { field: 'minOrderQuantity', productType: type },
     );
   }
+}
+
+/** One row of the admin list's badge statement. */
+interface ProductListCountRow {
+  status: string;
+  archived: boolean;
+  count: string | number;
+}
+
+/**
+ * The tab badges from the badge rows (feature 163, R30.4): `all`, `active` and `inactive` over
+ * non-archived rows; `archived` over archived rows of either status.
+ */
+function foldProductListCounts(rows: readonly ProductListCountRow[]): ProductListCounts {
+  const counts: ProductListCounts = { all: 0, active: 0, inactive: 0, archived: 0 };
+  for (const row of rows) {
+    const n = Number(row.count) || 0;
+    if (row.archived) {
+      counts.archived += n;
+      continue;
+    }
+    counts.all += n;
+    if (row.status === 'active') counts.active += n;
+    else if (row.status === 'inactive') counts.inactive += n;
+  }
+  return counts;
 }

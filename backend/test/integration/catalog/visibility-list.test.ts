@@ -109,6 +109,27 @@ describe('catalog admin lists — narrowed by the visibility category (spec 193,
     expect(restricted.body.counts.archived).toBe(archivedOnly.body.pagination.total);
   });
 
+  it('R-16: narrowed by visibility alone, the total (read from the badge rows) is the statement total for every status and archived mode', async () => {
+    const cases: Array<{ query: string; body: Record<string, unknown> }> = [
+      { query: '', body: { archived: 'exclude' } },
+      { query: 'status=active', body: { archived: 'exclude', status: 'active' } },
+      { query: 'status=inactive', body: { archived: 'exclude', status: 'inactive' } },
+      { query: 'archived=only', body: { archived: 'only' } },
+      { query: 'archived=include', body: { archived: 'include' } },
+      { query: 'archived=include&status=inactive', body: { archived: 'include', status: 'inactive' } },
+    ];
+    for (const c of cases) {
+      const listed = await get(`${LIST}?pageSize=1&${c.query}`, fx.restricted.cookies);
+      expect(listed.status, listed.raw).toBe(200);
+      // `resolve-ids` counts with its own statement over the same clause.
+      const resolved = await post(`${LIST}/resolve-ids`, c.body, fx.restricted.cookies);
+      expect(resolved.status, resolved.raw).toBe(200);
+      expect(listed.body.pagination.total, c.query).toBe(resolved.body.data.total);
+      // The lifecycle products are priced: every mode has a visible row to count.
+      expect(listed.body.pagination.total, c.query).toBeGreaterThan(0);
+    }
+  });
+
   it('US1-6, FR-023: a role with no category sees an empty list, zero badges, and is told why', async () => {
     const res = await get(`${LIST}?pageSize=5`, fx.noCategory.cookies);
     expect(res.status, res.raw).toBe(200);
