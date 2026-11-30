@@ -1181,7 +1181,7 @@ export async function registerCatalogAdminRoutes(
     '/api/v1/admin/catalog/attributes/:idOrKey',
     { preHandler: requireAdmin('catalog:write') },
     async (request, reply) => {
-      await adminService.deleteAttribute(request.params.idOrKey);
+      await adminService.deleteAttribute(await requestVisibility.scopeOf(request), request.params.idOrKey);
       return reply.status(204).send();
     },
   );

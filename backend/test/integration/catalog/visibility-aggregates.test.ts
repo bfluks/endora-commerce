@@ -7,12 +7,14 @@ import {
   type CatalogVisibilityFixture,
 } from '../../helpers/catalog-visibility-fixture.js';
 import { ADMIN, flagsOf, settleFlags } from '../product_visibility_rules/fixtures.js';
+import { withModuleOff } from '../../helpers/off-state.js';
 
 /**
  * Spec 193 T047 — FR-031, threat model TM-6: no catalog admin answer counts a product hidden from
  * a restricted caller. An attribute set's `productCount` (list, detail and the "still in use"
  * refusal), an attribute's usage and its scope-change preview are counted over visible products
- * only; the platform administrator's counts are unchanged.
+ * only; the platform administrator's counts are unchanged. The attribute delete still refuses while
+ * any product uses the attribute, and gives a restricted caller that refusal without a count.
  *
  * The category tree carries no product count on an admin route (`catalogCategoryReadPort`'s
  * `countLiveProductsByCategory` is a system read), so there is none to narrow here.
@@ -126,6 +128,36 @@ describe('catalog admin aggregates — counted over visible products (spec 193, 
     expect(restricted.body.data.productValueCount).toBe(1);
     expect(none.body.data.productValueCount).toBe(0);
   });
+
+  it('the attribute delete refusal gives a restricted caller no product count; the platform administrator keeps it', async () => {
+    const del = (cookies: Record<string, string>) =>
+      h.app.inject({ method: 'DELETE', url: `${C}/attributes/${attributeKey}`, cookies });
+    const admin = await del(ADMIN);
+    expect(admin.statusCode, admin.body).toBe(409);
+    expect(admin.json().error.code).toBe('ATTRIBUTE_IN_USE');
+    expect(admin.json().error.details).toMatchObject({ code: 'products', attributeKey, productCount: 2 });
+    for (const role of [fx.restricted, fx.noCategory]) {
+      const res = await del(role.cookies);
+      // Still refused while any product — a hidden one included — uses the attribute.
+      expect(res.statusCode, res.body).toBe(409);
+      const error = res.json().error;
+      expect(error.code).toBe('ATTRIBUTE_IN_USE');
+      expect(error.details).toEqual({ code: 'products_uncounted', attributeKey });
+      expect(String(error.message).split(attributeKey).join('')).not.toMatch(/\d/);
+    }
+    expect((await get(`${C}/attributes/${attributeKey}/usage`, ADMIN)).status).toBe(200);
+  });
+
+  it.each(['deactivated', 'platform-unavailable'] as const)(
+    'while %s: the restricted caller\'s delete refusal carries the count, as before (FR-073)',
+    async (axis) => {
+      await withModuleOff('product_visibility_rules', axis, async () => {
+        const res = await h.app.inject({ method: 'DELETE', url: `${C}/attributes/${attributeKey}`, cookies: fx.restricted.cookies });
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json().error.details).toMatchObject({ code: 'products', attributeKey, productCount: 2 });
+      });
+    },
+  );
 
   it('an attribute\'s scope-change preview counts visible products\' overrides only', async () => {
     const url = `${C}/attributes/${attributeKey}/scope-change-preview?scopable=false`;

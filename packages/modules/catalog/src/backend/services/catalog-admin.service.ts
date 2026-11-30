@@ -167,6 +167,7 @@ import { toChannelRecord, toLanguageRecord } from './product-scopes.service.js';
 import type { ScopeCompletenessGate } from './scope-completeness.js';
 import {
   hiddenProductIds,
+  isNarrowed,
   isProductHidden,
   predicateClause,
   requireVisibility,
@@ -2504,9 +2505,10 @@ export class CatalogAdminService {
    * product still references it (FR-006). The structured error names the
    * dependent rows so the admin UI can guide the operator. Deletes the
    * extension AND the backing definition (+ options cascade) in one
-   * transaction (feature 061).
+   * transaction (feature 061). Spec 193 (FR-031) — the refusal still counts every product, and
+   * gives a caller with a narrowed `scope` no count.
    */
-  async deleteAttribute(idOrKey: string, caller?: CallerOptions): Promise<void> {
+  async deleteAttribute(scope: AdminProductReadScope, idOrKey: string, caller?: CallerOptions): Promise<void> {
     const attr = await this.getAttributeByIdOrKey(idOrKey);
     await this.#runCommand(
       deleteAttributeCommand(this.#attributeCommandDeps(), {
@@ -2515,6 +2517,7 @@ export class CatalogAdminService {
         definitionId: attr.customFieldDefinitionId,
         key: attr.key,
         legacyValueType: attr.valueType,
+        discloseProductCount: !isNarrowed(scope),
       }),
       caller,
     );

@@ -469,6 +469,12 @@ export function deleteAttributeCommand(
     definitionId: string;
     key: string;
     legacyValueType: string;
+    /**
+     * Spec 193 (FR-031) — whether the "products still use it" refusal may say how many. `false` for
+     * a caller whose product scope is narrowed: the guard counts every product, hidden ones
+     * included, so the number would disclose them; the refusal is then given without it.
+     */
+    discloseProductCount: boolean;
   },
 ): Command<void> {
   return {
@@ -497,6 +503,14 @@ export function deleteAttributeCommand(
       // A baseline value, a per-channel override or a variant value on a
       // product that is not soft-deleted. Operator data is never erased by side
       // effect (feature 012 FR-006); a soft-deleted product no longer blocks.
+      if (usage.productValueCount > 0 && !target.discloseProductCount) {
+        throw new HttpError(
+          409,
+          ERROR_CODES.ATTRIBUTE_IN_USE,
+          'Attribute is still referenced by products; clear values first.',
+          { code: 'products_uncounted', attributeKey: target.key },
+        );
+      }
       if (usage.productValueCount > 0) {
         throw new HttpError(
           409,

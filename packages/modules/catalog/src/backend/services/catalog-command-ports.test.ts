@@ -12,6 +12,7 @@ import {
   type CatalogProductCommandAdmin,
 } from './catalog-command-ports.js';
 import { createCatalogProductScopeWritePort, createCatalogProductWritePort } from './catalog-write-ports.js';
+import { SYSTEM_PRODUCT_SCOPE } from './admin-product-visibility.js';
 
 /**
  * `specs/186-aggregate-ports/` T071–T074 (issue #1825) — what the two catalog
@@ -201,7 +202,8 @@ describe('catalogAttributeCommandPort — the attribute routes’ service method
     await port.deleteOption('o1', options);
     expect(calls['createAttribute']).toEqual([[{ key: 'color' }, opt]]);
     expect(calls['updateAttributeByIdOrKey']).toEqual([['color', { isSearchable: true }, undefined, opt]]);
-    expect(calls['deleteAttribute']).toEqual([['color', opt]]);
+    // A server-side caller passes the system scope: its refusal keeps the product count (FR-031).
+    expect(calls['deleteAttribute']).toEqual([[SYSTEM_PRODUCT_SCOPE, 'color', opt]]);
     expect(calls['addAttributeOption']).toEqual([['color', { value: 'red', labelDefault: 'Red' }, opt]]);
     expect(calls['patchAttributeOption']).toEqual([['o1', { labelDefault: 'Rot' }, opt]]);
     expect(calls['removeAttributeOption']).toEqual([['o1', opt]]);

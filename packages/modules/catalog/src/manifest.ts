@@ -645,7 +645,8 @@ export const manifest = defineModuleManifest({
     // makes, which were `VALIDATION_FAILED`. The in-use refusals name what
     // still uses the attribute or option through their tokens.
     { code: 'ATTRIBUTE_DEFAULT_OPTION_TAKEN' },
-    { code: 'ATTRIBUTE_IN_USE', tokens: ['attribute_sets', 'products'] },
+    // Spec 193 (FR-031) — `products_uncounted`: the products refusal for a restricted caller, without a count.
+    { code: 'ATTRIBUTE_IN_USE', tokens: ['attribute_sets', 'products', 'products_uncounted'] },
     { code: 'ATTRIBUTE_KEY_TAKEN' },
     { code: 'ATTRIBUTE_NOT_FOUND' },
     { code: 'ATTRIBUTE_NOT_MASS_EDITABLE' },

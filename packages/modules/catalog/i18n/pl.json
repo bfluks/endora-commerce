@@ -761,6 +761,7 @@
   "errors.ATTRIBUTE_IN_USE": "Atrybut {attributeKey} jest nadal używany, więc nie można go usunąć.",
   "errors.ATTRIBUTE_IN_USE.attribute_sets": "Zestawy atrybutów, które zawierają atrybut {attributeKey}: {attributeSetCount}. Usuń go z tych zestawów, zanim go usuniesz.",
   "errors.ATTRIBUTE_IN_USE.products": "Produkty, które mają wartość atrybutu {attributeKey}: {productCount}. Wyczyść te wartości, zanim go usuniesz.",
+  "errors.ATTRIBUTE_IN_USE.products_uncounted": "Produkty nadal mają wartość atrybutu {attributeKey}. Wyczyść te wartości, zanim go usuniesz.",
   "errors.ATTRIBUTE_OPTION_VALUE_TAKEN": "Atrybut {attributeKey} ma już opcję o wartości {value}. Wybierz inną wartość.",
   "errors.ATTRIBUTE_DEFAULT_OPTION_TAKEN": "Atrybut {attributeKey} ma już opcję domyślną, więc {value} nie może być również domyślna. Najpierw odznacz obecną opcję domyślną.",
   "errors.ATTRIBUTE_OPTIONS_NOT_SUPPORTED": "Atrybut {attributeKey} nie przyjmuje opcji: opcje mają atrybuty jednokrotnego i wielokrotnego wyboru.",

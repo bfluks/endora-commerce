@@ -761,6 +761,7 @@
   "errors.ATTRIBUTE_IN_USE": "The attribute {attributeKey} is still in use, so it cannot be deleted.",
   "errors.ATTRIBUTE_IN_USE.attribute_sets": "Attribute sets that contain the attribute {attributeKey}: {attributeSetCount}. Remove it from those sets before you delete it.",
   "errors.ATTRIBUTE_IN_USE.products": "Products that hold a value of the attribute {attributeKey}: {productCount}. Clear those values before you delete it.",
+  "errors.ATTRIBUTE_IN_USE.products_uncounted": "Products still hold a value of the attribute {attributeKey}. Clear those values before you delete it.",
   "errors.ATTRIBUTE_OPTION_VALUE_TAKEN": "The attribute {attributeKey} already has an option with the value {value}. Choose a different value.",
   "errors.ATTRIBUTE_DEFAULT_OPTION_TAKEN": "The attribute {attributeKey} already has a default option, so {value} cannot be the default too. Clear the current default first.",
   "errors.ATTRIBUTE_OPTIONS_NOT_SUPPORTED": "The attribute {attributeKey} takes no options: options belong to select and multiselect attributes.",

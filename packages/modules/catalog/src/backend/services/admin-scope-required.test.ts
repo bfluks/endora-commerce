@@ -28,6 +28,7 @@ const SCOPED_METHODS: Readonly<Record<string, readonly string[]>> = {
     'listVariants',
     'narrowProductIds',
     'isProductHidden',
+    'deleteAttribute',
   ],
   'services/catalog-admin-search.service.ts': ['searchProducts'],
   'services/catalog-bulk-update.service.ts': ['bulkUpdate'],
