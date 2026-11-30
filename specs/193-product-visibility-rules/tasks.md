@@ -958,7 +958,7 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
 `git log --oneline 7f932d0f8c..origin/master -- packages/modules/search packages/platform/src/events packages/platform/src/kernel/sales-channels packages/contracts/src/search.ts`
 (at `4d77386d82`: only `271f1b5c55`, a version bump).
 
-- [ ] T104 [P] **Owner `search`.** Failing unit tests `SRCH/services/search-indexer-sync-products.test.ts`
+- [x] T104 [P] **Owner `search`.** Failing unit tests `SRCH/services/search-indexer-sync-products.test.ts`
   over a fake Meilisearch client and fake ports: `syncProducts(em, ids)` makes, per channel, **one**
   `addDocuments` (publishable members) and **one** `deleteDocuments` (every other id: non-member,
   unpublishable, archived, missing from `findByIds`) and awaits that batch's tasks; reads are batched
@@ -1002,11 +1002,11 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
   **no** hit for the evicted product — no name, price or URL — while the index still holds its
   document; only a facet count / `estimatedTotalHits` may still include it; after the pass the
   document is gone.
-- [ ] T107 [P] **Owner `packages/contracts`.** `SearchIndexProductsSyncedEventSchema` and
+- [x] T107 [P] **Owner `packages/contracts`.** `SearchIndexProductsSyncedEventSchema` and
   `SEARCH_INDEX_PRODUCTS_SYNCED_EVENT` in `CON/search.ts` (`contracts/events-and-errors.md` §1a), its
   failing schema test first beside the other `search` contract tests; `SearchReindexPort.reindexProducts`
   doc says "queued" (signature unchanged). `pnpm --filter @endora-commerce/contracts run build`.
-- [ ] T108 **Owner `search`** (after T104). `SRCH/services/search-indexer.ts`: `syncProducts`;
+- [x] T108 **Owner `search`** (after T104). `SRCH/services/search-indexer.ts`: `syncProducts`;
   `upsertProduct` / `deleteProduct` delegate to it; `reindexCategorySubtree` returns the subtree ids
   for marking; `SearchIndexTaskFailed` keeps `meilisearchError` + `indexUid`; HTTP-level client
   errors keep their `cause`. T104 green; existing `search-indexer-*.test.ts` unchanged and green.
