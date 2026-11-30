@@ -9,11 +9,28 @@ import {
   type Resolver,
 } from 'awilix';
 import type { FastifyInstance } from 'fastify';
+import {
+  guardSeamReplacementFor,
+  isGuardSeamRegistration,
+  type HookableActionRef,
+  type MergeHostImplementation,
+  type MergeParticipant,
+  type RecordMergeHostType,
+} from '@endora-commerce/contracts';
 import type { Worker } from 'bullmq';
 import type { ModulePlugin } from '../http/server.js';
 import type { EventBus } from '../events/bus.js';
 import type { ApiInterceptorRegistry } from '../http/interceptors/index.js';
 import type { InterceptorRegistration } from '../http/interceptors/types.js';
+import type { CommandHookRegistry } from '../commands/hooks/registry.js';
+import type { CommandHookEntry } from '../commands/hooks/types.js';
+import type { RecordMergeRegistry } from './merge/registry.js';
+import type { CommandMiddlewareRegistry } from '../commands/middleware/registry.js';
+import type { CommandMiddlewareEntry } from '../commands/middleware/types.js';
+import type { EntityExtensionLoaderEntry } from './entity-extensions/loaders.js';
+import type { EntityExtensionLoaderRegistry } from './entity-extensions/registry.js';
+import type { FormRegistry } from './forms/registry.js';
+import type { FieldFormatRegistration, FieldSetRegistration } from './forms/types.js';
 import {
   defineModuleRoutes,
   defineModuleWorker,
@@ -208,6 +225,13 @@ export interface DecorationRecord {
   readonly owner: string | undefined;
   /** 1-based position in the wrapping chain for this name; innermost first. */
   readonly depth: number;
+  /**
+   * Set, and only ever to `true`, when a deployment's overlay module decorated one of the four
+   * guard seams a composition root supplies (`specs/189-command-middleware/` FR-050; D-296,
+   * narrowing D-156.4). Deprecated in 0.113.0 and refused from 0.114.0. Absent on every other
+   * decoration, a root-supplied name outside the four (`redis`, `orm`, …) included.
+   */
+  readonly deprecated?: true;
 }
 
 /**
@@ -298,7 +322,7 @@ export class AmbiguousDecorationError extends Error {
  * `auditLogService` to change what the audit records — so the rule as stated
  * and the code as written disagree, and the code is the one that runs.
  *
- * **That is deliberate and it stays.** A deployment owns its instance outright:
+ * **That is deliberate and it stays, except for the four guard seams.** A deployment owns its instance outright:
  * it edits its own `apps/<deployment>/` tree, it builds the image, and it
  * answers to nobody but itself — so refusing it `commandBus` would defend the
  * audit path against the one party entitled to change it, while a deployment
@@ -311,6 +335,14 @@ export class AmbiguousDecorationError extends Error {
  * D-103 had already made an overlay module's `ctx.di.decorate` do the same job
  * with none of its costs. The argument stands on the sentence above it, which
  * never needed the second mechanism.
+ *
+ * **D-156.4, narrowed by D-296** (`specs/189-command-middleware/contracts/guard-seam-narrowing.md`).
+ * The narrowing covers the four guard seams only — `commandBus`, `auditLogService`, `eventBus`,
+ * `emFactory` (`GUARD_SEAM_REGISTRATIONS`) — because command middleware and command hooks now
+ * give a deployment a declared way to do what wrapping them did. An overlay's decoration of one
+ * is deprecated in 0.113.0 (it composes, is warned as `kernel.decoration.deprecated` and is marked
+ * `deprecated` in the ledger) and refused from 0.114.0. Every other root-supplied name (`redis`,
+ * `orm`, `requireAdmin`, …) stays decoratable by an overlay exactly as above.
  *
  * **An installed extension package is** (D-156.1–D-156.9). `loadPackageModuleEntries`
  * therefore sets no `overlay` flag, and that is the ruled behaviour rather than
@@ -486,7 +518,12 @@ export function createDecorationQueue(): DecorationQueue {
  */
 export interface DecorationLedger {
   /** @throws {AmbiguousDecorationError} when two modules decorate `name` unordered. */
-  record(name: string, moduleId: string, owner: string | undefined): DecorationRecord;
+  record(
+    name: string,
+    moduleId: string,
+    owner: string | undefined,
+    flags?: { readonly deprecated?: boolean },
+  ): DecorationRecord;
   /** A private name for the resolver being wrapped, unique across the container. */
   innerNameFor(name: string): string;
   readonly entries: readonly DecorationRecord[];
@@ -506,7 +543,7 @@ export function createDecorationLedger(
       return `${name}$undecorated$${counter}`;
     },
 
-    record(name, moduleId, owner) {
+    record(name, moduleId, owner, flags) {
       const prior = entries.filter((entry) => entry.name === name);
       const priorModules = [...new Set(prior.map((entry) => entry.moduleId))];
 
@@ -541,7 +578,13 @@ export function createDecorationLedger(
         }
       }
 
-      const entry: DecorationRecord = { name, moduleId, owner, depth: prior.length + 1 };
+      const entry: DecorationRecord = {
+        name,
+        moduleId,
+        owner,
+        depth: prior.length + 1,
+        ...(flags?.deprecated === true ? { deprecated: true as const } : {}),
+      };
       entries.push(entry);
       return entry;
     },
@@ -561,6 +604,10 @@ export function createRegistrationOwnership(): RegistrationOwnership {
     ownerOf: (name) => owners.get(name),
   };
 }
+
+/** Any hookable-action ref, whatever its data types — the bound `commandHooks` infers each entry's from. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a ref's data types are inferred per entry.
+type HookableActionRefAny = HookableActionRef<any, any>;
 
 export interface ModuleContext {
   readonly module: { readonly id: string; readonly version: string };
@@ -689,6 +736,145 @@ export interface ModuleContext {
   interceptors(entries: readonly Omit<InterceptorRegistration, 'module'>[]): void;
 
   /**
+   * Command hooks owned by this module (`specs/176-command-hooks-outbox/`
+   * FR-011, `contracts/command-hooks-api.md` §3): code that runs **inside**
+   * another module's write, on an action its owner declared hookable.
+   *
+   * The module id is stamped here, never taken from the entry. Registration
+   * resolves nothing — the bus runs the handler later, per Command, and skips it
+   * while this module is switched off. Composition validates every entry when
+   * it seals the registry: an action nobody declares, a phase the owner does
+   * not offer, an owner missing from this module's `dependencies`, or two
+   * unordered hook modules on one action all refuse the boot. Calling this
+   * after composition throws.
+   *
+   * ```ts
+   * ctx.commandHooks([
+   *   { id: 'refuse-unserved-country', on: ORGANIZATION_HOOKABLE_ACTIONS.register,
+   *     phase: 'beforeCommit', handler: ({ data }) => { … } },
+   * ]);
+   * ```
+   */
+  commandHooks<const T extends readonly HookableActionRefAny[]>(
+    entries: { readonly [K in keyof T]: CommandHookEntry<T[K]> },
+  ): void;
+
+  /**
+   * The record merge (`specs/192-organization-merge/`,
+   * `contracts/merge-mechanism.md` §2). Registration only — nothing resolves,
+   * and the runner calls the implementation later, per merge, inside the
+   * merge's own system scope.
+   *
+   *  - `host` — the module that declares `merge.hosts` for a record type
+   *    registers what the runner calls for that type's own phases;
+   *  - `participate` — every module whose manifest declares a
+   *    `merge.participates` entry that moves records registers its participant
+   *    under the same key. The runner never calls it while this module is off;
+   *    its step is deferred and caught up when the module is back (D-299).
+   *
+   * Composition seals the registry and refuses a registration without a
+   * declaration, a declaration without a registration, and a host declared by
+   * two modules. In a context built without a registry (one module composed
+   * for a unit test) both are no-ops: there is no merge runner to call them.
+   */
+  readonly merge: {
+    host<H extends RecordMergeHostType>(type: H, implementation: MergeHostImplementation<H>): void;
+    participate<H extends RecordMergeHostType>(host: H, key: string, participant: MergeParticipant<H>): void;
+  };
+
+  /**
+   * Command middleware owned by this module (`specs/189-command-middleware/`
+   * FR-002, `contracts/command-middleware-api.md` §2): code the Command Bus
+   * runs for **every** Command whose action matches the filter the manifest
+   * declares — `admit` before the Command does anything, `observe` after its
+   * run settled.
+   *
+   * The module id is stamped here, never taken from the entry. Each entry
+   * needs a `commandMiddleware` declaration in the manifest with the same id
+   * and phase; composition refuses either without the other, an installed
+   * package's `admit`, and two overlapping `admit` modules nothing orders.
+   * Registration resolves nothing, the bus skips the middleware while this
+   * module is switched off, and calling this after composition throws.
+   *
+   * ```ts
+   * ctx.commandMiddleware([
+   *   { id: 'legal-hold', phase: 'admit', admit: (meta) => { … } },
+   *   { id: 'timing', phase: 'observe', observe: (outcome, { log }) => { … } },
+   * ]);
+   * ```
+   */
+  commandMiddleware(entries: readonly CommandMiddlewareEntry[]): void;
+
+  /**
+   * Side-table loaders owned by this module (`specs/187-side-table-extensions/`
+   * FR-053, `contracts/extension-attributes-read-ports.md` §2): one bulk loader
+   * per host whose side table this module's manifest declares in `extends`.
+   * A host read port asked for `include: ['extensions.<this module id>']`
+   * calls it once per read with the ids of the records it authorised.
+   *
+   * The module id is stamped here, never taken from the entry. Registration
+   * resolves nothing and reads no presence state; a read skips the loader
+   * while this module is switched off. Refused, as `EntityExtensionInvalidError`:
+   * a host the manifest does not extend (`loader-without-extension`), a second
+   * loader for one host (`duplicate-loader`) and any call after composition
+   * (`registration-after-seal`).
+   *
+   * `adminReads: true` also serves the value on the host's admin
+   * `?extensions=<this module id>` read (`specs/193-admin-form-extensions/`
+   * FR-015); refused as `loader-and-columns-on-one-host` when this module
+   * serves `adminReads` columns on that host too.
+   *
+   * ```ts
+   * ctx.entityExtensionLoaders([
+   *   { host: 'organizations.Organization', schema: OrgRefSchema,
+   *     load: async (ids, { em }) => { … one `in` query … } },
+   * ]);
+   * ```
+   */
+  entityExtensionLoaders(entries: readonly EntityExtensionLoaderEntry<unknown>[]): void;
+
+  /**
+   * The writers of this module's own field sets (`specs/193-admin-form-extensions/`
+   * FR-041, `contracts/field-rules.md` §2): for each field set the manifest
+   * declares in `fieldSets`, every action that writes the entity, with a pure
+   * projection from its hook data to the field values. The platform's
+   * field-rule check runs first in each writer's `beforeCommit` phase over that
+   * projection, so a deployment's tightened rule binds the admin UI, the API,
+   * imports, ports and workers alike.
+   *
+   * The module id is stamped here. Registration resolves nothing. Refused at
+   * composition: a field set another module owns (`foreign-field-set-registration`),
+   * a writer on an action that is not hookable with `beforeCommit` (unless
+   * `ruleCheckOnly`, which in turn must not be hookable), a key outside the
+   * set, and a field that accepts a server-enforced kind no writer writes
+   * (`accepts-unenforceable`). Calling this after composition throws.
+   *
+   * ```ts
+   * ctx.fieldSets([
+   *   { set: ORGANIZATION_FIELD_SET, writers: [
+   *     { on: ORGANIZATION_HOOKABLE_ACTIONS.create, mode: 'create', writes: [...],
+   *       project: (data) => ({ before: null, after: … }) },
+   *   ] },
+   * ]);
+   * ```
+   */
+  fieldSets(entries: readonly FieldSetRegistration[]): void;
+
+  /**
+   * Server validators of this module's own field formats
+   * (`specs/193-admin-form-extensions/` FR-033, `contracts/input-controls.md`
+   * §1): the format a control in the manifest's `inputControls` declares, as
+   * `<this module id>.<name>`. A control whose format nobody validates refuses
+   * the composition (`format-without-validator`); while this module is off,
+   * the format is not enforced, as its control is not offered (R-14).
+   *
+   * ```ts
+   * ctx.fieldFormats([{ id: 'acme_erp.nip', validate: (value) => isNip(value) }]);
+   * ```
+   */
+  fieldFormats(entries: readonly FieldFormatRegistration[]): void;
+
+  /**
    * The explicit boot phase (FR-021). Runs once every module has registered,
    * inside `enterSystemScope('boot: <module id>')`, so it may resolve.
    *
@@ -757,6 +943,35 @@ export interface ModuleContextOptions {
   /** Absent in composition roots that mount no interceptor surface (unit tests). */
   readonly interceptorRegistry?: ApiInterceptorRegistry;
   /**
+   * The composition's command-hook registry (176 P2). Absent in a composition
+   * root that wires no hooks into its Command Bus (unit tests); `commandHooks`
+   * then refuses, as `interceptors` does without a registry.
+   */
+  readonly commandHookRegistry?: CommandHookRegistry;
+  /**
+   * The composition's record-merge registry (`specs/192-organization-merge/`).
+   * Absent in a context built by hand for one module; `ctx.merge` is then a
+   * no-op, because there is no runner to call what it would register.
+   */
+  readonly mergeRegistry?: RecordMergeRegistry;
+  /**
+   * The composition's command-middleware registry (189 P1). Absent in a root
+   * that wires no middleware into its Command Bus; `commandMiddleware` then
+   * refuses.
+   */
+  readonly commandMiddlewareRegistry?: CommandMiddlewareRegistry;
+  /**
+   * The composition's side-table loader registry (187 B1). Absent in a root
+   * that serves no extension includes; `entityExtensionLoaders` then refuses.
+   */
+  readonly entityExtensionLoaderRegistry?: EntityExtensionLoaderRegistry;
+  /**
+   * The composition's form registry (`specs/193-admin-form-extensions/` WP-B).
+   * Absent in a root that composes no form extensions; `fieldSets` and
+   * `fieldFormats` then refuse.
+   */
+  readonly formRegistry?: FormRegistry;
+  /**
    * Shared across every module of one composition, so a name registered twice
    * is caught naming both modules (T042). Absent for a hand-built context — a
    * single module cannot collide with itself.
@@ -812,7 +1027,19 @@ export interface ModuleContextOptions {
 }
 
 export function createModuleContext(options: ModuleContextOptions): ModuleContext {
-  const { module, container, eventBus, sink, log, interceptorRegistry, ownership } = options;
+  const {
+    module,
+    container,
+    eventBus,
+    sink,
+    log,
+    interceptorRegistry,
+    commandHookRegistry,
+    commandMiddlewareRegistry,
+    entityExtensionLoaderRegistry,
+    formRegistry,
+    ownership,
+  } = options;
   const isRegistering = options.isRegistering ?? ((): boolean => false);
   const isDeploymentOverlay = options.overlay === true;
   const decorationQueue = options.decorationQueue;
@@ -977,13 +1204,16 @@ export function createModuleContext(options: ModuleContextOptions): ModuleContex
           //
           // `isDeploymentOverlay` is exempt from **both** halves, not just the
           // core-owned one, and the condition says so by being name-unscoped: a
-          // deployment's overlay module may wrap `commandBus` too. That is the
-          // ruled behaviour (D-156.4) — a deployment owns its instance and is
-          // not the stranger this guard defends against — and it is why the flag
-          // is never the mechanism by which an installed *package* would be
-          // granted decoration. See `ForeignDecorationError`'s doc block; it is
-          // written out there rather than here because the older prose said
-          // otherwise and the next reader's instinct is to "fix" this line.
+          // deployment's overlay module may wrap a root-supplied name too. That is
+          // the ruled behaviour (D-156.4, narrowed by D-296) — a deployment owns
+          // its instance and is not the stranger this guard defends against — and
+          // it is why the flag is never the mechanism by which an installed
+          // *package* would be granted decoration. The narrowing covers the four
+          // guard seams only (`GUARD_SEAM_REGISTRATIONS`): an overlay's wrap of one
+          // is deprecated in 0.113.0 (step 4 below) and refused from 0.114.0. See
+          // `ForeignDecorationError`'s doc block; it is written out there rather
+          // than here because the older prose said otherwise and the next
+          // reader's instinct is to "fix" this line.
           const owner = ownerOf(name);
           if (owner !== module.id) {
             // D-176 Q3, and it is asked **before** the overlay exemption
@@ -1000,7 +1230,31 @@ export function createModuleContext(options: ModuleContextOptions): ModuleContex
               throw new ForeignDecorationError(name, module.id, owner);
             }
           }
-          decorations.record(name, module.id, owner);
+          // Step 4 of `guard-seam-narrowing.md` §1 (189 FR-050; D-296, narrowing
+          // D-156.4). Reached only by an overlay or by the owner itself, and the
+          // owner half is what makes it "a root's guard seam" rather than "a
+          // string". 0.113.0: record, warn once per (module, name), flag the
+          // entry. 0.114.0 throws here, before anything is recorded.
+          const deprecated =
+            isDeploymentOverlay && owner === undefined && isGuardSeamRegistration(name);
+          if (deprecated) {
+            const warnedAlready = decorations.entries.some(
+              (entry) => entry.name === name && entry.moduleId === module.id,
+            );
+            if (!warnedAlready) {
+              log.warn(
+                {
+                  overlay: module.id,
+                  registration: name,
+                  replacement: guardSeamReplacementFor(name),
+                  refusedFrom: '0.114.0',
+                  ruling: 'D-296',
+                },
+                'kernel.decoration.deprecated',
+              );
+            }
+          }
+          decorations.record(name, module.id, owner, { deprecated });
           const inner = container.getRegistration(name) as Resolver<T>;
           // Re-registering the previous resolver under a private name keeps the
           // inner instance resolving through the SAME container or scope, so its
@@ -1023,8 +1277,8 @@ export function createModuleContext(options: ModuleContextOptions): ModuleContex
             // lifetime the pair never meant, so the first SINGLETON ancestor to
             // resolve the name raised `AwilixResolutionError: … has a shorter
             // lifetime than its ancestor` — measured on `commandBus` behind
-            // `catalog`, which is a name D-156.4 sanctions a deployment overlay
-            // wrapping by name (`specs/124-instance-customisation-gap/` FR-003).
+            // `catalog`, which is a name D-156.4 sanctioned a deployment overlay
+            // wrapping by name (deprecated by D-296 since 0.113.0) (`specs/124-instance-customisation-gap/` FR-003).
             //
             // The pair means "root-resolved constant", which is SINGLETON: two
             // resolutions give the same object, which is the whole contract of
@@ -1112,6 +1366,103 @@ export function createModuleContext(options: ModuleContextOptions): ModuleContex
       for (const entry of entries) {
         interceptorRegistry.register({ ...entry, module: module.id } as InterceptorRegistration);
       }
+    },
+
+    commandHooks(entries) {
+      if (!commandHookRegistry) {
+        throw new Error(
+          `[kernel] module '${module.id}' registered a command hook, but this composition root ` +
+            `mounts no command-hook registry.`,
+        );
+      }
+      // Rebuilt rather than spread, so nothing an entry carries besides the four
+      // fields — a `moduleId` in particular — reaches the registry.
+      commandHookRegistry.register(
+        module.id,
+        (entries as readonly CommandHookEntry[]).map(
+          (entry) => ({ id: entry.id, on: entry.on, phase: entry.phase, handler: entry.handler }) as CommandHookEntry,
+        ),
+      );
+    },
+
+    merge: {
+      host(type, implementation) {
+        if (implementation.host !== type) {
+          throw new Error(
+            `[kernel] module '${module.id}' registers merge host '${type}' with an implementation for ` +
+              `'${implementation.host}'.`,
+          );
+        }
+        options.mergeRegistry?.registerHost(module.id, implementation as MergeHostImplementation);
+      },
+      participate(host, key, participant) {
+        options.mergeRegistry?.registerParticipant(module.id, host, key, participant);
+      },
+    },
+
+    commandMiddleware(entries) {
+      if (!commandMiddlewareRegistry) {
+        throw new Error(
+          `[kernel] module '${module.id}' registered command middleware, but this composition root ` +
+            `mounts no command-middleware registry.`,
+        );
+      }
+      // Rebuilt rather than spread, so nothing an entry carries besides its
+      // three fields — a `moduleId` in particular — reaches the registry.
+      commandMiddlewareRegistry.register(
+        module.id,
+        entries.map((entry): CommandMiddlewareEntry =>
+          entry.phase === 'admit'
+            ? { id: entry.id, phase: 'admit', admit: entry.admit }
+            : { id: entry.id, phase: 'observe', observe: entry.observe },
+        ),
+      );
+    },
+
+    entityExtensionLoaders(entries) {
+      if (!entityExtensionLoaderRegistry) {
+        throw new Error(
+          `[kernel] module '${module.id}' registered a side-table loader, but this composition root ` +
+            `mounts no entity-extension loader registry.`,
+        );
+      }
+      // Rebuilt rather than spread, so nothing an entry carries besides its
+      // declared fields — a `moduleId` in particular — reaches the registry.
+      entityExtensionLoaderRegistry.register(
+        module.id,
+        entries.map((entry) => ({
+          host: entry.host,
+          schema: entry.schema,
+          load: entry.load,
+          ...(entry.adminReads === undefined ? {} : { adminReads: entry.adminReads }),
+        })),
+      );
+    },
+
+    fieldSets(entries) {
+      if (!formRegistry) {
+        throw new Error(
+          `[kernel] module '${module.id}' registered a field set, but this composition root mounts no form registry.`,
+        );
+      }
+      // Rebuilt rather than spread, so nothing an entry carries besides its two
+      // fields reaches the registry.
+      formRegistry.registerFieldSets(
+        module.id,
+        entries.map((entry) => ({ set: entry.set, writers: entry.writers })),
+      );
+    },
+
+    fieldFormats(entries) {
+      if (!formRegistry) {
+        throw new Error(
+          `[kernel] module '${module.id}' registered a field format, but this composition root mounts no form registry.`,
+        );
+      }
+      formRegistry.registerFormats(
+        module.id,
+        entries.map((entry) => ({ id: entry.id, validate: entry.validate })),
+      );
     },
 
     onBoot(hook) {

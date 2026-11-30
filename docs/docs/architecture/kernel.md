@@ -1,5 +1,5 @@
 ---
-title: The Kernel — boundary, scopes and composition order
+title: The kernel — boundary, scopes and composition order
 ---
 
 # The Kernel
@@ -178,10 +178,18 @@ the module is switched off.
 ```ts
 ctx.di.providePort(
   'organizationRestrictionPort',
-  ctx.asFunction(({ emFactory, auditLogService }: Cradle) =>
-    new OrganizationRestrictionService(emFactory, auditLogService)).singleton(),
+  ctx.asFunction(({ emFactory, commandBus }: Cradle) =>
+    new OrganizationRestrictionService(emFactory, commandBus)).singleton(),
 );
 ```
+
+**A write port is the port of its aggregate.** When other code needs to write
+an aggregate you own, extend that aggregate's `<aggregate>CommandPort` rather
+than publishing a port shaped by one request: each method runs the same audited
+Command as your admin route for that operation, with the ambient actor, and
+checks no permission. A published port's methods are on the
+[contract surface](./contract-surface.md): deprecate one for a release before
+you remove or change it.
 
 ### `ctx.di.register({...})` — your own services, and contribution points
 
@@ -214,7 +222,10 @@ lock on the front door of a house whose side door was open. There is no overlay
 exemption, deliberately. A deployment changes what a root-supplied name resolves
 to with `ctx.di.decorate` from its own overlay module, which keeps core
 delegating through the wrap; taking the name outright severs that for every
-consumer at once, and replacement must be the *more* explicit act.
+consumer at once, and replacement must be the *more* explicit act. Four
+root-supplied names are not decoratable either: the guard seams `commandBus`,
+`auditLogService`, `eventBus` and `emFactory`, deprecated in 0.113.0 and refused
+from 0.114.0 — see [the customisation ladder](./customisation-ladder.md#4a--decoration).
 
 ### `lazyPort<T>(ctx, 'name')` — reading someone else's port
 
@@ -273,6 +284,26 @@ Two more rules that are easy to miss:
   edge real to the lifecycle, to the migration order and to an operator
   switching `X` off. The port check fails the build without it.
 
+### What a per-deployment overlay module contributes {#what-an-overlay-module-contributes}
+
+An overlay module under `apps/<deployment>/modules/<id>/` is composed through the same
+`registerModule(ctx)` and the same three seams. What differs is where some of its
+contributions are read from, because it is not a package and has no `exports` map:
+
+| Contribution | A module package | An overlay module |
+| --- | --- | --- |
+| Services, ports, routes, workers, subscribers, hooks, command middleware | `registerModule` in `./backend` | `registerModule` in `backend.ts` — the same calls |
+| Entities | `entities` from `./backend` | `entities` from `backend.ts` |
+| Migrations | the `./migrations` array | its `migrations/` directory, read file by file |
+| Declared extension columns | `schemaExtensions` from `./backend` | `schemaExtensions` from `backend.ts` |
+| Port types for other modules | the type-only `./ports` subpath | `ports.ts`, imported with `import type` by a sibling overlay module of the same deployment that depends on it |
+| Admin screens and palette actions | the `./admin` layer | `admin/index.tsx`, in its own deployment's admin build only |
+
+An overlay module may **publish** a port for its siblings and **consume** any published port,
+but it cannot claim a name another module owns — `ctx.di.providePort` and `ctx.di.register`
+give it no exemption. Its migrations take the foreign-schema guard with no exemption, and its
+trust tier is the origin `deployment`, stamped by the loader from where it found the module.
+
 ## Two shapes for a module↔module edge
 
 | Shape | Who resolves | Gated? | When | Use when |
@@ -283,6 +314,17 @@ Two more rules that are easy to miss:
 Most edges are pulls. The push shape is for registries — transactional-email
 defaults, reference registries, adapter tables — where a module contributes
 something the host later walks.
+
+**One edge is neither: running inside another module's write.** A module that
+must act when another module's Command runs — refuse it, write its own row
+beside it, or be told after it commits — registers through
+`ctx.commandHooks([...])` on an action the owner declares hookable in its
+manifest. Nobody resolves anything: the Command Bus runs a `beforeCommit` hook
+inside the owner's transaction and writes an outbox row for an `afterCommit`
+handler, and it skips either one per call while the hook's module is off. The
+registration is sealed with composition, so it is made in `registerModule`,
+never in a boot hook. The seam, its ordering and its refusals are in
+[the Command Bus](./command-bus.md#command-hooks-beforecommit).
 
 **A contribution registry is never a gated port.** The rule:
 
@@ -480,7 +522,7 @@ caller today is `check-port-dependencies.ts`, at build time; the confirmation
 dialog and the 409 `MODULE_DEACTIVATION_UNCONFIRMED` envelope are still in
 flight, and today's dialog is a bare
 `window.confirm` naming the module and nothing else
-(`admin/src/modules/platform/ModuleActivationControl.tsx`). What is settled ahead
+(`packages/admin-shell/src/modules/platform/ModuleActivationControl.tsx`). What is settled ahead
 of them is that there is **one** function for both to call, so that when they land
 the id set in the dialog and the id set in `details.consequences` cannot drift:
 they will be the same expression evaluated twice, not two lists somebody keeps in
@@ -574,6 +616,18 @@ call, the discount it returns is data), an **object literal** (a deps bag is a
 record — tainting it made `this.deps.<anything>()` a port call, 39 of them in one
 run), and a **field read off a port**. Run with `PORT_CATCH_WHY=1` to see every
 alias with the site that introduced it.
+
+**A holder built from a deps bag is followed per method instead.** Since
+`new ProjectReadService({ access, organizations: lazyPort(…) })` cannot carry as a
+value without tainting every method of the class, the check tracks it as a
+**holder** — which class instance, closure or object literal a declaration holds —
+and attributes a gate only where the holder is *called*: `read.list()` reaches
+what `ProjectReadService#list` reaches, and `read.getOrFail()`, a row read,
+reaches nothing and is not a site. A key is looked up in the bag the receiver
+actually holds, never by its spelling across the module. What a call on a holder
+carries is what **escapes** the method: a presence answer the method's own
+`catch` consumes on purpose is judged at that `catch`, not again at the caller's.
+`PORT_CATCH_UNIT=<regex>` prints what escapes each matching method or closure.
 
 **An alias is visible where its binding is, and nowhere else.**
 A `const` is file-scoped because it is. A **deps-object key** is module-scoped,
@@ -1266,7 +1320,7 @@ pnpm run cli search reindex
 
 # In a checkout of the Endora Commerce repository:
 pnpm --filter backend run cli -- --list
-pnpm --filter backend run cli -- search reindex  # or the alias: pnpm search:reindex
+pnpm --filter backend run cli -- search reindex  # or the alias: pnpm --filter backend run search:reindex
 ```
 
 The same tree walk and the same `detectHookExport` that carry `installHook`

@@ -146,6 +146,10 @@ export interface DivergenceEnvironment {
   readonly rootSupplied: ReadonlySet<string>;
   readonly routes: ReadonlyMap<string, string | null>;
   readonly seams: readonly string[];
+  /** Hookable action → the module whose manifest declares it (176), the owner of a `command-hook` entry. */
+  readonly actionOwners: ReadonlyMap<string, string>;
+  /** Field-set id → the module that declares it (193). */
+  readonly fieldSetOwners: ReadonlyMap<string, string>;
   /** Files opened building all of the above — the run's `files`, half of it. */
   readonly filesRead: number;
   /** Every module source the walk opened — issue #215's floor, as its input. */
@@ -335,11 +339,34 @@ async function buildEnvironment(): Promise<DivergenceEnvironment> {
   // emitted-artefact freshness refusal is computed over, because the owner map's
   // third source reads a package's build output.
   const index = (await import(pathToFileURL(layout.manifestIndexPath).href)) as {
-    DISCOVERED_MANIFESTS?: ReadonlyArray<{ manifestPath?: string }>;
+    DISCOVERED_MANIFESTS?: ReadonlyArray<{
+      manifestPath?: string;
+      manifest?: {
+        id?: string;
+        hookableActions?: ReadonlyArray<{ action: string }>;
+        fieldSets?: ReadonlyArray<{ id: string }>;
+      };
+    }>;
   };
   const manifestLocations = (index.DISCOVERED_MANIFESTS ?? [])
     .map((entry) => entry.manifestPath)
     .filter((path): path is string => path !== undefined);
+  // `specs/176-command-hooks-outbox/` — who declares each hookable action, from
+  // the same generated index: the owner a `command-hook` entry names.
+  const actionOwners = new Map<string, string>();
+  for (const entry of index.DISCOVERED_MANIFESTS ?? []) {
+    const moduleId = entry.manifest?.id;
+    if (moduleId === undefined) continue;
+    for (const declaration of entry.manifest?.hookableActions ?? []) actionOwners.set(declaration.action, moduleId);
+  }
+  // `specs/193-admin-form-extensions/` FR-070 — who declares each field set, from
+  // the same index: the owner a `form-override` or `form-override-grant` names.
+  const fieldSetOwners = new Map<string, string>();
+  for (const entry of index.DISCOVERED_MANIFESTS ?? []) {
+    const moduleId = entry.manifest?.id;
+    if (moduleId === undefined) continue;
+    for (const set of entry.manifest?.fieldSets ?? []) fieldSetOwners.set(set.id, moduleId);
+  }
 
   return {
     layout,
@@ -347,6 +374,8 @@ async function buildEnvironment(): Promise<DivergenceEnvironment> {
     rootSupplied: rootSuppliedNames({ rootNames, kernelNames, owners }),
     routes: routeIdentities(routeSources),
     seams: moduleContextSeams(seamSource),
+    actionOwners,
+    fieldSetOwners,
     filesRead: routeSources.length,
     moduleFiles,
     moduleIdOfFile: (file) => moduleOf(file, layout.hostResidentModules),
@@ -392,6 +421,13 @@ async function loadDeclaration(deployment: string | null): Promise<{
   omittedModules: ReadonlyArray<{ moduleId: string; reason: string }>;
   decorationOrder: Readonly<Record<string, readonly string[]>>;
   reasons: Readonly<Record<string, string>>;
+  // `specs/189-command-middleware/` FR-031 — the derivation's
+  // `stale-middleware-order` / `incomplete-middleware-order` read it.
+  commandMiddlewareOrder?: readonly string[] | undefined;
+  // `specs/193-admin-form-extensions/` FR-051 — the `form-override-grant` entries.
+  formOverrideGrants?:
+    | Readonly<Record<string, ReadonlyArray<{ moduleId: string; packageName: string; reason: string }>>>
+    | undefined;
 }> {
   const empty = { omittedModules: [], decorationOrder: {}, reasons: {} };
   if (deployment === null) return empty;
@@ -447,6 +483,8 @@ export async function renderDivergence(
       routes: shared.routes,
       owners: shared.owners,
       rootSupplied: shared.rootSupplied,
+      actionOwners: shared.actionOwners,
+      fieldSetOwners: shared.fieldSetOwners,
       declaration: await loadDeclaration(deployment),
       seams: shared.seams,
     },

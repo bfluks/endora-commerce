@@ -54,6 +54,14 @@ why D-107 chose this tool: a change to `@endora-commerce/contracts` can be break
 named `@endora-commerce/api-client` as the breaking side until 2026-09-11, a package D-202 had
 deleted.)
 
+**A changeset does not license a break of the contract surface.** A published port method, a
+hookable action, its hook or outbox data and the other entries overlays compile against change
+incompatibly only after one release that shipped them `@deprecated`, or as a ruled break with a
+D-number, an upgrade note and a ledger entry (D-293.3, D-293.7). The changeset for such a change is
+still required, and is still written for the consumer; the tiers, the deprecation grammar and the
+exception are `contract-surface.md`'s, and so is the status of their comparison inside
+`check:release-intent --since`.
+
 **One level is not yours to choose: `major` is refused while the package is in `0.x`** (D-225,
 owner ruling of 2026-09-11, amended 2026-09-13 — no package leaves `0.x` until a release
 deliberately does, and the move to public npmjs is not that release: its first version is
@@ -104,6 +112,18 @@ release branch, re-measure on a pristine clone and re-record every entry the `[r
 block names, in one commit — ordinary pull requests leave drift inside the band alone
 (`check-estate.md` § *When a read size is re-recorded*), so this is where the record returns to
 `0 drifted`.
+
+**The release pull request also adds the release's upgrade-notes page.** Each release has one,
+`docs/docs/upgrading-an-instance/<version>.md`, with its Polish translation at the same path under
+`docs/i18n/pl/docusaurus-plugin-content-docs/current/` and a pin
+(`pnpm --filter backend run docs:translations:pin docs/docs/upgrading-an-instance/<version>.md`).
+Copy the layout of the previous release's page: front matter `title: Upgrading to <version>` and
+`sidebar_label: <version>`, then `# Upgrading to <version> {#after-<version with dashes>}`, its
+sections at `##` with explicit `{#after-<…>-<topic>}` anchors. A release with nothing to do still
+gets a page that says so. Nothing else is edited: the sidebar, the list on the hub page and the
+navbar's latest-release link are derived from the files on disk and from
+`@endora-commerce/platform`'s version (`docs/upgrade-notes.js`), and the docs build refuses a
+platform version that has no page.
 
 **The version step is `pnpm run version:packages`, and it runs locally.** It cuts a
 `release/version-<date>` branch, runs `changeset version`, and refuses two things a bare

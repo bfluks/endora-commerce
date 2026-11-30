@@ -5,7 +5,7 @@ import type {
   OpportunityContactOption,
   OpportunityOrganizationOption,
   OpportunitySalesChannelOption,
-  CreateOpportunityRequest,
+  AdminCreateOpportunityBody,
   CreateOpportunityStatusRequest,
   CreateOpportunityTagRequest,
   OpportunityAttachment,
@@ -28,9 +28,10 @@ import type {
   OrderStatusMapping,
   Pagination,
   PropagationOutcome,
+  RecordDocumentLookupResponse,
   SetOpportunityTransitionsRequest,
   SetValueCountingStatusesRequest,
-  UpdateOpportunityRequest,
+  AdminUpdateOpportunityBody,
   UpdateOpportunityStatusRequest,
   UpdateOpportunityTagRequest,
 } from '@endora-commerce/contracts';
@@ -55,6 +56,9 @@ import type {
  */
 
 const BASE = '/api/v1/admin/crm';
+
+/** The most rows the Opportunities endpoint returns in one page. */
+export const MAX_PAGE_LIMIT = 200;
 const ORDERS_BASE = '/api/v1/admin/orders';
 const PRODUCTS_BASE = '/api/v1/admin/catalog/products';
 const QUOTE_REQUESTS_BASE = '/api/v1/admin/quote-requests';
@@ -123,7 +127,8 @@ export interface LinkableOrder {
 export interface MentionableProduct {
   id: string;
   sku: string;
-  name: Record<string, string>;
+  /** Feature 174 (FR-031) — the Global name; the admin catalogue answers no per-language map. */
+  name: string;
 }
 
 function appendSharedFilters(qs: URLSearchParams, params: OpportunityFilterParams): void {
@@ -176,11 +181,17 @@ export const crmApi = {
     return apiClient.get<OpportunityListPage>(`${BASE}/opportunities${listQuery(params)}`);
   },
 
-  getOpportunity(id: string): Promise<OpportunityDetail> {
-    return data(apiClient.get<{ data: OpportunityDetail }>(`${BASE}/opportunities/${id}`));
+  /**
+   * `extensions` — the modules whose slot fields the declared form renders,
+   * comma-separated (`specs/193-admin-form-extensions/` D-300.1); empty or
+   * absent, the read is the one it always was.
+   */
+  getOpportunity(id: string, extensions = ''): Promise<OpportunityDetail> {
+    const query = extensions === '' ? '' : `?extensions=${encodeURIComponent(extensions)}`;
+    return data(apiClient.get<{ data: OpportunityDetail }>(`${BASE}/opportunities/${id}${query}`));
   },
 
-  createOpportunity(body: CreateOpportunityRequest): Promise<OpportunityDetail> {
+  createOpportunity(body: AdminCreateOpportunityBody): Promise<OpportunityDetail> {
     return data(apiClient.post<{ data: OpportunityDetail }>(`${BASE}/opportunities`, body));
   },
 
@@ -191,11 +202,19 @@ export const crmApi = {
    */
   updateOpportunity(
     id: string,
-    body: UpdateOpportunityRequest,
+    body: AdminUpdateOpportunityBody,
     version: number,
+    /**
+     * The modules whose slot fields the screen renders, comma-separated: the
+     * answer then carries their values, as the detail read does
+     * (`specs/193-admin-form-extensions/` `field-slots.md` §4). Empty, the
+     * request is the one it always was.
+     */
+    extensions = '',
   ): Promise<OpportunityDetail> {
+    const query = extensions === '' ? '' : `?extensions=${encodeURIComponent(extensions)}`;
     return data(
-      apiClient.patch<{ data: OpportunityDetail }>(`${BASE}/opportunities/${id}`, body, {
+      apiClient.patch<{ data: OpportunityDetail }>(`${BASE}/opportunities/${id}${query}`, body, {
         headers: { 'If-Match': `"${version}"` },
       }),
     );
@@ -314,6 +333,11 @@ export const crmApi = {
     return data(apiClient.patch<{ data: OpportunityWorkflow }>(`${BASE}/statuses/${code}`, body));
   },
 
+  /** The whole list in its new order, one Command (issue #1560); 409 `ORDER_STALE` when it changed meanwhile. */
+  reorderStatuses(orderedCodes: readonly string[]): Promise<OpportunityWorkflow> {
+    return data(apiClient.put<{ data: OpportunityWorkflow }>(`${BASE}/statuses/order`, { orderedCodes }));
+  },
+
   deleteStatus(code: string): Promise<void> {
     return apiClient.delete<void>(`${BASE}/statuses/${code}`);
   },
@@ -351,21 +375,33 @@ export const crmApi = {
     );
   },
 
-  addComment(id: string, kind: OpportunityCommentKind, body: string): Promise<OpportunityComment> {
+  /** `customFieldValues` — a note's values (issue #2005); a message sends none. */
+  addComment(
+    id: string,
+    kind: OpportunityCommentKind,
+    body: string,
+    customFieldValues?: Record<string, unknown>,
+  ): Promise<OpportunityComment> {
     return data(
       apiClient.post<{ data: OpportunityComment }>(`${BASE}/opportunities/${id}/comments`, {
         kind,
         body,
+        ...(customFieldValues === undefined ? {} : { customFieldValues }),
       }),
     );
   },
 
   /** A note, by its author. A message answers 409 `CRM_MESSAGE_IMMUTABLE` whoever asks. */
-  updateComment(id: string, commentId: string, body: string): Promise<OpportunityComment> {
+  updateComment(
+    id: string,
+    commentId: string,
+    body: string,
+    customFieldValues?: Record<string, unknown>,
+  ): Promise<OpportunityComment> {
     return data(
       apiClient.patch<{ data: OpportunityComment }>(
         `${BASE}/opportunities/${id}/comments/${commentId}`,
-        { body },
+        { body, ...(customFieldValues === undefined ? {} : { customFieldValues }) },
       ),
     );
   },
@@ -507,6 +543,26 @@ export const crmApi = {
     return data(
       apiClient.get<{ data: OpportunityMentionOption[] }>(`${BASE}/lookups/mentionable${queryTail(qs)}`),
     );
+  },
+
+  /**
+   * Gated `crm:write`: the `@@` document list of a text
+   * (`specs/163-projects-and-tasks/` FR-044) — Orders · Quote Requests · Tasks,
+   * each group only as the server offers it to this reader. Orders and Quote
+   * Requests are the Opportunity's Organization's — or, on the create form,
+   * the Organization chosen there; with neither, Tasks only. The answer is
+   * the shared `RecordDocumentLookupResponse`, unwrapped.
+   */
+  lookupDocuments(
+    scope: { opportunityId?: string | null; organizationId?: string | null },
+    query = '',
+  ): Promise<RecordDocumentLookupResponse> {
+    const qs = new URLSearchParams();
+    if (scope.opportunityId) qs.set('opportunityId', scope.opportunityId);
+    else if (scope.organizationId) qs.set('organizationId', scope.organizationId);
+    const q = query.trim();
+    if (q) qs.set('q', q);
+    return apiClient.get<RecordDocumentLookupResponse>(`${BASE}/lookups/documents${queryTail(qs)}`);
   },
 
   // --- Wave 2: value, Quote Requests, history (User Stories 8, 11) ----------

@@ -100,6 +100,9 @@ export const manifest = defineModuleManifest({
     { code: 'INVOICE_LEDGER_VENDOR_ALREADY_ACTIVE' },
     { code: 'INVOICE_LEDGER_CREDENTIALS_MISSING' },
     { code: 'INVOICE_LEDGER_DELIVERY_NOT_RETRYABLE' },
+    // Issue #644 — a numbering mode change sent without `confirm: true`. No
+    // token: one refusal, and the modes travel as `details.from` / `to`.
+    { code: 'INVOICE_LEDGER_NUMBERING_CHANGE_UNCONFIRMED' },
   ],
   permissions: [
     {
@@ -122,8 +125,38 @@ export const manifest = defineModuleManifest({
       icon: 'ClipboardList',
       targetRoute: '/invoice-ledger/deliveries',
       requiredPermission: INVOICE_LEDGER_READ_PERMISSION,
-      keywords: ['ledger', 'deliveries', 'invoices', 'faktury'],
+      keywords: ['ledger', 'deliveries', 'invoices'],
+      keywordsKey: 'actions.openDeliveries.keywords',
       weight: 245,
     },
   ],
+  /**
+   * `specs/192-organization-merge/` T045 (FR-044, OQ-10) — in an Organization
+   * merge a loser's client mapping moves only where the survivor has none for
+   * its adapter, credential and environment (`configuration`; the loser's
+   * others stay on the archived loser and are listed in the preview); document
+   * mappings follow the survivor (`records`); the delivery log is kept
+   * (`contracts/participant-dispositions.md` §A).
+   */
+  merge: {
+    participates: [
+      {
+        host: 'organization',
+        key: 'client-maps',
+        phase: 'configuration',
+        references: [
+          { entity: 'InvoiceLedgerClientMap', property: 'organizationId', disposition: 'survivor_wins_fill_gaps' },
+        ],
+      },
+      {
+        host: 'organization',
+        key: 'document-maps',
+        phase: 'records',
+        references: [
+          { entity: 'InvoiceLedgerDocumentMap', property: 'organizationId', disposition: 're_point' },
+          { entity: 'InvoiceLedgerDelivery', property: 'organizationId', disposition: 'kept' },
+        ],
+      },
+    ],
+  },
 });
