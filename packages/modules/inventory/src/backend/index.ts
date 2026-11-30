@@ -10,7 +10,7 @@ import type { EventBus } from '@endora-commerce/platform/events';
 import type {
   AdminProductVisibilityPort,
   CatalogCategoryReadPort,
-  CatalogCategoryWritePort,
+  CatalogCategoryCommandPort,
   CatalogProductReadPort,
   CustomerAccountReadPort,
   EmailDefaultsRegistryPort,
@@ -24,6 +24,7 @@ import type {
 } from '@endora-commerce/contracts';
 import { resolveAllocations, resolveEffectiveFulfilmentStrategy } from '@endora-commerce/contracts';
 import type { AuditReferenceRegistryPort } from '@endora-commerce/contracts';
+import { AvailabilityNotificationOrganizationMergeParticipant, type AvailabilityNotificationMergeParticipantDeps } from './merge/organization-merge-participant.js';
 /**
  * This module's own `EntityManager`-taking interface (feature 080, T048;
  * D-169), which cannot live beside the four above: `@endora-commerce/contracts`
@@ -164,13 +165,27 @@ export function registerModule(ctx: ModuleContext): void {
     isPresent: () => effectiveState.isPresent('product_visibility_rules'),
     port: () => productVisibilityPort,
   });
+
+  // `specs/192-organization-merge/` T051 — this module's part of an
+  // Organization merge, under the key its manifest declares.
+  const mergeDeps = (): AvailabilityNotificationMergeParticipantDeps => ctx.cradle<AvailabilityNotificationMergeParticipantDeps>();
+  ctx.merge.participate(
+    'organization',
+    'availability-notifications',
+    new AvailabilityNotificationOrganizationMergeParticipant({
+      emFactory: () => mergeDeps().emFactory(),
+      commandBus: { run: (command) => mergeDeps().commandBus.run(command) },
+    }),
+  );
+
   ctx.di.register({
     inventory: ctx
-      .asFunction(({ emFactory, eventBus, auditLogService }: InventoryCradle) =>
+      .asFunction(({ emFactory, eventBus, auditLogService, commandBus }: InventoryCradle) =>
         inventoryModule({
           emFactory,
           eventBus,
           auditLogService,
+          commandBus,
           settingsService: lazyPort<SettingsReadPort>(ctx, 'settingsReadPort'),
           channelResolver: lazyPort<SalesChannelResolutionPort>(
             ctx,
@@ -182,9 +197,9 @@ export function registerModule(ctx: ModuleContext): void {
           // files. Every one of them kept answering with its owner switched off.
           catalogProducts: lazyPort<CatalogProductReadPort>(ctx, 'catalogProductReadPort'),
           catalogCategories: lazyPort<CatalogCategoryReadPort>(ctx, 'catalogCategoryReadPort'),
-          catalogCategoryWrites: lazyPort<CatalogCategoryWritePort>(
+          catalogCategoryCommands: lazyPort<CatalogCategoryCommandPort>(
             ctx,
-            'catalogCategoryWritePort',
+            'catalogCategoryCommandPort',
           ),
           customerAccounts: lazyPort<CustomerAccountReadPort>(ctx, 'customerAccountReadPort'),
           // Issue #259 / feature 163 — the availability gate on the notify-me

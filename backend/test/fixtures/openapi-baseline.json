@@ -2943,6 +2943,49 @@
         }
       }
     },
+    "/api/v1/admin/custom-fields/forms": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/custom-fields/forms/operations/{operationId}/undo": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/custom-fields/forms/{formId}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "put": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/custom-fields/forms/{formId}/reset": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/customer-groups": {
       "get": {
         "responses": {
@@ -3491,6 +3534,15 @@
     },
     "/api/v1/admin/document-templates/{id}/set-default": {
       "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/effective-forms": {
+      "get": {
         "responses": {
           "200": {
             "description": "OK"
@@ -5197,6 +5249,42 @@
         }
       }
     },
+    "/api/v1/admin/organization-merges": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/organization-merges/{mergeId}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/organization-merges/{mergeId}/cancel": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/organization-merges/{mergeId}/resume": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/organizations": {
       "get": {
         "responses": {
@@ -5419,6 +5507,24 @@
     },
     "/api/v1/admin/organizations/{id}/members/{customerAccountId}/rollup": {
       "patch": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/organizations/{id}/merge-preview": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/organizations/{id}/merges": {
+      "post": {
         "responses": {
           "200": {
             "description": "OK"
@@ -6238,7 +6344,7 @@
         }
       }
     },
-    "/api/v1/admin/product-visibility/attributes": {
+    "/api/v1/admin/project-merges": {
       "get": {
         "responses": {
           "200": {
@@ -6247,7 +6353,16 @@
         }
       }
     },
-    "/api/v1/admin/product-visibility/categories": {
+    "/api/v1/admin/project-merges/{mergeId}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/project-merges/{mergeId}/cancel": {
       "post": {
         "responses": {
           "200": {
@@ -6256,125 +6371,7 @@
         }
       }
     },
-    "/api/v1/admin/product-visibility/categories/{id}": {
-      "delete": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      },
-      "patch": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/product-visibility/designations/{currencyCode}": {
-      "delete": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      },
-      "put": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/product-visibility/designations/{currencyCode}/options": {
-      "get": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/product-visibility/overview": {
-      "get": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/product-visibility/product-rules": {
-      "post": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/product-visibility/product-rules/{id}": {
-      "delete": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      },
-      "get": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      },
-      "patch": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/product-visibility/role-mappings/{roleId}": {
-      "put": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/product-visibility/website-rules/attachments/{salesChannelId}": {
-      "delete": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/product-visibility/website-rules/previews": {
-      "post": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/product-visibility/website-rules/previews/{id}": {
-      "get": {
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/product-visibility/website-rules/previews/{id}/confirm": {
+    "/api/v1/admin/project-merges/{mergeId}/resume": {
       "post": {
         "responses": {
           "200": {
@@ -6850,6 +6847,24 @@
     },
     "/api/v1/admin/projects/{id}/members": {
       "put": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/projects/{id}/merge-preview": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/projects/{id}/merges": {
+      "post": {
         "responses": {
           "200": {
             "description": "OK"

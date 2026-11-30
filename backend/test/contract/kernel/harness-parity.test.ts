@@ -12,6 +12,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { GUARD_SEAM_REGISTRATIONS } from '@endora-commerce/contracts';
 // Comments removed by the parser rather than by an ordered pair of regexes
 // (issue #241). This file is where the ordered pair was wrong: block-first, a
 // `//` line ending in a route glob at `test-server.ts:1544` opened a comment
@@ -597,6 +598,13 @@ describe('T075 — a converted module costs no test-helper edit', () => {
       expect(source, `${root} does not pass commandMiddlewareOrder`).toContain(
         'commandMiddlewareOrder: divergenceDeclaration.commandMiddlewareOrder',
       );
+      // `specs/193-admin-form-extensions/` FR-051 — the field-set override
+      // grants, for the same reason: a deployment that grants a package an
+      // override in production and not in its tests meets
+      // `PackageFormOverrideNotGrantedError` in every test.
+      expect(source, `${root} does not pass formOverrideGrants`).toContain(
+        'formOverrideGrants: divergenceDeclaration.formOverrideGrants',
+      );
       // Read once and used twice, never loaded twice: two `import()`s of one
       // file answering one question is how the omissions and the order come to
       // disagree about which declaration this deployment wrote.
@@ -620,6 +628,86 @@ describe('T075 — a converted module costs no test-helper edit', () => {
       expect(code, `${root} hands the registry to the bus`).toMatch(/middleware: commandMiddlewareRegistry,/);
       expect(code, `${root} hands the registry to composeModules`).toMatch(/\bcommandMiddlewareRegistry,\s*commandMiddleware: \{/);
       expect(code, `${root} seals it against the manifests' declarations`).toMatch(/declarations: commandMiddlewareFrom\(/);
+    }
+  });
+
+  it('both compositions wire the form registry identically (193 WP-B)', () => {
+    // One registry per composition, with the live effective state, registered
+    // for `_lifecycle`'s route and handed to `composeModules` — which seals it
+    // and attaches it to the hook registry — against the same derivation. A
+    // harness that skipped it would run every writer without its field-rule
+    // check, so a deployment's tightened rule would hold in production only.
+    for (const [root, source] of COMPOSITION_SOURCES) {
+      const code = codeOnly(source);
+      expect([...code.matchAll(/\bnew FormRegistry\s*\(/g)].length, `${root} builds the registry once`).toBe(1);
+      expect(code, `${root} asks presence of the effective state`).toMatch(
+        /new FormRegistry\(\{\s*isPresent: \(moduleId\) => effectiveState\.isPresent\(moduleId\),\s*presenceVersion: \(\) => effectiveState\.presenceVersion\(\),/,
+      );
+      // Once in `registerValues` (the route reads it from the container), once to `composeModules`.
+      expect([...code.matchAll(/\bformRegistry,/g)].length, `${root} registers it and composes with it`).toBeGreaterThanOrEqual(2);
+      expect(code, `${root} hands it to composeModules`).toMatch(/\bformRegistry,\s*forms: formDeclarationsFrom\(/);
+      // D-300.10, #2027 — the declared buyer self-service actions, without
+      // which the bus refuses every flagged Command.
+      expect(code, `${root} seals the hook registry against the buyer self-service actions`).toMatch(/buyerSelfServiceActions: buyerSelfServiceActionsFrom\(/);
+    }
+  });
+
+  it('both roots supply every guard seam as a root registration (189 T069, FR-055)', () => {
+    // `GUARD_SEAM_REGISTRATIONS` is a list, not a derivation (D-296.5): nothing
+    // in the ledger tells a guard seam from other root plumbing. So the list has
+    // to be held to the roots from this side, or a rename at a root would leave
+    // it naming nothing and the deprecation in `decorate` would warn about no
+    // decoration anyone can write.
+    //
+    // "Root-supplied" is what `decorate`'s predicate reads as
+    // `ownerOf(name) === undefined` over a held name. It is decided here by
+    // position: a name a root registers **before** `composeModules(` is in the
+    // container when every module registers, so a module that claims it is
+    // refused with `ForeignRegistrationError` and the name keeps no owner. The
+    // ORM-derived names arrive through `registerOrm(container, …)`, whose own
+    // keys are read off the platform's `kernel/container.ts`.
+    const containerPath = join(platformSrc as string, 'kernel', 'container.ts');
+    const ormNames = new Set<string>();
+    everyNode(ts.createSourceFile(containerPath, readFileSync(containerPath, 'utf8'), ts.ScriptTarget.ES2022, true), (node) => {
+      if (!ts.isFunctionDeclaration(node) || node.name?.text !== 'registerOrm' || node.body === undefined) return;
+      everyNode(node.body, (child) => {
+        if (!ts.isCallExpression(child) || !ts.isPropertyAccessExpression(child.expression)) return;
+        if (child.expression.name.text !== 'register') return;
+        const [values] = child.arguments;
+        if (values === undefined || !ts.isObjectLiteralExpression(values)) return;
+        for (const property of values.properties) {
+          if (property.name !== undefined && ts.isIdentifier(property.name)) ormNames.add(property.name.text);
+        }
+      });
+    });
+    expect(ormNames.has('emFactory'), '`registerOrm` registers `emFactory`').toBe(true);
+
+    for (const [root, source] of COMPOSITION_SOURCES) {
+      const code = codeOnly(source);
+      const composeAt = code.indexOf('= composeModules(');
+      expect(composeAt, `${root} composes no modules`).toBeGreaterThan(0);
+      const beforeCompose = ts.createSourceFile('root.ts', code.slice(0, composeAt), ts.ScriptTarget.ES2022, true);
+      const supplied = new Set<string>();
+      everyNode(beforeCompose, (node) => {
+        if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
+        if (node.expression.text === 'registerOrm') {
+          for (const name of ormNames) supplied.add(name);
+          return;
+        }
+        if (node.expression.text !== 'registerValues') return;
+        const values = node.arguments[1];
+        if (values === undefined || !ts.isObjectLiteralExpression(values)) return;
+        for (const property of values.properties) {
+          if (property.name !== undefined && ts.isIdentifier(property.name)) supplied.add(property.name.text);
+        }
+      });
+      const missing = GUARD_SEAM_REGISTRATIONS.filter((name) => !supplied.has(name));
+      expect(
+        missing,
+        `${root} does not register these guard seams before composing the modules, so ` +
+          '`GUARD_SEAM_REGISTRATIONS` names something that root does not supply. Changing the ' +
+          'list is a ruling that amends D-296.',
+      ).toEqual([]);
     }
   });
 

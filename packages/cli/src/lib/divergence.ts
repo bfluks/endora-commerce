@@ -69,7 +69,11 @@ import { realpathSync } from 'node:fs';
 import ts from 'typescript';
 
 import * as publishedContracts from '@endora-commerce/contracts';
-import { commandActionFiltersOverlap } from '@endora-commerce/contracts';
+import {
+  commandActionFiltersOverlap,
+  guardSeamReplacementFor,
+  isGuardSeamRegistration,
+} from '@endora-commerce/contracts';
 import type {
   DivergenceBoundary,
   DivergenceDetail,
@@ -78,6 +82,7 @@ import type {
   DivergenceReport,
 } from '@endora-commerce/contracts';
 
+import { formOverrideDeclarationsIn, presentationOnly } from './admin-forms.js';
 import { commandMiddlewareDeclarationsIn, isManifestFile } from './command-middleware-declarations.js';
 
 // ---------------------------------------------------------------------------
@@ -149,9 +154,35 @@ export const SEAM_CLASSIFICATION: Readonly<Record<string, SeamClassification>> =
     verdict: 'own-surface',
     why: "the module's own side table, read only for a caller that names this module in `include`; without it the host's read answers exactly as core does",
   },
+  // `specs/193-admin-form-extensions/` T025 — both are a module acting on its
+  // own surface: `fieldSets` lists the writers of a field set the module's own
+  // manifest declares (another module's is refused at composition), and
+  // `fieldFormats` validates formats in the module's own namespace. What a
+  // deployment changes about a core form is its manifest's `formOverrides`,
+  // which the report records as `form-override` from the declaration.
+  fieldSets: {
+    verdict: 'own-surface',
+    why: "the writers of the module's own field set, which only its owner may register; the field-rule check they enable enforces rules other modules declare, and those are recorded where they are declared",
+  },
+  fieldFormats: {
+    verdict: 'own-surface',
+    why: "a validator for a format in the module's own namespace, which only a control the module itself declares can require",
+  },
   onBoot: {
     verdict: 'own-surface',
     why: "the module's own boot hook, run inside its own system scope; it contributes nothing another module resolves",
+  },
+  // `specs/192-organization-merge/` — a record-merge host or participant is a
+  // module moving its **own** records: the registry refuses a participation
+  // that declares another module's entity (`foreign-declaration`), and a host
+  // is the module that owns the record type.
+  'merge.host': {
+    verdict: 'own-surface',
+    why: "the module's own record type made mergeable; the runner calls it for that record type only",
+  },
+  'merge.participate': {
+    verdict: 'own-surface',
+    why: "the module's own records following a merge, declared in its own manifest; a participation naming another module's entity is refused at composition",
   },
 
   module: { verdict: 'not-a-seam', why: 'the module identity the context was built for' },
@@ -1013,7 +1044,9 @@ export type DivergenceFindingKind =
   /** A `commandMiddlewareOrder` entry naming no `admit` contributor of this deployment (189). */
   | 'stale-middleware-order'
   /** A `commandMiddlewareOrder` naming one module of a tie and not the other (189). */
-  | 'incomplete-middleware-order';
+  | 'incomplete-middleware-order'
+  /** An overlay's decoration of one of the four guard seams (189 FR-051; D-296). */
+  | 'deprecated-decoration';
 
 export interface DivergenceFinding {
   readonly kind: DivergenceFindingKind;
@@ -1021,6 +1054,30 @@ export interface DivergenceFinding {
   /** Repo-relative, or the declaration's own path; never a line-keyed identity. */
   readonly where: string;
   readonly detail: string;
+  /**
+   * Absent means `'error'`, so every finding written before 189 keeps failing. `'warning'` is
+   * printed and does not fail a run: `deprecated-decoration` in 0.113.0, until 0.114.0 makes it
+   * an error (`specs/189-command-middleware/contracts/guard-seam-narrowing.md` §3).
+   */
+  readonly severity?: 'error' | 'warning';
+}
+
+/** A finding fails the run unless it says it is a warning. */
+export function isDivergenceError(finding: Pick<DivergenceFinding, 'severity'>): boolean {
+  return finding.severity !== 'warning';
+}
+
+/** The two counts a summary line prints: `findings=<errors> warnings=<warnings>`. */
+export function divergenceFindingCounts(
+  findings: ReadonlyArray<Pick<DivergenceFinding, 'severity'>>,
+): { readonly errors: number; readonly warnings: number } {
+  const errors = findings.filter(isDivergenceError).length;
+  return { errors, warnings: findings.length - errors };
+}
+
+/** `check:divergence`'s exit over its findings: 1 when any is an error, 0 over warnings alone. */
+export function divergenceExitCode(findings: ReadonlyArray<Pick<DivergenceFinding, 'severity'>>): 0 | 1 {
+  return findings.some(isDivergenceError) ? 1 : 0;
 }
 
 /** What each finding means and what to do about it. */
@@ -1060,8 +1117,9 @@ export const DIVERGENCE_REMEDIES: Readonly<Record<DivergenceFindingKind, string>
     'decoration is added — which is how a deployment silently reacquires an ambiguity it resolved.',
   'foreign-order-member':
     'A `decorationOrder` entry names a module that is not one of this deployment’s overlay modules.\n' +
-    'Only an overlay module may decorate a name it does not own (D-156.4), so there is no ordering\n' +
-    'this entry can resolve — the composer would ignore it.',
+    'Only an overlay module may decorate a name it does not own (D-156.4, narrowed by D-296 for\n' +
+    'the four guard seams only), so there is no ordering this entry can resolve — the composer would\n' +
+    'ignore it.',
   'incomplete-order':
     'A `decorationOrder` entry names fewer modules than decorate that registration. A partial order\n' +
     'refuses the composition at boot (`AmbiguousDecorationError`) rather than ordering it, so the\n' +
@@ -1076,6 +1134,14 @@ export const DIVERGENCE_REMEDIES: Readonly<Record<DivergenceFindingKind, string>
     'middlewares whose filters can match one Command, from modules neither of which depends on the\n' +
     'other. The composer refuses the pair at boot (`UnorderedCommandMiddlewareError`) unless both\n' +
     'are named — add the missing module where it should run (first runs first).',
+  'deprecated-decoration':
+    'An overlay module decorates one of the four guard seams a composition root supplies —\n' +
+    '`commandBus`, `auditLogService`, `eventBus` or `emFactory` — through which Principles XI and\n' +
+    'XIII are enforced. D-296 narrows D-156.4 for these four names only: the decoration still\n' +
+    'composes in 0.113.0, and from 0.114.0 composition refuses it with `GuardSeamDecorationError`.\n' +
+    'Replace it with the declared seam the finding names (command middleware, a command hook,\n' +
+    '`ctx.subscribe`); see `docs/docs/architecture/customisation-ladder.md`. Decorating any other\n' +
+    'root-supplied name, or a module’s registration, is unchanged.',
 };
 
 /**
@@ -1113,7 +1179,11 @@ export function divergenceBoundary(
   //
   // `column-extension` is the third with no member: a module exports its column
   // declarations rather than calling a seam (190, FR-047).
-  for (const kind of ['port-consumed', 'omission', 'column-extension'] as const) {
+  //
+  // `form-override` and `form-override-grant` are the fourth and fifth
+  // (`specs/193-admin-form-extensions/` FR-070): a manifest declaration and a
+  // `divergence.ts` grant respectively, neither a seam call.
+  for (const kind of ['port-consumed', 'omission', 'column-extension', 'form-override', 'form-override-grant'] as const) {
     if (!recorded.includes(kind)) recorded.push(kind);
   }
   recorded.sort();
@@ -1136,6 +1206,15 @@ export function divergenceBoundary(
   notRecorded.push({
     seam: "an overlay module's own entities and migrations",
     why: 'a table an overlay module creates is its own surface, migrated under the foreign-schema guard with no exemption, so it cannot touch a table it does not own; what it declares on another module\'s table is recorded, as a column extension',
+  });
+
+  // `specs/193-admin-form-extensions/` FR-070. A slot field is the module's own
+  // value in its own table, written by its own hook; the hook is recorded, as a
+  // `command-hook`, and what it changes on another module's form is recorded,
+  // as a `form-override`.
+  notRecorded.push({
+    seam: "an admin layer's slot fields (`AdminContributions.fields`)",
+    why: "a slot field is the module's own value, stored in its own side table or its own columns and written by its own hook on the host's write — the hook is recorded, as a command hook, and any change to the host form's own fields is recorded, as a form override",
   });
 
   // `specs/190-overlay-full-modules/contracts/overlay-ports.md` §5.
@@ -1200,6 +1279,13 @@ export interface DivergenceInput {
    * {@link extensibleHostOwners}; a test passes its own.
    */
   readonly hostOwners?: ReadonlyMap<string, string>;
+  /**
+   * Field-set id → the module that declares it (193): the owner of a
+   * `form-override` or `form-override-grant` entry. Absent, the owner is `null`
+   * — a host that cannot attribute field sets says so in `hostNotRecorded`;
+   * present and missing the id is `unowned-subject`, as an unknown host table is.
+   */
+  readonly fieldSetOwners?: ReadonlyMap<string, string>;
   /** The deployment's declaration. */
   readonly declaration: {
     readonly omittedModules: ReadonlyArray<{ readonly moduleId: string; readonly reason: string }>;
@@ -1207,6 +1293,12 @@ export interface DivergenceInput {
     readonly reasons: Readonly<Record<string, string>>;
     /** `specs/189-command-middleware/` FR-031 — the `admit` tie-break; absent means none. */
     readonly commandMiddlewareOrder?: readonly string[] | undefined;
+    /** `specs/193-admin-form-extensions/` FR-051 — field-set id → grants; absent means none. */
+    readonly formOverrideGrants?:
+      | Readonly<
+          Record<string, ReadonlyArray<{ readonly moduleId: string; readonly packageName: string; readonly reason: string }>>
+        >
+      | undefined;
   };
   /** `ModuleContext`'s own members, from the platform's source. */
   readonly seams: readonly string[];
@@ -1253,6 +1345,9 @@ export function divergenceKeyOf(entry: {
   return `${entry.kind}:${entry.module}:${entry.subject}${suffix}`;
 }
 
+/** `FIELD_OVERRIDE_KINDS`' order, so an entry's kinds read the same in every run. */
+const FIELD_OVERRIDE_KIND_ORDER = publishedContracts.FIELD_OVERRIDE_KINDS;
+
 const SEAM_TO_KIND = (
   classification: Readonly<Record<string, SeamClassification>>,
   seam: string,
@@ -1283,8 +1378,13 @@ export function deriveDivergence(input: DivergenceInput): DivergenceResult {
   const overlayModules = [...input.overlayModules].sort();
   const overlaySet = new Set(overlayModules);
 
-  const note = (kind: DivergenceFindingKind, where: string, detail: string): void => {
-    findings.push({ kind, deployment: input.deployment, where, detail });
+  const note = (
+    kind: DivergenceFindingKind,
+    where: string,
+    detail: string,
+    severity?: 'warning',
+  ): void => {
+    findings.push({ kind, deployment: input.deployment, where, detail, ...(severity === undefined ? {} : { severity }) });
   };
 
   // FR-031 — every `ModuleContext` member the platform declares has exactly one
@@ -1346,6 +1446,19 @@ export function deriveDivergence(input: DivergenceInput): DivergenceResult {
         continue;
       }
       owner = registered ?? null;
+      // 189 FR-051 (D-296, narrowing D-156.4): a root's guard seam, decorated by
+      // an overlay. Still an entry — it composes in 0.113.0 — and a warning
+      // beside it; P3 (0.114.0) makes the severity an error. Any other
+      // root-supplied name (`redis`, `orm`, …) raises nothing here.
+      if (kind === 'decoration' && owner === null && isGuardSeamRegistration(site.subject)) {
+        note(
+          'deprecated-decoration',
+          site.file,
+          `overlay module '${site.moduleId}' decorates the guard seam '${site.subject}', deprecated ` +
+            `by D-296 and refused from 0.114.0. Instead: ${guardSeamReplacementFor(site.subject)}`,
+          'warning',
+        );
+      }
       // `specs/190-overlay-full-modules/contracts/overlay-ports.md` §5 — a port a
       // **sibling overlay module** of this deployment provides is the deployment's
       // own surface: it diverges from nothing in core, so it asks for no reason.
@@ -1470,6 +1583,83 @@ export function deriveDivergence(input: DivergenceInput): DivergenceResult {
     }
   }
 
+  // `form-override` (193, FR-070): what an overlay module's manifest overrides
+  // on another module's field set — one entry per module and target, the kinds
+  // merged across its overrides of that target (one may be narrowed to a form,
+  // another not). Owned by the field set's owner; rung 2, because the owner's
+  // `accepts` is the invitation, as a hookable action is.
+  const fieldSetOwnerOf = (fieldSet: string, where: string): string | null | undefined => {
+    if (input.fieldSetOwners === undefined) return null;
+    const owner = input.fieldSetOwners.get(fieldSet);
+    if (owner !== undefined) return owner;
+    note(
+      'unowned-subject',
+      where,
+      `'${fieldSet}' is a field set no module in the composition declares, so no module owns the field this override changes`,
+    );
+    return undefined;
+  };
+  for (const source of input.sources) {
+    if (!isManifestFile(source.file)) continue;
+    const reading = formOverrideDeclarationsIn(source.text, source.file);
+    for (const site of reading.unresolved) {
+      note(
+        'computed-subject',
+        `${source.file}:${site.line}`,
+        `\`formOverrides\` declares an override the analysis cannot read as literals: ${site.text}`,
+      );
+    }
+    const merged = new Map<string, Set<string>>();
+    const firstLine = new Map<string, number>();
+    for (const declaration of reading.declarations) {
+      const kinds = merged.get(declaration.target) ?? new Set<string>();
+      for (const kind of declaration.kinds) kinds.add(kind);
+      merged.set(declaration.target, kinds);
+      if (!firstLine.has(declaration.target)) firstLine.set(declaration.target, declaration.line);
+    }
+    for (const [target, kinds] of merged) {
+      const fieldSet = target.slice(0, target.indexOf('.'));
+      const owner = fieldSetOwnerOf(fieldSet, `${source.file}:${String(firstLine.get(target))}`);
+      if (owner === undefined) continue;
+      const ordered = FIELD_OVERRIDE_KIND_ORDER.filter((kind) => kinds.has(kind));
+      const detail: DivergenceDetail = { kind: 'form-override', kinds: ordered, presentationOnly: presentationOnly(ordered) };
+      const key = divergenceKeyOf({ kind: 'form-override', module: source.moduleId, subject: target, detail });
+      entries.push({
+        key,
+        kind: 'form-override',
+        module: source.moduleId,
+        subject: target,
+        owner,
+        rung: 2,
+        detail,
+        reason: input.declaration.reasons[key] ?? '',
+      });
+    }
+  }
+
+  // `form-override-grant` (193, FR-051, D-300.2): the deployment lets an
+  // installed package override one field set. From the declaration, like an
+  // omission, and carrying its own reason the same way — the grant's `reason`
+  // is required where it is written.
+  const grants = input.declaration.formOverrideGrants ?? {};
+  for (const fieldSet of Object.keys(grants).sort()) {
+    for (const grant of grants[fieldSet] ?? []) {
+      const owner = fieldSetOwnerOf(fieldSet, input.declarationPath ?? `backend/src/apps/${input.deployment}/divergence.ts`);
+      if (owner === undefined) continue;
+      const detail: DivergenceDetail = { kind: 'form-override-grant', packageName: grant.packageName };
+      entries.push({
+        key: divergenceKeyOf({ kind: 'form-override-grant', module: grant.moduleId, subject: fieldSet, detail }),
+        kind: 'form-override-grant',
+        module: grant.moduleId,
+        subject: fieldSet,
+        owner,
+        rung: 2,
+        detail,
+        reason: grant.reason,
+      });
+    }
+  }
+
   // The omissions, from the declaration and from no seam at all. They are the
   // one kind the declaration supplies the population for, and it is D-101's
   // ruling that it does: the boot refuses an omission that is not declared, so
@@ -1512,11 +1702,12 @@ export function deriveDivergence(input: DivergenceInput): DivergenceResult {
       ? '(no deployment)'
       : `backend/src/apps/${input.deployment}/divergence.ts`);
 
-  // FR-004, both directions. An omission carries its reason inline, so it is
-  // never `undeclared-divergence`; every other kind reads the `reasons` map.
+  // FR-004, both directions. An omission and a form-override grant carry their
+  // reason inline, so neither is `undeclared-divergence`; every other kind reads
+  // the `reasons` map.
   const derivedKeys = new Set(entries.map((entry) => entry.key));
   for (const entry of entries) {
-    if (entry.kind === 'omission') continue;
+    if (entry.kind === 'omission' || entry.kind === 'form-override-grant') continue;
     if (entry.reason.length === 0) {
       note(
         'undeclared-divergence',
@@ -1677,6 +1868,11 @@ function detailFor(
       // `deriveSeamSites` pushes no site for `ctx.commandMiddleware`; the
       // entries are built from the manifest declaration.
       throw new Error(`a seam site was classified as 'command-middleware': ${site.text}`);
+    case 'form-override':
+    case 'form-override-grant':
+      // No `ModuleContext` member is classified to either: they are built from
+      // the manifest's `formOverrides` and the declaration's grants.
+      throw new Error(`a seam site was classified as '${kind}': ${site.text}`);
   }
 }
 
@@ -1708,6 +1904,10 @@ export function describeEntry(entry: DivergenceEntry): string {
       return `'${entry.module}' declares columns on '${entry.subject}', which ${owner} owns`;
     case 'command-middleware':
       return `'${entry.module}' runs ${entry.detail.kind === 'command-middleware' ? entry.detail.phase : ''} command middleware '${entry.subject}' on ${entry.detail.kind === 'command-middleware' && entry.detail.actions === '*' ? 'every Command' : 'matching Commands'}`;
+    case 'form-override':
+      return `'${entry.module}' overrides ${entry.detail.kind === 'form-override' ? entry.detail.kinds.join(', ') : ''} of '${entry.subject}', whose field set ${owner} owns`;
+    case 'form-override-grant':
+      return `this deployment lets the package '${entry.module}'${entry.detail.kind === 'form-override-grant' ? ` (${entry.detail.packageName})` : ''} override fields of '${entry.subject}', which ${owner} owns`;
   }
 }
 
