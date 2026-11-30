@@ -1017,7 +1017,7 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
   `delay: 1 000`, `removeOnComplete`/`removeOnFail`), `runSearchIndexSyncPass` (lease, batches,
   put-back, back-off, bisect, announcement, logs with full error detail — never `err.message`
   alone). T105 green.
-- [ ] T110 **Owner `search`.** Failing unit tests: `SRCH/services/search-event-subscriber.test.ts` —
+- [x] T110 **Owner `search`.** Failing unit tests: `SRCH/services/search-event-subscriber.test.ts` —
   every per-product handler (`product.created/updated/archived/deleted.v1`, product
   `sales_channels.membership_changed`, `category.updated.v1` subtree) calls `mark`, the membership
   handler with its `channelId` (recorded after the id), a non-product member type is ignored, `defaultLogger` logs the full error (name, message, stack,

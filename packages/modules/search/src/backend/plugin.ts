@@ -24,6 +24,7 @@ import {
 } from './services/search-suggest.service.js';
 import { LlmToggleService } from './services/llm-toggle.service.js';
 import type { CredentialResolvePort } from './services/embedder-config-resolver.js';
+import type { SearchIndexSync } from './services/search-index-sync.js';
 import { SearchReindexWorker } from './services/search-reindex-worker.js';
 import { SearchPhraseRecorder } from './services/search-phrase-recorder.service.js';
 import {
@@ -165,6 +166,14 @@ export interface SearchModuleOptions {
    * `BACKEND_ROLE=api` process — and never in a test harness.
    */
   enableReindexScheduler: boolean;
+  /**
+   * Spec 193 (research R-22) — where every per-product index update goes: the
+   * `searchIndexSync` registration, queued where the composition offers a queue
+   * connection and inline where it states it has none. Required: a subscriber
+   * built without it would write the index inline beside the drain, which is
+   * the second writer R-22 exists to remove.
+   */
+  indexSync: Pick<SearchIndexSync, 'mark'>;
 }
 
 export interface SearchModuleHandle {
@@ -246,6 +255,7 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
   const subscriber = new SearchEventSubscriber({
     emFactory: options.emFactory,
     indexer,
+    indexSync: options.indexSync,
     ...(options.settingsService !== undefined
       ? { settingsService: options.settingsService }
       : {}),

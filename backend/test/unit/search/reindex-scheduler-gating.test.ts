@@ -285,5 +285,6 @@ function searchOptions(settingsGet: () => Promise<number>): SearchModuleOptions 
       'enrichSuggestionPricing',
     ) as unknown as SearchModuleOptions['enrichSuggestionPricing'],
     enableReindexScheduler: true,
+    indexSync: { mark: notCalled('indexSync.mark') as unknown as SearchModuleOptions['indexSync']['mark'] },
   };
 }

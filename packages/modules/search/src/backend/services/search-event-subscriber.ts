@@ -9,6 +9,8 @@ import {
   resolveEmbedderConfig,
   type CredentialResolvePort,
 } from './embedder-config-resolver.js';
+import { createInlineSearchIndexSync, type SearchIndexSync } from './search-index-sync.js';
+import { describeSearchError } from './search-error-detail.js';
 
 /**
  * SearchEventSubscriber (T067 — incremental upsert path).
@@ -22,19 +24,25 @@ import {
  * `eventBus.on`, so a deployment with `search` switched off went on rewriting
  * Meilisearch documents on every product write.
  *
- * The events `backend.ts` maps onto these methods:
+ * The events `backend.ts` maps onto these methods. **Every per-product one
+ * marks** the product for `search`'s index-sync drain (spec 193, research
+ * R-22; owner decision Q-S2) — one writer to the index, so the last state read
+ * is the last state written — and returns; with no queue connection the mark
+ * is the write itself (`search-index-sync.ts`, inline mode):
  *
- *   - `product.created.v1`  → upsertProduct
- *   - `product.updated.v1`  → upsertProduct
- *   - `product.archived.v1` → deleteProduct
- *   - `sales_channels.membership_changed` (a product's) → upsertProduct
- *      (issue #240: a created product is bound to the default channel after
- *      `product.created.v1`, so that event alone met it with no channel)
- *   - `product.deleted.v1`  → deleteProduct
- *   - `attribute.updated.v1` → refreshAttributeSettings
- *   - `category.updated.v1` → reindexCategorySubtree (feature 068: the
- *      category's slug and activation state are projected onto every product
- *      document under it, so a rename or a deactivation has to reach the index)
+ *   - `product.created.v1`, `product.updated.v1`, `product.archived.v1`,
+ *     `product.deleted.v1` → mark the product
+ *   - `sales_channels.membership_changed` (a product's) → mark the product
+ *      with the channel (issue #240: a created product is bound to the default
+ *      channel after `product.created.v1`, so that event alone met it with no
+ *      channel; the channel is what the post-sync announcement names)
+ *   - `category.updated.v1` → mark the category subtree's products (feature
+ *      068: the category's slug and activation state are projected onto every
+ *      product document under it, so a rename or a deactivation has to reach
+ *      the index)
+ *   - `searchReindexPort.reindexProducts` (an organisation merge) → mark
+ *   - `attribute.updated.v1` → refreshAttributeSettings (index settings, not
+ *      per-product: unchanged)
  *
  * Feature 006 / T027 also attaches the LLM-augmented-search reactor:
  *
@@ -46,8 +54,8 @@ import {
  *        the user-visible refusal path; this handler is the
  *        belt-and-braces guard for direct generic-Settings writes.
  *
- * Handlers swallow their own errors so a transient Meilisearch outage
- * doesn't break the catalog write path. The reserved-fallback in the read
+ * Handlers swallow their own errors so a transient Meilisearch or Redis outage
+ * doesn't break the catalog write path, and log them in full. The reserved-fallback in the read
  * path (catalog/routes.public.ts) keeps search functional even with a
  * stale index until the next offline `search:reindex`.
  */
@@ -84,6 +92,14 @@ export interface SearchEventSubscriberDeps {
   emFactory: () => EntityManager;
   indexer: SearchIndexer;
   /**
+   * Where a per-product update goes: marked for the drain, or written at once
+   * where the composition has no queue connection (spec 193, R-22). The module
+   * always passes the registration `searchIndexSync`. Absent — a test wiring
+   * a subscriber of its own over its own indexer — it is the inline mode over
+   * `indexer`, the behaviour before R-22.
+   */
+  indexSync?: Pick<SearchIndexSync, 'mark'>;
+  /**
    * Universal-getter for Settings — required when the LLM-toggle reactor
    * is enabled (feature 006). When undefined, the `settings.value_changed`
    * handler is not attached; foundation tests that don't have settings
@@ -105,7 +121,13 @@ export interface SearchEventSubscriberDeps {
 const booleanSchema = z.boolean();
 
 export class SearchEventSubscriber {
-  constructor(private readonly deps: SearchEventSubscriberDeps) {}
+  private readonly indexSync: Pick<SearchIndexSync, 'mark'>;
+
+  constructor(private readonly deps: SearchEventSubscriberDeps) {
+    this.indexSync =
+      deps.indexSync ??
+      createInlineSearchIndexSync({ sync: (ids) => deps.indexer.syncProducts(deps.emFactory(), ids) });
+  }
 
   private get log(): NonNullable<SearchEventSubscriberDeps['onError']> {
     return this.deps.onError ?? defaultLogger;
@@ -113,10 +135,20 @@ export class SearchEventSubscriber {
 
   /** `product.created.v1` / `product.updated.v1`. */
   async onProductUpserted(productId: string, eventName: string): Promise<void> {
+    await this.markProducts([productId], eventName);
+  }
+
+  /**
+   * Mark products for the index — what `searchReindexPort.reindexProducts`
+   * calls after a write that announces no per-product event (an organisation
+   * merge). Best-effort, as every handler here: a failure is logged in full.
+   */
+  async markProducts(productIds: readonly string[], reason: string): Promise<void> {
+    if (productIds.length === 0) return;
     try {
-      await this.deps.indexer.upsertProduct(this.deps.emFactory(), productId);
+      await this.indexSync.mark(productIds);
     } catch (err) {
-      this.log(err, eventName);
+      this.log(err, reason);
     }
   }
 
@@ -130,10 +162,11 @@ export class SearchEventSubscriber {
    * outside that Command, so the created event meets a product with no channel
    * and the binding is the first moment one exists.
    *
-   * `upsertProduct` reconciles every channel index against the memberships it
-   * reads — adding where the product is a member, removing where it is not — so
-   * an `add` and a `remove` take the same call. Every other member type
-   * (CMS pages, blog posts, …) is not in this index and is ignored.
+   * The drain reconciles every channel index against the memberships it reads
+   * — adding where the product is a member, removing where it is not — so an
+   * `add` and a `remove` take the same mark. The channel is recorded with it,
+   * after the id, for `search.index.products_synced` (R-22 item 8). Every other
+   * member type (CMS pages, blog posts, …) is not in this index and is ignored.
    */
   async onSalesChannelMembershipChanged(payload: {
     channelId: string;
@@ -143,28 +176,29 @@ export class SearchEventSubscriber {
   }): Promise<void> {
     if (payload.entityType !== 'product') return;
     try {
-      await this.deps.indexer.upsertProduct(this.deps.emFactory(), payload.entityId);
+      await this.indexSync.mark([payload.entityId], { channelId: payload.channelId });
     } catch (err) {
       this.log(err, 'sales_channels.membership_changed');
     }
   }
 
-  /** `product.archived.v1` / `product.deleted.v1`. */
+  /**
+   * `product.archived.v1` / `product.deleted.v1` — a mark like any other: the
+   * drain deletes the document wherever the product is no longer publishable.
+   */
   async onProductRemoved(productId: string, eventName: string): Promise<void> {
-    try {
-      await this.deps.indexer.deleteProduct(this.deps.emFactory(), productId);
-    } catch (err) {
-      this.log(err, eventName);
-    }
+    await this.markProducts([productId], eventName);
   }
 
   /**
    * `category.updated.v1` — feature 068: a category's slug and activation state
-   * are projected onto every product document beneath it.
+   * are projected onto every product document beneath it, so the subtree's
+   * products are marked.
    */
   async onCategoryUpdated(categoryId: string): Promise<void> {
     try {
-      await this.deps.indexer.reindexCategorySubtree(this.deps.emFactory(), categoryId);
+      const productIds = await this.deps.indexer.categorySubtreeProductIds(categoryId);
+      if (productIds.length > 0) await this.indexSync.mark(productIds);
     } catch (err) {
       this.log(err, 'category.updated.v1');
     }
@@ -240,14 +274,19 @@ export class SearchEventSubscriber {
   }
 }
 
+/**
+ * The whole error, not `err.message` alone (spec 193, R-22 item 7): name,
+ * message, stack, Meilisearch's task error with the index and the task, the
+ * HTTP response and the cause — see `search-error-detail.ts`.
+ */
 function defaultLogger(err: unknown, eventName: string): void {
-   
   console.warn(
     JSON.stringify({
       level: 'warn',
+      module: 'search',
       msg: 'search subscriber handler failed',
       eventName,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeSearchError(err),
     }),
   );
 }
