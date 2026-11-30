@@ -45,7 +45,8 @@ export async function readProductStatusFacts(em: EntityManager, productIds: read
 /**
  * `command`, made to supply {@link ProductStatusHookData} for `productIds`: the facts are read on
  * its transaction before the run and after it (pending writes flushed first), so a `beforeCommit`
- * hook sees exactly what this write moved. `productIds` may be a function of the transaction, for
+ * hook sees exactly what this write moved. A `hookData` the Command already supplies is kept, with
+ * `products` beside its keys. `productIds` may be a function of the transaction, for
  * a Command whose products are known only once it reads its own rows.
  */
 export function withProductStatusHookData<TResult>(
@@ -65,6 +66,11 @@ export function withProductStatusHookData<TResult>(
       data = productStatusChanges(before, await readProductStatusFacts(ctx.em, ids));
       return outcome;
     },
-    hookData: () => data,
+    // Three of the hooked actions are also `PRODUCT_HOOKABLE_ACTIONS` (`specs/193-admin-form-extensions/`),
+    // whose Commands supply their own data: the hook data is both, side by side (the keys never meet).
+    hookData: (result) => {
+      const own = command.hookData?.(result);
+      return own === undefined ? data : { ...(own as object), ...data };
+    },
   };
 }

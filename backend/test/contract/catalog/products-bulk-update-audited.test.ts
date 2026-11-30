@@ -160,7 +160,7 @@ describe('bulk edit through the product.bulk_update.item Command (issue #241, D-
     const [single, bulked] = await seedProducts(2, 'shape');
     const { bulkUpdate, catalogAdmin, ran, run, hook } = chain();
     await run(() => catalogAdmin.updateProductAudited(single!, { visibility: 'logged_in_only' }));
-    await run(() => bulkUpdate.bulkUpdate({ productIds: [bulked!], fields: { visibility: 'logged_in_only' } }));
+    await run(() => bulkUpdate.bulkUpdate(SYSTEM_PRODUCT_SCOPE, { productIds: [bulked!], fields: { visibility: 'logged_in_only' } }));
     expect(ran).toEqual([
       { action: 'product.update', objectId: single },
       { action: ITEM, objectId: bulked },

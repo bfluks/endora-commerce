@@ -30,6 +30,7 @@ import { manifest } from '../../manifest.js';
 import { PRODUCT_BULK_UPDATE_ITEM_ACTION, scopedValuesHookScope } from '../commands/product-hook-data.js';
 import { scopedValuesSaveCommand, type ScopedValuesCommandDeps } from '../commands/scoped-values.commands.js';
 import { Product } from '../entities/product.entity.js';
+import { NO_PRODUCT_HIDDEN } from '../services/admin-product-visibility.js';
 import { CatalogAdminService } from '../services/catalog-admin.service.js';
 import { runScopedImport, type ScopedImportDeps } from '../services/scoped-values-import.js';
 import type { ScopedSavePlan } from '../services/scoped-values-save.service.js';
@@ -132,7 +133,8 @@ function afterRun<T>(command: Command<T>, scopes: readonly ProductScopedValuesHo
     ...command,
     hookData: (result: T): ProductScopedValuesHookData => {
       const real = original(result) as ProductScopedValuesHookData;
-      expect(real).toEqual({ productId: P1, scopes: [] });
+      // `products` is `specs/193-product-visibility-rules/` T049's status data, beside this ref's keys.
+      expect(real).toEqual({ productId: P1, scopes: [], products: [] });
       return { ...real, scopes };
     },
   };
@@ -197,7 +199,7 @@ describe('the writers catalog registers (T053, I-5, D-300.8)', () => {
       'product.create': { command: created.commands.find((c) => c.action === PRODUCT.create.action)!, result: product() },
       'product.update': { command: updated.commands.find((c) => c.action === PRODUCT.update.action)!, result: product() },
       'product.scoped_values.save': {
-        command: afterRun(scopedValuesSaveCommand({} as ScopedValuesCommandDeps, P1, body, undefined), SCOPES),
+        command: afterRun(scopedValuesSaveCommand({} as ScopedValuesCommandDeps, P1, body, undefined, NO_PRODUCT_HIDDEN), SCOPES),
         result: scopedResult,
       },
       'product.scoped_values.import': {
@@ -210,7 +212,7 @@ describe('the writers catalog registers (T053, I-5, D-300.8)', () => {
 
   it('projects the scoped Commands’ own hook data before a run as no scope at all', () => {
     const body: SaveScopedValuesRequest = { scope: { channelId: CHANNEL }, version: '1', changes: { name: 'Wiertarka' } } as never;
-    const save = scopedValuesSaveCommand({} as ScopedValuesCommandDeps, P1, body, undefined);
+    const save = scopedValuesSaveCommand({} as ScopedValuesCommandDeps, P1, body, undefined, NO_PRODUCT_HIDDEN);
     const writer = productFieldSetRegistration.writers.find((candidate) => candidate.on.action === PRODUCT.scopedValuesSave.action)!;
     expect(writer.project(save.hookData!({ state: {} as never, scope: { level: 'channel', channelId: CHANNEL }, changedFields: [], warnings: [] }))).toEqual([]);
   });

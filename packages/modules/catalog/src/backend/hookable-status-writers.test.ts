@@ -56,6 +56,12 @@ const NOT_STATUS_WRITERS: Record<string, string> = {
   'catalog.attribute_option.update': 'attribute options',
   'catalog.attribute_option.delete': 'attribute options',
   'catalog.categories.import': 'categories',
+  'category.create': 'categories',
+  'category.update': 'categories',
+  'category.delete': 'categories',
+  'category.content.update': 'category content blocks',
+  'category.inventory_thresholds.set': 'category inventory thresholds',
+  'catalog.product.merge_reassign': 'rewrites product audience allow-lists for an Organization merge, never a status',
 };
 
 function sources(dir: string): string[] {

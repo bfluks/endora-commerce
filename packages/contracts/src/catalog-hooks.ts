@@ -17,6 +17,7 @@
 // changeset on `@endora-commerce/contracts`.
 
 import { hookableAction } from './command-hooks.js';
+import type { ProductOutbox, ProductScopedValuesHookData, ProductUpdateHookData } from './product-hooks.js';
 import type { ProductScopeStatus } from './product-scopes.js';
 
 /** A product's global state as a status hook sees it. */
@@ -96,11 +97,29 @@ export function productStatusChanges(
   };
 }
 
+/*
+ * Three of these actions are also `PRODUCT_HOOKABLE_ACTIONS` (`specs/193-admin-form-extensions/`
+ * FR-112): `product.update`, `product.scoped_values.save` and `product.scoped_values.import`. An
+ * action has one declaration, so those three refs declare what that one offers — both phases, the
+ * product outbox — and their hook data is both shapes at once: `products` beside the product
+ * write's own keys, which never share a name.
+ */
 export const CATALOG_HOOKABLE_ACTIONS = {
-  productUpdate: hookableAction<ProductStatusHookData>('product.update', 'product', ['beforeCommit']),
+  productUpdate: hookableAction<ProductStatusHookData & ProductUpdateHookData, ProductOutbox>('product.update', 'product', [
+    'beforeCommit',
+    'afterCommit',
+  ]),
   productRestore: hookableAction<ProductStatusHookData>('product.restore', 'product', ['beforeCommit']),
   productBulkUpdateUndo: hookableAction<ProductStatusHookData>('product.bulk_update.undo', 'bulk_operation', ['beforeCommit']),
   productScopesUpdate: hookableAction<ProductStatusHookData>('product.scopes.update', 'product', ['beforeCommit']),
-  productScopedValuesSave: hookableAction<ProductStatusHookData>('product.scoped_values.save', 'product', ['beforeCommit']),
-  productScopedValuesImport: hookableAction<ProductStatusHookData>('product.scoped_values.import', 'product', ['beforeCommit']),
+  productScopedValuesSave: hookableAction<ProductStatusHookData & ProductScopedValuesHookData, ProductOutbox>(
+    'product.scoped_values.save',
+    'product',
+    ['beforeCommit', 'afterCommit'],
+  ),
+  productScopedValuesImport: hookableAction<ProductStatusHookData & ProductScopedValuesHookData, ProductOutbox>(
+    'product.scoped_values.import',
+    'product',
+    ['beforeCommit', 'afterCommit'],
+  ),
 } as const;

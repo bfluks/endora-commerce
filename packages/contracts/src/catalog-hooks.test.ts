@@ -1,18 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { toHookableActionDeclaration } from './command-hooks.js';
 import { CATALOG_HOOKABLE_ACTIONS, productStatusChanges, type ProductStatusFacts } from './catalog-hooks.js';
+import { PRODUCT_HOOKABLE_ACTIONS } from './product-hooks.js';
 
 /** Spec 193 T049 — the catalog writes that can move a product's status, declared hookable. */
 describe('CATALOG_HOOKABLE_ACTIONS (spec 193, T049)', () => {
-  it('declares the six status writers for beforeCommit', () => {
+  it('declares the six status writers for beforeCommit; the three PRODUCT_HOOKABLE_ACTIONS share also offer afterCommit', () => {
     expect(Object.values(CATALOG_HOOKABLE_ACTIONS).map(toHookableActionDeclaration)).toEqual([
-      { action: 'product.update', objectType: 'product', phases: ['beforeCommit'] },
+      { action: 'product.update', objectType: 'product', phases: ['beforeCommit', 'afterCommit'] },
       { action: 'product.restore', objectType: 'product', phases: ['beforeCommit'] },
       { action: 'product.bulk_update.undo', objectType: 'bulk_operation', phases: ['beforeCommit'] },
       { action: 'product.scopes.update', objectType: 'product', phases: ['beforeCommit'] },
-      { action: 'product.scoped_values.save', objectType: 'product', phases: ['beforeCommit'] },
-      { action: 'product.scoped_values.import', objectType: 'product', phases: ['beforeCommit'] },
+      { action: 'product.scoped_values.save', objectType: 'product', phases: ['beforeCommit', 'afterCommit'] },
+      { action: 'product.scoped_values.import', objectType: 'product', phases: ['beforeCommit', 'afterCommit'] },
     ]);
+  });
+
+  it('declares each action it shares with PRODUCT_HOOKABLE_ACTIONS exactly as that ref does', () => {
+    const product = new Map(Object.values(PRODUCT_HOOKABLE_ACTIONS).map((ref) => [ref.action, toHookableActionDeclaration(ref)]));
+    const shared = Object.values(CATALOG_HOOKABLE_ACTIONS).filter((ref) => product.has(ref.action));
+    expect(shared.map((ref) => ref.action)).toEqual(['product.update', 'product.scoped_values.save', 'product.scoped_values.import']);
+    for (const ref of shared) expect(toHookableActionDeclaration(ref)).toEqual(product.get(ref.action));
   });
 });
 
