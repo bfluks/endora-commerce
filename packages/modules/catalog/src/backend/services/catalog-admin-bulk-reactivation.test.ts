@@ -78,7 +78,7 @@ describe('CatalogAdminService.updateProductForBulkEdit — beforeReactivation (s
   it.each([
     ['already active', { status: 'active' as const }, 'active' as const],
     ['set inactive', { status: 'inactive' as const }, 'inactive' as const],
-    ['archived (an archived product stays off; its restore is the hooked product.restore)', { status: 'inactive' as const, archivedAt: new Date() }, 'active' as const],
+    ['archived (an archived product stays off; its restore asks on its own, restoreProductForBulkEdit)', { status: 'inactive' as const, archivedAt: new Date() }, 'active' as const],
   ])('is not asked when the product is %s', async (_name, stored, requested) => {
     const { service, asked, gate } = rig(stored);
     await service.updateProductForBulkEdit(ID, { status: requested }, gate);

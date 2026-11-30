@@ -369,9 +369,12 @@ presence check on a foreign module id, and governance state would live outside i
   restore that would switch on a product on a governed channel (archived → not archived with global
   status active, a member of the channel) fails that product as `governed_reactivation` too, refused
   inside its Command; the bulk channel status is refused before and inside its Command. A bulk
-  channel status of a non-member is still stored pending admission (FR-093). Accepted limitation: the
-  first-write exemption (FR-093, Q1 A) is not honoured by a bulk edit, and a bulk channel-status
-  write does not set `post_admission_status_seen`; the product editor is the path for both.
+  channel status of a non-member is still stored pending admission (FR-093). Accepted limitation
+  (owner ruling): the first-write exemption (FR-093, Q1 A) is not honoured by a bulk edit; the
+  product editor is the path. **Open consequence, not ruled:** a bulk channel-status write no longer
+  sets `post_admission_status_seen`, so after admit → bulk channel status `inactive` → product editor
+  channel status `active`, the editor's write is taken as the exempt first write and the product is
+  not evicted (before this amendment the bulk write set the flag and the editor's write evicted it).
   removes, **in the same transaction** and with the governor token, every governed membership of a
   product whose status moves to `active` or whose archive is cleared — so a reactivation can never
   expose a stale membership; the job re-admits it within 5 min. **Channel-scoped status**

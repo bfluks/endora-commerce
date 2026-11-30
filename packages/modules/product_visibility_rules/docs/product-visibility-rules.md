@@ -289,7 +289,8 @@ status, same error code — never as "forbidden", and nothing is written.
 | Inventory writes by product id (`PUT /levels`, thresholds, inventory import) | **Accepted** | stock is not price or assortment |
 | Products CSV and stock CSV export and import (`/api/v1/admin/export/products.csv`, `/import/products`, `/export/stock.csv`, `/import/stock`) | **Refused** `403` (also for a role with no category) | a whole-catalogue file; a per-product answer cannot be given |
 | Audit log, admin notifications | **Accepted**; the overview warns about restricted roles holding `audit_log:read` | an investigation surface |
-| Organization merge preview `POST /api/v1/admin/organizations/:id/merge-preview` (`organizations:merge`): how many product audience lists name the merged organization; the merge record's and its audit entry's per-module totals | **Accepted for now — follow-up**: counts every product, hidden ones included | a merge participant is not told who asks; narrowing needs a change to the merge participant contract |
+| Organization merge preview `POST /api/v1/admin/organizations/:id/merge-preview` (`organizations:merge`): how many product audience lists name the merged organization | **Accepted for now — follow-up**: counts every product, hidden ones included | a merge participant is not told who asks; narrowing needs a change to the merge participant contract |
+| The merge record's and its start audit entry's per-module totals (`participantCounts`) | **Not narrowed yet — follow-up**: count every product, hidden ones included | taken from the unnarrowed preview when the merge starts |
 | Organization merge: a hidden product's audience list (`allowed_organization_ids`, global and per channel) rewritten from the merged organization to the surviving one | **Accepted** | a system-side effect of the merge, not a product read |
 | Product feeds; product inputs and mentions in CMS, blog, CRM, projects, tasks | **Accepted** | not admin product reads |
 
