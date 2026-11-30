@@ -299,4 +299,21 @@ describe('SalesChannelMembershipService batch writes (spec 193 R-11)', () => {
     expect(h.events).toEqual([`add:${B}:p1`, `add:${B}:p2`]);
   });
 
+  it('case-variant ids are one entity: lower-cased and counted once, one row, audit row and event', async () => {
+    const upper = 'AAAAAAAA-0000-4000-8000-000000000001';
+    const lower = upper.toLowerCase();
+    const h = harness({});
+    const added = await h.service.addManyToChannel(A, 'product', [upper, lower]);
+    expect(added).toEqual({ changedIds: [lower] });
+    expect(snapshot(h.rows)).toEqual({ [lower]: [A] });
+    expect(h.audits.map((a) => a['entityId'])).toEqual([lower]);
+    expect(h.events).toEqual([`add:${A}:${lower}`]);
+    const insert = h.statements.find((s) => s.startsWith('insert into'))!;
+    expect(insert.match(/\(\?, \?\)/g)).toHaveLength(1);
+
+    const removed = await h.service.removeManyFromChannel(A, 'product', [lower, upper], { fallbackToDefault: true });
+    expect(removed).toEqual({ changedIds: [lower], fallbackAppliedToDefaultIds: [lower] });
+    expect(snapshot(h.rows)).toEqual({ [lower]: [DEFAULT] });
+    expect(h.events).toEqual([`add:${A}:${lower}`, `remove:${A}:${lower}`]);
+  });
 });

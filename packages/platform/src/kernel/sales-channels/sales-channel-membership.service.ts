@@ -155,6 +155,15 @@ export interface MembershipBatchResult {
 /** Rows per set-based statement of a batch mutation: two parameters a row, far below the 65 535 cap. */
 const BATCH_STATEMENT_ROWS = 1_000;
 
+/**
+ * The ids of a batch mutation, lower-cased and deduplicated (first occurrence kept). Every bridge
+ * id column is a uuid, which Postgres compares — and returns — in lower case, so `ABC…` and
+ * `abc…` are one entity: counting them twice would audit and announce it twice.
+ */
+function normalizedIds(entityIds: readonly string[]): string[] {
+  return [...new Set(entityIds.map((id) => id.toLowerCase()))];
+}
+
 function batchChunks<T>(values: readonly T[]): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < values.length; i += BATCH_STATEMENT_ROWS) out.push(values.slice(i, i + BATCH_STATEMENT_ROWS));
@@ -443,8 +452,10 @@ export class SalesChannelMembershipService {
    * decision is the channel's, the same for every entity), a skip writes nothing and names the
    * channel, and every entity the insert actually added gets its own audit row, its own
    * access-cache drop and its own `sales_channels.membership_changed` event — in the order
-   * given. Entities already members are not counted, audited or announced. Duplicates count once.
-   * The bridge rows go in statements of {@link BATCH_STATEMENT_ROWS}.
+   * given. Entities already members are not counted, audited or announced. Ids are compared
+   * case-insensitively (every bridge id column is a uuid): they are lower-cased and duplicates
+   * count once, so `changedIds` holds the lower-case form. The bridge rows go in statements of
+   * {@link BATCH_STATEMENT_ROWS}.
    *
    * **Atomic either way.** Enlisted in the caller's open transaction (`options.em`), every
    * statement and audit row commits or rolls back with it, as for the single call. Otherwise the
@@ -459,7 +470,7 @@ export class SalesChannelMembershipService {
     options: MembershipMutationOptions = {},
   ): Promise<MembershipBatchResult> {
     const bridge = this.bridges.require(entityType);
-    const ids = [...new Set(entityIds)];
+    const ids = normalizedIds(entityIds);
     if (ids.length === 0) return { changedIds: [] };
     return this.atomicBatch(entityType, channelId, 'add', options, async (em, within) => {
       const decision = await this.decide(em, entityType, channelId, within);
@@ -480,7 +491,7 @@ export class SalesChannelMembershipService {
           );
         for (const row of rows) inserted.add(String(row[bridge.entityIdColumn]));
       }
-      const changedIds = ids.filter((id) => inserted.has(id) || inserted.has(id.toLowerCase()));
+      const changedIds = ids.filter((id) => inserted.has(id));
 
       const source = SalesChannelMembershipService.sourceOf(decision, within);
       for (const id of changedIds) {
@@ -499,9 +510,9 @@ export class SalesChannelMembershipService {
    * the system default with `fallbackToDefault` (unless that default is governed), refused with
    * `ENTITY_WOULD_HAVE_ZERO_CHANNELS` otherwise. A refusal is decided **before** any row is
    * deleted, so a refused batch writes nothing. Every removed entity gets its own audit row,
-   * access-cache drop and event, in the order given. The batch is atomic as
-   * {@link addManyToChannel} is: in the caller's transaction, or in its own with the drops and
-   * events after its commit.
+   * access-cache drop and event, in the order given. Ids are lower-cased and deduplicated as in
+   * {@link addManyToChannel}, and the batch is atomic in the same way: in the caller's
+   * transaction, or in its own with the drops and events after its commit.
    */
   async removeManyFromChannel(
     channelId: string,
@@ -510,7 +521,7 @@ export class SalesChannelMembershipService {
     options: MembershipMutationOptions = {},
   ): Promise<MembershipBatchResult> {
     const bridge = this.bridges.require(entityType);
-    const ids = [...new Set(entityIds)];
+    const ids = normalizedIds(entityIds);
     if (ids.length === 0) return { changedIds: [] };
     return this.atomicBatch(entityType, channelId, 'remove', options, async (em, within) => {
       const decision = await this.decide(em, entityType, channelId, within);
@@ -529,7 +540,7 @@ export class SalesChannelMembershipService {
         );
         for (const row of rows) present.add(String(row[column]));
       }
-      const existing = ids.filter((id) => present.has(id) || present.has(id.toLowerCase()));
+      const existing = ids.filter((id) => present.has(id));
       if (existing.length === 0) return { changedIds: [] };
 
       // Step 2: FR-008 — the entities this removal would leave on no channel. The governing
@@ -541,8 +552,7 @@ export class SalesChannelMembershipService {
             `select "${column}" as "id", count(*)::int as "n" from "${bridge.table}" where "${column}" in (${placeholders(chunk.length)}) group by "${column}"`,
             chunk,
           );
-          const single = new Set(rows.filter((r) => Number(r['n']) === 1).map((r) => String(r['id'])));
-          for (const id of chunk) if (single.has(id) || single.has(id.toLowerCase())) orphans.add(id);
+          for (const row of rows) if (Number(row['n']) === 1) orphans.add(String(row['id']));
         }
       }
       let defaultId: string | null = null;

@@ -56,7 +56,7 @@ skipped. A caller that passes none of them sees no difference on an ungoverned c
   `removeManyFromChannel` decides the at-least-one-channel floor for every entity before it deletes
   anything, so a refused batch writes nothing. A batch is all or nothing: with an `em` in an open
   transaction it enlists there; without one it opens its own, and its events follow that commit.
-  The result is a
+  Ids are compared case-insensitively (lower-cased, each counted once). The result is a
   `MembershipBatchResult`: the `changedIds`, the `fallbackAppliedToDefaultIds` and
   `skippedGovernedChannelIds`.
 - `replaceChannelsForEntity` — every pair that would change is decided first. Governed pairs the

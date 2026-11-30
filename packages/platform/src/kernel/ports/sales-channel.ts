@@ -82,7 +82,8 @@ export interface SalesChannelMembershipPort {
   /**
    * `addToChannel` for many entities of one type on one channel, set-based; per entity the
    * single call's outcome, audit row and event (spec 193 R-11). Additive: the single-entity
-   * methods are unchanged.
+   * methods are unchanged. Ids are compared case-insensitively: lower-cased and deduplicated,
+   * so `changedIds` holds each changed entity once, in lower case.
    *
    * **Atomicity contract** (both batch methods): the batch is all or nothing. With `options.em`
    * in an open transaction it enlists there — bridge rows and audit rows commit or roll back with
@@ -99,8 +100,8 @@ export interface SalesChannelMembershipPort {
 
   /**
    * `removeFromChannel` for many entities of one type on one channel, set-based; FR-008 decided
-   * for every entity before any row is deleted, so a refused batch writes nothing. The same
-   * atomicity contract holds.
+   * for every entity before any row is deleted, so a refused batch writes nothing. Ids are
+   * normalised as in `addManyToChannel`, and the same atomicity contract holds.
    */
   removeManyFromChannel(
     channelId: string,

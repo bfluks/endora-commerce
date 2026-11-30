@@ -56,7 +56,8 @@ pominięto. Wywołujący, który nie przekazuje żadnego z nich, nie widzi róż
   wywołaniu. `removeManyFromChannel` sprawdza regułę co najmniej jednego kanału dla każdej encji,
   zanim cokolwiek usunie, więc odrzucona partia niczego nie zapisuje. Partia zapisuje się w całości
   albo wcale: z `em` w otwartej transakcji dołącza do niej, bez niej otwiera własną, a jej zdarzenia
-  następują po jej zatwierdzeniu. Wynikiem jest `MembershipBatchResult`: `changedIds`,
+  następują po jej zatwierdzeniu. Identyfikatory są porównywane bez względu na wielkość liter
+  (zamieniane na małe, każdy liczony raz). Wynikiem jest `MembershipBatchResult`: `changedIds`,
   `fallbackAppliedToDefaultIds` i `skippedGovernedChannelIds`.
 - `replaceChannelsForEntity` — najpierw rozstrzygana jest każda para, która by się zmieniła. Pary
   w kanałach z regułą, których wywołujący nie może zapisać, **zostają bez zmian** (pominięte) albo
