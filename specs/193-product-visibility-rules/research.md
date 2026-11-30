@@ -801,7 +801,9 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    `product.archived.v1`, `product.deleted.v1`, the subtree of `category.updated.v1` and
    `searchReindexPort.reindexProducts` — **marks** the product id in a Redis sorted set owned by
    `search` (`search:index_sync:pending`, member = product id, score = first-mark time, written
-   `ZADD … LT` so a re-mark keeps the oldest time). The handler returns after the one write. The
+   `ZADD … LT` so a re-mark keeps the oldest time); a product `sales_channels.membership_changed`
+   **also** adds its `channelId` to `search:index_sync:changed_channels`, **after** the `ZADD`
+   (the order item 8 relies on). The handler returns after those writes. The
    attribute-settings, embedder and full-reindex paths are unchanged (they write index settings or
    rebuild whole indexes; they are not per-product).
 2. **BullMQ is the clock, the set is the state** — the shape of the platform's command-outbox drain
@@ -815,20 +817,27 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    `searchRunWorkers && moduleQueueRedis !== undefined`, with `concurrency: 1`, attached through
    `ctx.worker` (Principle X; `module-composition.md` §5).
 3. **Claim before reading.** A drain pass takes a lease (`search:index_sync:lease`, `SET NX PX
-   60 000`, renewed per batch; a pass that cannot take it returns), then repeatedly `ZPOPMIN`s up to
-   **500** ids and calls the new batched `SearchIndexer.syncProducts(em, productIds)`. Because the
-   ids leave the set **before** Postgres is read, a change committed while the batch is in flight
+   60 000` with a random token; **heartbeat** every 15 s while the pass runs — `PEXPIRE` only if the
+   value is still the token, one Lua script — so a batch waiting out
+   `search.index_task_timeout_seconds` (120 s default, operator-raisable) never outlives it; released
+   by token compare; a pass that cannot take it returns). Its first act as holder is to move every id
+   left in the **in-flight** set (`search:index_sync:inflight`) back to pending with its original
+   score: only a holder has in-flight ids, so any found there belong to a pass that died (deploy,
+   out-of-memory kill, stalled job). It then repeatedly **claims** up to **500** ids — one Lua script:
+   `ZPOPMIN` from pending, `ZADD` into in-flight with the same scores — calls the new batched
+   `SearchIndexer.syncProducts(em, productIds)`, and on success `ZREM`s them from in-flight. Because
+   the ids leave pending **before** Postgres is read, a change committed while the batch is in flight
    re-marks the product and a later batch writes the newer state. With one drainer at a time (the
    lease) and Meilisearch processing an index's tasks in enqueue order, the last state read is the
    last state written — **last-write-wins by construction, no version field**. The payload is ids
    only; nothing in a document is taken from an event.
 4. **Dedupe key = product id, not (product, channel).** `syncProducts` reconciles every channel
    index against the product's current memberships and availability, as `upsertProduct` does today,
-   so one id covers every channel; a rule attach touching one channel rebuilds that product's
-   document on the other channels too (a few reads per batch, no extra Meilisearch work beyond one
-   task per channel per batch). Rejected: a (product, channel) key — it needs the same per-product
-   reads, dedupes less, and a product leaving channel A and joining B would be two members whose
-   order matters.
+   so one id covers every channel. **Cost**: a rule attach touching one channel re-pushes each
+   product's document to every other channel it belongs to — up to 4× the documents at 4 channels
+   (still one task per channel per batch). Accepted for the first cut; it is step (a) of the tuning
+   ladder below. Rejected: a (product, channel) key — it needs the same per-product reads, dedupes
+   less, and a product leaving channel A and joining B would be two members whose order matters.
 5. **`syncProducts(em, ids)`** (`search-indexer.ts`), built from the batch reads
    `reindexChannel` already uses: `products.findByIds`, `categories.listAssignmentsForProducts`,
    `textInputs`, and per channel `channelMembership.filterEntityIdsInChannel` +
@@ -852,19 +861,31 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
      log carries `{ module: 'search', queue, indexUid, taskUid, meilisearchError, cause, productIds
      (the whole batch), attempt }`. `SearchEventSubscriber`'s `defaultLogger`, which today keeps
      only `err.message`, logs the full error the same way.
-   - **Engine unreachable, a refused request, or `SearchIndexTaskStillRunning`**: the batch's ids
-     are put back with their original scores (`ZADD … LT`), a back-off key
+   - **Engine unreachable, a refused request, `SearchIndexTaskStillRunning`, or a task failure whose
+     Meilisearch `type` is not `invalid_request`** (`internal`, `system` — e.g. no space left on
+     device —, `auth`: the engine's fault, not a document's): the batch's ids are moved from
+     in-flight back to pending with their original scores (`ZADD … LT`), a back-off key
      (`search:index_sync:retry_at`, 2 s doubling to 60 s, cleared on the next success) makes
      the following ticks wait, the pass ends. Nothing is lost; the set's oldest score shows the lag.
-   - **A task Meilisearch refused (`SearchIndexTaskFailed`)**: the batch is bisected and retried
-     down to single products; a single product that still fails is logged at `error` with the full
+   - **A document Meilisearch refused (`SearchIndexTaskFailed` with `type: 'invalid_request'`,
+     e.g. `invalid_document_fields`, `invalid_document_id`)**: the batch is bisected and retried down
+     to single products; a single product that still fails is logged at `error` with the full
      Meilisearch error and **not** re-marked (a poison document must not block the set); its next
-     write re-marks it and the periodic full reindex retries it. The pass summary counts it.
+     write re-marks it and the periodic full reindex retries it. The pass summary counts it. Any
+     other failure type never bisects, so an engine fault cannot discard batches as poison.
    - `ModuleDisabledError` from a gated port (`catalog` off): `rethrowIfModuleDisabled` first in
      the catch (`check:port-catches`); the ids are put back; the worker's work gate stops the pass.
 8. **Post-sync announcement.** The drain emits **`search.index.products_synced`**
    (`{ eventId, occurredAt, channelIds, productCount }`, schema in `packages/contracts/src/search.ts`)
-   at most once per 30 s while it drains and once when the set becomes empty. `catalog`'s
+   with **only the channels a product membership change named** (`changed_channels`, item 1) —
+   never every channel a document was written to, which would drop the listing tag on every product
+   save and every PIM sync once one channel is governed; a stretch with no membership change
+   announces nothing. While draining, at most once per 30 s it announces the current
+   `changed_channels` without clearing them. When a pass ends it `SPOP`s all of `changed_channels`
+   **first**, then reads the pending `ZCARD`: zero ⇒ announce them; non-zero ⇒ put them back and go
+   on. Because a mark writes pending before its channel, a channel popped while its product is still
+   pending is always seen as non-empty, and a channel added after the pop waits for the next empty
+   set — no channel is announced before its products are indexed, none is lost. `catalog`'s
    `ProductPageRevalidation` (R-21) subscribes and drops `catalog:products` when a named channel is
    governed — the same `#touchesGoverned` read as for `sales_channels.membership_changed`. Without
    it, the tag R-21 drops at commit is dropped **before** the index holds the admitted products,
@@ -881,7 +902,7 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
 events, so nothing is marked; `ctx.worker` pauses the drain; marks already pending stay in Redis and
 drain on re-enable (state-based, so a late drain writes current state). Changes made while off are
 caught by the periodic full reindex, exactly as today. `product_visibility_rules` off changes
-nothing here. Hard uninstall leaves the three `search:index_sync:*` keys (ids only); accepted.
+nothing here. Hard uninstall leaves the `search:index_sync:*` keys (ids only); accepted.
 
 **Durability (accepted risk).** The set is as durable as the Redis every BullMQ queue already
 depends on (PVR's apply jobs included). The events that mark it are in-process and post-commit, so
@@ -907,17 +928,23 @@ classification, for durability the in-process event cannot give anyway.
 
 - **Commit** (rule confirm → apply job returns, every membership committed and dispatched), 50 000
   products / 34 288 admissions, the T098 bench with the queued path: **asserted < 300 s** (FR-061 /
-  SC-005); **target ≤ 60 s** — **estimate**: ≈ 7 s writes (measured) + 34 288 × (one `ZADD` ≈ 0.1 –
-  0.3 ms + the throttled wake + `catalog`'s revalidation subscriber, not measured separately).
-  Dispatch per `sales_channels.membership_changed` **asserted ≤ 2 ms mean** (today 8.4 ms floor /
-  262 ms live), so a regression to a per-product Meilisearch wait fails the bench.
-- **Index catch-up** (apply returned → pending set empty, every task succeeded), live Meilisearch
-  1.11, 4 channels, 34 288 products: **target ≤ 4 min**, so confirm → storefront search current
-  stays inside FR-061's 5 minutes with the commit at ≤ 60 s. **Estimate**: 69 batches × (≈ 0.5 s
+  SC-005); **target ≤ 60 s** — **estimate**: ≈ 7 s writes (measured) + 34 288 × (`ZADD` + `SADD` ≈
+  0.1 – 0.3 ms + the throttled wake + `catalog`'s revalidation subscriber, **never timed alone**).
+  The dispatch per `sales_channels.membership_changed` is measured **per subscriber** by T114
+  (today 8.4 ms floor / 262 ms live, all subscribers together); T117 fixes a regression bound for
+  `search`'s subscriber from that measurement (expected ≤ 2 ms — an estimate until then), so a
+  return to a per-product Meilisearch wait fails the bench.
+- **Index catch-up** (apply returned → pending and in-flight sets empty, every task succeeded),
+  live Meilisearch 1.11, 4 channels, 34 288 products: **target ≤ 4 min**, so confirm → storefront
+  search current stays inside FR-061's 5 minutes with the commit at ≤ 60 s. **The bound the bench
+  asserts is the end-to-end one**: rule confirm → set empty **≤ 300 s** (T114, `PERF_MEILI=true`);
+  the two partial targets are recorded, not asserted, so a 60 s / 4 min split cannot pass at 9 min. **Estimate**: 69 batches × (≈ 0.5 s
   reads + 1 – 3 s for one 500-document task per channel) ≈ 1.7 – 4 min — unmeasured. If the
-  measurement misses: (a) pipeline — enqueue batch *k + 1*'s tasks before awaiting batch *k*'s
-  (safe: one drainer, per-index FIFO), (b) raise the batch to 1 000; if it still misses, the owner
-  wording fallback (FR-061 / SC-005, see the hand-off) applies rather than a silent miss.
+  measurement misses, in this order: (a) **channel-scoped writes** — keep each id's hinted channels
+  beside the mark (a membership change names one; any other event means "all") and write only
+  those, removing item 4's up-to-4× re-push; (b) pipeline — enqueue batch *k + 1*'s tasks before
+  awaiting batch *k*'s (safe: one drainer, per-index FIFO); (c) raise the batch to 1 000. If it still
+  misses, the owner wording fallback (plan.md Q-S1) applies rather than a silent miss.
 - **Steady state** (one product edit or admission): indexed ≤ 1 s wake + one batch; **target p95 ≤
   5 s**, worst case one 10 s tick when a wake is lost.
 
@@ -928,20 +955,25 @@ classification, for durability the in-process event cannot give anyway.
   archived, non-member ⇒ deleted; tasks awaited; `SearchIndexTaskFailed` carries the whole error);
   the pass over an in-memory store with a clock (dedupe; claim-before-read — a mark during a batch is
   re-synced by the next; put-back keeps the oldest score; back-off honoured; lease excludes a second
-  pass; bisect isolates one poison document and logs its full Meilisearch error; idle tick enters no
-  scope; announcement throttled to 30 s and sent on empty; inline mode syncs at once); every
+  pass, the heartbeat keeps it through a batch longer than its TTL, release by token; in-flight ids of
+  a dead pass re-queued by the next holder; bisect only for `invalid_request` and isolates one poison
+  document with its full Meilisearch error, an `internal` / `system` failure puts the batch back;
+  idle tick enters no scope; announcement names only membership-change channels, throttled to 30 s,
+  sent on empty, none for a stretch of product edits; inline mode syncs at once); every
   per-product subscription marks; `defaultLogger` logs the full error.
 - **[PG]** (Postgres, Redis, Meilisearch — `pnpm run dev:infra:test`):
   `backend/test/integration/search/index-sync-queue.test.ts` — queued mode through
-  `moduleOverrides`: a membership add is not in the index until a pass runs, then is; a remove is
+  `moduleOverrides`: a membership add (plain `addManyToChannel` on an ungoverned channel — the
+  governor token is private to `product_visibility_rules`) is not in the index until a pass runs, then is; a remove is
   deleted; `search` off ⇒ nothing marked, the worker's work gate refuses (off-state case); an
   unreachable engine ⇒ ids kept, error log carries the Meilisearch detail. The Redis store's
   `ZADD LT` / `ZPOPMIN` / lease semantics against the real Redis in the same file.
 - `catalog`: `product-page-revalidation.test.ts` — the new event drops the listings tag for a
   governed channel, not for an ungoverned one, and asks no port while `product_visibility_rules` is
   off.
-- Perf: the T098 bench on the queued path (commit and dispatch asserted) and, with a reachable
-  Meilisearch (`PERF_MEILI=true`), the catch-up timed by driving passes to empty.
+- Perf: the T098 bench on the queued path (commit asserted, dispatch measured per subscriber) and,
+  with a reachable Meilisearch (`PERF_MEILI=true`), confirm → empty asserted ≤ 300 s, the catch-up
+  timed by driving passes to empty.
 
 **Rejected.** (a) **One BullMQ job per product** (`jobId` = product id) — dedupes, but an OSS BullMQ
 processor takes one job at a time, so batched upserts would need BullMQ Pro groups (a paid

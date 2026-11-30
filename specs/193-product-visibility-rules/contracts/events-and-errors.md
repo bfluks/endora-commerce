@@ -35,15 +35,20 @@ rebuild, and coalesces rebuilds per currency. A lost event is caught by the drif
 
 Emitted by `search`'s `search.index_sync` drain (worker process, outside any event scope, so it
 dispatches at once) **at most once per 30 s while the pending set drains, and once when it becomes
-empty** — never per product. Ids and a count only (`audit-state.md` list 1).
+empty** — never per product, and only when a product membership change was among what it indexed.
+Ids and a count only (`audit-state.md` list 1).
 
 ```ts
 // packages/contracts/src/search.ts
 export const SearchIndexProductsSyncedEventSchema = z.object({
   eventId: z.string(),
   occurredAt: isoDateTimeSchema,
-  /** Every channel whose index received a document write or delete since the last announcement. */
-  channelIds: z.array(uuidSchema),
+  /**
+   * The channels named by the product `sales_channels.membership_changed` events whose products
+   * this stretch indexed — never every channel a document was written to (R-22 item 8). Non-empty:
+   * a stretch with no membership change announces nothing.
+   */
+  channelIds: z.array(uuidSchema).min(1),
   /** Products synced since the last announcement (documents written or deleted, any channel). */
   productCount: z.number().int().nonnegative(),
 });

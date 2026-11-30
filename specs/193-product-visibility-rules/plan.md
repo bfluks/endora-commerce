@@ -80,9 +80,9 @@ products × 3 currencies; targeted price change → admin flags ≤ **60 s** (p9
 catalogue-wide change or designation change → ≤ **150 s** per currency (the SC-005 bound of the
 price surface); governed-channel membership ≤ **5 min** (FR-061) — after R-22 split into the
 **commit** (rule confirm → memberships committed and dispatched: asserted < 300 s, target ≤ 60 s at
-34 288 admissions; dispatch ≤ 2 ms per membership event) and the **index catch-up** (→ pending set
-empty, live Meilisearch, 4 channels: target ≤ 4 min, so the storefront search follows inside the same
-5 minutes); restricted admin global search
+34 288 admissions; dispatch measured per subscriber, regression bound fixed by T117) and the **index
+catch-up** (→ pending set empty, live Meilisearch, 4 channels: target ≤ 4 min); **asserted end to
+end: rule confirm → index caught up ≤ 300 s** (T114); restricted admin global search
 stays under the constitution's product-search target (< 200 ms p95, *Performance & Scale Targets*).
 Scale: 50 000 products / 150 000 variants is inside the constitution's "hundreds of thousands of
 products including variants"; the rebuild bound grows linearly and is re-measured by T098.
@@ -301,13 +301,15 @@ No owner question of Phases 1 – 10 is open (H2 answered 2026-11-25); Phase 11'
 
 ### Open for the owner — Phase 11 (R-22, 2026-11-30)
 
-The design proceeds on the defaults below; T111 and T117 are the tasks an answer changes. spec.md
-is the product owner's: the wordings are proposals, not edits.
+**Q-S2 blocks Phase 11**: T108 – T111 are built on queueing every per-product index update, which
+goes beyond the owner's wording ("index updates caused by membership changes"); no Phase 11 build
+task starts before Q-S2 is answered. Q-S1, Q-S3 and Q-S4 proceed on the defaults below (T117 is
+where Q-S1 can change). spec.md is the product owner's: the wordings are proposals, not edits.
 
 | Id | Question | Default the plan takes | Changes |
 | --- | --- | --- | --- |
 | Q-S1 | FR-061 / SC-005 say "including the storefront search index within 5 minutes". After R-22 the membership commits first and the index catches up after. | Keep both as written; the plan holds them with commit ≤ 60 s + catch-up ≤ 4 min (T117 measures). Clarifying sentence proposed for FR-061: *"A change is applied when the governed channel's membership has committed; the storefront search index, search and type-ahead MUST reflect it within the same 5 minutes, measured from the change. A product leaving the channel MUST NOT be shown by search or type-ahead at any point after its membership change commits; only facet counts MAY include it until the index has caught up."* | If T117 misses 4 min after tuning: fallback wording, FR-061 *"… within 5 minutes; the storefront search index (search and type-ahead) MUST reflect a change of up to N products within M minutes of the membership change, …"* and SC-005 *"… on the storefront within 5 minutes and in its search index within M minutes …"* with N, M from the measurement |
-| Q-S2 | Scope: R-22 queues **every** per-product index update (product create / edit / archive / delete, category rename, organisation merge), not only rule-driven ones, so a new or edited product reaches storefront search after ≈ 1 – 11 s instead of before the save returns (issue #240's flow included). | Accepted as a consequence of "Queue index updates" (one writer; R-22 rejected f) | If refused: queue only `sales_channels.membership_changed` and accept that a product edited during a catch-up can keep a stale document until the next full reindex (≤ 10 min by default) |
+| Q-S2 (**blocking**) | Scope: R-22 queues **every** per-product index update (product create / edit / archive / delete, category rename, organisation merge), not only rule-driven ones, so a new or edited product reaches storefront search after ≈ 1 – 11 s instead of before the save returns (issue #240's flow included). | Recommended: accept (one writer; R-22 rejected f). Not assumed: Phase 11 waits for the answer | If refused: queue only `sales_channels.membership_changed` and accept that a product edited during a catch-up can keep a stale document until the next full reindex (≤ 10 min by default) |
 | Q-S3 | Residual during a catch-up: Meilisearch facet counts and the estimated total may include an evicted product (never its name, price or URL). | Accepted (FR-059 is about exposure; hydration and the Postgres count hold it) | If refused: a membership filter in the Meilisearch query (needs channel-membership fields in the document; a re-index of every channel) |
 | Q-S4 | Durability: the pending set lives in Redis; a Redis data loss with `search.reindex_interval_minutes = 0` leaves the index stale until the next change or a manual *Reindex products*. | Accepted risk, documented (T115) | A `search`-owned table (R-22 rejected alternative; slower dispatch) |
 

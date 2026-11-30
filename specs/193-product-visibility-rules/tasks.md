@@ -33,7 +33,8 @@ Abbreviations: `PVR/` = `packages/modules/product_visibility_rules/src/`, `CAT/`
   OQ-D A, OQ-E A, OQ-F A, OQ-G 1, OQ-H signed off, I-2 A, I-3 A, I-4 A, plus Q1 A (first
   channel status write after admission exempt), Q2 A (rule keeps the previous price
   evaluation during a designation rebuild), Q3 (admin reorder / clone-to-quote and checkout of a
-  converted quote also accept rule-excluded products), H2 A (only the channel-row status counts). No task of Phases 1 – 10 is pending an owner answer; Phase 11 proceeds on plan.md's Q-S1 – Q-S4 defaults (T111, T117 change if they are refused). The
+  converted quote also accept rule-excluded products), H2 A (only the channel-row status counts). No task of Phases 1 – 10 is pending an owner answer. **Phase 11 waits for plan.md's Q-S2** (scope of
+the queue); Q-S1, Q-S3, Q-S4 proceed on their defaults (T117 is where Q-S1 can change). The
   release of the order checks before spec 192 is **not** decided: the gate stands.
 - Threat model: `threat-model.md` (TM-1 – TM-16); mapping at the end of this file.
 
@@ -943,7 +944,9 @@ the targeted backend files of Phases 2 – 9b; full backend suite runs on `maste
 
 ## Phase 11a — `search` index-sync queue, backend (FR-061, SC-005, FR-059; research R-22; owner decision 2026-11-30 "Queue index updates")
 
-After T098, before T099 (the quickstart walk then sees the queued path). One stream; it owns
+After T098, before T099 (the quickstart walk then sees the queued path). **Starts only once the owner
+has answered plan.md Q-S2** (queue every per-product index update, or membership changes only — the
+latter drops the `product.*` / category / merge rows from T110 and T111 and keeps them inline). One stream; it owns
 `packages/modules/search/**`, `CON/search.ts` and `BT/integration/search/index-sync-queue.test.ts`
 (plan.md § *Parallel builders*). `SRCH/` = `packages/modules/search/src/backend/`.
 **[PG]** = needs the Postgres, Redis and Meilisearch services (`pnpm run dev:infra:test`); every
@@ -965,23 +968,29 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
 - [ ] T105 [P] **Owner `search`.** Failing unit tests `SRCH/services/search-index-sync.test.ts` over an
   in-memory pending store and a test clock (R-22 items 1 – 9): marking an id three times syncs it
   once; claim-before-read — an id re-marked while its batch is in flight is synced again by the next
-  batch with the newer state; batches of 500; on an unreachable engine / `SearchIndexTaskStillRunning`
-  the batch goes back with its **oldest** score and the back-off (2 s doubling to 60 s, cleared on
-  success) holds the next passes; a second concurrent pass without the lease does nothing; a refused
-  task is bisected to the one poison product, which is logged at `error` with the full Meilisearch
-  error and the batch's product ids and is not re-marked; `rethrowIfModuleDisabled` first in the
-  catch (ids put back); an idle pass enters no system scope; `search.index.products_synced` at most
-  once per 30 s and once on empty, with the union of channel ids; inline mode (no queue connection)
+  batch with the newer state; batches of 500, claimed into the in-flight set; on an unreachable engine
+  / `SearchIndexTaskStillRunning` / a task failure of type `internal`, `system` or `auth` the batch
+  goes back with its **oldest** score and the back-off (2 s doubling to 60 s, cleared on success)
+  holds the next passes, nothing bisected; a second concurrent pass without the lease does nothing;
+  the heartbeat keeps the lease through a batch longer than its 60 s TTL and release is by token; ids
+  left in-flight by a dead pass are re-queued first by the next holder; a refused document
+  (`type: 'invalid_request'`) is bisected to the one poison product, which is logged at `error` with
+  the full Meilisearch error and the batch's product ids and is not re-marked;
+  `rethrowIfModuleDisabled` first in the catch (ids put back); an idle pass enters no system scope;
+  `search.index.products_synced` names only channels recorded by membership-change marks, at most
+  once per 30 s and once on empty (channels popped before the pending count is read), nothing for a
+  stretch of product edits only; inline mode (no queue connection)
   calls `syncProducts([id])` at once and announces nothing; pass summary log fields
   (`drained`, `batches`, `poisoned`, `pending`, `oldestPendingAgeMs`, `durationMs`) and the `warn`
   above 4 min.
 - [ ] T106 [P] [PG] **Owner `search`.** Failing integration test
   `BT/integration/search/index-sync-queue.test.ts`, queued mode through
   `setupBackendServer({ moduleOverrides: { searchIndexSync: … } })` on the harness's `redis`, passes
-  driven with `runSearchIndexSyncPass`: a governed-token `addManyToChannel` of 3 products is **not**
+  driven with `runSearchIndexSyncPass`: a plain `addManyToChannel` of 3 products on an **ungoverned**
+  channel (the governor token is private to `product_visibility_rules`) is **not**
   in the channel index after the call, is after one pass; `removeManyFromChannel` deletes them; a
   product update re-indexes after a pass; the Redis store's `ZADD LT` / `ZPOPMIN` / lease expiry
-  against the real Redis; **off-state** (`module-activation.md`): `search` off ⇒ nothing marked,
+  and the claim script (pending → in-flight) against the real Redis; **off-state** (`module-activation.md`): `search` off ⇒ nothing marked,
   the worker's work gate refuses the job; Meilisearch unreachable (bad host) ⇒ ids kept, the error
   log carries the Meilisearch detail. Keys are namespaced per test file and deleted in `afterAll`;
   any BullMQ queue built is closed.
@@ -994,15 +1003,16 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
   for marking; `SearchIndexTaskFailed` keeps `meilisearchError` + `indexUid`; HTTP-level client
   errors keep their `cause`. T104 green; existing `search-indexer-*.test.ts` unchanged and green.
 - [ ] T109 **Owner `search`** (after T105, T107, T108). `SRCH/services/search-index-sync.ts`: the Redis
-  pending store (`search:index_sync:{pending,lease,retry_at}`), `createSearchIndexSync` (queued |
+  store (`search:index_sync:{pending,inflight,changed_channels,lease,retry_at}`; claim, put-back,
+  lease heartbeat and token release as Lua scripts), `createSearchIndexSync` (queued |
   inline, decided by `moduleQueueRedis`), the throttled wake (`jobId: 'search.index_sync.wake'`,
   `delay: 1 000`, `removeOnComplete`/`removeOnFail`), `runSearchIndexSyncPass` (lease, batches,
   put-back, back-off, bisect, announcement, logs with full error detail — never `err.message`
   alone). T105 green.
 - [ ] T110 **Owner `search`.** Failing unit tests: `SRCH/services/search-event-subscriber.test.ts` —
   every per-product handler (`product.created/updated/archived/deleted.v1`, product
-  `sales_channels.membership_changed`, `category.updated.v1` subtree) calls `mark`, a non-product
-  member type is ignored, `defaultLogger` logs the full error (name, message, stack,
+  `sales_channels.membership_changed`, `category.updated.v1` subtree) calls `mark`, the membership
+  handler with its `channelId` (recorded after the id), a non-product member type is ignored, `defaultLogger` logs the full error (name, message, stack,
   `meilisearchError`, `cause`); `SRCH/workers/search-index-sync-worker.test.ts` — built only when
   `searchRunWorkers && moduleQueueRedis`, attached through `ctx.worker` (`check:subscribe-seam`),
   `concurrency: 1`, scheduler `search.index_sync.tick` every 10 s, the job runs one pass inside
@@ -1041,11 +1051,14 @@ different model than the builder; `product-owner` checks R-22's consistency tabl
   `CAT/backend/index.ts` beside the `sales_channels.membership_changed` subscription. T112 green.
 - [ ] T114 [PG] **Owner `product_visibility_rules` (bench).** Extend
   `BT/perf/product_visibility_rules/admin-list-visibility.bench.ts`: the website-rule case runs the
-  **queued** path (`moduleOverrides: { searchIndexSync: … }`, closed in `afterAll`) and asserts
-  `rule_apply_ms < 300 000` and mean dispatch per `sales_channels.membership_changed` ≤ 2 ms; records
+  **queued** path (`moduleOverrides: { searchIndexSync: … }`, closed in `afterAll`), asserts
+  `rule_apply_ms < 300 000`, and records the dispatch of `sales_channels.membership_changed`
+  **per subscriber** (`search`, `catalog`'s revalidation — wrap each handler, not the bus) and
   `rule_pending_after_apply`; a new case under `PERF_MEILI=true` (live Meilisearch, 4 channels)
   drives `runSearchIndexSyncPass` to an empty set and records `index_catch_up_ms`,
-  `index_products_per_s`, failures (must be 0), asserting `index_catch_up_ms ≤ 240 000`.
+  `index_products_per_s`, documents written per channel, failures (must be 0), and **asserts rule
+  confirm → set empty ≤ 300 000 ms** (FR-061 end to end; the 60 s / 4 min split is recorded, not
+  asserted).
 - [ ] T115 [P] **Owner `search` + `product_visibility_rules` (docs).** Search module page en + pl
   (package-root `docs/`): how index updates are queued, the catch-up, the log lines and fields an
   operator reads (`oldestPendingAgeMs`, the `warn` above 4 min, poisoned documents and how to
@@ -1063,8 +1076,10 @@ different model than the builder; `product-owner` checks R-22's consistency tabl
 - [ ] T117 [PG] **Closing — re-run the T098 bench** (owner `product_visibility_rules`, builder
   `developer`; same machine notes as R-16): the whole file at 50 000 products, twice, plus the
   `PERF_MEILI=true` case once. Record in research R-16 (*T098 follow-up*) and R-22 (*Performance
-  targets*: measured replaces estimate) and `specs/pricing/read-paths-and-performance.md` §7. If
-  `index_catch_up_ms` > 240 s: apply R-22's tuning (pipelined batches, then 1 000 per batch), re-run;
+  targets*: measured replaces estimate) and `specs/pricing/read-paths-and-performance.md` §7. Fix the
+  bench's regression bound for `search`'s per-event dispatch from the measured mean (R-22 expects
+  ≤ 2 ms) and commit it with the numbers. If confirm → empty > 300 s: apply R-22's tuning ladder
+  (channel-scoped writes, then pipelined batches, then 1 000 per batch), re-run;
   if still over, stop and hand FR-061 / SC-005 to the product owner with the measured number (the
   fallback wording in the Phase 11 hand-off) — do not loosen the assertion.
 
