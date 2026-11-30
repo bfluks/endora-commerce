@@ -968,7 +968,7 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
   a refused task throws `SearchIndexTaskFailed` carrying the task's **whole** `error` object
   (`meilisearchError`: `message`, `code`, `type`, `link`) and `indexUid` (extend
   `search-indexer-task-wait.test.ts`).
-- [ ] T105 [P] **Owner `search`.** Failing unit tests `SRCH/services/search-index-sync.test.ts` over an
+- [x] T105 [P] **Owner `search`.** Failing unit tests `SRCH/services/search-index-sync.test.ts` over an
   in-memory pending store and a test clock (R-22 items 1 – 9): marking an id three times syncs it
   once; claim-before-read — an id re-marked while its batch is in flight is synced again by the next
   batch with the newer state; batches of 500, claimed into the in-flight set; on an unreachable engine
@@ -1010,7 +1010,7 @@ named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before
   `upsertProduct` / `deleteProduct` delegate to it; `reindexCategorySubtree` returns the subtree ids
   for marking; `SearchIndexTaskFailed` keeps `meilisearchError` + `indexUid`; HTTP-level client
   errors keep their `cause`. T104 green; existing `search-indexer-*.test.ts` unchanged and green.
-- [ ] T109 **Owner `search`** (after T105, T107, T108). `SRCH/services/search-index-sync.ts`: the Redis
+- [x] T109 **Owner `search`** (after T105, T107, T108). `SRCH/services/search-index-sync.ts`: the Redis
   store (`search:index_sync:{pending,inflight,changed_channels,lease,retry_at}`; claim, put-back,
   lease heartbeat and token release as Lua scripts), `createSearchIndexSync` (queued |
   inline, decided by `moduleQueueRedis`), the throttled wake (`jobId: 'search.index_sync.wake'`,

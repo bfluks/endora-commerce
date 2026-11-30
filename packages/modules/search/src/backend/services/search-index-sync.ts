@@ -1,0 +1,684 @@
+import { randomUUID } from 'node:crypto';
+import type { Redis } from 'ioredis';
+import type { SearchIndexProductsSyncedEvent } from '@endora-commerce/contracts';
+import { enterSystemScope, rethrowIfModuleDisabled, type PlatformLogger } from '@endora-commerce/platform/kernel';
+import { SYNC_BATCH_SIZE } from './search-indexer.js';
+import { describeSearchError, searchErrorFields } from './search-error-detail.js';
+
+/**
+ * The queued index updates of `search` (spec 193, research R-22; owner decision 2026-11-30
+ * "Queue index updates").
+ *
+ * **Every per-product index update marks, and one drain writes.** A product create, edit,
+ * archive or delete, a product membership change, a category's subtree and
+ * `searchReindexPort.reindexProducts` each add the product id to a Redis sorted set
+ * (`search:index_sync:pending`, score = first-mark time, `ZADD … LT` so a re-mark keeps the oldest
+ * time) and return. A drain pass claims up to 500 ids at a time into an in-flight set **before**
+ * reading Postgres, writes them through `SearchIndexer.syncProducts`, and removes them on success.
+ * A change committed while a batch is in flight re-marks the product, so a later batch writes the
+ * newer state; with one drainer at a time (the lease) and Meilisearch applying an index's tasks in
+ * enqueue order, the last state read is the last state written. Nothing in a document is taken
+ * from an event.
+ *
+ * **BullMQ is the clock, the set is the state** — the command outbox drain's shape
+ * (`platform/src/commands/outbox/{drain-worker,wake}.ts`): a job scheduler ticks every 10 s, and a
+ * mark enqueues one deduplicated wake (`../workers/search-index-sync-worker.ts`).
+ *
+ * **Without a queue connection, inline** — the shared test server and any composition that says it
+ * has no queue: a mark is an immediate `syncProducts`, which is the behaviour before R-22.
+ */
+
+export const SEARCH_INDEX_SYNC_QUEUE = 'search.index_sync';
+/** The one wake job id: a burst of marks costs one waiting job. */
+export const SEARCH_INDEX_SYNC_WAKE_JOB_ID = 'search.index_sync.wake';
+export const SEARCH_INDEX_SYNC_TICK_SCHEDULER_ID = 'search.index_sync.tick';
+export const SEARCH_INDEX_SYNC_TICK_EVERY_MS = 10_000;
+/** A wake waits this long, so a burst of marks lands in one pass. */
+export const SEARCH_INDEX_SYNC_WAKE_DELAY_MS = 1_000;
+/** At most one wake job added per this interval, per process. */
+export const SEARCH_INDEX_SYNC_WAKE_THROTTLE_MS = 1_000;
+export const SEARCH_INDEX_SYNC_BATCH_SIZE = SYNC_BATCH_SIZE;
+export const SEARCH_INDEX_SYNC_LEASE_TTL_MS = 60_000;
+export const SEARCH_INDEX_SYNC_HEARTBEAT_MS = 15_000;
+export const SEARCH_INDEX_SYNC_ANNOUNCE_EVERY_MS = 30_000;
+export const SEARCH_INDEX_SYNC_BACKOFF_FIRST_MS = 2_000;
+export const SEARCH_INDEX_SYNC_BACKOFF_MAX_MS = 60_000;
+/** The catch-up target (R-22 *Performance targets*): a lag above it is logged at `warn`. */
+export const SEARCH_INDEX_SYNC_LAG_WARN_MS = 4 * 60_000;
+export const SEARCH_INDEX_SYNC_KEY_PREFIX = 'search:index_sync:';
+export const SEARCH_INDEX_SYNC_SCOPE_REASON = 'search: index sync pass';
+
+/** A claimed or pending product id with its first-mark time. */
+export interface PendingEntry {
+  readonly id: string;
+  readonly score: number;
+}
+
+/** The back-off after an engine fault: the attempt count and the time before which no pass runs. */
+export interface SearchIndexSyncRetryState {
+  readonly attempt: number;
+  readonly notBefore: number;
+}
+
+/**
+ * The state of the queued index updates. Ids only — no tenant data, no document — so the keys may
+ * outlive a hard uninstall (accepted, R-22 *Module off*).
+ */
+export interface SearchIndexSyncStore {
+  /**
+   * Add the ids to pending with `at` as their first-mark time (a re-mark keeps the older time),
+   * **then** record `channelId` among the changed channels — the order the end-of-pass
+   * announcement relies on (R-22 item 8).
+   */
+  mark(productIds: readonly string[], at: number, channelId?: string): Promise<void>;
+  backlog(): Promise<{ pending: number; inflight: number }>;
+  oldestPendingAt(): Promise<number | null>;
+  acquireLease(token: string, ttlMs: number): Promise<boolean>;
+  /** Extend the lease only while `token` still holds it; `false` = lost. */
+  extendLease(token: string, ttlMs: number): Promise<boolean>;
+  /** Release only while `token` still holds it. */
+  releaseLease(token: string): Promise<void>;
+  /** Move every in-flight id back to pending with its own score; answers how many. */
+  requeueInflight(): Promise<number>;
+  /** Take up to `count` of the oldest pending ids into the in-flight set, scores kept. */
+  claim(count: number): Promise<PendingEntry[]>;
+  /** Drop the ids from the in-flight set: written, or poison. */
+  complete(productIds: readonly string[]): Promise<void>;
+  /** Move the entries from in-flight back to pending, keeping the older score. */
+  putBack(entries: readonly PendingEntry[]): Promise<void>;
+  retryState(): Promise<SearchIndexSyncRetryState | null>;
+  setRetryState(state: SearchIndexSyncRetryState): Promise<void>;
+  clearRetryState(): Promise<void>;
+  changedChannels(): Promise<string[]>;
+  popChangedChannels(): Promise<string[]>;
+  addChangedChannels(channelIds: readonly string[]): Promise<void>;
+}
+
+/** What a per-product index update does: mark, or (inline) write at once. */
+export interface SearchIndexSync {
+  readonly mode: 'queued' | 'inline';
+  /**
+   * The products to bring the index up to date for. `channelId` names the channel of a product
+   * membership change, recorded after the ids, for the post-sync announcement.
+   */
+  mark(productIds: readonly string[], options?: { readonly channelId?: string }): Promise<void>;
+  close(): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Marking: queued and inline
+// ---------------------------------------------------------------------------
+
+/** Ids per `ZADD`: a category subtree can name thousands. */
+const MARK_CHUNK = 1_000;
+
+export function createQueuedSearchIndexSync(input: {
+  readonly store: SearchIndexSyncStore;
+  /** Asks the drain to run soon; never rejects. Absent: the 10 s tick is the only clock. */
+  readonly wake?: () => void;
+  readonly close?: () => Promise<void>;
+  readonly now?: () => number;
+}): SearchIndexSync {
+  const now = input.now ?? Date.now;
+  return {
+    mode: 'queued',
+    async mark(productIds, options) {
+      if (productIds.length === 0) return;
+      const at = now();
+      for (let i = 0; i < productIds.length; i += MARK_CHUNK) {
+        const chunk = productIds.slice(i, i + MARK_CHUNK);
+        const last = i + MARK_CHUNK >= productIds.length;
+        // The channel goes with the last chunk, so it is recorded after every id it covers.
+        await input.store.mark(chunk, at, last ? options?.channelId : undefined);
+      }
+      input.wake?.();
+    },
+    async close() {
+      await input.close?.();
+    },
+  };
+}
+
+/**
+ * No queue connection: a mark is the write itself, in batches of {@link SEARCH_INDEX_SYNC_BATCH_SIZE}.
+ * A failure reaches the caller (the subscriber logs it, as before R-22), and nothing is announced:
+ * the index is current before the membership change returns.
+ */
+export function createInlineSearchIndexSync(input: {
+  readonly sync: (productIds: readonly string[]) => Promise<unknown>;
+}): SearchIndexSync {
+  return {
+    mode: 'inline',
+    async mark(productIds) {
+      const unique = [...new Set(productIds)];
+      for (let i = 0; i < unique.length; i += SEARCH_INDEX_SYNC_BATCH_SIZE) {
+        await input.sync(unique.slice(i, i + SEARCH_INDEX_SYNC_BATCH_SIZE));
+      }
+    },
+    async close() {
+      // Nothing to close.
+    },
+  };
+}
+
+/** The options a wake job is added with: one id, a short delay, the id free again when done. */
+export const SEARCH_INDEX_SYNC_WAKE_JOB_OPTIONS = {
+  jobId: SEARCH_INDEX_SYNC_WAKE_JOB_ID,
+  delay: SEARCH_INDEX_SYNC_WAKE_DELAY_MS,
+  removeOnComplete: true,
+  removeOnFail: true,
+} as const;
+
+/**
+ * A wake that adds at most one job per second per process and never rejects. A wake dropped
+ * because the job id is still active, throttled, or lost to a Redis error is harmless: the drain
+ * loops until the set is empty, and the 10 s tick is the backstop.
+ */
+export function createThrottledWake(input: {
+  readonly add: (name: string, data: Record<string, never>, options: typeof SEARCH_INDEX_SYNC_WAKE_JOB_OPTIONS) => Promise<unknown>;
+  readonly now?: () => number;
+  readonly log: Pick<PlatformLogger, 'warn'>;
+}): () => void {
+  const now = input.now ?? Date.now;
+  let lastAt = Number.NEGATIVE_INFINITY;
+  return () => {
+    const at = now();
+    if (at - lastAt < SEARCH_INDEX_SYNC_WAKE_THROTTLE_MS) return;
+    lastAt = at;
+    void input.add('wake', {}, SEARCH_INDEX_SYNC_WAKE_JOB_OPTIONS).catch((error: unknown) => {
+      input.log.warn(
+        { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, error: describeSearchError(error) },
+        'search: could not wake the index sync drain; the 10 s tick runs it',
+      );
+    });
+  };
+}
+
+/**
+ * The mode a composition gets: queued where it offers a queue connection, inline where it states
+ * it has none (`moduleQueueRedis` undefined — the shared test server).
+ */
+export function createSearchIndexSync(input: {
+  readonly moduleQueueRedis: Redis | undefined;
+  readonly sync: (productIds: readonly string[]) => Promise<unknown>;
+  readonly log: Pick<PlatformLogger, 'warn'>;
+  /** BullMQ's key prefix, left alone in production. */
+  readonly queuePrefix?: string;
+  readonly keyPrefix?: string;
+  /** Builds the producer queue the wake adds to; injected so this file holds no BullMQ value import. */
+  readonly openQueue: (redis: Redis, prefix: string | undefined) => {
+    add: (name: string, data: Record<string, never>, options: typeof SEARCH_INDEX_SYNC_WAKE_JOB_OPTIONS) => Promise<unknown>;
+    close: () => Promise<void>;
+  };
+}): SearchIndexSync {
+  const redis = input.moduleQueueRedis;
+  if (redis === undefined) return createInlineSearchIndexSync({ sync: input.sync });
+  let queue: ReturnType<typeof input.openQueue> | undefined;
+  return createQueuedSearchIndexSync({
+    store: createRedisSearchIndexSyncStore(redis, input.keyPrefix !== undefined ? { keyPrefix: input.keyPrefix } : {}),
+    wake: createThrottledWake({
+      // The producer queue is opened on the first wake, so a process that never marks opens nothing.
+      add: (name, data, options) => (queue ??= input.openQueue(redis, input.queuePrefix)).add(name, data, options),
+      log: input.log,
+    }),
+    close: async () => {
+      await queue?.close();
+      queue = undefined;
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The Redis store
+// ---------------------------------------------------------------------------
+
+/** Pending → in-flight, oldest first, scores kept (`KEYS`: pending, inflight; `ARGV`: count). */
+const CLAIM_SCRIPT = `
+local popped = redis.call('ZPOPMIN', KEYS[1], tonumber(ARGV[1]))
+for i = 1, #popped, 2 do
+  redis.call('ZADD', KEYS[2], popped[i + 1], popped[i])
+end
+return popped
+`;
+
+/** In-flight → pending for the named ids, the older score kept (`ARGV`: id, score, id, score, …). */
+const PUT_BACK_SCRIPT = `
+for i = 1, #ARGV, 2 do
+  redis.call('ZREM', KEYS[2], ARGV[i])
+  redis.call('ZADD', KEYS[1], 'LT', ARGV[i + 1], ARGV[i])
+end
+return #ARGV / 2
+`;
+
+/** Every in-flight id back to pending, the older score kept. */
+const REQUEUE_SCRIPT = `
+local all = redis.call('ZRANGE', KEYS[2], 0, -1, 'WITHSCORES')
+for i = 1, #all, 2 do
+  redis.call('ZADD', KEYS[1], 'LT', all[i + 1], all[i])
+end
+redis.call('DEL', KEYS[2])
+return #all / 2
+`;
+
+/** Extend the lease only while the token holds it. */
+const EXTEND_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return 0
+`;
+
+/** Release the lease only while the token holds it. */
+const RELEASE_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`;
+
+/** `SPOP` of every member, as one step. */
+const POP_ALL_SCRIPT = `
+local all = redis.call('SMEMBERS', KEYS[1])
+if #all > 0 then redis.call('DEL', KEYS[1]) end
+return all
+`;
+
+export function createRedisSearchIndexSyncStore(
+  redis: Redis,
+  options: { readonly keyPrefix?: string } = {},
+): SearchIndexSyncStore {
+  const prefix = options.keyPrefix ?? SEARCH_INDEX_SYNC_KEY_PREFIX;
+  const keys = {
+    pending: `${prefix}pending`,
+    inflight: `${prefix}inflight`,
+    changedChannels: `${prefix}changed_channels`,
+    lease: `${prefix}lease`,
+    retryAt: `${prefix}retry_at`,
+  };
+  const toEntries = (flat: unknown): PendingEntry[] => {
+    const list = flat as string[];
+    const entries: PendingEntry[] = [];
+    for (let i = 0; i < list.length; i += 2) entries.push({ id: list[i]!, score: Number(list[i + 1]) });
+    return entries;
+  };
+  return {
+    async mark(productIds, at, channelId) {
+      if (productIds.length === 0 && channelId === undefined) return;
+      const tx = redis.multi();
+      if (productIds.length > 0) {
+        const args: Array<string | number> = [];
+        for (const id of productIds) args.push(at, id);
+        tx.zadd(keys.pending, 'LT', ...args);
+      }
+      if (channelId !== undefined) tx.sadd(keys.changedChannels, channelId);
+      const results = await tx.exec();
+      for (const [error] of results ?? []) if (error) throw error;
+    },
+    async backlog() {
+      const [pending, inflight] = await Promise.all([redis.zcard(keys.pending), redis.zcard(keys.inflight)]);
+      return { pending, inflight };
+    },
+    async oldestPendingAt() {
+      const first = await redis.zrange(keys.pending, 0, 0, 'WITHSCORES');
+      return first.length < 2 ? null : Number(first[1]);
+    },
+    async acquireLease(token, ttlMs) {
+      return (await redis.set(keys.lease, token, 'PX', ttlMs, 'NX')) === 'OK';
+    },
+    async extendLease(token, ttlMs) {
+      return Number(await redis.eval(EXTEND_SCRIPT, 1, keys.lease, token, String(ttlMs))) === 1;
+    },
+    async releaseLease(token) {
+      await redis.eval(RELEASE_SCRIPT, 1, keys.lease, token);
+    },
+    async requeueInflight() {
+      return Number(await redis.eval(REQUEUE_SCRIPT, 2, keys.pending, keys.inflight));
+    },
+    async claim(count) {
+      return toEntries(await redis.eval(CLAIM_SCRIPT, 2, keys.pending, keys.inflight, String(count)));
+    },
+    async complete(productIds) {
+      if (productIds.length > 0) await redis.zrem(keys.inflight, ...productIds);
+    },
+    async putBack(entries) {
+      if (entries.length === 0) return;
+      const args: string[] = [];
+      for (const e of entries) args.push(e.id, String(e.score));
+      await redis.eval(PUT_BACK_SCRIPT, 2, keys.pending, keys.inflight, ...args);
+    },
+    async retryState() {
+      const raw = await redis.get(keys.retryAt);
+      if (raw === null) return null;
+      const parsed = JSON.parse(raw) as Partial<SearchIndexSyncRetryState>;
+      return typeof parsed.attempt === 'number' && typeof parsed.notBefore === 'number'
+        ? { attempt: parsed.attempt, notBefore: parsed.notBefore }
+        : null;
+    },
+    async setRetryState(state) {
+      // Kept past `notBefore` for the longest back-off, so the next failure still doubles it.
+      await redis.set(keys.retryAt, JSON.stringify(state), 'PX', SEARCH_INDEX_SYNC_BACKOFF_MAX_MS * 10);
+    },
+    async clearRetryState() {
+      await redis.del(keys.retryAt);
+    },
+    async changedChannels() {
+      return redis.smembers(keys.changedChannels);
+    },
+    async popChangedChannels() {
+      return (await redis.eval(POP_ALL_SCRIPT, 1, keys.changedChannels)) as string[];
+    },
+    async addChangedChannels(channelIds) {
+      if (channelIds.length > 0) await redis.sadd(keys.changedChannels, ...channelIds);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The drain pass
+// ---------------------------------------------------------------------------
+
+export interface SearchIndexSyncPassDeps {
+  readonly store: SearchIndexSyncStore;
+  /** `SearchIndexer.syncProducts` over a fresh EntityManager. */
+  readonly sync: (productIds: readonly string[]) => Promise<unknown>;
+  /** Dispatches `search.index.products_synced`. */
+  readonly emit: (event: SearchIndexProductsSyncedEvent) => void;
+  readonly log: PlatformLogger;
+  readonly now?: () => number;
+  /** The scope a pass with work runs in; the platform system scope unless a test supplies one. */
+  readonly enterScope?: <T>(reason: string, run: () => Promise<T>) => Promise<T>;
+  /** Runs `beat` every `everyMs` until the answered stop is called. */
+  readonly heartbeat?: (beat: () => void, everyMs: number) => () => void;
+  readonly newToken?: () => string;
+  readonly batchSize?: number;
+}
+
+export interface SearchIndexSyncPassResult {
+  /** `idle`: nothing to do; `backoff`: an engine fault is being waited out; `leased_elsewhere`: another pass drains. */
+  readonly status: 'idle' | 'backoff' | 'leased_elsewhere' | 'ran';
+  /** Ids settled by this pass: written, or set aside as poison. */
+  readonly drained: number;
+  readonly batches: number;
+  readonly poisoned: number;
+  /** Pending and in-flight ids left when the pass ended. */
+  readonly pending: number;
+  /** The age of the oldest id this pass claimed or left pending — the index's lag. */
+  readonly oldestPendingAgeMs: number;
+  readonly durationMs: number;
+  /** The channels announced. */
+  readonly channelIds: readonly string[];
+}
+
+const QUIET: Omit<SearchIndexSyncPassResult, 'status'> = {
+  drained: 0,
+  batches: 0,
+  poisoned: 0,
+  pending: 0,
+  oldestPendingAgeMs: 0,
+  durationMs: 0,
+  channelIds: [],
+};
+
+const defaultHeartbeat = (beat: () => void, everyMs: number): (() => void) => {
+  const timer = setInterval(beat, everyMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+};
+
+/**
+ * Whether Meilisearch refused a **document** rather than failing as an engine: a failed task of
+ * type `invalid_request` (e.g. `invalid_document_fields`, `invalid_document_id`), or several such.
+ * Only this bisects; any other failure — an `internal`, `system` or `auth` task failure, a refused
+ * HTTP request, an unreachable host, a wait that expired, a failed Postgres read — puts the batch
+ * back, so an engine fault can never discard batches as poison. Matched by `name`, never by class.
+ */
+function isDocumentRefusal(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'SearchIndexBatchFailed' && error instanceof AggregateError) {
+    return error.errors.length > 0 && error.errors.every((member: unknown) => isDocumentRefusal(member));
+  }
+  if (error.name !== 'SearchIndexTaskFailed') return false;
+  const type = (error as { meilisearchError?: { type?: unknown } | null }).meilisearchError?.type;
+  return type === 'invalid_request';
+}
+
+/**
+ * One drain pass — exported so a test drives it directly, as the command outbox's
+ * `runCommandOutboxDrainTick` is (R-22 item 6).
+ *
+ * An idle pass reads the backlog and stops, entering no system scope (issue #120's escape-hatch
+ * audit row). Then: the back-off of an engine fault, the lease (`SET NX PX` 60 s with a random
+ * token, a 15 s heartbeat extending it while the token holds it, released by token), the in-flight
+ * ids of a pass that died moved back first, batches of 500 claimed, written and removed, failures
+ * classified (R-22 item 7), and the post-sync announcement (item 8).
+ */
+export async function runSearchIndexSyncPass(deps: SearchIndexSyncPassDeps): Promise<SearchIndexSyncPassResult> {
+  const now = deps.now ?? Date.now;
+  const { store, log } = deps;
+  const started = now();
+
+  const backlog = await store.backlog();
+  if (backlog.pending + backlog.inflight === 0) return { status: 'idle', ...QUIET };
+  const retry = await store.retryState();
+  if (retry !== null && retry.notBefore > started) return { status: 'backoff', ...QUIET };
+
+  const token = (deps.newToken ?? randomUUID)();
+  if (!(await store.acquireLease(token, SEARCH_INDEX_SYNC_LEASE_TTL_MS))) {
+    return { status: 'leased_elsewhere', ...QUIET };
+  }
+  let leaseLost = false;
+  const stopHeartbeat = (deps.heartbeat ?? defaultHeartbeat)(() => {
+    store.extendLease(token, SEARCH_INDEX_SYNC_LEASE_TTL_MS).then(
+      (held) => {
+        if (!held) leaseLost = true;
+      },
+      (error: unknown) => {
+        log.warn(
+          { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, error: describeSearchError(error) },
+          'search: could not extend the index sync lease; the pass goes on and the next beat retries',
+        );
+      },
+    );
+  }, SEARCH_INDEX_SYNC_HEARTBEAT_MS);
+
+  const enter = deps.enterScope ?? (<T>(reason: string, run: () => Promise<T>): Promise<T> => enterSystemScope(reason, run));
+  try {
+    return await enter(SEARCH_INDEX_SYNC_SCOPE_REASON, () =>
+      drain(deps, { started, retry, isLeaseLost: () => leaseLost }),
+    );
+  } finally {
+    stopHeartbeat();
+    await store.releaseLease(token).catch((error: unknown) => {
+      log.warn(
+        { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, error: describeSearchError(error) },
+        'search: could not release the index sync lease; it expires on its TTL',
+      );
+    });
+  }
+}
+
+async function drain(
+  deps: SearchIndexSyncPassDeps,
+  pass: { started: number; retry: SearchIndexSyncRetryState | null; isLeaseLost: () => boolean },
+): Promise<SearchIndexSyncPassResult> {
+  const now = deps.now ?? Date.now;
+  const { store, log } = deps;
+  const batchSize = deps.batchSize ?? SEARCH_INDEX_SYNC_BATCH_SIZE;
+  let retry = pass.retry;
+  let drained = 0;
+  let batches = 0;
+  let poisoned = 0;
+  let oldestSeen = Number.POSITIVE_INFINITY;
+  let sinceAnnouncement = 0;
+  let lastAnnouncementAt = pass.started;
+  const announced = new Set<string>();
+
+  const announce = (channelIds: readonly string[]): void => {
+    if (channelIds.length === 0) return;
+    deps.emit({
+      eventId: randomUUID(),
+      occurredAt: new Date(now()).toISOString(),
+      channelIds: [...channelIds],
+      productCount: sinceAnnouncement,
+    });
+    for (const id of channelIds) announced.add(id);
+    sinceAnnouncement = 0;
+    lastAnnouncementAt = now();
+  };
+
+  // Only a holder has in-flight ids, so any found now belong to a pass that died.
+  const requeued = await store.requeueInflight();
+  if (requeued > 0) {
+    log.warn(
+      { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, requeued },
+      'search: re-queued product ids a previous index sync pass left in flight (deploy, crash or stalled job)',
+    );
+  }
+
+  while (!pass.isLeaseLost()) {
+    const entries = await store.claim(batchSize);
+    if (entries.length === 0) break;
+    batches += 1;
+    for (const e of entries) oldestSeen = Math.min(oldestSeen, e.score);
+
+    const outcome = await drainBatch(deps, entries, retry);
+    if (!outcome.ok) break;
+    if (retry !== null) {
+      await store.clearRetryState();
+      retry = null;
+    }
+    drained += entries.length;
+    poisoned += outcome.poisoned;
+    sinceAnnouncement += entries.length - outcome.poisoned;
+
+    if (now() - lastAnnouncementAt >= SEARCH_INDEX_SYNC_ANNOUNCE_EVERY_MS) {
+      // While draining: what the membership changes named so far, kept for the final announcement.
+      announce(await store.changedChannels());
+    }
+  }
+
+  // The channels are popped **before** the backlog is read: a mark writes its id before its
+  // channel, so a channel popped while its product is still pending is always seen with a
+  // non-empty backlog and put back, and one added after the pop waits for the next empty set.
+  const channels = await store.popChangedChannels();
+  const left = await store.backlog();
+  const pending = left.pending + left.inflight;
+  if (channels.length > 0) {
+    if (pending === 0) announce(channels);
+    else await store.addChangedChannels(channels);
+  }
+
+  const end = now();
+  const oldestPendingAt = await store.oldestPendingAt();
+  const oldest = Math.min(oldestSeen, oldestPendingAt ?? Number.POSITIVE_INFINITY);
+  const result: SearchIndexSyncPassResult = {
+    status: 'ran',
+    drained,
+    batches,
+    poisoned,
+    pending,
+    oldestPendingAgeMs: Number.isFinite(oldest) ? Math.max(0, end - oldest) : 0,
+    durationMs: end - pass.started,
+    channelIds: [...announced],
+  };
+  const { status: _status, ...summary } = result;
+  log.info({ module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, ...summary }, 'search: index sync pass finished');
+  if (result.oldestPendingAgeMs > SEARCH_INDEX_SYNC_LAG_WARN_MS) {
+    log.warn(
+      { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, ...summary },
+      'search: the index lags more than 4 minutes behind the catalogue',
+    );
+  }
+  return result;
+}
+
+/**
+ * One claimed batch: written (poison set aside), or put back on an engine fault with the back-off
+ * raised. `ModuleDisabledError` is re-thrown with the ids put back.
+ */
+async function drainBatch(
+  deps: SearchIndexSyncPassDeps,
+  entries: readonly PendingEntry[],
+  retry: SearchIndexSyncRetryState | null,
+): Promise<{ ok: true; poisoned: number } | { ok: false }> {
+  const now = deps.now ?? Date.now;
+  const { store, log } = deps;
+  const productIds = entries.map((e) => e.id);
+  let settled = false;
+  try {
+    const poison = await syncBisecting(deps, productIds, productIds);
+    await store.complete(productIds);
+    settled = true;
+    return { ok: true, poisoned: poison.length };
+  } catch (error) {
+    rethrowIfModuleDisabled(error);
+    await store.putBack(entries);
+    settled = true;
+    const attempt = (retry?.attempt ?? 0) + 1;
+    const delayMs = Math.min(SEARCH_INDEX_SYNC_BACKOFF_FIRST_MS * 2 ** (attempt - 1), SEARCH_INDEX_SYNC_BACKOFF_MAX_MS);
+    await store.setRetryState({ attempt, notBefore: now() + delayMs });
+    log.error(
+      {
+        module: 'search',
+        queue: SEARCH_INDEX_SYNC_QUEUE,
+        ...searchErrorFields(error),
+        productIds,
+        attempt,
+        retryInMs: delayMs,
+      },
+      'search: the index sync batch failed; its products stay pending and the drain backs off',
+    );
+    return { ok: false };
+  } finally {
+    // `ModuleDisabledError`, or a store write that failed: the ids go back. Should this fail
+    // too, they stay in flight and the next holder of the lease re-queues them.
+    if (!settled) await store.putBack(entries);
+  }
+}
+
+/**
+ * Write `productIds`; on a refused document, halve and retry down to single products. A single
+ * product still refused is poison: logged at `error` with the full Meilisearch error and the
+ * claimed batch's ids, and not re-marked — its next write marks it again and the periodic full
+ * reindex retries it. Any other failure propagates and the whole claimed batch goes back.
+ */
+async function syncBisecting(
+  deps: SearchIndexSyncPassDeps,
+  productIds: readonly string[],
+  batchProductIds: readonly string[],
+): Promise<string[]> {
+  try {
+    await deps.sync(productIds);
+    return [];
+  } catch (error) {
+    rethrowIfModuleDisabled(error);
+    if (!isDocumentRefusal(error)) throw error;
+    if (productIds.length === 1) {
+      deps.log.error(
+        {
+          module: 'search',
+          queue: SEARCH_INDEX_SYNC_QUEUE,
+          ...searchErrorFields(error),
+          productIds: [...productIds],
+          batchProductIds: [...batchProductIds],
+        },
+        'search: Meilisearch refused this product document; it is skipped until the product changes again or the index is rebuilt',
+      );
+      return [...productIds];
+    }
+    deps.log.warn(
+      {
+        module: 'search',
+        queue: SEARCH_INDEX_SYNC_QUEUE,
+        ...searchErrorFields(error),
+        productIds: [...productIds],
+      },
+      'search: Meilisearch refused a document of this batch; bisecting to find it',
+    );
+    const middle = Math.ceil(productIds.length / 2);
+    return [
+      ...(await syncBisecting(deps, productIds.slice(0, middle), batchProductIds)),
+      ...(await syncBisecting(deps, productIds.slice(middle), batchProductIds)),
+    ];
+  }
+}

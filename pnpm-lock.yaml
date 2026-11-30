@@ -4367,6 +4367,9 @@ importers:
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
+      ioredis:
+        specifier: ^5.10.1
+        version: 5.10.1
       meilisearch:
         specifier: ^0.57.0
         version: 0.57.0

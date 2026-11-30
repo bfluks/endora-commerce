@@ -1,0 +1,685 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ModuleDisabledError } from '@endora-commerce/platform/kernel';
+import type { SearchIndexProductsSyncedEvent } from '@endora-commerce/contracts';
+import {
+  SEARCH_INDEX_SYNC_QUEUE,
+  SEARCH_INDEX_SYNC_WAKE_JOB_ID,
+  createInlineSearchIndexSync,
+  createQueuedSearchIndexSync,
+  createThrottledWake,
+  runSearchIndexSyncPass,
+  type PendingEntry,
+  type SearchIndexSyncPassDeps,
+  type SearchIndexSyncStore,
+} from './search-index-sync.js';
+import { SearchIndexBatchFailed, SearchIndexTaskFailed, SearchIndexTaskStillRunning } from './search-indexer.js';
+
+/**
+ * The queued index updates (spec 193, research R-22 items 1 – 9) over an in-memory store and a
+ * test clock. The Redis store's own semantics (`ZADD … LT`, `ZPOPMIN`, the lease scripts) are
+ * proved against a real Redis in `backend/test/integration/search/index-sync-queue.test.ts`; this
+ * store mirrors them so the pass can be driven without one.
+ */
+
+class Clock {
+  constructor(public t = 1_000_000) {}
+  now = (): number => this.t;
+  advance(ms: number): void {
+    this.t += ms;
+  }
+}
+
+class MemoryStore implements SearchIndexSyncStore {
+  pending = new Map<string, number>();
+  inflight = new Map<string, number>();
+  channels = new Set<string>();
+  lease: { token: string; expiresAt: number } | null = null;
+  retry: { attempt: number; notBefore: number } | null = null;
+  /** Every store call, in order, for the ordering assertions. */
+  log: string[] = [];
+
+  constructor(private readonly clock: Clock) {}
+
+  async mark(productIds: readonly string[], at: number, channelId?: string): Promise<void> {
+    for (const id of productIds) {
+      const current = this.pending.get(id);
+      // `ZADD … LT`: a new member is added; an existing one keeps the lower (older) score.
+      if (current === undefined || at < current) this.pending.set(id, at);
+    }
+    this.log.push(`mark:${productIds.join(',')}`);
+    if (channelId !== undefined) {
+      this.channels.add(channelId);
+      this.log.push(`channel:${channelId}`);
+    }
+  }
+  async backlog() {
+    return { pending: this.pending.size, inflight: this.inflight.size };
+  }
+  async oldestPendingAt() {
+    return this.pending.size === 0 ? null : Math.min(...this.pending.values());
+  }
+  private leaseHeld(): boolean {
+    return this.lease !== null && this.lease.expiresAt > this.clock.now();
+  }
+  async acquireLease(token: string, ttlMs: number) {
+    if (this.leaseHeld()) return false;
+    this.lease = { token, expiresAt: this.clock.now() + ttlMs };
+    return true;
+  }
+  async extendLease(token: string, ttlMs: number) {
+    if (!this.leaseHeld() || this.lease!.token !== token) return false;
+    this.lease!.expiresAt = this.clock.now() + ttlMs;
+    return true;
+  }
+  async releaseLease(token: string) {
+    if (this.lease?.token === token) this.lease = null;
+  }
+  async requeueInflight() {
+    const n = this.inflight.size;
+    for (const [id, score] of this.inflight) {
+      const current = this.pending.get(id);
+      if (current === undefined || score < current) this.pending.set(id, score);
+    }
+    this.inflight.clear();
+    return n;
+  }
+  async claim(count: number): Promise<PendingEntry[]> {
+    const entries = [...this.pending.entries()]
+      .sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1))
+      .slice(0, count)
+      .map(([id, score]) => ({ id, score }));
+    for (const e of entries) {
+      this.pending.delete(e.id);
+      this.inflight.set(e.id, e.score);
+    }
+    this.log.push(`claim:${entries.length}`);
+    return entries;
+  }
+  async complete(ids: readonly string[]) {
+    for (const id of ids) this.inflight.delete(id);
+  }
+  async putBack(entries: readonly PendingEntry[]) {
+    for (const e of entries) {
+      this.inflight.delete(e.id);
+      const current = this.pending.get(e.id);
+      if (current === undefined || e.score < current) this.pending.set(e.id, e.score);
+    }
+  }
+  async retryState() {
+    return this.retry;
+  }
+  async setRetryState(state: { attempt: number; notBefore: number }) {
+    this.retry = state;
+  }
+  async clearRetryState() {
+    this.retry = null;
+  }
+  async changedChannels() {
+    return [...this.channels];
+  }
+  async popChangedChannels() {
+    const all = [...this.channels];
+    this.channels.clear();
+    this.log.push('pop-channels');
+    return all;
+  }
+  async addChangedChannels(channelIds: readonly string[]) {
+    for (const id of channelIds) this.channels.add(id);
+  }
+}
+
+interface LogLine {
+  level: 'info' | 'warn' | 'error';
+  obj: Record<string, unknown>;
+  msg: string;
+}
+
+function harness(
+  options: {
+    sync?: (ids: readonly string[]) => Promise<unknown>;
+    heartbeats?: Array<() => void>;
+  } = {},
+) {
+  const clock = new Clock();
+  const store = new MemoryStore(clock);
+  const synced: string[][] = [];
+  const events: SearchIndexProductsSyncedEvent[] = [];
+  const lines: LogLine[] = [];
+  const scopes: string[] = [];
+  const heartbeats = options.heartbeats ?? [];
+  const deps: SearchIndexSyncPassDeps = {
+    store,
+    sync: async (ids) => {
+      synced.push([...ids]);
+      return options.sync?.(ids);
+    },
+    emit: (event) => void events.push(event),
+    log: {
+      info: (obj, msg) => void lines.push({ level: 'info', obj: obj as Record<string, unknown>, msg }),
+      warn: (obj, msg) => void lines.push({ level: 'warn', obj: obj as Record<string, unknown>, msg }),
+      error: (obj, msg) => void lines.push({ level: 'error', obj: obj as Record<string, unknown>, msg }),
+    },
+    now: clock.now,
+    enterScope: async (reason, run) => {
+      scopes.push(reason);
+      return run();
+    },
+    heartbeat: (beat) => {
+      heartbeats.push(beat);
+      return () => {
+        const i = heartbeats.indexOf(beat);
+        if (i >= 0) heartbeats.splice(i, 1);
+      };
+    },
+  };
+  return { clock, store, synced, events, lines, scopes, deps, heartbeats };
+}
+
+const ids = (n: number, prefix = 'p'): string[] => Array.from({ length: n }, (_, i) => `${prefix}${String(i).padStart(4, '0')}`);
+
+const refused = (productId?: string) =>
+  new SearchIndexTaskFailed({
+    taskUid: 41,
+    what: 'document upsert into products_default',
+    status: 'failed',
+    meilisearchCode: 'invalid_document_fields',
+    detail: `refused ${productId ?? ''}`,
+    meilisearchError: {
+      message: `Document ${productId ?? ''} has an invalid field.`,
+      code: 'invalid_document_fields',
+      type: 'invalid_request',
+      link: 'https://docs.meilisearch.com/errors#invalid_document_fields',
+    },
+    indexUid: 'products_default',
+  });
+
+const engineFault = (type: 'internal' | 'system' | 'auth') =>
+  new SearchIndexTaskFailed({
+    taskUid: 42,
+    what: 'document upsert into products_default',
+    status: 'failed',
+    meilisearchCode: type === 'system' ? 'no_space_left_on_device' : `${type}_error`,
+    meilisearchError: { message: `engine said ${type}`, code: `${type}_error`, type, link: 'https://docs.meilisearch.com/errors' },
+    indexUid: 'products_default',
+  });
+
+const CH_1 = '3f9c2d4e-8b1a-4c2d-9e7f-1a2b3c4d5e61';
+const CH_2 = '3f9c2d4e-8b1a-4c2d-9e7f-1a2b3c4d5e62';
+
+describe('runSearchIndexSyncPass — dedupe and batches', () => {
+  it('a product marked three times is synced once', async () => {
+    const h = harness();
+    const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now });
+    await queued.mark(['p1']);
+    h.clock.advance(10);
+    await queued.mark(['p1']);
+    await queued.mark(['p1', 'p2']);
+    const result = await runSearchIndexSyncPass(h.deps);
+    expect(h.synced).toEqual([['p1', 'p2']]);
+    expect(result).toMatchObject({ status: 'ran', drained: 2, batches: 1, poisoned: 0, pending: 0 });
+  });
+
+  it('a re-mark keeps the oldest time', async () => {
+    const h = harness();
+    const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now });
+    await queued.mark(['p1']);
+    const first = h.clock.now();
+    h.clock.advance(5_000);
+    await queued.mark(['p1']);
+    expect(h.store.pending.get('p1')).toBe(first);
+  });
+
+  it('claims in batches of 500, moving each batch to the in-flight set before it is read', async () => {
+    let inflightWhileSyncing = -1;
+    let pendingWhileSyncing = -1;
+    const h = harness({
+      sync: async () => {
+        if (inflightWhileSyncing === -1) {
+          inflightWhileSyncing = h.store.inflight.size;
+          pendingWhileSyncing = h.store.pending.size;
+        }
+      },
+    });
+    await h.store.mark(ids(1_201), h.clock.now());
+    const result = await runSearchIndexSyncPass(h.deps);
+    expect(h.synced.map((b) => b.length)).toEqual([500, 500, 201]);
+    expect(inflightWhileSyncing).toBe(500);
+    expect(pendingWhileSyncing).toBe(701);
+    expect(h.store.inflight.size).toBe(0);
+    expect(result).toMatchObject({ drained: 1_201, batches: 3, pending: 0 });
+  });
+
+  it('claim before read — a product re-marked while its batch is in flight is synced again by the next batch', async () => {
+    const versions: string[] = [];
+    let state = 'v1';
+    const h = harness({
+      sync: async (batch) => {
+        versions.push(`${batch.join(',')}@${state}`);
+        if (versions.length === 1) {
+          // A write commits while the batch is being written: the product is re-marked.
+          state = 'v2';
+          await h.store.mark(['p1'], h.clock.now());
+        }
+      },
+    });
+    await h.store.mark(['p1'], h.clock.now());
+    await runSearchIndexSyncPass(h.deps);
+    expect(versions).toEqual(['p1@v1', 'p1@v2']);
+    expect(h.store.pending.size + h.store.inflight.size).toBe(0);
+  });
+});
+
+describe('runSearchIndexSyncPass — idle, back-off and the lease', () => {
+  it('an idle pass reads the backlog and enters no system scope', async () => {
+    const h = harness();
+    const result = await runSearchIndexSyncPass(h.deps);
+    expect(result.status).toBe('idle');
+    expect(h.scopes).toEqual([]);
+    expect(h.lines).toEqual([]);
+  });
+
+  it('a pass with work enters one system scope', async () => {
+    const h = harness();
+    await h.store.mark(['p1'], h.clock.now());
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.scopes).toEqual(['search: index sync pass']);
+  });
+
+  it('a second pass without the lease does nothing', async () => {
+    const h = harness();
+    await h.store.mark(['p1'], h.clock.now());
+    await h.store.acquireLease('someone-else', 60_000);
+    const result = await runSearchIndexSyncPass(h.deps);
+    expect(result.status).toBe('leased_elsewhere');
+    expect(h.synced).toEqual([]);
+    expect(h.store.pending.size).toBe(1);
+    expect(h.scopes).toEqual([]);
+  });
+
+  it('the heartbeat keeps the lease through a batch longer than its 60 s TTL; release is by token', async () => {
+    const heartbeats: Array<() => void> = [];
+    let secondPass: Awaited<ReturnType<typeof runSearchIndexSyncPass>> | undefined;
+    const h = harness({
+      heartbeats,
+      sync: async () => {
+        if (secondPass !== undefined) return;
+        // 45 s in, one beat; 30 s later the TTL of the first acquisition is long past.
+        h.clock.advance(45_000);
+        for (const beat of [...heartbeats]) beat();
+        await new Promise((resolve) => setImmediate(resolve));
+        h.clock.advance(30_000);
+        secondPass = await runSearchIndexSyncPass({ ...h.deps, enterScope: async (_r, run) => run() });
+      },
+    });
+    await h.store.mark(['p1', 'p2'], h.clock.now());
+    await runSearchIndexSyncPass(h.deps);
+    expect(secondPass?.status).toBe('leased_elsewhere');
+    // Released on the way out: the lease is free again.
+    expect(h.store.lease).toBeNull();
+  });
+
+  it('release does not drop a lease another holder took after ours expired', async () => {
+    const h = harness({
+      sync: async () => {
+        h.clock.advance(61_000);
+        h.store.lease = { token: 'other', expiresAt: h.clock.now() + 60_000 };
+      },
+    });
+    await h.store.mark(['p1'], h.clock.now());
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.store.lease?.token).toBe('other');
+  });
+
+  it('a pass that lost its lease stops claiming after the batch in hand', async () => {
+    const heartbeats: Array<() => void> = [];
+    const h = harness({
+      heartbeats,
+      sync: async () => {
+        h.store.lease = { token: 'thief', expiresAt: h.clock.now() + 60_000 };
+        for (const beat of [...heartbeats]) beat();
+        await new Promise((resolve) => setImmediate(resolve));
+      },
+    });
+    await h.store.mark(ids(700), h.clock.now());
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.synced).toHaveLength(1);
+    expect(h.store.pending.size).toBe(200);
+  });
+
+  it('ids left in flight by a pass that died are re-queued first by the next holder, with their scores', async () => {
+    const h = harness();
+    h.store.inflight.set('dead-1', 100);
+    h.store.inflight.set('dead-2', 200);
+    const result = await runSearchIndexSyncPass(h.deps);
+    expect(h.synced).toEqual([['dead-1', 'dead-2']]);
+    expect(result.drained).toBe(2);
+    expect(h.lines.some((l) => l.level === 'warn' && l.obj['requeued'] === 2)).toBe(true);
+  });
+});
+
+describe('runSearchIndexSyncPass — failures', () => {
+  it.each([
+    ['an unreachable engine', () => Object.assign(new Error('request to http://meili:7700 failed'), { name: 'MeilisearchRequestError', cause: new Error('connect ECONNREFUSED') })],
+    ['a task still running', () => new SearchIndexTaskStillRunning({ taskUid: 9, what: 'push', timeoutMs: 120_000 })],
+    ['an internal task failure', () => engineFault('internal')],
+    ['a system task failure (no space left)', () => engineFault('system')],
+    ['an auth task failure', () => engineFault('auth')],
+  ])('%s puts the batch back with its oldest score, backs off and bisects nothing', async (_label, fault) => {
+    const h = harness({
+      sync: async () => {
+        throw fault();
+      },
+    });
+    await h.store.mark(['p1', 'p2', 'p3'], 500);
+    await h.store.mark(['p1'], 900);
+    const result = await runSearchIndexSyncPass(h.deps);
+    expect(h.synced).toEqual([['p1', 'p2', 'p3']]);
+    expect(Object.fromEntries(h.store.pending)).toEqual({ p1: 500, p2: 500, p3: 500 });
+    expect(h.store.inflight.size).toBe(0);
+    expect(h.store.retry).toEqual({ attempt: 1, notBefore: h.clock.now() + 2_000 });
+    expect(result).toMatchObject({ status: 'ran', drained: 0, poisoned: 0, pending: 3 });
+    const error = h.lines.find((l) => l.level === 'error');
+    expect(error?.obj).toMatchObject({ module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, productIds: ['p1', 'p2', 'p3'], attempt: 1 });
+    expect(error?.obj['error']).toMatchObject({ name: fault().name, message: fault().message });
+  });
+
+  it('the failure log carries the whole Meilisearch error, the index, the task and the cause', async () => {
+    const h = harness({
+      sync: async () => {
+        throw engineFault('system');
+      },
+    });
+    await h.store.mark(['p1'], h.clock.now());
+    await runSearchIndexSyncPass(h.deps);
+    const error = h.lines.find((l) => l.level === 'error')!;
+    expect(error.obj).toMatchObject({
+      indexUid: 'products_default',
+      taskUid: 42,
+      meilisearchError: { message: 'engine said system', code: 'system_error', type: 'system', link: 'https://docs.meilisearch.com/errors' },
+    });
+    expect((error.obj['error'] as { stack?: string }).stack).toContain('SearchIndexTaskFailed');
+  });
+
+  it('an HTTP-level refusal keeps its cause, the response body', async () => {
+    const apiError = Object.assign(new Error('Invalid API key'), {
+      name: 'MeilisearchApiError',
+      cause: { message: 'The provided API key is invalid.', code: 'invalid_api_key', type: 'auth', link: 'https://docs.meilisearch.com/errors#invalid_api_key' },
+      response: { status: 403, statusText: 'Forbidden', url: 'http://meili:7700/indexes/products_default/documents' },
+    });
+    const h = harness({
+      sync: async () => {
+        throw apiError;
+      },
+    });
+    await h.store.mark(['p1'], h.clock.now());
+    await runSearchIndexSyncPass(h.deps);
+    const error = h.lines.find((l) => l.level === 'error')!;
+    expect(error.obj['cause']).toEqual(apiError.cause);
+    expect(error.obj['error']).toMatchObject({ cause: apiError.cause, response: { status: 403 } });
+    expect(h.store.pending.has('p1')).toBe(true);
+  });
+
+  it('the back-off holds the following passes, doubles to 60 s, and is cleared by the next success', async () => {
+    let fail = true;
+    const h = harness({
+      sync: async () => {
+        if (fail) throw engineFault('internal');
+      },
+    });
+    await h.store.mark(['p1'], h.clock.now());
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.store.retry?.attempt).toBe(1);
+
+    h.clock.advance(1_000);
+    expect((await runSearchIndexSyncPass(h.deps)).status).toBe('backoff');
+    expect(h.synced).toHaveLength(1);
+
+    const delays: number[] = [2_000];
+    for (let attempt = 2; attempt <= 7; attempt += 1) {
+      h.clock.advance(60_000);
+      await runSearchIndexSyncPass(h.deps);
+      delays.push(h.store.retry!.notBefore - h.clock.now());
+    }
+    expect(delays).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]);
+
+    fail = false;
+    h.clock.advance(60_000);
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.store.retry).toBeNull();
+    expect(h.store.pending.size).toBe(0);
+  });
+
+  it('a refused document (invalid_request) is bisected to the one poison product, logged in full and not re-marked', async () => {
+    const h = harness({
+      sync: async (batch) => {
+        if (batch.includes('p0005')) throw refused(batch.length === 1 ? 'p0005' : undefined);
+      },
+    });
+    await h.store.mark(ids(8), h.clock.now());
+    const result = await runSearchIndexSyncPass(h.deps);
+
+    expect(result).toMatchObject({ drained: 8, poisoned: 1, pending: 0 });
+    expect(h.store.pending.size + h.store.inflight.size).toBe(0);
+    // Every product but the poison one reached a successful sync.
+    const succeeded = h.synced.filter((b) => !b.includes('p0005')).flat();
+    expect(succeeded.sort()).toEqual(ids(8).filter((id) => id !== 'p0005'));
+    const poison = h.lines.find((l) => l.level === 'error' && (l.obj['productIds'] as string[] | undefined)?.length === 1);
+    expect(poison?.obj).toMatchObject({
+      productIds: ['p0005'],
+      batchProductIds: ids(8),
+      indexUid: 'products_default',
+      meilisearchError: { code: 'invalid_document_fields', type: 'invalid_request', link: 'https://docs.meilisearch.com/errors#invalid_document_fields' },
+    });
+    expect(h.store.retry).toBeNull();
+  });
+
+  it('a batch whose several tasks were all refused documents bisects; one engine fault among them does not', async () => {
+    const h = harness({
+      sync: async (batch) => {
+        if (batch.length > 1) throw new SearchIndexBatchFailed([refused(), engineFault('internal')], 'a sync');
+      },
+    });
+    await h.store.mark(['a', 'b'], h.clock.now());
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.synced).toEqual([['a', 'b']]);
+    expect(h.store.pending.size).toBe(2);
+    expect(h.store.retry?.attempt).toBe(1);
+  });
+
+  it('ModuleDisabledError is re-thrown and the ids go back', async () => {
+    const h = harness({
+      sync: async () => {
+        throw new ModuleDisabledError('catalog');
+      },
+    });
+    await h.store.mark(['p1', 'p2'], 700);
+    await expect(runSearchIndexSyncPass(h.deps)).rejects.toBeInstanceOf(ModuleDisabledError);
+    expect(Object.fromEntries(h.store.pending)).toEqual({ p1: 700, p2: 700 });
+    expect(h.store.inflight.size).toBe(0);
+    expect(h.store.lease).toBeNull();
+  });
+});
+
+describe('runSearchIndexSyncPass — search.index.products_synced', () => {
+  it('announces only the channels a membership change named, once the set is empty', async () => {
+    const h = harness();
+    const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now });
+    await queued.mark(['p1'], { channelId: CH_1 });
+    await queued.mark(['p2']);
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.events).toHaveLength(1);
+    expect(h.events[0]).toMatchObject({ channelIds: [CH_1], productCount: 2 });
+    expect(typeof h.events[0]!.eventId).toBe('string');
+    expect(new Date(h.events[0]!.occurredAt).getTime()).toBe(h.clock.now());
+    expect(h.store.channels.size).toBe(0);
+  });
+
+  it('records the channel after the product id', async () => {
+    const h = harness();
+    const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now });
+    await queued.mark(['p1'], { channelId: CH_1 });
+    expect(h.store.log).toEqual(['mark:p1', `channel:${CH_1}`]);
+  });
+
+  it('a stretch of product edits only announces nothing', async () => {
+    const h = harness();
+    const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now });
+    await queued.mark(['p1']);
+    await queued.mark(['p2', 'p3']);
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.events).toEqual([]);
+  });
+
+  it('pops the channels before reading the pending count: a channel whose product is still pending is kept', async () => {
+    // The pass ends on an engine fault: products remain, so the channel must not be announced.
+    const h = harness({
+      sync: async () => {
+        throw engineFault('internal');
+      },
+    });
+    await h.store.mark(['p1'], h.clock.now(), CH_1);
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.events).toEqual([]);
+    expect([...h.store.channels]).toEqual([CH_1]);
+    const popAt = h.store.log.indexOf('pop-channels');
+    expect(popAt).toBeGreaterThan(-1);
+  });
+
+  it('announces the current channels at most once per 30 s while draining, without clearing them', async () => {
+    const h = harness({
+      sync: async () => {
+        h.clock.advance(12_000);
+      },
+    });
+    await h.store.mark(ids(2_000), h.clock.now(), CH_1);
+    await h.store.mark(['x'], h.clock.now(), CH_2);
+    await runSearchIndexSyncPass(h.deps);
+    // Five batches of 12 s: one announcement during the drain (at 36 s), one on empty.
+    expect(h.events.map((e) => [...e.channelIds].sort())).toEqual([
+      [CH_1, CH_2].sort(),
+      [CH_1, CH_2].sort(),
+    ]);
+    expect(h.events[0]!.productCount).toBe(1_500);
+    expect(h.events[1]!.productCount).toBe(501);
+  });
+});
+
+describe('runSearchIndexSyncPass — the pass summary', () => {
+  it('logs drained, batches, poisoned, pending, oldestPendingAgeMs, durationMs and the channels', async () => {
+    const h = harness({
+      sync: async () => {
+        h.clock.advance(250);
+      },
+    });
+    await h.store.mark(['p1', 'p2'], h.clock.now() - 3_000, CH_1);
+    await runSearchIndexSyncPass(h.deps);
+    const summary = h.lines.find((l) => l.level === 'info' && 'drained' in l.obj)!;
+    expect(summary.obj).toMatchObject({
+      module: 'search',
+      queue: SEARCH_INDEX_SYNC_QUEUE,
+      drained: 2,
+      batches: 1,
+      poisoned: 0,
+      pending: 0,
+      oldestPendingAgeMs: 3_250,
+      durationMs: 250,
+      channelIds: [CH_1],
+    });
+  });
+
+  it('warns when the oldest pending product is older than 4 minutes', async () => {
+    const h = harness();
+    await h.store.mark(['p1'], h.clock.now() - 241_000);
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.lines.some((l) => l.level === 'warn' && (l.obj['oldestPendingAgeMs'] as number) >= 241_000)).toBe(true);
+  });
+
+  it('does not warn for a lag under 4 minutes', async () => {
+    const h = harness();
+    await h.store.mark(['p1'], h.clock.now() - 1_000);
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.lines.filter((l) => l.level === 'warn')).toEqual([]);
+  });
+});
+
+describe('createInlineSearchIndexSync — no queue connection', () => {
+  it('syncs the marked products at once, in batches of 500, and announces nothing', async () => {
+    const calls: string[][] = [];
+    const inline = createInlineSearchIndexSync({ sync: async (batch) => void calls.push([...batch]) });
+    expect(inline.mode).toBe('inline');
+    await inline.mark(['p1'], { channelId: CH_1 });
+    await inline.mark(ids(1_100));
+    expect(calls.map((b) => b.length)).toEqual([1, 500, 500, 100]);
+    expect(calls[0]).toEqual(['p1']);
+  });
+
+  it('lets a sync failure reach the caller, which logs it', async () => {
+    const inline = createInlineSearchIndexSync({
+      sync: async () => {
+        throw engineFault('internal');
+      },
+    });
+    await expect(inline.mark(['p1'])).rejects.toBeInstanceOf(SearchIndexTaskFailed);
+  });
+});
+
+describe('createQueuedSearchIndexSync and the wake', () => {
+  it('marks and then wakes the drain', async () => {
+    const clock = new Clock();
+    const store = new MemoryStore(clock);
+    const wake = vi.fn();
+    const queued = createQueuedSearchIndexSync({ store, now: clock.now, wake });
+    expect(queued.mode).toBe('queued');
+    await queued.mark(['p1']);
+    expect(store.pending.has('p1')).toBe(true);
+    expect(wake).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks nothing for an empty list', async () => {
+    const clock = new Clock();
+    const store = new MemoryStore(clock);
+    const wake = vi.fn();
+    await createQueuedSearchIndexSync({ store, now: clock.now, wake }).mark([]);
+    expect(store.log).toEqual([]);
+    expect(wake).not.toHaveBeenCalled();
+  });
+
+  it('a wake is one deduplicated delayed job, added at most once per second per process', async () => {
+    const clock = new Clock();
+    const added: Array<{ name: string; options: unknown }> = [];
+    const wake = createThrottledWake({
+      add: async (name, _data, options) => void added.push({ name, options }),
+      now: clock.now,
+      log: { warn: vi.fn() },
+    });
+    wake();
+    wake();
+    clock.advance(999);
+    wake();
+    clock.advance(1);
+    wake();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(added).toHaveLength(2);
+    expect(added[0]!.options).toEqual({
+      jobId: SEARCH_INDEX_SYNC_WAKE_JOB_ID,
+      delay: 1_000,
+      removeOnComplete: true,
+      removeOnFail: true,
+    });
+  });
+
+  it('a failed wake never rejects and is logged with its full error; the tick is the backstop', async () => {
+    const warn = vi.fn();
+    const wake = createThrottledWake({
+      add: async () => {
+        throw Object.assign(new Error('Connection is closed.'), { code: 'ECONNRESET' });
+      },
+      now: () => 0,
+      log: { warn },
+    });
+    expect(() => wake()).not.toThrow();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toMatchObject({ error: { message: 'Connection is closed.', code: 'ECONNRESET' } });
+  });
+});
