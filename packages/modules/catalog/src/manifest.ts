@@ -718,7 +718,9 @@ export const manifest = defineModuleManifest({
     { code: 'PRODUCT_NOT_FOUND' },
     { code: 'PRODUCT_NOT_IN_COMPARISON' },
     // Spec 193 (FR-059) — a bulk edit refusing to switch on a product on a governed sales channel.
-    { code: 'PRODUCT_REACTIVATION_GOVERNED' },
+    // Raised with `{ channelId, rule }` (`governedMemberChannel`) as `details`, which carries no
+    // `code`, so no raise selects a token: the base sentence (with `{rule}`) is the one read.
+    { code: 'PRODUCT_REACTIVATION_GOVERNED', tokens: [] },
     { code: 'PRODUCT_SAVED_VIEW_NAME_TAKEN' },
     // Issue #624 (#86) — a variant for a product that is not configurable is
     // refused under this code, its token choosing the sentence.

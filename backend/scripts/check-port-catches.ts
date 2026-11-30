@@ -589,6 +589,20 @@ export const PORT_CATCHES_TO_DRAIN: Readonly<Record<string, string>> = {
     "re-throws `ModuleDisabledError`, so the `admin_notifications` gate statically escapes to " +
     "this `catch`. It cannot arrive (`presenceAwareRecorder` answers absence first), and " +
     'FR-093 requires the job not to fail here. Retires with the `notifyExhausted` entry.',
+  'packages/modules/catalog/src/backend/services/product-page-revalidation.ts:governedChannelIds':
+    'AFTER THE FACT, and the presence answer is decided before the port is asked (spec 193, ' +
+    'FR-059/FR-061/FR-073). `governedChannelIds` is the closure `governedChannelIdsSource` ' +
+    "returns, and it asks `effectiveState.isPresent('product_visibility_rules')` before it " +
+    'reaches `productRuleGovernancePort` (`catalog` declares it `degrades-without`) — a probe ' +
+    'held in a deps closure that this analysis cannot read. What is left for `#touchesGoverned` ' +
+    "to absorb is a switch-off racing that probe, or an ordinary failure of the read; both are " +
+    'logged with the error and answer \'governed\', which drops the listing tags once more than ' +
+    'needed and never keeps a governed channel\'s old set. Re-throwing would be worse, not ' +
+    'stricter: the call runs in a debounced, timer-driven batch after the announcing write ' +
+    'committed, so a re-throw is an unhandled rejection rather than an answer to anybody ' +
+    '(D-62/D-67) and it would also drop the product-page tags of the whole batch. Retires when ' +
+    'the analysis reads a presence probe ahead of a reach, or when the source answers "not ' +
+    'present" in its return type.',
 };
 
 async function main(): Promise<void> {
