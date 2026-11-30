@@ -72,6 +72,8 @@ const state = vi.hoisted(() => ({
   /** Swapped in for the overview once a write has gone through. */
   after: null as unknown,
   failChannels: false,
+  /** The sales-channel read answers `403`: an operator without `sales_channels:read`. */
+  denyChannels: false,
   /** The shop's base currency, as `GET /api/v1/i18n/config` answers it; `null` ⇒ the read fails. */
   baseCurrency: 'PLN' as string | null,
 }));
@@ -119,6 +121,7 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
         }
         if (url.includes('/api/v1/admin/sales-channels')) {
           if (state.failChannels) throw new actual.ApiError(500, { error: { code: 'INTERNAL', message: 'Down.' } } as never);
+          if (state.denyChannels) throw new actual.ApiError(403, { error: { code: 'FORBIDDEN', message: 'Forbidden.' } } as never);
           return {
             items: [
               { id: CHANNEL_X, code: 'x', name: { 'en-US': 'Channel X' }, active: true },
@@ -175,6 +178,7 @@ describe('ConfigurationPage (T071)', () => {
     state.gate = null;
     state.after = null;
     state.failChannels = false;
+    state.denyChannels = false;
     state.baseCurrency = 'PLN';
   });
   afterEach(() => {
@@ -682,6 +686,23 @@ describe('ConfigurationPage (T071)', () => {
       render();
       await screen.findByRole('region', { name: k('config.roles.title') });
       expect(await screen.findAllByText(k('config.error.channels'))).toHaveLength(1);
+    });
+
+    it('says once that channel names are hidden from an operator who may not read sales channels, and offers no channel choice', async () => {
+      state.denyChannels = true;
+      render();
+      const section = await screen.findByRole('region', { name: k('config.designations.title') });
+      expect(await screen.findAllByText(k('config.channelsDenied'))).toHaveLength(1);
+      expect(screen.queryByText(k('config.error.channels'))).toBeNull();
+      const eur = within(section).getByText('EUR').closest('[data-currency-row]') as HTMLElement;
+      expect(within(eur).getByText(k('config.channelHidden'))).toBeInTheDocument();
+      expect(within(eur).queryByText(k('config.unknownChannel'))).toBeNull();
+      expect(document.body.textContent).not.toContain(CHANNEL_X);
+      fireEvent.click(within(eur).getByRole('button', { name: k('config.designations.changeFor') }));
+      const dialog = await screen.findByRole('dialog');
+      const channel = within(dialog).getByLabelText(k('config.designations.field.channel'), { exact: false });
+      expect(channel).toBeDisabled();
+      expect(within(dialog).getByText(k('config.channelChoiceDenied'))).toBeInTheDocument();
     });
   });
 

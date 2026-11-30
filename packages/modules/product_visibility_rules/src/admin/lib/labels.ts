@@ -124,6 +124,14 @@ export function localized(texts: Record<string, string> | null | undefined, lang
   );
 }
 
+/**
+ * The key naming a channel whose row is not at hand: "name hidden" for an operator who may not read
+ * sales channels (`denied`), else "unknown channel". Never the channel's id.
+ */
+export function missingChannelKey(denied: boolean): 'config.channelHidden' | 'config.unknownChannel' {
+  return denied ? 'config.channelHidden' : 'config.unknownChannel';
+}
+
 /** A sales channel's name in the operator's language, else English, else its code. */
 export function channelName(
   channel: { code: string; name: Record<string, string> } | undefined,

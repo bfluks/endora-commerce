@@ -4,7 +4,7 @@ import { ModalDialog } from '@endora-commerce/admin-kit/components';
 import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
 import { Button, FormField, Select } from '@endora-commerce/admin-kit/ui';
 import { productVisibilityClient } from '../api.js';
-import { channelName, INERT_CLASS } from '../lib/labels.js';
+import { channelName, INERT_CLASS, missingChannelKey } from '../lib/labels.js';
 import type { SalesChannelRow } from '../lib/use-overview.js';
 import { usePreviewFlow } from '../lib/use-preview-flow.js';
 import { PreviewPanel } from './PreviewPanel.js';
@@ -14,6 +14,8 @@ export interface AttachDialogProps {
   readonly channels: readonly SalesChannelRow[];
   /** The channel list has loaded (it did not fail and is not in flight). */
   readonly channelsReady: boolean;
+  /** The operator may not read sales channels: none can be chosen, and the field says why. */
+  readonly channelsDenied?: boolean;
   /** Channels that already have a rule — never offered (FR-051). */
   readonly governed: ReadonlySet<string>;
   readonly pollIntervalMs: number;
@@ -30,7 +32,7 @@ export interface AttachDialogProps {
  * Changing the rule or the channel discards the preview, which belonged to the old choice. A
  * stale or expired preview offers a new one rather than a dead end (Peak-End).
  */
-export function AttachDialog({ rules, channels, channelsReady, governed, pollIntervalMs, slowAfterMs, onClose, onApplied }: AttachDialogProps): ReactNode {
+export function AttachDialog({ rules, channels, channelsReady, channelsDenied = false, governed, pollIntervalMs, slowAfterMs, onClose, onApplied }: AttachDialogProps): ReactNode {
   const t = useTranslation('product_visibility_rules');
   const { language } = useTranslationContext();
   const [ruleId, setRuleId] = useState('');
@@ -39,7 +41,7 @@ export function AttachDialog({ rules, channels, channelsReady, governed, pollInt
   const [errors, setErrors] = useState<{ rule?: string; channel?: string }>({});
 
   const offered = channels.filter((c) => !governed.has(c.id));
-  const nameOf = (id: string): string => channelName(channels.find((c) => c.id === id), language, t('config.unknownChannel'));
+  const nameOf = (id: string): string => channelName(channels.find((c) => c.id === id), language, t(missingChannelKey(channelsDenied)));
 
   const startPreview = async (): Promise<void> => {
     if (flow.busy) return;
@@ -121,11 +123,14 @@ export function AttachDialog({ rules, channels, channelsReady, governed, pollInt
         <FormField
           label={t('rules.attach.field.channel')}
           error={errors.channel}
-          hint={channelsReady && offered.length === 0 ? t('rules.attach.allGoverned') : undefined}
+          hint={
+            channelsDenied ? t('config.channelChoiceDenied') : channelsReady && offered.length === 0 ? t('rules.attach.allGoverned') : undefined
+          }
           required
         >
           <Select
             value={channelId}
+            disabled={channelsDenied || undefined}
             aria-disabled={applying || undefined}
             className={INERT_CLASS}
             onChange={(e): void => {

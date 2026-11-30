@@ -5,7 +5,7 @@ import { ListToolbarSearch, ModalDialog, useConfirmDialog } from '@endora-commer
 import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
 import { Alert, AlertDescription, Badge, Button, EditorSection, FormField, Select } from '@endora-commerce/admin-kit/ui';
 import { productVisibilityClient } from '../api.js';
-import { channelName, designationReasonLabels, refusalMessage } from '../lib/labels.js';
+import { channelName, designationReasonLabels, missingChannelKey, refusalMessage } from '../lib/labels.js';
 import { useBaseCurrency, type SalesChannelRow } from '../lib/use-overview.js';
 
 
@@ -15,6 +15,8 @@ type BookOption = ProductVisibilityDesignationOptionsResponse['items'][number];
 export interface DesignationsSectionProps {
   readonly overview: ProductVisibilityOverviewResponse;
   readonly channels: readonly SalesChannelRow[];
+  /** The operator may not read sales channels: names read "name hidden", and no channel can be chosen. */
+  readonly channelsDenied?: boolean;
   readonly writable: boolean;
   readonly onChanged: () => Promise<unknown>;
   readonly onStatus: (message: string, tone: 'success' | 'error') => void;
@@ -25,7 +27,7 @@ export interface DesignationsSectionProps {
  * A currency with no designation uses its base book. A designated book that is not in force is
  * flagged with its reason; a currency whose prices are being rebuilt says so (OQ-A, US2-15).
  */
-export function DesignationsSection({ overview, channels, writable, onChanged, onStatus }: DesignationsSectionProps): ReactNode {
+export function DesignationsSection({ overview, channels, channelsDenied = false, writable, onChanged, onStatus }: DesignationsSectionProps): ReactNode {
   const t = useTranslation('product_visibility_rules');
   const { confirm, confirmDialog } = useConfirmDialog();
   const [editing, setEditing] = useState<Currency | null>(null);
@@ -76,6 +78,7 @@ export function DesignationsSection({ overview, channels, writable, onChanged, o
       currency={currency}
       bookName={currency.designation ? bookNames.get(currency.designation.priceListId) : undefined}
       channels={channels}
+      channelsDenied={channelsDenied}
       writable={writable}
       onEdit={(): void => setEditing(currency)}
       onClear={(): void => void clear(currency)}
@@ -122,6 +125,7 @@ export function DesignationsSection({ overview, channels, writable, onChanged, o
         <DesignationDialog
           currency={editing}
           channels={channels}
+          channelsDenied={channelsDenied}
           onClose={(): void => setEditing(null)}
           onSaved={async (): Promise<void> => {
             setEditing(null);
@@ -147,13 +151,14 @@ interface CurrencyRowProps {
   readonly currency: Currency;
   readonly bookName: string | undefined;
   readonly channels: readonly SalesChannelRow[];
+  readonly channelsDenied: boolean;
   readonly writable: boolean;
   readonly onEdit: () => void;
   readonly onClear: () => void;
 }
 
 /** One currency: its book and channel (or the base book), its status, and the two actions. */
-function CurrencyRow({ currency, bookName, channels, writable, onEdit, onClear }: CurrencyRowProps): ReactNode {
+function CurrencyRow({ currency, bookName, channels, channelsDenied, writable, onEdit, onClear }: CurrencyRowProps): ReactNode {
   const t = useTranslation('product_visibility_rules');
   const { language } = useTranslationContext();
   const designation = currency.designation;
@@ -173,7 +178,7 @@ function CurrencyRow({ currency, bookName, channels, writable, onEdit, onClear }
               {channelName(
                 channels.find((c) => c.id === designation.salesChannelId),
                 language,
-                t('config.unknownChannel'),
+                t(missingChannelKey(channelsDenied)),
               )}
             </span>
           </p>
@@ -258,12 +263,13 @@ function useBookNames(currencies: readonly Currency[]): ReadonlyMap<string, stri
 interface DesignationDialogProps {
   readonly currency: Currency;
   readonly channels: readonly SalesChannelRow[];
+  readonly channelsDenied: boolean;
   readonly onClose: () => void;
   readonly onSaved: () => Promise<void>;
 }
 
 /** US2-8, US2-10 — only the designatable books are offered, and only the channels a book is on. */
-function DesignationDialog({ currency, channels, onClose, onSaved }: DesignationDialogProps): ReactNode {
+function DesignationDialog({ currency, channels, channelsDenied, onClose, onSaved }: DesignationDialogProps): ReactNode {
   const t = useTranslation('product_visibility_rules');
   const { language } = useTranslationContext();
   const formId = useId();
@@ -363,12 +369,19 @@ function DesignationDialog({ currency, channels, onClose, onSaved }: Designation
             ))}
           </Select>
         </FormField>
-        <FormField label={t('config.designations.field.channel')} error={errors.channel} required>
-          <Select value={channelId} disabled={!book} onChange={(e): void => setChannelId(e.target.value)}>
+        <FormField
+          label={t('config.designations.field.channel')}
+          error={errors.channel}
+          hint={channelsDenied ? t('config.channelChoiceDenied') : undefined}
+          required
+        >
+          {/* Without access to sales channels a choice among hidden names is no choice: the field
+              keeps the current channel and offers no other. */}
+          <Select value={channelId} disabled={!book || channelsDenied} onChange={(e): void => setChannelId(e.target.value)}>
             <option value="">{t('config.choose')}</option>
             {channelIds.map((id) => (
               <option key={id} value={id}>
-                {channelName(channels.find((c) => c.id === id), language, t('config.unknownChannel'))}
+                {channelName(channels.find((c) => c.id === id), language, t(missingChannelKey(channelsDenied)))}
               </option>
             ))}
           </Select>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProductVisibilityOverviewResponse, SalesChannelListResponse } from '@endora-commerce/contracts';
+import { ApiError } from '@endora-commerce/admin-kit/lib';
 import { productVisibilityClient } from '../api.js';
 
 export interface OverviewState {
@@ -66,25 +67,33 @@ export interface SalesChannelsState {
   readonly ready: boolean;
   /** The read failed: the screen says so once, and each row reads "unknown channel". */
   readonly failed: boolean;
+  /**
+   * The operator may not read sales channels (`403`, a role without `sales_channels:read`): not an
+   * error. The screen says once that channel names are hidden, and no row shows a channel id.
+   */
+  readonly denied: boolean;
 }
 
 /**
- * The sales channels, for naming the ones a designation or a website rule points at. A failed
- * read (an operator without `sales_channels:read` included) is not swallowed: the screen says
- * once that the channels could not be loaded, and each row then reads "unknown channel" rather
- * than failing the screen.
+ * The sales channels, for naming the ones a designation or a website rule points at. A refused
+ * read (`403`: the operator may not see sales channels) is a state of its own, not a failure: the
+ * screen says the names are hidden. Any other failed read is not swallowed: the screen says once
+ * that the channels could not be loaded, and each row then reads "unknown channel" rather than
+ * failing the screen.
  */
 export function useSalesChannels(): SalesChannelsState {
-  const [state, setState] = useState<SalesChannelsState>({ channels: [], ready: false, failed: false });
+  const [state, setState] = useState<SalesChannelsState>({ channels: [], ready: false, failed: false, denied: false });
   useEffect(() => {
     let live = true;
     productVisibilityClient
       .salesChannels()
       .then((items) => {
-        if (live) setState({ channels: Array.isArray(items) ? items : [], ready: true, failed: false });
+        if (live) setState({ channels: Array.isArray(items) ? items : [], ready: true, failed: false, denied: false });
       })
-      .catch(() => {
-        if (live) setState({ channels: [], ready: false, failed: true });
+      .catch((err: unknown) => {
+        if (!live) return;
+        const denied = err instanceof ApiError && err.status === 403;
+        setState({ channels: [], ready: false, failed: !denied, denied });
       });
     return (): void => {
       live = false;

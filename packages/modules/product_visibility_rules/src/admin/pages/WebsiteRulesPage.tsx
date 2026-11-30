@@ -20,7 +20,7 @@ import {
 import { productVisibilityClient } from '../api.js';
 import { AttachDialog } from '../components/AttachDialog.js';
 import { RuleEditorDialog } from '../components/RuleEditorDialog.js';
-import { callerIsUnrestricted, channelName, refusalMessage } from '../lib/labels.js';
+import { callerIsUnrestricted, channelName, missingChannelKey, refusalMessage } from '../lib/labels.js';
 import { PREVIEW_SLOW_AFTER_MS } from '../lib/use-preview-flow.js';
 import { useOverview, useSalesChannels } from '../lib/use-overview.js';
 
@@ -49,7 +49,7 @@ export function WebsiteRulesPage({ pollIntervalMs = 2000, slowAfterMs = PREVIEW_
   const { language } = useTranslationContext();
   const { me, hasPermission } = useAuth();
   const { overview, loading, refreshing, failed, reload } = useOverview();
-  const { channels, ready: channelsReady, failed: channelsFailed } = useSalesChannels();
+  const { channels, ready: channelsReady, failed: channelsFailed, denied: channelsDenied } = useSalesChannels();
   const status = useInlineStatus();
   const { show } = status;
   const { confirm, confirmDialog } = useConfirmDialog();
@@ -61,7 +61,16 @@ export function WebsiteRulesPage({ pollIntervalMs = 2000, slowAfterMs = PREVIEW_
 
   const governed = useMemo(() => new Set(overview?.websiteRuleAttachments.map((a) => a.salesChannelId) ?? []), [overview]);
   const ruleName = (id: string): string => overview?.productRules.find((r) => r.id === id)?.name ?? t('rules.unknownRule');
-  const nameOfChannel = (id: string): string => channelName(channels.find((c) => c.id === id), language, t('config.unknownChannel'));
+  // An operator who may not read sales channels sees each governed channel by its place in the
+  // list ("Sales channel 2 (name hidden)"): rows and their detach buttons stay distinguishable,
+  // and no channel id is ever shown.
+  const nameOfChannel = (id: string): string => {
+    if (channelsDenied) {
+      const n = (overview?.websiteRuleAttachments.findIndex((a) => a.salesChannelId === id) ?? -1) + 1;
+      return n > 0 ? t('rules.channels.hiddenN', { n }) : t('config.channelHidden');
+    }
+    return channelName(channels.find((c) => c.id === id), language, t(missingChannelKey(false)));
+  };
   const governs = (id: string): number => overview?.websiteRuleAttachments.filter((a) => a.productRuleId === id).length ?? 0;
 
   const act = useCallback(
@@ -131,6 +140,10 @@ export function WebsiteRulesPage({ pollIntervalMs = 2000, slowAfterMs = PREVIEW_
           {channelsFailed ? (
             <Alert variant="warning">
               <AlertDescription>{t('config.error.channels')}</AlertDescription>
+            </Alert>
+          ) : channelsDenied ? (
+            <Alert>
+              <AlertDescription>{t('config.channelsDenied')}</AlertDescription>
             </Alert>
           ) : null}
           {overview.currencies.some((c) => c.building) ? (
@@ -265,6 +278,7 @@ export function WebsiteRulesPage({ pollIntervalMs = 2000, slowAfterMs = PREVIEW_
               rules={overview.productRules}
               channels={channels}
               channelsReady={channelsReady}
+              channelsDenied={channelsDenied}
               governed={governed}
               pollIntervalMs={pollIntervalMs}
               slowAfterMs={slowAfterMs}

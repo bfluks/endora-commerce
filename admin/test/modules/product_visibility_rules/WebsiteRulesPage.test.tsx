@@ -82,6 +82,8 @@ const state = vi.hoisted(() => ({
   /** How many preview reads fail in transport (no answer) before one answers. */
   transportFailures: 0,
   failChannels: false,
+  /** The sales-channel read answers `403`: an operator without `sales_channels:read`. */
+  denyChannels: false,
   /** `/attributes`: the list, an empty list, or no answer until the gate opens. */
   attributes: 'listed' as 'listed' | 'empty',
   attributesGate: null as null | Promise<void>,
@@ -136,6 +138,7 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
         }
         if (url.includes('/api/v1/admin/sales-channels')) {
           if (state.failChannels) throw new actual.ApiError(500, { error: { code: 'INTERNAL', message: 'Down.' } } as never);
+          if (state.denyChannels) throw new actual.ApiError(403, { error: { code: 'FORBIDDEN', message: 'Forbidden.' } } as never);
           return {
             items: [
               { id: CHANNEL_X, code: 'x', name: { 'en-US': 'Channel X' }, active: true },
@@ -219,6 +222,7 @@ describe('WebsiteRulesPage (T073)', () => {
     state.confirmGate = null;
     state.transportFailures = 0;
     state.failChannels = false;
+    state.denyChannels = false;
     state.attributes = 'listed';
     state.attributesGate = null;
     allGoverned = false;
@@ -558,6 +562,41 @@ describe('WebsiteRulesPage (T073)', () => {
       expect(await screen.findAllByText(k('config.error.channels'))).toHaveLength(1);
     });
 
+    describe('an operator who may not read sales channels (walk P10 finding 1)', () => {
+      it('says once that channel names are hidden, not that they failed, and never shows a channel id', async () => {
+        state.denyChannels = true;
+        allGoverned = true;
+        render(MANAGE, {}, {
+          'rules.channels.hiddenN': 'Sales channel {n} (name hidden)',
+          'rules.detachFrom': 'Detach rule from {channel}',
+        });
+        const governed = await screen.findByRole('region', { name: k('rules.channels.title') });
+        expect(await screen.findAllByText(k('config.channelsDenied'))).toHaveLength(1);
+        expect(screen.queryByText(k('config.error.channels'))).toBeNull();
+        expect(within(governed).queryByText(k('config.unknownChannel'))).toBeNull();
+        // Each governed channel by its place in the list: rows and detach buttons stay distinguishable.
+        expect(within(governed).getByText('Sales channel 1 (name hidden)')).toBeInTheDocument();
+        expect(within(governed).getByText('Sales channel 2 (name hidden)')).toBeInTheDocument();
+        expect(within(governed).getByRole('button', { name: 'Detach rule from Sales channel 1 (name hidden)' })).toBeInTheDocument();
+        expect(within(governed).getByRole('button', { name: 'Detach rule from Sales channel 2 (name hidden)' })).toBeInTheDocument();
+        expect(document.body.textContent).not.toContain(CHANNEL_X);
+        expect(document.body.textContent).not.toContain(CHANNEL_Y);
+      });
+
+      it('offers no channel to attach to and says why', async () => {
+        state.denyChannels = true;
+        render();
+        const governed = await screen.findByRole('region', { name: k('rules.channels.title') });
+        await screen.findByText(k('config.channelsDenied'));
+        fireEvent.click(within(governed).getByRole('button', { name: k('rules.attach.open') }));
+        const dialog = await screen.findByRole('dialog');
+        const channel = within(dialog).getByLabelText(k('rules.attach.field.channel'), { exact: false });
+        expect(channel).toBeDisabled();
+        expect(within(dialog).getByText(k('config.channelChoiceDenied'))).toBeInTheDocument();
+        expect(within(dialog).queryByText(k('rules.attach.allGoverned'))).toBeNull();
+      });
+    });
+
     it('gives repeated row buttons unique names that start with the visible text', async () => {
       render(MANAGE, {}, {
         'rules.detach': 'Detach rule',
@@ -609,6 +648,11 @@ describe('WebsiteRulesPage (T073)', () => {
       expect(within(dialog).getByLabelText('gone_option')).toBeChecked();
       expect(within(dialog).getByLabelText(k('rules.editor.field.match'))).toHaveValue('any');
       expect(within(dialog).getByLabelText(k('rules.editor.field.threshold'))).toHaveValue('gte_zero');
+      // Walk P10 finding 3 — a native select cannot wrap: the currency column is narrow and the
+      // threshold takes the rest of the row, so its longer option is not clipped at 1366 px.
+      const priceRow = within(dialog).getByLabelText(k('rules.editor.field.threshold')).closest('[data-price-condition]') as HTMLElement;
+      expect(priceRow.className).toContain('sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)]');
+      expect(priceRow.className).not.toContain('sm:grid-cols-2');
       expect(within(dialog).queryByRole('button', { name: k('rules.attach.preview') })).toBeNull();
       fireEvent.click(within(dialog).getByLabelText('gone_option'));
       fireEvent.click(within(dialog).getByLabelText('Export'));

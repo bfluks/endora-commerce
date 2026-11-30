@@ -39,7 +39,7 @@ export function ConfigurationPage({ buildingPollMs = 8000 }: ConfigurationPagePr
   const t = useTranslation('product_visibility_rules');
   const { me, hasPermission } = useAuth();
   const { overview, loading, refreshing, failed, reload } = useOverview();
-  const { channels, failed: channelsFailed } = useSalesChannels();
+  const { channels, failed: channelsFailed, denied: channelsDenied } = useSalesChannels();
   const status = useInlineStatus();
   const { show } = status;
   const onStatus = useCallback((message: string, tone: 'success' | 'error'): void => show(message, tone), [show]);
@@ -119,6 +119,10 @@ export function ConfigurationPage({ buildingPollMs = 8000 }: ConfigurationPagePr
             <Alert variant="warning">
               <AlertDescription>{t('config.error.channels')}</AlertDescription>
             </Alert>
+          ) : channelsDenied ? (
+            <Alert>
+              <AlertDescription>{t('config.channelsDenied')}</AlertDescription>
+            </Alert>
           ) : null}
           {failed ? (
             <Alert variant="destructive">
@@ -141,7 +145,7 @@ export function ConfigurationPage({ buildingPollMs = 8000 }: ConfigurationPagePr
             </Alert>
           ) : null}
           <CategoriesSection overview={overview} writable={writable} onChanged={reload} onStatus={onStatus} />
-          <DesignationsSection overview={overview} channels={channels} writable={writable} onChanged={reload} onStatus={onStatus} />
+          <DesignationsSection overview={overview} channels={channels} channelsDenied={channelsDenied} writable={writable} onChanged={reload} onStatus={onStatus} />
           <RolesSection overview={overview} writable={writable} onChanged={reload} onStatus={onStatus} />
         </div>
       )}

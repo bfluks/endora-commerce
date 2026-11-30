@@ -408,7 +408,9 @@ export function RuleEditorDialog({ currencies, ruleId, channelName, pollInterval
                     </Button>
                   </div>
                   {condition.kind === 'price' ? (
-                    <div className="grid gap-2 sm:grid-cols-2">
+                    // A native select cannot wrap: the currency takes only what a code needs, and the
+                    // threshold the rest of the row, so its longer option is never clipped.
+                    <div data-price-condition className="grid gap-2 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)]">
                       <FormField label={t('rules.editor.field.currency')} error={errors?.each[index]}>
                         <Select value={condition.currencyCode} onChange={(e): void => update(index, { ...condition, currencyCode: e.target.value })}>
                           <option value="">{t('config.choose')}</option>
@@ -480,7 +482,7 @@ export function RuleEditorDialog({ currencies, ruleId, channelName, pollInterval
               ) : null}
             </fieldset>
           </fieldset>
-          {governed ? <PreviewPanel flow={flow} channelName={channelName ?? ((id: string): string => id)} /> : null}
+          {governed ? <PreviewPanel flow={flow} channelName={channelName ?? ((): string => t('config.unknownChannel'))} /> : null}
           {waiting ? (
             <p id={waitingId} className="text-xs text-muted-foreground">
               {t('rules.editor.waitingAttributes')}
