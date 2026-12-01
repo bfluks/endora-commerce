@@ -589,6 +589,17 @@ export const PORT_CATCHES_TO_DRAIN: Readonly<Record<string, string>> = {
     "re-throws `ModuleDisabledError`, so the `admin_notifications` gate statically escapes to " +
     "this `catch`. It cannot arrive (`presenceAwareRecorder` answers absence first), and " +
     'FR-093 requires the job not to fail here. Retires with the `notifyExhausted` entry.',
+  'packages/modules/search/src/backend/plugin.ts:pollOnce#promise':
+    'THE TOP OF A TIMER, and presence is decided before it (issue #126; spec 193, review ' +
+    "checkpoint 4). The periodic reindex tick asks `effectiveState.isPresent('search')` first " +
+    'and outside this `.catch`; what can still arrive here is `catalog` — the binding dependency ' +
+    'whose ports the sweep reads — switched off while a sweep is under way. Both the index ' +
+    "settings check and the sweep re-throw `ModuleDisabledError` (the sweep's `catch` since the " +
+    'full reindex runs under the index-sync lease, which made the reach visible to this analysis), ' +
+    'so it lands here, where a re-throw would be an unhandled rejection in a timer and re-arming ' +
+    'is the only correct answer: this timer *is* the loop, and the next tick decides presence ' +
+    'again. Logged with the error. Retires if the sweep moves to a BullMQ job, whose work gate ' +
+    'answers the question for it.',
   'packages/modules/catalog/src/backend/services/product-page-revalidation.ts:governedChannelIds':
     'AFTER THE FACT, and the presence answer is decided before the port is asked (spec 193, ' +
     'FR-059/FR-061/FR-073). `governedChannelIds` is the closure `governedChannelIdsSource` ' +

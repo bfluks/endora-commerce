@@ -527,6 +527,7 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
                 const result = await reindexWorker.reindex({ waitMs: 0 });
                 app.log.info({ result }, 'search reindex sweep completed');
               } catch (err) {
+                rethrowIfModuleDisabled(err);
                 if (err instanceof SearchIndexBusy) {
                   app.log.info({ err }, 'search reindex sweep skipped: the index sync drain holds the index lease; retrying in 60 s');
                   return DISABLED_POLL_MS;

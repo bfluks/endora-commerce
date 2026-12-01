@@ -34,7 +34,7 @@
  */
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { ModuleCliCommandContext } from '@endora-commerce/contracts';
-import type { ModuleContext } from '@endora-commerce/platform/kernel';
+import { rethrowIfModuleDisabled, type ModuleContext } from '@endora-commerce/platform/kernel';
 import type { SearchModuleHandle } from '../plugin.js';
 import { SearchIndexBusy, type SearchIndexSync } from '../services/search-index-sync.js';
 
@@ -81,6 +81,7 @@ export async function reindex({
       { waitMs: CLI_WAIT_MS },
     );
   } catch (err) {
+    rethrowIfModuleDisabled(err);
     if (!(err instanceof SearchIndexBusy)) throw err;
     out('');
     out(`Search reindex not run: ${err.message}`);
