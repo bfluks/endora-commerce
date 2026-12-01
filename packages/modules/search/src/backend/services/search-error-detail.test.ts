@@ -127,7 +127,7 @@ describe('describeSearchError', () => {
     const huge = 'y'.repeat(20_000);
     const described = describeSearchError(Object.assign(new Error(huge), { detail: huge })) as Record<string, string>;
     expect(described['message']).toHaveLength(8_192 + `…[truncated ${20_000 - 8_192} chars]`.length);
-    expect(described['message'].endsWith(`…[truncated ${20_000 - 8_192} chars]`)).toBe(true);
+    expect(described['message']!.endsWith(`…[truncated ${20_000 - 8_192} chars]`)).toBe(true);
     expect(described['detail']).toBe(described['message']);
   });
 

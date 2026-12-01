@@ -175,7 +175,20 @@ function harness(
   return { clock, store, synced, events, lines, scopes, deps, heartbeats };
 }
 
-const ids = (n: number, prefix = 'p'): string[] => Array.from({ length: n }, (_, i) => `${prefix}${String(i).padStart(4, '0')}`);
+/** A product id: the shape of a PostgreSQL `uuid`, which is all a mark or a claim accepts. */
+const uid = (group: number, n: number): string =>
+  `${group.toString(16).padStart(8, '0')}-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
+const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => uid(0, i));
+const P1 = uid(1, 1);
+const P2 = uid(1, 2);
+const P3 = uid(1, 3);
+const A = uid(2, 1);
+const B = uid(2, 2);
+const X = uid(3, 1);
+const DEAD_1 = uid(4, 1);
+const DEAD_2 = uid(4, 2);
+/** The poison product of the bisection cases: the sixth of `ids(8)`. */
+const POISON = uid(0, 5);
 
 const refused = (productId?: string) =>
   new SearchIndexTaskFailed({
@@ -210,23 +223,23 @@ describe('runSearchIndexSyncPass — dedupe and batches', () => {
   it('a product marked three times is synced once', async () => {
     const h = harness();
     const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now });
-    await queued.mark(['p1']);
+    await queued.mark([P1]);
     h.clock.advance(10);
-    await queued.mark(['p1']);
-    await queued.mark(['p1', 'p2']);
+    await queued.mark([P1]);
+    await queued.mark([P1, P2]);
     const result = await runSearchIndexSyncPass(h.deps);
-    expect(h.synced).toEqual([['p1', 'p2']]);
+    expect(h.synced).toEqual([[P1, P2]]);
     expect(result).toMatchObject({ status: 'ran', drained: 2, batches: 1, poisoned: 0, pending: 0 });
   });
 
   it('a re-mark keeps the oldest time', async () => {
     const h = harness();
     const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now });
-    await queued.mark(['p1']);
+    await queued.mark([P1]);
     const first = h.clock.now();
     h.clock.advance(5_000);
-    await queued.mark(['p1']);
-    expect(h.store.pending.get('p1')).toBe(first);
+    await queued.mark([P1]);
+    expect(h.store.pending.get(P1)).toBe(first);
   });
 
   it('claims in batches of 500, moving each batch to the in-flight set before it is read', async () => {
@@ -258,13 +271,13 @@ describe('runSearchIndexSyncPass — dedupe and batches', () => {
         if (versions.length === 1) {
           // A write commits while the batch is being written: the product is re-marked.
           state = 'v2';
-          await h.store.mark(['p1'], h.clock.now());
+          await h.store.mark([P1], h.clock.now());
         }
       },
     });
-    await h.store.mark(['p1'], h.clock.now());
+    await h.store.mark([P1], h.clock.now());
     await runSearchIndexSyncPass(h.deps);
-    expect(versions).toEqual(['p1@v1', 'p1@v2']);
+    expect(versions).toEqual([`${P1}@v1`, `${P1}@v2`]);
     expect(h.store.pending.size + h.store.inflight.size).toBe(0);
   });
 });
@@ -280,14 +293,14 @@ describe('runSearchIndexSyncPass — idle, back-off and the lease', () => {
 
   it('a pass with work enters one system scope', async () => {
     const h = harness();
-    await h.store.mark(['p1'], h.clock.now());
+    await h.store.mark([P1], h.clock.now());
     await runSearchIndexSyncPass(h.deps);
     expect(h.scopes).toEqual(['search: index sync pass']);
   });
 
   it('a second pass without the lease does nothing', async () => {
     const h = harness();
-    await h.store.mark(['p1'], h.clock.now());
+    await h.store.mark([P1], h.clock.now());
     await h.store.acquireLease('someone-else', 60_000);
     const result = await runSearchIndexSyncPass(h.deps);
     expect(result.status).toBe('leased_elsewhere');
@@ -311,7 +324,7 @@ describe('runSearchIndexSyncPass — idle, back-off and the lease', () => {
         secondPass = await runSearchIndexSyncPass({ ...h.deps, enterScope: async (_r, run) => run() });
       },
     });
-    await h.store.mark(['p1', 'p2'], h.clock.now());
+    await h.store.mark([P1, P2], h.clock.now());
     await runSearchIndexSyncPass(h.deps);
     expect(secondPass?.status).toBe('leased_elsewhere');
     // Released on the way out: the lease is free again.
@@ -325,7 +338,7 @@ describe('runSearchIndexSyncPass — idle, back-off and the lease', () => {
         h.store.lease = { token: 'other', expiresAt: h.clock.now() + 60_000 };
       },
     });
-    await h.store.mark(['p1'], h.clock.now());
+    await h.store.mark([P1], h.clock.now());
     await runSearchIndexSyncPass(h.deps);
     expect(h.store.lease?.token).toBe('other');
   });
@@ -362,10 +375,10 @@ describe('runSearchIndexSyncPass — idle, back-off and the lease', () => {
 
   it('ids left in flight by a pass that died are re-queued first by the next holder, with their scores', async () => {
     const h = harness();
-    h.store.inflight.set('dead-1', 100);
-    h.store.inflight.set('dead-2', 200);
+    h.store.inflight.set(DEAD_1, 100);
+    h.store.inflight.set(DEAD_2, 200);
     const result = await runSearchIndexSyncPass(h.deps);
-    expect(h.synced).toEqual([['dead-1', 'dead-2']]);
+    expect(h.synced).toEqual([[DEAD_1, DEAD_2]]);
     expect(result.drained).toBe(2);
     expect(h.lines.some((l) => l.level === 'warn' && l.obj['requeued'] === 2)).toBe(true);
   });
@@ -384,16 +397,16 @@ describe('runSearchIndexSyncPass — failures', () => {
         throw fault();
       },
     });
-    await h.store.mark(['p1', 'p2', 'p3'], 500);
-    await h.store.mark(['p1'], 900);
+    await h.store.mark([P1, P2, P3], 500);
+    await h.store.mark([P1], 900);
     const result = await runSearchIndexSyncPass(h.deps);
-    expect(h.synced).toEqual([['p1', 'p2', 'p3']]);
-    expect(Object.fromEntries(h.store.pending)).toEqual({ p1: 500, p2: 500, p3: 500 });
+    expect(h.synced).toEqual([[P1, P2, P3]]);
+    expect(Object.fromEntries(h.store.pending)).toEqual({ [P1]: 500, [P2]: 500, [P3]: 500 });
     expect(h.store.inflight.size).toBe(0);
     expect(h.store.retry).toEqual({ attempt: 1, notBefore: h.clock.now() + 2_000 });
     expect(result).toMatchObject({ status: 'ran', drained: 0, poisoned: 0, pending: 3 });
     const error = h.lines.find((l) => l.level === 'error');
-    expect(error?.obj).toMatchObject({ module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, productIds: ['p1', 'p2', 'p3'], attempt: 1 });
+    expect(error?.obj).toMatchObject({ module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, productIds: [P1, P2, P3], attempt: 1 });
     expect(error?.obj['error']).toMatchObject({ name: fault().name, message: fault().message });
   });
 
@@ -403,7 +416,7 @@ describe('runSearchIndexSyncPass — failures', () => {
         throw engineFault('system');
       },
     });
-    await h.store.mark(['p1'], h.clock.now());
+    await h.store.mark([P1], h.clock.now());
     await runSearchIndexSyncPass(h.deps);
     const error = h.lines.find((l) => l.level === 'error')!;
     expect(error.obj).toMatchObject({
@@ -425,13 +438,13 @@ describe('runSearchIndexSyncPass — failures', () => {
         throw apiError;
       },
     });
-    await h.store.mark(['p1'], h.clock.now());
+    await h.store.mark([P1], h.clock.now());
     await runSearchIndexSyncPass(h.deps);
     const error = h.lines.find((l) => l.level === 'error')!;
     expect(error.obj['meilisearchError']).toEqual(apiError.cause);
     expect(error.obj).not.toHaveProperty('cause');
     expect(error.obj['error']).toMatchObject({ cause: apiError.cause, response: { status: 403 } });
-    expect(h.store.pending.has('p1')).toBe(true);
+    expect(h.store.pending.has(P1)).toBe(true);
   });
 
   it('the back-off holds the following passes, doubles to 60 s, and is cleared by the next success', async () => {
@@ -441,7 +454,7 @@ describe('runSearchIndexSyncPass — failures', () => {
         if (fail) throw engineFault('internal');
       },
     });
-    await h.store.mark(['p1'], h.clock.now());
+    await h.store.mark([P1], h.clock.now());
     await runSearchIndexSyncPass(h.deps);
     expect(h.store.retry?.attempt).toBe(1);
 
@@ -467,7 +480,7 @@ describe('runSearchIndexSyncPass — failures', () => {
   it('a refused document (invalid_request) is bisected to the one poison product, logged in full and not re-marked', async () => {
     const h = harness({
       sync: async (batch) => {
-        if (batch.includes('p0005')) throw refused(batch.length === 1 ? 'p0005' : undefined);
+        if (batch.includes(POISON)) throw refused(batch.length === 1 ? POISON : undefined);
       },
     });
     await h.store.mark(ids(8), h.clock.now());
@@ -476,11 +489,11 @@ describe('runSearchIndexSyncPass — failures', () => {
     expect(result).toMatchObject({ drained: 8, poisoned: 1, pending: 0 });
     expect(h.store.pending.size + h.store.inflight.size).toBe(0);
     // Every product but the poison one reached a successful sync.
-    const succeeded = h.synced.filter((b) => !b.includes('p0005')).flat();
-    expect(succeeded.sort()).toEqual(ids(8).filter((id) => id !== 'p0005'));
+    const succeeded = h.synced.filter((b) => !b.includes(POISON)).flat();
+    expect(succeeded.sort()).toEqual(ids(8).filter((id) => id !== POISON));
     const poison = h.lines.find((l) => l.level === 'error' && (l.obj['productIds'] as string[] | undefined)?.length === 1);
     expect(poison?.obj).toMatchObject({
-      productIds: ['p0005'],
+      productIds: [POISON],
       batchProductIds: ids(8),
       indexUid: 'products_default',
       meilisearchError: { code: 'invalid_document_fields', type: 'invalid_request', link: 'https://docs.meilisearch.com/errors#invalid_document_fields' },
@@ -494,9 +507,9 @@ describe('runSearchIndexSyncPass — failures', () => {
         if (batch.length > 1) throw new SearchIndexBatchFailed([refused(), engineFault('internal')], 'a sync');
       },
     });
-    await h.store.mark(['a', 'b'], h.clock.now());
+    await h.store.mark([A, B], h.clock.now());
     await runSearchIndexSyncPass(h.deps);
-    expect(h.synced).toEqual([['a', 'b']]);
+    expect(h.synced).toEqual([[A, B]]);
     expect(h.store.pending.size).toBe(2);
     expect(h.store.retry?.attempt).toBe(1);
   });
@@ -507,9 +520,9 @@ describe('runSearchIndexSyncPass — failures', () => {
         throw new ModuleDisabledError('catalog');
       },
     });
-    await h.store.mark(['p1', 'p2'], 700);
+    await h.store.mark([P1, P2], 700);
     await expect(runSearchIndexSyncPass(h.deps)).rejects.toBeInstanceOf(ModuleDisabledError);
-    expect(Object.fromEntries(h.store.pending)).toEqual({ p1: 700, p2: 700 });
+    expect(Object.fromEntries(h.store.pending)).toEqual({ [P1]: 700, [P2]: 700 });
     expect(h.store.inflight.size).toBe(0);
     expect(h.store.lease).toBeNull();
   });
@@ -519,8 +532,8 @@ describe('runSearchIndexSyncPass — search.index.products_synced', () => {
   it('announces only the channels a membership change named, once the set is empty', async () => {
     const h = harness();
     const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now });
-    await queued.mark(['p1'], { channelId: CH_1 });
-    await queued.mark(['p2']);
+    await queued.mark([P1], { channelId: CH_1 });
+    await queued.mark([P2]);
     await runSearchIndexSyncPass(h.deps);
     expect(h.events).toHaveLength(1);
     expect(h.events[0]).toMatchObject({ channelIds: [CH_1], productCount: 2 });
@@ -532,15 +545,15 @@ describe('runSearchIndexSyncPass — search.index.products_synced', () => {
   it('records the channel after the product id', async () => {
     const h = harness();
     const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now });
-    await queued.mark(['p1'], { channelId: CH_1 });
-    expect(h.store.log).toEqual(['mark:p1', `channel:${CH_1}`]);
+    await queued.mark([P1], { channelId: CH_1 });
+    expect(h.store.log).toEqual([`mark:${P1}`, `channel:${CH_1}`]);
   });
 
   it('a stretch of product edits only announces nothing', async () => {
     const h = harness();
     const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now });
-    await queued.mark(['p1']);
-    await queued.mark(['p2', 'p3']);
+    await queued.mark([P1]);
+    await queued.mark([P2, P3]);
     await runSearchIndexSyncPass(h.deps);
     expect(h.events).toEqual([]);
   });
@@ -552,7 +565,7 @@ describe('runSearchIndexSyncPass — search.index.products_synced', () => {
         throw engineFault('internal');
       },
     });
-    await h.store.mark(['p1'], h.clock.now(), CH_1);
+    await h.store.mark([P1], h.clock.now(), CH_1);
     await runSearchIndexSyncPass(h.deps);
     expect(h.events).toEqual([]);
     expect([...h.store.channels]).toEqual([CH_1]);
@@ -567,7 +580,7 @@ describe('runSearchIndexSyncPass — search.index.products_synced', () => {
       },
     });
     await h.store.mark(ids(2_000), h.clock.now(), CH_1);
-    await h.store.mark(['x'], h.clock.now(), CH_2);
+    await h.store.mark([X], h.clock.now(), CH_2);
     await runSearchIndexSyncPass(h.deps);
     // Five batches of 12 s: one announcement during the drain (at 36 s), one on empty.
     expect(h.events.map((e) => [...e.channelIds].sort())).toEqual([
@@ -586,7 +599,7 @@ describe('runSearchIndexSyncPass — the pass summary', () => {
         h.clock.advance(250);
       },
     });
-    await h.store.mark(['p1', 'p2'], h.clock.now() - 3_000, CH_1);
+    await h.store.mark([P1, P2], h.clock.now() - 3_000, CH_1);
     await runSearchIndexSyncPass(h.deps);
     const summary = h.lines.find((l) => l.level === 'info' && 'drained' in l.obj)!;
     expect(summary.obj).toMatchObject({
@@ -604,16 +617,73 @@ describe('runSearchIndexSyncPass — the pass summary', () => {
 
   it('warns when the oldest pending product is older than 4 minutes', async () => {
     const h = harness();
-    await h.store.mark(['p1'], h.clock.now() - 241_000);
+    await h.store.mark([P1], h.clock.now() - 241_000);
     await runSearchIndexSyncPass(h.deps);
     expect(h.lines.some((l) => l.level === 'warn' && (l.obj['oldestPendingAgeMs'] as number) >= 241_000)).toBe(true);
   });
 
   it('does not warn for a lag under 4 minutes', async () => {
     const h = harness();
-    await h.store.mark(['p1'], h.clock.now() - 1_000);
+    await h.store.mark([P1], h.clock.now() - 1_000);
     await runSearchIndexSyncPass(h.deps);
     expect(h.lines.filter((l) => l.level === 'warn')).toEqual([]);
+  });
+});
+
+describe('product ids are UUIDs — anything else is dropped, logged at error (review checkpoint 4)', () => {
+  const errorLog = () => {
+    const lines: Array<{ obj: Record<string, unknown>; msg: string }> = [];
+    return { lines, log: { error: (obj: object, msg: string) => void lines.push({ obj: obj as Record<string, unknown>, msg }) } };
+  };
+
+  it('a queued mark drops an id that is not a UUID and marks the rest', async () => {
+    const clock = new Clock();
+    const store = new MemoryStore(clock);
+    const { lines, log } = errorLog();
+    const queued = createQueuedSearchIndexSync({ store, now: clock.now, log });
+    await queued.mark([P1, 'not-a-uuid', "1' OR '1'='1"], { channelId: CH_1 });
+    expect([...store.pending.keys()]).toEqual([P1]);
+    expect([...store.channels]).toEqual([CH_1]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.obj).toMatchObject({
+      module: 'search',
+      queue: SEARCH_INDEX_SYNC_QUEUE,
+      searchIndexInvalidProductIds: true,
+      invalidIds: ['not-a-uuid', "1' OR '1'='1"],
+    });
+  });
+
+  it('a queued mark of nothing but invalid ids writes nothing and wakes nothing', async () => {
+    const clock = new Clock();
+    const store = new MemoryStore(clock);
+    const wake = vi.fn();
+    const { lines, log } = errorLog();
+    await createQueuedSearchIndexSync({ store, now: clock.now, wake, log }).mark(['nope']);
+    expect(store.log).toEqual([]);
+    expect(wake).not.toHaveBeenCalled();
+    expect(lines).toHaveLength(1);
+  });
+
+  it('an inline mark drops it the same way and syncs the rest', async () => {
+    const calls: string[][] = [];
+    const { lines, log } = errorLog();
+    const inline = createInlineSearchIndexSync({ sync: async (batch) => void calls.push([...batch]), log });
+    await inline.mark(['bad', P2]);
+    expect(calls).toEqual([[P2]]);
+    expect(lines[0]!.obj).toMatchObject({ searchIndexInvalidProductIds: true, invalidIds: ['bad'] });
+  });
+
+  it('a pass completes a claimed id that is not a UUID without syncing it, logged at error', async () => {
+    const h = harness();
+    // Written past `mark` — by an older release, or by hand.
+    h.store.pending.set('legacy-id', 100);
+    h.store.pending.set(P1, 200);
+    const result = await runSearchIndexSyncPass(h.deps);
+    expect(h.synced).toEqual([[P1]]);
+    expect(h.store.pending.size + h.store.inflight.size).toBe(0);
+    expect(result).toMatchObject({ status: 'ran', drained: 2, pending: 0 });
+    const error = h.lines.find((l) => l.level === 'error');
+    expect(error?.obj).toMatchObject({ module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, searchIndexInvalidProductIds: true, invalidIds: ['legacy-id'] });
   });
 });
 
@@ -622,10 +692,10 @@ describe('createInlineSearchIndexSync — no queue connection', () => {
     const calls: string[][] = [];
     const inline = createInlineSearchIndexSync({ sync: async (batch) => void calls.push([...batch]) });
     expect(inline.mode).toBe('inline');
-    await inline.mark(['p1'], { channelId: CH_1 });
+    await inline.mark([P1], { channelId: CH_1 });
     await inline.mark(ids(1_100));
     expect(calls.map((b) => b.length)).toEqual([1, 500, 500, 100]);
-    expect(calls[0]).toEqual(['p1']);
+    expect(calls[0]).toEqual([P1]);
   });
 
   it('lets a sync failure reach the caller, which logs it', async () => {
@@ -634,7 +704,7 @@ describe('createInlineSearchIndexSync — no queue connection', () => {
         throw engineFault('internal');
       },
     });
-    await expect(inline.mark(['p1'])).rejects.toBeInstanceOf(SearchIndexTaskFailed);
+    await expect(inline.mark([P1])).rejects.toBeInstanceOf(SearchIndexTaskFailed);
   });
 });
 
@@ -645,8 +715,8 @@ describe('createQueuedSearchIndexSync and the wake', () => {
     const wake = vi.fn();
     const queued = createQueuedSearchIndexSync({ store, now: clock.now, wake });
     expect(queued.mode).toBe('queued');
-    await queued.mark(['p1']);
-    expect(store.pending.has('p1')).toBe(true);
+    await queued.mark([P1]);
+    expect(store.pending.has(P1)).toBe(true);
     expect(wake).toHaveBeenCalledTimes(1);
   });
 

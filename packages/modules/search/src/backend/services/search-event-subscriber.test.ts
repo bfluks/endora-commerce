@@ -111,8 +111,9 @@ describe('SearchEventSubscriber — every per-product handler marks', () => {
       indexer: { syncProducts } as unknown as SearchIndexer,
       onError: vi.fn(),
     });
-    await subscriber.onProductUpserted('product-1', 'product.updated.v1');
-    expect(syncProducts.mock.calls.map((c) => c[1])).toEqual([['product-1']]);
+    const productId = '0b6f3c1e-2d4a-4e5f-8a9b-1c2d3e4f5a6b';
+    await subscriber.onProductUpserted(productId, 'product.updated.v1');
+    expect(syncProducts.mock.calls.map((c) => c[1])).toEqual([[productId]]);
   });
 });
 

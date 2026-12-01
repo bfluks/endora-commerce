@@ -830,7 +830,10 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    re-marks the product and a later batch writes the newer state. With one drainer at a time (the
    lease) and Meilisearch processing an index's tasks in enqueue order, the last state read is the
    last state written — **last-write-wins by construction, no version field**. The payload is ids
-   only; nothing in a document is taken from an event.
+   only; nothing in a document is taken from an event. **Ids are UUIDs** (review checkpoint 4):
+   a mark drops any id without the shape of a PostgreSQL `uuid`, and a pass completes any such id
+   it claims (written past `mark` by an older release or by hand) without reading it — both logged
+   at `error` with `searchIndexInvalidProductIds: true` and the ids.
 4. **Dedupe key = product id, not (product, channel).** `syncProducts` reconciles every channel
    index against the product's current memberships and availability, as `upsertProduct` does today,
    so one id covers every channel. **Cost**: a rule attach touching one channel re-pushes each

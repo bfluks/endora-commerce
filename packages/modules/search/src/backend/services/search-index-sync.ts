@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
-import type { SearchIndexProductsSyncedEvent } from '@endora-commerce/contracts';
+import { isUuidShape, type SearchIndexProductsSyncedEvent } from '@endora-commerce/contracts';
 import { effectiveState, enterSystemScope, rethrowIfModuleDisabled, type PlatformLogger } from '@endora-commerce/platform/kernel';
 import { SYNC_BATCH_SIZE } from './search-indexer.js';
 import { describeSearchError, searchErrorFields } from './search-error-detail.js';
@@ -112,17 +112,47 @@ export interface SearchIndexSync {
 /** Ids per `ZADD`: a category subtree can name thousands. */
 const MARK_CHUNK = 1_000;
 
+type ErrorLog = Pick<PlatformLogger, 'error'>;
+
+/** Where a composition gives no logger (a test's own sync): one JSON line on stderr. */
+const consoleErrorLog: ErrorLog = {
+  error: (obj, msg) => console.error(JSON.stringify({ level: 'error', ...obj, msg })),
+};
+
+/**
+ * Split product ids into those with the shape of a PostgreSQL `uuid` and the rest (review
+ * checkpoint 4). A product id is a `uuid`: anything else names no product, would make the batch's
+ * Postgres read fail for every id beside it, and has no business in a Redis key's members. The
+ * rest is logged at `error` with the field `searchIndexInvalidProductIds: true` — a caller passed
+ * something that is not a product id, and that is a defect to find, not a value to repair.
+ */
+function keepProductIds(productIds: readonly string[], log: ErrorLog, where: string): string[] {
+  const valid: string[] = [];
+  const invalidIds: string[] = [];
+  for (const id of productIds) (typeof id === 'string' && isUuidShape(id) ? valid : invalidIds).push(id);
+  if (invalidIds.length > 0) {
+    log.error(
+      { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, searchIndexInvalidProductIds: true, invalidIds, where },
+      'search: dropped product ids that are not UUIDs; nothing was indexed for them',
+    );
+  }
+  return valid;
+}
+
 export function createQueuedSearchIndexSync(input: {
   readonly store: SearchIndexSyncStore;
   /** Asks the drain to run soon; never rejects. Absent: the 10 s tick is the only clock. */
   readonly wake?: () => void;
   readonly close?: () => Promise<void>;
   readonly now?: () => number;
+  readonly log?: ErrorLog;
 }): SearchIndexSync {
   const now = input.now ?? Date.now;
+  const log = input.log ?? consoleErrorLog;
   return {
     mode: 'queued',
-    async mark(productIds, options) {
+    async mark(requested, options) {
+      const productIds = keepProductIds(requested, log, 'mark');
       if (productIds.length === 0) return;
       const at = now();
       for (let i = 0; i < productIds.length; i += MARK_CHUNK) {
@@ -146,11 +176,13 @@ export function createQueuedSearchIndexSync(input: {
  */
 export function createInlineSearchIndexSync(input: {
   readonly sync: (productIds: readonly string[]) => Promise<unknown>;
+  readonly log?: ErrorLog;
 }): SearchIndexSync {
+  const log = input.log ?? consoleErrorLog;
   return {
     mode: 'inline',
     async mark(productIds) {
-      const unique = [...new Set(productIds)];
+      const unique = [...new Set(keepProductIds(productIds, log, 'mark'))];
       for (let i = 0; i < unique.length; i += SEARCH_INDEX_SYNC_BATCH_SIZE) {
         await input.sync(unique.slice(i, i + SEARCH_INDEX_SYNC_BATCH_SIZE));
       }
@@ -201,7 +233,7 @@ export function createThrottledWake(input: {
 export function createSearchIndexSync(input: {
   readonly moduleQueueRedis: Redis | undefined;
   readonly sync: (productIds: readonly string[]) => Promise<unknown>;
-  readonly log: Pick<PlatformLogger, 'warn'>;
+  readonly log: Pick<PlatformLogger, 'warn' | 'error'>;
   /** BullMQ's key prefix, left alone in production. */
   readonly queuePrefix?: string;
   readonly keyPrefix?: string;
@@ -212,9 +244,10 @@ export function createSearchIndexSync(input: {
   };
 }): SearchIndexSync {
   const redis = input.moduleQueueRedis;
-  if (redis === undefined) return createInlineSearchIndexSync({ sync: input.sync });
+  if (redis === undefined) return createInlineSearchIndexSync({ sync: input.sync, log: input.log });
   let queue: ReturnType<typeof input.openQueue> | undefined;
   return createQueuedSearchIndexSync({
+    log: input.log,
     store: createRedisSearchIndexSyncStore(redis, input.keyPrefix !== undefined ? { keyPrefix: input.keyPrefix } : {}),
     wake: createThrottledWake({
       // The producer queue is opened on the first wake, so a process that never marks opens nothing.
@@ -557,10 +590,20 @@ async function drain(
   }
 
   while (!pass.isLeaseLost()) {
-    const entries = await store.claim(batchSize);
-    if (entries.length === 0) break;
+    const claimed = await store.claim(batchSize);
+    if (claimed.length === 0) break;
     batches += 1;
-    for (const e of entries) oldestSeen = Math.min(oldestSeen, e.score);
+    for (const e of claimed) oldestSeen = Math.min(oldestSeen, e.score);
+
+    // Ids written past `mark` (an older release, a hand edit) are settled here, never read.
+    const valid = new Set(keepProductIds(claimed.map((e) => e.id), log, 'claim'));
+    const invalid = claimed.filter((e) => !valid.has(e.id)).map((e) => e.id);
+    if (invalid.length > 0) {
+      await store.complete(invalid);
+      drained += invalid.length;
+    }
+    const entries = claimed.filter((e) => valid.has(e.id));
+    if (entries.length === 0) continue;
 
     const outcome = await drainBatch(deps, entries, retry);
     if (!outcome.ok) break;

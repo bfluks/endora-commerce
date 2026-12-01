@@ -150,12 +150,13 @@ describe('search.index_sync — the worker', () => {
   });
 
   it('a job over a non-empty set runs one pass inside enterSystemScope', async () => {
-    const state = { pending: ['p1'] };
+    const productId = '0b6f3c1e-2d4a-4e5f-8a9b-1c2d3e4f5a6b';
+    const state = { pending: [productId] };
     const h = start({ runWorkers: true, moduleQueueRedis: fakeRedis(state) });
     await h.started;
     await bull.workers[0]!.processor();
     expect(bull.scopes).toEqual([SEARCH_INDEX_SYNC_SCOPE_REASON]);
-    expect(h.sync.mock.calls).toEqual([[['p1']]]);
+    expect(h.sync.mock.calls).toEqual([[[productId]]]);
   });
 
   it('the producer queue a wake adds to is the same queue name', () => {
