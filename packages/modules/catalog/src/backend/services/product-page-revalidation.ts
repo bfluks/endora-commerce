@@ -59,7 +59,9 @@ export interface ProductPageRevalidationDeps {
  * batch; past {@link REVALIDATION_MAX_PENDING} products the batch drops the shared tag
  * once; and one batch is in flight at a time — announcements made meanwhile wait in the
  * capped pending set, so a hung storefront grows nothing. Best-effort: a failed key
- * read or call is logged, and never reaches the write that announced it.
+ * read or call is logged, and never reaches the write that announced it; a pending batch
+ * is lost if the process exits within the debounce window (the reads then go stale for at
+ * most their 60 s window).
  */
 /**
  * The events after which one product's cached storefront pages are dropped
@@ -192,8 +194,8 @@ export class ProductPageRevalidation {
    */
   indexSynced(channelIds: readonly string[] | 'every'): void {
     if (!this.deps.revalidator.enabled || !this.deps.governedChannelIds) return;
+    if (channelIds !== 'every' && channelIds.length === 0) return;
     if (channelIds === 'every') this.#everyChannel = true;
-    else if (channelIds.length === 0) return;
     else this.#addChannels(channelIds);
     this.#schedule();
   }

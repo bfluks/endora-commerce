@@ -1078,7 +1078,8 @@ short page (Q-S3).
   `CAT/backend/services/product-page-revalidation.test.ts`: `search.index.products_synced` naming a
   governed channel drops `catalog:products` once; naming only ungoverned channels drops nothing; with
   `product_visibility_rules` off the governance port is not asked; a failed governed-channel read
-  drops the tag; an unparsable payload is logged in full and drops the tag.
+  drops the tag; an unparsable payload is logged in full and drops the tag only if a channel is
+  governed or the governed read fails — nothing otherwise.
 - [x] T113 **Owner `catalog`** (after T107, T112). `ProductPageRevalidation.indexSynced(channelIds)`
   reusing `#touchesGoverned`; `ctx.subscribe(SEARCH_INDEX_PRODUCTS_SYNCED_EVENT, …)` in
   `CAT/backend/index.ts` beside the `sales_channels.membership_changed` subscription. T112 green.
