@@ -1090,7 +1090,7 @@ short page (Q-S3).
   keeps at most `REVALIDATION_MAX_CHANNELS` (200) channel ids, past which it also counts as every
   channel. The drop at commit stays (R-21 as amended). The event is dispatched in the draining
   (worker) process, so that process needs `STOREFRONT_BASE_URL` and `REVALIDATE_SECRET` as well.
-- [ ] T114 [PG] **Owner `product_visibility_rules` (bench).** Extend
+- [x] T114 [PG] **Owner `product_visibility_rules` (bench).** Extend
   `BT/perf/product_visibility_rules/admin-list-visibility.bench.ts`: the website-rule case runs the
   **queued** path (`moduleOverrides: { searchIndexSync: … }`, closed in `afterAll`), asserts
   `rule_apply_ms < 300 000`, and records the dispatch of `sales_channels.membership_changed`

@@ -1,6 +1,16 @@
 // perf-weight: heavy — a 50 000-product catalogue with 150 000 variants in three currencies; minutes of fixture and builds.
+import { randomUUID } from 'node:crypto';
+import { Redis } from 'ioredis';
+import { Meilisearch } from 'meilisearch';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { AdminProductVisibilityScope, PriceBookWritePort } from '@endora-commerce/contracts';
+import {
+  SEARCH_INDEX_PRODUCTS_SYNCED_EVENT,
+  type AdminProductVisibilityScope,
+  type PriceBookWritePort,
+  type SearchIndexProductsSyncedEvent,
+} from '@endora-commerce/contracts';
+import { SalesChannel, type PlatformLogger } from '@endora-commerce/platform/kernel';
+import type { EntityManager } from '@mikro-orm/postgresql';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { ensureBaseBookSql } from '../../helpers/price-book-sql.js';
 import { withSystemScope } from '../../../src/tenancy/escape-hatch.js';
@@ -17,6 +27,15 @@ import {
   waitForMark,
 } from '../../integration/product_visibility_rules/fixtures.js';
 import { clearWebsiteRules, createChannel, websiteRules } from '../../integration/product_visibility_rules/website-rule-fixtures.js';
+import { indexUidFor } from '../../../../packages/modules/search/src/backend/services/search-indexer.js';
+import {
+  createQueuedSearchIndexSync,
+  createRedisSearchIndexSyncStore,
+  runSearchIndexSyncPass,
+  type SearchIndexSync,
+  type SearchIndexSyncPassResult,
+  type SearchIndexSyncStore,
+} from '../../../../packages/modules/search/src/backend/services/search-index-sync.js';
 
 /**
  * Spec 193 T035 (research R-5, R-16; SC-007, SC-008) — the catalogue-price flags at scale.
@@ -34,13 +53,30 @@ import { clearWebsiteRules, createChannel, websiteRules } from '../../integratio
  *    category — each asserted to answer a non-empty result (smaller than the administrator's, but
  *    for global search's capped hit list) before it is timed;
  *  * a website-rule attach on an empty channel: products evaluated per second (preview) and
- *    admitted per second (apply), recorded;
+ *    admitted per second (apply), recorded; the apply on `search`'s **queued** index path (R-22),
+ *    asserted < 300 s, with the dispatch of `sales_channels.membership_changed` timed per
+ *    subscriber (T114);
+ *  * with `PERF_MEILI=true` (a reachable Meilisearch at `MEILISEARCH_URL`, four channels): the same
+ *    attach followed by the index catch-up — `runSearchIndexSyncPass` driven until the pending set
+ *    is empty — asserted ≤ 300 s from the rule confirm (FR-061 / SC-005 end to end; R-22's 60 s
+ *    commit and 4 min catch-up targets are recorded, not asserted);
  *  * SC-008's other half: while a currency rebuilds after a designation change, no product that
  *    qualifies only through that currency is visible (the scope drops it).
  *
- * Recorded, not run in CI (`PERF_RUN=true`). Numbers go to research.md R-5 / R-16.
+ * Recorded, not run in CI (`PERF_RUN=true`). Numbers go to research.md R-5 / R-16 / R-22.
  */
 const shouldRun = process.env['PERF_RUN'] === 'true';
+const liveMeili = process.env['PERF_MEILI'] === 'true';
+const meilisearchHost = process.env['MEILISEARCH_URL'] ?? 'http://localhost:7700';
+const meilisearchKey = process.env['MEILISEARCH_API_KEY'] ?? 'devMasterKeyChangeMe';
+/** The channel count the live catch-up runs at (R-22's estimate and target: 4 channels). */
+const LIVE_CHANNELS = 4;
+/**
+ * The regression bound on `search`'s mean dispatch of one `sales_channels.membership_changed`
+ * on the queued path (R-22: a mark, not a Meilisearch wait). Set from T117's measurement; a
+ * return to a per-product index write (262 ms live, 8.4 ms with no engine answering) fails it.
+ */
+const SEARCH_DISPATCH_MEAN_BOUND_MS = 2;
 const productCount = Number(process.env['PERF_PRODUCTS'] ?? '50000');
 const variantsPer = Number(process.env['PERF_VARIANTS_PER'] ?? '9');
 const iterations = Number(process.env['PERF_ITERATIONS'] ?? '100');
@@ -56,9 +92,72 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
   let productIds: string[];
   const sql = <T>(s: string, p: unknown[] = []) => h.em().getConnection().execute<T[]>(s, p);
   const results: Record<string, number> = {};
+  /** What is not a number: the per-index breakdown, whether the storefront revalidator was on. */
+  const notes: Record<string, unknown> = {};
+  // Spec 193 R-22 (T114) — `search`'s queued index path, built on the harness's Redis under a
+  // per-run key prefix; this file drives the drain itself (`runSearchIndexSyncPass`).
+  const KEY_PREFIX = `search:index_sync:bench:${randomUUID().slice(0, 8)}:`;
+  let store: SearchIndexSyncStore | undefined;
+  let queued: SearchIndexSync | undefined;
+  let redis: Redis;
+  const cradle = () => h.container.cradle as unknown as Record<string, unknown>;
+  const emFactory = () => (cradle()['emFactory'] as () => EntityManager)();
+  const clearIndexSyncKeys = async (): Promise<void> => {
+    const keys = await redis.keys(`${KEY_PREFIX}*`);
+    if (keys.length > 0) await redis.del(keys);
+  };
+  const pendingCount = async (): Promise<number> => redis.zcard(`${KEY_PREFIX}pending`);
+
+  /**
+   * Times each subscriber of `sales_channels.membership_changed` apart — `search`'s mark and
+   * `catalog`'s page revalidation — by wrapping the method each subscription reaches through the
+   * cradle per event, not the bus. Answers a restore.
+   */
+  const timeSubscribers = (into: Record<string, { ms: number; calls: number }>): (() => void) => {
+    const wrap = <T extends object>(name: string, target: T, method: string): (() => void) => {
+      const record = (into[name] = { ms: 0, calls: 0 });
+      const original = (target as Record<string, (...args: unknown[]) => unknown>)[method]!;
+      (target as Record<string, unknown>)[method] = async (...args: unknown[]) => {
+        const t = performance.now();
+        try {
+          return await original.apply(target, args);
+        } finally {
+          record.ms += performance.now() - t;
+          record.calls += 1;
+        }
+      };
+      return () => {
+        delete (target as Record<string, unknown>)[method];
+      };
+    };
+    const restores = [
+      wrap('search', h.search.subscriber, 'onSalesChannelMembershipChanged'),
+      wrap('catalog', cradle()['catalogProductPageRevalidation'] as object, 'membershipChanged'),
+    ];
+    return () => restores.forEach((restore) => restore());
+  };
 
   beforeAll(async () => {
-    h = await setupBackendServer();
+    if (liveMeili) {
+      process.env['MEILISEARCH_URL'] = meilisearchHost;
+      process.env['MEILISEARCH_API_KEY'] = meilisearchKey;
+    }
+    // The registration is substituted before the harness composes; its store is built on the
+    // harness's own Redis once that exists (marks made while it composes are dropped).
+    const lateSync: SearchIndexSync = {
+      mode: 'queued',
+      mark: async (ids, options) => {
+        if (queued !== undefined) await queued.mark(ids, options);
+      },
+      exclusive: (reason, work, options) =>
+        queued !== undefined ? queued.exclusive(reason, work, options) : work({ isLeaseLost: () => false }),
+      markSettingsDirty: async () => queued?.markSettingsDirty(),
+      close: async () => queued?.close(),
+    };
+    h = await setupBackendServer({ moduleOverrides: { searchIndexSync: lateSync } });
+    store = createRedisSearchIndexSyncStore(h.redis, { keyPrefix: KEY_PREFIX });
+    queued = createQueuedSearchIndexSync({ store });
+    redis = new Redis(process.env['REDIS_URL'] ?? 'redis://localhost:6379', { maxRetriesPerRequest: null });
     await clearConfiguration(h);
     await clearFlags(h);
     const stamp = Date.now();
@@ -100,7 +199,10 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
 
   afterAll(async () => {
     // eslint-disable-next-line no-console -- a benchmark reports what it measured.
-    console.log('[pvr-bench]', JSON.stringify({ productCount, variantsPer, ...results }));
+    console.log('[pvr-bench]', JSON.stringify({ productCount, variantsPer, ...results, ...notes }));
+    await clearIndexSyncKeys();
+    await queued?.close();
+    redis.disconnect();
     await clearConfiguration(h);
     await clearFlags(h);
     forgetTestRoles();
@@ -268,14 +370,8 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
     }
   }, 30 * 60_000);
 
-  /**
-   * A rule attach on a channel that starts empty: the preview evaluates every product, the apply
-   * admits the members one governor-token write each (with the admission's channel-status read,
-   * R-11). Evaluated and admitted products per second are reported apart: only the second
-   * carries the per-product writes.
-   */
-  it('website rule attach: evaluation and admission throughput (T098)', async () => {
-    const channel = await createChannel(h, 'pvr-bench');
+  /** A rule on a new, empty channel, previewed and confirmed — what the two attach cases share. */
+  const confirmedAttach = async (channel: string): Promise<{ previewId: string; joins: number; live: number; previewMs: number; confirmedAt: number }> => {
     const rule = await call(h, 'POST', '/product-rules', {
       payload: { name: `bench ${Date.now()}`, definition: { match: 'all', conditions: [{ kind: 'catalogue_price', currencyCode: 'PLN', threshold: 'gt_zero' }] } },
     });
@@ -284,16 +380,24 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
     expect(preview.status, JSON.stringify(preview.body)).toBeLessThan(300);
     const previewId = preview.body.data.previewId as string;
     const [live] = await sql<{ n: number }>(`select count(*)::int as n from "products" where "deleted_at" is null`);
-    let started = performance.now();
+    const started = performance.now();
     await websiteRules(h).runPreview(previewId);
     const previewMs = performance.now() - started;
     const [joins] = await sql<{ n: number }>(`select count(*)::int as n from "website_rule_preview_changes" where "preview_id" = ? and "op" = 'join'`, [
       previewId,
     ]);
+    // FR-061 is measured from the change: the operator's confirm.
+    const confirmedAt = performance.now();
     const confirmed = await call(h, 'POST', `/website-rules/previews/${previewId}/confirm`, { cookies: ADMIN });
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(202);
-    // How much of the apply is the post-commit dispatch of the membership events to their
-    // subscribers (search, page revalidation), which the bus awaits one by one.
+    return { previewId, joins: joins!.n, live: live!.n, previewMs, confirmedAt };
+  };
+
+  /**
+   * The apply with the post-commit dispatch of `sales_channels.membership_changed` timed in total
+   * (the bus awaits its subscribers one event at a time) and per subscriber.
+   */
+  const timedApply = async (previewId: string): Promise<{ applied: number; applyMs: number; dispatchMs: number; perSubscriber: Record<string, { ms: number; calls: number }> }> => {
     const bus = h.eventBus as unknown as { dispatch(name: string, payload: unknown): Promise<void> };
     const dispatch = bus.dispatch.bind(bus);
     let dispatchMs = 0;
@@ -305,23 +409,168 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
         if (name === 'sales_channels.membership_changed') dispatchMs += performance.now() - t;
       }
     };
-    started = performance.now();
-    const { applied } = await websiteRules(h).applyPreview(previewId).finally(() => {
-      bus.dispatch = dispatch;
-    });
-    const applyMs = performance.now() - started;
+    const perSubscriber: Record<string, { ms: number; calls: number }> = {};
+    const restore = timeSubscribers(perSubscriber);
+    const started = performance.now();
+    const { applied } = await websiteRules(h)
+      .applyPreview(previewId)
+      .finally(() => {
+        bus.dispatch = dispatch;
+        restore();
+      });
+    return { applied, applyMs: performance.now() - started, dispatchMs, perSubscriber };
+  };
+
+  const recordDispatch = (prefix: string, perSubscriber: Record<string, { ms: number; calls: number }>): void => {
+    for (const [name, { ms, calls }] of Object.entries(perSubscriber)) {
+      results[`${prefix}_dispatch_${name}_ms`] = Math.round(ms);
+      results[`${prefix}_dispatch_${name}_calls`] = calls;
+      results[`${prefix}_dispatch_${name}_mean_ms`] = calls > 0 ? Number((ms / calls).toFixed(3)) : 0;
+    }
+    notes[`${prefix}_catalog_revalidation_enabled`] = (
+      cradle()['catalogCategoryRevalidator'] as { enabled: boolean }
+    ).enabled;
+  };
+
+  /**
+   * A rule attach on a channel that starts empty: the preview evaluates every product, the apply
+   * admits the members one governor-token write each (with the admission's channel-status read,
+   * R-11). Evaluated and admitted products per second are reported apart: only the second
+   * carries the per-product writes. Spec 193 R-22 (T114): `search` is on its queued path, so the
+   * apply's dispatch marks each product in Redis instead of waiting for Meilisearch; every
+   * admitted product is left pending (proof the queued path ran), and the apply is asserted
+   * under FR-061's 5 minutes.
+   */
+  it('website rule attach: evaluation and admission throughput (T098, T114)', async () => {
+    await clearIndexSyncKeys();
+    const channel = await createChannel(h, 'pvr-bench');
+    const { previewId, joins, live, previewMs } = await confirmedAttach(channel);
+    const { applied, applyMs, dispatchMs, perSubscriber } = await timedApply(previewId);
+    const pendingAfterApply = await pendingCount();
     Object.assign(results, {
-      rule_products_evaluated: live!.n,
+      rule_products_evaluated: live,
       rule_preview_ms: Math.round(previewMs),
-      rule_evaluated_per_s: Math.round(live!.n / (previewMs / 1000)),
+      rule_evaluated_per_s: Math.round(live / (previewMs / 1000)),
       rule_admitted: applied,
       rule_apply_ms: Math.round(applyMs),
       rule_admitted_per_s: Math.round(applied / (applyMs / 1000)),
       rule_apply_event_dispatch_ms: Math.round(dispatchMs),
+      rule_pending_after_apply: pendingAfterApply,
     });
-    expect(applied).toBe(joins!.n);
+    recordDispatch('rule', perSubscriber);
+    expect(applied).toBe(joins);
     expect(applied).toBeGreaterThan(1000);
+    // Every admitted product marked, none indexed on the dispatch path: the queued path ran.
+    expect(pendingAfterApply).toBe(applied);
+    expect(perSubscriber['search']!.calls).toBe(applied);
+    expect(results['rule_apply_ms']).toBeLessThan(300_000);
+    expect(results['rule_dispatch_search_mean_ms'], 'search marks; it does not wait for the index').toBeLessThan(SEARCH_DISPATCH_MEAN_BOUND_MS);
     await clearWebsiteRules(h);
+    await clearIndexSyncKeys();
+  }, 60 * 60_000);
+
+  /**
+   * Spec 193 R-22 (T114) — FR-061 / SC-005 end to end with a live Meilisearch: the rule confirm,
+   * the apply (memberships committed, products marked), then the index catch-up — the drain's
+   * passes until the pending set is empty, every task succeeded. Four channels, so every batch
+   * reconciles four indexes (R-22 item 4). Asserted: confirm → set empty ≤ 300 s; the commit and
+   * catch-up split is recorded against R-22's 60 s / 4 min targets.
+   */
+  it.runIf(liveMeili)('website rule attach with a live search index: confirm → index caught up ≤ 300 s (FR-061, T114)', async () => {
+    const client = new Meilisearch({ host: meilisearchHost, apiKey: meilisearchKey });
+    await client.health();
+    for (let n = (await emFactory().count(SalesChannel, {})) + 1; n < LIVE_CHANNELS; n += 1) await createChannel(h, 'pvr-bench-extra');
+    const governed = await createChannel(h, 'pvr-bench-live');
+    const channels = await emFactory().find(SalesChannel, {});
+    // Every channel index exists with its settings before the clock starts: a first write into a
+    // missing index would also pay its creation and default settings.
+    for (const channel of channels) await h.search.indexer.reindexChannel(emFactory(), channel);
+    await clearIndexSyncKeys();
+    const indexStartedAt = new Date().toISOString();
+
+    const { previewId, joins, confirmedAt } = await confirmedAttach(governed);
+    const { applied, perSubscriber } = await timedApply(previewId);
+    const committedAt = performance.now();
+    const pendingAfterApply = await pendingCount();
+    expect(applied).toBe(joins);
+    expect(pendingAfterApply).toBe(applied);
+
+    const lines: Array<{ level: string; obj: Record<string, unknown>; msg: string }> = [];
+    const log: PlatformLogger = {
+      info: (obj, msg) => void lines.push({ level: 'info', obj: obj as Record<string, unknown>, msg }),
+      warn: (obj, msg) => void lines.push({ level: 'warn', obj: obj as Record<string, unknown>, msg }),
+      error: (obj, msg) => void lines.push({ level: 'error', obj: obj as Record<string, unknown>, msg }),
+    };
+    const announced: SearchIndexProductsSyncedEvent[] = [];
+    const passes: SearchIndexSyncPassResult[] = [];
+    for (;;) {
+      const { pending, inflight } = await store!.backlog();
+      if (pending + inflight === 0) break;
+      const pass = await runSearchIndexSyncPass({
+        store: store!,
+        sync: (ids, guard) => h.search.indexer.syncProducts(emFactory(), ids, undefined, guard),
+        emit: (event) => {
+          announced.push(event);
+          h.eventBus.emit(SEARCH_INDEX_PRODUCTS_SYNCED_EVENT, event);
+        },
+        log,
+      });
+      passes.push(pass);
+      // An engine fault waits out a back-off in production; here it is a failed measurement.
+      expect(pass.status, JSON.stringify(lines.filter((l) => l.level !== 'info'))).toBe('ran');
+    }
+    const caughtUpAt = performance.now();
+
+    // What Meilisearch did meanwhile, per index: documents received, ids deleted, failed tasks.
+    const perIndex: Record<string, { written: number; deleted: number; tasks: number }> = {};
+    let failedTasks = 0;
+    for (let from: number | null | undefined = undefined; ; ) {
+      const page = await client.tasks.getTasks({ afterEnqueuedAt: indexStartedAt, limit: 1000, ...(from != null ? { from } : {}) });
+      for (const task of page.results) {
+        if (task.type !== 'documentAdditionOrUpdate' && task.type !== 'documentDeletion') continue;
+        const entry = (perIndex[task.indexUid ?? '?'] ??= { written: 0, deleted: 0, tasks: 0 });
+        entry.tasks += 1;
+        if (task.status === 'failed') failedTasks += 1;
+        if (task.type === 'documentAdditionOrUpdate') entry.written += task.details?.receivedDocuments ?? 0;
+        else entry.deleted += task.details?.providedIds ?? 0;
+      }
+      if (page.next == null) break;
+      from = page.next;
+    }
+    const governedChannel = channels.find((c) => c.id === governed)!;
+    const governedDocuments = (await client.index(indexUidFor(governedChannel)).getStats()).numberOfDocuments;
+    const catchUpMs = caughtUpAt - committedAt;
+    const drained = passes.reduce((sum, p) => sum + p.drained, 0);
+    Object.assign(results, {
+      live_channels: channels.length,
+      live_admitted: applied,
+      live_commit_ms: Math.round(committedAt - confirmedAt),
+      index_catch_up_ms: Math.round(catchUpMs),
+      index_products_per_s: Math.round(drained / (catchUpMs / 1000)),
+      live_confirm_to_index_ms: Math.round(caughtUpAt - confirmedAt),
+      live_passes: passes.length,
+      live_batches: passes.reduce((sum, p) => sum + p.batches, 0),
+      live_drained: drained,
+      live_poisoned: passes.reduce((sum, p) => sum + p.poisoned, 0),
+      live_failed_tasks: failedTasks,
+      live_error_lines: lines.filter((l) => l.level === 'error').length,
+      live_lag_warn_lines: lines.filter((l) => l.level === 'warn').length,
+      live_announcements: announced.length,
+      live_governed_documents: governedDocuments,
+    });
+    notes['live_per_index'] = perIndex;
+    recordDispatch('live', perSubscriber);
+    expect(results['live_poisoned']).toBe(0);
+    expect(failedTasks).toBe(0);
+    expect(results['live_error_lines'], JSON.stringify(lines.filter((l) => l.level === 'error'))).toBe(0);
+    expect(drained).toBe(applied);
+    expect(governedDocuments).toBe(applied);
+    // The announcement names the governed channel once the set is empty (R-22 item 8).
+    expect(announced.at(-1)?.channelIds).toContain(governed);
+    // FR-061 / SC-005 end to end: rule confirm → search index current.
+    expect(results['live_confirm_to_index_ms']).toBeLessThanOrEqual(300_000);
+    await clearWebsiteRules(h);
+    await clearIndexSyncKeys();
   }, 60 * 60_000);
 
   it('SC-008 — during a designation rebuild nothing qualifies only through the rebuilding currency', async () => {
