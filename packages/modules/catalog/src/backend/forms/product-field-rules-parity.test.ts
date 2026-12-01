@@ -21,6 +21,7 @@ import {
 import { Product } from '../entities/product.entity.js';
 import { productFieldSetRegistration } from './product-field-set.js';
 import type { ScopedSavePlan } from '../services/scoped-values-save.service.js';
+import { NO_PRODUCT_HIDDEN } from '../services/admin-product-visibility.js';
 import { UrlKeyService, type UrlKeySideEffects } from '../services/url-key.service.js';
 
 /**
@@ -138,7 +139,7 @@ async function urlKeysData(globalKey: string | undefined, channelKeys: Array<{ c
     },
   };
   await new UrlKeyService(() => ({}) as EntityManager, {} as never, bus as unknown as CommandBus)
-    .update(P1, { ...(globalKey === undefined ? {} : { globalKey }), channelKeys } as never)
+    .update(P1, { ...(globalKey === undefined ? {} : { globalKey }), channelKeys } as never, NO_PRODUCT_HIDDEN)
     .catch(() => undefined);
   const effects: UrlKeySideEffects = {
     changed: true,

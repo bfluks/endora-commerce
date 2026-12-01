@@ -163,14 +163,15 @@ const SCOPES: ProductScopedValuesHookScope[] = [savedScope({ level: 'global' }),
  * (`scopedValuesHookScope`) makes for a plan; the real object's shape is asserted first, so a
  * change to it fails here rather than being papered over.
  */
-function afterRun<T>(command: Command<T>, scopes: readonly ProductScopedValuesHookScope[]): Command<T> {
+function afterRun<T>(command: Command<T>, scopes: readonly ProductScopedValuesHookScope[], statusData = true): Command<T> {
   const original = command.hookData!;
   return {
     ...command,
     hookData: (result: T): ProductScopedValuesHookData => {
       const real = original(result) as ProductScopedValuesHookData;
-      // `products` is `specs/193-product-visibility-rules/` T049's status data, beside this ref's keys.
-      expect(real).toEqual({ productId: P1, scopes: [], products: [] });
+      // `products` is `specs/193-product-visibility-rules/` T049's status data, beside this ref's keys,
+      // on the writers that can write a status; the copy to channels copies no status, so has none.
+      expect(real).toEqual({ productId: P1, scopes: [], ...(statusData ? { products: [] } : {}) });
       return { ...real, scopes };
     },
   };
@@ -249,7 +250,7 @@ describe('the writers catalog registers (T053, I-5, D-300.8)', () => {
     } as never);
     const keys = refusingBus();
     await new UrlKeyService(() => ({}) as EntityManager, {} as never, keys.bus as unknown as CommandBus)
-      .update(P1, { globalKey: 'Drill', channelKeys: [{ channelId: CHANNEL, languageCode: 'pl-PL', key: 'wiertarka' }] } as never)
+      .update(P1, { globalKey: 'Drill', channelKeys: [{ channelId: CHANNEL, languageCode: 'pl-PL', key: 'wiertarka' }] } as never, NO_PRODUCT_HIDDEN)
       .catch(() => undefined);
 
     expectFieldSetWriters(productFieldSetRegistration, {
@@ -267,7 +268,7 @@ describe('the writers catalog registers (T053, I-5, D-300.8)', () => {
       // Before its run the duplicate has copied nothing: its own hook data is the Global copy alone.
       'product.duplicate': { command: duplicated.commands.find((c) => c.action === PRODUCT_DUPLICATE_RULE_CHECK.action)!, result: product() },
       'product.scoped_values.copy_to_channels': {
-        command: afterRun(copy, [savedScope({ level: 'channel_language', channelId: OTHER_CHANNEL, languageCode: 'pl-PL' })]),
+        command: afterRun(copy, [savedScope({ level: 'channel_language', channelId: OTHER_CHANNEL, languageCode: 'pl-PL' })], false),
         result: { overwrites: [], applied: 1, version: '2', changedFields: ['name'] },
       },
       'product.url_keys.update': { command: keys.commands[0]!, result: urlKeyEffects() },
