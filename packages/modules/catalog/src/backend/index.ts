@@ -6,6 +6,7 @@ import type { ChannelMemberEntityType } from '@endora-commerce/contracts';
 import {
   CATALOG_WEBHOOK_EVENT_TYPES,
   ERROR_CODES,
+  SEARCH_INDEX_PRODUCTS_SYNCED_EVENT,
   createProductTaxRateResolver,
   type ListingPriceOrderPort,
   type ListingPricePort,
@@ -117,6 +118,7 @@ import {
   PRODUCT_PAGE_CHANGE_EVENTS,
   ProductPageRevalidation,
   governedChannelIdsSource,
+  indexSyncedHandler,
   productPageChangeHandler,
 } from './services/product-page-revalidation.js';
 import { UrlKeyService } from './services/url-key.service.js';
@@ -1617,6 +1619,21 @@ export function registerModule(ctx: ModuleContext): void {
       else revalidation.productChanged(change.entityId);
     }
   });
+  /**
+   * Spec 193 (research R-21 as amended, R-22 item 8) — `search` queues its index updates, so the
+   * drop above lands before the index holds a governed channel's admitted products. Once the
+   * drain has caught up on the channels a membership change named, it announces
+   * `search.index.products_synced`, and a governed one among them drops the listing and search
+   * reads again. A hint: only the channel ids are read (`indexSyncedHandler`). Dispatched in the
+   * process that drains — a worker — so that process needs the storefront revalidation settings
+   * too.
+   */
+  ctx.subscribe(
+    SEARCH_INDEX_PRODUCTS_SYNCED_EVENT,
+    indexSyncedHandler(() => cradle().catalogProductPageRevalidation, {
+      warn: (obj, msg) => ctx.log.warn(obj as object, msg),
+    }),
+  );
 
   ctx.routes(async (app) => {
     await cradle().catalog(app);

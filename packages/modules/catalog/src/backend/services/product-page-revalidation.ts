@@ -1,4 +1,8 @@
-import { CATALOG_PRODUCT_STOREFRONT_CACHE_TAGS as TAGS, type ProductRuleGovernancePort } from '@endora-commerce/contracts';
+import {
+  CATALOG_PRODUCT_STOREFRONT_CACHE_TAGS as TAGS,
+  SearchIndexProductsSyncedEventSchema,
+  type ProductRuleGovernancePort,
+} from '@endora-commerce/contracts';
 
 /** At most this many tags in one call to the storefront's revalidate endpoint. */
 const TAGS_PER_CALL = 200;
@@ -15,6 +19,13 @@ const REVALIDATION_MAX_WAIT_MS = 1_000;
  */
 export const REVALIDATION_MAX_PENDING = 500;
 
+/**
+ * The most channel ids one batch keeps to ask about. Past it the batch counts as naming every
+ * channel: the listing reads are dropped when any channel is governed (spec 193, R-22 item 8 —
+ * `search.index.products_synced` is a hint, and over-invalidating is harmless).
+ */
+export const REVALIDATION_MAX_CHANNELS = 200;
+
 export interface ProductPageRevalidationDeps {
   /** The storefront revalidator (`StorefrontRevalidator`): a no-op while it is not configured. */
   revalidator: { readonly enabled: boolean; revalidate(tags: string[]): Promise<void> };
@@ -22,7 +33,8 @@ export interface ProductPageRevalidationDeps {
   keysOf: (productIds: readonly string[]) => Promise<string[]>;
   /**
    * Spec 193 (FR-059, FR-061) — the sales channels a website rule governs, read once per batch
-   * that carries a membership change. Absent ⇒ none is governed. See {@link governedChannelIdsSource}.
+   * that carries a membership change or a search index catch-up (`indexSynced`). Absent ⇒ none
+   * is governed. See {@link governedChannelIdsSource}.
    */
   governedChannelIds?: () => Promise<ReadonlySet<string>>;
   log?: { warn: (obj: unknown, msg: string) => void };
@@ -85,10 +97,36 @@ export function governedChannelIdsSource(deps: {
   };
 }
 
+/**
+ * Spec 193 (research R-21 as amended, R-22 item 8) — the subscriber for
+ * `search.index.products_synced`. The event is a hint: only its channel ids are read. A payload
+ * that does not parse is logged in full (the payload and every issue) and counts as naming every
+ * channel, so a governed channel's listings are dropped rather than left on a pre-catch-up answer.
+ */
+export function indexSyncedHandler(
+  revalidation: () => Pick<ProductPageRevalidation, 'indexSynced'>,
+  log: { warn: (obj: unknown, msg: string) => void },
+): (payload: unknown) => void {
+  return (payload) => {
+    const parsed = SearchIndexProductsSyncedEventSchema.safeParse(payload);
+    if (parsed.success) {
+      revalidation().indexSynced(parsed.data.channelIds);
+      return;
+    }
+    log.warn(
+      { payload, issues: parsed.error.issues },
+      '[catalog] product page revalidation: search.index.products_synced did not parse; every channel counts as caught up',
+    );
+    revalidation().indexSynced('every');
+  };
+}
+
 export class ProductPageRevalidation {
   readonly #pending = new Set<string>();
   /** Channels whose membership changed in this batch — asked once whether a rule governs one. */
   readonly #channels = new Set<string>();
+  /** The batch names every channel: an unparsable announcement, or more than {@link REVALIDATION_MAX_CHANNELS}. */
+  #everyChannel = false;
   /** Keys that cannot be read from the database any more (a deleted product's former keys). */
   readonly #extraKeys = new Set<string>();
   /** Deleted products: their batch falls back to the shared tag when the keys cannot be read. */
@@ -117,7 +155,24 @@ export class ProductPageRevalidation {
   membershipChanged(productId: string, channelId: string): void {
     if (!this.deps.revalidator.enabled) return;
     this.#add(productId);
-    if (this.deps.governedChannelIds) this.#channels.add(channelId);
+    this.#addChannels([channelId]);
+    this.#schedule();
+  }
+
+  /**
+   * `search`'s index caught up on the membership changes of `channelIds`
+   * (`search.index.products_synced`; spec 193, R-21 as amended, R-22 item 8). With the index
+   * updates queued, the drop at the membership commit lands before the index holds the admitted
+   * products, so a Meilisearch-backed listing or search read re-cached in between would keep the
+   * pre-catch-up answer: when a named channel is governed, the batch drops the listing and search
+   * reads once more. No product page is dropped — the membership change already did that.
+   * `'every'`: the announcement could not be read, so any governed channel counts.
+   */
+  indexSynced(channelIds: readonly string[] | 'every'): void {
+    if (!this.deps.revalidator.enabled || !this.deps.governedChannelIds) return;
+    if (channelIds === 'every') this.#everyChannel = true;
+    else if (channelIds.length === 0) return;
+    else this.#addChannels(channelIds);
     this.#schedule();
   }
 
@@ -133,6 +188,15 @@ export class ProductPageRevalidation {
   /** Resolves once nothing is in flight. */
   async idle(): Promise<void> {
     while (this.#inFlight) await this.#inFlight;
+  }
+
+  #addChannels(channelIds: readonly string[]): void {
+    if (!this.deps.governedChannelIds || this.#everyChannel) return;
+    for (const id of channelIds) this.#channels.add(id);
+    if (this.#channels.size > REVALIDATION_MAX_CHANNELS) {
+      this.#everyChannel = true;
+      this.#channels.clear();
+    }
   }
 
   #add(productId: string): void {
@@ -163,24 +227,36 @@ export class ProductPageRevalidation {
     const extraKeys = [...this.#extraKeys];
     const removed = this.#removed;
     const overflow = this.#overflow;
-    const channels = [...this.#channels];
+    const channels: string[] | 'every' = this.#everyChannel ? 'every' : [...this.#channels];
     this.#channels.clear();
+    this.#everyChannel = false;
     this.#pending.clear();
     this.#extraKeys.clear();
     this.#removed = false;
     this.#overflow = false;
     this.#firstPendingAt = null;
-    if (ids.length === 0 && !overflow) return;
+    if (ids.length === 0 && !overflow && channels !== 'every' && channels.length === 0) return;
     this.#inFlight = this.#send(ids, extraKeys, removed, overflow, channels).finally(() => {
       this.#inFlight = null;
-      if (this.#pending.size > 0 || this.#overflow) this.#schedule();
+      if (this.#pending.size > 0 || this.#overflow || this.#channels.size > 0 || this.#everyChannel) this.#schedule();
     });
   }
 
-  async #send(ids: string[], extraKeys: string[], removed: boolean, overflow: boolean, channels: string[]): Promise<void> {
+  async #send(
+    ids: string[],
+    extraKeys: string[],
+    removed: boolean,
+    overflow: boolean,
+    channels: string[] | 'every',
+  ): Promise<void> {
     const listings = (await this.#touchesGoverned(channels)) ? [TAGS.listings] : [];
     if (overflow) {
       await this.#post([TAGS.product, ...listings]);
+      return;
+    }
+    // Only an index catch-up: no product page to drop.
+    if (ids.length === 0) {
+      if (listings.length > 0) await this.#post(listings);
       return;
     }
     const keys = new Set<string>([...ids, ...extraKeys]);
@@ -204,13 +280,16 @@ export class ProductPageRevalidation {
    * Whether a changed channel is governed. A failed read counts as governed: dropping the listing
    * reads once more than needed is harmless, keeping a governed channel's old set is not.
    */
-  async #touchesGoverned(channels: string[]): Promise<boolean> {
-    if (channels.length === 0 || !this.deps.governedChannelIds) return false;
+  async #touchesGoverned(channels: string[] | 'every'): Promise<boolean> {
+    if ((channels !== 'every' && channels.length === 0) || !this.deps.governedChannelIds) return false;
     try {
       const governed = await this.deps.governedChannelIds();
-      return channels.some((id) => governed.has(id));
+      return channels === 'every' ? governed.size > 0 : channels.some((id) => governed.has(id));
     } catch (err) {
-      this.deps.log?.warn({ err, channels: channels.length }, '[catalog] product page revalidation: the governed channels could not be read');
+      this.deps.log?.warn(
+        { err, channels: channels === 'every' ? 'every' : channels.length },
+        '[catalog] product page revalidation: the governed channels could not be read',
+      );
       return true;
     }
   }

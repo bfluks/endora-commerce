@@ -610,7 +610,8 @@ export const PORT_CATCHES_TO_DRAIN: Readonly<Record<string, string>> = {
     'logged with the error and answer \'governed\', which drops the listing tags once more than ' +
     'needed and never keeps a governed channel\'s old set. Re-throwing would be worse, not ' +
     'stricter: the call runs in a debounced, timer-driven batch after the announcing write ' +
-    'committed, so a re-throw is an unhandled rejection rather than an answer to anybody ' +
+    'committed or after `search` announced an index catch-up (`search.index.products_synced`, ' +
+    'R-22 item 8), so a re-throw is an unhandled rejection rather than an answer to anybody ' +
     '(D-62/D-67) and it would also drop the product-page tags of the whole batch. Retires when ' +
     'the analysis reads a presence probe ahead of a reach, or when the source answers "not ' +
     'present" in its return type.',

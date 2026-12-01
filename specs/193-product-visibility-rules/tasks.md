@@ -1074,14 +1074,22 @@ short page (Q-S3).
 
 ## Phase 11b — `catalog` listing invalidation after catch-up, release, closing measurement (R-21 amended, R-22)
 
-- [ ] T112 [P] **Owner `catalog`.** Failing cases in
+- [x] T112 [P] **Owner `catalog`.** Failing cases in
   `CAT/backend/services/product-page-revalidation.test.ts`: `search.index.products_synced` naming a
   governed channel drops `catalog:products` once; naming only ungoverned channels drops nothing; with
   `product_visibility_rules` off the governance port is not asked; a failed governed-channel read
   drops the tag; an unparsable payload is logged in full and drops the tag.
-- [ ] T113 **Owner `catalog`** (after T107, T112). `ProductPageRevalidation.indexSynced(channelIds)`
+- [x] T113 **Owner `catalog`** (after T107, T112). `ProductPageRevalidation.indexSynced(channelIds)`
   reusing `#touchesGoverned`; `ctx.subscribe(SEARCH_INDEX_PRODUCTS_SYNCED_EVENT, …)` in
   `CAT/backend/index.ts` beside the `sales_channels.membership_changed` subscription. T112 green.
+  *Built (2026-12-01):* the payload is parsed by `indexSyncedHandler`
+  (`SearchIndexProductsSyncedEventSchema`); an unparsable one is logged at `warn` with the payload
+  and the Zod issues and counts as **every channel** — the listings drop when any channel is
+  governed (or the governed read fails), and nothing drops while nothing is governed or
+  `product_visibility_rules` is off (FR-073; contracts §1a's "treated as every channel"). A batch
+  keeps at most `REVALIDATION_MAX_CHANNELS` (200) channel ids, past which it also counts as every
+  channel. The drop at commit stays (R-21 as amended). The event is dispatched in the draining
+  (worker) process, so that process needs `STOREFRONT_BASE_URL` and `REVALIDATE_SECRET` as well.
 - [ ] T114 [PG] **Owner `product_visibility_rules` (bench).** Extend
   `BT/perf/product_visibility_rules/admin-list-visibility.bench.ts`: the website-rule case runs the
   **queued** path (`moduleOverrides: { searchIndexSync: … }`, closed in `afterAll`), asserts

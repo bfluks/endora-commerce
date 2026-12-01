@@ -5,7 +5,9 @@ import {
   ProductPageRevalidation,
   REVALIDATION_DEBOUNCE_MS,
   REVALIDATION_MAX_PENDING,
+  REVALIDATION_MAX_CHANNELS,
   governedChannelIdsSource,
+  indexSyncedHandler,
   productPageChangeHandler,
 } from './product-page-revalidation.js';
 
@@ -346,6 +348,143 @@ describe('listing reads after a governed channel membership change', () => {
       revalidation.membershipChanged(P1, GOVERNED);
       await settle(revalidation);
       expect(tagsOf(revalidate)).toEqual([tag(P1)]);
+    });
+  });
+});
+
+/**
+ * Spec 193 (research R-21 as amended, R-22 item 8; T112) — `search` queues its index updates, so
+ * the listing drop at a governed membership commit lands before the index holds the admitted
+ * products. `search.index.products_synced` names the channels whose membership changes the index
+ * has caught up on; on a governed one the listing and search reads (`catalog:products`) are
+ * dropped again, once per batch. The event is a hint: only its channel ids are read, a payload
+ * that does not parse is logged in full and counts as every channel, and the retained channel
+ * set is bounded.
+ */
+describe('listing reads after the search index caught up (search.index.products_synced)', () => {
+  const GOVERNED = '00000000-0000-4000-8000-0000000000c1';
+  const OPEN = '00000000-0000-4000-8000-0000000000c2';
+  const LISTINGS = 'catalog:products';
+  const synced = (channelIds: unknown) => ({
+    eventId: 'evt-1',
+    occurredAt: '2026-12-01T10:00:00.000Z',
+    channelIds,
+    productCount: 500,
+  });
+
+  function syncedRig(governed: () => Promise<ReadonlySet<string>>) {
+    const revalidate = vi.fn(async (_tags: string[]) => undefined);
+    const keysOf = vi.fn(async () => []);
+    const governedChannelIds = vi.fn(governed);
+    const warn = vi.fn();
+    const revalidation = new ProductPageRevalidation({
+      revalidator: { enabled: true, revalidate },
+      keysOf,
+      governedChannelIds,
+      log: { warn },
+    });
+    const handler = indexSyncedHandler(() => revalidation, { warn });
+    return { revalidation, revalidate, keysOf, governedChannelIds, warn, handler };
+  }
+
+  it('drops the listing reads once when a named channel is governed, and reads no product key', async () => {
+    const { revalidation, revalidate, keysOf, governedChannelIds } = syncedRig(async () => new Set([GOVERNED]));
+    revalidation.indexSynced([OPEN, GOVERNED]);
+    revalidation.indexSynced([GOVERNED]);
+    await settle(revalidation);
+    expect(governedChannelIds).toHaveBeenCalledTimes(1);
+    expect(keysOf).not.toHaveBeenCalled();
+    expect(tagsOf(revalidate)).toEqual([LISTINGS]);
+  });
+
+  it('drops nothing when only ungoverned channels are named', async () => {
+    const { revalidation, revalidate, governedChannelIds } = syncedRig(async () => new Set([GOVERNED]));
+    revalidation.indexSynced([OPEN]);
+    await settle(revalidation);
+    expect(governedChannelIds).toHaveBeenCalledTimes(1);
+    expect(revalidate).not.toHaveBeenCalled();
+  });
+
+  it('joins a membership batch in flight: one listing drop beside the product tags', async () => {
+    const { revalidation, revalidate } = syncedRig(async () => new Set([GOVERNED]));
+    revalidation.membershipChanged(P1, GOVERNED);
+    revalidation.indexSynced([GOVERNED]);
+    await settle(revalidation);
+    expect(tagsOf(revalidate)).toEqual([LISTINGS, tag(P1)].sort());
+  });
+
+  it('with product_visibility_rules off asks no governance port and drops nothing (FR-073)', async () => {
+    const revalidate = vi.fn(async (_tags: string[]) => undefined);
+    const governedChannels = vi.fn(async () => [{ salesChannelId: GOVERNED, productRuleId: P1, productRuleName: 'R' }]);
+    const revalidation = new ProductPageRevalidation({
+      revalidator: { enabled: true, revalidate },
+      keysOf: async () => [],
+      governedChannelIds: governedChannelIdsSource({ isPresent: () => false, port: () => ({ governedChannels }) }),
+    });
+    revalidation.indexSynced([GOVERNED]);
+    await settle(revalidation);
+    expect(governedChannels).not.toHaveBeenCalled();
+    expect(revalidate).not.toHaveBeenCalled();
+  });
+
+  it('drops the listing reads when the governed channels cannot be read, and logs the error', async () => {
+    const failure = new Error('governance down');
+    const { revalidation, revalidate, warn } = syncedRig(async () => {
+      throw failure;
+    });
+    revalidation.indexSynced([OPEN]);
+    await settle(revalidation);
+    expect(tagsOf(revalidate)).toEqual([LISTINGS]);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: failure }), expect.any(String));
+  });
+
+  it('reads nothing and asks nothing while the storefront revalidator is not configured', async () => {
+    const revalidate = vi.fn();
+    const governedChannelIds = vi.fn(async () => new Set([GOVERNED]));
+    const revalidation = new ProductPageRevalidation({ revalidator: { enabled: false, revalidate }, keysOf: async () => [], governedChannelIds });
+    revalidation.indexSynced([GOVERNED]);
+    await settle(revalidation);
+    expect(governedChannelIds).not.toHaveBeenCalled();
+    expect(revalidate).not.toHaveBeenCalled();
+  });
+
+  it('past the channel cap, counts as every channel: drops the listing reads once if any channel is governed', async () => {
+    const { revalidation, revalidate } = syncedRig(async () => new Set([GOVERNED]));
+    revalidation.indexSynced(
+      Array.from({ length: REVALIDATION_MAX_CHANNELS + 1 }, (_, i) => `00000000-0000-4000-9000-${String(i).padStart(12, '0')}`),
+    );
+    await settle(revalidation);
+    expect(tagsOf(revalidate)).toEqual([LISTINGS]);
+  });
+
+  describe('indexSyncedHandler — the event is a hint', () => {
+    it('hands a valid payload’s channel ids over', async () => {
+      const { revalidate, handler, revalidation, warn } = syncedRig(async () => new Set([GOVERNED]));
+      handler(synced([GOVERNED]));
+      await settle(revalidation);
+      expect(tagsOf(revalidate)).toEqual([LISTINGS]);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('logs an unparsable payload in full and drops the listing reads (every channel)', async () => {
+      const { revalidate, handler, revalidation, warn } = syncedRig(async () => new Set([GOVERNED]));
+      const payload = synced(['not-a-uuid']);
+      handler(payload);
+      await settle(revalidation);
+      expect(tagsOf(revalidate)).toEqual([LISTINGS]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const [logged] = warn.mock.calls[0]!;
+      expect(logged).toEqual(expect.objectContaining({ payload, issues: expect.any(Array) }));
+      expect(JSON.stringify((logged as { issues: unknown }).issues)).toContain('channelIds');
+    });
+
+    it('an unparsable payload with nothing governed drops nothing', async () => {
+      const { revalidate, handler, revalidation, governedChannelIds } = syncedRig(async () => new Set());
+      handler({ channelIds: 'everything' });
+      handler(null);
+      await settle(revalidation);
+      expect(governedChannelIds).toHaveBeenCalledTimes(1);
+      expect(revalidate).not.toHaveBeenCalled();
     });
   });
 });
