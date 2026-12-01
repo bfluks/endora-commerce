@@ -1088,6 +1088,38 @@ different model than the builder; `product-owner` checks R-22's consistency tabl
   operator runs *Reindex products* — keep the periodic reindex on (default 10 min) or reindex after
   a Redis loss; the note names the setting and the action as the admin UI shows them. PVR page en + pl: the timing table's storefront-search row
   (plan.md § *Timing*). `check:module-docs`, `check:docs-translations`.
+  **Added at review checkpoint 4 (2026-12-01)** — the operator page also says:
+  - **One Redis database per deployment.** The `search:index_sync:*` keys carry no deployment
+    prefix (owner 2026-11-30: no prefix in 193, the same as the command outbox; an upstream issue
+    for a platform-wide key prefix is pending), so two deployments must never share a Redis
+    database.
+  - **Standalone Redis ≥ 6.2.** The store uses multi-key Lua scripts and `ZADD … LT`; Redis Cluster
+    is not supported.
+  - **A search worker process must run** (a process in the worker role). An API-only process with a
+    queue connection marks and never drains; it logs one `warn` at boot
+    (`searchIndexSyncNoWorker: true`) saying so.
+  - **What repairs edits made while `search` was off** (as the code behaves at `c0fa6640e1`): the
+    module's subscriptions are gated, so nothing is marked while it is off, and marks already
+    pending stay in Redis and drain on re-enable. The edits themselves are repaired by the periodic
+    full reindex: its timer keeps polling every 60 s while the module is off and runs the sweep on
+    its first tick after re-enable when `search.reindex_interval_minutes` > 0 (deferred by 60 s
+    while a drain pass holds the index lease). With the interval at 0 nothing repairs them until
+    each product changes again or an operator runs *Reindex products*.
+  - **The full reindex and the drain never write together.** *Reindex products*, the CLI, the
+    `search_reindex` bulk operation, the attribute-settings rewrite and the periodic sweep take the
+    drain's lease: the sweep skips and retries in 60 s, the admin button waits 30 s and then answers
+    503 (nothing reindexed, try again), the CLI waits 10 min and exits 1, the bulk operation waits
+    5 min and fails into BullMQ's retry (3 attempts), the attribute rewrite waits 2 min and logs a
+    failure (the next sweep writes every setting).
+  - **The poison set** `search:index_sync:poison` (sorted set: product id, score = when it was
+    set aside). Inspect: `ZRANGE search:index_sync:poison 0 -1 WITHSCORES`; each entry has an
+    `error` log line with `searchIndexPoisoned: true` and the full Meilisearch error. Retry one:
+    fix the product and save it (the save marks it; a successful write removes it from the set),
+    or `ZADD search:index_sync:pending <now-ms> <id>`. Clear: `DEL search:index_sync:poison`
+    (it only lists; nothing reads it back). Also the alertable log fields:
+    `searchIndexSyncStuck` (the same head failed five passes in a row), `searchIndexMarkFailed`
+    (a mark failed — Redis down), `searchIndexSyncPoisonBackstop`, `searchIndexSyncLeaseLost`,
+    `searchIndexInvalidProductIds`.
 - [ ] T116 **Owners `search`, `packages/contracts`, `catalog` (release intent).** Changesets
   (`release-intent.md`): `.changeset/193-search-index-queue.md` — `@endora-commerce/mod-search`
   **minor** (new peer dependencies `bullmq`, `ioredis`; per-product index updates queued; a worker
