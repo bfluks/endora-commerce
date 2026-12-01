@@ -975,6 +975,44 @@ describe('exclusive — a full reindex writes the index under the drain lease (r
     expect(wake).toHaveBeenCalledTimes(1);
   });
 
+  it('its heartbeat keeps the lease through a reindex longer than the 60 s TTL', async () => {
+    const h = harness();
+    const beats: Array<() => void> = [];
+    const queued = createQueuedSearchIndexSync({
+      store: h.store,
+      now: h.clock.now,
+      heartbeat: (beat) => {
+        beats.push(beat);
+        return () => undefined;
+      },
+    });
+    await h.store.mark([P1], h.clock.now());
+    let during: Awaited<ReturnType<typeof runSearchIndexSyncPass>> | undefined;
+    await queued.exclusive('test reindex', async () => {
+      // 45 s in, one beat; 30 s later the TTL of the first acquisition is long past.
+      h.clock.advance(45_000);
+      for (const beat of beats) beat();
+      await new Promise((resolve) => setImmediate(resolve));
+      h.clock.advance(30_000);
+      during = await runSearchIndexSyncPass(h.deps);
+    });
+    expect(beats).toHaveLength(1);
+    expect(during?.status).toBe('leased_elsewhere');
+    expect(h.synced).toEqual([]);
+  });
+
+  it('without a beat the lease lapses after its TTL (the case above is not vacuous)', async () => {
+    const h = harness();
+    const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now, heartbeat: () => () => undefined });
+    await h.store.mark([P1], h.clock.now());
+    let during: Awaited<ReturnType<typeof runSearchIndexSyncPass>> | undefined;
+    await queued.exclusive('test reindex', async () => {
+      h.clock.advance(75_000);
+      during = await runSearchIndexSyncPass(h.deps);
+    });
+    expect(during?.status).toBe('ran');
+  });
+
   it('while it runs a drain pass is leased_elsewhere; what was marked meanwhile drains after it', async () => {
     const { h, queued } = queuedWithLease();
     let during: Awaited<ReturnType<typeof runSearchIndexSyncPass>> | undefined;
