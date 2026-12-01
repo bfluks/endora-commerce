@@ -358,6 +358,13 @@ recorded here in generic terms.
 - **Earlier the same day (R-16)** — the restricted admin product list's p95 delta of +33 / +51 ms
   against the +50 ms budget (SC-007) → **accepted**.
 
+### Session 2026-12-01 — owner rulings
+
+- **R-16, restricted admin search** — the p95 delta of +46 / +35 / +52 ms (runs A, B, C) against the
+  +50 ms budget (SC-007) → **accepted** under the same ruling as the counts residual (+51 ms).
+- **FR-076, activation confirm (tasks.md WT-4)** — the confirm stays the manifest description beside
+  the module switch, because the platform has no confirm-on-enable hook → **accepted**; not built.
+
 ## User Scenarios & Testing *(mandatory)*
 
 The examples use four categories an operator might configure: **domestic** (currency A > 0),
@@ -1140,7 +1147,10 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
 - **SC-006**: An administrator configures a category, its role mapping and a website rule in the
   Admin UI in under 5 minutes, with no deployment.
 - **SC-007**: A restricted user's admin product list keeps the list's current response-time budget
-  on a catalogue of 50 000 products (the plan states the budget it measures against).
+  on a catalogue of 50 000 products (the plan states the budget it measures against). *Owner
+  rulings*: the restricted counts delta (+33 / +51 ms, 2026-11-30) and the restricted search delta
+  (+46 / +35 / +52 ms, 2026-12-01) against the +50 ms budget are accepted as within it (research
+  R-16).
 - **SC-008**: On a catalogue of 50 000 products, a restricted user's admin reads reflect a targeted
   catalogue-price change within 60 s and a catalogue-wide or designation change within 150 s; while
   a designation change is applied, no product qualifying only through that currency is shown; and

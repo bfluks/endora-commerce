@@ -937,6 +937,8 @@ Same reviewers (security-engineer re-reviews against TM-15 and the rule-excluded
 - [ ] T099 *(run after Phase 11, so the walk sees the queued search index)* Walk quickstart.md on a fresh `pnpm run setup` database; record results in the PR, including
   the **SC-006** timing (category + mapping + website rule configured in under 5 minutes, stopwatch
   from the first screen to the confirmed preview).
+  *Open (owner, 2026-12-01)*: to be walked again on the branch as merged with `master` on
+  2026-12-01; not ticked until that walk is recorded.
 
 **Verification**: `pnpm -r run typecheck && pnpm -r run lint`; `pnpm --filter backend run test:unit:fast`;
 `pnpm --filter '!backend' run test` for touched packages; `pnpm --filter backend run check:module-docs && pnpm --filter backend run check:docs-translations && pnpm --filter backend run check:release-intent`;
@@ -1169,7 +1171,8 @@ short page (Q-S3).
   bench products on all four channels, `PERF_MEILI_MEMBERS=all`; the third with `catalog`'s
   revalidation pointed at a stand-in storefront); rule confirm → index current
   **35.4 / 36.0 / 31.8 s**, commit 20.5 / 16.2 / 15.9 s, catch-up 14.9 / 19.8 / 15.9 s — no tuning
-  step needed. Run C's restricted admin search delta was +52 ms (1.9 ms over; open, R-16).
+  step needed. Run C's restricted admin search delta was +52 ms (1.9 ms over; **accepted by the owner
+  2026-12-01** under the counts ruling, R-16).
   `search`'s dispatch bound set to 1.5 ms (measured 0.255 – 0.341 ms). Numbers in R-16 (*T117
   closing run*), R-22 (*Performance targets*, *Measured*) and the read-paths document §7.
 
@@ -1204,11 +1207,13 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 - [x] WT-3 Role editor: the `admin_users.roles.editor.aside` zone renders above the role editor
   instead of below the permission tree and Save; the page has no side column
   (`AdminRolesPage.tsx`; placement assertion in `AdminRolesPage.visibility-zone.test.tsx`).
-- [ ] WT-4 Activation confirm on `/platform/modules`: **not changed.** The platform offers no
+- [x] WT-4 *(not built — accepted by the owner 2026-12-01 for FR-076)* Activation confirm on
+  `/platform/modules`: **not changed.** The platform offers no
   per-module confirm-on-enable hook (`ModuleActivationSchema` is `{ settingCode, default }` or
   `{ nonDeactivatable, reason }`; `ModuleActivationControl` confirms only a switch-off). The
   activation consequence (FR-076, TM-13) stays in the manifest description beside the switch.
-  Needs a platform change to do more.
+  Needs a platform change to do more. The owner accepted the manifest description as FR-076's
+  activation confirm, because the platform has no confirm-on-enable hook.
 
 ---
 

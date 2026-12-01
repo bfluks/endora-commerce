@@ -652,8 +652,9 @@ on the rule's channel only, once with them also on the other three channels
   unrestricted → restricted: first page +33, counts +44, deep page +18, select-all +8, global
   search +4 ms — and **search 109.0 → 160.9 ms (+51.9), 1.9 ms over the +50 ms budget** (≤ 300 ms
   met). The admin list's search path is not touched by Phase 11; it is the predicate cost of the
-  accepted counts residual (owner ruling above) — runs A, B, C: +46, +35, +52 ms. **Open for the
-  owner**: whether the search surface's delta falls under the same acceptance.
+  accepted counts residual (owner ruling above) — runs A, B, C: +46, +35, +52 ms. *Owner ruling (2026-12-01): accepted* under the
+  same ruling as the counts residual (+51 ms): the restricted search surface's p95 delta of
+  +46 / +35 / +52 ms against the +50 ms budget counts as within budget.
 - FR-061 / SC-005 end to end with the live index (R-22 *Performance targets*): see R-22 — confirm →
   every admitted product searchable **35.4 s** and **36.0 s**.
 - `search`'s dispatch regression bound in the bench: **1.5 ms** mean per event (measured 0.255 –
