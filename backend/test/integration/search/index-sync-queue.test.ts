@@ -394,7 +394,7 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
     expect(detail.name).toBe('MeilisearchRequestError');
     expect(detail.message).toContain('127.0.0.1:1');
     expect(detail.cause, 'the network error under the client error is kept').toBeDefined();
-    expect(error?.obj['cause']).toBeTruthy();
+    expect(error?.obj, 'the cause is logged once, under error').not.toHaveProperty('cause');
 
     // The back-off holds the next pass; once it has passed, a reachable engine drains the id.
     expect((await pass()).status).toBe('backoff');

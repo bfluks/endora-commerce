@@ -414,7 +414,7 @@ describe('runSearchIndexSyncPass — failures', () => {
     expect((error.obj['error'] as { stack?: string }).stack).toContain('SearchIndexTaskFailed');
   });
 
-  it('an HTTP-level refusal keeps its cause, the response body', async () => {
+  it('an HTTP-level refusal keeps its cause, the response body — once, and as what Meilisearch said', async () => {
     const apiError = Object.assign(new Error('Invalid API key'), {
       name: 'MeilisearchApiError',
       cause: { message: 'The provided API key is invalid.', code: 'invalid_api_key', type: 'auth', link: 'https://docs.meilisearch.com/errors#invalid_api_key' },
@@ -428,7 +428,8 @@ describe('runSearchIndexSyncPass — failures', () => {
     await h.store.mark(['p1'], h.clock.now());
     await runSearchIndexSyncPass(h.deps);
     const error = h.lines.find((l) => l.level === 'error')!;
-    expect(error.obj['cause']).toEqual(apiError.cause);
+    expect(error.obj['meilisearchError']).toEqual(apiError.cause);
+    expect(error.obj).not.toHaveProperty('cause');
     expect(error.obj['error']).toMatchObject({ cause: apiError.cause, response: { status: 403 } });
     expect(h.store.pending.has('p1')).toBe(true);
   });

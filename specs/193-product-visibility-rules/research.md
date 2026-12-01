@@ -858,9 +858,17 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    - `SearchIndexTaskFailed` gains `meilisearchError` — the task's **whole** `error` object
      (`message`, `code`, `type`, `link`) — and `indexUid`; an HTTP-level `MeilisearchApiError` /
      `MeilisearchRequestError` is logged with its `cause` (the full response body). Every failure
-     log carries `{ module: 'search', queue, indexUid, taskUid, meilisearchError, cause, productIds
-     (the whole batch), attempt }`. `SearchEventSubscriber`'s `defaultLogger`, which today keeps
-     only `err.message`, logs the full error the same way.
+     log carries `{ module: 'search', queue, indexUid, taskUid, meilisearchError, error, productIds
+     (the whole batch), attempt }`: `meilisearchError` is the task's `error` object or, for an
+     HTTP refusal, the response body (same shape); `error` is the whole error — **every own
+     property**, recursively (`search-error-detail.ts`), its `cause` included once. Only real
+     secrets are redacted (the values of `authorization`, `proxy-authorization`, `x-api-key`,
+     `api-key`, `api_key`, `apikey`, `cookie`, `set-cookie`, `token` keys in any case, in objects,
+     `Headers` and header tuples; URL userinfo and `apiKey` / `api_key` / `token` query values in
+     every string), a timed-out request's `requestInit.body` is logged as its length, strings are
+     capped at 8 KB ending `…[truncated N chars]`, and nesting below 8 levels ends in
+     `[nested too deep]` (review checkpoint 4). `SearchEventSubscriber`'s `defaultLogger`, which
+     today keeps only `err.message`, logs the full error the same way.
    - **Engine unreachable, a refused request, `SearchIndexTaskStillRunning`, or a task failure whose
      Meilisearch `type` is not `invalid_request`** (`internal`, `system` — e.g. no space left on
      device —, `auth`: the engine's fault, not a document's): the batch's ids are moved from
