@@ -813,8 +813,8 @@ build; update a path below if building moves it again):
   `ProductPicker` / `ProductBrowserDialog`.
 - **T084**: the admin create and modify writes are the Commands `makeCreateOnBehalfCommand` and
   `makeModifyQuoteRequestCommand` in `quote_requests/backend/commands/quote-request-admin-commands.ts`
-  (192 changed both); `checkLines` belongs inside them, so *Create and share* (a create, then a share)
-  is covered by the create. **New write** `quote_request.share` (`commands/share-command.ts`,
+  (192 changed both): the admin create and modify run through those Commands now, so T084's
+  `checkLines` placement is re-decided against them (architect). **New write** `quote_request.share` (`commands/share-command.ts`,
   `POST /api/v1/admin/quote-requests/:id/share`, hookable) changes no line; whether a share re-checks
   existing out-of-category lines (FR-042 keeps them editable) is not specified — product-owner to
   decide before T083.
@@ -833,6 +833,10 @@ build; update a path below if building moves it again):
   share; new setting `quote_requests.default_validity_days`; migration
   `20261124T131435_quote_requests_quote_request_sharing`. No port T091 reads changed.
 - **TM-15**: 192 adds no SKU or paste-by-SKU line input, so that clause has no new input to match.
+- **T083 / `items.<i>`**: one product may sit on several lines at different prices, and a revision
+  after the share re-sends lines without ids, paired by `pairLines` (192 FR-011,
+  `BT/integration/quote_requests/same-product-lines.test.ts`); a refusal naming a line by index and
+  US3-2's "not re-addable" are written against that pairing.
 
 - [ ] T080 [P] Failing integration test `BT/integration/orders/admin-order-visibility.test.ts`: create,
   preview, reorder refuse an out-of-category product or variant naming the line, `details` limited to
@@ -946,7 +950,8 @@ Same reviewers (security-engineer re-reviews against TM-15 and the rule-excluded
   the timing bounds of FR-060 / FR-062, "configure right after the first enable" (FR-077, I-3), and
   the FR-076 release note ("ships off; nothing changes until an operator turns it on").
   *Done*: `packages/modules/product_visibility_rules/docs/product-visibility-rules.md` + pl, and the release
-  note as a section of `docs/docs/upgrading-an-instance.md` (`#product-visibility-rules`) + pl. The gated
+  note as a section of `docs/docs/upgrading-an-instance/0.114.0.md`
+  (`#after-0-114-0-product-visibility-rules`; moved there from the hub page by the 2026-12-01 merge) + pl. The gated
   parts (line refusal code, the order / quote line row of the timing table) are not documented as shipped:
   the page says order and quote lines are not checked in this release; add them with Phase 9a.
 - [x] T095 [P] `docs/docs/architecture/` note on the membership governor (kernel) en + pl.
