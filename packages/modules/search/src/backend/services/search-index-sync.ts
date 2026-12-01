@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
 import type { SearchIndexProductsSyncedEvent } from '@endora-commerce/contracts';
-import { enterSystemScope, rethrowIfModuleDisabled, type PlatformLogger } from '@endora-commerce/platform/kernel';
+import { effectiveState, enterSystemScope, rethrowIfModuleDisabled, type PlatformLogger } from '@endora-commerce/platform/kernel';
 import { SYNC_BATCH_SIZE } from './search-indexer.js';
 import { describeSearchError, searchErrorFields } from './search-error-detail.js';
 
@@ -419,8 +419,19 @@ const QUIET: Omit<SearchIndexSyncPassResult, 'status'> = {
   channelIds: [],
 };
 
+/**
+ * The production heartbeat. A beat is skipped while `search` is absent (Constitution XVII,
+ * `check:entry-presence`): a timer has no caller to answer, so presence is decided before the work.
+ * Skipping is safe because a skipped beat extends nothing and so can never keep a lease alive: the
+ * pass counts its lease as lost once a full TTL has gone by since the last extend that answered
+ * "held" (`runSearchIndexSyncPass`), and then writes and settles nothing more. While `search` is
+ * absent no other pass starts either — the worker's gates refuse the job.
+ */
 const defaultHeartbeat = (beat: () => void, everyMs: number): (() => void) => {
-  const timer = setInterval(beat, everyMs);
+  const timer = setInterval(() => {
+    if (!effectiveState.isPresent('search')) return;
+    beat();
+  }, everyMs);
   timer.unref?.();
   return () => clearInterval(timer);
 };
@@ -467,10 +478,16 @@ export async function runSearchIndexSyncPass(deps: SearchIndexSyncPassDeps): Pro
     return { status: 'leased_elsewhere', ...QUIET };
   }
   let leaseLost = false;
+  // When the lease was last known held: taken, or extended by a beat that answered "held". A beat
+  // that never ran (skipped while `search` is absent, or a stalled event loop) confirms nothing,
+  // so once a full TTL has passed since this the lease may have expired under the pass.
+  let leaseConfirmedAt = started;
   const stopHeartbeat = (deps.heartbeat ?? defaultHeartbeat)(() => {
+    const sentAt = now();
     store.extendLease(token, SEARCH_INDEX_SYNC_LEASE_TTL_MS).then(
       (held) => {
         if (!held) leaseLost = true;
+        else leaseConfirmedAt = Math.max(leaseConfirmedAt, sentAt);
       },
       (error: unknown) => {
         log.warn(
@@ -484,7 +501,11 @@ export async function runSearchIndexSyncPass(deps: SearchIndexSyncPassDeps): Pro
   const enter = deps.enterScope ?? (<T>(reason: string, run: () => Promise<T>): Promise<T> => enterSystemScope(reason, run));
   try {
     return await enter(SEARCH_INDEX_SYNC_SCOPE_REASON, () =>
-      drain(deps, { started, retry, isLeaseLost: () => leaseLost }),
+      drain(deps, {
+        started,
+        retry,
+        isLeaseLost: () => leaseLost || now() - leaseConfirmedAt >= SEARCH_INDEX_SYNC_LEASE_TTL_MS,
+      }),
     );
   } finally {
     stopHeartbeat();

@@ -346,6 +346,20 @@ describe('runSearchIndexSyncPass — idle, back-off and the lease', () => {
     expect(h.store.pending.size).toBe(200);
   });
 
+  it('a pass whose beats were skipped (search absent) treats its lease as lost once a full TTL passed since the last confirmed extend', async () => {
+    // The production heartbeat skips its beat while `search` is absent, so no extend can report a
+    // loss; the pass must still stop once the lease may have expired under it.
+    const h = harness({
+      sync: async () => {
+        h.clock.advance(60_000);
+      },
+    });
+    await h.store.mark(ids(700), h.clock.now());
+    const result = await runSearchIndexSyncPass(h.deps);
+    expect(h.synced).toHaveLength(1);
+    expect(result.pending).toBe(200);
+  });
+
   it('ids left in flight by a pass that died are re-queued first by the next holder, with their scores', async () => {
     const h = harness();
     h.store.inflight.set('dead-1', 100);
