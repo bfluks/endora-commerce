@@ -487,4 +487,95 @@ describe('listing reads after the search index caught up (search.index.products_
       expect(revalidate).not.toHaveBeenCalled();
     });
   });
+
+  /** QA (spec 193, review checkpoint 5) — edge cases of the announcement. */
+  describe('edge cases', () => {
+    it('an empty channel list on the direct call schedules and drops nothing', async () => {
+      const { revalidation, revalidate } = syncedRig(async () => new Set([GOVERNED]));
+      revalidation.indexSynced([]);
+      await settle(revalidation);
+      expect(revalidate).not.toHaveBeenCalled();
+    });
+
+    it('an empty channelIds payload is unparsable (min 1): warned and treated as every channel', async () => {
+      const { revalidation, revalidate, warn, handler } = syncedRig(async () => new Set([GOVERNED]));
+      handler(synced([]));
+      await settle(revalidation);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(tagsOf(revalidate)).toEqual([LISTINGS]);
+    });
+
+    it('duplicate ids do not trip the channel cap', async () => {
+      const { revalidation, revalidate } = syncedRig(async () => new Set([OPEN]));
+      revalidation.indexSynced(Array.from({ length: 1000 }, () => GOVERNED));
+      await settle(revalidation);
+      // One distinct ungoverned channel: nothing dropped (counted as every channel, it would be).
+      expect(revalidate).not.toHaveBeenCalled();
+    });
+
+    it('mixed-case ids: a payload id in upper case does not match a lower-case governed id (documents behaviour)', async () => {
+      const { revalidation, revalidate, handler } = syncedRig(async () => new Set([GOVERNED]));
+      handler(synced([GOVERNED.toUpperCase()]));
+      await settle(revalidation);
+      expect(revalidate).not.toHaveBeenCalled();
+    });
+
+    it('product_visibility_rules switched off between announcement and flush: nothing dropped, port not asked', async () => {
+      let on = true;
+      const governedChannels = vi.fn(async () => [{ salesChannelId: GOVERNED, productRuleId: P1, productRuleName: 'R' }]);
+      const revalidate = vi.fn(async (_tags: string[]) => undefined);
+      const revalidation = new ProductPageRevalidation({
+        revalidator: { enabled: true, revalidate },
+        keysOf: async () => [],
+        governedChannelIds: governedChannelIdsSource({ isPresent: () => on, port: () => ({ governedChannels }) }),
+      });
+      revalidation.indexSynced([GOVERNED]);
+      on = false;
+      await settle(revalidation);
+      expect(governedChannels).not.toHaveBeenCalled();
+      expect(revalidate).not.toHaveBeenCalled();
+    });
+
+    it('debounce: announcements 100 ms apart are one call; none is sent before the quiet period', async () => {
+      const { revalidation, revalidate } = syncedRig(async () => new Set([GOVERNED]));
+      revalidation.indexSynced([GOVERNED]);
+      await vi.advanceTimersByTimeAsync(100);
+      revalidation.indexSynced([GOVERNED]);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(revalidate).not.toHaveBeenCalled();
+      await settle(revalidation);
+      expect(revalidate).toHaveBeenCalledTimes(1);
+    });
+
+    it('a 5xx from the storefront on an index catch-up is logged and never thrown', async () => {
+      const warn = vi.fn();
+      const fetchFn = vi.fn(async () => new Response(null, { status: 503 }));
+      const revalidation = new ProductPageRevalidation({
+        revalidator: new StorefrontRevalidator({
+          baseUrl: 'http://storefront.test',
+          secret: 'x',
+          fetchFn: fetchFn as unknown as typeof fetch,
+          logger: { warn },
+        }),
+        keysOf: async () => [],
+        governedChannelIds: async () => new Set([GOVERNED]),
+      });
+      revalidation.indexSynced([GOVERNED]);
+      await settle(revalidation);
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ status: 503 }), expect.any(String));
+    });
+
+    it('with the storefront settings missing (revalidator disabled): no governance read, no call', async () => {
+      const governedChannelIds = vi.fn(async () => new Set([GOVERNED]));
+      const revalidation = new ProductPageRevalidation({
+        revalidator: new StorefrontRevalidator({ baseUrl: undefined, secret: undefined }),
+        keysOf: async () => [],
+        governedChannelIds,
+      });
+      indexSyncedHandler(() => revalidation, { warn: vi.fn() })(synced([GOVERNED]));
+      await settle(revalidation);
+      expect(governedChannelIds).not.toHaveBeenCalled();
+    });
+  });
 });
