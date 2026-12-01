@@ -263,9 +263,23 @@ it. While catalogue prices are being rebuilt, the configuration screen says "Upd
 prices — results may be incomplete for a few minutes".
 
 On the storefront, a product joining or leaving a governed channel shows from the next request in
-the product listings, category pages, search and type-ahead, and on the product page: each such
-membership change drops the storefront's cached listing and search answers. On a channel no rule
-governs, listings and search keep the storefront's usual cache window of up to 60 s.
+the product listings and category pages and on the product page: each such membership change drops
+the storefront's cached listing and search answers. On a channel no rule governs, listings and
+search keep the storefront's usual cache window of up to 60 s.
+
+The storefront search index follows through the `search` module's queue, written by a search
+worker process after the membership has been saved (see the `search` module's page, *Index updates
+are queued*):
+
+| Storefront read after a rule change on a governed channel | When it follows |
+| --- | --- |
+| Product page, URL, listings answered from the database | from the next request after the membership is saved |
+| Search and type-ahead — a product that **left** the channel | never shown after its membership change is saved; only facet counts and the estimated total may still count it until the index has caught up |
+| Search and type-ahead — a product that **joined** the channel | once the search index has caught up: seconds for one product; for a large rule change, within the same 5 minutes as the membership (the cached search answers are dropped again at that moment) |
+
+A rule change is applied when the channel's membership has been saved; search and type-ahead
+reflect it within the same 5 minutes, measured from the change. This needs a search worker process
+running; without one, search stops following the catalogue.
 
 ## What a restricted administrator sees {#admin-surfaces}
 

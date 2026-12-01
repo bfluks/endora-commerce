@@ -5817,6 +5817,44 @@ nie zmienia, dopóki operator go nie włączy.** Do tego czasu żaden odczyt w p
 Strona modułu, *Reguły widoczności produktów*, wymienia, co moduł zawęża, odrzuca i akceptuje na
 każdej powierzchni panelu oraz kiedy każda zmiana zaczyna działać.
 
+### Aktualizacje indeksu wyszukiwania sklepu przechodzą przez kolejkę {#search-index-queue}
+
+`@endora-commerce/mod-search` nie zapisuje już indeksu wyszukiwania sklepu w trakcie zapisu zmiany
+produktu (specyfikacja 193). Gdy instancja ma połączenie z kolejką (Redis), każda aktualizacja
+pojedynczego produktu — utworzenie, edycja, archiwizacja lub usunięcie produktu, zmiana nazwy
+kategorii, produkt dołączający do kanału sprzedaży lub go opuszczający, scalenie organizacji — trafia
+do kolejki w Redis i zapisuje ją **proces roboczy wyszukiwania**. Edycja produktu dociera do
+wyszukiwania w sklepie w ciągu kilku sekund; reguła witryny dopuszczająca dziesiątki tysięcy
+produktów zatwierdza się w kilka sekund, a indeks nadrabia za nią.
+
+- **Uruchom proces w roli procesu roboczego.** Instancja, która uruchamia tylko procesy API, po tej
+  aktualizacji przestaje aktualizować indeks wyszukiwania sklepu. Proces API z połączeniem z kolejką
+  i bez procesów roboczych zapisuje przy starcie jeden wpis `warn` z `searchIndexSyncNoWorker: true`.
+  Proces roboczy potrzebuje też `STOREFRONT_BASE_URL` i `REVALIDATE_SECRET`, tak jak proces API: to
+  w nim usuwane są zapisane w pamięci podręcznej sklepu odpowiedzi wyszukiwania, gdy indeks nadrobi.
+- **Redis**: jedna baza Redis na wdrożenie (klucze `search:index_sync:*` nie mają prefiksu
+  wdrożenia, tak jak klucze skrzynki nadawczej poleceń), samodzielny Redis 6.2 lub nowszy; Redis
+  Cluster nie jest obsługiwany.
+- **Pozostaw okresową reindeksację włączoną** (**Częstotliwość reindeksacji produktów (minuty)**,
+  domyślnie 10). Kolejka jest w Redis: jeśli Redis straci dane, indeks naprawia okresowa
+  reindeksacja; przy wartości 0 nic go nie naprawia, dopóki każdy produkt znów się nie zmieni albo
+  ktoś nie uruchomi **Reindeksuj produkty**.
+- **Pełna reindeksacja czeka na opróżnianie kolejki**: *Reindeksuj produkty* czeka 30 s, a potem
+  odpowiada `503` (spróbuj ponownie), polecenie reindeksacji czeka 10 minut, a potem kończy się
+  kodem `1`, operacja masowa `search_reindex` czeka 5 minut, a potem jest oznaczana jako nieudana.
+  Skrypt uruchamiający polecenie powinien traktować kod `1` jako „uruchom ponownie”.
+- **Nowe zależności peer**, obie już obecne w instancji, w której działa platforma:
+  `@endora-commerce/mod-search` od `bullmq` i `ioredis` `^5`.
+- **Nowe zdarzenie** `search.index.products_synced` w `@endora-commerce/contracts`
+  (`SearchIndexProductsSyncedEventSchema`): identyfikatory kanałów i licznik, wskazówka dla
+  odbiorców, którzy przechowują w pamięci podręcznej odpowiedzi wyszukiwania.
+
+Strona modułu `search`, *Aktualizacje indeksu przechodzą przez kolejkę*, opisuje pola dziennika, na
+które warto ustawić alert, produkty odrzucone i to, co naprawia zmiany wprowadzone przy wyłączonym
+module.
+
+Ten wpis napisał pull request, który wprowadził zmianę, przed wydaniem, które ją zawiera.
+
 ### CLI MikroORM nie jest obsługiwane {#mikro-orm-cli-removed}
 
 Platforma nie instaluje już `@mikro-orm/cli`, a jej `backend/package.json` nie zawiera już bloku

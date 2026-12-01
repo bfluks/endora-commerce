@@ -5569,6 +5569,42 @@ screens and API are absent.
 The module's own page, *Product visibility rules*, lists what it narrows, refuses and accepts on
 each admin surface, and when each change takes effect.
 
+### Storefront search index updates are queued {#search-index-queue}
+
+`@endora-commerce/mod-search` no longer writes the storefront search index while a product change is
+being saved (spec 193). Where the instance has a queue connection (Redis), every per-product update —
+a product created, edited, archived or deleted, a category renamed, a product joining or leaving a
+sales channel, an organisation merge — is queued in Redis and written by a **search worker process**.
+A product edit reaches storefront search within a few seconds; a website rule admitting tens of
+thousands of products commits in seconds and the index catches up behind it.
+
+- **Run a process in the worker role.** An instance that runs only API processes stops updating
+  its storefront search index after this upgrade. An API process with a queue connection and no
+  workers logs one `warn` at boot with `searchIndexSyncNoWorker: true`. The worker process also
+  needs `STOREFRONT_BASE_URL` and `REVALIDATE_SECRET`, as the API process does: it is where the
+  storefront's cached search answers are dropped once the index has caught up.
+- **Redis**: one Redis database per deployment (the `search:index_sync:*` keys carry no deployment
+  prefix, as the command outbox's do not), standalone Redis 6.2 or later; Redis Cluster is not
+  supported.
+- **Keep the periodic reindex on** (**Product reindex interval (minutes)**, default 10). The queue
+  lives in Redis: if Redis loses its data, the periodic reindex repairs the index; with the interval
+  at 0 nothing does until each product changes again or someone runs **Reindex products**.
+- **A full reindex waits for the drain**: *Reindex products* waits 30 s and then answers `503` (try
+  again), the reindex CLI waits 10 minutes and then exits `1`, the `search_reindex` bulk operation
+  waits 5 minutes and is then marked failed. A script that runs the CLI should treat exit `1` as
+  "run it again".
+- **New peer dependencies**, both already present in an instance that runs the platform:
+  `@endora-commerce/mod-search` on `bullmq` and `ioredis` `^5`.
+- **New event** `search.index.products_synced` in `@endora-commerce/contracts`
+  (`SearchIndexProductsSyncedEventSchema`): channel ids and a count, a hint for consumers that cache
+  what search answers.
+
+The `search` module's page, *Index updates are queued*, covers the log fields to alert on, poisoned
+products and what repairs changes made while the module was off.
+
+This entry was written by the pull request that made the change, ahead of the release that carries
+it.
+
 ### The MikroORM CLI is not supported {#mikro-orm-cli-removed}
 
 The platform no longer installs `@mikro-orm/cli`, and its `backend/package.json` no longer carries

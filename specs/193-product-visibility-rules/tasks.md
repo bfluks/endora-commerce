@@ -1100,7 +1100,7 @@ short page (Q-S3).
   `index_products_per_s`, documents written per channel, failures (must be 0), and **asserts rule
   confirm → set empty ≤ 300 000 ms** (FR-061 end to end; the 60 s / 4 min split is recorded, not
   asserted).
-- [ ] T115 [P] **Owner `search` + `product_visibility_rules` (docs).** Search module page en + pl
+- [x] T115 [P] **Owner `search` + `product_visibility_rules` (docs).** Search module page en + pl
   (package-root `docs/`): how index updates are queued, the catch-up, the log lines and fields an
   operator reads (`oldestPendingAgeMs`, the `warn` above 4 min, poisoned documents and how to
   re-index), what needs a worker process, and the **Redis-loss durability note (Q-S4, owner
