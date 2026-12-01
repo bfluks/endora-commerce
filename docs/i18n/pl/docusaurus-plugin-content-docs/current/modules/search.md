@@ -41,7 +41,7 @@ Siedem ustawień w grupie `search`, rejestrowanych przez `packages/modules/searc
 | `search.popup.minimum_query_length` | `number` | `3` | Minimalna liczba znaków, zanim storefront wyśle zapytanie o podpowiedzi i zanim zostanie zapisany wiersz frazy |
 | `search.llm.enabled` | `boolean` | `false` | Włącza w tym kanale hybrydowe wyszukiwanie Meilisearch — leksykalne i semantyczne |
 | `search.llm.embedder_credentials` | `credential_ref` (`llm`) | `""` | Wielokrotnego użytku konfiguracja poświadczeń LLM (ekran Credentials); jej adres bazowy, klucz API i model to endpoint embeddera zgodnego z OpenAI, jego klucz i model (np. `text-embedding-3-small`). Wymagane do włączenia wyszukiwania wspomaganego przez LLM |
-| `search.reindex_interval_minutes` | `number` | `10` | Jak często proces w tle przebudowuje indeks każdego kanału; `0` wyłącza okresowe przebudowywanie (ręczna reindeksacja pozostaje dostępna, ale wtedy nic nie naprawia indeksu po utracie danych w Redis — zob. *Gdy Redis straci dane*) |
+| `search.reindex_interval_minutes` | `number` | `10` | Jak często proces roboczy przebudowuje indeks każdego kanału; `0` wyłącza okresowe przebudowywanie (ręczna reindeksacja pozostaje dostępna, ale wtedy nic nie naprawia indeksu po utracie danych w Redis — zob. *Gdy Redis straci dane*) |
 | `search.index_task_timeout_seconds` | `number` | `120` | Jak długo czekać na jedno zadanie indeksowania Meilisearch, zanim zostanie zgłoszone jako wciąż trwające; rezygnacja z czekania nie anuluje zadania |
 
 Ustawienia okienka podpowiedzi i LLM można zawęzić do kanału sprzedaży w ramach istniejącego modelu ustawień.

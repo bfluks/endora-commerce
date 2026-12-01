@@ -270,7 +270,8 @@ jeszcze nie pokazywać takiego, który ją zyskał. Podczas przeliczania cen kat
 konfiguracji mówi „Aktualizacja cen katalogowych — przez kilka minut wyniki mogą być niepełne”.
 
 W sklepie produkt dołączający do kanału z regułą lub go opuszczający jest widoczny od następnego
-żądania na listach produktów i stronach kategorii oraz na stronie produktu: każda taka zmiana
+żądania na listach produktów i stronach kategorii odczytywanych z bazy danych oraz na stronie
+produktu: każda taka zmiana
 przynależności usuwa z pamięci podręcznej sklepu zapisane odpowiedzi list i wyszukiwania. W kanale
 bez reguły listy i wyszukiwanie zachowują zwykłe okno pamięci podręcznej sklepu, do 60 s.
 
@@ -280,9 +281,9 @@ przechodzą przez kolejkę*):
 
 | Odczyt w sklepie po zmianie reguły w kanale z regułą | Kiedy nadąża |
 | --- | --- |
-| Strona produktu, adres URL, listy odczytywane z bazy danych | od następnego żądania po zapisaniu przynależności |
-| Wyszukiwanie i podpowiedzi — produkt, który **opuścił** kanał | nigdy nie jest pokazywany po zapisaniu zmiany przynależności; tylko liczniki filtrów i szacowana liczba wyników mogą go jeszcze uwzględniać, dopóki indeks nie nadrobi |
-| Wyszukiwanie i podpowiedzi — produkt, który **dołączył** do kanału | gdy indeks wyszukiwania nadrobi: kilka sekund dla jednego produktu; przy dużej zmianie reguły w ciągu tych samych 5 minut co przynależność (zapisane odpowiedzi wyszukiwania są wtedy usuwane ponownie) |
+| Strona produktu, adres URL, listy i strony kategorii odczytywane z bazy danych (każda lista bez frazy wyszukiwania, chyba że `CATALOG_SEARCH_BACKEND=meilisearch`) | od następnego żądania po zapisaniu przynależności |
+| Wyszukiwanie, podpowiedzi i każda lista, na którą odpowiada indeks wyszukiwania — produkt, który **opuścił** kanał | nigdy nie jest pokazywany po zapisaniu zmiany przynależności; tylko liczniki filtrów i szacowana liczba wyników mogą go jeszcze uwzględniać, dopóki indeks nie nadrobi |
+| Wyszukiwanie, podpowiedzi i każda lista, na którą odpowiada indeks wyszukiwania — produkt, który **dołączył** do kanału | gdy indeks wyszukiwania nadrobi: kilka sekund dla jednego produktu; przy dużej zmianie reguły w ciągu tych samych 5 minut co przynależność (zapisane odpowiedzi wyszukiwania są wtedy usuwane ponownie) |
 
 Zmiana reguły jest zastosowana, gdy przynależność do kanału została zapisana; wyszukiwanie i
 podpowiedzi odzwierciedlają ją w ciągu tych samych 5 minut, liczonych od zmiany. Wymaga to
