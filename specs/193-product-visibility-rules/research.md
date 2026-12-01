@@ -829,7 +829,15 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    the ids leave pending **before** Postgres is read, a change committed while the batch is in flight
    re-marks the product and a later batch writes the newer state. With one drainer at a time (the
    lease) and Meilisearch processing an index's tasks in enqueue order, the last state read is the
-   last state written — **last-write-wins by construction, no version field**. The payload is ids
+   last state written — **last-write-wins by construction, no version field**. **A lost lease**
+   (review checkpoint 4): the pass hands its lease to `syncProducts`, which asks it before **each**
+   channel's enqueue and stops with `SearchIndexLeaseLost` once it is lost; the pass then neither
+   completes nor puts back the batch (another holder may have re-queued and claimed those ids — a
+   complete would drop its claim, a put-back would duplicate it), logs `error` with
+   `searchIndexSyncLeaseLost: true` and the ids, and stops; the next holder re-queues the batch
+   first. The lease counts as lost when a beat finds another token, or once a full TTL has passed
+   since the last beat that confirmed it (a beat is skipped while `search` is absent —
+   `check:entry-presence` — or the event loop stalled). The payload is ids
    only; nothing in a document is taken from an event. **Ids are UUIDs** (review checkpoint 4):
    a mark drops any id without the shape of a PostgreSQL `uuid`, and a pass completes any such id
    it claims (written past `mark` by an older release or by hand) without reading it — both logged

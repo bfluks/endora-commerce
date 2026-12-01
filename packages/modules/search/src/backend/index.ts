@@ -24,6 +24,7 @@ import type { SettingChangedPayload } from './services/search-event-subscriber.j
 import { SearchPhraseRecord } from './entities/search-phrase-record.entity.js';
 import { createSearchIndexSync, type SearchIndexSync } from './services/search-index-sync.js';
 import { createSearchReindexPort } from './services/search-reindex-port.js';
+import type { SearchIndexWriteGuard } from './services/search-indexer.js';
 import { createSearchIndexSyncQueue, startSearchIndexSyncWorker } from './workers/search-index-sync-worker.js';
 
 /**
@@ -105,10 +106,13 @@ export interface SearchCradle {
 }
 
 export function registerModule(ctx: ModuleContext): void {
-  /** `SearchIndexer.syncProducts` over a fresh EntityManager, on the live indexer. */
-  const syncProducts = (productIds: readonly string[]): Promise<unknown> => {
+  /**
+   * `SearchIndexer.syncProducts` over a fresh EntityManager, on the live indexer; the drain hands
+   * its lease as `guard`, asked before each enqueue.
+   */
+  const syncProducts = (productIds: readonly string[], guard?: SearchIndexWriteGuard): Promise<unknown> => {
     const { search, emFactory } = ctx.cradle<SearchCradle>();
-    return search.handle.indexer.syncProducts(emFactory(), productIds);
+    return search.handle.indexer.syncProducts(emFactory(), productIds, undefined, guard);
   };
 
   ctx.di.register({

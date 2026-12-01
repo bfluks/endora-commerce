@@ -64,8 +64,8 @@ export function createSearchIndexSyncQueue(redis: Redis, prefix?: string): Queue
 export async function startSearchIndexSyncWorker(input: {
   readonly runWorkers: boolean;
   readonly moduleQueueRedis: Redis | undefined;
-  /** `SearchIndexer.syncProducts` over a fresh EntityManager. */
-  readonly sync: (productIds: readonly string[]) => Promise<unknown>;
+  /** `SearchIndexer.syncProducts` over a fresh EntityManager, with the pass's lease as its guard. */
+  readonly sync: SearchIndexSyncPassDeps['sync'];
   /** Dispatches `search.index.products_synced`. */
   readonly emit: (event: SearchIndexProductsSyncedEvent) => void;
   readonly log: PlatformLogger;

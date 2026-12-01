@@ -175,7 +175,7 @@ describe('search.index_sync — the worker', () => {
     await h.started;
     await bull.workers[0]!.processor();
     expect(bull.scopes).toEqual([SEARCH_INDEX_SYNC_SCOPE_REASON]);
-    expect(h.sync.mock.calls).toEqual([[[productId]]]);
+    expect((h.sync.mock.calls as unknown as unknown[][]).map((call) => call[0])).toEqual([[productId]]);
   });
 
   it('the producer queue a wake adds to is the same queue name', () => {

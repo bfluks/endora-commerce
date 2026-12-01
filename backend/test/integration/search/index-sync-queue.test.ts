@@ -13,7 +13,11 @@ import {
 import { withModuleOff } from '../../helpers/off-state.js';
 import { searchIndexerNeighbourPorts } from '../../helpers/search-indexer-ports.js';
 import { defineModuleWorker } from '../../../src/kernel/lifecycle/plugin-helpers.js';
-import { SearchIndexer, indexUidFor } from '../../../../packages/modules/search/src/backend/services/search-indexer.js';
+import {
+  SearchIndexLeaseLost,
+  SearchIndexer,
+  indexUidFor,
+} from '../../../../packages/modules/search/src/backend/services/search-indexer.js';
 import {
   SEARCH_INDEX_SYNC_QUEUE,
   createQueuedSearchIndexSync,
@@ -85,7 +89,7 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
 
   const passDeps = (overrides: Partial<SearchIndexSyncPassDeps> = {}): SearchIndexSyncPassDeps => ({
     store,
-    sync: (ids) => h.search.indexer.syncProducts(h.em(), ids),
+    sync: (ids, guard) => h.search.indexer.syncProducts(h.em(), ids, undefined, guard),
     emit: (event) => void events.push(event),
     log,
     ...overrides,
@@ -271,16 +275,84 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
       expect(await redis.get(`${prefix}lease`)).toBeNull();
     });
 
+    it('quarantine moves in-flight ids to the poison set with the time; a later complete clears them', async () => {
+      const ids = [randomUUID(), randomUUID()];
+      await s.mark(ids, 10);
+      const claimed = await s.claim(2);
+      await s.quarantine([claimed[0]!], 4_242);
+      expect(await redis.zrange(`${prefix}poison`, 0, -1, 'WITHSCORES')).toEqual([claimed[0]!.id, '4242']);
+      expect(await redis.zrange(`${prefix}inflight`, 0, -1)).toEqual([claimed[1]!.id]);
+      // The poison set is not backlog: it blocks nothing.
+      expect(await s.backlog()).toEqual({ pending: 0, inflight: 1 });
+      await s.complete([claimed[1]!.id]);
+      // Marked again and written: it leaves the poison set.
+      await s.mark([claimed[0]!.id], 20);
+      await s.complete((await s.claim(1)).map((e) => e.id));
+      expect(await redis.zcard(`${prefix}poison`)).toBe(0);
+      expect(await s.backlog()).toEqual({ pending: 0, inflight: 0 });
+    });
+
     it('pops every changed channel at once; the retry state round-trips', async () => {
       await s.addChangedChannels(['x', 'y']);
       expect((await s.popChangedChannels()).sort()).toEqual(['ch-1', 'x', 'y']);
       expect(await s.popChangedChannels()).toEqual([]);
       await s.setRetryState({ attempt: 3, notBefore: 42 });
       expect(await s.retryState()).toEqual({ attempt: 3, notBefore: 42 });
+      await s.setRetryState({ attempt: 4, notBefore: 43, head: 'h', headFailures: 2 });
+      expect(await s.retryState()).toEqual({ attempt: 4, notBefore: 43, head: 'h', headFailures: 2 });
       await s.clearRetryState();
       expect(await s.retryState()).toBeNull();
     });
   });
+
+  it('a pass that loses its lease mid-batch leaves the batch in flight; the next holder re-queues and writes it', async () => {
+    const prefix = `search:index_sync:test:${RUN}:lease-lost:`;
+    const s = createRedisSearchIndexSyncStore(redis, { keyPrefix: prefix });
+    const ids = [randomUUID(), randomUUID()];
+    try {
+      await s.mark(ids, 1_000);
+      const beats: Array<() => void> = [];
+      const seen: boolean[] = [];
+      const first = await runSearchIndexSyncPass(
+        passDeps({
+          store: s,
+          heartbeat: (beat) => {
+            beats.push(beat);
+            return () => undefined;
+          },
+          sync: async (_ids, guard) => {
+            seen.push(guard!.isLeaseLost());
+            // Another pass takes the lease (ours expired under a stall), and our next beat finds out.
+            await redis.set(`${prefix}lease`, 'other-holder', 'PX', 60_000);
+            for (const beat of beats) beat();
+            const deadline = Date.now() + 2_000;
+            while (!guard!.isLeaseLost() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+            seen.push(guard!.isLeaseLost());
+            throw new SearchIndexLeaseLost();
+          },
+        }),
+      );
+      expect(seen).toEqual([false, true]);
+      expect(first).toMatchObject({ status: 'ran', drained: 0 });
+      // Neither completed nor put back.
+      expect((await redis.zrange(`${prefix}inflight`, 0, -1)).sort()).toEqual([...ids].sort());
+      expect(await redis.zcard(`${prefix}pending`)).toBe(0);
+      expect(await s.retryState()).toBeNull();
+      // Our release left the other holder's lease alone.
+      expect(await redis.get(`${prefix}lease`)).toBe('other-holder');
+      expect(lines.some((l) => l.level === 'error' && l.obj['searchIndexSyncLeaseLost'] === true)).toBe(true);
+
+      // The other holder ends; the next pass re-queues the abandoned batch first and writes it.
+      await redis.del(`${prefix}lease`);
+      const written: string[][] = [];
+      const second = await runSearchIndexSyncPass(passDeps({ store: s, sync: async (batch) => void written.push([...batch]) }));
+      expect(second).toMatchObject({ status: 'ran', drained: 2, pending: 0 });
+      expect(written.flat().sort()).toEqual([...ids].sort());
+    } finally {
+      const keys = await redis.keys(`${prefix}*`);
+      if (keys.length > 0) await redis.del(keys);
+    }
+  }, 30_000);
 
   it('an addManyToChannel on an ungoverned channel is not in the index after the call, and is after one pass', async () => {
     const ids = products.map((p) => p.id);
@@ -409,6 +481,8 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
     const workerKeys = `search:index_sync:test:${RUN}:worker:`;
     const workerStore = createRedisSearchIndexSyncStore(redis, { keyPrefix: workerKeys });
     const workerSynced: string[][] = [];
+    const W1 = randomUUID();
+    const W2 = randomUUID();
     const closers: Array<() => Promise<void>> = [];
     let worker: Worker | undefined;
     const queue = new Queue(SEARCH_INDEX_SYNC_QUEUE, { connection: redis, prefix: workerPrefix });
@@ -445,7 +519,7 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
         expect(await pendingIds(), 'search off marks nothing').toEqual([]);
 
         // A job taken while off is refused before the pass runs and left waiting.
-        await workerStore.mark(['w-1'], Date.now());
+        await workerStore.mark([W1], Date.now());
         job = await queue.add('tick', {});
         await new Promise((resolve) => setTimeout(resolve, 3_000));
         expect(completed).not.toContain(job.id);
@@ -463,7 +537,7 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
       };
       // Back on: the waiting job (or the next tick) drains what was pending.
       expect(await until(async () => (await workerStore.backlog()).pending === 0, 60_000)).toBe(true);
-      expect(workerSynced.flat()).toContain('w-1');
+      expect(workerSynced.flat()).toContain(W1);
 
       // The production factory: a mark on a queue connection is queued, and its wake — the one
       // deduplicated delayed job — makes the worker drain it well before the 10 s tick.
@@ -480,9 +554,9 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
       closers.push(() => production.close());
       expect(production.mode).toBe('queued');
       const markedAt = Date.now();
-      await production.mark(['w-2']);
+      await production.mark([W2]);
       expect(await workerStore.backlog()).toEqual({ pending: 1, inflight: 0 });
-      expect(await until(async () => workerSynced.flat().includes('w-2'), 9_000), 'the wake ran a pass').toBe(true);
+      expect(await until(async () => workerSynced.flat().includes(W2), 9_000), 'the wake ran a pass').toBe(true);
       expect(Date.now() - markedAt).toBeLessThan(9_000);
     } finally {
       for (const close of closers) await close();

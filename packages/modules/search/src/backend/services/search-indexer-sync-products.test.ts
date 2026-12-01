@@ -83,7 +83,7 @@ vi.mock('meilisearch', () => {
   return { Meilisearch };
 });
 
-const { SearchIndexer, SearchIndexTaskFailed } = await import('./search-indexer.js');
+const { SearchIndexer, SearchIndexTaskFailed, SearchIndexLeaseLost } = await import('./search-indexer.js');
 
 const CH_A = { id: 'ch-a', code: 'a', defaultLanguage: 'pl-PL', languages: ['pl-PL'] };
 const CH_B = { id: 'ch-b', code: 'b', defaultLanguage: 'pl-PL', languages: ['pl-PL'] };
@@ -230,6 +230,26 @@ describe('SearchIndexer.syncProducts', () => {
     // Nothing publishable on B: no add, every id deleted.
     expect(byIndex('products_b', 'add')).toHaveLength(0);
     expect(byIndex('products_b', 'delete').map((c) => c.payload)).toEqual([['p1', 'p2', 'p3', 'p4']]);
+  });
+
+  it('checks the drain lease before each enqueue: lost after the first channel, nothing more is enqueued', async () => {
+    const { indexer, em } = build(fixture);
+    let lost = false;
+    const guard = {
+      isLeaseLost: () => {
+        // Lost once the first write of the batch is enqueued.
+        if (calls.length > 0) lost = true;
+        return lost;
+      },
+    };
+    await expect(indexer.syncProducts(em, ['p1', 'p2', 'p3', 'p4'], undefined, guard)).rejects.toBeInstanceOf(SearchIndexLeaseLost);
+    expect(calls.map((c) => `${c.indexUid}:${c.op}`)).toEqual(['products_a:add']);
+  });
+
+  it('a lease never lost changes nothing', async () => {
+    const { indexer, em } = build(fixture);
+    await indexer.syncProducts(em, ['p1', 'p2', 'p3', 'p4'], undefined, { isLeaseLost: () => false });
+    expect(calls).toHaveLength(3);
   });
 
   it('awaits every task of the batch, after enqueueing them all', async () => {

@@ -334,6 +334,23 @@ export class SearchDocumentBuildFailed extends Error {
   }
 }
 
+/**
+ * The index-sync drain's lease was lost while this batch was being written, so the write stopped
+ * before its next enqueue (spec 193, review checkpoint 4): another pass may hold the lease now and
+ * be writing newer state for the same products. Not a failure of the engine or of a document.
+ */
+export class SearchIndexLeaseLost extends Error {
+  constructor() {
+    super('the index-sync lease was lost while the batch was being written; nothing more was enqueued');
+    this.name = 'SearchIndexLeaseLost';
+  }
+}
+
+/** What a writer asks before each enqueue: whether the drain still holds its lease. */
+export interface SearchIndexWriteGuard {
+  isLeaseLost(): boolean;
+}
+
 /** Meilisearch's `error` object of a settled task, as the engine sent it. */
 export interface MeilisearchTaskError {
   message?: string;
@@ -585,11 +602,16 @@ export class SearchIndexer {
    * {@link SearchIndexBatchFailed} carrying each when more than one task failed.
    *
    * Returns the channel codes written and the document counts, for the caller's log line.
+   *
+   * `guard` — the drain's lease — is asked before **each** enqueue; once it answers "lost", the
+   * write stops with {@link SearchIndexLeaseLost} (review checkpoint 4): a pass that lost its lease
+   * must not enqueue state it read before another holder read newer.
    */
   async syncProducts(
     em: EntityManager,
     productIds: readonly string[],
     run: IndexingRun = newIndexingRun(),
+    guard?: SearchIndexWriteGuard,
   ): Promise<{ channels: string[]; written: number; deleted: number }> {
     const ids = [...new Set(productIds)];
     if (ids.length === 0) return { channels: [], written: 0, deleted: 0 };
@@ -645,6 +667,7 @@ export class SearchIndexer {
       const kept = new Set(documents.map((d) => d.id));
       const removed = ids.filter((id) => !kept.has(id));
       if (documents.length > 0) {
+        if (guard?.isLeaseLost()) throw new SearchIndexLeaseLost();
         enqueued.push({
           task: { ...(await index.addDocuments(documents, { primaryKey: 'id' })), indexUid },
           what: `${documents.length}-document upsert into ${indexUid}`,
@@ -652,6 +675,7 @@ export class SearchIndexer {
         written += documents.length;
       }
       if (removed.length > 0) {
+        if (guard?.isLeaseLost()) throw new SearchIndexLeaseLost();
         enqueued.push({
           task: { ...(await index.deleteDocuments(removed)), indexUid },
           what: `${removed.length}-document removal from ${indexUid}`,

@@ -15,6 +15,7 @@ import {
 } from './search-index-sync.js';
 import {
   SearchDocumentBuildFailed,
+  SearchIndexLeaseLost,
   SearchIndexBatchFailed,
   SearchIndexTaskFailed,
   SearchIndexTaskStillRunning,
@@ -154,7 +155,7 @@ interface LogLine {
 
 function harness(
   options: {
-    sync?: (ids: readonly string[]) => Promise<unknown>;
+    sync?: (ids: readonly string[], guard?: { isLeaseLost(): boolean }) => Promise<unknown>;
     heartbeats?: Array<() => void>;
   } = {},
 ) {
@@ -167,9 +168,9 @@ function harness(
   const heartbeats = options.heartbeats ?? [];
   const deps: SearchIndexSyncPassDeps = {
     store,
-    sync: async (ids) => {
+    sync: async (ids, guard) => {
       synced.push([...ids]);
-      return options.sync?.(ids);
+      return options.sync?.(ids, guard);
     },
     emit: (event) => void events.push(event),
     log: {
@@ -385,6 +386,50 @@ describe('runSearchIndexSyncPass — idle, back-off and the lease', () => {
     expect(h.store.pending.size).toBe(200);
   });
 
+  it('the write is handed the lease check, so it stops before the next channel enqueue once the lease is lost', async () => {
+    const heartbeats: Array<() => void> = [];
+    const seen: boolean[] = [];
+    const h = harness({
+      heartbeats,
+      sync: async (_ids, guard) => {
+        seen.push(guard!.isLeaseLost());
+        h.store.lease = { token: 'thief', expiresAt: h.clock.now() + 60_000 };
+        for (const beat of [...heartbeats]) beat();
+        await new Promise((resolve) => setImmediate(resolve));
+        seen.push(guard!.isLeaseLost());
+        // What `syncProducts` throws when its check answers "lost" before an enqueue.
+        throw new SearchIndexLeaseLost();
+      },
+    });
+    await h.store.mark([P1, P2], 500);
+    const result = await runSearchIndexSyncPass(h.deps);
+    expect(seen).toEqual([false, true]);
+    // Neither completed nor put back: the holder that took the lease re-queues them; a put-back or
+    // a complete here could undo what it has claimed since.
+    expect(Object.fromEntries(h.store.inflight)).toEqual({ [P1]: 500, [P2]: 500 });
+    expect(h.store.pending.size).toBe(0);
+    expect(h.store.retry).toBeNull();
+    expect(result).toMatchObject({ status: 'ran', drained: 0 });
+    const line = h.lines.find((l) => l.level === 'error' && l.obj['searchIndexSyncLeaseLost'] === true);
+    expect(line?.obj).toMatchObject({ module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, productIds: [P1, P2] });
+  });
+
+  it('a lease lost while the batch was written: it is not completed either', async () => {
+    const heartbeats: Array<() => void> = [];
+    const h = harness({
+      heartbeats,
+      sync: async () => {
+        h.store.lease = { token: 'thief', expiresAt: h.clock.now() + 60_000 };
+        for (const beat of [...heartbeats]) beat();
+        await new Promise((resolve) => setImmediate(resolve));
+      },
+    });
+    await h.store.mark([P1], 500);
+    await runSearchIndexSyncPass(h.deps);
+    expect(Object.fromEntries(h.store.inflight)).toEqual({ [P1]: 500 });
+    expect(h.store.pending.size).toBe(0);
+  });
+
   it('a pass whose beats were skipped (search absent) treats its lease as lost once a full TTL passed since the last confirmed extend', async () => {
     // The production heartbeat skips its beat while `search` is absent, so no extend can report a
     // loss; the pass must still stop once the lease may have expired under it.
@@ -396,7 +441,10 @@ describe('runSearchIndexSyncPass — idle, back-off and the lease', () => {
     await h.store.mark(ids(700), h.clock.now());
     const result = await runSearchIndexSyncPass(h.deps);
     expect(h.synced).toHaveLength(1);
-    expect(result.pending).toBe(200);
+    // The batch in hand is left in flight for the next holder (it may have been re-queued already).
+    expect(h.store.inflight.size).toBe(500);
+    expect(h.store.pending.size).toBe(200);
+    expect(result.pending).toBe(700);
   });
 
   it('ids left in flight by a pass that died are re-queued first by the next holder, with their scores', async () => {
@@ -781,6 +829,9 @@ describe('runSearchIndexSyncPass — search.index.products_synced', () => {
     const h = harness({
       sync: async () => {
         h.clock.advance(12_000);
+        // The heartbeat beats on through the drain, as every 15 s in production.
+        for (const beat of [...h.heartbeats]) beat();
+        await new Promise((resolve) => setImmediate(resolve));
       },
     });
     await h.store.mark(ids(2_000), h.clock.now(), CH_1);

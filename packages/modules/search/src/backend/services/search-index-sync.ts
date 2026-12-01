@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
 import { isUuidShape, type SearchIndexProductsSyncedEvent } from '@endora-commerce/contracts';
 import { effectiveState, enterSystemScope, rethrowIfModuleDisabled, type PlatformLogger } from '@endora-commerce/platform/kernel';
-import { SYNC_BATCH_SIZE } from './search-indexer.js';
+import { SYNC_BATCH_SIZE, type SearchIndexWriteGuard } from './search-indexer.js';
 import { describeSearchError, searchErrorFields } from './search-error-detail.js';
 
 /**
@@ -123,6 +123,7 @@ export interface SearchIndexSync {
   mark(productIds: readonly string[], options?: { readonly channelId?: string }): Promise<void>;
   close(): Promise<void>;
 }
+
 
 // ---------------------------------------------------------------------------
 // Marking: queued and inline
@@ -453,8 +454,11 @@ export function createRedisSearchIndexSyncStore(
 
 export interface SearchIndexSyncPassDeps {
   readonly store: SearchIndexSyncStore;
-  /** `SearchIndexer.syncProducts` over a fresh EntityManager. */
-  readonly sync: (productIds: readonly string[]) => Promise<unknown>;
+  /**
+   * `SearchIndexer.syncProducts` over a fresh EntityManager, handed the pass's lease as `guard`:
+   * it asks it before each enqueue and throws `SearchIndexLeaseLost` once it answers "lost".
+   */
+  readonly sync: (productIds: readonly string[], guard?: SearchIndexWriteGuard) => Promise<unknown>;
   /** Dispatches `search.index.products_synced`. */
   readonly emit: (event: SearchIndexProductsSyncedEvent) => void;
   readonly log: PlatformLogger;
@@ -700,7 +704,7 @@ async function drain(
     const entries = claimed.filter((e) => valid.has(e.id));
     if (entries.length === 0) continue;
 
-    const outcome = await drainBatch(deps, entries, retry);
+    const outcome = await drainBatch(deps, entries, retry, pass.isLeaseLost);
     if (!outcome.ok) break;
     if (retry !== null) {
       await store.clearRetryState();
@@ -760,13 +764,36 @@ async function drainBatch(
   deps: SearchIndexSyncPassDeps,
   entries: readonly PendingEntry[],
   retry: SearchIndexSyncRetryState | null,
+  isLeaseLost: () => boolean,
 ): Promise<{ ok: true; poisoned: number } | { ok: false }> {
   const now = deps.now ?? Date.now;
   const { store, log } = deps;
   const productIds = entries.map((e) => e.id);
   let settled = false;
+  /**
+   * The lease is gone (review checkpoint 4): another pass may have re-queued these ids and claimed
+   * them again, so a complete here would drop its claim and a put-back would hand it duplicates.
+   * They are left in flight; the next holder of the lease re-queues them first.
+   */
+  const abandon = (error: unknown): { ok: false } => {
+    settled = true;
+    log.error(
+      {
+        module: 'search',
+        queue: SEARCH_INDEX_SYNC_QUEUE,
+        searchIndexSyncLeaseLost: true,
+        ...(error === undefined ? {} : searchErrorFields(error)),
+        productIds,
+      },
+      'search: the index sync pass lost its lease during this batch; the batch is left in flight for the next holder ' +
+        'and the pass stops',
+    );
+    return { ok: false };
+  };
+  const guard: SearchIndexWriteGuard = { isLeaseLost };
   try {
-    const poison = await syncBisecting(deps, productIds, { batchProductIds: productIds, refused: [] });
+    const poison = await syncBisecting(deps, productIds, { batchProductIds: productIds, refused: [], guard });
+    if (isLeaseLost()) return abandon(undefined);
     const poisonIds = new Set(poison.map((p) => p.productId));
     const at = now();
     await store.quarantine(
@@ -792,6 +819,7 @@ async function drainBatch(
     return { ok: true, poisoned: poison.length };
   } catch (error) {
     rethrowIfModuleDisabled(error);
+    if (isLeaseLost() || (error instanceof Error && error.name === 'SearchIndexLeaseLost')) return abandon(error);
     await store.putBack(entries);
     settled = true;
     const attempt = (retry?.attempt ?? 0) + 1;
@@ -844,6 +872,7 @@ async function drainBatch(
 }
 
 interface Bisection {
+  readonly guard: SearchIndexWriteGuard;
   readonly batchProductIds: readonly string[];
   /** The products refused on their own so far, with what refused them. */
   readonly refused: Array<{ productId: string; error: unknown }>;
@@ -862,11 +891,11 @@ async function syncBisecting(
   bisection: Bisection,
 ): Promise<Array<{ productId: string; error: unknown }>> {
   try {
-    await deps.sync(productIds);
+    await deps.sync(productIds, bisection.guard);
     return [];
   } catch (error) {
     rethrowIfModuleDisabled(error);
-    if (!isDeterministic(error)) throw error;
+    if (!isDeterministic(error) || bisection.guard.isLeaseLost()) throw error;
     if (productIds.length === 1) {
       bisection.refused.push({ productId: productIds[0]!, error });
       const count = bisection.refused.length;
