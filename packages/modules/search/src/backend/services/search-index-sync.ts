@@ -903,14 +903,43 @@ async function drainBatch(
   } catch (error) {
     rethrowIfModuleDisabled(error);
     if (isLeaseLost() || (error instanceof Error && error.name === 'SearchIndexLeaseLost')) return abandon(error);
-    await store.putBack(entries);
-    settled = true;
     const attempt = (retry?.attempt ?? 0) + 1;
     const delayMs = Math.min(SEARCH_INDEX_SYNC_BACKOFF_FIRST_MS * 2 ** (attempt - 1), SEARCH_INDEX_SYNC_BACKOFF_MAX_MS);
     // The head: the oldest product claimed. The same head failing pass after pass is a wedge.
     const head = entries.reduce((oldest, e) => (e.score < oldest.score ? e : oldest), entries[0]!);
     const headFailures = retry?.head === head.id ? (retry.headFailures ?? 0) + 1 : 1;
     const at = now();
+    if (error instanceof PoisonBackstopTripped && headFailures >= SEARCH_INDEX_SYNC_STUCK_AFTER) {
+      // The backstop's own wedge (re-review W2): a batch of two or three with two bad documents
+      // trips it on every pass. Once its head is stuck, the products refused on their own are
+      // quarantined after all and the rest goes back without a back-off.
+      const refused = new Set(error.refusedProductIds);
+      await store.quarantine(entries.filter((e) => refused.has(e.id)), at);
+      await store.putBack(entries.filter((e) => !refused.has(e.id)));
+      settled = true;
+      await store.clearRetryState();
+      log.error(
+        {
+          module: 'search',
+          queue: SEARCH_INDEX_SYNC_QUEUE,
+          searchIndexSyncPoisonBackstop: true,
+          searchIndexSyncStuck: true,
+          searchIndexPoisoned: true,
+          headProductId: head.id,
+          headFailures,
+          headAgeMs: Math.max(0, at - head.score),
+          ...searchErrorFields(error.lastError),
+          refusedProductIds: [...error.refusedProductIds],
+          productIds,
+          attempt,
+        },
+        'search: an index sync batch tripped the poison backstop pass after pass; the products refused on their own ' +
+          'are quarantined in the index-sync poison set so the queue moves on',
+      );
+      return { ok: false };
+    }
+    await store.putBack(entries);
+    settled = true;
     await store.setRetryState({ attempt, notBefore: at + delayMs, head: head.id, headFailures });
     const stuck =
       headFailures >= SEARCH_INDEX_SYNC_STUCK_AFTER

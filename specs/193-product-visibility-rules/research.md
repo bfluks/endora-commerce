@@ -925,9 +925,12 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
      back with the back-off and one `error` line says so (`searchIndexSyncPoisonBackstop: true`,
      `refusedProductIds`) — that is something about every document, not a few bad ones. A single
      refused product (a one-product batch included) is always quarantined, so one bad edit never
-     wedges the queue; two bad products in a batch of two or three back off instead, and the
-     stuck alert above names them. (Threshold chosen by the builder from the review's wording —
-     owner to confirm.)
+     wedges the queue. A small batch (two or three) with two bad products would trip the backstop on
+     every pass: once the same head has failed five passes in a row (the stuck threshold), a trip
+     quarantines the products refused on their own after all, puts the rest back without a
+     back-off and logs one `error` line with both `searchIndexSyncPoisonBackstop` and
+     `searchIndexSyncStuck` (re-review W2). The threshold reading "≥ 2 and more than half" was
+     accepted at the re-review.
    - `ModuleDisabledError` from a gated port (`catalog` off): `rethrowIfModuleDisabled` first in
      the catch (`check:port-catches`); the ids are put back; the worker's work gate stops the pass.
 8. **Post-sync announcement.** The drain emits **`search.index.products_synced`**

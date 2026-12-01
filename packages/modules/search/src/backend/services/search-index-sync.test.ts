@@ -721,6 +721,34 @@ describe('runSearchIndexSyncPass — failures', () => {
       expect(h.store.pending.size).toBe(2);
     });
 
+    it('a small batch that trips it pass after pass is quarantined once its head is stuck — no wedge', async () => {
+      const h = harness({
+        sync: async () => {
+          throw refused();
+        },
+      });
+      await h.store.mark([P1, P2], 700);
+      const pending: number[] = [];
+      for (let pass = 1; pass <= 5; pass += 1) {
+        h.lines.length = 0;
+        await runSearchIndexSyncPass(h.deps);
+        pending.push(h.store.pending.size);
+        h.clock.advance(60_000);
+      }
+      expect(pending).toEqual([2, 2, 2, 2, 0]);
+      expect([...h.store.poison.keys()].sort()).toEqual([P1, P2].sort());
+      expect(h.store.inflight.size).toBe(0);
+      // The drain is not held back any more.
+      expect(h.store.retry).toBeNull();
+      const line = h.lines.find((l) => l.level === 'error' && l.obj['searchIndexSyncPoisonBackstop'] === true);
+      expect(line?.obj).toMatchObject({
+        searchIndexSyncStuck: true,
+        searchIndexPoisoned: true,
+        headFailures: 5,
+        refusedProductIds: [P1, P2],
+      });
+    });
+
     it('two of eight refused: both are quarantined (under half)', async () => {
       const bad = new Set([ids(8)[1]!, ids(8)[6]!]);
       const h = harness({
