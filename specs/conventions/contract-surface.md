@@ -61,15 +61,33 @@ written here would be a second declaration of the same fact, and the two would d
 | Policy-point id | manifest policy-point declarations | frozen | identity |
 | Policy input / verdict | the policy point's input schema (read) and verdict schema (write) | additive-only | read / write |
 | Command-middleware `meta` / `outcome` | the `commandMiddleware` admit `meta` and observe `outcome` types | additive-only | read |
+| Field-set id, admin form id | the `defineFieldSet` / `defineAdminForm` constants in `packages/contracts/src` (`*-form.ts`) | frozen | identity |
+| Field key, section key | the members of those constants | stable | identity |
+| Field value type and core bounds | the field declaration (`type`, `options`, `bounds`, `required`) | stable | read |
+| `accepts` | the field declaration | stable | write |
+| Platform input control id and output type | `PLATFORM_INPUT_CONTROLS` | stable | identity |
+| Field format id | `FIELD_FORMATS` | additive-only | identity |
+| Field-rule violation codes | `FIELD_RULE_CODES` | additive-only | read |
 
 **There is no `@api` tag, and do not add one.** Issue #1820 named the port population "`@api`
 ports"; the marker that already makes an interface a published port is `Container name:`, and a
 second tag would be a second declaration of one fact.
 
-The last five rows belong to features still in design (`specs/187-side-table-extensions/`,
-`specs/188-policy-points/`, `specs/189-command-middleware/`). A feature that ships a kind adds its
-derivation to the comparison in the same merge request; until then its row is the rule and not yet
-an instrument.
+The five rows from *Extensible host primary key* to *Command-middleware `meta` / `outcome`* belong
+to `specs/187-side-table-extensions/`, `specs/188-policy-points/` and
+`specs/189-command-middleware/`; the seven rows after them are the form-extension kinds of
+`specs/193-admin-form-extensions/` (FR-005, `contracts/form-field-declaration.md` §5). A feature
+that ships a kind adds its derivation to the comparison in the same merge request; until then its
+row is the rule and not yet an instrument.
+
+**The form-extension rows, read.** A field key or section key is renamed through the stable tier's
+deprecation release in the shape the declaration already has: the old key stays in the field's
+`deprecatedAliases` for one release, during which an override or an anchor naming it is warned, and
+is refused after it (FR-071). `accepts` is `write` because a consumer — an override, an operator row —
+supplies a kind the field accepts: adding a kind is compatible, removing one is the break, and an
+operator row whose kind was removed is ignored and listed as `no-longer-accepted` rather than refused.
+The manifest fields `fieldSets`, `adminForms`, `formOverrides` and `inputControls` are covered by the
+*Manifest extension fields* row above.
 
 **Not on the list, deliberately**: domain event payloads (`*.v1`), which have their own rule —
 adding a field is reviewed, removing one is a new `.vN`; HTTP API shapes, versioned under Principle
@@ -105,10 +123,10 @@ The one exception to the deprecation release. A break that cannot wait a release
 a forced dependency change — ships without one when, **in the same merge request**:
 
 1. the owner has ruled it, with a `D-nnn` number;
-2. the upgrade note for the release that carries it (`docs/docs/upgrading-an-instance.md` and its
-   Polish translation) has a section with an explicit `{#anchor}` naming the entry's symbol, the
-   D-number and what an instance must do — the note replaces the warning the skipped release would
-   have given;
+2. the upgrade notes for the release that carries it (that release's page,
+   `docs/docs/upgrading-an-instance/<version>.md`, and its Polish translation) have a section with
+   an explicit `{#anchor}` naming the entry's symbol, the D-number and what an instance must do —
+   the note replaces the warning the skipped release would have given;
 3. the sanctioned-break ledger, `backend/scripts/ledgers/contract-surface-breaks.ts`, has an entry
    keyed by the entry id: the base release it breaks against, the one finding kind it licenses, the
    D-number, the anchor and why it cannot wait.

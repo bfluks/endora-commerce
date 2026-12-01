@@ -16,7 +16,10 @@ This is rung **D2** of the data ladder on
 [The customisation ladder](./customisation-ladder.md). Try the lower rungs first: an operator
 can add a runtime custom field without any code (D0), and a side table your module owns (D1)
 needs nothing from the host at all. Reach for declared columns when the value belongs on the
-host row — read with it, indexed with it, unique across it.
+host row — read with it, indexed with it, unique across it. When it belongs beside the row
+instead, in a table your module owns, see [Side-table extensions](./side-table-extensions.md).
+That page covers the declaration, the checks, the atomic write through a command hook and the
+read through the host's read port.
 
 ## What you may extend
 
@@ -171,6 +174,41 @@ that is switched off, not installed or not exposing the host is simply absent fr
 `extensions`, without an error; without the parameter the response is unchanged. Your
 package's admin zone on the organization detail screen is the place to show them — there is no
 new UI slot.
+
+### Serving the same key from a side table {#serving-the-same-key-from-a-side-table}
+
+A module that keeps its value in a side table of its own (rung D1: an `extends` entry in its
+manifest and a loader registered with `ctx.entityExtensionLoaders`, described on
+[Side-table extensions](./side-table-extensions.md)) can serve the same
+`?extensions=<moduleId>` key on the host's admin reads. It opts in on the loader, with
+`adminReads: true` (the default is `false`):
+
+```ts
+ctx.entityExtensionLoaders([
+  {
+    host: 'organizations.Organization',
+    schema: z.object({ externalRef: z.string() }),
+    adminReads: true,
+    load: async (ids, { em }) => loadRefs(em, ids),
+  },
+]);
+```
+
+The read calls the loader once per response, with the ids of the records it already authorised,
+and parses each value with the loader's `schema`. The answer differs from columns in three ways:
+
+- **A record with no value reads `null`**, not an absent key: `{ "acme_links": null }`.
+- **Each value is an object keyed by field, or `null`.** An array, a string, a number or a
+  boolean fails the read, and so does a class instance nested anywhere inside the value — a
+  `Map`, a `Set` or your own class — rather than being sent as `{}`. A nested `Date` is sent as
+  its ISO string. A failure is an `EntityExtensionLoaderOutputError` naming your module, and
+  the response is `500`.
+- **One source per key.** A module serves a host's key from its columns or from a loader, never
+  both: registering an `adminReads` loader on a host where the same module also declares
+  `adminReads` columns is refused when the platform composes (`loader-and-columns-on-one-host`).
+
+As with columns, a module that is switched off, not installed or not requested is absent from
+`extensions`, its loader is not called, and without the parameter the response is unchanged.
 
 ## Migrating, upgrading and verifying
 

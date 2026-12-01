@@ -68,6 +68,8 @@ that later edits it, with the same sections in the same order. The page has its 
      the admin panels where records are edited. See [Admin access](#admin-access).
    - **Collect from the buyer at registration** — offered for Organization and Customer fields
      only. See [Collecting a field from the buyer](#collecting-a-field-from-the-buyer).
+   - **Buyer can edit on their account** — offered for Organization fields only. See
+     [Collecting a field from the buyer](#collecting-a-field-from-the-buyer).
 5. **Behaviour**
    - **Use as list filter** — offered for the record types the table above marks *yes*. See
      [List filters](#list-filters).
@@ -115,8 +117,8 @@ and the type are shown as fixed text; the rest can be changed:
   fields are edited. Nothing is filled in for you.
 - **Who can see the value** — the same choice the table's *Visible to* column offers. A change that
   would stop a carry from working asks first, as it does from the table.
-- **Admin access** and **Collect from the buyer at registration**, with the same rules as when the
-  field is created.
+- **Admin access**, **Collect from the buyer at registration** and **Buyer can edit on their
+  account**, with the same rules as when the field is created.
 - **Use as list filter**, where the record type offers it.
 - **Carry value to …**, where the record type offers it — one checkbox per target, each with its
   own help line.
@@ -184,7 +186,8 @@ registration** on the field:
   read back — and for a Page Builder field. Changing a collected field to *Internal* is refused
   until the option is unticked.
 - A collected field may be read-only or hidden in the admin panel, unless it is required.
-- The definitions table marks collected fields with a *Registration* badge.
+- The definitions table marks collected fields with a *Registration* badge, and fields the buyer can
+  edit on their account with a *Buyer account* badge.
 
 **What the buyer may send, and what is refused.** The registration accepts values only for fields
 ticked for it — any other key, an internal field, a field of the other record type or one that
@@ -200,9 +203,17 @@ A collected value is personal data like the rest of the account: anonymising a c
 their custom-field values, and the registration's audit entry records which fields were filled in,
 never their values.
 
-Collecting from the buyer is offered on one form today, the B2B registration. A storefront
-scaffolded before this option existed needs a small change to show the fields; the `organizations`
-module documentation describes it.
+**Editing on the buyer's account.** An Organization field can also be opened on the buyer's company
+page: tick **Buyer can edit on their account**, with the same rules (visible to customers, not Page
+Builder). Every member of the organization reads the fields visible to customers there; the members
+whose role allows editing the organization's additional fields — its administrators — change the
+ones ticked. Only the fields sent are checked, so a required field the buyer did not touch, and an
+internal one, never block their save. A field can be open at registration, on the account, or on
+both.
+
+Collecting from the buyer is offered on these two forms, both for Organizations; Customer fields are
+collected at registration only. A storefront scaffolded before an option existed needs a small change
+to show the fields; the `organizations` module documentation describes both.
 
 ## List filters
 
@@ -377,15 +388,68 @@ holds only the field's name and the reason, never a value; custom-field values t
 visible only with `custom_fields:read`, as before. An entry recorded before field names were kept
 with it names the field by its key — the field's current definition is not looked up.
 
+## Form layout {#form-layout}
+
+**Form layout** (`/custom-fields/forms`, under *Platform* beside *Custom fields*, or *Form layout*
+in the command palette) changes how the admin's own forms read — the organization, opportunity,
+project, customer and product forms that modules declare — without a deploy. It does not add
+fields: that is what custom fields are for. It changes the fields a form already has, and the fields
+other modules add to it:
+
+- **Label, help and placeholder.** Each is written in every admin language (English and Polish). A
+  text filled in for one language and left empty for another cannot be saved; leave every language
+  empty to keep the deployment's text, or the core one.
+- **Position.** Move a field up or down within its section with the arrows, or choose a position:
+  the end of a section, or before or after another field.
+- **Hidden** and **read-only.** These change only how the form looks. They do **not** restrict the
+  API: a hidden or read-only field is still accepted by every API and import, unchanged. To protect
+  data, use permissions.
+
+The screen lists the forms, how many of their fields carry a change, and whether the module that
+owns each form is switched on. Open a form to see each field with its layers: the core declaration
+(its section, and whether it is required), each deployment module or package that changes it and
+what it changes, and your own changes. **Adjust** opens a field. The deployment's value is shown as
+the current default, with the module that set it. Your change replaces it, and *Reset to deployment
+value* (or *Reset to core*, where no module sets one) removes your change. A preview beside the
+fields shows the form as it will look once you save.
+
+Some changes are locked, and the screen says why:
+
+- a field that core declares required offers no *Hidden* control;
+- a field that has to be filled in when a record is created cannot be hidden or made read-only on a
+  create form;
+- a field the deployment hides or makes read-only stays so — you cannot undo the deployment's
+  choice here;
+- a change the field's owner does not offer on it is listed as *not adjustable on this field*.
+
+All changes to a form are staged and written by one **Save**, as one change. After a Save, and after
+a reset, **Undo** reverses that change. If a field was changed again in the meantime, the undo
+leaves that field alone and lists it with the reason, and *Try undo again* retries only what was
+left. *Reset form* removes every change to the form at once.
+
+A change the form no longer applies is listed under *Changes the form no longer applies*, with its
+reason: the field was removed (*Orphaned*), it no longer accepts the change (*No longer accepted*),
+or the module that adds the field is switched off (*Module switched off*, kept until the module is
+back). **Remove** deletes it at once and can be undone. A change on a field added by another module
+is also *Orphaned* when no module you can see adds that field to the form any more.
+
+Reading the screen needs `custom_fields:read`; changing the layout needs `custom_fields:forms`
+(*Manage form layout*). Without it the screen is read-only. Every Save, reset and undo is an audited
+change with its values before and after.
+
 ## For integrators
 
 | Verb + Path | Permission | Purpose |
 | --- | --- | --- |
-| `GET /api/v1/admin/custom-fields/entity-types` | `custom_fields:read` | The entity types offered now, each with `listFilter`: whether its fields may be list filters, `carryTargets`: the types its fields may carry to, leaving out a type whose module is switched off, and `customerInputSurfaces`: the buyer input surfaces its fields may be opened on (`organization.register` for `organization` and `customer`, `[]` otherwise). |
+| `GET /api/v1/admin/custom-fields/entity-types` | `custom_fields:read` | The entity types offered now, each with `listFilter`: whether its fields may be list filters, `carryTargets`: the types its fields may carry to, leaving out a type whose module is switched off, and `customerInputSurfaces`: the buyer input surfaces its fields may be opened on (`organization.register` and `organization.account` for `organization`, `organization.register` for `customer`, `[]` otherwise). |
 | `GET /api/v1/admin/custom-fields/definitions?entityType=…` | `custom_fields:read` | The fields of a type, each with `listFilter` and `carryTo`, the types it carries to (a type whose module is switched off is left out). |
 | `POST /api/v1/admin/custom-fields/definitions` | `custom_fields:write` | Create a field; `listFilter` is optional and refused with `422` for a type that does not offer it; `carryTo` is optional (default `[]`); `customerInput` (the surfaces the field is open on, default `[]`) and `adminAccess` (`edit`, `read` or `hidden`, default `edit`) are optional. |
 | `PATCH /api/v1/admin/custom-fields/definitions/:id` | `custom_fields:write` | Change `labelDefault`, `label`, `required`, `audience`, `listFilter`, `carryTo` (the whole new list), `customerInput` (the whole new list) or `adminAccess`; absent members are left as they are. Only a **newly added** `carryTo` entry is judged, so re-sending a carry that has since become incompatible is accepted, and an entry naming a switched-off module is kept whatever the list sent. |
 | `POST`, `PATCH`, `DELETE …/definitions/:id/options[/:optionId]` | `custom_fields:write` | Add, change (labels, `isDefault`, `sortOrder` — never `value`) or remove an option. `409` for an option in use. |
+| `GET /api/v1/admin/custom-fields/forms`, `GET …/forms/:formId` | `custom_fields:read` | The declared forms, and one form's layers, locks and operator rows (*Form layout*); `404` for a form no module declares. |
+| `PUT /api/v1/admin/custom-fields/forms/:formId` | `custom_fields:forms` | Set the operator layout of some fields of a form, each entry the field's whole operator state with the `version` read (`0` for none); answers the form's rows and the `operationId` to undo. `422` `FORM_LAYOUT_OVERRIDE_INVALID` with `details[].path` and `code`, `409` `FORM_LAYOUT_VERSION_CONFLICT`. |
+| `POST …/forms/:formId/reset` | `custom_fields:forms` | Remove the operator layout of some fields (`keys`) or of the whole form; answers the `operationId` to undo. |
+| `POST …/forms/operations/:operationId/undo` | `custom_fields:forms` | Undo a set or a reset, field by field; answers `undoStatus` and the `conflicts` left alone. `409` `FORM_LAYOUT_OPERATION_ALREADY_REVERTED`. |
 | `GET /api/v1/custom-fields/input-surfaces/:surface` | none — anonymous, also on a store closed to anonymous visitors | The fields open on a buyer input surface, per entity type in their order: `key`, `valueType`, `required`, `label` and option `label`s in the request's language (falling back to the default label), `options` and `sortOrder`. Never a stored value, the audience, the admin access or an internal field. An unknown surface answers `200` with `entities: {}`. |
 
 Every definition answers `customerInput` and `adminAccess`. `adminAccess` is read by the admin
@@ -405,6 +469,13 @@ The definition and option routes refuse with these codes:
 | `422` | `CUSTOM_FIELD_KEY_RESERVED` | creating a **Customer** field keyed `extensions`, the key the customer page sends module fields under | `key`, `entityType` |
 | `422` | `CUSTOM_FIELD_DEFINITION_INVALID` | an invalid definition, among them `listFilter` on a record type that does not offer it (`list_filter_unsupported`), and four about buyer input and admin access: `customer_input_unsupported` (a surface the record type does not offer), `customer_input_audience` (open on a surface while *Internal*), `customer_input_value_type` (a Page Builder field opened on a surface) and `admin_access_required` (required while read-only or hidden) | `code` and `reason` for those four, and `key` |
 | `422` | `CUSTOM_FIELD_CARRY_INCOMPATIBLE` | turning on a `carryTo` entry the target cannot take | `code` — `target_missing`, `value_type_mismatch`, `options_missing`, `audience_mismatch`, `pair_unsupported` (a pair that is not offered, the field's own type included) or `target_unavailable` (the target's module is switched off); `targetEntityType`, `key`; `sourceValueType` and `targetValueType` for a type mismatch; `missingOptionValues` (a comma-separated string) and `missingOptionValueList` (an array) for missing options |
+
+`CUSTOM_FIELD_KEY_RESERVED` is the create route's refusal only. A module that writes definitions
+through the transactional apply seam this module publishes to other modules (the
+`customFieldDefinitionService` port) is **not** refused the reserved key: `applyCreateDefinition`
+creates a **Customer** field keyed `extensions`, and `applyRenameDefinitionKey` renames a customer
+field to `extensions`, without complaint. A module using that seam on customer fields keeps clear of
+the key itself.
 
 The lists take the filters as a request parameter:
 
@@ -434,4 +505,6 @@ codes exist only there: `not_open_for_input` (the field is not open on the surfa
 exist) and `too_many_keys` (more than 50 fields of one record type). The others — `missing_required`,
 `wrong_type`, `out_of_range`, `unknown_option`, `duplicate_option` — are the ones an administrator's
 values are refused with. Which route carries the values, and how it names each field in `details`,
-is the host's: for registration, the `organizations` module documentation.
+is the host's: for registration and the buyer's account, the `organizations` module documentation.
+On the account (`organization.account`) only the fields sent are judged, `required` included, and
+every value not sent is kept.

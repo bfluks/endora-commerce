@@ -17,7 +17,10 @@ To stopień **D2** drabiny danych opisanej na stronie
 dodać pole niestandardowe w czasie działania bez żadnego kodu (D0), a tabela poboczna, której
 właścicielem jest twój moduł (D1), niczego od gospodarza nie wymaga. Po zadeklarowane kolumny
 sięgaj wtedy, gdy wartość należy do wiersza gospodarza — jest z nim odczytywana, indeksowana i
-unikalna w jego obrębie.
+unikalna w jego obrębie. Gdy jej miejsce jest obok wiersza, w tabeli należącej do twojego
+modułu, zajrzyj na stronę [Rozszerzenia przez tabele poboczne](./side-table-extensions.md). Ta
+strona opisuje deklarację, kontrole, atomowy zapis przez hook polecenia i odczyt przez port
+odczytu gospodarza.
 
 ## Co możesz rozszerzyć
 
@@ -168,6 +171,42 @@ jedno na wiersz. Moduł wyłączony, niezainstalowany albo nieudostępniający g
 występuje w `extensions` i nie powoduje błędu; bez parametru odpowiedź się nie zmienia. Miejscem
 na ich pokazanie jest strefa twojego pakietu na ekranie szczegółów organizacji — nie ma nowego
 miejsca w interfejsie.
+
+### Ten sam klucz z tabeli pobocznej {#serving-the-same-key-from-a-side-table}
+
+Moduł, który trzyma swoją wartość we własnej tabeli pobocznej (stopień D1: wpis `extends` w
+manifeście i loader zarejestrowany przez `ctx.entityExtensionLoaders`, opisane na stronie
+[Rozszerzenia przez tabele poboczne](./side-table-extensions.md)), może udostępniać ten sam
+klucz `?extensions=<moduleId>` w odczytach gospodarza w panelu administracyjnym. Włącza to w
+loaderze, przez `adminReads: true` (domyślnie `false`):
+
+```ts
+ctx.entityExtensionLoaders([
+  {
+    host: 'organizations.Organization',
+    schema: z.object({ externalRef: z.string() }),
+    adminReads: true,
+    load: async (ids, { em }) => loadRefs(em, ids),
+  },
+]);
+```
+
+Odczyt wywołuje loader raz na odpowiedź, z identyfikatorami rekordów, do których już sprawdził
+dostęp, i parsuje każdą wartość schematem `schema` loadera. Odpowiedź różni się od kolumn na trzy
+sposoby:
+
+- **Rekord bez wartości ma `null`**, a nie brakujący klucz: `{ "acme_links": null }`.
+- **Każda wartość to obiekt z kluczami pól albo `null`.** Tablica, napis, liczba lub wartość
+  logiczna kończą odczyt błędem, podobnie jak instancja klasy zagnieżdżona gdziekolwiek w
+  wartości — `Map`, `Set` czy twoja własna klasa — zamiast trafić do odpowiedzi jako `{}`.
+  Zagnieżdżona `Date` jest wysyłana jako napis ISO. Błąd to `EntityExtensionLoaderOutputError`
+  wskazujący twój moduł, a odpowiedź ma status `500`.
+- **Jedno źródło na klucz.** Moduł udostępnia klucz gospodarza z kolumn albo z loadera, nigdy z
+  obu: rejestracja loadera z `adminReads` na gospodarzu, na którym ten sam moduł deklaruje też
+  kolumny z `adminReads`, jest odrzucana przy składaniu platformy (`loader-and-columns-on-one-host`).
+
+Tak jak przy kolumnach, moduł wyłączony, niezainstalowany albo niewskazany w zapytaniu nie
+występuje w `extensions`, jego loader nie jest wywoływany, a bez parametru odpowiedź się nie zmienia.
 
 ## Migracja, aktualizacja i weryfikacja
 

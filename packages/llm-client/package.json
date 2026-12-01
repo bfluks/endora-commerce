@@ -1,6 +1,6 @@
 {
   "name": "@endora-commerce/llm-client",
-  "version": "0.112.0",
+  "version": "0.113.0",
   "type": "module",
   "description": "Provider-neutral LLM transport — fetch-based Anthropic, Google and OpenAI (and OpenAI-compatible) adapters with tool calling, shared by the modules that call a language model.",
   "license": "MIT",
@@ -36,7 +36,7 @@
   },
   "dependencies": {
     "@endora-commerce/contracts": "workspace:*",
-    "zod": "^4.2.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",

@@ -1,6 +1,158 @@
 <!--
 SYNC IMPACT REPORT
 ==================
+Version change: 4.8.0 → 4.9.0
+Status: APPROVED by the owner on 2026-12-01 (Governance step 4), merged
+as PR #2097; first recorded as PROPOSED on 2026-11-30. Drafted for `specs/188-policy-points/` FR-020 (T034, WP-A, issue
+#1839, ruling D-295); chains from 4.8.0 as merged by PR #2091, per spec 178's
+R-A3 rule.
+
+Rationale: MINOR. Principle XV's bounded overridable surface gains one member,
+declared policy participants, with one paragraph stating its bounds:
+  - a participant takes part only in a decision its owning module declares as
+    a policy point, through the point's published contract; it returns a
+    verdict and never writes, and the owner applies the decision with its own
+    Command (XIII);
+  - a `chain` point runs its participants in origin tiers — core, then
+    installed packages, then the deployment, which has the last word — and,
+    within a tier, in the dependency graph's or the declared `policyOrder`'s
+    order; an unordered pair fails composition (XV's "no silent conflict");
+  - a third-party package takes part only under a per-point grant in the
+    deployment's committed declaration (D-295 item 5), which is the existing
+    "Trust follows origin" bullet applied to this point, not a new rule.
+A new member of a list the principle bounds is guidance materially expanded,
+which the versioning policy treats as MINOR. It is not MAJOR: nothing that
+complied with 4.8.0 stops complying.
+
+Modified sections:
+  - XV. Untouched Core & Per-Deployment Overlay: the "Bounded overridable
+    surface" bullet gains "declared policy participants" in its list and one
+    paragraph after the command-middleware sentences. Every other sentence of
+    4.8.0 is kept verbatim. "Trust follows origin" is reviewed and not edited:
+    its per-point grant sentence already covers a policy grant.
+  - XIII, XVII: reviewed and not edited. A participant cannot reach the
+    Command Bus or the EventBus, and is skipped while its module is off.
+
+Added sections:
+  - (none)
+
+Removed sections:
+  - (none)
+
+Templates / artifacts requiring alignment:
+  - ✅ .specify/templates/*: checked with grep. No template restates XV's
+       list of overridable seams.
+  - ✅ AGENTS.md: the XV summary ("a deployment customises through an
+       overlay module, never by editing core") stays true. Not edited.
+  - ✅ docs/docs/architecture/customisation-ladder.md and kernel.md
+       (+ Polish twins): rung 3b and the Policy points section (T035).
+  - ✅ specs/conventions/module-composition.md: a pointer to the seams (T035).
+
+Deferred items / TODOs:
+  - Resolves the item the 4.7.0 and 4.8.0 reports below carry: spec 188's
+    FR-020 XV amendment is this one, chained after 4.8.0. The reports below
+    are kept as they were written.
+
+--- The 4.8.0 report follows unchanged.
+
+SYNC IMPACT REPORT
+==================
+Version change: 4.7.0 → 4.8.0
+Status: APPROVED by the owner on 2026-11-30 (Governance step 4): merged as
+PR #2091. First recorded as PROPOSED. Drafted for `specs/187-side-table-extensions/` FR-071 (T056); chains
+from 4.7.0 as merged by PR #2055, per spec 178's R-A3 rule.
+
+Rationale: MINOR. Two principles gain one statement each, written down for a
+mechanism that already ships (spec 187, D-294):
+  - I: a module MAY own a side table keyed 1:1 by an extensible host's primary
+    key; it is declared in the manifest, depends on the host's owner, is
+    written only through its own Commands, and is verified by the platform at
+    `migrate` and boot. The host's table is not touched.
+  - XI: a side table's tenancy follows its host's classification, and never
+    carries a tenant key of its own that could go stale when the host moves.
+Existing guidance is materially expanded, which the versioning policy treats
+as MINOR. It is not MAJOR: every side table the platform admits today already
+complies, so no prior compliant work is invalidated.
+
+Modified sections:
+  - I. Modular Architecture: one paragraph added after "Ownership is
+    column-granular on an extensible table". Every sentence of 4.7.0 is kept
+    verbatim.
+  - XI. Systemic Multi-Tenant Isolation: one bullet added after "Total
+    classification". Every sentence of 4.7.0 is kept verbatim.
+
+Added sections:
+  - (none)
+
+Removed sections:
+  - (none)
+
+Templates / artifacts requiring alignment:
+  - ✅ .specify/templates/*: checked with grep. No template restates I's
+       ownership rule or XI's classification list.
+  - ✅ AGENTS.md: the I and XI summaries stay true. Not edited.
+  - ✅ specs/conventions/module-migrations.md item 4b: carries the operational
+       rule this amendment states in principle (#2090).
+  - ✅ docs/docs/architecture/side-table-extensions.md (+ Polish twin): the
+       published guide (#2090).
+
+Deferred items / TODOs:
+  - `specs/188-policy-points/` FR-020 still carries its own XV amendment.
+    Whichever merges after this one re-bumps the version and keeps this text.
+
+--- The 4.7.0 report follows unchanged.
+
+SYNC IMPACT REPORT
+==================
+Version change: 4.6.0 → 4.7.0
+Status: APPROVED by the owner on 2026-11-29 (Governance step 4), recorded on
+issue #2039. Drafted in `specs/193-admin-form-extensions/` R-29.2 (D-300.54).
+Takes effect in the release after 0.113.0, as the owner set the timing.
+
+Rationale: MINOR. Principle XV's enforcement sentence ("A rule that narrows
+validation MUST be enforced on every write the Command Bus runs for that
+entity") gains two stated limits. First, an erasure that the module owning the
+entity declares is not refused by a narrowed rule (validation, requiredWhen,
+writePermission), and it stays a Command Bus write, audited under XIII.
+Second, a Command that restores a state the rule admitted (an undo) or moves
+stored values to a new key without changing them (a re-key) is a reversal,
+not a write of new values. Both change what a MUST covers, which the versioning
+policy treats as guidance materially changed, so this is not a PATCH; PATCH
+4.6.1, first proposed, is rejected. It is not MAJOR: no compliant work becomes
+non-compliant, and no obligation is added.
+
+Modified sections:
+  - XV. Untouched Core & Per-Deployment Overlay: the "Core forms" bullet gains
+    the erasure sentence and the reversal sentence, inserted after its
+    enforcement sentence. Every other sentence of 4.6.0 is kept verbatim.
+  - XIII: reviewed and not edited. An erasure and a reversal remain Command
+    Bus writes, audited as before.
+
+Added sections:
+  - (none)
+
+Removed sections:
+  - (none)
+
+Templates / artifacts requiring alignment:
+  - ✅ .specify/templates/*: checked with grep. No template restates XV's
+       enforcement sentence, erasure or reversal.
+  - ✅ AGENTS.md: the XV summary ("a deployment customises through an
+       overlay module, never by editing core") stays true. Not edited.
+  - ⏳ specs/193-admin-form-extensions/ T128 (customer erasure declared,
+       profile fields widened) and T134 (the organization scrub onto the bus):
+       after this amendment merges.
+  - ⏳ docs/docs/architecture/admin-form-extensions.md (+ Polish twin):
+       spec 193 WP-DOC states the two limits.
+
+Deferred items / TODOs:
+  - `specs/188-policy-points/` FR-020 still carries its own XV amendment.
+    Whichever merges after this one re-bumps the version and keeps this text.
+
+--- The 4.6.0 report follows unchanged.
+
+SYNC IMPACT REPORT
+==================
 Version change: 4.5.0 → 4.6.0
 Status: APPROVED by the owner on 2026-11-27 (Governance step 4). Drafted by
 `specs/193-admin-form-extensions/` on the owner's instruction of 2026-11-27
@@ -696,6 +848,18 @@ boundary, and a package migration that writes another module's table MUST be
 refused. Uninstalling the declaring module keeps its columns until an explicit,
 audited drop.
 
+**A side table on an extensible table is declared and platform-verified.** A module
+MAY own a **side table** on an extensible table: a table of its own whose
+single-column primary key is a foreign key to the host's primary key, `on delete
+cascade`. It MUST declare the table in its manifest, MUST depend on the host's
+owning module, and writes it only through its own Commands (Principle XIII); a side
+row that must exist with the host row is written in the host's transaction through a
+command hook on the host's hookable action. The platform verifies the declaration,
+the key and the cascade at every migration and boot, and fails closed on a finding.
+The host's readers obtain the side data only by naming the module on the host's read
+port; nothing is attached by default. The host's table, entity and migrations are
+not touched, and a hard uninstall of the declaring module drops only its own table.
+
 **Rationale**: The product is a multi-tenant B2B platform whose feature set will
 grow over time (catalog, quotes, orders, customers, pricing, integrations).
 Strict isolation prevents combinatorial coupling, keeps onboarding fast, and
@@ -1004,6 +1168,14 @@ The following are binding for every backend feature that touches tenant-owned da
   organization-scoped, customer-account-scoped, transitively-scoped (through a parent
   aggregate), rule-scoped, or platform-global. A CI check MUST fail the build on any
   unclassified entity, so a new entity cannot silently escape the guard.
+- **A side table's tenancy follows its host.** A side table (Principle I) MUST be
+  classified from its host's classification, never with a tenant key of its own that
+  could go stale when the host moves: a global host's side table is global (the
+  Organization's MAY be organization-scoped by its own primary key), an
+  organization-scoped host's is transitively scoped through the host, and a
+  rule-scoped host's is rule-scoped. A host whose classification admits none of
+  these takes no side table. The platform MUST refuse any other classification
+  before the application starts.
 - **Single audited escape hatch.** Crossing tenants (platform-admin reporting, background
   reconciliation, migrations) MUST go through one greppable, audited escape hatch
   (`withSystemScope` / `withOrgScope`, required non-empty reason). No other means of
@@ -1256,14 +1428,21 @@ capability meant to be per-deployment overridable:
   `auditLogService`, `eventBus`, `emFactory`), and cross-cutting behaviour on Commands is
   contributed as declared command middleware.
 - **Bounded overridable surface (YAGNI).** The overridable surface is **services, routes, config,
-  declared command hooks, declared command middleware, declared form extensions, and whole new
-  modules**. A command hook
+  declared command hooks, declared command middleware, declared form extensions, declared policy
+  participants, and whole new modules**. A command hook
   runs only on an action its owning module declares hookable: a `beforeCommit` hook at a position
   the dependency graph — or the deployment's declared `commandHookOrder` — fixes, an `afterCommit`
   one after the Command commits. It extends the owner's write and never replaces it. Command
   middleware runs on every Command whose action matches its declared filter: `admit` before the
   Command does anything, which may only pass or refuse; `observe` after the run, read-only. It
-  never transforms a Command's input. A deployment needing new schema ships it from a module of
+  never transforms a Command's input. A policy participant takes part only in a decision its owning
+  module declares as a policy point, through the point's published contract: it returns a verdict
+  and never writes, and the owner combines the verdicts and applies the decision with its own
+  Command. A `chain` point runs its participants in origin tiers (core, then installed packages,
+  then the deployment, which has the last word), ordered within a tier by the dependency graph or
+  the deployment's declared `policyOrder`; two participants nothing orders fail composition. A
+  third-party package takes part only in a point the deployment grants it, per point, in its
+  committed declaration. A deployment needing new schema ships it from a module of
   its own (an overlay module or an installed module package) on one of three rungs: a **side
   table** the module owns, **declared extension columns** on an extensible table (Principle I), or
   a **variant the owning module provides**. Schema, entity or migration overrides of existing core
@@ -1275,12 +1454,17 @@ capability meant to be per-deployment overridable:
   declared anchors, stored by the module that adds them, and MAY adjust a declared field only in the
   ways that field accepts: its presentation, an input control whose output fits the field's value
   type, and validation that only narrows the core rule. A rule that narrows validation MUST be
-  enforced on every write the Command Bus runs for that entity, never only in the form. No module
-  may change a field's value type, loosen a core rule, or hide a field core requires; a different
-  type is a new field beside the core one, or a versioned core change. Hiding a field or making it
-  read-only is presentation, never access control. A business operator MAY change a form's
-  presentation at run time, within what each field accepts, through audited Commands. Such a change
-  never alters what any API accepts.
+  enforced on every write the Command Bus runs for that entity, never only in the form. The one
+  exception is an erasure: a Command that the module owning the entity declares as removing or
+  overwriting personal data to meet a legal or retention obligation. Narrowed validation,
+  conditional required-ness and per-field write permissions never refuse an erasure, and the erasure
+  still runs through the Command Bus and is audited (Principle XIII). A Command that restores a
+  state this rule admitted, or moves stored values to a new key without changing them, is a
+  reversal and not a write of new values. No module may change a field's value type, loosen a core
+  rule, or hide a field core requires; a different type is a new field beside the core one, or a
+  versioned core change. Hiding a field or making it read-only is presentation, never access
+  control. A business operator MAY change a form's presentation at run time, within what each field
+  accepts, through audited Commands. Such a change never alters what any API accepts.
 - **Trust follows origin.** What a module may contribute across owners is decided by where the
   platform discovered it (core, the deployment's overlay, or an installed package), never by
   anything the module declares about itself. A deployment may grant an installed package one named
@@ -1785,4 +1969,4 @@ corrective issues for any drift.
 to constitutional weight lives in `README.md` and the generated project
 documentation site.
 
-**Version**: 4.6.0 | **Ratified**: 2026-04-23 | **Last Amended**: 2026-11-27
+**Version**: 4.9.0 | **Ratified**: 2026-04-23 | **Last Amended**: 2026-12-01

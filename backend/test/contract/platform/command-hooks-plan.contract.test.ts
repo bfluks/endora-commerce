@@ -15,8 +15,10 @@ import { registryCache } from '../../../src/kernel/lifecycle/registry-cache.js';
  * Composed as the `example` deployment, whose `command_hook_fixture` hooks
  * `organization.create`, `organization.register` and (since
  * `specs/193-admin-form-extensions/` T139) `customer_account.create`, (since
- * WP-E2) `projects.project.create` and `.update`, and (since WP-E4)
- * `crm.opportunity.create` and `.update`, so the plan has a population rather
+ * WP-E2) `projects.project.create` and `.update`, (since WP-E4)
+ * `crm.opportunity.create` and `.update`, (since T144)
+ * `organization.admin_patch`, and (since WP-P2) `product.create` and
+ * `.update`, so the plan has a population rather
  * than being green over an empty list.
  */
 
@@ -34,12 +36,17 @@ const FIXTURE_HOOKS = [
   { action: 'crm.opportunity.update', phase: 'beforeCommit', position: 1, id: 'observe-opportunity-update' },
   // 193 T139 — the member create's `extensions` reach this hook.
   { action: 'customer_account.create', phase: 'beforeCommit', position: 1, id: 'observe-account-create' },
+  // 193 T144 — the Organization admin edit, acting only on a slice of the fixture's own.
+  { action: 'organization.admin_patch', phase: 'beforeCommit', position: 1, id: 'observe-admin-patch' },
   { action: 'organization.create', phase: 'beforeCommit', position: 1, id: 'observe-create' },
   // 176 P3 — the fixture's afterCommit handlers, after each action's beforeCommit hooks.
   // 176 P4 — with no position: the outbox promises no order across rows.
   { action: 'organization.create', phase: 'afterCommit', position: null, id: 'deliver-create' },
   { action: 'organization.register', phase: 'beforeCommit', position: 1, id: 'observe-register' },
   { action: 'organization.register', phase: 'afterCommit', position: null, id: 'deliver-register' },
+  // 193 WP-P2 — the product create and Global edit, acting only on a slice of the fixture's own.
+  { action: 'product.create', phase: 'beforeCommit', position: 1, id: 'observe-product-create' },
+  { action: 'product.update', phase: 'beforeCommit', position: 1, id: 'observe-product-update' },
   // 193 WP-E2 — the Project create and edit, acting only on a slice of the fixture's own.
   { action: 'projects.project.create', phase: 'beforeCommit', position: 1, id: 'observe-project-create' },
   { action: 'projects.project.update', phase: 'beforeCommit', position: 1, id: 'observe-project-update' },

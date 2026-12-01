@@ -83,6 +83,13 @@ safe across platform upgrades.
 - **OR-10 (OQ-187-2 = defer, 2026-11-23)** — Side-table attributes are not offered on admin HTTP
   responses (the D2 `?extensions=` wire) in this feature; FR-080 stands. They can be added later as a
   non-breaking extension. Research R-17 records the cost of doing it now.
+  *Narrowly reopened (2026-11-27) by `specs/193-admin-form-extensions/` D-300.1 (owner, OQ-193-1 = A),
+  built in #2033 (FR-015):* a loader registered with `adminReads: true` is served on the adopting
+  host's admin `?extensions=<moduleId>` wire, as the non-breaking extension this ruling foresaw. Its
+  value is an object keyed by field, or `null` for a record with none (D-300.24, D-300.25), and a
+  module may not serve one host from both such a loader and D2 columns that opt into admin reads
+  (`loader-and-columns-on-one-host`, D-300.22). A loader without `adminReads` is unchanged, and so is
+  every other admin response. See FR-080's note.
 
 ## Clarifications
 
@@ -413,9 +420,16 @@ overlay module of #1856.
 - **FR-061**: Switching the extension module off MUST keep its rows; its hooks are skipped (176), its
   loader is skipped (FR-055), its routes are off. Host writes, responses and audit rows MUST be
   byte-identical whether the module is on, off or absent.
+  *Clarified (2026-11-30):* this holds for host writes that carry no `extensions.<moduleId>` input.
+  A write that carries one while the module is off is refused with `422 COMMAND_EXTENSION_UNCLAIMED`
+  (spec 176) and writes nothing, which is how XVII's "as if never installed" applies to such input.
+  Held by `backend/test/integration/overlay/example-erp-keys.test.ts`.
 - **FR-062**: Hard uninstall of the extension module runs its own migrations' `down()`, which drops
   its own table; hard uninstall of the host is refused by `dependents-block` while a declaring module
   is installed. No new uninstall behaviour.
+  *Clarified (2026-11-30):* a host that is `nonDeactivatable`, such as `organizations`, is refused
+  earlier, with `non-deactivatable` (D-69), so `dependents-block` is reached only for a deactivatable
+  host. Both are held by `backend/test/integration/_lifecycle/example-erp-keys-uninstall.integration.test.ts`.
 
 ### Preservation, governance, documentation
 
@@ -435,6 +449,10 @@ overlay module of #1856.
 - **FR-080**: Extension attributes on admin **HTTP** responses for side tables (the D2
   `?extensions=` wire) are not offered in this feature (owner ruling OR-10; research R-17). Adding them
   later is a non-breaking extension.
+  *Superseded (2026-11-30) by `specs/193-admin-form-extensions/` FR-015 / D-300.1:* a loader may
+  now opt into admin HTTP reads with `adminReads: true`, served on the host's `?extensions=` wire,
+  and the loader registry refuses a module that serves one host through both a loader and D2
+  columns (`loader-and-columns-on-one-host`). Without `adminReads`, FR-080 still holds.
 - **FR-081**: Filtering or sorting a host list by side-table values, search indexing, exports, PDFs,
   storefront responses and events carry no side-table data.
 - **FR-082**: Generating a side table from a declaration is not offered; the module writes its own
@@ -499,6 +517,8 @@ overlay module of #1856.
   B (a platform default-on filter) is a possible follow-up, not this feature's. OQ-187-1 is closed.
 - **D-294 (owner, 2026-11-23, answer to OQ-187-2)** — OR-10: defer. Admin HTTP `?extensions=` for
   side tables is out of scope, and FR-080 stands. It can be added later as a non-breaking extension.
-  OQ-187-2 is closed. The cost of the alternative is in research R-17.
+  OQ-187-2 is closed. The cost of the alternative is in research R-17. *Narrowly reopened by
+  `specs/193-admin-form-extensions/` D-300.1 for loaders that opt in with `adminReads: true` (see
+  OR-10 above).*
 - **D-294 architect rulings (2026-11-23)** — research.md R-1 – R-16, none of which reopens an owner
   ruling.

@@ -2,9 +2,13 @@ import {
   CUSTOMER_ACCOUNT_HOOKABLE_ACTIONS,
   OPPORTUNITY_HOOKABLE_ACTIONS,
   ORGANIZATION_HOOKABLE_ACTIONS,
+  PRODUCT_HOOKABLE_ACTIONS,
   PROJECT_HOOKABLE_ACTIONS,
   type CustomerAccountCreateHookData,
   type OpportunityHookData,
+  type OrganizationUpdateHookData,
+  type ProductCreateHookData,
+  type ProductUpdateHookData,
   type ProjectCreateHookData,
   type ProjectUpdateHookData,
 } from '@endora-commerce/contracts';
@@ -27,7 +31,8 @@ import {
  * The command-hook fixture's composition (`specs/176-command-hooks-outbox/` T029).
  *
  * Two `beforeCommit` hooks, one on `organization.create` and one on
- * `organization.register`, both written against the refs `organizations`
+ * `organization.register` (and, since 193 T144, one on
+ * `organization.admin_patch`, below), all written against the refs `organizations`
  * publishes in `@endora-commerce/contracts`, so `data` is typed by the owner's
  * declaration and nothing of `organizations` is imported.
  *
@@ -95,6 +100,39 @@ function observe(hookId: string, marked: Set<string>) {
 }
 
 /**
+ * `specs/193-admin-form-extensions/` T144 — the same "row" on the operator's
+ * edit of an Organization (`organization.admin_patch`), so the PATCH's
+ * `extensions` have a hook module to reach. It acts only when it is handed a
+ * slice of its own (`ctx.extension`), which nothing but a request naming this
+ * module sends: the fixture's own audited write, committed with the edit or not
+ * at all, named in the owner's one entry, with the names of what the edit
+ * changed. The slice's value is never recorded. A slice carrying `veto: true`
+ * is refused with the fixture's own code, so the whole edit rolls back.
+ */
+function observeOrganizationPatch(hookId: string) {
+  return async (ctx: CommandHookContext<OrganizationUpdateHookData>): Promise<void> => {
+    if (ctx.extension === undefined) return;
+    const changedFields = [...ctx.data.changedFields];
+    await ctx.run({
+      action: 'command_hook_fixture.observe',
+      objectType: 'organization',
+      objectId: ctx.data.organization.id,
+      async run() {
+        return { result: null, before: null, after: { hookId, extension: true, changedFields } };
+      },
+    });
+    ctx.noteAuditChanges(['x_command_hook_fixture_observed']);
+    if ((ctx.extension as { readonly veto?: unknown } | null)?.veto === true) {
+      throw new CommandHookRefusal(
+        409,
+        commandHookFixtureErrorCodes.COMMAND_HOOK_FIXTURE_REFUSED,
+        'The command hook fixture refused this Organization edit.',
+      );
+    }
+  };
+}
+
+/**
  * `specs/193-admin-form-extensions/` WP-E4 — the same "row" on an
  * Opportunity's create and edit (`crm.opportunity.create` / `.update`), on a
  * marked title: the fixture's own audited write, committed with the
@@ -145,6 +183,40 @@ function observeProject(hookId: string) {
         409,
         commandHookFixtureErrorCodes.COMMAND_HOOK_FIXTURE_REFUSED,
         'The command hook fixture refused this Project.',
+      );
+    }
+  };
+}
+
+/**
+ * `specs/193-admin-form-extensions/` WP-P2 (FR-127) — the same "row" on a
+ * product's create and Global edit (`product.create` / `product.update`), so
+ * the admin product bodies' `extensions` have a hook module to reach. It acts
+ * only when it is handed a slice of its own (`ctx.extension`), which nothing
+ * but a request naming this module sends: `example` is composed by many
+ * catalog suites, and every other product write passes through untouched. The
+ * slice's value is never recorded, only that one came — and, on the edit, the
+ * names of what the edit changed. A slice carrying `veto: true` is refused
+ * with the fixture's own code, so the whole write rolls back.
+ */
+function observeProduct(hookId: string) {
+  return async (ctx: CommandHookContext<ProductCreateHookData | ProductUpdateHookData>): Promise<void> => {
+    if (ctx.extension === undefined) return;
+    const changedFields = 'changedFields' in ctx.data ? [...ctx.data.changedFields] : null;
+    await ctx.run({
+      action: 'command_hook_fixture.observe',
+      objectType: 'product',
+      objectId: ctx.data.product.id,
+      async run() {
+        return { result: null, before: null, after: { hookId, extension: true, changedFields } };
+      },
+    });
+    ctx.noteAuditChanges(['x_command_hook_fixture_observed']);
+    if ((ctx.extension as { readonly veto?: unknown } | null)?.veto === true) {
+      throw new CommandHookRefusal(
+        409,
+        commandHookFixtureErrorCodes.COMMAND_HOOK_FIXTURE_REFUSED,
+        'The command hook fixture refused this product.',
       );
     }
   };
@@ -214,6 +286,12 @@ export function registerModule(ctx: ModuleContext): void {
       handler: observe('observe-register', marked),
     },
     {
+      id: 'observe-admin-patch',
+      on: ORGANIZATION_HOOKABLE_ACTIONS.adminPatch,
+      phase: 'beforeCommit',
+      handler: observeOrganizationPatch('observe-admin-patch'),
+    },
+    {
       id: 'observe-opportunity-create',
       on: OPPORTUNITY_HOOKABLE_ACTIONS.create,
       phase: 'beforeCommit',
@@ -236,6 +314,18 @@ export function registerModule(ctx: ModuleContext): void {
       on: PROJECT_HOOKABLE_ACTIONS.update,
       phase: 'beforeCommit',
       handler: observeProject('observe-project-update'),
+    },
+    {
+      id: 'observe-product-create',
+      on: PRODUCT_HOOKABLE_ACTIONS.create,
+      phase: 'beforeCommit',
+      handler: observeProduct('observe-product-create'),
+    },
+    {
+      id: 'observe-product-update',
+      on: PRODUCT_HOOKABLE_ACTIONS.update,
+      phase: 'beforeCommit',
+      handler: observeProduct('observe-product-update'),
     },
     {
       id: 'observe-account-create',
