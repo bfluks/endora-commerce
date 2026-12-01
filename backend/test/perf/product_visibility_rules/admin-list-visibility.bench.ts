@@ -73,10 +73,12 @@ const meilisearchKey = process.env['MEILISEARCH_API_KEY'] ?? 'devMasterKeyChange
 const LIVE_CHANNELS = 4;
 /**
  * The regression bound on `search`'s mean dispatch of one `sales_channels.membership_changed`
- * on the queued path (R-22: a mark, not a Meilisearch wait). Set from T117's measurement; a
- * return to a per-product index write (262 ms live, 8.4 ms with no engine answering) fails it.
+ * on the queued path (R-22: a mark, not a Meilisearch wait). From T117 (2026-12-01, 50 000
+ * products, 34 288 admissions): 0.284 / 0.285 ms in two runs, 0.255 – 0.341 ms with a live
+ * Meilisearch, 0.67 – 0.78 ms in a cold 1 500-product run — so 1.5 ms leaves twice the cold mean
+ * and fails a return to a per-product index write (262 ms live, 8.4 ms with no engine answering).
  */
-const SEARCH_DISPATCH_MEAN_BOUND_MS = 2;
+const SEARCH_DISPATCH_MEAN_BOUND_MS = 1.5;
 const productCount = Number(process.env['PERF_PRODUCTS'] ?? '50000');
 const variantsPer = Number(process.env['PERF_VARIANTS_PER'] ?? '9');
 const iterations = Number(process.env['PERF_ITERATIONS'] ?? '100');
@@ -479,9 +481,29 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
   it.runIf(liveMeili)('website rule attach with a live search index: confirm → index caught up ≤ 300 s (FR-061, T114)', async () => {
     const client = new Meilisearch({ host: meilisearchHost, apiKey: meilisearchKey });
     await client.health();
+    // Run on its own (`-t`), the rebuild case has not built the PLN flags the rule reads.
+    if (results['rebuild_PLN_ms'] === undefined) {
+      await flagsOf(h).requestRebuild(['PLN']);
+      expect(await flagsOf(h).rebuildCurrency('PLN')).toBe(true);
+    }
     for (let n = (await emFactory().count(SalesChannel, {})) + 1; n < LIVE_CHANNELS; n += 1) await createChannel(h, 'pvr-bench-extra');
     const governed = await createChannel(h, 'pvr-bench-live');
     const channels = await emFactory().find(SalesChannel, {});
+    // `PERF_MEILI_MEMBERS=all`: every bench product is also on every other channel, so a batch
+    // re-pushes each product's document to every index it belongs to (R-22 item 4, up to 4× the
+    // documents) instead of deleting ids the other indexes never held. The default measures the
+    // rule's own channel only.
+    const allMembers = process.env['PERF_MEILI_MEMBERS'] === 'all';
+    notes['live_members'] = allMembers ? 'all channels' : 'governed channel only';
+    if (allMembers) {
+      for (const channel of channels) {
+        if (channel.id === governed) continue;
+        await sql(
+          `insert into "sales_channel_products" ("sales_channel_id", "product_id") select ?, p from unnest(?::uuid[]) as t(p) on conflict do nothing`,
+          [channel.id, `{${productIds.join(',')}}`],
+        );
+      }
+    }
     // Every channel index exists with its settings before the clock starts: a first write into a
     // missing index would also pay its creation and default settings.
     for (const channel of channels) await h.search.indexer.reindexChannel(emFactory(), channel);
@@ -493,6 +515,7 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
     const committedAt = performance.now();
     const pendingAfterApply = await pendingCount();
     expect(applied).toBe(joins);
+    expect(applied).toBeGreaterThan(1000);
     expect(pendingAfterApply).toBe(applied);
 
     const lines: Array<{ level: string; obj: Record<string, unknown>; msg: string }> = [];

@@ -616,6 +616,40 @@ request took 32 – 36 s in two runs (slowest statement: the restricted count); 
 passed 0.21 s. Not reproduced outside the bench — a risk to watch after a bulk import that
 precedes autovacuum's analyze.
 
+**T117 closing run (2026-12-01, on `dcba7f416c` + the bound below; same machine, WSL2, 20 cores /
+15 GB; Postgres 16 container with fsync off, Redis 7, Meilisearch 1.11 in containers;
+`BACKEND_TEST_WORKERS=1`).** The whole file twice at 50 000 products / 150 000 variants / 3
+currencies (runs A and B; load average 4.0 and 1.7 at the start, 1.6 – 3.7 during), and the
+`PERF_MEILI=true` case alone twice (live Meilisearch, four channels): once with the bench products
+on the rule's channel only, once with them also on the other three channels
+(`PERF_MEILI_MEMBERS=all`, every document re-written to four indexes — R-22 item 4's worst case).
+
+- Rebuild per currency **8.3 – 9.1 s** (A) / **8.0 – 8.2 s** (B), bound 150 s; targeted change →
+  flags **84 ms** / **143 ms**, bound 60 s. SC-008 green.
+- Predicate in isolation, p95 unrestricted → restricted: count 7.3 → 31.3 / 7.7 → 30.7 ms, deep
+  page 11.8 → 54.1 / 8.8 → 44.6 ms.
+- Catalog admin list over HTTP, p95 unrestricted → restricted (100 iterations, interleaved):
+
+  | Surface | Run A | Run B | + 50 ms, ≤ 300 ms |
+  | --- | --- | --- | --- |
+  | first page | 64.7 → 107.2 ms (+43) | 50.9 → 83.9 ms (+33) | met |
+  | counts | 51.8 → 89.3 ms (+38) | 52.2 → 83.6 ms (+31) | met |
+  | deep page | 83.5 → 103.8 ms (+20) | 100.8 → 120.2 ms (+19) | met |
+  | search | 119.6 → 165.1 ms (+46) | 98.3 → 133.1 ms (+35) | met |
+  | select-all | 108.9 → 105.5 ms (−3) | 90.7 → 95.7 ms (+5) | met |
+  | global search | 80.2 → 80.1 ms (0) | 98.0 → 98.8 ms (+1) | met |
+
+- Website rule attach on the queued index path (R-22): preview **15 200 / 16 400 products/s**;
+  apply **17.5 s / 17.3 s** for 34 288 admissions (1 956 / 1 977 admitted/s; was 215 / 258 s), of
+  which the awaited `membership_changed` dispatch **10.3 s / 10.2 s** — `search`'s mark **0.285 /
+  0.284 ms** per event (9.8 / 9.7 s in all), `catalog`'s page revalidation **0.003 ms** (with the
+  storefront revalidator not configured in the harness, so it returns at once). Every admitted
+  product pending after the apply (34 288), none indexed on the dispatch path.
+- FR-061 / SC-005 end to end with the live index (R-22 *Performance targets*): see R-22 — confirm →
+  every admitted product searchable **35.4 s** and **36.0 s**.
+- `search`'s dispatch regression bound in the bench: **1.5 ms** mean per event (measured 0.255 –
+  0.341 ms at 50 000; 0.67 – 0.78 ms in a cold 1 500-product run).
+
 ## R-17 Threat-model amendments (`threat-model.md`, TM-1 – TM-16)
 
 Decisions taken from the security review; task numbers in tasks.md § *Threat-model finding → task
@@ -872,7 +906,8 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    so one id covers every channel. **Cost**: a rule attach touching one channel re-pushes each
    product's document to every other channel it belongs to — up to 4× the documents at 4 channels
    (still one task per channel per batch). Accepted for the first cut; it is step (a) of the tuning
-   ladder below. Rejected: a (product, channel) key — it needs the same per-product reads, dedupes
+   ladder below (T117: not needed — the re-push measured ≈ 5 s of catch-up at 34 289
+   products and four channels). Rejected: a (product, channel) key — it needs the same per-product reads, dedupes
    less, and a product leaving channel A and joining B would be two members whose order matters.
 5. **`syncProducts(em, ids)`** (`search-indexer.ts`), built from the batch reads
    `reindexChannel` already uses: `products.findByIds`, `categories.listAssignmentsForProducts`,
@@ -1016,6 +1051,25 @@ classification, for durability the in-process event cannot give anyway.
   misses, the owner wording fallback (plan.md Q-S1) applies rather than a silent miss.
 - **Steady state** (one product edit or admission): indexed ≤ 1 s wake + one batch; **target p95 ≤
   5 s**, worst case one 10 s tick when a wake is lost.
+- **Measured (T117, 2026-12-01; replaces the estimates above; machine and containers as R-16's
+  T117 closing run).** 50 000 products, a website rule admitting **34 289** on a new channel, four
+  channels, Meilisearch 1.11, the drain driven by `runSearchIndexSyncPass` (one pass, 69 batches of
+  500):
+
+  | Bench products on | Commit (confirm → apply returned) | Catch-up (apply → set empty) | Confirm → set empty | Documents written per index |
+  | --- | --- | --- | --- | --- |
+  | the rule's channel only | **20.5 s** | **14.9 s** (2 297 products/s) | **35.4 s** | 34 289 into the governed index; the other three delete 34 286 ids each (3 written) |
+  | all four channels | **16.2 s** | **19.8 s** (1 733 products/s) | **36.0 s** | 34 289 into each of the four |
+
+  Every Meilisearch task succeeded (0 failed of 69 – 70 per index), nothing quarantined, no
+  `error` line, no lag `warn`, one `search.index.products_synced` naming the governed channel, and
+  the governed index held every admitted product. Against the targets: commit ≤ 60 s **met**,
+  catch-up ≤ 4 min **met**, end to end ≤ 300 s (asserted) **met** with ≈ 8× margin. The re-push of
+  item 4 costs ≈ 5 s here, so **the tuning ladder was not needed** (no step applied). Not measured:
+  the steady-state p95 (one product), and the catch-up on a Meilisearch with fewer resources than a
+  20-core development machine — the drain's 4-minute lag `warn` is the production signal.
+  `search`'s dispatch per event on the queued path: **0.255 – 0.341 ms** (estimate was ≤ 2 ms); the
+  bench's regression bound is 1.5 ms.
 
 **Test strategy.**
 

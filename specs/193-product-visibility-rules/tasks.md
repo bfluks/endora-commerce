@@ -1152,7 +1152,7 @@ short page (Q-S3).
   `composer:generate` / `manifests:generate`, `pnpm install --lockfile-only`; grep `BT/**` for
   anything derived from the added paths (T097's step). `check:release-intent --since` the merge
   base: 0 violations.
-- [ ] T117 [PG] **Closing — re-run the T098 bench** (owner `product_visibility_rules`, builder
+- [x] T117 [PG] **Closing — re-run the T098 bench** (owner `product_visibility_rules`, builder
   `developer`; same machine notes as R-16): the whole file at 50 000 products, twice, plus the
   `PERF_MEILI=true` case once. Record in research R-16 (*T098 follow-up*) and R-22 (*Performance
   targets*: measured replaces estimate) and `specs/pricing/read-paths-and-performance.md` §7. Fix the
@@ -1161,6 +1161,11 @@ short page (Q-S3).
   (channel-scoped writes, then pipelined batches, then 1 000 per batch), re-run;
   if still over, stop and hand FR-061 / SC-005 to the product owner with the measured number (the
   fallback wording in the Phase 11 hand-off) — do not loosen the assertion.
+  *Done (2026-12-01):* two whole-file runs and two `PERF_MEILI=true` runs (the second with the
+  bench products on all four channels, `PERF_MEILI_MEMBERS=all`); rule confirm → index current
+  **35.4 s / 36.0 s**, commit 20.5 / 16.2 s, catch-up 14.9 / 19.8 s — no tuning step needed.
+  `search`'s dispatch bound set to 1.5 ms (measured 0.255 – 0.341 ms). Numbers in R-16 (*T117
+  closing run*), R-22 (*Performance targets*, *Measured*) and the read-paths document §7.
 
 **Verification**: `pnpm --filter @endora-commerce/mod-catalog run test -- product-page-revalidation`;
 `PERF_RUN=true pnpm --filter backend exec vitest run test/perf/product_visibility_rules/admin-list-visibility.bench.ts` [PG]
