@@ -163,9 +163,10 @@ describe('SearchEventSubscriber — attribute.updated.v1 (spec 193, review check
     expect(leases).toEqual([{ reason: 'search: attribute settings refresh', waitMs: SEARCH_ATTRIBUTE_SETTINGS_WAIT_MS }]);
   });
 
-  it('a lease still busy after the wait: nothing rewritten, reported with the event name', async () => {
+  it('a lease still busy after the wait: the rewrite is deferred to the drain, durably, and said so at warn', async () => {
     const refreshAttributeSettings = vi.fn();
     const onError = vi.fn();
+    const markSettingsDirty = vi.fn(async () => undefined);
     const subscriber = new SearchEventSubscriber({
       emFactory: () => ({}) as EntityManager,
       indexer: { refreshAttributeSettings } as unknown as SearchIndexer,
@@ -174,12 +175,33 @@ describe('SearchEventSubscriber — attribute.updated.v1 (spec 193, review check
         exclusive: async () => {
           throw new SearchIndexBusy('search: attribute settings refresh', SEARCH_ATTRIBUTE_SETTINGS_WAIT_MS);
         },
+        markSettingsDirty,
       },
       onError,
     });
     await subscriber.onAttributeUpdated();
     expect(refreshAttributeSettings).not.toHaveBeenCalled();
+    expect(markSettingsDirty).toHaveBeenCalledTimes(1);
     expect(onError.mock.calls[0]![1]).toBe('attribute.updated.v1');
+    expect(onError.mock.calls[0]![2]).toEqual({ searchIndexSettingsDeferred: true });
+  });
+
+  it('the default logger says a deferred rewrite at warn, with its field', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const subscriber = new SearchEventSubscriber({
+      emFactory: () => ({}) as EntityManager,
+      indexer: { refreshAttributeSettings: vi.fn() } as unknown as SearchIndexer,
+      indexSync: {
+        mark: vi.fn(),
+        exclusive: async () => {
+          throw new SearchIndexBusy('search: attribute settings refresh', SEARCH_ATTRIBUTE_SETTINGS_WAIT_MS);
+        },
+        markSettingsDirty: async () => undefined,
+      },
+    });
+    await subscriber.onAttributeUpdated();
+    const line = JSON.parse(warn.mock.calls[0]![0] as string) as Record<string, unknown>;
+    expect(line).toMatchObject({ level: 'warn', module: 'search', eventName: 'attribute.updated.v1', searchIndexSettingsDeferred: true });
   });
 });
 

@@ -817,8 +817,10 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    operation) waits 5 min, then the operation is marked failed with the `SearchIndexBusy` message
    (its existing handling of any reindex failure; no automatic retry); `attribute.updated.v1`'s
    settings rewrite waits 10 s — its subscribers are awaited after the attribute write commits —
-   then logs (the next sweep writes every setting, and a `searchable` flip also queues a
-   `search_reindex` operation). Inline mode has no
+   and is then **deferred durably** (re-review W5): the flag `search:index_sync:settings_dirty` is
+   set, a `warn` with `searchIndexSettingsDeferred: true` says so, and the next drain pass — not
+   idle while the flag is set — takes it (`GETDEL`) and rewrites the settings under its lease
+   before draining products; a failed rewrite sets it again (`error`, same field). Inline mode has no
    drain: the work runs at once. The embedder attach/detach is not wrapped (it writes no
    document). **The reindex writes in place** (`reindexChannel` wipes the live index with
    `deleteAllDocuments`, rewrites its settings and pushes — no index swap), so the lease is handed

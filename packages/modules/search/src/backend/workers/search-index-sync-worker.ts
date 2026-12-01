@@ -66,6 +66,8 @@ export async function startSearchIndexSyncWorker(input: {
   readonly moduleQueueRedis: Redis | undefined;
   /** `SearchIndexer.syncProducts` over a fresh EntityManager, with the pass's lease as its guard. */
   readonly sync: SearchIndexSyncPassDeps['sync'];
+  /** Applies a deferred index settings rewrite under the pass's lease. */
+  readonly refreshSettings?: SearchIndexSyncPassDeps['refreshSettings'];
   /** Dispatches `search.index.products_synced`. */
   readonly emit: (event: SearchIndexProductsSyncedEvent) => void;
   readonly log: PlatformLogger;
@@ -88,6 +90,7 @@ export async function startSearchIndexSyncWorker(input: {
   const deps: Omit<SearchIndexSyncPassDeps, 'enterScope'> = {
     store: createRedisSearchIndexSyncStore(redis, input.keyPrefix !== undefined ? { keyPrefix: input.keyPrefix } : {}),
     sync: input.sync,
+    ...(input.refreshSettings !== undefined ? { refreshSettings: input.refreshSettings } : {}),
     emit: input.emit,
     log: input.log,
   };

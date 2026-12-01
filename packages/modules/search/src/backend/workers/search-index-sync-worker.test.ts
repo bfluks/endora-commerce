@@ -74,6 +74,8 @@ function fakeRedis(state: { pending: string[] }) {
   return {
     zcard: vi.fn(async (key: string) => (key.endsWith('pending') ? state.pending.length : 0)),
     get: vi.fn(async () => null),
+    exists: vi.fn(async () => 0),
+    getdel: vi.fn(async () => null),
     set: vi.fn(async () => 'OK'),
     del: vi.fn(async () => 1),
     smembers: vi.fn(async () => []),

@@ -1123,7 +1123,9 @@ short page (Q-S3).
     drain's lease: the sweep skips and retries in 60 s, the admin button waits 30 s and then answers
     503 (nothing reindexed, try again), the CLI waits 10 min and exits 1, the bulk operation waits
     5 min and is then marked failed with the reason (run it again), the attribute rewrite waits 10 s
-    and logs a failure (the next sweep writes every setting).
+    and is then deferred to the next drain pass (`search:index_sync:settings_dirty`, a `warn` with
+    `searchIndexSettingsDeferred`). A reindex that loses the lease part-way stops writing and fails
+    (`searchIndexReindexLeaseLost`); run it again.
   - **The poison set** `search:index_sync:poison` (sorted set: product id, score = when it was
     set aside). Inspect: `ZRANGE search:index_sync:poison 0 -1 WITHSCORES`; each entry has an
     `error` log line with `searchIndexPoisoned: true` and the full Meilisearch error. Retry one:

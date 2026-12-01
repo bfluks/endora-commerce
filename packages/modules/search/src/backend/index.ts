@@ -193,6 +193,7 @@ export function registerModule(ctx: ModuleContext): void {
           indexSync: {
             mark: (productIds, options) => ctx.cradle<SearchCradle>().searchIndexSync.mark(productIds, options),
             exclusive: (reason, work, options) => ctx.cradle<SearchCradle>().searchIndexSync.exclusive(reason, work, options),
+            markSettingsDirty: () => ctx.cradle<SearchCradle>().searchIndexSync.markSettingsDirty(),
           },
         }),
       )
@@ -339,6 +340,8 @@ export function registerModule(ctx: ModuleContext): void {
       runWorkers: cradle.searchRunWorkers,
       moduleQueueRedis: cradle.moduleQueueRedis,
       sync: syncProducts,
+      // Spec 193 (re-review W5) — an attribute's settings rewrite deferred while the lease was busy.
+      refreshSettings: (guard) => cradle.search.handle.indexer.refreshAttributeSettings(cradle.emFactory(), guard),
       emit: (event) => cradle.eventBus.emit(SEARCH_INDEX_PRODUCTS_SYNCED_EVENT, event),
       log: ctx.log,
       attach: (worker) => ctx.worker(worker, { logger: app.log }),

@@ -206,6 +206,7 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
       // A full reindex takes the drain lease of the same store (review checkpoint 4, W3).
       exclusive: (reason, work, options) =>
         queued !== undefined ? queued.exclusive(reason, work, options) : work({ isLeaseLost: () => false }),
+      markSettingsDirty: async () => queued?.markSettingsDirty(),
       close: async () => undefined,
     };
     h = await setupBackendServer({ moduleOverrides: { searchIndexSync: lateSync } });
@@ -334,6 +335,15 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
       await s.complete((await s.claim(1)).map((e) => e.id));
       expect(await redis.zcard(`${prefix}poison`)).toBe(0);
       expect(await s.backlog()).toEqual({ pending: 0, inflight: 0 });
+    });
+
+    it('the deferred-settings flag: set, seen, taken once (GETDEL)', async () => {
+      expect(await s.settingsDirty()).toBe(false);
+      await s.markSettingsDirty(5);
+      expect(await s.settingsDirty()).toBe(true);
+      expect(await s.takeSettingsDirty()).toBe(true);
+      expect(await s.takeSettingsDirty()).toBe(false);
+      expect(await s.settingsDirty()).toBe(false);
     });
 
     it('pops every changed channel at once; the retry state round-trips', async () => {
@@ -657,6 +667,27 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
       release();
     }
   }, 120_000);
+
+  it('W5: an attribute change while the drain holds the lease defers the settings rewrite durably; the next pass applies it', async () => {
+    await store.acquireLease('a-running-pass', 60_000);
+    try {
+      // Waits its 10 s for the lease, then records the rewrite as due instead of dropping it.
+      await h.search.subscriber.onAttributeUpdated();
+      expect(await redis.exists(`${KEY_PREFIX}settings_dirty`)).toBe(1);
+    } finally {
+      await redis.del(`${KEY_PREFIX}lease`);
+    }
+    let applied = 0;
+    const result = await pass({
+      refreshSettings: async (guard) => {
+        applied += 1;
+        return h.search.indexer.refreshAttributeSettings(h.em(), guard);
+      },
+    });
+    expect(result.status).toBe('ran');
+    expect(applied).toBe(1);
+    expect(await redis.exists(`${KEY_PREFIX}settings_dirty`)).toBe(0);
+  }, 60_000);
 
   it('FR-061 through the governed path: a website rule evicts a product; storefront search and type-ahead stop showing it at commit, before the pass', async () => {
     const tokenG = `qsyncg${RUN}`;

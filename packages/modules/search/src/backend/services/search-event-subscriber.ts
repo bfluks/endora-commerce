@@ -98,7 +98,7 @@ export interface SearchEventSubscriberDeps {
    * a subscriber of its own over its own indexer — it is the inline mode over
    * `indexer`, the behaviour before R-22.
    */
-  indexSync?: Pick<SearchIndexSync, 'mark'> & Partial<Pick<SearchIndexSync, 'exclusive'>>;
+  indexSync?: Pick<SearchIndexSync, 'mark'> & Partial<Pick<SearchIndexSync, 'exclusive' | 'markSettingsDirty'>>;
   /**
    * Universal-getter for Settings — required when the LLM-toggle reactor
    * is enabled (feature 006). When undefined, the `settings.value_changed`
@@ -117,13 +117,21 @@ export interface SearchEventSubscriberDeps {
    * `context` is set when what failed is a **mark** — the index update for
    * those ids is lost until they change again or a full reindex runs.
    */
-  onError?: (err: unknown, eventName: string, context?: SearchMarkFailure) => void;
+  onError?: (err: unknown, eventName: string, context?: SearchMarkFailure | SearchSettingsDeferred) => void;
 }
 
 /**
  * A mark that failed (Redis down, review checkpoint 4): an alertable flag, the ids the index will
  * not hear about, and the membership change's channel when there was one.
  */
+/**
+ * An attribute's index-settings rewrite found the index-sync lease busy (or lost it) and was
+ * deferred to the next drain pass (re-review W5) — durable, so a `warn`, not an error.
+ */
+export interface SearchSettingsDeferred {
+  readonly searchIndexSettingsDeferred: true;
+}
+
 export interface SearchMarkFailure {
   readonly searchIndexMarkFailed: true;
   readonly productIds: readonly string[];
@@ -142,7 +150,7 @@ const booleanSchema = z.boolean();
 export const SEARCH_ATTRIBUTE_SETTINGS_WAIT_MS = 10_000;
 
 export class SearchEventSubscriber {
-  private readonly indexSync: Pick<SearchIndexSync, 'mark'> & Partial<Pick<SearchIndexSync, 'exclusive'>>;
+  private readonly indexSync: Pick<SearchIndexSync, 'mark'> & Partial<Pick<SearchIndexSync, 'exclusive' | 'markSettingsDirty'>>;
 
   constructor(private readonly deps: SearchEventSubscriberDeps) {
     this.indexSync =
@@ -249,6 +257,17 @@ export class SearchEventSubscriber {
         await refresh();
       }
     } catch (err) {
+      const deferrable = err instanceof Error && (err.name === 'SearchIndexBusy' || err.name === 'SearchIndexLeaseLost');
+      if (deferrable && this.indexSync.markSettingsDirty !== undefined) {
+        // Durable (re-review W5): the next drain pass rewrites the settings under its lease.
+        try {
+          await this.indexSync.markSettingsDirty();
+          this.log(err, 'attribute.updated.v1', { searchIndexSettingsDeferred: true });
+          return;
+        } catch (markError) {
+          this.log(markError, 'attribute.updated.v1');
+        }
+      }
       this.log(err, 'attribute.updated.v1');
     }
   }
@@ -324,7 +343,20 @@ export class SearchEventSubscriber {
  * index updates are lost until the products change again or a full reindex
  * runs (review checkpoint 4). Any other handler failure stays a `warn`.
  */
-function defaultLogger(err: unknown, eventName: string, context?: SearchMarkFailure): void {
+function defaultLogger(err: unknown, eventName: string, context?: SearchMarkFailure | SearchSettingsDeferred): void {
+  if (context !== undefined && 'searchIndexSettingsDeferred' in context) {
+    console.warn(
+      JSON.stringify({
+        level: 'warn',
+        module: 'search',
+        msg: 'search: the index settings rewrite found the index lease busy; it is deferred to the next index sync pass',
+        eventName,
+        ...context,
+        error: describeSearchError(err),
+      }),
+    );
+    return;
+  }
   if (context !== undefined) {
     console.error(
       JSON.stringify({

@@ -3,6 +3,7 @@ import { ModuleDisabledError } from '@endora-commerce/platform/kernel';
 import type { SearchIndexProductsSyncedEvent } from '@endora-commerce/contracts';
 import {
   SEARCH_INDEX_SYNC_QUEUE,
+  SEARCH_INDEX_SYNC_SCOPE_REASON,
   SEARCH_INDEX_SYNC_WAKE_JOB_ID,
   createInlineSearchIndexSync,
   createQueuedSearchIndexSync,
@@ -141,6 +142,18 @@ class MemoryStore implements SearchIndexSyncStore {
     this.channels.clear();
     this.log.push('pop-channels');
     return all;
+  }
+  settingsDirtyAt: number | null = null;
+  async markSettingsDirty(at: number) {
+    this.settingsDirtyAt = at;
+  }
+  async settingsDirty() {
+    return this.settingsDirtyAt !== null;
+  }
+  async takeSettingsDirty() {
+    const was = this.settingsDirtyAt !== null;
+    this.settingsDirtyAt = null;
+    return was;
   }
   async addChangedChannels(channelIds: readonly string[]) {
     for (const id of channelIds) this.channels.add(id);
@@ -1167,6 +1180,58 @@ describe('exclusive — a full reindex writes the index under the drain lease (r
   it('inline (no queue connection): there is no drain to exclude, the work runs at once', async () => {
     const inline = createInlineSearchIndexSync({ sync: async () => undefined });
     expect(await inline.exclusive('test reindex', async () => 7)).toBe(7);
+  });
+});
+
+describe('index settings deferred while the lease was busy (re-review W5)', () => {
+  it('a queued sync records the settings as dirty and wakes the drain', async () => {
+    const clock = new Clock();
+    const store = new MemoryStore(clock);
+    const wake = vi.fn();
+    await createQueuedSearchIndexSync({ store, now: clock.now, wake }).markSettingsDirty();
+    expect(store.settingsDirtyAt).toBe(clock.now());
+    expect(wake).toHaveBeenCalledTimes(1);
+  });
+
+  it('the next pass applies them under its lease, even with nothing pending, and clears the flag first', async () => {
+    const h = harness();
+    const applied: Array<{ lease: string | undefined; dirtyDuring: boolean; lost: boolean }> = [];
+    await h.store.markSettingsDirty(h.clock.now());
+    const result = await runSearchIndexSyncPass({
+      ...h.deps,
+      refreshSettings: async (guard) => {
+        applied.push({ lease: h.store.lease?.token, dirtyDuring: await h.store.settingsDirty(), lost: guard.isLeaseLost() });
+      },
+    });
+    expect(result.status).toBe('ran');
+    expect(applied).toHaveLength(1);
+    expect(applied[0]!.lease).toBeDefined();
+    // Cleared before applying: a change during the rewrite marks it again for the next pass.
+    expect(applied[0]!.dirtyDuring).toBe(false);
+    expect(applied[0]!.lost).toBe(false);
+    expect(h.scopes).toEqual([SEARCH_INDEX_SYNC_SCOPE_REASON]);
+    expect(h.store.settingsDirtyAt).toBeNull();
+  });
+
+  it('a failed rewrite leaves them dirty for the next pass and is logged at error', async () => {
+    const h = harness();
+    await h.store.markSettingsDirty(h.clock.now());
+    await runSearchIndexSyncPass({
+      ...h.deps,
+      refreshSettings: async () => {
+        throw engineFault('internal');
+      },
+    });
+    expect(h.store.settingsDirtyAt).not.toBeNull();
+    const line = h.lines.find((l) => l.level === 'error' && l.obj['searchIndexSettingsDeferred'] === true);
+    expect(line?.obj).toMatchObject({ module: 'search', error: { name: 'SearchIndexTaskFailed' } });
+  });
+
+  it('a clean pass with nothing dirty and nothing pending stays idle', async () => {
+    const h = harness();
+    const refreshSettings = vi.fn();
+    expect((await runSearchIndexSyncPass({ ...h.deps, refreshSettings })).status).toBe('idle');
+    expect(refreshSettings).not.toHaveBeenCalled();
   });
 });
 

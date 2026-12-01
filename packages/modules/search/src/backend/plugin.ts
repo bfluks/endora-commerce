@@ -176,7 +176,7 @@ export interface SearchModuleOptions {
    * built without it would write the index inline beside the drain, which is
    * the second writer R-22 exists to remove.
    */
-  indexSync: Pick<SearchIndexSync, 'mark' | 'exclusive'>;
+  indexSync: Pick<SearchIndexSync, 'mark' | 'exclusive' | 'markSettingsDirty'>;
 }
 
 export interface SearchModuleHandle {

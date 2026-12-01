@@ -328,6 +328,7 @@ function searchOptions(settingsGet: () => Promise<number>): SearchModuleOptions 
       mark: notCalled('indexSync.mark') as unknown as SearchModuleOptions['indexSync']['mark'],
       // No queue connection in these cases: the work runs at once, as the inline mode does.
       exclusive: async (_reason, work) => work({ isLeaseLost: () => false }),
+      markSettingsDirty: notCalled('indexSync.markSettingsDirty') as unknown as SearchModuleOptions['indexSync']['markSettingsDirty'],
     },
   };
 }

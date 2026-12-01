@@ -117,6 +117,15 @@ export interface SearchIndexSyncStore {
   changedChannels(): Promise<string[]>;
   popChangedChannels(): Promise<string[]>;
   addChangedChannels(channelIds: readonly string[]): Promise<void>;
+  /**
+   * The index settings owe a rewrite that could not run under the lease when it was asked for
+   * (`attribute.updated.v1` while a pass held it — re-review W5): `…settings_dirty`, kept until a
+   * pass takes it.
+   */
+  markSettingsDirty(at: number): Promise<void>;
+  settingsDirty(): Promise<boolean>;
+  /** Read and clear the flag in one step (`GETDEL`): a mark after it is seen by the next pass. */
+  takeSettingsDirty(): Promise<boolean>;
 }
 
 /** What a per-product index update does: mark, or (inline) write at once. */
@@ -143,6 +152,12 @@ export interface SearchIndexSync {
     work: (guard: SearchIndexWriteGuard) => Promise<T>,
     options?: { readonly waitMs?: number },
   ): Promise<T>;
+  /**
+   * Record that the index settings owe a rewrite `exclusive` could not run (the lease stayed busy,
+   * or was lost): the next drain pass applies it under its lease (re-review W5). Inline mode has no
+   * drain and never defers, so there it does nothing.
+   */
+  markSettingsDirty(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -272,6 +287,10 @@ export function createQueuedSearchIndexSync(input: {
         input.wake?.();
       }
     },
+    async markSettingsDirty() {
+      await store.markSettingsDirty(now());
+      input.wake?.();
+    },
     async mark(requested, options) {
       const productIds = keepProductIds(requested, log, 'mark');
       if (productIds.length === 0) return;
@@ -302,6 +321,9 @@ export function createInlineSearchIndexSync(input: {
   const log = input.log ?? consoleErrorLog;
   return {
     mode: 'inline',
+    async markSettingsDirty() {
+      // No drain to defer to; `exclusive` runs at once here and is never busy.
+    },
     async exclusive(_reason, work) {
       // No queue connection: no drain, no lease, nothing to exclude.
       return work({ isLeaseLost: () => false });
@@ -462,6 +484,7 @@ export function createRedisSearchIndexSyncStore(
     lease: `${prefix}lease`,
     retryAt: `${prefix}retry_at`,
     poison: `${prefix}poison`,
+    settingsDirty: `${prefix}settings_dirty`,
   };
   const toEntries = (flat: unknown): PendingEntry[] => {
     const list = flat as string[];
@@ -547,6 +570,15 @@ export function createRedisSearchIndexSyncStore(
     async popChangedChannels() {
       return (await redis.eval(POP_ALL_SCRIPT, 1, keys.changedChannels)) as string[];
     },
+    async markSettingsDirty(at) {
+      await redis.set(keys.settingsDirty, String(at));
+    },
+    async settingsDirty() {
+      return (await redis.exists(keys.settingsDirty)) === 1;
+    },
+    async takeSettingsDirty() {
+      return (await redis.getdel(keys.settingsDirty)) !== null;
+    },
     async addChangedChannels(channelIds) {
       if (channelIds.length > 0) await redis.sadd(keys.changedChannels, ...channelIds);
     },
@@ -574,6 +606,11 @@ export interface SearchIndexSyncPassDeps {
   readonly heartbeat?: (beat: () => void, everyMs: number) => () => void;
   readonly newToken?: () => string;
   readonly batchSize?: number;
+  /**
+   * Rewrites every channel index's settings (`SearchIndexer.refreshAttributeSettings`) under the
+   * pass's lease, when a rewrite was deferred (`markSettingsDirty`). Absent: the flag stays.
+   */
+  readonly refreshSettings?: (guard: SearchIndexWriteGuard) => Promise<unknown>;
 }
 
 export interface SearchIndexSyncPassResult {
@@ -707,7 +744,9 @@ export async function runSearchIndexSyncPass(deps: SearchIndexSyncPassDeps): Pro
   const started = now();
 
   const backlog = await store.backlog();
-  if (backlog.pending + backlog.inflight === 0) return { status: 'idle', ...QUIET };
+  if (backlog.pending + backlog.inflight === 0 && !(deps.refreshSettings !== undefined && (await store.settingsDirty()))) {
+    return { status: 'idle', ...QUIET };
+  }
   const retry = await store.retryState();
   if (retry !== null && retry.notBefore > started) return { status: 'backoff', ...QUIET };
 
@@ -792,6 +831,23 @@ async function drain(
       { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, requeued },
       'search: re-queued product ids a previous index sync pass left in flight (deploy, crash or stalled job)',
     );
+  }
+
+  // A settings rewrite deferred while the lease was busy (re-review W5), first: taken before it
+  // runs, so an attribute change during it marks it again; put back if it fails.
+  if (deps.refreshSettings !== undefined && !pass.isLeaseLost() && (await store.takeSettingsDirty())) {
+    try {
+      await deps.refreshSettings({ isLeaseLost: pass.isLeaseLost });
+      log.info({ module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE }, 'search: applied the deferred index settings rewrite');
+    } catch (error) {
+      // Still due whatever went wrong — a switched-off `catalog` included.
+      await store.markSettingsDirty(now());
+      rethrowIfModuleDisabled(error);
+      log.error(
+        { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, searchIndexSettingsDeferred: true, ...searchErrorFields(error) },
+        'search: the deferred index settings rewrite failed; it stays due and the next pass retries it',
+      );
+    }
   }
 
   while (!pass.isLeaseLost()) {
