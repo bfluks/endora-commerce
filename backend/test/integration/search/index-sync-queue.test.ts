@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Queue, type Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { Meilisearch } from 'meilisearch';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SearchIndexProductsSyncedEvent, SearchReindexPort } from '@endora-commerce/contracts';
 import { SalesChannel, type PlatformLogger, type SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import {
@@ -23,6 +23,7 @@ import {
 import { defineModuleWorker } from '../../../src/kernel/lifecycle/plugin-helpers.js';
 import {
   SearchIndexLeaseLost,
+  SearchIndexTaskFailed,
   SearchIndexer,
   indexUidFor,
 } from '../../../../packages/modules/search/src/backend/services/search-indexer.js';
@@ -766,4 +767,159 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
     await membership.removeManyFromChannel(retail.id, 'product', made.slice(1).map((p) => p.id));
     await markedThenPass(made.slice(1).map((p) => p.id));
   }, 120_000);
+
+  /**
+   * Review checkpoint 4 — QA's probe of the drain pass against the **real** Redis store, kept as
+   * a test. `search-index-sync.test.ts` drives the pass over an in-memory mirror of the store;
+   * these prove the mirror's claims hold for the Lua scripts and `ZADD … LT` themselves. `sync`
+   * is a stand-in: no Postgres read, no Meilisearch write.
+   */
+  describe('the pass against the real Redis store', () => {
+    const ID = (): string => randomUUID();
+    let probeStore: SearchIndexSyncStore;
+    const prefix = `search:index_sync:test:${RUN}:pass:`;
+    const probeEvents: SearchIndexProductsSyncedEvent[] = [];
+    const probeLog = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as PlatformLogger;
+
+    const probeDeps = (
+      sync: SearchIndexSyncPassDeps['sync'],
+      extra: Partial<SearchIndexSyncPassDeps> = {},
+    ): SearchIndexSyncPassDeps => ({
+      store: probeStore,
+      sync,
+      emit: (event) => void probeEvents.push(event),
+      log: probeLog,
+      enterScope: (_reason, run) => run(),
+      heartbeat: () => () => undefined,
+      ...extra,
+    });
+
+    const probeClean = async (): Promise<void> => {
+      const keys = await redis.keys(`${prefix}*`);
+      if (keys.length > 0) await redis.del(keys);
+      probeEvents.length = 0;
+    };
+
+    beforeAll(() => {
+      probeStore = createRedisSearchIndexSyncStore(redis, { keyPrefix: prefix });
+    });
+    beforeEach(probeClean);
+    afterAll(probeClean);
+
+    it('a re-mark while in flight survives the complete and is written by the next batch; no channel is announced early', async () => {
+      const [a, b] = [ID(), ID()];
+      await probeStore.mark([a, b], 1_000, 'ch1');
+      const seen: string[][] = [];
+      let first = true;
+      const result = await runSearchIndexSyncPass(
+        probeDeps(async (ids) => {
+          seen.push([...ids]);
+          if (first) {
+            first = false;
+            await probeStore.mark([a], 2_000, 'ch2');
+          }
+        }),
+      );
+      expect(result.pending).toBe(0);
+      expect(probeEvents).toHaveLength(1);
+      expect([...probeEvents[0]!.channelIds].sort()).toEqual(['ch1', 'ch2']);
+      expect(seen.map((batch) => [...batch].sort())).toEqual([[a, b].sort(), [a]]);
+    });
+
+    it('a crashed pass: its in-flight ids and its stale lease are recovered by the next holder', async () => {
+      const [x, y] = [ID(), ID()];
+      await probeStore.mark([x, y], 1_000, 'chX');
+      await probeStore.acquireLease('dead', 150);
+      await probeStore.claim(10); // the pass died here
+      expect(await probeStore.backlog()).toEqual({ pending: 0, inflight: 2 });
+      expect((await runSearchIndexSyncPass(probeDeps(async () => undefined))).status).toBe('leased_elsewhere');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const synced: string[][] = [];
+      const result = await runSearchIndexSyncPass(probeDeps(async (ids) => void synced.push([...ids])));
+      expect(synced.flat().sort()).toEqual([x, y].sort());
+      expect(result.pending).toBe(0);
+      expect(probeEvents.map((e) => e.channelIds)).toEqual([['chX']]);
+    });
+
+    it('a refused document: only that product is quarantined, the others complete, nothing is left in flight', async () => {
+      const good = [ID(), ID(), ID(), ID()];
+      const bad = ID();
+      await probeStore.mark([good[0]!, good[1]!, bad, good[2]!, good[3]!], 1_000);
+      const written: string[] = [];
+      const result = await runSearchIndexSyncPass(
+        probeDeps(async (ids) => {
+          if (ids.includes(bad)) {
+            throw new SearchIndexTaskFailed({
+              taskUid: 1,
+              what: 'addDocuments',
+              status: 'failed',
+              meilisearchError: { type: 'invalid_request', code: 'invalid_document_fields', message: 'm', link: 'l' },
+              indexUid: 'idx',
+            });
+          }
+          written.push(...ids);
+        }),
+      );
+      expect(written.sort()).toEqual([...good].sort());
+      expect(result.poisoned).toBe(1);
+      expect(await probeStore.backlog()).toEqual({ pending: 0, inflight: 0 });
+      expect(await redis.zrange(`${prefix}poison`, 0, -1)).toEqual([bad]);
+    });
+
+    it('an engine fault: every id back with its oldest score, the back-off doubles, nothing bisected', async () => {
+      const [e1, e2] = [ID(), ID()];
+      await probeStore.mark([e1, e2], 1_000);
+      const calls: string[][] = [];
+      const sync = async (ids: readonly string[]): Promise<never> => {
+        calls.push([...ids]);
+        throw new Error('boom');
+      };
+      const t = 5_000_000;
+      const result = await runSearchIndexSyncPass(probeDeps(sync, { now: () => t }));
+      expect(calls.map((batch) => [...batch].sort())).toEqual([[e1, e2].sort()]);
+      expect(await probeStore.backlog()).toEqual({ pending: 2, inflight: 0 });
+      expect(await probeStore.oldestPendingAt()).toBe(1_000);
+      expect(await probeStore.retryState()).toMatchObject({ attempt: 1, notBefore: t + 2_000, headFailures: 1 });
+      expect((await runSearchIndexSyncPass(probeDeps(sync, { now: () => t + 1 }))).status).toBe('backoff');
+      await runSearchIndexSyncPass(probeDeps(sync, { now: () => t + 2_001 }));
+      expect((await probeStore.retryState())!.attempt).toBe(2);
+      expect(result.status).toBe('ran');
+      expect(await redis.zcard(`${prefix}poison`)).toBe(0);
+    });
+
+    it('a put-back keeps the older score although the product was re-marked, later, while in flight', async () => {
+      const [p, q] = [ID(), ID()];
+      await probeStore.mark([p, q], 1_000);
+      const result = await runSearchIndexSyncPass(
+        probeDeps(async () => {
+          // A write commits during the batch: the product is re-marked with a newer time …
+          await probeStore.mark([p], 9_000);
+          // … and the batch fails on the engine.
+          throw new Error('engine down');
+        }),
+      );
+      expect(result).toMatchObject({ status: 'ran', drained: 0, pending: 2 });
+      // `ZADD … LT`: the first-mark time survives, so the lag the pending set shows is the true one.
+      expect(await redis.zrange(`${prefix}pending`, 0, -1, 'WITHSCORES')).toEqual(
+        [p, q].sort().flatMap((id) => [id, '1000']),
+      );
+      expect(await probeStore.backlog()).toEqual({ pending: 2, inflight: 0 });
+    });
+
+    it('two drainers racing for one set: one drains, the other stands aside, every id is written exactly once', async () => {
+      const ids = Array.from({ length: 1_200 }, ID);
+      await probeStore.mark(ids, 1_000);
+      const writes = new Map<string, number>();
+      const sync = async (batch: readonly string[]): Promise<void> => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        for (const id of batch) writes.set(id, (writes.get(id) ?? 0) + 1);
+      };
+      const [one, two] = await Promise.all([runSearchIndexSyncPass(probeDeps(sync)), runSearchIndexSyncPass(probeDeps(sync))]);
+      expect([one.status, two.status].sort()).toEqual(['leased_elsewhere', 'ran']);
+      expect(writes.size).toBe(ids.length);
+      expect([...writes.values()].every((n) => n === 1)).toBe(true);
+      expect(await probeStore.backlog()).toEqual({ pending: 0, inflight: 0 });
+      expect(await redis.get(`${prefix}lease`)).toBeNull();
+    });
+  });
 });
