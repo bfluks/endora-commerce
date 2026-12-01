@@ -5580,9 +5580,13 @@ thousands of products commits in seconds and the index catches up behind it.
 
 - **Run a process in the worker role.** An instance that runs only API processes stops updating
   its storefront search index after this upgrade. An API process with a queue connection and no
-  workers logs one `warn` at boot with `searchIndexSyncNoWorker: true`. The worker process also
-  needs `STOREFRONT_BASE_URL` and `REVALIDATE_SECRET`, as the API process does: it is where the
-  storefront's cached search answers are dropped once the index has caught up.
+  workers logs one `warn` at boot with `searchIndexSyncNoWorker: true`.
+- **Give the worker process the storefront settings.** It needs `STOREFRONT_BASE_URL` and
+  `REVALIDATE_SECRET`, as the API process does: it is where the storefront's cached search answers
+  are dropped once the index has caught up. A worker without them logs one `warn` — *search.index.products_synced
+  received but storefront revalidation is not configured in this process* — and a governed
+  channel's listings keep their old answer for up to 60 s. `STOREFRONT_BASE_URL` must not embed
+  credentials (`https://user:password@…`); the shared secret is `REVALIDATE_SECRET`.
 - **Redis**: one Redis database per deployment (the `search:index_sync:*` keys carry no deployment
   prefix, as the command outbox's do not), standalone Redis 6.2 or later; Redis Cluster is not
   supported.

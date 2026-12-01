@@ -589,9 +589,19 @@ describe('listing reads after the search index caught up (search.index.products_
         keysOf: async () => [],
         governedChannelIds,
       });
-      indexSyncedHandler(() => revalidation, { warn: vi.fn() })(synced([GOVERNED]));
+      const warn = vi.fn();
+      const handler = indexSyncedHandler(() => revalidation, { warn });
+      handler(synced([GOVERNED]));
+      handler(synced([GOVERNED]));
+      handler({ channelIds: 'unparsable' });
       await settle(revalidation);
       expect(governedChannelIds).not.toHaveBeenCalled();
+      // One warn for the process, not one per announcement: the worker is missing its settings.
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ storefrontRevalidationConfigured: false }),
+        expect.stringContaining('search.index.products_synced received but storefront revalidation is not configured in this process'),
+      );
     });
   });
 });

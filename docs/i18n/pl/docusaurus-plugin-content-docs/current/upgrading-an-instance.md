@@ -5830,8 +5830,13 @@ produktów zatwierdza się w kilka sekund, a indeks nadrabia za nią.
 - **Uruchom proces w roli procesu roboczego.** Instancja, która uruchamia tylko procesy API, po tej
   aktualizacji przestaje aktualizować indeks wyszukiwania sklepu. Proces API z połączeniem z kolejką
   i bez procesów roboczych zapisuje przy starcie jeden wpis `warn` z `searchIndexSyncNoWorker: true`.
-  Proces roboczy potrzebuje też `STOREFRONT_BASE_URL` i `REVALIDATE_SECRET`, tak jak proces API: to
-  w nim usuwane są zapisane w pamięci podręcznej sklepu odpowiedzi wyszukiwania, gdy indeks nadrobi.
+- **Przekaż procesowi roboczemu ustawienia sklepu.** Potrzebuje `STOREFRONT_BASE_URL`
+  i `REVALIDATE_SECRET`, tak jak proces API: to w nim usuwane są zapisane w pamięci podręcznej
+  sklepu odpowiedzi wyszukiwania, gdy indeks nadrobi. Proces roboczy bez nich zapisuje jeden wpis
+  `warn` — *search.index.products_synced received but storefront revalidation is not configured in
+  this process* — a listy kanału objętego regułą zachowują starą odpowiedź do 60 s.
+  `STOREFRONT_BASE_URL` nie może zawierać danych logowania (`https://user:password@…`); wspólnym
+  sekretem jest `REVALIDATE_SECRET`.
 - **Redis**: jedna baza Redis na wdrożenie (klucze `search:index_sync:*` nie mają prefiksu
   wdrożenia, tak jak klucze skrzynki nadawczej poleceń), samodzielny Redis 6.2 lub nowszy; Redis
   Cluster nie jest obsługiwany.

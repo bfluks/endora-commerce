@@ -104,10 +104,24 @@ export function governedChannelIdsSource(deps: {
  * channel, so a governed channel's listings are dropped rather than left on a pre-catch-up answer.
  */
 export function indexSyncedHandler(
-  revalidation: () => Pick<ProductPageRevalidation, 'indexSynced'>,
+  revalidation: () => Pick<ProductPageRevalidation, 'indexSynced' | 'configured'>,
   log: { warn: (obj: unknown, msg: string) => void },
 ): (payload: unknown) => void {
+  // One handler per module registration, so one warn per process.
+  let warnedUnconfigured = false;
   return (payload) => {
+    if (!revalidation().configured) {
+      // The draining process (a worker) dispatches this event: without the storefront settings
+      // there, a governed channel's listings keep their pre-catch-up answer for up to 60 s.
+      if (!warnedUnconfigured) {
+        warnedUnconfigured = true;
+        log.warn(
+          { storefrontRevalidationConfigured: false, requires: ['STOREFRONT_BASE_URL', 'REVALIDATE_SECRET'] },
+          '[catalog] search.index.products_synced received but storefront revalidation is not configured in this process; set STOREFRONT_BASE_URL and REVALIDATE_SECRET for the worker too',
+        );
+      }
+      return;
+    }
     const parsed = SearchIndexProductsSyncedEventSchema.safeParse(payload);
     if (parsed.success) {
       revalidation().indexSynced(parsed.data.channelIds);
@@ -137,6 +151,11 @@ export class ProductPageRevalidation {
   #inFlight: Promise<void> | null = null;
 
   constructor(private readonly deps: ProductPageRevalidationDeps) {}
+
+  /** Whether the storefront revalidator has its settings in this process; without them every call is a no-op. */
+  get configured(): boolean {
+    return this.deps.revalidator.enabled;
+  }
 
   /** A committed write changed what the product's page may answer. */
   productChanged(productId: string): void {
