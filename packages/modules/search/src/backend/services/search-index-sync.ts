@@ -40,6 +40,12 @@ export const SEARCH_INDEX_SYNC_WAKE_THROTTLE_MS = 1_000;
 export const SEARCH_INDEX_SYNC_BATCH_SIZE = SYNC_BATCH_SIZE;
 export const SEARCH_INDEX_SYNC_LEASE_TTL_MS = 60_000;
 export const SEARCH_INDEX_SYNC_HEARTBEAT_MS = 15_000;
+/**
+ * How long since the last confirmed extend a holder still trusts its lease: the TTL less one beat
+ * (re-review W3), so a write started just before the cut-off still lands while the lease holds —
+ * an enqueue begun at 59 s of a 60 s TTL would land after another holder could have taken it.
+ */
+export const SEARCH_INDEX_SYNC_LEASE_TRUST_MS = SEARCH_INDEX_SYNC_LEASE_TTL_MS - SEARCH_INDEX_SYNC_HEARTBEAT_MS;
 export const SEARCH_INDEX_SYNC_ANNOUNCE_EVERY_MS = 30_000;
 export const SEARCH_INDEX_SYNC_BACKOFF_FIRST_MS = 2_000;
 export const SEARCH_INDEX_SYNC_BACKOFF_MAX_MS = 60_000;
@@ -583,7 +589,7 @@ const QUIET: Omit<SearchIndexSyncPassResult, 'status'> = {
  * The production heartbeat. A beat is skipped while `search` is absent (Constitution XVII,
  * `check:entry-presence`): a timer has no caller to answer, so presence is decided before the work.
  * Skipping is safe because a skipped beat extends nothing and so can never keep a lease alive: the
- * pass counts its lease as lost once a full TTL has gone by since the last extend that answered
+ * pass counts its lease as lost once 45 s (the TTL less one beat) have gone by since the last extend that answered
  * "held" (`runSearchIndexSyncPass`), and then writes and settles nothing more. While `search` is
  * absent no other pass starts either — the worker's gates refuse the job.
  */
@@ -695,7 +701,7 @@ export async function runSearchIndexSyncPass(deps: SearchIndexSyncPassDeps): Pro
   let leaseLost = false;
   // When the lease was last known held: taken, or extended by a beat that answered "held". A beat
   // that never ran (skipped while `search` is absent, or a stalled event loop) confirms nothing,
-  // so once a full TTL has passed since this the lease may have expired under the pass.
+  // so once the TTL less one beat has passed since this, the lease is no longer trusted.
   let leaseConfirmedAt = started;
   const stopHeartbeat = (deps.heartbeat ?? defaultHeartbeat)(() => {
     const sentAt = now();
@@ -719,7 +725,7 @@ export async function runSearchIndexSyncPass(deps: SearchIndexSyncPassDeps): Pro
       drain(deps, {
         started,
         retry,
-        isLeaseLost: () => leaseLost || now() - leaseConfirmedAt >= SEARCH_INDEX_SYNC_LEASE_TTL_MS,
+        isLeaseLost: () => leaseLost || now() - leaseConfirmedAt >= SEARCH_INDEX_SYNC_LEASE_TRUST_MS,
       }),
     );
   } finally {

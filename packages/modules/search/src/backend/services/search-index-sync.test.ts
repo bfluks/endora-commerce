@@ -393,6 +393,24 @@ describe('runSearchIndexSyncPass — idle, back-off and the lease', () => {
     expect(h.store.pending.size).toBe(200);
   });
 
+  it.each([
+    [44_999, false],
+    [45_000, true],
+  ])('with no confirming beat for %i ms the lease counts as lost: %s (a margin of one beat before the 60 s TTL)', async (silentMs, lost) => {
+    const seen: boolean[] = [];
+    const h = harness({
+      sync: async (_ids, guard) => {
+        h.clock.advance(silentMs);
+        // An enqueue started now must land before the lease can expire under it.
+        seen.push(guard!.isLeaseLost());
+      },
+    });
+    await h.store.mark(ids(2), h.clock.now());
+    await runSearchIndexSyncPass({ ...h.deps, batchSize: 1 });
+    expect(seen[0]).toBe(lost);
+    expect(h.synced).toHaveLength(lost ? 1 : 2);
+  });
+
   it('the write is handed the lease check, so it stops before the next channel enqueue once the lease is lost', async () => {
     const heartbeats: Array<() => void> = [];
     const seen: boolean[] = [];

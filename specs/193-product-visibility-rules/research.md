@@ -850,7 +850,7 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    completes nor puts back the batch (another holder may have re-queued and claimed those ids — a
    complete would drop its claim, a put-back would duplicate it), logs `error` with
    `searchIndexSyncLeaseLost: true` and the ids, and stops; the next holder re-queues the batch
-   first. The lease counts as lost when a beat finds another token, or once a full TTL has passed
+   first. The lease counts as lost when a beat finds another token, or once 45 s — the 60 s TTL less one 15 s beat, so a write started just before the cut-off still lands while the lease holds — have passed
    since the last beat that confirmed it (a beat is skipped while `search` is absent —
    `check:entry-presence` — or the event loop stalled). The payload is ids
    only; nothing in a document is taken from an event. **Ids are UUIDs** (review checkpoint 4):
