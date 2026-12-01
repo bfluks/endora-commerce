@@ -1,5 +1,6 @@
 // perf-weight: heavy — a 50 000-product catalogue with 150 000 variants in three currencies; minutes of fixture and builds.
 import { randomUUID } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
 import { Redis } from 'ioredis';
 import { Meilisearch } from 'meilisearch';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -139,7 +140,29 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
     return () => restores.forEach((restore) => restore());
   };
 
+  // A stand-in storefront for `catalog`'s page revalidation: it records the tags each call drops,
+  // so the revalidation runs its production path (not the early return of an unconfigured
+  // revalidator) and the live case can see the listing drop after the index caught up.
+  const revalidated: string[][] = [];
+  let storefront: Server;
+  const storefrontEnv = { base: process.env['STOREFRONT_BASE_URL'], secret: process.env['REVALIDATE_SECRET'] };
+
   beforeAll(async () => {
+    storefront = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk: Buffer) => (body += chunk.toString()));
+      req.on('end', () => {
+        try {
+          revalidated.push((JSON.parse(body) as { tags: string[] }).tags);
+        } catch {
+          revalidated.push([]);
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"revalidated":true}');
+      });
+    });
+    await new Promise<void>((resolve) => storefront.listen(0, '127.0.0.1', resolve));
+    process.env['STOREFRONT_BASE_URL'] = `http://127.0.0.1:${(storefront.address() as { port: number }).port}`;
+    process.env['REVALIDATE_SECRET'] = 'pvr-bench';
     if (liveMeili) {
       process.env['MEILISEARCH_URL'] = meilisearchHost;
       process.env['MEILISEARCH_API_KEY'] = meilisearchKey;
@@ -209,6 +232,15 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
     await clearFlags(h);
     forgetTestRoles();
     await teardownBackendServer(h);
+    // Last, so a revalidation the teardown still sends finds the stand-in storefront listening.
+    await new Promise<void>((resolve) => storefront.close(() => resolve()));
+    for (const [name, value] of [
+      ['STOREFRONT_BASE_URL', storefrontEnv.base],
+      ['REVALIDATE_SECRET', storefrontEnv.secret],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   });
 
   it('builds each currency inside the rebuild bound (≤ 150 s)', async () => {
@@ -460,6 +492,7 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
       rule_pending_after_apply: pendingAfterApply,
     });
     recordDispatch('rule', perSubscriber);
+    expect(notes['rule_catalog_revalidation_enabled'], 'catalog revalidation timed on its production path').toBe(true);
     expect(applied).toBe(joins);
     expect(applied).toBeGreaterThan(1000);
     // Every admitted product marked, none indexed on the dispatch path: the queued path ran.
@@ -526,6 +559,11 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
     };
     const announced: SearchIndexProductsSyncedEvent[] = [];
     const passes: SearchIndexSyncPassResult[] = [];
+    const revalidation = cradle()['catalogProductPageRevalidation'] as { idle(): Promise<void> };
+    // The apply's own page revalidation settles first, so what follows is the catch-up's.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await revalidation.idle();
+    const revalidatedBeforeCatchUp = revalidated.length;
     for (;;) {
       const { pending, inflight } = await store!.backlog();
       if (pending + inflight === 0) break;
@@ -543,6 +581,10 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
       expect(pass.status, JSON.stringify(lines.filter((l) => l.level !== 'info'))).toBe('ran');
     }
     const caughtUpAt = performance.now();
+    // `catalog` takes the announcement (R-21 as amended): the debounce, then the governed read.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await revalidation.idle();
+    const listingsDroppedAfterCatchUp = revalidated.slice(revalidatedBeforeCatchUp).some((tags) => tags.includes('catalog:products'));
 
     // What Meilisearch did meanwhile, per index: documents received, ids deleted, failed tasks.
     const perIndex: Record<string, { written: number; deleted: number; tasks: number }> = {};
@@ -590,6 +632,8 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
     expect(governedDocuments).toBe(applied);
     // The announcement names the governed channel once the set is empty (R-22 item 8).
     expect(announced.at(-1)?.channelIds).toContain(governed);
+    // … and `catalog` dropped the governed channel's listing and search reads after it.
+    expect(listingsDroppedAfterCatchUp, JSON.stringify(revalidated.slice(revalidatedBeforeCatchUp))).toBe(true);
     // FR-061 / SC-005 end to end: rule confirm → search index current.
     expect(results['live_confirm_to_index_ms']).toBeLessThanOrEqual(300_000);
     await clearWebsiteRules(h);

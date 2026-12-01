@@ -1161,9 +1161,11 @@ short page (Q-S3).
   (channel-scoped writes, then pipelined batches, then 1 000 per batch), re-run;
   if still over, stop and hand FR-061 / SC-005 to the product owner with the measured number (the
   fallback wording in the Phase 11 hand-off) — do not loosen the assertion.
-  *Done (2026-12-01):* two whole-file runs and two `PERF_MEILI=true` runs (the second with the
-  bench products on all four channels, `PERF_MEILI_MEMBERS=all`); rule confirm → index current
-  **35.4 s / 36.0 s**, commit 20.5 / 16.2 s, catch-up 14.9 / 19.8 s — no tuning step needed.
+  *Done (2026-12-01):* three whole-file runs and three `PERF_MEILI=true` runs (the second with the
+  bench products on all four channels, `PERF_MEILI_MEMBERS=all`; the third with `catalog`'s
+  revalidation pointed at a stand-in storefront); rule confirm → index current
+  **35.4 / 36.0 / 31.8 s**, commit 20.5 / 16.2 / 15.9 s, catch-up 14.9 / 19.8 / 15.9 s — no tuning
+  step needed. Run C's restricted admin search delta was +52 ms (1.9 ms over; open, R-16).
   `search`'s dispatch bound set to 1.5 ms (measured 0.255 – 0.341 ms). Numbers in R-16 (*T117
   closing run*), R-22 (*Performance targets*, *Measured*) and the read-paths document §7.
 

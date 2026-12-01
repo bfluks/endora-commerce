@@ -642,9 +642,18 @@ on the rule's channel only, once with them also on the other three channels
 - Website rule attach on the queued index path (R-22): preview **15 200 / 16 400 products/s**;
   apply **17.5 s / 17.3 s** for 34 288 admissions (1 956 / 1 977 admitted/s; was 215 / 258 s), of
   which the awaited `membership_changed` dispatch **10.3 s / 10.2 s** — `search`'s mark **0.285 /
-  0.284 ms** per event (9.8 / 9.7 s in all), `catalog`'s page revalidation **0.003 ms** (with the
-  storefront revalidator not configured in the harness, so it returns at once). Every admitted
-  product pending after the apply (34 288), none indexed on the dispatch path.
+  0.284 ms** per event (9.8 / 9.7 s in all), `catalog`'s page revalidation 0.003 ms (in A and B the
+  storefront revalidator was not configured in the harness, so that figure is its early return).
+  Every admitted product pending after the apply (34 288), none indexed on the dispatch path.
+- **Run C** (whole file once more, the bench now pointing `catalog`'s revalidation at a stand-in
+  storefront that records the posted tags, so it runs its production path; load average 1.3 – 2.0):
+  apply **16.6 s**, dispatch 9.8 s, `search`'s mark **0.266 ms**, `catalog`'s page revalidation
+  **0.007 ms** per event (242 ms in all). Rebuild 8.2 – 8.8 s, targeted 81 ms. HTTP p95
+  unrestricted → restricted: first page +33, counts +44, deep page +18, select-all +8, global
+  search +4 ms — and **search 109.0 → 160.9 ms (+51.9), 1.9 ms over the +50 ms budget** (≤ 300 ms
+  met). The admin list's search path is not touched by Phase 11; it is the predicate cost of the
+  accepted counts residual (owner ruling above) — runs A, B, C: +46, +35, +52 ms. **Open for the
+  owner**: whether the search surface's delta falls under the same acceptance.
 - FR-061 / SC-005 end to end with the live index (R-22 *Performance targets*): see R-22 — confirm →
   every admitted product searchable **35.4 s** and **36.0 s**.
 - `search`'s dispatch regression bound in the bench: **1.5 ms** mean per event (measured 0.255 –
@@ -1060,10 +1069,16 @@ classification, for durability the in-process event cannot give anyway.
   | --- | --- | --- | --- | --- |
   | the rule's channel only | **20.5 s** | **14.9 s** (2 297 products/s) | **35.4 s** | 34 289 into the governed index; the other three delete 34 286 ids each (3 written) |
   | all four channels | **16.2 s** | **19.8 s** (1 733 products/s) | **36.0 s** | 34 289 into each of the four |
+  | the rule's channel only, `catalog`'s revalidation on its production path (run 3) | **15.9 s** | **15.9 s** (2 161 products/s) | **31.8 s** | as the first row |
 
   Every Meilisearch task succeeded (0 failed of 69 – 70 per index), nothing quarantined, no
   `error` line, no lag `warn`, one `search.index.products_synced` naming the governed channel, and
-  the governed index held every admitted product. Against the targets: commit ≤ 60 s **met**,
+  the governed index held every admitted product; in run 3 `catalog` then dropped
+  `catalog:products` at the stand-in storefront (asserted). Load average at the start of the three
+  live runs 7.2 (right after a type-check), 2.5 and 1.2. Run 3's catch-up includes a 1.5 s wait for
+  the apply's own page revalidation to settle. The live case ran alone (`-t`): four channels; in a
+  whole-file run it is five (the attach case's channel stays). 34 289 rather than 34 288 because
+  the targeted-price case, which zeroes one product's PLN price, did not run. Against the targets: commit ≤ 60 s **met**,
   catch-up ≤ 4 min **met**, end to end ≤ 300 s (asserted) **met** with ≈ 8× margin. The re-push of
   item 4 costs ≈ 5 s here, so **the tuning ladder was not needed** (no step applied). Not measured:
   the steady-state p95 (one product), and the catch-up on a Meilisearch with fewer resources than a
