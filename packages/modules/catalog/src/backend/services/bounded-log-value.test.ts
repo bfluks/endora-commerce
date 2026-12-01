@@ -52,6 +52,27 @@ describe('boundedLogValue', () => {
     expect(out).toContain('storefront.test/api');
   });
 
+  it('redacts a header tuple list like a header record', () => {
+    const out = JSON.stringify(boundedLogValue([['cookie', 'sid=1'], ['X-Api-Key', 'k-1'], ['accept', 'json']]));
+    expect(out).not.toContain('sid=1');
+    expect(out).not.toContain('k-1');
+    expect(out).toContain('json');
+  });
+
+  it('keeps a URL as its redacted href, never an empty object', () => {
+    expect(boundedLogValue({ u: new URL('https://u:p@storefront.test/x?token=t-1') })).toEqual({
+      u: 'https://[redacted]@storefront.test/x?token=[redacted]',
+    });
+  });
+
+  it('names the type of a value that is not plain data, beside what it holds', () => {
+    class Announcement {
+      readonly channelIds = ['a'];
+    }
+    expect(boundedLogValue(new Announcement())).toEqual({ $type: 'Announcement', channelIds: ['a'] });
+    expect(boundedLogValue(new Map([['k', 1]]))).toEqual({ k: 1 });
+  });
+
   it('describes a circular reference and an error without throwing', () => {
     const a: Record<string, unknown> = { name: 'a' };
     a['self'] = a;

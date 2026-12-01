@@ -18,7 +18,8 @@
  *
  * The same rules as `mod-search`'s `describeSearchError` (`search-error-detail.ts`), which
  * `catalog` may not import: a module reaches another only through `@endora-commerce/contracts`.
- * Kept to plain data, errors, arrays, maps and sets — what an event payload can carry.
+ * Plain data, errors, arrays, maps, sets, URLs and dates are described as such; any other object
+ * as `{ $type, …its own fields }`; a header tuple list redacts like a header record.
  */
 
 export const LOG_VALUE_MAX_STRING = 8_192;
@@ -69,6 +70,15 @@ export function boundedLogValue(value: unknown): unknown {
   return text.length <= LOG_VALUE_MAX_STRING ? described : cap(text);
 }
 
+function describeList(list: readonly unknown[], depth: number, ancestors: WeakSet<object>): unknown[] {
+  // A header tuple list (`[['Cookie', '…'], …]`) redacts like a header record.
+  return list.map((item) =>
+    Array.isArray(item) && item.length === 2 && typeof item[0] === 'string' && SECRET_KEYS.has(item[0].toLowerCase())
+      ? [item[0], REDACTED]
+      : describe(item, depth + 1, ancestors),
+  );
+}
+
 function describe(value: unknown, depth: number, ancestors: WeakSet<object>, key?: string): unknown {
   if (key !== undefined && SECRET_KEYS.has(key.toLowerCase()) && value !== undefined && value !== null) return REDACTED;
   if (typeof value === 'string') return scrub(value);
@@ -94,14 +104,20 @@ function describe(value: unknown, depth: number, ancestors: WeakSet<object>, key
       }
       return out;
     }
-    if (Array.isArray(value)) return value.map((item) => describe(item, depth + 1, ancestors));
-    if (value instanceof Set) return [...value].map((item) => describe(item, depth + 1, ancestors));
+    if (Array.isArray(value)) return describeList(value, depth, ancestors);
+    if (value instanceof Set) return describeList([...value], depth, ancestors);
+    if (value instanceof URL) return scrub(value.href);
     if (value instanceof Date) return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString();
-    const entries: Iterable<[string, unknown]> =
-      value instanceof Map ? [...value].map(([k, v]) => [String(k), v] as [string, unknown]) : Object.entries(value);
+    const isMap = value instanceof Map;
+    const entries: Iterable<[string, unknown]> = isMap
+      ? [...value].map(([k, v]) => [String(k), v] as [string, unknown])
+      : Object.entries(value);
     const out: Record<string, unknown> = {};
     for (const [name, field] of entries) out[name] = describe(field, depth + 1, ancestors, name);
-    return out;
+    const prototype = Object.getPrototypeOf(value) as unknown;
+    if (isMap || prototype === Object.prototype || prototype === null) return out;
+    // Not plain data: its type, then what it holds — never a silent `{}`.
+    return { $type: (value as { constructor?: { name?: string } }).constructor?.name ?? 'object', ...out };
   } finally {
     ancestors.delete(value);
   }

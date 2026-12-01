@@ -59,8 +59,10 @@ Consumer: `catalog`'s `ProductPageRevalidation` (R-21 as amended) — drops
 `CATALOG_PRODUCT_STOREFRONT_CACHE_TAGS.listings` when any `channelIds` entry is governed
 (`productRuleGovernancePort.governedChannels`, behind `catalog`'s presence probe of
 `product_visibility_rules`); otherwise nothing. **A hint only**, like §1: the consumer reads the
-channel ids, never a document value; an unparsable payload is logged in full and treated as "every
-channel" (over-invalidating is harmless). Not emitted in inline mode (no queue connection), where
+channel ids, never a document value, lower-cased; an unparsable payload is logged (bounded to 8 KB
+with a truncation marker, secrets redacted) and treated as "every channel" (over-invalidating is
+harmless). A process without the storefront revalidation settings logs one `warn` and drops
+nothing. Not emitted in inline mode (no queue connection), where
 the index is current before R-21's own drop runs.
 
 `SearchReindexPort.reindexProducts` (`packages/contracts/src/search.ts`) keeps its signature; its

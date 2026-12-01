@@ -358,8 +358,8 @@ describe('listing reads after a governed channel membership change', () => {
  * products. `search.index.products_synced` names the channels whose membership changes the index
  * has caught up on; on a governed one the listing and search reads (`catalog:products`) are
  * dropped again, once per batch. The event is a hint: only its channel ids are read, a payload
- * that does not parse is logged in full and counts as every channel, and the retained channel
- * set is bounded.
+ * that does not parse is logged (bounded and redacted) and counts as every channel, and the
+ * retained channel set is bounded.
  */
 describe('listing reads after the search index caught up (search.index.products_synced)', () => {
   const GOVERNED = '00000000-0000-4000-8000-0000000000c1';
@@ -466,7 +466,7 @@ describe('listing reads after the search index caught up (search.index.products_
       expect(warn).not.toHaveBeenCalled();
     });
 
-    it('logs an unparsable payload in full and drops the listing reads (every channel)', async () => {
+    it('logs an unparsable payload and its issues, and drops the listing reads (every channel)', async () => {
       const { revalidate, handler, revalidation, warn } = syncedRig(async () => new Set([GOVERNED]));
       const payload = synced(['not-a-uuid']);
       handler(payload);

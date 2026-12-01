@@ -1091,6 +1091,9 @@ short page (Q-S3).
   keeps at most `REVALIDATION_MAX_CHANNELS` (200) channel ids, past which it also counts as every
   channel. The drop at commit stays (R-21 as amended). The event is dispatched in the draining
   (worker) process, so that process needs `STOREFRONT_BASE_URL` and `REVALIDATE_SECRET` as well.
+  *Review checkpoint 5:* a process without them logs one `warn` per process and drops nothing;
+  channel ids are lower-cased as a batch collects them; the unparsable-payload `warn` goes through
+  `boundedLogValue` (8 KB cap with a truncation marker, depth 8, secrets redacted).
 - [x] T114 [PG] **Owner `product_visibility_rules` (bench).** Extend
   `BT/perf/product_visibility_rules/admin-list-visibility.bench.ts`: the website-rule case runs the
   **queued** path (`moduleOverrides: { searchIndexSync: … }`, closed in `afterAll`), asserts
