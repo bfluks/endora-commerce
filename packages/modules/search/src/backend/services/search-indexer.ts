@@ -597,6 +597,7 @@ export class SearchIndexer {
       const index = await this.ensureIndex(indexUid);
       const memberIds =
         foundIds.length > 0 ? await this.channelMembership.filterEntityIdsInChannel(channel.id, 'product', foundIds) : [];
+      const members = new Set(memberIds);
       // Feature 163 — on in at least one language of this channel, as `catalog` answers it.
       const availability =
         memberIds.length > 0
@@ -606,7 +607,7 @@ export class SearchIndexer {
       const documents: IndexedDocument[] = [];
       for (const product of products) {
         const productAvailability = availability.get(product.id);
-        if (!memberIds.includes(product.id) || !isPublishableIn(productAvailability)) continue;
+        if (!members.has(product.id) || !isPublishableIn(productAvailability)) continue;
         documents.push(
           buildDocument(product, categoriesByProduct.get(product.id) ?? [], productAvailability!, {
             ...textInputs,

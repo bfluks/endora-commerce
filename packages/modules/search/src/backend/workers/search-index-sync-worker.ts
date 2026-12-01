@@ -75,6 +75,15 @@ export async function startSearchIndexSyncWorker(input: {
   readonly keyPrefix?: string;
 }): Promise<boolean> {
   const redis = input.moduleQueueRedis;
+  if (redis !== undefined && !input.runWorkers) {
+    // Marks go to Redis here (queued mode), and nothing in this process drains them. Correct for
+    // an API-only process beside a worker process; the index never updates if no process runs one.
+    input.log.warn(
+      { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, searchIndexSyncNoWorker: true },
+      'search: index updates are queued in Redis and this process runs no search worker; a search worker process must ' +
+        'run (a process in the worker role), or the storefront search index stops following the catalogue',
+    );
+  }
   if (!input.runWorkers || redis === undefined) return false;
   const deps: Omit<SearchIndexSyncPassDeps, 'enterScope'> = {
     store: createRedisSearchIndexSyncStore(redis, input.keyPrefix !== undefined ? { keyPrefix: input.keyPrefix } : {}),

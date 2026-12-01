@@ -96,16 +96,17 @@ function start(host: { runWorkers: boolean; moduleQueueRedis: unknown }, sync = 
   bull.scopes.length = 0;
   const attach = vi.fn();
   const closers: Array<() => Promise<void>> = [];
+  const logger = log();
   const started = startSearchIndexSyncWorker({
     runWorkers: host.runWorkers,
     moduleQueueRedis: host.moduleQueueRedis as never,
     sync,
     emit: vi.fn(),
-    log: log(),
+    log: logger,
     attach,
     onClose: (close) => closers.push(close),
   });
-  return { started, attach, closers, sync };
+  return { started, attach, closers, sync, logger };
 }
 
 describe('search.index_sync — the worker', () => {
@@ -125,6 +126,24 @@ describe('search.index_sync — the worker', () => {
     expect(h.attach).not.toHaveBeenCalled();
     expect(bull.workers).toEqual([]);
     expect(bull.queues).toEqual([]);
+  });
+
+  it('marks are queued but this process runs no search worker: one warn at boot says a worker process must run', async () => {
+    const h = start({ runWorkers: false, moduleQueueRedis: fakeRedis({ pending: [] }) });
+    expect(await h.started).toBe(false);
+    const warn = h.logger.warn as ReturnType<typeof vi.fn>;
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toMatchObject({ module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, searchIndexSyncNoWorker: true });
+    expect(warn.mock.calls[0]![1]).toMatch(/search worker process must run/);
+  });
+
+  it.each([
+    ['inline (no queue connection)', { runWorkers: false, moduleQueueRedis: undefined }],
+    ['a process that runs the worker', { runWorkers: true, moduleQueueRedis: fakeRedis({ pending: [] }) }],
+  ])('says nothing of a missing worker where %s', async (_where, host) => {
+    const h = start(host);
+    await h.started;
+    expect(h.logger.warn).not.toHaveBeenCalled();
   });
 
   it('where searchRunWorkers and a connection: one consumer through ctx.worker, one job at a time, the 10 s scheduler', async () => {
