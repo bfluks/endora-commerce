@@ -478,6 +478,19 @@ describe('listing reads after the search index caught up (search.index.products_
       expect(JSON.stringify((logged as { issues: unknown }).issues)).toContain('channelIds');
     });
 
+    it('logs a huge unparsable payload bounded, with a truncation marker, and still drops the listing reads', async () => {
+      const { revalidate, handler, revalidation, warn } = syncedRig(async () => new Set([GOVERNED]));
+      handler(synced(Array.from({ length: 50_000 }, (_, i) => `not-a-uuid-${i}`)));
+      await settle(revalidation);
+      expect(tagsOf(revalidate)).toEqual([LISTINGS]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const [logged] = warn.mock.calls[0]! as [{ payload: unknown; issues: unknown }];
+      expect(typeof logged.payload).toBe('string');
+      expect(logged.payload as string).toContain('not-a-uuid-0');
+      expect(logged.payload as string).toMatch(/…\[truncated \d+ chars\]$/);
+      expect(JSON.stringify(logged).length).toBeLessThan(3 * 8_192);
+    });
+
     it('an unparsable payload with nothing governed drops nothing', async () => {
       const { revalidate, handler, revalidation, governedChannelIds } = syncedRig(async () => new Set());
       handler({ channelIds: 'everything' });

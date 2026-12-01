@@ -3,6 +3,7 @@ import {
   SearchIndexProductsSyncedEventSchema,
   type ProductRuleGovernancePort,
 } from '@endora-commerce/contracts';
+import { boundedLogValue } from './bounded-log-value.js';
 
 /** At most this many tags in one call to the storefront's revalidate endpoint. */
 const TAGS_PER_CALL = 200;
@@ -100,8 +101,9 @@ export function governedChannelIdsSource(deps: {
 /**
  * Spec 193 (research R-21 as amended, R-22 item 8) — the subscriber for
  * `search.index.products_synced`. The event is a hint: only its channel ids are read. A payload
- * that does not parse is logged in full (the payload and every issue) and counts as naming every
- * channel, so a governed channel's listings are dropped rather than left on a pre-catch-up answer.
+ * that does not parse is logged (the payload and every issue, bounded and redacted by
+ * {@link boundedLogValue}) and counts as naming every channel, so a governed channel's listings
+ * are dropped rather than left on a pre-catch-up answer.
  */
 export function indexSyncedHandler(
   revalidation: () => Pick<ProductPageRevalidation, 'indexSynced' | 'configured'>,
@@ -128,7 +130,8 @@ export function indexSyncedHandler(
       return;
     }
     log.warn(
-      { payload, issues: parsed.error.issues },
+      // Kept whole where small; bounded and redacted where not (`boundedLogValue`).
+      { payload: boundedLogValue(payload), issues: boundedLogValue(parsed.error.issues) },
       '[catalog] product page revalidation: search.index.products_synced did not parse; every channel counts as caught up',
     );
     revalidation().indexSynced('every');
