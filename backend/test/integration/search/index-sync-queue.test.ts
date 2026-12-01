@@ -3,7 +3,7 @@ import { Queue, type Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { Meilisearch } from 'meilisearch';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { SearchIndexProductsSyncedEvent } from '@endora-commerce/contracts';
+import type { SearchIndexProductsSyncedEvent, SearchReindexPort } from '@endora-commerce/contracts';
 import { SalesChannel, type PlatformLogger, type SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import {
   setupBackendServer,
@@ -12,6 +12,14 @@ import {
 } from '../../helpers/test-server.js';
 import { withModuleOff } from '../../helpers/off-state.js';
 import { searchIndexerNeighbourPorts } from '../../helpers/search-indexer-ports.js';
+import {
+  attachRuleBySql,
+  bridgeProduct,
+  clearWebsiteRules,
+  createChannel,
+  setPriceFlags,
+  websiteRules,
+} from '../product_visibility_rules/website-rule-fixtures.js';
 import { defineModuleWorker } from '../../../src/kernel/lifecycle/plugin-helpers.js';
 import {
   SearchIndexLeaseLost,
@@ -241,6 +249,7 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
   }, 180_000);
 
   afterAll(async () => {
+    await clearWebsiteRules(h);
     if (originalBackend === undefined) delete process.env['CATALOG_SEARCH_BACKEND'];
     else process.env['CATALOG_SEARCH_BACKEND'] = originalBackend;
     const keys = await redis.keys(`${KEY_PREFIX}*`);
@@ -645,5 +654,116 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
       indexer.awaitTask = original;
       release();
     }
+  }, 120_000);
+
+  it('FR-061 through the governed path: a website rule evicts a product; storefront search and type-ahead stop showing it at commit, before the pass', async () => {
+    const tokenG = `qsyncg${RUN}`;
+    const channelId = await createChannel(h, 'qsync-gov');
+    const channel = await h.em().findOneOrFail(SalesChannel, { id: channelId });
+    const product = await createApiProduct(`${tokenG} governed probe`);
+    await markedThenPass([product.id]);
+    await setPriceFlags(h, 'PLN', { [product.id]: true });
+    await bridgeProduct(h, channelId, product.id);
+    // A settled index for the channel, carrying the product (positive control below).
+    await new SearchIndexer({
+      meilisearchHost,
+      meilisearchApiKey: meilisearchKey,
+      attributeRead: h.catalogAttributeRead,
+      ...searchIndexerNeighbourPorts(h),
+    }).reindexChannel(h.em(), channel);
+    const governedIndex = indexUidFor(channel);
+    await attachRuleBySql(h, [channelId]);
+
+    // Positive control: governed, admitted, found by both search surfaces.
+    const before = await storefrontSearch({ token: tokenG, channel: channel.code });
+    expect(before.backend).toBe('meilisearch');
+    expect(before.skus).toEqual([product.sku]);
+    expect((await typeAhead({ token: tokenG, channel: channel.code })).skus).toEqual([product.sku]);
+
+    // The product stops matching the rule; the governor evicts it (the website-rule reconcile).
+    await setPriceFlags(h, 'PLN', { [product.id]: false });
+    const reconciled = await websiteRules(h).reconcileAll();
+    expect(reconciled.changed).toBeGreaterThanOrEqual(1);
+    expect(await eventually(async () => (await pendingIds()).includes(product.id)), 'the eviction marked the product').toBe(true);
+
+    // Committed, not yet drained: the index still holds it …
+    expect(await inIndex(governedIndex, product.id)).toBe(true);
+    // … and neither surface shows it — no hit, no name, no URL.
+    const page = await storefrontSearch({ token: tokenG, channel: channel.code });
+    expect(page.backend).toBe('meilisearch');
+    expect(page.skus).toEqual([]);
+    expect(JSON.stringify(page.body)).not.toContain(product.name);
+    const popup = await typeAhead({ token: tokenG, channel: channel.code });
+    expect(popup.skus).toEqual([]);
+    expect(popup.raw).not.toContain(product.name);
+
+    await pass();
+    expect(await inIndex(governedIndex, product.id), 'the drain deleted the document').toBe(false);
+  }, 120_000);
+
+  it('an organisation merge: reindexProducts marks, a pass writes the current document', async () => {
+    const product = await createApiProduct(`${TOKEN} merge probe`);
+    await markedThenPass([product.id]);
+    expect(await inIndex(retailIndex, product.id)).toBe(false);
+    // A write that announces no per-product event — what a merge does to a product's channel.
+    await bridgeProduct(h, retail.id, product.id);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await pendingIds()).not.toContain(product.id);
+
+    const port = (h.container.cradle as unknown as { searchReindexPort: SearchReindexPort }).searchReindexPort;
+    await port.reindexProducts([product.id]);
+    expect(await pendingIds(), 'reindexProducts marked, and wrote nothing').toContain(product.id);
+    expect(await inIndex(retailIndex, product.id)).toBe(false);
+
+    await pass();
+    const document = (await client.index(retailIndex).getDocument(product.id)) as { id: string; sku: string };
+    expect(document).toMatchObject({ id: product.id, sku: product.sku });
+    await membership.removeManyFromChannel(retail.id, 'product', [product.id]);
+    await markedThenPass([product.id]);
+  }, 60_000);
+
+  it('product.archived.v1 and product.deleted.v1 reach the drain through the module subscriptions', async () => {
+    const defaultIndex = indexUidFor(await h.em().findOneOrFail(SalesChannel, { code: 'default' }));
+    const archived = await createApiProduct(`${TOKEN} archive probe`);
+    const deleted = await createApiProduct(`${TOKEN} delete probe`);
+    await markedThenPass([archived.id, deleted.id]);
+    expect(await inIndex(defaultIndex, archived.id)).toBe(true);
+    expect(await inIndex(defaultIndex, deleted.id)).toBe(true);
+
+    const archive = await h.app.inject({ method: 'POST', url: `/api/v1/admin/catalog/products/${archived.id}/archive`, cookies: ADMIN });
+    expect(archive.statusCode, archive.body).toBe(200);
+    const remove = await h.app.inject({ method: 'DELETE', url: `/api/v1/admin/catalog/products/${deleted.id}`, cookies: ADMIN });
+    expect(remove.statusCode, remove.body).toBeLessThan(300);
+
+    expect(await eventually(pendingAre([archived.id, deleted.id])), 'both events marked their product').toBe(true);
+    expect(await inIndex(defaultIndex, archived.id), 'nothing written before the pass').toBe(true);
+    expect(await inIndex(defaultIndex, deleted.id)).toBe(true);
+    await pass();
+    expect(await inIndex(defaultIndex, archived.id)).toBe(false);
+    expect(await inIndex(defaultIndex, deleted.id)).toBe(false);
+  }, 60_000);
+
+  it('Q-S3, pinned as it is: a storefront page may come back shorter than its limit while an evicted document awaits the pass', async () => {
+    const tokenD = `qsyncd${RUN}`;
+    const made: Array<{ id: string; sku: string; name: string }> = [];
+    for (const letter of ['a', 'b', 'c', 'd']) made.push(await createApiProduct(`${tokenD} ${letter}`));
+    await membership.addManyToChannel(retail.id, 'product', made.map((p) => p.id));
+    await markedThenPass(made.map((p) => p.id));
+    const page = async () => storefrontSearch({ token: tokenD, limit: 3, sort: 'name' });
+    expect((await page()).skus).toEqual(made.slice(0, 3).map((p) => p.sku));
+
+    // Evict the first by name: the index still ranks it in the first three.
+    await membership.removeManyFromChannel(retail.id, 'product', [made[0]!.id]);
+    expect(await eventually(async () => (await pendingIds()).includes(made[0]!.id))).toBe(true);
+    const short = await page();
+    // Three visible products remain, and the page holds two: hydration dropped the evicted hit
+    // and nothing back-fills the gap (accepted, Q-S3) — this pins it, it does not endorse it.
+    expect(short.skus).toEqual([made[1]!.sku, made[2]!.sku]);
+    expect((short.body as { pagination?: { hasMore?: boolean } }).pagination?.hasMore).toBe(true);
+
+    await pass();
+    expect((await page()).skus).toEqual(made.slice(1, 4).map((p) => p.sku));
+    await membership.removeManyFromChannel(retail.id, 'product', made.slice(1).map((p) => p.id));
+    await markedThenPass(made.slice(1).map((p) => p.id));
   }, 120_000);
 });
