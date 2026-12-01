@@ -970,11 +970,12 @@ Same reviewers (security-engineer re-reviews against TM-15 and the rule-excluded
   research.md R-16 and `specs/pricing/read-paths-and-performance.md` §7 (new row).
   *Follow-up (2026-11-30)*: the rule apply misses FR-061 with a live search index (R-16); owner
   decision "Queue index updates" → Phase 11 (R-22, T104 – T117), closed by a re-run (T117).
-- [ ] T099 *(run after Phase 11, so the walk sees the queued search index)* Walk quickstart.md on a fresh `pnpm run setup` database; record results in the PR, including
+- [x] T099 *(run after Phase 11, so the walk sees the queued search index)* Walk quickstart.md on a fresh `pnpm run setup` database; record results in the PR, including
   the **SC-006** timing (category + mapping + website rule configured in under 5 minutes, stopwatch
   from the first screen to the confirmed preview).
-  *Open (owner, 2026-12-01)*: to be walked again on the branch as merged with `master` on
-  2026-12-01; not ticked until that walk is recorded.
+  *Done 2026-12-01*: walked again on the branch as merged with `master` (tip `04cf59e0ae`), with Redis,
+  Meilisearch and the search worker; record in `quickstart-walk-p11.md` (SC-006 and the FR-061 / SC-005
+  search checks included).
 
 **Verification**: `pnpm -r run typecheck && pnpm -r run lint`; `pnpm --filter backend run test:unit:fast`;
 `pnpm --filter '!backend' run test` for touched packages; `pnpm --filter backend run check:module-docs && pnpm --filter backend run check:docs-translations && pnpm --filter backend run check:release-intent`;
