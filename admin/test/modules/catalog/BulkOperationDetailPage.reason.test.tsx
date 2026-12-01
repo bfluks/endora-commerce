@@ -89,8 +89,8 @@ function renderPage(language: 'en' | 'pl'): void {
 
 describe('bulk operation detail — the reason of a failed product (spec 193)', () => {
   it.each([
-    ['en', /change its status in the product editor/i],
-    ['pl', /zmień jego status w edytorze produktu/i],
+    ['en', /make this change in the product editor/i],
+    ['pl', /wprowadź tę zmianę w edytorze produktu/i],
   ] as const)('%s: says the governed refusal in words, never the reason value or the code', async (language, words) => {
     renderPage(language);
     const row = (await screen.findByText('Refused')).closest('tr') as HTMLElement;

@@ -232,10 +232,10 @@ describe('bulk status in one channel (US5)', () => {
     await user.click(screen.getByRole('button', { name: /^apply$/i }));
     const table = await screen.findByRole('table');
     const rows = within(table).getAllByRole('row').slice(1);
-    expect(rows[0]?.textContent).toMatch(/change its status in the product editor/i);
+    expect(rows[0]?.textContent).toMatch(/make this change in the product editor/i);
     expect(table.textContent).not.toMatch(/PRODUCT_REACTIVATION_GOVERNED|governed_reactivation/);
     expect((catalogPl as Record<string, string>)['productsList.bulkEdit.reason.governed_reactivation']).toMatch(
-      /zmień jego status w edytorze produktu/i,
+      /wprowadź tę zmianę w edytorze produktu/i,
     );
   });
 
