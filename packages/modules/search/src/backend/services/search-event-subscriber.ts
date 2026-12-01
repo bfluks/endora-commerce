@@ -98,7 +98,7 @@ export interface SearchEventSubscriberDeps {
    * a subscriber of its own over its own indexer — it is the inline mode over
    * `indexer`, the behaviour before R-22.
    */
-  indexSync?: Pick<SearchIndexSync, 'mark'>;
+  indexSync?: Pick<SearchIndexSync, 'mark'> & Partial<Pick<SearchIndexSync, 'exclusive'>>;
   /**
    * Universal-getter for Settings — required when the LLM-toggle reactor
    * is enabled (feature 006). When undefined, the `settings.value_changed`
@@ -132,8 +132,14 @@ export interface SearchMarkFailure {
 
 const booleanSchema = z.boolean();
 
+/**
+ * How long `attribute.updated.v1` waits for a running index-sync pass before giving up on the
+ * settings rewrite (logged); the next full reindex sweep writes every setting again.
+ */
+export const SEARCH_ATTRIBUTE_SETTINGS_WAIT_MS = 2 * 60_000;
+
 export class SearchEventSubscriber {
-  private readonly indexSync: Pick<SearchIndexSync, 'mark'>;
+  private readonly indexSync: Pick<SearchIndexSync, 'mark'> & Partial<Pick<SearchIndexSync, 'exclusive'>>;
 
   constructor(private readonly deps: SearchEventSubscriberDeps) {
     this.indexSync =
@@ -224,10 +230,20 @@ export class SearchEventSubscriber {
     if (productIds.length > 0) await this.mark(productIds, 'category.updated.v1');
   }
 
-  /** `attribute.updated.v1`. */
+  /**
+   * `attribute.updated.v1` — the index settings rewritten under the index-sync lease (spec 193,
+   * review checkpoint 4, W3), as a full reindex is.
+   */
   async onAttributeUpdated(): Promise<void> {
+    const refresh = (): Promise<string[]> => this.deps.indexer.refreshAttributeSettings(this.deps.emFactory());
     try {
-      await this.deps.indexer.refreshAttributeSettings(this.deps.emFactory());
+      if (this.indexSync.exclusive !== undefined) {
+        await this.indexSync.exclusive('search: attribute settings refresh', refresh, {
+          waitMs: SEARCH_ATTRIBUTE_SETTINGS_WAIT_MS,
+        });
+      } else {
+        await refresh();
+      }
     } catch (err) {
       this.log(err, 'attribute.updated.v1');
     }

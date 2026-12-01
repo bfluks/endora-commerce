@@ -24,7 +24,7 @@ import {
 } from './services/search-suggest.service.js';
 import { LlmToggleService } from './services/llm-toggle.service.js';
 import type { CredentialResolvePort } from './services/embedder-config-resolver.js';
-import type { SearchIndexSync } from './services/search-index-sync.js';
+import { SearchIndexBusy, type SearchIndexSync } from './services/search-index-sync.js';
 import { SearchReindexWorker } from './services/search-reindex-worker.js';
 import { SearchPhraseRecorder } from './services/search-phrase-recorder.service.js';
 import {
@@ -173,7 +173,7 @@ export interface SearchModuleOptions {
    * built without it would write the index inline beside the drain, which is
    * the second writer R-22 exists to remove.
    */
-  indexSync: Pick<SearchIndexSync, 'mark'>;
+  indexSync: Pick<SearchIndexSync, 'mark' | 'exclusive'>;
 }
 
 export interface SearchModuleHandle {
@@ -358,6 +358,7 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
   const reindexWorker = new SearchReindexWorker({
     emFactory: options.emFactory,
     indexer,
+    exclusive: (reason, work, exclusiveOptions) => options.indexSync.exclusive(reason, work, exclusiveOptions),
   });
 
   return {
@@ -485,12 +486,23 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
               if (!querySettingsChecked) {
                 querySettingsChecked = true;
                 try {
-                  const channels = await indexer.ensureQuerySettings(options.emFactory());
+                  // Spec 193 (review checkpoint 4, W3): it may reindex a channel, so it writes
+                  // under the index-sync lease; a drain pass holding it means "next poll".
+                  const channels = await options.indexSync.exclusive(
+                    'search: index settings check',
+                    () => indexer.ensureQuerySettings(options.emFactory()),
+                    { waitMs: 0 },
+                  );
                   if (channels.length > 0) {
                     app.log.info({ channels }, 'search: brought pre-upgrade channel indexes up to the query settings (a pre-174 index is reindexed)');
                   }
                 } catch (err) {
                   rethrowIfModuleDisabled(err);
+                  if (err instanceof SearchIndexBusy) {
+                    querySettingsChecked = false;
+                    app.log.info({ err }, 'search: the index sync drain holds the index lease; the index settings check runs at the next poll');
+                    return DISABLED_POLL_MS;
+                  }
                   // The listing already degrades to Postgres for an index that
                   // refuses; the next process start tries again.
                   app.log.warn({ err }, 'search: could not check the channel index settings');
@@ -509,9 +521,16 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
               // Disabled — poll on, so a re-enable takes effect live.
               if (!isSweepDue(minutes)) return DISABLED_POLL_MS;
               try {
-                const result = await reindexWorker.reindex();
+                // Spec 193 (review checkpoint 4, W3): under the index-sync lease, without waiting.
+                // A drain pass holding it is skip-and-retry: this timer polls again in 60 s
+                // (`DISABLED_POLL_MS`), the cadence it already keeps after a failed sweep.
+                const result = await reindexWorker.reindex({ waitMs: 0 });
                 app.log.info({ result }, 'search reindex sweep completed');
               } catch (err) {
+                if (err instanceof SearchIndexBusy) {
+                  app.log.info({ err }, 'search reindex sweep skipped: the index sync drain holds the index lease; retrying in 60 s');
+                  return DISABLED_POLL_MS;
+                }
                 app.log.error({ err }, 'search reindex sweep failed');
               }
               return minutes * 60_000;

@@ -123,11 +123,15 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
   const pendingAre = (ids: readonly string[]) => async (): Promise<boolean> =>
     JSON.stringify((await pendingIds()).sort()) === JSON.stringify([...ids].sort());
 
-  const storefrontSearch = async (): Promise<{ skus: string[]; backend: unknown; body: unknown }> => {
+  const storefrontSearch = async (
+    query: { token?: string; channel?: string; limit?: number; sort?: string } = {},
+  ): Promise<{ skus: string[]; backend: unknown; body: unknown }> => {
     const res = await h.app.inject({
       method: 'GET',
-      url: `/api/v1/catalog/products?limit=50&q=${encodeURIComponent(TOKEN)}`,
-      headers: { 'x-sales-channel': RETAIL },
+      url:
+        `/api/v1/catalog/products?limit=${query.limit ?? 50}&q=${encodeURIComponent(query.token ?? TOKEN)}` +
+        (query.sort !== undefined ? `&sort=${encodeURIComponent(query.sort)}` : ''),
+      headers: { 'x-sales-channel': query.channel ?? RETAIL },
     });
     expect(res.statusCode, res.body).toBe(200);
     return {
@@ -137,14 +141,41 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
     };
   };
 
-  const typeAhead = async (): Promise<{ skus: string[]; raw: string }> => {
+  const typeAhead = async (query: { token?: string; channel?: string } = {}): Promise<{ skus: string[]; raw: string }> => {
     const res = await h.app.inject({
       method: 'GET',
-      url: `/api/v1/search/suggest?q=${encodeURIComponent(TOKEN)}`,
-      headers: { 'x-sales-channel': RETAIL },
+      url: `/api/v1/search/suggest?q=${encodeURIComponent(query.token ?? TOKEN)}`,
+      headers: { 'x-sales-channel': query.channel ?? RETAIL },
     });
     expect(res.statusCode, res.body).toBe(200);
     return { skus: (res.json() as { data: Array<{ sku: string }> }).data.map((p) => p.sku), raw: res.body };
+  };
+
+  /** A product through the admin API (so every catalog event fires), bound to the default channel. */
+  const createApiProduct = async (name: string): Promise<{ id: string; sku: string; name: string }> => {
+    const sku = `QSYNC-${RUN}-${randomUUID().slice(0, 6)}`;
+    const created = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalog/products',
+      cookies: ADMIN,
+      payload: { sku, type: 'simple', status: 'active', name, description: 'desc', categoryIds: [], attributeValues: {}, visibility: 'public' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    return { id: (created.json() as { data: { id: string } }).data.id, sku, name };
+  };
+
+  /** Wait for each id to be pending (its marks landed), then drain. */
+  const markedThenPass = async (ids: readonly string[]): Promise<void> => {
+    expect(
+      await eventually(async () => {
+        const pending = await pendingIds();
+        return ids.every((id) => pending.includes(id));
+      }),
+      'each change marked its product',
+    ).toBe(true);
+    // The default-channel binding of a created product lands after the create returns.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await pass();
   };
 
   beforeAll(async () => {
@@ -163,6 +194,8 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
       mark: async (ids, options) => {
         if (queued !== undefined) await queued.mark(ids, options);
       },
+      // A full reindex takes the drain lease of the same store (review checkpoint 4, W3).
+      exclusive: (reason, work, options) => (queued !== undefined ? queued.exclusive(reason, work, options) : work()),
       close: async () => undefined,
     };
     h = await setupBackendServer({ moduleOverrides: { searchIndexSync: lateSync } });
@@ -565,6 +598,52 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
       await queue.close();
       const keys = await redis.keys(`${workerKeys}*`);
       if (keys.length > 0) await redis.del(keys);
+    }
+  }, 120_000);
+
+  it('W3: an eviction drained during a full reindex is not re-added — the reindex holds the drain lease', async () => {
+    const product = await createApiProduct(`${TOKEN} reindex probe`);
+    await membership.addManyToChannel(retail.id, 'product', [product.id]);
+    await markedThenPass([product.id]);
+    expect(await inIndex(retailIndex, product.id)).toBe(true);
+
+    // Pause the module's own reindex after it has read the retail channel and before it writes it.
+    const indexer = h.search.indexer as unknown as {
+      awaitTask: (task: unknown, what: string, tolerate?: readonly string[]) => Promise<void>;
+    };
+    const original = indexer.awaitTask;
+    let reached!: () => void;
+    const atWipe = new Promise<void>((resolve) => (reached = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    indexer.awaitTask = async function (this: unknown, task, what, tolerate) {
+      if (what === `wipe of ${retailIndex}`) {
+        reached();
+        await gate;
+      }
+      return original.call(this, task, what, tolerate);
+    };
+    try {
+      const reindexing = h.search.reindexWorker.reindex({ waitMs: 0 });
+      await atWipe;
+
+      // The eviction commits while the reindex holds what it read before it.
+      await membership.removeManyFromChannel(retail.id, 'product', [product.id]);
+      expect(await eventually(async () => (await pendingIds()).includes(product.id))).toBe(true);
+      // A drain pass cannot write beside the reindex: the lease is the reindex's.
+      expect((await pass()).status).toBe('leased_elsewhere');
+
+      release();
+      await reindexing;
+      // The reindex wrote the state it read before the eviction …
+      expect(await inIndex(retailIndex, product.id), 'the reindex pushed what it had read').toBe(true);
+      // … and the eviction, still pending, drains after it: the newer state is the last written.
+      expect(await pendingIds()).toContain(product.id);
+      expect((await pass()).status).toBe('ran');
+      expect(await inIndex(retailIndex, product.id), 'the eviction was re-added by the reindex').toBe(false);
+    } finally {
+      indexer.awaitTask = original;
+      release();
     }
   }, 120_000);
 });

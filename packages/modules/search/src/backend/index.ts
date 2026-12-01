@@ -192,6 +192,7 @@ export function registerModule(ctx: ModuleContext): void {
           // own) is not resolved while this one is being built.
           indexSync: {
             mark: (productIds, options) => ctx.cradle<SearchCradle>().searchIndexSync.mark(productIds, options),
+            exclusive: (reason, work, options) => ctx.cradle<SearchCradle>().searchIndexSync.exclusive(reason, work, options),
           },
         }),
       )
@@ -246,7 +247,12 @@ export function registerModule(ctx: ModuleContext): void {
     'searchReindexPort',
     ctx
       .asFunction(({ search, emFactory }: SearchCradle): SearchReindexPort =>
-        createSearchReindexPort({ emFactory, indexer: search.handle.indexer, subscriber: search.handle.subscriber }),
+        createSearchReindexPort({
+          emFactory,
+          indexer: search.handle.indexer,
+          subscriber: search.handle.subscriber,
+          exclusive: (reason, work, options) => ctx.cradle<SearchCradle>().searchIndexSync.exclusive(reason, work, options),
+        }),
       )
       .singleton(),
   );

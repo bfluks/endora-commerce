@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EntityManager } from '@mikro-orm/postgresql';
-import { SearchEventSubscriber } from './search-event-subscriber.js';
+import { SEARCH_ATTRIBUTE_SETTINGS_WAIT_MS, SearchEventSubscriber } from './search-event-subscriber.js';
+import { SearchIndexBusy } from './search-index-sync.js';
 import { SearchIndexTaskFailed, type SearchIndexer } from './search-indexer.js';
 
 /**
@@ -138,6 +139,47 @@ describe('SearchEventSubscriber — every per-product handler marks', () => {
     const productId = '0b6f3c1e-2d4a-4e5f-8a9b-1c2d3e4f5a6b';
     await subscriber.onProductUpserted(productId, 'product.updated.v1');
     expect(syncProducts.mock.calls.map((c) => c[1])).toEqual([[productId]]);
+  });
+});
+
+describe('SearchEventSubscriber — attribute.updated.v1 (spec 193, review checkpoint 4, W3)', () => {
+  it('rewrites the index settings under the index-sync lease, waiting up to 2 minutes', async () => {
+    const refreshAttributeSettings = vi.fn(async () => ['a']);
+    const leases: Array<{ reason: string; waitMs: number | undefined }> = [];
+    const subscriber = new SearchEventSubscriber({
+      emFactory: () => ({}) as EntityManager,
+      indexer: { refreshAttributeSettings } as unknown as SearchIndexer,
+      indexSync: {
+        mark: vi.fn(),
+        exclusive: async (reason, work, options) => {
+          leases.push({ reason, waitMs: options?.waitMs });
+          return work();
+        },
+      },
+      onError: vi.fn(),
+    });
+    await subscriber.onAttributeUpdated();
+    expect(refreshAttributeSettings).toHaveBeenCalledTimes(1);
+    expect(leases).toEqual([{ reason: 'search: attribute settings refresh', waitMs: SEARCH_ATTRIBUTE_SETTINGS_WAIT_MS }]);
+  });
+
+  it('a lease still busy after the wait: nothing rewritten, reported with the event name', async () => {
+    const refreshAttributeSettings = vi.fn();
+    const onError = vi.fn();
+    const subscriber = new SearchEventSubscriber({
+      emFactory: () => ({}) as EntityManager,
+      indexer: { refreshAttributeSettings } as unknown as SearchIndexer,
+      indexSync: {
+        mark: vi.fn(),
+        exclusive: async () => {
+          throw new SearchIndexBusy('search: attribute settings refresh', SEARCH_ATTRIBUTE_SETTINGS_WAIT_MS);
+        },
+      },
+      onError,
+    });
+    await subscriber.onAttributeUpdated();
+    expect(refreshAttributeSettings).not.toHaveBeenCalled();
+    expect(onError.mock.calls[0]![1]).toBe('attribute.updated.v1');
   });
 });
 

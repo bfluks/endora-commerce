@@ -7,7 +7,9 @@ import {
   SEARCH_INDEX_SYNC_TICK_EVERY_MS,
   SEARCH_INDEX_SYNC_TICK_SCHEDULER_ID,
 } from '../services/search-index-sync.js';
-import { createSearchReindexPort } from '../services/search-reindex-port.js';
+import { SEARCH_REINDEX_PORT_WAIT_MS, createSearchReindexPort } from '../services/search-reindex-port.js';
+import { SEARCH_REINDEX_ADMIN_WAIT_MS, SearchReindexWorker } from '../services/search-reindex-worker.js';
+import { SearchIndexBusy } from '../services/search-index-sync.js';
 import type { SearchEventSubscriber } from '../services/search-event-subscriber.js';
 import type { SearchIndexer } from '../services/search-indexer.js';
 import { createSearchIndexSyncQueue, startSearchIndexSyncWorker } from './search-index-sync-worker.js';
@@ -192,6 +194,7 @@ describe('searchReindexPort', () => {
       emFactory: () => ({}) as EntityManager,
       indexer: {} as SearchIndexer,
       subscriber: { markProducts } as unknown as SearchEventSubscriber,
+      exclusive: vi.fn(),
     });
     await port.reindexProducts(['p1', 'p2']);
     expect(markProducts.mock.calls).toEqual([[['p1', 'p2'], 'organization.merge']]);
@@ -202,11 +205,54 @@ describe('searchReindexPort', () => {
       { channelCode: 'a', indexUid: 'products_a', documentCount: 3 },
       { channelCode: 'b', indexUid: 'products_b', documentCount: 4 },
     ]);
+    const leases: Array<{ reason: string; waitMs: number | undefined; reindexedInside: boolean }> = [];
     const port = createSearchReindexPort({
       emFactory: () => ({}) as EntityManager,
       indexer: { reindexAllChannels } as unknown as SearchIndexer,
       subscriber: {} as SearchEventSubscriber,
+      exclusive: async (reason, work, options) => {
+        const before = reindexAllChannels.mock.calls.length;
+        const value = await work();
+        leases.push({ reason, waitMs: options?.waitMs, reindexedInside: reindexAllChannels.mock.calls.length > before });
+        return value;
+      },
     });
     expect(await port.reindexAll()).toEqual({ documentCount: 7 });
+    // Spec 193 (review checkpoint 4, W3): under the index-sync lease, waiting up to 5 minutes.
+    expect(leases).toEqual([{ reason: 'search: full reindex (searchReindexPort)', waitMs: SEARCH_REINDEX_PORT_WAIT_MS, reindexedInside: true }]);
+    expect(SEARCH_REINDEX_PORT_WAIT_MS).toBe(300_000);
+  });
+
+  it('reindexAll does not reindex when the lease is busy, and says so', async () => {
+    const reindexAllChannels = vi.fn();
+    const port = createSearchReindexPort({
+      emFactory: () => ({}) as EntityManager,
+      indexer: { reindexAllChannels } as unknown as SearchIndexer,
+      subscriber: {} as SearchEventSubscriber,
+      exclusive: async () => {
+        throw new SearchIndexBusy('search: full reindex (searchReindexPort)', 300_000);
+      },
+    });
+    await expect(port.reindexAll()).rejects.toMatchObject({ name: 'SearchIndexBusy' });
+    expect(reindexAllChannels).not.toHaveBeenCalled();
+  });
+});
+
+describe('SearchReindexWorker — the admin button and the sweep', () => {
+  it('reindexes under the index-sync lease, waiting 30 s by default and what the caller says otherwise', async () => {
+    const reindexAllChannels = vi.fn(async () => [{ channelCode: 'a', indexUid: 'products_a', documentCount: 3 }]);
+    const waits: Array<number | undefined> = [];
+    const worker = new SearchReindexWorker({
+      emFactory: () => ({}) as EntityManager,
+      indexer: { reindexAllChannels } as unknown as SearchIndexer,
+      exclusive: async (_reason, work, options) => {
+        waits.push(options?.waitMs);
+        return work();
+      },
+    });
+    expect(await worker.reindex()).toEqual({ channelsReindexed: 1, documentCount: 3 });
+    await worker.reindex({ waitMs: 0 });
+    expect(waits).toEqual([SEARCH_REINDEX_ADMIN_WAIT_MS, 0]);
+    expect(SEARCH_REINDEX_ADMIN_WAIT_MS).toBe(30_000);
   });
 });

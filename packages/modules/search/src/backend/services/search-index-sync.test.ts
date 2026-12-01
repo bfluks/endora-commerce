@@ -942,6 +942,94 @@ describe('product ids are UUIDs — anything else is dropped, logged at error (r
   });
 });
 
+describe('exclusive — a full reindex writes the index under the drain lease (review checkpoint 4, W3)', () => {
+  function queuedWithLease() {
+    const h = harness();
+    const wake = vi.fn();
+    const slept: number[] = [];
+    const queued = createQueuedSearchIndexSync({
+      store: h.store,
+      now: h.clock.now,
+      wake,
+      heartbeat: () => () => undefined,
+      sleep: async (ms) => {
+        slept.push(ms);
+        h.clock.advance(ms);
+        // Someone released it meanwhile?
+      },
+    });
+    return { h, queued, wake, slept };
+  }
+
+  it('takes the lease, re-queues what a dead pass left in flight, runs the work, releases and wakes the drain', async () => {
+    const { h, queued, wake } = queuedWithLease();
+    h.store.inflight.set(DEAD_1, 100);
+    const order: string[] = [];
+    const value = await queued.exclusive('test reindex', async () => {
+      order.push(`lease:${h.store.lease !== null}`, `inflight:${h.store.inflight.size}`, `pending:${h.store.pending.size}`);
+      return 42;
+    });
+    expect(value).toBe(42);
+    expect(order).toEqual(['lease:true', 'inflight:0', 'pending:1']);
+    expect(h.store.lease).toBeNull();
+    expect(wake).toHaveBeenCalledTimes(1);
+  });
+
+  it('while it runs a drain pass is leased_elsewhere; what was marked meanwhile drains after it', async () => {
+    const { h, queued } = queuedWithLease();
+    let during: Awaited<ReturnType<typeof runSearchIndexSyncPass>> | undefined;
+    await queued.exclusive('test reindex', async () => {
+      // An eviction commits during the reindex and marks its product.
+      await h.store.mark([P1], h.clock.now());
+      during = await runSearchIndexSyncPass(h.deps);
+    });
+    expect(during?.status).toBe('leased_elsewhere');
+    expect(h.synced).toEqual([]);
+    const after = await runSearchIndexSyncPass(h.deps);
+    expect(after).toMatchObject({ status: 'ran', drained: 1 });
+    expect(h.synced).toEqual([[P1]]);
+  });
+
+  it('the lease held and no wait: SearchIndexBusy, and the work never runs', async () => {
+    const { h, queued } = queuedWithLease();
+    await h.store.acquireLease('drain', 60_000);
+    const work = vi.fn(async () => 1);
+    await expect(queued.exclusive('test reindex', work)).rejects.toMatchObject({ name: 'SearchIndexBusy' });
+    expect(work).not.toHaveBeenCalled();
+    expect(h.store.lease?.token).toBe('drain');
+  });
+
+  it('waits for the lease up to waitMs, then runs', async () => {
+    const { h, queued, slept } = queuedWithLease();
+    await h.store.acquireLease('drain', 3_500);
+    const work = vi.fn(async () => 'done');
+    expect(await queued.exclusive('test reindex', work, { waitMs: 10_000 })).toBe('done');
+    expect(slept.length).toBeGreaterThan(0);
+    expect(work).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits no longer than waitMs', async () => {
+    const { h, queued } = queuedWithLease();
+    await h.store.acquireLease('drain', 600_000);
+    await expect(queued.exclusive('test reindex', async () => 1, { waitMs: 5_000 })).rejects.toMatchObject({ name: 'SearchIndexBusy' });
+  });
+
+  it('a failed reindex releases the lease and its error reaches the caller', async () => {
+    const { h, queued } = queuedWithLease();
+    await expect(
+      queued.exclusive('test reindex', async () => {
+        throw engineFault('system');
+      }),
+    ).rejects.toBeInstanceOf(SearchIndexTaskFailed);
+    expect(h.store.lease).toBeNull();
+  });
+
+  it('inline (no queue connection): there is no drain to exclude, the work runs at once', async () => {
+    const inline = createInlineSearchIndexSync({ sync: async () => undefined });
+    expect(await inline.exclusive('test reindex', async () => 7)).toBe(7);
+  });
+});
+
 describe('createInlineSearchIndexSync — no queue connection', () => {
   it('syncs the marked products at once, in batches of 500, and announces nothing', async () => {
     const calls: string[][] = [];

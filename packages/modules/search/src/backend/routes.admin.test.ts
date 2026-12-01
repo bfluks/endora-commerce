@@ -6,6 +6,7 @@ import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import { registerSearchAdminRoutes } from './routes.admin.js';
 import type { LlmToggleService } from './services/llm-toggle.service.js';
 import type { SearchReindexWorker } from './services/search-reindex-worker.js';
+import { SearchIndexBusy } from './services/search-index-sync.js';
 
 /**
  * `POST /api/v1/admin/search/reindex` when the search engine cannot be used.
@@ -66,6 +67,16 @@ describe('POST /api/v1/admin/search/reindex — an unusable search backend [unit
     expect(res.statusCode).toBe(503);
     expect(res.json().code).toBe(ERROR_CODES.SEARCH_BACKEND_UNAVAILABLE);
     expect(res.json().message).toContain('The provided API key is invalid.');
+  });
+
+  it('answers 503 when the index-sync drain held the index lease for the whole wait, saying nothing was reindexed (spec 193)', async () => {
+    app = await appWith(async () => {
+      throw new SearchIndexBusy('search: full reindex', 30_000);
+    });
+    const res = await post(app);
+    expect(res.statusCode).toBe(503);
+    expect(res.json().code).toBe(ERROR_CODES.SEARCH_BACKEND_UNAVAILABLE);
+    expect(res.json().message).toMatch(/being updated; nothing was reindexed/);
   });
 
   it('does not relabel a failure that is not the search engine', async () => {

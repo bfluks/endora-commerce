@@ -804,8 +804,20 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    `ZADD … LT` so a re-mark keeps the oldest time); a product `sales_channels.membership_changed`
    **also** adds its `channelId` to `search:index_sync:changed_channels`, **after** the `ZADD`
    (the order item 8 relies on). The handler returns after those writes. The
-   attribute-settings, embedder and full-reindex paths are unchanged (they write index settings or
-   rebuild whole indexes; they are not per-product).
+   attribute-settings, embedder and full-reindex paths stay direct writes (they write index settings
+   or rebuild whole indexes; they are not per-product) — but **under the drain's lease** (review
+   checkpoint 4, W3; owner: fix in 193): `SearchIndexSync.exclusive` takes the lease with its
+   heartbeat, moves a dead pass's in-flight ids back to pending first, runs the reindex, releases
+   and wakes the drain, so no drain pass writes beside a reindex and what was marked meanwhile —
+   an eviction committed during it — drains after it and is the last state written. Lease held:
+   retried each second up to the caller's wait, then `SearchIndexBusy`. The periodic sweep (and its
+   index-settings check) does not wait: skip and retry at the timer's 60 s poll, its existing
+   cadence after a failed sweep; *Reindex products* waits 30 s then answers 503; the CLI waits
+   10 min then exits 1; `searchReindexPort.reindexAll` (catalog's `search_reindex` bulk
+   operation) waits 5 min then fails into the bulk job's BullMQ retry; `attribute.updated.v1`'s
+   settings rewrite waits 2 min then logs (the next sweep writes every setting). Inline mode has no
+   drain: the work runs at once. The embedder attach/detach is not wrapped (it writes no
+   document).
 2. **BullMQ is the clock, the set is the state** — the shape of the platform's command-outbox drain
    (`packages/platform/src/commands/outbox/{drain-worker,wake}.ts`) and of this module's sibling
    `product_visibility_rules/src/backend/workers/website-rule-worker.ts` (fixed job ids,

@@ -121,9 +121,35 @@ export interface SearchIndexSync {
    * membership change, recorded after the ids, for the post-sync announcement.
    */
   mark(productIds: readonly string[], options?: { readonly channelId?: string }): Promise<void>;
+  /**
+   * Run `work` — a full reindex, or a rewrite of index settings — as the index's one writer
+   * (review checkpoint 4, W3): under the drain's lease, with its heartbeat, after moving back to
+   * pending what a dead pass left in flight. No drain pass writes while it runs; what is marked
+   * meanwhile stays pending and drains after it (the drain is woken on release), so the newer
+   * state — an eviction committed during the reindex — is the last one written.
+   *
+   * The lease held by a pass: retried every second for up to `waitMs` (default 0), then
+   * {@link SearchIndexBusy} — the caller decides when to try again. Inline (no queue connection),
+   * there is no drain to exclude and `work` runs at once.
+   */
+  exclusive<T>(reason: string, work: () => Promise<T>, options?: { readonly waitMs?: number }): Promise<T>;
   close(): Promise<void>;
 }
 
+/** The drain held the lease for longer than the caller would wait: nothing was written. */
+export class SearchIndexBusy extends Error {
+  constructor(
+    readonly reason: string,
+    readonly waitedMs: number,
+  ) {
+    super(
+      `${reason}: the search index sync drain holds the index lease` +
+        (waitedMs > 0 ? ` (waited ${waitedMs} ms)` : '') +
+        '; nothing was written, try again shortly',
+    );
+    this.name = 'SearchIndexBusy';
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Marking: queued and inline
@@ -166,11 +192,63 @@ export function createQueuedSearchIndexSync(input: {
   readonly close?: () => Promise<void>;
   readonly now?: () => number;
   readonly log?: ErrorLog;
+  /** The lease heartbeat of {@link SearchIndexSync.exclusive}; the production one unless a test supplies its own. */
+  readonly heartbeat?: (beat: () => void, everyMs: number) => () => void;
+  readonly sleep?: (ms: number) => Promise<void>;
 }): SearchIndexSync {
   const now = input.now ?? Date.now;
   const log = input.log ?? consoleErrorLog;
+  const sleep = input.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const { store } = input;
   return {
     mode: 'queued',
+    async exclusive(reason, work, options) {
+      const token = randomUUID();
+      const started = now();
+      const waitMs = Math.max(0, options?.waitMs ?? 0);
+      while (!(await store.acquireLease(token, SEARCH_INDEX_SYNC_LEASE_TTL_MS))) {
+        const waited = now() - started;
+        if (waited >= waitMs) throw new SearchIndexBusy(reason, waited);
+        await sleep(Math.min(1_000, waitMs - waited));
+      }
+      let lost = false;
+      const stopHeartbeat = (input.heartbeat ?? defaultHeartbeat)(() => {
+        store.extendLease(token, SEARCH_INDEX_SYNC_LEASE_TTL_MS).then(
+          (held) => {
+            if (!held) lost = true;
+          },
+          (error: unknown) => {
+            log.error(
+              { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, reason, error: describeSearchError(error) },
+              'search: could not extend the index lease of a full reindex; the next beat retries',
+            );
+          },
+        );
+      }, SEARCH_INDEX_SYNC_HEARTBEAT_MS);
+      try {
+        // Only a holder has in-flight ids, so any found now belong to a pass that died: they go
+        // back to pending and drain after this work, re-reading what it may have written over.
+        await store.requeueInflight();
+        return await work();
+      } finally {
+        stopHeartbeat();
+        if (lost) {
+          log.error(
+            { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, searchIndexReindexLeaseLost: true, reason },
+            'search: a full reindex lost the index lease while it ran; a drain pass may have written beside it — ' +
+              'products changed during the reindex are corrected when they change again or by the next reindex',
+          );
+        }
+        await store.releaseLease(token).catch((error: unknown) => {
+          log.error(
+            { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, reason, error: describeSearchError(error) },
+            'search: could not release the index lease of a full reindex; it expires on its TTL',
+          );
+        });
+        // What was marked while the reindex ran drains now, not at the next 10 s tick.
+        input.wake?.();
+      }
+    },
     async mark(requested, options) {
       const productIds = keepProductIds(requested, log, 'mark');
       if (productIds.length === 0) return;
@@ -201,6 +279,10 @@ export function createInlineSearchIndexSync(input: {
   const log = input.log ?? consoleErrorLog;
   return {
     mode: 'inline',
+    async exclusive(_reason, work) {
+      // No queue connection: no drain, no lease, nothing to exclude.
+      return work();
+    },
     async mark(productIds) {
       const unique = [...new Set(keepProductIds(productIds, log, 'mark'))];
       for (let i = 0; i < unique.length; i += SEARCH_INDEX_SYNC_BATCH_SIZE) {

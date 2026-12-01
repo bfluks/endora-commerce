@@ -2,6 +2,14 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import type { SearchReindexPort } from '@endora-commerce/contracts';
 import type { SearchEventSubscriber } from './search-event-subscriber.js';
 import type { SearchIndexer } from './search-indexer.js';
+import type { SearchIndexSync } from './search-index-sync.js';
+
+/**
+ * How long `reindexAll` (catalog's `search_reindex` bulk operation) waits for a running index-sync
+ * pass before it throws `SearchIndexBusy`; the bulk operation's job then fails and BullMQ retries
+ * it on its own back-off (3 attempts, exponential from 2 s).
+ */
+export const SEARCH_REINDEX_PORT_WAIT_MS = 5 * 60_000;
 
 /**
  * `searchReindexPort` over the module's one indexer and subscriber (T143a): a full reindex runs
@@ -14,11 +22,19 @@ export function createSearchReindexPort(deps: {
   readonly emFactory: () => EntityManager;
   readonly indexer: Pick<SearchIndexer, 'reindexAllChannels'>;
   readonly subscriber: Pick<SearchEventSubscriber, 'markProducts'>;
+  /** The index-sync lease the full reindex runs under (spec 193, review checkpoint 4, W3). */
+  readonly exclusive: SearchIndexSync['exclusive'];
 }): SearchReindexPort {
   return {
     async reindexAll(): Promise<{ documentCount: number }> {
-      const results = await deps.indexer.reindexAllChannels(deps.emFactory());
-      return { documentCount: results.reduce((sum, r) => sum + r.documentCount, 0) };
+      return deps.exclusive(
+        'search: full reindex (searchReindexPort)',
+        async () => {
+          const results = await deps.indexer.reindexAllChannels(deps.emFactory());
+          return { documentCount: results.reduce((sum, r) => sum + r.documentCount, 0) };
+        },
+        { waitMs: SEARCH_REINDEX_PORT_WAIT_MS },
+      );
     },
     async reindexProducts(productIds: readonly string[]): Promise<void> {
       await deps.subscriber.markProducts(productIds, 'organization.merge');

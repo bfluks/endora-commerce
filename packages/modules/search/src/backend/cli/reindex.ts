@@ -36,12 +36,20 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import type { ModuleCliCommandContext } from '@endora-commerce/contracts';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
 import type { SearchModuleHandle } from '../plugin.js';
+import { SearchIndexBusy, type SearchIndexSync } from '../services/search-index-sync.js';
 
 /** This module's own handle, plus the EntityManager factory every root supplies. */
 interface SearchReindexCradle {
   readonly searchHandle: SearchModuleHandle;
   readonly emFactory: () => EntityManager;
+  readonly searchIndexSync: SearchIndexSync;
 }
+
+/**
+ * How long the CLI waits for a running index-sync pass (spec 193, review checkpoint 4, W3): an
+ * operator's command, so it waits rather than refusing at once; past it, it exits non-zero.
+ */
+const CLI_WAIT_MS = 10 * 60_000;
 
 export async function reindex({
   ctx,
@@ -61,8 +69,24 @@ export async function reindex({
   // `reindexAllChannels` rather than `searchReindexPort.reindexAll` because the
   // per-channel breakdown below is what an operator runs this for, and the port
   // returns one total. Both run over the same indexer.
+  //
+  // Spec 193 (review checkpoint 4, W3) — under the index-sync drain's lease, as every full
+  // reindex is, so no drain pass writes beside it; `searchIndexSync` is this module's own name.
   const cradle = ctx.cradle<SearchReindexCradle>();
-  const results = await cradle.searchHandle.indexer.reindexAllChannels(cradle.emFactory());
+  let results: Awaited<ReturnType<SearchModuleHandle['indexer']['reindexAllChannels']>>;
+  try {
+    results = await cradle.searchIndexSync.exclusive(
+      'search: full reindex (CLI)',
+      () => cradle.searchHandle.indexer.reindexAllChannels(cradle.emFactory()),
+      { waitMs: CLI_WAIT_MS },
+    );
+  } catch (err) {
+    if (!(err instanceof SearchIndexBusy)) throw err;
+    out('');
+    out(`Search reindex not run: ${err.message}`);
+    out('');
+    return 1;
+  }
 
   out('');
   out('=== Search reindex complete ===');
