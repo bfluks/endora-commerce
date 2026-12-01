@@ -336,6 +336,8 @@ up.
   database: one would drain — or clear — the other's set.
 - **Standalone Redis 6.2 or later.** The store uses multi-key Lua scripts and `ZADD … LT`; Redis
   Cluster is not supported.
+- **Protect the Redis instance with auth and a private network.** The queue and the poison set are
+  trusted input: anyone with write access can enqueue or poison product ids.
 
 ### What to watch {#index-sync-logs}
 

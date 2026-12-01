@@ -315,6 +315,9 @@ ono nadążać.
   Redis: jedno opróżniałoby — albo czyściło — zbiór drugiego.
 - **Samodzielny Redis 6.2 lub nowszy.** Magazyn używa skryptów Lua na wielu kluczach i `ZADD … LT`;
   Redis Cluster nie jest obsługiwany.
+- **Chroń instancję Redis uwierzytelnianiem i siecią prywatną.** Kolejka i zbiór zatrutych produktów
+  są wejściem zaufanym: każdy, kto ma do nich prawo zapisu, może dodać do kolejki albo zatruć
+  identyfikatory produktów.
 
 ### Co obserwować {#index-sync-logs}
 
