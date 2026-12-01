@@ -19,9 +19,10 @@ Prerequisites: a worktree set up with `scripts/setup-worktree.sh`, `pnpm run bui
   process for a minute; `storefront/lib/channel/channel-identity.ts`). A proxy in front of the
   storefront that stamps `x-sales-channel: x` does the same. The admin keeps using `localhost`.
 
-Two currencies used by the walk (call them A and B; a fresh setup has about 50 active currencies,
-any two will do), a storefront channel X. Roles: *rep-domestic*, *rep-export*, *manager*, *rep-unrestricted* (each
-holding `rfqs:handle`), *catalog-clerk* (no `rfqs:handle`), and *ops-admin* holding `*`.
+Two currencies used by the walk, A and B (a fresh setup has about 50 active currencies; A is the
+base book's currency, step 3 of US2), a storefront channel X. Roles: *rep-domestic*, *rep-export*,
+*manager*, *rep-unrestricted* (each holding `rfqs:handle`), *catalog-clerk* (no `rfqs:handle`), and
+*ops-admin* holding `*`.
 
 Step numbers below are this walk's own; each step ends with the spec's acceptance scenarios
 (`US1-n`, `US2-n`, `US4-n` in spec.md) or FRs it exercises.
