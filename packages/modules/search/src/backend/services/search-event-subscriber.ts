@@ -112,10 +112,22 @@ export interface SearchEventSubscriberDeps {
    */
   credentials?: CredentialResolvePort;
   /**
-   * Logger hook for failures. Defaults to console.warn so production logs
-   * still surface them; tests pass a vi.fn() to assert.
+   * Logger hook for failures. Defaults to one JSON line on the console so
+   * production logs still surface them; tests pass a vi.fn() to assert.
+   * `context` is set when what failed is a **mark** — the index update for
+   * those ids is lost until they change again or a full reindex runs.
    */
-  onError?: (err: unknown, eventName: string) => void;
+  onError?: (err: unknown, eventName: string, context?: SearchMarkFailure) => void;
+}
+
+/**
+ * A mark that failed (Redis down, review checkpoint 4): an alertable flag, the ids the index will
+ * not hear about, and the membership change's channel when there was one.
+ */
+export interface SearchMarkFailure {
+  readonly searchIndexMarkFailed: true;
+  readonly productIds: readonly string[];
+  readonly channelId?: string;
 }
 
 const booleanSchema = z.boolean();
@@ -145,10 +157,20 @@ export class SearchEventSubscriber {
    */
   async markProducts(productIds: readonly string[], reason: string): Promise<void> {
     if (productIds.length === 0) return;
+    await this.mark(productIds, reason);
+  }
+
+  /** One mark; a failure is reported as a failed mark, with the ids it lost. */
+  private async mark(productIds: readonly string[], eventName: string, channelId?: string): Promise<void> {
     try {
-      await this.indexSync.mark(productIds);
+      if (channelId !== undefined) await this.indexSync.mark(productIds, { channelId });
+      else await this.indexSync.mark(productIds);
     } catch (err) {
-      this.log(err, reason);
+      this.log(err, eventName, {
+        searchIndexMarkFailed: true,
+        productIds: [...productIds],
+        ...(channelId !== undefined ? { channelId } : {}),
+      });
     }
   }
 
@@ -175,11 +197,7 @@ export class SearchEventSubscriber {
     op: 'add' | 'remove';
   }): Promise<void> {
     if (payload.entityType !== 'product') return;
-    try {
-      await this.indexSync.mark([payload.entityId], { channelId: payload.channelId });
-    } catch (err) {
-      this.log(err, 'sales_channels.membership_changed');
-    }
+    await this.mark([payload.entityId], 'sales_channels.membership_changed', payload.channelId);
   }
 
   /**
@@ -196,12 +214,14 @@ export class SearchEventSubscriber {
    * products are marked.
    */
   async onCategoryUpdated(categoryId: string): Promise<void> {
+    let productIds: string[];
     try {
-      const productIds = await this.deps.indexer.categorySubtreeProductIds(categoryId);
-      if (productIds.length > 0) await this.indexSync.mark(productIds);
+      productIds = await this.deps.indexer.categorySubtreeProductIds(categoryId);
     } catch (err) {
       this.log(err, 'category.updated.v1');
+      return;
     }
+    if (productIds.length > 0) await this.mark(productIds, 'category.updated.v1');
   }
 
   /** `attribute.updated.v1`. */
@@ -278,8 +298,26 @@ export class SearchEventSubscriber {
  * The whole error, not `err.message` alone (spec 193, R-22 item 7): name,
  * message, stack, Meilisearch's task error with the index and the task, the
  * HTTP response and the cause — see `search-error-detail.ts`.
+ *
+ * A failed **mark** is an `error` line carrying `searchIndexMarkFailed: true`
+ * (stable, for an alert), the event, the product ids and the channel: those
+ * index updates are lost until the products change again or a full reindex
+ * runs (review checkpoint 4). Any other handler failure stays a `warn`.
  */
-function defaultLogger(err: unknown, eventName: string): void {
+function defaultLogger(err: unknown, eventName: string, context?: SearchMarkFailure): void {
+  if (context !== undefined) {
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        module: 'search',
+        msg: 'search: could not mark products for the index; their index update is lost until they change again or a full reindex runs',
+        eventName,
+        ...context,
+        error: describeSearchError(err),
+      }),
+    );
+    return;
+  }
   console.warn(
     JSON.stringify({
       level: 'warn',

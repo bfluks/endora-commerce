@@ -102,6 +102,30 @@ describe('SearchEventSubscriber — every per-product handler marks', () => {
     ).resolves.toBeUndefined();
     expect(h.onError).toHaveBeenCalledTimes(1);
     expect(h.onError.mock.calls[0]![1]).toBe('sales_channels.membership_changed');
+    expect(h.onError.mock.calls[0]![2]).toEqual({ searchIndexMarkFailed: true, productIds: ['product-1'], channelId: 'chan-1' });
+  });
+
+  it.each([
+    ['product.updated.v1', (h: ReturnType<typeof harness>) => h.subscriber.onProductUpserted('product-1', 'product.updated.v1'), ['product-1']],
+    ['product.deleted.v1', (h: ReturnType<typeof harness>) => h.subscriber.onProductRemoved('product-1', 'product.deleted.v1'), ['product-1']],
+    ['category.updated.v1', (h: ReturnType<typeof harness>) => h.subscriber.onCategoryUpdated('cat-1'), ['p-1', 'p-2', 'p-3']],
+    ['organization.merge', (h: ReturnType<typeof harness>) => h.subscriber.markProducts(['p-9'], 'organization.merge'), ['p-9']],
+  ] as const)('a failed mark of %s is reported as one, with the ids it lost', async (eventName, run, productIds) => {
+    const h = harness(async () => {
+      throw new Error('Connection is closed.');
+    });
+    await run(h);
+    expect(h.onError.mock.calls).toHaveLength(1);
+    expect(h.onError.mock.calls[0]![1]).toBe(eventName);
+    expect(h.onError.mock.calls[0]![2]).toEqual({ searchIndexMarkFailed: true, productIds });
+  });
+
+  it('a failed subtree read is not reported as a failed mark', async () => {
+    const h = harness();
+    h.categorySubtreeProductIds.mockRejectedValueOnce(new Error('catalog read failed'));
+    await h.subscriber.onCategoryUpdated('cat-1');
+    expect(h.onError.mock.calls).toHaveLength(1);
+    expect(h.onError.mock.calls[0]![2]).toBeUndefined();
   });
 
   it('without an index sync of its own, writes at once through syncProducts (a test wiring its own subscriber)', async () => {
@@ -118,8 +142,39 @@ describe('SearchEventSubscriber — every per-product handler marks', () => {
 });
 
 describe('SearchEventSubscriber — the default logger keeps the whole error', () => {
-  it('logs name, message, stack, the Meilisearch error and the cause — not err.message alone', async () => {
+  it('a failed mark (Redis down) is logged at error with the alertable searchIndexMarkFailed, the event, the ids and the whole error', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const redisDown = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:6379'), { code: 'ECONNREFUSED', errno: -111, syscall: 'connect', address: '127.0.0.1', port: 6379 });
+    const subscriber = new SearchEventSubscriber({
+      emFactory: () => ({}) as EntityManager,
+      indexer: {} as SearchIndexer,
+      indexSync: {
+        mark: async () => {
+          throw redisDown;
+        },
+      },
+    });
+
+    await subscriber.onSalesChannelMembershipChanged({ channelId: 'chan-1', entityType: 'product', entityId: 'product-1', op: 'remove' });
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledTimes(1);
+    const line = JSON.parse(error.mock.calls[0]![0] as string) as Record<string, unknown>;
+    expect(line).toMatchObject({
+      level: 'error',
+      module: 'search',
+      searchIndexMarkFailed: true,
+      eventName: 'sales_channels.membership_changed',
+      productIds: ['product-1'],
+      channelId: 'chan-1',
+      error: { name: 'Error', message: 'connect ECONNREFUSED 127.0.0.1:6379', code: 'ECONNREFUSED', syscall: 'connect', port: 6379 },
+    });
+    expect((line['error'] as { stack: string }).stack).toContain('ECONNREFUSED');
+  });
+
+  it('logs name, message, stack, the Meilisearch error and the cause — not err.message alone', async () => {
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const failure = new SearchIndexTaskFailed({
       taskUid: 7,
       what: '1-document upsert into products_default',
@@ -149,7 +204,7 @@ describe('SearchEventSubscriber — the default logger keeps the whole error', (
 
     expect(warn).toHaveBeenCalledTimes(1);
     const line = JSON.parse(warn.mock.calls[0]![0] as string) as Record<string, unknown>;
-    expect(line).toMatchObject({ level: 'warn', module: 'search', eventName: 'product.updated.v1' });
+    expect(line).toMatchObject({ level: 'error', module: 'search', eventName: 'product.updated.v1', searchIndexMarkFailed: true });
     expect(line['error']).toMatchObject({
       name: 'SearchIndexTaskFailed',
       message: failure.message,
