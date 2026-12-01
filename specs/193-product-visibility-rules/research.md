@@ -898,9 +898,11 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    - **The engine's fault** (review checkpoint 4, W1 / W2 — classified by `isDeterministic` in
      `search-index-sync.ts`; unknown means engine): an unreachable host, a request or task wait that
      expired (`SearchIndexTaskStillRunning`), a task or HTTP error whose Meilisearch `type` is
-     `internal`, `system` (e.g. no space left on device) or `auth`, an HTTP 5xx or 401 / 403 / 404 /
-     408 / 429, any `invalid_request` that is not about a document (a setting, an index), a failed
-     Postgres read: the batch's ids are moved from in-flight back to pending with their original
+     `internal`, `system` (e.g. no space left on device) or `auth`, an HTTP 5xx, an HTTP 4xx whose
+     Meilisearch code is not document-level (`invalid_index_uid`, `missing_payload`,
+     `invalid_content_type`, `bad_request`, …) or that carries no Meilisearch body at all (a
+     proxy's 402 / 409) unless it is a 413, any `invalid_request` that is not about a document (a
+     setting, an index), a failed Postgres read: the batch's ids are moved from in-flight back to pending with their original
      scores (`ZADD … LT`), a back-off key (`search:index_sync:retry_at`, 2 s doubling to 60 s,
      cleared on the next success) makes the following ticks wait, the pass ends. Nothing is lost;
      the set's oldest score shows the lag. The back-off records the batch's **head** (its oldest
@@ -911,8 +913,8 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
      (`missing_document_id`, `invalid_document_id`, `invalid_document_fields`,
      `invalid_document_geo_field`, `invalid_document_vectors_field`,
      `document_fields_limit_reached`, `payload_too_large`, `malformed_payload` — the
-     `meilisearch@0.57` code list), any other HTTP 4xx refusal (413 `payload_too_large` included),
-     or a document the code could not build (`SearchDocumentBuildFailed`): the batch is bisected and
+     `meilisearch@0.57` code list) — over a task or an HTTP refusal —, any HTTP 413, or a document
+     the code could not build (`SearchDocumentBuildFailed`): the batch is bisected and
      retried down to single products; a single product that still fails is **quarantined** — moved
      to the sorted set `search:index_sync:poison` (score = when), logged at `error` with
      `searchIndexPoisoned: true`, the full error and the batch's ids — and **not** re-marked (a
@@ -1010,7 +1012,7 @@ classification, for durability the in-process event cannot give anyway.
   re-synced by the next; put-back keeps the oldest score; back-off honoured; lease excludes a second
   pass, the heartbeat keeps it through a batch longer than its TTL, release by token; in-flight ids of
   a dead pass re-queued by the next holder; bisect only for a deterministic failure (document-level
-  code, HTTP 4xx other than 401/403/404/408/429, a document build error) and quarantine the one poison
+  code from a task or an HTTP refusal, any HTTP 413, a document build error) and quarantine the one poison
   document with its full Meilisearch error, the backstop backs off instead, any other
   `invalid_request`, an `internal` / `system` / `auth` failure or a 5xx puts the batch back, the
   fifth failure of one head is logged as stuck;

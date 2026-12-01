@@ -616,21 +616,21 @@ const DOCUMENT_LEVEL_CODES: ReadonlySet<string> = new Set([
 /** Meilisearch's error types that are the engine's own state, never a document's. */
 const ENGINE_TYPES: ReadonlySet<string> = new Set(['internal', 'system', 'auth']);
 
-/** HTTP refusals that say nothing about what was sent: credentials, a missing index, time, load. */
-const ENGINE_HTTP_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 408, 429]);
 
 /**
  * Whether a failure is **deterministic for the documents of this batch** (bisect: the same
  * products fail the same way again) or the **engine's** (put the batch back and back off: it
  * passes once the engine recovers). Review checkpoint 4, W1 / W2:
  *
- *  - deterministic — a task refused with a {@link DOCUMENT_LEVEL_CODES} code; an HTTP 4xx refusal
- *    other than {@link ENGINE_HTTP_STATUSES} (413 `payload_too_large` included) whose body's type is
- *    not an engine type; a document the code could not build (`SearchDocumentBuildFailed`); a batch
- *    of several failed tasks that are all deterministic;
+ *  - deterministic — a task or an HTTP refusal whose Meilisearch code is one of
+ *    {@link DOCUMENT_LEVEL_CODES}; an HTTP 413 (the batch is too large, whoever said so); a document
+ *    the code could not build (`SearchDocumentBuildFailed`); a batch of several failed tasks that
+ *    are all deterministic;
  *  - the engine — everything else: an unreachable host, a request or task wait that expired
  *    (`SearchIndexTaskStillRunning`), an `internal` / `system` / `auth` error, a 5xx, any
- *    `invalid_request` that is not about a document, a failed Postgres read.
+ *    `invalid_request` or HTTP 4xx whose code is not about a document (`invalid_index_uid`,
+ *    `missing_payload`, `invalid_content_type`, `bad_request`, …), an HTTP refusal with no
+ *    Meilisearch body other than 413 (a proxy's 402 or 409), a failed Postgres read.
  *
  * Unknown means engine, so an unforeseen failure can only hold the queue back, never discard
  * products as poison. Matched by `name`, never by class.
@@ -649,9 +649,10 @@ function isDeterministic(error: unknown): boolean {
   if (error.name === 'MeilisearchApiError') {
     const body = error.cause as { type?: unknown; code?: unknown } | undefined;
     if (typeof body?.type === 'string' && ENGINE_TYPES.has(body.type)) return false;
-    if (typeof body?.code === 'string' && DOCUMENT_LEVEL_CODES.has(body.code)) return true;
-    const status = (error as { response?: { status?: unknown } }).response?.status;
-    return typeof status === 'number' && status >= 400 && status < 500 && !ENGINE_HTTP_STATUSES.has(status);
+    // "Too large" says something about what was sent, whoever answered it.
+    if ((error as { response?: { status?: unknown } }).response?.status === 413) return true;
+    // Otherwise only a document-level code; a body with any other code, or none, is not about a document.
+    return typeof body?.code === 'string' && DOCUMENT_LEVEL_CODES.has(body.code);
   }
   return false;
 }

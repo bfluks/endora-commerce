@@ -233,6 +233,13 @@ const httpRefusal = (status: number, body: { code: string; type: string }) =>
     response: { status, statusText: 'x', url: 'http://meili:7700/indexes/products_default/documents' },
   });
 
+/** An HTTP refusal with no Meilisearch body — a proxy in front of the engine answered. */
+const proxyRefusal = (status: number) =>
+  Object.assign(new Error(`${status}: proxy`), {
+    name: 'MeilisearchApiError',
+    response: { status, statusText: 'x', url: 'http://meili:7700/indexes/products_default/documents' },
+  });
+
 const engineFault = (type: 'internal' | 'system' | 'auth') =>
   new SearchIndexTaskFailed({
     taskUid: 42,
@@ -626,6 +633,13 @@ describe('runSearchIndexSyncPass — failures', () => {
     ['HTTP 429', () => httpRefusal(429, { code: 'too_many_requests', type: 'system' })],
     ['HTTP 500', () => httpRefusal(500, { code: 'internal', type: 'internal' })],
     ['HTTP 503', () => httpRefusal(503, { code: 'unavailable', type: 'system' })],
+    ['HTTP 400 invalid_index_uid', () => httpRefusal(400, { code: 'invalid_index_uid', type: 'invalid_request' })],
+    ['HTTP 400 missing_payload', () => httpRefusal(400, { code: 'missing_payload', type: 'invalid_request' })],
+    ['HTTP 415 invalid_content_type', () => httpRefusal(415, { code: 'invalid_content_type', type: 'invalid_request' })],
+    ['HTTP 400 bad_request', () => httpRefusal(400, { code: 'bad_request', type: 'invalid_request' })],
+    ['HTTP 402 from a proxy, no body', () => proxyRefusal(402)],
+    ['HTTP 409 from a proxy, no body', () => proxyRefusal(409)],
+    ['HTTP 400 with no body', () => proxyRefusal(400)],
     ['a Postgres read that failed', () => Object.assign(new Error('Connection terminated unexpectedly'), { code: '57P01' })],
   ])('%s is an engine fault: the batch goes back and nothing is bisected or quarantined', async (_label, fault) => {
     const h = harness({
@@ -644,6 +658,7 @@ describe('runSearchIndexSyncPass — failures', () => {
   it.each([
     ['HTTP 413 payload_too_large', () => httpRefusal(413, { code: 'payload_too_large', type: 'invalid_request' })],
     ['HTTP 400 malformed_payload', () => httpRefusal(400, { code: 'malformed_payload', type: 'invalid_request' })],
+    ['HTTP 413 with no body (a proxy limit)', () => proxyRefusal(413)],
     ['a thrown document build error', () => new SearchDocumentBuildFailed({ productId: POISON, channelId: CH_1, cause: new TypeError("Cannot read properties of undefined (reading 'pl-PL')") })],
   ])('%s is deterministic: bisected down to the one product, which is quarantined', async (_label, fault) => {
     const h = harness({
