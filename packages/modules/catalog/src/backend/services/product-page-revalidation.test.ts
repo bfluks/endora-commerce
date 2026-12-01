@@ -501,6 +501,55 @@ describe('listing reads after the search index caught up (search.index.products_
     });
   });
 
+  it('an announcement made while a batch is in flight is sent once that batch settles', async () => {
+    let release: () => void = () => undefined;
+    const revalidate = vi.fn(
+      (_tags: string[]) =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const revalidation = new ProductPageRevalidation({
+      revalidator: { enabled: true, revalidate },
+      keysOf: async () => [],
+      governedChannelIds: async () => new Set([GOVERNED]),
+    });
+    revalidation.membershipChanged(P1, GOVERNED);
+    await vi.advanceTimersByTimeAsync(REVALIDATION_DEBOUNCE_MS * 10);
+    expect(revalidate).toHaveBeenCalledTimes(1);
+    revalidation.indexSynced([GOVERNED]);
+    await vi.advanceTimersByTimeAsync(REVALIDATION_DEBOUNCE_MS * 10);
+    // Still one: the catch-up waits in the pending batch behind the hung call.
+    expect(revalidate).toHaveBeenCalledTimes(1);
+    release();
+    await vi.advanceTimersByTimeAsync(REVALIDATION_DEBOUNCE_MS * 10);
+    expect(revalidate).toHaveBeenCalledTimes(2);
+    expect(revalidate.mock.calls[1]?.[0]).toEqual([LISTINGS]);
+    release();
+    await revalidation.idle();
+  });
+
+  it('a membership batch joined by an unparsable announcement asks once about every channel', async () => {
+    const { revalidation, revalidate, governedChannelIds, handler } = syncedRig(async () => new Set([GOVERNED]));
+    revalidation.membershipChanged(P1, OPEN);
+    handler({ channelIds: 'everything' });
+    revalidation.membershipChanged(P2, OPEN);
+    await settle(revalidation);
+    expect(governedChannelIds).toHaveBeenCalledTimes(1);
+    expect(tagsOf(revalidate)).toEqual([LISTINGS, tag(P1), tag(P2)].sort());
+  });
+
+  it('membership changes past the channel cap count as every channel and still drop each product', async () => {
+    const { revalidation, revalidate } = syncedRig(async () => new Set([GOVERNED]));
+    const products = Array.from({ length: REVALIDATION_MAX_CHANNELS + 1 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+    // None of the named channels is governed; past the cap the batch no longer knows which it named.
+    products.forEach((product, i) => revalidation.membershipChanged(product, `00000000-0000-4000-9000-${String(i).padStart(12, '0')}`));
+    await settle(revalidation);
+    const tags = tagsOf(revalidate);
+    expect(tags.filter((t) => t === LISTINGS)).toHaveLength(1);
+    expect(tags).toHaveLength(products.length + 1);
+  });
+
   /** QA (spec 193, review checkpoint 5) — edge cases of the announcement. */
   describe('edge cases', () => {
     it('an empty channel list on the direct call schedules and drops nothing', async () => {
