@@ -212,7 +212,7 @@ describe('searchReindexPort', () => {
       subscriber: {} as SearchEventSubscriber,
       exclusive: async (reason, work, options) => {
         const before = reindexAllChannels.mock.calls.length;
-        const value = await work();
+        const value = await work({ isLeaseLost: () => false });
         leases.push({ reason, waitMs: options?.waitMs, reindexedInside: reindexAllChannels.mock.calls.length > before });
         return value;
       },
@@ -247,7 +247,7 @@ describe('SearchReindexWorker — the admin button and the sweep', () => {
       indexer: { reindexAllChannels } as unknown as SearchIndexer,
       exclusive: async (_reason, work, options) => {
         waits.push(options?.waitMs);
-        return work();
+        return work({ isLeaseLost: () => false });
       },
     });
     expect(await worker.reindex()).toEqual({ channelsReindexed: 1, documentCount: 3 });

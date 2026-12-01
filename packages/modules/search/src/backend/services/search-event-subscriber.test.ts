@@ -153,7 +153,7 @@ describe('SearchEventSubscriber — attribute.updated.v1 (spec 193, review check
         mark: vi.fn(),
         exclusive: async (reason, work, options) => {
           leases.push({ reason, waitMs: options?.waitMs });
-          return work();
+          return work({ isLeaseLost: () => false });
         },
       },
       onError: vi.fn(),

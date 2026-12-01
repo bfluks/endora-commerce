@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
 import { isUuidShape, type SearchIndexProductsSyncedEvent } from '@endora-commerce/contracts';
 import { effectiveState, enterSystemScope, rethrowIfModuleDisabled, type PlatformLogger } from '@endora-commerce/platform/kernel';
-import { SYNC_BATCH_SIZE, type SearchIndexWriteGuard } from './search-indexer.js';
+import { SYNC_BATCH_SIZE, SearchIndexLeaseLost, type SearchIndexWriteGuard } from './search-indexer.js';
 import { describeSearchError, searchErrorFields } from './search-error-detail.js';
 
 /**
@@ -138,7 +138,11 @@ export interface SearchIndexSync {
    * {@link SearchIndexBusy} — the caller decides when to try again. Inline (no queue connection),
    * there is no drain to exclude and `work` runs at once.
    */
-  exclusive<T>(reason: string, work: () => Promise<T>, options?: { readonly waitMs?: number }): Promise<T>;
+  exclusive<T>(
+    reason: string,
+    work: (guard: SearchIndexWriteGuard) => Promise<T>,
+    options?: { readonly waitMs?: number },
+  ): Promise<T>;
   close(): Promise<void>;
 }
 
@@ -218,10 +222,18 @@ export function createQueuedSearchIndexSync(input: {
         await sleep(Math.min(1_000, waitMs - waited));
       }
       let lost = false;
+      // As the drain pass (re-review W4): a beat skipped or failed confirms nothing, so the lease
+      // is no longer trusted once the TTL less one beat has passed since the last confirmed extend.
+      let confirmedAt = now();
+      const guard: SearchIndexWriteGuard = {
+        isLeaseLost: () => lost || now() - confirmedAt >= SEARCH_INDEX_SYNC_LEASE_TRUST_MS,
+      };
       const stopHeartbeat = (input.heartbeat ?? defaultHeartbeat)(() => {
+        const sentAt = now();
         store.extendLease(token, SEARCH_INDEX_SYNC_LEASE_TTL_MS).then(
           (held) => {
             if (!held) lost = true;
+            else confirmedAt = Math.max(confirmedAt, sentAt);
           },
           (error: unknown) => {
             log.error(
@@ -235,16 +247,21 @@ export function createQueuedSearchIndexSync(input: {
         // Only a holder has in-flight ids, so any found now belong to a pass that died: they go
         // back to pending and drain after this work, re-reading what it may have written over.
         await store.requeueInflight();
-        return await work();
-      } finally {
-        stopHeartbeat();
-        if (lost) {
+        const value = await work(guard);
+        // The reindex writes in place: one that ran past its lease may have written beside a
+        // drain pass, so its result is not trusted — the caller sees a failure and runs it again.
+        if (guard.isLeaseLost()) throw new SearchIndexLeaseLost();
+        return value;
+      } catch (error) {
+        if (error instanceof Error && error.name === 'SearchIndexLeaseLost') {
           log.error(
-            { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, searchIndexReindexLeaseLost: true, reason },
-            'search: a full reindex lost the index lease while it ran; a drain pass may have written beside it — ' +
-              'products changed during the reindex are corrected when they change again or by the next reindex',
+            { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, searchIndexReindexLeaseLost: true, reason, error: describeSearchError(error) },
+            'search: a full reindex lost the index lease while it ran; it stopped writing and failed — run it again',
           );
         }
+        throw error;
+      } finally {
+        stopHeartbeat();
         await store.releaseLease(token).catch((error: unknown) => {
           log.error(
             { module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, reason, error: describeSearchError(error) },
@@ -287,7 +304,7 @@ export function createInlineSearchIndexSync(input: {
     mode: 'inline',
     async exclusive(_reason, work) {
       // No queue connection: no drain, no lease, nothing to exclude.
-      return work();
+      return work({ isLeaseLost: () => false });
     },
     async mark(productIds) {
       const unique = [...new Set(keepProductIds(productIds, log, 'mark'))];

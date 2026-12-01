@@ -341,7 +341,7 @@ export class SearchDocumentBuildFailed extends Error {
  */
 export class SearchIndexLeaseLost extends Error {
   constructor() {
-    super('the index-sync lease was lost while the batch was being written; nothing more was enqueued');
+    super('the index-sync lease was lost while the index was being written; nothing more was enqueued');
     this.name = 'SearchIndexLeaseLost';
   }
 }
@@ -349,6 +349,10 @@ export class SearchIndexLeaseLost extends Error {
 /** What a writer asks before each enqueue: whether the drain still holds its lease. */
 export interface SearchIndexWriteGuard {
   isLeaseLost(): boolean;
+}
+
+function assertLeaseHeld(guard: SearchIndexWriteGuard | undefined): void {
+  if (guard?.isLeaseLost()) throw new SearchIndexLeaseLost();
 }
 
 /** Meilisearch's `error` object of a settled task, as the engine sent it. */
@@ -487,7 +491,12 @@ export class SearchIndexer {
    * sortable settings, then push every product visible in that channel.
    * Returns counts so callers can log a summary.
    */
-  async reindexChannel(em: EntityManager, channel: SalesChannel, run: IndexingRun = newIndexingRun()): Promise<{
+  async reindexChannel(
+    em: EntityManager,
+    channel: SalesChannel,
+    run: IndexingRun = newIndexingRun(),
+    guard?: SearchIndexWriteGuard,
+  ): Promise<{
     indexUid: string;
     documentCount: number;
     searchableAttributes: string[];
@@ -535,6 +544,9 @@ export class SearchIndexer {
     // search. The offline reindex contract is "the index after this call
     // exactly mirrors Postgres for this channel". Event-driven incremental
     // reindex is a separate code path that can upsert without wiping.
+    // In place, not an index swap: the wipe and the push land on the live index, so once the
+    // index-sync lease is lost (spec 193, re-review W4) nothing more may be written.
+    assertLeaseHeld(guard);
     const wipeTask = await index.deleteAllDocuments();
     // O(the corpus being dropped). A wait that expires here is the worst of the
     // twelve: the documents are already gone and the push below never runs, so
@@ -552,6 +564,7 @@ export class SearchIndexer {
     // degraded to Postgres.
     const { searchable, filterable } = await this.attributeSettings();
     const sortable = sortableAttributesFor(languages);
+    assertLeaseHeld(guard);
     const settingsTasks = await Promise.all([
       index.updateSearchableAttributes(searchable),
       index.updateFilterableAttributes(filterable),
@@ -565,6 +578,7 @@ export class SearchIndexer {
     }
 
     if (documents.length > 0) {
+      assertLeaseHeld(guard);
       const task = await index.addDocuments(documents, { primaryKey: 'id' });
       // Wait for the task to settle so the documents are queryable when
       // this method returns. Production callers (event-driven reindex)
@@ -746,7 +760,7 @@ export class SearchIndexer {
    * reindex — the documents already carry the field. `createdAt` does not: a
    * field that was never written has to be reindexed in.
    */
-  async refreshAttributeSettings(em: EntityManager): Promise<string[]> {
+  async refreshAttributeSettings(em: EntityManager, guard?: SearchIndexWriteGuard): Promise<string[]> {
     const channels = await em.find(SalesChannel, {});
     // Feature 174 — the searchable set is fixed (`texts`, `sku`, `attributes`); which attribute
     // a query searches is the query's `attributesToSearchOn`, so a flipped `isSearchable` on a
@@ -756,6 +770,7 @@ export class SearchIndexer {
     for (const channel of channels) {
       const indexUid = indexUidFor(channel);
       const index = await this.ensureIndex(indexUid);
+      assertLeaseHeld(guard);
       const searchableTask = await index.updateSearchableAttributes(searchable);
       const filterableTask = await index.updateFilterableAttributes(filterable);
       const sortableTask = await index.updateSortableAttributes(sortableAttributesFor(indexLanguagesOf(channel)));
@@ -786,7 +801,7 @@ export class SearchIndexer {
    * reindex the release note asks for. A channel with no index yet is left to
    * its first reindex, which writes every setting.
    */
-  async ensureQuerySettings(em: EntityManager): Promise<string[]> {
+  async ensureQuerySettings(em: EntityManager, guard?: SearchIndexWriteGuard): Promise<string[]> {
     const channels = await em.find(SalesChannel, {});
     const wanted = await this.attributeSettings();
     const run = newIndexingRun();
@@ -813,11 +828,12 @@ export class SearchIndexer {
       // Feature 174 (`contracts/search-index.md` §2) — a pre-174 index has no `texts` in its
       // documents: reindex the channel, which writes every setting with the documents.
       if (pending.reindex) {
-        await this.reindexChannel(em, channel, run);
+        await this.reindexChannel(em, channel, run, guard);
         touched.push(channel.code);
         continue;
       }
       if (pending.filterable) {
+        assertLeaseHeld(guard);
         const task = await index.updateFilterableAttributes(pending.filterable);
         await this.awaitTask(task, `filterable attributes for ${indexUid}`);
         touched.push(channel.code);
@@ -826,7 +842,7 @@ export class SearchIndexer {
     return touched;
   }
 
-  async reindexAllChannels(em: EntityManager): Promise<
+  async reindexAllChannels(em: EntityManager, guard?: SearchIndexWriteGuard): Promise<
     Array<{ channelCode: string; indexUid: string; documentCount: number }>
   > {
     const channels = await em.find(SalesChannel, {});
@@ -834,7 +850,7 @@ export class SearchIndexer {
     // One run for every channel: the option labels are read once, not per channel per language.
     const run = newIndexingRun();
     for (const channel of channels) {
-      const summary = await this.reindexChannel(em, channel, run);
+      const summary = await this.reindexChannel(em, channel, run, guard);
       results.push({
         channelCode: channel.code,
         indexUid: summary.indexUid,

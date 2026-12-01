@@ -77,14 +77,15 @@ export async function reindex({
   try {
     results = await cradle.searchIndexSync.exclusive(
       'search: full reindex (CLI)',
-      () => cradle.searchHandle.indexer.reindexAllChannels(cradle.emFactory()),
+      (guard) => cradle.searchHandle.indexer.reindexAllChannels(cradle.emFactory(), guard),
       { waitMs: CLI_WAIT_MS },
     );
   } catch (err) {
     rethrowIfModuleDisabled(err);
-    if (!(err instanceof SearchIndexBusy)) throw err;
+    const leaseLost = err instanceof Error && err.name === 'SearchIndexLeaseLost';
+    if (!(err instanceof SearchIndexBusy) && !leaseLost) throw err;
     out('');
-    out(`Search reindex not run: ${err.message}`);
+    out(leaseLost ? `Search reindex failed: ${(err as Error).message} — run it again.` : `Search reindex not run: ${(err as Error).message}`);
     out('');
     return 1;
   }

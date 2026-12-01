@@ -30,8 +30,8 @@ export function createSearchReindexPort(deps: {
     async reindexAll(): Promise<{ documentCount: number }> {
       return deps.exclusive(
         'search: full reindex (searchReindexPort)',
-        async () => {
-          const results = await deps.indexer.reindexAllChannels(deps.emFactory());
+        async (guard) => {
+          const results = await deps.indexer.reindexAllChannels(deps.emFactory(), guard);
           return { documentCount: results.reduce((sum, r) => sum + r.documentCount, 0) };
         },
         { waitMs: SEARCH_REINDEX_PORT_WAIT_MS },

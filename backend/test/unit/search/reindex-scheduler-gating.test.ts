@@ -10,6 +10,7 @@ import { registryCache } from '../../../src/kernel/lifecycle/registry-cache.js';
 import { REGISTERED_MANIFESTS } from '../../../src/lifecycle/registered-manifests.js';
 import { searchModule, type SearchModuleOptions } from '../../../../packages/modules/search/src/backend/plugin.js';
 import { SearchIndexBusy } from '../../../../packages/modules/search/src/backend/services/search-index-sync.js';
+import { SearchIndexLeaseLost } from '../../../../packages/modules/search/src/backend/services/search-indexer.js';
 
 /**
  * Issue #126 — the reindex scheduler is an entry point, so it decides presence.
@@ -99,6 +100,21 @@ describe('search reindex scheduler is gated on effective presence', () => {
     await runLastTick(scheduled);
     expect(reindex).toHaveBeenCalledTimes(2);
     expect(scheduled[scheduled.length - 1]!.delayMs, 'then the configured cadence').toBe(5 * 60_000);
+  });
+
+  it('a sweep that lost the index lease part-way is a failure, retried at the next 60 s poll (re-review W4)', async () => {
+    const settingsGet = vi.fn(async () => 5);
+    const { handle, plugin } = searchModule(searchOptions(settingsGet));
+    const reindex = vi
+      .spyOn(handle.reindexWorker, 'reindex')
+      .mockRejectedValueOnce(new SearchIndexLeaseLost())
+      .mockResolvedValue({ channelsReindexed: 1, documentCount: 7 });
+
+    await plugin(Fastify());
+    await runLastTick(scheduled);
+    expect(scheduled[scheduled.length - 1]!.delayMs, 'retried at the next poll, not after the interval').toBe(60_000);
+    await runLastTick(scheduled);
+    expect(reindex).toHaveBeenCalledTimes(2);
   });
 
   /**
@@ -311,7 +327,7 @@ function searchOptions(settingsGet: () => Promise<number>): SearchModuleOptions 
     indexSync: {
       mark: notCalled('indexSync.mark') as unknown as SearchModuleOptions['indexSync']['mark'],
       // No queue connection in these cases: the work runs at once, as the inline mode does.
-      exclusive: async (_reason, work) => work(),
+      exclusive: async (_reason, work) => work({ isLeaseLost: () => false }),
     },
   };
 }

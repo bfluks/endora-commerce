@@ -40,9 +40,9 @@ export class SearchReindexWorker {
   async reindex(options: { readonly waitMs?: number } = {}): Promise<{ channelsReindexed: number; documentCount: number }> {
     return this.deps.exclusive(
       'search: full reindex',
-      async () => {
+      async (guard) => {
         const em = this.deps.emFactory();
-        const results = await this.deps.indexer.reindexAllChannels(em);
+        const results = await this.deps.indexer.reindexAllChannels(em, guard);
         const documentCount = results.reduce((sum, r) => sum + r.documentCount, 0);
         return { channelsReindexed: results.length, documentCount };
       },

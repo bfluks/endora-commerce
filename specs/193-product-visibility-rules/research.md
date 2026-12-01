@@ -820,7 +820,15 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    then logs (the next sweep writes every setting, and a `searchable` flip also queues a
    `search_reindex` operation). Inline mode has no
    drain: the work runs at once. The embedder attach/detach is not wrapped (it writes no
-   document).
+   document). **The reindex writes in place** (`reindexChannel` wipes the live index with
+   `deleteAllDocuments`, rewrites its settings and pushes — no index swap), so the lease is handed
+   to it as a guard, trusted the way the drain trusts its own (a beat finding another token, or
+   45 s without a confirming beat), and asked before every wipe, settings write and push: once
+   lost, the reindex stops writing, `exclusive` throws `SearchIndexLeaseLost` (also when the work
+   finished but the lease was lost meanwhile) and logs `searchIndexReindexLeaseLost: true`, and the
+   caller reports a failure — the bulk operation is marked failed, the admin button answers 503
+   ("stopped part-way … run it again"), the CLI exits 1, the sweep logs at `error` and retries at
+   its 60 s poll (re-review W4).
 2. **BullMQ is the clock, the set is the state** — the shape of the platform's command-outbox drain
    (`packages/platform/src/commands/outbox/{drain-worker,wake}.ts`) and of this module's sibling
    `product_visibility_rules/src/backend/workers/website-rule-worker.ts` (fixed job ids,

@@ -1,6 +1,6 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { EventBase } from '@endora-commerce/platform/events';
-import type { SearchIndexer } from './search-indexer.js';
+import type { SearchIndexer, SearchIndexWriteGuard } from './search-indexer.js';
 import type { SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { z } from 'zod';
 import { SalesChannel } from '@endora-commerce/platform/kernel';
@@ -238,7 +238,8 @@ export class SearchEventSubscriber {
    * review checkpoint 4, W3), as a full reindex is.
    */
   async onAttributeUpdated(): Promise<void> {
-    const refresh = (): Promise<string[]> => this.deps.indexer.refreshAttributeSettings(this.deps.emFactory());
+    const refresh = (guard?: SearchIndexWriteGuard): Promise<string[]> =>
+      this.deps.indexer.refreshAttributeSettings(this.deps.emFactory(), guard);
     try {
       if (this.indexSync.exclusive !== undefined) {
         await this.indexSync.exclusive('search: attribute settings refresh', refresh, {

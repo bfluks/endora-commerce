@@ -50,6 +50,9 @@ import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
  */
 const warnedSearchConditions = new Set<string>();
 
+/** A full reindex that lost the index-sync lease part-way (spec 193, re-review W4). */
+const isLeaseLost = (err: unknown): boolean => err instanceof Error && err.name === 'SearchIndexLeaseLost';
+
 function warnOnceForSearch(condition: string, message: string): void {
   if (warnedSearchConditions.has(condition)) return;
   warnedSearchConditions.add(condition);
@@ -490,7 +493,7 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
                   // under the index-sync lease; a drain pass holding it means "next poll".
                   const channels = await options.indexSync.exclusive(
                     'search: index settings check',
-                    () => indexer.ensureQuerySettings(options.emFactory()),
+                    (guard) => indexer.ensureQuerySettings(options.emFactory(), guard),
                     { waitMs: 0 },
                   );
                   if (channels.length > 0) {
@@ -498,7 +501,7 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
                   }
                 } catch (err) {
                   rethrowIfModuleDisabled(err);
-                  if (err instanceof SearchIndexBusy) {
+                  if (err instanceof SearchIndexBusy || isLeaseLost(err)) {
                     querySettingsChecked = false;
                     app.log.info({ err }, 'search: the index sync drain holds the index lease; the index settings check runs at the next poll');
                     return DISABLED_POLL_MS;
@@ -530,6 +533,11 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
                 rethrowIfModuleDisabled(err);
                 if (err instanceof SearchIndexBusy) {
                   app.log.info({ err }, 'search reindex sweep skipped: the index sync drain holds the index lease; retrying in 60 s');
+                  return DISABLED_POLL_MS;
+                }
+                if (isLeaseLost(err)) {
+                  // It wrote in place and stopped part-way: the indexes are not whole until it reruns.
+                  app.log.error({ err }, 'search reindex sweep failed: it lost the index lease part-way; retrying in 60 s');
                   return DISABLED_POLL_MS;
                 }
                 app.log.error({ err }, 'search reindex sweep failed');

@@ -1062,15 +1062,56 @@ describe('exclusive — a full reindex writes the index under the drain lease (r
     expect(h.synced).toEqual([]);
   });
 
+  it('hands the work its lease: no confirming beat for 45 s and the guard answers lost; the reindex fails', async () => {
+    const h = harness();
+    const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now, heartbeat: () => () => undefined });
+    const seen: boolean[] = [];
+    await expect(
+      queued.exclusive('test reindex', async (guard) => {
+        seen.push(guard.isLeaseLost());
+        h.clock.advance(45_000);
+        seen.push(guard.isLeaseLost());
+        return 'done';
+      }),
+    ).rejects.toMatchObject({ name: 'SearchIndexLeaseLost' });
+    expect(seen).toEqual([false, true]);
+    expect(h.store.lease).toBeNull();
+  });
+
+  it('a beat that finds the lease gone fails the reindex too, even when the work returned', async () => {
+    const h = harness();
+    const beats: Array<() => void> = [];
+    const queued = createQueuedSearchIndexSync({
+      store: h.store,
+      now: h.clock.now,
+      heartbeat: (beat) => {
+        beats.push(beat);
+        return () => undefined;
+      },
+    });
+    await expect(
+      queued.exclusive('test reindex', async () => {
+        h.store.lease = { token: 'thief', expiresAt: h.clock.now() + 60_000 };
+        for (const beat of beats) beat();
+        await new Promise((resolve) => setImmediate(resolve));
+        return 'done';
+      }),
+    ).rejects.toMatchObject({ name: 'SearchIndexLeaseLost' });
+    // Its release left the other holder's lease alone.
+    expect(h.store.lease?.token).toBe('thief');
+  });
+
   it('without a beat the lease lapses after its TTL (the case above is not vacuous)', async () => {
     const h = harness();
     const queued = createQueuedSearchIndexSync({ store: h.store, now: h.clock.now, heartbeat: () => () => undefined });
     await h.store.mark([P1], h.clock.now());
     let during: Awaited<ReturnType<typeof runSearchIndexSyncPass>> | undefined;
-    await queued.exclusive('test reindex', async () => {
-      h.clock.advance(75_000);
-      during = await runSearchIndexSyncPass(h.deps);
-    });
+    await expect(
+      queued.exclusive('test reindex', async () => {
+        h.clock.advance(75_000);
+        during = await runSearchIndexSyncPass(h.deps);
+      }),
+    ).rejects.toMatchObject({ name: 'SearchIndexLeaseLost' });
     expect(during?.status).toBe('ran');
   });
 

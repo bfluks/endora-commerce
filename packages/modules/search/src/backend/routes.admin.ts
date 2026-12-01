@@ -69,6 +69,13 @@ export async function registerSearchAdminRoutes(
             'The search index is being updated; nothing was reindexed. Try again in a minute.',
           );
         }
+        if (err instanceof Error && err.name === 'SearchIndexLeaseLost') {
+          throw new HttpError(
+            503,
+            ERROR_CODES.SEARCH_BACKEND_UNAVAILABLE,
+            'The reindex stopped part-way because the search index was being updated at the same time. Run it again.',
+          );
+        }
         if (err instanceof MeilisearchError) {
           throw new HttpError(
             503,

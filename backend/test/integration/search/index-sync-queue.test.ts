@@ -204,7 +204,8 @@ describe('search — queued index updates (spec 193, R-22) [PG]', () => {
         if (queued !== undefined) await queued.mark(ids, options);
       },
       // A full reindex takes the drain lease of the same store (review checkpoint 4, W3).
-      exclusive: (reason, work, options) => (queued !== undefined ? queued.exclusive(reason, work, options) : work()),
+      exclusive: (reason, work, options) =>
+        queued !== undefined ? queued.exclusive(reason, work, options) : work({ isLeaseLost: () => false }),
       close: async () => undefined,
     };
     h = await setupBackendServer({ moduleOverrides: { searchIndexSync: lateSync } });

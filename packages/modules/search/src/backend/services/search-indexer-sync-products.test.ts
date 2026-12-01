@@ -26,7 +26,7 @@ import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kerne
 
 interface Call {
   indexUid: string;
-  op: 'add' | 'delete';
+  op: 'add' | 'delete' | 'wipe' | 'settings';
   payload: unknown;
   taskUid: number;
 }
@@ -63,6 +63,22 @@ vi.mock('meilisearch', () => {
       nextTaskUid += 1;
       calls.push({ indexUid: this.uid, op: 'delete', payload: ids, taskUid: nextTaskUid });
       return { taskUid: nextTaskUid, indexUid: this.uid };
+    }
+    async deleteAllDocuments() {
+      nextTaskUid += 1;
+      calls.push({ indexUid: this.uid, op: 'wipe', payload: null, taskUid: nextTaskUid });
+      return { taskUid: nextTaskUid, indexUid: this.uid };
+    }
+    async updateSearchableAttributes(value: unknown) {
+      nextTaskUid += 1;
+      calls.push({ indexUid: this.uid, op: 'settings', payload: value, taskUid: nextTaskUid });
+      return { taskUid: nextTaskUid, indexUid: this.uid };
+    }
+    async updateFilterableAttributes(value: unknown) {
+      return this.updateSearchableAttributes(value);
+    }
+    async updateSortableAttributes(value: unknown) {
+      return this.updateSearchableAttributes(value);
     }
     async deleteDocument(id: string) {
       throw new Error(`per-document delete of ${id} — syncProducts deletes in one batch per channel`);
@@ -181,6 +197,10 @@ function build(fixture: Fixture) {
         reads.listChannelsForEntity += 1;
         return [];
       },
+      listEntityIdsForChannel: async (channelId: string) => {
+        const entityIds = fixture.members[channelId] ?? [];
+        return { entityIds, total: entityIds.length };
+      },
     } as unknown as SalesChannelMembershipPort,
     availability: {
       describeChannelAvailability: async (ids: string[], channelId: string) => {
@@ -244,6 +264,41 @@ describe('SearchIndexer.syncProducts', () => {
     };
     await expect(indexer.syncProducts(em, ['p1', 'p2', 'p3', 'p4'], undefined, guard)).rejects.toBeInstanceOf(SearchIndexLeaseLost);
     expect(calls.map((c) => `${c.indexUid}:${c.op}`)).toEqual(['products_a:add']);
+  });
+
+  it('a full reindex checks the lease before each write: lost after the first wipe, nothing more is written', async () => {
+    const { indexer, em } = build(fixture);
+    let lost = false;
+    const guard = {
+      isLeaseLost: () => {
+        if (calls.some((c) => c.op === 'wipe')) lost = true;
+        return lost;
+      },
+    };
+    await expect(indexer.reindexAllChannels(em, guard)).rejects.toBeInstanceOf(SearchIndexLeaseLost);
+    // The wipe is in place (no index swap), so nothing may follow it once the lease is gone.
+    expect(calls.map((c) => `${c.indexUid}:${c.op}`)).toEqual(['products_a:wipe']);
+  });
+
+  it('a full reindex with its lease held writes every channel', async () => {
+    const { indexer, em } = build(fixture);
+    await indexer.reindexAllChannels(em, { isLeaseLost: () => false });
+    expect(calls.filter((c) => c.op === 'wipe').map((c) => c.indexUid)).toEqual(['products_a', 'products_b']);
+    expect(calls.some((c) => c.op === 'add')).toBe(true);
+  });
+
+  it('the attribute settings rewrite stops at a lost lease', async () => {
+    const { indexer, em } = build(fixture);
+    let lost = false;
+    const guard = {
+      isLeaseLost: () => {
+        if (calls.length > 0) lost = true;
+        return lost;
+      },
+    };
+    await expect(indexer.refreshAttributeSettings(em, guard)).rejects.toBeInstanceOf(SearchIndexLeaseLost);
+    // Channel A's settings were enqueued before the loss; channel B's never are.
+    expect(new Set(calls.map((c) => c.indexUid))).toEqual(new Set(['products_a']));
   });
 
   it('a lease never lost changes nothing', async () => {
