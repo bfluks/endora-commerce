@@ -1143,7 +1143,7 @@ short page (Q-S3).
     `searchIndexSyncStuck` (the same head failed five passes in a row), `searchIndexMarkFailed`
     (a mark failed — Redis down), `searchIndexSyncPoisonBackstop`, `searchIndexSyncLeaseLost`,
     `searchIndexInvalidProductIds`.
-- [ ] T116 **Owners `search`, `packages/contracts`, `catalog` (release intent).** Changesets
+- [x] T116 **Owners `search`, `packages/contracts`, `catalog` (release intent).** Changesets
   (`release-intent.md`): `.changeset/193-search-index-queue.md` — `@endora-commerce/mod-search`
   **minor** (new peer dependencies `bullmq`, `ioredis`; per-product index updates queued; a worker
   process is required for the index to follow — the release note says so; `reindexProducts` now
