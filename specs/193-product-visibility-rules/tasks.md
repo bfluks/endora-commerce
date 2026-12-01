@@ -1059,6 +1059,19 @@ the existing search integration files `pnpm --filter backend exec vitest run tes
 ids and Meilisearch errors, system scope only with work) and `qa-engineer` in parallel, on a
 different model than the builder; `product-owner` checks R-22's consistency table against FR-059.
 
+*Build note — fix round after checkpoint 4 (2026-12-01).* Where it differs from T105 / T106 /
+T109 above, R-22 (items 1, 3, 7) is current: bisection only for a **deterministic** failure
+(document-level Meilisearch codes, an HTTP 4xx other than 401/403/404/408/429, a document build
+error), not every `invalid_request`; a single refused product is **quarantined** in
+`search:index_sync:poison` (not dropped), with a backstop (≥ 2 refused and more than half the batch
+⇒ nothing quarantined, back-off) and a stuck alert after five failures of one head; the failure
+log carries the cause once, inside `error`, and an HTTP refusal's body as `meilisearchError`; ids
+must be UUIDs; a pass that lost its lease neither completes nor puts back; every full reindex and
+the attribute-settings rewrite run under the drain's lease. QA's real-Redis probe is kept in
+`BT/integration/search/index-sync-queue.test.ts` (`check:test-ownership`: it needs the harness), with
+the governed-eviction FR-061 case, the organisation merge, archive / delete wiring and the pinned
+short page (Q-S3).
+
 ## Phase 11b — `catalog` listing invalidation after catch-up, release, closing measurement (R-21 amended, R-22)
 
 - [ ] T112 [P] **Owner `catalog`.** Failing cases in
