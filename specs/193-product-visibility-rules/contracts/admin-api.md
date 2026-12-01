@@ -46,6 +46,12 @@ mapped or fail-closed role holding `audit_logs:read` (FR-086).
 - Every route under `…/products/:id` / `…/products/:productId` (≈ 60): hidden ⇒ the same answer as a
   non-existent id (`404 PRODUCT_NOT_FOUND`, or the route's own not-found), nothing written
   (FR-033); a hidden variant under `…/variants/:variantId` ⇒ that route's variant not-found.
+- `GET …/products/:id?extensions=<module,…>` and `PATCH …/products/:id?extensions=…` (master's
+  `specs/193-admin-form-extensions/` D-300.1, FR-127): hidden ⇒ `404 PRODUCT_NOT_FOUND` from the
+  guard before the parameter is parsed or any `adminReads` loader runs; a visible product's
+  `extensions` holds only its own id's values (FR-088). Follow-up: a malformed list (400) or an
+  unclaimed body `extensions` key (422) is refused for a missing id before its lookup, a hidden id
+  answers 404 — not yet the same answer.
 - `GET …/bulk-operations`, `GET …/bulk-operations/:id`, `POST …/bulk-operations/:id/undo` (TM-1): a
   restricted caller sees only operations with no hidden product in their selection; undo of one
   touching a hidden product answers not-found.

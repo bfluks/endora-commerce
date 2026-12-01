@@ -1,5 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { asValue } from 'awilix';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import {
+  EntityExtensionLoaderRegistry,
+  composeModules,
+  createRootContainer,
+} from '@endora-commerce/platform/composition';
+import { createSchemaExtensionReads } from '@endora-commerce/platform/db';
+import { EventBus } from '@endora-commerce/platform/events';
+import type { SchemaExtensionReads } from '@endora-commerce/platform/kernel';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { registryCache } from '../../../src/kernel/lifecycle/registry-cache.js';
 import {
@@ -326,6 +336,79 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
       }
     }
     expect(differences).toEqual([]);
+  });
+
+  /**
+   * `?extensions=<module,…>` on the detail and on the update's answer (`specs/193-admin-form-extensions/`
+   * D-300.1, FR-127), FR-088's row for it: with a well-formed list a hidden product answers as a
+   * missing id, and an `adminReads` loader on the product host is never handed its id. A visible
+   * product's answer carries the loader's value, so the parameter is live here. A malformed list
+   * and an unclaimed `extensions` body key are not compared: a missing id refuses them (400, 422)
+   * before its lookup, a hidden one answers 404 first (the documented follow-up).
+   */
+  it('restricted: `?extensions=` on the detail and the update answers a hidden product as a missing id; no loader sees it', async () => {
+    const PROBE = 'visibility_extension_probe';
+    const loaded: string[] = [];
+    const registry = new EntityExtensionLoaderRegistry({
+      declarations: [{ moduleId: PROBE, entity: 'catalog.Product', table: `${PROBE}_refs` }],
+    });
+    composeModules(
+      [
+        {
+          id: PROBE,
+          version: '1.0.0',
+          registerModule: (ctx) =>
+            ctx.entityExtensionLoaders([
+              {
+                host: 'catalog.Product',
+                schema: z.object({ erpName: z.string() }),
+                adminReads: true,
+                load: async (ids) => {
+                  loaded.push(...ids);
+                  return new Map(ids.map((candidate) => [candidate, { erpName: `ERP-${candidate.slice(0, 4)}` }]));
+                },
+              },
+            ]),
+        },
+      ],
+      {
+        container: createRootContainer(),
+        eventBus: new EventBus(),
+        log: { info: () => {}, warn: () => {}, error: () => {} },
+        entityExtensionLoaderRegistry: registry,
+      },
+    );
+    const probeReads = createSchemaExtensionReads({ declarations: () => [], state: { isPresent: () => true }, loaders: registry });
+    const kernel = h.container.resolve<SchemaExtensionReads>('schemaExtensionReads');
+    h.container.register({ schemaExtensionReads: asValue(probeReads) });
+    const caller = fx.restricted.cookies;
+    const before = await productFingerprint(h, fx.hidden.id);
+    try {
+      // The parameter is live: a visible product's detail carries the loader's value.
+      const visible = await h.app.inject({ method: 'GET', url: `${PREFIX}products/${fx.visible.id}`, query: { extensions: PROBE }, cookies: caller });
+      expect(visible.statusCode, visible.body).toBe(200);
+      expect((visible.json() as { data: { extensions?: unknown } }).data.extensions).toEqual({ [PROBE]: { erpName: `ERP-${fx.visible.id.slice(0, 4)}` } });
+      loaded.length = 0;
+
+      const shapes: Array<{ name: string; method: 'GET' | 'PATCH'; body?: unknown }> = [
+        { name: 'detail', method: 'GET' },
+        { name: 'update', method: 'PATCH', body: { name: 'Renamed by a probe' } },
+      ];
+      for (const shape of shapes) {
+        const route: MountedRoute = { key: `${shape.method} /api/v1/admin/catalog/products/:id`, method: shape.method, path: '/api/v1/admin/catalog/products/:id' };
+        const query = { extensions: `${PROBE},another_module` };
+        const absentId = randomUUID();
+        const hidden = await ask(route, `${PREFIX}products/${fx.hidden.id}`, caller, { query, body: shape.body }, [fx.hidden.id]);
+        const absent = await ask(route, `${PREFIX}products/${absentId}`, caller, { query, body: shape.body }, [absentId]);
+        expect(hidden, `${shape.name}: hidden vs missing`).toEqual(absent);
+        expect(hidden.status, shape.name).toBe(404);
+        expect((hidden.body as { error?: { code?: string } }).error?.code, shape.name).toBe('PRODUCT_NOT_FOUND');
+      }
+    } finally {
+      h.container.register({ schemaExtensionReads: asValue(kernel) });
+    }
+    expect(loaded, 'an adminReads loader was handed the hidden id').not.toContain(fx.hidden.id);
+    expect(await productFingerprint(h, fx.hidden.id), 'the hidden product was written').toEqual(before);
   });
 
   it('a visible product and the platform administrator are unchanged', async () => {

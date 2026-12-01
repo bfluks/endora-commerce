@@ -1,8 +1,26 @@
 # Quickstart: Product visibility rules (spec 193)
 
 Prerequisites: a worktree set up with `scripts/setup-worktree.sh`, `pnpm run build:packages`,
-`pnpm run setup` (so install hooks run), `pnpm run dev`. Two currencies active (call them A and B),
-a storefront channel X. Roles: *rep-domestic*, *rep-export*, *manager*, *rep-unrestricted* (each
+`pnpm run setup` (so install hooks run), `pnpm run dev`.
+
+- **Redis 6.2 or later** (standalone, one Redis database per deployment) and **Meilisearch**: since
+  Phase 11 the storefront search index is written from a Redis queue, so the storefront half of US4
+  (steps 2 – 6) is unobservable without them.
+- **A process in the worker role.** `pnpm run dev` co-locates the workers in the API process, which is
+  enough. To split them, start the API with `BACKEND_ROLE=api` and then the worker with
+  `pnpm --filter backend run worker:dev`. Start the API **first** and the worker once the API is
+  listening: on a fresh database, starting both in the same second can crash the worker on a
+  pre-existing seed race (`cms_block_sales_channels_pkey`); restarting the worker fixes it.
+- **The storefront on channel X.** `NEXT_PUBLIC_SALES_CHANNEL_CODE` does not select the channel. The
+  storefront asks the backend which channel it is, and the backend resolves it from the host it is
+  called on (`SALES_CHANNEL_HOST_MAP`). Set `SALES_CHANNEL_HOST_MAP=127.0.0.1=x` in the backend's
+  environment (`x` is X's code) and point the storefront's `BACKEND_BASE_URL` at that host
+  (`http://127.0.0.1:<backend port>`), then restart the storefront (it remembers the answer per
+  process for a minute; `storefront/lib/channel/channel-identity.ts`). A proxy in front of the
+  storefront that stamps `x-sales-channel: x` does the same. The admin keeps using `localhost`.
+
+Two currencies used by the walk (call them A and B; a fresh setup has about 50 active currencies,
+any two will do), a storefront channel X. Roles: *rep-domestic*, *rep-export*, *manager*, *rep-unrestricted* (each
 holding `rfqs:handle`), *catalog-clerk* (no `rfqs:handle`), and *ops-admin* holding `*`.
 
 Step numbers below are this walk's own; each step ends with the spec's acceptance scenarios
@@ -79,8 +97,10 @@ one A-priced and one unpriced variant.
 8. Open a saved rule in the rule editor (T103). A rule that governs no channel saves directly (`PATCH`
    with `If-Match`). Attach it to X, open it again and change a condition: the editor goes through a
    `change` preview showing X's join / leave counts, and nothing changes until you confirm (FR-053).
-   Save the rule from a second tab in between: the first tab's preview or save answers
-   `409 VERSION_CONFLICT` and the editor offers "Load the current version". — *US4-5, US4-8; FR-053*
+   In between, change the rule's definition from a second tab (a condition, through that tab's own
+   preview and confirm): the first tab's preview or save answers `409 VERSION_CONFLICT` and the
+   editor offers "Load the current version". A rename alone does not conflict: the rule's `version`
+   counts definition changes only, so after a rename-only save the first tab still goes through. — *US4-5, US4-8; FR-053*
 
 ## Off state
 
