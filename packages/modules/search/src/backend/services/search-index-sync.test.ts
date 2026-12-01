@@ -10,9 +10,15 @@ import {
   runSearchIndexSyncPass,
   type PendingEntry,
   type SearchIndexSyncPassDeps,
+  type SearchIndexSyncRetryState,
   type SearchIndexSyncStore,
 } from './search-index-sync.js';
-import { SearchIndexBatchFailed, SearchIndexTaskFailed, SearchIndexTaskStillRunning } from './search-indexer.js';
+import {
+  SearchDocumentBuildFailed,
+  SearchIndexBatchFailed,
+  SearchIndexTaskFailed,
+  SearchIndexTaskStillRunning,
+} from './search-indexer.js';
 
 /**
  * The queued index updates (spec 193, research R-22 items 1 – 9) over an in-memory store and a
@@ -34,7 +40,9 @@ class MemoryStore implements SearchIndexSyncStore {
   inflight = new Map<string, number>();
   channels = new Set<string>();
   lease: { token: string; expiresAt: number } | null = null;
-  retry: { attempt: number; notBefore: number } | null = null;
+  retry: SearchIndexSyncRetryState | null = null;
+  /** The quarantined poison products, with the time each was set aside. */
+  poison = new Map<string, number>();
   /** Every store call, in order, for the ordering assertions. */
   log: string[] = [];
 
@@ -96,7 +104,17 @@ class MemoryStore implements SearchIndexSyncStore {
     return entries;
   }
   async complete(ids: readonly string[]) {
-    for (const id of ids) this.inflight.delete(id);
+    for (const id of ids) {
+      this.inflight.delete(id);
+      // Written at last: no longer poison.
+      this.poison.delete(id);
+    }
+  }
+  async quarantine(entries: readonly PendingEntry[], at: number) {
+    for (const e of entries) {
+      this.inflight.delete(e.id);
+      this.poison.set(e.id, at);
+    }
   }
   async putBack(entries: readonly PendingEntry[]) {
     for (const e of entries) {
@@ -108,7 +126,7 @@ class MemoryStore implements SearchIndexSyncStore {
   async retryState() {
     return this.retry;
   }
-  async setRetryState(state: { attempt: number; notBefore: number }) {
+  async setRetryState(state: SearchIndexSyncRetryState) {
     this.retry = state;
   }
   async clearRetryState() {
@@ -190,20 +208,28 @@ const DEAD_2 = uid(4, 2);
 /** The poison product of the bisection cases: the sixth of `ids(8)`. */
 const POISON = uid(0, 5);
 
-const refused = (productId?: string) =>
+const refused = (productId?: string, code = 'invalid_document_fields') =>
   new SearchIndexTaskFailed({
     taskUid: 41,
     what: 'document upsert into products_default',
     status: 'failed',
-    meilisearchCode: 'invalid_document_fields',
+    meilisearchCode: code,
     detail: `refused ${productId ?? ''}`,
     meilisearchError: {
       message: `Document ${productId ?? ''} has an invalid field.`,
-      code: 'invalid_document_fields',
+      code,
       type: 'invalid_request',
-      link: 'https://docs.meilisearch.com/errors#invalid_document_fields',
+      link: `https://docs.meilisearch.com/errors#${code}`,
     },
     indexUid: 'products_default',
+  });
+
+/** An HTTP-level refusal, `MeilisearchApiError`'s shape: the response body as `cause`. */
+const httpRefusal = (status: number, body: { code: string; type: string }) =>
+  Object.assign(new Error(`${body.code} (${status})`), {
+    name: 'MeilisearchApiError',
+    cause: { message: `${body.code} (${status})`, ...body, link: `https://docs.meilisearch.com/errors#${body.code}` },
+    response: { status, statusText: 'x', url: 'http://meili:7700/indexes/products_default/documents' },
   });
 
 const engineFault = (type: 'internal' | 'system' | 'auth') =>
@@ -403,7 +429,7 @@ describe('runSearchIndexSyncPass — failures', () => {
     expect(h.synced).toEqual([[P1, P2, P3]]);
     expect(Object.fromEntries(h.store.pending)).toEqual({ [P1]: 500, [P2]: 500, [P3]: 500 });
     expect(h.store.inflight.size).toBe(0);
-    expect(h.store.retry).toEqual({ attempt: 1, notBefore: h.clock.now() + 2_000 });
+    expect(h.store.retry).toEqual({ attempt: 1, notBefore: h.clock.now() + 2_000, head: P1, headFailures: 1 });
     expect(result).toMatchObject({ status: 'ran', drained: 0, poisoned: 0, pending: 3 });
     const error = h.lines.find((l) => l.level === 'error');
     expect(error?.obj).toMatchObject({ module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, productIds: [P1, P2, P3], attempt: 1 });
@@ -493,12 +519,190 @@ describe('runSearchIndexSyncPass — failures', () => {
     expect(succeeded.sort()).toEqual(ids(8).filter((id) => id !== POISON));
     const poison = h.lines.find((l) => l.level === 'error' && (l.obj['productIds'] as string[] | undefined)?.length === 1);
     expect(poison?.obj).toMatchObject({
+      searchIndexPoisoned: true,
       productIds: [POISON],
       batchProductIds: ids(8),
       indexUid: 'products_default',
       meilisearchError: { code: 'invalid_document_fields', type: 'invalid_request', link: 'https://docs.meilisearch.com/errors#invalid_document_fields' },
     });
     expect(h.store.retry).toBeNull();
+    // Quarantined, not dropped: the poison set holds it with the time it was set aside.
+    expect([...h.store.poison]).toEqual([[POISON, h.clock.now()]]);
+  });
+
+  it('a quarantined product written successfully later leaves the poison set', async () => {
+    let broken = true;
+    const h = harness({
+      sync: async (batch) => {
+        if (broken && batch.includes(POISON)) throw refused(POISON);
+      },
+    });
+    await h.store.mark([POISON], h.clock.now());
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.store.poison.has(POISON)).toBe(true);
+    broken = false;
+    await h.store.mark([POISON], h.clock.now());
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.store.poison.size).toBe(0);
+  });
+
+  it.each([
+    'missing_document_id',
+    'invalid_document_id',
+    'invalid_document_fields',
+    'invalid_document_geo_field',
+    'invalid_document_vectors_field',
+    'document_fields_limit_reached',
+    'payload_too_large',
+    'malformed_payload',
+  ])('a task refused with the document-level code %s is bisected', async (code) => {
+    const h = harness({
+      sync: async (batch) => {
+        if (batch.includes(POISON)) throw refused(POISON, code);
+      },
+    });
+    await h.store.mark(ids(8), h.clock.now());
+    const result = await runSearchIndexSyncPass(h.deps);
+    expect(result).toMatchObject({ poisoned: 1, pending: 0 });
+    expect([...h.store.poison.keys()]).toEqual([POISON]);
+  });
+
+  it.each([
+    ['an invalid_request about the settings', () => refused(undefined, 'invalid_settings_filterable_attributes')],
+    ['an invalid_request about the index', () => refused(undefined, 'index_not_found')],
+    ['an invalid_request with no code', () => Object.assign(refused(), { meilisearchError: { type: 'invalid_request' } })],
+    ['HTTP 401', () => httpRefusal(401, { code: 'missing_authorization_header', type: 'auth' })],
+    ['HTTP 403', () => httpRefusal(403, { code: 'invalid_api_key', type: 'auth' })],
+    ['HTTP 404', () => httpRefusal(404, { code: 'index_not_found', type: 'invalid_request' })],
+    ['HTTP 408', () => httpRefusal(408, { code: 'request_timeout', type: 'system' })],
+    ['HTTP 429', () => httpRefusal(429, { code: 'too_many_requests', type: 'system' })],
+    ['HTTP 500', () => httpRefusal(500, { code: 'internal', type: 'internal' })],
+    ['HTTP 503', () => httpRefusal(503, { code: 'unavailable', type: 'system' })],
+    ['a Postgres read that failed', () => Object.assign(new Error('Connection terminated unexpectedly'), { code: '57P01' })],
+  ])('%s is an engine fault: the batch goes back and nothing is bisected or quarantined', async (_label, fault) => {
+    const h = harness({
+      sync: async () => {
+        throw fault();
+      },
+    });
+    await h.store.mark(ids(4), 500);
+    await runSearchIndexSyncPass(h.deps);
+    expect(h.synced).toEqual([ids(4)]);
+    expect(h.store.pending.size).toBe(4);
+    expect(h.store.poison.size).toBe(0);
+    expect(h.store.retry?.attempt).toBe(1);
+  });
+
+  it.each([
+    ['HTTP 413 payload_too_large', () => httpRefusal(413, { code: 'payload_too_large', type: 'invalid_request' })],
+    ['HTTP 400 malformed_payload', () => httpRefusal(400, { code: 'malformed_payload', type: 'invalid_request' })],
+    ['a thrown document build error', () => new SearchDocumentBuildFailed({ productId: POISON, channelId: CH_1, cause: new TypeError("Cannot read properties of undefined (reading 'pl-PL')") })],
+  ])('%s is deterministic: bisected down to the one product, which is quarantined', async (_label, fault) => {
+    const h = harness({
+      sync: async (batch) => {
+        if (batch.includes(POISON)) throw fault();
+      },
+    });
+    await h.store.mark(ids(8), h.clock.now());
+    const result = await runSearchIndexSyncPass(h.deps);
+    expect(result).toMatchObject({ poisoned: 1, drained: 8, pending: 0 });
+    expect([...h.store.poison.keys()]).toEqual([POISON]);
+    expect(h.store.retry).toBeNull();
+    const line = h.lines.find((l) => l.level === 'error' && l.obj['searchIndexPoisoned'] === true);
+    expect(line?.obj).toMatchObject({ productIds: [POISON], batchProductIds: ids(8), error: { name: fault().name } });
+  });
+
+  describe('the bisection backstop: at least two poisoned and more than half the batch ⇒ nothing is quarantined', () => {
+    it('five of eight refused: the whole batch goes back with its scores, the drain backs off, one error line says why', async () => {
+      const bad = new Set(ids(8).slice(0, 5));
+      const h = harness({
+        sync: async (batch) => {
+          if (batch.some((id) => bad.has(id))) throw refused();
+        },
+      });
+      await h.store.mark(ids(8), 700);
+      const result = await runSearchIndexSyncPass(h.deps);
+      expect(result).toMatchObject({ poisoned: 0, drained: 0, pending: 8 });
+      expect(Object.values(Object.fromEntries(h.store.pending))).toEqual(Array(8).fill(700));
+      expect(h.store.poison.size).toBe(0);
+      expect(h.store.inflight.size).toBe(0);
+      expect(h.store.retry?.attempt).toBe(1);
+      const line = h.lines.find((l) => l.level === 'error' && l.obj['searchIndexSyncPoisonBackstop'] === true);
+      expect(line?.obj).toMatchObject({ module: 'search', queue: SEARCH_INDEX_SYNC_QUEUE, productIds: ids(8), attempt: 1 });
+      expect((line?.obj['refusedProductIds'] as string[]).length).toBeGreaterThanOrEqual(2);
+      expect(line?.obj['error']).toMatchObject({ name: 'SearchIndexTaskFailed' });
+    });
+
+    it('stops bisecting as soon as the threshold is crossed', async () => {
+      const h = harness({
+        sync: async () => {
+          throw refused();
+        },
+      });
+      await h.store.mark(ids(8), 700);
+      await runSearchIndexSyncPass(h.deps);
+      // 8 → 4 → 2 → 1, 1 (two singles), 2 → 1, 1 (four singles > half of eight): no further calls.
+      expect(h.synced.filter((b) => b.length === 1).length).toBeLessThanOrEqual(5);
+      expect(h.store.pending.size).toBe(8);
+    });
+
+    it('both of a two-product batch refused: backed off, not quarantined', async () => {
+      const h = harness({
+        sync: async () => {
+          throw refused();
+        },
+      });
+      await h.store.mark([P1, P2], 700);
+      await runSearchIndexSyncPass(h.deps);
+      expect(h.store.poison.size).toBe(0);
+      expect(h.store.pending.size).toBe(2);
+    });
+
+    it('two of eight refused: both are quarantined (under half)', async () => {
+      const bad = new Set([ids(8)[1]!, ids(8)[6]!]);
+      const h = harness({
+        sync: async (batch) => {
+          if (batch.some((id) => bad.has(id))) throw refused();
+        },
+      });
+      await h.store.mark(ids(8), 700);
+      const result = await runSearchIndexSyncPass(h.deps);
+      expect(result).toMatchObject({ poisoned: 2, pending: 0 });
+      expect([...h.store.poison.keys()].sort()).toEqual([...bad].sort());
+    });
+
+    it('a one-product batch refused: quarantined (a single bad edit must not wedge the queue)', async () => {
+      const h = harness({
+        sync: async () => {
+          throw refused(P1);
+        },
+      });
+      await h.store.mark([P1], 700);
+      await runSearchIndexSyncPass(h.deps);
+      expect([...h.store.poison.keys()]).toEqual([P1]);
+      expect(h.store.pending.size).toBe(0);
+    });
+  });
+
+  it('the same head failing a fifth time is logged with searchIndexSyncStuck, the attempt and the head age', async () => {
+    const h = harness({
+      sync: async () => {
+        throw engineFault('internal');
+      },
+    });
+    const markedAt = h.clock.now();
+    await h.store.mark([P1, P2], markedAt);
+    const stuck: Array<Record<string, unknown>> = [];
+    for (let i = 1; i <= 6; i += 1) {
+      h.lines.length = 0;
+      await runSearchIndexSyncPass(h.deps);
+      const line = h.lines.find((l) => l.level === 'error')!;
+      stuck.push(line.obj);
+      h.clock.advance(60_000);
+    }
+    expect(stuck.map((o) => o['searchIndexSyncStuck'] ?? false)).toEqual([false, false, false, false, true, true]);
+    expect(stuck[4]).toMatchObject({ attempt: 5, headProductId: P1, headFailures: 5, headAgeMs: 4 * 60_000 });
+    expect(h.store.retry).toMatchObject({ head: P1, headFailures: 6 });
   });
 
   it('a batch whose several tasks were all refused documents bisects; one engine fault among them does not', async () => {

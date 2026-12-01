@@ -312,6 +312,28 @@ export class SearchIndexTaskStillRunning extends Error {
   }
 }
 
+/**
+ * Building one product's document threw — the product's own data is what the code could not
+ * project (spec 193, review checkpoint 4). Deterministic for that product: the index-sync drain
+ * bisects a batch that throws it and quarantines the product, as it does a document Meilisearch
+ * refused, rather than holding the whole batch back. The thrown error is the `cause`.
+ */
+export class SearchDocumentBuildFailed extends Error {
+  readonly productId: string;
+  readonly channelId: string;
+
+  constructor(args: { productId: string; channelId: string; cause: unknown }) {
+    super(
+      `Could not build the search document of product ${args.productId} for channel ${args.channelId}: ` +
+        (args.cause instanceof Error ? args.cause.message : String(args.cause)),
+      { cause: args.cause },
+    );
+    this.name = 'SearchDocumentBuildFailed';
+    this.productId = args.productId;
+    this.channelId = args.channelId;
+  }
+}
+
 /** Meilisearch's `error` object of a settled task, as the engine sent it. */
 export interface MeilisearchTaskError {
   message?: string;
@@ -608,13 +630,17 @@ export class SearchIndexer {
       for (const product of products) {
         const productAvailability = availability.get(product.id);
         if (!members.has(product.id) || !isPublishableIn(productAvailability)) continue;
-        documents.push(
-          buildDocument(product, categoriesByProduct.get(product.id) ?? [], productAvailability!, {
-            ...textInputs,
-            channelId: channel.id,
-            languages,
-          }),
-        );
+        try {
+          documents.push(
+            buildDocument(product, categoriesByProduct.get(product.id) ?? [], productAvailability!, {
+              ...textInputs,
+              channelId: channel.id,
+              languages,
+            }),
+          );
+        } catch (cause) {
+          throw new SearchDocumentBuildFailed({ productId: product.id, channelId: channel.id, cause });
+        }
       }
       const kept = new Set(documents.map((d) => d.id));
       const removed = ids.filter((id) => !kept.has(id));

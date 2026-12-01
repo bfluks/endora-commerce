@@ -872,18 +872,37 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
      capped at 8 KB ending `…[truncated N chars]`, and nesting below 8 levels ends in
      `[nested too deep]` (review checkpoint 4). `SearchEventSubscriber`'s `defaultLogger`, which
      today keeps only `err.message`, logs the full error the same way.
-   - **Engine unreachable, a refused request, `SearchIndexTaskStillRunning`, or a task failure whose
-     Meilisearch `type` is not `invalid_request`** (`internal`, `system` — e.g. no space left on
-     device —, `auth`: the engine's fault, not a document's): the batch's ids are moved from
-     in-flight back to pending with their original scores (`ZADD … LT`), a back-off key
-     (`search:index_sync:retry_at`, 2 s doubling to 60 s, cleared on the next success) makes
-     the following ticks wait, the pass ends. Nothing is lost; the set's oldest score shows the lag.
-   - **A document Meilisearch refused (`SearchIndexTaskFailed` with `type: 'invalid_request'`,
-     e.g. `invalid_document_fields`, `invalid_document_id`)**: the batch is bisected and retried down
-     to single products; a single product that still fails is logged at `error` with the full
-     Meilisearch error and **not** re-marked (a poison document must not block the set); its next
-     write re-marks it and the periodic full reindex retries it. The pass summary counts it. Any
-     other failure type never bisects, so an engine fault cannot discard batches as poison.
+   - **The engine's fault** (review checkpoint 4, W1 / W2 — classified by `isDeterministic` in
+     `search-index-sync.ts`; unknown means engine): an unreachable host, a request or task wait that
+     expired (`SearchIndexTaskStillRunning`), a task or HTTP error whose Meilisearch `type` is
+     `internal`, `system` (e.g. no space left on device) or `auth`, an HTTP 5xx or 401 / 403 / 404 /
+     408 / 429, any `invalid_request` that is not about a document (a setting, an index), a failed
+     Postgres read: the batch's ids are moved from in-flight back to pending with their original
+     scores (`ZADD … LT`), a back-off key (`search:index_sync:retry_at`, 2 s doubling to 60 s,
+     cleared on the next success) makes the following ticks wait, the pass ends. Nothing is lost;
+     the set's oldest score shows the lag. The back-off records the batch's **head** (its oldest
+     product) and how many passes in a row that head failed; from the fifth the failure line
+     carries `searchIndexSyncStuck: true`, `headProductId`, `headFailures`, `headAgeMs` (for an
+     alert).
+   - **Deterministic for the batch's documents**: a task refused with a document-level code
+     (`missing_document_id`, `invalid_document_id`, `invalid_document_fields`,
+     `invalid_document_geo_field`, `invalid_document_vectors_field`,
+     `document_fields_limit_reached`, `payload_too_large`, `malformed_payload` — the
+     `meilisearch@0.57` code list), any other HTTP 4xx refusal (413 `payload_too_large` included),
+     or a document the code could not build (`SearchDocumentBuildFailed`): the batch is bisected and
+     retried down to single products; a single product that still fails is **quarantined** — moved
+     to the sorted set `search:index_sync:poison` (score = when), logged at `error` with
+     `searchIndexPoisoned: true`, the full error and the batch's ids — and **not** re-marked (a
+     poison document must not block the set); its next write re-marks it, a later successful
+     write removes it from the poison set, and the periodic full reindex retries it. The pass
+     summary counts it. **Backstop**: should the products refused on their own reach **two and
+     more than half of the claimed batch**, bisecting stops, nothing is quarantined, the batch goes
+     back with the back-off and one `error` line says so (`searchIndexSyncPoisonBackstop: true`,
+     `refusedProductIds`) — that is something about every document, not a few bad ones. A single
+     refused product (a one-product batch included) is always quarantined, so one bad edit never
+     wedges the queue; two bad products in a batch of two or three back off instead, and the
+     stuck alert above names them. (Threshold chosen by the builder from the review's wording —
+     owner to confirm.)
    - `ModuleDisabledError` from a gated port (`catalog` off): `rethrowIfModuleDisabled` first in
      the catch (`check:port-catches`); the ids are put back; the worker's work gate stops the pass.
 8. **Post-sync announcement.** The drain emits **`search.index.products_synced`**
@@ -967,8 +986,11 @@ classification, for durability the in-process event cannot give anyway.
   the pass over an in-memory store with a clock (dedupe; claim-before-read — a mark during a batch is
   re-synced by the next; put-back keeps the oldest score; back-off honoured; lease excludes a second
   pass, the heartbeat keeps it through a batch longer than its TTL, release by token; in-flight ids of
-  a dead pass re-queued by the next holder; bisect only for `invalid_request` and isolates one poison
-  document with its full Meilisearch error, an `internal` / `system` failure puts the batch back;
+  a dead pass re-queued by the next holder; bisect only for a deterministic failure (document-level
+  code, HTTP 4xx other than 401/403/404/408/429, a document build error) and quarantine the one poison
+  document with its full Meilisearch error, the backstop backs off instead, any other
+  `invalid_request`, an `internal` / `system` / `auth` failure or a 5xx puts the batch back, the
+  fifth failure of one head is logged as stuck;
   idle tick enters no scope; announcement names only membership-change channels, throttled to 30 s,
   sent on empty, none for a stretch of product edits; inline mode syncs at once); every
   per-product subscription marks; `defaultLogger` logs the full error.

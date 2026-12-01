@@ -46,6 +46,16 @@ export const SEARCH_INDEX_SYNC_BACKOFF_MAX_MS = 60_000;
 /** The catch-up target (R-22 *Performance targets*): a lag above it is logged at `warn`. */
 export const SEARCH_INDEX_SYNC_LAG_WARN_MS = 4 * 60_000;
 export const SEARCH_INDEX_SYNC_KEY_PREFIX = 'search:index_sync:';
+/**
+ * The bisection backstop (review checkpoint 4): a claimed batch whose bisection finds at least
+ * this many products refused **and** more than half of the batch is not a few bad documents but
+ * something about all of them — nothing is quarantined, the batch goes back and the drain backs
+ * off. A single refused product (a one-product batch included) is always quarantined, so one bad
+ * edit never wedges the queue.
+ */
+export const SEARCH_INDEX_SYNC_BACKSTOP_MIN_POISONED = 2;
+/** The same head failing this many passes in a row is logged with `searchIndexSyncStuck: true`. */
+export const SEARCH_INDEX_SYNC_STUCK_AFTER = 5;
 export const SEARCH_INDEX_SYNC_SCOPE_REASON = 'search: index sync pass';
 
 /** A claimed or pending product id with its first-mark time. */
@@ -58,6 +68,9 @@ export interface PendingEntry {
 export interface SearchIndexSyncRetryState {
   readonly attempt: number;
   readonly notBefore: number;
+  /** The oldest product of the batch that failed (the set's head), and how many passes in a row it failed. */
+  readonly head?: string;
+  readonly headFailures?: number;
 }
 
 /**
@@ -82,8 +95,14 @@ export interface SearchIndexSyncStore {
   requeueInflight(): Promise<number>;
   /** Take up to `count` of the oldest pending ids into the in-flight set, scores kept. */
   claim(count: number): Promise<PendingEntry[]>;
-  /** Drop the ids from the in-flight set: written, or poison. */
+  /** Drop the ids from the in-flight set — written — and from the poison set, should they be there. */
   complete(productIds: readonly string[]): Promise<void>;
+  /**
+   * Move the entries from in-flight to the **poison set** (`…poison`, score = `at`): a product the
+   * index refused on its own. Not pending, so it no longer blocks the set; kept, so an operator can
+   * list and retry it. Its next mark queues it again; a later successful write clears it.
+   */
+  quarantine(entries: readonly PendingEntry[], at: number): Promise<void>;
   /** Move the entries from in-flight back to pending, keeping the older score. */
   putBack(entries: readonly PendingEntry[]): Promise<void>;
   retryState(): Promise<SearchIndexSyncRetryState | null>;
@@ -283,6 +302,15 @@ end
 return #ARGV / 2
 `;
 
+/** In-flight → poison for the named ids (`KEYS`: inflight, poison; `ARGV`: at, id, id, …). */
+const QUARANTINE_SCRIPT = `
+for i = 2, #ARGV do
+  redis.call('ZREM', KEYS[1], ARGV[i])
+  redis.call('ZADD', KEYS[2], ARGV[1], ARGV[i])
+end
+return #ARGV - 1
+`;
+
 /** Every in-flight id back to pending, the older score kept. */
 const REQUEUE_SCRIPT = `
 local all = redis.call('ZRANGE', KEYS[2], 0, -1, 'WITHSCORES')
@@ -327,6 +355,7 @@ export function createRedisSearchIndexSyncStore(
     changedChannels: `${prefix}changed_channels`,
     lease: `${prefix}lease`,
     retryAt: `${prefix}retry_at`,
+    poison: `${prefix}poison`,
   };
   const toEntries = (flat: unknown): PendingEntry[] => {
     const list = flat as string[];
@@ -371,7 +400,14 @@ export function createRedisSearchIndexSyncStore(
       return toEntries(await redis.eval(CLAIM_SCRIPT, 2, keys.pending, keys.inflight, String(count)));
     },
     async complete(productIds) {
-      if (productIds.length > 0) await redis.zrem(keys.inflight, ...productIds);
+      if (productIds.length === 0) return;
+      await redis.zrem(keys.inflight, ...productIds);
+      // Written at last: no longer poison (a no-op for every id that never was).
+      await redis.zrem(keys.poison, ...productIds);
+    },
+    async quarantine(entries, at) {
+      if (entries.length === 0) return;
+      await redis.eval(QUARANTINE_SCRIPT, 2, keys.inflight, keys.poison, String(at), ...entries.map((e) => e.id));
     },
     async putBack(entries) {
       if (entries.length === 0) return;
@@ -383,9 +419,14 @@ export function createRedisSearchIndexSyncStore(
       const raw = await redis.get(keys.retryAt);
       if (raw === null) return null;
       const parsed = JSON.parse(raw) as Partial<SearchIndexSyncRetryState>;
-      return typeof parsed.attempt === 'number' && typeof parsed.notBefore === 'number'
-        ? { attempt: parsed.attempt, notBefore: parsed.notBefore }
-        : null;
+      if (typeof parsed.attempt !== 'number' || typeof parsed.notBefore !== 'number') return null;
+      // The head fields came later: a state written without them reads as a head not yet known.
+      return {
+        attempt: parsed.attempt,
+        notBefore: parsed.notBefore,
+        ...(typeof parsed.head === 'string' ? { head: parsed.head } : {}),
+        ...(typeof parsed.headFailures === 'number' ? { headFailures: parsed.headFailures } : {}),
+      };
     },
     async setRetryState(state) {
       // Kept past `notBefore` for the longest back-off, so the next failure still doubles it.
@@ -470,20 +511,74 @@ const defaultHeartbeat = (beat: () => void, everyMs: number): (() => void) => {
 };
 
 /**
- * Whether Meilisearch refused a **document** rather than failing as an engine: a failed task of
- * type `invalid_request` (e.g. `invalid_document_fields`, `invalid_document_id`), or several such.
- * Only this bisects; any other failure — an `internal`, `system` or `auth` task failure, a refused
- * HTTP request, an unreachable host, a wait that expired, a failed Postgres read — puts the batch
- * back, so an engine fault can never discard batches as poison. Matched by `name`, never by class.
+ * Meilisearch's error codes (`meilisearch@0.57`, `ErrorStatusCode`) that are about one document's
+ * content or the size of what was sent — the same documents refused the same way on every retry,
+ * so bisecting finds the product. Every other `invalid_request` (a setting, an index, a query
+ * parameter) is about the index or the call, and holds for any document.
  */
-function isDocumentRefusal(error: unknown): boolean {
+const DOCUMENT_LEVEL_CODES: ReadonlySet<string> = new Set([
+  'missing_document_id',
+  'invalid_document_id',
+  'invalid_document_fields',
+  'invalid_document_geo_field',
+  'invalid_document_vectors_field',
+  'document_fields_limit_reached',
+  'payload_too_large',
+  'malformed_payload',
+]);
+
+/** Meilisearch's error types that are the engine's own state, never a document's. */
+const ENGINE_TYPES: ReadonlySet<string> = new Set(['internal', 'system', 'auth']);
+
+/** HTTP refusals that say nothing about what was sent: credentials, a missing index, time, load. */
+const ENGINE_HTTP_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 408, 429]);
+
+/**
+ * Whether a failure is **deterministic for the documents of this batch** (bisect: the same
+ * products fail the same way again) or the **engine's** (put the batch back and back off: it
+ * passes once the engine recovers). Review checkpoint 4, W1 / W2:
+ *
+ *  - deterministic — a task refused with a {@link DOCUMENT_LEVEL_CODES} code; an HTTP 4xx refusal
+ *    other than {@link ENGINE_HTTP_STATUSES} (413 `payload_too_large` included) whose body's type is
+ *    not an engine type; a document the code could not build (`SearchDocumentBuildFailed`); a batch
+ *    of several failed tasks that are all deterministic;
+ *  - the engine — everything else: an unreachable host, a request or task wait that expired
+ *    (`SearchIndexTaskStillRunning`), an `internal` / `system` / `auth` error, a 5xx, any
+ *    `invalid_request` that is not about a document, a failed Postgres read.
+ *
+ * Unknown means engine, so an unforeseen failure can only hold the queue back, never discard
+ * products as poison. Matched by `name`, never by class.
+ */
+function isDeterministic(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === 'SearchIndexBatchFailed' && error instanceof AggregateError) {
-    return error.errors.length > 0 && error.errors.every((member: unknown) => isDocumentRefusal(member));
+    return error.errors.length > 0 && error.errors.every((member: unknown) => isDeterministic(member));
   }
-  if (error.name !== 'SearchIndexTaskFailed') return false;
-  const type = (error as { meilisearchError?: { type?: unknown } | null }).meilisearchError?.type;
-  return type === 'invalid_request';
+  if (error.name === 'SearchDocumentBuildFailed') return true;
+  if (error.name === 'SearchIndexTaskFailed') {
+    const said = (error as { meilisearchError?: { type?: unknown; code?: unknown } | null }).meilisearchError;
+    if (typeof said?.type === 'string' && ENGINE_TYPES.has(said.type)) return false;
+    return typeof said?.code === 'string' && DOCUMENT_LEVEL_CODES.has(said.code);
+  }
+  if (error.name === 'MeilisearchApiError') {
+    const body = error.cause as { type?: unknown; code?: unknown } | undefined;
+    if (typeof body?.type === 'string' && ENGINE_TYPES.has(body.type)) return false;
+    if (typeof body?.code === 'string' && DOCUMENT_LEVEL_CODES.has(body.code)) return true;
+    const status = (error as { response?: { status?: unknown } }).response?.status;
+    return typeof status === 'number' && status >= 400 && status < 500 && !ENGINE_HTTP_STATUSES.has(status);
+  }
+  return false;
+}
+
+/** The bisection crossed the backstop: thrown out of it, and handled as an engine fault. */
+class PoisonBackstopTripped extends Error {
+  constructor(
+    readonly refusedProductIds: readonly string[],
+    readonly lastError: unknown,
+  ) {
+    super(`${refusedProductIds.length} products of one batch were refused on their own — more than half of it`);
+    this.name = 'PoisonBackstopTripped';
+  }
 }
 
 /**
@@ -657,8 +752,9 @@ async function drain(
 }
 
 /**
- * One claimed batch: written (poison set aside), or put back on an engine fault with the back-off
- * raised. `ModuleDisabledError` is re-thrown with the ids put back.
+ * One claimed batch: written (poison quarantined), or put back on an engine fault — or a tripped
+ * bisection backstop — with the back-off raised. `ModuleDisabledError` is re-thrown with the ids
+ * put back.
  */
 async function drainBatch(
   deps: SearchIndexSyncPassDeps,
@@ -670,8 +766,28 @@ async function drainBatch(
   const productIds = entries.map((e) => e.id);
   let settled = false;
   try {
-    const poison = await syncBisecting(deps, productIds, productIds);
-    await store.complete(productIds);
+    const poison = await syncBisecting(deps, productIds, { batchProductIds: productIds, refused: [] });
+    const poisonIds = new Set(poison.map((p) => p.productId));
+    const at = now();
+    await store.quarantine(
+      entries.filter((e) => poisonIds.has(e.id)),
+      at,
+    );
+    for (const p of poison) {
+      log.error(
+        {
+          module: 'search',
+          queue: SEARCH_INDEX_SYNC_QUEUE,
+          searchIndexPoisoned: true,
+          ...searchErrorFields(p.error),
+          productIds: [p.productId],
+          batchProductIds: productIds,
+        },
+        'search: this product could not be indexed on its own; it is quarantined in the index-sync poison set ' +
+          'until it changes again, an operator retries it, or the index is rebuilt',
+      );
+    }
+    await store.complete(productIds.filter((id) => !poisonIds.has(id)));
     settled = true;
     return { ok: true, poisoned: poison.length };
   } catch (error) {
@@ -680,18 +796,45 @@ async function drainBatch(
     settled = true;
     const attempt = (retry?.attempt ?? 0) + 1;
     const delayMs = Math.min(SEARCH_INDEX_SYNC_BACKOFF_FIRST_MS * 2 ** (attempt - 1), SEARCH_INDEX_SYNC_BACKOFF_MAX_MS);
-    await store.setRetryState({ attempt, notBefore: now() + delayMs });
-    log.error(
-      {
-        module: 'search',
-        queue: SEARCH_INDEX_SYNC_QUEUE,
-        ...searchErrorFields(error),
-        productIds,
-        attempt,
-        retryInMs: delayMs,
-      },
-      'search: the index sync batch failed; its products stay pending and the drain backs off',
-    );
+    // The head: the oldest product claimed. The same head failing pass after pass is a wedge.
+    const head = entries.reduce((oldest, e) => (e.score < oldest.score ? e : oldest), entries[0]!);
+    const headFailures = retry?.head === head.id ? (retry.headFailures ?? 0) + 1 : 1;
+    const at = now();
+    await store.setRetryState({ attempt, notBefore: at + delayMs, head: head.id, headFailures });
+    const stuck =
+      headFailures >= SEARCH_INDEX_SYNC_STUCK_AFTER
+        ? { searchIndexSyncStuck: true, headProductId: head.id, headFailures, headAgeMs: Math.max(0, at - head.score) }
+        : {};
+    if (error instanceof PoisonBackstopTripped) {
+      log.error(
+        {
+          module: 'search',
+          queue: SEARCH_INDEX_SYNC_QUEUE,
+          searchIndexSyncPoisonBackstop: true,
+          ...stuck,
+          ...searchErrorFields(error.lastError),
+          refusedProductIds: [...error.refusedProductIds],
+          productIds,
+          attempt,
+          retryInMs: delayMs,
+        },
+        'search: more than half of an index sync batch was refused product by product, which is not a few bad ' +
+          'documents; nothing is quarantined, the batch stays pending and the drain backs off',
+      );
+    } else {
+      log.error(
+        {
+          module: 'search',
+          queue: SEARCH_INDEX_SYNC_QUEUE,
+          ...stuck,
+          ...searchErrorFields(error),
+          productIds,
+          attempt,
+          retryInMs: delayMs,
+        },
+        'search: the index sync batch failed; its products stay pending and the drain backs off',
+      );
+    }
     return { ok: false };
   } finally {
     // `ModuleDisabledError`, or a store write that failed: the ids go back. Should this fail
@@ -700,35 +843,40 @@ async function drainBatch(
   }
 }
 
+interface Bisection {
+  readonly batchProductIds: readonly string[];
+  /** The products refused on their own so far, with what refused them. */
+  readonly refused: Array<{ productId: string; error: unknown }>;
+}
+
 /**
- * Write `productIds`; on a refused document, halve and retry down to single products. A single
- * product still refused is poison: logged at `error` with the full Meilisearch error and the
- * claimed batch's ids, and not re-marked — its next write marks it again and the periodic full
- * reindex retries it. Any other failure propagates and the whole claimed batch goes back.
+ * Write `productIds`; on a deterministic failure ({@link isDeterministic}), halve and retry down to
+ * single products. A single product still refused is poison, answered to the caller to quarantine.
+ * Any other failure propagates and the whole claimed batch goes back. Should the refused products
+ * reach the backstop ({@link SEARCH_INDEX_SYNC_BACKSTOP_MIN_POISONED} and more than half the
+ * batch), bisecting stops at once and {@link PoisonBackstopTripped} propagates instead.
  */
 async function syncBisecting(
   deps: SearchIndexSyncPassDeps,
   productIds: readonly string[],
-  batchProductIds: readonly string[],
-): Promise<string[]> {
+  bisection: Bisection,
+): Promise<Array<{ productId: string; error: unknown }>> {
   try {
     await deps.sync(productIds);
     return [];
   } catch (error) {
     rethrowIfModuleDisabled(error);
-    if (!isDocumentRefusal(error)) throw error;
+    if (!isDeterministic(error)) throw error;
     if (productIds.length === 1) {
-      deps.log.error(
-        {
-          module: 'search',
-          queue: SEARCH_INDEX_SYNC_QUEUE,
-          ...searchErrorFields(error),
-          productIds: [...productIds],
-          batchProductIds: [...batchProductIds],
-        },
-        'search: Meilisearch refused this product document; it is skipped until the product changes again or the index is rebuilt',
-      );
-      return [...productIds];
+      bisection.refused.push({ productId: productIds[0]!, error });
+      const count = bisection.refused.length;
+      if (count >= SEARCH_INDEX_SYNC_BACKSTOP_MIN_POISONED && count * 2 > bisection.batchProductIds.length) {
+        throw new PoisonBackstopTripped(
+          bisection.refused.map((r) => r.productId),
+          error,
+        );
+      }
+      return [{ productId: productIds[0]!, error }];
     }
     deps.log.warn(
       {
@@ -737,12 +885,12 @@ async function syncBisecting(
         ...searchErrorFields(error),
         productIds: [...productIds],
       },
-      'search: Meilisearch refused a document of this batch; bisecting to find it',
+      'search: a document of this batch could not be indexed; bisecting to find it',
     );
     const middle = Math.ceil(productIds.length / 2);
     return [
-      ...(await syncBisecting(deps, productIds.slice(0, middle), batchProductIds)),
-      ...(await syncBisecting(deps, productIds.slice(middle), batchProductIds)),
+      ...(await syncBisecting(deps, productIds.slice(0, middle), bisection)),
+      ...(await syncBisecting(deps, productIds.slice(middle), bisection)),
     ];
   }
 }
