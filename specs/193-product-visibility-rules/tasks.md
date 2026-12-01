@@ -17,6 +17,11 @@ and upgrade note must merge there, not overwrite), `backend/test/fixtures/openap
 migrations registry (`backend/src/db/migrations-registry.generated.ts`) — files of T003, T004, T008,
 T025, T092, T094. Whichever merges
 second regenerates the registry and the baseline (never hand-merges) and re-checks the error-code ledger.
+*Resolved (2026-12-01)*: 192 merged first (PR #2009); this branch merged `master` `ba325b30f` in
+`f0ea8f33a`, regenerating the registries and keeping the baseline (its contract test passes
+unchanged). 192's three codes (`RFQ_ALREADY_SHARED`, `RFQ_SHARE_CUSTOMER_UNAVAILABLE`,
+`RFQ_NOT_SHARED`) do not overlap this spec's. The release note moved to
+`docs/docs/upgrading-an-instance/0.114.0.md` (master now gives each release a page of its own).
 **Tests**: required (Principle III). Every implementation task is preceded, in the same phase, by
 its failing test task.
 
@@ -36,8 +41,9 @@ Abbreviations: `PVR/` = `packages/modules/product_visibility_rules/src/`, `CAT/`
   converted quote also accept rule-excluded products), H2 A (only the channel-row status counts). No task of Phases 1 – 10 is pending an owner answer. Phase 11's owner questions are answered
   (2026-11-30, spec.md *Session 2026-11-30*): Q-S1 accepted (FR-061 sentence), Q-S2 **yes** (queue
   every per-product index update — T108 – T111 keep the `product.*`, category and `reindexProducts`
-  rows), Q-S3 accepted, Q-S4 accepted and documented in T115. The release of the order checks before
-  spec 192 is **not** decided: the gate stands.
+  rows), Q-S3 accepted, Q-S4 accepted and documented in T115. Spec 192 merged to `master` on
+  2026-12-01 (PR #2009), so the gate on Phases 9a / 9b is met; see Phase 9a's gate note for what
+  192 changed.
 - Threat model: `threat-model.md` (TM-1 – TM-16); mapping at the end of this file.
 
 ---
@@ -788,20 +794,45 @@ landed red test first.
 `product-owner` accepts US1 (except its gated scenarios US1-9, US1-13, US1-14, US1-20), US2 and US4
 (except its gated scenarios US4-10, US4-12 and US4-13 — N4, R1; accepted at checkpoint 3), plus FR-074 and FR-076,
 against quickstart.md (M5). Release before checkpoint 3 ships no gated behaviour: Phases 9a/9b do
-not start until spec 192 merges.
+not start until spec 192 merges (it merged on 2026-12-01, PR #2009).
 
 ---
 
 ## Phase 9a — GATED: lines, picker, marker (US3, FR-037, FR-039 – FR-043, RQ-2 C; TM-15)
 
-**Do not start until spec 192 (issue #1901) has merged to `master`.** Then rebase, re-measure
-`quote_requests/backend/services/rfq-admin-service.ts`, `RfqCreatePage.tsx`, `RfqDetail.tsx`,
-`packages/admin-kit/src/components/product-picker/ProductPicker.tsx`,
-`packages/admin-kit/src/components/product-browser/product-browser-api.ts`, and update this phase's
-paths. (Releasing T080 – T081 — and T093's create / preview part — before 192 is an option the owner
-has **not** decided; the gate stands — plan.md § *Sequencing*.) **TM-15**: if 192
-adds a SKU or paste-by-SKU line input, a hidden product's refusal there must equal that input's
-not-found answer.
+**Gate met (2026-12-01)**: spec 192 (issue #1901, PR #2009) merged to `master`, and this branch
+merged `master` `ba325b30f` in `f0ea8f33a`. Re-measured against that merge (T080 – T093a still to
+build; update a path below if building moves it again):
+
+- **Paths**: every file this phase and 9b name still exists; 192 moved none. 192 changed
+  `quote_requests/backend/services/rfq-admin-service.ts` (share, create defaults, *sharing* list
+  filter; the operator's create no longer kicks a notification), rewrote `RfqCreatePage.tsx`
+  (*Create and share*, validity days, unpriced lines) and `RfqDetail.tsx` (share action, *Not
+  shared* state), and left `ProductPicker.tsx`, `product-browser-api.ts`, `orders/backend/routes.ts`
+  and `order-clone-to-quote-service.ts` untouched. `RfqCreatePage.tsx` still mounts the admin-kit
+  `ProductPicker` / `ProductBrowserDialog`.
+- **T084**: the admin create and modify writes are the Commands `makeCreateOnBehalfCommand` and
+  `makeModifyQuoteRequestCommand` in `quote_requests/backend/commands/quote-request-admin-commands.ts`
+  (192 changed both); `checkLines` belongs inside them, so *Create and share* (a create, then a share)
+  is covered by the create. **New write** `quote_request.share` (`commands/share-command.ts`,
+  `POST /api/v1/admin/quote-requests/:id/share`, hookable) changes no line; whether a share re-checks
+  existing out-of-category lines (FR-042 keeps them editable) is not specified — product-owner to
+  decide before T083.
+- **M7 / T085 – T087**: 192 lets an operator line have **no agreed price** (192 FR-013) and refuses
+  the share with `QUOTE_INCOMPLETE` (`details.lines`, token `share`) while one has none. The "no fixed
+  price" marker (FR-043, a `gte_zero` condition at price 0) sits on the same lines of the same two
+  screens and must stay distinguishable from 192's unpriced-line state.
+- **T089 / T092**: `cart-conversion-service.ts` now answers `404` for a quote not shared with its
+  customer before any line is read (192 FR-004), so 9b's keep applies to shared quotes only; the
+  channel check T092 names is at line 245 (was 239). 9b's tests share the quote first
+  (`BT/helpers/quote-request-share.ts`).
+- **T093**: `orders/backend/routes.ts:985-1000` was already stale before this merge (the
+  `orderCommandPort` change, not 192): admin create is at line 856, preview at 876, reorder at 1483.
+- **Contracts**: `QuoteRequestRecord.sharedWithCustomer` is required, and the admin quote DTO gains
+  `sharedAt` / `sharedByAdminUserId`; `quoteRequestCommandPort` creates unshared quotes and cannot
+  share; new setting `quote_requests.default_validity_days`; migration
+  `20261124T131435_quote_requests_quote_request_sharing`. No port T091 reads changed.
+- **TM-15**: 192 adds no SKU or paste-by-SKU line input, so that clause has no new input to match.
 
 - [ ] T080 [P] Failing integration test `BT/integration/orders/admin-order-visibility.test.ts`: create,
   preview, reorder refuse an out-of-category product or variant naming the line, `details` limited to
