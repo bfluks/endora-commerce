@@ -192,7 +192,8 @@ export class ProductPageRevalidation {
 
   #addChannels(channelIds: readonly string[]): void {
     if (!this.deps.governedChannelIds || this.#everyChannel) return;
-    for (const id of channelIds) this.#channels.add(id);
+    // Governed ids are stored lower-case; a UUID in another spelling names the same channel.
+    for (const id of channelIds) this.#channels.add(id.toLowerCase());
     if (this.#channels.size > REVALIDATION_MAX_CHANNELS) {
       this.#everyChannel = true;
       this.#channels.clear();

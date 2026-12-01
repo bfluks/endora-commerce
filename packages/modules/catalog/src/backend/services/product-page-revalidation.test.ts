@@ -513,10 +513,26 @@ describe('listing reads after the search index caught up (search.index.products_
       expect(revalidate).not.toHaveBeenCalled();
     });
 
-    it('mixed-case ids: a payload id in upper case does not match a lower-case governed id (documents behaviour)', async () => {
+    it('mixed-case ids: a payload id in upper case matches the lower-case governed id', async () => {
       const { revalidation, revalidate, handler } = syncedRig(async () => new Set([GOVERNED]));
       handler(synced([GOVERNED.toUpperCase()]));
       await settle(revalidation);
+      expect(tagsOf(revalidate)).toEqual([LISTINGS]);
+    });
+
+    it('mixed-case ids: a membership change on an upper-case channel id matches too', async () => {
+      const { revalidation, revalidate } = syncedRig(async () => new Set([GOVERNED]));
+      revalidation.membershipChanged(P1, GOVERNED.toUpperCase());
+      await settle(revalidation);
+      expect(tagsOf(revalidate)).toEqual([LISTINGS, tag(P1)].sort());
+    });
+
+    it('mixed-case ids: one id in two spellings counts once against the channel cap', async () => {
+      const { revalidation, revalidate } = syncedRig(async () => new Set([GOVERNED]));
+      const ids = Array.from({ length: 150 }, (_, i) => `00000000-0000-4000-9000-${String(i).padStart(12, 'a')}`);
+      revalidation.indexSynced([...ids, ...ids.map((id) => id.toUpperCase())]);
+      await settle(revalidation);
+      // 150 distinct ungoverned channels: under the cap, so nothing drops.
       expect(revalidate).not.toHaveBeenCalled();
     });
 
