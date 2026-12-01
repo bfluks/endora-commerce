@@ -12,10 +12,11 @@
  * detail except redacting real secrets and capping absurd sizes with an explicit marker):
  *
  *  - **secrets** — the value under a key named `authorization`, `proxy-authorization`,
- *    `x-api-key`, `api-key`, `api_key`, `apikey`, `cookie`, `set-cookie` or `token` (any case),
- *    in a plain object, a `Headers` or a header tuple list; and in **every string** (a message, a
- *    stack, a URL), the userinfo of a URL and the value of an `apiKey`, `api_key` or `token`
- *    query parameter;
+ *    `x-api-key`, `api-key`, `api_key`, `apikey`, `cookie`, `set-cookie`, `token`, `password`,
+ *    `secret` or `access_token` (any case), in a plain object, a `Headers` or a header tuple list;
+ *    and in **every string** (a message, a stack, a URL), the userinfo of a URL, the value of an
+ *    `apiKey`, `api_key`, `token`, `access_token`, `password` or `secret` query parameter, and the
+ *    token after `Bearer `;
  *  - **a request's body** (`requestInit.body` of a timed-out request: up to 500 product documents)
  *    — replaced by its length;
  *  - **size** — a string longer than 8 KB is cut there, ending `…[truncated N chars]`; a structure
@@ -39,6 +40,9 @@ const SECRET_KEYS = new Set([
   'cookie',
   'set-cookie',
   'token',
+  'password',
+  'secret',
+  'access_token',
 ]);
 const REDACTED = '[redacted]';
 
@@ -46,11 +50,16 @@ const isSecretKey = (key: string): boolean => SECRET_KEYS.has(key.toLowerCase())
 
 /** `scheme://user:password@host` → `scheme://[redacted]@host`. */
 const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^/\s@?#]+@/gi;
-/** `?apiKey=…`, `&api_key=…`, `&token=…` → the value redacted. */
-const URL_SECRET_PARAM = /([?&](?:api[-_]?key|token)=)[^&#\s"'<>]*/gi;
+/** `?apiKey=…`, `&api_key=…`, `&token=…`, `&access_token=…`, `&password=…`, `&secret=…` → the value redacted. */
+const URL_SECRET_PARAM = /([?&](?:api[-_]?key|access_token|token|password|secret)=)[^&#\s"'<>]*/gi;
+/** `Bearer <token>` anywhere in a string (a header echoed into a message). */
+const BEARER = /\b(bearer\s+)[A-Za-z0-9\-._~+/]*[A-Za-z0-9\-_~+/]=*/gi;
 
 function scrub(text: string): string {
-  const clean = text.replace(URL_USERINFO, `$1${REDACTED}@`).replace(URL_SECRET_PARAM, `$1${REDACTED}`);
+  const clean = text
+    .replace(URL_USERINFO, `$1${REDACTED}@`)
+    .replace(URL_SECRET_PARAM, `$1${REDACTED}`)
+    .replace(BEARER, `$1${REDACTED}`);
   if (clean.length <= SEARCH_ERROR_MAX_STRING) return clean;
   return `${clean.slice(0, SEARCH_ERROR_MAX_STRING)}…[truncated ${clean.length - SEARCH_ERROR_MAX_STRING} chars]`;
 }

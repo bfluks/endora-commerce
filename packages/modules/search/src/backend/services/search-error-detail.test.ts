@@ -80,6 +80,9 @@ describe('describeSearchError', () => {
     'cookie',
     'Set-Cookie',
     'token',
+    'password',
+    'Secret',
+    'access_token',
   ])('redacts the value of a %s key wherever it sits', (key) => {
     const error = Object.assign(new Error('refused'), { request: { headers: { [key]: 'secret-value-1' } }, [key]: 'secret-value-2' });
     const text = flat(describeSearchError(error));
@@ -104,6 +107,23 @@ describe('describeSearchError', () => {
     expect(text).not.toContain(KEY);
     expect(text).toContain('https://[redacted]@meili.internal:7700/indexes/products_default/documents?apiKey=[redacted]&api_key=[redacted]&token=[redacted]&primaryKey=id');
     expect(described['response']).toMatchObject({ status: 502, statusText: 'Bad Gateway' });
+  });
+
+  it.each(['password', 'secret', 'access_token'])('redacts a %s query parameter in any URL string', (param) => {
+    const error = new Error(`Request to https://meili.internal/x?${param}=${KEY}&keep=1 has failed`);
+    const text = flat(describeSearchError(error));
+    expect(text).not.toContain(KEY);
+    expect(text).toContain(`${param}=[redacted]&keep=1`);
+  });
+
+  it('redacts a Bearer token inside any string — message, stack, a nested value', () => {
+    const error = Object.assign(new Error(`upstream said: Authorization: Bearer ${KEY} was refused`), {
+      detail: { note: `retried with bearer ${KEY}.` },
+    });
+    const text = flat(describeSearchError(error));
+    expect(text).not.toContain(KEY);
+    expect(text).toContain('Bearer [redacted] was refused');
+    expect(text).toContain('bearer [redacted].');
   });
 
   it('a Response: status, statusText, url and its headers, redacted', () => {

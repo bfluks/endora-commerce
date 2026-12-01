@@ -899,9 +899,10 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
      HTTP refusal, the response body (same shape); `error` is the whole error — **every own
      property**, recursively (`search-error-detail.ts`), its `cause` included once. Only real
      secrets are redacted (the values of `authorization`, `proxy-authorization`, `x-api-key`,
-     `api-key`, `api_key`, `apikey`, `cookie`, `set-cookie`, `token` keys in any case, in objects,
-     `Headers` and header tuples; URL userinfo and `apiKey` / `api_key` / `token` query values in
-     every string), a timed-out request's `requestInit.body` is logged as its length, strings are
+     `api-key`, `api_key`, `apikey`, `cookie`, `set-cookie`, `token`, `password`, `secret`,
+     `access_token` keys in any case, in objects, `Headers` and header tuples; in every string, URL
+     userinfo, `apiKey` / `api_key` / `token` / `access_token` / `password` / `secret` query values
+     and the token after `Bearer `), a timed-out request's `requestInit.body` is logged as its length, strings are
      capped at 8 KB ending `…[truncated N chars]`, and nesting below 8 levels ends in
      `[nested too deep]` (review checkpoint 4). `SearchEventSubscriber`'s `defaultLogger`, which
      today keeps only `err.message`, logs the full error the same way.
