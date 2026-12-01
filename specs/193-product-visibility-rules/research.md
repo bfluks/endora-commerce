@@ -814,8 +814,11 @@ on any `origin/*` branch; the module has one in-process timer (the periodic full
    index-settings check) does not wait: skip and retry at the timer's 60 s poll, its existing
    cadence after a failed sweep; *Reindex products* waits 30 s then answers 503; the CLI waits
    10 min then exits 1; `searchReindexPort.reindexAll` (catalog's `search_reindex` bulk
-   operation) waits 5 min then fails into the bulk job's BullMQ retry; `attribute.updated.v1`'s
-   settings rewrite waits 2 min then logs (the next sweep writes every setting). Inline mode has no
+   operation) waits 5 min, then the operation is marked failed with the `SearchIndexBusy` message
+   (its existing handling of any reindex failure; no automatic retry); `attribute.updated.v1`'s
+   settings rewrite waits 10 s — its subscribers are awaited after the attribute write commits —
+   then logs (the next sweep writes every setting, and a `searchable` flip also queues a
+   `search_reindex` operation). Inline mode has no
    drain: the work runs at once. The embedder attach/detach is not wrapped (it writes no
    document).
 2. **BullMQ is the clock, the set is the state** — the shape of the platform's command-outbox drain

@@ -134,9 +134,12 @@ const booleanSchema = z.boolean();
 
 /**
  * How long `attribute.updated.v1` waits for a running index-sync pass before giving up on the
- * settings rewrite (logged); the next full reindex sweep writes every setting again.
+ * settings rewrite (logged); the next full reindex sweep writes every setting again, and a
+ * `searchable` flip also queues catalog's `search_reindex` operation. Short, because the event is
+ * dispatched after the attribute write commits and its subscribers are awaited on that path: a
+ * drain pass catching up must not hold an attribute save open for minutes.
  */
-export const SEARCH_ATTRIBUTE_SETTINGS_WAIT_MS = 2 * 60_000;
+export const SEARCH_ATTRIBUTE_SETTINGS_WAIT_MS = 10_000;
 
 export class SearchEventSubscriber {
   private readonly indexSync: Pick<SearchIndexSync, 'mark'> & Partial<Pick<SearchIndexSync, 'exclusive'>>;

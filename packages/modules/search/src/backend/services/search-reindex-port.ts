@@ -6,8 +6,9 @@ import type { SearchIndexSync } from './search-index-sync.js';
 
 /**
  * How long `reindexAll` (catalog's `search_reindex` bulk operation) waits for a running index-sync
- * pass before it throws `SearchIndexBusy`; the bulk operation's job then fails and BullMQ retries
- * it on its own back-off (3 attempts, exponential from 2 s).
+ * pass before it throws `SearchIndexBusy`. The bulk operation catches it and marks the operation
+ * failed with that message (the operation's own handling of any reindex failure); an operator
+ * runs it again, and the periodic sweep covers it meanwhile.
  */
 export const SEARCH_REINDEX_PORT_WAIT_MS = 5 * 60_000;
 
