@@ -895,7 +895,7 @@ What 192 changed, and where this phase meets it:
   - `noFixedPrice` is declared here but implemented in T085a; until then the stub answers an empty
     set.
   - *Acceptance*: FR-037 / FR-041 refusal shape (admin-api.md §3); TM-15.
-- [ ] T080 [P] **Failing integration test** `BT/integration/orders/admin-order-visibility.test.ts`.
+- [x] T080 [P] **Failing integration test** `BT/integration/orders/admin-order-visibility.test.ts`.
   - **Refusals**: create, preview, reorder and clone-to-quote refuse an out-of-category product or
     variant. `details` is `[{ path: 'items.<i>' }]` only (no category, price or flag — TM-15) and
     nothing is saved: no order, no working basket, no inline address, no seeded cart, no quote.
@@ -909,7 +909,7 @@ What 192 changed, and where this phase meets it:
   - **FR-087**: one case submitted with a CRM opportunity hand-off body (R-19).
   - **C1**: the clone-to-quote case is T082's failing test.
   - *Acceptance*: FR-037, FR-039, US1-9, US1-13, US1-14 (no marker on order create; screen half in T086), US1-20, RQ-2 C, TM-15.
-- [ ] T083 [P] **Failing integration test** `BT/integration/quote_requests/visibility-lines.test.ts`,
+- [x] T083 [P] **Failing integration test** `BT/integration/quote_requests/visibility-lines.test.ts`,
   through both the admin route and `quoteRequestCommandPort`.
   - **Create**: a hidden line is refused with `items.<i>`. Nothing is created and **no business id is
     consumed**: the next create gets the next number.
