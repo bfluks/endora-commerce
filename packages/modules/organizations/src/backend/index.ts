@@ -1047,6 +1047,7 @@ export function registerModule(ctx: ModuleContext): void {
             emFactory,
             lazyEntityExtensionReads(() => cradle().entityExtensionReads),
             () => cradle().organizationMergeService,
+            () => cradle().organizationTreeService,
           ),
       )
       .singleton(),
