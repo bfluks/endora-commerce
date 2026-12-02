@@ -1567,6 +1567,12 @@ export const ERROR_CODES = {
   WEBSITE_RULE_PREVIEW_STALE: 'WEBSITE_RULE_PREVIEW_STALE',
   /** A second product rule on a sales channel (FR-051). */
   CHANNEL_ALREADY_GOVERNED: 'CHANNEL_ALREADY_GOVERNED',
+  /**
+   * 422 — an order or quote line (product or variant) outside a restricted administrator's
+   * visibility category (FR-037, FR-039, FR-041); `details` is `[{ path: 'items.<i>' }]` only (TM-15).
+   * Raised only by `adminProductVisibilityPort.assertLinesInCategory` (research R-23).
+   */
+  PRODUCT_NOT_IN_VISIBILITY_CATEGORY: 'PRODUCT_NOT_IN_VISIBILITY_CATEGORY',
 
   // Forms (`specs/170-forms-module/`, research R-25) — the spellings of
   // `FORMS_ERROR_CODES`. Each is declared by the `forms` module's manifest and

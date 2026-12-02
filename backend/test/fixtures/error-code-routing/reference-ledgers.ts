@@ -1560,6 +1560,17 @@ export const MINTED_ERROR_CODES: MintedErrorCodes = {
       'Raised by `catalog`\'s bulk update; ' +
       '`CHANNEL_MEMBERSHIP_GOVERNED` (the kernel\'s) is not reused: that one refuses a membership write.',
   },
+  PRODUCT_NOT_IN_VISIBILITY_CATEGORY: {
+    to: 'product_visibility_rules',
+    reason:
+      'Minted by `specs/193-product-visibility-rules/` (FR-037, FR-039, FR-041; research R-23 decision 1) ' +
+      'for an order or quote line naming a product or variant outside a restricted administrator\'s ' +
+      'visibility category. One raise site, `adminProductVisibilityPort.assertLinesInCategory`, serves ' +
+      '`orders` (admin create, preview, reorder, clone-to-quote) and `quote_requests` (the operator ' +
+      'create and modify Commands), so the code has one owner and one `details` shape (`[{ path }]`, ' +
+      'TM-15). `VALIDATION_FAILED` is not reused: the body is well formed, the lines are refused for ' +
+      'the caller\'s role.',
+  },
   CHANNEL_ALREADY_GOVERNED: {
     to: 'product_visibility_rules',
     reason:

@@ -154,6 +154,24 @@ export interface AdminProductVisibilityPort {
     scope: AdminProductVisibilityScope,
     lines: ReadonlyArray<{ productId: string; variantId?: string | null }>,
   ): Promise<ReadonlyArray<{ visible: boolean; noFixedPrice: boolean }>>;
+  /**
+   * Spec 193 Phase 9a (research R-23 decision 1) — the one raise site of the order and quote line
+   * refusal. Resolves when every line is visible; otherwise throws `422
+   * PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with `details = [{ path }]`, one entry per offending line
+   * in input order, the caller's `path` verbatim (`items.<i>`). The details name no category,
+   * price, flag or product (TM-15). `system` / `unrestricted` resolve without a price read;
+   * `no_category` refuses every line (fail closed, as `checkLines`).
+   */
+  assertLinesInCategory(
+    scope: AdminProductVisibilityScope,
+    lines: ReadonlyArray<{ productId: string; variantId?: string | null; path: string }>,
+  ): Promise<void>;
+  /**
+   * Spec 193 Phase 9a (research R-23 decision 4) — the ids among `productIds` that carry the
+   * FR-043 marker for this scope, from the flags tables (the generation the list is narrowed by).
+   * Empty for every scope but `restricted` (OQ-12).
+   */
+  noFixedPrice(scope: AdminProductVisibilityScope, productIds: readonly string[]): Promise<ReadonlySet<string>>;
 }
 
 /** `system` and `unrestricted` narrow nothing (SC-003: no clause, byte-identical answers). */
@@ -174,12 +192,13 @@ const NO_PREDICATE: VisibilityPredicate = Object.freeze({ kind: 'none' }) as Vis
 
 /**
  * What a consumer module asks of {@link AdminProductVisibilityPort}, with the owner's absence decided
- * in front of the port (`degrades-without`, D-44) — the one shell `catalog`, `price_lists` and
- * `inventory` wrap (spec 193, checkpoint 1):
+ * in front of the port (`degrades-without`, D-44) — the one shell `catalog`, `price_lists`,
+ * `inventory`, and since Phase 9a `orders` and `quote_requests` wrap (spec 193, checkpoint 1):
  *
  * - **absent** ⇒ every scope is `system`, and the port is never resolved;
- * - a scope that **narrows nothing** (`system`, `unrestricted`) ⇒ predicates are `none` and
- *   `filterVisible` answers the ids it was given, without asking the port;
+ * - a scope that **narrows nothing** (`system`, `unrestricted`) ⇒ predicates are `none`,
+ *   `filterVisible` answers the ids it was given, every line is visible with no marker and the
+ *   line refusal resolves, without asking the port;
  * - **present** ⇒ the port answers, and a failure is **not** caught (TM-3 (4)): a request whose
  *   scope cannot be read answers 5xx, never unfiltered.
  */
@@ -192,6 +211,21 @@ export interface DegradingAdminProductVisibility {
     scope: AdminProductVisibilityScope,
     ids: { productIds?: readonly string[]; variantIds?: readonly string[] },
   ): Promise<{ productIds: ReadonlySet<string>; variantIds: ReadonlySet<string> }>;
+  /** A scope that narrows nothing ⇒ every line visible, no marker, without asking the port. */
+  checkLines(
+    scope: AdminProductVisibilityScope,
+    lines: ReadonlyArray<{ productId: string; variantId?: string | null }>,
+  ): Promise<ReadonlyArray<{ visible: boolean; noFixedPrice: boolean }>>;
+  /**
+   * Spec 193 Phase 9a — the order and quote line refusal (`AdminProductVisibilityPort.assertLinesInCategory`).
+   * A scope that narrows nothing ⇒ resolves without asking the port.
+   */
+  assertLinesInCategory(
+    scope: AdminProductVisibilityScope,
+    lines: ReadonlyArray<{ productId: string; variantId?: string | null; path: string }>,
+  ): Promise<void>;
+  /** A scope that narrows nothing ⇒ the empty set, without asking the port. */
+  noFixedPrice(scope: AdminProductVisibilityScope, productIds: readonly string[]): Promise<ReadonlySet<string>>;
 }
 
 export function createDegradingAdminProductVisibility(deps: {
@@ -214,6 +248,18 @@ export function createDegradingAdminProductVisibility(deps: {
         return { productIds: new Set(ids.productIds ?? []), variantIds: new Set(ids.variantIds ?? []) };
       }
       return deps.port().filterVisible(scope, ids);
+    },
+    async checkLines(scope, lines) {
+      if (!narrowsAdminProducts(scope)) return lines.map(() => ({ visible: true, noFixedPrice: false }));
+      return deps.port().checkLines(scope, lines);
+    },
+    async assertLinesInCategory(scope, lines) {
+      if (!narrowsAdminProducts(scope)) return;
+      await deps.port().assertLinesInCategory(scope, lines);
+    },
+    async noFixedPrice(scope, productIds) {
+      if (!narrowsAdminProducts(scope)) return new Set<string>();
+      return deps.port().noFixedPrice(scope, productIds);
     },
   };
 }

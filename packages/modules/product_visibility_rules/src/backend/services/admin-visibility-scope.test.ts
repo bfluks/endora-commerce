@@ -242,3 +242,126 @@ describe('checkLines — live, exact (R-8, FR-043)', () => {
     ]);
   });
 });
+
+describe('assertLinesInCategory — the one raise site of the line refusal (R-23 decision 1, TM-15)', () => {
+  const P_POS = '0e8a3b2c-1111-4222-8333-abcdefabcdef';
+  const P_NONE = '0e8a3b2c-2222-4222-8333-abcdefabcdef';
+  const P_CFG = '0e8a3b2c-3333-4222-8333-abcdefabcdef';
+  const V_OK = '0e8a3b2c-4444-4222-8333-abcdefabcdef';
+  const V_NO = '0e8a3b2c-5555-4222-8333-abcdefabcdef';
+  const priced = () =>
+    service(
+      world({
+        prices: {
+          PLN: {
+            [P_POS]: [{ variantId: null, amount: '10.0000' }],
+            [P_NONE]: [{ variantId: null, amount: null }],
+            [P_CFG]: [
+              { variantId: V_OK, amount: '5.0000' },
+              { variantId: V_NO, amount: null },
+            ],
+          },
+        },
+      }),
+    );
+
+  const refusalOf = async (run: Promise<void>): Promise<{ statusCode: number; code: string; details: unknown; message: string }> => {
+    try {
+      await run;
+    } catch (error) {
+      return error as { statusCode: number; code: string; details: unknown; message: string };
+    }
+    throw new Error('expected a refusal');
+  };
+
+  it('resolves when every line is in the category', async () => {
+    const s = priced();
+    const scope = await s.resolveScope('u');
+    await expect(
+      s.assertLinesInCategory(scope, [
+        { productId: P_POS, path: 'items.0' },
+        { productId: P_CFG, variantId: V_OK, path: 'items.1' },
+      ]),
+    ).resolves.toBeUndefined();
+  });
+
+  it('throws 422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY with details [{ path }] only, in input order', async () => {
+    const s = priced();
+    const scope = await s.resolveScope('u');
+    const refusal = await refusalOf(
+      s.assertLinesInCategory(scope, [
+        { productId: P_NONE, path: 'items.3' },
+        { productId: P_POS, path: 'items.0' },
+        { productId: P_CFG, variantId: V_NO, path: 'items.1' },
+      ]),
+    );
+    expect(refusal.statusCode).toBe(422);
+    expect(refusal.code).toBe('PRODUCT_NOT_IN_VISIBILITY_CATEGORY');
+    // The caller's path verbatim and no other key: no category, price, flag or product (TM-15).
+    expect(refusal.details).toEqual([{ path: 'items.3' }, { path: 'items.1' }]);
+    for (const entry of refusal.details as Array<Record<string, unknown>>) expect(Object.keys(entry)).toEqual(['path']);
+    expect(refusal.message).not.toContain('Wholesale');
+    expect(refusal.message).not.toContain(P_NONE);
+  });
+
+  it('a variant line is judged on its own variant (FR-005)', async () => {
+    const s = priced();
+    const scope = await s.resolveScope('u');
+    await expect(s.assertLinesInCategory(scope, [{ productId: P_CFG, variantId: V_OK, path: 'items.0' }])).resolves.toBeUndefined();
+    const refusal = await refusalOf(s.assertLinesInCategory(scope, [{ productId: P_CFG, variantId: V_NO, path: 'items.0' }]));
+    expect(refusal.details).toEqual([{ path: 'items.0' }]);
+  });
+
+  it('an id in upper case is the same product and variant', async () => {
+    const s = priced();
+    const scope = await s.resolveScope('u');
+    await expect(
+      s.assertLinesInCategory(scope, [
+        { productId: P_POS.toUpperCase(), path: 'items.0' },
+        { productId: P_CFG.toUpperCase(), variantId: V_OK.toUpperCase(), path: 'items.1' },
+      ]),
+    ).resolves.toBeUndefined();
+    const refusal = await refusalOf(
+      s.assertLinesInCategory(scope, [{ productId: P_CFG.toUpperCase(), variantId: V_NO.toUpperCase(), path: 'items.0' }]),
+    );
+    expect(refusal.details).toEqual([{ path: 'items.0' }]);
+  });
+
+  it('a no_category scope refuses every line (fail closed)', async () => {
+    const s = priced();
+    const refusal = await refusalOf(
+      s.assertLinesInCategory({ kind: 'no_category', roleId: ROLE }, [
+        { productId: P_POS, path: 'items.0' },
+        { productId: P_CFG, variantId: V_OK, path: 'items.1' },
+      ]),
+    );
+    expect(refusal.details).toEqual([{ path: 'items.0' }, { path: 'items.1' }]);
+  });
+
+  it('system and unrestricted resolve without a price read', async () => {
+    let reads = 0;
+    const read = (): never => {
+      reads += 1;
+      throw new Error('a read');
+    };
+    const s = new AdminVisibilityScopeService({ emFactory: read, permissions: read, currencies: read, prices: read });
+    await expect(s.assertLinesInCategory(s.systemScope(), [{ productId: P_NONE, path: 'items.0' }])).resolves.toBeUndefined();
+    await expect(
+      s.assertLinesInCategory({ kind: 'unrestricted', roleId: ROLE, reason: 'unmapped' }, [{ productId: P_NONE, path: 'items.0' }]),
+    ).resolves.toBeUndefined();
+    expect(reads).toBe(0);
+  });
+
+  it('no lines: resolves', async () => {
+    const s = priced();
+    await expect(s.assertLinesInCategory({ kind: 'no_category', roleId: ROLE }, [])).resolves.toBeUndefined();
+  });
+});
+
+describe('noFixedPrice — declared in 9a-1, read in T085a', () => {
+  it('answers an empty set until the flags read lands', async () => {
+    const s = service(world());
+    const scope = await s.resolveScope('u');
+    expect([...(await s.noFixedPrice(scope, ['0e8a3b2c-1111-4222-8333-abcdefabcdef']))]).toEqual([]);
+  });
+});

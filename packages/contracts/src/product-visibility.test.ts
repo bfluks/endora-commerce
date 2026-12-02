@@ -14,6 +14,9 @@ import {
   productVisibilityRoleEffectSchema,
   visibilityThresholdSchema,
   websiteRulePreviewCreateBodySchema,
+  createDegradingAdminProductVisibility,
+  SYSTEM_ADMIN_PRODUCT_SCOPE,
+  type AdminProductVisibilityPort,
   type AdminProductVisibilityScope,
   type VisibilityPredicate,
 } from './product-visibility.js';
@@ -260,6 +263,86 @@ describe('scope and predicate types (TM-3)', () => {
     expectTypeOf<Extract<AdminProductVisibilityScope, { kind: 'system' }>>().not.toBeNever();
     expectTypeOf<null>().not.toMatchTypeOf<VisibilityPredicate>();
     expectTypeOf<VisibilityPredicate['kind']>().toEqualTypeOf<'none' | 'sql' | 'deny'>();
+  });
+});
+
+describe('the degrading shell — line checks (spec 193 T080a, R-23 decision 1)', () => {
+  const RESTRICTED: AdminProductVisibilityScope = {
+    kind: 'restricted',
+    roleId: UUID,
+    category: { id: UUID_2, name: 'Wholesale' },
+    conditions: [{ currencyCode: 'PLN', threshold: 'gt_zero', generation: 1 }],
+  };
+  const UNRESTRICTED: AdminProductVisibilityScope = { kind: 'unrestricted', roleId: UUID, reason: 'unmapped' };
+  const LINES = [
+    { productId: UUID, path: 'items.0' },
+    { productId: UUID_2, variantId: UUID, path: 'items.1' },
+  ];
+
+  /** A port every method of which fails the test: the shell must answer without it. */
+  const untouchable = (): AdminProductVisibilityPort => {
+    throw new Error('the port was resolved');
+  };
+
+  it('module absent: the scope is the system one, and no line method resolves the port', async () => {
+    const shell = createDegradingAdminProductVisibility({ isPresent: () => false, port: untouchable });
+    const scope = await shell.scopeFor(UUID);
+    expect(scope).toEqual({ kind: 'system' });
+    expect(await shell.checkLines(scope, LINES)).toEqual([
+      { visible: true, noFixedPrice: false },
+      { visible: true, noFixedPrice: false },
+    ]);
+    await expect(shell.assertLinesInCategory(scope, LINES)).resolves.toBeUndefined();
+    expect([...(await shell.noFixedPrice(scope, [UUID]))]).toEqual([]);
+  });
+
+  it('a system or unrestricted scope never asks the port, even with the module present', async () => {
+    const shell = createDegradingAdminProductVisibility({ isPresent: () => true, port: untouchable });
+    for (const scope of [SYSTEM_ADMIN_PRODUCT_SCOPE, UNRESTRICTED]) {
+      expect(await shell.checkLines(scope, LINES), scope.kind).toEqual([
+        { visible: true, noFixedPrice: false },
+        { visible: true, noFixedPrice: false },
+      ]);
+      await expect(shell.assertLinesInCategory(scope, LINES), scope.kind).resolves.toBeUndefined();
+      expect([...(await shell.noFixedPrice(scope, [UUID]))], scope.kind).toEqual([]);
+    }
+  });
+
+  it('a narrowing scope asks the port, and its refusal is not caught (TM-3 (4))', async () => {
+    const refusal = new Error('PRODUCT_NOT_IN_VISIBILITY_CATEGORY');
+    const asked: string[] = [];
+    const port = {
+      async checkLines(_scope: AdminProductVisibilityScope, lines: readonly unknown[]) {
+        asked.push('checkLines');
+        return lines.map(() => ({ visible: false, noFixedPrice: false }));
+      },
+      async assertLinesInCategory() {
+        asked.push('assertLinesInCategory');
+        throw refusal;
+      },
+      async noFixedPrice() {
+        asked.push('noFixedPrice');
+        return new Set([UUID]);
+      },
+    } as unknown as AdminProductVisibilityPort;
+    const shell = createDegradingAdminProductVisibility({ isPresent: () => true, port: () => port });
+    for (const scope of [RESTRICTED, { kind: 'no_category', roleId: UUID } as AdminProductVisibilityScope]) {
+      expect(await shell.checkLines(scope, LINES)).toEqual([
+        { visible: false, noFixedPrice: false },
+        { visible: false, noFixedPrice: false },
+      ]);
+      await expect(shell.assertLinesInCategory(scope, LINES)).rejects.toBe(refusal);
+      expect([...(await shell.noFixedPrice(scope, [UUID]))]).toEqual([UUID]);
+    }
+    expect(asked).toEqual(['checkLines', 'assertLinesInCategory', 'noFixedPrice', 'checkLines', 'assertLinesInCategory', 'noFixedPrice']);
+  });
+
+  it('the port declares the line refusal and the marker read', () => {
+    expectTypeOf<AdminProductVisibilityPort['assertLinesInCategory']>().parameters.toEqualTypeOf<
+      [AdminProductVisibilityScope, ReadonlyArray<{ productId: string; variantId?: string | null; path: string }>]
+    >();
+    expectTypeOf<AdminProductVisibilityPort['assertLinesInCategory']>().returns.toEqualTypeOf<Promise<void>>();
+    expectTypeOf<AdminProductVisibilityPort['noFixedPrice']>().returns.toEqualTypeOf<Promise<ReadonlySet<string>>>();
   });
 });
 

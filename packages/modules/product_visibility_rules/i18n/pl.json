@@ -17,6 +17,7 @@
   "errors.WEBSITE_RULE_PREVIEW_LIMIT": "Czeka zbyt wiele podglądów. Potwierdź wcześniejszy podgląd albo poczekaj, aż wygaśnie, i spróbuj ponownie.",
   "errors.WEBSITE_RULE_PREVIEW_STALE": "Ten podgląd jest już nieaktualny: wygasł, nie jest jeszcze gotowy albo reguła zmieniła się w międzyczasie. Utwórz nowy podgląd.",
   "errors.CHANNEL_ALREADY_GOVERNED": "Ten kanał sprzedaży podlega już innej regule produktów. Najpierw ją odłącz.",
+  "errors.PRODUCT_NOT_IN_VISIBILITY_CATEGORY": "Niektóre pozycje wskazują produkt spoza Twojej kategorii widoczności. Usuń zaznaczone pozycje i spróbuj ponownie.",
   "auditLog.product_visibility.category.create": "Utworzono kategorię widoczności",
   "auditLog.product_visibility.category.update": "Zmieniono kategorię widoczności",
   "auditLog.product_visibility.category.delete": "Usunięto kategorię widoczności",

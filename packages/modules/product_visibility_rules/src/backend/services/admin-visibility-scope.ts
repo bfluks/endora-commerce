@@ -1,15 +1,17 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type {
-  AdminProductVisibilityPort,
-  AdminProductVisibilityScope,
-  CatalogueReferencePricePort,
-  CurrencyReadPort,
-  PermissionReadPort,
-  ProductVisibilityMappingTarget,
-  SqlFragment,
-  VisibilityPredicate,
-  VisibilityThreshold,
+import {
+  PRODUCT_VISIBILITY_ERROR_CODES,
+  type AdminProductVisibilityPort,
+  type AdminProductVisibilityScope,
+  type CatalogueReferencePricePort,
+  type CurrencyReadPort,
+  type PermissionReadPort,
+  type ProductVisibilityMappingTarget,
+  type SqlFragment,
+  type VisibilityPredicate,
+  type VisibilityThreshold,
 } from '@endora-commerce/contracts';
+import { HttpError } from '@endora-commerce/platform/http';
 import { CataloguePriceDesignation } from '../entities/catalogue-price-designation.entity.js';
 import { CataloguePriceGeneration } from '../entities/catalogue-price-generation.entity.js';
 import { VisibilityCategoryCondition } from '../entities/visibility-category-condition.entity.js';
@@ -236,5 +238,46 @@ export class AdminVisibilityScopeService implements AdminProductVisibilityPort {
       }
       return { visible, noFixedPrice: visible && !positive };
     });
+  }
+
+  /**
+   * Spec 193 Phase 9a (research R-23 decision 1, contracts/ports.md §1) — the one raise site of
+   * the order and quote line refusal, for `orders`' admin create, preview, reorder and
+   * clone-to-quote and `quote_requests`' two operator Commands. Each line is judged by
+   * `checkLines` on its own variant (FR-005); ids are read in lower case, as the database
+   * stores them, so a caller's casing never turns a visible line into a refused one.
+   *
+   * `details` carries the caller's `path` and nothing else — no category, price, flag or product
+   * (TM-15) — so a refused operator learns which of their lines to remove and nothing about the
+   * rule. The envelope passes an array of details through verbatim.
+   */
+  async assertLinesInCategory(
+    scope: AdminProductVisibilityScope,
+    lines: ReadonlyArray<{ productId: string; variantId?: string | null; path: string }>,
+  ): Promise<void> {
+    if (scope.kind === 'system' || scope.kind === 'unrestricted' || lines.length === 0) return;
+    const answers = await this.checkLines(
+      scope,
+      lines.map((line) => ({ productId: line.productId.toLowerCase(), variantId: line.variantId ? line.variantId.toLowerCase() : null })),
+    );
+    const refused = lines.filter((_, index) => answers[index]?.visible !== true);
+    if (refused.length === 0) return;
+    const details = refused.map((line) => ({ path: line.path }));
+    throw new HttpError(
+      422,
+      PRODUCT_VISIBILITY_ERROR_CODES.PRODUCT_NOT_IN_VISIBILITY_CATEGORY,
+      'A line names a product or variant outside your visibility category.',
+      // TM-15: a path-only entry. `HttpError` types the array arm as the Zod-style `{ path, issue }`;
+      // an `issue` here would be a second channel for what the line is, so it is left out.
+      details as unknown as Array<{ path: string; issue: string }>,
+    );
+  }
+
+  /**
+   * Spec 193 Phase 9a (research R-23 decision 4) — declared with the line refusal; the flags read
+   * lands with the marker (T085a). Until then no product carries the marker.
+   */
+  async noFixedPrice(_scope: AdminProductVisibilityScope, _productIds: readonly string[]): Promise<ReadonlySet<string>> {
+    return new Set<string>();
   }
 }

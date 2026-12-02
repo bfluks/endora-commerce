@@ -107,6 +107,8 @@ export const manifest = defineModuleManifest({
     { code: E.WEBSITE_RULE_PREVIEW_LIMIT },
     { code: E.WEBSITE_RULE_PREVIEW_STALE },
     { code: E.CHANNEL_ALREADY_GOVERNED },
+    // Phase 9a — the order and quote line refusal (research R-23 decision 1).
+    { code: E.PRODUCT_NOT_IN_VISIBILITY_CATEGORY },
   ],
   i18n: { bundlesDir: 'i18n' },
   docs: { dir: 'docs' },

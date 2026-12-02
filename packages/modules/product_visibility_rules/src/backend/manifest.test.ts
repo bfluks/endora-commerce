@@ -38,6 +38,7 @@ describe('product_visibility_rules manifest', () => {
     expect(codes).toEqual([
       'CHANNEL_ALREADY_GOVERNED',
       'DESIGNATION_INVALID',
+      'PRODUCT_NOT_IN_VISIBILITY_CATEGORY',
       'PRODUCT_RULE_ATTACHED',
       'ROLE_NOT_MAPPABLE',
       'VISIBILITY_CATEGORY_IN_USE',

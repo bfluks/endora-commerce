@@ -17,6 +17,7 @@
   "errors.WEBSITE_RULE_PREVIEW_LIMIT": "Too many previews are waiting. Confirm or let an earlier preview expire, then try again.",
   "errors.WEBSITE_RULE_PREVIEW_STALE": "This preview is no longer current: it expired, is not ready yet, or the rule changed since. Create a new preview.",
   "errors.CHANNEL_ALREADY_GOVERNED": "This sales channel already follows another product rule. Detach that rule first.",
+  "errors.PRODUCT_NOT_IN_VISIBILITY_CATEGORY": "Some lines name a product outside your visibility category. Remove the marked lines and try again.",
   "auditLog.product_visibility.category.create": "Visibility category created",
   "auditLog.product_visibility.category.update": "Visibility category changed",
   "auditLog.product_visibility.category.delete": "Visibility category deleted",

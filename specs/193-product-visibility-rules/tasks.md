@@ -872,7 +872,7 @@ What 192 changed, and where this phase meets it:
 
 ### Phase 9a-1 — line checks, backend (block 1 of 3)
 
-- [ ] T080a [P] **Port and shell, tests first.**
+- [x] T080a [P] **Port and shell, tests first.**
   - **Failing tests** in `CON/product-visibility.test.ts` and
     `PVR/backend/services/admin-visibility-scope.test.ts`:
     - the shell `createDegradingAdminProductVisibility` (`CON/product-visibility.ts:197`) gains
