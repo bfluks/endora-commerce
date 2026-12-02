@@ -951,7 +951,7 @@ What 192 changed, and where this phase meets it:
   only. `OrderCloneToQuoteService.clone` (`order-clone-to-quote-service.ts:56`) checks after
   `loadArrangedOrderLines` (`:80`) and before `rfq.createForCustomer`. The failing case is in T080.
   *Acceptance*: T080's clone-to-quote cases (FR-039, C1; no quote created; buyer clone unchanged).
-- [ ] T084 `quote_requests`.
+- [x] T084 `quote_requests`.
   - **Failing unit cases first** in `quote_requests/backend/commands/quote-request-admin-commands.test.ts`:
     which indexes modify checks (unpaired; by-id with a changed variant; `splitFromId`; a paired line
     with an unchanged or absent variant key is not checked), and **with which variant**: the one the

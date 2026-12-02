@@ -49,6 +49,7 @@ import {
   type AdminContextResolver,
 } from './routes.admin.js';
 import { registerQuoteRequestsSalesRepRoutes } from './routes.sales-reps.js';
+import type { QuoteLineVisibility } from './services/admin-product-visibility.js';
 import { registerQuoteRequestDocumentRoutes } from './routes.document.js';
 import type { QuoteRequestDocumentService } from './document/document-service.js';
 import { registerQuoteRequestsNegotiationRoutes } from './routes.negotiation.js';
@@ -109,6 +110,12 @@ export interface QuoteRequestsModuleOptions {
   auditLog?: AuditPort;
   /** Feature 055 — validates + reads RFQ custom-field values on the admin edit path. */
   customFieldValues?: CustomFieldValuePort;
+  /**
+   * Spec 193 (T084, research R-23 decision 2) — the operator create and modify line check against
+   * the administrator's visibility category. Required: the module's presence is decided inside it
+   * (`degrades-without`), never by leaving it out.
+   */
+  productVisibility: QuoteLineVisibility;
   /** Feature 157 — the admin list's custom-field filters. */
   customFieldListFilter?: CustomFieldListFilterPort;
   /**
@@ -339,6 +346,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     ...(options.customFieldValues ? { customFieldValues: options.customFieldValues } : {}),
     ...(options.customFieldListFilter ? { customFieldListFilter: options.customFieldListFilter } : {}),
     assigneeEligibility,
+    productVisibility: options.productVisibility,
   });
 
   const expiryWorker = new RfqExpiryWorker({

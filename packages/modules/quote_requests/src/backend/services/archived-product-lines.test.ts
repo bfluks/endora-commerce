@@ -91,6 +91,8 @@ describe('163 P-3 — a quote request refuses an archived product', () => {
       customerAccounts: { findById: async () => ({ id: CUSTOMER_ID, organizationId: ORG_ID }) },
       catalogProducts: { findByIds },
       rfqService: { generateBusinessId },
+      // Spec 193 — the visibility line check passes every line; it is not what this file is about.
+      productVisibility: { assertLinesInCategory: async () => {} },
     } as never);
 
     const refusal = await refusalOf(
@@ -121,6 +123,8 @@ describe('163 P-3 — a quote request refuses an archived product', () => {
       customerAccounts: { findById: async () => ({ id: CUSTOMER_ID, organizationId: ORG_ID }) },
       catalogProducts: { findByIds: async () => [] },
       rfqService: { generateBusinessId },
+      // Spec 193 — the visibility line check passes every line; it is not what this file is about.
+      productVisibility: { assertLinesInCategory: async () => {} },
     } as never);
     const refusal = await refusalOf(
       createAsPlatformAdmin(
@@ -145,6 +149,8 @@ describe('163 P-3 — a quote request refuses an archived product', () => {
       customerAccounts: { findById: async () => ({ id: CUSTOMER_ID, organizationId: ORG_ID }) },
       catalogProducts: { findByIds },
       rfqService: { generateBusinessId },
+      // Spec 193 — the visibility line check passes every line; it is not what this file is about.
+      productVisibility: { assertLinesInCategory: async () => {} },
     } as never);
     await expect(
       createAsPlatformAdmin(

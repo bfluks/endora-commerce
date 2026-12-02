@@ -59,6 +59,7 @@ import { adminCanSeeOrganization } from './admin-org-visibility.js';
 import { listTotal } from './summarize.js';
 import { quoteRequestAmount } from './quote-amount.js';
 import { channelCurrencies, summaryCurrency } from './line-currency.js';
+import type { QuoteLineVisibility } from './admin-product-visibility.js';
 import { normaliseShareValidityDays } from './operator-quote-sharing.js';
 import { makeShareQuoteRequestCommand } from '../commands/share-command.js';
 import {
@@ -227,6 +228,11 @@ export interface RfqAdminServiceDeps {
    * assignee picker offers.
    */
   assigneeEligibility: AssigneeEligibility;
+  /**
+   * Spec 193 (T084, research R-23 decision 2) — the operator's lines against their visibility
+   * category, asked by the create and modify Commands (`commandDeps`).
+   */
+  productVisibility: QuoteLineVisibility;
 }
 
 export class RfqAdminService {

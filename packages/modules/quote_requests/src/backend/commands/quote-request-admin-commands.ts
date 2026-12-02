@@ -39,6 +39,7 @@ import type { RfqRevisionService } from '../services/rfq-revision-service.js';
 import type { RfqService } from '../services/rfq-service.js';
 import { lockUnchangedRow } from '../services/transition-lock.js';
 import { normaliseShareValidityDays, operatorQuoteStartsUnshared } from '../services/operator-quote-sharing.js';
+import type { QuoteLineVisibility } from '../services/admin-product-visibility.js';
 
 /**
  * Issue #1824 (`specs/186-aggregate-ports/` US5) — the operator's writes on a
@@ -107,6 +108,12 @@ export interface QuoteRequestAdminCommandDeps {
    * (`services/assignee-eligibility.ts`); `quote_request.assign` asks it of its target.
    */
   readonly assigneeEligibility: AssigneeEligibility;
+  /**
+   * Spec 193 (T084, research R-23 decision 2) — `product_visibility_rules`' line check, behind its
+   * presence probe: create checks every line, modify the new and variant-changed ones. Required —
+   * the module's absence is decided inside it, never by leaving it out.
+   */
+  readonly productVisibility: QuoteLineVisibility;
   /** Feature 055 — validates and merges custom-field values; absent = values are not written. */
   readonly customFieldValues?: CustomFieldValuePort | undefined;
   /**
@@ -119,6 +126,50 @@ export interface QuoteRequestAdminCommandDeps {
 }
 
 const notFound = (): HttpError => new HttpError(404, ERROR_CODES.NOT_FOUND, 'Quote Request not found.');
+
+/** Two ids naming the same row: absent and `null` alike, case aside (a UUID reads in either case). */
+function sameId(a: string | null, b: string | null): boolean {
+  return (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+}
+
+/** What `modify` will store for one body line, decided once for the visibility check and the write. */
+export interface PlannedModifiedLine<R> {
+  /** The stored row it carries over from: its pair, else the row it is split from, else none. */
+  readonly row: R | null;
+  /** The variant it is stored with: the body's key, else the row's, else none. */
+  readonly variantId: string | null;
+  /**
+   * Spec 193 (FR-041, FR-042; owner answers 2026-12-02 Q2, Q4) — whether the line is judged
+   * against the operator's visibility category: a new line (unpaired — a split-off line or a
+   * changed product included) or a paired line whose variant changes. A paired line keeping its
+   * variant is not: its quantity and price stay editable and it can be removed.
+   */
+  readonly checked: boolean;
+}
+
+/**
+ * Feature 159 (research N-33) and spec 193 (research R-23 decision 2) — each body line of a
+ * `modify` against the pairing: the row it carries over from (a paired line's own, or for a line
+ * split off a stored line of the same product, that line), the variant it will be stored with,
+ * and whether it is checked. `productIds[i]` is the product the line is stored with.
+ */
+export function planModifiedLines<R extends { id: string; productId: string; variantId?: string | null }>(
+  items: ReadonlyArray<{ productId: string; variantId?: string | undefined; splitFromId?: string | undefined }>,
+  productIds: readonly string[],
+  paired: ReadonlyArray<R | null>,
+  existing: readonly R[],
+): Array<PlannedModifiedLine<R>> {
+  return items.map((line, index) => {
+    const pair = paired[index] ?? null;
+    const row =
+      pair ??
+      (line.splitFromId !== undefined
+        ? (existing.find((stored) => stored.id === line.splitFromId && stored.productId === productIds[index]) ?? null)
+        : null);
+    const variantId = line.variantId !== undefined ? line.variantId : (row?.variantId ?? null);
+    return { row, variantId, checked: pair === null || !sameId(variantId, pair.variantId ?? null) };
+  });
+}
 
 /** The audit after-state with the caller's `source`, when it named one. */
 function withSource(state: Record<string, unknown>, source: string | undefined): Record<string, unknown> {
@@ -495,6 +546,17 @@ export function makeModifyQuoteRequestCommand(
           pairedRows: paired,
         });
         groupingAudit = { before: groupingShape(storedGroups, existing.map((row) => row.groupId)), after: plan.after };
+        // Spec 193 (FR-041, FR-042; Q2, Q4; research R-23 decision 2) — after the pairing, before
+        // anything is removed: a new line, or a paired line whose variant changes, is refused when
+        // the variant it will be stored with is outside the operator's visibility category.
+        const storedProductIds = body.items.map((line) => productById.get(line.productId)!.id);
+        const planned = planModifiedLines(body.items, storedProductIds, paired, existing);
+        await deps.productVisibility.assertLinesInCategory(
+          operator.adminUserId,
+          planned.flatMap((line, index) =>
+            line.checked ? [{ productId: storedProductIds[index]!, variantId: line.variantId, path: `items.${index}` }] : [],
+          ),
+        );
         await em.remove(existing).flush();
         const groupIds = await writeLineGroups(em, rfq.id, storedGroups, plan);
         const items: QuoteRequestItem[] = [];
@@ -508,13 +570,9 @@ export function makeModifyQuoteRequestCommand(
           // Feature 159 (research N-33) — a new line split off a stored line of
           // this quote takes what that line carries beyond the body (variant,
           // packaging unit, proposal, note, currency, reference); the stored
-          // line itself stays paired with the line it still is.
-          const row =
-            paired[index] ??
-            (lineInput.splitFromId !== undefined
-              ? (existing.find((stored) => stored.id === lineInput.splitFromId && stored.productId === product.id) ?? null)
-              : null);
-          const variantId = lineInput.variantId !== undefined ? lineInput.variantId : (row?.variantId ?? null);
+          // line itself stays paired with the line it still is. Planned once,
+          // above, so the line is stored with the variant it was checked on.
+          const { row, variantId } = planned[index]!;
           items.push(
             em.create(QuoteRequestItem, {
               quoteRequestId: rfq.id,
@@ -732,6 +790,18 @@ export function makeCreateOnBehalfCommand(
       const productById = operatorLineProducts(
         await deps.catalogProducts.findByIds(body.items.map((it) => it.productId)),
         body.items.map((it) => it.productId),
+      );
+
+      // Spec 193 (FR-041; research R-23 decision 2) — the exception to the paragraph above: an
+      // operator restricted to a visibility category may not quote a product or variant outside
+      // it. Every line is new, so every line is checked, before anything is numbered or written.
+      await deps.productVisibility.assertLinesInCategory(
+        operator.adminUserId,
+        body.items.map((line, index) => ({
+          productId: productById.get(line.productId)!.id,
+          variantId: line.variantId ?? null,
+          path: `items.${index}`,
+        })),
       );
 
       // Feature 175 (FR-015, FR-019) — the request's custom-field values,

@@ -14,6 +14,7 @@ import { HttpError } from '@endora-commerce/platform/http';
 import type {
   Actor,
   AdminI18nTranslatePort,
+  AdminProductVisibilityPort,
   AdminNotificationRecordPort,
   AdminSearchProviderRegistryPort,
   AdminRolePort,
@@ -85,6 +86,7 @@ import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kerne
 import type { SalesChannelResolutionPort, SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { QUOTE_REQUESTS_SETTING_CODES } from '../manifest.js';
 import { quoteRequestsModule, type QuoteRequestsModuleOptions } from './plugin.js';
+import { createQuoteLineVisibility } from './services/admin-product-visibility.js';
 import { QuoteRequest } from './entities/quote-request.entity.js';
 import { QuoteRequestEvent } from './entities/quote-request-event.entity.js';
 import { QuoteRequestItem } from './entities/quote-request-item.entity.js';
@@ -483,6 +485,12 @@ export function registerModule(ctx: ModuleContext): void {
             ctx,
             'customFieldValueService',
           ),
+          // Spec 193 (T084) — `product_visibility_rules` is `degrades-without`: presence is
+          // decided here, in front of the port; absent, no operator line is checked.
+          productVisibility: createQuoteLineVisibility({
+            isPresent: () => effectiveState.isPresent('product_visibility_rules'),
+            port: () => lazyPort<AdminProductVisibilityPort>(ctx, 'adminProductVisibilityPort'),
+          }),
           // Feature 157 — the admin list's custom-field filters.
           customFieldListFilter: lazyPort<CustomFieldListFilterPort>(ctx, 'customFieldListFilterPort'),
           requireAdmin: (permission) => async (req, reply) =>
