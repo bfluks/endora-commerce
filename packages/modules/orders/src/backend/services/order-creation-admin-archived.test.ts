@@ -30,8 +30,9 @@ const CHANNEL_ID = '00000000-0000-4000-8000-0000000000c1';
 const LIVE = '00000000-0000-4000-8000-000000000101';
 const ARCHIVED = '00000000-0000-4000-8000-000000000102';
 const MISSING = '00000000-0000-4000-8000-0000000001ff';
+const OPERATOR_ID = '00000000-0000-4000-8000-0000000000d1';
 
-function build(productVisibility?: OrderLineVisibility) {
+function build(productVisibility: OrderLineVisibility = { assertLinesInCategory: async () => undefined }) {
   const writes = {
     addItems: vi.fn(async (_actor: unknown, lines: readonly unknown[]) => ({
       cart: { id: 'working-1' },
@@ -107,7 +108,7 @@ describe('OrderCreationAdminService.create — an archived product (issue #829)'
   it('refuses it with 409 PRODUCT_ARCHIVED naming the archived products, writing nothing', async () => {
     const { svc, writes } = build();
 
-    const err = await refusal(svc.create(null, input([LIVE, ARCHIVED, ARCHIVED])));
+    const err = await refusal(svc.create(OPERATOR_ID, input([LIVE, ARCHIVED, ARCHIVED])));
 
     expect(err.statusCode).toBe(409);
     expect(err.code).toBe(ERROR_CODES.PRODUCT_ARCHIVED);
@@ -121,7 +122,7 @@ describe('OrderCreationAdminService.create — an archived product (issue #829)'
   it('reads the lines\' products once, live only, so a soft-deleted one stays the basket\'s 404', async () => {
     const { svc, findByIds } = build();
 
-    await svc.create(null, input([LIVE, LIVE]));
+    await svc.create(OPERATOR_ID, input([LIVE, LIVE]));
 
     expect(findByIds).toHaveBeenCalledOnce();
     expect(findByIds).toHaveBeenCalledWith([LIVE], { liveOnly: true });
@@ -130,7 +131,7 @@ describe('OrderCreationAdminService.create — an archived product (issue #829)'
   it('leaves an id naming no product to the basket, which answers it as before', async () => {
     const { svc, writes } = build();
 
-    await svc.create(null, input([LIVE, MISSING]));
+    await svc.create(OPERATOR_ID, input([LIVE, MISSING]));
 
     expect(writes.addItems).toHaveBeenCalledOnce();
   });
@@ -142,7 +143,7 @@ describe('OrderCreationAdminService.create — an archived product (issue #829)'
     });
     const { svc, writes, findByIds } = build({ assertLinesInCategory });
 
-    const err = await refusal(svc.create('00000000-0000-4000-8000-0000000000d1', input([LIVE, ARCHIVED])));
+    const err = await refusal(svc.create(OPERATOR_ID, input([LIVE, ARCHIVED])));
 
     expect(err).toBe(hidden);
     expect(findByIds).not.toHaveBeenCalled();
@@ -152,7 +153,7 @@ describe('OrderCreationAdminService.create — an archived product (issue #829)'
   it('control — live products are placed', async () => {
     const { svc, writes } = build();
 
-    const order = await svc.create(null, input([LIVE]));
+    const order = await svc.create(OPERATOR_ID, input([LIVE]));
 
     expect(order.id).toBe('order-1');
     expect(writes.placeOrder).toHaveBeenCalledOnce();

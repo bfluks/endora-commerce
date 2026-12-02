@@ -76,11 +76,17 @@ import type { QuoteLineVisibility } from '../services/admin-product-visibility.j
  * administrator (`null` for the system — a worker calling the port under
  * `withSystemScope`) and the label the history shows beside the entry. The
  * audit entry's actor is the Command Bus's, from the ambient tenant context.
+ *
+ * Spec 193 (security review 3a) — `kind` names the system: the operator's line
+ * check reads the system scope only for `kind: 'system'`, never for an
+ * administrator id that went missing on the way.
  */
-export interface QuoteRequestOperator {
-  readonly adminUserId: string | null;
+export type QuoteRequestOperator = (
+  | { readonly kind: 'admin'; readonly adminUserId: string }
+  | { readonly kind: 'system'; readonly adminUserId: null }
+) & {
   readonly roleLabel: string | null;
-}
+};
 
 /** What every operator write takes besides its own input. */
 export interface QuoteRequestWriteOptions {
@@ -540,7 +546,7 @@ export function makeModifyQuoteRequestCommand(
         const productIds = body.items.map((line) => line.productId);
         const planned = planModifiedLines(body.items, productIds, paired, existing);
         await deps.productVisibility.assertLinesInCategory(
-          operator.adminUserId,
+          operator,
           planned.flatMap((line, index) =>
             line.checked ? [{ productId: productIds[index]!, variantId: line.variantId, path: `items.${index}` }] : [],
           ),
@@ -797,7 +803,7 @@ export function makeCreateOnBehalfCommand(
       // stored spelling (lower-cased at parse, `canonicalUuidSchema`).
       const productIds = body.items.map((line) => line.productId);
       await deps.productVisibility.assertLinesInCategory(
-        operator.adminUserId,
+        operator,
         body.items.map((line, index) => ({ productId: line.productId, variantId: line.variantId ?? null, path: `items.${index}` })),
       );
       const productById = operatorLineProducts(await deps.catalogProducts.findByIds(productIds), productIds);

@@ -186,6 +186,31 @@ export function narrowsAdminProducts(scope: AdminProductVisibilityScope): boolea
   }
 }
 
+/**
+ * Spec 193 Phase 9a (security review 3a) — whom an order or quote line check is made for. The
+ * system is named, never inferred from a missing administrator id, so an id lost on the way cannot
+ * pass as the system scope; a consumer resolves `admin` with `scopeFor(adminUserId)`.
+ */
+export type AdminLineCheckOperator =
+  | { readonly kind: 'system' }
+  | { readonly kind: 'admin'; readonly adminUserId: string };
+
+/**
+ * The scope a line check reads for `operator`: the named system scope without asking anyone, an
+ * administrator's through `scopeFor`. An `admin` with no id (a cast around the type) throws rather
+ * than reading as the system.
+ */
+export async function lineCheckScope(
+  shell: Pick<DegradingAdminProductVisibility, 'scopeFor'>,
+  operator: AdminLineCheckOperator,
+): Promise<AdminProductVisibilityScope> {
+  if (operator.kind === 'system') return SYSTEM_ADMIN_PRODUCT_SCOPE;
+  if (typeof operator.adminUserId !== 'string' || operator.adminUserId.length === 0) {
+    throw new Error('product visibility: a line check for an administrator was made with no administrator id.');
+  }
+  return shell.scopeFor(operator.adminUserId);
+}
+
 /** The one frozen `system` scope a consumer reads with when the owner is absent (and passes as a system caller). */
 export const SYSTEM_ADMIN_PRODUCT_SCOPE: AdminProductVisibilityScope = Object.freeze({ kind: 'system' }) as AdminProductVisibilityScope;
 const NO_PREDICATE: VisibilityPredicate = Object.freeze({ kind: 'none' }) as VisibilityPredicate;

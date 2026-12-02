@@ -8,6 +8,7 @@ import { createQuoteLineVisibility } from './admin-product-visibility.js';
  * reach the port; a restricted operator's lines go to the port's one raise site.
  */
 const ADMIN_ID = '00000000-0000-4000-8000-0000000000a9';
+const ADMIN = { kind: 'admin', adminUserId: ADMIN_ID } as const;
 const P = '0e8a3b2c-1111-4222-8333-abcdefabcdef';
 const LINES = [{ productId: P, variantId: null, path: 'items.0' }];
 const RESTRICTED: AdminProductVisibilityScope = {
@@ -23,12 +24,18 @@ const untouchable = (): AdminProductVisibilityPort => {
 describe('quote_requests — the admin product visibility shell (spec 193 T084)', () => {
   it('module absent: never resolves the port', async () => {
     const shell = createQuoteLineVisibility({ isPresent: () => false, port: untouchable });
-    await expect(shell.assertLinesInCategory(ADMIN_ID, LINES)).resolves.toBeUndefined();
+    await expect(shell.assertLinesInCategory(ADMIN, LINES)).resolves.toBeUndefined();
   });
 
-  it('no administrator is the system scope — never "unrestricted" by default, and never asks the port', async () => {
+  it('the named system scope — never "unrestricted" by default, and never asks the port', async () => {
     const shell = createQuoteLineVisibility({ isPresent: () => true, port: untouchable });
-    await expect(shell.assertLinesInCategory(null, LINES)).resolves.toBeUndefined();
+    await expect(shell.assertLinesInCategory({ kind: 'system' }, LINES)).resolves.toBeUndefined();
+  });
+
+  it('security review 3a — an administrator without an id is refused, never read as the system scope', async () => {
+    const shell = createQuoteLineVisibility({ isPresent: () => true, port: untouchable });
+    const nameless = { kind: 'admin', adminUserId: null } as unknown as typeof ADMIN;
+    await expect(shell.assertLinesInCategory(nameless, LINES)).rejects.toThrow(/administrator id/);
   });
 
   it('a restricted operator: the port judges the lines, and its refusal is not caught', async () => {
@@ -42,7 +49,7 @@ describe('quote_requests — the admin product visibility shell (spec 193 T084)'
       },
     } as unknown as AdminProductVisibilityPort;
     const shell = createQuoteLineVisibility({ isPresent: () => true, port: () => port });
-    await expect(shell.assertLinesInCategory(ADMIN_ID, LINES)).rejects.toBe(refusal);
+    await expect(shell.assertLinesInCategory(ADMIN, LINES)).rejects.toBe(refusal);
     expect(asked).toEqual([{ scope: RESTRICTED, lines: LINES }]);
   });
 });

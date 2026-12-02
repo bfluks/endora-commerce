@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
   CartWritePort,
@@ -91,5 +91,44 @@ describe('OrderReorderService — archived is archivedAt (spec 163)', () => {
       { productId: 'p-archived-on', variantId: null, reason: 'discontinued' },
       { productId: 'p-archived-off', variantId: null, reason: 'discontinued' },
     ]);
+  });
+});
+
+describe('OrderReorderService — the operator’s reorder (spec 193, security review 3a)', () => {
+  const rig = () => {
+    const replaceItemsForCustomer = vi.fn(async () => ({ cart: { id: 'cart-1' }, items: [], unorderable: [] }));
+    const assertLinesInCategory = vi.fn(async () => {});
+    const service = new OrderReorderService(
+      fakeEm(),
+      { replaceItemsForCustomer } as unknown as CartWritePort,
+      { findByIds: async (ids: readonly string[]) => ids.map((id) => PRODUCTS[id]).filter(Boolean) } as unknown as CatalogProductReadPort,
+      { findById: async () => null } as unknown as CustomerAccountReadPort,
+      { can: async () => false } as unknown as OrganizationPermissionPort,
+      undefined,
+      undefined,
+      undefined,
+      { assertLinesInCategory },
+    );
+    return { service, replaceItemsForCustomer, assertLinesInCategory };
+  };
+  const CTX = { customerAccountId: 'cust-1', organizationId: 'org-1', salesChannelId: 'channel-1' };
+
+  it('checks the lines for the administrator the route names', async () => {
+    const { service, assertLinesInCategory } = rig();
+    await service.reorder(ORDER.id, CTX, { notifyCustomer: true, operatorAdminUserId: 'admin-1' });
+    expect(assertLinesInCategory).toHaveBeenCalledWith({ kind: 'admin', adminUserId: 'admin-1' }, expect.any(Array));
+  });
+
+  it('refuses an operator’s reorder naming no administrator, seeding nothing', async () => {
+    const { service, replaceItemsForCustomer, assertLinesInCategory } = rig();
+    await expect(service.reorder(ORDER.id, CTX, { notifyCustomer: true })).rejects.toThrow(/administrator/);
+    expect(assertLinesInCategory).not.toHaveBeenCalled();
+    expect(replaceItemsForCustomer).not.toHaveBeenCalled();
+  });
+
+  it('the buyer’s reorder asks nothing', async () => {
+    const { service, assertLinesInCategory } = rig();
+    await service.reorder(ORDER.id, CTX);
+    expect(assertLinesInCategory).not.toHaveBeenCalled();
   });
 });

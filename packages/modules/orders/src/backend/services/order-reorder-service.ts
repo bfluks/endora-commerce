@@ -19,7 +19,7 @@ import {
 import { rethrowIfModuleDisabled } from '@endora-commerce/platform/kernel';
 import { loadArrangedOrderLines } from './order-line-order.js';
 import { OrderAccessService } from './order-access-service.js';
-import { assertOrderLinesInCategory, orderLineRefs, type OrderLineVisibility } from './admin-product-visibility.js';
+import { assertOrderLinesInCategory, operatorLineCheck, orderLineRefs, type OrderLineVisibility } from './admin-product-visibility.js';
 
 export interface ReorderUnavailableItem {
   productId: string;
@@ -78,9 +78,10 @@ export class OrderReorderService {
     opts: {
       notifyCustomer?: boolean;
       /**
-       * Spec 193 (FR-039) — the administrator reordering, passed by the admin route only: the
-       * order's lines are then checked against their visibility category. Absent (the buyer's
-       * reorder) nothing is checked.
+       * Spec 193 (FR-039) — the administrator reordering, passed by the admin route only, with
+       * `notifyCustomer`: the order's lines are then checked against their visibility category.
+       * The buyer's reorder sets neither and nothing is checked; `notifyCustomer` without it is
+       * refused (security review 3a), never an unchecked reorder.
        */
       operatorAdminUserId?: string;
     } = {},
@@ -111,8 +112,9 @@ export class OrderReorderService {
     // Spec 193 (FR-039, research R-23 decision 3) — an operator's reorder is refused for a line
     // outside their visibility category, `items.<i>` being the line's index in this display
     // order (every line, before any is set aside as discontinued), and nothing is seeded.
-    if (opts.operatorAdminUserId !== undefined) {
-      await assertOrderLinesInCategory(this.productVisibility, opts.operatorAdminUserId, orderLineRefs(items));
+    if (opts.notifyCustomer === true || opts.operatorAdminUserId !== undefined) {
+      const operator = operatorLineCheck(opts.operatorAdminUserId, 'reorder');
+      await assertOrderLinesInCategory(this.productVisibility, operator, orderLineRefs(items));
     }
     const productIds = [...new Set(items.map((it) => it.productId))];
     // `liveOnly` is the soft-delete half of the predicate; the other half is

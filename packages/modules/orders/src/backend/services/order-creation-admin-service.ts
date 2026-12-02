@@ -140,7 +140,11 @@ export class OrderCreationAdminService {
    * `Accept-Language`); absent, the product record's own fallback chain.
    */
   async create(
-    adminUserId: string | null,
+    /**
+     * The administrator creating it — required (spec 193, security review 3a): the lines are
+     * checked against their visibility category, and no id is never read as the system scope.
+     */
+    adminUserId: string,
     input: AdminCreateOrderInput,
     options: { language?: string | undefined } = {},
   ): Promise<Order> {
@@ -201,8 +205,8 @@ export class OrderCreationAdminService {
     // visibility category is refused with its `items.<i>`, before the custom fields, the inline
     // addresses and the working basket are written — and before the archived check below, whose
     // 409 names its products, so an archived product the administrator may not see answers as a
-    // hidden one does (the preview asks in the same place). `adminUserId === null` is the system scope.
-    await assertOrderLinesInCategory(this.productVisibility, adminUserId, orderLineRefs(input.items));
+    // hidden one does (the preview asks in the same place).
+    await assertOrderLinesInCategory(this.productVisibility, { kind: 'admin', adminUserId }, orderLineRefs(input.items));
 
     // Issue #829 — an archived product (feature 163, FR-019) is refused with
     // its own reason, before anything is written. See `assertNoArchivedProducts`.

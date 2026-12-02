@@ -1,6 +1,7 @@
 import {
   createDegradingAdminProductVisibility,
-  SYSTEM_ADMIN_PRODUCT_SCOPE,
+  lineCheckScope,
+  type AdminLineCheckOperator,
   type AdminProductVisibilityPort,
 } from '@endora-commerce/contracts';
 
@@ -22,10 +23,11 @@ export interface QuoteLineVisibility {
   /**
    * Resolves when the operator may quote every line; otherwise throws `422
    * PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with `details = [{ path }]` (raised by the port, TM-15).
-   * `adminUserId === null` — a worker or an integration on `quoteRequestCommandPort` — is the
-   * explicit system scope and refuses nothing.
+   * `{ kind: 'system' }` — a worker or an integration on `quoteRequestCommandPort` — is the named
+   * system scope and refuses nothing; it is never inferred from a missing administrator id
+   * (security review 3a). A `QuoteRequestOperator` is such an operator as it is.
    */
-  assertLinesInCategory(adminUserId: string | null, lines: readonly QuoteLineRef[]): Promise<void>;
+  assertLinesInCategory(operator: AdminLineCheckOperator, lines: readonly QuoteLineRef[]): Promise<void>;
 }
 
 export function createQuoteLineVisibility(deps: {
@@ -34,9 +36,9 @@ export function createQuoteLineVisibility(deps: {
 }): QuoteLineVisibility {
   const base = createDegradingAdminProductVisibility(deps);
   return {
-    async assertLinesInCategory(adminUserId, lines) {
+    async assertLinesInCategory(operator, lines) {
       if (lines.length === 0) return;
-      const scope = adminUserId === null ? SYSTEM_ADMIN_PRODUCT_SCOPE : await base.scopeFor(adminUserId);
+      const scope = await lineCheckScope(base, operator);
       await base.assertLinesInCategory(scope, lines);
     },
   };

@@ -8,6 +8,8 @@ import { assertOrderLinesInCategory, createOrderLineVisibility, orderLineRefs } 
  * the port's one raise site, and a service composed without the shell refuses an administrator.
  */
 const ADMIN_ID = '00000000-0000-4000-8000-0000000000a9';
+const ADMIN = { kind: 'admin', adminUserId: ADMIN_ID } as const;
+const SYSTEM = { kind: 'system' } as const;
 const P = '0e8a3b2c-1111-4222-8333-abcdefabcdef';
 const RESTRICTED: AdminProductVisibilityScope = {
   kind: 'restricted',
@@ -23,12 +25,19 @@ const untouchable = (): AdminProductVisibilityPort => {
 describe('orders — the admin product visibility shell (spec 193 T081)', () => {
   it('module absent: never resolves the port', async () => {
     const shell = createOrderLineVisibility({ isPresent: () => false, port: untouchable });
-    await expect(shell.assertLinesInCategory(ADMIN_ID, orderLineRefs([{ productId: P }]))).resolves.toBeUndefined();
+    await expect(shell.assertLinesInCategory(ADMIN, orderLineRefs([{ productId: P }]))).resolves.toBeUndefined();
   });
 
-  it('no administrator is the system scope: never resolves the port', async () => {
+  it('the named system scope: never resolves the port', async () => {
     const shell = createOrderLineVisibility({ isPresent: () => true, port: untouchable });
-    await expect(shell.assertLinesInCategory(null, orderLineRefs([{ productId: P }]))).resolves.toBeUndefined();
+    await expect(shell.assertLinesInCategory(SYSTEM, orderLineRefs([{ productId: P }]))).resolves.toBeUndefined();
+  });
+
+  it('security review 3a — an administrator without an id is refused, never read as the system scope', async () => {
+    const shell = createOrderLineVisibility({ isPresent: () => true, port: untouchable });
+    const nameless = { kind: 'admin', adminUserId: null } as unknown as typeof ADMIN;
+    await expect(shell.assertLinesInCategory(nameless, orderLineRefs([{ productId: P }]))).rejects.toThrow(/administrator id/);
+    await expect(assertOrderLinesInCategory(shell, nameless, orderLineRefs([{ productId: P }]))).rejects.toThrow(/administrator id/);
   });
 
   it('a restricted administrator: the port judges the lines with their paths', async () => {
@@ -43,7 +52,7 @@ describe('orders — the admin product visibility shell (spec 193 T081)', () => 
     } as unknown as AdminProductVisibilityPort;
     const shell = createOrderLineVisibility({ isPresent: () => true, port: () => port });
     await expect(
-      shell.assertLinesInCategory(ADMIN_ID, orderLineRefs([{ productId: P }, { productId: P, variantId: P }])),
+      shell.assertLinesInCategory(ADMIN, orderLineRefs([{ productId: P }, { productId: P, variantId: P }])),
     ).rejects.toBe(refusal);
     expect(asked).toEqual([
       {
@@ -57,7 +66,7 @@ describe('orders — the admin product visibility shell (spec 193 T081)', () => 
   });
 
   it('a service composed without the shell refuses an administrator, and asks nothing for the system', async () => {
-    await expect(assertOrderLinesInCategory(undefined, ADMIN_ID, orderLineRefs([{ productId: P }]))).rejects.toThrow(/not composed/);
-    await expect(assertOrderLinesInCategory(undefined, null, orderLineRefs([{ productId: P }]))).resolves.toBeUndefined();
+    await expect(assertOrderLinesInCategory(undefined, ADMIN, orderLineRefs([{ productId: P }]))).rejects.toThrow(/not composed/);
+    await expect(assertOrderLinesInCategory(undefined, SYSTEM, orderLineRefs([{ productId: P }]))).resolves.toBeUndefined();
   });
 });

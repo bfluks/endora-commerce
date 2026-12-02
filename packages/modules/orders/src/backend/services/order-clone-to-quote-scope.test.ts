@@ -17,7 +17,9 @@ const { OrderCloneToQuoteService } = await import('./order-clone-to-quote-servic
 const B2C = '00000000-0000-4000-8000-0000000000d1';
 const CTX = { customerAccountId: 'cust-1', organizationId: 'org-1' };
 
-function rig() {
+const OPERATOR_ID = '00000000-0000-4000-8000-0000000000a9';
+
+function rig(productVisibility?: { assertLinesInCategory: (...args: unknown[]) => Promise<void> }) {
   const createForCustomer = vi.fn(async (_ctx: unknown, _request: unknown, _options: unknown) => ({ id: 'rfq-1' }));
   const service = new OrderCloneToQuoteService(
     () => ({ findOne: async () => ({ id: '00000000-0000-4000-8000-781000000012' }) }) as never,
@@ -26,6 +28,7 @@ function rig() {
     // permission port; a member without `orders.view_organization` is pinned to
     // the orders they placed, which is all this file needs.
     { can: async () => false } as never,
+    productVisibility as never,
   );
   return { service, createForCustomer };
 }
@@ -38,8 +41,20 @@ describe('163 — order clone to a quote request', () => {
   });
 
   it('keeps the operator’s clone at minimums warn, with no tag', async () => {
-    const { service, createForCustomer } = rig();
-    await service.clone('00000000-0000-4000-8000-781000000012', CTX, { actor: 'operator' });
+    const assertLinesInCategory = vi.fn(async () => {});
+    const { service, createForCustomer } = rig({ assertLinesInCategory });
+    await service.clone('00000000-0000-4000-8000-781000000012', CTX, { actor: 'operator', operatorAdminUserId: OPERATOR_ID });
     expect(createForCustomer.mock.calls[0]?.[2]).toEqual({ minimums: 'warn' });
+    expect(assertLinesInCategory).toHaveBeenCalledWith({ kind: 'admin', adminUserId: OPERATOR_ID }, [
+      { productId: 'prod-1', variantId: null, path: 'items.0' },
+    ]);
+  });
+
+  it('spec 193 (security review 3a) — an operator’s clone naming no administrator is refused, never cloned unchecked', async () => {
+    const assertLinesInCategory = vi.fn(async () => {});
+    const { service, createForCustomer } = rig({ assertLinesInCategory });
+    await expect(service.clone('00000000-0000-4000-8000-781000000012', CTX, { actor: 'operator' })).rejects.toThrow(/administrator/);
+    expect(assertLinesInCategory).not.toHaveBeenCalled();
+    expect(createForCustomer).not.toHaveBeenCalled();
   });
 });

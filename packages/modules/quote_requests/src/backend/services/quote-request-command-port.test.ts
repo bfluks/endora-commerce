@@ -27,7 +27,7 @@ function port() {
   const service = new QuoteRequestCommandService({
     admin: () => ({ commandDeps: {} as never, runWrite: runWrite as never }),
     documents: () => ({ send: vi.fn() }) as never,
-    operator: async () => ({ adminUserId: null, roleLabel: 'System' }),
+    operator: async () => ({ kind: 'system', adminUserId: null, roleLabel: 'System' }),
   });
   return { service, runWrite };
 }

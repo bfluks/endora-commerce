@@ -1,6 +1,7 @@
 import {
   createDegradingAdminProductVisibility,
-  SYSTEM_ADMIN_PRODUCT_SCOPE,
+  lineCheckScope,
+  type AdminLineCheckOperator,
   type AdminProductVisibilityPort,
 } from '@endora-commerce/contracts';
 
@@ -23,9 +24,10 @@ export interface OrderLineVisibility {
   /**
    * Resolves when the administrator may order every line; otherwise throws `422
    * PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with `details = [{ path }]` (raised by the port, TM-15).
-   * `adminUserId === null` is the explicit system scope and refuses nothing.
+   * `{ kind: 'system' }` is the named system scope and refuses nothing; an administrator is never
+   * inferred from a missing id (security review 3a).
    */
-  assertLinesInCategory(adminUserId: string | null, lines: readonly OrderLineRef[]): Promise<void>;
+  assertLinesInCategory(operator: AdminLineCheckOperator, lines: readonly OrderLineRef[]): Promise<void>;
 }
 
 export function createOrderLineVisibility(deps: {
@@ -34,9 +36,9 @@ export function createOrderLineVisibility(deps: {
 }): OrderLineVisibility {
   const base = createDegradingAdminProductVisibility(deps);
   return {
-    async assertLinesInCategory(adminUserId, lines) {
+    async assertLinesInCategory(operator, lines) {
       if (lines.length === 0) return;
-      const scope = adminUserId === null ? SYSTEM_ADMIN_PRODUCT_SCOPE : await base.scopeFor(adminUserId);
+      const scope = await lineCheckScope(base, operator);
       await base.assertLinesInCategory(
         scope,
         lines.map((line) => ({ productId: line.productId, variantId: line.variantId ?? null, path: line.path })),
@@ -53,16 +55,28 @@ export function orderLineRefs(items: ReadonlyArray<{ productId: string; variantI
 /**
  * The check as a service runs it for an administrator's request. A service composed without the
  * dependency (a unit test's) refuses an administrator's lines rather than letting them through
- * unchecked; with no administrator (`null`, the system scope) nothing is asked.
+ * unchecked; for the named system scope nothing is asked.
  */
 export async function assertOrderLinesInCategory(
   visibility: OrderLineVisibility | undefined,
-  adminUserId: string | null,
+  operator: AdminLineCheckOperator,
   lines: readonly OrderLineRef[],
 ): Promise<void> {
-  if (adminUserId === null) return;
+  if (operator.kind === 'system') return;
   if (!visibility) {
     throw new Error('orders: the admin product visibility check is not composed, so an administrator’s order lines cannot be checked.');
   }
-  await visibility.assertLinesInCategory(adminUserId, lines);
+  await visibility.assertLinesInCategory(operator, lines);
+}
+
+/**
+ * Spec 193 (security review 3a, WARN 4) — the administrator an operator's reorder or clone is
+ * checked for. The route sets the marker (`notifyCustomer`, `actor: 'operator'`) with the id; a
+ * marker without an id is a composition fault and fails, never an unchecked write.
+ */
+export function operatorLineCheck(operatorAdminUserId: string | undefined, action: string): AdminLineCheckOperator {
+  if (typeof operatorAdminUserId !== 'string' || operatorAdminUserId.length === 0) {
+    throw new Error(`orders: an operator's ${action} was asked for with no administrator, so its lines cannot be checked.`);
+  }
+  return { kind: 'admin', adminUserId: operatorAdminUserId };
 }

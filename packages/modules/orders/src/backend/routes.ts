@@ -75,6 +75,7 @@ import type { OrderReorderService } from './services/order-reorder-service.js';
 import type { OrderCloneToQuoteService } from './services/order-clone-to-quote-service.js';
 import type { OrderCreationAdminService } from './services/order-creation-admin-service.js';
 import { orderLineRefs, type OrderLineVisibility } from './services/admin-product-visibility.js';
+import { operatorAdminUserIdOf, resolveAdminUserId } from './admin-operator.js';
 import { assertChannelAllowedForOrganization } from './services/organization-channel-gate.js';
 import type { CustomerOrderCancellationService } from './services/order-cancellation-service.js';
 import type { PurchaseConversionService } from './services/purchase-conversion-service.js';
@@ -864,7 +865,7 @@ export async function registerOrderRoutes(
       // to read: the row this route writes carries its organization inward, and
       // an INSERT passes through no filter on the way.
       await assertCustomerInScope(request, body.customerAccountId);
-      const order = await deps.orderCreationAdminService.create(resolveAdminUserId(request), body, {
+      const order = await deps.orderCreationAdminService.create(operatorAdminUserIdOf(request), body, {
         language: await request.responseLanguage(),
       });
       reply.code(201);
@@ -889,7 +890,10 @@ export async function registerOrderRoutes(
       await assertCustomerInScope(request, body.customerAccountId);
       // Spec 193 (FR-039, research R-23 decision 3) — the refusal create answers, not a per-line
       // message, before any price or membership is read.
-      await deps.productVisibility.assertLinesInCategory(resolveAdminUserId(request), orderLineRefs(body.items));
+      await deps.productVisibility.assertLinesInCategory(
+        { kind: 'admin', adminUserId: operatorAdminUserIdOf(request) },
+        orderLineRefs(body.items),
+      );
       const em = emFactory();
 
       const customer = await deps.customerAccountRead.findById(body.customerAccountId);
@@ -1503,7 +1507,7 @@ export async function registerOrderRoutes(
           salesChannelId: order.salesChannelId,
         },
         // Spec 193 (FR-039) — the operator's lines are checked; the buyer's route passes no one.
-        { notifyCustomer: true, ...operatorOf(request) },
+        { notifyCustomer: true, operatorAdminUserId: operatorAdminUserIdOf(request) },
       );
       return { data: { cartId: result.cartId, unavailableItems: result.unavailableItems } };
     },
@@ -1521,7 +1525,7 @@ export async function registerOrderRoutes(
       const result = await deps.orderCloneToQuoteService.clone(
         request.params.id,
         { customerAccountId: order.placedByCustomerAccountId, organizationId: order.organizationId },
-        { actor: 'operator', ...operatorOf(request) },
+        { actor: 'operator', operatorAdminUserId: operatorAdminUserIdOf(request) },
       );
       return { data: result };
     },
@@ -1573,20 +1577,6 @@ function serializeCommentForCustomer(c: OrderComment): OrderCommentView {
   return serialized;
 }
 
-/** Resolve the acting admin user id from the production or test actor. */
-/** Spec 193 — the administrator a reorder or clone is checked for, when the request carries one. */
-function operatorOf(req: FastifyRequest): { operatorAdminUserId?: string } {
-  const adminUserId = resolveAdminUserId(req);
-  return adminUserId === null ? {} : { operatorAdminUserId: adminUserId };
-}
-
-function resolveAdminUserId(req: FastifyRequest): string | null {
-  const prodActor = (req as { actor?: { kind?: string; adminUserId?: string } }).actor;
-  if (prodActor?.kind === 'admin' && prodActor.adminUserId) return prodActor.adminUserId;
-  const testActor = (req as { testActor?: { kind?: string; adminUserId?: string } }).testActor;
-  if (testActor?.kind === 'admin' && testActor.adminUserId) return testActor.adminUserId;
-  return null;
-}
 
 /**
  * The admin order response: the order, plus the follow-ups it still owes

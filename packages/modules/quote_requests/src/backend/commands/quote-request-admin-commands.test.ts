@@ -41,8 +41,8 @@ const INELIGIBLE = '00000000-0000-4000-8000-0000000004a3';
 const ORG = randomUUID();
 const CHANNEL = randomUUID();
 const PRODUCT = randomUUID();
-const OPERATOR: QuoteRequestOperator = { adminUserId: ADMIN, roleLabel: 'Platform administrator' };
-const SYSTEM: QuoteRequestOperator = { adminUserId: null, roleLabel: 'System' };
+const OPERATOR: QuoteRequestOperator = { kind: 'admin', adminUserId: ADMIN, roleLabel: 'Platform administrator' };
+const SYSTEM: QuoteRequestOperator = { kind: 'system', adminUserId: null, roleLabel: 'System' };
 
 type Row = Record<string, unknown>;
 
@@ -673,7 +673,7 @@ describe('spec 193 — the operator’s lines against the visibility category (T
       });
       const deps = { ...h.deps, isPlatformAdmin: () => true, productVisibility: { assertLinesInCategory } } as QuoteRequestAdminCommandDeps;
       await expect(asAdmin(() => h.commandBus.run(makeCreateOnBehalfCommand(deps, { operator: OPERATOR, body })))).rejects.toBe(refusal);
-      expect(assertLinesInCategory).toHaveBeenCalledWith(ADMIN, [
+      expect(assertLinesInCategory).toHaveBeenCalledWith(OPERATOR, [
         { productId: PRODUCT, variantId: null, path: 'items.0' },
         { productId: PRODUCT, variantId: V1, path: 'items.1' },
       ]);
@@ -697,11 +697,14 @@ describe('spec 193 — the operator’s lines against the visibility category (T
       expect(findByIds).not.toHaveBeenCalled();
     });
 
-    it('with no administrator (a worker on the port) asks as the system: null', async () => {
+    it('with no administrator (a worker on the port) asks as the named system', async () => {
       const h = harness();
       const deps = { ...h.deps, isPlatformAdmin: () => true };
       await asSystem(() => h.commandBus.run(makeCreateOnBehalfCommand(deps, { operator: SYSTEM, body })));
-      expect(h.deps.productVisibility.assertLinesInCategory).toHaveBeenCalledWith(null, expect.any(Array));
+      expect(h.deps.productVisibility.assertLinesInCategory).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'system' }),
+        expect.any(Array),
+      );
     });
   });
 });

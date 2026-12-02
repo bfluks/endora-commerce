@@ -10,7 +10,7 @@ import {
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
 
-import { TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { TEST_ADMIN_ID, TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { systemDefaultSalesChannelId } from '../../helpers/sales-channel-fixtures.js';
 
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
@@ -118,6 +118,9 @@ describe('Order reorder', () => {
       h.container.resolve<OrganizationPermissionPort>('organizationPermissionPort'),
       resolveReorderEnabled,
       mailer,
+      undefined,
+      // Spec 193 — the operator's line check; every line passes here, it is not this file's subject.
+      { assertLinesInCategory: async () => undefined },
     );
   }
 
@@ -143,7 +146,8 @@ describe('Order reorder', () => {
     const acct = await h.em().findOne(CustomerAccount, { id: TEST_CUSTOMER_ID });
     const mailer = new InMemoryMailer();
     const svc = reorderService(async () => true, mailer);
-    await svc.reorder(orderId, ctx, { notifyCustomer: true });
+    // Spec 193 (security review 3a) — an operator's reorder names its administrator.
+    await svc.reorder(orderId, ctx, { notifyCustomer: true, operatorAdminUserId: TEST_ADMIN_ID });
     if (acct?.email) {
       expect(mailer.sent).toHaveLength(1);
       expect(mailer.sent[0]!.to).toBe(acct.email);

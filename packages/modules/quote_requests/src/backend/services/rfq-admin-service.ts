@@ -673,7 +673,7 @@ export class RfqAdminService {
 
   /** The admin request's administrator, as the history names the writer. */
   static operatorOf(ctx: AdminContext): QuoteRequestOperator {
-    return { adminUserId: ctx.adminUserId, roleLabel: ctx.roleLabel };
+    return { kind: 'admin', adminUserId: ctx.adminUserId, roleLabel: ctx.roleLabel };
   }
 
   // -------------------------------------------------------------------------

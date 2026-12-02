@@ -16,6 +16,8 @@ import {
   websiteRulePreviewCreateBodySchema,
   createDegradingAdminProductVisibility,
   SYSTEM_ADMIN_PRODUCT_SCOPE,
+  lineCheckScope,
+  type AdminLineCheckOperator,
   type AdminProductVisibilityPort,
   type AdminProductVisibilityScope,
   type VisibilityPredicate,
@@ -358,5 +360,31 @@ describe('vocabularies', () => {
   it('module error codes are spelled as their own keys', () => {
     for (const [key, value] of Object.entries(PRODUCT_VISIBILITY_ERROR_CODES)) expect(value).toBe(key);
     expect(Object.keys(PRODUCT_VISIBILITY_ERROR_CODES)).toHaveLength(9);
+  });
+});
+
+describe('lineCheckScope — the operator of an order or quote line check (spec 193, security review 3a)', () => {
+  const never = {
+    scopeFor: async (): Promise<AdminProductVisibilityScope> => {
+      throw new Error('scopeFor was asked');
+    },
+  };
+
+  it('the named system is the system scope, asking nobody', async () => {
+    await expect(lineCheckScope(never, { kind: 'system' })).resolves.toBe(SYSTEM_ADMIN_PRODUCT_SCOPE);
+  });
+
+  it('an administrator is resolved by id', async () => {
+    const asked: string[] = [];
+    const shell = { scopeFor: async (id: string) => (asked.push(id), { kind: 'unrestricted' } as AdminProductVisibilityScope) };
+    await expect(lineCheckScope(shell, { kind: 'admin', adminUserId: 'a-1' })).resolves.toEqual({ kind: 'unrestricted' });
+    expect(asked).toEqual(['a-1']);
+  });
+
+  it('an administrator without an id throws, never reads as the system', async () => {
+    for (const adminUserId of [null, undefined, '']) {
+      const operator = { kind: 'admin', adminUserId } as unknown as AdminLineCheckOperator;
+      await expect(lineCheckScope(never, operator)).rejects.toThrow(/no administrator id/);
+    }
   });
 });

@@ -41,7 +41,11 @@ describe('POST /api/v1/admin/orders/preview — the membership port is required'
     const deps = {
       emFactory: () => em,
       requireCustomer: async () => {},
-      requireAdmin: () => async () => {},
+      // As the real guard: the request carries the administrator it admitted (spec 193 — the
+      // route's line check needs one, and fails rather than read none as the system).
+      requireAdmin: () => async (req: unknown) => {
+        (req as { actor?: unknown }).actor = { kind: 'admin', adminUserId: '00000000-0000-4000-8000-0000000000a9' };
+      },
       resolveCustomerContext: () => ({
         customerAccountId: CUSTOMER_ID,
         organizationId: ORGANIZATION_ID,
@@ -146,7 +150,11 @@ describe('POST /api/v1/admin/orders/preview — the Organization\'s channels', (
     const deps = {
       emFactory: () => em,
       requireCustomer: async () => {},
-      requireAdmin: () => async () => {},
+      // As the real guard: the request carries the administrator it admitted (spec 193 — the
+      // route's line check needs one, and fails rather than read none as the system).
+      requireAdmin: () => async (req: unknown) => {
+        (req as { actor?: unknown }).actor = { kind: 'admin', adminUserId: '00000000-0000-4000-8000-0000000000a9' };
+      },
       resolveCustomerContext: () => ({ customerAccountId: CUSTOMER_ID, organizationId: ORGANIZATION_ID }),
       customerAccountRead: {
         findById: async (id: string) =>

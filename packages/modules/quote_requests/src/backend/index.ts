@@ -87,6 +87,7 @@ import type { SalesChannelResolutionPort, SettingsReadPort } from '@endora-comme
 import { QUOTE_REQUESTS_SETTING_CODES } from '../manifest.js';
 import { quoteRequestsModule, type QuoteRequestsModuleOptions } from './plugin.js';
 import { createQuoteLineVisibility } from './services/admin-product-visibility.js';
+import { commandPortOperator } from './services/command-port-operator.js';
 import { QuoteRequest } from './entities/quote-request.entity.js';
 import { QuoteRequestEvent } from './entities/quote-request-event.entity.js';
 import { QuoteRequestItem } from './entities/quote-request-item.entity.js';
@@ -723,12 +724,10 @@ export function registerModule(ctx: ModuleContext): void {
         return new QuoteRequestCommandService({
           admin: () => quoteRequests.handle().adminService,
           documents: () => ctx.cradle<QuoteRequestsCradle>().quoteRequestDocumentService,
-          operator: async () => {
-            const adminUserId = resolveCommandActor().actorAdminUserId;
-            if (adminUserId === null) return { adminUserId: null, roleLabel: 'System' };
-            const { roleLabel } = await rfqAdminContextFor(admins, roles, adminUserId);
-            return { adminUserId, roleLabel };
-          },
+          // Spec 193 (security review 3a) — an administrator's context without an id throws here
+          // rather than writing as the system, whose line check refuses nothing.
+          operator: () =>
+            commandPortOperator(resolveCommandActor(), async (adminUserId) => (await rfqAdminContextFor(admins, roles, adminUserId)).roleLabel),
         });
       })
       .singleton(),
