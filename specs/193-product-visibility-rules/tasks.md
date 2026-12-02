@@ -309,7 +309,7 @@ Stream A owns `packages/modules/catalog/**` and `PL/backend/services/price-book-
   keyed on `request.routeOptions.url`; when hidden it makes the route answer **its own** not-found
   (a per-route not-found map derived and checked by T036), never a generic 404. Hidden-vs-absent may be
   logged server-side at debug only.
-  *Build note*: routes that parse their own body or query before the product is read (scoped values, scopes, editor preference, URL keys, content, links and their order) are `'in-handler'` in `HIDDEN_ANSWERS`: the guard abstains and the handler asks at its lookup, after parsing — an API pre-interceptor on those routes does see a hidden id (documented in `hidden-product-guard.ts`). **Known item for the checkpoint security review** (coordinator decision: not changed now).
+  *Build note*: routes that parse their own body or query before the product is read (scoped values, scopes, editor preference, URL keys, content, links and their order) are `'in-handler'` in `HIDDEN_ANSWERS` (since renamed `BY_ID_ROUTES`): the guard abstains and the handler asks at its lookup, after parsing — an API pre-interceptor on those routes does see a hidden id (documented in `hidden-product-guard.ts`). **Known item for the checkpoint security review** (coordinator decision: not changed now).
 - [x] T042 [A] Bulk operations (**FR-033**, **TM-1**, `CAT/backend/routes.admin.ts:479-560`,
   `catalog-bulk-update.service.ts`, bulk-operation worker): request-time narrowing of ids and of the
   select-all set; operation **list / detail** for a restricted caller show only operations whose

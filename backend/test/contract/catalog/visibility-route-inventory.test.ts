@@ -11,6 +11,7 @@ import { createSchemaExtensionReads } from '@endora-commerce/platform/db';
 import { EventBus } from '@endora-commerce/platform/events';
 import type { SchemaExtensionReads } from '@endora-commerce/platform/kernel';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
+import { Product, ProductVariant } from '../../helpers/package-entities.js';
 import { registryCache } from '../../../src/kernel/lifecycle/registry-cache.js';
 import {
   productFingerprint,
@@ -34,10 +35,16 @@ import { ADMIN } from '../../integration/product_visibility_rules/fixtures.js';
  * that names nothing: status, `error.code`, message, `details`, and every header but the request
  * id and the date. Nothing is written to the hidden product, and a spy pre-interceptor on a
  * product route never sees its id. The platform administrator's answers are unchanged.
+ *
+ * FR-088 — the same holds for a **soft-deleted** product the rules hide (several handlers read
+ * deleted rows), and the restricted caller's answer for a missing id is the one the platform
+ * administrator gets from the handler, so the guard's not-found table cannot drift.
  */
 
 const PREFIX = '/api/v1/admin/catalog/';
 const SPY_MODULE = 'visibility_spy_fixture';
+/** A Page Builder content attribute, created in `beforeAll`: its value is refused on a product write. */
+const CONTENT_KEY = `cvr_content_${randomUUID().slice(0, 8)}`;
 
 /**
  * Routes that carry no product, with why. Reviewed: an aggregate that counts products
@@ -117,6 +124,8 @@ const SAMPLES: Readonly<Record<string, Sample>> = {
     refusedBeforeLookup: {
       'unclaimed extensions key': { name: 'Renamed by a probe', extensions: { nobody_here: { a: 1 } } },
       'price field': { name: 'Renamed by a probe', price: 10 },
+      'price attribute value': { attributeValues: { price: 1 } },
+      'content attribute value': { attributeValues: { [CONTENT_KEY]: { blocks: [] } } },
     },
   },
   'GET /api/v1/admin/catalog/products/:id': { query: { channelId: NIL(), languageCode: 'en-US' } },
@@ -137,8 +146,14 @@ const SAMPLES: Readonly<Record<string, Sample>> = {
   'PUT /api/v1/admin/catalog/products/:productId/gallery/order': { body: { orderedGalleryItemIds: [NIL()] } },
   'POST /api/v1/admin/catalog/products/:productId/packaging-units': { body: { name: 'Probe', baseQuantity: 2 } },
   'PATCH /api/v1/admin/catalog/products/:productId/packaging-units/reorder': { body: { orderedIds: [NIL()] } },
-  'POST /api/v1/admin/catalog/products/:productId/variants': { body: { sku: `PROBE-${Date.now()}`, variantAttributeValues: { color: 'red' } } },
-  'PATCH /api/v1/admin/catalog/products/:productId/variants/:variantId': { body: { stockLevel: 3 } },
+  'POST /api/v1/admin/catalog/products/:productId/variants': {
+    body: { sku: `PROBE-${Date.now()}`, variantAttributeValues: { color: 'red' } },
+    refusedBeforeLookup: { 'price field': { sku: `PROBE-P-${Date.now()}`, variantAttributeValues: { color: 'red' }, price: 10 } },
+  },
+  'PATCH /api/v1/admin/catalog/products/:productId/variants/:variantId': {
+    body: { stockLevel: 3 },
+    refusedBeforeLookup: { 'price field': { stockLevel: 3, priceOverride: 10 } },
+  },
 };
 
 interface MountedRoute {
@@ -186,6 +201,7 @@ function envelope(res: { statusCode: number; body: string; headers: Record<strin
 describe('catalog admin routes — a hidden product answers as a non-existent one (spec 193, T036)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
+  let deletedHidden: { id: string; variantId: string };
   let mounted: MountedRoute[] = [];
   let baselineEnabled: string[] = [];
   const spySaw: string[] = [];
@@ -214,6 +230,35 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
     baselineEnabled = registryCache.enabledIds();
     registryCache.__setEnabledForTesting([...baselineEnabled, SPY_MODULE]);
     fx = await setupCatalogVisibilityFixture(h);
+
+    // A product the rules hide (no price anywhere), soft-deleted as `DELETE …/products/:id` does:
+    // the row and its variant keep their ids, `deleted_at` set on both.
+    const em = h.em();
+    const stamp = randomUUID().slice(0, 8);
+    const gone = em.create(Product, {
+      sku: `DHID-${stamp}`,
+      slug: `dhid-${stamp}`,
+      type: 'configurable',
+      status: 'active',
+      name: `Deleted hidden ${stamp}`,
+      description: 'Deleted hidden',
+      visibility: 'public',
+      attributeValues: {},
+    });
+    await em.persist(gone).flush();
+    const goneVariant = em.create(ProductVariant, { parentProductId: gone.id, sku: `DHIDV-${stamp}`, variantAttributeValues: { color: 'red' } });
+    await em.persist(goneVariant).flush();
+    await em.getConnection().execute(`update "products" set "deleted_at" = now() where "id" = ?`, [gone.id]);
+    await em.getConnection().execute(`update "product_variants" set "deleted_at" = now() where "id" = ?`, [goneVariant.id]);
+    deletedHidden = { id: gone.id, variantId: goneVariant.id };
+
+    const content = await h.app.inject({
+      method: 'POST',
+      url: `${PREFIX}attributes`,
+      cookies: ADMIN,
+      payload: { key: CONTENT_KEY, label: { 'en-US': CONTENT_KEY }, labelDefault: CONTENT_KEY, type: 'page_builder', isSearchable: false, isFilterable: false, isVariantAxis: false },
+    });
+    if (content.statusCode !== 201) throw new Error(`content attribute answered ${content.statusCode}: ${content.body}`);
 
     const document = (await h.app.inject({ method: 'GET', url: '/api/v1/_openapi.json', cookies: ADMIN })).json() as {
       paths: Record<string, Record<string, unknown>>;
@@ -299,15 +344,23 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
     return shapes;
   };
 
-  it.each(['restricted', 'noCategory'] as const)('%s: each by-id route answers the hidden product exactly as a non-existent one, and writes nothing', async (who) => {
+  const targets = () => ({ hidden: fx.hidden, 'soft-deleted hidden': deletedHidden });
+
+  it.each([
+    ['restricted', 'hidden'],
+    ['noCategory', 'hidden'],
+    ['restricted', 'soft-deleted hidden'],
+    ['noCategory', 'soft-deleted hidden'],
+  ] as const)('%s: each by-id route answers the %s product exactly as a non-existent one, and writes nothing', async (who, which) => {
     const caller = fx[who].cookies;
-    const before = await productFingerprint(h, fx.hidden.id);
+    const target = targets()[which];
+    const before = await productFingerprint(h, target.id);
     const differences: string[] = [];
     const neverReached: string[] = [];
     for (const route of mounted.filter(isById)) {
       for (const shape of shapesOf(route)) {
         const [absentId, absentVariant] = [randomUUID(), randomUUID()];
-        const hidden = await ask(route, urlOf(route, fx.hidden.id, fx.hidden.variantId), caller, shape, [fx.hidden.id, fx.hidden.variantId]);
+        const hidden = await ask(route, urlOf(route, target.id, target.variantId), caller, shape, [target.id, target.variantId]);
         const absent = await ask(route, urlOf(route, absentId, absentVariant), caller, shape, [absentId, absentVariant]);
         try {
           expect(hidden).toEqual(absent);
@@ -320,8 +373,8 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
       }
     }
     expect(differences, 'routes whose hidden answer differs from the non-existent one').toEqual([]);
-    expect(await productFingerprint(h, fx.hidden.id), 'the hidden product was written').toEqual(before);
-    expect(spySaw.filter((id) => id === fx.hidden.id), 'a pre-interceptor saw the hidden id').toEqual([]);
+    expect(await productFingerprint(h, target.id), 'the hidden product was written').toEqual(before);
+    expect(spySaw.filter((id) => id === target.id), 'a pre-interceptor saw the hidden id').toEqual([]);
     // A route whose sample never passes its schema never reaches the guard: give it a sample.
     expect(neverReached, 'by-id write routes with no valid sample').toEqual([]);
   }, 10 * 60_000);
@@ -349,6 +402,72 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
       }
     }
     expect(differences).toEqual([]);
+  });
+
+  /**
+   * FR-088 — the guard answers a missing id for a restricted caller itself, so "hidden equals
+   * missing" above compares the guard with the guard. This holds the guard's answer to the one the
+   * route's handler gives the platform administrator for the same missing id.
+   */
+  it("restricted: a missing id gets the handler's own answer (the platform administrator's)", async () => {
+    const differences: string[] = [];
+    for (const route of mounted.filter(isById)) {
+      for (const shape of shapesOf(route).filter((s) => s.name === 'valid' || s.name === 'HEAD')) {
+        const [absentId, absentVariant] = [randomUUID(), randomUUID()];
+        const restricted = await ask(route, urlOf(route, absentId, absentVariant), fx.restricted.cookies, shape, [absentId, absentVariant]);
+        const admin = await ask(route, urlOf(route, absentId, absentVariant), ADMIN, shape, [absentId, absentVariant]);
+        try {
+          expect(restricted).toEqual(admin);
+        } catch {
+          differences.push(`${route.key} [${shape.name}] restricted=${JSON.stringify(restricted).slice(0, 300)} admin=${JSON.stringify(admin).slice(0, 300)}`);
+        }
+      }
+    }
+    expect(differences).toEqual([]);
+  });
+
+  it('every refused-before-lookup sample is still refused for a product the caller sees', async () => {
+    for (const [key, sample] of Object.entries(SAMPLES)) {
+      const route = mounted.find((r) => r.key === key)!;
+      const onVariant = route.path.includes(':productId/variants');
+      const url = onVariant ? urlOf(route, fx.configurable.id, fx.configurable.visibleVariant) : urlOf(route, fx.visible.id);
+      for (const [name, body] of Object.entries(sample.refusedBeforeLookup ?? {})) {
+        const seen = await ask(route, url, fx.restricted.cookies, { body });
+        expect([400, 422], `${key} [${name}]: ${JSON.stringify(seen.body)}`).toContain(seen.status);
+      }
+    }
+  });
+
+  /**
+   * A soft-deleted product the caller sees keeps the handler's behaviour: the guard answers it as
+   * missing only on a route whose handler does (`'live'`), so wherever the restricted caller gets a
+   * `404` the platform administrator gets the same one. P3 is priced (visible) and its flags stay
+   * while it is deleted.
+   */
+  it('restricted: a soft-deleted visible product answers 404 only where the platform administrator gets it too', async () => {
+    const p3 = fx.f.products.P3.id;
+    const conn = h.em().getConnection();
+    await conn.execute(`update "products" set "deleted_at" = now() where "id" = ?`, [p3]);
+    try {
+      // The control is live: a route whose handler reads a deleted row answers the caller.
+      const gallery = await h.app.inject({ method: 'GET', url: `${PREFIX}products/${p3}/gallery`, cookies: fx.restricted.cookies });
+      expect(gallery.statusCode, gallery.body).toBe(200);
+      const differences: string[] = [];
+      for (const route of mounted.filter(isById)) {
+        const shape = shapesOf(route)[0]!;
+        const variant = randomUUID();
+        const restricted = await ask(route, urlOf(route, p3, variant), fx.restricted.cookies, shape, [p3, variant]);
+        if (restricted.status !== 404) continue;
+        const admin = await ask(route, urlOf(route, p3, variant), ADMIN, shape, [p3, variant]);
+        const code = (a: Answer) => (a.body as { error?: { code?: string } } | null)?.error?.code;
+        if (admin.status !== 404 || code(admin) !== code(restricted)) {
+          differences.push(`${route.key} restricted=404 ${code(restricted)} admin=${admin.status} ${code(admin) ?? ''}`);
+        }
+      }
+      expect(differences).toEqual([]);
+    } finally {
+      await conn.execute(`update "products" set "deleted_at" = null where "id" = ?`, [p3]);
+    }
   });
 
   /**

@@ -3,7 +3,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { HIDDEN_ANSWERS } from './hidden-product-guard.js';
+import { BY_ID_ROUTES } from './hidden-product-guard.js';
 
 /**
  * Spec 193 T041 (TM-1, checkpoint 1) — the guard answers a hidden product before the API
@@ -71,7 +71,7 @@ function preRegistrations(): Array<{ at: string; targets: string[] | null }> {
 }
 
 describe('no API pre-interceptor targets an in-handler catalog route (spec 193, T041)', () => {
-  const inHandler = Object.entries(HIDDEN_ANSWERS)
+  const inHandler = Object.entries(BY_ID_ROUTES)
     .filter(([, answer]) => answer === 'in-handler')
     .map(([route]) => route);
 

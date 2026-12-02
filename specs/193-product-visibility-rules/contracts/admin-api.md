@@ -45,15 +45,20 @@ mapped or fail-closed role holding `audit_logs:read` (FR-086).
   detail that embeds variants likewise.
 - Every route under `…/products/:id` / `…/products/:productId` (≈ 60): hidden ⇒ the same answer as a
   non-existent id (`404 PRODUCT_NOT_FOUND`, or the route's own not-found), nothing written
-  (FR-033); a hidden variant under `…/variants/:variantId` ⇒ that route's variant not-found.
+  (FR-033); a hidden variant under `…/variants/:variantId` ⇒ that route's variant not-found. A
+  soft-deleted product the rules hide is hidden too (several handlers act on a deleted row). For a
+  restricted caller the guard also answers a missing product (and, on the variant routes, a missing
+  variant), and a deleted one where the handler reads only live rows, before the handler — so a
+  refusal the handler makes before its lookup (a price field, a content attribute value, a
+  malformed `?extensions=` list) is reached only for a product the caller sees. Every by-id route
+  is declared in `BY_ID_ROUTES` (`hidden-product-guard.ts`), and an undeclared one refuses to mount.
 - `GET …/products/:id?extensions=<module,…>` and `PATCH …/products/:id?extensions=…` (master's
   `specs/193-admin-form-extensions/` D-300.1, FR-127): hidden ⇒ `404 PRODUCT_NOT_FOUND` from the
   guard before the parameter is parsed or any `adminReads` loader runs; a visible product's
   `extensions` holds only its own id's values (FR-088). For a restricted caller a hidden id answers
   the same 404 as a missing id, whatever the list: the guard also answers a missing id on these two
   routes before the handler, so a malformed list (400), an unclaimed body `extensions` key (422) or
-  a top-level price field (400) is refused only for a product the caller sees
-  (`MISSING_BEFORE_HANDLER` in `hidden-product-guard.ts`).
+  a top-level price field (400) is refused only for a product the caller sees.
 - `GET …/bulk-operations`, `GET …/bulk-operations/:id`, `POST …/bulk-operations/:id/undo` (TM-1): a
   restricted caller sees only operations with no hidden product in their selection; undo of one
   touching a hidden product answers not-found.

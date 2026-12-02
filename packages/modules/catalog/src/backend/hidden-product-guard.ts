@@ -5,8 +5,8 @@ import { HttpError } from '@endora-commerce/platform/http';
 import {
   hiddenProductIds,
   isNarrowed,
-  isProductHidden as hiddenFrom,
-  isVariantHidden,
+  productStanding,
+  variantStanding,
   SYSTEM_PRODUCT_SCOPE,
   type AdminProductReadScope,
   type CatalogAdminProductVisibility,
@@ -14,8 +14,8 @@ import {
 } from './services/admin-product-visibility.js';
 
 /**
- * Spec 193 (FR-030, FR-035, R-7; threat model TM-1, TM-5) — **a hidden product answers exactly
- * as a product that does not exist**, on every catalog admin route that names one by id.
+ * Spec 193 (FR-030, FR-035, FR-088, R-7; threat model TM-1, TM-5) — **a hidden product answers
+ * exactly as a product that does not exist**, on every catalog admin route that names one by id.
  *
  * ## Placement is the oracle question
  *
@@ -26,23 +26,31 @@ import {
  * schema validation (a malformed body answers `400` for a hidden and a missing id alike) and
  * before the dispatcher (no other module's interceptor ever sees a hidden id).
  *
- * ## The route's own not-found
+ * ## Default-closed: the guard answers a missing product too
  *
- * Each route answers a missing product its own way — most `404 PRODUCT_NOT_FOUND`, a few with
- * their sub-resource's not-found (they look the sub-resource up under the product), one with an
- * empty list. {@link HIDDEN_ANSWERS} spells each, and the route-inventory contract test
- * (`test/contract/catalog/visibility-route-inventory.test.ts`) holds every route's hidden answer
- * equal to its missing-id answer, so the table cannot drift from the routes.
+ * A handler may refuse a request before it looks the product up (a query or body it checks
+ * itself: `?extensions=`, a price field, a content attribute value, an unclaimed `extensions`
+ * key), which would answer a missing id with that refusal while the guard answers a hidden one
+ * `404`. So for a restricted caller the guard answers **every** product it does not let through —
+ * hidden, missing, or deleted where the handler reads only live rows — with the route's own
+ * not-found, and the handler's refusals are only ever reached for a product the caller sees. One
+ * primary-key lookup, for restricted callers only.
+ *
+ * ## Every by-id route is declared
+ *
+ * {@link BY_ID_ROUTES} names each route that takes a product id; a route missing from it refuses to
+ * mount. A route the guard answers declares which rows its handler reads — `'live'` (a deleted
+ * product is a missing one) or `'any'` (it reads a deleted row) — and its not-found where that is
+ * not `404 PRODUCT_NOT_FOUND` "Product not found." (sub-resources looked up under the product
+ * answer with the sub-resource's not-found). A product the rules hide is hidden whether deleted or
+ * not; a deleted product the caller sees reaches an `'any'` handler as before. The route-inventory
+ * contract test (`test/contract/catalog/visibility-route-inventory.test.ts`) holds every route's
+ * hidden and soft-deleted-hidden answers equal to its missing-id answer, and that answer equal to
+ * the one the handler gives the platform administrator.
  *
  * A route that answers a missing product with something other than its not-found **before**
  * looking it up (a body it parses itself) is `'in-handler'`: the guard abstains and the handler
- * asks {@link CatalogRequestVisibility.assertProductVisible} at its own lookup.
- *
- * A route that the guard covers but whose handler refuses some requests before its own lookup
- * (a query or body it checks itself) would answer a missing id with that refusal while the guard
- * answers a hidden one `404`. Such a route is on {@link MISSING_BEFORE_HANDLER}: for a restricted
- * caller the guard also answers a product that does not exist, with the same answer, so the
- * refusal is only ever reached for a product the caller sees.
+ * asks {@link CatalogRequestVisibility.refuseHiddenProduct} at its own lookup.
  *
  * Hidden-versus-absent is logged at debug only; nothing in the answer tells them apart.
  */
@@ -55,82 +63,99 @@ type HiddenAnswer = (params: Readonly<Record<string, string>>) => HttpError | { 
 const productNotFound: HiddenAnswer = () => new HttpError(404, ERROR_CODES.PRODUCT_NOT_FOUND, 'Product not found.');
 const variantNotFound: HiddenAnswer = (p) =>
   new HttpError(404, ERROR_CODES.NOT_FOUND, `Variant ${p['variantId']} not found under Product ${p['productId']}.`);
+const packagingUnitNotFound: HiddenAnswer = (p) =>
+  new HttpError(404, ERROR_CODES.PACKAGING_UNIT_NOT_FOUND, `Packaging unit ${p['unitId']} not found under Product ${p['productId']}.`);
+const attachmentNotFound: HiddenAnswer = () => new HttpError(404, ERROR_CODES.ATTACHMENT_NOT_FOUND, 'Attachment not found.');
+const galleryItemNotFound: HiddenAnswer = () => new HttpError(404, ERROR_CODES.GALLERY_ITEM_NOT_FOUND, 'Gallery item not found.');
 
-/**
- * The answer each route gives a product that does not exist, where it is not
- * `404 PRODUCT_NOT_FOUND` "Product not found." (the default).
- */
-export const HIDDEN_ANSWERS: Readonly<Record<string, HiddenAnswer | 'in-handler'>> = {
-  // Sub-resources looked up under the product: a missing product is a missing sub-resource.
-  'DELETE /api/v1/admin/catalog/products/:id/links/:linkId': () =>
-    new HttpError(404, ERROR_CODES.PRODUCT_LINK_NOT_FOUND, 'Product link not found.'),
-  'DELETE /api/v1/admin/catalog/products/:id/url-redirects/:redirectId': (p) =>
-    new HttpError(404, ERROR_CODES.URL_REDIRECT_NOT_FOUND, 'Redirect not found.', { redirectId: p['redirectId'] }),
-  'PATCH /api/v1/admin/catalog/products/:productId/attachments/:attachmentId': () =>
-    new HttpError(404, ERROR_CODES.ATTACHMENT_NOT_FOUND, 'Attachment not found.'),
-  'DELETE /api/v1/admin/catalog/products/:productId/attachments/:attachmentId': () =>
-    new HttpError(404, ERROR_CODES.ATTACHMENT_NOT_FOUND, 'Attachment not found.'),
-  'PATCH /api/v1/admin/catalog/products/:productId/gallery/:itemId': () =>
-    new HttpError(404, ERROR_CODES.GALLERY_ITEM_NOT_FOUND, 'Gallery item not found.'),
-  'DELETE /api/v1/admin/catalog/products/:productId/gallery/:itemId': () =>
-    new HttpError(404, ERROR_CODES.GALLERY_ITEM_NOT_FOUND, 'Gallery item not found.'),
-  'PATCH /api/v1/admin/catalog/products/:productId/packaging-units/:unitId': (p) =>
-    new HttpError(
-      404,
-      ERROR_CODES.PACKAGING_UNIT_NOT_FOUND,
-      `Packaging unit ${p['unitId']} not found under Product ${p['productId']}.`,
-    ),
-  'DELETE /api/v1/admin/catalog/products/:productId/packaging-units/:unitId': (p) =>
-    new HttpError(
-      404,
-      ERROR_CODES.PACKAGING_UNIT_NOT_FOUND,
-      `Packaging unit ${p['unitId']} not found under Product ${p['productId']}.`,
-    ),
-  'PATCH /api/v1/admin/catalog/products/:productId/variants/:variantId': variantNotFound,
-  'DELETE /api/v1/admin/catalog/products/:productId/variants/:variantId': variantNotFound,
-  // Parses its own query (`kind`) and answers a missing product with an empty list.
-  'GET /api/v1/admin/catalog/products/:id/links': 'in-handler',
-  // Parse their own query or body (a malformed one answers 400 before the product is read).
-  'PUT /api/v1/admin/catalog/products/:id/content/:attributeKey': 'in-handler',
-  'GET /api/v1/admin/catalog/products/:id/scoped-values': 'in-handler',
-  'PUT /api/v1/admin/catalog/products/:id/scoped-values': 'in-handler',
-  'POST /api/v1/admin/catalog/products/:id/scoped-values/copy': 'in-handler',
-  'PATCH /api/v1/admin/catalog/products/:id/scopes': 'in-handler',
-  'PUT /api/v1/admin/catalog/products/:id/editor-preference': 'in-handler',
-  'PUT /api/v1/admin/catalog/products/:id/url-keys': 'in-handler',
-  // Parses its `kind`, then refuses the first link id the product does not hold — every one, for a
-  // missing product.
-  'PUT /api/v1/admin/catalog/products/:id/links/:kind/order': 'in-handler',
-};
-
-/**
- * Spec 193 FR-088 — guarded routes whose handler refuses a request before it looks the product up,
- * each with the existence its own lookup asks: the detail reads a live product
- * (`getProductById`), the update any row (`product.update`'s `run`).
- *
- * - `GET …/products/:id`: a malformed `?extensions=` list (`400 VALIDATION_FAILED`).
- * - `PATCH …/products/:id`: a malformed `?extensions=` list (`400`), a top-level price field
- *   (`400 PRICE_SET_IN_PRICE_BOOKS`), a content attribute value, and an `extensions` body key no
- *   module claims (`422 COMMAND_EXTENSION_UNCLAIMED`, refused by the Command Bus before `run`).
- */
-const MISSING_BEFORE_HANDLER: Readonly<Record<string, 'live' | 'any'>> = {
-  'GET /api/v1/admin/catalog/products/:id': 'live',
-  'PATCH /api/v1/admin/catalog/products/:id': 'any',
-};
-
-/** Whether the product row exists — `live`: and is not deleted. One primary-key lookup. */
-async function productExists(em: EntityManager, productId: string, which: 'live' | 'any'): Promise<boolean> {
-  const rows = await em.execute<Array<{ id: string }>>(
-    `select "id" from "products" where "id" = ?${which === 'live' ? ' and "deleted_at" is null' : ''}`,
-    [productId],
-  );
-  return rows.length > 0;
+/** A route the guard answers. */
+interface GuardedRoute {
+  /** The product rows its handler reads: `'live'` answers a deleted one as missing, `'any'` does not. */
+  readonly deleted: 'live' | 'any';
+  /** Its answer for a missing product; `404 PRODUCT_NOT_FOUND` "Product not found." when absent. */
+  readonly missing?: HiddenAnswer;
+  /** A variant route: its answer for a missing or hidden variant of a product the caller sees. */
+  readonly variant?: HiddenAnswer;
 }
 
-/** A hidden variant of a visible parent: the variant routes' own not-found (RQ-3 A, TM-6). */
-const HIDDEN_VARIANT_ANSWERS: Readonly<Record<string, HiddenAnswer>> = {
-  'PATCH /api/v1/admin/catalog/products/:productId/variants/:variantId': variantNotFound,
-  'DELETE /api/v1/admin/catalog/products/:productId/variants/:variantId': variantNotFound,
+const LIVE: GuardedRoute = { deleted: 'live' };
+const ANY: GuardedRoute = { deleted: 'any' };
+
+const P = '/api/v1/admin/catalog/products';
+
+/** Every catalog admin route that names a product by id — see the module comment. */
+export const BY_ID_ROUTES: Readonly<Record<string, GuardedRoute | 'in-handler'>> = {
+  // The product itself. The update (`product.update`'s `run`) and the duplicate read any row; the
+  // attribute-set preview too.
+  [`GET ${P}/:id`]: LIVE,
+  [`PATCH ${P}/:id`]: ANY,
+  [`DELETE ${P}/:id`]: LIVE,
+  [`POST ${P}/:id/duplicate`]: ANY,
+  [`POST ${P}/:id/archive`]: LIVE,
+  [`POST ${P}/:id/restore`]: LIVE,
+  [`POST ${P}/:id/attribute-set-preview`]: ANY,
+  [`GET ${P}/:id/content`]: LIVE,
+  [`GET ${P}/:id/content/:attributeKey`]: LIVE,
+  [`GET ${P}/:id/scopes`]: LIVE,
+  [`GET ${P}/:id/scope-overview`]: LIVE,
+  [`GET ${P}/:id/editor-preference`]: LIVE,
+  [`GET ${P}/:id/url-keys`]: LIVE,
+  // Sub-resources looked up under the product, which read it without the deleted filter (or not
+  // at all): a missing product is a missing sub-resource.
+  [`DELETE ${P}/:id/url-redirects/:redirectId`]: {
+    deleted: 'any',
+    missing: (p) => new HttpError(404, ERROR_CODES.URL_REDIRECT_NOT_FOUND, 'Redirect not found.', { redirectId: p['redirectId'] }),
+  },
+  [`GET ${P}/:productId/gallery`]: ANY,
+  [`POST ${P}/:productId/gallery`]: ANY,
+  [`PUT ${P}/:productId/gallery/order`]: ANY,
+  [`PATCH ${P}/:productId/gallery/:itemId`]: { deleted: 'any', missing: galleryItemNotFound },
+  [`DELETE ${P}/:productId/gallery/:itemId`]: { deleted: 'any', missing: galleryItemNotFound },
+  [`GET ${P}/:productId/attachments`]: ANY,
+  [`POST ${P}/:productId/attachments`]: ANY,
+  [`PATCH ${P}/:productId/attachments/:attachmentId`]: { deleted: 'any', missing: attachmentNotFound },
+  [`DELETE ${P}/:productId/attachments/:attachmentId`]: { deleted: 'any', missing: attachmentNotFound },
+  [`GET ${P}/:productId/packaging-units`]: ANY,
+  [`POST ${P}/:productId/packaging-units`]: ANY,
+  [`PATCH ${P}/:productId/packaging-units/reorder`]: ANY,
+  [`PATCH ${P}/:productId/packaging-units/:unitId`]: { deleted: 'any', missing: packagingUnitNotFound },
+  [`DELETE ${P}/:productId/packaging-units/:unitId`]: { deleted: 'any', missing: packagingUnitNotFound },
+  // Variants: the list and the create read a live parent; an update or delete reads the variant
+  // row under it, and answers a hidden or missing variant of a visible parent (RQ-3 A, TM-6) too.
+  [`GET ${P}/:productId/variants`]: LIVE,
+  [`POST ${P}/:productId/variants`]: LIVE,
+  [`PATCH ${P}/:productId/variants/:variantId`]: { deleted: 'any', missing: variantNotFound, variant: variantNotFound },
+  [`DELETE ${P}/:productId/variants/:variantId`]: { deleted: 'any', missing: variantNotFound, variant: variantNotFound },
+  // Links, grouped items and bundle slots: the parent is read live (`assertGroupedParent`,
+  // `assertBundleParent`, the link create); a link delete reads the link row only.
+  [`POST ${P}/:id/links`]: LIVE,
+  [`DELETE ${P}/:id/links/:linkId`]: {
+    deleted: 'any',
+    missing: () => new HttpError(404, ERROR_CODES.PRODUCT_LINK_NOT_FOUND, 'Product link not found.'),
+  },
+  [`GET ${P}/:id/grouped-items`]: LIVE,
+  [`POST ${P}/:id/grouped-items`]: LIVE,
+  [`PATCH ${P}/:id/grouped-items/:itemId`]: LIVE,
+  [`DELETE ${P}/:id/grouped-items/:itemId`]: LIVE,
+  [`GET ${P}/:id/bundle-slots`]: LIVE,
+  [`POST ${P}/:id/bundle-slots`]: LIVE,
+  [`PATCH ${P}/:id/bundle-slots/:slotId`]: LIVE,
+  [`DELETE ${P}/:id/bundle-slots/:slotId`]: LIVE,
+  [`POST ${P}/:id/bundle-slots/:slotId/options`]: LIVE,
+  [`DELETE ${P}/:id/bundle-slots/:slotId/options/:optionId`]: LIVE,
+  // Parses its own query (`kind`) and answers a missing product with an empty list.
+  [`GET ${P}/:id/links`]: 'in-handler',
+  // Parse their own query or body (a malformed one answers 400 before the product is read).
+  [`PUT ${P}/:id/content/:attributeKey`]: 'in-handler',
+  [`GET ${P}/:id/scoped-values`]: 'in-handler',
+  [`PUT ${P}/:id/scoped-values`]: 'in-handler',
+  [`POST ${P}/:id/scoped-values/copy`]: 'in-handler',
+  [`PATCH ${P}/:id/scopes`]: 'in-handler',
+  [`PUT ${P}/:id/editor-preference`]: 'in-handler',
+  [`PUT ${P}/:id/url-keys`]: 'in-handler',
+  // Parses its `kind`, then refuses the first link id the product does not hold — every one, for a
+  // missing product.
+  [`PUT ${P}/:id/links/:kind/order`]: 'in-handler',
 };
 
 /** What a request's handlers ask about visibility; the scope is resolved once per request. */
@@ -138,8 +163,9 @@ export interface CatalogRequestVisibility {
   /** The caller's scope — once per request, never across requests (FR-060). */
   scopeOf(request: FastifyRequest): Promise<AdminProductReadScope>;
   /**
-   * For an `'in-handler'` route, asked at its own lookup: whether the product exists and is
-   * hidden from the caller. The handler then answers exactly as it answers a missing product.
+   * For an `'in-handler'` route, asked at its own lookup: whether the product exists (deleted or
+   * not) and is hidden from the caller. The handler then answers exactly as it answers a missing
+   * product.
    */
   isProductHidden(request: FastifyRequest, productId: string): Promise<boolean>;
   /** Spec 193 (FR-080, FR-082) — which named products are hidden from this request's caller. */
@@ -167,7 +193,9 @@ export function createCatalogRequestVisibility(deps: {
   const isProductHidden = async (request: FastifyRequest, productId: string): Promise<boolean> => {
     if (!isUuidShape(productId)) return false;
     const scope = await scopeOf(request);
-    return isNarrowed(scope) && (await hiddenFrom(deps.emFactory(), deps.visibility, scope, productId));
+    if (!isNarrowed(scope)) return false;
+    // Deleted or not: a handler that reads a deleted row must not reach a hidden one (FR-088).
+    return (await productStanding(deps.emFactory(), deps.visibility, scope, productId))?.hidden === true;
   };
   return {
     scopeOf,
@@ -183,9 +211,37 @@ export function createCatalogRequestVisibility(deps: {
   };
 }
 
+/** Why the guard answers a request, and with what. */
+interface Refusal {
+  readonly reason: 'hidden' | 'absent';
+  readonly answer: HiddenAnswer;
+}
+
+/** The guard's answer for a restricted caller, or `null` to let the handler answer. */
+async function refusalOf(
+  em: EntityManager,
+  visibility: CatalogAdminProductVisibility,
+  scope: AdminProductReadScope,
+  route: GuardedRoute,
+  productId: string,
+  variantId: string | undefined,
+): Promise<Refusal | null> {
+  const missing = route.missing ?? productNotFound;
+  const product = await productStanding(em, visibility, scope, productId);
+  if (!product) return { reason: 'absent', answer: missing };
+  if (product.hidden) return { reason: 'hidden', answer: missing };
+  if (product.deleted && route.deleted === 'live') return { reason: 'absent', answer: missing };
+  if (!route.variant || variantId === undefined || !isUuidShape(variantId)) return null;
+  const variant = await variantStanding(em, visibility, scope, productId, variantId);
+  if (!variant) return { reason: 'absent', answer: route.variant };
+  if (variant.hidden) return { reason: 'hidden', answer: route.variant };
+  return null;
+}
+
 /**
- * Install the guard on the catalog's route context. A no-op without visibility wiring (fixtures):
- * every scope is then the system scope.
+ * Install the guard on the catalog's route context. Every by-id route mounted after it must be on
+ * {@link BY_ID_ROUTES}, with or without visibility wiring. Without it (fixtures) the guard answers
+ * nothing: every scope is then the system scope.
  */
 export function installHiddenProductGuard(
   app: FastifyInstance,
@@ -195,37 +251,40 @@ export function installHiddenProductGuard(
     emFactory: () => EntityManager;
   },
 ): void {
-  if (!deps.visibility) return;
+  app.addHook('onRoute', (route) => {
+    if (!BY_ID.test(route.url)) return;
+    for (const method of [route.method].flat()) {
+      if (method === 'HEAD' || method === 'OPTIONS') continue;
+      const key = `${method} ${route.url}`;
+      if (!(key in BY_ID_ROUTES)) {
+        throw new Error(
+          `catalog: ${key} names a product by id but is not on BY_ID_ROUTES (hidden-product-guard.ts); ` +
+            'declare whether the visibility guard answers it (and which product rows its handler reads) or the handler does.',
+        );
+      }
+    }
+  });
+  const { visibility } = deps;
+  if (!visibility) return;
   app.addHook('preHandler', async (request: FastifyRequest, reply: FastifyReply) => {
     const url = request.routeOptions.url;
     if (!url) return;
     const match = BY_ID.exec(url);
     if (!match) return;
     const key = `${request.method === 'HEAD' ? 'GET' : request.method} ${url}`;
-    const answer = HIDDEN_ANSWERS[key] ?? productNotFound;
-    if (answer === 'in-handler') return;
+    // Every by-id route is declared (`onRoute` above); a live-only reading is the closed default.
+    const route = BY_ID_ROUTES[key] ?? LIVE;
+    if (route === 'in-handler') return;
     const params = (request.params ?? {}) as Record<string, string>;
     const productId = params[match[1]!];
     if (productId === undefined || !isUuidShape(productId)) return;
     const scope = await deps.requestVisibility.scopeOf(request);
     if (!isNarrowed(scope)) return;
-    let refusal: HiddenAnswer | null = null;
-    const em = deps.emFactory();
-    if (await hiddenFrom(em, deps.visibility, scope, productId)) refusal = answer;
-    else {
-      const variantId = params['variantId'];
-      const variantAnswer = HIDDEN_VARIANT_ANSWERS[key];
-      if (variantAnswer && variantId !== undefined && isUuidShape(variantId) && (await isVariantHidden(em, deps.visibility, scope, productId, variantId))) {
-        refusal = variantAnswer;
-      }
-    }
-    if (!refusal) {
-      const existence = MISSING_BEFORE_HANDLER[key];
-      if (existence === undefined || (await productExists(em, productId, existence))) return;
-      request.log.debug({ route: key }, 'catalog: admin product not found, answered before the handler');
-      refusal = answer;
-    } else request.log.debug({ route: key }, 'catalog: admin product hidden by visibility rules');
-    const out = refusal(params);
+    const refusal = await refusalOf(deps.emFactory(), visibility, scope, route, productId, params['variantId']);
+    if (!refusal) return;
+    if (refusal.reason === 'hidden') request.log.debug({ route: key }, 'catalog: admin product hidden by visibility rules');
+    if (refusal.reason === 'absent') request.log.debug({ route: key }, 'catalog: admin product not found, answered before the handler');
+    const out = refusal.answer(params);
     if (out instanceof HttpError) throw out;
     return reply.send(out.body);
   });

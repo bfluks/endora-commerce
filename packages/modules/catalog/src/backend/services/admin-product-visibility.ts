@@ -111,24 +111,52 @@ export async function hiddenProductIds(
   return new Set(rows.map((r) => r.id));
 }
 
-/** The variant exists under its parent (not deleted) and `scope` does not let it through. */
-export async function isVariantHidden(
+/**
+ * Spec 193 FR-088 — one product row as a by-id route sees it, **deleted or not**: `null` when no
+ * row has the id; otherwise whether it is soft-deleted and whether `scope` hides it. Several
+ * handlers read a deleted row, so a deleted row the rules hide is hidden too. One primary-key
+ * lookup; `hidden` is `false` for a scope that narrows nothing.
+ */
+export async function productStanding(
+  em: EntityManager,
+  visibility: CatalogAdminProductVisibility | undefined,
+  scope: AdminProductReadScope,
+  productId: string,
+): Promise<{ readonly deleted: boolean; readonly hidden: boolean } | null> {
+  const narrowing = requireVisibility(visibility, scope);
+  const clause = narrowing ? predicateClause(narrowing.productPredicate(scope, { productId: '"products"."id"' })) : null;
+  const [row] = await em.execute<Array<{ deleted: boolean; hidden: boolean }>>(
+    `select "deleted_at" is not null as "deleted", ${hiddenExpression(clause)} as "hidden" from "products" where "id" = ?`,
+    [...(clause ? clause.params : []), productId],
+  );
+  return row ? { deleted: row.deleted === true, hidden: row.hidden === true } : null;
+}
+
+/**
+ * The variant row under its parent, deleted or not (the variant routes' handlers read either):
+ * `null` when there is none, otherwise whether `scope` hides it.
+ */
+export async function variantStanding(
   em: EntityManager,
   visibility: CatalogAdminProductVisibility | undefined,
   scope: AdminProductReadScope,
   productId: string,
   variantId: string,
-): Promise<boolean> {
+): Promise<{ readonly hidden: boolean } | null> {
   const narrowing = requireVisibility(visibility, scope);
-  if (!narrowing) return false;
-  const clause = predicateClause(narrowing.variantPredicate(scope, { variantId: '"product_variants"."id"' }));
-  if (clause === null) return false;
-  const rows = await em.execute<Array<{ id: string }>>(
-    `select "id" from "product_variants"
-      where "id" = ? and "parent_product_id" = ? and "deleted_at" is null${clause === false ? '' : ` and not ${clause.sql}`}`,
-    [variantId, productId, ...(clause === false ? [] : clause.params)],
+  const clause = narrowing ? predicateClause(narrowing.variantPredicate(scope, { variantId: '"product_variants"."id"' })) : null;
+  const [row] = await em.execute<Array<{ hidden: boolean }>>(
+    `select ${hiddenExpression(clause)} as "hidden" from "product_variants" where "id" = ? and "parent_product_id" = ?`,
+    [...(clause ? clause.params : []), variantId, productId],
   );
-  return rows.length > 0;
+  return row ? { hidden: row.hidden === true } : null;
+}
+
+/** "Not let through" as a select expression; an unknown answer is hidden (fail-closed). */
+function hiddenExpression(clause: SqlFragment | null | false): string {
+  if (clause === null) return 'false';
+  if (clause === false) return 'true';
+  return `not coalesce((${clause.sql}), false)`;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

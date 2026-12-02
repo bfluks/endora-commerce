@@ -751,7 +751,7 @@ extra task. T080 / T083 each add one case starting from an opportunity hand-off 
 
 **In-handler routes and API pre-interceptors (T041, TM-1).** The catalog's hidden-product guard
 answers a hidden product before the API pre-interceptor dispatcher, except on the nine routes
-`HIDDEN_ANSWERS` marks `'in-handler'` (they parse their own query or body first): there the handler
+`HIDDEN_ANSWERS` (now `BY_ID_ROUTES`) marks `'in-handler'` (they parse their own query or body first): there the handler
 asks at its own lookup, after the dispatcher, so a pre-interceptor on one of them would receive a
 hidden product's id. `catalog/src/backend/hidden-product-guard.interceptors.test.ts` scans every
 `phase: 'pre'` registration in `packages/` and `backend/src` (non-test source), requires its
