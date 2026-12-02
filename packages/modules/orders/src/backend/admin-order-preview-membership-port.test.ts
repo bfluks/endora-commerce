@@ -57,6 +57,8 @@ describe('POST /api/v1/admin/orders/preview — the membership port is required'
       orderService: {
         assertMethodsAllowedForOrganization: touchedAfterGuard.assertMethodsAllowedForOrganization,
       },
+      // Spec 193 — the line check passes every line here; it is not what this file is about.
+      productVisibility: { assertLinesInCategory: async () => {} },
       // Deliberately absent: salesChannelMembership.
     } as unknown as OrdersDeps;
 
@@ -158,6 +160,8 @@ describe('POST /api/v1/admin/orders/preview — the Organization\'s channels', (
         assertMethodsAllowedForOrganization: touchedAfterGuard.assertMethodsAllowedForOrganization,
       },
       salesChannelMembership: { listChannelsForEntity },
+      // Spec 193 — the line check passes every line here; it is not what this file is about.
+      productVisibility: { assertLinesInCategory: async () => {} },
     } as unknown as OrdersDeps;
     app = Fastify();
     app.setValidatorCompiler(() => (data) => ({ value: data }));

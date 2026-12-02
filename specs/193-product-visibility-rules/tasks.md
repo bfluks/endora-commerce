@@ -930,7 +930,7 @@ What 192 changed, and where this phase meets it:
   - **FR-087**: one case from a CRM opportunity hand-off.
   - **Regression**: `BT/integration/quote_requests/same-product-lines.test.ts` stays green.
   - *Acceptance*: FR-041, FR-042, US3-1, US3-2, US3-5; Q1, Q2, Q4; FR-087.
-- [ ] T081 `orders`, admin create and preview.
+- [x] T081 `orders`, admin create and preview.
   - `orders/backend/services/admin-product-visibility.ts` (new): the module-local shell, as in
     `inventory/backend/services/admin-product-visibility.ts`, with the presence probe; wired in
     `orders/backend/index.ts`.
@@ -943,11 +943,11 @@ What 192 changed, and where this phase meets it:
     category").
   - The API-key intake (`order-api-intake-service.ts`) is untouched: it never calls this service.
   - *Acceptance*: T080's create and preview cases pass (FR-037, FR-039).
-- [ ] T081a `orders`, admin reorder: the route `routes.ts:1483` passes `operatorAdminUserId`.
+- [x] T081a `orders`, admin reorder: the route `routes.ts:1483` passes `operatorAdminUserId`.
   `OrderReorderService.reorder` (`order-reorder-service.ts:72`) checks after `loadArrangedOrderLines`
   (`:99`) and before `replaceItemsForCustomer`. The buyer route passes nothing.
   *Acceptance*: T080's reorder cases (FR-039, per variant, nothing seeded; buyer reorder unchanged).
-- [ ] T082 `orders`, clone-to-quote: `CloneOptions.operatorAdminUserId`, passed by `routes.ts:1507`
+- [x] T082 `orders`, clone-to-quote: `CloneOptions.operatorAdminUserId`, passed by `routes.ts:1507`
   only. `OrderCloneToQuoteService.clone` (`order-clone-to-quote-service.ts:56`) checks after
   `loadArrangedOrderLines` (`:80`) and before `rfq.createForCustomer`. The failing case is in T080.
   *Acceptance*: T080's clone-to-quote cases (FR-039, C1; no quote created; buyer clone unchanged).

@@ -11,6 +11,7 @@ import { ModuleDisabledError } from '@endora-commerce/platform/kernel';
 import { Order } from '../entities/order.entity.js';
 import { OrderAccessService, type OrderScopeContext } from './order-access-service.js';
 import { loadArrangedOrderLines } from './order-line-order.js';
+import { assertOrderLinesInCategory, orderLineRefs, type OrderLineVisibility } from './admin-product-visibility.js';
 
 /**
  * Feature 155 (FR-012, FR-030; `contracts/quote-requests-api.md` §3) — who is
@@ -21,6 +22,12 @@ import { loadArrangedOrderLines } from './order-line-order.js';
  */
 export interface CloneOptions {
   actor?: 'operator';
+  /**
+   * Spec 193 (FR-039) — the administrator cloning, set by the admin route only, with `actor`.
+   * The order's lines are then checked against their visibility category before the request is
+   * created. Never set for the buyer.
+   */
+  operatorAdminUserId?: string;
   /**
    * Feature 163 — the buyer's request: the language a refusal names a product in,
    * its language tag and its channel, which the lines are judged at
@@ -45,6 +52,8 @@ export class OrderCloneToQuoteService {
     private readonly emFactory: () => EntityManager,
     private readonly getRfqService: () => RfqCustomerPort | null,
     organizationPermissions: OrganizationPermissionPort,
+    /** Spec 193 (T082, FR-039) — the operator's line check; absent, an operator's clone is refused. */
+    private readonly productVisibility?: OrderLineVisibility,
   ) {
     this.#access = new OrderAccessService(organizationPermissions);
   }
@@ -85,6 +94,13 @@ export class OrderCloneToQuoteService {
         'Order has no line items to clone.',
         { orderId },
       );
+    }
+
+    // Spec 193 (FR-039, C1; research R-23 decision 3) — refused for a line outside the operator's
+    // visibility category, `items.<i>` by this display order, before the request is created. This
+    // path does not reach `quote_request.create_on_behalf`, which checks its own lines.
+    if (options.operatorAdminUserId !== undefined) {
+      await assertOrderLinesInCategory(this.productVisibility, options.operatorAdminUserId, orderLineRefs(items));
     }
 
     const input: CreateQuoteRequest = {

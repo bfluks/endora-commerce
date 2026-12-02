@@ -26,6 +26,7 @@ import {
 } from './organization-channel-gate.js';
 import { assertWithinAdminOrderItemBound } from './request-minimums.js';
 import { planAdminLineGrouping } from '../domain/quote-line-groups.js';
+import { assertOrderLinesInCategory, orderLineRefs, type OrderLineVisibility } from './admin-product-visibility.js';
 
 /** A new address typed on the create form (vs. an existing org address id). */
 export interface AdminCreateOrderInlineAddress {
@@ -103,6 +104,11 @@ export class OrderCreationAdminService {
      * order is created with no values, as before.
      */
     private readonly customFieldValues?: Pick<CustomFieldValuePort, 'validateAndMerge'>,
+    /**
+     * Spec 193 (T081, FR-037) — `product_visibility_rules`' line check, behind its presence probe.
+     * Absent here, an administrator's lines are refused rather than placed unchecked.
+     */
+    private readonly productVisibility?: OrderLineVisibility,
   ) {}
 
   /**
@@ -197,6 +203,11 @@ export class OrderCreationAdminService {
       this.catalogProductRead,
       input.items.map((it) => it.productId),
     );
+
+    // Spec 193 (FR-037, research R-23 decision 3) — a line outside the administrator's
+    // visibility category is refused with its `items.<i>`, before the custom fields, the inline
+    // addresses and the working basket are written. `adminUserId === null` is the system scope.
+    await assertOrderLinesInCategory(this.productVisibility, adminUserId, orderLineRefs(input.items));
 
     // Feature 175 (FR-017, FR-021) — the order's custom-field values, refused
     // here, before the working basket and the inline addresses are written, so
