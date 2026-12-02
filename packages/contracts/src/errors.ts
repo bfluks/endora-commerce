@@ -1700,7 +1700,11 @@ export function defineModuleErrorCodes<const Codes extends readonly string[]>(
 
 export const errorDetailSchema = z.object({
   path: z.string().describe('dot-path to the offending field inside the request body or query'),
-  issue: z.string().describe('human-readable explanation of what failed'),
+  /**
+   * Absent when the place is the whole answer: spec 193's line refusal names only `items.<i>`
+   * (TM-15), so a second channel for what the line is never travels.
+   */
+  issue: z.string().describe('human-readable explanation of what failed').optional(),
 });
 
 export const errorEnvelopeSchema = z.object({

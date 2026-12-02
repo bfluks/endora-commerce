@@ -262,14 +262,12 @@ export class AdminVisibilityScopeService implements AdminProductVisibilityPort {
     );
     const refused = lines.filter((_, index) => answers[index]?.visible !== true);
     if (refused.length === 0) return;
-    const details = refused.map((line) => ({ path: line.path }));
     throw new HttpError(
       422,
       PRODUCT_VISIBILITY_ERROR_CODES.PRODUCT_NOT_IN_VISIBILITY_CATEGORY,
       'A line names a product or variant outside your visibility category.',
-      // TM-15: a path-only entry. `HttpError` types the array arm as the Zod-style `{ path, issue }`;
-      // an `issue` here would be a second channel for what the line is, so it is left out.
-      details as unknown as Array<{ path: string; issue: string }>,
+      // TM-15: a path-only entry — an `issue` would be a second channel for what the line is.
+      refused.map((line) => ({ path: line.path })),
     );
   }
 
