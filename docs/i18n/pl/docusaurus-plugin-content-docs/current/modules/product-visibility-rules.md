@@ -353,11 +353,15 @@ akceptowane:
   reguły i kanał: to konfiguracja, nie dane produktu.
 - **Kto czym się zajmuje.** Przegląd mówi każdemu z uprawnieniem `product_visibility:read`, które
   role obsługują zapytania ofertowe lub czytają dziennik zdarzeń: to konfiguracja.
-- **Produkt usunięty miękko, który reguły użytkownika przepuszczają.** Ścieżki, które nadal działają
-  na usuniętym produkcie (duplikowanie, podgląd zmiany zestawu atrybutów, galeria, załączniki,
-  jednostki opakowań, aktualizacja i usunięcie wariantu), odpowiadają na niego, podczas gdy
-  szczegóły odpowiadają `404`. Użytkownik dowiaduje się, że usunięty produkt o tym identyfikatorze
-  istnieje, tak jak administrator bez ograniczeń; nigdy o produkcie, który reguły ukrywają.
+- **Produkt usunięty miękko, który reguły użytkownika przepuszczają.** Każda ścieżka oznaczona przez
+  katalog jako `ANY` w `BY_ID_ROUTES` (`hidden-product-guard.ts`) nadal działa na usuniętym
+  produkcie — duplikowanie, podgląd zmiany zestawu atrybutów, galeria, załączniki, jednostki
+  opakowań, aktualizacja i usunięcie wariantu oraz usunięcie powiązania i przekierowania, które w
+  ogóle nie sprawdzają produktu — i odpowiada na niego, podczas gdy szczegóły odpowiadają `404`.
+  Użytkownik dowiaduje się, że usunięty produkt o tym identyfikatorze istnieje, tak jak
+  administrator bez ograniczeń; nigdy o produkcie, który reguły ukrywają. Usunięty produkt zachowuje
+  swoje fakty o cenach katalogowych (budowa flag czyta każdy wiersz produktu, usunięty czy nie), więc
+  produkt, który był widoczny, pozostaje widoczny.
 
 Odmowy konektora i importu CSV nadal wymieniają produkt, który ma dany klucz: działają bez zakresu
 administratora, a import CSV jest dla ograniczonych użytkowników odrzucany.
@@ -384,8 +388,15 @@ traktują produkt, który reguła witryny trzyma poza kanałem, jak każdy inny 
   z wyjątkiem ścieżek, które najpierw same parsują treść lub zapytanie (treść, wartości zależne od
   zakresu, zakresy, preferencje edytora, klucze URL, powiązania): tam przechwytywacz `phase: 'pre'`
   dostałby identyfikator ukrytego produktu. Nie rejestruj przechwytywacza `pre` na tych ścieżkach.
-- Moduł podpina się pod `product.update` (`beforeCommit`), jak pod każdy podpinalny zapis
-  statusu katalogu. Wdrożenie, którego własny moduł także podpina się pod `product.update`
-  i nie zależy od żadnego z nich, musi zadeklarować kolejność w swoim `divergence.ts`
-  (`commandHookOrder: { 'product.update': [...] }`), inaczej platforma odmówi startu z
+- Każda ścieżka panelu katalogu wskazująca produkt identyfikatorem jest zadeklarowana w
+  `BY_ID_ROUTES` katalogu (`hidden-product-guard.ts`), a jej parametr produktu nazywa się `:id`
+  albo `:productId`: oba są częścią konwencji. Ścieżkę, którą nakładka dodaje w zakresie ścieżek
+  katalogu pod `…/products/:<parametr>`, trzeba dodać do `BY_ID_ROUTES`; inaczej, albo przy innej
+  nazwie parametru, nie zostanie zamontowana.
+- Moduł podpina się pod sześć akcji katalogu, każdą w `beforeCommit`: `product.update`,
+  `product.restore`, `product.bulk_update.undo`, `product.scopes.update`,
+  `product.scoped_values.save` i `product.scoped_values.import`. Wdrożenie, którego własny moduł
+  także podpina się pod którąś z nich w `beforeCommit` i nie zależy od żadnego z nich, musi
+  zadeklarować kolejność w swoim `divergence.ts` (`commandHookOrder: { 'product.update': [...] }`,
+  jeden wpis na każdą wspólną akcję), inaczej platforma odmówi startu z
   `UnorderedCommandHooksError`.

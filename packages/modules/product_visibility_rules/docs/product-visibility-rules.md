@@ -344,11 +344,14 @@ accepted:
   rule and the channel: configuration, not product data.
 - **Who handles what.** The overview tells any holder of `product_visibility:read` which roles handle
   quote requests or read the audit log: configuration.
-- **A soft-deleted product the user's rules let through.** The routes that still act on a deleted
-  product (duplicate, attribute-set preview, gallery, attachments, packaging units, variant update
-  and delete) answer it where the detail answers `404`. It tells the user that a deleted product
-  with that id exists, as it tells an unrestricted administrator; never for a product the rules
-  hide.
+- **A soft-deleted product the user's rules let through.** Every route the catalog marks `ANY` in
+  `BY_ID_ROUTES` (`hidden-product-guard.ts`) still acts on a deleted product — duplicate,
+  attribute-set preview, gallery, attachments, packaging units, variant update and delete, and the
+  link and redirect deletes, which never look at the product at all — and answers it where the
+  detail answers `404`. It tells the user that a deleted product with that id exists, as it tells an
+  unrestricted administrator; never for a product the rules hide. A deleted product keeps its
+  catalogue-price facts (the flag builds read every product row, deleted or not), so one that was
+  visible stays visible.
 
 Connector and CSV-import refusals keep naming the product holding a key: they run without an
 administrator's scope, and the CSV import is refused to restricted users.
@@ -375,7 +378,14 @@ on that channel.
   that parse their own body or query first (content, scoped values, scopes, editor preference, URL
   keys, links): there a `phase: 'pre'` interceptor would receive a hidden product's id. Do not
   register a pre-interceptor on those routes.
-- The module hooks `product.update` (`beforeCommit`), like every hookable catalog status
-  write. A deployment whose own module hooks `product.update` too, and depends on neither, must
-  declare which runs first in its `divergence.ts` (`commandHookOrder: { 'product.update': [...] }`),
-  or the platform refuses to boot with `UnorderedCommandHooksError`.
+- Every catalog admin route that names a product by id is declared in the catalog's `BY_ID_ROUTES`
+  (`hidden-product-guard.ts`), and its product parameter is named `:id` or `:productId`: both are
+  part of the convention. A route an overlay adds into the catalog's route scope under
+  `…/products/:<param>` must be added to `BY_ID_ROUTES`; otherwise, or under another parameter
+  name, it refuses to mount.
+- The module hooks six catalog actions, each in `beforeCommit`: `product.update`,
+  `product.restore`, `product.bulk_update.undo`, `product.scopes.update`,
+  `product.scoped_values.save` and `product.scoped_values.import`. A deployment whose own module
+  hooks one of them in `beforeCommit` too, and depends on neither, must declare which runs first in
+  its `divergence.ts` (`commandHookOrder: { 'product.update': [...] }`, one entry per shared
+  action), or the platform refuses to boot with `UnorderedCommandHooksError`.

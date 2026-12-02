@@ -764,6 +764,13 @@ administrator on those nine routes — not its data. Closing it needs a platform
 dispatcher skipping, or the registry refusing, these identities), which is outside this feature's
 modules; recorded for the platform owner.
 
+**Accepted: a soft-deleted product the caller's rules let through (FR-088, 2026-12-02).** Every
+route `BY_ID_ROUTES` marks `ANY` (duplicate, attribute-set preview, gallery, attachments, packaging
+units, variant update and delete, and the link and redirect deletes, which never read the product)
+answers a deleted visible product where the detail answers `404`: the same answer an unrestricted
+administrator gets. A deleted product keeps its catalogue-price facts (the flag builds read every
+product row), so the oracle is real; never for a product the rules hide.
+
 **Accepted row-write oracles (FR-082, FR-094).** A restricted administrator's price-book rows write
 is answered `PRICE_BOOK_ROW_LIMIT` against the book's full row count and `PRICE_BOOK_ROW_OVERLAP`
 for an overlap with a hidden product's row (that row unnamed). Both reveal that rows they cannot list
