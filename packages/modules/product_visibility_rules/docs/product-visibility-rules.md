@@ -345,11 +345,10 @@ accepted:
 - **Who handles what.** The overview tells any holder of `product_visibility:read` which roles handle
   quote requests or read the audit log: configuration.
 - **A soft-deleted product the user's rules let through.** The routes that still act on a deleted
-  product (update, duplicate, attribute-set preview, gallery, attachments, packaging units, variant
-  update and delete) do not answer it as missing, so a request they refuse before reading the
-  product — a malformed `?extensions=` list on the update, say — gets that refusal where the detail
-  answers `404`. It tells the user that a deleted product with that id exists, as it tells an
-  unrestricted administrator; never for a product the rules hide.
+  product (duplicate, attribute-set preview, gallery, attachments, packaging units, variant update
+  and delete) answer it where the detail answers `404`. It tells the user that a deleted product
+  with that id exists, as it tells an unrestricted administrator; never for a product the rules
+  hide.
 
 Connector and CSV-import refusals keep naming the product holding a key: they run without an
 administrator's scope, and the CSV import is refused to restricted users.

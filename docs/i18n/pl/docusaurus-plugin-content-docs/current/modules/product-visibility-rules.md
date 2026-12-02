@@ -354,12 +354,10 @@ akceptowane:
 - **Kto czym się zajmuje.** Przegląd mówi każdemu z uprawnieniem `product_visibility:read`, które
   role obsługują zapytania ofertowe lub czytają dziennik zdarzeń: to konfiguracja.
 - **Produkt usunięty miękko, który reguły użytkownika przepuszczają.** Ścieżki, które nadal działają
-  na usuniętym produkcie (aktualizacja, duplikowanie, podgląd zmiany zestawu atrybutów, galeria,
-  załączniki, jednostki opakowań, aktualizacja i usunięcie wariantu), nie traktują go jak
-  nieistniejącego, więc żądanie odrzucane przez nie przed odczytem produktu — na przykład błędna
-  lista `?extensions=` przy aktualizacji — dostaje tę odmowę, podczas gdy szczegóły odpowiadają
-  `404`. Użytkownik dowiaduje się, że usunięty produkt o tym identyfikatorze istnieje, tak jak
-  administrator bez ograniczeń; nigdy o produkcie, który reguły ukrywają.
+  na usuniętym produkcie (duplikowanie, podgląd zmiany zestawu atrybutów, galeria, załączniki,
+  jednostki opakowań, aktualizacja i usunięcie wariantu), odpowiadają na niego, podczas gdy
+  szczegóły odpowiadają `404`. Użytkownik dowiaduje się, że usunięty produkt o tym identyfikatorze
+  istnieje, tak jak administrator bez ograniczeń; nigdy o produkcie, który reguły ukrywają.
 
 Odmowy konektora i importu CSV nadal wymieniają produkt, który ma dany klucz: działają bez zakresu
 administratora, a import CSV jest dla ograniczonych użytkowników odrzucany.
