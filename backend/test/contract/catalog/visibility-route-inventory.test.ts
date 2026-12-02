@@ -427,11 +427,12 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
    * The database also reads a UUID without hyphens or in braces: for a restricted caller every
    * other form of the hidden product's id answers exactly as a missing id.
    */
-  it('restricted: the hidden product\'s id in another form (hyphenless, braced) answers as a missing id', async () => {
+  it('restricted: the hidden product\'s id in any form other than hyphenated 8-4-4-4-12 answers as a missing id', async () => {
     const differences: string[] = [];
     const forms = {
       hyphenless: (id: string) => id.replace(/-/g, ''),
       braced: (id: string) => encodeURIComponent(`{${id}}`),
+      'upper case': (id: string) => id.toUpperCase(),
     };
     for (const route of mounted.filter(isById)) {
       const shape = shapesOf(route).find((s) => s.name === 'valid')!;

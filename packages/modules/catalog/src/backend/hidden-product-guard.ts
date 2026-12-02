@@ -53,8 +53,9 @@ import {
  * looking it up (a body it parses itself) is `'in-handler'`: the guard abstains and the handler
  * asks {@link CatalogRequestVisibility.refuseHiddenProduct} at its own lookup.
  *
- * An id in another form than the canonical UUID (hyphenless, braced — forms the database would also
- * read) is answered as missing to a restricted caller, here and by `refuseHiddenProduct`.
+ * An id in any form other than hyphenated 8-4-4-4-12 (the database also reads several) is answered
+ * as missing to a restricted caller, here and by `refuseHiddenProduct`; a hyphenated id in either
+ * case is looked up as the database reads it.
  *
  * Hidden-versus-absent is logged at debug only; nothing in the answer tells them apart.
  */
@@ -216,7 +217,7 @@ export function createCatalogRequestVisibility(deps: {
   const isProductHidden = async (request: FastifyRequest, productId: string): Promise<boolean> => {
     const scope = await scopeOf(request);
     if (!isNarrowed(scope)) return false;
-    // Closed: the database also reads a hyphenless or braced form, which is not looked up here.
+    // Closed: the database also reads forms other than hyphenated 8-4-4-4-12; none is looked up here.
     if (!isUuidShape(productId)) return true;
     // Deleted or not: a handler that reads a deleted row must not reach a hidden one (FR-088).
     return (await productStanding(deps.emFactory(), deps.visibility, scope, productId))?.hidden === true;
@@ -314,7 +315,7 @@ export function installHiddenProductGuard(
     if (productId === undefined) return;
     const scope = await deps.requestVisibility.scopeOf(request);
     if (!isNarrowed(scope)) return;
-    // Closed: the database also reads a hyphenless or braced id, so any other form is missing.
+    // Closed: the database also reads forms other than hyphenated 8-4-4-4-12, so any such id is missing.
     const refusal: Refusal | null = isUuidShape(productId)
       ? await refusalOf(deps.emFactory(), visibility, scope, route, productId, params['variantId'])
       : { reason: 'absent', answer: route.missing ?? productNotFound };

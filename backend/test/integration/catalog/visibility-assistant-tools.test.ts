@@ -115,6 +115,23 @@ describe('catalog assistant tools — the invoking admin\'s visibility (spec 193
     expect(await productFingerprint(h, deletedHidden.id)).toEqual(before);
   });
 
+  it.each(['catalog.archive_product', 'catalog.set_product_status'])(
+    '%s: the hidden product\'s id in upper case previews as a missing one and is not written',
+    async (id) => {
+      const upper = fx.hidden.id.toUpperCase();
+      const params = (productIds: string[]) => (id === 'catalog.set_product_status' ? { productIds, status: 'inactive' } : { productIds });
+      const t = tool(id);
+      const ctx = ctxOf(fx.restricted.adminUserId);
+      const asHidden = await errorOf(() => t.preview!(params([upper]) as never, ctx));
+      const asMissing = await errorOf(() => t.preview!(params([randomUUID().toUpperCase()]) as never, ctx));
+      expect(asHidden).not.toBeNull();
+      expect(asHidden).toEqual(asMissing);
+      const before = await productFingerprint(h, fx.hidden.id);
+      await t.execute(params([upper]) as never, ctx);
+      expect(await productFingerprint(h, fx.hidden.id)).toEqual(before);
+    },
+  );
+
   it('a plan confirmed later re-resolves the scope: a product hidden since the preview is not written', async () => {
     const t = tool('catalog.set_products_visibility');
     const params = { productIds: [fx.visible.id], visibility: 'logged_in_only' };

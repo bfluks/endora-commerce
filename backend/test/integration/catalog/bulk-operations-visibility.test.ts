@@ -42,6 +42,7 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
   let opWithHidden: string;
   let opClean: string;
   let opWithDeletedHidden: string;
+  let opWithUpperHidden: string;
   let deletedHidden: { id: string; variantId: string };
 
   const randoms = (n: number) => Array.from({ length: n }, () => randomUUID());
@@ -65,6 +66,8 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     opClean = await queue([fx.visible.id, ...randoms(50)]);
     deletedHidden = await createSoftDeletedHiddenProduct(h);
     opWithDeletedHidden = await queue([deletedHidden.id, fx.visible.id, ...randoms(49)]);
+    // The database reads a UUID in either case: an upper-case id names the same product.
+    opWithUpperHidden = await queue([fx.hidden.id.toUpperCase(), fx.visible.id, ...randoms(49)]);
   }, 5 * 60_000);
 
   afterAll(async () => {
@@ -89,6 +92,16 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     expect(await productFingerprint(h, fx.hidden.id)).toEqual(before);
   });
 
+  it('inline: a visible id in upper case is applied, not dropped as missing', async () => {
+    const res = await inject('POST', BULK, fx.restricted.cookies, {
+      productIds: [fx.visible.id.toUpperCase()],
+      fields: { visibility: 'public' },
+    });
+    expect(res.status, res.raw).toBe(200);
+    expect(res.body.data.summary.total, res.raw).toBe(1);
+    expect(res.body.data.results.map((r: { status: string }) => r.status), res.raw).toEqual(['succeeded']);
+  });
+
   it('the list shows a restricted caller only operations whose selection holds no hidden product', async () => {
     const restricted = await inject('GET', `${OPS}?limit=100`, fx.restricted.cookies);
     expect(restricted.status, restricted.raw).toBe(200);
@@ -96,6 +109,7 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     expect(ids).toContain(opClean);
     expect(ids).not.toContain(opWithHidden);
     expect(ids).not.toContain(opWithDeletedHidden);
+    expect(ids).not.toContain(opWithUpperHidden);
     expect(restricted.raw).not.toContain(fx.hidden.id);
     expect(restricted.raw).not.toContain(deletedHidden.id);
     const admin = await inject('GET', `${OPS}?limit=100`, ADMIN);
@@ -106,8 +120,8 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     expect(none.body.data.map((op: { id: string }) => op.id)).not.toContain(opClean);
   });
 
-  it.each(['hidden', 'soft-deleted hidden'] as const)('the detail of an operation touching a %s product answers as an unknown operation', async (which) => {
-    const op = which === 'hidden' ? opWithHidden : opWithDeletedHidden;
+  it.each(['hidden', 'soft-deleted hidden', 'upper-case hidden'] as const)('the detail of an operation touching a %s product answers as an unknown operation', async (which) => {
+    const op = which === 'hidden' ? opWithHidden : which === 'upper-case hidden' ? opWithUpperHidden : opWithDeletedHidden;
     const unknown = randomUUID();
     const hidden = await inject('GET', `${OPS}/${op}`, fx.restricted.cookies);
     const absent = await inject('GET', `${OPS}/${unknown}`, fx.restricted.cookies);
@@ -117,8 +131,8 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     expect((await inject('GET', `${OPS}/${op}`, ADMIN)).status).toBe(200);
   });
 
-  it.each(['hidden', 'soft-deleted hidden'] as const)('undo of an operation touching a %s product answers as an unknown operation and changes nothing', async (which) => {
-    const op = which === 'hidden' ? opWithHidden : opWithDeletedHidden;
+  it.each(['hidden', 'soft-deleted hidden', 'upper-case hidden'] as const)('undo of an operation touching a %s product answers as an unknown operation and changes nothing', async (which) => {
+    const op = which === 'hidden' ? opWithHidden : which === 'upper-case hidden' ? opWithUpperHidden : opWithDeletedHidden;
     const row = async () =>
       (
         await h

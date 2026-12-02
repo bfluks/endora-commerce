@@ -49,8 +49,8 @@ mapped or fail-closed role holding `audit_logs:read` (FR-086).
   soft-deleted product the rules hide is hidden too (several handlers act on a deleted row). Except
   on the nine `'in-handler'` routes (they parse their own body or query first and answer a hidden
   product at their own lookup), for a restricted caller the guard also answers, before the
-  handler, a missing product (and, on the variant routes, a missing variant), an id in any form but
-  the canonical UUID, and a deleted product where the handler reads only live rows — so a refusal
+  handler, a missing product (and, on the variant routes, a missing variant), an id in any form other
+  than hyphenated 8-4-4-4-12, and a deleted product where the handler reads only live rows — so a refusal
   the handler makes before its lookup (a price field, a content attribute value, a malformed
   `?extensions=` list) is reached only for a product the caller sees. Every by-id route is
   declared in `BY_ID_ROUTES` (`hidden-product-guard.ts`) with its parameter named `:id` or

@@ -2117,7 +2117,8 @@ export class CatalogAdminService {
   /**
    * Spec 193 (FR-033, TM-1) — a selection as a narrowed caller may name it: the ids that exist and
    * are visible, in their order. A hidden id goes the way a missing one does. Unchanged for a scope
-   * that narrows nothing (SC-003).
+   * that narrows nothing (SC-003). An id is matched in either case, as the database reads it, and
+   * kept as the caller spelled it.
    */
   async narrowProductIds(scope: AdminProductReadScope, productIds: readonly string[]): Promise<string[]> {
     const visible = this.#visibleProductsClause(scope, '"products"."id"');
@@ -2125,10 +2126,10 @@ export class CatalogAdminService {
     if (visible === false || productIds.length === 0) return [];
     const rows = await this.emFactory().execute<Array<{ id: string }>>(
       `select "id" from "products" where "id" = any(?::uuid[]) and "deleted_at" is null and ${visible.sql}`,
-      [uuidArrayLiteral(productIds.filter(isUuidShape)), ...visible.params],
+      [uuidArrayLiteral(productIds.filter(isUuidShape).map((id) => id.toLowerCase())), ...visible.params],
     );
     const kept = new Set(rows.map((r) => r.id));
-    return productIds.filter((id) => kept.has(id));
+    return productIds.filter((id) => kept.has(id.toLowerCase()));
   }
 
   /** Spec 193 (FR-080) — which of `productIds` exist and are hidden from `scope`. */

@@ -2,6 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import { uuidArrayLiteral } from './sql-id-arrays.js';
 import {
   createDegradingAdminProductVisibility,
+  isUuidShape,
   narrowsAdminProducts,
   SYSTEM_ADMIN_PRODUCT_SCOPE,
   visibilityPredicateClause,
@@ -97,6 +98,11 @@ export async function isProductHidden(
  * that narrows nothing. Spec 193 FR-088 — a deleted row counts: a caller that reads rows by id
  * without the deleted filter (an assistant tool's preview, a bulk write's re-check) must not reach
  * one the rules hide.
+ *
+ * Closed on the id's spelling: the database reads a UUID in either case, so an id is looked up
+ * lower-cased and the set holds both the database's id and the spelling the caller passed — a
+ * caller's `hidden.has(id)` holds for either. An id in any form other than hyphenated 8-4-4-4-12
+ * is in the set too (it names nothing the caller may see).
  */
 export async function hiddenProductIds(
   em: EntityManager,
@@ -111,9 +117,11 @@ export async function hiddenProductIds(
   const rows = await em.execute<Array<{ id: string }>>(
     `select "id" from "products"
       where "id" = any(?::uuid[])${clause === false ? '' : ` and not coalesce((${clause.sql}), false)`}`,
-    [uuidArrayLiteral(productIds.filter(isUuid)), ...(clause === false ? [] : clause.params)],
+    [uuidArrayLiteral(productIds.filter(isUuidShape).map((id) => id.toLowerCase())), ...(clause === false ? [] : clause.params)],
   );
-  return new Set(rows.map((r) => r.id));
+  const hidden = new Set<string>(rows.map((r) => r.id));
+  for (const id of productIds) if (!isUuidShape(id) || hidden.has(id.toLowerCase())) hidden.add(id);
+  return hidden;
 }
 
 /**
@@ -162,9 +170,4 @@ function hiddenExpression(clause: SqlFragment | null | false): string {
   if (clause === null) return 'false';
   if (clause === false) return 'true';
   return `not coalesce((${clause.sql}), false)`;
-}
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function isUuid(value: string): boolean {
-  return UUID.test(value);
 }
