@@ -815,13 +815,13 @@ build; update a path below if building moves it again):
   `makeModifyQuoteRequestCommand` in `quote_requests/backend/commands/quote-request-admin-commands.ts`
   (192 changed both): the admin create and modify run through those Commands now, so T084's
   `checkLines` placement is re-decided against them (architect). **New write** `quote_request.share` (`commands/share-command.ts`,
-  `POST /api/v1/admin/quote-requests/:id/share`, hookable) changes no line; whether a share re-checks
-  existing out-of-category lines (FR-042 keeps them editable) is not specified — product-owner to
-  decide before T083.
+  `POST /api/v1/admin/quote-requests/:id/share`, hookable) changes no line; a share does **not** re-check
+  existing out-of-category lines (spec.md Clarifications, Session 2026-12-02, Q1; FR-041, FR-042).
 - **M7 / T085 – T087**: 192 lets an operator line have **no agreed price** (192 FR-013) and refuses
   the share with `QUOTE_INCOMPLETE` (`details.lines`, token `share`) while one has none. The "no fixed
   price" marker (FR-043, a `gte_zero` condition at price 0) sits on the same lines of the same two
-  screens and must stay distinguishable from 192's unpriced-line state.
+  screens and must stay distinguishable from 192's unpriced-line state; on a quote line the marker is hidden
+  once the line has an agreed price above 0 and never blocks a share (Session 2026-12-02, Q3, FR-043).
 - **T089 / T092**: `cart-conversion-service.ts` now answers `404` for a quote not shared with its
   customer before any line is read (192 FR-004), so 9b's keep applies to shared quotes only; the
   channel check T092 names is at line 245 (was 239). 9b's tests share the quote first
@@ -836,7 +836,8 @@ build; update a path below if building moves it again):
 - **T083 / `items.<i>`**: one product may sit on several lines at different prices, and a revision
   after the share re-sends lines without ids, paired by `pairLines` (192 FR-011,
   `BT/integration/quote_requests/same-product-lines.test.ts`); a refusal naming a line by index and
-  US3-2's "not re-addable" are written against that pairing.
+  US3-2's "not re-addable" are written against that pairing: a paired line is existing, an unpaired line is new (Session
+  2026-12-02, Q2, FR-041, FR-042).
 
 - [ ] T080 [P] Failing integration test `BT/integration/orders/admin-order-visibility.test.ts`: create,
   preview, reorder refuse an out-of-category product or variant naming the line, `details` limited to

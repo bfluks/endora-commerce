@@ -365,6 +365,24 @@ recorded here in generic terms.
 - **FR-076, activation confirm (tasks.md WT-4)** — the confirm stays the manifest description beside
   the module switch, because the platform has no confirm-on-enable hook → **accepted**; not built.
 
+### Session 2026-12-02 — owner answers for Phases 9a / 9b (spec 192 interplay)
+
+- **Q1** — Does sharing a quote (spec 192 `quote_request.share`,
+  `POST /api/v1/admin/quote-requests/:id/share`) re-check existing out-of-category lines? → **No
+  re-check.** The FR-041 check applies only when a line is added or its product is changed; a share
+  changes no line (consistent with FR-042). → FR-041, FR-042.
+- **Q2** — After a share, a revision re-sends lines without ids and 192 pairs them with `pairLines`
+  (192 FR-011). What is an existing and what is a new line for FR-041 / FR-042? → **192's pairing
+  decides**: a line paired by `pairLines` is an existing line (FR-042: it stays, stays editable, its
+  product unchanged); an unpaired line is a new line (the FR-041 check applies). Refusals name the
+  line as `items.<i>`. → FR-041, FR-042.
+- **Q3** — The "no fixed price" marker (FR-043) against 192's unpriced lines and `QUOTE_INCOMPLETE`
+  → **Hide once priced**: on a quote line the marker is shown only while the line has no agreed
+  price above 0; it stays in the product picker and the search, and on unpriced lines. The marker
+  never blocks a share; `QUOTE_INCOMPLETE` stays driven only by missing agreed prices; the marker
+  text stays visually and verbally distinct from 192's unpriced state. The fixed N7 text is
+  unchanged. → FR-043.
+
 ## User Scenarios & Testing *(mandatory)*
 
 The examples use four categories an operator might configure: **domestic** (currency A > 0),
@@ -878,14 +896,24 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   variants (FR-005; they read the endpoint of FR-030).
 - **FR-041**: Creating a quote request, or adding a line or changing a line's product on an existing
   one, with a product or variant outside the user's category MUST be refused by the server, naming
-  the offending lines; nothing of the request is saved.
+  the offending lines, each named as `items.<i>`; nothing of the request is saved. The check applies
+  only when a line is added or its product is changed. Which lines are existing and which are new
+  is decided by spec 192's pairing (`pairLines`, 192 FR-011): a line paired with an existing one is
+  existing; an unpaired line (including every line of a create) is new. Sharing the quote
+  (`quote_request.share`) changes no line and MUST NOT re-check existing lines (2026-12-02, Q1, Q2).
 - **FR-042**: Lines already on a quote whose product is no longer in the user's category MUST stay
   on the quote and stay editable: quantity and price can be changed and the line can be removed.
   Such a line's product MUST NOT be changed, and the product MUST NOT be added in a new line
-  (FR-041).
+  (FR-041). "Lines already on a quote" means lines paired by spec 192's `pairLines`, including after a
+  share when a revision re-sends lines without ids; an unpaired line is new (FR-041). Sharing a
+  quote does not re-check or alter such lines (2026-12-02, Q1, Q2).
 - **FR-043**: For a restricted user, a product or variant visible only because a "≥ 0" condition is
   met at price 0 — no condition of the user's category is met with a price above 0 — MUST carry the
-  fixed marker in the offer product search and on the quote line in the Admin UI. The text is fixed
+  fixed marker in the offer product search and in the product picker; on a quote line the marker is
+  shown only while the line has **no agreed price above 0** and is hidden once the line is priced
+  (2026-12-02, Q3). The marker never blocks a share and does not drive `QUOTE_INCOMPLETE`, which
+  stays decided only by missing agreed prices (spec 192); its text is visually and verbally
+  distinct from 192's unpriced-line state. The text is fixed
   and not editable: English **"no fixed price"**, Polish **"brak ustalonej ceny"** (owner decision:
   a fixed text; the Polish wording is the owner's, confirmed 2026-11-25, N7). Unrestricted users MUST NOT see the
   marker, and it MUST NOT be shown on admin order create, order preview or reorder (RQ-2).
