@@ -399,6 +399,19 @@ Stream A owns `packages/modules/catalog/**` and `PL/backend/services/price-book-
   `product.restore` / `product.scopes.update`; they run `product.bulk_update.restore` and
   `product.bulk_update.scoped_status`, never hookable, listed with `product.bulk_update.item` in the
   test's `UNHOOKED_STATUS_WRITERS` (research R-11, amended).
+  *Merge follow-up (2026-12-02, FR-113)*: the field-rule check on the bulk channel status is keyed on
+  the action name, which the merge of master changed. `product.bulk_update.scoped_status`
+  (`ProductScopesService.writeStatusForBulkEdit`) is registered as a scoped rule-check-only writer of
+  `status` (`CAT/backend/forms/product-field-set.ts`, `PRODUCT_BULK_UPDATE_SCOPED_STATUS_RULE_CHECK`)
+  and listed in `CAT/manifest.ts` `ruleCheckActions`. End to end in
+  `BT/contract/catalog/products-bulk-scoped-status-field-rules.test.ts`: a bulk `scopedStatus` at
+  Channel or Channel × language that a declared rule on `status` refuses fails per product
+  (`FIELD_RULE_VIOLATION`, or `FIELD_WRITE_FORBIDDEN` for a `writePermission`). The run reports the
+  failure, and the scope row and its audit entry are not written. A compliant value is written, and
+  the single `PATCH …/scopes` write is held to the same rule. The test goes red when the writer
+  registration is removed. Removing only the `ruleCheckActions` entry leaves it green, because the
+  seal's namespace fallback still gives the action to `catalog`. The list itself is pinned by the
+  unit test `CAT/backend/forms/product-field-set.test.ts` (`ruleCheckActions`).
 - [x] T050 [A] Off-state test `BT/integration/catalog/visibility-off-state.test.ts`: module off ⇒ every
   read/write above identical to module-absent; on again ⇒ narrowing back; **TM-3 (4)** module present
   but its port throwing ⇒ 5xx, never unfiltered.
