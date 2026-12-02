@@ -722,7 +722,7 @@ inactive channel status for a product hidden in every language, which under N1 m
 drop out of the sales-team paths. A separate connector spec adds a setting to stop writing that
 channel status for hidden-everywhere products; nothing in this plan depends on it. Callers keep today's check and add
 this one as an allowance:
-- `carts`: quote → cart conversion keeps such lines (`cart-conversion-service.ts:239`), and
+- `carts`: quote → cart conversion keeps such lines (*superseded 2026-12-02 by R-24: the accepted-quote conversion is `seedBasketFromApproved`; `cart-conversion-service.ts` is 9b-C3*), and
   checkout / order placement does not drop or refuse them **when the cart line came from an accepted
   quote** (the line's quote origin is the condition, so the storefront cart is unaffected);
 - `orders`: admin order create, preview, reorder and clone-to-quote accept them; for a restricted
@@ -1176,12 +1176,19 @@ hook.** The two Commands are `makeCreateOnBehalfCommand` (`quote_request.create_
   Q4 case. A line with `splitFromId` is unpaired, so it is new and checked: an out-of-category
   product cannot be added again by splitting its line (FR-042, US3-2 "adds the same product in a
   new line").
+  **Every checked line is judged on the variant it will be stored with**: the variant the write loop
+  (`:500` on) computes. That is `body.items[i].variantId` when the key is sent, else the paired row's,
+  else, for a `splitFromId` line, the split-from row's, else `null`. `checkLines` with no variant
+  judges the product by any of its variants (FR-005). Passing the body's absent variant would
+  therefore let an inherited non-qualifying variant through.
   A paired line with an unchanged variant is not checked, so quantity, price and removal stay
   free (FR-042).
 - **Share** (`quote_request.share`, `commands/share-command.ts`) is not touched. No hook and no
   check (Q1).
 - **Actor**: the scope is `scopeFor(operator.adminUserId)`. `adminUserId === null` is a caller with
-  no administrator (a worker through `quoteRequestCommandPort`). It reads as the explicit system
+  no administrator: `quoteRequestCommandPort` returns `{ adminUserId: null, roleLabel: 'System' }`
+  when `resolveCommandActor().actorAdminUserId` is `null` (`quote_requests/backend/index.ts:718-720`).
+  This happens for a worker or an integration. It reads as the explicit system
   scope and refuses nothing. This matches the `system` member of the scope union (TM-3), not an
   "unrestricted" default.
 - **Coverage**: the admin route (`routes.admin.ts:160`, `:176` → `RfqAdminService` `:888` and modify) and
@@ -1209,9 +1216,10 @@ ever puts a PVR hook on a `quote_requests` action, it first needs the dependency
 **Decision 3: order paths are checked in `orders`' services, before anything is written.**
 - **Admin create**: `OrderCreationAdminService.create` (`orders/backend/services/order-creation-admin-service.ts:136`).
   The check runs after `assertNoArchivedProducts` (`:196`), before the custom fields, the inline
-  addresses and the working basket. This covers the route (`routes.ts:856`) and the API intake
-  (`order-api-intake-service.ts`). The intake's `adminUserId` is `null`, so it reads as the system
-  scope.
+  addresses and the working basket. The only caller is the route (`routes.ts:856`, built in
+  `plugin.ts:650`). The API-key order intake (`order-api-intake-service.ts`) does **not** pass
+  through it: it calls `cartService.addItems` and `placeOrder` itself (`:385`, `:392`). It is an
+  integration path, not an admin one, and stays unchanged (no check, no allowance).
 - **Preview**: the route `routes.ts:876`. The check runs after `assertCustomerInScope` (`:886`) and
   before any price or membership read. It is the same refusal as create (FR-039), not a per-line
   `messages` entry.
@@ -1257,7 +1265,11 @@ FR-090 / FR-091. Two seams answer it.
 
 1. **Membership read directly**:
    - `carts/backend/services/cart-conversion-service.ts:245`: `productIdsInRequestChannel` in
-     `createCartFromQuoteRequest` (`:203`).
+     `createCartFromQuoteRequest` (`:203`, route `POST /api/v1/cart/from-quote-request/:id`,
+     `carts/backend/routes.ts:963`). This path copies **any** shared quote's products into the cart at
+     the buyer's current list prices. It checks no `Approved` status, stamps no `quoteRequestId` and
+     carries no agreement (`addItems`, `:275`). It is therefore **not** the conversion of an accepted
+     quote, and its lines cannot be vouched as quote lines later. See the open question below.
    - `orders/backend/routes.ts:993`: the admin preview's `filterEntityIdsInChannel`.
 2. **`catalogProductAvailabilityPort.filterAvailable`** (`catalog/backend/services/product-availability.service.ts:228`,
    SQL `product-availability.sql.ts:92`). This rule requires membership (`p.id in (members)`) and an
@@ -1275,7 +1287,9 @@ FR-090 / FR-091. Two seams answer it.
      clone-to-quote).
 
    Paths with **no** channel filter today, verified:
-   - `OrderReorderService.reorder` (owner ruling of 2026-08-21, comment at `:112`);
+   - `OrderReorderService.reorder` (owner ruling of 2026-08-21, comment at `:112`). Its
+     `dropUnorderable` re-prices through `repriceLinesForCustomer` (`cart-service.ts:1493`), which
+     reads prices and no membership;
    - `RfqService.seedBasketFromApproved` (`rfq-service.ts:1238`, used by the buyer's convert and the
      admin's `prepare-customer-basket`, `rfq-admin-service.ts:720`);
    - `cartWritePort.replaceItemsForCustomer` (`carts/backend/services/cart-read-port.ts:105`).
@@ -1302,20 +1316,32 @@ Without the flag, or with the module absent, nothing changes (FR-073).
 **What "as if the product were on that channel" keeps (FR-090)**: everything a member would be
 refused for, except the per-language status (H2 A). This includes the publication window and the
 audience. A rule-excluded product restricted to another organisation, or outside its window, is
-absent for another reason and is dropped as today. This is read from the FR-090 text; confirm at
-analyze (handoff note).
+absent for another reason and is dropped as today. This is read from the FR-090 text.
+**[NEEDS CLARIFICATION] 9b-C1 (for product-owner analyze, before 9b is built)**: confirm the
+reading above.
+
+**Open questions for the owner (9b only; 9a is not affected)**:
+- **[NEEDS CLARIFICATION] 9b-C2**: a customer's checkout of a cart an operator **reordered**
+  (FR-091), holding a rule-excluded product. Q3 names checkout only for a converted quote. The planned
+  default is today's behaviour: the reorder seeds the line, and the customer's placement refuses it
+  as an out-of-channel product, because the line has no quote origin. T090 pins the seeding only.
+- **[NEEDS CLARIFICATION] 9b-C3**: the buyer's `POST /cart/from-quote-request/:id`, which copies a
+  quote's products into the cart at list prices with no agreement. Is it a "conversion of an accepted
+  quote" under FR-090? The planned default is no: today's behaviour. Its lines carry no quote binding
+  that placement could vouch for, so keeping them would let a buyer's ordinary cart line hold a
+  rule-excluded product.
 
 **Who asks, and on what condition (callers own the "when", catalog owns the "what")**:
 
 | Path | Caller change | Condition |
 | --- | --- | --- |
-| Buyer converts an accepted quote to a cart (`cart-conversion-service.ts:203`) | `:245`: non-members are re-asked through `filterAvailable({ admitRuleExcluded: true })` and kept when admitted; `addItems` gets option `admitRuleExcluded: true` | always (the lines are the quote's) |
-| Buyer convert-to-order / admin `prepare-customer-basket` (`rfq-service.ts:1212`, `:1238`) | none: no channel filter at seeding; covered by the basket and placement rows | — |
+| **Conversion of an accepted quote**: the buyer's convert-to-order and the admin `prepare-customer-basket` (`rfq-service.ts:1212` → `seedBasketFromApproved` `:1238` → `replaceItemsForCustomer` with `sourceQuoteRequestId`) | none at seeding: no channel filter; the lines carry `quoteRequestId` and the agreement; covered by the rows below | `Approved` quote (checked at `:1243`) |
+| Buyer's `POST /cart/from-quote-request/:id` (`cart-conversion-service.ts:203`, `:245`) | **none in this plan**: today's behaviour, pending the open question below | — |
 | Basket reads and approval (`cart-minimums.ts:395`, `cart-approval-service.ts:215`) and the cart view | `availableRecords` asks a second time with the flag, for the products of lines whose `quoteRequestId` is set | the line carries `quoteRequestId`. Its only writer is `replaceItemsForCustomer` with `sourceQuoteRequestId` (`cart-read-port.ts:105`, issue #167); no buyer route writes it |
 | Placement (`order-service.ts:2136`) and total preview (`:1634`) | `availableOnly` gains `admitRuleExcludedIds`; ids of lines bound to the **vouched** source quote are admitted | the quote origin is verified by placement's existing vouching (`#quoteCommitmentRefusal` `order-service.ts:1727`, `#vouchedQuoteRequestSource` `:1798`, issue #167): a line whose claimed quote does not vouch gets no allowance |
-| Admin order create (`order-creation-admin-service.ts:136`) | `addItems(..., { admitRuleExcluded: true })` for the working basket; `placeOrder` option `admitRuleExcluded: true` (admin create only, beside `atChannelDefaultLanguage`) | the caller is the admin create service |
+| Admin order create (`order-creation-admin-service.ts:136`) | `addItems(..., { admitRuleExcluded: true })` for the working basket. The option reaches **every** availability read inside `addItems`: `#resolveLine` (`cart-service.ts:1057`) and the batch minimums judgement (`cart-minimums.ts:395`), which runs with `onBelowMinimum: 'throw'`. Plus the `placeOrder` option `admitRuleExcluded: true` (admin create only, beside `atChannelDefaultLanguage`) | the caller is the admin create service |
 | Admin preview (`routes.ts:993-1010`) | non-members re-asked with the flag and treated as members; `filterAvailable` with the flag | always (operator route) |
-| Admin reorder (`routes.ts:1483`) | none: reorder has no channel filter (verified); the case is a test | — |
+| Admin reorder (`routes.ts:1483`) | none: reorder has no channel filter and its re-pricing reads no membership (verified); the seeding is a test case. Whether the **customer's checkout** of that cart keeps the line is the open question below | — |
 | Admin clone-to-quote (`routes.ts:1507` → `rfq-service.ts:299`) | `RfqCustomerPort.createForCustomer` option `admitRuleExcluded: true`, passed only when `actor: 'operator'` | operator actor |
 
 **Rationale**: the availability rule is `catalog`'s (`carts/backend/services/cart-availability.ts`

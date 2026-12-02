@@ -80,12 +80,13 @@ mapped or fail-closed role holding `audit_logs:read` (FR-086).
 **Refusal** (FR-037, FR-039, FR-041): `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`,
 `details = [{ "path": "items.<i>" }, …]`, one entry per offending line in request order, nothing
 else in `details` (no category, price, flag, product name — TM-15); nothing is saved. Raised only for
-a `restricted` or `no_category` caller while `product_visibility_rules` is on; a caller with no
-administrator (API key, worker) is the system scope and is never refused.
+a `restricted` or `no_category` caller while `product_visibility_rules` is on. A caller with no
+administrator, such as a worker or integration on `quoteRequestCommandPort`, is the system scope and
+is never refused. The API-key order intake does not use these paths and is unchanged.
 
 | Route | `<i>` indexes | Checked lines |
 | --- | --- | --- |
-| `POST /api/v1/admin/orders` (also the API-key intake, system scope) | `body.items` | all |
+| `POST /api/v1/admin/orders` | `body.items` | all |
 | `POST /api/v1/admin/orders/preview` | `body.items` | all — the same refusal, not a per-line `messages` entry |
 | `POST /api/v1/admin/orders/:id/reorder` | the order's lines in display order (as `GET /api/v1/admin/orders/:id` lists them) | all; nothing seeded |
 | `POST /api/v1/admin/orders/:id/clone-to-quote` | as reorder | all; no quote created |
@@ -108,8 +109,12 @@ The buyer's routes (storefront reorder, clone-to-quote, quote create / edit) are
   `ProductPicker` / product browser only when the host passes `showNoFixedPriceMarker` (the two
   quote-request screens), never on order create, preview or reorder (RQ-2 C, OQ-12).
 
-**Rule-excluded products** (FR-090, FR-091, Q3, N1, H2 A): no request or response shape changes. The
-buyer's quote → cart conversion, the reads and checkout / placement of basket lines from a vouched
-accepted quote, admin order create, preview and clone-to-quote accept a product absent from the
-channel only because of its website rule (catalog's `admitRuleExcluded`, ports.md §6); admin reorder
-has no channel filter today and stays so. Every other out-of-channel case answers as today.
+**Rule-excluded products** (FR-090, FR-091, Q3, N1, H2 A): no request or response shape changes.
+These accept a product absent from the channel only because of its website rule (catalog's
+`admitRuleExcluded`, ports.md §6):
+- the conversion of an accepted quote (buyer convert-to-order, admin `prepare-customer-basket`);
+- the reads and checkout / placement of basket lines bound to that vouched quote;
+- admin order create, preview and clone-to-quote.
+
+Admin reorder has no channel filter today and stays so. Every other out-of-channel case answers as
+today, including `POST /cart/from-quote-request/:id` pending research R-24 9b-C3.

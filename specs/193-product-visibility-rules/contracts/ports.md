@@ -277,8 +277,12 @@ interface ProductAvailabilityScope {
 }
 ```
 
-Callers that set it (and only these): `carts` quote → cart conversion and the reads / approval of
-basket lines carrying `quoteRequestId`; `orders` placement for lines bound to the vouched source quote,
-admin order create (working basket and its placement) and admin preview; `quote_requests`
-`createForCustomer` when the operator clones an order (R-24 table). The buyer's own adds, listings,
-search and product URL never set it (FR-051).
+Callers that set it (and only these, R-24 table):
+- `carts`: the reads and approval of basket lines carrying `quoteRequestId`, which only the
+  accepted-quote seeding writes;
+- `orders`: placement for lines bound to the vouched source quote, admin order create (working
+  basket and its placement) and admin preview;
+- `quote_requests`: `createForCustomer` when the operator clones an order.
+
+The buyer's own adds, listings, search, product URL and `POST /cart/from-quote-request/:id` never set
+it (FR-051; 9b-C3).

@@ -221,7 +221,7 @@ packages/modules/orders/src/admin/pages/OrderCreatePage.tsx   # refusal names li
 packages/contracts/src/{product-scopes,carts,quote-requests}.ts
 packages/modules/catalog/src/backend/services/{product-availability.service,product-availability.sql}.ts
 packages/modules/product_visibility_rules/src/backend/{index.ts,services/product-rule-governance.ts}
-packages/modules/carts/src/backend/services/{cart-conversion-service,cart-service,cart-availability,cart-minimums,cart-approval-service}.ts
+packages/modules/carts/src/backend/services/{cart-service,cart-availability,cart-minimums,cart-approval-service}.ts   # cart-conversion-service unchanged (9b-C3 default)
 packages/modules/orders/src/backend/{routes.ts,services/{order-service,placement-minimums,order-creation-admin-service}.ts}
 packages/modules/quote_requests/src/backend/services/rfq-service.ts
 ```
@@ -280,17 +280,17 @@ every other change is a seam in the owner of the surface it narrows.
 
 | Surface | Check | Where (measured at `cc7bd1af46`) | `items.<i>` = |
 | --- | --- | --- | --- |
-| Admin order create (FR-037) | `assertLinesInCategory` | `OrderCreationAdminService.create`, after `assertNoArchivedProducts` (`order-creation-admin-service.ts:196`), before anything is written; route `orders/backend/routes.ts:856` | `body.items` index |
+| Admin order create (FR-037) | `assertLinesInCategory` | `OrderCreationAdminService.create`, after `assertNoArchivedProducts` (`order-creation-admin-service.ts:196`), before anything is written; route `orders/backend/routes.ts:856` (its only caller — the API-key intake places orders itself and is unchanged) | `body.items` index |
 | Admin order preview (FR-039) | same refusal | route `routes.ts:876`, after `assertCustomerInScope` (`:886`), before price and membership reads | `body.items` index |
 | Admin reorder (FR-039) | same, per variant | `OrderReorderService.reorder` (`order-reorder-service.ts:72`) after `loadArrangedOrderLines` (`:99`), with the new option `operatorAdminUserId` passed by `routes.ts:1483` only | order line in display order |
 | Admin clone-to-quote (FR-039) | same, per variant | `OrderCloneToQuoteService.clone` (`order-clone-to-quote-service.ts:56`) after `loadArrangedOrderLines` (`:80`), with `CloneOptions.operatorAdminUserId` passed by `routes.ts:1507` only | as reorder |
 | Operator quote create (FR-041) | all lines | in `makeCreateOnBehalfCommand.run` (`quote-request-admin-commands.ts:652`) after `operatorLineProducts` (`:732`), before numbering | `body.items` index |
-| Operator quote modify (FR-041, FR-042, Q2, Q4) | unpaired lines, and paired lines whose variant changes | in `makeModifyQuoteRequestCommand.run` (`:407`) after `pairLines` (`:473`) and `planLineGrouping` (`:492`), before `em.remove(existing)` (`:498`) | `body.items` index |
+| Operator quote modify (FR-041, FR-042, Q2, Q4) | unpaired lines (incl. `splitFromId`), and paired lines whose variant changes — each judged on the variant it will be **stored** with | in `makeModifyQuoteRequestCommand.run` (`:407`) after `pairLines` (`:473`) and `planLineGrouping` (`:492`), before `em.remove(existing)` (`:498`) | `body.items` index |
 | Quote share (Q1) | none | `quote_request.share` untouched | — |
 
 - **Same refusal everywhere**: `assertLinesInCategory` raises `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`,
-  `details = [{ path }]` (contracts/ports.md §1, events-and-errors.md §2). A `null` admin user (the
-  API-key intake, a worker on `quoteRequestCommandPort`) is the system scope.
+  `details = [{ path }]` (contracts/ports.md §1, events-and-errors.md §2). A `null` admin user (a
+  worker or integration on `quoteRequestCommandPort`) is the system scope.
 - **Not a command hook**: neither quote action is hookable, and a hook would run after numbering
   and after the rows are replaced. PVR's `dependencies` do not reach `quote_requests`, so boot would
   refuse it. 9a adds no hook, so **no `commandHookOrder` entry** is needed. PVR's hooks stay the six
@@ -332,17 +332,26 @@ without the membership clause, with the **channel-row** status only (never per-l
 window, audience, archive and delete still apply: "as if the product were on that channel".
 
 The callers set the flag on these paths only:
-- conversion of an accepted quote (`cart-conversion-service.ts:203` / `:245`, `addItems` option);
-- basket reads and approval of lines carrying `quoteRequestId`;
+- basket reads and approval of lines carrying `quoteRequestId`. Only the accepted-quote seeding
+  writes it: `seedBasketFromApproved` → `replaceItemsForCustomer` (buyer convert-to-order, admin
+  `prepare-customer-basket`). That seeding itself has no channel filter;
 - placement for lines bound to the **vouched** source quote. The existing issue #167 vouching
   (`order-service.ts:1727`, `:1798`) is what verifies the quote-origin claim;
-- admin order create (working basket `addItems` and its `placeOrder`);
+- admin order create: the working basket's `addItems`, where the option reaches `#resolveLine` and
+  the batch minimums read, and its `placeOrder`;
 - admin preview (`routes.ts:993-1010`);
 - the operator's clone-to-quote (`rfq-service.ts:299` through a `createForCustomer` option).
 
 Admin reorder and the quote basket seeding (`seedBasketFromApproved`) have no channel filter today,
 so they need no change; their cases are tests. T091 composes the stored-channel-status reader into
 `ProductRuleGovernance`, which until then fails closed.
+
+**Open for the owner before 9b is built** (research R-24; 9a is not affected):
+- **9b-C1**: confirm that window and audience still apply to a rule-excluded line.
+- **9b-C2**: whether a customer's checkout of an operator-**reordered** cart keeps a rule-excluded
+  line. The default is no, as today.
+- **9b-C3**: whether the buyer's `POST /cart/from-quote-request/:id` (any shared quote, list prices,
+  no agreement) counts as converting an accepted quote. The default is no, as today.
 
 ### Test strategy
 
@@ -351,7 +360,7 @@ so they need no change; their cases are tests. T091 composes the stored-channel-
 | Unit | `CON/product-visibility.test.ts` (shell: absent / system / unrestricted never call the port); `PVR/backend/services/admin-visibility-scope.test.ts` (`assertLinesInCategory` details shape, order, fail-closed `no_category`; `noFixedPrice` flags read); `PVR/backend/services/product-rule-governance-port.test.ts` (N1 reader composed); `quote_requests/backend/commands/quote-request-admin-commands.test.ts` (which indexes are checked: unpaired, by-id variant change, `splitFromId`, unchanged paired) |
 | Contract | `BT/contract/catalog/no-fixed-price-field.contract.test.ts` (list row, detail, quote line; absent for unrestricted — SC-003); `BT/contract/catalog/availability-admit-rule-excluded.contract.test.ts` (flag off ⇒ identical answer; on ⇒ only rule-excluded ids added; per-language inactive ignored; audience / window / channel-row inactive still refused) |
 | Integration | `BT/integration/orders/admin-order-visibility.test.ts`, `BT/integration/quote_requests/visibility-lines.test.ts`, `BT/integration/product_visibility_rules/off-state.lines.test.ts`, `BT/integration/carts/quote-conversion-rule-excluded.test.ts` (shares first through `BT/helpers/quote-request-share.ts`), `BT/integration/orders/admin-order-rule-excluded.test.ts`; regression: `BT/integration/quote_requests/same-product-lines.test.ts`, `BT/integration/carts/cart-read-equals-placement.test.ts`, `BT/contract/carts/cart-conversions.contract.test.ts` |
-| Component | `packages/admin-kit/src/components/{product-picker,product-browser}/*.test.tsx` (marker prop), `admin/test/modules/quote_requests/{RfqCreatePage,RfqDetail}.no-fixed-price.test.tsx`, `admin/test/modules/quote_requests/RfqDetail.visibility-refusal.test.tsx`, `admin/test/modules/orders/OrderCreatePage.visibility-refusal.test.tsx` |
+| Component | `admin/test/kit/kit-pickers.test.tsx`, `admin/test/kit/kit-product-browser.test.tsx` (marker prop), `admin/test/modules/quote_requests/{RfqCreatePage,RfqDetail}.no-fixed-price.test.tsx`, `admin/test/modules/quote_requests/RfqDetail.visibility-refusal.test.tsx`, `admin/test/modules/orders/OrderCreatePage.visibility-refusal.test.tsx` |
 
 ### Blocks (built and reviewed separately; one builder, in order)
 
@@ -359,7 +368,7 @@ so they need no change; their cases are tests. T091 composes the stored-channel-
 | --- | --- | --- | --- |
 | **9a-1 Line checks (backend)** | T080a, T080, T083, T081, T081a, T082, T084, T088 | checkpoint 3a: code-reviewer, security-engineer (TM-15 details, system scope for `null` actor), qa-engineer | the commercial guard; no UI |
 | **9a-2 Marker and refusal on screens** | T085, T085a, T085b, T086, T087, T087a, T087b | checkpoint 3b: + designer | UI plus two additive read fields; depends on 9a-1's port shell |
-| **9b Sales-team allowance** | T089, T090, T091, T091a, T092, T093, T093a, T093b | checkpoint 3c: security-engineer (no buyer path admits; quote origin vouched), qa | touches `orders/backend/routes.ts` and the services 9a-1 edits, so it is **not** a parallel stream to 9a-1. It may run beside 9a-2, which owns no file of 9b, only in a separate checkout and after 9a-1 has merged into the branch |
+| **9b Sales-team allowance** (after 9b-C1 – C3 are answered at analyze) | T089, T090, T091, T091a, T092, T093, T093c, T093a, T093b | checkpoint 3c: security-engineer (no buyer path admits; quote origin vouched), qa | touches `orders/backend/routes.ts` and the services 9a-1 edits, so it is **not** a parallel stream to 9a-1. It may run beside 9a-2, which owns no file of 9b, only in a separate checkout and after 9a-1 has merged into the branch |
 
 ## Sequencing and spec 192
 
@@ -384,7 +393,7 @@ so they need no change; their cases are tests. T091 composes the stored-channel-
   - The same removal (`5dce90d8e2`) deletes `CatalogProductScopeWritePort`. This branch's T070 code
     and four PVR integration tests still reference it (`catalog/backend/index.ts`,
     `catalog-write-ports.ts`, `scoped-values-import.ts`, `backend/test/integration/product_visibility_rules/{admission,pending-admission-values,pending-admission-restricted,off-state.governance}.test.ts`).
-  - 36 files are changed on both sides (registries, OpenAPI baseline, error ledger, catalog
+  - 33 files are changed on both sides (registries, OpenAPI baseline, error ledger, catalog
     index / manifest / i18n, contracts).
   - **Before 9a-1 starts: merge `origin/master` into the branch** as its own step (regenerate the
     registries and baseline, never hand-merge; move the T070 writers off the removed port). It is not
