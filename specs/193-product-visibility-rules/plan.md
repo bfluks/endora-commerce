@@ -382,6 +382,7 @@ The tasks were written to these answers, so no task changes.
   write, unpriced operator lines and `QUOTE_INCOMPLETE`, shared-only cart conversion, moved line numbers) are in
   the *Gate met* note at the head of Phase 9a in tasks.md. The earlier early-release deviation for T080 – T081
   is moot. Phase 9b needs the 192 re-measurement of `cart-conversion-service.ts` (done in that note).
+- Cross-reference (2026-12-02): `193-admin-form-extensions` D-300.36 is amended with this branch. `product.scopes.update` is hookable (T049's reactivation hook) and the bulk edit's channel status is the rule-check-only `product.bulk_update.scoped_status`.
 - Re-measured 2026-12-02 at `cc7bd1af46`: the line numbers in § *Phases 9a / 9b — design* and tasks.md are
   current.
 - **Upstream drift (2026-12-02, `git fetch`)**: `origin/master` is **177 commits** past `ba325b30f8`.
