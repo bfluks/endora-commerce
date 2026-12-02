@@ -387,6 +387,11 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
         const hidden = await ask(route, urlOf(route, fx.configurable.id, fx.configurable.hiddenVariant), caller, shape, [fx.configurable.hiddenVariant]);
         const absent = await ask(route, urlOf(route, fx.configurable.id, absentVariant), caller, shape, [absentVariant]);
         expect(hidden, `${route.key} [${shape.name}]`).toEqual(absent);
+        // The guard answers the missing variant too: hold it to the handler's own answer.
+        if (shape.name === 'valid') {
+          const admin = await ask(route, urlOf(route, fx.configurable.id, absentVariant), ADMIN, shape, [absentVariant]);
+          expect(absent, `${route.key}: restricted vs platform administrator`).toEqual(admin);
+        }
       }
     }
   });

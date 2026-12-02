@@ -46,8 +46,9 @@ mapped or fail-closed role holding `audit_logs:read` (FR-086).
 - Every route under `…/products/:id` / `…/products/:productId` (≈ 60): hidden ⇒ the same answer as a
   non-existent id (`404 PRODUCT_NOT_FOUND`, or the route's own not-found), nothing written
   (FR-033); a hidden variant under `…/variants/:variantId` ⇒ that route's variant not-found. A
-  soft-deleted product the rules hide is hidden too (several handlers act on a deleted row). For a
-  restricted caller the guard also answers a missing product (and, on the variant routes, a missing
+  soft-deleted product the rules hide is hidden too (several handlers act on a deleted row). Except
+  on the nine `'in-handler'` routes (they parse their own body or query first and answer a hidden
+  product at their own lookup), for a restricted caller the guard also answers a missing product (and, on the variant routes, a missing
   variant), and a deleted one where the handler reads only live rows, before the handler — so a
   refusal the handler makes before its lookup (a price field, a content attribute value, a
   malformed `?extensions=` list) is reached only for a product the caller sees. Every by-id route
