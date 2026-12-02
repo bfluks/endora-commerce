@@ -973,7 +973,7 @@ What 192 changed, and where this phase meets it:
     - `share-command.ts` is untouched.
   - *Acceptance*: T083 passes, and `same-product-lines.test.ts` and the existing
     `quote-request-admin-commands.test.ts` stay green (FR-041, FR-042, Q1, Q2, Q4).
-- [ ] T088 Off-state test `BT/integration/product_visibility_rules/off-state.lines.test.ts`. With the
+- [x] T088 Off-state test `BT/integration/product_visibility_rules/off-state.lines.test.ts`. With the
   module off, the order paths and quote create / modify refuse nothing, and no `noFixedPrice` field
   appears (the field half is extended in T085). With the module **absent**, the `orders` and
   `quote_requests` shells never resolve the port.
