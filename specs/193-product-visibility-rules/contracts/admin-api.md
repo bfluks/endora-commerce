@@ -48,11 +48,13 @@ mapped or fail-closed role holding `audit_logs:read` (FR-086).
   (FR-033); a hidden variant under `…/variants/:variantId` ⇒ that route's variant not-found. A
   soft-deleted product the rules hide is hidden too (several handlers act on a deleted row). Except
   on the nine `'in-handler'` routes (they parse their own body or query first and answer a hidden
-  product at their own lookup), for a restricted caller the guard also answers a missing product (and, on the variant routes, a missing
-  variant), and a deleted one where the handler reads only live rows, before the handler — so a
-  refusal the handler makes before its lookup (a price field, a content attribute value, a
-  malformed `?extensions=` list) is reached only for a product the caller sees. Every by-id route
-  is declared in `BY_ID_ROUTES` (`hidden-product-guard.ts`), and an undeclared one refuses to mount.
+  product at their own lookup), for a restricted caller the guard also answers, before the
+  handler, a missing product (and, on the variant routes, a missing variant), an id in any form but
+  the canonical UUID, and a deleted product where the handler reads only live rows — so a refusal
+  the handler makes before its lookup (a price field, a content attribute value, a malformed
+  `?extensions=` list) is reached only for a product the caller sees. Every by-id route is
+  declared in `BY_ID_ROUTES` (`hidden-product-guard.ts`) with its parameter named `:id` or
+  `:productId`; any other route under `…/products/:<param>` refuses to mount.
 - `GET …/products/:id?extensions=<module,…>` and `PATCH …/products/:id?extensions=…` (master's
   `specs/193-admin-form-extensions/` D-300.1, FR-127): hidden ⇒ `404 PRODUCT_NOT_FOUND` from the
   guard before the parameter is parsed or any `adminReads` loader runs; a visible product's

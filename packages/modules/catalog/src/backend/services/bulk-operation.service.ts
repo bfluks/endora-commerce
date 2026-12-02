@@ -373,7 +373,7 @@ export class BulkOperationService {
       sql: `not exists (
         select 1 from jsonb_array_elements_text(coalesce(${alias}."payload"->'productIds', '[]'::jsonb)) as "x"("pid")
           join "products" "p" on "p"."id"::text = "x"."pid"
-        ${clause === false ? '' : ` where not ${clause.sql}`})`,
+        ${clause === false ? '' : ` where not coalesce((${clause.sql}), false)`})`,
       params: clause === false ? [] : clause.params,
     };
   }

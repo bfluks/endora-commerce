@@ -19,6 +19,7 @@ import {
   type CatalogVisibilityFixture,
 } from '../../helpers/catalog-visibility-fixture.js';
 import { ADMIN } from '../../integration/product_visibility_rules/fixtures.js';
+import { productParamOf } from '../../../../packages/modules/catalog/dist/backend/hidden-product-guard.js';
 
 /**
  * Spec 193 T036 (TM-1, TM-5; research R-7) — **a hidden product answers exactly as a product
@@ -263,8 +264,8 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
     await teardownBackendServer(h);
   });
 
-  /** A by-id route: its first path parameter after `/products/` is the product. */
-  const isById = (route: MountedRoute) => /^\/api\/v1\/admin\/catalog\/products\/:(id|productId)(\/|$)/.test(route.path);
+  /** A by-id route: its first path segment after `/products/` is a parameter — the guard's own test. */
+  const isById = (route: MountedRoute) => productParamOf(route.path) !== null;
 
   it('every mounted catalog admin route is accounted for, and every list entry is mounted', () => {
     expect(mounted.length).toBeGreaterThan(40);
@@ -275,6 +276,9 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
     expect(stale, 'list entries naming no mounted route').toEqual([]);
     const both = Object.keys(PRODUCT_FREE).filter((k) => k in COLLECTION_ROUTES || isById(mounted.find((r) => r.key === k)!));
     expect(both, 'a route listed twice').toEqual([]);
+    // No route that takes a product parameter can be listed away as product-free or a collection.
+    const dodged = mounted.filter((r) => r.path.includes('/products/:') && !isById(r)).map((r) => r.key);
+    expect(dodged, 'routes under /products/: the guard does not see as by-id').toEqual([]);
   });
 
   /** Fill the route's path: the product parameter with `productId`, every other one with a fresh id. */
@@ -377,14 +381,19 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
     }
   });
 
-  it('a non-UUID id answers the restricted caller as it answers the platform administrator', async () => {
+  /**
+   * Closed for a non-UUID id too: the restricted caller gets the answer a missing id gets, whatever
+   * the handler would make of the string (some answer the platform administrator `500`).
+   */
+  it('restricted: a non-UUID id answers as a missing id', async () => {
     const differences: string[] = [];
     for (const route of mounted.filter(isById)) {
-      const shape = shapesOf(route)[0]!;
-      const restricted = await ask(route, urlOf(route, 'not-a-uuid'), fx.restricted.cookies, shape);
-      const admin = await ask(route, urlOf(route, 'not-a-uuid'), ADMIN, shape);
-      if (restricted.status !== admin.status || JSON.stringify(restricted.body) !== JSON.stringify(admin.body)) {
-        differences.push(`${route.key} restricted=${restricted.status} admin=${admin.status}`);
+      const shape = shapesOf(route).find((s) => s.name === 'valid')!;
+      const [absentId, absentVariant] = [randomUUID(), randomUUID()];
+      const odd = await ask(route, urlOf(route, 'not-a-uuid', 'not-a-uuid'), fx.restricted.cookies, shape, ['not-a-uuid']);
+      const absent = await ask(route, urlOf(route, absentId, absentVariant), fx.restricted.cookies, shape, [absentId, absentVariant]);
+      if (odd.status !== absent.status || JSON.stringify(odd.body) !== JSON.stringify(absent.body).split('<id1>').join('<id0>')) {
+        differences.push(`${route.key} non-uuid=${JSON.stringify(odd).slice(0, 200)} missing=${JSON.stringify(absent).slice(0, 200)}`);
       }
     }
     expect(differences).toEqual([]);
@@ -395,6 +404,8 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
    * missing" above compares the guard with the guard. This holds the guard's answer to the one the
    * route's handler gives the platform administrator for the same missing id.
    */
+  // The nine in-handler routes are trivially equal here: the guard abstains, so both callers reach
+  // the handler. Their hidden answer is held by the comparisons above.
   it("restricted: a missing id gets the handler's own answer (the platform administrator's)", async () => {
     const differences: string[] = [];
     for (const route of mounted.filter(isById)) {
@@ -406,6 +417,35 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
           expect(restricted).toEqual(admin);
         } catch {
           differences.push(`${route.key} [${shape.name}] restricted=${JSON.stringify(restricted).slice(0, 300)} admin=${JSON.stringify(admin).slice(0, 300)}`);
+        }
+      }
+    }
+    expect(differences).toEqual([]);
+  });
+
+  /**
+   * The database also reads a UUID without hyphens or in braces: for a restricted caller every
+   * other form of the hidden product's id answers exactly as a missing id.
+   */
+  it('restricted: the hidden product\'s id in another form (hyphenless, braced) answers as a missing id', async () => {
+    const differences: string[] = [];
+    const forms = {
+      hyphenless: (id: string) => id.replace(/-/g, ''),
+      braced: (id: string) => encodeURIComponent(`{${id}}`),
+    };
+    for (const route of mounted.filter(isById)) {
+      const shape = shapesOf(route).find((s) => s.name === 'valid')!;
+      for (const [form, of] of Object.entries(forms)) {
+        const absentId = randomUUID();
+        // An echoed id comes back decoded: mask both spellings.
+        const masks = (product: string, variant: string) => [of(product), decodeURIComponent(of(product)), of(variant), decodeURIComponent(of(variant))];
+        const hidden = await ask(route, urlOf(route, of(fx.hidden.id), of(fx.hidden.variantId)), fx.restricted.cookies, shape, masks(fx.hidden.id, fx.hidden.variantId));
+        const absentVariant = randomUUID();
+        const absent = await ask(route, urlOf(route, of(absentId), of(absentVariant)), fx.restricted.cookies, shape, masks(absentId, absentVariant));
+        try {
+          expect(hidden).toEqual(absent);
+        } catch {
+          differences.push(`${route.key} [${form}] hidden=${JSON.stringify(hidden).slice(0, 300)} absent=${JSON.stringify(absent).slice(0, 300)}`);
         }
       }
     }
@@ -439,11 +479,13 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
       const gallery = await h.app.inject({ method: 'GET', url: `${PREFIX}products/${p3}/gallery`, cookies: fx.restricted.cookies });
       expect(gallery.statusCode, gallery.body).toBe(200);
       const differences: string[] = [];
+      let compared = 0;
       for (const route of mounted.filter(isById)) {
-        const shape = shapesOf(route)[0]!;
+        const shape = shapesOf(route).find((s) => s.name === 'valid')!;
         const variant = randomUUID();
         const restricted = await ask(route, urlOf(route, p3, variant), fx.restricted.cookies, shape, [p3, variant]);
         if (restricted.status !== 404) continue;
+        compared += 1;
         const admin = await ask(route, urlOf(route, p3, variant), ADMIN, shape, [p3, variant]);
         const code = (a: Answer) => (a.body as { error?: { code?: string } } | null)?.error?.code;
         if (admin.status !== 404 || code(admin) !== code(restricted)) {
@@ -451,6 +493,8 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
         }
       }
       expect(differences).toEqual([]);
+      // Not vacuous: the live routes (detail, update, archive, grouped, bundle…) all answered 404.
+      expect(compared, 'routes that reached the 404 comparison').toBeGreaterThanOrEqual(20);
     } finally {
       await conn.execute(`update "products" set "deleted_at" = null where "id" = ?`, [p3]);
     }

@@ -39,7 +39,8 @@ import {
  * ## Every by-id route is declared
  *
  * {@link BY_ID_ROUTES} names each route that takes a product id; a route missing from it refuses to
- * mount. A route the guard answers declares which rows its handler reads — `'live'` (a deleted
+ * mount, and so does a route under `/products/:<param>` whose parameter is not one of
+ * {@link PRODUCT_ID_PARAMS}. A route the guard answers declares which rows its handler reads — `'live'` (a deleted
  * product is a missing one) or `'any'` (it reads a deleted row) — and its not-found where that is
  * not `404 PRODUCT_NOT_FOUND` "Product not found." (sub-resources looked up under the product
  * answer with the sub-resource's not-found). A product the rules hide is hidden whether deleted or
@@ -52,11 +53,29 @@ import {
  * looking it up (a body it parses itself) is `'in-handler'`: the guard abstains and the handler
  * asks {@link CatalogRequestVisibility.refuseHiddenProduct} at its own lookup.
  *
+ * An id in another form than the canonical UUID (hyphenless, braced — forms the database would also
+ * read) is answered as missing to a restricted caller, here and by `refuseHiddenProduct`.
+ *
  * Hidden-versus-absent is logged at debug only; nothing in the answer tells them apart.
  */
 
-/** A by-id route: its first path parameter after `/products/` is the product. */
-const BY_ID = /^\/api\/v1\/admin\/catalog\/products\/:(id|productId)(?:\/|$)/;
+/** A catalog admin route whose first segment after `/products/` is a path parameter. */
+const PRODUCT_PARAM = /^\/api\/v1\/admin\/catalog\/products\/:([A-Za-z_]\w*)(?:\/|$)/;
+
+/**
+ * The names a by-id route may give its product parameter — part of the convention: a route under
+ * `/products/:<other>` refuses to mount rather than go unguarded.
+ */
+export const PRODUCT_ID_PARAMS: readonly string[] = ['id', 'productId'];
+
+/**
+ * The product parameter's name of a by-id catalog admin route (its first segment after
+ * `/products/` is a parameter), or `null` for any other route. Shared with the route-inventory
+ * contract test, so the guard and the inventory cannot disagree on what is by-id.
+ */
+export function productParamOf(url: string): string | null {
+  return PRODUCT_PARAM.exec(url)?.[1] ?? null;
+}
 
 type HiddenAnswer = (params: Readonly<Record<string, string>>) => HttpError | { readonly body: unknown };
 
@@ -182,7 +201,11 @@ export function createCatalogRequestVisibility(deps: {
   const scopes = new WeakMap<FastifyRequest, Promise<AdminProductReadScope>>();
   const scopeOf = (request: FastifyRequest): Promise<AdminProductReadScope> => {
     const { visibility, resolveAdminUserId } = deps;
-    if (!visibility || !resolveAdminUserId) return Promise.resolve(SYSTEM_PRODUCT_SCOPE);
+    if (!visibility) return Promise.resolve(SYSTEM_PRODUCT_SCOPE);
+    // A composition fault: visibility without the caller's identity must never widen to the system.
+    if (!resolveAdminUserId) {
+      return Promise.reject(new Error('catalog: product visibility is wired but resolveAdminUserId is not; refusing to resolve an admin scope.'));
+    }
     let scope = scopes.get(request);
     if (!scope) {
       scope = visibility.scopeFor(resolveAdminUserId(request));
@@ -191,9 +214,10 @@ export function createCatalogRequestVisibility(deps: {
     return scope;
   };
   const isProductHidden = async (request: FastifyRequest, productId: string): Promise<boolean> => {
-    if (!isUuidShape(productId)) return false;
     const scope = await scopeOf(request);
     if (!isNarrowed(scope)) return false;
+    // Closed: the database also reads a hyphenless or braced form, which is not looked up here.
+    if (!isUuidShape(productId)) return true;
     // Deleted or not: a handler that reads a deleted row must not reach a hidden one (FR-088).
     return (await productStanding(deps.emFactory(), deps.visibility, scope, productId))?.hidden === true;
   };
@@ -231,7 +255,9 @@ async function refusalOf(
   if (!product) return { reason: 'absent', answer: missing };
   if (product.hidden) return { reason: 'hidden', answer: missing };
   if (product.deleted && route.deleted === 'live') return { reason: 'absent', answer: missing };
-  if (!route.variant || variantId === undefined || !isUuidShape(variantId)) return null;
+  if (!route.variant || variantId === undefined) return null;
+  // Closed, as for the product: a form other than the canonical one is answered as missing.
+  if (!isUuidShape(variantId)) return { reason: 'absent', answer: route.variant };
   const variant = await variantStanding(em, visibility, scope, productId, variantId);
   if (!variant) return { reason: 'absent', answer: route.variant };
   if (variant.hidden) return { reason: 'hidden', answer: route.variant };
@@ -252,14 +278,22 @@ export function installHiddenProductGuard(
   },
 ): void {
   app.addHook('onRoute', (route) => {
-    if (!BY_ID.test(route.url)) return;
+    const param = productParamOf(route.url);
+    if (param === null) return;
+    if (!PRODUCT_ID_PARAMS.includes(param)) {
+      throw new Error(
+        `catalog: ${route.url} names its product parameter ":${param}"; a by-id catalog admin route names it ` +
+          `${PRODUCT_ID_PARAMS.map((name) => `":${name}"`).join(' or ')} (hidden-product-guard.ts), so the visibility guard finds it.`,
+      );
+    }
     for (const method of [route.method].flat()) {
       if (method === 'HEAD' || method === 'OPTIONS') continue;
       const key = `${method} ${route.url}`;
       if (!(key in BY_ID_ROUTES)) {
         throw new Error(
-          `catalog: ${key} names a product by id but is not on BY_ID_ROUTES (hidden-product-guard.ts); ` +
-            'declare whether the visibility guard answers it (and which product rows its handler reads) or the handler does.',
+          `catalog: ${key} names a product by id but is not on BY_ID_ROUTES (hidden-product-guard.ts); declare it ` +
+            "LIVE (the guard answers; its handler reads live product rows only), ANY (the guard answers; its handler " +
+            "reads deleted rows too) or 'in-handler' (it parses its own body or query first and calls refuseHiddenProduct at its lookup).",
         );
       }
     }
@@ -269,18 +303,21 @@ export function installHiddenProductGuard(
   app.addHook('preHandler', async (request: FastifyRequest, reply: FastifyReply) => {
     const url = request.routeOptions.url;
     if (!url) return;
-    const match = BY_ID.exec(url);
-    if (!match) return;
+    const param = productParamOf(url);
+    if (param === null) return;
     const key = `${request.method === 'HEAD' ? 'GET' : request.method} ${url}`;
     // Every by-id route is declared (`onRoute` above); a live-only reading is the closed default.
     const route = BY_ID_ROUTES[key] ?? LIVE;
     if (route === 'in-handler') return;
     const params = (request.params ?? {}) as Record<string, string>;
-    const productId = params[match[1]!];
-    if (productId === undefined || !isUuidShape(productId)) return;
+    const productId = params[param];
+    if (productId === undefined) return;
     const scope = await deps.requestVisibility.scopeOf(request);
     if (!isNarrowed(scope)) return;
-    const refusal = await refusalOf(deps.emFactory(), visibility, scope, route, productId, params['variantId']);
+    // Closed: the database also reads a hyphenless or braced id, so any other form is missing.
+    const refusal: Refusal | null = isUuidShape(productId)
+      ? await refusalOf(deps.emFactory(), visibility, scope, route, productId, params['variantId'])
+      : { reason: 'absent', answer: route.missing ?? productNotFound };
     if (!refusal) return;
     if (refusal.reason === 'hidden') request.log.debug({ route: key }, 'catalog: admin product hidden by visibility rules');
     if (refusal.reason === 'absent') request.log.debug({ route: key }, 'catalog: admin product not found, answered before the handler');

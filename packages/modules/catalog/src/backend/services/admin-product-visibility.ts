@@ -110,7 +110,7 @@ export async function hiddenProductIds(
   if (clause === null) return new Set();
   const rows = await em.execute<Array<{ id: string }>>(
     `select "id" from "products"
-      where "id" = any(?::uuid[])${clause === false ? '' : ` and not ${clause.sql}`}`,
+      where "id" = any(?::uuid[])${clause === false ? '' : ` and not coalesce((${clause.sql}), false)`}`,
     [uuidArrayLiteral(productIds.filter(isUuid)), ...(clause === false ? [] : clause.params)],
   );
   return new Set(rows.map((r) => r.id));
