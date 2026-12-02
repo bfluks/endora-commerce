@@ -370,3 +370,7 @@ on that channel.
   that parse their own body or query first (content, scoped values, scopes, editor preference, URL
   keys, links): there a `phase: 'pre'` interceptor would receive a hidden product's id. Do not
   register a pre-interceptor on those routes.
+- The module hooks `product.update` (`beforeCommit`), with every other hookable catalog status
+  writer. A deployment whose own module hooks `product.update` too, and depends on neither, must
+  declare which runs first in its `divergence.ts` (`commandHookOrder: { 'product.update': [...] }`),
+  or the platform refuses to boot with `UnorderedCommandHooksError`.

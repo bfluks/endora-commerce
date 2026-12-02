@@ -379,3 +379,8 @@ traktują produkt, który reguła witryny trzyma poza kanałem, jak każdy inny 
   z wyjątkiem ścieżek, które najpierw same parsują treść lub zapytanie (treść, wartości zależne od
   zakresu, zakresy, preferencje edytora, klucze URL, powiązania): tam przechwytywacz `phase: 'pre'`
   dostałby identyfikator ukrytego produktu. Nie rejestruj przechwytywacza `pre` na tych ścieżkach.
+- Moduł podpina się pod `product.update` (`beforeCommit`), razem z każdym innym podpinalnym
+  zapisem statusu katalogu. Wdrożenie, którego własny moduł także podpina się pod `product.update`
+  i nie zależy od żadnego z nich, musi zadeklarować kolejność w swoim `divergence.ts`
+  (`commandHookOrder: { 'product.update': [...] }`), inaczej platforma odmówi startu z
+  `UnorderedCommandHooksError`.
