@@ -158,18 +158,58 @@ describe('order and quote line checks — edge cases (spec 193, QA 3a)', () => {
       expect(admin.raw).not.toContain(CODE);
     });
 
-    it('quote create/modify: the restricted operator gets the visibility refusal for a missing product on create; modify answers the catalogue refusal', async () => {
-      const a = await createQuote(fx.restricted.cookies, [{ productId: ghost(), quantity: 1 }]);
-      const b = await createQuote(fx.restricted.cookies, [{ productId: SEED_PRODUCT_102_ID, quantity: 1 }]);
-      const adminMissing = await createQuote(ADMIN, [{ productId: ghost(), quantity: 1 }]);
-      // Recorded, not assumed: what each answers, so a difference between the two is visible.
-      // eslint-disable-next-line no-console
-      console.log('[qa-3a] quote create missing/hidden/admin-missing:', a.status, a.body?.error?.code, '|', b.status, b.body?.error?.code, '|', adminMissing.status, adminMissing.body?.error?.code);
-      expect(b.status).toBe(422);
-      expect(b.body.error.code).toBe(CODE);
-      expect(a.status).toBeGreaterThanOrEqual(400);
-      expect(a.status).toBeLessThan(500);
-      expect(adminMissing.status).toBeLessThan(500);
+    // Security review 3a (WARN 1) — the catalogue's own refusals (404 PRODUCT_NOT_FOUND, 409
+    // PRODUCT_ARCHIVED naming `details.productIds`) used to answer before the category check, so a
+    // restricted operator could tell a missing, a hidden and a hidden archived product apart.
+    it('quote create/modify: a missing, a hidden and a hidden archived product answer the restricted operator alike; 404/409 stay for what they may see', async () => {
+      const archive = (id: string, at: Date | null) => sql(`update "products" set "archived_at" = ? where "id" = ?`, [at, id]);
+      const quote = await sharedQuote([
+        { productId: SEED_PRODUCT_101_ID, quantity: 1, agreedUnitPrice: 3 },
+        { productId: SEED_PRODUCT_103_ID, quantity: 1, agreedUnitPrice: 3 },
+      ]);
+      const kept = [
+        { productId: SEED_PRODUCT_101_ID, quantity: 1, agreedUnitPrice: 3 },
+        { productId: SEED_PRODUCT_103_ID, quantity: 1, agreedUnitPrice: 3 },
+      ];
+      try {
+        const missing = await createQuote(fx.restricted.cookies, [{ productId: ghost(), quantity: 1 }]);
+        const hidden = await createQuote(fx.restricted.cookies, [{ productId: SEED_PRODUCT_102_ID, quantity: 1 }]);
+        expect(refusedPaths(missing)).toEqual(['items.0']);
+        expect(refusedPaths(hidden)).toEqual(['items.0']);
+        expect(missing.body.error.message).toBe(hidden.body.error.message);
+        expect(refusedPaths(await modify(fx.restricted.cookies, quote, [...kept, { productId: ghost(), quantity: 1, agreedUnitPrice: 1 }]))).toEqual(['items.2']);
+        expect(refusedPaths(await modify(fx.restricted.cookies, quote, [...kept, { productId: SEED_PRODUCT_102_ID, quantity: 1, agreedUnitPrice: 1 }]))).toEqual(['items.2']);
+
+        await archive(SEED_PRODUCT_102_ID, new Date());
+        const archivedHidden = await createQuote(fx.restricted.cookies, [{ productId: SEED_PRODUCT_102_ID, quantity: 1 }]);
+        expect(refusedPaths(archivedHidden)).toEqual(['items.0']);
+        expect(archivedHidden.raw).not.toContain(SEED_PRODUCT_102_ID);
+        const archivedHiddenModify = await modify(fx.restricted.cookies, quote, [...kept, { productId: SEED_PRODUCT_102_ID, quantity: 1, agreedUnitPrice: 1 }]);
+        expect(refusedPaths(archivedHiddenModify)).toEqual(['items.2']);
+        expect(archivedHiddenModify.raw).not.toContain(SEED_PRODUCT_102_ID);
+
+        // The platform administrator is still told why.
+        const adminMissing = await createQuote(ADMIN, [{ productId: ghost(), quantity: 1 }]);
+        expect(adminMissing.status, adminMissing.raw).toBe(404);
+        expect(adminMissing.body.error.code).toBe('PRODUCT_NOT_FOUND');
+        const adminArchived = await createQuote(ADMIN, [{ productId: SEED_PRODUCT_102_ID, quantity: 1 }]);
+        expect(adminArchived.status, adminArchived.raw).toBe(409);
+        expect(adminArchived.body.error.code).toBe('PRODUCT_ARCHIVED');
+        await archive(SEED_PRODUCT_102_ID, null);
+
+        // A product the restricted operator may see keeps the catalogue's answer — a new line, and a
+        // line already on the quote (paired, unchecked) alike.
+        await archive(SEED_PRODUCT_103_ID, new Date());
+        const visibleArchived = await createQuote(fx.restricted.cookies, [{ productId: SEED_PRODUCT_103_ID, quantity: 1 }]);
+        expect(visibleArchived.status, visibleArchived.raw).toBe(409);
+        expect(visibleArchived.body.error.code).toBe('PRODUCT_ARCHIVED');
+        const existingArchived = await modify(fx.restricted.cookies, quote, kept);
+        expect(existingArchived.status, existingArchived.raw).toBe(409);
+        expect(existingArchived.body.error.code).toBe('PRODUCT_ARCHIVED');
+      } finally {
+        await archive(SEED_PRODUCT_102_ID, null);
+        await archive(SEED_PRODUCT_103_ID, null);
+      }
     });
 
     it('a non-UUID product id never reaches the check as a 5xx', async () => {

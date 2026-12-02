@@ -501,12 +501,6 @@ export function makeModifyQuoteRequestCommand(
       }
 
       if (body.items) {
-        // Feature 163, P-3 = A / P-3b = A — an archived product is refused,
-        // and the operator is told why (`409 PRODUCT_ARCHIVED`).
-        const productById = operatorLineProducts(
-          await deps.catalogProducts.findByIds(body.items.map((it) => it.productId)),
-          body.items.map((it) => it.productId),
-        );
         // In display order — the order the operator saw, which the pairing's
         // last rule (by order) relies on — with the stored groups.
         const { lines: existing, groups: storedGroups } = await loadArrangedQuoteLines(em, rfq.id);
@@ -537,6 +531,24 @@ export function makeModifyQuoteRequestCommand(
           })),
           'admin',
         );
+        // Spec 193 (FR-041, FR-042, FR-088; Q2, Q4; research R-23 decision 2) — after the
+        // pairing, before the catalogue is read and before anything is removed: a new line, or a
+        // paired line whose variant changes, is refused when the variant it will be stored with is
+        // outside the operator's visibility category. Before the catalogue, so a missing or archived
+        // product the operator may not see answers as a hidden one does, never 404/409 naming it.
+        // The body's ids are the stored spelling (lower-cased at parse, `canonicalUuidSchema`).
+        const productIds = body.items.map((line) => line.productId);
+        const planned = planModifiedLines(body.items, productIds, paired, existing);
+        await deps.productVisibility.assertLinesInCategory(
+          operator.adminUserId,
+          planned.flatMap((line, index) =>
+            line.checked ? [{ productId: productIds[index]!, variantId: line.variantId, path: `items.${index}` }] : [],
+          ),
+        );
+        // Feature 163, P-3 = A / P-3b = A — an archived product is refused,
+        // and the operator is told why (`409 PRODUCT_ARCHIVED`): a line the
+        // check above let through, or a stored line it does not judge.
+        const productById = operatorLineProducts(await deps.catalogProducts.findByIds(productIds), productIds);
         // Feature 159 (research R-8, R-14) — the grouping travels with the line
         // rewrite: planned before anything is written (a foreign group id is
         // refused here), then written under this lock and flush.
@@ -546,17 +558,6 @@ export function makeModifyQuoteRequestCommand(
           pairedRows: paired,
         });
         groupingAudit = { before: groupingShape(storedGroups, existing.map((row) => row.groupId)), after: plan.after };
-        // Spec 193 (FR-041, FR-042; Q2, Q4; research R-23 decision 2) — after the pairing, before
-        // anything is removed: a new line, or a paired line whose variant changes, is refused when
-        // the variant it will be stored with is outside the operator's visibility category.
-        const storedProductIds = body.items.map((line) => productById.get(line.productId)!.id);
-        const planned = planModifiedLines(body.items, storedProductIds, paired, existing);
-        await deps.productVisibility.assertLinesInCategory(
-          operator.adminUserId,
-          planned.flatMap((line, index) =>
-            line.checked ? [{ productId: storedProductIds[index]!, variantId: line.variantId, path: `items.${index}` }] : [],
-          ),
-        );
         await em.remove(existing).flush();
         const groupIds = await writeLineGroups(em, rfq.id, storedGroups, plan);
         const items: QuoteRequestItem[] = [];
@@ -787,22 +788,19 @@ export function makeCreateOnBehalfCommand(
       // the enforcement, exactly as `quick_order`'s `'unrestricted'` import arm
       // says of itself. One exception, by owner decisions P-3 = A and P-3b = A
       // (feature 163): an archived product is refused, with `409 PRODUCT_ARCHIVED`.
-      const productById = operatorLineProducts(
-        await deps.catalogProducts.findByIds(body.items.map((it) => it.productId)),
-        body.items.map((it) => it.productId),
-      );
-
-      // Spec 193 (FR-041; research R-23 decision 2) — the exception to the paragraph above: an
-      // operator restricted to a visibility category may not quote a product or variant outside
-      // it. Every line is new, so every line is checked, before anything is numbered or written.
+      //
+      // Spec 193 (FR-041, FR-088; research R-23 decision 2) — the exception to the paragraph
+      // above: an operator restricted to a visibility category may not quote a product or variant
+      // outside it. Every line is new, so every line is checked, before anything is numbered or
+      // written — and before the catalogue is read, so a missing or archived product the operator
+      // may not see answers as a hidden one does, never 404/409 naming it. The body's ids are the
+      // stored spelling (lower-cased at parse, `canonicalUuidSchema`).
+      const productIds = body.items.map((line) => line.productId);
       await deps.productVisibility.assertLinesInCategory(
         operator.adminUserId,
-        body.items.map((line, index) => ({
-          productId: productById.get(line.productId)!.id,
-          variantId: line.variantId ?? null,
-          path: `items.${index}`,
-        })),
+        body.items.map((line, index) => ({ productId: line.productId, variantId: line.variantId ?? null, path: `items.${index}` })),
       );
+      const productById = operatorLineProducts(await deps.catalogProducts.findByIds(productIds), productIds);
 
       // Feature 175 (FR-015, FR-019) — the request's custom-field values,
       // validated as a merge onto an empty bag before anything is numbered or

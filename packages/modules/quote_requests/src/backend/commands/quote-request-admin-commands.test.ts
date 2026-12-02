@@ -683,6 +683,20 @@ describe('spec 193 — the operator’s lines against the visibility category (T
       expect(h.entries).toEqual([]);
     });
 
+    it('refuses before the catalogue is read, so a missing or archived product is not told apart from a hidden one (FR-088)', async () => {
+      const h = harness();
+      const refusal = Object.assign(new Error('refused'), { statusCode: 422, code: 'PRODUCT_NOT_IN_VISIBILITY_CATEGORY' });
+      const findByIds = vi.fn(async () => []);
+      const deps = {
+        ...h.deps,
+        isPlatformAdmin: () => true,
+        catalogProducts: { findByIds },
+        productVisibility: { assertLinesInCategory: vi.fn(async () => { throw refusal; }) },
+      } as QuoteRequestAdminCommandDeps;
+      await expect(asAdmin(() => h.commandBus.run(makeCreateOnBehalfCommand(deps, { operator: OPERATOR, body })))).rejects.toBe(refusal);
+      expect(findByIds).not.toHaveBeenCalled();
+    });
+
     it('with no administrator (a worker on the port) asks as the system: null', async () => {
       const h = harness();
       const deps = { ...h.deps, isPlatformAdmin: () => true };
