@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  canonicalUuidSchema,
   isoDateTimeSchema,
   moneySchema,
   multilingualStringSchema,
@@ -998,7 +999,7 @@ export const bulkUpdateProductsRequestSchema = z.object({
   // code along with `details.maxBatchSize` / `details.recommendedSplitInto`.
   // An upper hard limit at 10_000 prevents pathological payloads from
   // ever reaching the cap check.
-  productIds: z.array(uuidSchema).min(1).max(10_000),
+  productIds: z.array(canonicalUuidSchema).min(1).max(10_000),
   fields: bulkUpdateFieldsObject.refine(
     (f) =>
       f.status !== undefined ||
@@ -2133,7 +2134,7 @@ export const bulkCreateLinksRequestSchema = z.object({
   links: z
     .array(
       z.object({
-        targetProductId: uuidSchema,
+        targetProductId: canonicalUuidSchema,
         kind: productLinkKindSchema,
         position: z.number().int().nonnegative().optional(),
       }),
@@ -2167,7 +2168,7 @@ export type GroupedItem = z.infer<typeof groupedItemSchema>;
 
 export const createGroupedItemRequestSchema = z
   .object({
-    childProductId: uuidSchema,
+    childProductId: canonicalUuidSchema,
     quantity: z.number().int().positive(),
     position: z.number().int().nonnegative().optional(),
   })
@@ -2228,7 +2229,7 @@ export type UpdateBundleSlotRequest = z.infer<typeof updateBundleSlotRequestSche
 
 export const createBundleSlotOptionRequestSchema = z
   .object({
-    optionProductId: uuidSchema,
+    optionProductId: canonicalUuidSchema,
     defaultQuantity: z.number().int().positive().optional(),
     position: z.number().int().nonnegative().optional(),
   })

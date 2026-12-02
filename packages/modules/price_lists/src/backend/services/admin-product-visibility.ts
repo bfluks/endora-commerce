@@ -57,7 +57,8 @@ export function createPriceBookProductVisibility(deps: {
     variantPredicate: (scope, column) => base.variantPredicate(scope, { variantId: column }),
     async productHidden(scope, productId) {
       if (!narrowsProducts(scope)) return false;
-      return !(await base.filterVisible(scope, { productIds: [productId] })).productIds.has(productId);
+      // The port answers with the database's (lower-case) id; the database reads either case.
+      return !(await base.filterVisible(scope, { productIds: [productId] })).productIds.has(productId.toLowerCase());
     },
     async visibleVariants(scope, variantIds) {
       if (!narrowsProducts(scope) || variantIds.length === 0) return new Set(variantIds);

@@ -82,7 +82,9 @@ export const NO_PRODUCT_HIDDEN: HiddenProducts = async () => new Set();
 
 /**
  * The product row exists (deleted or not) and `scope` does not let it through — "hidden", as
- * opposed to "missing". `false` for a scope that narrows nothing.
+ * opposed to "missing". `false` for a scope that narrows nothing. For a scope that narrows, an id
+ * in any form other than hyphenated 8-4-4-4-12 counts as hidden too (it names nothing the caller
+ * may see); a hyphenated id is matched in either case.
  */
 export async function isProductHidden(
   em: EntityManager,

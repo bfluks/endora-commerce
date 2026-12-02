@@ -2116,20 +2116,21 @@ export class CatalogAdminService {
 
   /**
    * Spec 193 (FR-033, TM-1) — a selection as a narrowed caller may name it: the ids that exist and
-   * are visible, in their order. A hidden id goes the way a missing one does. Unchanged for a scope
-   * that narrows nothing (SC-003). An id is matched in either case, as the database reads it, and
-   * kept as the caller spelled it.
+   * are visible, in their order. A hidden id goes the way a missing one does; a scope that narrows
+   * nothing keeps every id (SC-003). Every id comes back canonical — lower-case, as the database
+   * reads it — and once, so a selection naming one product in two spellings writes it once.
    */
   async narrowProductIds(scope: AdminProductReadScope, productIds: readonly string[]): Promise<string[]> {
+    const canonical = [...new Set(productIds.map((id) => id.toLowerCase()))];
     const visible = this.#visibleProductsClause(scope, '"products"."id"');
-    if (visible === null) return [...productIds];
-    if (visible === false || productIds.length === 0) return [];
+    if (visible === null) return canonical;
+    if (visible === false || canonical.length === 0) return [];
     const rows = await this.emFactory().execute<Array<{ id: string }>>(
       `select "id" from "products" where "id" = any(?::uuid[]) and "deleted_at" is null and ${visible.sql}`,
-      [uuidArrayLiteral(productIds.filter(isUuidShape).map((id) => id.toLowerCase())), ...visible.params],
+      [uuidArrayLiteral(canonical.filter(isUuidShape)), ...visible.params],
     );
     const kept = new Set(rows.map((r) => r.id));
-    return productIds.filter((id) => kept.has(id.toLowerCase()));
+    return canonical.filter((id) => kept.has(id));
   }
 
   /** Spec 193 (FR-080) — which of `productIds` exist and are hidden from `scope`. */

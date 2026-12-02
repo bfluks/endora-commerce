@@ -151,8 +151,8 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     expect(await row()).toEqual(before);
   });
 
-  it.each(['hidden', 'soft-deleted hidden'] as const)('TM-3 (2): the worker resolves the requester\'s scope at execution and re-checks each product at its write (%s)', async (which) => {
-    const target = which === 'hidden' ? fx.hidden.id : deletedHidden.id;
+  /** The worker's services, wired as the composition wires them, with the rules present. */
+  const workerOps = (): BulkOperationService => {
     const em = (): EntityManager => h.orm.em.fork();
     const events = new EventBus();
     const audit = new AuditLogService(em);
@@ -174,7 +174,12 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
       visibility,
     );
     const bulkUpdate = new CatalogBulkUpdateService(em, catalogAdmin, undefined, audit);
-    const ops = new BulkOperationService(em, bulkUpdate, { events: events as CatalogEventBus, visibility }, commandBus);
+    return new BulkOperationService(em, bulkUpdate, { events: events as CatalogEventBus, visibility }, commandBus);
+  };
+
+  it.each(['hidden', 'soft-deleted hidden'] as const)('TM-3 (2): the worker resolves the requester\'s scope at execution and re-checks each product at its write (%s)', async (which) => {
+    const target = which === 'hidden' ? fx.hidden.id : deletedHidden.id;
+    const ops = workerOps();
     // Queued before the product left the requester's category — the payload still names it.
     const op = await ops.create({
       requestedByAdminUserId: fx.restricted.adminUserId,
@@ -188,5 +193,53 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     // Skipped as a missing product is, never failed against the row it found.
     expect({ succeeded: done?.succeeded, skipped: done?.skipped, failed: done?.failed }, JSON.stringify(done)).toEqual({ succeeded: 1, skipped: 1, failed: 0 });
     expect(await productFingerprint(h, target)).toEqual(before);
+  });
+
+  describe('a product id is stored, audited and undone in its canonical (lower-case) spelling', () => {
+    const auditedIds = async (productId: string, action: string): Promise<string[]> =>
+      (
+        await h
+          .em()
+          .getConnection()
+          .execute<Array<{ objectId: string }>>(
+            `select "object_id" as "objectId" from "audit_log_entries" where lower("object_id") = ? and "action" = ?`,
+            [productId, action],
+          )
+      ).map((r) => r.objectId);
+
+    it('an operation queued with an upper-case id stores it lower-case and is undoable', async () => {
+      const before = await productFingerprint(h, fx.visible.id);
+      const res = await inject('POST', BULK, ADMIN, {
+        productIds: [fx.visible.id.toUpperCase(), ...randoms(50)],
+        fields: { visibility: 'logged_in_only' },
+      });
+      expect(res.status, res.raw).toBe(202);
+      const op = res.body.data.bulkOperationId as string;
+      const [stored] = await h
+        .em()
+        .getConnection()
+        .execute<Array<{ payload: { productIds: string[] } }>>(`select "payload" from "catalog_bulk_operations" where "id" = ?`, [op]);
+      expect(stored!.payload.productIds[0]).toBe(fx.visible.id);
+      const ops = workerOps();
+      await ops.processById(op);
+      const done = await ops.get({ kind: 'system' }, op);
+      expect({ status: done?.status, succeeded: done?.succeeded }, JSON.stringify(done)).toEqual({ status: 'completed', succeeded: 1 });
+      const undo = await inject('POST', `${OPS}/${op}/undo`, ADMIN);
+      expect(undo.status, undo.raw).toBe(200);
+      expect(undo.body.data.reverted, undo.raw).toBe(1);
+      const visibilityOf = (fp: Record<string, unknown>) => (fp['products'] as { visibility: string }).visibility;
+      expect(visibilityOf(await productFingerprint(h, fx.visible.id))).toBe(visibilityOf(before));
+    });
+
+    it('an inline archive named in upper case is audited under the lower-case id, and a mixed-case duplicate runs once', async () => {
+      const upper = fx.visible.id.toUpperCase();
+      const archive = await inject('POST', BULK, ADMIN, { productIds: [upper, fx.visible.id], fields: { archived: true } });
+      expect(archive.status, archive.raw).toBe(200);
+      expect(archive.body.data.summary.total, archive.raw).toBe(1);
+      expect(archive.body.data.results.map((r: { productId: string }) => r.productId), archive.raw).toEqual([fx.visible.id]);
+      const restore = await inject('POST', BULK, ADMIN, { productIds: [upper], fields: { archived: false } });
+      expect(restore.status, restore.raw).toBe(200);
+      expect(await auditedIds(fx.visible.id, 'product.archive')).toEqual([fx.visible.id]);
+    });
   });
 });

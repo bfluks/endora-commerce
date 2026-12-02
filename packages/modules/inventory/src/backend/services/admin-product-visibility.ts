@@ -36,7 +36,8 @@ export function createInventoryProductVisibility(deps: {
     productPredicate: (scope, column) => base.productPredicate(scope, { productId: column }),
     async productHidden(scope, productId) {
       if (!narrowsAdminProducts(scope)) return false;
-      return !(await base.filterVisible(scope, { productIds: [productId] })).productIds.has(productId);
+      // The port answers with the database's (lower-case) id; the database reads either case.
+      return !(await base.filterVisible(scope, { productIds: [productId] })).productIds.has(productId.toLowerCase());
     },
   };
 }
