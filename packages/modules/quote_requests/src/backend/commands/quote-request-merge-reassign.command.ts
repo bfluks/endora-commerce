@@ -14,7 +14,9 @@ import type { Command } from '@endora-commerce/platform/commands';
  *    survivor has none; otherwise it stays on the archived loser and is not
  *    counted (R-3), so a re-run is a no-op;
  *  - `records` (`records` phase): quote requests and their notification rows
- *    are re-pointed; the update is the loser-side consume.
+ *    are re-pointed, and so is a quote request's payer
+ *    (`specs/194-quote-request-parties/` FR-015); the update is the loser-side
+ *    consume.
  *
  * Irreversible, no event (R-13). Audit: `objectType` = `organization`,
  * `objectId` = the survivor, `stateAfter = { mergeId, loserId, moved, ids }`.
@@ -22,8 +24,9 @@ import type { Command } from '@endora-commerce/platform/commands';
 export type QuoteRequestMergePart = 'policy' | 'records';
 
 const RECORD_TARGETS = [
-  { reference: 'QuoteRequest.organizationId', table: 'quote_requests' },
-  { reference: 'QuoteRequestNotification.organizationId', table: 'quote_request_notifications' },
+  { reference: 'QuoteRequest.organizationId', table: 'quote_requests', column: 'organization_id' },
+  { reference: 'QuoteRequestNotification.organizationId', table: 'quote_request_notifications', column: 'organization_id' },
+  { reference: 'QuoteRequest.payerOrganizationId', table: 'quote_requests', column: 'payer_organization_id' },
 ] as const;
 
 /** Remaining references of the loser this part will move, per `Entity.property`. */
@@ -44,7 +47,7 @@ export async function quoteRequestMergeCounts(
   const counts: Record<string, number> = {};
   for (const target of RECORD_TARGETS) {
     const rows = await em.execute<Array<{ count: number }>>(
-      `select count(*)::int as "count" from "${target.table}" where "organization_id" = ?`,
+      `select count(*)::int as "count" from "${target.table}" where "${target.column}" = ?`,
       [loserId],
     );
     counts[target.reference] = Number(rows[0]?.count ?? 0);
@@ -80,8 +83,8 @@ export function makeQuoteRequestMergeReassignCommand(
         for (const target of RECORD_TARGETS) {
           if (budget <= 0) break;
           const rows = await em.execute<Array<{ id: string }>>(
-            `update "${target.table}" set "organization_id" = ? where "id" = any(array(` +
-              `select "id" from "${target.table}" where "organization_id" = ? order by "id" limit ? for update)) returning "id"`,
+            `update "${target.table}" set "${target.column}" = ? where "id" = any(array(` +
+              `select "id" from "${target.table}" where "${target.column}" = ? order by "id" limit ? for update)) returning "id"`,
             [input.survivorId, input.loserId, budget],
           );
           for (const row of rows) ids.push(row.id);
