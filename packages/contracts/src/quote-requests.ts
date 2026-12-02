@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { SupportedLanguage } from './platform-language.js';
-import { isoDateTimeSchema, OriginReferenceSchema, uuidSchema, type OriginReference } from './common.js';
+import { canonicalUuidSchema, isoDateTimeSchema, OriginReferenceSchema, uuidSchema, type OriginReference } from './common.js';
 import {
   lineGroupInputSchema,
   lineGroupKeySchema,
@@ -831,9 +831,14 @@ export type ResubmitQuoteRequest = z.infer<typeof resubmitQuoteRequestSchema>;
 // Admin-facing request schemas
 // ---------------------------------------------------------------------------
 
+/**
+ * Spec 193 — the operator's line ids are lower-cased at parse (`canonicalUuidSchema`): the write
+ * reads its products and stored lines by the database's lower-case id, and an id named in upper
+ * case answered 500.
+ */
 export const adminCreateQuoteRequestLineSchema = z.object({
-  productId: uuidSchema,
-  variantId: uuidSchema.optional(),
+  productId: canonicalUuidSchema,
+  variantId: canonicalUuidSchema.optional(),
   quantity: lineQuantitySchema,
   /**
    * `specs/192-quote-request-draft-share/` (FR-013) — absent or `null`: a line
@@ -945,10 +950,11 @@ export interface RfqCreatedByAdminEventPayload {
   origin: OriginReference | null;
 }
 
+/** Spec 193 — every id lower-cased at parse, as on {@link adminCreateQuoteRequestLineSchema}. */
 export const adminPatchQuoteRequestLineSchema = z.object({
-  id: uuidSchema.optional(),
-  productId: uuidSchema,
-  variantId: uuidSchema.optional(),
+  id: canonicalUuidSchema.optional(),
+  productId: canonicalUuidSchema,
+  variantId: canonicalUuidSchema.optional(),
   quantity: lineQuantitySchema,
   agreedUnitPrice: fourDecimalUnitPrice(z.number().finite().nonnegative()).nullable().optional(),
   lineNote: z.string().max(2000).nullable().optional(),
@@ -961,7 +967,7 @@ export const adminPatchQuoteRequestLineSchema = z.object({
    * line it was split from keeps them. A value naming no line of this quote is
    * ignored — the line is a plain new line.
    */
-  splitFromId: uuidSchema.optional(),
+  splitFromId: canonicalUuidSchema.optional(),
 });
 export type AdminPatchQuoteRequestLine = z.infer<typeof adminPatchQuoteRequestLineSchema>;
 
