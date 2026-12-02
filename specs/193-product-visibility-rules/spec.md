@@ -382,6 +382,10 @@ recorded here in generic terms.
   never blocks a share; `QUOTE_INCOMPLETE` stays driven only by missing agreed prices; the marker
   text stays visually and verbally distinct from 192's unpriced state. The fixed N7 text is
   unchanged. → FR-043.
+- **Q4** — A revision changes only the variant of a `pairLines`-paired line (same product, different
+  variant) → **treated as a new line for the check**: the new variant must pass the FR-041 category
+  check like an added line; the line's price and quantity are unaffected; consistent with FR-005.
+  → FR-041, FR-042.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -899,12 +903,14 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   the offending lines, each named as `items.<i>`; nothing of the request is saved. The check applies
   only when a line is added or its product is changed. Which lines are existing and which are new
   is decided by spec 192's pairing (`pairLines`, 192 FR-011): a line paired with an existing one is
-  existing; an unpaired line (including every line of a create) is new. Sharing the quote
+  existing; an unpaired line (including every line of a create) is new. A paired line whose variant
+  changes (same product, different variant) is checked like a new line: the new variant must pass the
+  check; the line's price and quantity are unaffected (2026-12-02, Q4; FR-005). Sharing the quote
   (`quote_request.share`) changes no line and MUST NOT re-check existing lines (2026-12-02, Q1, Q2).
 - **FR-042**: Lines already on a quote whose product is no longer in the user's category MUST stay
   on the quote and stay editable: quantity and price can be changed and the line can be removed.
-  Such a line's product MUST NOT be changed, and the product MUST NOT be added in a new line
-  (FR-041). "Lines already on a quote" means lines paired by spec 192's `pairLines`, including after a
+  Such a line's product and variant MUST NOT be changed through FR-042: a variant change goes
+  through the FR-041 check, and the product MUST NOT be added in a new line (FR-041). "Lines already on a quote" means lines paired by spec 192's `pairLines`, including after a
   share when a revision re-sends lines without ids; an unpaired line is new (FR-041). Sharing a
   quote does not re-check or alter such lines (2026-12-02, Q1, Q2).
 - **FR-043**: For a restricted user, a product or variant visible only because a "≥ 0" condition is
