@@ -399,7 +399,14 @@ The tasks were written to these answers, so no task changes.
     index / manifest / i18n, contracts).
   - **Before 9a-1 starts: merge `origin/master` into the branch** as its own step (regenerate the
     registries and baseline, never hand-merge; move the T070 writers off the removed port). It is not
-    part of this plan's tasks.
+    part of this plan's tasks. **Done 2026-12-02 in `471ae485d`** (master `ba3d2bc255`); the
+    re-check of 9a / 9b's citations is in tasks.md at the head of Phase 9a.
+  - **Needs an architect ruling**: master's `specs/193-admin-form-extensions/` D-300.36 made
+    `product.scopes.update` a rule-check-only writer (never hookable) because the bulk edit ran it in
+    a reversible run. This branch hooks it (T049) and already moved the bulk channel status to the
+    unhookable `product.bulk_update.scoped_status` (FR-113), so the merge registers
+    `product.scopes.update` as a hookable writer and `product.bulk_update.scoped_status` as the
+    rule-check-only one (listed in `ruleCheckActions`). That reverses D-300.36 for the single write.
 
 **External dependency (informational)**: a separate PIM-connector spec adds a setting so the
 connector stops writing an inactive channel status for products hidden in every language (relevant

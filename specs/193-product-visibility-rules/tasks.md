@@ -809,9 +809,25 @@ not start until spec 192 merges (it merged on 2026-11-30, PR #2009).
 Q1 – Q4 (spec.md *Session 2026-12-02*). The design is plan.md § *Phases 9a / 9b — design*, research
 R-23 (line checks) and R-24 (9b allowance). Every path and line below was re-measured on that tip.
 
-**Before 9a-1: merge `origin/master` into the branch.** It is 177 commits ahead. That merge removes
-`CatalogProductScopeWritePort`, which T070's writers use; see plan.md § *Sequencing*. Re-check every
-line number below after the merge.
+**Merged `origin/master` (`ba3d2bc255`) in `471ae485d` (2026-12-02)**, before 9a-1; see plan.md
+§ *Sequencing*. Re-checked every path and line cited in T080 – T093 against the merge:
+- **Unchanged**: every cited line. Master touched none of the cited `quote_requests`, `carts`,
+  `orders/backend/routes.ts` and `orders` services files (one comment line in
+  `quote-request-notification.entity.ts`, which nothing here cites), nor the admin-kit picker /
+  browser, nor the cited `inventory`, `catalog` and PVR services. `CON/product-scopes.ts:365`
+  (`ProductAvailabilityScope`) is still line 365.
+- **Changed, no line cited**: `orders/backend/index.ts` (T081 wires the shell there) lost the
+  deprecated `orderTransitionPort` registration and imports (186 T107); `orders/backend/plugin.ts`
+  one line. `CON/catalog.ts` (T086's list row and detail schemas) lost the removed narrow write ports
+  and their types; `CON/errors.ts` (T080a's `PRODUCT_NOT_IN_VISIBILITY_CATEGORY`) gained the
+  191 join-request codes, `REGISTRATION_CONFLICT_CHANGED`, `COMMAND_FIELD_INPUT_MISSING` and
+  `FIELD_PROJECTION_INVALID`: add the code where
+  the catalog / visibility group sits, not by line.
+- **T070's writers**: `catalogProductScopeWritePort` is gone; the connector write is
+  `catalogProductCommandPort.applyScopedValues`, which runs the same `runScopedImport`. The PVR
+  integration tests call it. `product.scopes.update` is now a hookable scoped writer of the product
+  field set, and the bulk channel status (`product.bulk_update.scoped_status`) its rule-check-only
+  writer (merge commit message).
 
 What 192 changed, and where this phase meets it:
 - **Writes**:
