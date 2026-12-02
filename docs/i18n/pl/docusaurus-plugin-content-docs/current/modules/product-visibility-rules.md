@@ -301,7 +301,7 @@ istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione�
 | Lista produktów `GET /api/v1/admin/catalog/products`: strona, `total`, liczniki statusów | **Zawężana** w zapytaniu, które stronicuje; odpowiada polem `visibility` (pokazywanym jako baner) | lista jest tym, co ujawnia produkty |
 | Zaznacz wszystko (`resolve-ids`), `batch-by-id`, warianty produktu | **Zawężane** | te same produkty inną drogą |
 | Globalne wyszukiwanie w panelu | **Zawężane**; „więcej wyników” liczy tylko widoczne produkty | jak wyżej |
-| Każda ścieżka adresowana identyfikatorem produktu — szczegóły, zasoby podrzędne, aktualizacja, archiwizacja, przywrócenie, duplikowanie, ukryty wariant widocznego produktu | **Nieistniejący** | ukryty musi wyglądać jak nieistniejący |
+| Każda ścieżka adresowana identyfikatorem produktu — szczegóły, zasoby podrzędne, aktualizacja, archiwizacja, przywrócenie, duplikowanie, ukryty wariant widocznego produktu; także produkt usunięty miękko, który reguły ukrywają | **Nieistniejący** | ukryty musi wyglądać jak nieistniejący |
 | Szczegóły i aktualizacja produktu w panelu z `?extensions=<moduł,…>` (`extensions` w odpowiedzi) | **Nieistniejący** dla ukrytego produktu: `404 PRODUCT_NOT_FOUND`, zanim parametr zostanie odczytany i zanim zadziała jakikolwiek loader — to samo `404` co dla nieistniejącego identyfikatora, niezależnie od listy. Niepoprawna lista (`400 VALIDATION_FAILED`) oraz, przy aktualizacji, klucz `extensions` w treści żądania, którego nie obsługuje żaden moduł (`422 COMMAND_EXTENSION_UNCLAIMED`), lub pole ceny (`400 PRICE_SET_IN_PRICE_BOOKS`) są odrzucane tylko dla produktu, który użytkownik widzi. Dla widocznego produktu wartości zwracają tylko loadery `adminReads` zarejestrowane na produkcie i tylko dla identyfikatora tego produktu | ukryty musi wyglądać jak nieistniejący; wartości modułu to dane produktu |
 | Zapis widocznego produktu z wariantami, których użytkownik nie widzi | te warianty zostają bez zmian | użytkownik ich nie widział |
 | Aktualizacja zbiorcza | ukryte identyfikatory traktowane jak nieistniejące; zadanie w kolejce sprawdza każdy produkt dla zlecającego przy zapisie | jak wyżej |
@@ -353,6 +353,13 @@ akceptowane:
   reguły i kanał: to konfiguracja, nie dane produktu.
 - **Kto czym się zajmuje.** Przegląd mówi każdemu z uprawnieniem `product_visibility:read`, które
   role obsługują zapytania ofertowe lub czytają dziennik zdarzeń: to konfiguracja.
+- **Produkt usunięty miękko, który reguły użytkownika przepuszczają.** Ścieżki, które nadal działają
+  na usuniętym produkcie (aktualizacja, duplikowanie, podgląd zmiany zestawu atrybutów, galeria,
+  załączniki, jednostki opakowań, aktualizacja i usunięcie wariantu), nie traktują go jak
+  nieistniejącego, więc żądanie odrzucane przez nie przed odczytem produktu — na przykład błędna
+  lista `?extensions=` przy aktualizacji — dostaje tę odmowę, podczas gdy szczegóły odpowiadają
+  `404`. Użytkownik dowiaduje się, że usunięty produkt o tym identyfikatorze istnieje, tak jak
+  administrator bez ograniczeń; nigdy o produkcie, który reguły ukrywają.
 
 Odmowy konektora i importu CSV nadal wymieniają produkt, który ma dany klucz: działają bez zakresu
 administratora, a import CSV jest dla ograniczonych użytkowników odrzucany.
@@ -379,8 +386,8 @@ traktują produkt, który reguła witryny trzyma poza kanałem, jak każdy inny 
   z wyjątkiem ścieżek, które najpierw same parsują treść lub zapytanie (treść, wartości zależne od
   zakresu, zakresy, preferencje edytora, klucze URL, powiązania): tam przechwytywacz `phase: 'pre'`
   dostałby identyfikator ukrytego produktu. Nie rejestruj przechwytywacza `pre` na tych ścieżkach.
-- Moduł podpina się pod `product.update` (`beforeCommit`), razem z każdym innym podpinalnym
-  zapisem statusu katalogu. Wdrożenie, którego własny moduł także podpina się pod `product.update`
+- Moduł podpina się pod `product.update` (`beforeCommit`), jak pod każdy podpinalny zapis
+  statusu katalogu. Wdrożenie, którego własny moduł także podpina się pod `product.update`
   i nie zależy od żadnego z nich, musi zadeklarować kolejność w swoim `divergence.ts`
   (`commandHookOrder: { 'product.update': [...] }`), inaczej platforma odmówi startu z
   `UnorderedCommandHooksError`.

@@ -293,7 +293,7 @@ status, same error code — never as "forbidden", and nothing is written.
 | Product list `GET /api/v1/admin/catalog/products`: page, `total`, status counts | **Narrowed** in the statement that pages; answers `visibility` (shown as a banner) | the list is the disclosure |
 | Select all (`resolve-ids`), `batch-by-id`, a product's variants | **Narrowed** | same products by another route |
 | Admin global search | **Narrowed**; "more results" counts only visible products | same |
-| Every route addressed by a product id — detail, sub-resources, update, archive, restore, duplicate, a hidden variant of a visible product | **Absent** | hidden must look like non-existent |
+| Every route addressed by a product id — detail, sub-resources, update, archive, restore, duplicate, a hidden variant of a visible product; a soft-deleted product the rules hide too | **Absent** | hidden must look like non-existent |
 | Admin product detail and update with `?extensions=<module,…>` (`extensions` in the answer) | **Absent** for a hidden product: `404 PRODUCT_NOT_FOUND` before the parameter is parsed or any loader runs, the same 404 as a missing id, whatever the list. A malformed list (`400 VALIDATION_FAILED`) and, on the update, an `extensions` body key no module claims (`422 COMMAND_EXTENSION_UNCLAIMED`) or a price field (`400 PRICE_SET_IN_PRICE_BOOKS`) are refused only for a product the user sees. For a visible product only `adminReads` loaders on the product host return values, and only for that product's own id | hidden must look like non-existent; a module's values are product data |
 | Saving a visible product with variants the user does not see | those variants are left unchanged | the user never saw them |
 | Bulk update | hidden ids treated as absent; a queued run re-checks each product for its requester when it writes | same |
@@ -344,6 +344,12 @@ accepted:
   rule and the channel: configuration, not product data.
 - **Who handles what.** The overview tells any holder of `product_visibility:read` which roles handle
   quote requests or read the audit log: configuration.
+- **A soft-deleted product the user's rules let through.** The routes that still act on a deleted
+  product (update, duplicate, attribute-set preview, gallery, attachments, packaging units, variant
+  update and delete) do not answer it as missing, so a request they refuse before reading the
+  product — a malformed `?extensions=` list on the update, say — gets that refusal where the detail
+  answers `404`. It tells the user that a deleted product with that id exists, as it tells an
+  unrestricted administrator; never for a product the rules hide.
 
 Connector and CSV-import refusals keep naming the product holding a key: they run without an
 administrator's scope, and the CSV import is refused to restricted users.
@@ -370,7 +376,7 @@ on that channel.
   that parse their own body or query first (content, scoped values, scopes, editor preference, URL
   keys, links): there a `phase: 'pre'` interceptor would receive a hidden product's id. Do not
   register a pre-interceptor on those routes.
-- The module hooks `product.update` (`beforeCommit`), with every other hookable catalog status
-  writer. A deployment whose own module hooks `product.update` too, and depends on neither, must
+- The module hooks `product.update` (`beforeCommit`), like every hookable catalog status
+  write. A deployment whose own module hooks `product.update` too, and depends on neither, must
   declare which runs first in its `divergence.ts` (`commandHookOrder: { 'product.update': [...] }`),
   or the platform refuses to boot with `UnorderedCommandHooksError`.
