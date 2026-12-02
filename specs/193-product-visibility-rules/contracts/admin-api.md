@@ -49,9 +49,11 @@ mapped or fail-closed role holding `audit_logs:read` (FR-086).
 - `GET …/products/:id?extensions=<module,…>` and `PATCH …/products/:id?extensions=…` (master's
   `specs/193-admin-form-extensions/` D-300.1, FR-127): hidden ⇒ `404 PRODUCT_NOT_FOUND` from the
   guard before the parameter is parsed or any `adminReads` loader runs; a visible product's
-  `extensions` holds only its own id's values (FR-088). Follow-up: a malformed list (400) or an
-  unclaimed body `extensions` key (422) is refused for a missing id before its lookup, a hidden id
-  answers 404 — not yet the same answer.
+  `extensions` holds only its own id's values (FR-088). For a restricted caller a hidden id answers
+  the same 404 as a missing id, whatever the list: the guard also answers a missing id on these two
+  routes before the handler, so a malformed list (400), an unclaimed body `extensions` key (422) or
+  a top-level price field (400) is refused only for a product the caller sees
+  (`MISSING_BEFORE_HANDLER` in `hidden-product-guard.ts`).
 - `GET …/bulk-operations`, `GET …/bulk-operations/:id`, `POST …/bulk-operations/:id/undo` (TM-1): a
   restricted caller sees only operations with no hidden product in their selection; undo of one
   touching a hidden product answers not-found.

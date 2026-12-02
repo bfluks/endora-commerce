@@ -105,10 +105,20 @@ interface Sample {
   query?: Record<string, string>;
   /** A body the schema accepts and the handler refuses on its own terms (`422`/`409`). */
   semantic?: unknown;
+  /** Further bodies the schema accepts and the route refuses before its lookup, each compared as its own shape. */
+  refusedBeforeLookup?: Readonly<Record<string, unknown>>;
 }
 const NIL = () => randomUUID();
 const SAMPLES: Readonly<Record<string, Sample>> = {
-  'PATCH /api/v1/admin/catalog/products/:id': { body: { name: 'Renamed by a probe' }, semantic: { status: 'no-such-status' } },
+  'PATCH /api/v1/admin/catalog/products/:id': {
+    body: { name: 'Renamed by a probe' },
+    semantic: { status: 'no-such-status' },
+    // FR-088 — refused for a missing id before its lookup unless the guard answers first.
+    refusedBeforeLookup: {
+      'unclaimed extensions key': { name: 'Renamed by a probe', extensions: { nobody_here: { a: 1 } } },
+      'price field': { name: 'Renamed by a probe', price: 10 },
+    },
+  },
   'GET /api/v1/admin/catalog/products/:id': { query: { channelId: NIL(), languageCode: 'en-US' } },
   'PATCH /api/v1/admin/catalog/products/:id/scopes': { body: { channels: [] } },
   'PUT /api/v1/admin/catalog/products/:id/scoped-values': { body: { scope: {}, version: '0', changes: {} } },
@@ -282,6 +292,9 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
     ];
     if (withBody) shapes.push({ name: 'schema-invalid body', body: [1, 'two'] });
     if (sample.semantic !== undefined) shapes.push({ name: 'semantically invalid body', body: sample.semantic });
+    // FR-088 — a malformed `?extensions=` list, on every route: the detail and the update parse it.
+    shapes.push({ name: 'malformed extensions list', query: { extensions: 'Not-A-Module' }, ...(withBody ? { body: sample.body ?? {} } : {}) });
+    for (const [name, body] of Object.entries(sample.refusedBeforeLookup ?? {})) shapes.push({ name, body });
     if (route.method === 'GET') shapes.push({ name: 'HEAD', method: 'HEAD' });
     return shapes;
   };
@@ -343,8 +356,8 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
    * D-300.1, FR-127), FR-088's row for it: with a well-formed list a hidden product answers as a
    * missing id, and an `adminReads` loader on the product host is never handed its id. A visible
    * product's answer carries the loader's value, so the parameter is live here. A malformed list
-   * and an unclaimed `extensions` body key are not compared: a missing id refuses them (400, 422)
-   * before its lookup, a hidden one answers 404 first (the documented follow-up).
+   * and, on the update, an unclaimed `extensions` body key answer a hidden and a missing id alike
+   * with `404 PRODUCT_NOT_FOUND`; a visible product still refuses them (400, 422).
    */
   it('restricted: `?extensions=` on the detail and the update answers a hidden product as a missing id; no loader sees it', async () => {
     const PROBE = 'visibility_extension_probe';
@@ -390,19 +403,30 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
       expect((visible.json() as { data: { extensions?: unknown } }).data.extensions).toEqual({ [PROBE]: { erpName: `ERP-${fx.visible.id.slice(0, 4)}` } });
       loaded.length = 0;
 
-      const shapes: Array<{ name: string; method: 'GET' | 'PATCH'; body?: unknown }> = [
-        { name: 'detail', method: 'GET' },
-        { name: 'update', method: 'PATCH', body: { name: 'Renamed by a probe' } },
+      const wellFormed = { extensions: `${PROBE},another_module` };
+      const malformed = { extensions: 'Not-A-Module' };
+      const unclaimed = { name: 'Renamed by a probe', extensions: { nobody_here: { a: 1 } } };
+      const shapes: Array<{ name: string; method: 'GET' | 'PATCH'; query: Record<string, string>; body?: unknown; visible: number }> = [
+        { name: 'detail', method: 'GET', query: wellFormed, visible: 200 },
+        { name: 'update', method: 'PATCH', query: wellFormed, body: { name: 'Renamed by a probe' }, visible: 200 },
+        { name: 'detail, malformed list', method: 'GET', query: malformed, visible: 400 },
+        { name: 'update, malformed list', method: 'PATCH', query: malformed, body: { name: 'Renamed by a probe' }, visible: 400 },
+        { name: 'update, unclaimed body key', method: 'PATCH', query: {}, body: unclaimed, visible: 422 },
       ];
       for (const shape of shapes) {
         const route: MountedRoute = { key: `${shape.method} /api/v1/admin/catalog/products/:id`, method: shape.method, path: '/api/v1/admin/catalog/products/:id' };
-        const query = { extensions: `${PROBE},another_module` };
+        const query = shape.query;
         const absentId = randomUUID();
         const hidden = await ask(route, `${PREFIX}products/${fx.hidden.id}`, caller, { query, body: shape.body }, [fx.hidden.id]);
         const absent = await ask(route, `${PREFIX}products/${absentId}`, caller, { query, body: shape.body }, [absentId]);
         expect(hidden, `${shape.name}: hidden vs missing`).toEqual(absent);
         expect(hidden.status, shape.name).toBe(404);
         expect((hidden.body as { error?: { code?: string } }).error?.code, shape.name).toBe('PRODUCT_NOT_FOUND');
+        // A refusal shape is still a refusal for a product the caller sees.
+        if (shape.visible !== 200) {
+          const seen = await ask(route, `${PREFIX}products/${fx.visible.id}`, caller, { query, body: shape.body }, [fx.visible.id]);
+          expect(seen.status, `${shape.name}: visible`).toBe(shape.visible);
+        }
       }
     } finally {
       h.container.register({ schemaExtensionReads: asValue(kernel) });

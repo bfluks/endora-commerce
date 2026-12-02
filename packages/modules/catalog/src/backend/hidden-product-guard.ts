@@ -38,6 +38,12 @@ import {
  * looking it up (a body it parses itself) is `'in-handler'`: the guard abstains and the handler
  * asks {@link CatalogRequestVisibility.assertProductVisible} at its own lookup.
  *
+ * A route that the guard covers but whose handler refuses some requests before its own lookup
+ * (a query or body it checks itself) would answer a missing id with that refusal while the guard
+ * answers a hidden one `404`. Such a route is on {@link MISSING_BEFORE_HANDLER}: for a restricted
+ * caller the guard also answers a product that does not exist, with the same answer, so the
+ * refusal is only ever reached for a product the caller sees.
+ *
  * Hidden-versus-absent is logged at debug only; nothing in the answer tells them apart.
  */
 
@@ -96,6 +102,30 @@ export const HIDDEN_ANSWERS: Readonly<Record<string, HiddenAnswer | 'in-handler'
   // missing product.
   'PUT /api/v1/admin/catalog/products/:id/links/:kind/order': 'in-handler',
 };
+
+/**
+ * Spec 193 FR-088 — guarded routes whose handler refuses a request before it looks the product up,
+ * each with the existence its own lookup asks: the detail reads a live product
+ * (`getProductById`), the update any row (`product.update`'s `run`).
+ *
+ * - `GET …/products/:id`: a malformed `?extensions=` list (`400 VALIDATION_FAILED`).
+ * - `PATCH …/products/:id`: a malformed `?extensions=` list (`400`), a top-level price field
+ *   (`400 PRICE_SET_IN_PRICE_BOOKS`), a content attribute value, and an `extensions` body key no
+ *   module claims (`422 COMMAND_EXTENSION_UNCLAIMED`, refused by the Command Bus before `run`).
+ */
+const MISSING_BEFORE_HANDLER: Readonly<Record<string, 'live' | 'any'>> = {
+  'GET /api/v1/admin/catalog/products/:id': 'live',
+  'PATCH /api/v1/admin/catalog/products/:id': 'any',
+};
+
+/** Whether the product row exists — `live`: and is not deleted. One primary-key lookup. */
+async function productExists(em: EntityManager, productId: string, which: 'live' | 'any'): Promise<boolean> {
+  const rows = await em.execute<Array<{ id: string }>>(
+    `select "id" from "products" where "id" = ?${which === 'live' ? ' and "deleted_at" is null' : ''}`,
+    [productId],
+  );
+  return rows.length > 0;
+}
 
 /** A hidden variant of a visible parent: the variant routes' own not-found (RQ-3 A, TM-6). */
 const HIDDEN_VARIANT_ANSWERS: Readonly<Record<string, HiddenAnswer>> = {
@@ -179,19 +209,23 @@ export function installHiddenProductGuard(
     if (productId === undefined || !isUuidShape(productId)) return;
     const scope = await deps.requestVisibility.scopeOf(request);
     if (!isNarrowed(scope)) return;
-    let hidden: HiddenAnswer | null = null;
+    let refusal: HiddenAnswer | null = null;
     const em = deps.emFactory();
-    if (await hiddenFrom(em, deps.visibility, scope, productId)) hidden = answer;
+    if (await hiddenFrom(em, deps.visibility, scope, productId)) refusal = answer;
     else {
       const variantId = params['variantId'];
       const variantAnswer = HIDDEN_VARIANT_ANSWERS[key];
       if (variantAnswer && variantId !== undefined && isUuidShape(variantId) && (await isVariantHidden(em, deps.visibility, scope, productId, variantId))) {
-        hidden = variantAnswer;
+        refusal = variantAnswer;
       }
     }
-    if (!hidden) return;
-    request.log.debug({ route: key }, 'catalog: admin product hidden by visibility rules');
-    const out = hidden(params);
+    if (!refusal) {
+      const existence = MISSING_BEFORE_HANDLER[key];
+      if (existence === undefined || (await productExists(em, productId, existence))) return;
+      request.log.debug({ route: key }, 'catalog: admin product not found, answered before the handler');
+      refusal = answer;
+    } else request.log.debug({ route: key }, 'catalog: admin product hidden by visibility rules');
+    const out = refusal(params);
     if (out instanceof HttpError) throw out;
     return reply.send(out.body);
   });
