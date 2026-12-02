@@ -660,7 +660,8 @@ export function registerModule(ctx: ModuleContext): void {
     new PriceListOrganizationMergeParticipant({
       emFactory: () => ctx.cradle<PriceListsCradle>().emFactory(),
       commandBus: () => ctx.cradle<PriceListsCradle>().commandBus,
-      bumpPricing: (change) => ctx.cradle<PriceListsCradle>().priceLists.handle.pricingGeneration.bump(change),
+      bumpPricing: (change, bumpOptions) =>
+        ctx.cradle<PriceListsCradle>().priceLists.handle.pricingGeneration.bump(change, bumpOptions),
     }),
   );
 }

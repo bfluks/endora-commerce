@@ -240,12 +240,13 @@ export function priceListsModule(options: PriceListsModuleOptions): {
     options.pricingGenerationPublisher,
     // Feature 160 — the writer marks what its change moved on the price
     // surface after its commit (`contracts/price-surface.md` §4).
-    async (change) => {
+    async (change, bumpOptions) => {
       try {
         await pricingEngine?.priceSurface.markChanged(change);
       } finally {
-        // Spec 193 (R-6) — and announces it, names only, whatever the marking did.
-        await options.announceCataloguePricesChanged?.(change);
+        // Spec 193 (R-6) — and announces it, names only, whatever the marking did — unless
+        // the writer said the bump publishes nothing (an Organization merge step, spec 192 R-13).
+        if (bumpOptions.announceCataloguePrices) await options.announceCataloguePricesChanged?.(change);
       }
     },
   );

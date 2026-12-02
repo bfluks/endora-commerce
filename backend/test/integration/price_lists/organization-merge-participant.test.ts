@@ -50,13 +50,14 @@ describe('price_lists — Organization merge participant', () => {
     const loserOnly = randomUUID();
     // R-17: every committed batch bumps the pricing generation with what it changed.
     const generation = (
-      h as unknown as { container: { cradle: { priceLists: { handle: { pricingGeneration: { bump(change?: unknown): Promise<void> } } } } } }
+      h as unknown as { container: { cradle: { priceLists: { handle: { pricingGeneration: { bump(change?: unknown, ...rest: unknown[]): Promise<void> } } } } } }
     ).container.cradle.priceLists.handle.pricingGeneration;
     const bump = generation.bump;
     const changes: Array<{ kind: string; books?: Array<{ facts: Array<{ bookId: string }> }> }> = [];
-    generation.bump = (change?: unknown) => {
+    // Transparent: the step's bump options reach the generation as the step passed them.
+    generation.bump = (change?: unknown, ...rest: unknown[]) => {
       changes.push(change as (typeof changes)[number]);
-      return bump.call(generation, change);
+      return bump.call(generation, change, ...rest);
     };
     const outcome = await expectComposedOrganizationParticipant(h, {
       moduleId: 'price_lists',
