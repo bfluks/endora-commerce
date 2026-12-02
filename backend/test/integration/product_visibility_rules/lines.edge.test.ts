@@ -187,6 +187,11 @@ describe('order and quote line checks — edge cases (spec 193, QA 3a)', () => {
         const archivedHiddenModify = await modify(fx.restricted.cookies, quote, [...kept, { productId: SEED_PRODUCT_102_ID, quantity: 1, agreedUnitPrice: 1 }]);
         expect(refusedPaths(archivedHiddenModify)).toEqual(['items.2']);
         expect(archivedHiddenModify.raw).not.toContain(SEED_PRODUCT_102_ID);
+        // Order create (security review 3a, WARN 2) and preview answer it alike too.
+        const archivedHiddenOrder = await createOrder(fx.restricted.cookies, [{ productId: SEED_PRODUCT_102_ID, quantity: 1 }]);
+        expect(refusedPaths(archivedHiddenOrder)).toEqual(['items.0']);
+        expect(archivedHiddenOrder.raw).not.toContain(SEED_PRODUCT_102_ID);
+        expect(refusedPaths(await previewOrder(fx.restricted.cookies, [{ productId: SEED_PRODUCT_102_ID, quantity: 1 }]))).toEqual(['items.0']);
 
         // The platform administrator is still told why.
         const adminMissing = await createQuote(ADMIN, [{ productId: ghost(), quantity: 1 }]);

@@ -10,6 +10,7 @@ import {
 import { HttpError } from '@endora-commerce/platform/http';
 import { OrderCreationAdminService } from './order-creation-admin-service.js';
 import type { OrderService } from './order-service.js';
+import type { OrderLineVisibility } from './admin-product-visibility.js';
 
 /**
  * Issue #829 — admin order create refuses a line whose product is archived
@@ -30,7 +31,7 @@ const LIVE = '00000000-0000-4000-8000-000000000101';
 const ARCHIVED = '00000000-0000-4000-8000-000000000102';
 const MISSING = '00000000-0000-4000-8000-0000000001ff';
 
-function build() {
+function build(productVisibility?: OrderLineVisibility) {
   const writes = {
     addItems: vi.fn(async (_actor: unknown, lines: readonly unknown[]) => ({
       cart: { id: 'working-1' },
@@ -66,6 +67,10 @@ function build() {
     } as unknown as CustomerAccountReadPort,
     { listChannelsForEntity: async () => [{ id: CHANNEL_ID, active: true }] },
     { findByIds } as unknown as Pick<CatalogProductReadPort, 'findByIds'>,
+    undefined,
+    undefined,
+    undefined,
+    productVisibility,
   );
   return { svc, writes, findByIds };
 }
@@ -128,6 +133,20 @@ describe('OrderCreationAdminService.create — an archived product (issue #829)'
     await svc.create(null, input([LIVE, MISSING]));
 
     expect(writes.addItems).toHaveBeenCalledOnce();
+  });
+
+  it('spec 193 (FR-088) — a line outside the administrator\'s category is refused before the archived check reads the catalogue', async () => {
+    const hidden = new HttpError(422, 'PRODUCT_NOT_IN_VISIBILITY_CATEGORY' as never, 'refused', [{ path: 'items.1' }]);
+    const assertLinesInCategory = vi.fn(async () => {
+      throw hidden;
+    });
+    const { svc, writes, findByIds } = build({ assertLinesInCategory });
+
+    const err = await refusal(svc.create('00000000-0000-4000-8000-0000000000d1', input([LIVE, ARCHIVED])));
+
+    expect(err).toBe(hidden);
+    expect(findByIds).not.toHaveBeenCalled();
+    expect(writes.createAddress).not.toHaveBeenCalled();
   });
 
   it('control — live products are placed', async () => {

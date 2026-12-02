@@ -197,17 +197,19 @@ export class OrderCreationAdminService {
       paymentMethodId: input.paymentMethodId,
     });
 
+    // Spec 193 (FR-037, FR-088, research R-23 decision 3) — a line outside the administrator's
+    // visibility category is refused with its `items.<i>`, before the custom fields, the inline
+    // addresses and the working basket are written — and before the archived check below, whose
+    // 409 names its products, so an archived product the administrator may not see answers as a
+    // hidden one does (the preview asks in the same place). `adminUserId === null` is the system scope.
+    await assertOrderLinesInCategory(this.productVisibility, adminUserId, orderLineRefs(input.items));
+
     // Issue #829 — an archived product (feature 163, FR-019) is refused with
     // its own reason, before anything is written. See `assertNoArchivedProducts`.
     await assertNoArchivedProducts(
       this.catalogProductRead,
       input.items.map((it) => it.productId),
     );
-
-    // Spec 193 (FR-037, research R-23 decision 3) — a line outside the administrator's
-    // visibility category is refused with its `items.<i>`, before the custom fields, the inline
-    // addresses and the working basket are written. `adminUserId === null` is the system scope.
-    await assertOrderLinesInCategory(this.productVisibility, adminUserId, orderLineRefs(input.items));
 
     // Feature 175 (FR-017, FR-021) — the order's custom-field values, refused
     // here, before the working basket and the inline addresses are written, so
