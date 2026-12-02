@@ -51,6 +51,9 @@ wszystkie produkty — a platforma działa tak, jakby modułu nie zainstalowano:
 - żaden zapis przynależności do kanału sprzedaży nie jest odrzucany ani pomijany i żadna reguła nie
   jest obliczana;
 - przynależność do kanałów zostaje taka, jaką reguły ostatnio ustawiły;
+- żaden wiersz zamówienia ani zapytania ofertowego nie jest sprawdzany względem kategorii: zapisane
+  reguły nie są egzekwowane w zamówieniach ani zapytaniach ofertowych (sprawdzenie wierszy działa
+  bez modułu w trybie `degrades-without`);
 - ekrany konfiguracji i API `/api/v1/admin/product-visibility` nie istnieją.
 
 Cała konfiguracja zostaje zachowana. Ponowne włączenie przywraca ją bez zmian, a moduł sprawdza
@@ -268,6 +271,11 @@ Przez maksymalnie 60 s po zmianie ceny (150 s po zmianie ogólnokatalogowej) lis
 i wyszukiwanie w panelu mogą więc nadal pokazywać produkt, który stracił kwalifikującą cenę, albo
 jeszcze nie pokazywać takiego, który ją zyskał. Podczas przeliczania cen katalogowych ekran
 konfiguracji mówi „Aktualizacja cen katalogowych — przez kilka minut wyniki mogą być niepełne”.
+
+Sprawdzenie wierszy zamówień i zapytań ofertowych odczytuje kategorię użytkownika poza blokadą
+wiersza zapytania ofertowego: zmiana kategorii, przypisania lub ceny wykonana w tej samej chwili co
+edycja oferty może zadziałać dopiero od następnej edycji. Ten wyścig trwający ułamek sekundy jest
+akceptowany.
 
 W sklepie produkt dołączający do kanału z regułą lub go opuszczający jest widoczny od następnego
 żądania na listach produktów i stronach kategorii odczytywanych z bazy danych oraz na stronie

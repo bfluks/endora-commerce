@@ -47,6 +47,8 @@ lifecycle log.
 - no admin read is narrowed and no catalog write answers a product as absent;
 - no sales-channel membership write is refused or skipped, and no rule is evaluated;
 - channel memberships stay as the rules last left them;
+- no order or quote request line is checked against a category: the stored rules are not enforced
+  on orders or quote requests (the line check degrades without the module, `degrades-without`);
 - the configuration screens and the `/api/v1/admin/product-visibility` API are absent.
 
 The whole configuration is kept. Switching the module on again restores it unchanged, and the
@@ -261,6 +263,10 @@ So for up to 60 s after a price change (150 s after a catalogue-wide one) the ad
 and search may still show a product that lost its qualifying price, or not yet show one that gained
 it. While catalogue prices are being rebuilt, the configuration screen says "Updating catalogue
 prices — results may be incomplete for a few minutes".
+
+The order and quote request line check reads the user's category outside the quote request's row
+lock: a category, mapping or price change made in the same instant as a quote edit may apply only
+from the next edit. This sub-second race is accepted.
 
 On the storefront, a product joining or leaving a governed channel shows from the next request in
 the product listings and category pages read from the database, and on the product page: each such
