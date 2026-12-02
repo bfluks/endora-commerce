@@ -47,10 +47,11 @@ second resolver), and the **website-rule** evaluation that writes storefront cha
   catalog bulk update). Only the governor's own token writes a governed channel (R-10).
 - **Order/quote line refusals and the "no fixed price" marker** (FR-037, FR-039 – FR-043, RQ-2 C)
   and the **sales-team purchase paths for rule-excluded products** (FR-090, FR-091, OQ-B B + Q3)
-  are separate phases (9a, 9b) **gated on spec 192 merging to `master`**.
+  are separate phases (9a, 9b); the gate on spec 192 is released (192, PR #2009, merged 2026-11-30; see the
+  *192 impact* notes in tasks.md, Phase 9a).
 
-All owner questions are answered (§ *Owner answers*); the only undecided point is releasing the
-order checks before spec 192 merges, and the gate stands.
+All owner questions are answered (§ *Owner answers*). The earlier question of releasing the order checks
+before spec 192 merged is moot: 192 merged on 2026-11-30 and the gate is released.
 
 ## Technical Context
 
@@ -177,7 +178,7 @@ packages/modules/search/src/backend/workers/search-index-sync-worker.ts   # NEW
 packages/modules/search/src/backend/index.ts   packages/modules/search/package.json (peers)
 packages/contracts/src/search.ts               # search.index.products_synced
 packages/modules/catalog/src/backend/{index.ts,services/product-page-revalidation.ts}
-# gated on spec 192:
+# Phase 9a/9b (spec 192 merged 2026-11-30; gate released):
 packages/modules/orders/src/backend/{routes.ts,services/order-clone-to-quote-service.ts}
 packages/modules/quote_requests/src/backend/services/rfq-admin-service.ts
 packages/admin-kit/src/components/{product-picker,product-browser}/…
@@ -234,17 +235,13 @@ every other change is a seam in the owner of the surface it narrows.
 ## Sequencing and spec 192
 
 - Phases 1 – 8 (catalog/price/role/rule side and its admin UI) start now.
-- **Phases 9a and 9b are gated**: `quote_requests` line refusals, the admin-kit product browser / picker
-  variant narrowing and marker, and the `orders` create / preview / reorder / clone-to-quote checks
-  start only after spec 192 (issue #1901) has merged to `master` (coordinator instruction).
-  Deviation recorded: the spec says FR-037 could start at once, and spec 192's branch at
-  `53db5236f` touches no file under `packages/modules/orders/` or `packages/admin-kit/`; the
-  coordinator may lift the gate for T080 – T081 (orders only) without re-planning. Clone-to-quote
-  stays gated (it reaches `RfqAdminService.createOnBehalf`, which 192 rewrites). The owner has not
-  decided the early release, so the gate stands. **Phase 9b shares the gate**: quote → cart conversion
-  is in `carts/backend/services/cart-conversion-service.ts`, which 192 changes; admin order create /
-  preview / reorder (FR-091) do not touch 192's files and could be released together with T080 – T081
-  if the owner releases those.
+- **Phases 9a and 9b were gated on spec 192** (issue #1901): `quote_requests` line refusals, the admin-kit
+  product browser / picker variant narrowing and marker, and the `orders` create / preview / reorder /
+  clone-to-quote checks. **Gate released:** spec 192 (PR #2009) merged to `master` on 2026-11-30 and this branch
+  merged it (`master` `ba325b30f`). The re-measurement and what 192 changed for 9a/9b (new `quote_request.share`
+  write, unpriced operator lines and `QUOTE_INCOMPLETE`, shared-only cart conversion, moved line numbers) are in
+  the *Gate met* note at the head of Phase 9a in tasks.md. The earlier early-release deviation for T080 – T081
+  is moot. Phase 9b needs the 192 re-measurement of `cart-conversion-service.ts` (done in that note).
 - Before Phase 9a/9b: rebase, re-measure `cart-conversion-service.ts`, re-measure every cited line in `rfq-admin-service.ts`,
   `RfqCreatePage.tsx`, `RfqDetail.tsx`, `ProductPicker.tsx`, `product-browser-api.ts`.
 
@@ -297,7 +294,7 @@ No owner question is open: Phases 1 – 10 (H2 answered 2026-11-25) and Phase 11
 | Analyze round (spec `7297a69c7`): FR-079 rules only narrow; FR-031 aggregates; FR-033 bulk operations; FR-036 `no-store` in every module state; FR-043 pinned texts; FR-086 only the `audit_logs:read` warning | recorded in spec | FR-079: T037, T055; FR-031: T037, T039, T047; FR-033: T036, T042; FR-036: T037, T039; FR-043: T085 – T087; FR-086: T021 |
 | N1 stored channel status for rule-excluded products (FR-090, FR-091) | the currently stored channel status always counts, whenever it was written; per-language never | ports §2, R-18; T089, T091 |
 | FR-093 writers and read (round 2) | every writer stores pending values; unrestricted admins read them | R-11; T070 |
-| Release of order checks before spec 192 | **not decided** — the gate stands | § *Sequencing* |
+| Release of order checks before spec 192 | **moot** — 192 merged 2026-11-30, gate released | § *Sequencing*; tasks.md Phase 9a |
 
 ### Owner answers — Phase 11 (R-22; answered 2026-11-30, recorded in spec.md *Session 2026-11-30*)
 

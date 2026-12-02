@@ -279,9 +279,9 @@ recorded here in generic terms.
   even while the product is not on that channel only because the rule has not admitted it yet, so
   on admission it already has its correct per-language state; the first channel-scoped status write
   on that channel after admission does not count as a reactivation (OQ-F). → FR-093.
-- **Release of the order checks before spec 192** — not decided by the owner. The plan's gate
-  stands (the order create / preview / reorder checks start after spec 192 merges); releasing them
-  earlier remains an option for the owner (see *Dependencies and sequencing*).
+- **Release of the order checks before spec 192** — superseded: spec 192 (PR #2009) merged to `master` on
+  2026-11-30 and the gate is released. What 192 changed for these phases is in the *Gate met* note at the head
+  of Phase 9a in tasks.md.
 - **Q-1** — Is the first channel-scoped status write after admission exempt even when it really
   changes inactive → active? → **A**: yes. The rule has already admitted the product, so it shows on
   the channel at once; every other channel-scoped move to active follows the ordinary reactivation
@@ -1214,11 +1214,10 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   translation, OpenAPI and migration changes may conflict with it. Everything else (FR-001 – FR-039, FR-050 – FR-093) can
   start at once, except where the plan gates it: the plan gates the admin order create / preview /
   reorder / clone-to-quote checks (FR-037, FR-039) on spec 192 too (plan Phase 9a). FR-037 is a
-  server check in the orders module and does not depend on spec 192's screens, so releasing those
-  order checks before spec 192 merges is an option the owner has **not** decided (2026-11-25);
-  until the owner decides, the plan's gate stands. The plan has decided that FR-090 and FR-091 (plan
-  Phase 9b) share the gate, because the quote → cart conversion is in a file spec 192 changes; the
-  admin order paths of FR-091 could be released together with FR-037 if the owner releases those.
+  server check in the orders module and does not depend on spec 192's screens. Spec 192 (PR #2009)
+  merged to `master` on 2026-11-30, so the gate is released and the question of an early release is moot;
+  the plan's Phase 9b shared the gate because the quote → cart conversion is in a file spec 192 changes.
+  What 192 changed for these phases is in the *Gate met* note at the head of Phase 9a in tasks.md.
   FR-040 is satisfied by FR-030 alone if 192 leaves the browser reading the same endpoint. FR-039's admin clone-to-quote lives in the
   orders module (`orders/backend/services/order-clone-to-quote-service.ts`, route
   `POST /api/v1/admin/orders/:id/clone-to-quote`); whether its refusal shares the quote-request

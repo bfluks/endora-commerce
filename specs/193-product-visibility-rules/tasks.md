@@ -42,7 +42,7 @@ Abbreviations: `PVR/` = `packages/modules/product_visibility_rules/src/`, `CAT/`
   (2026-11-30, spec.md *Session 2026-11-30*): Q-S1 accepted (FR-061 sentence), Q-S2 **yes** (queue
   every per-product index update — T108 – T111 keep the `product.*`, category and `reindexProducts`
   rows), Q-S3 accepted, Q-S4 accepted and documented in T115. Spec 192 merged to `master` on
-  2026-12-01 (PR #2009), so the gate on Phases 9a / 9b is met; see Phase 9a's gate note for what
+  2026-11-30 (PR #2009), so the gate on Phases 9a / 9b is met; see Phase 9a's gate note for what
   192 changed.
 - Threat model: `threat-model.md` (TM-1 – TM-16); mapping at the end of this file.
 
@@ -794,13 +794,13 @@ landed red test first.
 `product-owner` accepts US1 (except its gated scenarios US1-9, US1-13, US1-14, US1-20), US2 and US4
 (except its gated scenarios US4-10, US4-12 and US4-13 — N4, R1; accepted at checkpoint 3), plus FR-074 and FR-076,
 against quickstart.md (M5). Release before checkpoint 3 ships no gated behaviour: Phases 9a/9b do
-not start until spec 192 merges (it merged on 2026-12-01, PR #2009).
+not start until spec 192 merges (it merged on 2026-11-30, PR #2009).
 
 ---
 
 ## Phase 9a — GATED: lines, picker, marker (US3, FR-037, FR-039 – FR-043, RQ-2 C; TM-15)
 
-**Gate met (2026-12-01)**: spec 192 (issue #1901, PR #2009) merged to `master`, and this branch
+**Gate met**: spec 192 (issue #1901, PR #2009) merged to `master` on 2026-11-30, and this branch (2026-12-01)
 merged `master` `ba325b30f` in `f0ea8f33a`. Re-measured against that merge (T080 – T093a still to
 build; update a path below if building moves it again):
 
