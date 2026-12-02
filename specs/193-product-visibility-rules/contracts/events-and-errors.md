@@ -3,7 +3,10 @@
 ## 1. Event `price_lists.catalogue_prices_changed` (new, owner `price_lists`)
 
 Emitted once per pricing-generation bump by the **writing** process, after commit, from
-`PricingGeneration`'s `afterBump` (best effort, like the bump itself). Names only
+`PricingGeneration`'s `afterBump` (best effort, like the bump itself), **except** a bump made with
+`announceCataloguePrices: false`: the Organization merge participant's step (spec 192 R-13: a merge
+step publishes no event; it changes only price-book audiences and display-mode overrides, which
+cannot move a catalogue price) neither emits nor moves `changeWatermark()` (commit fb8287a218). Names only
 (`specs/conventions/audit-state.md` list 1 — no amounts).
 
 ```ts

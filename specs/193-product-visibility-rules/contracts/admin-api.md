@@ -117,4 +117,6 @@ These accept a product absent from the channel only because of its website rule 
 - admin order create, preview and clone-to-quote.
 
 Admin reorder has no channel filter today and stays so. Every other out-of-channel case answers as
-today, including `POST /cart/from-quote-request/:id` pending research R-24 9b-C3.
+today, including `POST /cart/from-quote-request/:id` (9b-C3, resolved 2026-12-02: not an accepted-quote
+conversion) and the customer's checkout of an operator-reordered cart (9b-C2). The publication window and
+the audience still apply to an allowed line (9b-C1).

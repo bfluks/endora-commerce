@@ -221,7 +221,7 @@ packages/modules/orders/src/admin/pages/OrderCreatePage.tsx   # refusal names li
 packages/contracts/src/{product-scopes,carts,quote-requests}.ts
 packages/modules/catalog/src/backend/services/{product-availability.service,product-availability.sql}.ts
 packages/modules/product_visibility_rules/src/backend/{index.ts,services/product-rule-governance.ts}
-packages/modules/carts/src/backend/services/{cart-service,cart-availability,cart-minimums,cart-approval-service}.ts   # cart-conversion-service unchanged (9b-C3 default)
+packages/modules/carts/src/backend/services/{cart-service,cart-availability,cart-minimums,cart-approval-service}.ts   # cart-conversion-service unchanged (9b-C3 resolved)
 packages/modules/orders/src/backend/{routes.ts,services/{order-service,placement-minimums,order-creation-admin-service}.ts}
 packages/modules/quote_requests/src/backend/services/rfq-service.ts
 ```
@@ -346,12 +346,14 @@ Admin reorder and the quote basket seeding (`seedBasketFromApproved`) have no ch
 so they need no change; their cases are tests. T091 composes the stored-channel-status reader into
 `ProductRuleGovernance`, which until then fails closed.
 
-**Open for the owner before 9b is built** (research R-24; 9a is not affected):
-- **9b-C1**: confirm that window and audience still apply to a rule-excluded line.
-- **9b-C2**: whether a customer's checkout of an operator-**reordered** cart keeps a rule-excluded
-  line. The default is no, as today.
-- **9b-C3**: whether the buyer's `POST /cart/from-quote-request/:id` (any shared quote, list prices,
-  no agreement) counts as converting an accepted quote. The default is no, as today.
+**Owner answers for 9b — all resolved 2026-12-02** (research R-24; spec.md *Session 2026-12-02*):
+- **9b-C1** — resolved: the window and the audience still apply to a rule-excluded line; only the
+  website rule is bypassed.
+- **9b-C2** — resolved: a customer's checkout of an operator-**reordered** cart does not keep a
+  rule-excluded line, as today. The exception is the accepted-quote conversion only.
+- **9b-C3** — resolved: the buyer's `POST /cart/from-quote-request/:id` is not an accepted-quote
+  conversion, as today. The accepted-quote conversion is `seedBasketFromApproved`.
+The tasks were written to these answers, so no task changes.
 
 ### Test strategy
 
@@ -368,7 +370,7 @@ so they need no change; their cases are tests. T091 composes the stored-channel-
 | --- | --- | --- | --- |
 | **9a-1 Line checks (backend)** | T080a, T080, T083, T081, T081a, T082, T084, T088 | checkpoint 3a: code-reviewer, security-engineer (TM-15 details, system scope for `null` actor), qa-engineer | the commercial guard; no UI |
 | **9a-2 Marker and refusal on screens** | T085, T085a, T085b, T086, T087, T087a, T087b | checkpoint 3b: + designer | UI plus two additive read fields; depends on 9a-1's port shell |
-| **9b Sales-team allowance** (after 9b-C1 – C3 are answered at analyze) | T089, T090, T091, T091a, T092, T093, T093c, T093a, T093b | checkpoint 3c: security-engineer (no buyer path admits; quote origin vouched), qa | touches `orders/backend/routes.ts` and the services 9a-1 edits, so it is **not** a parallel stream to 9a-1. It may run beside 9a-2, which owns no file of 9b, only in a separate checkout and after 9a-1 has merged into the branch |
+| **9b Sales-team allowance** (9b-C1 – C3 answered 2026-12-02) | T089, T090, T091, T091a, T092, T093, T093c, T093a, T093b | checkpoint 3c: security-engineer (no buyer path admits; quote origin vouched), qa | touches `orders/backend/routes.ts` and the services 9a-1 edits, so it is **not** a parallel stream to 9a-1. It may run beside 9a-2, which owns no file of 9b, only in a separate checkout and after 9a-1 has merged into the branch |
 
 ## Sequencing and spec 192
 

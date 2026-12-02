@@ -4,7 +4,7 @@
 **Created**: 2026-11-24
 **Status**: Draft — owner decisions of 2026-11-24 recorded under *Owner decisions*; all
 clarifications answered under *Clarifications* (OQ-9 left to the architect); clarify exhausted;
-plan and tasks done; analyze clean (round 3, 2026-11-25; Phase 11 re-analysed 2026-11-30); build waits for owner go
+plan and tasks done; analyze clean (round 3, 2026-11-25; Phase 11 re-analysed 2026-11-30; Phases 9a / 9b re-analysed in round 5, 2026-12-02, with the owner answers Q1 – Q4 and 9b-C1 – C3); build waits for owner go
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
 website rule), with the owner decisions of 2026-11-24.
 **Depends on**: `specs/192-quote-request-draft-share/` (issue #1901) for the quote-request and
@@ -386,6 +386,20 @@ recorded here in generic terms.
   variant) → **treated as a new line for the check**: the new variant must pass the FR-041 category
   check like an added line; the line's price and quantity are unaffected; consistent with FR-005.
   → FR-041, FR-042.
+- **9b-C1** — What does "as if the product were on that channel" (FR-090) keep? → **Only the website
+  rule is bypassed.** The publication window and the audience restrictions STILL apply to a
+  rule-excluded line: a line outside its window, or restricted to another audience, is absent for
+  another reason and is dropped or refused as today. → FR-090, FR-091.
+- **9b-C2** — Does a customer's own checkout of a cart that an operator reordered keep a
+  rule-excluded line? → **No, as today.** The exception covers only the accepted-quote conversion
+  (Q3). Admin reorder seeds the line (it has no channel filter today); the customer's later
+  checkout refuses it as an out-of-channel product, because the line has no vouched quote origin.
+  → FR-090, FR-091.
+- **9b-C3** — Is the buyer's `POST /cart/from-quote-request/:id` an accepted-quote conversion? →
+  **No, as today**: it copies a quote's products into the cart at list prices with no agreement and
+  drops rule-excluded lines. The accepted-quote conversion is the one that seeds the cart from the
+  approved quote (`seedBasketFromApproved`): the buyer's convert-to-order and the admin
+  prepare-customer-basket. → FR-090.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -704,7 +718,7 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   because of the rebuild (Q-2).
 - **Rule-excluded product bought through the sales team**: the storefront never lists it, but an
   accepted quote converts and checks out with it, and an administrator can order, preview, reorder
-  or clone it into a quote on that channel (OQ-B, Q-3, FR-090, FR-091); a product absent for any
+  or clone it into a quote on that channel (OQ-B, Q-3, FR-090, FR-091; the customer's own checkout of a reordered cart still refuses it, 9b-C2); a product absent for any
   other reason is handled as today.
 - **Channel-level re-enable on a governed channel**: the channel status moving to active on that
   channel removes the membership at once; the rule re-admits the product within 5 minutes (OQ-F).
@@ -1077,7 +1091,8 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   absent from the request's channel **only** because that channel's website rule excludes it MUST be
   kept, as if the product were on that channel; a line absent for any other reason (inactive,
   archived, deleted, inactive on that channel by its **channel status**, or not a member of an
-  ungoverned channel) MUST be dropped as today. Per-language statuses on that channel MUST NOT make
+  ungoverned channel, **outside its publication window, or restricted to another audience**) MUST be
+  dropped as today: only the website rule is bypassed (9b-C1). Per-language statuses on that channel MUST NOT make
   a line "absent for another reason" (H2); the channel status MUST, whenever it was stored (N1,
   FR-093). Checking out such a cart MUST keep the line through
   order placement: no step from conversion to the placed order MAY drop or refuse it for the same
@@ -1085,11 +1100,19 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   type-ahead and product URL still do not show the product (FR-051). With the feature off (FR-073)
   or after the rule is detached (FR-058), the channel is not governed and conversion behaves as
   today (OQ-B).
+  "Converting an accepted quote into a cart" means the paths that seed the cart from the approved
+  quote: the buyer's convert-to-order and the administrator's prepare-customer-basket (9b-C3). The
+  buyer's `POST /cart/from-quote-request/:id` is not one of them and drops rule-excluded lines as
+  today; a customer's checkout of a cart an operator reordered does not keep such a line either
+  (9b-C2).
 - **FR-091**: Admin order create, admin order preview, admin reorder and admin clone-to-quote MUST
   accept a line whose product (or variant) is absent from the order's channel only because that
   channel's website rule excludes it, and keep refusing a product absent for any other reason as
   today (OQ-B, Q-3 a). As in FR-090, only the channel status — not a per-language status — decides
-  whether the product is inactive on the channel (H2). The visibility-category check of FR-037
+  whether the product is inactive on the channel (H2). The publication window and the audience
+  still apply to the accepted line (9b-C1). Admin reorder seeds such a line into the customer's
+  cart, but the customer's own later checkout of that cart refuses it as today (9b-C2). The
+  visibility-category check of FR-037
   and FR-039 still applies to restricted users. With the feature off (FR-073) or after a rule is
   detached (FR-058), that channel is not governed and today's channel check applies unchanged.
 - **FR-092**: A product's **channel status** moving to active on a governed channel MUST count as a
@@ -1286,6 +1309,6 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   products export and import (FR-080 – FR-085).
 - The storefront (buyer) reorder and clone-to-quote paths: governed by today's storefront rules and
   the website rule, not by visibility categories. The one buyer-side exception is converting an
-  accepted quote into a cart, which keeps rule-excluded lines (FR-090, OQ-B).
+  accepted quote into a cart (not the buyer's from-quote-request copy, 9b-C3), which keeps rule-excluded lines (FR-090, OQ-B).
 - Visibility of quotes, orders or organizations per role (the existing sales-rep scoping is
   unchanged).

@@ -118,7 +118,9 @@ migration up/down on a fresh test DB (`backend-test-suite.md` § *Which backend 
   JSDoc per composition item 2/8.
 - [x] T014 Failing test then implementation: `price_lists.catalogue_prices_changed` emitted once
   per bump by the writer from `PL/backend/services/pricing-generation.ts` `afterBump` path, payload
-  mapped from `SurfaceChange` (none → not emitted); status-sweep flip emits
+  mapped from `SurfaceChange` (none → not emitted); status-sweep flip emits; **exception** (commit
+  fb8287a218): a bump with `announceCataloguePrices: false` (the Organization merge participant's
+  step; spec 192 R-13) emits nothing and does not move the watermark
   (`BT/integration/price_lists/catalogue-prices-changed-event.test.ts`).
 - [x] T015 [P] Pricing set in the same change (pricing.md): `specs/pricing/current-model.md`
   (consumer + entry point), `worked-examples.md` vectors for the three OQ-1 cases and their test under
@@ -877,7 +879,7 @@ What 192 changed, and where this phase meets it:
     once, before the flags refresh (live check, OQ-A).
   - **FR-087**: one case submitted with a CRM opportunity hand-off body (R-19).
   - **C1**: the clone-to-quote case is T082's failing test.
-  - *Acceptance*: FR-037, FR-039, US1-9, US1-13, US1-20, RQ-2 C, TM-15.
+  - *Acceptance*: FR-037, FR-039, US1-9, US1-13, US1-14 (no marker on order create; screen half in T086), US1-20, RQ-2 C, TM-15.
 - [ ] T083 [P] **Failing integration test** `BT/integration/quote_requests/visibility-lines.test.ts`,
   through both the admin route and `quoteRequestCommandPort`.
   - **Create**: a hidden line is refused with `items.<i>`. Nothing is created and **no business id is
@@ -963,7 +965,8 @@ What 192 changed, and where this phase meets it:
 author's.
 - **Security**: TM-15 details shape; a `null` actor is the system scope and never "unrestricted";
   refusal before numbering and writes; no hook added.
-- `product-owner` accepts FR-037, FR-039, FR-041, FR-042, US3-1, US3-2 and US3-5 (backend).
+- `product-owner` accepts FR-037, FR-039, FR-041, FR-042, US1-9, US1-13, US1-14 (backend half), US1-20,
+  US3-1, US3-2 and US3-5 (backend), and the Session 2026-12-02 answers Q1, Q2 and Q4 as built (T083, T084).
 
 ### Phase 9a-2 — marker and refusal on screens (block 2 of 3; after 9a-1)
 
@@ -1058,6 +1061,8 @@ text fit.
   variant), because no quote screen has a variant chooser.
 - FR-043.
 - US3-3 and US3-4.
+- US1-14 (screen half: no marker on order create) and the refusal as the operator sees it (T087a).
+- Q3 (hide once priced) as built (T086, T087).
 
 ## Phase 9b — sales-team purchase paths for rule-excluded products (block 3 of 3; FR-090, FR-091, OQ-B B, Q3, N1, H2 A)
 
@@ -1074,14 +1079,13 @@ Design: research R-24, contracts/ports.md §2 and §6.
 - **Owner N1**: the stored channel status counts whenever it was written; no stored value is not
   inactive.
 - **Not parallel to 9a-1**: this block edits `orders/backend/routes.ts` and services that 9a-1 edits.
-- **Do not start 9b before product-owner analyze has closed 9b-C1 – C3** (research R-24):
+- **9b-C1 – C3 resolved by the owner on 2026-12-02** (research R-24; spec.md *Session 2026-12-02*);
+  the owner confirmed all three defaults:
   - **C1**: window and audience still apply to a rule-excluded line;
-  - **C2**: the checkout of an operator-reordered cart keeps such a line? The default is no, as
-    today;
-  - **C3**: `POST /cart/from-quote-request/:id` is not an accepted-quote conversion. The default is
-    today's behaviour.
+  - **C2**: the checkout of an operator-reordered cart does not keep such a line, as today;
+  - **C3**: `POST /cart/from-quote-request/:id` is not an accepted-quote conversion, as today.
 
-  The tasks below are written to the defaults. An answer that differs changes T089, T090 and T092.
+  The tasks below are written to these answers (T089, T090, T092).
 - **Shared quotes only**: every customer action on an unshared quote answers as for a missing quote
   (192 FR-004; e.g. `cart-conversion-service.ts:226`); the accepted-quote conversion needs an approved,
   hence shared, quote. Every 9b test shares the quote first (`BT/helpers/quote-request-share.ts`).
@@ -1091,7 +1095,7 @@ Design: research R-24, contracts/ports.md §2 and §6.
   **only** because of the website rule.
   - **Kept** on every accepted-quote conversion path: the buyer's convert-to-order and the admin
     `prepare-customer-basket` (`rfq-service.ts:1212` → `seedBasketFromApproved` `:1238`).
-  - **9b-C3 default**: the buyer's `POST /cart/from-quote-request/:id` (`cart-conversion-service.ts:203`)
+  - **9b-C3 (resolved)**: the buyer's `POST /cart/from-quote-request/:id` (`cart-conversion-service.ts:203`)
     drops the line as `not_purchasable`, as today.
   - **Kept downstream**: in the cart view and the approval, and through checkout and order placement.
   - **Dropped or refused as today**, a line absent for any other reason: inactive, archived,
@@ -1112,22 +1116,23 @@ Design: research R-24, contracts/ports.md §2 and §6.
     channel language, with FR-093 pending cells, is kept through conversion, checkout and placement.
   - **Regression**: `BT/integration/carts/cart-read-equals-placement.test.ts` and
     `BT/contract/carts/cart-conversions.contract.test.ts` stay green.
-  - *Acceptance*: FR-090, US4-10, US4-12, US4-13, N1, H2 A, FR-051, FR-073.
+  - *Acceptance*: FR-090, US4-10, US4-12, US4-13, N1, H2 A, FR-051, FR-073, 9b-C1, 9b-C3.
 - [ ] T090 [P] **Failing integration test** `BT/integration/orders/admin-order-rule-excluded.test.ts`.
   - **Accepted** (Q3): admin order create (working basket and placement), preview and clone-to-quote
     accept a rule-excluded product.
   - **Admin reorder** seeds it: today it has no channel filter and its re-pricing reads no
-    membership (`cart-service.ts:1493`), and the test pins that. **9b-C2 default**: the customer's
+    membership (`cart-service.ts:1493`), and the test pins that. **9b-C2 (resolved)**: the customer's
     later checkout of that cart refuses the line as today. The test pins this so an answer changes it
     visibly.
-  - **Still refused**: other out-of-channel products.
+  - **Still refused**: other out-of-channel products, **and (9b-C1) a rule-excluded product outside
+    its publication window or restricted to another audience**, on create, preview and clone-to-quote.
   - **Restricted users**: T080's category check still applies first (FR-091, FR-037, FR-039).
   - **Module off** ⇒ today.
   - **H2 A / US4-12**: the same product inactive in every channel language passes create, preview
     and clone-to-quote.
   - **R4 / US4-13**: a rule-excluded product whose stored channel status is inactive is refused on
     create, preview and clone-to-quote with today's out-of-channel answer.
-  - *Acceptance*: FR-091, Q3, US4-12, US4-13.
+  - *Acceptance*: FR-091, Q3, 9b-C1, 9b-C2, US4-12, US4-13.
 - [ ] T091 PVR: compose `ProductRuleGovernanceDeps.channelStatuses`
   (`PVR/backend/services/product-rule-governance.ts`) in `PVR/backend/index.ts` from
   `catalogProductReadPort.listChannelStatuses`. Until then the method fails closed.
@@ -1154,7 +1159,7 @@ Design: research R-24, contracts/ports.md §2 and §6.
   - **`addItems`** (`CON/carts.ts:1195`, `cart-service.ts:607`) gains the option
     `admitRuleExcluded`. It reaches every availability read inside the batch: `#resolveLine` (`:1057`)
     and the minimums judgement (`cart-minimums.ts:395`). Only admin order create (T093) sets it.
-    `cart-conversion-service.ts` is **not** changed (9b-C3 default).
+    `cart-conversion-service.ts` is **not** changed (9b-C3 resolved).
   - **Reads and approval**: `cart-availability.ts` `availableRecords`, `cart-minimums.ts:395` and
     `cart-approval-service.ts:215` admit the products of lines carrying `quoteRequestId`. Its only
     writer is `replaceItemsForCustomer` with `sourceQuoteRequestId`, `cart-read-port.ts:105`.
@@ -1545,13 +1550,18 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | FR-080 – FR-082 | T045, T046, T048 (assistant-tools test, 5b), T051 (SC-009 sweep), T065 (sales_channels details) |
 | FR-083 – FR-085 | T051 – T054 |
 | FR-086 – FR-088 | T017, T021, T094 (docs) |
-| FR-090, FR-091 | T089 (incl. N1 setup, US4-12, US4-13, audience / window still refused), T090, T091, T091a, T092, T093, T093c (9b-C1 – C3 at analyze) |
+| FR-090, FR-091 | T089 (incl. N1 setup, US4-12, US4-13, audience / window still refused), T090, T091, T091a, T092, T093, T093c (9b-C1 – C3, resolved 2026-12-02) |
 | FR-087 (CRM opportunity paths) | T080, T083 (one case each; R-19 verified no separate path) |
 | FR-092, FR-093 | T049 (hookable inventory test), T068 (incl. H2 A: a per-language status write never reactivates), T070 |
 | SC-001 – SC-007 | T026, T037, T056, T059, T068, T035/T098, T099 (SC-006 timing) |
 | FR-061 / SC-005 search index (R-22; Q-S1 sentence: evicted product never shown after commit) | T104 – T106 (T106: evicted product hidden before the pass), T110, T112 (catch-up invalidation), T114, T117 (commit and catch-up measured) |
 | Q-S2 (queue every per-product update) | T105, T108 – T111 (T106 `product update` case) |
 | Q-S4 (Redis-loss note for operators) | T115 |
+| Session 2026-12-02 Q1, Q2, Q4 | T083 (a) – (e), T084 unit cases |
+| Session 2026-12-02 Q3 | T085, T086, T087 |
+| Session 2026-12-02 9b-C1 | T089, T090, T091a |
+| Session 2026-12-02 9b-C2 | T090 |
+| Session 2026-12-02 9b-C3 | T089 |
 | SC-008 | T035 (asserted at 50 000 products), T026, T032 |
 | SC-009 | T051 (`sc-009-surfaces.test.ts`) |
 
