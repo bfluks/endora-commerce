@@ -670,6 +670,11 @@ export class BookPricing {
    * them, and the caller applies them at read time). A designated book that does not
    * exist, is of another currency or is not a regular book contributes nothing.
    * Uncached and reads no display mode, like every fixed-profile resolution.
+   *
+   * Keep it blind to audience and membership: the Organization merge step bumps without
+   * announcing a catalogue price change because an audience moves no catalogue price
+   * (`merge/organization-merge-participant.ts`, `announceCataloguePrices: false`); a
+   * reference that read the audience would leave the visibility flags stale after a merge.
    */
   async catalogueReference(input: {
     currencyCode: string;
