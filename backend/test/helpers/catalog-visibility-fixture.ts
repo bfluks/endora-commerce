@@ -111,6 +111,32 @@ export async function setupCatalogVisibilityFixture(h: BackendServerHandle): Pro
 }
 
 /**
+ * Spec 193 FR-088 — a product the rules hide (no price anywhere), soft-deleted as
+ * `DELETE …/products/:id` does: a configurable product and its one variant, `deleted_at` set on
+ * both. Several handlers act on a deleted row, so it must stay hidden from a restricted caller.
+ */
+export async function createSoftDeletedHiddenProduct(h: BackendServerHandle): Promise<{ id: string; variantId: string; sku: string }> {
+  const em = h.em();
+  const stamp = randomUUID().slice(0, 8);
+  const product = em.create(Product, {
+    sku: `DHID-${stamp}`,
+    slug: `dhid-${stamp}`,
+    type: 'configurable',
+    status: 'active',
+    name: `Deleted hidden ${stamp}`,
+    description: 'Deleted hidden',
+    visibility: 'public',
+    attributeValues: {},
+  });
+  await em.persist(product).flush();
+  const variant = em.create(ProductVariant, { parentProductId: product.id, sku: `DHIDV-${stamp}`, variantAttributeValues: { color: 'red' } });
+  await em.persist(variant).flush();
+  await em.getConnection().execute(`update "products" set "deleted_at" = now() where "id" = ?`, [product.id]);
+  await em.getConnection().execute(`update "product_variants" set "deleted_at" = now() where "id" = ?`, [variant.id]);
+  return { id: product.id, variantId: variant.id, sku: product.sku };
+}
+
+/**
  * What a hidden product's rows look like, for "writes nothing": the product row itself and the
  * number of rows naming it in every table with a `product_id` or `parent_product_id` column.
  */

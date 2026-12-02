@@ -85,10 +85,10 @@ const P = '/api/v1/admin/catalog/products';
 
 /** Every catalog admin route that names a product by id — see the module comment. */
 export const BY_ID_ROUTES: Readonly<Record<string, GuardedRoute | 'in-handler'>> = {
-  // The product itself. The update (`product.update`'s `run`) and the duplicate read any row; the
-  // attribute-set preview too.
+  // The product itself. The update reads any row but refuses a deleted one at its version bump
+  // (`bumpScopeVersion`), so it is live; the duplicate and the attribute-set preview read any row.
   [`GET ${P}/:id`]: LIVE,
-  [`PATCH ${P}/:id`]: ANY,
+  [`PATCH ${P}/:id`]: LIVE,
   [`DELETE ${P}/:id`]: LIVE,
   [`POST ${P}/:id/duplicate`]: ANY,
   [`POST ${P}/:id/archive`]: LIVE,

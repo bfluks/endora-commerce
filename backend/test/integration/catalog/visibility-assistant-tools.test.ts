@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PromptActionTool, ToolContext } from '@endora-commerce/contracts';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import {
+  createSoftDeletedHiddenProduct,
   productFingerprint,
   setupCatalogVisibilityFixture,
   type CatalogVisibilityFixture,
@@ -13,11 +14,13 @@ import { call } from '../product_visibility_rules/fixtures.js';
  * Spec 193 T048 — FR-081 (OQ-E A), US1-17, threat model TM-3 (2): the assistant tools `catalog`
  * contributes resolve the **invoking** administrator's scope at execution — and again when a plan
  * is confirmed later — never from an ambient request. A hidden product asked through a tool is
- * not found and not written.
+ * not found and not written — a soft-deleted one the rules hide too (FR-088): the previews read
+ * rows by id whether deleted or not.
  */
 describe('catalog assistant tools — the invoking admin\'s visibility (spec 193, T048)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
+  let deletedHidden: { id: string; variantId: string; sku: string };
 
   const tool = (id: string): PromptActionTool => {
     const registry = (h.container as unknown as { resolve<T>(n: string): T }).resolve<{ get(id: string): PromptActionTool | undefined }>(
@@ -45,6 +48,7 @@ describe('catalog assistant tools — the invoking admin\'s visibility (spec 193
   beforeAll(async () => {
     h = await setupBackendServer();
     fx = await setupCatalogVisibilityFixture(h);
+    deletedHidden = await createSoftDeletedHiddenProduct(h);
   }, 5 * 60_000);
 
   afterAll(async () => {
@@ -79,6 +83,37 @@ describe('catalog assistant tools — the invoking admin\'s visibility (spec 193
       expect(await productFingerprint(h, fx.hidden.id)).toEqual(before);
     },
   );
+
+  it.each([
+    'catalog.archive_product',
+    'catalog.restore_product',
+    'catalog.set_product_status',
+    'catalog.set_products_visibility',
+    'catalog.assign_products_to_category',
+    'catalog.remove_products_from_category',
+  ])('%s: a soft-deleted hidden product previews as a missing one, its name is never shown, and it is not written', async (id) => {
+    const params = (productIds: string[]): Record<string, unknown> =>
+      id === 'catalog.set_product_status'
+        ? { productIds, status: 'inactive' }
+        : id === 'catalog.set_products_visibility'
+          ? { productIds, visibility: 'logged_in_only' }
+          : id.endsWith('_category')
+            ? { productIds, categoryId: fx.f.categories.screws }
+            : { productIds };
+    const t = tool(id);
+    const ctx = ctxOf(fx.restricted.adminUserId);
+    const missingId = randomUUID();
+    const asHidden = await errorOf(() => t.preview!(params([deletedHidden.id]) as never, ctx));
+    const asMissing = await errorOf(() => t.preview!(params([missingId]) as never, ctx));
+    expect(asHidden).not.toBeNull();
+    expect(asHidden).toEqual(asMissing);
+    const before = await productFingerprint(h, deletedHidden.id);
+    const done = JSON.stringify(await t.execute(params([deletedHidden.id]) as never, ctx));
+    const missed = JSON.stringify(await t.execute(params([missingId]) as never, ctx));
+    expect(done.split(deletedHidden.id).join('<id>')).toEqual(missed.split(missingId).join('<id>'));
+    expect(done).not.toContain(deletedHidden.sku);
+    expect(await productFingerprint(h, deletedHidden.id)).toEqual(before);
+  });
 
   it('a plan confirmed later re-resolves the scope: a product hidden since the preview is not written', async () => {
     const t = tool('catalog.set_products_visibility');

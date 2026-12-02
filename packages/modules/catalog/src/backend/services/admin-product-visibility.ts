@@ -80,8 +80,8 @@ export type HiddenProducts = (productIds: readonly string[]) => Promise<Readonly
 export const NO_PRODUCT_HIDDEN: HiddenProducts = async () => new Set();
 
 /**
- * The product exists (not deleted) and `scope` does not let it through — "hidden", as opposed to
- * "missing". `false` for a scope that narrows nothing.
+ * The product row exists (deleted or not) and `scope` does not let it through — "hidden", as
+ * opposed to "missing". `false` for a scope that narrows nothing.
  */
 export async function isProductHidden(
   em: EntityManager,
@@ -92,7 +92,12 @@ export async function isProductHidden(
   return (await hiddenProductIds(em, visibility, scope, [productId])).size > 0;
 }
 
-/** Which of `productIds` exist (not deleted) and are hidden from `scope`; empty for a scope that narrows nothing. */
+/**
+ * Which of `productIds` have a row (deleted or not) and are hidden from `scope`; empty for a scope
+ * that narrows nothing. Spec 193 FR-088 — a deleted row counts: a caller that reads rows by id
+ * without the deleted filter (an assistant tool's preview, a bulk write's re-check) must not reach
+ * one the rules hide.
+ */
 export async function hiddenProductIds(
   em: EntityManager,
   visibility: CatalogAdminProductVisibility | undefined,
@@ -105,7 +110,7 @@ export async function hiddenProductIds(
   if (clause === null) return new Set();
   const rows = await em.execute<Array<{ id: string }>>(
     `select "id" from "products"
-      where "id" = any(?::uuid[]) and "deleted_at" is null${clause === false ? '' : ` and not ${clause.sql}`}`,
+      where "id" = any(?::uuid[])${clause === false ? '' : ` and not ${clause.sql}`}`,
     [uuidArrayLiteral(productIds.filter(isUuid)), ...(clause === false ? [] : clause.params)],
   );
   return new Set(rows.map((r) => r.id));

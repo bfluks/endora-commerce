@@ -11,9 +11,9 @@ import { createSchemaExtensionReads } from '@endora-commerce/platform/db';
 import { EventBus } from '@endora-commerce/platform/events';
 import type { SchemaExtensionReads } from '@endora-commerce/platform/kernel';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
-import { Product, ProductVariant } from '../../helpers/package-entities.js';
 import { registryCache } from '../../../src/kernel/lifecycle/registry-cache.js';
 import {
+  createSoftDeletedHiddenProduct,
   productFingerprint,
   setupCatalogVisibilityFixture,
   type CatalogVisibilityFixture,
@@ -231,26 +231,7 @@ describe('catalog admin routes — a hidden product answers as a non-existent on
     registryCache.__setEnabledForTesting([...baselineEnabled, SPY_MODULE]);
     fx = await setupCatalogVisibilityFixture(h);
 
-    // A product the rules hide (no price anywhere), soft-deleted as `DELETE …/products/:id` does:
-    // the row and its variant keep their ids, `deleted_at` set on both.
-    const em = h.em();
-    const stamp = randomUUID().slice(0, 8);
-    const gone = em.create(Product, {
-      sku: `DHID-${stamp}`,
-      slug: `dhid-${stamp}`,
-      type: 'configurable',
-      status: 'active',
-      name: `Deleted hidden ${stamp}`,
-      description: 'Deleted hidden',
-      visibility: 'public',
-      attributeValues: {},
-    });
-    await em.persist(gone).flush();
-    const goneVariant = em.create(ProductVariant, { parentProductId: gone.id, sku: `DHIDV-${stamp}`, variantAttributeValues: { color: 'red' } });
-    await em.persist(goneVariant).flush();
-    await em.getConnection().execute(`update "products" set "deleted_at" = now() where "id" = ?`, [gone.id]);
-    await em.getConnection().execute(`update "product_variants" set "deleted_at" = now() where "id" = ?`, [goneVariant.id]);
-    deletedHidden = { id: gone.id, variantId: goneVariant.id };
+    deletedHidden = await createSoftDeletedHiddenProduct(h);
 
     const content = await h.app.inject({
       method: 'POST',

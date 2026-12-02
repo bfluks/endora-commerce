@@ -13,6 +13,7 @@ import { BulkOperationService } from '../../../../packages/modules/catalog/dist/
 import { createCatalogAdminProductVisibility } from '../../../../packages/modules/catalog/dist/backend/services/admin-product-visibility.js';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import {
+  createSoftDeletedHiddenProduct,
   productFingerprint,
   setupCatalogVisibilityFixture,
   type CatalogVisibilityFixture,
@@ -29,6 +30,8 @@ import { ADMIN, scopePort } from '../product_visibility_rules/fixtures.js';
  *    holds no product hidden from them; undoing one that does answers as an unknown operation.
  *  - A queued operation resolves its requester's scope **at execution** and re-checks each
  *    product at its write: a product hidden from the requester by then is not written.
+ *  - FR-088 — all of the above holds for a **soft-deleted** product the rules hide: the bulk write
+ *    and the undo act on a deleted row.
  */
 const BULK = '/api/v1/admin/catalog/products/bulk-update';
 const OPS = '/api/v1/admin/catalog/bulk-operations';
@@ -38,6 +41,8 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
   let fx: CatalogVisibilityFixture;
   let opWithHidden: string;
   let opClean: string;
+  let opWithDeletedHidden: string;
+  let deletedHidden: { id: string; variantId: string };
 
   const randoms = (n: number) => Array.from({ length: n }, () => randomUUID());
   const inject = async (method: 'GET' | 'POST', url: string, cookies: Record<string, string>, payload?: unknown) => {
@@ -58,6 +63,8 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     fx = await setupCatalogVisibilityFixture(h);
     opWithHidden = await queue([fx.hidden.id, fx.visible.id, ...randoms(49)]);
     opClean = await queue([fx.visible.id, ...randoms(50)]);
+    deletedHidden = await createSoftDeletedHiddenProduct(h);
+    opWithDeletedHidden = await queue([deletedHidden.id, fx.visible.id, ...randoms(49)]);
   }, 5 * 60_000);
 
   afterAll(async () => {
@@ -88,7 +95,9 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     const ids = restricted.body.data.map((op: { id: string }) => op.id);
     expect(ids).toContain(opClean);
     expect(ids).not.toContain(opWithHidden);
+    expect(ids).not.toContain(opWithDeletedHidden);
     expect(restricted.raw).not.toContain(fx.hidden.id);
+    expect(restricted.raw).not.toContain(deletedHidden.id);
     const admin = await inject('GET', `${OPS}?limit=100`, ADMIN);
     expect(admin.body.data.map((op: { id: string }) => op.id)).toEqual(expect.arrayContaining([opClean, opWithHidden]));
     expect(restricted.body.pagination.total).toBeLessThan(admin.body.pagination.total);
@@ -97,36 +106,39 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     expect(none.body.data.map((op: { id: string }) => op.id)).not.toContain(opClean);
   });
 
-  it('the detail of an operation touching a hidden product answers as an unknown operation', async () => {
+  it.each(['hidden', 'soft-deleted hidden'] as const)('the detail of an operation touching a %s product answers as an unknown operation', async (which) => {
+    const op = which === 'hidden' ? opWithHidden : opWithDeletedHidden;
     const unknown = randomUUID();
-    const hidden = await inject('GET', `${OPS}/${opWithHidden}`, fx.restricted.cookies);
+    const hidden = await inject('GET', `${OPS}/${op}`, fx.restricted.cookies);
     const absent = await inject('GET', `${OPS}/${unknown}`, fx.restricted.cookies);
     expect(hidden.status).toBe(404);
-    expect(masked(hidden.raw, opWithHidden)).toEqual(masked(absent.raw, unknown));
+    expect(masked(hidden.raw, op)).toEqual(masked(absent.raw, unknown));
     expect((await inject('GET', `${OPS}/${opClean}`, fx.restricted.cookies)).status).toBe(200);
-    expect((await inject('GET', `${OPS}/${opWithHidden}`, ADMIN)).status).toBe(200);
+    expect((await inject('GET', `${OPS}/${op}`, ADMIN)).status).toBe(200);
   });
 
-  it('undo of an operation touching a hidden product answers as an unknown operation and changes nothing', async () => {
+  it.each(['hidden', 'soft-deleted hidden'] as const)('undo of an operation touching a %s product answers as an unknown operation and changes nothing', async (which) => {
+    const op = which === 'hidden' ? opWithHidden : opWithDeletedHidden;
     const row = async () =>
       (
         await h
           .em()
           .getConnection()
           .execute<Array<{ row: unknown }>>(`select row_to_json(o) as "row" from "catalog_bulk_operations" o where o."id" = ?`, [
-            opWithHidden,
+            op,
           ])
       )[0]?.row;
     const before = await row();
     const unknown = randomUUID();
-    const hidden = await inject('POST', `${OPS}/${opWithHidden}/undo`, fx.restricted.cookies);
+    const hidden = await inject('POST', `${OPS}/${op}/undo`, fx.restricted.cookies);
     const absent = await inject('POST', `${OPS}/${unknown}/undo`, fx.restricted.cookies);
     expect(hidden.status).toBe(404);
-    expect(masked(hidden.raw, opWithHidden)).toEqual(masked(absent.raw, unknown));
+    expect(masked(hidden.raw, op)).toEqual(masked(absent.raw, unknown));
     expect(await row()).toEqual(before);
   });
 
-  it('TM-3 (2): the worker resolves the requester\'s scope at execution and re-checks each product at its write', async () => {
+  it.each(['hidden', 'soft-deleted hidden'] as const)('TM-3 (2): the worker resolves the requester\'s scope at execution and re-checks each product at its write (%s)', async (which) => {
+    const target = which === 'hidden' ? fx.hidden.id : deletedHidden.id;
     const em = (): EntityManager => h.orm.em.fork();
     const events = new EventBus();
     const audit = new AuditLogService(em);
@@ -152,12 +164,15 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     // Queued before the product left the requester's category — the payload still names it.
     const op = await ops.create({
       requestedByAdminUserId: fx.restricted.adminUserId,
-      payload: { productIds: [fx.visible.id, fx.hidden.id], fields: { visibility: 'public' } },
+      // A category added: a write `product.update`'s run applies to any row, deleted or not.
+      payload: { productIds: [fx.visible.id, target], fields: { categories: { mode: 'add', categoryIds: [fx.f.categories.bolts] } } },
     });
-    const before = await productFingerprint(h, fx.hidden.id);
+    const before = await productFingerprint(h, target);
     await ops.processById(op.id);
     const done = await ops.get({ kind: 'system' }, op.id);
     expect(done?.status, JSON.stringify(done)).toBe('completed');
-    expect(await productFingerprint(h, fx.hidden.id)).toEqual(before);
+    // Skipped as a missing product is, never failed against the row it found.
+    expect({ succeeded: done?.succeeded, skipped: done?.skipped, failed: done?.failed }, JSON.stringify(done)).toEqual({ succeeded: 1, skipped: 1, failed: 0 });
+    expect(await productFingerprint(h, target)).toEqual(before);
   });
 });

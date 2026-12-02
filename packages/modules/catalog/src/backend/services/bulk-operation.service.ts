@@ -361,7 +361,8 @@ export class BulkOperationService {
   /**
    * Spec 193 (TM-1) — a clause over the operation alias that holds when its selection names no
    * product hidden from `scope`; `null` for a scope that narrows nothing. A missing id in the
-   * selection hides nothing; for a `deny` scope every existing product is hidden.
+   * selection hides nothing; for a `deny` scope every existing product is hidden. A deleted row the
+   * rules hide is hidden too (FR-088): the undo writes a product row whether deleted or not.
    */
   #selectionWithoutHidden(scope: AdminProductReadScope, alias: '"o"'): { sql: string; params: unknown[] } | null {
     const visibility = requireVisibility(this.deps.visibility, scope);
@@ -372,7 +373,7 @@ export class BulkOperationService {
       sql: `not exists (
         select 1 from jsonb_array_elements_text(coalesce(${alias}."payload"->'productIds', '[]'::jsonb)) as "x"("pid")
           join "products" "p" on "p"."id"::text = "x"."pid"
-         where "p"."deleted_at" is null${clause === false ? '' : ` and not ${clause.sql}`})`,
+        ${clause === false ? '' : ` where not ${clause.sql}`})`,
       params: clause === false ? [] : clause.params,
     };
   }
