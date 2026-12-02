@@ -2299,7 +2299,7 @@ export class OrderService {
       // lines under a PLN method would become a PLN order at EUR amounts. Refused before totals and
       // before the first stock reservation. Other baskets are unchanged (the broader defect is a
       // public issue of its own).
-      if (cart.sourceQuoteRequestId) assertQuoteBasketCurrency(deliveryMethod.currency, items);
+      if (isQuoteSourcedBasket(cart, items)) assertQuoteBasketCurrency(deliveryMethod.currency, items);
 
       // Reserve stock — feature 010 / US7 strategy-driven multi-warehouse
       // allocation (T079). Replaces the foundation 001 single-bucket
@@ -3349,10 +3349,17 @@ export class OrderService {
 }
 
 /**
- * Issue #86 — a delivery method that is not active, or not there, is refused
- * with the code the method gates use, not `VALIDATION_FAILED`: the envelope
- * never replaces that code's message, so the buyer read it in English.
+ * `specs/194-quote-request-parties/` checkpoint A — a basket is made from a quote when it is marked
+ * so, or when any line carries the quote its agreement came from (a mark cleared while such a line
+ * stayed must not let the line past the currency guard).
  */
+export function isQuoteSourcedBasket(
+  cart: { readonly sourceQuoteRequestId: string | null },
+  items: ReadonlyArray<{ readonly quoteRequestId?: string | null }>,
+): boolean {
+  return cart.sourceQuoteRequestId != null || items.some((item) => item.quoteRequestId != null);
+}
+
 /**
  * `specs/194-quote-request-parties/` T038 — `409 ORDER_CURRENCY_MISMATCH` when any line of a
  * quote-sourced basket is priced in a currency other than the order's (contracts/admin-api.md §8).
@@ -3368,6 +3375,11 @@ export function assertQuoteBasketCurrency(orderCurrency: string, items: Readonly
   );
 }
 
+/**
+ * Issue #86 — a delivery method that is not active, or not there, is refused
+ * with the code the method gates use, not `VALIDATION_FAILED`: the envelope
+ * never replaces that code's message, so the buyer read it in English.
+ */
 function deliveryMethodNotActive(deliveryMethodId: string): HttpError {
   return new HttpError(
     400,
