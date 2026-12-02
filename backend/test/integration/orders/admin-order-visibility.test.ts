@@ -153,8 +153,17 @@ describe('admin order lines — refused outside the caller’s visibility catego
     });
 
     it('an id sent in upper case is the same product (US1-9)', async () => {
-      const res = await create(restricted.cookies, [{ productId: SEED_PRODUCT_102_ID.toUpperCase(), quantity: 1 }]);
-      expectRefused(res, ['items.0']);
+      // The seeded ids hold no hex letter, so upper-casing them changes nothing: the configurable
+      // product's random ids do change, and the guard below says so.
+      const productId = cfg.id.toUpperCase();
+      const blue = cfg.blue.toUpperCase();
+      const red = cfg.red.toUpperCase();
+      expect(productId).not.toBe(cfg.id);
+      expect(blue).not.toBe(cfg.blue);
+      expect(red).not.toBe(cfg.red);
+      expectRefused(await create(restricted.cookies, [{ productId, variantId: blue, quantity: 1 }]), ['items.0']);
+      const accepted = await create(restricted.cookies, [{ productId, variantId: red, quantity: 1 }]);
+      expect(accepted.status, accepted.raw).toBe(201);
     });
 
     it('accepts lines in the category, and the order carries no marker (US1-14)', async () => {
