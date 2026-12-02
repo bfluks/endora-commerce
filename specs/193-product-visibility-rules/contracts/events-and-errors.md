@@ -86,7 +86,7 @@ translated pl + en.
 | `WEBSITE_RULE_PREVIEW_LIMIT` | 409 | product_visibility_rules | per-admin concurrent preview cap or preview snapshot size cap reached (TM-11) |
 | `WEBSITE_RULE_PREVIEW_STALE` | 409 | product_visibility_rules | expired preview, rule version moved, channel taken |
 | `CHANNEL_ALREADY_GOVERNED` | 409 | product_visibility_rules | second rule on a channel (FR-051) |
-| `PRODUCT_NOT_IN_VISIBILITY_CATEGORY` | 422 | product_visibility_rules | order / quote line out of category (gated phase) |
+| `PRODUCT_NOT_IN_VISIBILITY_CATEGORY` | 422 | product_visibility_rules (raised only by `adminProductVisibilityPort.assertLinesInCategory`, R-23) | an order or quote line (product or variant) outside a restricted caller's category: admin order create / preview / reorder / clone-to-quote, operator quote create and the new or variant-changed lines of a modify; `details = [{ path: 'items.<i>' }]` only (TM-15) |
 
 ## 3. Audit actions (Command Bus, FR-070)
 

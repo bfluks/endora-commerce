@@ -230,8 +230,8 @@ products — up to 50 000 uuids per statement; (d) a `refuses-without` edge — 
 
 **Decision**: `checkLines(scope, lines[{ productId, variantId? }])` resolves the lines through
 `catalogueReferencePricePort.resolve` **live** (one batch, ≤ the order item bound) and applies the
-category; refusal `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with `details[].path = items[i]` per
-offending line. Marker (`noFixedPrice`) computed from the same answer.
+category; refusal `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with `details[].path = 'items.<i>'` per
+offending line (spelling fixed 2026-12-02 to the spec's `items.<i>`; raised by the port itself — R-23). Marker (`noFixedPrice`) computed from the same answer.
 
 **Rationale**: the line check is the commercial guard; exact and cheap at line counts.
 **Rejected**: reading the flags tables — inherits OQ-A's lag on the one path where a stale answer
@@ -1139,3 +1139,201 @@ deferred work before events) for one consumer's cost. (f) **Queueing only the me
 keeping `product.*` inline — two writers: an inline upsert of state S2 can land before a drain's
 write of S1 read earlier, and nothing re-marks the product, so the stale document stays until the
 next sweep. One writer is what makes item 3 hold.
+
+## R-23 Where the order and quote line checks live after spec 192 (FR-037, FR-039, FR-041, FR-042; owner answers 2026-12-02 Q1 – Q4)
+
+Measured on `feat/193-product-visibility-rules` at `cc7bd1af46` (contains `master` `ba325b30f8`, spec 192
+merged in PR #2009).
+
+**Decision 1: the refusal is raised by `product_visibility_rules` itself.** The port gains
+`assertLinesInCategory(scope, lines[{ productId, variantId?, path }])` (contracts/ports.md §1). It runs
+`checkLines` and throws `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with `details = [{ path }]` for each
+offending line, in input order. The details carry the path only: no category, price, flag or
+product name (TM-15). The degrading shell `createDegradingAdminProductVisibility`
+(`CON/product-visibility.ts:197`) resolves without asking the port when the module is absent or the
+scope is `system` / `unrestricted`. A `no_category` scope refuses every line, failing closed like
+`checkLines`.
+*Rationale*: there is one raise site and one details shape for four callers in two modules, so the
+callers cannot drift apart. The code is declared in `PVR/manifest.ts` `errorCodes` and routed to PVR's
+bundle; with the module off it is never raised. *Rejected*: (a) each consumer builds its own `HttpError`
+from `checkLines`. That gives four raise sites, and a consumer could leak the category name into
+`details`. (b) A code owned by `orders` and by `quote_requests`. One code cannot have two owners in
+the routing ledger (`BT/fixtures/error-code-routing/reference-ledgers.ts`).
+
+**Decision 2: quote lines are checked inside the two operator Commands' `run`, not in a command
+hook.** The two Commands are `makeCreateOnBehalfCommand` (`quote_request.create_on_behalf`) and
+`makeModifyQuoteRequestCommand` (`quote_request.modify`), both in
+`quote_requests/backend/commands/quote-request-admin-commands.ts` (lines 652 and 407).
+`QuoteRequestAdminCommandDeps` (`:96`) gains `productVisibility`.
+- **Create** checks every line (all are new, Q2). The check sits after `operatorLineProducts`
+  (`:732`) and before the custom-field merge and numbering. The file's own rule applies: "every
+  refusal comes before anything is numbered or written". `path = items.<i>` is the body index.
+- **Modify** checks after `pairLines` (`:473`), and after `planLineGrouping`, which refuses a
+  foreign group first. It runs before `em.remove(existing)` (`:498`). Line `i` is checked iff
+  `paired[i] === null` (new, Q2), or its effective variant differs from the paired row's. The
+  effective variant is `body.items[i].variantId` when the key is sent, else the row's. A by-id
+  pairing (`line-carry-over.ts:132`) accepts a different variant of the same product, which is the
+  Q4 case. A line with `splitFromId` is unpaired, so it is new and checked: an out-of-category
+  product cannot be added again by splitting its line (FR-042, US3-2 "adds the same product in a
+  new line").
+  A paired line with an unchanged variant is not checked, so quantity, price and removal stay
+  free (FR-042).
+- **Share** (`quote_request.share`, `commands/share-command.ts`) is not touched. No hook and no
+  check (Q1).
+- **Actor**: the scope is `scopeFor(operator.adminUserId)`. `adminUserId === null` is a caller with
+  no administrator (a worker through `quoteRequestCommandPort`). It reads as the explicit system
+  scope and refuses nothing. This matches the `system` member of the scope union (TM-3), not an
+  "unrestricted" default.
+- **Coverage**: the admin route (`routes.admin.ts:160`, `:176` → `RfqAdminService` `:888` and modify) and
+  `quoteRequestCommandPort.create` / `.update` (`services/quote-request-command-port.ts:74`, `:83`) both
+  build these Commands, so every operator entry is covered. The CRM hand-off is the admin route (R-19).
+
+*Rationale*: the existing / new decision exists only inside `run`, where `pairLines` runs against
+the locked rows. *Rejected*:
+- (a) A `beforeCommit` hook from `product_visibility_rules`. Neither action is in
+  `QUOTE_REQUEST_HOOKABLE_ACTIONS` (`CON/quote-request-hooks.ts:139`: `create`, `resubmit` and `share`
+  only), so declaring them would be a published contract change. Its hook data would have to carry
+  the pairing result. The hook would run after the business id is numbered and after the stored rows
+  are replaced, so the new / existing split could no longer be recomputed. Composition also refuses
+  it: a hook module's manifest `dependencies` must reach the owner, and PVR's do not include
+  `quote_requests` (`PVR/manifest.ts:57`). Adding that edge would make PVR require `quote_requests`.
+- (b) The route. It misses `quoteRequestCommandPort`, and it runs before pairing.
+- (c) A wrapper in `RfqAdminService`. It also misses the port, and it duplicates pairing.
+
+**Command-hook ordering (the boot-time `commandHookOrder` requirement)**: this phase registers **no**
+command hook. PVR's only hooks stay the six `beforeCommit` reactivation hooks on catalog actions
+(`PVR/backend/index.ts:287-294`). Nothing is added on `quote_request.create`, `.resubmit` or `.share`,
+so no `commandHookOrder` entry is needed and no other module's hook order changes. If a later change
+ever puts a PVR hook on a `quote_requests` action, it first needs the dependency edge above.
+
+**Decision 3: order paths are checked in `orders`' services, before anything is written.**
+- **Admin create**: `OrderCreationAdminService.create` (`orders/backend/services/order-creation-admin-service.ts:136`).
+  The check runs after `assertNoArchivedProducts` (`:196`), before the custom fields, the inline
+  addresses and the working basket. This covers the route (`routes.ts:856`) and the API intake
+  (`order-api-intake-service.ts`). The intake's `adminUserId` is `null`, so it reads as the system
+  scope.
+- **Preview**: the route `routes.ts:876`. The check runs after `assertCustomerInScope` (`:886`) and
+  before any price or membership read. It is the same refusal as create (FR-039), not a per-line
+  `messages` entry.
+- **Admin reorder**: the route `routes.ts:1483` passes `operatorAdminUserId` to
+  `OrderReorderService.reorder` (`services/order-reorder-service.ts:72`). The check runs after
+  `loadArrangedOrderLines` (`:99`) and before `cartWrite.replaceItemsForCustomer`. `<i>` is the
+  index of the order line in display order, the order `GET /admin/orders/:id` lists. The buyer
+  route passes nothing and is unchanged (FR-039).
+- **Admin clone-to-quote**: the route `routes.ts:1507` passes `operatorAdminUserId` in
+  `CloneOptions`. `OrderCloneToQuoteService.clone` (`services/order-clone-to-quote-service.ts:56`) checks
+  after `loadArrangedOrderLines` and before `rfq.createForCustomer`, with `<i>` as for reorder. This
+  path does not reach `quote_request.create_on_behalf`, so Decision 2 does not cover it.
+
+The ports are wired like `inventory`'s (`inventory/backend/services/admin-product-visibility.ts`): a
+module-local shell over `createDegradingAdminProductVisibility` with the presence probe
+`effectiveState.isPresent('product_visibility_rules')`, and a `degrades-without` manifest entry in
+`orders` and in `quote_requests`. A call made while the module is present is not caught
+(`check:port-catches`).
+
+**Decision 4: the marker is a product fact from the flags on lists and a live fact on quote
+lines.**
+- The admin product list rows and the product detail carry `noFixedPrice?: true` from a new port
+  read, `noFixedPrice(scope, { productIds })`. It reads the same flags tables (`has_positive`) that
+  narrow the list. The list row is visible because of the flags, so the marker must come from the
+  same generation. If it came from a live read, a row could show the marker for a state the list
+  does not reflect yet.
+- The admin quote line projection (`quoteRequestItemSchema`, `CON/quote-requests.ts:46`, admin
+  replies only) carries `noFixedPrice?: true` from `checkLines`, which is live (R-8).
+- The server sends the product fact. The display rule of Q3 is the screens': shown while the line
+  has no agreed price above 0, hidden once it has one. It is applied where the operator types the
+  price, so the marker follows the field without a round trip.
+- *Rejected*: (a) the server omits the field on priced lines. The create screen holds unsaved lines
+  and must hide the marker as the price is typed, so the rule would live in two places. (b) Variant
+  rows (`/variants`) gain the field. No quote screen offers a variant chooser: `RfqCreatePage.tsx` and
+  `RfqDetail.tsx` mount `ProductPicker` / `ProductBrowserDialog` for products only. A variant reaches
+  a quote line only through the API or a customer's line, where the line projection carries the
+  marker per variant.
+
+## R-24 The sales-team allowance for rule-excluded products (FR-090, FR-091; owner OQ-B B, Q3, N1, H2 A)
+
+**Measured**: every place that decides "this product is purchasable on this channel" on the paths of
+FR-090 / FR-091. Two seams answer it.
+
+1. **Membership read directly**:
+   - `carts/backend/services/cart-conversion-service.ts:245`: `productIdsInRequestChannel` in
+     `createCartFromQuoteRequest` (`:203`).
+   - `orders/backend/routes.ts:993`: the admin preview's `filterEntityIdsInChannel`.
+2. **`catalogProductAvailabilityPort.filterAvailable`** (`catalog/backend/services/product-availability.service.ts:228`,
+   SQL `product-availability.sql.ts:92`). This rule requires membership (`p.id in (members)`) and an
+   effective status `coalesce(cl.status, c.status, ap.status) = 'active'`, so the **per-language**
+   status at the scope language counts. That contradicts H2 A for a rule-excluded product. The
+   callers on these paths are:
+   - `carts/backend/services/cart-service.ts:1057` (`#resolveLine`, every add, including admin
+     create's working basket and conversion's `addItems`);
+   - `carts/backend/services/cart-minimums.ts:395` and `cart-approval-service.ts:215` (basket reads
+     and approval);
+   - `orders/backend/services/order-service.ts:1634` (total preview) and `:2136` (`placeOrder`), both
+     through `placement-minimums.ts:152` `availableOnly`;
+   - `orders/backend/routes.ts:1005` (admin preview);
+   - `quote_requests/backend/services/rfq-service.ts:299` (`createForCustomer`, the operator's
+     clone-to-quote).
+
+   Paths with **no** channel filter today, verified:
+   - `OrderReorderService.reorder` (owner ruling of 2026-08-21, comment at `:112`);
+   - `RfqService.seedBasketFromApproved` (`rfq-service.ts:1238`, used by the buyer's convert and the
+     admin's `prepare-customer-basket`, `rfq-admin-service.ts:720`);
+   - `cartWritePort.replaceItemsForCustomer` (`carts/backend/services/cart-read-port.ts:105`).
+
+   These seed a basket without asking. The refusal comes later, at the basket reads and at
+   placement.
+
+**Decision: one allowance, owned by `catalog`, asked for explicitly by the caller.** The scope
+`ProductAvailabilityScope` (`CON/product-scopes.ts:365`) gains the additive optional field
+`admitRuleExcluded?: true`. When it is set and `product_visibility_rules` is present, catalog's
+`filterAvailable`:
+1. runs today's statement;
+2. for the ids it dropped, asks `productRuleGovernancePort.excludedOnlyByRule(channelId, ids)`
+   (catalog already declares that port `degrades-without`, T070);
+3. re-checks only the ids answered `true` with a sibling condition,
+   `ruleExcludedAvailabilityCondition`. That condition is today's rule with the membership clause
+   removed and the status taken as `coalesce(c.status, ap.status)`: the channel row, never a
+   language row (H2 A, N1). Not deleted, not archived, publication window and audience apply
+   unchanged.
+4. answers the union.
+
+Without the flag, or with the module absent, nothing changes (FR-073).
+
+**What "as if the product were on that channel" keeps (FR-090)**: everything a member would be
+refused for, except the per-language status (H2 A). This includes the publication window and the
+audience. A rule-excluded product restricted to another organisation, or outside its window, is
+absent for another reason and is dropped as today. This is read from the FR-090 text; confirm at
+analyze (handoff note).
+
+**Who asks, and on what condition (callers own the "when", catalog owns the "what")**:
+
+| Path | Caller change | Condition |
+| --- | --- | --- |
+| Buyer converts an accepted quote to a cart (`cart-conversion-service.ts:203`) | `:245`: non-members are re-asked through `filterAvailable({ admitRuleExcluded: true })` and kept when admitted; `addItems` gets option `admitRuleExcluded: true` | always (the lines are the quote's) |
+| Buyer convert-to-order / admin `prepare-customer-basket` (`rfq-service.ts:1212`, `:1238`) | none: no channel filter at seeding; covered by the basket and placement rows | — |
+| Basket reads and approval (`cart-minimums.ts:395`, `cart-approval-service.ts:215`) and the cart view | `availableRecords` asks a second time with the flag, for the products of lines whose `quoteRequestId` is set | the line carries `quoteRequestId`. Its only writer is `replaceItemsForCustomer` with `sourceQuoteRequestId` (`cart-read-port.ts:105`, issue #167); no buyer route writes it |
+| Placement (`order-service.ts:2136`) and total preview (`:1634`) | `availableOnly` gains `admitRuleExcludedIds`; ids of lines bound to the **vouched** source quote are admitted | the quote origin is verified by placement's existing vouching (`#quoteCommitmentRefusal` `order-service.ts:1727`, `#vouchedQuoteRequestSource` `:1798`, issue #167): a line whose claimed quote does not vouch gets no allowance |
+| Admin order create (`order-creation-admin-service.ts:136`) | `addItems(..., { admitRuleExcluded: true })` for the working basket; `placeOrder` option `admitRuleExcluded: true` (admin create only, beside `atChannelDefaultLanguage`) | the caller is the admin create service |
+| Admin preview (`routes.ts:993-1010`) | non-members re-asked with the flag and treated as members; `filterAvailable` with the flag | always (operator route) |
+| Admin reorder (`routes.ts:1483`) | none: reorder has no channel filter (verified); the case is a test | — |
+| Admin clone-to-quote (`routes.ts:1507` → `rfq-service.ts:299`) | `RfqCustomerPort.createForCustomer` option `admitRuleExcluded: true`, passed only when `actor: 'operator'` | operator actor |
+
+**Rationale**: the availability rule is `catalog`'s (`carts/backend/services/cart-availability.ts`
+says so: "nothing here tests a status, a window or an audience"). An allowance computed at each
+caller would have to re-implement the window, the audience and the channel status, and it would
+drift. The port stays the single definition of "excluded only by the rule" (contracts/ports.md §2),
+and catalog is already its consumer.
+
+**Rejected**:
+- (a) A union at each caller (`available ∪ excludedOnlyByRule`). `excludedOnlyByRule` reads neither
+  the audience nor the window, so a product restricted to another organisation would be admitted.
+  That is "absent for another reason", which FR-090 says to drop.
+- (b) Catalog computes "governed and not a member" in SQL without the port. That duplicates the
+  port's N1 definition.
+- (c) A new purchase-path port on `product_visibility_rules`. It would be a second availability
+  rule.
+- (d) Adding `carts` / `orders` → `product_visibility_rules` edges. They are not needed once catalog
+  holds the allowance.
+
+**Off / detached**: no channel is governed, `excludedOnlyByRule` answers `false`, and every path is
+today's (FR-073, FR-058).

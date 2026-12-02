@@ -75,23 +75,41 @@ mapped or fail-closed role holding `audit_logs:read` (FR-086).
 - FR-080 (OQ-D A, decided): links / grouped items / bundle options of a visible product omit hidden
   targets; adding a hidden target ⇒ target not-found.
 
-## 3. Gated on spec 192 (Phases 9a, 9b)
+## 3. Phases 9a, 9b (gate on spec 192 met; re-designed 2026-12-02, research R-23, R-24)
 
-- Admin product list/variant rows gain `noFixedPrice?: true` (restricted callers only; additive).
-- The admin quote-request **line** projection (as left by spec 192) gains `noFixedPrice?: true` for a
-  restricted caller, computed live through `checkLines` (FR-043, M7); absent for unrestricted callers.
-  Marker texts are fixed: en "no fixed price", pl "brak ustalonej ceny".
-  `ProductPicker` / product browser show the translated marker only on quote-request screens
-  (RQ-2 C, OQ-12).
-- `POST /api/v1/admin/orders`, `POST /api/v1/admin/orders/preview`,
-  `POST /api/v1/admin/orders/:id/reorder`, `POST /api/v1/admin/orders/:id/clone-to-quote`:
-  restricted caller with an out-of-category line (product or variant) ⇒ `422
-  PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, `details[].path = 'items.<i>'`, nothing saved (FR-037,
-  RQ-2 C). Order **preview** answers it the same way as create.
-- Quote request admin create / modify (`RfqAdminService`, as rewritten by 192): new line or changed
-  product out of category ⇒ the same refusal; an existing out-of-category line keeps quantity,
-  price edits and removal (FR-042).
-- Rule-excluded products (FR-090, FR-091, Q3): quote → cart conversion and checkout / placement of a
-  cart line from an accepted quote, and admin order create / preview / reorder / clone-to-quote,
-  accept a product absent from the channel **only** because of its website rule
-  (`productRuleGovernancePort.excludedOnlyByRule`); every other out-of-channel case answers as today.
+**Refusal** (FR-037, FR-039, FR-041): `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`,
+`details = [{ "path": "items.<i>" }, …]`, one entry per offending line in request order, nothing
+else in `details` (no category, price, flag, product name — TM-15); nothing is saved. Raised only for
+a `restricted` or `no_category` caller while `product_visibility_rules` is on; a caller with no
+administrator (API key, worker) is the system scope and is never refused.
+
+| Route | `<i>` indexes | Checked lines |
+| --- | --- | --- |
+| `POST /api/v1/admin/orders` (also the API-key intake, system scope) | `body.items` | all |
+| `POST /api/v1/admin/orders/preview` | `body.items` | all — the same refusal, not a per-line `messages` entry |
+| `POST /api/v1/admin/orders/:id/reorder` | the order's lines in display order (as `GET /api/v1/admin/orders/:id` lists them) | all; nothing seeded |
+| `POST /api/v1/admin/orders/:id/clone-to-quote` | as reorder | all; no quote created |
+| `POST /api/v1/admin/quote-requests` (and `quoteRequestCommandPort.create`) | `body.items` | all (every line of a create is new) |
+| `PATCH /api/v1/admin/quote-requests/:id` (and `quoteRequestCommandPort.update`) | `body.items` | lines `pairLines` leaves unpaired, and paired lines whose variant changes (Q2, Q4); a paired line with an unchanged variant is never checked — quantity, price, removal stay free (FR-042) |
+| `POST /api/v1/admin/quote-requests/:id/share` | — | none: a share re-checks nothing (Q1) |
+
+The buyer's routes (storefront reorder, clone-to-quote, quote create / edit) are unchanged.
+
+**Marker** (FR-043, additive, restricted callers only, absent otherwise — SC-003):
+- `GET /api/v1/admin/catalog/products` rows and `GET /api/v1/admin/catalog/products/:id` gain
+  `noFixedPrice?: true` (flags tables, the same generation as the list narrowing). Variant rows do
+  not (R-23 decision 4).
+- The admin quote-request line (`quoteRequestItemSchema`, admin replies only — `GET`, `POST`, `PATCH`
+  `/api/v1/admin/quote-requests[/:id]`, `POST …/:id/share`) gains `noFixedPrice?: true`, computed live
+  through `checkLines`. It is the product fact; the screens show the marker only while the line has no
+  agreed price above 0 (Q3). It never affects `QUOTE_INCOMPLETE` or the share. Customer replies never
+  carry it.
+- Texts (fixed, not editable): en "no fixed price", pl "brak ustalonej ceny"; shown by
+  `ProductPicker` / product browser only when the host passes `showNoFixedPriceMarker` (the two
+  quote-request screens), never on order create, preview or reorder (RQ-2 C, OQ-12).
+
+**Rule-excluded products** (FR-090, FR-091, Q3, N1, H2 A): no request or response shape changes. The
+buyer's quote → cart conversion, the reads and checkout / placement of basket lines from a vouched
+accepted quote, admin order create, preview and clone-to-quote accept a product absent from the
+channel only because of its website rule (catalog's `admitRuleExcluded`, ports.md §6); admin reorder
+has no channel filter today and stays so. Every other out-of-channel case answers as today.

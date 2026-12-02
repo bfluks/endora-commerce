@@ -18,6 +18,11 @@ R-22; Phase 11, T104 – T117). Re-measured `packages/modules/search`, `packages
 and `packages/platform/src/kernel/sales-channels` at `origin/master` `4d77386d82`: only a version bump
 (`271f1b5c55`) since this branch's base.
 
+**Phases 9a / 9b re-designed (2026-12-02)** on `feat/193-product-visibility-rules` at `cc7bd1af46`
+(contains `master` `ba325b30f8` with spec 192, PR #2009) and the owner answers of 2026-12-02 (Q1 – Q4,
+spec.md *Session 2026-12-02*): § *Phases 9a / 9b — design*, research R-23 (line checks) and R-24
+(sales-team allowance). Upstream drift at that date: § *Sequencing and spec 192*.
+
 **Rebased (2026-11-25, after Phase 3)** onto `origin/master` **`26a40f13a`** (#1910, MikroORM 7.2.11 with legacy decorators): entity decorators come from `@mikro-orm/decorators/legacy`; no file this plan cites by line changed in that drift except entity imports (`price_lists` entities, catalog ordering). Phase 4 on is built on MikroORM 7; earlier line citations stay as measured at `c3e8a8755`.
 
 ## Summary
@@ -47,8 +52,11 @@ second resolver), and the **website-rule** evaluation that writes storefront cha
   catalog bulk update). Only the governor's own token writes a governed channel (R-10).
 - **Order/quote line refusals and the "no fixed price" marker** (FR-037, FR-039 – FR-043, RQ-2 C)
   and the **sales-team purchase paths for rule-excluded products** (FR-090, FR-091, OQ-B B + Q3)
-  are separate phases (9a, 9b); the gate on spec 192 is released (192, PR #2009, merged 2026-11-30; see the
-  *192 impact* notes in tasks.md, Phase 9a).
+  are separate phases (9a, 9b); the gate on spec 192 is released (192, PR #2009, merged 2026-11-30).
+  Line checks run in `orders`' services and inside `quote_requests`' two operator Commands, after
+  192's `pairLines` decides new vs existing lines; the refusal is raised by this module's port. The
+  sales-team allowance is one optional flag on `catalog`'s availability scope, set by the callers of
+  the sales-team paths (§ *Phases 9a / 9b — design*).
 
 All owner questions are answered (§ *Owner answers*). The earlier question of releasing the order checks
 before spec 192 merged is moot: 192 merged on 2026-11-30 and the gate is released.
@@ -73,8 +81,9 @@ other workers run (`searchRunWorkers`); API processes only mark.
 **Project Type**: modular monorepo; one new module; touched owners: `price_lists` (one read port, one event, the price book grid's
 narrowing), `catalog` (enforcement seam; R-21 / R-22 listing-tag drops), platform kernel (membership governor), 
 `sales_channels` (manual-write intent), `admin_users` (role-screen zones), **`search`** (index-sync
-queue, R-22), `packages/contracts` (the `search.index.products_synced` event); gated: `orders`,
-`quote_requests`, `packages/admin-kit`.
+queue, R-22), `packages/contracts` (the `search.index.products_synced` event); Phases 9a / 9b:
+`orders`, `quote_requests`, `carts`, `catalog` (availability allowance, marker field),
+`packages/admin-kit` (picker / browser marker).
 **Performance Goals** (architect-set budgets, owner may override; measured by T035):
 restricted admin list/count page p95 ≤ **unrestricted p95 + 50 ms** and ≤ **300 ms** at 50 000
 products × 3 currencies; targeted price change → admin flags ≤ **60 s** (p95 ≤ 5 s);
@@ -98,7 +107,8 @@ type, 2 module migrations. Owner of the gated phase's files: spec 192 first.
 *Gate before Phase 0; re-checked after Phase 1 design — passes with three recorded deviations
 (Complexity Tracking). Re-checked 2026-11-30 for Phase 11 (R-22): passes, two more deviations
 recorded (the `search` peer dependencies; storefront search eventually consistent for every
-per-product change).*
+per-product change). Re-checked 2026-12-02 for Phases 9a / 9b (R-23, R-24): passes, no new deviation —
+see the 9a / 9b rows below the table.*
 
 | Principle | Verdict | How |
 | --- | --- | --- |
@@ -117,6 +127,24 @@ per-product change).*
 | XV Untouched core | Pass | No deployment names; FR-075. |
 | XVI Palette | Pass | Two palette actions (configuration, website rules). |
 | XVII Toggleable (NN) | Pass, with R-3 | Deactivatable; **activation default off** (R-3, OQ-C). Off ⇒ no narrowing, no refusal, no skip, no evaluation; memberships stay as last computed. Off-state test per surface (T024, T050, T061, T069, T078, T088). R-22: `search` off ⇒ nothing marked (`ctx.subscribe`), the drain paused (`ctx.worker`), pending ids drain on re-enable; off-state case in T106. |
+
+**Phases 9a / 9b re-check (2026-12-02)**:
+- **I Modular**: the new edges are `orders` → `adminProductVisibilityPort` and
+  `quote_requests` → `adminProductVisibilityPort`, both `degrades-without`. `catalog` already consumes
+  `productRuleGovernancePort` (T070). `carts` and `orders` gain no edge for 9b: the allowance is
+  `catalog`'s (R-24). No module reads another module's table.
+- **II API-first**: the following are additive optional fields, each with a changeset:
+  `assertLinesInCategory` and `noFixedPrice` on the port, `ProductAvailabilityScope.admitRuleExcluded`,
+  `noFixedPrice` on the admin product row and on the admin quote line, the `addItems` /
+  `createForCustomer` options and the `placeOrder` option.
+- **III TDD**: every phase below opens with its failing tests.
+- **XIII Command Bus**: no new write. The quote check runs inside the existing Commands' `run`, so a
+  refusal rolls back with nothing audited. There is **no new command hook**, so no
+  `commandHookOrder` entry is needed (R-23).
+- **XVII**: with the module off, no refusal, no marker and no allowance (T088, T089, T090 off
+  cases).
+- **XII**: channel scoping is unchanged for buyers. The allowance is asked only on sales-team paths
+  and lives in the owner of the availability rule.
 
 ## Project Structure
 
@@ -178,10 +206,24 @@ packages/modules/search/src/backend/workers/search-index-sync-worker.ts   # NEW
 packages/modules/search/src/backend/index.ts   packages/modules/search/package.json (peers)
 packages/contracts/src/search.ts               # search.index.products_synced
 packages/modules/catalog/src/backend/{index.ts,services/product-page-revalidation.ts}
-# Phase 9a/9b (spec 192 merged 2026-11-30; gate released):
-packages/modules/orders/src/backend/{routes.ts,services/order-clone-to-quote-service.ts}
-packages/modules/quote_requests/src/backend/services/rfq-admin-service.ts
-packages/admin-kit/src/components/{product-picker,product-browser}/…
+# Phase 9a (R-23):
+packages/contracts/src/{product-visibility,catalog,quote-requests,errors}.ts
+packages/modules/product_visibility_rules/src/{manifest.ts,i18n/*,backend/services/admin-visibility-scope.ts}
+packages/modules/orders/src/{manifest.ts,backend/index.ts,backend/routes.ts}
+packages/modules/orders/src/backend/services/{admin-product-visibility.ts (new),order-creation-admin-service,order-reorder-service,order-clone-to-quote-service}.ts
+packages/modules/quote_requests/src/{manifest.ts,backend/index.ts,backend/commands/quote-request-admin-commands.ts}
+packages/modules/quote_requests/src/backend/services/{admin-product-visibility.ts (new),rfq-admin-service.ts}
+packages/modules/catalog/src/backend/services/{admin-product-visibility,catalog-admin.service}.ts   # marker on rows
+packages/admin-kit/src/components/{product-picker/ProductPicker.tsx,product-browser/{ProductBrowserDialog,types,product-browser-api}.ts*}
+packages/modules/quote_requests/src/admin/pages/{RfqCreatePage,RfqDetail}.tsx
+packages/modules/orders/src/admin/pages/OrderCreatePage.tsx   # refusal names lines
+# Phase 9b (R-24):
+packages/contracts/src/{product-scopes,carts,quote-requests}.ts
+packages/modules/catalog/src/backend/services/{product-availability.service,product-availability.sql}.ts
+packages/modules/product_visibility_rules/src/backend/{index.ts,services/product-rule-governance.ts}
+packages/modules/carts/src/backend/services/{cart-conversion-service,cart-service,cart-availability,cart-minimums,cart-approval-service}.ts
+packages/modules/orders/src/backend/{routes.ts,services/{order-service,placement-minimums,order-creation-admin-service}.ts}
+packages/modules/quote_requests/src/backend/services/rfq-service.ts
 ```
 
 **Structure Decision**: one new module package beside its peers under `packages/modules/`;
@@ -232,6 +274,93 @@ every other change is a seam in the owner of the surface it narrows.
 | Order / quote **line** checks (gated phase) | **live** through the engine: exact, next request (R-8) | n/a |
 | Storefront search index after a governed membership change (R-22) | n/a | memberships committed by the apply (≤ 60 s target at 34 288); search / type-ahead show admitted products after the index catch-up (≤ 4 min target, seconds for one product); evicted products never shown meanwhile |
 
+## Phases 9a / 9b — design (2026-12-02; research R-23, R-24)
+
+### Where each check lives
+
+| Surface | Check | Where (measured at `cc7bd1af46`) | `items.<i>` = |
+| --- | --- | --- | --- |
+| Admin order create (FR-037) | `assertLinesInCategory` | `OrderCreationAdminService.create`, after `assertNoArchivedProducts` (`order-creation-admin-service.ts:196`), before anything is written; route `orders/backend/routes.ts:856` | `body.items` index |
+| Admin order preview (FR-039) | same refusal | route `routes.ts:876`, after `assertCustomerInScope` (`:886`), before price and membership reads | `body.items` index |
+| Admin reorder (FR-039) | same, per variant | `OrderReorderService.reorder` (`order-reorder-service.ts:72`) after `loadArrangedOrderLines` (`:99`), with the new option `operatorAdminUserId` passed by `routes.ts:1483` only | order line in display order |
+| Admin clone-to-quote (FR-039) | same, per variant | `OrderCloneToQuoteService.clone` (`order-clone-to-quote-service.ts:56`) after `loadArrangedOrderLines` (`:80`), with `CloneOptions.operatorAdminUserId` passed by `routes.ts:1507` only | as reorder |
+| Operator quote create (FR-041) | all lines | in `makeCreateOnBehalfCommand.run` (`quote-request-admin-commands.ts:652`) after `operatorLineProducts` (`:732`), before numbering | `body.items` index |
+| Operator quote modify (FR-041, FR-042, Q2, Q4) | unpaired lines, and paired lines whose variant changes | in `makeModifyQuoteRequestCommand.run` (`:407`) after `pairLines` (`:473`) and `planLineGrouping` (`:492`), before `em.remove(existing)` (`:498`) | `body.items` index |
+| Quote share (Q1) | none | `quote_request.share` untouched | — |
+
+- **Same refusal everywhere**: `assertLinesInCategory` raises `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`,
+  `details = [{ path }]` (contracts/ports.md §1, events-and-errors.md §2). A `null` admin user (the
+  API-key intake, a worker on `quoteRequestCommandPort`) is the system scope.
+- **Not a command hook**: neither quote action is hookable, and a hook would run after numbering
+  and after the rows are replaced. PVR's `dependencies` do not reach `quote_requests`, so boot would
+  refuse it. 9a adds no hook, so **no `commandHookOrder` entry** is needed. PVR's hooks stay the six
+  catalog reactivation hooks (`PVR/backend/index.ts:287-294`). (R-23 decision 2.)
+- **Wiring**: a module-local shell in each consumer over `createDegradingAdminProductVisibility` with
+  the presence probe, as in `inventory/backend/services/admin-product-visibility.ts`. Each consumer
+  gets a `degrades-without` entry in its manifest.
+
+### Marker (FR-040, FR-043, Q3)
+
+- **Server**:
+  - `noFixedPrice?: true` on the admin product list rows and the product detail, for restricted
+    callers only. It comes from the port's flags read (`noFixedPrice(scope, ids)`), the generation
+    the list is narrowed by.
+  - `noFixedPrice?: true` on the admin quote line (`quoteRequestItemSchema`, admin replies only),
+    live through `checkLines`. It is the product fact, regardless of the line's price.
+- **Screens**:
+  - `ProductPicker` and `ProductBrowserDialog` show the marker only with the host prop
+    `showNoFixedPriceMarker`. Only `RfqCreatePage.tsx` and `RfqDetail.tsx` pass it.
+  - On a quote line, the marker shows only while the line has no agreed price above 0: on the create
+    page from the picked item's field, on the detail page from the line projection. It hides as soon
+    as a price above 0 is typed.
+  - It is a neutral badge, worded and styled apart from 192's unpriced-line note
+    (`rfqCreate.line.priceMissing`) and from the `QUOTE_INCOMPLETE` share refusal. It never disables
+    the share.
+  - Texts are fixed: en "no fixed price", pl "brak ustalonej ceny".
+- **Variants**: no quote screen offers a variant chooser (verified in both pages). The variant half
+  of FR-040 is held by the server: the narrowed `/variants` route of Phase 5a, and the per-variant
+  refusal. The per-variant marker reaches the screens through the line projection.
+- **Refusal on screens**: `OrderCreatePage.tsx`, `RfqCreatePage.tsx` and `RfqDetail.tsx` map
+  `details[].path` `items.<i>` to the line rows they sent and mark them. The translated sentence is
+  shown once. The order create page keeps the form usable when the preview answers the refusal.
+
+### Sales-team allowance (FR-090, FR-091, N1, H2 A — R-24)
+
+`catalog`'s `filterAvailable` gains `ProductAvailabilityScope.admitRuleExcluded?: true` (ports.md
+§6). For the ids today's rule drops, catalog asks `excludedOnlyByRule` and re-judges those ids
+without the membership clause, with the **channel-row** status only (never per-language). The
+window, audience, archive and delete still apply: "as if the product were on that channel".
+
+The callers set the flag on these paths only:
+- conversion of an accepted quote (`cart-conversion-service.ts:203` / `:245`, `addItems` option);
+- basket reads and approval of lines carrying `quoteRequestId`;
+- placement for lines bound to the **vouched** source quote. The existing issue #167 vouching
+  (`order-service.ts:1727`, `:1798`) is what verifies the quote-origin claim;
+- admin order create (working basket `addItems` and its `placeOrder`);
+- admin preview (`routes.ts:993-1010`);
+- the operator's clone-to-quote (`rfq-service.ts:299` through a `createForCustomer` option).
+
+Admin reorder and the quote basket seeding (`seedBasketFromApproved`) have no channel filter today,
+so they need no change; their cases are tests. T091 composes the stored-channel-status reader into
+`ProductRuleGovernance`, which until then fails closed.
+
+### Test strategy
+
+| Level | Files |
+| --- | --- |
+| Unit | `CON/product-visibility.test.ts` (shell: absent / system / unrestricted never call the port); `PVR/backend/services/admin-visibility-scope.test.ts` (`assertLinesInCategory` details shape, order, fail-closed `no_category`; `noFixedPrice` flags read); `PVR/backend/services/product-rule-governance-port.test.ts` (N1 reader composed); `quote_requests/backend/commands/quote-request-admin-commands.test.ts` (which indexes are checked: unpaired, by-id variant change, `splitFromId`, unchanged paired) |
+| Contract | `BT/contract/catalog/no-fixed-price-field.contract.test.ts` (list row, detail, quote line; absent for unrestricted — SC-003); `BT/contract/catalog/availability-admit-rule-excluded.contract.test.ts` (flag off ⇒ identical answer; on ⇒ only rule-excluded ids added; per-language inactive ignored; audience / window / channel-row inactive still refused) |
+| Integration | `BT/integration/orders/admin-order-visibility.test.ts`, `BT/integration/quote_requests/visibility-lines.test.ts`, `BT/integration/product_visibility_rules/off-state.lines.test.ts`, `BT/integration/carts/quote-conversion-rule-excluded.test.ts` (shares first through `BT/helpers/quote-request-share.ts`), `BT/integration/orders/admin-order-rule-excluded.test.ts`; regression: `BT/integration/quote_requests/same-product-lines.test.ts`, `BT/integration/carts/cart-read-equals-placement.test.ts`, `BT/contract/carts/cart-conversions.contract.test.ts` |
+| Component | `packages/admin-kit/src/components/{product-picker,product-browser}/*.test.tsx` (marker prop), `admin/test/modules/quote_requests/{RfqCreatePage,RfqDetail}.no-fixed-price.test.tsx`, `admin/test/modules/quote_requests/RfqDetail.visibility-refusal.test.tsx`, `admin/test/modules/orders/OrderCreatePage.visibility-refusal.test.tsx` |
+
+### Blocks (built and reviewed separately; one builder, in order)
+
+| Block | Tasks | Review | Why separate |
+| --- | --- | --- | --- |
+| **9a-1 Line checks (backend)** | T080a, T080, T083, T081, T081a, T082, T084, T088 | checkpoint 3a: code-reviewer, security-engineer (TM-15 details, system scope for `null` actor), qa-engineer | the commercial guard; no UI |
+| **9a-2 Marker and refusal on screens** | T085, T085a, T085b, T086, T087, T087a, T087b | checkpoint 3b: + designer | UI plus two additive read fields; depends on 9a-1's port shell |
+| **9b Sales-team allowance** | T089, T090, T091, T091a, T092, T093, T093a, T093b | checkpoint 3c: security-engineer (no buyer path admits; quote origin vouched), qa | touches `orders/backend/routes.ts` and the services 9a-1 edits, so it is **not** a parallel stream to 9a-1. It may run beside 9a-2, which owns no file of 9b, only in a separate checkout and after 9a-1 has merged into the branch |
+
 ## Sequencing and spec 192
 
 - Phases 1 – 8 (catalog/price/role/rule side and its admin UI) start now.
@@ -242,8 +371,24 @@ every other change is a seam in the owner of the surface it narrows.
   write, unpriced operator lines and `QUOTE_INCOMPLETE`, shared-only cart conversion, moved line numbers) are in
   the *Gate met* note at the head of Phase 9a in tasks.md. The earlier early-release deviation for T080 – T081
   is moot. Phase 9b needs the 192 re-measurement of `cart-conversion-service.ts` (done in that note).
-- Before Phase 9a/9b: rebase, re-measure `cart-conversion-service.ts`, re-measure every cited line in `rfq-admin-service.ts`,
-  `RfqCreatePage.tsx`, `RfqDetail.tsx`, `ProductPicker.tsx`, `product-browser-api.ts`.
+- Re-measured 2026-12-02 at `cc7bd1af46`: the line numbers in § *Phases 9a / 9b — design* and tasks.md are
+  current.
+- **Upstream drift (2026-12-02, `git fetch`)**: `origin/master` is **177 commits** past `ba325b30f8`.
+  - Of the files 9a / 9b edit, only these changed:
+    - `orders/backend/index.ts` and `plugin.ts` (186 T107 removed the deprecated `orderTransitionPort`;
+      9a's wiring touches the same file);
+    - `packages/contracts/src/{catalog,product-scopes,errors}.ts` (deprecated ports removed and new
+      codes; 9a / 9b add fields there).
+  - Unchanged: `quote_requests` (one comment line in `quote-request-notification.entity.ts`),
+    `carts`, `orders/backend/routes.ts` and its services, admin-kit picker / browser.
+  - The same removal (`5dce90d8e2`) deletes `CatalogProductScopeWritePort`. This branch's T070 code
+    and four PVR integration tests still reference it (`catalog/backend/index.ts`,
+    `catalog-write-ports.ts`, `scoped-values-import.ts`, `backend/test/integration/product_visibility_rules/{admission,pending-admission-values,pending-admission-restricted,off-state.governance}.test.ts`).
+  - 36 files are changed on both sides (registries, OpenAPI baseline, error ledger, catalog
+    index / manifest / i18n, contracts).
+  - **Before 9a-1 starts: merge `origin/master` into the branch** as its own step (regenerate the
+    registries and baseline, never hand-merge; move the T070 writers off the removed port). It is not
+    part of this plan's tasks.
 
 **External dependency (informational)**: a separate PIM-connector spec adds a setting so the
 connector stops writing an inactive channel status for products hidden in every language (relevant
@@ -274,7 +419,7 @@ hand-merging.
 
 ## Owner answers (2026-11-25, recorded in spec.md *Session 2026-11-25 — plan stage*)
 
-No owner question is open: Phases 1 – 10 (H2 answered 2026-11-25) and Phase 11 (Q-S1 – Q-S4 answered 2026-11-30, § *Owner answers — Phase 11*). Decisions and where the plan applies them:
+No owner question blocks a phase: Phases 1 – 10 (H2 answered 2026-11-25; 9a / 9b clarifications Q1 – Q4 answered 2026-12-02) and Phase 11 (Q-S1 – Q-S4 answered 2026-11-30, § *Owner answers — Phase 11*). Decisions and where the plan applies them:
 
 | Question | Answer | Plan / tasks |
 | --- | --- | --- |
@@ -295,6 +440,10 @@ No owner question is open: Phases 1 – 10 (H2 answered 2026-11-25) and Phase 11
 | N1 stored channel status for rule-excluded products (FR-090, FR-091) | the currently stored channel status always counts, whenever it was written; per-language never | ports §2, R-18; T089, T091 |
 | FR-093 writers and read (round 2) | every writer stores pending values; unrestricted admins read them | R-11; T070 |
 | Release of order checks before spec 192 | **moot** — 192 merged 2026-11-30, gate released | § *Sequencing*; tasks.md Phase 9a |
+| 2026-12-02 Q1 share re-checks lines? | **No**: a share changes no line | R-23 decision 2; T083 share case |
+| 2026-12-02 Q2 existing vs new after a share | **192's `pairLines` decides**; refusals name `items.<i>` | R-23 decision 2; T083, T084 |
+| 2026-12-02 Q3 marker vs 192 unpriced / `QUOTE_INCOMPLETE` | **Hide once priced** (> 0); stays in picker / search; never blocks a share; distinct from the unpriced state | R-23 decision 4; T085b, T086, T087 |
+| 2026-12-02 Q4 variant-only change on a paired line | **Checked like a new line** | R-23 decision 2; T083, T084 |
 
 ### Owner answers — Phase 11 (R-22; answered 2026-11-30, recorded in spec.md *Session 2026-11-30*)
 

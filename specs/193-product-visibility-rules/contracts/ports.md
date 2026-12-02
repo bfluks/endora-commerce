@@ -58,8 +58,31 @@ interface AdminProductVisibilityPort {
     scope: AdminProductVisibilityScope,
     lines: ReadonlyArray<{ productId: string; variantId?: string | null }>,
   ): Promise<ReadonlyArray<{ visible: boolean; noFixedPrice: boolean }>>;
+  /**
+   * Phase 9a (R-23 decision 1). Resolves when every line is visible; otherwise throws
+   * `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with `details = [{ path }]`, one entry per offending
+   * line in input order, the caller's `path` verbatim (`items.<i>`). Details name no category,
+   * price, flag or product (TM-15). `system` / `unrestricted` ⇒ resolves without a price read;
+   * `no_category` ⇒ every line refused (fail closed, as `checkLines`).
+   */
+  assertLinesInCategory(
+    scope: AdminProductVisibilityScope,
+    lines: ReadonlyArray<{ productId: string; variantId?: string | null; path: string }>,
+  ): Promise<void>;
+  /**
+   * Phase 9a (R-23 decision 4). The product ids among `productIds` that carry the FR-043 marker for
+   * this scope, read from the **flags tables** (the generation the list is narrowed by): visible
+   * only through a `gte_zero` condition, no in-force currency of the scope `has_positive`. Empty for
+   * every scope but `restricted` (OQ-12).
+   */
+  noFixedPrice(scope: AdminProductVisibilityScope, productIds: readonly string[]): Promise<ReadonlySet<string>>;
 }
 ```
+
+- **Degrading shell** (`createDegradingAdminProductVisibility`, `CON/product-visibility.ts:197`) gains
+  `checkLines`, `assertLinesInCategory` and `noFixedPrice`: module absent or a scope that narrows
+  nothing ⇒ every line visible / resolves / empty set, **without** calling the port; present ⇒ the
+  port's answer, not caught (TM-3 (4)).
 
 - `noFixedPrice` is true only for a restricted scope where the line is visible solely through a
   `gte_zero` condition at price 0 (FR-043); always false otherwise (OQ-12).
@@ -67,7 +90,12 @@ interface AdminProductVisibilityPort {
   resolving and treat absent as unrestricted (`degrades-without`, whenAbsent: "admin product reads,
   order lines and quote lines are not narrowed by role"). A call made while present that fails is
   not caught (`check:port-catches`).
-- Consumers: `catalog` and `price_lists` (Phase 5a), `orders`, `quote_requests` (Phase 9).
+- Consumers: `catalog` and `price_lists` (Phase 5a), `orders` (`assertLinesInCategory` — admin create,
+  preview, reorder, clone-to-quote), `quote_requests` (`assertLinesInCategory` in the two operator
+  Commands; `checkLines` for the admin line projection), `catalog` again for `noFixedPrice` on the
+  admin list rows and product detail (Phase 9a, R-23). `orders` and `quote_requests` declare the port
+  `degrades-without` (whenAbsent: "order and quote lines are not checked against a visibility
+  category").
 
 ## 2. `productRuleGovernancePort` — owner `product_visibility_rules` (capability, read) — FR-055
 
@@ -95,6 +123,13 @@ interface ProductRuleGovernancePort {
 Owner off: the port gate answers 503 `MODULE_DISABLED`; a connector that probes presence first
 treats absent as "nothing governed" — consistent with the kernel, which governs nothing while the
 module is off.
+
+**Consumer of `excludedOnlyByRule` (Phase 9b, R-24)**: `catalog` only, inside
+`catalogProductAvailabilityPort.filterAvailable` when the caller sets
+`ProductAvailabilityScope.admitRuleExcluded` (§6). `carts`, `orders` and `quote_requests` never call it
+directly and gain no edge to `product_visibility_rules` for 9b. The method's stored-channel-status
+reader (`ProductRuleGovernanceDeps.channelStatuses`) is composed in Phase 9b (T091); until then it
+fails closed (every ref `false`).
 
 ## 3. `catalogueReferencePricePort` — owner `price_lists` (capability port beside `pricingService`)
 
@@ -219,3 +254,31 @@ refusal). No other caller changes.
 - The rule label in `CHANNEL_MEMBERSHIP_GOVERNED` is user-authored text: rendered as text only.
 - A test enumerates every writer of the channel-product bridge table in `packages/**` and fails on
   any file other than the membership service.
+
+## 6. `ProductAvailabilityScope.admitRuleExcluded` — owner `catalog` (Phase 9b; R-24)
+
+Additive optional field on `ProductAvailabilityScope` (`packages/contracts/src/product-scopes.ts:365`),
+read by `catalogProductAvailabilityPort.filterAvailable`:
+
+```ts
+interface ProductAvailabilityScope {
+  channelId: string;
+  languageCode: string | null;
+  audience: ProductAudience;
+  now?: Date;
+  /**
+   * Spec 193 FR-090, FR-091 — a sales-team path: also answer a product that is absent from the
+   * channel **only** because its website rule excludes it (`productRuleGovernancePort.excludedOnlyByRule`),
+   * judged as if it were a member: not deleted or archived, effective **channel** status active
+   * (`coalesce(channel row, global)`; per-language statuses never read — H2 A), publication window
+   * and audience as for a member. Absent / `product_visibility_rules` off ⇒ today's answer.
+   */
+  admitRuleExcluded?: true;
+}
+```
+
+Callers that set it (and only these): `carts` quote → cart conversion and the reads / approval of
+basket lines carrying `quoteRequestId`; `orders` placement for lines bound to the vouched source quote,
+admin order create (working basket and its placement) and admin preview; `quote_requests`
+`createForCustomer` when the operator clones an order (R-24 table). The buyer's own adds, listings,
+search and product URL never set it (FR-051).
