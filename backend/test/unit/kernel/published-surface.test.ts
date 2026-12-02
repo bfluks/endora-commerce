@@ -350,7 +350,11 @@ const PUBLISHED_KERNEL_SURFACE: Readonly<Record<string, readonly string[]>> = {
    * forms are the host's (`./composition`).
    */
   'forms/types.js': ['FieldFormatRegistration', 'FieldProjection', 'FieldScopedProjection', 'FieldSetRegistration', 'FieldSetWriter'],
-  'forms/field-slot-hook.js': ['FieldSlotHookSpec', 'fieldSlotHook', 'fieldSlotInputInvalid'],
+  /**
+   * Issue #2080 — `fieldSlotHook`'s `projects`, the replacement pattern's
+   * projection onto core fields, which a slot module writes.
+   */
+  'forms/field-slot-hook.js': ['FieldSlotHookSpec', 'FieldSlotProjection', 'FieldSlotProjections', 'fieldSlotHook', 'fieldSlotInputInvalid'],
   /**
    * WP-L1 — what `custom_fields`, the owner of the operator layout layer, asks
    * of the root's form registry (resolved as `formRegistry`). Types only: the
@@ -501,6 +505,8 @@ const PUBLISHED_COMMANDS_SURFACE: Readonly<Record<string, readonly string[]>> = 
     'CommandEvent',
     'AuditState',
     'CommandActor',
+    /** `specs/193-admin-form-extensions/` issue #2080 — `Command.fieldInput`'s shape, which an owner implements. */
+    'CommandFieldInput',
   ],
   /** Row 5's "+5" — two of the five. */
   'actor.js': ['resolveCommandActor', 'actorFromContext'],
@@ -900,8 +906,14 @@ const HOST_COMPOSITION_SURFACE: Readonly<Record<string, readonly string[]>> = {
   // `specs/187-side-table-extensions/` B1 — the side-table loader registry and
   // the reads service a root registers over it, beside the middleware registry
   // for its reason; the test kit's `composeTestServer` is the consumer.
-  'kernel/entity-extensions/registry.ts': ['EntityExtensionLoaderRegistry', 'entityExtensionDeclarationsFrom'],
+  // Issue #2078 — and the permission vocabulary its seal judges a
+  // `readPermission` against.
+  'kernel/entity-extensions/registry.ts': ['EntityExtensionLoaderRegistry', 'entityExtensionDeclarationsFrom', 'entityExtensionPermissionsFrom'],
   'kernel/entity-extensions/reads.ts': ['createEntityExtensionReads'],
+  // Issue #2078 — `admin_roles`' checker over a composed container, which a
+  // root hands the schema-extension reads it registers (a request's platform
+  // scope cannot resolve it); the test kit's `composeTestServer` is the consumer.
+  'kernel/forms/permissions.ts': ['containerPermissionChecker'],
   // `specs/193-admin-form-extensions/` WP-B — the form registry a root builds
   // once and hands `composeModules`, and the declarations it is sealed against,
   // beside the loader registry for its reason; the test kit's

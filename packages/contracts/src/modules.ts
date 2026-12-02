@@ -665,8 +665,10 @@ export const DeploymentDivergenceDeclarationSchema = z.object({
    * over to another field set, and a grant matches on the module id **and** the
    * installed package name (`specs/189-command-middleware/contracts/module-origin.md`
    * §5). Composition refuses a grant naming an unknown field set or module, a
-   * module that is not a package, a mismatched package name, or one no override
-   * uses (`InvalidFormOverrideGrantError`).
+   * module that is not a package, or a mismatched package name
+   * (`InvalidFormOverrideGrantError`). A grant nothing of its package uses is
+   * refused by `check:admin-forms` / `endora generate` (`unused-grant`), which
+   * see both overrides and behaviours (owner ruling of 2026-12-01, #2098).
    *
    * Optional rather than defaulted, for the reason `commandHookOrder` gives.
    * Absent means `{}`.
@@ -850,6 +852,12 @@ export type DivergenceDetail =
       readonly phase: 'beforeCommit' | 'afterCommit';
       /** The hook's id, unique within its module. */
       readonly id: string;
+      /**
+       * A `fieldSlotHook`'s writers of a projected core key that the projection
+       * does not hold, each with the deployment's reason, sorted by action
+       * (`specs/193-admin-form-extensions/` D-300.80). Absent when there are none.
+       */
+      readonly unprojected?: readonly { readonly action: string; readonly reason: string }[];
     }
   | {
       readonly kind: 'command-middleware';
@@ -1445,6 +1453,20 @@ export const ModuleManifestSchema = z.object({
    * listing one action is the composer's refusal. Absent means none.
    */
   buyerSelfServiceActions: z.array(z.string().regex(hookableActionRe)).readonly().optional(),
+  /**
+   * This module's rule-check-only actions (`specs/193-admin-form-extensions/`
+   * `contracts/field-rules.md` §2, issue #2030): Commands it runs that are
+   * never hookable and that a field set may list as a `ruleCheckOnly` writer.
+   * A listed action belongs to this module, whatever its namespace; an action
+   * no manifest lists belongs to the module that declares hookable actions in
+   * its namespace (the segment before the first dot).
+   *
+   * {@link defineModuleManifest} refuses one action listed twice, or listed
+   * here and in this manifest's `hookableActions`; two modules listing one
+   * action, or one module listing another's hookable action, is the form
+   * registry's refusal. Absent means none.
+   */
+  ruleCheckActions: z.array(z.string().regex(hookableActionRe)).readonly().optional(),
   /**
    * The record merge (`specs/192-organization-merge/`,
    * `contracts/merge-mechanism.md` §1): `hosts` — the record types this module
@@ -2100,6 +2122,19 @@ function assertHookableActionRules(m: ModuleManifest): void {
       );
     }
     buyer.add(action);
+  }
+  const ruleCheck = new Set<string>();
+  for (const action of m.ruleCheckActions ?? []) {
+    if (ruleCheck.has(action)) {
+      throw new Error(`[contracts/modules] manifest "${m.id}" lists rule-check action "${action}" twice. List each action once.`);
+    }
+    if (seen.has(action)) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" lists rule-check action "${action}", which it also declares hookable. ` +
+          'A rule-check-only action is never hookable (FR-113): drop it from one of the two lists.',
+      );
+    }
+    ruleCheck.add(action);
   }
 }
 

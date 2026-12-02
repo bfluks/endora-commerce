@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CatalogProductScopeWritePort, FieldPath } from '@endora-commerce/contracts';
+import type { CatalogProductCommandPort, FieldPath } from '@endora-commerce/contracts';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { setupCatalogVisibilityFixture, type CatalogVisibilityFixture } from '../../helpers/catalog-visibility-fixture.js';
 import { scopedValuesFixture, type ScopedValuesFixture } from '../../helpers/scoped-values-fixture.js';
@@ -19,7 +19,7 @@ describe('values pending admission read by a restricted caller (spec 193, T070, 
   let sv: ScopedValuesFixture;
   let governed: string;
   const PL = 'pl-PL';
-  const port = () => (h.container.cradle as unknown as { catalogProductScopeWritePort: CatalogProductScopeWritePort }).catalogProductScopeWritePort;
+  const port = () => h.container.resolve<CatalogProductCommandPort>('catalogProductCommandPort');
   const restricted = () => ({ cookies: cv.restricted.cookies });
   const scope = () => ({ channelId: governed, languageCode: PL });
   const secret = `PENDING-SECRET-${randomUUID().slice(0, 8)}`;
@@ -36,7 +36,7 @@ describe('values pending admission read by a restricted caller (spec 193, T070, 
       conditions: [{ kind: 'attribute_choice', attributeKey: colour, optionKeys: ['red'] }],
     });
     for (const productId of [cv.visible.id, cv.hidden.id]) {
-      const r = await port().applyScopes(
+      const r = await port().applyScopedValues(
         productId,
         { cells: [{ scope: { level: 'channel_language', channelId: governed, languageCode: PL }, field: 'name' as FieldPath, op: { op: 'set', value: secret } }] },
         { source: 'pim_connector' },

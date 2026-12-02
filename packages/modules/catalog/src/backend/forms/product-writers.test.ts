@@ -311,16 +311,6 @@ type ProductFieldKey = (typeof PRODUCT_FIELD_SET.fields)[number]['key'];
  * registers it, or `foreign`. While a key is written here, it accepts presentation kinds only (I-5).
  */
 const LEDGERED: Readonly<Record<string, { readonly writes: readonly ProductFieldKey[]; readonly reason: string }>> = {
-  'product.scopes.update': {
-    writes: ['status', 'audience', 'window'],
-    reason: 'WP-P3 — writes the Channel and Channel × language status and the channel audience and window; a scoped rule-check-only writer (D-300.36)',
-  },
-  'product.bulk_update.scoped_status': {
-    writes: ['status'],
-    reason:
-      'WP-P3 — the bulk edit’s product.scopes.update under its own unhookable action (spec 193 FR-113): writes one Channel or ' +
-      'Channel × language status; a scoped rule-check-only writer with product.scopes.update (D-300.36)',
-  },
   'catalog.product.merge_reassign': {
     writes: ['audience'],
     reason: 'composite only — rewrites audience allow-lists for an Organization merge; audience admits no tightening (field-rules.md §2, D-300.35)',

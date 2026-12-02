@@ -238,12 +238,11 @@ preferowanego języka przy logowaniu pozostaje w `customerAccountPreferencePort.
 a wybór kupującego na stronie konta — w `customerAccountPreferencePort.setPreferredLanguage`,
 które uruchamia to samo polecenie z kodem `self_service`.
 
-**Przestarzałe od 0.113.0.** `customerAccountLifecycleWritePort` i
-`customerAccountMemberWritePort` uruchamiają te same polecenia i zostaną usunięte w następnym
-wydaniu, z wyjątkiem przeniesień między organizacjami. Zamiast nich wywołuj metodę o tej samej
-nazwie tutaj; `block`, `unblock`, `softDelete`, `restore` i `setCustomerGroup` nie przyjmują już
-`actorAdminUserId`. Lista pracy cyklicznej anonimizacji, `listDueForAnonymization` i
-`hasDueForAnonymization`, przeszła do `customerAccountReadPort`.
+**Usunięte w 0.114.0.** Zapisy, które miały `customerAccountLifecycleWritePort` i
+`customerAccountMemberWritePort`, przestarzałe od 0.113.0, zostały usunięte; wywołuj metodę o tej
+samej nazwie tutaj. Oba porty zachowują tylko przeniesienia między organizacjami. Lista pracy
+cyklicznej anonimizacji, `listDueForAnonymization` i `hasDueForAnonymization`, należy do
+`customerAccountReadPort`.
 
 ## Preferowany język
 
@@ -316,6 +315,18 @@ z nią, dopóki platforma z niego nie zrezygnuje, i zostanie usunięte.
   (`customer_account.anonymized`) jest zadeklarowana jako **usunięcie danych osobowych**: żadna
   taka reguła jej nie odrzuca, a nadal jest zapisem przez Command Bus z wpisem w dzienniku audytu
   (konstytucja, zasada XV, `specs/193-admin-form-extensions/` D-300.54).
+
+  **Klucz API powiązany z organizacją nie może zmienić pola z uprawnieniem zapisu.** Gdy
+  wdrożenie ustawi `writePermission` na jednym z tych trzech pól, zapis zmieniający to pole kluczem
+  API powiązanym z organizacją jest odrzucany kodem `403 FIELD_WRITE_FORBIDDEN` z
+  `details[].reason` równym `api-key-scopes-unresolved` i nic nie zostaje zapisane. Zakresy klucza
+  nie docierają jeszcze do polecenia, więc platforma nie potrafi ustalić, czy klucz ma to
+  uprawnienie, i zamiast zgadywać, odrzuca zapis. Zbiór pól organizacji działa tak samo. Klucz
+  niepowiązany działa jako system: nie jest sprawdzany pod kątem uprawnienia, a walidacja wdrożenia
+  nadal go obowiązuje. Jeśli integracja używająca klucza powiązanego musi zmieniać to pole, zostaw
+  pole bez uprawnienia zapisu albo wykonuj ten zapis z sesji administratora, który ma to
+  uprawnienie, albo kluczem niepowiązanym. Przewodnik *Rozszerzenia formularzy panelu* podaje, która
+  reguła dotyczy którego wywołującego.
 - **Polityka haseł** — `password-hasher.ts` platformy (`packages/platform/src/kernel/crypto/`)
   opakowuje argon2id; tam dostosowuje się parametry kosztu.
 - **Kody zapasowe i drugie składniki uwierzytelniania** — nie należą do tego modułu. Weryfikację dwuetapową klientów
@@ -323,6 +334,42 @@ z nią, dopóki platforma z niego nie zrezygnuje, i zostanie usunięte.
   `/api/v1/account/mfa/*`; kody odzyskiwania to tam jednorazowe wiersze. Zastąpiony szkielet, na
   który ten punkt wcześniej wskazywał (`totp-enrolment-service.ts`), usunięto 2026-08-25 — nigdy
   nie pozwalał dokończyć ani jednej rejestracji drugiego składnika.
+
+## Przeniesienie konta do innej organizacji {#membership}
+
+`membershipPort` (`MembershipPort` w `@endora-commerce/contracts`) to jedyny sposób zmiany
+organizacji, do której należy konto. Każde wywołanie uruchamia Command
+`customer_account.organization.change`, który zapisuje jeden wpis audytu i emituje jedno
+zdarzenie `customer_account.organization_changed.v1`:
+
+- `changeOrganization({ customerAccountId, organizationId, organizationRoleId?, source })`
+  przenosi konto do innej organizacji. Bez roli konto dostaje rolę *Członek* tej organizacji.
+  Rola innej organizacji daje odpowiedź `404`. Przeniesienie ostatniego aktywnego
+  Administratora z firmy daje odpowiedź `409 ORG_OWNER_DEPLETION`. Prywatna organizacja
+  źródłowa nigdy nie jest powodem odmowy. Przeniesienie tam, gdzie konto już jest, niczego nie
+  zmienia, nie zapisuje wpisu i nie emituje zdarzenia.
+- `detachToPersonal({ customerAccountId, source })` przenosi konto z powrotem do jego własnej
+  organizacji prywatnej i tworzy ją, jeśli nie istnieje.
+- `changeCommand(…)` zwraca to samo przeniesienie lub odłączenie jako Command, dla
+  wywołującego, który uruchamia go jako potomny w swojej transakcji. Tak robi zatwierdzona
+  prośba o dołączenie, z `source: 'join_request'`.
+
+`source` to jedna z wartości `MEMBERSHIP_CHANGE_SOURCES` (`operator`, `join_request`,
+`integration`, `record_merge`, `personal_organization_repair`) albo inny kod w formacie źródła
+komend agregatów. Wpis audytu zawiera `mode` i `source`, nigdy nazwę organizacji.
+
+Zdarzenie niesie `customerAccountId`, `fromOrganizationId`, `toOrganizationId`,
+`organizationRoleId`, `mode`, `source` i `mergeId`. Sesja przeniesionej osoby trwa dalej: jej
+kolejne żądanie dotyczy już nowej organizacji. Jej koszyk w poprzedniej organizacji zostaje
+tam, gdzie był.
+
+**Wycofywane od 0.114.0** (usunięcie nie wcześniej niż w kolejnym wydaniu):
+`CustomerAccountLifecycleWritePort.setOrganization` zastępuje
+`membershipPort.changeOrganization`. `CustomerAccountLifecycleWritePort.detachToPersonalOrganization`
+i `CustomerAccountMemberWritePort.attachToOrganization` zastępuje
+`membershipPort.detachToPersonal`. Wycofywane metody już delegują do Commandu.
+`CustomerAccountOrganizationMoveInput.actorAdminUserId` jest ignorowane: aktorem jest aktor z
+kontekstu.
 
 ## Po scaleniu organizacji {#when-organizations-are-merged}
 

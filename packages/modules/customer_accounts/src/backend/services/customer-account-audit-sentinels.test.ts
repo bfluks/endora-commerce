@@ -8,13 +8,14 @@
  * Every write that records an account entry is run against an in-memory
  * EntityManager with a recording audit port. The Commands run through the
  * **real** `CommandBus` — every lifecycle write is one since
- * `specs/186-aggregate-ports/` (#1822); the two Organization moves still record
- * through the audit port directly, and are held to the same sentinels.
+ * `specs/186-aggregate-ports/` (#1822), and the two Organization moves since
+ * `specs/191-membership-join-requests/` (#1831), which run the membership
+ * Command `customer_account.organization.change`.
  */
 import { AssertionError } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import type { OrganizationRoleKind } from '@endora-commerce/contracts';
+import type { OrganizationRecord, OrganizationRoleKind } from '@endora-commerce/contracts';
 import { CommandBus } from '@endora-commerce/platform/commands';
 import type { RecordAuditInput } from '@endora-commerce/platform/kernel';
 import { withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
@@ -26,6 +27,7 @@ import { CUSTOMER_ACCOUNT_AUDIT_KEYS, accountCreatedAuditState } from './custome
 import { CustomerAccountCommandService } from './customer-account-command-port.js';
 import { CustomerAccountLifecycleWriteService } from './customer-account-lifecycle-ports.js';
 import { CustomerAccountMemberWriteService } from './customer-account-ports.js';
+import { createMembershipPort } from './membership-port.js';
 
 // ---------------------------------------------------------------------------
 // The sentinel assertion. A local copy of `expectNoAuditValues` from
@@ -76,6 +78,9 @@ const ORG = randomUUID();
 const NEW_ORG = randomUUID();
 const ROLE = randomUUID();
 const NEW_ROLE = randomUUID();
+/** 191 T019 — a fresh Organization the account is detached into, its id a sentinel too. */
+const DETACHED_ORG = randomUUID();
+const DETACHED_ROLE = randomUUID();
 const ADMINISTRATOR_ROLE = randomUUID();
 
 const S = {
@@ -88,9 +93,10 @@ const S = {
   customField: 'S470-CF',
   customFieldNew: 'S470-CF-NEW',
   role: 'S470-ROLE',
+  organizationName: 'S470-ORG-NAME',
 } as const;
 
-const SENTINELS: readonly Sentinel[] = [...Object.values(S), ORG, NEW_ORG];
+const SENTINELS: readonly Sentinel[] = [...Object.values(S), ORG, NEW_ORG, DETACHED_ORG];
 
 function topLevelKeys(entries: readonly AuditState[]): string[] {
   return [
@@ -160,8 +166,8 @@ function harness() {
   const provision = {
     provisionFor: async () => ({ id: ORG, administratorRoleId: ROLE }),
   } as unknown as PersonalOrganizationProvisionApi;
-  // Since `specs/186-aggregate-ports/` (#1822) the lifecycle writes are the
-  // aggregate port's Commands; the deprecated port delegates to it.
+  // Since `specs/186-aggregate-ports/` (#1822) the lifecycle and member writes
+  // are the aggregate port's Commands.
   const commands = new CustomerAccountCommandService({
     commandBus,
     emFactory: () => em as never,
@@ -173,14 +179,30 @@ function harness() {
     sessions: { destroyAllForCustomer: async () => undefined },
     afterCommit: async (fn) => fn(),
   });
-  const lifecycle = new CustomerAccountLifecycleWriteService(() => em as never, audit as never, noEnrolments, {
-    commands,
-    reads: { listDueForAnonymization: async () => [], hasDueForAnonymization: async () => false },
+  // `specs/191-membership-join-requests/` (#1831) — the two Organization moves
+  // are the membership Command; ORG and NEW_ORG are personal, so no holder lock.
+  const membership = createMembershipPort({
+    roles: {
+      findRole: async (organizationId: string, roleId: string) =>
+        (organizationId === NEW_ORG && roleId === NEW_ROLE) || (organizationId === DETACHED_ORG && roleId === DETACHED_ROLE)
+          ? ({ id: roleId, kind: 'member', name: S.role } as never)
+          : null,
+      predefinedRoleId: async () => NEW_ROLE,
+    },
+    organizations: () => ({
+      findById: async (id: string) =>
+        ({ id, name: S.organizationName, isPersonal: true, deletedAt: null, mergedIntoOrganizationId: null }) as unknown as OrganizationRecord,
+    }),
+    recordMerge: () => ({ getWithin: async () => null }),
+    personalOrganizations: () => ({ provisionFor: async () => ({ id: DETACHED_ORG, administratorRoleId: DETACHED_ROLE }) }),
+    toRecord: async (row) => ({ id: row.id }) as never,
+    commandBus: () => commandBus,
   });
-  // `customer_account.create` is a Command since `specs/176-command-hooks-outbox/`
-  // (FR-004): the member write runs it through the same bus.
-  const members = new CustomerAccountMemberWriteService(() => em as never, noEnrolments, audit as never, { commandBus });
-  return { em, entries, commandBus, lifecycle, members };
+  const lifecycle = new CustomerAccountLifecycleWriteService({ membership });
+  // The attach keeps its hand-written entry on the narrow port; it is
+  // deprecated in favour of `membershipPort.detachToPersonal`.
+  const members = new CustomerAccountMemberWriteService(() => em as never, noEnrolments, audit as never);
+  return { em, entries, commandBus, commands, lifecycle, members };
 }
 
 function asAdmin<T>(fn: () => Promise<T>): Promise<T> {
@@ -208,8 +230,8 @@ describe('customer_accounts audit state carries names, never values (#470)', () 
     const h = harness();
     const account = seedAccount(h.em);
 
-    await asAdmin(() => h.lifecycle.block(account.id, { actorAdminUserId: ADMIN, reason: S.reason }));
-    await asAdmin(() => h.lifecycle.unblock(account.id, { actorAdminUserId: ADMIN }));
+    await asAdmin(() => h.commands.block(account.id, { reason: S.reason }));
+    await asAdmin(() => h.commands.unblock(account.id));
 
     expectNoAuditValues(h.entries, SENTINELS);
     expect(h.entries.map((e) => e.action)).toEqual(['customer_account.blocked', 'customer_account.unblocked']);
@@ -219,19 +241,21 @@ describe('customer_accounts audit state carries names, never values (#470)', () 
     expectOnlyAllowedKeys(h.entries);
   });
 
-  it('customer_account.organization_assigned / _unassigned — a tenant move by name', async () => {
+  it('customer_account.organization.change — a tenant move by name, with its mode and source (191 T019)', async () => {
     const h = harness();
     const account = seedAccount(h.em);
 
-    await h.lifecycle.setOrganization(account.id, NEW_ORG, { actorAdminUserId: ADMIN, organizationRoleId: NEW_ROLE });
-    await h.lifecycle.detachToPersonalOrganization(account.id, ORG, { actorAdminUserId: ADMIN, organizationRoleId: ROLE });
+    await asAdmin(() => h.lifecycle.setOrganization(account.id, NEW_ORG, { actorAdminUserId: ADMIN, organizationRoleId: NEW_ROLE }));
+    await asAdmin(() => h.lifecycle.detachToPersonalOrganization(account.id, DETACHED_ORG, { actorAdminUserId: ADMIN, organizationRoleId: ROLE }));
 
     expectNoAuditValues(h.entries, SENTINELS);
+    expect(h.entries.map((entry) => entry.action)).toEqual(['customer_account.organization.change', 'customer_account.organization.change']);
     for (const entry of h.entries) {
-      expect(entry.stateAfter).toMatchObject({ changedFields: ['organizationId', 'organizationRoleId'] });
+      expect(entry.stateAfter).toMatchObject({ changedFields: ['organizationId', 'organizationRoleId'], source: 'operator' });
     }
-    expect(h.entries[0]?.stateAfter).toMatchObject({ organizationRoleId: NEW_ROLE });
+    expect(h.entries[0]?.stateAfter).toMatchObject({ organizationRoleId: NEW_ROLE, mode: 'move' });
     expect(h.entries[0]?.stateBefore).toEqual({ organizationRoleId: ROLE });
+    expect(h.entries[1]?.stateAfter).toMatchObject({ organizationRoleId: DETACHED_ROLE, mode: 'detach_to_personal' });
     expectOnlyAllowedKeys(h.entries);
   });
 
@@ -240,7 +264,7 @@ describe('customer_accounts audit state carries names, never values (#470)', () 
     const account = seedAccount(h.em);
 
     await asAdmin(() =>
-      h.lifecycle.setCustomFieldValues(account.id, async (current) => ({ ...current, risk: S.customFieldNew, tier: S.customFieldNew })),
+      h.commands.setCustomFieldValues(account.id, async (current) => ({ ...current, risk: S.customFieldNew, tier: S.customFieldNew })),
     );
 
     expectNoAuditValues(h.entries, SENTINELS);
@@ -254,7 +278,7 @@ describe('customer_accounts audit state carries names, never values (#470)', () 
     const h = harness();
 
     await asAdmin(() =>
-      h.lifecycle.createStandalone({ email: S.email, password: 'S470-pass-word', firstName: S.firstName, lastName: S.lastName }),
+      h.commands.createStandalone({ email: S.email, password: 'S470-pass-word', firstName: S.firstName, lastName: S.lastName }),
     );
 
     expectNoAuditValues(h.entries, SENTINELS);
@@ -286,7 +310,7 @@ describe('customer_accounts audit state carries names, never values (#470)', () 
     const h = harness();
 
     const created = await asAdmin(() =>
-      h.members.create({
+      h.commands.create({
         organizationId: ORG,
         email: S.email,
         password: 'S470-pass-word',
@@ -295,7 +319,7 @@ describe('customer_accounts audit state carries names, never values (#470)', () 
         organizationRoleId: ROLE,
       }),
     );
-    await asAdmin(() => h.members.updateProfile(created.id, { email: S.emailNew, firstName: S.firstNameNew }));
+    await asAdmin(() => h.commands.updateProfile(created.id, { email: S.emailNew, firstName: S.firstNameNew }));
     await asAdmin(() => h.members.attachToOrganization(created.id, NEW_ORG, NEW_ROLE));
 
     expectNoAuditValues(h.entries, SENTINELS);

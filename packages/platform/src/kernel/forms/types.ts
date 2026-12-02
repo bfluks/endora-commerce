@@ -56,6 +56,14 @@ export interface FieldSetWriter {
   readonly project: (data: unknown) => FieldProjection | readonly FieldScopedProjection[];
   /** The keys this writer can change **and projects**; nothing else is checked on it. */
   readonly writes: readonly string[];
+  /**
+   * `specs/193-admin-form-extensions/` issue #2080, D-300.73: the owner's
+   * consent that a slot projection may derive a `writes` key into this writer's
+   * input before `run`. Its Command then implements `fieldInput`
+   * (`hookable-writers.md` §4 item 6). Hookable writers only: the seal refuses
+   * it on a `ruleCheckOnly` one, which carries no `extensions`.
+   */
+  readonly derivedInput?: true;
 }
 
 /** One `ctx.fieldSets` entry: the owner's own field set, its writers and its erasures. */
@@ -70,8 +78,10 @@ export interface FieldSetRegistration {
    * refuses it; it still runs on the Command Bus and is audited (XIII). Only
    * the set's owner registers the set, so only the owner declares one. A
    * declared erasure that is also a writer of the set is refused
-   * (`erasure-is-writer`). It does not count as a writer for
-   * `accepts-unenforceable`.
+   * (`erasure-is-writer`), and so is one whose action is not the owner's
+   * (`erasure-owner-mismatch`) or whose `objectType` is not the one every
+   * writer of the set writes (`erasure-object-type-mismatch`). It does not
+   * count as a writer for `accepts-unenforceable`.
    */
   readonly erasures?: readonly { readonly action: string; readonly objectType: string }[];
 }

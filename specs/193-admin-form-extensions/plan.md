@@ -93,6 +93,7 @@ specs/193-admin-form-extensions/
 │   ├── form-field-declaration.md   field-slots.md        field-overrides.md
 │   ├── input-controls.md           field-rules.md        field-replacement-pattern.md
 │   ├── operator-form-layout.md     hookable-writers.md   product-editor-adoption.md
+│   ├── form-extensions-screen.md
 └── checklists/requirements.md
 ```
 
@@ -113,7 +114,9 @@ packages/contracts/src/{organization,project,customer-account,opportunity,produc
 packages/modules/organizations | projects | customers (+customer_accounts) | crm                 WP-E1..E4
 packages/modules/catalog/src/admin/** , catalog backend fieldSets                                WP-P1..P7
 packages/modules/custom_fields/src/{backend,admin,migrations}, i18n                              WP-L1, WP-L2
-packages/admin-shell/src/modules/platform/FormExtensionsPage.tsx                                 WP-F
+packages/admin-shell/src/modules/platform/FormExtensionsPage.tsx, form-extensions-api.ts;
+  platform kernel/forms/form-extensions.ts, lifecycle/routes.admin.ts
+  (GET /api/v1/admin/form-extensions, D-300.68); contracts admin-forms.ts (FormExtensions*)      WP-F
 backend/src/apps/example/modules/form_extension_fixture/                                         WP-G
 scripts/check-paid-admin-layers.sh                                                               WP-P1
 docs/docs/architecture/admin-form-extensions.md (+pl), customisation-ladder.md (+pl),
@@ -138,11 +141,13 @@ docs/docs/architecture/admin-form-extensions.md (+pl), customisation-ladder.md (
 | 5 | **E4** | crm | Two opportunity forms; wire; render swap | E1, H2 |
 | 5 | **P1** | catalog | `PRODUCT_FIELD_SET`, `product.edit`, writers (scoped, rule-check-only `product.bulk_update.item`; `urlKey` on create), the unregistered-writer ledger and its derived test (D-300.49); record snapshots; paid-layer build script | E1, H3 |
 | 6 | **P2 – P6** | catalog | Section MRs: Content (registers `product.duplicate` as a scoped `create` writer, `scoped_values.copy_to_channels`, `url_keys.update`; widens `name`, `description`, `urlKey`), Availability (registers `scopes.update`; widens `status`), Identity, Categories, Media (D-300.35) | P1 (in order) |
-| 7 | **P7** | catalog | Attributes family: `ProductUpdateHookData.changedAttributeKeys`, `product.attribute_values.rename_key` writer, language maps projected as arrays; widens `attributeValues.*` (D-300.35) | P6 |
+| 7 | **P7a** | catalog, platform forms, contracts, admin-kit, custom_fields | Attributes family, presentation: `forms[].members` and the report's `members`, member override scope and sibling-only positions, the owner's `familyMembers` source, `declaredFamilyMembers`, `ProductAttributesTab.tsx` adopted with the per-tab notice (D-300.83 to D-300.87, D-300.89) | P6 |
+| 7 | **P7b** | catalog, contracts, platform forms | Attributes family, server rules: `ProductUpdateHookData.changedAttributeKeys`, language maps projected as arrays, widens `attributeValues.*` to `validation`, `members[].validation`, family-key `validation` refused; `renameValueKey` stays a `foreign` ledger entry, not a writer (D-300.35, D-300.50, D-300.88, D-300.89) | P7a |
 | 5 | **L1** | custom_fields | Table and migration, entity, Commands (set, reset, rekey), routes, port, cache and invalidation, permission, errors, i18n | B |
 | 6 | **L2** | custom_fields | The operator screen, palette, sidebar | L1, C |
-| 6 | **F** | admin-shell + `_lifecycle` | `/platform/form-extensions` screen and palette action | B |
+| 6 | **F** | admin-shell + `_lifecycle` | `GET /api/v1/admin/form-extensions` (D-300.68, `contracts/form-extensions-screen.md`); `/platform/form-extensions` screen and palette action | B |
 | 6 | **G** | example overlay | Fixture: slot, overrides, control, `requiredWhen`, mask, replacement pattern; off-state; 4-path parity on organization; a rule on one product field | E1, P1 |
+| 7 | **SP1 – SP3** | platform + contracts + test-kit; organizations; example overlay + docs | The slot projection (issue #2080, D-300.71 to D-300.80, FR-017): `fieldSlotHook` `projects`, the bus's projection step and agreement check, `Command.fieldInput`, writer `derivedInput`, the `projection-*` seal refusals, re-pathed rule details; `organization.admin_patch` opts in; the fixture drops its hand-written check (T147 – T160) | B, E1, G |
 | 8 | **DOC** | docs + conventions | Architecture page (en + pl), ladder, contract-surface rows, module-admin-surfaces checklist, changesets, upgrade note (additive) | all |
 
 **The cut line.** The release ships with every phase-5 adoption. If the product editor slips, it can
@@ -178,6 +183,19 @@ None. There is no new runtime dependency and no unjustified violation.
 
 **PASS.** This depends on the XV amendment to 4.6.0, approved by the owner on 2026-11-27 and merged
 in #2007. IX, XIII and XVII were reviewed and need no change.
+
+**Issue #2080 (SP1 – SP3): PASS, with no new dependency.**
+- **I.** The slot module imports nothing of the owner. It names the published field-set
+  declaration and hook refs, and the owner consents per writer (`derivedInput`).
+- **II.** The new types and detail fields are additive, in `@endora-commerce/contracts`.
+- **III.** T147 to T158 are red first.
+- **XI.** The derived write runs in the host Command's tenant-scoped transaction.
+- **XIII.** One Command and one audit entry name both the core key and the slot key.
+- **XV.** The deployment changes nothing in core. The `organizations` opt-in is the owner's own
+  change, made in this feature.
+- **XVII.** The step is gated per Command on presence, and off rewrites nothing.
+
+The owner answered OQ-2080-1 with option (b), recorded as D-300.80; T160 implements it.
 
 ## Handoff summary for `endora-commerce-dev`
 

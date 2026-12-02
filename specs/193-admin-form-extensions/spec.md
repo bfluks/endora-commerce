@@ -3,9 +3,12 @@
 **Feature Branch**: `spec/193-admin-form-extensions`
 **Created**: 2026-11-27
 **Status**: Draft, ruled. The owner answered OQ-193-1 to OQ-193-6 on 2026-11-27, recorded as
-**D-300** (*Owner rulings* below). The architect rulings are in `research.md` (R-1 to R-31); the
-phase 2 rulings D-300.9 to D-300.16 (2026-11-27) and the phase 3 to 9 rulings D-300.17 to D-300.67
-(2026-11-28 and 29) are architect rulings too, recorded below. No question is open. The
+**D-300** (*Owner rulings* below). The architect rulings are in `research.md` (R-1 to R-35); the
+phase 2 rulings D-300.9 to D-300.16 (2026-11-27), the phase 3 to 9 rulings D-300.17 to D-300.67
+(2026-11-28 and 29), the phase 10 ruling D-300.68 (2026-12-01), D-300.69, D-300.70, D-300.81,
+D-300.82 and D-300.83 to D-300.89 (2026-12-02) are architect rulings too, recorded below. The owner's ruling on issue #2080 (D-300.71,
+2026-11-30), its architect rulings D-300.72 to D-300.79 (2026-12-01) and the owner's answer to the
+question it raised, OQ-2080-1 (D-300.80, 2026-12-01), are recorded below. No question is open. The
 constitution amendments this feature drafted were approved by the owner: XV 4.6.0 on 2026-11-27,
 merged in #2007, and XV 4.7.0 (the erasure and reversal sentences, R-29.2) on 2026-11-29, recorded
 on #2039, which takes effect in the release after 0.113.0 (Governance step 4).
@@ -619,6 +622,229 @@ alternatives are in R-31.
   follow-up (T143) that waits for #2048. On `PROJECT_CHANGED`, its slot save re-reads the detail
   with `?extensions=` and keeps the draft. FR-080 requires `project.edit` in the same release, so
   T143 blocks the release, not WP-E2's merge (R-31.4).
+- **D-300.69** *(architect ruling, raised by issue #2078)*: Extends D-300.23. The loader registry
+  has two column readers. `columnExtensions` stays L4's reader, asked only for an `adminReads`
+  loader, and both composition roots pass the refusing `recordedSchemaExtensions`, so the
+  composition-level test of D-300.23 stands. `columnReadPermissions` is the only reader of L6's
+  column half (`undeclared-read-permission` on a D2 column's `readPermission`), read at seal.
+  `composeApp`, which configures its ORM before it composes, passes the refusing reader.
+  `composeTestServer`, which is handed an ORM that is already open, passes it once that ORM
+  recorded its declarations and an empty list otherwise: declarations are recorded while an ORM is
+  configured, before it opens, so nothing can be recorded later and "none" is true there.
+- **D-300.70** *(architect ruling, raised by WP-P5)*: A hidden product field renders no
+  `product.editor.field.after` mount. The mount is the `note` of the field's `EditorField` (R-23),
+  so the field takes it along when hidden, as `description` has done since WP-P2 and `categories`
+  does from WP-P5. FR-122 binds where a mount sits in the source, its props and the per-file counts,
+  not whether it is present at runtime. A PIM protection toggle on a hidden field guards nothing,
+  and comes back when the field is shown again.
+
+### Phase 10 architect ruling *(D-300.68, 2026-12-01, raised by WP-F)*
+
+This does not change an owner answer, so it needs none. The reasoning and the rejected alternatives
+are in R-32.
+
+- **D-300.68** *(architect ruling, raised by WP-F)*: The `/platform/form-extensions` screen reads
+  `GET /api/v1/admin/form-extensions`. `_lifecycle` registers it beside `/command-hooks`, behind
+  `platform.modules.read`. It answers, from the sealed form model with no presence filter, every
+  declared form with its owner and declaring module, and each field's core declaration. Each field
+  carries its code overrides, one entry per module with `origin`, `kinds` and `moduleEnabled` read
+  live. A form whose owner or declaring module is off is listed and marked, not dropped. Slot fields
+  come from the admin's bundled contributions, with their module's state from the presence
+  projection. The operator layer is not on this screen. FR-023's single source is a rule about
+  rendering, and this read is a report that no form renders from
+  (`contracts/form-extensions-screen.md`).
+- **D-300.81** *(architect ruling, raised by WP-P6)*: `gallery` and `attachments` are composites
+  rendered as whole sections, so their renderer wraps the existing section component
+  (`GallerySection`, `AttachmentsSection`), which is their "existing field component" under
+  FR-121. `labelOverride` replaces the section's heading text and `helpOverride` is the section's
+  `description` line; the per-item fields and the add, remove and reorder actions are unchanged.
+  Each renderer stays in `ProductEditor.tsx` and returns the key's `product.editor.field.after`
+  mount, unchanged and before its section, then the section, so P-2's counts hold and a hidden key
+  renders no mount (D-300.70). `position` orders the two sections. When both are hidden, the Media
+  tab is not shown and `?tab=media` lands on Details. D-300.38's declarations are unchanged
+  (R-34.1).
+- **D-300.82** *(architect ruling, raised by WP-P6)*: The product editor's sections belong to tabs:
+  Details (`identity`, `content`, `availability`, `categories`), Media (`media`) and Attributes
+  (`attributes`). An effective `position` is honoured only inside the tab of the field's declared
+  section. A field moved to another tab keeps its declared section and order, and the editor
+  shows a notice, as FR-123 does for a missing member. A slot placed on Media or Attributes
+  renders after the last Details field, with the notice. The map is `catalog`'s; the form model
+  and the operator layer are unchanged. Flagging such a move on the operator screen needs an
+  additive section `group` in `@endora-commerce/contracts` reported as `position-fallback`, which
+  is the route when a case asks (R-34.2).
+
+### Issue #2080 rulings: the slot projection *(D-300.71 to D-300.80, 2026-12-01)*
+
+D-300.71 and D-300.80 are the owner's. D-300.72 to D-300.79 are architect rulings that give it its shape, as the
+issue listed it, and change no owner answer. The reasoning and the rejected alternatives are in
+R-33. The one question that went beyond the ruling, OQ-2080-1, the owner answered as D-300.80.
+
+- **D-300.71** *(owner ruling, 2026-11-30, issue #2080, option A)*: In the replacement pattern the
+  platform sets the hidden core field from the slot's projection on write, so a replaced core field
+  is never stale. Option B (refuse a slot-only write until the client sends the core field too) and
+  option C (document that the core field may be stale) are not chosen. This supersedes the
+  hand-written projection check of `contracts/field-replacement-pattern.md` §2 step 4 and US5's
+  "needs no new mechanism".
+- **D-300.72** *(architect ruling)*: The projection is declared on the slot's `fieldSlotHook`, as
+  `projects: { fieldSet, mismatchCode, entries: [{ key, from, project, current }] }`
+  (`contracts/field-slots.md` §4.1). `fieldSet` is the published declaration object, so `key` is
+  type-checked as `FieldKeyOf<F>`, and `project`'s result as the new `FieldValueOf<F, K>`. The seal
+  holds the rest: `projection-unknown-field`, `projection-unknown-slot-key`,
+  `projection-never-written`, `projection-scoped-writer`, `projection-writer-not-derivable` and
+  `projection-code-undeclared` (`contracts/field-overrides.md` §3). `project` returns `undefined`
+  for "no projection", which is what a cleared slot usually answers (R-33.1).
+- **D-300.73** *(architect ruling)*: There is no phase before `run` that can change a Command's
+  input; both hook phases run after it. The Command Bus therefore gains a **projection step**, a
+  platform step and not a hook phase, in `execute` after the extension claim and the buyer
+  self-service guard and before `capture`. It parses the slice, derives the core values and hands
+  them to the Command's new optional `fieldInput.derive`, which merges them into the input as if the
+  caller had sent them. The owner consents per writer with `derivedInput: true` on its
+  `ctx.fieldSets` writer. After `run`, an **agreement check** runs first in `beforeCommit`, then
+  the field-rule check, which sees the derived value in the hook data and holds it to
+  `validation`, `requiredWhen` and `writePermission` against the actor, as any written value. Two
+  new `500` codes mark owner defects: `COMMAND_FIELD_INPUT_MISSING` and `FIELD_PROJECTION_INVALID`
+  (R-33.2).
+- **D-300.74** *(architect ruling)*: A caller that sends the core field with a value that disagrees
+  with the projection, or sends the core field alone and disagrees with the stored slot value
+  (`current`), is refused with `422 <mismatchCode>`. That is the slot module's own declared,
+  translated code, as the fixture's `FORM_EXTENSION_FIXTURE_PROJECTION_MISMATCH` is today, with
+  `details: [{ path: '<coreKey>' }]`. The fixture's refusal carries no `details`, and the platform
+  adds this one entry. A matching value is accepted. A field-rule `422` or `403` on a derived key is
+  reported at the slot's path `extensions.<moduleId>.<from>` with `projectedOnto: '<coreKey>'`.
+  Precedence: the slice's `FIELD_SLOT_INPUT_INVALID`, then the mismatch, then the field-rule check
+  (R-33.3).
+- **D-300.75** *(architect ruling)*: The projection runs on the actions of the hook's `on` and
+  nowhere else. On an action whose writer writes the core key it derives. On one whose writer does
+  not, a slot value with a defined projection is refused with `422 FIELD_SLOT_INPUT_INVALID` at the
+  slot's path, so a slot value is never stored without its projection. In the example overlay this
+  refuses a dispatch policy on `organization.create`, which does not write `fulfilmentStrategy`.
+  A `ruleCheckOnly` writer carries no `extensions`, and the seal refuses `derivedInput` on one.
+  Writers of the core key outside `on` are D-300.80's (R-33.4, R-33.9).
+- **D-300.76** *(architect ruling)*: Two projections onto one `<fieldSet>.<key>` are refused at
+  composition (`projection-conflict`), whether they come from one module or two, whatever their
+  `on` and their modules' presence (R-33.5).
+- **D-300.77** *(architect ruling)*: Audit needs no new field. The derived value enters the input
+  before `run`, so the owner's own audit state names the core key in `changedFields` when its value
+  changed and does not name it otherwise, in the one entry that also names the slot key under
+  `extensions` (R-33.6).
+- **D-300.78** *(architect ruling)*: A slot module that is off derives nothing and checks nothing
+  (presence per Command). The core field is written as in bare core, and switching the module back
+  on rewrites nothing (XVII). A slot write whose projection changes the core value needs both the
+  slot's `writePermissions` code and the core field's effective `writePermission`. The agreement
+  check reads the stored slot value whatever the actor's module `readPermission` (#2078), and its
+  refusal carries no value (R-33.7).
+- **D-300.79** *(architect ruling)*: `expectFieldSetWriters` stays synchronous. For a `derivedInput`
+  writer the kit checks only what needs no `run`: the Command has `fieldInput`, `sent()` answers
+  the case's `derived.sent` (no key omitted, none outside the field set), and
+  `derive(derived.refuses)` throws. The case's `derived` is required for such a writer. That
+  `derive` reaches the projection's `after` and `changed` is proven by the owner's Command test,
+  which runs the Command (T156). Making the helper asynchronous and adding an asynchronous sibling
+  are rejected (R-33.8).
+- **D-300.80** *(owner ruling, 2026-12-01, answering OQ-2080-1, option (b))*: At boot, the form
+  registry seal refuses a slot projection unless every other writer of its core key is listed. A
+  writer of the key outside the slot hook's `on`, any registered field-set writer whether hookable
+  or rule-check-only, must appear in a new `unprojected: [{ action, reason }]` on the projection
+  declaration (`projects`), and `reason` is a required, non-empty string. Two new seal refusals:
+  `projection-unlisted-writer` (a writer of the core key is neither in `on` nor in `unprojected`)
+  and `projection-unprojected-unknown` (an `unprojected` action is not a writer of that key, or is
+  already in `on`). The divergence report lists each `unprojected` entry with its reason, so the gap
+  is declared and visible. Nothing is refused at run time: those writers, such as
+  `organization.merge.start` and `organization.merge.finalize`, behave as before (R-33.9).
+
+### Phase 12 architect rulings *(D-300.83 to D-300.89, 2026-12-02, raised by WP-P7)*
+
+None of these changes an owner answer, so none needs one. They are how FR-123 is built. The
+reasoning and the rejected alternatives are in R-35. Before them, no member override reached a
+form: the effective forms emitted declared keys only, the seal applied a member override to no form
+unless it named `forms`, and a member anchor was refused at composition and dropped on the operator
+layer.
+
+- **D-300.83** *(architect ruling, raised by WP-P7)*: A family member is served in a new additive
+  list, `forms[].members`, not in `forms[].fields`.
+  - `fields` keeps one entry per declared key, and `section` and `order` stay a total order of the
+    form's declared keys.
+  - A member entry has no `section` and no `order`. It is rendered wherever its family's item is
+    laid out, and its place among its siblings is the consumer's (D-300.85).
+  - An entry carries `key`, `family`, `label`, `help`, `position`, `overriddenBy` and
+    `operatorKinds`, and `validation` from WP-P7b (D-300.88).
+  - A member is listed when a present code override or an operator row in force sets a kind on it
+    for this form, and only when the form shows its family. The list is absent when no member has
+    one, so a response with no member override is byte-identical and keeps its `ETag`.
+  - The `GET /api/v1/admin/form-extensions` report lists member overrides too, as an additive
+    `members` list on the family's field entry (`form-extensions-screen.md` §2).
+  - Both are `minor` contracts changes (R-35.1).
+- **D-300.84** *(architect ruling, raised by WP-P7)*: A member override with no `forms` applies to
+  every form that shows its family, as an override of a declared key applies to every form that
+  shows the key. `seal.ts` compares the form's keys with the declaration's key (`attributeValues.*`),
+  not with the member key. This is how `check:admin-forms` already reads a slot anchored on a member
+  (`field-slots.md` §6) (R-35.2).
+- **D-300.85** *(architect ruling, raised by WP-P7)*: A member's `position` orders it among the
+  members of its own family, and does nothing else.
+  - **What is admitted.** `before` or `after` naming another member of the same family. The seal and
+    the operator `set` refuse a member `position` that names a `section` (`unknown-section`), or
+    that anchors on a declared key, on a member of another family, or on itself (`unknown-field`). A
+    declared key anchored on a member is refused as before (`unknown-field`). Neither checks that
+    the member exists, because members are data (FR-123).
+  - **What is served.** The server chooses the position in force as it does for a declared key: the
+    operator's when its row names a sibling, sorting as module `custom_fields`, and otherwise the
+    code override's, with its module. A stored row whose member position cannot be honoured is
+    dropped from the served position (`position-fallback`).
+  - **Where it is applied.** In the consumer, which alone knows the live members. It calls the
+    contracts' `applyFieldMoves` once, over one section holding the live members in the host's base
+    order, with the served positions as moves. The admin kit's `declaredFamilyMembers` does this, so
+    there is no second copy of §5 step 1 (D-300.14). `applyFieldMoves` ignores a move whose key or
+    anchor is not live, and the consumer reports it (D-300.86).
+  - **Slots.** An operator row on a slot may anchor on a member of a family the form shows, as a
+    code slot may (`field-slots.md` §6). The slot is placed around the family's item. On
+    `product.edit`, D-300.82 then moves it after the last Details field.
+  - **The editor.** The base order is the order of `data.attributes`, which is the attribute set's
+    order. Members never leave the Attributes tab (R-35.3).
+- **D-300.86** *(architect ruling, raised by WP-P7)*: "No longer exists" is judged against every
+  live attribute definition, not against the product's attribute set.
+  - **Dormant, not missing.** A member whose attribute exists but is not in this product's set is
+    dormant on that product. Nothing is rendered for it and no notice is shown. A member override is
+    per attribute, and most products do not carry most attributes.
+  - **The editor.** A member is live on the product when its key is in `data.attributes`. For each
+    member key that a served entry names, as its target or its anchor, and that is not live, the
+    editor asks `GET /api/v1/admin/catalog/attributes/:idOrKey` once per editor session. A `404`
+    means the attribute no longer exists. Any other failure means "unknown", which gives no notice.
+    No request is made when every named member is live.
+  - **The operator screen.** The owner of a field set may register a source of the live members of
+    each family it declares (`FieldSetRegistration.familyMembers`, beside its writers). `catalog`
+    registers one for `attributeValues.*`, which reads the keys of the attribute definitions.
+    `FormLayoutRegistry.liveFamilyMembers(formId)` asks it only when the form has a row on a member,
+    and `layoutForm` takes the answer as an optional third argument.
+    - A member row whose member is not live is `orphaned`.
+    - A member row anchored on a member that is not live carries `position-fallback`.
+    - With no source, or when the source fails (logged, fail-open), member rows are judged as before.
+  - **Not in the effective forms.** They do not judge existence, so their memo key is unchanged
+    (R-35.4).
+- **D-300.87** *(architect ruling, raised by WP-P7)*: The editor reports ignored members in the
+  existing per-tab notice (`product-form-layout-notice`), and the Attributes tab now mounts it.
+  - On the Attributes tab it adds one line per member override whose attribute no longer exists,
+    and one line per member whose anchor no longer exists, under their own lead sentence.
+  - It also lists the family's own item when a `position` moved it to another tab (D-300.82).
+  - Each tab still shows at most one notice (R-35.5).
+- **D-300.88** *(architect ruling, raised by WP-P7)*: WP-P7 is two merge requests, in this order.
+  - **WP-P7a (presentation; T065 to T065e, T066)**: D-300.83 to D-300.87, D-300.89's label and
+    help, and the adoption of `ProductAttributesTab.tsx`.
+  - **WP-P7b (server rules; T113, T113a)**: `changedAttributeKeys`, the language-map projection, the
+    widening of `attributeValues.*` to `validation`, D-300.89's refusal, and `members[].validation`
+    served from the member's present contributions.
+  - Plan row 7's "`product.attribute_values.rename_key` writer" is withdrawn: D-300.50 keeps
+    `renameValueKey` a `foreign` ledger entry (R-35.6).
+- **D-300.89** *(architect ruling, raised by WP-P7)*: The family's own key takes `label`, `help`
+  and `position` as a whole-section composite does under D-300.81.
+  - **Label and help.** On `attributeValues.*` they are the attribute grid's heading and its
+    one-line description. With neither set, nothing is rendered for them, so FR-125's snapshot holds.
+  - **No cascade.** They do not apply to members. Each member's label is its attribute
+    definition's, unless a member override sets one.
+  - **Validation (WP-P7b).** Once the family accepts `validation`, the seal refuses an override
+    whose target is the family's own key and that sets `validation` (`override-not-accepted`, with
+    the remedy "target `attributeValues.<code>`"). Members' types are data, and the field-rule
+    check reads a value only at the key a rule names. No projection has a value at
+    `attributeValues.*`, so a family-wide bound would bind nothing, and a family-wide `required`
+    would refuse every create (R-35.7).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -694,7 +920,9 @@ error the form shows. Switching the overlay module off restores the core form an
 6. **Given** two modules of one deployment overriding the `label` of one field, **When** the platform
    composes, **Then** it is refused with `override-conflict`, naming both. Two tightened validation
    rules on one field compose by conjunction, and a pair that no value can satisfy is refused with
-   `override-contradiction`.
+   `override-contradiction`. *Note (issue #2030):* which pairs that covers is `contracts/field-rules.md`
+   §1, as #2030 amended it. Several formats or several patterns on one field are not refused: each
+   holds on its own, and whether a value can pass them all is not decided at composition.
 7. **Given** a `hidden` or `readOnly` override, **When** an API caller writes that field, **Then** the
    write is accepted exactly as core accepts it. Hiding and read-only are presentation and never
    access control (FR-062).
@@ -768,24 +996,36 @@ as a select from the deployment's own list, or a single text as two parts. It fo
 core type.
 
 **Why this priority**: It closes the most common reason for forking a core form. The cost is
-documentation and a worked example. It needs no new mechanism.
+documentation, a worked example and one platform mechanism, the slot projection (FR-017,
+D-300.71). Without the mechanism the hidden core field goes stale, because the form never submits
+it.
 
-**Independent Test**: The example overlay applies the pattern to one optional core string field.
-The core field is hidden. The new field is slotted where the core field was and stored in the
-overlay's side table. The core field is filled with a compatible projection, so core search and
-export keep working. An API write whose projection disagrees with the new value is refused.
+**Independent Test**: The example overlay applies the pattern to one optional core field. The core
+field is hidden. The new field is slotted where the core field was and stored in the overlay's side
+table. The platform fills the core field with the projection, so core search and export keep
+working. An API write whose core value disagrees with the projection is refused.
 
 **Acceptance Scenarios**:
 
 1. **Given** the pattern applied, **When** an operator edits the record, **Then** they see one field,
    the new one, in the core field's place.
-2. **Given** the projection option, **When** the record is saved, **Then** the core field holds the
-   projection of the new value, in the same Command. The overlay's `beforeCommit` hook refuses a
-   write whose core value disagrees with the projection, so an API caller that writes only one of
-   the two is told so.
-3. **Given** a required core field, **When** a deployment tries the pattern, **Then** `hidden` is
+2. **Given** the projection declared, **When** the record is saved with the new value only, **Then**
+   the core field holds the projection of the new value, written in the same Command, and the one
+   audit entry names the core field in `changedFields` when its value changed (D-300.77).
+3. **Given** the projection declared, **When** an API caller sends the core field with a value that
+   disagrees with the projection of the new value it also sends, or sends the core field alone and
+   it disagrees with the stored new value, **Then** the write is refused with the overlay's own code
+   at the core field's path, and nothing is written. A matching value is accepted (D-300.74).
+4. **Given** a rule on the core field (for example a `writePermission` the operator lacks), **When**
+   the operator changes the new value so that its projection changes the core value, **Then** the
+   write is refused as a write of the core field would be, and the refusal is shown on the new field
+   (D-300.73, D-300.74).
+5. **Given** the overlay module switched off, **When** the core field is written, **Then** it is
+   written as in bare core, and nothing is derived or checked (D-300.78).
+6. **Given** a required core field, **When** a deployment tries the pattern, **Then** `hidden` is
    refused (FR-021). The guide shows the required-field variant instead: the core field is read-only
-   and derived from the new field, and it is not hidden.
+   and derived from the new field, and it is not hidden. The server projection derives the same
+   value, so the client's derived value is accepted when it matches.
 
 ---
 
@@ -828,6 +1068,11 @@ A module that is switched off shows as "switched off".
    or with ⌘K "Form extensions", **Then** it lists every declared form, read-only.
 2. **Given** a module that declares an override and is switched off, **Then** its override is listed
    as switched off, and the form renders without it.
+3. **Given** a form whose field set's owner, or whose declaring module, is switched off, **Then** the
+   form is still listed, with its fields and overrides, and marked as not rendered, naming the
+   module (D-300.68).
+4. **Given** a module that contributes a slot field and is switched off, **Then** its slot field is
+   listed under the form as switched off.
 
 ---
 
@@ -1021,6 +1266,19 @@ they are, with the same props. The four PIM modules render their protection togg
   inline-edits like a fact. Its own *Save*
   sends the host's update with `extensions` carrying that one key alone, under the host's
   concurrency token (D-300.59).
+- **FR-017** *(issue #2080, D-300.71 to D-300.80)*: A slot module MAY declare, on its
+  `fieldSlotHook`, a projection of one of its keys onto a core key of the field set
+  (`contracts/field-slots.md` §4.1). The platform MUST then, in the host's own Command and before
+  `capture` and `run`, set the core field to the projection of a slot value the write carries, so
+  that the derived value is held to the field's effective rules against the actor (FR-041 to
+  FR-045) and named in the one audit entry's `changedFields` when it changed. It MUST refuse, with
+  the slot module's declared code at the core key's path, a write whose core value disagrees with
+  the projection of the slot value sent, or, when none is sent, with the stored one, and MUST
+  accept a matching value. It MUST refuse a slot value with a defined projection on an action
+  whose writer does not write the core key. Composition MUST refuse two projections onto one core
+  key, a projection onto a writer that has not opted in with `derivedInput`, and a projection that
+  leaves a writer of its core key outside `on` unlisted in `unprojected` (D-300.80). A slot module
+  that is off MUST derive and check nothing (XVII).
 
 ### Deployment field overrides
 
@@ -1046,8 +1304,9 @@ they are, with the same props. The four PIM modules render their protection togg
   the effective overrides of every declared form, filtered by presence and computed from the
   composition (§2 of `contracts/field-overrides.md`). It is gated by an authenticated admin with no
   permission code, on `/api/v1/admin/module-presence`'s terms. It answers an `ETag` and
-  `Cache-Control: private, no-cache` (D-300.21). The admin MUST take every override from it and
-  MUST NOT bundle a second copy.
+  `Cache-Control: private, no-cache` (D-300.21). The admin MUST take every override it renders from
+  it and MUST NOT bundle a second copy. No form renders from any other read; FR-072's report read
+  is not a rendering source (D-300.68).
 - **FR-024**: The admin MUST refresh the effective forms whenever it refreshes module presence, and
   after any operator-layout write. The server MUST compute them per process from the composition, the
   effective presence and the operator layer. The memo MUST be invalidated by
@@ -1094,7 +1353,9 @@ they are, with the same props. The four PIM modules render their protection togg
 - **FR-044**: Masks and derivations MUST be admin-layer code (`AdminContributions.fieldBehaviours`)
   that constrains the UI only. A mask MUST declare in the override, as data, whether it has a
   server-side `pattern`. A derivation MUST pre-fill only while the operator has not edited the target
-  in this form session, and the server MUST NOT recompute it. On an edit form it MUST write the target
+  in this form session, and the server MUST NOT recompute it. (A slot projection, FR-017, is a
+  server write declared on the backend, not a derivation; it does not run an admin-layer `derive`.)
+  On an edit form it MUST write the target
   only while one of its `from` fields differs from its loaded value, and the target MUST return to its
   loaded value when none does, so opening a record never rewrites a stored value (D-300.20). A
   read-only field that a present derivation targets is submitted with its derived value
@@ -1137,7 +1398,10 @@ they are, with the same props. The four PIM modules render their protection togg
   Overrides and anchors that name an alias MUST be warned during that release and refused after it.
 - **FR-072**: The admin shell MUST add a read-only `/platform/form-extensions` screen, gated by
   `platform.modules.read`, with a palette action declared by `_lifecycle` (XVI). The screen reuses
-  the policy-points screen's primitives (IX).
+  the policy-points screen's primitives (IX). It reads `GET /api/v1/admin/form-extensions`, which
+  `_lifecycle` MUST serve behind the same code, with switched-off modules' declarations listed and
+  marked rather than dropped; slot fields come from the admin's bundled contributions
+  (`contracts/form-extensions-screen.md`, D-300.68).
 - **FR-073**: The Docusaurus site MUST gain `architecture/admin-form-extensions.md` and its Polish
   translation, covering the guide, the replacement pattern and the trust table.
   `customisation-ladder.md` MUST replace its *Reserved, and deliberately unnumbered* section with
@@ -1236,14 +1500,20 @@ they are, with the same props. The four PIM modules render their protection togg
   `type`, `attributeSetId`, `urlKey`, `status`, `audience` and `window`, and the key family
   `attributeValues.*`.
 - **FR-121**: The editor MUST adopt section by section, each in its own merge request. Each section's
-  `DeclaredFormSection` renderer MUST wrap the existing `EditorField` (scope, inheritance, view and
-  `globalOnly` unchanged) rather than replace it.
+  `DeclaredFormSection` renderer MUST wrap the existing field component: the `EditorField` (scope,
+  inheritance, view and `globalOnly` unchanged), or, for a composite rendered as a whole section,
+  that section's component (D-300.81), rather than replace it.
 - **FR-122**: Every existing `product.editor.field.after` mount MUST stay, at its current place,
   with its current props (`productId`, `fieldPath`, `scope`, `languageCodes`, `saveSession`). The
   per-file mount counts that the module-owned-surface test holds MUST stay unchanged.
+  A hidden field renders no mount at runtime (D-300.70).
 - **FR-123**: A family member (`attributeValues.<code>`) MAY be the target of an override or an
   anchor. Composition validates only the family. The operator screen and the editor check the member
   against the live attribute definitions, and ignore a member that no longer exists, with a notice.
+  A member is served in `forms[].members` (D-300.83) and applies to every form that shows its family
+  (D-300.84). Its `position` orders it among its siblings only (D-300.85). Existence is judged
+  against every attribute definition, and a member outside the product's set is dormant
+  (D-300.86).
 - **FR-124**: For scoped writers, bounds, `pattern`, `format` and `options` MUST apply to the value at
   every scope it is saved at. A tightened `required` MUST bind the global value only.
 - **FR-125**: An accessible-structure snapshot of the editor, taken before adoption at global,
@@ -1253,6 +1523,8 @@ they are, with the same props. The four PIM modules render their protection togg
   layers against the built packages (read-only, `../paid-modules`). A failure blocks the merge.
 - **FR-127**: The product slot-field write path MUST be `product.update` and `product.create`. Slot
   fields are global-scope only in this feature.
+- **FR-128**: A product field's effective `position` MUST apply only within the editor tab of its
+  declared section. A move to another tab is ignored, with a notice (D-300.82).
 
 ### Key Entities
 
@@ -1298,8 +1570,12 @@ they are, with the same props. The four PIM modules render their protection togg
 
 ## Open questions
 
-None. OQ-193-1 to OQ-193-6 were answered by the owner on 2026-11-27 and are recorded above as D-300.
-`research.md` R-21 to R-23 rule on everything the answers left to the architect.
+OQ-193-1 to OQ-193-6 were answered by the owner on 2026-11-27 and are recorded above as D-300.
+`research.md` R-21 to R-23 rule on everything the answers left to the architect. No question is
+open. The one issue #2080 raised was answered:
+
+- **OQ-2080-1** *(raised by issue #2080's design, 2026-12-01)*: answered by the owner on 2026-12-01
+  with option (b), recorded as D-300.80. Options (a) and (c) are rejected in R-33.9.
 
 ## Assumptions
 

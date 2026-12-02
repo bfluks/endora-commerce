@@ -58,6 +58,12 @@ const READ_PERMISSION: readonly [string, string] = ['customers:read', 'customers
  */
 const CREATE_PERMISSION = 'customers:manage';
 
+/**
+ * `specs/191-membership-join-requests/` (`contracts/admin-api.md` §1) — the code
+ * that reads the join-request queue; its API enforces the same.
+ */
+const JOIN_REQUESTS_READ_PERMISSION = 'organizations:read-join-requests';
+
 /** The module's landing route: the organization roster. */
 const ROUTE_PATH = '/organizations';
 
@@ -98,6 +104,15 @@ export const contributions: AdminContributions = {
       requiredPermission: 'organizations:change-tax-id',
     },
     {
+      // `specs/188-policy-points/` FR-042 — the moderation queue: the roster
+      // filtered to pending, saying why each one waits. A path of its own
+      // because a palette action's target is a plain path (no query string,
+      // `admin-actions.ts`); static, so ahead of `/:id`, under the roster's code.
+      path: `${ROUTE_PATH}/moderation`,
+      component: () => import('./pages/OrganizationModerationQueuePage.js'),
+      requiredPermission: [...READ_PERMISSION],
+    },
+    {
       // `specs/192-organization-merge/` (`contracts/organization-merge.md` §5) —
       // the ⌘K action's screen: choose the organization to keep, then the
       // merge flow. Static, so ahead of `/:id`; under the code its preview and
@@ -105,6 +120,15 @@ export const contributions: AdminContributions = {
       path: `${ROUTE_PATH}/merge`,
       component: () => import('./pages/MergeOrganizationsPage.js'),
       requiredPermission: 'organizations:merge',
+    },
+    {
+      // `specs/191-membership-join-requests/` (`contracts/admin-api.md` §3) —
+      // the operator's join-request queue, under the code its list enforces.
+      // A path of its own because a palette action's target is a plain path;
+      // static, so ahead of `/:id`.
+      path: `${ROUTE_PATH}/join-requests`,
+      component: () => import('./pages/OrganizationJoinRequestsPage.js'),
+      requiredPermission: JOIN_REQUESTS_READ_PERMISSION,
     },
     {
       // The merges, *needs attention* first (FR-081), under the code
@@ -127,7 +151,7 @@ export const contributions: AdminContributions = {
       requiredPermission: [...READ_PERMISSION],
     },
   ],
-  // One row for two screens, and the one without it is deliberate:
+  // One row for the roster's screens, and the detail without one is deliberate:
   // `/organizations/:id` is a detail reached from the roster. A route is what
   // `App.tsx` used to hold; a row in a table is not a route.
   nav: [
@@ -150,6 +174,16 @@ export const contributions: AdminContributions = {
       // `comparisons`' 600.
       weight: 300,
       requiredPermission: [...READ_PERMISSION],
+    },
+    {
+      // `specs/191-membership-join-requests/` — the queue, right after the
+      // roster it belongs to, for whoever may read it.
+      to: `${ROUTE_PATH}/join-requests`,
+      labelKey: 'nav.joinRequests.label',
+      icon: 'UserPlus',
+      section: 'customers',
+      weight: 310,
+      requiredPermission: JOIN_REQUESTS_READ_PERMISSION,
     },
   ],
   // Feature 173 (`specs/173-registration-registry-lookup/contracts/admin-surfaces.md`

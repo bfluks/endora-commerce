@@ -167,17 +167,16 @@ export const divergence: DeploymentDivergenceDeclaration = {
       'of its own — the ERP customer number its slot field adds after the tax ID — it validates the ' +
       'slice, writes it to its own side table inside that transaction and names the field, never the ' +
       'value, in the core entry; a malformed slice is refused with the platform’s slot code and the ' +
-      'whole create rolls back. A create without its slice is untouched.',
+      'whole create rolls back, and so is a dispatch policy, because the create does not write the ' +
+      'fulfilment strategy the policy projects onto. A create without its slice is untouched.',
     'command-hook:form_extension_fixture:organization.admin_patch#organization-profile-organization-admin-patch':
       'The same slot write on the operator’s edit of an Organization: the customer number and the ' +
       'dispatch policy its fields add to the Organization page are written to its side table inside ' +
-      'the edit’s transaction and named in the edit’s one entry. An edit without its slice is untouched.',
-    'command-hook:form_extension_fixture:organization.admin_patch#dispatch-projection':
-      'Core lets an operator set an Organization’s fulfilment strategy to any of its five walks. This ' +
-      'deployment replaces that field on the Organization page with its own dispatch policy, which ' +
-      'projects onto it, and refuses with its own translated code an edit that sets the fulfilment ' +
-      'strategy to anything but the projection of the policy in force, so an API caller cannot leave ' +
-      'the two disagreeing. An edit that leaves the strategy alone is untouched.',
+      'the edit’s transaction and named in the edit’s one entry. The dispatch policy replaces core’s ' +
+      'fulfilment strategy on that page and projects onto it: an edit setting a policy also sets the ' +
+      'strategy to its projection, in the same Command and entry, and an edit whose strategy disagrees ' +
+      'with the policy sent, or else the stored one, is refused with the fixture’s own translated code. ' +
+      'An edit without its slice that leaves the strategy alone is untouched.',
     'form-override:form_extension_fixture:organization.taxId':
       'Core labels the field "Tax ID". This deployment’s operators know it as NIP, so the forms say NIP, ' +
       'explain it, and strip spaces and hyphens as it is typed. Presentation only: the mask binds the ' +
@@ -190,6 +189,12 @@ export const divergence: DeploymentDivergenceDeclaration = {
       'Core makes the order-confirmation e-mails optional. This deployment sends a VAT-exempt ' +
       'customer’s confirmations to its own accounts office, so every write that leaves a VAT-exempt ' +
       'Organization without an address, or clears its list, is refused.',
+    // Issue #2103 — the `writePermission` its contract test holds to the composed `admin_roles`.
+    'form-override:form_extension_fixture:organization.vatStatus':
+      'Core lets any administrator who may manage organizations change the VAT status. This ' +
+      'deployment treats it as part of the tax identity, so only an administrator who may change the tax ID ' +
+      'changes it; anyone else is refused and nothing is written. The ERP customer number its slot ' +
+      'adds is guarded by the same permission.',
     'form-override:form_extension_fixture:organization.fulfilmentStrategy':
       'Core shows the fulfilment strategy on the Organization page. This deployment hides it there, ' +
       'presentation only, because its dispatch policy takes the field’s place and projects onto it ' +
@@ -367,6 +372,19 @@ export const divergence: DeploymentDivergenceDeclaration = {
       'the run’s names-only summary and the tenant context it was observed in, which the ' +
       'command-middleware tests read. It cannot slow, fail or change the write, and it ignores every ' +
       'request that does not carry its marker.',
+    // `moderation_policy_fixture` — 188 WP-B. Two entries, one per contributed
+    // rule, because a participant is keyed by its point and its id.
+    'policy-participant:moderation_policy_fixture:organizations.moderation#registry':
+      'Core moderates a new Organization by the moderation setting alone. For a registration from ' +
+      'this fixture’s marker domain, this rule approves when the company registry confirmed the tax ID ' +
+      'and holds when it did not; any hold wins, so under the manual setting it never approves anyone. ' +
+      'It has no objection to every other registration, which is the reference contributed rule the ' +
+      'moderation-policy tests compose.',
+    'policy-participant:moderation_policy_fixture:organizations.moderation#domains':
+      'Core moderates a new Organization by the moderation setting alone. This rule holds a registration ' +
+      'whose first account e-mail domain is on the fixture list, and fails on purpose for two marker ' +
+      'domains so the tests show a failing rule holding with participant_failed. It has no objection to ' +
+      'every other registration and writes nothing.',
     'command-middleware:example_overlay:organization-timing':
       'Core runs no middleware on the Command Bus. After any write that touched an Organization ' +
       'has committed or rolled back, this deployment logs how long it took and how it ended — ' +

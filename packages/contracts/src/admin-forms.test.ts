@@ -12,7 +12,14 @@ import {
   FIELD_VALUE_TYPES,
   FORM_LAYOUT_CHANGED_CHANNEL,
   FieldOverrideSchema,
+  FieldRuleViolationDetailSchema,
+  FormExtensionsFieldSchema,
+  FormExtensionsFormSchema,
+  FormExtensionsModuleSchema,
+  FormExtensionsOverrideSchema,
+  FormExtensionsResponseSchema,
   FieldSetDeclarationSchema,
+  FieldWriteForbiddenDetailSchema,
   FieldValidationTighteningSchema,
   InputControlDeclarationSchema,
   OPERATOR_KINDS,
@@ -27,13 +34,20 @@ import {
   type AdminInputControlContribution,
   type FieldKeyOf,
   type FieldOverrideKind,
+  type FieldRuleViolationDetail,
+  type FieldValueOf,
   type FieldValueType,
+  type FieldWriteForbiddenDetail,
   type FormLayoutOverrideRow,
   type FormLayoutOverrideSource,
   type SectionKeyOf,
 } from './admin-forms.js';
+import { FIELD_PATTERN_VECTORS } from './admin-forms.vectors.js';
 import type { AdminContributions } from './admin-contributions.js';
+import { ERROR_CODES } from './errors.js';
+import type { FulfilmentStrategy } from './inventory.js';
 import { MODULE_ORIGINS } from './modules.js';
+import type { ORGANIZATION_FIELD_SET } from './organization-form.js';
 
 /**
  * `specs/193-admin-form-extensions/` T011 and T013 — the declaration types and
@@ -392,6 +406,11 @@ describe('AdminFieldContributionSchema (193 T013, field-slots.md §1)', () => {
     ).toBe(true);
   });
 
+  it('carries the permission the module’s admin reads are served under (#2078)', () => {
+    const parsed = AdminFieldContributionSchema.parse({ ...slot, readPermission: 'acme_erp:read' });
+    expect(parsed.readPermission).toBe('acme_erp:read');
+  });
+
   it.each([
     ['a field anchor with a section position', { ...slot, anchor: { field: 'taxId', position: 'end' } }],
     ['a section anchor with a field position', { ...slot, anchor: { section: 'identity', position: 'after' } }],
@@ -401,6 +420,8 @@ describe('AdminFieldContributionSchema (193 T013, field-slots.md §1)', () => {
     ['a fractional weight', { ...slot, weight: 1.5 }],
     ['a missing label', { ...slot, labelKey: undefined }],
     ['an empty forms list', { ...slot, forms: [] }],
+    ['an empty readPermission (#2078)', { ...slot, readPermission: '' }],
+    ['a readPermission that is not one code (#2078)', { ...slot, readPermission: ['acme_erp:read'] }],
   ])('refuses %s', (_name, value) => {
     expect(AdminFieldContributionSchema.safeParse(value).success).toBe(false);
   });
@@ -459,10 +480,47 @@ describe('EffectiveFormsResponseSchema (193 T013, field-overrides.md §2)', () =
     expect(EffectiveFormsResponseSchema.safeParse({ forms: [] }).success).toBe(true);
   });
 
+  it('carries the modules admitted to contribute behaviours, and treats absent as none (R-13, #2098)', () => {
+    const form = { id: 'organization.create', fieldSet: 'organization', fields: [field] };
+    const parsed = EffectiveFormsResponseSchema.parse({ forms: [{ ...form, behaviourModules: ['acme', 'vendor_pim'] }] });
+    expect(parsed.forms[0]!.behaviourModules).toEqual(['acme', 'vendor_pim']);
+    expect(EffectiveFormsResponseSchema.parse({ forms: [form] }).forms[0]!.behaviourModules).toBeUndefined();
+    expect(EffectiveFormsResponseSchema.safeParse({ forms: [{ ...form, behaviourModules: [1] }] }).success).toBe(false);
+  });
+
   it('refuses an unknown origin, a fractional order and an undefined control', () => {
     expect(EffectiveFieldSchema.safeParse({ ...field, overriddenBy: [{ module: 'acme', origin: 'overlay', kinds: [] }] }).success).toBe(false);
     expect(EffectiveFieldSchema.safeParse({ ...field, order: 1.5 }).success).toBe(false);
     expect(EffectiveFieldSchema.safeParse({ ...field, control: undefined }).success).toBe(false);
+  });
+
+  it('serves every format and every pattern as a list, beside the deprecated single keys (#2030)', () => {
+    const validation = {
+      patterns: ['^(\\d)\\1$', '^(?<a>[a-z])'],
+      formats: ['email', 'acme.corp_domain'],
+    };
+    expect(EffectiveFieldSchema.safeParse({ ...field, validation }).success).toBe(true);
+    expect(EffectiveFieldSchema.safeParse({ ...field, validation: { patterns: ['^a$'], pattern: '^a$', formats: ['email'], format: 'email' } }).success).toBe(true);
+    expect(EffectiveFieldSchema.safeParse({ ...field, validation: { patterns: [] } }).success).toBe(false);
+    expect(EffectiveFieldSchema.safeParse({ ...field, validation: { formats: [] } }).success).toBe(false);
+    expect(EffectiveFieldSchema.safeParse({ ...field, validation: { patterns: ['('] } }).success).toBe(false);
+  });
+
+  it('every pattern vector compiles alone and answers as each pattern tested on its own (#2030)', () => {
+    for (const vector of FIELD_PATTERN_VECTORS) {
+      for (const pattern of vector.patterns) expect(EffectiveFieldSchema.safeParse({ ...field, validation: { patterns: [pattern] } }).success, pattern).toBe(true);
+      expect(vector.patterns.every((pattern) => new RegExp(pattern, 'u').test(vector.value)), vector.name).toBe(vector.expected);
+    }
+  });
+
+  it('a group name two patterns share cannot be one expression, which is why the list is served unjoined', () => {
+    const shared = FIELD_PATTERN_VECTORS.find((vector) => vector.name === 'two patterns may name a group alike')!;
+    expect(() => new RegExp(shared.patterns.map((pattern) => `(?=[\\s\\S]*?(?:${pattern}))`).join(''), 'u')).toThrow(SyntaxError);
+  });
+
+  it('keeps the lists off a declared tightening: one override states one pattern and one format', () => {
+    expect(FieldValidationTighteningSchema.safeParse({ patterns: ['^a$'] }).success).toBe(false);
+    expect(FieldValidationTighteningSchema.safeParse({ formats: ['email'] }).success).toBe(false);
   });
 
   it('carries exactly the module origins', () => {
@@ -479,9 +537,122 @@ describe('EffectiveFormsResponseSchema (193 T013, field-overrides.md §2)', () =
   });
 });
 
+describe('FormExtensionsResponseSchema (193 T070, form-extensions-screen.md §2)', () => {
+  const field = {
+    key: 'title',
+    section: 'main',
+    type: 'string',
+    required: true,
+    accepts: ['label', 'validation'],
+    overrides: [
+      { module: 'acme', origin: 'deployment', kinds: ['label', 'validation'], moduleEnabled: false },
+      { module: 'billing_ext', origin: 'package', kinds: ['validation'], moduleEnabled: true },
+    ],
+  };
+  const form = {
+    id: 'opportunity.edit',
+    fieldSet: 'opportunity',
+    mode: 'edit',
+    owner: { module: 'crm', moduleEnabled: false },
+    declaredBy: { module: 'crm', moduleEnabled: false },
+    fields: [field],
+  };
+
+  it('accepts a form whose owner is off, with overrides from an off and an on module', () => {
+    expect(FormExtensionsResponseSchema.safeParse({ forms: [form] }).success).toBe(true);
+    expect(FormExtensionsResponseSchema.safeParse({ forms: [] }).success).toBe(true);
+  });
+
+  it('refuses an override with no kinds, an unknown kind and an unknown origin', () => {
+    const withOverride = (override: Record<string, unknown>) => ({ ...field, overrides: [{ ...field.overrides[0], ...override }] });
+    expect(FormExtensionsFieldSchema.safeParse(withOverride({ kinds: [] })).success).toBe(false);
+    expect(FormExtensionsFieldSchema.safeParse(withOverride({ kinds: ['colour'] })).success).toBe(false);
+    expect(FormExtensionsFieldSchema.safeParse(withOverride({ origin: 'overlay' })).success).toBe(false);
+    expect(FormExtensionsOverrideSchema.safeParse({ module: 'acme', origin: 'core', kinds: ['label'] }).success).toBe(false);
+  });
+
+  it('refuses an unknown mode, type or accepted kind', () => {
+    expect(FormExtensionsFormSchema.safeParse({ ...form, mode: 'view' }).success).toBe(false);
+    expect(FormExtensionsFieldSchema.safeParse({ ...field, type: 'blob' }).success).toBe(false);
+    expect(FormExtensionsFieldSchema.safeParse({ ...field, accepts: ['colour'] }).success).toBe(false);
+  });
+
+  it('carries exactly the module origins and every override kind', () => {
+    for (const origin of MODULE_ORIGINS) {
+      expect(FormExtensionsOverrideSchema.safeParse({ module: 'a', origin, kinds: ['label'], moduleEnabled: true }).success, origin).toBe(true);
+    }
+    expect(FormExtensionsOverrideSchema.safeParse({ module: 'a', origin: 'core', kinds: [...FIELD_OVERRIDE_KINDS], moduleEnabled: true }).success).toBe(true);
+    expect(FormExtensionsModuleSchema.safeParse({ module: 'crm' }).success).toBe(false);
+  });
+});
+
 describe('FormLayoutOverrideSource (193 T015, operator-form-layout.md §4)', () => {
   it('lists every stored row', () => {
     expectTypeOf<FormLayoutOverrideSource['listAll']>().returns.toEqualTypeOf<Promise<readonly FormLayoutOverrideRow[]>>();
     expectTypeOf<FormLayoutOverrideRow['labels']>().toEqualTypeOf<Readonly<Record<string, string>> | null>();
+  });
+});
+
+describe('FieldValueOf and the projection details (193 T147, issue #2080, field-slots.md §4.1)', () => {
+  const EVERY = defineFieldSet({
+    id: 'every',
+    ownerModuleId: 'every',
+    fields: [
+      { key: 'aString', type: 'string', required: false, accepts: [] },
+      { key: 'anInteger', type: 'integer', required: false, accepts: [] },
+      { key: 'aDecimal', type: 'decimal', required: false, accepts: [] },
+      { key: 'aBoolean', type: 'boolean', required: false, accepts: [] },
+      { key: 'aDate', type: 'date', required: false, accepts: [] },
+      { key: 'aDatetime', type: 'datetime', required: false, accepts: [] },
+      { key: 'anEnum', type: 'enum', options: ['north', 'south'], required: false, accepts: [] },
+      { key: 'strings', type: 'string[]', required: false, accepts: [] },
+      { key: 'enums', type: 'enum[]', options: ['x', 'y'], required: false, accepts: [] },
+      { key: 'aReference', type: 'reference', references: 'widget', required: false, accepts: [] },
+      { key: 'references', type: 'reference[]', references: 'widget', required: false, accepts: [] },
+      { key: 'aComposite', type: 'composite', required: false, accepts: [] },
+    ],
+  });
+
+  it('maps each declared value type to its TypeScript value', () => {
+    // One key of each value type.
+    expect(new Set(EVERY.fields.map((field) => field.type))).toEqual(new Set(FIELD_VALUE_TYPES));
+    expectTypeOf<FieldValueOf<typeof EVERY, 'aString'>>().toEqualTypeOf<string>();
+    expectTypeOf<FieldValueOf<typeof EVERY, 'aReference'>>().toEqualTypeOf<string>();
+    expectTypeOf<FieldValueOf<typeof EVERY, 'aDate'>>().toEqualTypeOf<string>();
+    expectTypeOf<FieldValueOf<typeof EVERY, 'aDatetime'>>().toEqualTypeOf<string>();
+    expectTypeOf<FieldValueOf<typeof EVERY, 'anInteger'>>().toEqualTypeOf<number>();
+    expectTypeOf<FieldValueOf<typeof EVERY, 'aDecimal'>>().toEqualTypeOf<number>();
+    expectTypeOf<FieldValueOf<typeof EVERY, 'aBoolean'>>().toEqualTypeOf<boolean>();
+    expectTypeOf<FieldValueOf<typeof EVERY, 'anEnum'>>().toEqualTypeOf<'north' | 'south'>();
+    expectTypeOf<FieldValueOf<typeof EVERY, 'strings'>>().toEqualTypeOf<readonly string[]>();
+    expectTypeOf<FieldValueOf<typeof EVERY, 'enums'>>().toEqualTypeOf<readonly ('x' | 'y')[]>();
+    expectTypeOf<FieldValueOf<typeof EVERY, 'references'>>().toEqualTypeOf<readonly string[]>();
+    expectTypeOf<FieldValueOf<typeof EVERY, 'aComposite'>>().toEqualTypeOf<unknown>();
+  });
+
+  it('types the organization fulfilment strategy as core’s strategy union', () => {
+    expectTypeOf<FieldValueOf<typeof ORGANIZATION_FIELD_SET, 'fulfilmentStrategy'>>().toEqualTypeOf<FulfilmentStrategy>();
+  });
+
+  it('refuses a key the field set does not declare', () => {
+    // `tsc`'s case: the alias does not compile.
+    // @ts-expect-error — 'missing' is not a key of the set
+    type Unknown = FieldValueOf<typeof EVERY, 'missing'>;
+    expectTypeOf<Unknown>().not.toBeAny();
+  });
+
+  it('carries an optional projectedOnto on a rule and a write-permission detail', () => {
+    const rule = { path: 'extensions.acme.policy', code: 'not_an_option', message: 'Choose one of the allowed values.' } as const;
+    expect(FieldRuleViolationDetailSchema.parse({ ...rule, projectedOnto: 'fulfilmentStrategy' })).toEqual({ ...rule, projectedOnto: 'fulfilmentStrategy' });
+    expect(FieldRuleViolationDetailSchema.parse(rule)).toEqual(rule);
+    const forbidden = { path: 'extensions.acme.policy', permission: 'acme:policy', reason: 'missing-permission', message: 'No.' } as const;
+    expect(FieldWriteForbiddenDetailSchema.parse({ ...forbidden, projectedOnto: 'fulfilmentStrategy' })).toEqual({ ...forbidden, projectedOnto: 'fulfilmentStrategy' });
+    expectTypeOf<FieldRuleViolationDetail['projectedOnto']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<FieldWriteForbiddenDetail['projectedOnto']>().toEqualTypeOf<string | undefined>();
+  });
+
+  it('declares the two owner-defect codes of the projection', () => {
+    expect(ERROR_CODES.COMMAND_FIELD_INPUT_MISSING).toBe('COMMAND_FIELD_INPUT_MISSING');
+    expect(ERROR_CODES.FIELD_PROJECTION_INVALID).toBe('FIELD_PROJECTION_INVALID');
   });
 });

@@ -855,7 +855,9 @@ export interface ModuleContext {
    * `erasures` names the owner's Commands that erase personal data for a
    * legal or retention obligation (D-300.54, constitution 4.7.0 XV). They are
    * never writers, so no narrowed rule refuses them; one also registered as a
-   * writer is refused (`erasure-is-writer`).
+   * writer is refused (`erasure-is-writer`), as is one whose action is not the
+   * owner's (`erasure-owner-mismatch`) or whose `objectType` is not the one
+   * every writer of the set writes (`erasure-object-type-mismatch`).
    *
    * ```ts
    * ctx.fieldSets([
@@ -1432,11 +1434,21 @@ export function createModuleContext(options: ModuleContextOptions): ModuleContex
         );
       }
       // Rebuilt rather than spread, so nothing an entry carries besides the four
-      // fields — a `moduleId` in particular — reaches the registry.
+      // fields — a `moduleId` in particular — reaches the registry. The one
+      // exception is the slot projection `fieldSlotHook` stamps on a
+      // `beforeCommit` entry (issue #2080), which the form registry's seal
+      // judges.
       commandHookRegistry.register(
         module.id,
         (entries as readonly CommandHookEntry[]).map(
-          (entry) => ({ id: entry.id, on: entry.on, phase: entry.phase, handler: entry.handler }) as CommandHookEntry,
+          (entry) =>
+            ({
+              id: entry.id,
+              on: entry.on,
+              phase: entry.phase,
+              handler: entry.handler,
+              ...(entry.phase === 'beforeCommit' && entry.slotProjection !== undefined ? { slotProjection: entry.slotProjection } : {}),
+            }) as CommandHookEntry,
         ),
       );
     },
@@ -1491,6 +1503,7 @@ export function createModuleContext(options: ModuleContextOptions): ModuleContex
           schema: entry.schema,
           load: entry.load,
           ...(entry.adminReads === undefined ? {} : { adminReads: entry.adminReads }),
+          ...(entry.readPermission === undefined ? {} : { readPermission: entry.readPermission }),
         })),
       );
     },

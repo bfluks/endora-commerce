@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CatalogProductScopeWritePort, FieldPath } from '@endora-commerce/contracts';
+import type { CatalogProductCommandPort, FieldPath } from '@endora-commerce/contracts';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { withModuleOff } from '../../helpers/off-state.js';
 import {
@@ -77,9 +77,9 @@ describe('product_visibility_rules off-state — governance (spec 193, T069)', (
 
   it.each(['deactivated', 'platform-unavailable'] as const)('while %s: values for a governed channel the product is not on are refused as today (FR-073)', async (axis) => {
     const product = await createProduct(h, { color: 'red' });
-    const port = (h.container.cradle as unknown as { catalogProductScopeWritePort: CatalogProductScopeWritePort }).catalogProductScopeWritePort;
+    const port = h.container.resolve<CatalogProductCommandPort>('catalogProductCommandPort');
     await withModuleOff('product_visibility_rules', axis, async () => {
-      const result = await port.applyScopes(
+      const result = await port.applyScopedValues(
         product,
         { cells: [{ scope: { level: 'channel', channelId: governed }, field: 'name' as FieldPath, op: { op: 'set', value: 'Pending name' } }] },
         { source: 'pim_connector' },

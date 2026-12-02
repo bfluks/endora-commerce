@@ -490,7 +490,7 @@ export const manifest = defineModuleManifest({
         'is not a member of is refused (`SCOPE_INVALID`), exactly as before the feature',
       reason:
         'Spec 193 T070 (FR-093, I-4). Scoped-value writers (the admin save, copy to channels, the ' +
-        'scopes update, URL keys, the CSV import and connector `applyScopes`) store values for a ' +
+        'scopes update, URL keys, the CSV import and a connector through `catalogProductCommandPort.applyScopedValues`) store values for a ' +
         'governed channel the rule has not admitted the product to yet. Presence is probed in front ' +
         'of the port (`index.ts`), absent reads as "nothing governed", and a call made while ' +
         'present is never caught.',
@@ -1094,12 +1094,26 @@ export const manifest = defineModuleManifest({
       ]),
     ).values(),
   ],
+  // `specs/193-admin-form-extensions/` field-rules.md §2 (issue #2030) — the
+  // rule-check-only writers of the product set: the bulk edit's per-product
+  // write and its per-product channel status, the duplicate, the copy of scoped
+  // values to channels and the URL key update. `product.scopes.update` is not
+  // listed: `specs/193-product-visibility-rules/` T049 declares it hookable
+  // (above), and the bulk edit's reversible channel status runs under
+  // `product.bulk_update.scoped_status` instead (FR-113).
+  ruleCheckActions: [
+    'product.bulk_update.item',
+    'product.bulk_update.scoped_status',
+    'product.duplicate',
+    'product.scoped_values.copy_to_channels',
+    'product.url_keys.update',
+  ],
   /**
    * `specs/193-admin-form-extensions/` WP-P1 (FR-120, R-23) — the product field
    * set: the backend registers its writers with `ctx.fieldSets` (the four
    * actions above, and as rule-check-only writers the bulk edit's
    * `product.bulk_update.item`, the duplicate, the copy to other channels and
-   * the URL-key write).
+   * the URL-key write, and the scopes write).
    */
   fieldSets: [PRODUCT_FIELD_SET],
   /**

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type {
   EffectiveFormsResponse,
+  FormExtensionsResponse,
   FormLayoutDetail,
   FormLayoutFieldInput,
   FormLayoutListResponse,
@@ -8,10 +9,12 @@ import type {
   FormLayoutOverrideRow,
   FormLayoutOverrideSource,
 } from '@endora-commerce/contracts';
-import type { FieldRuleCheck, FieldRuleCheckSource } from '../../commands/hooks/types.js';
+import type { FieldProjectionSource, FieldProjectionStep, FieldRuleCheck, FieldRuleCheckSource } from '../../commands/hooks/types.js';
 import type { AdminPermissionChecker } from '../ports/require-admin.js';
 import { computeEffectiveForms } from './effective-forms.js';
 import type { FormCompositionWarning } from './errors.js';
+import { fieldProjectionStepFor } from './field-projection.js';
+import { computeFormExtensions } from './form-extensions.js';
 import { fieldRuleCheckFor } from './field-rule-check.js';
 import { formatValidator } from './formats.js';
 import { operatorLayoutDetail, operatorLayoutForms, operatorLayoutRekeys, validateOperatorLayout, type FormLayoutRekey } from './operator-layout.js';
@@ -23,8 +26,10 @@ import type { FieldFormatRegistration, FieldSetRegistration } from './types.js';
  * The form registry (`specs/193-admin-form-extensions/` WP-B): one per
  * composed application, shared by every `ModuleContext` (which registers
  * writers and formats into it), the Command Bus (which asks it for an
- * action's field-rule check, through the command-hook registry) and
- * `_lifecycle`'s `GET /api/v1/admin/effective-forms`.
+ * action's field-rule check and slot projection step, through the
+ * command-hook registry) and
+ * `_lifecycle`'s `GET /api/v1/admin/effective-forms` and
+ * `GET /api/v1/admin/form-extensions`.
  *
  * `composeModules` **seals** it after the command-hook registry, handing it
  * the declarations as data; every composition refusal is raised there
@@ -40,10 +45,12 @@ export interface FormRegistryOptions {
   /** A number that changes whenever presence does; part of the effective-forms memo key. */
   readonly presenceVersion?: () => number;
   /**
-   * `admin_roles`' permission checker. Defaults to the one the current
-   * platform scope resolves (`permissionService`), so a Command running in a
-   * request asks the request's container; `undefined` fails a guarded write
-   * closed.
+   * `admin_roles`' permission checker, asked by the field-rule check and by
+   * `fieldSlotHook`. A composition root passes `containerPermissionChecker`
+   * over its composed container (issue #2103): a request's platform scope is a
+   * child of the empty process root and resolves no `permissionService`. The
+   * default, the current platform scope's, serves bare harnesses; `undefined`
+   * fails a guarded write closed.
    */
   readonly permissionChecker?: () => AdminPermissionChecker | undefined;
   /** The operator layer (`formLayoutOverrideSource`), when the composition has one. */
@@ -61,6 +68,7 @@ const EMPTY_SEALED: SealedForms = {
   fieldSets: new Map(),
   forms: [],
   writersByAction: new Map(),
+  projectionsByAction: new Map(),
   controls: new Map(),
   formats: new Map(),
   warnings: [],
@@ -93,12 +101,13 @@ export interface FormLayoutRegistry {
   bumpLayoutGeneration(): void;
 }
 
-export class FormRegistry implements FieldRuleCheckSource, FormLayoutRegistry {
+export class FormRegistry implements FieldRuleCheckSource, FieldProjectionSource, FormLayoutRegistry {
   readonly #options: FormRegistryOptions;
   readonly #writers: { moduleId: string; registration: FieldSetRegistration }[] = [];
   readonly #formats: ({ moduleId: string } & FieldFormatRegistration)[] = [];
   #sealed: SealedForms | undefined;
   #checks = new Map<string, FieldRuleCheck>();
+  #projections = new Map<string, FieldProjectionStep>();
   #validateFormat: (format: string, value: string) => boolean = formatValidator(new Map());
   #generation = 0;
   #memo: { key: string; rows: readonly FormLayoutOverrideRow[]; value: EffectiveForms } | undefined;
@@ -149,7 +158,7 @@ export class FormRegistry implements FieldRuleCheckSource, FormLayoutRegistry {
     this.#validateFormat = formatValidator(sealed.formats);
     const deps = {
       isPresent: this.#options.isPresent ?? ((): boolean => true),
-      permissionChecker: this.#options.permissionChecker ?? ambientPermissionChecker,
+      permissionChecker: this.permissionChecker,
       validateFormat: this.#validateFormat,
     };
     const checks = new Map<string, FieldRuleCheck>();
@@ -158,13 +167,35 @@ export class FormRegistry implements FieldRuleCheckSource, FormLayoutRegistry {
       if (check !== undefined) checks.set(action, check);
     }
     this.#checks = checks;
+    const projections = new Map<string, FieldProjectionStep>();
+    for (const [action, plans] of sealed.projectionsByAction) {
+      projections.set(action, fieldProjectionStepFor(action, plans, { isPresent: deps.isPresent }));
+    }
+    this.#projections = projections;
     this.#sealed = sealed;
     return sealed.warnings;
+  }
+
+  /**
+   * {@link FieldRuleCheckSource}: the checker a `writePermission` is asked of —
+   * by the field-rule check, and through the Command Bus by `fieldSlotHook`.
+   */
+  get permissionChecker(): () => AdminPermissionChecker | undefined {
+    return this.#options.permissionChecker ?? ambientPermissionChecker;
   }
 
   /** {@link FieldRuleCheckSource}: one map lookup; `undefined` before the seal and for an action with no rule. */
   fieldRuleCheck(action: string): FieldRuleCheck | undefined {
     return this.#checks.get(action);
+  }
+
+  /**
+   * {@link FieldProjectionSource} (`specs/193-admin-form-extensions/` issue
+   * #2080): one map lookup; `undefined` before the seal and for an action no
+   * slot projection names.
+   */
+  fieldProjection(action: string): FieldProjectionStep | undefined {
+    return this.#projections.get(action);
   }
 
   /** A platform or registered module format's validator; `false` for a format nobody validates. */
@@ -190,6 +221,16 @@ export class FormRegistry implements FieldRuleCheckSource, FormLayoutRegistry {
 
   get #isPresent(): (moduleId: string) => boolean {
     return this.#options.isPresent ?? ((): boolean => true);
+  }
+
+  /**
+   * `GET /api/v1/admin/form-extensions`' body (`form-extensions-screen.md` §1):
+   * every sealed form and every module's override on it, with presence read
+   * live. No memo — the sealed model is frozen — and no operator layer. Before
+   * the seal, `{ forms: [] }`.
+   */
+  formExtensions(): FormExtensionsResponse {
+    return computeFormExtensions(this.#sealed ?? EMPTY_SEALED, this.#isPresent);
   }
 
   /** The operator layer changed (`b2b:form-layout:changed`): the next read recomputes. */

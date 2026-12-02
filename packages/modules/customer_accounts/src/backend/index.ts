@@ -319,38 +319,35 @@ export function registerModule(ctx: ModuleContext): void {
   );
 
   /**
-   * Feature 075, Phase C — the member lifecycle `organizations` runs over this
-   * table. Deprecated since 0.113.0: its writes delegate to
-   * `customerAccountCommandPort` (186 T051); `attachToOrganization` stays, for
-   * `specs/191-membership-join-requests/` to replace.
+   * Feature 075, Phase C — what is left of the member lifecycle `organizations`
+   * runs over this table: `attachToOrganization`, for
+   * `specs/191-membership-join-requests/` to replace. Its other writes were
+   * removed in 0.114.0; they are `customerAccountCommandPort`'s.
    */
   ctx.di.providePort<CustomerAccountMemberWritePort>(
     'customerAccountMemberWritePort',
     ctx
       .asFunction(
         ({ emFactory, auditLogService }: CustomerAccountsCradle) =>
-          new CustomerAccountMemberWriteService(emFactory, twoFactorEnrolments, auditLogService, {
-            port: lazyPort<CustomerAccountCommandPort>(ctx, 'customerAccountCommandPort'),
-          }),
+          new CustomerAccountMemberWriteService(emFactory, twoFactorEnrolments, auditLogService),
       )
       .singleton(),
   );
 
   /**
-   * Feature 075, Phase C — the account lifecycle `customers` runs over this
-   * table. Deprecated since 0.113.0: its writes delegate to
-   * `customerAccountCommandPort` and its work-list reads to
-   * `customerAccountReadPort` (186 T050, T051); the two Organization moves
-   * stay, for `specs/191-membership-join-requests/` to replace.
+   * Feature 075, Phase C — what is left of the account lifecycle `customers`
+   * runs over this table: the two Organization moves, deprecated since 0.114.0
+   * and delegated to `membershipPort` (`specs/191-membership-join-requests/`
+   * T026). Its other writes and its work-list reads were removed in 0.114.0;
+   * they are `customerAccountCommandPort`'s and `customerAccountReadPort`'s.
    */
   ctx.di.providePort<CustomerAccountLifecycleWritePort>(
     'customerAccountLifecycleWritePort',
     ctx
       .asFunction(
-        ({ emFactory, auditLogService }: CustomerAccountsCradle) =>
-          new CustomerAccountLifecycleWriteService(emFactory, auditLogService, twoFactorEnrolments, {
-            commands: lazyPort<CustomerAccountCommandPort>(ctx, 'customerAccountCommandPort'),
-            reads: lazyPort<CustomerAccountReadPort>(ctx, 'customerAccountReadPort'),
+        () =>
+          new CustomerAccountLifecycleWriteService({
+            membership: lazyPort<MembershipPort>(ctx, 'membershipPort'),
           }),
       )
       .singleton(),
@@ -818,16 +815,19 @@ export function registerModule(ctx: ModuleContext): void {
   });
 
   /**
-   * `membershipPort` (`specs/191-membership-join-requests/contracts/membership-port.md`),
-   * as far as `specs/192-organization-merge/` T069 publishes it: the membership
-   * move as one audited, hookable Command (`customer_account.organization.change`)
-   * in the modes `move` and `merge`. 191 WP-1 (#1831) adds `detachToPersonal`
-   * and moves the operator paths onto it. No permission is checked here.
+   * `membershipPort` (`specs/191-membership-join-requests/contracts/membership-port.md`):
+   * the membership move as one audited, hookable Command
+   * (`customer_account.organization.change`) in the modes `move`,
+   * `detach_to_personal` (191 WP-1, #1831) and `merge` (spec 192 T069). The
+   * operator's assign / unassign and the deprecated lifecycle moves run
+   * through it. No permission is checked here.
    */
   const membershipDeps = {
     roles: organizationRoles,
     organizations: () => lazyPort<OrganizationDetailsPort>(ctx, 'organizationDetailsPort'),
     recordMerge: () => ctx.cradle<{ recordMergeService: RecordMergeService }>().recordMergeService,
+    // D-178 — the detach's destination, provisioned on the move's transaction.
+    personalOrganizations: () => lazyPort<PersonalOrganizationProvisionApi>(ctx, 'personalOrganizationProvisionApi'),
     toRecord: (account: Parameters<typeof toOneCustomerAccountRecord>[1]) =>
       toOneCustomerAccountRecord(twoFactorEnrolments, account),
     commandBus: () => ctx.cradle<CustomerAccountsCradle>().commandBus,

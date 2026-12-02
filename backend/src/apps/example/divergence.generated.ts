@@ -20,6 +20,7 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
     "form_extension_fixture",
     "ledger_challenger_fixture",
     "ledger_vendor_fixture",
+    "moderation_policy_fixture",
     "overlay_notes_fixture",
     "payment_gateway_fixture",
     "pim_challenger_fixture",
@@ -225,20 +226,6 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       "reason": "Core creates an Organization in one audited Command. When a server-side caller such as an ERP import hands the create an ERP key under `extensions.example_erp_keys`, this module writes the key into its own side table inside that transaction and names the field, never the value, in the core entry; a malformed key or one another Organization holds is refused with its own translated code and the whole create rolls back. A create without the extension, every administrator create included, is untouched."
     },
     {
-      "key": "command-hook:form_extension_fixture:organization.admin_patch#dispatch-projection",
-      "kind": "command-hook",
-      "module": "form_extension_fixture",
-      "subject": "organization.admin_patch",
-      "owner": "organizations",
-      "rung": 2,
-      "detail": {
-        "kind": "command-hook",
-        "phase": "beforeCommit",
-        "id": "dispatch-projection"
-      },
-      "reason": "Core lets an operator set an Organization’s fulfilment strategy to any of its five walks. This deployment replaces that field on the Organization page with its own dispatch policy, which projects onto it, and refuses with its own translated code an edit that sets the fulfilment strategy to anything but the projection of the policy in force, so an API caller cannot leave the two disagreeing. An edit that leaves the strategy alone is untouched."
-    },
-    {
       "key": "command-hook:form_extension_fixture:organization.admin_patch#organization-profile-organization-admin-patch",
       "kind": "command-hook",
       "module": "form_extension_fixture",
@@ -248,9 +235,19 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       "detail": {
         "kind": "command-hook",
         "phase": "beforeCommit",
-        "id": "organization-profile-organization-admin-patch"
+        "id": "organization-profile-organization-admin-patch",
+        "unprojected": [
+          {
+            "action": "organization.merge.finalize",
+            "reason": "The merge’s finalisation writes the strategy fixed at its start, in the runner’s system scope, with no slice: the same gap as the merge start, held by the next edit of either."
+          },
+          {
+            "action": "organization.merge.start",
+            "reason": "A merge fixes the survivor’s fulfilment strategy from the operator’s field choices, while this fixture’s merge participant keeps the survivor’s profile, or takes the loser’s when the survivor has none, so after a merge the two may disagree until the next edit of either."
+          }
+        ]
       },
-      "reason": "The same slot write on the operator’s edit of an Organization: the customer number and the dispatch policy its fields add to the Organization page are written to its side table inside the edit’s transaction and named in the edit’s one entry. An edit without its slice is untouched."
+      "reason": "The same slot write on the operator’s edit of an Organization: the customer number and the dispatch policy its fields add to the Organization page are written to its side table inside the edit’s transaction and named in the edit’s one entry. The dispatch policy replaces core’s fulfilment strategy on that page and projects onto it: an edit setting a policy also sets the strategy to its projection, in the same Command and entry, and an edit whose strategy disagrees with the policy sent, or else the stored one, is refused with the fixture’s own translated code. An edit without its slice that leaves the strategy alone is untouched."
     },
     {
       "key": "command-hook:form_extension_fixture:organization.create#organization-profile-organization-create",
@@ -262,9 +259,19 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       "detail": {
         "kind": "command-hook",
         "phase": "beforeCommit",
-        "id": "organization-profile-organization-create"
+        "id": "organization-profile-organization-create",
+        "unprojected": [
+          {
+            "action": "organization.merge.finalize",
+            "reason": "The merge’s finalisation writes the strategy fixed at its start, in the runner’s system scope, with no slice: the same gap as the merge start, held by the next edit of either."
+          },
+          {
+            "action": "organization.merge.start",
+            "reason": "A merge fixes the survivor’s fulfilment strategy from the operator’s field choices, while this fixture’s merge participant keeps the survivor’s profile, or takes the loser’s when the survivor has none, so after a merge the two may disagree until the next edit of either."
+          }
+        ]
       },
-      "reason": "Core creates an Organization in one audited Command. When the create hands this fixture a slice of its own — the ERP customer number its slot field adds after the tax ID — it validates the slice, writes it to its own side table inside that transaction and names the field, never the value, in the core entry; a malformed slice is refused with the platform’s slot code and the whole create rolls back. A create without its slice is untouched."
+      "reason": "Core creates an Organization in one audited Command. When the create hands this fixture a slice of its own — the ERP customer number its slot field adds after the tax ID — it validates the slice, writes it to its own side table inside that transaction and names the field, never the value, in the core entry; a malformed slice is refused with the platform’s slot code and the whole create rolls back, and so is a dispatch policy, because the create does not write the fulfilment strategy the policy projects onto. A create without its slice is untouched."
     },
     {
       "key": "command-middleware:command_middleware_fixture:hold-marked",
@@ -413,6 +420,22 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       "reason": "Core labels the field \"Tax ID\". This deployment’s operators know it as NIP, so the forms say NIP, explain it, and strip spaces and hyphens as it is typed. Presentation only: the mask binds the form, and the API accepts what core accepts."
     },
     {
+      "key": "form-override:form_extension_fixture:organization.vatStatus",
+      "kind": "form-override",
+      "module": "form_extension_fixture",
+      "subject": "organization.vatStatus",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "form-override",
+        "kinds": [
+          "writePermission"
+        ],
+        "presentationOnly": false
+      },
+      "reason": "Core lets any administrator who may manage organizations change the VAT status. This deployment treats it as part of the tax identity, so only an administrator who may change the tax ID changes it; anyone else is refused and nothing is written. The ERP customer number its slot adds is guarded by the same permission."
+    },
+    {
       "key": "interceptor:example_overlay:GET /api/v1/admin/example-overlay/ping#post",
       "kind": "interceptor",
       "module": "example_overlay",
@@ -459,6 +482,40 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
         "targetMatched": true
       },
       "reason": "The exclusive capability’s enforcement, which is each member’s own. It runs before the kernel’s activation handler, asks `invoice_ledger` whether a sibling vendor is already active, and refuses with the owner’s code when one is. It vetoes only a request naming this module and only when that request switches it on; every other activation, and every deactivation, passes through untouched."
+    },
+    {
+      "key": "policy-participant:moderation_policy_fixture:organizations.moderation#domains",
+      "kind": "policy-participant",
+      "module": "moderation_policy_fixture",
+      "subject": "organizations.moderation#domains",
+      "owner": "organizations",
+      "rung": 3,
+      "detail": {
+        "kind": "policy-participant",
+        "point": "organizations.moderation",
+        "combiner": "commutative",
+        "participantId": "domains",
+        "position": null,
+        "override": null
+      },
+      "reason": "Core moderates a new Organization by the moderation setting alone. This rule holds a registration whose first account e-mail domain is on the fixture list, and fails on purpose for two marker domains so the tests show a failing rule holding with participant_failed. It has no objection to every other registration and writes nothing."
+    },
+    {
+      "key": "policy-participant:moderation_policy_fixture:organizations.moderation#registry",
+      "kind": "policy-participant",
+      "module": "moderation_policy_fixture",
+      "subject": "organizations.moderation#registry",
+      "owner": "organizations",
+      "rung": 3,
+      "detail": {
+        "kind": "policy-participant",
+        "point": "organizations.moderation",
+        "combiner": "commutative",
+        "participantId": "registry",
+        "position": null,
+        "override": null
+      },
+      "reason": "Core moderates a new Organization by the moderation setting alone. For a registration from this fixture’s marker domain, this rule approves when the company registry confirmed the tax ID and holds when it did not; any hold wins, so under the manual setting it never approves anyone. It has no objection to every other registration, which is the reference contributed rule the moderation-policy tests compose."
     },
     {
       "key": "port-consumed:carrier_fixture:shippingAdapterRegistry",

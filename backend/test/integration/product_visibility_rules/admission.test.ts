@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type { CatalogProductScopeWritePort, FieldPath } from '@endora-commerce/contracts';
+import type { CatalogProductCommandPort, FieldPath } from '@endora-commerce/contracts';
 import { withSystemScope } from '@endora-commerce/platform/tenancy';
 import { CatalogAdminService, type CatalogEventBus } from '../../../../packages/modules/catalog/dist/backend/services/catalog-admin.service.js';
 import { CatalogBulkUpdateService } from '../../../../packages/modules/catalog/dist/backend/services/catalog-bulk-update.service.js';
@@ -44,7 +44,7 @@ describe('website-rule admission and reactivation (spec 193, T068)', () => {
   let profileId: string;
   const PL = 'pl-PL';
   const service = () => websiteRules(h) as unknown as { markProducts(ids: readonly string[]): Promise<void>; evaluateMarked(): Promise<{ changed: number }> };
-  const port = () => (h.container.cradle as unknown as { catalogProductScopeWritePort: CatalogProductScopeWritePort }).catalogProductScopeWritePort;
+  const port = () => h.container.resolve<CatalogProductCommandPort>('catalogProductCommandPort');
   const api = (method: 'PUT' | 'PATCH' | 'POST', url: string, payload?: object) =>
     h.app.inject({ method, url: `/api/v1/admin/catalog/products${url}`, ...ADMIN, ...(payload ? { payload } : {}) });
 
@@ -298,11 +298,11 @@ describe('website-rule admission and reactivation (spec 193, T068)', () => {
       expect(await ledger(id)).toEqual({ seen: true });
     });
 
-    it('a per-language status inactive → active through applyScopes never counts and leaves the flag unset (H2 A, N3)', async () => {
+    it('a per-language status inactive → active through applyScopedValues never counts and leaves the flag unset (H2 A, N3)', async () => {
       const id = await product();
       await admitted(id);
       const write = (value: 'active' | 'inactive') =>
-        port().applyScopes(
+        port().applyScopedValues(
           id,
           { cells: [{ scope: { level: 'channel_language', channelId: governed, languageCode: PL }, field: 'status' as FieldPath, op: { op: 'set', value } }] },
           { source: 'pim_connector' },
@@ -418,7 +418,7 @@ describe('website-rule admission and reactivation (spec 193, T068)', () => {
       const id = await product();
       await admitted(id);
       await channelStatus(id, 'inactive'); // first write: sets the flag
-      const result = await port().applyScopes(
+      const result = await port().applyScopedValues(
         id,
         { cells: [{ scope: { level: 'channel', channelId: governed }, field: 'status' as FieldPath, op: { op: 'set', value: 'active' } }] },
         { source: 'pim_connector' },

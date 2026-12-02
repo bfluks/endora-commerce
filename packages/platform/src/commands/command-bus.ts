@@ -10,8 +10,10 @@ import { COMMAND_HOOK_MAX_DEPTH, outboxDataViolations } from '@endora-commerce/c
 import { resolveCommandActor } from './actor.js';
 import type { AuditState, Command, CommandActor, CommandContext } from './command.js';
 import { UndeclaredBuyerSelfServiceActionError, extensionUnclaimed, hookCycle, hookDataMissing } from './hooks/errors.js';
+import { runWithFieldPermissionChecker } from './hooks/field-permission.js';
 import { runWithCommandHookOrigin } from './hooks/origin.js';
 import type { CommandHookRegistry } from './hooks/registry.js';
+import type { FieldProjectionRun } from './hooks/types.js';
 import { middlewareLabel, middlewareReentry } from './middleware/errors.js';
 import { currentCommandMiddlewareOrigin } from './middleware/origin.js';
 import type { CommandMiddlewareRegistry } from './middleware/registry.js';
@@ -45,6 +47,14 @@ import type { OutboxWakePort } from './outbox/wake.js';
  * the bus does not catch, so the whole Command rolls back. What a hook noted
  * it wrote lands in the owner's one entry as names under
  * `stateAfter.extensions.<moduleId>.changedFields`.
+ *
+ * **The projection step** (`specs/193-admin-form-extensions/` issue #2080,
+ * D-300.73) is a platform step, not a hook phase. For a Command whose action a
+ * present slot module projects onto (`fieldSlotHook`'s `projects`), it runs
+ * after the `extensions` check and before `capture`: it derives the core values
+ * from the slot values and hands them to the owner's `fieldInput.derive`, so
+ * `run` writes them as caller input. Its agreement check runs first in the
+ * `beforeCommit` phase, before the field-rule check.
  *
  * **`afterCommit` handlers** (P3, FR-030 – FR-033) are not run here at all.
  * After the audit entry and the buffered event, the bus persists one
@@ -325,6 +335,16 @@ export class CommandBus {
     if (command.buyerSelfService === true && !(hooks?.isBuyerSelfServiceAction(command.action) ?? false)) {
       throw new UndeclaredBuyerSelfServiceActionError(command.action);
     }
+    // `specs/193-admin-form-extensions/` issue #2080, D-300.73 — the projection
+    // step: a present slot module's projection is derived into the owner's
+    // input before `capture`, so `run`, the audit state, the hook data and the
+    // field-rule check see it as caller input. An action with no projection
+    // costs one map lookup.
+    const projection = hooks?.projectionSource(command.action)?.derive({
+      action: command.action,
+      extensions: command.extensions,
+      fieldInput: command.fieldInput,
+    });
 
     const below: Lineage = {
       ancestors: [...lineage.ancestors, command.action],
@@ -340,7 +360,7 @@ export class CommandBus {
     const { result, before, after, skipAudit } = await command.run(ctx);
 
     const noted = hooks
-      ? await this.runBeforeCommitHooks(hooks, command, result, em, actor, meta, state, below)
+      ? await this.runBeforeCommitHooks(hooks, command, result, em, actor, meta, state, below, projection)
       : undefined;
 
     // A hook's noted write is a write, and an entry names it even when the owner
@@ -443,6 +463,10 @@ export class CommandBus {
    * hook too (a rule-check-only writer, FR-113), which is why it is asked
    * before the "no hooks" return. An action with neither is untouched: its
    * hook data is not even computed.
+   *
+   * Issue #2080 (D-300.73) — where the projection step ran, its agreement
+   * check runs before the field-rule check, and the field-rule check reports a
+   * refusal on a derived key at the slot's path.
    */
   private async runBeforeCommitHooks<TResult>(
     hooks: CommandHookRegistry,
@@ -453,12 +477,24 @@ export class CommandBus {
     meta: CommandRequestMeta,
     state: RunState,
     below: Lineage,
+    projection: FieldProjectionRun | undefined,
   ): Promise<ReadonlyMap<string, ReadonlySet<string>> | undefined> {
     const present = hooks.beforeCommit(command.action).filter((hook) => hooks.isPresent(hook.moduleId));
     const fieldRuleCheck = hooks.fieldRuleCheck(command.action);
-    if (present.length === 0 && fieldRuleCheck === undefined) return undefined;
+    if (present.length === 0 && fieldRuleCheck === undefined && projection === undefined) return undefined;
     if (!command.hookData) throw hookDataMissing(command.action);
     const data = command.hookData(result);
+    if (projection !== undefined) {
+      await projection.agree({
+        action: command.action,
+        objectType: command.objectType,
+        objectId: command.objectId,
+        data,
+        extensions: command.extensions,
+        em,
+        actor,
+      });
+    }
     if (fieldRuleCheck !== undefined) {
       await fieldRuleCheck({
         action: command.action,
@@ -467,38 +503,44 @@ export class CommandBus {
         data,
         actor,
         buyerSelfService: below.buyerSelfService,
+        ...(projection !== undefined && projection.projected.size > 0 ? { projected: projection.projected } : {}),
       });
-      if (present.length === 0) return undefined;
     }
+    if (present.length === 0) return undefined;
     const noted = new Map<string, Set<string>>();
     const viaHook: Lineage = { ancestors: below.ancestors, viaHook: true, buyerSelfService: below.buyerSelfService };
+    // Issue #2103 — `fieldSlotHook` asks a `writePermission` of the checker the
+    // field-rule check asks, the form registry's, which no hook context carries.
+    const permissionChecker = hooks.fieldPermissionChecker();
     for (const hook of present) {
-      await runWithCommandHookOrigin({ moduleId: hook.moduleId, hookId: hook.id, action: command.action }, () =>
-        hook.handler({
-          action: command.action,
-          objectType: command.objectType,
-          objectId: command.objectId,
-          data,
-          extension: command.extensions?.[hook.moduleId],
-          em,
-          actor,
-          module: { id: hook.moduleId },
-          run: (child) => this.execute(child, em, actor, meta, state, viaHook),
-          noteAuditChanges: (fields) => {
-            for (const field of fields) {
-              if (typeof field !== 'string' || !NOTED_FIELD_RE.test(field)) {
-                throw new Error(
-                  `[command-hooks] hook '${hook.moduleId}#${hook.id}' noted ${JSON.stringify(field)} on ` +
-                    `'${command.action}', which is not a field name. noteAuditChanges takes the names ` +
-                    'of the fields a hook wrote, never their values (specs/conventions/audit-state.md).',
-                );
+      await runWithFieldPermissionChecker(permissionChecker, () =>
+        runWithCommandHookOrigin({ moduleId: hook.moduleId, hookId: hook.id, action: command.action }, () =>
+          hook.handler({
+            action: command.action,
+            objectType: command.objectType,
+            objectId: command.objectId,
+            data,
+            extension: command.extensions?.[hook.moduleId],
+            em,
+            actor,
+            module: { id: hook.moduleId },
+            run: (child) => this.execute(child, em, actor, meta, state, viaHook),
+            noteAuditChanges: (fields) => {
+              for (const field of fields) {
+                if (typeof field !== 'string' || !NOTED_FIELD_RE.test(field)) {
+                  throw new Error(
+                    `[command-hooks] hook '${hook.moduleId}#${hook.id}' noted ${JSON.stringify(field)} on ` +
+                      `'${command.action}', which is not a field name. noteAuditChanges takes the names ` +
+                      'of the fields a hook wrote, never their values (specs/conventions/audit-state.md).',
+                  );
+                }
               }
-            }
-            const set = noted.get(hook.moduleId) ?? new Set<string>();
-            for (const field of fields) set.add(field);
-            noted.set(hook.moduleId, set);
-          },
-        }),
+              const set = noted.get(hook.moduleId) ?? new Set<string>();
+              for (const field of fields) set.add(field);
+              noted.set(hook.moduleId, set);
+            },
+          }),
+        ),
       );
     }
     return noted;

@@ -27,10 +27,12 @@ const FLAG = /\bbuyerSelfService\s*(?:\??:|,|\}|=(?!=))/;
 
 /** Every source that sets the flag, and why — the storefront write behind it. */
 const EXPECTED: Readonly<Record<string, string>> = {
+  'packages/modules/organizations/src/backend/commands/join-request-create.command.ts':
+    'organization.join_request.create from the registration origin — POST /api/v1/organizations/register on the join path (191 R-10); the port origin does not set it.',
   'packages/modules/organizations/src/backend/commands/register-organization.command.ts':
     'organization.register — POST /api/v1/organizations/register, the storefront business registration.',
   'packages/modules/organizations/src/backend/services/invitation-service.ts':
-    'the invitation acceptance — POST /api/v1/organizations/invitations/:token/accept, through CustomerAccountMemberWritePort.create, whose input carries it onto customer_account.create.',
+    'the invitation acceptance — POST /api/v1/organizations/invitations/:token/accept, through CustomerAccountCommandPort.create, whose input carries it onto customer_account.create.',
   'packages/modules/customers/src/backend/services/customer-registration-service.ts':
     'createStandalone — POST /api/v1/customers/register, the storefront individual registration; the only caller passing the option.',
   'packages/modules/customer_accounts/src/backend/services/customer-account-command-port.ts':

@@ -20,11 +20,14 @@ import {
  *    Command (`backend.ts`), read back through `?extensions=`;
  *  - **overrides** (US2, US4) — the tax ID relabelled *NIP* with help and a UI
  *    mask; the name capped at the ERP's 80 characters; the order-confirmation
- *    e-mails required for a VAT-exempt Organization;
+ *    e-mails required for a VAT-exempt Organization; the VAT status, and the
+ *    slot's customer number, writable only with `organizations:change-tax-id`
+ *    (FR-061, issue #2103);
  *  - **the replacement pattern** (US5, `contracts/field-replacement-pattern.md`)
  *    — the core `fulfilmentStrategy` hidden on the Organization page and
  *    replaced by the deployment's own *dispatch policy*, whose projection onto
- *    the core field a `beforeCommit` hook holds.
+ *    the core field its `fieldSlotHook` declares and the platform writes in
+ *    the Organization's own Command (issue #2080).
  *
  * Its tests are `test/integration/overlay/form-extension-fixture-*.test.ts`:
  * the 4-path parity of every rule (T072), the off-state (T073), the replacement
@@ -56,6 +59,13 @@ export const FORM_EXTENSION_FIXTURE_TABLE = 'form_extension_fixture_organization
 /** Its one route: the API surface its off-state test proves absent. */
 export const FORM_EXTENSION_FIXTURE_PROFILES_ROUTE = '/api/v1/admin/form-extension-fixture/profiles';
 
+/**
+ * Issue #2103 — the code guarding the identity fields the fixture touches: the
+ * VAT status (a `writePermission` override) and the ERP customer number (a slot
+ * `writePermissions` entry). `organizations`' own, so the fixture declares none.
+ */
+export const FORM_EXTENSION_FIXTURE_IDENTITY_PERMISSION = 'organizations:change-tax-id';
+
 /** The ERP holds 80 characters of an Organization's name. */
 export const FORM_EXTENSION_FIXTURE_NAME_MAX = 80;
 
@@ -65,7 +75,8 @@ export type DispatchPolicy = (typeof DISPATCH_POLICIES)[number];
 
 /**
  * The projection of a dispatch policy onto core's `fulfilmentStrategy`, the
- * value core's allocation, search and exports keep reading (pattern §2 step 4).
+ * value core's allocation, search and exports keep reading (pattern §2 step 4,
+ * declared as the slot hook's `projects` in `backend.ts`).
  * Core's `defined_order` has no policy: it needs a warehouse list this
  * deployment does not keep.
  */
@@ -80,7 +91,10 @@ export const DISPATCH_POLICY_PROJECTION: Readonly<Record<DispatchPolicy, Fulfilm
 const formExtensionFixtureErrorCodes = defineModuleErrorCodes(['FORM_EXTENSION_FIXTURE_PROJECTION_MISMATCH']);
 
 export const FORM_EXTENSION_FIXTURE_ERROR_CODES = {
-  /** 422 — the core fulfilment strategy written disagrees with the dispatch policy in force. */
+  /**
+   * 422 — the core fulfilment strategy written disagrees with the dispatch policy in force.
+   * The platform raises it from the slot hook's projection, at the core key's path (issue #2080).
+   */
   PROJECTION_MISMATCH: formExtensionFixtureErrorCodes.FORM_EXTENSION_FIXTURE_PROJECTION_MISMATCH,
 } as const;
 
@@ -135,6 +149,14 @@ export const manifest = defineModuleManifest({
       target: 'organization.orderConfirmationEmails',
       requiredWhen: { field: 'vatStatus', op: 'equals', value: 'vat_exempt' },
       reason: 'A VAT-exempt customer’s order confirmations go to its own accounts office, so one address is required.',
+    },
+    {
+      // Issue #2103 — a `writePermission`: the field-set half of the guard an
+      // administrator must hold, asked of `admin_roles` on every write that
+      // changes the field.
+      target: 'organization.vatStatus',
+      writePermission: FORM_EXTENSION_FIXTURE_IDENTITY_PERMISSION,
+      reason: 'The VAT status is part of the tax identity, so only an administrator who may change the tax ID changes it.',
     },
     {
       // The replacement pattern (US5): the dispatch policy slot takes this

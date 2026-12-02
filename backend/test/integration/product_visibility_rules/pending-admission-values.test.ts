@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CatalogProductScopeWritePort, FieldPath } from '@endora-commerce/contracts';
+import type { CatalogProductCommandPort, FieldPath } from '@endora-commerce/contracts';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { ADMIN, scopedValuesFixture, type ScopedValuesFixture } from '../../helpers/scoped-values-fixture.js';
 import { createImportProfile } from '../../helpers/import-profile.js';
@@ -8,7 +8,7 @@ import { attachRuleBySql, clearWebsiteRules, isMember, websiteRules } from './we
 /**
  * Spec 193 T070 — FR-093 (I-4, N6, R-11): values written for a **governed** channel the product
  * is not on yet — because the rule has not admitted it — are stored by every writer (connector
- * `applyScopes`, the products CSV import, the admin save, copy to channels, the scopes update and
+ * `applyScopedValues`, the products CSV import, the admin save, copy to channels, the scopes update and
  * the URL-key write) and never put the product on the channel. An unrestricted admin reads them at
  * that scope; on admission the product appears on the channel with those values. A channel that is
  * neither a member nor governed is still `SCOPE_INVALID`, as today.
@@ -24,7 +24,7 @@ describe('values pending admission on a governed channel (spec 193, T070, FR-093
   let product: string;
   let sku: string;
   const PL = 'pl-PL';
-  const port = () => (h.container.cradle as unknown as { catalogProductScopeWritePort: CatalogProductScopeWritePort }).catalogProductScopeWritePort;
+  const port = () => h.container.resolve<CatalogProductCommandPort>('catalogProductCommandPort');
   const inject = (method: 'PUT' | 'PATCH' | 'POST', path: string, payload: object) =>
     h.app.inject({ method, url: `/api/v1/admin/catalog/products/${product}${path}`, ...ADMIN, payload });
 
@@ -52,8 +52,8 @@ describe('values pending admission on a governed channel (spec 193, T070, FR-093
     await teardownBackendServer(h);
   });
 
-  it('connector applyScopes stores the value and adds no membership', async () => {
-    const result = await port().applyScopes(
+  it('connector applyScopedValues stores the value and adds no membership', async () => {
+    const result = await port().applyScopedValues(
       product,
       { cells: [{ scope: { level: 'channel_language', channelId: governed, languageCode: PL }, field: 'name' as FieldPath, op: { op: 'set', value: 'Connector name' } }] },
       { source: 'pim_connector' },
@@ -131,7 +131,7 @@ describe('values pending admission on a governed channel (spec 193, T070, FR-093
   });
 
   it('a channel neither a member nor governed is still SCOPE_INVALID (FR-073)', async () => {
-    const result = await port().applyScopes(
+    const result = await port().applyScopedValues(
       product,
       { cells: [{ scope: { level: 'channel', channelId: free }, field: 'name' as FieldPath, op: { op: 'set', value: 'Nope' } }] },
       { source: 'pim_connector' },

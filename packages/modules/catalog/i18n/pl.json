@@ -1668,5 +1668,8 @@
   "productsList.visibility.restrictedUnnamed": "Twoja rola widzi tylko produkty ze swojej kategorii widoczności.",
   "productsList.visibility.noCategory": "Twoja rola nie ma kategorii widoczności produktów, więc nie widzi żadnych produktów. Poproś administratora o przypisanie roli.",
   "productsList.visibility.noCategoryEmpty": "Twoja rola nie widzi żadnych produktów",
-  "productsList.visibility.noneVisibleEmpty": "Brak produktów w kategorii widoczności Twojej roli"
+  "productsList.visibility.noneVisibleEmpty": "Brak produktów w kategorii widoczności Twojej roli",
+  "productEditor.formLayout.keptOnTab": "{field} zostaje tutaj: układ formularza umieszcza to pole w sekcji {section}, na innej karcie.",
+  "productEditor.formLayout.slotOnDetails": "{field} jest wyświetlane tutaj, po ostatnim polu karty Szczegóły: układ formularza umieszcza to pole w sekcji {section}, na innej karcie.",
+  "productEditor.formLayout.withinTab": "Układ formularza przenosi pole tylko w obrębie jego własnej karty."
 }

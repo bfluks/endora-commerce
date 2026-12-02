@@ -24,6 +24,14 @@ core.options` (enum) or any non-empty list (string — then the value must be on
 tightenings on one field merge by conjunction (max of mins, min of maxes, intersection of options,
 all patterns, all formats).
 
+Each pattern and each format is held **on its own** (issue #2030, owner ruling of 2026-11-30). Two
+formats on one field are not a contradiction: `platform.email` and a granted package's
+`<moduleId>.corp_domain` both hold. Several patterns are never joined into one expression, on
+either end, because a backreference would re-bind to another pattern's group (`^(\d)\1$` with
+`^([a-z])\1`) and two patterns naming one group would not compile. The effective forms therefore
+serve `validation.patterns` and `validation.formats` as lists (field-overrides.md §2). One
+declared override still states at most one `pattern` and one `format`.
+
 ## §2 Writers and the projection (owner side)
 
 ```ts
@@ -47,16 +55,59 @@ fieldSets(entries: readonly {
     };
     /** Keys this writer can change; a field missing from every writer's list is not writable here. */
     readonly writes: readonly string[];
+    /**
+     * Issue #2080, D-300.73: the Command implements `fieldInput`, so a slot projection may derive
+     * a `writes` key into its input before `run`. Hookable writers only.
+     */
+    readonly derivedInput?: true;
   }[];
   /**
    * D-300.54 (constitution 4.7.0 XV): the owner's erasures of the entity, never writers.
-   * Refused when also a writer of the set (`erasure-is-writer`).
+   * Refused when also a writer of the set (`erasure-is-writer`), when its action is not the
+   * owner's (`erasure-owner-mismatch`), and when its objectType is not every writer's
+   * (`erasure-object-type-mismatch`).
    */
   readonly erasures?: readonly { readonly action: string; readonly objectType: string }[];
+  /**
+   * D-300.86: per family key the set declares (`'attributeValues.*'`), the live members, as full
+   * keys (`'attributeValues.color'`). Read by the operator detail only, once per request, on the
+   * owner's own forked `EntityManager`; never by the effective forms or the field-rule check.
+   * A key that is not a family of the set is refused (`unknown-field`).
+   */
+  readonly familyMembers?: Readonly<Record<string, () => Promise<readonly string[]>>>;
 }[]): void;
 ```
 
 - Only the field set's owner may register it (`foreign-field-set-registration`).
+- **A writer's action is the owner's, or a dependency's** (issue #2030, owner ruling of
+  2026-11-30). Its action must belong to the field set's owner or to a module the owner depends
+  on (the transitive manifest dependencies). Otherwise the seal refuses with
+  `writer-owner-not-a-dependency`. Without this rule, an owner could attach its field-rule check
+  to the write of a module it does not know, including one that admits no hook. Another module
+  writes the field set through the owner's port, or adds fields of its own with `fieldSlotHook`.
+  Who owns an action (owner ruling on #2086, 2026-11-30):
+  - A hookable action belongs to the module whose manifest declares it in `hookableActions`.
+  - **A rule-check-only action belongs to the module whose manifest lists it in
+    `ruleCheckActions`** (`readonly string[]`, optional). The explicit listing wins over the
+    namespace. A module lists every rule-check-only action it runs: `organizations` lists
+    `organization.merge.finalize`, `organization.personal.provision` and `organization.update`;
+    `customer_accounts` lists `customer_account.register_standalone` and
+    `customer_account.register_social`; `catalog` lists `product.bulk_update.item`,
+    `product.duplicate`, `product.scoped_values.copy_to_channels`, `product.scopes.update` and
+    `product.url_keys.update`.
+    `defineModuleManifest` refuses an action listed twice in one manifest, or listed there and in
+    the same manifest's `hookableActions`.
+  - **Fallback.** An action no manifest lists belongs to the module that declares hookable actions
+    in its namespace, the segment before its first dot (`organization.update` is in `organization`,
+    where `organizations` declares `organization.create`). A namespace where no composed module
+    declares a hookable action belongs to nobody, and a writer on an unlisted action in it is
+    refused.
+  - **A namespace is one module's.** The seal refuses two modules that declare hookable actions in
+    one namespace (`shared-action-namespace`), so the fallback always names one module. An overlay
+    module, or any other module, does not name its actions in another module's namespace.
+  - Two modules listing one action in `ruleCheckActions` are refused
+    (`duplicate-rule-check-action`), and so is a listed action that any composed module declares
+    hookable (`rule-check-action-hookable`, FR-113).
 - A field is **projected** when every writer listing it in `writes` returns it in `after` (and
   `before` on update). `accepts-unenforceable` (form-field-declaration §3) is decided from `writes`.
 - Where hook data carries no `before` (e.g. `OrganizationUpdateHookData` has the after-state and
@@ -89,6 +140,15 @@ fieldSets(entries: readonly {
   owner declares it in its own registration, `erasures: [ref]`, so only the owner can exempt a
   write of its record (`foreign-field-set-registration`). An erasure is never a writer: the seal
   refuses an action listed in both (`erasure-is-writer`), because the rule would then refuse it.
+  The declaration is held to what it claims (issue #2105). Its action must be the owner's, by
+  the resolver the writers' ownership uses — the hookable declaration, then `ruleCheckActions`,
+  then the namespace; an erasure is never listed in `ruleCheckActions`, so for an unhookable
+  erasure the namespace decides — else `erasure-owner-mismatch`, naming the module that owns it
+  or saying no module owns its namespace. Its `objectType` must be the one objectType every writer
+  of the set writes — read strictly, so a set whose writers disagree, or that has no writer,
+  admits no erasure — else `erasure-object-type-mismatch`. A typo in the verb of an action in the
+  owner's namespace resolves to the owner, so the seal cannot see it; the owner's derived writer
+  test does, because it holds every erasure to a Command its sources run.
   It is admitted beside a server-enforced kind, and it does not count as a writer for
   `accepts-unenforceable`. The owner's derived writer test (D-300.49) lists it in a fourth class,
   "erasure", with the keys it writes and why it is one.
@@ -104,9 +164,21 @@ fieldSets(entries: readonly {
   checks each against the merged tightenings, with the same `violationsOf` as §5. A tightening that
   rejects one is refused with `rule-excludes-system-value`, naming the module, the field and the
   value (D-300.31).
+- **`derivedInput` (issue #2080, D-300.73).** A writer that registers `derivedInput: true` admits a
+  slot projection (field-slots.md §4.1) onto the keys it `writes`. Its Command implements
+  `fieldInput` (`hookable-writers.md` §4 item 6). The flag is the owner's consent, per writer: the
+  seal refuses a projection on an action whose writer writes the key without it
+  (`projection-writer-not-derivable`), and refuses the flag on a `ruleCheckOnly` writer
+  (`derived-input-rule-check-only`), which carries no `extensions`. It is not an override kind: a
+  derived value is held to everything a sent value is, so it writes nothing an API caller could not.
 - Test helpers (`@endora-commerce/test-kit`): `expectFieldSetMatchesSchemas(set, { create, update })`
-  and `expectFieldSetWriters(set, commandsByAction)` — the latter runs each writer's Command in a
-  fixture and asserts the projection covers `writes`.
+  and `expectFieldSetWriters(set, commandsByAction)` — the latter projects each writer's Command's
+  hook data, for a result the case gives, and asserts the projection covers `writes`. It is
+  synchronous and never calls `run`. For a `derivedInput` writer the case also gives
+  `derived: { sent, refuses }`, and the helper asserts that the Command has `fieldInput`, that
+  `sent()` answers `derived.sent` (no key omitted, none outside the field set), and, last, that
+  `derive(derived.refuses)` throws (issue #2080). That a derived value reaches the projection's
+  `after` and `changed` needs `run`: the owner's Command test proves it (D-300.79).
 
 ## §3 Conditions
 
@@ -136,7 +208,10 @@ export interface AdminFieldBehaviour {
 }
 ```
 
-Requires `behaviour` in the target's `accepts` (own slot fields always accept it). `derive` writes
+Requires `behaviour` in the target's `accepts` (own slot fields always accept it), and a
+contributor the R-13 trust table admits. `check:admin-forms` and `endora generate` refuse any other
+behaviour (`behaviour-not-accepted`, `foreign-behaviour`, `behaviour-not-granted`), and the admin
+kit ignores it without loading its chunk (issue #2098). `derive` writes
 the target only while the operator has not edited it in this form session; the server never runs it.
 On an edit form it writes the target only while at least one of its `from` fields differs from its
 loaded value. When none does, and the operator has not edited the target, the target returns to its
@@ -145,14 +220,18 @@ field leaves the target as stored (D-300.20).
 A `derive` that targets a field is what clears `check:admin-forms`' `required-not-fillable` for a
 read-only field (D-300.12). The check cannot tell a `derive` from a `mask`, because both are behind
 the lazy factory, so it accepts any `fieldBehaviours` entry of the module that sets `readOnly`,
-targeting the field on that form. A mask on a read-only field does nothing, so in practice the entry
-is a derivation. A derived read-only field is submitted (field-slots.md §3).
+targeting the field on that form. Only an entry that passes both rules above counts. A mask on a
+read-only field does nothing, so in practice the entry is a derivation. A derived read-only field is submitted (field-slots.md §3).
 
 ## §5 The field-rule check (platform, per writer)
 
 Registered by `FormRegistry.seal` for every writer, as the first `beforeCommit` entry of that
 action, exempt from 176's ordering; for a `ruleCheckOnly` writer the bus runs it at the same
-position (after `run`, before commit) although the action admits no module hook. For a scoped
+position (after `run`, before commit) although the action admits no module hook. Where a slot
+projection is present on the action (field-slots.md §4.1, issue #2080), its agreement check runs
+immediately before this check, and the projection step ran before `capture`. The check therefore
+sees a derived core value in the hook data like any written one, and needs no step of its own for
+it. For a scoped
 writer, steps 3–4 run per projected scope, and `required` is evaluated for the global scope only
 (FR-124). For a Command:
 
@@ -189,6 +268,13 @@ details: [{ path: 'emails', code: 'required' | 'too_short' | 'too_long' | 'below
           message: string /* request language; messageKey if declared */ }]
 ```
 
+**A derived key's path (issue #2080, D-300.74).** The bus hands the check
+`projected: ReadonlyMap<string, string>`, from each core key derived on this Command to its slot's
+path `extensions.<moduleId>.<from>`. A `422` or `403` entry on such a key carries that path as
+`path`, and the core key as `projectedOnto` (optional on `FieldRuleViolationDetail` and
+`FieldWriteForbiddenDetail`, additive). The operator sees the slot, not the hidden field. A key the
+caller sent and the projection did not derive keeps its own path.
+
 `FIELD_RULE_CODES` is that `code` union (additive-only). Error codes `FIELD_RULE_VIOLATION`,
 `FIELD_WRITE_FORBIDDEN`, `FIELD_SLOT_INPUT_INVALID` are declared by `_lifecycle`, translated under
 `errors.<CODE>` (pl + en); the per-code sentences under `fieldRules.<code>` in `_lifecycle`'s
@@ -199,8 +285,8 @@ bundle.
 The admin evaluates the same effective rules (from `GET /api/v1/admin/effective-forms`) with the
 same `evaluateFieldCondition` and the platform format twins before submit, over the same held set as
 §5 step 4. "The same effective rules" means what §5 checks: the merged tightenings, `requiredWhen`,
-platform formats and the integer format that `platform.integer` implies. A module format is left to
-the server. The core declaration's `required` and bounds stay the host's own validation, as they
+platform formats and the integer format that `platform.integer` implies. Each served pattern and
+each served platform format is tested on its own (§1). A module format is left to the server. The core declaration's `required` and bounds stay the host's own validation, as they
 were before it adopted; the kit shows the core `required` marker but does not check it (D-300.19).
 The held set: on an edit form, a field the operator has not changed, and whose `requiredWhen` inputs
 are unchanged, is not checked (D-300.11); a server `details[]` entry is

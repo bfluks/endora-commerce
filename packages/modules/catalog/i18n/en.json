@@ -1668,5 +1668,8 @@
   "productsList.visibility.restrictedUnnamed": "Your role sees only the products in its visibility category.",
   "productsList.visibility.noCategory": "Your role has no product visibility category, so it sees no products. Ask an administrator to map the role.",
   "productsList.visibility.noCategoryEmpty": "No products are visible to your role",
-  "productsList.visibility.noneVisibleEmpty": "No products in your role’s visibility category"
+  "productsList.visibility.noneVisibleEmpty": "No products in your role’s visibility category",
+  "productEditor.formLayout.keptOnTab": "{field} stays here: the form layout places it in {section}, on another tab.",
+  "productEditor.formLayout.slotOnDetails": "{field} is shown here, after the last Details field: the form layout places it in {section}, on another tab.",
+  "productEditor.formLayout.withinTab": "A form layout moves a field within its own tab only."
 }

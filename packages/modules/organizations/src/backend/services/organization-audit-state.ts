@@ -117,6 +117,15 @@ export const ORGANIZATION_AUDIT_KEYS: ReadonlySet<string> = new Set([
   'roleMapSize',
   'taxIdTaken',
   'state',
+  // `specs/188-policy-points/` `data-model.md` §7 — `organization.moderation.record_evaluation`:
+  // the evaluation row's id, the trigger and verdict codes, and the reasons,
+  // failed and skipped participants as `<module>:<participant>[:<code>]`.
+  'evaluationId',
+  'trigger',
+  'verdict',
+  'reasonCodes',
+  'failedParticipants',
+  'skippedParticipants',
 ]);
 
 /**
@@ -316,5 +325,57 @@ export function organizationPatchAuditState(
       changedFields: changedKeys(baseline.values, patchableValues(org)),
       changedCustomFields: changedKeys(baseline.customFieldValues, org.customFieldValues ?? {}),
     },
+  };
+}
+
+/**
+ * `specs/191-membership-join-requests/` data-model §6, research R-22, R-29 —
+ * what an `organization.join_request.*` entry may say. The request is the
+ * target's tenant-scoped record, so its entry carries codes, ids of other
+ * records, dates, counts and booleans: never the note, the typed company
+ * name, the rejection reason, an e-mail, the target's id (the tenant anchor)
+ * or the placement's id — the placement is the code `target` | `branch`.
+ */
+export const ORGANIZATION_JOIN_REQUEST_AUDIT_KEYS: ReadonlySet<string> = new Set([
+  'state',
+  'origin',
+  'routing',
+  'operatorReason',
+  'customerAccountId',
+  'organizationRoleId',
+  'decidedByKind',
+  'expiresAt',
+  'version',
+  'changedFields',
+  'noteLength',
+  'hasRejectionReason',
+  'placement',
+]);
+
+/** The fields of a join request a snapshot reads; a structural subset of the entity. */
+export interface JoinRequestAuditSnapshotSource {
+  readonly state: string;
+  readonly origin: string;
+  readonly routing?: string | null;
+  readonly operatorReason?: string | null;
+  readonly decidedByKind?: string | null;
+  readonly expiresAt: Date;
+  readonly version: number;
+  readonly note?: string | null;
+  readonly rejectionReason?: string | null;
+}
+
+/** A join request's audit state: codes, a date, the version, the note's length and whether a reason was given. */
+export function joinRequestAuditState(request: JoinRequestAuditSnapshotSource): Record<string, unknown> {
+  return {
+    state: request.state,
+    origin: request.origin,
+    routing: request.routing ?? null,
+    operatorReason: request.operatorReason ?? null,
+    decidedByKind: request.decidedByKind ?? null,
+    expiresAt: request.expiresAt.toISOString(),
+    version: request.version,
+    noteLength: request.note?.length ?? 0,
+    hasRejectionReason: (request.rejectionReason ?? null) !== null,
   };
 }

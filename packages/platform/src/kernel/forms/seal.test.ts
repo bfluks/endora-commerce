@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
+  CUSTOMER_ACCOUNT_FIELD_SET,
+  CUSTOMER_ACCOUNT_HOOKABLE_ACTIONS,
   PRESENTATION_OVERRIDES,
   defineAdminForm,
   defineFieldSet,
   hookableAction,
+  toHookableActionDeclaration,
   type FieldOverride,
   type ModuleOrigin,
 } from '@endora-commerce/contracts';
@@ -12,6 +16,8 @@ import {
   InvalidFormOverrideGrantError,
   PackageFormOverrideNotGrantedError,
 } from './errors.js';
+import type { SlotProjectionDeclaration } from '../../commands/hooks/types.js';
+import { FormRegistry } from './registry.js';
 import { sealForms, type FormSealInput } from './seal.js';
 import type { FieldSetWriter } from './types.js';
 
@@ -249,6 +255,104 @@ describe('sealForms — the owner side (193 T019, form-field-declaration.md §2 
     ).not.toThrow();
   });
 
+  describe('writer-owner-not-a-dependency (#2030, field-rules.md §2)', () => {
+    // `widgets` depends on `widget_base`; `acme` depends on `widgets`; `nodeps` on nothing.
+    const owned = (extra: { hookable?: FormSealInput['hookableActions']; writers: FieldSetWriter[] }): Partial<FormSealInput> => ({
+      hookableActions: [...input().hookableActions, ...(extra.hookable ?? [])],
+      moduleDependencies: { ...input().moduleDependencies, widgets: ['widget_base'], widget_base: [] },
+      writers: [{ moduleId: 'widgets', set: WIDGET, writers: [writer(WIDGET_CREATE), writer(WIDGET_UPDATE), ...extra.writers] }],
+    });
+    const BASE_UPDATE = hookableAction<unknown>('widget_base.update', 'widget_base', ['beforeCommit']);
+    const BASE_REINDEX = hookableAction<unknown>('widget_base.reindex.item', 'widget_base', ['beforeCommit']);
+    const GADGET_UPDATE = hookableAction<unknown>('gadget.update', 'gadget', ['beforeCommit']);
+    const GADGET_BULK = hookableAction<unknown>('gadget.bulk_update.item', 'gadget', ['beforeCommit']);
+    const ACME_SYNC = hookableAction<unknown>('acme_widget.sync', 'widget', ['beforeCommit']);
+    const ORDER_PLACE = hookableAction<unknown>('order.place', 'order', ['beforeCommit']);
+    const declared = (moduleId: string, action: string) => ({ moduleId, action, objectType: action.split('.')[0]!, phases: ['beforeCommit' as const] });
+
+    it('admits a writer on an action the owner declares', () => {
+      expect(() => sealForms(input(owned({ writers: [] })))).not.toThrow();
+    });
+
+    it('admits a writer on an action a module the owner depends on declares', () => {
+      expect(() => sealForms(input(owned({ hookable: [declared('widget_base', 'widget_base.update')], writers: [writer(BASE_UPDATE)] })))).not.toThrow();
+    });
+
+    it('admits a rule-check-only writer on an action in the owner’s own namespace', () => {
+      expect(() => sealForms(input(owned({ writers: [writer(WIDGET_BULK, { ruleCheckOnly: true })] })))).not.toThrow();
+    });
+
+    it('admits a rule-check-only writer on an action in a dependency’s namespace', () => {
+      expect(() =>
+        sealForms(input(owned({ hookable: [declared('widget_base', 'widget_base.update')], writers: [writer(BASE_REINDEX, { ruleCheckOnly: true })] }))),
+      ).not.toThrow();
+    });
+
+    it('refuses a writer on an action of a module the owner does not depend on', () => {
+      const error = refusal(owned({ hookable: [declared('nodeps', 'gadget.update')], writers: [writer(GADGET_UPDATE)] }));
+      expect(error).toMatchObject({ code: 'writer-owner-not-a-dependency', moduleId: 'widgets', fieldSet: 'widget' });
+      expect(error.message).toContain('nodeps');
+    });
+
+    it('refuses a writer on an action of a module that depends on the owner, not the reverse', () => {
+      expect(refusal(owned({ hookable: [declared('acme', 'acme_widget.sync')], writers: [writer(ACME_SYNC)] })).code).toBe('writer-owner-not-a-dependency');
+    });
+
+    it('refuses a rule-check-only writer in the namespace of a module the owner does not depend on', () => {
+      expect(
+        refusal(owned({ hookable: [declared('nodeps', 'gadget.update')], writers: [writer(GADGET_BULK, { ruleCheckOnly: true })] })).code,
+      ).toBe('writer-owner-not-a-dependency');
+    });
+
+    it('refuses a rule-check-only writer in a namespace no composed module declares', () => {
+      expect(refusal(owned({ writers: [writer(ORDER_PLACE, { ruleCheckOnly: true })] })).code).toBe('writer-owner-not-a-dependency');
+    });
+
+    describe('ruleCheckActions: the explicit owner (#2030 ruling on #2086)', () => {
+      const GADGET_REINDEX = hookableAction<unknown>('gadget.reindex.item', 'gadget', ['beforeCommit']);
+      const listed = (...entries: [string, string][]) => entries.map(([moduleId, action]) => ({ moduleId, action }));
+
+      it('admits a rule-check-only writer on an action a dependency lists, in another module’s namespace', () => {
+        expect(() =>
+          sealForms(
+            input({
+              ...owned({ hookable: [declared('nodeps', 'gadget.update')], writers: [writer(GADGET_REINDEX, { ruleCheckOnly: true })] }),
+              ruleCheckActions: listed(['widget_base', 'gadget.reindex.item']),
+            }),
+          ),
+        ).not.toThrow();
+      });
+
+      it('refuses a rule-check-only writer in the owner’s own namespace when another module lists the action', () => {
+        const error = refusal({ ...owned({ writers: [writer(WIDGET_BULK, { ruleCheckOnly: true })] }), ruleCheckActions: listed(['nodeps', 'widget.bulk_update.item']) });
+        expect(error).toMatchObject({ code: 'writer-owner-not-a-dependency', moduleId: 'widgets', fieldSet: 'widget' });
+        expect(error.message).toContain('nodeps');
+      });
+
+      it('keeps the namespace fallback for an action no manifest lists', () => {
+        expect(() =>
+          sealForms(input({ ...owned({ writers: [writer(WIDGET_BULK, { ruleCheckOnly: true })] }), ruleCheckActions: listed(['nodeps', 'gadget.reindex.item']) })),
+        ).not.toThrow();
+      });
+
+      it('duplicate-rule-check-action: two modules list one action', () => {
+        const error = refusal({ ruleCheckActions: listed(['widgets', 'widget.bulk_update.item'], ['acme', 'widget.bulk_update.item']) });
+        expect(error.code).toBe('duplicate-rule-check-action');
+        expect(error.message).toMatch(/acme.*widgets|widgets.*acme/);
+      });
+
+      it('rule-check-action-hookable: a listed action some module declares hookable', () => {
+        expect(refusal({ ruleCheckActions: listed(['acme', 'widget.update']) })).toMatchObject({ code: 'rule-check-action-hookable', moduleId: 'acme' });
+      });
+    });
+
+    it('shared-action-namespace: two modules declare hookable actions in one namespace', () => {
+      const error = refusal({ hookableActions: [...input().hookableActions, declared('acme', 'widget.sync')] });
+      expect(error.code).toBe('shared-action-namespace');
+      expect(error.message).toMatch(/'widget'/);
+    });
+  });
+
   it('accepts-unenforceable: a field accepting a server-enforced kind no writer writes', () => {
     const writes = ALL_KEYS.filter((key) => key !== 'emails');
     expect(
@@ -356,10 +460,16 @@ describe('sealForms — overrides (193 T019, field-overrides.md §3)', () => {
     ).toBe('override-contradiction');
   });
 
-  it('override-contradiction: two different formats on one field', () => {
-    expect(
-      refuse(override('acme', { target: 'widget.code', validation: { format: 'email' } }), override('acme_two', { target: 'widget.code', validation: { format: 'tel' } })).code,
-    ).toBe('override-contradiction');
+  it('admits two modules’ formats on one field: both hold, by conjunction (#2030, field-rules.md §1)', () => {
+    const sealed = sealForms(
+      input({
+        formOverrides: [
+          override('acme', { target: 'widget.code', validation: { format: 'email' } }),
+          override('acme_two', { target: 'widget.code', validation: { format: 'acme.nip' } }),
+        ],
+      }),
+    );
+    expect(sealed.warnings).toEqual([]);
   });
 
   it('control-format-conflict: a validation.format other than the control\u2019s own (FR-033)', () => {
@@ -537,8 +647,32 @@ describe('sealForms — grants (193 T019, field-overrides.md §4, 189 module-ori
     );
   });
 
-  it('unused: a grant no override of that package uses', () => {
-    expect(grantRefusal({ ...granted({ moduleId: 'vendor_pim', packageName: '@vendor/pim' }) }).issue).toBe('unused');
+  it('admits a grant no override of that package uses (owner ruling 2026-12-01: `check:admin-forms` refuses it, #2098)', () => {
+    // The grant may be used by a `fieldBehaviours` entry, which only the admin
+    // half reads; the boot cannot tell a stale grant from a behaviour's.
+    const sealed = sealForms(input(granted({ moduleId: 'vendor_pim', packageName: '@vendor/pim' })));
+    expect(sealed.fieldSets.get('widget')?.behaviourModules).toEqual(['acme', 'acme_two', 'nodeps', 'vendor_pim']);
+  });
+});
+
+describe('sealForms — behaviour modules (R-13, field-rules.md §4, #2098)', () => {
+  it('admits every deployment module and no core module or ungranted package, the owner excluded', () => {
+    expect(sealForms(input()).fieldSets.get('widget')?.behaviourModules).toEqual(['acme', 'acme_two', 'nodeps']);
+  });
+
+  it('admits a package granted the field set, and only on that set', () => {
+    const sealed = sealForms(
+      input({
+        formOverrides: [override('vendor_pim', { target: 'widget.kind', labelKey: 'a.b' })],
+        formOverrideGrants: { widget: [{ moduleId: 'vendor_pim', packageName: '@vendor/pim', reason: 'PIM owns kinds.' }] },
+      }),
+    );
+    expect(sealed.fieldSets.get('widget')?.behaviourModules).toEqual(['acme', 'acme_two', 'nodeps', 'vendor_pim']);
+  });
+
+  it('never lists the owner, whatever its origin', () => {
+    const sealed = sealForms(input({ origins: { ...ORIGINS, widgets: 'deployment' } }));
+    expect(sealed.fieldSets.get('widget')?.behaviourModules).not.toContain('widgets');
   });
 });
 
@@ -638,6 +772,280 @@ describe('sealForms — erasures (193 T128, D-300.54; constitution 4.7.0 XV)', (
     expect(refusal(withErasures([WIDGET_ERASED], 'widgets', ALL_KEYS.filter((key) => key !== 'emails')))).toMatchObject({
       code: 'accepts-unenforceable',
       field: 'emails',
+    });
+  });
+
+  // Issue #2105 item 1 — the declaration is held to the owner and to the record its writers write.
+  describe('erasure-owner-mismatch: the erasure is an action of the field set’s owner', () => {
+    it('refuses an action in a namespace no module owns (a typo of the namespace)', () => {
+      const error = refusal(withErasures([{ action: 'widgt.anonymized', objectType: 'widget' }]));
+      expect(error).toMatchObject({ code: 'erasure-owner-mismatch', moduleId: 'widgets', fieldSet: 'widget' });
+      expect(error.message).toMatch(/widgt\.anonymized/u);
+    });
+
+    it('refuses a hookable action another module declares, naming that module', () => {
+      const error = refusal({
+        ...withErasures([{ action: 'gadget.update', objectType: 'widget' }]),
+        hookableActions: [
+          ...input().hookableActions,
+          { moduleId: 'other_core', action: 'gadget.update', objectType: 'widget', phases: ['beforeCommit'] },
+        ],
+      });
+      expect(error).toMatchObject({ code: 'erasure-owner-mismatch', moduleId: 'widgets', fieldSet: 'widget' });
+      expect(error.message).toMatch(/'other_core'/u);
+    });
+
+    it('refuses an action another module lists in ruleCheckActions, even in the owner’s namespace', () => {
+      const error = refusal({
+        ...withErasures([{ action: 'widget.purge', objectType: 'widget' }]),
+        ruleCheckActions: [{ moduleId: 'other_core', action: 'widget.purge' }],
+      });
+      expect(error).toMatchObject({ code: 'erasure-owner-mismatch', moduleId: 'widgets' });
+      expect(error.message).toMatch(/'other_core'/u);
+    });
+  });
+
+  describe('erasure-object-type-mismatch: the erasure writes the record the set’s writers write', () => {
+    it('refuses an objectType other than the writers’', () => {
+      const error = refusal(withErasures([{ action: 'widget.anonymized', objectType: 'widgets' }]));
+      expect(error).toMatchObject({ code: 'erasure-object-type-mismatch', moduleId: 'widgets', fieldSet: 'widget' });
+      expect(error.message).toMatch(/'widgets'/u);
+      expect(error.message).toMatch(/'widget'/u);
+    });
+
+    it('is strict when the writers disagree: no objectType is every writer’s', () => {
+      const IMPORT = hookableAction<unknown>('widget.import', 'widget_row', ['beforeCommit']);
+      expect(
+        refusal({
+          writers: [
+            {
+              moduleId: 'widgets',
+              set: WIDGET,
+              writers: [writer(WIDGET_CREATE), writer(WIDGET_UPDATE), writer(IMPORT, { ruleCheckOnly: true, mode: 'update' })],
+              erasures: [WIDGET_ERASED],
+            },
+          ],
+        }).code,
+      ).toBe('erasure-object-type-mismatch');
+    });
+
+    it('is strict when the set has no writer: there is no record to match', () => {
+      expect(refusal({ writers: [{ moduleId: 'widgets', set: WIDGET, writers: [], erasures: [WIDGET_ERASED] }] }).code).toBe(
+        'erasure-object-type-mismatch',
+      );
+    });
+  });
+
+  it('admits the shape customer_accounts declares: an unlisted, non-hookable action in the owner’s namespace', () => {
+    const owner = 'customer_accounts';
+    const profile = ['email', 'firstName', 'lastName'];
+    const ruleCheckOnly = (action: string): FieldSetWriter => ({
+      on: hookableAction<unknown>(action, 'customer_account', ['beforeCommit']),
+      ruleCheckOnly: true,
+      mode: 'create',
+      project: () => ({ after: {}, changed: [] }),
+      writes: profile,
+    });
+    const hookable = (ref: (typeof CUSTOMER_ACCOUNT_HOOKABLE_ACTIONS)[keyof typeof CUSTOMER_ACCOUNT_HOOKABLE_ACTIONS], mode: 'create' | 'update'): FieldSetWriter => ({
+      on: ref,
+      mode,
+      project: () => ({ after: {}, changed: [] }),
+      writes: profile,
+    });
+    const sealed = sealForms(
+      input({
+        fieldSets: [{ moduleId: owner, set: CUSTOMER_ACCOUNT_FIELD_SET }],
+        adminForms: [],
+        hookableActions: Object.values(CUSTOMER_ACCOUNT_HOOKABLE_ACTIONS).map((ref) => ({ moduleId: owner, ...toHookableActionDeclaration(ref) })),
+        ruleCheckActions: [
+          { moduleId: owner, action: 'customer_account.register_standalone' },
+          { moduleId: owner, action: 'customer_account.register_social' },
+        ],
+        moduleDependencies: { [owner]: [] },
+        writers: [
+          {
+            moduleId: owner,
+            set: CUSTOMER_ACCOUNT_FIELD_SET,
+            writers: [
+              hookable(CUSTOMER_ACCOUNT_HOOKABLE_ACTIONS.create, 'create'),
+              hookable(CUSTOMER_ACCOUNT_HOOKABLE_ACTIONS.updateProfile, 'update'),
+              ruleCheckOnly('customer_account.register_standalone'),
+              ruleCheckOnly('customer_account.register_social'),
+            ],
+            erasures: [{ action: 'customer_account.anonymized', objectType: 'customer_account' }],
+          },
+        ],
+      }),
+    );
+    expect(sealed.writersByAction.has('customer_account.anonymized')).toBe(false);
+  });
+});
+
+describe('sealForms — slot projections (193 T150, issue #2080, field-overrides.md §3)', () => {
+  const Slice = z.strictObject({ policy: z.enum(['near', 'far']).nullable().optional(), note: z.string().optional() });
+  type Entry = SlotProjectionDeclaration['entries'][number];
+  const entry = (extra: Partial<Entry> = {}): Entry => ({ key: 'kind', from: 'policy', project: () => 'a', current: async () => null, ...extra });
+  const projection = (moduleId: string, extra: Partial<SlotProjectionDeclaration> = {}) => ({
+    moduleId,
+    hookId: extra.hookId ?? 'erp-kind',
+    projection: {
+      hookId: 'erp-kind',
+      on: ['widget.update'],
+      schema: Slice,
+      fieldSet: WIDGET,
+      mismatchCode: 'ACME_KIND_MISMATCH',
+      entries: [entry()],
+      // `widget.create` writes `kind` too, outside `on` (D-300.80).
+      unprojected: [{ action: 'widget.create', reason: 'A widget is created before its ERP tier is known.' }],
+      ...extra,
+    } satisfies SlotProjectionDeclaration,
+  });
+  const derivable = [writer(WIDGET_CREATE), writer(WIDGET_UPDATE, { derivedInput: true })];
+  const codes = [
+    { moduleId: 'acme', code: 'ACME_KIND_MISMATCH' },
+    { moduleId: 'acme_two', code: 'ACME_KIND_MISMATCH' },
+  ];
+  const projected = (extra: Partial<FormSealInput> = {}): Partial<FormSealInput> => ({
+    writers: [{ moduleId: 'widgets', set: WIDGET, writers: derivable }],
+    errorCodes: codes,
+    projections: [projection('acme')],
+    ...extra,
+  });
+  /** The refusal, held to name the module, the hook, the field set and the key. */
+  const named = (extra: Partial<FormSealInput>, code: string, moduleId = 'acme', hookId = 'erp-kind', field = 'kind') => {
+    const error = refusal(projected(extra));
+    expect(error).toMatchObject({ code, moduleId, fieldSet: 'widget', field });
+    expect(error.message).toContain(`'${hookId}'`);
+    return error;
+  };
+
+  it('seals a valid projection, and plans it on the actions of its on', () => {
+    const sealed = sealForms(input(projected()));
+    const plans = sealed.projectionsByAction.get('widget.update');
+    expect(plans?.map((plan) => [plan.moduleId, plan.hookId, plan.writer?.on.action])).toEqual([['acme', 'erp-kind', 'widget.update']]);
+    expect(sealed.projectionsByAction.has('widget.create')).toBe(false);
+  });
+
+  it('projection-unknown-field: an unknown key, an alias, a family member, an uncomposed field set', () => {
+    named({ projections: [projection('acme', { entries: [entry({ key: 'colour' })] })] }, 'projection-unknown-field', 'acme', 'erp-kind', 'colour');
+    named({ projections: [projection('acme', { entries: [entry({ key: 'oldCode' })] })] }, 'projection-unknown-field', 'acme', 'erp-kind', 'oldCode');
+    named(
+      { projections: [projection('acme', { entries: [entry({ key: 'attributeValues.color' })] })] },
+      'projection-unknown-field',
+      'acme',
+      'erp-kind',
+      'attributeValues.color',
+    );
+    const gadget = defineFieldSet({ id: 'gadget', ownerModuleId: 'gadgets', fields: [{ key: 'kind', type: 'string', required: false, accepts: [] }] });
+    const error = refusal(projected({ projections: [projection('acme', { fieldSet: gadget })] }));
+    expect(error).toMatchObject({ code: 'projection-unknown-field', moduleId: 'acme', fieldSet: 'gadget', field: 'kind' });
+  });
+
+  it('projection-unknown-slot-key: from is not a key of the slot schema', () => {
+    named({ projections: [projection('acme', { entries: [entry({ from: 'tier' })] })] }, 'projection-unknown-slot-key');
+  });
+
+  it('projection-never-written: no action of on writes the key', () => {
+    const writes = ALL_KEYS.filter((key) => key !== 'kind');
+    named(
+      { writers: [{ moduleId: 'widgets', set: WIDGET, writers: [writer(WIDGET_CREATE), writer(WIDGET_UPDATE, { writes, derivedInput: true })] }] },
+      'projection-never-written',
+    );
+  });
+
+  it('projection-scoped-writer: a scoped writer of on writes the key', () => {
+    named(
+      { writers: [{ moduleId: 'widgets', set: WIDGET, writers: [writer(WIDGET_CREATE), writer(WIDGET_UPDATE, { scoped: true, derivedInput: true })] }] },
+      'projection-scoped-writer',
+    );
+  });
+
+  it('projection-writer-not-derivable: a writer of on writes the key without derivedInput', () => {
+    named({ writers: [{ moduleId: 'widgets', set: WIDGET, writers: [writer(WIDGET_CREATE), writer(WIDGET_UPDATE)] }] }, 'projection-writer-not-derivable');
+  });
+
+  it('derived-input-rule-check-only: a rule-check-only writer registers derivedInput', () => {
+    const error = refusal({
+      writers: [{ moduleId: 'widgets', set: WIDGET, writers: [writer(WIDGET_CREATE), writer(WIDGET_UPDATE), writer(WIDGET_BULK, { ruleCheckOnly: true, derivedInput: true })] }],
+    });
+    expect(error).toMatchObject({ code: 'derived-input-rule-check-only', moduleId: 'widgets', fieldSet: 'widget' });
+    expect(error.message).toContain('widget.bulk_update.item');
+  });
+
+  it('projection-code-undeclared: the mismatch code is not in the module’s errorCodes', () => {
+    named({ errorCodes: [{ moduleId: 'acme_two', code: 'ACME_KIND_MISMATCH' }] }, 'projection-code-undeclared');
+  });
+
+  it('projection-conflict: two modules project onto one key, presence-blind', () => {
+    const registry = new FormRegistry({ isPresent: (moduleId) => moduleId !== 'acme_two' });
+    registry.registerFieldSets('widgets', [{ set: WIDGET, writers: derivable }]);
+    const { writers: _writers, formats: _formats, ...rest } = input(projected({ projections: [projection('acme'), projection('acme_two', { hookId: 'erp-kind-two' })] }));
+    let error: unknown;
+    try {
+      registry.seal(rest);
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toBeInstanceOf(FormCompositionError);
+    expect(error).toMatchObject({ code: 'projection-conflict', moduleId: 'acme_two', fieldSet: 'widget', field: 'kind' });
+    expect((error as Error).message).toContain("'erp-kind-two'");
+    expect((error as Error).message).toContain("'erp-kind'");
+  });
+
+  it('projection-conflict: two entries of one module onto one key', () => {
+    named({ projections: [projection('acme', { entries: [entry(), entry({ from: 'note' })] })] }, 'projection-conflict');
+  });
+
+  describe('the writers outside on (D-300.80, issue #2080)', () => {
+    const bulk = writer(WIDGET_BULK, { ruleCheckOnly: true });
+    const withBulk = { writers: [{ moduleId: 'widgets', set: WIDGET, writers: [...derivable, bulk] }] };
+    const listed = (...actions: string[]) => actions.map((action) => ({ action, reason: `'${action}' keeps the kind it is given.` }));
+
+    it('seals when every writer of the key outside on is listed in unprojected, a rule-check-only one included', () => {
+      expect(() => sealForms(input(projected({ ...withBulk, projections: [projection('acme', { unprojected: listed('widget.create', 'widget.bulk_update.item') })] })))).not.toThrow();
+    });
+
+    it('projection-unlisted-writer: a hookable writer of the key is neither in on nor in unprojected', () => {
+      const error = named({ projections: [projection('acme', { unprojected: [] })] }, 'projection-unlisted-writer');
+      expect(error.message).toContain('widget.create');
+      const { unprojected: _listed, ...bare } = projection('acme').projection;
+      named({ projections: [{ moduleId: 'acme', hookId: 'erp-kind', projection: bare }] }, 'projection-unlisted-writer');
+    });
+
+    it('projection-unlisted-writer: a rule-check-only writer of the key is held too', () => {
+      const error = named(withBulk, 'projection-unlisted-writer');
+      expect(error.message).toContain('widget.bulk_update.item');
+    });
+
+    it('projection-unlisted-writer: holds only writers of the projected key', () => {
+      const narrow = writer(WIDGET_BULK, { ruleCheckOnly: true, writes: ['name'] });
+      expect(() => sealForms(input(projected({ writers: [{ moduleId: 'widgets', set: WIDGET, writers: [...derivable, narrow] }] })))).not.toThrow();
+    });
+
+    it('projection-unprojected-unknown: an action that is no writer of the set, or does not write the key', () => {
+      const error = named({ projections: [projection('acme', { unprojected: listed('widget.create', 'widget.archive') })] }, 'projection-unprojected-unknown');
+      expect(error.message).toContain('widget.archive');
+      const narrow = writer(WIDGET_BULK, { ruleCheckOnly: true, writes: ['name'] });
+      named(
+        {
+          writers: [{ moduleId: 'widgets', set: WIDGET, writers: [...derivable, narrow] }],
+          projections: [projection('acme', { unprojected: listed('widget.create', 'widget.bulk_update.item') })],
+        },
+        'projection-unprojected-unknown',
+      );
+    });
+
+    it('projection-unprojected-unknown: an action already in on, or one listed twice', () => {
+      const inOn = named({ projections: [projection('acme', { unprojected: listed('widget.create', 'widget.update') })] }, 'projection-unprojected-unknown');
+      expect(inOn.message).toContain('widget.update');
+      named({ projections: [projection('acme', { unprojected: listed('widget.create', 'widget.create') })] }, 'projection-unprojected-unknown');
+    });
+
+    it('is presence-blind, as the rest of the projection seal', () => {
+      const registry = new FormRegistry({ isPresent: (moduleId) => moduleId !== 'acme' });
+      registry.registerFieldSets('widgets', [{ set: WIDGET, writers: derivable }]);
+      const { writers: _writers, formats: _formats, ...rest } = input(projected({ projections: [projection('acme', { unprojected: [] })] }));
+      expect(() => registry.seal(rest)).toThrow(expect.objectContaining({ code: 'projection-unlisted-writer' }));
     });
   });
 });

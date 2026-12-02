@@ -27,8 +27,11 @@ export function formDeclarationsFrom(
     formOverrides: manifests.flatMap((manifest) => (manifest.formOverrides ?? []).map((override) => ({ moduleId: manifest.id, override }))),
     inputControls: manifests.flatMap((manifest) => (manifest.inputControls ?? []).map((control) => ({ moduleId: manifest.id, control }))),
     hookableActions: hookableActionsFrom(manifests),
+    ruleCheckActions: manifests.flatMap((manifest) => (manifest.ruleCheckActions ?? []).map((action) => ({ moduleId: manifest.id, action }))),
     moduleDependencies: moduleDependencyClosureFrom(manifests),
     permissionCodes: [...new Set(manifests.flatMap((manifest) => (manifest.permissions ?? []).map((permission) => permission.code)))].sort(),
     formOverrideGrants: formOverrideGrants ?? {},
+    // Issue #2080 — a slot projection's `mismatchCode` is one of its module's own.
+    errorCodes: manifests.flatMap((manifest) => (manifest.errorCodes ?? []).map((declaration) => ({ moduleId: manifest.id, code: declaration.code }))),
   };
 }

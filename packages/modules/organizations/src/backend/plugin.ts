@@ -8,7 +8,6 @@ import type {
   CustomFieldValuePort,
   CustomerAccountMemberCommandPort,
   CustomerAccountCommandPort,
-  CustomerAccountMemberWritePort,
   CustomerAccountReadPort,
   CustomerAuthPort,
   CustomerPasswordResetPort,
@@ -27,9 +26,10 @@ import type { OrganizationTaxIdValidationService } from './services/organization
 import {
   RegistrationService,
   type OrganizationEventBus,
+  type RegistrationJoinRequests,
   type RegistrationRegistryLookup,
 } from './services/registration-service.js';
-import { EmailVerificationService } from './services/email-verification-service.js';
+import { EmailVerificationService, type EmailVerificationJoinRequests } from './services/email-verification-service.js';
 import { InvitationService } from './services/invitation-service.js';
 import { noopOrgTemplateEmail, type OrgTemplateEmail } from './services/org-template-email.js';
 import type {
@@ -53,6 +53,7 @@ import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { RequireAdminAnyFactory } from '@endora-commerce/platform/kernel';
 import type { DictionaryValidator, SalesRepAssignmentPort } from '@endora-commerce/contracts';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
+import type { ModuleTranslate } from './services/moderation-evaluation-reads.js';
 import type { OrganizationsTranslate } from './services/organizations-prose.js';
 
 /**
@@ -71,12 +72,11 @@ export interface OrganizationsModuleOptions {
   passwordResetService: CustomerPasswordResetPort;
   customerRoleService: CustomerRolePort;
   /**
-   * `customer_accounts`' published read and member write (feature 075, Phase
-   * C). Registration, invitation accept, the member panel, `GET /me` and the
-   * Org-Admin gate all reached this module's entity directly before the cut.
+   * `customer_accounts`' published read (feature 075, Phase C). Registration,
+   * invitation accept, the member panel, `GET /me` and the Org-Admin gate all
+   * reached this module's entity directly before the cut.
    */
   customerAccountRead: CustomerAccountReadPort;
-  customerAccountWrite: CustomerAccountMemberWritePort;
   /**
    * `customer_accounts`' account creation as a Command factory
    * (`specs/176-command-hooks-outbox/` FR-002): registration's first account
@@ -86,7 +86,9 @@ export interface OrganizationsModuleOptions {
   /**
    * `specs/186-aggregate-ports/` US3 (issue #1822) — the CustomerAccount
    * aggregate port the operator's member panel runs its writes through: create,
-   * role, roll-up, profile, removal and the break-glass recovery.
+   * role, roll-up, profile, removal and the break-glass recovery — and, since
+   * `customerAccountMemberWritePort` lost them in 0.114.0, the invitation
+   * accept's account and the e-mail verification stamp.
    */
   customerAccountCommandPort: CustomerAccountCommandPort;
   /**
@@ -246,6 +248,11 @@ export interface OrganizationsModuleOptions {
    * language (issue #95). Absent, they are answered in English.
    */
   translate?: OrganizationsTranslate;
+  /**
+   * `specs/188-policy-points/` FR-041 — any module's bundle, for the moderation
+   * reasons the admin queue and history label. Absent, they answer the codes.
+   */
+  translateModule?: ModuleTranslate;
   salesChannelMembership?: Pick<
     SalesChannelMembershipPort,
     'bindToDefaultIfEmpty' | 'replaceChannelsForEntity' | 'listChannelsForEntity'
@@ -255,6 +262,17 @@ export interface OrganizationsModuleOptions {
    * lookup reference persists the registry snapshot (research R-13).
    */
   registryLookup?: RegistrationRegistryLookup;
+  /**
+   * `specs/191-membership-join-requests/` WP-3 — the registration-conflict
+   * policy and the join path, and the submit on confirmation. Absent, an
+   * existing tax ID is refused as before and confirming submits nothing.
+   */
+  joinRequests?: {
+    readonly registration: RegistrationJoinRequests;
+    readonly verification: EmailVerificationJoinRequests;
+    /** WP-5 — the members list's `pendingJoinRequestCount` (`storefront-api.md` §3). */
+    readonly pendingCount?: (organizationId: string) => Promise<number>;
+  };
 }
 
 export function organizationsModule(options: OrganizationsModuleOptions) {
@@ -269,7 +287,7 @@ export function organizationsModule(options: OrganizationsModuleOptions) {
     const latestTokenByEmail = new Map<string, string>();
     const accountPorts = {
       read: options.customerAccountRead,
-      write: options.customerAccountWrite,
+      write: options.customerAccountCommandPort,
     };
     // `specs/176-command-hooks-outbox/` — registration is one
     // `organization.register` Command; the first account is its child.
@@ -283,12 +301,14 @@ export function organizationsModule(options: OrganizationsModuleOptions) {
       ...(options.registryLookup ? { registryLookup: options.registryLookup } : {}),
       // Feature 175 — the buyer's custom-field values (research R-5).
       ...(options.customFieldValues ? { customFieldValues: options.customFieldValues } : {}),
+      ...(options.joinRequests ? { joinRequests: options.joinRequests.registration } : {}),
     });
     const verificationService = new EmailVerificationService(
       options.emFactory,
       options.eventBus as OrganizationEventBus,
       accountPorts,
       options.auditLogService,
+      options.joinRequests?.verification,
     );
     const customerAuthService = options.customerAuthService;
     const invitationService = new InvitationService({
@@ -364,6 +384,7 @@ export function organizationsModule(options: OrganizationsModuleOptions) {
       resolveCustomerContext: options.resolveCustomerContext,
       exposeTestProbe: options.exposeTestProbe ?? false,
       latestInvitationToken,
+      ...(options.joinRequests?.pendingCount ? { pendingJoinRequestCount: options.joinRequests.pendingCount } : {}),
     });
     await registerOrganizationRoleRoutes(app, {
       roleService: options.roleService,
@@ -427,6 +448,7 @@ export function organizationsModule(options: OrganizationsModuleOptions) {
         ...(options.roleCache ? { roleCache: options.roleCache } : {}),
         // Issue #629 (#86) — the status labels of the moderation status refusal.
         ...(options.translate ? { translate: options.translate } : {}),
+        ...(options.translateModule ? { translateModule: options.translateModule } : {}),
       });
       await registerOrganizationAdminRoleRoutes(app, {
         roleService: options.roleService,

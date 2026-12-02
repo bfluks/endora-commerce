@@ -2,6 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  ORGANIZATION_POLICY_POINTS,
   ORGANIZATION_WEBHOOK_EVENT_TYPES,
   supportedLanguageOf,
   type ChannelMemberEntityType,
@@ -24,6 +25,7 @@ import type {
   CustomerAccountMemberCommandPort,
   CustomerAccountMemberWritePort,
   CustomerAccountReadPort,
+  MembershipPort,
   CustomerAccountRoleCommandPort,
   CustomerAuthPort,
   CustomerPasswordResetPort,
@@ -32,10 +34,8 @@ import type {
   DictionaryValidator,
   EmailDefaultsRegistryPort,
   EmailMailerPort,
-  OrganizationCustomFieldWritePort,
   OrganizationDetailsPort,
   OrganizationCommandPort,
-  OrganizationWritePort,
   OrganizationInheritancePort,
   OrganizationPermissionPort,
   OrganizationRestrictionPort,
@@ -69,6 +69,11 @@ import type { SalesChannelResolutionPort } from '@endora-commerce/platform/kerne
 import type { SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { ORGANIZATIONS_SETTING_CODES } from '../manifest.js';
 import {
+  moderationDefaultRule,
+  validateModerationDecision,
+  type ModerationMode,
+} from './services/organization-moderation-policy.js';
+import {
   creditInheritanceModeSchema,
   gusCredentialsRefSchema,
   moderationModeSchema,
@@ -86,8 +91,6 @@ import {
   OrganizationDetailsService,
   toOrganizationRecord,
 } from './services/organization-details-port.js';
-import { OrganizationCustomFieldWriteService } from './services/organization-custom-field-write-port.js';
-import { OrganizationWriteService } from './services/organization-write-port.js';
 import { PersonalOrganizationService } from './services/personal-organization-service.js';
 import type { PersonalOrganizationProvisionApi } from '../ports/index.js';
 import { OrganizationRestrictionService } from './services/organization-restriction-service.js';
@@ -160,6 +163,18 @@ import {
   PASSWORD_RESET_DEFAULT,
 } from './email-templates/transactional-defaults.js';
 import { PASSWORD_RESET_EMAIL_CODE } from './services/password-reset-email.js';
+import {
+  JOIN_REQUEST_APPROVED_DEFAULT,
+  JOIN_REQUEST_APPROVED_EMAIL_CODE,
+  JOIN_REQUEST_EMAIL_CONFIRMATION_CODE,
+  JOIN_REQUEST_EMAIL_CONFIRMATION_DEFAULT,
+  JOIN_REQUEST_EXPIRED_DEFAULT,
+  JOIN_REQUEST_EXPIRED_EMAIL_CODE,
+  JOIN_REQUEST_RECEIVED_DEFAULT,
+  JOIN_REQUEST_RECEIVED_EMAIL_CODE,
+  JOIN_REQUEST_REJECTED_DEFAULT,
+  JOIN_REQUEST_REJECTED_EMAIL_CODE,
+} from './email-templates/join-request-defaults.js';
 import { registerOrganizationCountryReferences } from './services/organization-country-reference.js';
 import { EmailVerificationToken } from './entities/email-verification-token.entity.js';
 import { OrganizationDeliveryMethodLink } from './entities/organization-delivery-method-link.entity.js';
@@ -167,6 +182,9 @@ import { OrganizationInvitation } from './entities/organization-invitation.entit
 import { OrganizationPaymentMethodLink } from './entities/organization-payment-method-link.entity.js';
 import { OrganizationSalesRepAssignment } from './entities/organization-sales-rep-assignment.entity.js';
 import { OrganizationTaxIdValidation } from './entities/organization-tax-id-validation.entity.js';
+import { OrganizationJoinRequest } from './entities/organization-join-request.entity.js';
+import { joinRequestRoutingReads, registerJoinRequests, type JoinRequestsComposition } from './join-requests.js';
+import { OrganizationModerationEvaluation } from './entities/organization-moderation-evaluation.entity.js';
 import { OrganizationTaxIdPolicy } from './entities/organization-tax-id-policy.entity.js';
 import { OrganizationWarehouseLink } from './entities/organization-warehouse-link.entity.js';
 
@@ -418,6 +436,13 @@ export function registerModule(ctx: ModuleContext): void {
   });
 
   const cradle = (): OrganizationsCradle => ctx.cradle<OrganizationsCradle>();
+  // Assigned at the end of this function (`registerJoinRequests`); read only by
+  // factories and route bodies, which run after it.
+  let joinRequests: JoinRequestsComposition | undefined;
+  const composedJoinRequests = (): JoinRequestsComposition => {
+    if (!joinRequests) throw new Error('[organizations] the join requests were read before registerModule composed them.');
+    return joinRequests;
+  };
   // This module's bundle, for the prose its backend composes in a language it
   // can resolve (issues #94, #95). Resolved per call, so the gate stays live.
   const organizationsTranslate: OrganizationsTranslate = (key, language, params) =>
@@ -457,6 +482,28 @@ export function registerModule(ctx: ModuleContext): void {
       return fallback;
     }
   };
+
+  /**
+   * `specs/188-policy-points/` WP-B (`contracts/organization-moderation-policy.md`
+   * §2) — the `organizations.moderation` policy point this module owns. The
+   * moderation setting is its default rule: read at each evaluation, and
+   * **not** through `readSetting`, because a setting that cannot be read is no
+   * longer a silent `manual` but a hold with its own reason
+   * (`default_unreadable`, research R-19). Deployments and granted packages
+   * contribute rules beside it; `OrganizationModerationService.evaluateModeration`
+   * evaluates them all and records the decision.
+   */
+  const moderationPolicy = ctx.policyPoint(ORGANIZATION_POLICY_POINTS.moderation, {
+    default: moderationDefaultRule(
+      async () =>
+        (await cradle().settingsReadPort.get(
+          ORGANIZATIONS_SETTING_CODES.MODERATION_MODE,
+          null,
+          moderationModeSchema,
+        )) as ModerationMode,
+    ),
+    validate: validateModerationDecision,
+  });
 
   /**
    * The VAT-ID validator, published — feature 076, D-86.
@@ -778,12 +825,20 @@ export function registerModule(ctx: ModuleContext): void {
             // which names no import specifier and so crossed the boundary
             // invisibly to the import predicate.
             lazyPort<CustomerAccountReadPort>(ctx, 'customerAccountReadPort'),
-            () =>
-              readSetting<'auto' | 'manual'>(
-                ORGANIZATIONS_SETTING_CODES.MODERATION_MODE,
-                moderationModeSchema,
-                'manual',
-              ),
+            // `specs/188-policy-points/` WP-B — the moderation policy, whose
+            // default rule reads the setting (bound below), and the channel
+            // its input names: the kernel's membership reader, read per call.
+            {
+              policy: () => moderationPolicy,
+              registrationChannelIds: async (organizationId) =>
+                (
+                  await lazyPort<SalesChannelMembershipPort>(ctx, 'salesChannelMembershipPort').listChannelsForEntity(
+                    'organization',
+                    organizationId,
+                  )
+                ).map((channel) => channel.id),
+              log: ctx.log,
+            },
             // Where the approval and rejection messages get their language
             // (`specs/093-backend-delivered-prose/` § the seam-B carve-out).
             // Until this argument existed both were composed as hard-coded
@@ -827,6 +882,10 @@ export function registerModule(ctx: ModuleContext): void {
         ({ emFactory, eventBus, commandBus, auditLogService }: OrganizationsCradle) =>
           organizationsModule({
             translate: organizationsTranslate,
+            // `specs/188-policy-points/` FR-041 — a moderation reason is labelled
+            // by the module that emitted its code, resolved per call.
+            translateModule: (moduleId, key, language) =>
+              lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService').translate(moduleId, key, language),
             emFactory,
             eventBus,
             commandBus,
@@ -856,10 +915,6 @@ export function registerModule(ctx: ModuleContext): void {
             customerAccountRead: lazyPort<CustomerAccountReadPort>(
               ctx,
               'customerAccountReadPort',
-            ),
-            customerAccountWrite: lazyPort<CustomerAccountMemberWritePort>(
-              ctx,
-              'customerAccountMemberWritePort',
             ),
             // `specs/176-command-hooks-outbox/` FR-002 — registration's first
             // account, a child Command of `organization.register`.
@@ -901,6 +956,13 @@ export function registerModule(ctx: ModuleContext): void {
             readChannelStorefrontUrl: (salesChannelId) =>
               cradle().settingsReadPort.get('sales_channels.storefront_url', salesChannelId, z.string()),
             exposeTestProbe: cradle().organizationsExposeTestProbe,
+            // `specs/191-membership-join-requests/` WP-3 — the conflict policy,
+            // the join path and the submit on confirmation.
+            joinRequests: {
+              registration: composedJoinRequests().registration,
+              verification: composedJoinRequests().verification,
+              pendingCount: composedJoinRequests().pendingCount,
+            },
             // Feature 173 — read per registration; the store is this module's own.
             registryLookup: {
               isEnabled: readRegistryLookupEnabled,
@@ -958,6 +1020,9 @@ export function registerModule(ctx: ModuleContext): void {
               emFactory,
               auditLog: auditLogService,
               ...cradle().organizationsTaxIdClients,
+              // `specs/188-policy-points/` FR-036 — a resolved deferred lookup
+              // re-evaluates the moderation policy (the subscriber below).
+              events: eventBus,
             }),
           }),
       )
@@ -990,8 +1055,9 @@ export function registerModule(ctx: ModuleContext): void {
    * aggregate's write port, for server code (an ERP, an overlay, a policy):
    * each method runs the Command the admin route for the operation runs. The
    * conversion and the tax-ID correction were its first two methods
-   * (`specs/177-tax-id-scope/`). The narrow `organizationWritePort` and
-   * `organizationCustomFieldWritePort` below delegate to it.
+   * (`specs/177-tax-id-scope/`). It replaced the narrow
+   * `organizationWritePort` and `organizationCustomFieldWritePort`, removed in
+   * 0.114.0.
    */
   ctx.di.providePort<OrganizationCommandPort>(
     'organizationCommandPort',
@@ -1083,6 +1149,7 @@ export function registerModule(ctx: ModuleContext): void {
       roleCache: () => cradle().organizationRoleCache,
       warn: (message, error) => ctx.log.warn({ err: error }, message),
       notifier: () => mergeNotifier,
+      joinRequestRouting: joinRequestRoutingReads(ctx),
     }),
   );
   ctx.routes(async (app) => {
@@ -1112,46 +1179,6 @@ export function registerModule(ctx: ModuleContext): void {
   });
 
   /**
-   * The server-side custom-field write — for a subscriber on
-   * `organization.registered.v1`, an overlay or an integration worker, which
-   * otherwise had the admin HTTP API or a native UPDATE of this module's table.
-   * A port of its own beside the read model above, which stays read-only; the
-   * semantics (the caller's merge and validation, one Command, the ambient
-   * actor) are on `OrganizationCustomFieldWritePort` in the contracts.
-   */
-  ctx.di.providePort<OrganizationCustomFieldWritePort>(
-    'organizationCustomFieldWritePort',
-    ctx
-      // Deprecated since 0.113.0: delegates to the aggregate port (186 T031).
-      .asFunction(() => new OrganizationCustomFieldWriteService(lazyPort<OrganizationCommandPort>(ctx, 'organizationCommandPort')))
-      .singleton(),
-  );
-
-  /**
-   * Issue #1029 — find, create and update an Organization's identity and
-   * contact fields from another module (an ERP or CRM connector), which
-   * otherwise had the admin HTTP API or a native write to this module's table.
-   * A port of its own beside the read model above, which stays read-only; the
-   * semantics (two Commands, the ambient actor, typed refusals) are on
-   * `OrganizationWritePort` in the contracts.
-   */
-  ctx.di.providePort<OrganizationWritePort>(
-    'organizationWritePort',
-    ctx
-      .asFunction(
-        ({ emFactory }: OrganizationsCradle) =>
-          new OrganizationWriteService({
-            // Deprecated since 0.113.0: `create` and `update` delegate to the
-            // aggregate port (186 T031).
-            commands: lazyPort<OrganizationCommandPort>(ctx, 'organizationCommandPort'),
-            // The read model's own tax-ID lookup: one answer for both ports.
-            lookup: new OrganizationDetailsService(emFactory),
-          }),
-      )
-      .singleton(),
-  );
-
-  /**
    * Feature 075, Phase P — the personal-organization provisioner `customers`
    * calls on registration. It built its own `PersonalOrganizationService` in
    * `plugin.ts`; this is the one the module owns, and it takes the account id
@@ -1173,6 +1200,8 @@ export function registerModule(ctx: ModuleContext): void {
                 ctx,
                 'customerAccountMemberWritePort',
               ),
+              // `specs/191-membership-join-requests/` T026a — the repair binds through it.
+              membership: lazyPort<MembershipPort>(ctx, 'membershipPort'),
             },
             auditLogService,
             lazyPort<SalesChannelMembershipPort>(ctx, 'salesChannelMembershipPort'),
@@ -1438,6 +1467,7 @@ export function registerModule(ctx: ModuleContext): void {
     await registerRegistryLookupRoutes(app, {
       isEnabled: readRegistryLookupEnabled,
       lookupService: () => cradle().organizationsRegistryLookupService,
+      joinRequestsOffered: () => composedJoinRequests().offered(),
     });
   });
 
@@ -1489,9 +1519,22 @@ export function registerModule(ctx: ModuleContext): void {
     const { organizationId } = payload as unknown as { organizationId: string };
     await cradle().organizationRegistrationNotifier.handleRegistered(organizationId);
   });
+  // `specs/188-policy-points/` FR-035, FR-036 — the moderation policy, after a
+  // self-registration commits and after a pending Organization's deferred
+  // registry lookup resolves. The subscriber runs in whatever scope the
+  // emitter left — a storefront visitor's, an administrator's, or none — so the
+  // evaluation and its record are the system's, named (Principle XI).
   ctx.subscribe('organization.registered.v1', async (payload) => {
     const { organizationId } = payload as unknown as { organizationId: string };
-    await cradle().organizationModerationService.handleNewlyRegistered(organizationId);
+    await withSystemScope('organizations: evaluate the moderation policy', () =>
+      cradle().organizationModerationService.evaluateModeration(organizationId, 'registered'),
+    );
+  });
+  ctx.subscribe('organization.tax_id_validation.resolved.v1', async (payload) => {
+    const { organizationId } = payload as unknown as { organizationId: string };
+    await withSystemScope('organizations: evaluate the moderation policy', () =>
+      cradle().organizationModerationService.evaluateModeration(organizationId, 'registry_lookup_resolved'),
+    );
   });
   // `specs/186-aggregate-ports/` research R-16.4 — the customer's approval or
   // rejection notice, after the transition committed, whichever path ran it: an
@@ -1525,6 +1568,12 @@ export function registerModule(ctx: ModuleContext): void {
     defaults.register('organization_approved', ORGANIZATION_APPROVED_DEFAULT, 'organizations');
     defaults.register('organization_rejected', ORGANIZATION_REJECTED_DEFAULT, 'organizations');
     defaults.register(PASSWORD_RESET_EMAIL_CODE, PASSWORD_RESET_DEFAULT, 'organizations');
+    // `specs/191-membership-join-requests/` `contracts/join-requests.md` §4.
+    defaults.register(JOIN_REQUEST_EMAIL_CONFIRMATION_CODE, JOIN_REQUEST_EMAIL_CONFIRMATION_DEFAULT, 'organizations');
+    defaults.register(JOIN_REQUEST_RECEIVED_EMAIL_CODE, JOIN_REQUEST_RECEIVED_DEFAULT, 'organizations');
+    defaults.register(JOIN_REQUEST_APPROVED_EMAIL_CODE, JOIN_REQUEST_APPROVED_DEFAULT, 'organizations');
+    defaults.register(JOIN_REQUEST_REJECTED_EMAIL_CODE, JOIN_REQUEST_REJECTED_DEFAULT, 'organizations');
+    defaults.register(JOIN_REQUEST_EXPIRED_EMAIL_CODE, JOIN_REQUEST_EXPIRED_DEFAULT, 'organizations');
   });
 
 
@@ -1568,6 +1617,12 @@ export function registerModule(ctx: ModuleContext): void {
       }),
     );
   });
+
+  // `specs/191-membership-join-requests/` WP-2 — the join requests' port,
+  // subscribers and expiry sweep; WP-3 — the registration-conflict policy point
+  // and what registration and verification take from it. Read by the factories
+  // above, which the container resolves after this function returns.
+  joinRequests = registerJoinRequests(ctx);
 }
 
 /**
@@ -1656,6 +1711,9 @@ export const entities = [
   OrganizationWarehouseLink,
   Organization,
   OrganizationTaxIdPolicy,
+  OrganizationJoinRequest,
+  // `specs/188-policy-points/` WP-B — one row per applied moderation evaluation.
+  OrganizationModerationEvaluation,
 ];
 
 /**

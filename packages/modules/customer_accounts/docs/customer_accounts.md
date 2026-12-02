@@ -246,13 +246,11 @@ stays `customerAccountPreferencePort.captureIfUnset`, and the buyer's own choice
 on the account page stays `customerAccountPreferencePort.setPreferredLanguage`,
 which runs the same Command with the code `self_service`.
 
-**Deprecated since 0.113.0.** `customerAccountLifecycleWritePort` and
-`customerAccountMemberWritePort` run these same Commands and will be removed in
-the next release, except for their Organization moves. Call the method of the
-same name here instead; `block`, `unblock`, `softDelete`, `restore` and
-`setCustomerGroup` no longer take an `actorAdminUserId`. The sweep's work list,
-`listDueForAnonymization` and `hasDueForAnonymization`, moved to
-`customerAccountReadPort`.
+**Removed in 0.114.0.** The writes `customerAccountLifecycleWritePort` and
+`customerAccountMemberWritePort` carried, deprecated in 0.113.0, are gone; call
+the method of the same name here. Those two ports keep only their Organization
+moves. The sweep's work list, `listDueForAnonymization` and
+`hasDueForAnonymization`, is `customerAccountReadPort`'s.
 
 ## Preferred language
 
@@ -326,6 +324,20 @@ the platform moves off it, and will be removed.
   declared an **erasure**: no such rule refuses it, and it is still a Command
   Bus write with its audit entry (constitution XV,
   `specs/193-admin-form-extensions/` D-300.54).
+
+  **A bound API key cannot change a field that has a write permission.** Once
+  a deployment sets a `writePermission` on one of the three fields, a write
+  that changes that field with an API key bound to an organization is refused
+  with `403 FIELD_WRITE_FORBIDDEN`, `details[].reason`
+  `api-key-scopes-unresolved`, and nothing is written. A key's scopes do not
+  reach the Command yet, so the platform cannot tell whether the key holds the
+  permission, and it refuses rather than guess. The organization field set
+  behaves the same way. An unbound key acts as the system: it is not checked
+  for the permission, and the deployment's validation still applies to it. If
+  an integration that uses a bound key has to change the field, either leave
+  that field without a write permission, or make the write from an
+  administrator session that holds the permission, or with an unbound key. The
+  *Admin form extensions* guide lists which rule applies to which caller.
 - **Password policy** — the platform's `password-hasher.ts`
   (`packages/platform/src/kernel/crypto/`) wraps argon2id; tune cost
   parameters there.
@@ -335,6 +347,39 @@ the platform moves off it, and will be removed.
   superseded scaffolding this bullet used to point at
   (`totp-enrolment-service.ts`) was deleted on 2026-08-25 — it could never
   complete a single enrolment.
+
+## Moving an account to another organization {#membership}
+
+`membershipPort` (`MembershipPort` in `@endora-commerce/contracts`) is the one way to change
+which Organization an account belongs to. Each call runs the Command
+`customer_account.organization.change`, which writes one audit entry and emits one
+`customer_account.organization_changed.v1`:
+
+- `changeOrganization({ customerAccountId, organizationId, organizationRoleId?, source })` moves
+  the account into another Organization. Without a role it gets that Organization's *Member*.
+  A role of another Organization answers `404`. Moving the last active Administrator out of a
+  company answers `409 ORG_OWNER_DEPLETION`. A personal source Organization is never refused.
+  A move to where the account already is changes nothing, writes no entry and emits no event.
+- `detachToPersonal({ customerAccountId, source })` moves the account back into its own personal
+  Organization, and provisions that Organization when it does not exist.
+- `changeCommand(…)` returns the same move or detach as a Command, for a caller that runs it as
+  a child on its own transaction. An approved join request does this with
+  `source: 'join_request'`.
+
+`source` is one of `MEMBERSHIP_CHANGE_SOURCES` (`operator`, `join_request`, `integration`,
+`record_merge`, `personal_organization_repair`) or another code of the aggregate-command source
+shape. The audit entry records `mode` and `source`, never an Organization's name.
+
+The event carries `customerAccountId`, `fromOrganizationId`, `toOrganizationId`,
+`organizationRoleId`, `mode`, `source` and `mergeId`. The moved person's session is kept: their
+next request resolves the new Organization. Their basket in the old Organization stays there.
+
+**Deprecated in 0.114.0** (removal no earlier than the release after it):
+`CustomerAccountLifecycleWritePort.setOrganization` is replaced by
+`membershipPort.changeOrganization`. `CustomerAccountLifecycleWritePort.detachToPersonalOrganization`
+and `CustomerAccountMemberWritePort.attachToOrganization` are replaced by
+`membershipPort.detachToPersonal`. The deprecated methods already delegate to the Command.
+`CustomerAccountOrganizationMoveInput.actorAdminUserId` is ignored: the actor is the ambient one.
 
 ## When organizations are merged {#when-organizations-are-merged}
 

@@ -130,8 +130,17 @@ export const manifest = defineModuleManifest({
    * platform enforces on every module's writers; the module whose rule it is
    * is named in each `details[]` entry, not by the code. Each entry's own
    * sentence is under `fieldRules.<code>` in this bundle.
+   *
+   * `FIELD_PROJECTION_INVALID` (issue #2080, D-300.73) is the same noun's: a
+   * slot projection, enforced by the platform on every owner's writer, derived
+   * a value the owner refused. A 500, a slot module's defect.
    */
-  errorCodes: [{ code: 'FIELD_RULE_VIOLATION' }, { code: 'FIELD_WRITE_FORBIDDEN' }, { code: 'FIELD_SLOT_INPUT_INVALID' }],
+  errorCodes: [
+    { code: 'FIELD_RULE_VIOLATION' },
+    { code: 'FIELD_WRITE_FORBIDDEN' },
+    { code: 'FIELD_SLOT_INPUT_INVALID' },
+    { code: 'FIELD_PROJECTION_INVALID' },
+  ],
   /**
    * Principle XVI. The screen that says what this deployment offers and what
    * the business has switched on is reachable from ⌘K, not only from a nav
@@ -186,6 +195,24 @@ export const manifest = defineModuleManifest({
       keywords: ['command hooks', 'hooks', 'extensions', 'execution plan'],
       keywordsKey: 'actions.openCommandHooks.keywords',
       weight: 320,
+    },
+    /**
+     * The form-extensions screen (`specs/193-admin-form-extensions/` FR-072,
+     * US7, `contracts/form-extensions-screen.md` §4): what every module and the
+     * deployment declare about each admin form, switched-off modules included.
+     * Kernel-served, because a form spans its owner and every module that
+     * overrides it. Gated on the code its read enforces.
+     */
+    {
+      id: 'open-form-extensions',
+      labelKey: 'actions.openFormExtensions.label',
+      descriptionKey: 'actions.openFormExtensions.description',
+      icon: 'ClipboardList',
+      targetRoute: '/platform/form-extensions',
+      requiredPermission: 'platform.modules.read',
+      keywords: ['forms', 'fields', 'overrides', 'extensions', 'deployment'],
+      keywordsKey: 'actions.openFormExtensions.keywords',
+      weight: 325,
     },
     /**
      * The outbox tab on its own (architect ruling 2 on #1080): an operator who

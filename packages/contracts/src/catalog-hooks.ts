@@ -108,7 +108,11 @@ export function productStatusChanges(
  * FR-112): `product.update`, `product.scoped_values.save` and `product.scoped_values.import`. An
  * action has one declaration, so those three refs declare what that one offers — both phases, the
  * product outbox — and their hook data is both shapes at once: `products` beside the product
- * write's own keys, which never share a name.
+ * write's own keys, which never share a name. `product.scopes.update` carries both shapes too:
+ * `catalog` registers it as a scoped writer of the product field set (`status`, `audience`,
+ * `window`; `specs/193-admin-form-extensions/` D-300.36), whose field-rule check reads the scopes
+ * it wrote. The bulk edit's reversible channel status runs as the unhookable
+ * `product.bulk_update.scoped_status` instead (FR-113).
  */
 export const CATALOG_HOOKABLE_ACTIONS = {
   productUpdate: hookableAction<ProductStatusHookData & ProductUpdateHookData, ProductOutbox>('product.update', 'product', [
@@ -117,7 +121,9 @@ export const CATALOG_HOOKABLE_ACTIONS = {
   ]),
   productRestore: hookableAction<ProductStatusHookData>('product.restore', 'product', ['beforeCommit']),
   productBulkUpdateUndo: hookableAction<ProductStatusHookData>('product.bulk_update.undo', 'bulk_operation', ['beforeCommit']),
-  productScopesUpdate: hookableAction<ProductStatusHookData>('product.scopes.update', 'product', ['beforeCommit']),
+  productScopesUpdate: hookableAction<ProductStatusHookData & ProductScopedValuesHookData>('product.scopes.update', 'product', [
+    'beforeCommit',
+  ]),
   productScopedValuesSave: hookableAction<ProductStatusHookData & ProductScopedValuesHookData, ProductOutbox>(
     'product.scoped_values.save',
     'product',
