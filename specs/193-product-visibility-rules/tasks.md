@@ -1121,7 +1121,7 @@ against `origin/master` for drift, as the Phase 9a gate note did.
 
 ### Part 9a-3a — refusals, backend (checkpoint 3d-1)
 
-- [ ] T118 [P] **Port caller rules, failing unit tests first** (FR-095, D3, P3).
+- [x] T118 [P] **Port caller rules, failing unit tests first** (FR-095, D3, P3).
   - `quote_requests/backend/services/command-port-operator.test.ts` (extend):
     - **fails today**: `kind: 'customer'` with no administrator throws `HttpError` `403 FORBIDDEN` with
       no `details`;
@@ -1134,7 +1134,7 @@ against `origin/master` for drift, as the Phase 9a gate note did.
     its input is invalid** (no `VALIDATION_FAILED`, no `source` 422 first), and `admin()` /
     `documents()` are never called.
   - Then T120.
-- [ ] T119 [P] **Failing integration test** `BT/integration/quote_requests/command-port-callers.test.ts`
+- [x] T119 [P] **Failing integration test** `BT/integration/quote_requests/command-port-callers.test.ts`
   (new), resolving `quoteRequestCommandPort` from the container and running each call inside a
   `TenantContext`:
   - **US5-7, fails today**: a customer context (no impersonation) calling each of the seven methods
@@ -1148,7 +1148,7 @@ against `origin/master` for drift, as the Phase 9a gate note did.
   - **US5-9 port half, regression pin**: under `withSystemScope` and under an API-key context, `create`
     with an out-of-category product succeeds with the module on.
   - *Acceptance*: FR-095, FR-096 (port), US5-7, US5-8, US5-9.
-- [ ] T120 Implement T118 / T119 (`quote_requests`).
+- [x] T120 Implement T118 / T119 (`quote_requests`).
   - `command-port-operator.ts`: the customer branch throws `new HttpError(403, ERROR_CODES.FORBIDDEN,
     '…')` (English, generic; no token, no details). Update the file's doc comment: the customer context
     is refused, never read as the system.
@@ -1158,7 +1158,7 @@ against `origin/master` for drift, as the Phase 9a gate note did.
     `create` note (`:943`) state the caller table of ports.md §7 (doc-comment hunk only).
   - *Acceptance*: T118, T119 pass; `quote-request-admin-commands.test.ts`,
     `BT/integration/quote_requests/visibility-lines.test.ts` stay green.
-- [ ] T121 [P] **Contracts, failing tests first** (`CON/product-visibility.test.ts`, extend):
+- [x] T121 [P] **Contracts, failing tests first** (`CON/product-visibility.test.ts`, extend):
   - `isRestrictedAdmin(shell, id)`: absent ⇒ `false` and the port is never resolved; `system`,
     `unrestricted` (each `reason`) ⇒ `false`; `restricted`, `no_category` ⇒ `true`; a throwing port
     while present ⇒ rejects (not caught).
@@ -1170,7 +1170,12 @@ against `origin/master` for drift, as the Phase 9a gate note did.
   - *Acceptance*: contracts unit tests and `pnpm -r run typecheck` (the new port method makes
     `admin_users`' adapter fail to compile until T125 — land T121 and T125 in one commit, or stub
     `assertMayStart` to the T125 behaviour).
-- [ ] T122 [P] **API-key refusal, failing tests first** (FR-098, FR-100).
+  - *Built 2026-12-03 (block 9a-3a)*: everything above except the
+    `productVisibilityRoleWarningSchema` widening, which moved to **T131**. Widening the enum makes
+    `PVR/admin/lib/labels.ts`'s exhaustive `roleWarningLabels` fail to compile, so it needs T131's
+    labels and bundle keys in the same change; the server emits neither warning before T131. The
+    `ImpersonationPort.assertMayStart` hunk landed with T125.
+- [x] T122 [P] **API-key refusal, failing tests first** (FR-098, FR-100).
   - Unit `api_keys/backend/services/api-key-service.product-visibility.test.ts` (new), **fails
     today**: with the reader answering restricted, `create` rejects `403 FORBIDDEN` with
     `details` exactly `{ reason: 'product_visibility_restricted', code:
@@ -1192,7 +1197,7 @@ against `origin/master` for drift, as the Phase 9a gate note did.
     - **FR-100 timing (fails today)**: map the role between two creates → the second is refused.
     - `GET` and `DELETE /api/v1/admin/api-keys[/:id]` work for the domestic role (FR-098).
   - Then T123.
-- [ ] T123 Implement T122 (`api_keys`, `_i18n`).
+- [x] T123 Implement T122 (`api_keys`, `_i18n`).
   - `ApiKeyService` constructor gains a required `issuerRestriction: { isRestricted(adminUserId):
     Promise<boolean> }`; `create`'s `createdByAdminUserId` becomes required `string` (the route is its
     only caller in the tree); the refusal is `create`'s first statement, `details.code` written as a
@@ -1206,7 +1211,7 @@ against `origin/master` for drift, as the Phase 9a gate note did.
     (`_i18n/src/manifest.ts:177`), sentences in `_i18n/i18n/{en,pl}.json` (P1 verbatim).
   - *Acceptance*: T122 passes; `check:error-translations`, `check:port-dependencies`,
     `check:port-catches` green.
-- [ ] T124 [P] **Impersonation refusal, failing tests first** (FR-099, FR-100, P2, D8).
+- [x] T124 [P] **Impersonation refusal, failing tests first** (FR-099, FR-100, P2, D8).
   - Unit `admin_users/backend/services/impersonation-service.product-visibility.test.ts` (new), **fails
     today**: restricted ⇒ `start` rejects with the `…_impersonation_start` refusal after the
     administrator row is read and before `customerAccounts.findById` / `findInOrganization`; no audit
@@ -1226,7 +1231,7 @@ against `origin/master` for drift, as the Phase 9a gate note did.
       is refused.
     - en and pl sentences equal FR-100's; the body names no category.
   - Then T125.
-- [ ] T125 Implement T124 (`admin_users`, `customers`, `_i18n`).
+- [x] T125 Implement T124 (`admin_users`, `customers`, `_i18n`).
   - `ImpersonationService` gains the restriction reader and `assertMayStart(adminUserId)`; `start`
     calls it after `:76-81`, before `:89`. `createImpersonationPort` (`admin-user-ports.ts:166`) exposes
     `assertMayStart`; one `warn` log line per refusal, as T123. Wiring in
@@ -1240,7 +1245,7 @@ against `origin/master` for drift, as the Phase 9a gate note did.
   - `_i18n`: token `product_visibility_restricted_impersonation_start` and its en / pl sentences.
   - *Acceptance*: T124 passes; `BT/integration/admin_users/impersonation-reason-store.test.ts` and
     `admin_users/backend/services/impersonation-service.test.ts` stay green.
-- [ ] T126 **`/admin/me` field, failing contract test first** (FR-102 server half).
+- [x] T126 **`/admin/me` field, failing contract test first** (FR-102 server half).
   - `BT/contract/admin_users/admin-me-product-visibility.contract.test.ts` (new), **fails today**:
     `data.productVisibilityRestricted === true` for a domestic and for a fail-closed role; absent for
     the platform administrator, an unrestricted role, and with the module off or absent; the rest of
@@ -1250,7 +1255,7 @@ against `origin/master` for drift, as the Phase 9a gate note did.
   - Then `admin_users/backend/routes.admin.ts:106` sets it from the T125 reader, catching only that
     read's failure (R-25 decision 6); regenerate the OpenAPI baseline.
   - *Acceptance*: the contract test and the OpenAPI baseline test pass.
-- [ ] T127 [P] **Regression pins for the paths that stay unchecked** (FR-096, FR-097, US5-9, US5-10),
+- [x] T127 [P] **Regression pins for the paths that stay unchecked** (FR-096, FR-097, US5-9, US5-10),
   `BT/integration/orders/restricted-bypass-regressions.test.ts` (new). **All cases pass today**; they
   pin D2 and D4 against a later change.
   - `POST /api/v1/external/orders` with an `orders:write` key places an order holding a product outside
@@ -1324,7 +1329,9 @@ author's.
   - `admin/test/modules/product_visibility_rules/ConfigurationPage.test.tsx` (extend): each warning is
     shown on its role row with the role name and the permission, en and pl; `real-bundles.test.tsx`
     stays green.
-  - Then `PVR/backend/services/visibility-config.service.ts:138`, `PVR/admin/lib/labels.ts:31`,
+  - Then `productVisibilityRoleWarningSchema` (`CON/product-visibility.ts`) gains
+    `integrations_manage` and `customers_impersonate` (moved here from T121, see its build note),
+    `PVR/backend/services/visibility-config.service.ts:138`, `PVR/admin/lib/labels.ts:31`,
     `PVR/admin/components/RolesSection.tsx:200`, and `roleWarning.integrations_manage` /
     `roleWarning.customers_impersonate` in `PVR/i18n/{en,pl}.json` (the role's users cannot create API
     keys / log in as a customer while restricted; no category named).
