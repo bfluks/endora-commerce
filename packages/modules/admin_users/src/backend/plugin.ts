@@ -208,6 +208,8 @@ export function adminModule(
         twoFactorEnrolments: options.twoFactorEnrolments,
         settingsReadPort: options.settingsReadPort,
         adminPreferenceService,
+        productVisibilityRestriction: options.productVisibilityRestriction,
+        log: options.log,
       });
       await registerAdminPreferenceRoutes(app, {
         adminPreferenceService,
