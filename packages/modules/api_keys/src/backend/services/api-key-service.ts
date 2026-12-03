@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   ERROR_CODES,
+  PRODUCT_VISIBILITY_RESTRICTED_REASON,
   permissionsNotHeld,
   type ApiKeyBinding,
   type CustomerAccountReadPort,
@@ -12,7 +13,7 @@ import { HttpError } from '@endora-commerce/platform/http';
 import { ApiKey } from '../entities/api-key.entity.js';
 import { recordAuditFromContext } from '@endora-commerce/platform/commands';
 import { SalesChannel } from '@endora-commerce/platform/kernel';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import type { AuditPort, PlatformLogger } from '@endora-commerce/platform/kernel';
 
 /**
  * ApiKeyService (T227, extended by feature 062 — distributor binding).
@@ -23,6 +24,8 @@ import type { AuditPort } from '@endora-commerce/platform/kernel';
  *   (`API_KEY_SCOPE_NOT_HELD`); a holder of the wildcard may issue any.
  *   Validates the distributor binding rules B1–B5
  *   (specs/062-distributor-api/contracts/api-key-binding.md §2).
+ *   Refuses, before any of that, an issuer whose product visibility is
+ *   restricted (spec 193 FR-098).
  * - revoke: marks status='revoked', sets revokedAt.
  * - authenticate: hashes the supplied bearer, looks up by hash, validates
  *   status + expiry. Returns the resolved identity (incl. binding) or null.
@@ -70,10 +73,34 @@ export interface ApiKeyBindingPorts {
   customerAccounts: CustomerAccountReadPort;
 }
 
+/**
+ * Spec 193 block 9a-3 (FR-098, FR-100; research R-25 decisions 2, 3) — whether an
+ * administrator's product visibility is restricted: their role is mapped to a
+ * category, or fail-closed. A key acts with the system scope, which the order
+ * and quote line checks do not narrow, so such an administrator may not issue
+ * one.
+ *
+ * The composition answers it from `product_visibility_rules` through the
+ * `degrades-without` shell: with that module absent, disabled or switched off
+ * nobody is restricted. Read per call, never cached (FR-100: a mapping change
+ * applies on the next request). A failure is not caught — a key is never
+ * minted for an issuer whose scope could not be read.
+ */
+export interface ApiKeyIssuerRestriction {
+  isRestricted(adminUserId: string): Promise<boolean>;
+}
+
 export class ApiKeyService {
   constructor(
     private readonly emFactory: () => EntityManager,
     private readonly bindingPorts: ApiKeyBindingPorts,
+    /**
+     * Required: a composition without it refuses to construct rather than
+     * issue keys nobody checked (spec 193, contracts/ports.md §7).
+     */
+    private readonly issuerRestriction: ApiKeyIssuerRestriction,
+    /** The module's logger — a refused issuer is reported on it. */
+    private readonly log: Pick<PlatformLogger, 'warn'>,
     private readonly auditLog?: AuditPort,
   ) {}
 
@@ -88,7 +115,13 @@ export class ApiKeyService {
     scopes: string[];
     binding?: ApiKeyBinding;
     expiresAt?: Date;
-    createdByAdminUserId?: string;
+    /**
+     * The issuing administrator. Required since spec 193 (block 9a-3): the
+     * issuer's product visibility is judged before anything else, and a key
+     * with no named issuer could not be judged — the system is never inferred
+     * from a missing id.
+     */
+    createdByAdminUserId: string;
     /**
      * The issuing administrator's effective permission codes. A key acts with
      * the scopes it is issued, so issuing one hands those scopes out — and the
@@ -96,6 +129,27 @@ export class ApiKeyService {
      */
     grantorPermissions: readonly string[];
   }): Promise<CreateApiKeyResult> {
+    // Spec 193 (FR-098, FR-100, P2) — first: after the route's permission and
+    // body schema, before the scope ceiling and before the binding is looked
+    // up, so a refused issuer gets the same answer whatever scopes and binding
+    // they sent. The answer names no category; nothing is written or audited
+    // (a refusal writes nothing, as this route's other refusals).
+    if (await this.issuerRestriction.isRestricted(input.createdByAdminUserId)) {
+      this.log.warn(
+        {
+          adminUserId: input.createdByAdminUserId,
+          action: 'api_key.create',
+          reason: PRODUCT_VISIBILITY_RESTRICTED_REASON,
+        },
+        'api key create refused: the administrator has restricted product visibility',
+      );
+      throw new HttpError(
+        403,
+        ERROR_CODES.FORBIDDEN,
+        'Your role has limited product visibility, so it cannot create API keys. Ask an administrator with full product visibility.',
+        { reason: PRODUCT_VISIBILITY_RESTRICTED_REASON, code: 'product_visibility_restricted_api_key_create' },
+      );
+    }
     const notHeld = permissionsNotHeld(input.scopes, input.grantorPermissions);
     if (notHeld.length > 0) {
       const scopes = notHeld.join(', ');
@@ -124,9 +178,7 @@ export class ApiKeyService {
           }
         : {}),
       ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
-      ...(input.createdByAdminUserId !== undefined
-        ? { createdByAdminUserId: input.createdByAdminUserId }
-        : {}),
+      createdByAdminUserId: input.createdByAdminUserId,
     });
     em.persist(apiKey);
     this.#audit(em, 'api_key.create', apiKey.id, null, {

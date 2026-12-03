@@ -178,6 +178,10 @@ export const manifest = defineModuleManifest({
       'organization_cannot_transact',
       'customer_outside_assignment_scope',
       'reorder_disabled',
+      // Spec 193 block 9a-3 (FR-098, FR-100; research R-25 decision 5) — a
+      // restricted administrator refused an API key; `details.reason` is
+      // `product_visibility_restricted` beside it.
+      'product_visibility_restricted_api_key_create',
     ] },
     { code: 'INTERNAL', tokens: ['customer_account_organization_missing'] },
     { code: 'NOT_FOUND' },

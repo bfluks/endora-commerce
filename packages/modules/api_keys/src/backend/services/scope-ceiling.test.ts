@@ -8,6 +8,8 @@ import { ApiKeyService, type ApiKeyBindingPorts } from './api-key-service.js';
  * own role holds; a holder of the wildcard may issue any.
  */
 
+const ISSUER = '00000000-0000-4000-8000-0000000000b1';
+
 function serviceWithStore(): { service: ApiKeyService; persisted: unknown[] } {
   const persisted: unknown[] = [];
   const em = {
@@ -17,7 +19,13 @@ function serviceWithStore(): { service: ApiKeyService; persisted: unknown[] } {
     },
     flush: async () => undefined,
   } as unknown as EntityManager;
-  const service = new ApiKeyService(() => em, {} as ApiKeyBindingPorts);
+  // Spec 193 — an unrestricted issuer: the scope ceiling is what this file measures.
+  const service = new ApiKeyService(
+    () => em,
+    {} as ApiKeyBindingPorts,
+    { isRestricted: async () => false },
+    { warn: () => undefined },
+  );
   return { service, persisted };
 }
 
@@ -28,6 +36,7 @@ describe('ApiKeyService.create — the scopes an administrator may issue', () =>
     const { apiKey } = await service.create({
       name: 'pim',
       scopes: ['catalog:read'],
+      createdByAdminUserId: ISSUER,
       grantorPermissions: ['integrations:manage', 'catalog:read'],
     });
 
@@ -42,7 +51,8 @@ describe('ApiKeyService.create — the scopes an administrator may issue', () =>
       service.create({
         name: 'pim',
         scopes: ['catalog:read', 'catalog:write'],
-        grantorPermissions: ['integrations:manage', 'catalog:read'],
+        createdByAdminUserId: ISSUER,
+      grantorPermissions: ['integrations:manage', 'catalog:read'],
       }),
     ).rejects.toMatchObject({
       statusCode: 403,
@@ -64,7 +74,8 @@ describe('ApiKeyService.create — the scopes an administrator may issue', () =>
           salesChannelId: '00000000-0000-4000-8000-0000000000ab',
           customerAccountId: '00000000-0000-4000-8000-0000000000ac',
         },
-        grantorPermissions: ['integrations:manage'],
+        createdByAdminUserId: ISSUER,
+      grantorPermissions: ['integrations:manage'],
       }),
     ).rejects.toMatchObject({
       statusCode: 403,
@@ -79,6 +90,7 @@ describe('ApiKeyService.create — the scopes an administrator may issue', () =>
     const { apiKey } = await service.create({
       name: 'pim',
       scopes: ['catalog:read', 'catalog:write'],
+      createdByAdminUserId: ISSUER,
       grantorPermissions: ['*'],
     });
 
