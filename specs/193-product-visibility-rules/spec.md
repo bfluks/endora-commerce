@@ -4,7 +4,10 @@
 **Created**: 2026-11-24
 **Status**: Draft — owner decisions of 2026-11-24 recorded under *Owner decisions*; all
 clarifications answered under *Clarifications* (OQ-9 left to the architect); clarify exhausted;
-plan and tasks done; analyze clean (round 3, 2026-11-25; Phase 11 re-analysed 2026-11-30; Phases 9a / 9b re-analysed in round 5, 2026-12-02, with the owner answers Q1 – Q4 and 9b-C1 – C3); build waits for owner go
+plan and tasks done; analyze clean (round 3, 2026-11-25; Phase 11 re-analysed 2026-11-30; Phases 9a / 9b re-analysed in round 5, 2026-12-02, with the owner answers Q1 – Q4 and 9b-C1 – C3); build waits for owner go. **Reopened 2026-12-03**:
+the owner decisions D1 – D6 (*Session 2026-12-03*) add FR-095 – FR-101, SC-010 and User Story 5
+and amend FR-037, FR-039, FR-041 and FR-088; plan, tasks and the threat model must take them up
+and be re-analysed before FR-095 – FR-101 are built
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
 website rule), with the owner decisions of 2026-11-24.
 **Depends on**: `specs/192-quote-request-draft-share/` (issue #1901) for the quote-request and
@@ -401,6 +404,61 @@ recorded here in generic terms.
   approved quote (`seedBasketFromApproved`): the buyer's convert-to-order and the admin
   prepare-customer-basket. → FR-090.
 
+### Session 2026-12-03 — owner decisions on who the line checks apply to, and two ways around them
+
+Phase 9a-1 checks admin order and quote lines against a restricted administrator's category
+(FR-037, FR-039, FR-041). These decisions settle who is checked when the caller is not an
+administrator on an admin route, and close two ways a restricted administrator could put a hidden
+product on an order or a quote without passing a check. The ids D1 – D6 are distinct from the
+2026-12-02 answers Q1 – Q4.
+
+- **D1** — The 9a changes break composers of `orders`, `quote_requests` and `contracts`. Must their
+  changesets be major? → **No: the level stays minor.** The packages are 0.x, where a minor bump
+  already signals a breaking change. The upgrade note of the next version
+  (`docs/docs/upgrading-an-instance/`, English and Polish) MUST list the composer-facing breaking
+  changes: the required `productVisibility` option of the `orders` and `quote_requests` modules;
+  the required `lineCheck` option of reorder and clone; `OrderCreationAdminService.create`
+  requiring `adminUserId: string`; the `kind` that now names a `QuoteRequestOperator`; the new
+  port methods; that for a restricted administrator `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` comes
+  before `404` and `409`; and that a restricted administrator can keep, re-quantity or remove an
+  existing line with a hidden product on a quote modify (Q2, Q4, FR-042). → FR-101.
+- **D2** — Which scope applies when an API key, the system or a worker calls
+  `quoteRequestCommandPort`? → **The system scope (unrestricted)**, as today; this MUST be
+  documented. The external order intake `POST /api/v1/external/orders` (API key, `orders:write`)
+  stays unchecked by the admin visibility rules (research R-23 decision 3). → FR-095, FR-096.
+- **D3** — A customer context (not an impersonating administrator) calling
+  `quoteRequestCommandPort` is treated as the system today, so it could create a quote on behalf,
+  modify lines, approve, cancel, assign, send a document or write custom fields with no check. →
+  **`403 FORBIDDEN` for every method of the port** (an existing code; no new error code). An
+  administrator impersonating a customer is still checked as that real administrator. → FR-095.
+- **D4** — What does an administrator impersonating a customer do on the buyer routes? → **They act
+  as that customer**: the buyer reorder and clone run no administrator check, and their lines come
+  only from the customer's stored order. This MUST be documented. A restricted administrator cannot
+  start an impersonation (D5). → FR-097.
+- **D5** — **New requirement**: a restricted administrator (role mapped to a category, or
+  fail-closed) MUST be refused with `403 FORBIDDEN` when creating an API key, and when starting the
+  impersonation of a customer, because each would let them place a hidden product on an order or a
+  quote through a path with no administrator check. Unrestricted administrators are unaffected. With
+  `product_visibility_rules` absent or off, nothing is refused. The refusal's message is distinct
+  from a missing permission and names no category. API keys created earlier by an administrator who
+  is now restricted are **not** revoked; whether they should be is an open question for the owner.
+  → FR-098 – FR-100.
+- **D6** — How customer impersonation is scoped to the customers an administrator serves is a
+  pre-existing concern of the core `admin_users` and `customers` modules, handled separately from
+  this spec. → *Out of Scope*.
+- **Accepted oracle** — On a quote modify, a paired stored line whose product is hidden **and**
+  archived answers `409 PRODUCT_ARCHIVED`. The administrator already holds that line, so the answer
+  reveals only that its product is archived. → FR-088, *Edge Cases*.
+- **Product-owner proposals (not owner decisions; to be confirmed at acceptance)**:
+  - **P1** — The refusal's reason identifier `product_visibility_restricted` and its two message
+    texts (FR-100).
+  - **P2** — The refusals of FR-098 and FR-099 come before the target is looked up (the customer,
+    the organisation, the key's binding), so a refused administrator learns nothing about the
+    target (FR-100).
+  - **P3** — D3's refusal applies whatever the state of `product_visibility_rules`: it is the port's
+    own authorisation, not a visibility rule (FR-095).
+  - **P4** — The upgrade note of D1 also lists the D3 and D5 behaviour changes (FR-101).
+
 ## User Scenarios & Testing *(mandatory)*
 
 The examples use four categories an operator might configure: **domestic** (currency A > 0),
@@ -663,6 +721,56 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
     behaviour), not as rule-excluded (N1).
 ---
 
+### User Story 5 - A restricted user cannot step around the line checks (Priority: P2; after Phase 9a-1)
+
+A restricted sales representative must not reach a hidden product through a path that has no
+administrator line check: an API key they create, a customer they impersonate, or a direct call of
+the quote command port from a customer context.
+
+**Why this priority**: Without it, the order and quote line checks of FR-037, FR-039 and FR-041 can be
+bypassed by any restricted user who also holds `integrations:manage` or `customers:impersonate`
+(owner decision D5, 2026-12-03).
+
+**Independent Test**: As a domestic user whose role also holds `integrations:manage` and
+`customers:impersonate`, try to create an API key and to impersonate a customer; repeat as an
+unrestricted user and with the feature off; call `quoteRequestCommandPort` from a customer context.
+
+**Acceptance Scenarios**:
+
+1. **Given** a domestic user whose role holds `integrations:manage`, **When** they create an API
+   key, **Then** the server answers `403 FORBIDDEN` with the restricted-role reason and message, no
+   key is created and no token is returned; the answer names no category.
+2. **Given** a user whose role is fail-closed (no category) and holds `integrations:manage`,
+   **When** they create an API key, **Then** they get the same refusal.
+3. **Given** a domestic user whose role holds `customers:impersonate`, **When** they start
+   impersonating a customer through `POST /api/v1/admin/organizations/:id/impersonate` or
+   `POST /api/v1/admin/customers/:id/impersonate`, **Then** the server answers `403 FORBIDDEN`
+   with the restricted-role reason and message and no impersonation starts; the answer is the same
+   whether the target exists or not (P2).
+4. **Given** an unrestricted user (the platform administrator, a role holding a self-lifting
+   permission, a role mapped to unrestricted, or an unmapped role that is not fail-closed), **When**
+   they create an API key or start an impersonation, **Then** the behaviour is today's.
+5. **Given** `product_visibility_rules` is absent or switched off, **When** a user whose role would
+   be restricted creates an API key or starts an impersonation, **Then** the behaviour is today's.
+6. **Given** an API key created by a user before their role was mapped to a category, **When** the
+   key is used after the mapping, **Then** it keeps working with its scopes (not revoked, D5).
+7. **Given** a customer context that is not an impersonating administrator, **When** it calls any
+   method of `quoteRequestCommandPort` (create on behalf, modify lines, approve, cancel, assign,
+   send a document, write custom fields), **Then** the call is refused with `403 FORBIDDEN` and
+   nothing is read or written for it.
+8. **Given** an administrator impersonating a customer, **When** a `quoteRequestCommandPort` call in
+   that session adds a line outside the administrator's category, **Then** it is refused as on the
+   admin route (`422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`), judged by the real administrator's scope.
+9. **Given** an API key with `orders:write`, **When** it places an order through
+   `POST /api/v1/external/orders` with any product, **Then** no visibility-category check runs;
+   **Given** an API key, a worker or the system, **When** it calls `quoteRequestCommandPort`,
+   **Then** it acts with the system scope and no line is refused by this feature.
+10. **Given** an unrestricted administrator impersonating a customer, **When** they reorder or clone
+    an order through the buyer routes, **Then** the lines come only from that customer's stored
+    order and no visibility-category check runs.
+
+---
+
 ### Edge Cases
 
 - **Restricted replace of a price book's rows** (FR-094): the file a restricted user exported
@@ -765,6 +873,16 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   SKU / URL-key "already taken" answer (FR-082), because the writes stay accepted on hidden
   products (FR-038) and the alternative would let the book exceed its limit or hold overlapping
   rows.
+- **Hidden and archived line on a quote modify** (accepted oracle, 2026-12-03): a line paired with a
+  stored line whose product is hidden from the restricted user and archived answers
+  `409 PRODUCT_ARCHIVED`. The user already holds that line, so the answer reveals only that its
+  product is archived (FR-042, FR-088).
+- **A role becomes restricted after the fact**: an API key the user created while unrestricted
+  keeps working (D5, FR-100). Whether such keys should be revoked, and whether an impersonation
+  session that is running when the role becomes restricted should end, is open for the owner.
+- **Impersonating administrator on the port**: a `quoteRequestCommandPort` call made in an
+  impersonation session is judged by the real administrator, not by the impersonated customer
+  (FR-095); on the buyer routes the same session acts as the customer (FR-097).
 - **Feature off**: see FR-073.
 
 ## Requirements *(mandatory)*
@@ -895,7 +1013,9 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
 - **FR-037**: Creating an order in the Admin UI with a line whose product (or variant, FR-005) is
   outside the restricted user's category MUST be refused by the server, naming the offending lines,
   with the same refusal as quote lines (FR-041); nothing of the request is saved. Other admin entry
-  paths: FR-039. The "no fixed price" marker of FR-043 is not shown on order create.
+  paths: FR-039. The "no fixed price" marker of FR-043 is not shown on order create. The API-key
+  order intake (`POST /api/v1/external/orders`) is not an admin entry path and is not checked
+  (FR-096).
 - **FR-038**: Edits addressed by product or variant id outside the catalog admin routes —
   price-book rows, SEO data, inventory writes (stock levels, thresholds, inventory import), and other
   modules' product-id inputs (blog, CMS, CRM, tasks, product feeds and the like) — MUST NOT be
@@ -905,7 +1025,8 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   variant is outside the user's category as admin order create does (FR-037: the same refusal,
   naming the lines); admin reorder and admin clone-to-quote MUST refuse such lines, per variant,
   with the same refusal, naming the lines, and create nothing. The storefront (buyer) reorder and
-  clone paths are not affected. Unrestricted users see today's behaviour.
+  clone paths are not affected, also when an administrator impersonating the customer uses them
+  (FR-097). Unrestricted users see today's behaviour.
 
 **Quote requests** (sequenced after spec 192 — see *Dependencies and sequencing*)
 
@@ -921,6 +1042,8 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   changes (same product, different variant) is checked like a new line: the new variant must pass the
   check; the line's price and quantity are unaffected (2026-12-02, Q4; FR-005). Sharing the quote
   (`quote_request.share`) changes no line and MUST NOT re-check existing lines (2026-12-02, Q1, Q2).
+  Who is checked when the caller uses `quoteRequestCommandPort` rather than the admin route is
+  decided by FR-095.
 - **FR-042**: Lines already on a quote whose product is no longer in the user's category MUST stay
   on the quote and stay editable: quantity and price can be changed and the line can be removed.
   Such a line's product and variant MUST NOT be changed through FR-042: a variant change goes
@@ -1084,7 +1207,11 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   quote that way.
 - **FR-088**: The feature's documentation MUST list every admin surface that returns product data
   with its treatment — narrowed, refused or accepted — and the reason, including the accepted
-  oracles of FR-082 and FR-086 – FR-087 (OQ-E, OQ-H).
+  oracles of FR-082 and FR-086 – FR-087 (OQ-E, OQ-H). It MUST also list (2026-12-03): the accepted
+  oracle that, on a quote modify, a paired stored line whose product is hidden and archived answers
+  `409 PRODUCT_ARCHIVED`; the callers that act with the system scope (FR-096); what an
+  impersonating administrator does on the buyer routes (FR-097); and the refusals of FR-095 and
+  FR-098 – FR-100.
 **Website rule — sales-team purchase paths and channel-level status** (OQ-B, OQ-F, I-4 — 2026-11-25)
 
 - **FR-090**: When an accepted quote is converted into a cart, a line whose product (or variant) is
@@ -1152,6 +1279,69 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   copied with all its rows (FR-038), and its counts follow the same rule. Unrestricted users, and
   every user while the feature is off, behave exactly as today.
 
+**Line-check callers and the ways around the checks** (owner decisions 2026-12-03, D1 – D6)
+
+- **FR-095** (D2, D3): Every method of `quoteRequestCommandPort` MUST decide its caller as follows,
+  before it reads or writes anything:
+  - an administrator, including an administrator impersonating a customer, is checked as that real
+    administrator (their own scope, never the impersonated customer's);
+  - an API key, a worker or another system context acts with the explicit system scope: no
+    visibility-category check, nothing refused by this feature;
+  - a customer context that is not an impersonating administrator MUST be refused with
+    `403 FORBIDDEN` (an existing code; no new error code) for every method — creating on behalf,
+    modifying lines, approving, cancelling, assigning, sending a document, writing custom fields
+    and any other — and nothing is read or written for it;
+  - an administrator context with no administrator id fails, as today (it is never read as the
+    system).
+  The customer refusal applies whatever the state of `product_visibility_rules` (P3).
+- **FR-096** (D2): The external order intake `POST /api/v1/external/orders` (API key,
+  `orders:write`) and every API-key, worker or system call of the order and quote paths MUST stay
+  unchecked by the visibility categories. The documentation MUST say that these callers act with
+  the system scope, and that a restricted user cannot reach this path by creating an API key
+  (FR-098).
+- **FR-097** (D4): An administrator impersonating a customer MUST act as that customer on the buyer
+  routes: the buyer reorder and clone run no visibility-category check, and their lines come only
+  from that customer's stored order. The documentation MUST say so, and that a restricted user
+  cannot start an impersonation (FR-099).
+- **FR-098** (D5 a): A restricted user (FR-023: mapped to a category, or fail-closed) MUST be refused
+  with `403 FORBIDDEN` when creating an API key (`api_keys`, the routes guarded by
+  `integrations:manage`). No key is created and no token is returned. Listing and revoking keys are
+  unchanged.
+- **FR-099** (D5 b): A restricted user MUST be refused with `403 FORBIDDEN` when starting the
+  impersonation of a customer, through every entry that starts one — today
+  `POST /api/v1/admin/organizations/:id/impersonate` and
+  `POST /api/v1/admin/customers/:id/impersonate`. No impersonation starts, and the user's own
+  administrator session is left as it was.
+- **FR-100** (D5, P1, P2): The refusals of FR-098 and FR-099:
+  - are judged from the user's role at the time of the request; a mapping change applies on the
+    next request (FR-060);
+  - do not apply to unrestricted users: the platform administrator (FR-022), a role holding a
+    self-lifting permission (FR-026), a role mapped to unrestricted, and an unmapped role that is
+    not fail-closed (FR-023);
+  - do not apply while `product_visibility_rules` is absent, disabled or switched off (FR-073): the
+    behaviour is then today's, as for every consumer that degrades without the module;
+  - come after the permission check of the route and before the target is looked up, so the answer
+    is the same whether the customer, organisation or binding exists (P2);
+  - carry the stable reason `product_visibility_restricted`, so that a client and an operator can
+    tell them from a missing permission, and a translated message (English and Polish) that names
+    no category, no condition, no product, and does not say whether the role is mapped or
+    fail-closed. The texts (P1):
+    - API key, en: "Your role can see only part of the product catalogue, so it cannot create API
+      keys. Ask an administrator with full product visibility."
+    - API key, pl: "Twoja rola widzi tylko część katalogu produktów, więc nie może tworzyć kluczy
+      API. Poproś administratora z pełną widocznością produktów."
+    - Impersonation, en: "Your role can see only part of the product catalogue, so it cannot log in
+      as a customer. Ask an administrator with full product visibility."
+    - Impersonation, pl: "Twoja rola widzi tylko część katalogu produktów, więc nie może logować się
+      jako klient. Poproś administratora z pełną widocznością produktów."
+  - do not revoke API keys created earlier, nor end impersonation sessions already running (D5;
+    whether they should is open for the owner).
+- **FR-101** (D1, P4): The changesets of this feature stay at **minor** (0.x). The upgrade note of
+  the next version (`docs/docs/upgrading-an-instance/`, English and Polish) MUST list every
+  composer-facing breaking change of D1 and, as behaviour changes, the customer refusal of FR-095
+  and the refusals of FR-098 – FR-100 (P4). The documentation of FR-088 and the module pages of
+  `api_keys`, `admin_users` and `customers` MUST describe FR-095 – FR-100 as shipped.
+
 ### Key Entities
 
 - **Catalogue price designation**: per active currency, a regular *everyone* price book of that
@@ -1215,6 +1405,11 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   (OQ-A).
 - **SC-009**: For a restricted user, every surface of FR-080 – FR-085 returns or acts on zero hidden
   products, and no error answer names a hidden product (FR-082).
+- **SC-010**: With the feature on, 100 % of a restricted user's attempts to create an API key or to
+  start an impersonation are refused, and 100 % of an unrestricted user's attempts behave as today;
+  with the feature off, both behave as today. 100 % of `quoteRequestCommandPort` calls from a
+  customer context that is not an impersonating administrator are refused (FR-095, FR-098 –
+  FR-100).
 
 ## Assumptions
 
@@ -1229,6 +1424,9 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
 - The "no fixed price" marker is a fixed, translated text (owner decision 5).
 - Restricted roles are not expected to edit products. If a restricted role holds `catalog:write`,
   its users still cannot see or edit non-qualifying variants (RQ-3, FR-005).
+- A restricted role may hold `integrations:manage` or `customers:impersonate`; it keeps every other
+  use of them (listing and revoking API keys, for example). Only creating an API key and starting
+  an impersonation are refused (FR-098, FR-099).
 - A role meant to be restricted does not hold a self-lifting permission; an instance that gives one
   to such a role makes it unrestricted (OQ-G, FR-026). The audit log is an investigation surface
   and is not narrowed; giving `audit_logs:read` to a restricted role is the instance's choice, which
@@ -1285,6 +1483,9 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   status merely because a product is hidden in every language would stop such a product being sold
   through the sales team; a connector setting to stop that is expected in a separate connector
   spec.
+- **API keys and impersonation** (FR-098 – FR-100): the refusals sit in `api_keys`, `admin_users`
+  and `customers`, which do not read a user's visibility scope today. How they read it, and that
+  they keep working when `product_visibility_rules` is absent (FR-100), is for the architect.
 - **Module ownership** (a new module, or extending `catalog`, `price_lists` and `admin_roles`) is an
   architect decision (OQ-9); the product owner recommends a new module consuming the others through
   ports, detachable as a whole.
@@ -1308,7 +1509,14 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
   (FR-037, FR-039); cross-references, assistant tools, inventory lists, price history, and the
   products export and import (FR-080 – FR-085).
 - The storefront (buyer) reorder and clone-to-quote paths: governed by today's storefront rules and
-  the website rule, not by visibility categories. The one buyer-side exception is converting an
+  the website rule, not by visibility categories, also when an administrator impersonates the
+  customer (FR-097). The one buyer-side exception is converting an
   accepted quote into a cart (not the buyer's from-quote-request copy, 9b-C3), which keeps rule-excluded lines (FR-090, OQ-B).
 - Visibility of quotes, orders or organizations per role (the existing sales-rep scoping is
   unchanged).
+- Which customers an administrator holding `customers:impersonate` may impersonate: a pre-existing
+  concern of the core `admin_users` and `customers` modules, unchanged by this spec and handled
+  separately (D6). This spec only refuses the start of an impersonation to restricted users
+  (FR-099).
+- Revoking API keys, or ending impersonation sessions, that exist when a role becomes restricted
+  (open for the owner; FR-100).
