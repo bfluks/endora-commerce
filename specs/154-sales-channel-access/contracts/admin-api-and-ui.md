@@ -44,10 +44,19 @@ export const OrganizationSalesChannelsResponseSchema = z.object({
   data: z.object({
     organizationId: uuidSchema,
     assignedSalesChannelIds: z.array(uuidSchema),
-    options: z.array(SalesChannelOptionSchema.extend({ systemDefault: z.boolean() })),
+    options: z.array(
+      SalesChannelOptionSchema.extend({
+        systemDefault: z.boolean(),
+        // Added by `specs/194-quote-request-parties/` (FR-021): the channel's default currency, which
+        // the quote request create screen shows beside each channel. Optional for an older backend.
+        defaultCurrency: z.string().regex(/^[A-Z]{3}$/).optional(),
+      }),
+    ),
   }),
 });
 ```
+
+The same option shape answers `GET /api/v1/admin/organizations/sales-channel-options`.
 
 PUT semantics: 404 for an unknown or soft-deleted Organization; 422 `VALIDATION_FAILED` with
 `details.path = 'salesChannelIds.<i>'` for an id that names no channel; 422

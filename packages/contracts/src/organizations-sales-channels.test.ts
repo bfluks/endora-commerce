@@ -54,6 +54,23 @@ describe('OrganizationSalesChannelsResponseSchema', () => {
     });
     expect(parsed.data.options[0]?.systemDefault).toBe(true);
   });
+
+  it('carries each option\'s default currency, and still reads an older reply without it (194 FR-021)', () => {
+    const option = { id: B, code: 'retail', name: { en: 'Retail' }, active: true, systemDefault: false };
+    const parsed = OrganizationSalesChannelsResponseSchema.parse({
+      data: { organizationId: A, assignedSalesChannelIds: [B], options: [{ ...option, defaultCurrency: 'EUR' }] },
+    });
+    expect(parsed.data.options[0]?.defaultCurrency).toBe('EUR');
+    const older = OrganizationSalesChannelsResponseSchema.parse({
+      data: { organizationId: A, assignedSalesChannelIds: [B], options: [option] },
+    });
+    expect(older.data.options[0]?.defaultCurrency).toBeUndefined();
+    expect(
+      OrganizationSalesChannelsResponseSchema.safeParse({
+        data: { organizationId: A, assignedSalesChannelIds: [B], options: [{ ...option, defaultCurrency: 'euro' }] },
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe('AdminOrganizationCreateBodySchema', () => {

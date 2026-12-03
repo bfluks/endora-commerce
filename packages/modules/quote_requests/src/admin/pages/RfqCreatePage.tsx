@@ -281,6 +281,8 @@ export function RfqCreatePage(): ReactNode {
   const [channelsFor, setChannelsFor] = useState('');
   const organizationId = branch?.organizationId ?? '';
   const chosenChannelId = organizationId !== '' && channelsFor === organizationId ? salesChannelId : '';
+  // 194 FR-021 — the quote's currency is the chosen channel's default one; absent from an older backend.
+  const chosenChannelCurrency = channelOptions?.find((c) => c.id === chosenChannelId)?.defaultCurrency;
   const channelRef = useRef(chosenChannelId);
   useEffect(() => {
     channelRef.current = chosenChannelId;
@@ -885,13 +887,25 @@ export function RfqCreatePage(): ReactNode {
               <Combobox<string>
                 id="salesChannelId"
                 ariaLabel={t('rfqCreate.field.salesChannel')}
-                options={channelOptions.map((c) => ({ value: c.id, label: channelLabel(c, locale), description: c.code }))}
+                options={channelOptions.map((c) => ({
+                  value: c.id,
+                  label: channelLabel(c, locale),
+                  // 194 FR-021 — the currency the quote is priced in on this channel, beside it.
+                  description: c.defaultCurrency
+                    ? t('rfqCreate.channelOption', { code: c.code, currency: c.defaultCurrency })
+                    : c.code,
+                }))}
                 value={salesChannelId === '' ? null : salesChannelId}
                 onChange={(next): void => setSalesChannelId(next ?? '')}
                 placeholder={t('rfqCreate.placeholder.salesChannel')}
                 emptyMessage={t('rfqCreate.empty.salesChannels')}
               />
               <p className="text-xs text-muted-foreground">{t('rfqCreate.hint.salesChannel')}</p>
+              {chosenChannelCurrency ? (
+                <p className="text-xs text-muted-foreground">
+                  {t('rfqCreate.hint.salesChannelCurrency', { currency: chosenChannelCurrency })}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </CardContent>
