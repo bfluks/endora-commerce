@@ -211,6 +211,29 @@ export async function lineCheckScope(
   return shell.scopeFor(operator.adminUserId);
 }
 
+/**
+ * Spec 193 block 9a-3 (FR-098 – FR-100, research R-25 decision 5) — the stable reason a refusal of a
+ * restricted administrator carries beside `FORBIDDEN` (`details.reason`), so a client and an operator
+ * can tell it from a missing permission. The raise sites write their `details.code` token as a
+ * literal: the translation check reads literals.
+ */
+export const PRODUCT_VISIBILITY_RESTRICTED_REASON = 'product_visibility_restricted';
+
+/**
+ * Spec 193 block 9a-3 (FR-098 – FR-100, FR-102, research R-25 decision 2) — whether an administrator
+ * is restricted (their role is mapped to a category, or fail-closed): the same predicate that decides
+ * whether their lists are narrowed. Read through the degrading shell, so with
+ * `product_visibility_rules` absent, disabled or switched off the answer is the system's — `false` —
+ * and the port is never resolved. A failure while present is **not** caught (TM-3 (4)): it rejects,
+ * and never reads as unrestricted.
+ */
+export async function isRestrictedAdmin(
+  shell: Pick<DegradingAdminProductVisibility, 'scopeFor'>,
+  adminUserId: string,
+): Promise<boolean> {
+  return narrowsAdminProducts(await shell.scopeFor(adminUserId));
+}
+
 /** The one frozen `system` scope a consumer reads with when the owner is absent (and passes as a system caller). */
 export const SYSTEM_ADMIN_PRODUCT_SCOPE: AdminProductVisibilityScope = Object.freeze({ kind: 'system' }) as AdminProductVisibilityScope;
 const NO_PREDICATE: VisibilityPredicate = Object.freeze({ kind: 'none' }) as VisibilityPredicate;

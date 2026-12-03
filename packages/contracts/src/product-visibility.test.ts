@@ -17,6 +17,8 @@ import {
   createDegradingAdminProductVisibility,
   SYSTEM_ADMIN_PRODUCT_SCOPE,
   lineCheckScope,
+  isRestrictedAdmin,
+  PRODUCT_VISIBILITY_RESTRICTED_REASON,
   type AdminLineCheckOperator,
   type AdminProductVisibilityPort,
   type AdminProductVisibilityScope,
@@ -386,5 +388,71 @@ describe('lineCheckScope — the operator of an order or quote line check (spec 
       const operator = { kind: 'admin', adminUserId } as unknown as AdminLineCheckOperator;
       await expect(lineCheckScope(never, operator)).rejects.toThrow(/no administrator id/);
     }
+  });
+});
+
+/**
+ * Spec 193 T121 (FR-098 – FR-100, research R-25 decision 2) — the one restriction predicate the
+ * API-key and impersonation refusals and `/admin/me` read, through the degrading shell: absent ⇒ the
+ * system ⇒ not restricted, without resolving the port; `restricted` and `no_category` (fail-closed)
+ * are restricted; a failing port while present is not caught.
+ */
+describe('isRestrictedAdmin (spec 193 T121)', () => {
+  const ADMIN_ID = UUID_2;
+  const shellAnswering = (scope: AdminProductVisibilityScope | Error) =>
+    createDegradingAdminProductVisibility({
+      isPresent: () => true,
+      port: () =>
+        ({
+          async resolveScope(adminUserId: string) {
+            expect(adminUserId).toBe(ADMIN_ID);
+            if (scope instanceof Error) throw scope;
+            return scope;
+          },
+        }) as unknown as AdminProductVisibilityPort,
+    });
+
+  it('module absent: not restricted, and the port is never resolved', async () => {
+    const shell = createDegradingAdminProductVisibility({
+      isPresent: () => false,
+      port: () => {
+        throw new Error('the port was resolved');
+      },
+    });
+    await expect(isRestrictedAdmin(shell, ADMIN_ID)).resolves.toBe(false);
+  });
+
+  it.each<[string, AdminProductVisibilityScope]>([
+    ['system', { kind: 'system' }],
+    ['unrestricted (platform_admin)', { kind: 'unrestricted', roleId: UUID, reason: 'platform_admin' }],
+    ['unrestricted (self_lifting)', { kind: 'unrestricted', roleId: UUID, reason: 'self_lifting' }],
+    ['unrestricted (mapped_unrestricted)', { kind: 'unrestricted', roleId: UUID, reason: 'mapped_unrestricted' }],
+    ['unrestricted (unmapped)', { kind: 'unrestricted', roleId: UUID, reason: 'unmapped' }],
+  ])('%s is not restricted', async (_name, scope) => {
+    await expect(isRestrictedAdmin(shellAnswering(scope), ADMIN_ID)).resolves.toBe(false);
+  });
+
+  it.each<[string, AdminProductVisibilityScope]>([
+    [
+      'restricted',
+      {
+        kind: 'restricted',
+        roleId: UUID,
+        category: { id: UUID, name: 'Domestic' },
+        conditions: [{ currencyCode: 'PLN', threshold: 'gt_zero', generation: 1 }],
+      },
+    ],
+    ['no_category (fail-closed)', { kind: 'no_category', roleId: UUID }],
+  ])('%s is restricted', async (_name, scope) => {
+    await expect(isRestrictedAdmin(shellAnswering(scope), ADMIN_ID)).resolves.toBe(true);
+  });
+
+  it('a port failing while present rejects: never read as unrestricted (TM-3 (4))', async () => {
+    const failure = new Error('scope unreadable');
+    await expect(isRestrictedAdmin(shellAnswering(failure), ADMIN_ID)).rejects.toBe(failure);
+  });
+
+  it('the stable reason is product_visibility_restricted', () => {
+    expect(PRODUCT_VISIBILITY_RESTRICTED_REASON).toBe('product_visibility_restricted');
   });
 });
