@@ -282,15 +282,20 @@ every other change is a seam in the owner of the surface it narrows.
 | --- | --- | --- | --- |
 | Admin order create (FR-037) | `assertLinesInCategory` | `OrderCreationAdminService.create`, after `assertNoArchivedProducts` (`order-creation-admin-service.ts:196`), before anything is written; route `orders/backend/routes.ts:856` (its only caller — the API-key intake places orders itself and is unchanged) | `body.items` index |
 | Admin order preview (FR-039) | same refusal | route `routes.ts:876`, after `assertCustomerInScope` (`:886`), before price and membership reads | `body.items` index |
-| Admin reorder (FR-039) | same, per variant | `OrderReorderService.reorder` (`order-reorder-service.ts:72`) after `loadArrangedOrderLines` (`:99`), with the new option `operatorAdminUserId` passed by `routes.ts:1483` only | order line in display order |
-| Admin clone-to-quote (FR-039) | same, per variant | `OrderCloneToQuoteService.clone` (`order-clone-to-quote-service.ts:56`) after `loadArrangedOrderLines` (`:80`), with `CloneOptions.operatorAdminUserId` passed by `routes.ts:1507` only | as reorder |
+| Admin reorder (FR-039) | same, per variant | `OrderReorderService.reorder` (`order-reorder-service.ts:72`) after `loadArrangedOrderLines` (`:99`), with the required option `lineCheck: OrderLineCheck` (`{ kind: 'admin', adminUserId }` from the admin route `routes.ts:1498`, `{ kind: 'buyer' }` from the buyer route `:1476`) | order line in display order |
+| Admin clone-to-quote (FR-039) | same, per variant | `OrderCloneToQuoteService.clone` (`order-clone-to-quote-service.ts:56`) after `loadArrangedOrderLines` (`:80`), with the required `CloneOptions.lineCheck` (admin route `routes.ts:1523`; buyer route `:1540` passes `{ kind: 'buyer' }`) | as reorder |
 | Operator quote create (FR-041) | all lines | in `makeCreateOnBehalfCommand.run` (`quote-request-admin-commands.ts:652`) after `operatorLineProducts` (`:732`), before numbering | `body.items` index |
 | Operator quote modify (FR-041, FR-042, Q2, Q4) | unpaired lines (incl. `splitFromId`), and paired lines whose variant changes — each judged on the variant it will be **stored** with | in `makeModifyQuoteRequestCommand.run` (`:407`) after `pairLines` (`:473`) and `planLineGrouping` (`:492`), before `em.remove(existing)` (`:498`) | `body.items` index |
 | Quote share (Q1) | none | `quote_request.share` untouched | — |
 
 - **Same refusal everywhere**: `assertLinesInCategory` raises `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`,
-  `details = [{ path }]` (contracts/ports.md §1, events-and-errors.md §2). A `null` admin user (a
-  worker or integration on `quoteRequestCommandPort`) is the system scope.
+  `details = [{ path }]` (contracts/ports.md §1, events-and-errors.md §2). The system scope is
+  **named**, never inferred from a missing administrator id (`AdminLineCheckOperator`,
+  `QuoteRequestOperator` `kind`; security review 3a). On `quoteRequestCommandPort` an API key, a
+  worker or another system context is the named system scope; an administrator, an impersonating
+  one included, is checked as that real administrator; a customer context that is not an
+  impersonating administrator is refused `403 FORBIDDEN` before anything is read (FR-095, D3 — block
+  9a-3); an administrator context with no id fails.
 - **Not a command hook**: neither quote action is hookable, and a hook would run after numbering
   and after the rows are replaced. PVR's `dependencies` do not reach `quote_requests`, so boot would
   refuse it. 9a adds no hook, so **no `commandHookOrder` entry** is needed. PVR's hooks stay the six
@@ -368,7 +373,7 @@ The tasks were written to these answers, so no task changes.
 
 | Block | Tasks | Review | Why separate |
 | --- | --- | --- | --- |
-| **9a-1 Line checks (backend)** | T080a, T080, T083, T081, T081a, T082, T084, T088 | checkpoint 3a: code-reviewer, security-engineer (TM-15 details, system scope for `null` actor), qa-engineer | the commercial guard; no UI |
+| **9a-1 Line checks (backend)** | T080a, T080, T083, T081, T081a, T082, T084, T088 | checkpoint 3a: code-reviewer, security-engineer (TM-15 details, the system scope named and never inferred from a missing id), qa-engineer | the commercial guard; no UI |
 | **9a-2 Marker and refusal on screens** | T085, T085a, T085b, T086, T087, T087a, T087b | checkpoint 3b: + designer | UI plus two additive read fields; depends on 9a-1's port shell |
 | **9b Sales-team allowance** (9b-C1 – C3 answered 2026-12-02) | T089, T090, T091, T091a, T092, T093, T093c, T093a, T093b | checkpoint 3c: security-engineer (no buyer path admits; quote origin vouched), qa | touches `orders/backend/routes.ts` and the services 9a-1 edits, so it is **not** a parallel stream to 9a-1. It may run beside 9a-2, which owns no file of 9b, only in a separate checkout and after 9a-1 has merged into the branch |
 

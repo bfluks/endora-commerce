@@ -80,9 +80,13 @@ mapped or fail-closed role holding `audit_logs:read` (FR-086).
 **Refusal** (FR-037, FR-039, FR-041): `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`,
 `details = [{ "path": "items.<i>" }, …]`, one entry per offending line in request order, nothing
 else in `details` (no category, price, flag, product name — TM-15); nothing is saved. Raised only for
-a `restricted` or `no_category` caller while `product_visibility_rules` is on. A caller with no
-administrator, such as a worker or integration on `quoteRequestCommandPort`, is the system scope and
-is never refused. The API-key order intake does not use these paths and is unchanged.
+a `restricted` or `no_category` caller while `product_visibility_rules` is on. The system scope is
+named, never inferred from a missing administrator id: on `quoteRequestCommandPort` an API key, a
+worker or another system context acts with the system scope and is never refused by this feature; an
+administrator, an impersonating one included, is checked as that real administrator; a customer
+context that is not an impersonating administrator is refused `403 FORBIDDEN` for every method,
+whatever the module state (FR-095, D3, §4). The API-key order intake does not use these paths and is
+unchanged (FR-096).
 
 | Route | `<i>` indexes | Checked lines |
 | --- | --- | --- |

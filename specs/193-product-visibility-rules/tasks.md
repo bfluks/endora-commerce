@@ -937,18 +937,22 @@ What 192 changed, and where this phase meets it:
   - **Create**: `OrderCreationAdminService.create` (`order-creation-admin-service.ts:136`) checks after
     `assertNoArchivedProducts` (`:196`) and before the custom fields and addresses.
   - **Preview**: the route `routes.ts:876` checks after `assertCustomerInScope` (`:886`).
-  - **Scope**: `adminUserId === null` is the system scope.
+  - **Scope**: `OrderCreationAdminService.create` requires `adminUserId: string`; the system scope is
+    named (`AdminLineCheckOperator`), never inferred from a missing id (review 3a, D3).
   - **Manifest**: `orders/manifest.ts` gets a `degrades-without` entry for
     `adminProductVisibilityPort` (whenAbsent: "order lines are not checked against a visibility
     category").
   - The API-key intake (`order-api-intake-service.ts`) is untouched: it never calls this service.
   - *Acceptance*: T080's create and preview cases pass (FR-037, FR-039).
-- [x] T081a `orders`, admin reorder: the route `routes.ts:1483` passes `operatorAdminUserId`.
-  `OrderReorderService.reorder` (`order-reorder-service.ts:72`) checks after `loadArrangedOrderLines`
-  (`:99`) and before `replaceItemsForCustomer`. The buyer route passes nothing.
+- [x] T081a `orders`, admin reorder: `OrderReorderService.reorder` (`order-reorder-service.ts:72`)
+  takes the required option `lineCheck: OrderLineCheck` (`AdminLineCheckOperator | { kind: 'buyer' }`,
+  `orders/backend/services/admin-product-visibility.ts:78`). The admin route (`routes.ts:1498`) passes
+  `{ kind: 'admin', adminUserId }`; the buyer route (`:1476`) passes `{ kind: 'buyer' }`, which checks
+  nothing. The check runs after `loadArrangedOrderLines` (`:99`) and before `replaceItemsForCustomer`.
   *Acceptance*: T080's reorder cases (FR-039, per variant, nothing seeded; buyer reorder unchanged).
-- [x] T082 `orders`, clone-to-quote: `CloneOptions.operatorAdminUserId`, passed by `routes.ts:1507`
-  only. `OrderCloneToQuoteService.clone` (`order-clone-to-quote-service.ts:56`) checks after
+- [x] T082 `orders`, clone-to-quote: the required `CloneOptions.lineCheck: OrderLineCheck` — the admin
+  route (`routes.ts:1523`) passes `{ kind: 'admin', adminUserId }`, the buyer route (`:1540`)
+  `{ kind: 'buyer' }`; an `actor: 'operator'` clone with the buyer's check is refused. `OrderCloneToQuoteService.clone` (`order-clone-to-quote-service.ts:56`) checks after
   `loadArrangedOrderLines` (`:80`) and before `rfq.createForCustomer`. The failing case is in T080.
   *Acceptance*: T080's clone-to-quote cases (FR-039, C1; no quote created; buyer clone unchanged).
 - [x] T084 `quote_requests`.
@@ -968,7 +972,9 @@ What 192 changed, and where this phase meets it:
       `paired[i].variantId`. The check is passed the variant the write loop (`:500` on) will store:
       the body's key, else the paired row's, else the `splitFromId` row's, else `null`. Compute it once
       and use it for both;
-    - the scope is `scopeFor(operator.adminUserId)`, and `null` is the system scope;
+    - the scope is `lineCheckScope(shell, operator)`: a named `QuoteRequestOperator`
+      (`{ kind: 'admin', adminUserId }` or `{ kind: 'system' }`), never a system inferred from a
+      missing id; on the port a customer context is refused in block 9a-3 (T120, FR-095);
     - `quote_requests/manifest.ts` gets a `degrades-without` entry;
     - `share-command.ts` is untouched.
   - *Acceptance*: T083 passes, and `same-product-lines.test.ts` and the existing
@@ -992,7 +998,8 @@ What 192 changed, and where this phase meets it:
 
 `code-reviewer`, `security-engineer` and `qa-engineer` review in parallel, on a model other than the
 author's.
-- **Security**: TM-15 details shape; a `null` actor is the system scope and never "unrestricted";
+- **Security**: TM-15 details shape; the system scope is named (`kind: 'system'`), never inferred
+  from a missing id and never "unrestricted";
   refusal before numbering and writes; no hook added.
 - `product-owner` accepts FR-037, FR-039, FR-041, FR-042, US1-9, US1-13, US1-14 (backend half), US1-20,
   US3-1, US3-2 and US3-5 (backend), and the Session 2026-12-02 answers Q1, Q2 and Q4 as built (T083, T084).

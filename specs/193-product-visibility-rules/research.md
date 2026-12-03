@@ -1190,12 +1190,17 @@ hook.** The two Commands are `makeCreateOnBehalfCommand` (`quote_request.create_
   free (FR-042).
 - **Share** (`quote_request.share`, `commands/share-command.ts`) is not touched. No hook and no
   check (Q1).
-- **Actor**: the scope is `scopeFor(operator.adminUserId)`. `adminUserId === null` is a caller with
-  no administrator: `quoteRequestCommandPort` returns `{ adminUserId: null, roleLabel: 'System' }`
-  when `resolveCommandActor().actorAdminUserId` is `null` (`quote_requests/backend/index.ts:718-720`).
-  This happens for a worker or an integration. It reads as the explicit system
-  scope and refuses nothing. This matches the `system` member of the scope union (TM-3), not an
-  "unrestricted" default.
+- **Actor** (*amended 2026-12-03, owner decisions D2, D3; security review 3a*): the operator is a
+  named `QuoteRequestOperator` — `{ kind: 'admin', adminUserId }` or `{ kind: 'system' }` — and the
+  scope is `lineCheckScope(shell, operator)`: the named `system` scope without asking anyone, an
+  administrator's through `scopeFor`. `quoteRequestCommandPort` decides the operator from the ambient
+  actor in `services/command-port-operator.ts`: an administrator, an impersonating one included
+  (`actorAdminUserId` is the real administrator), is `admin`; an administrator context with no id
+  throws; an API key, a worker or another system context is the named `system` (D2). A **customer
+  context that is not an impersonating administrator is never read as the system**: it is refused
+  `403 FORBIDDEN` for every method before anything is read (D3, FR-095; R-25 decision 1). Nothing
+  infers the system from a missing administrator id. This matches the `system` member of the scope
+  union (TM-3), not an "unrestricted" default.
 - **Coverage**: the admin route (`routes.admin.ts:160`, `:176` → `RfqAdminService` `:888` and modify) and
   `quoteRequestCommandPort.create` / `.update` (`services/quote-request-command-port.ts:74`, `:83`) both
   build these Commands, so every operator entry is covered. The CRM hand-off is the admin route (R-19).
@@ -1228,13 +1233,18 @@ ever puts a PVR hook on a `quote_requests` action, it first needs the dependency
 - **Preview**: the route `routes.ts:876`. The check runs after `assertCustomerInScope` (`:886`) and
   before any price or membership read. It is the same refusal as create (FR-039), not a per-line
   `messages` entry.
-- **Admin reorder**: the route `routes.ts:1483` passes `operatorAdminUserId` to
-  `OrderReorderService.reorder` (`services/order-reorder-service.ts:72`). The check runs after
-  `loadArrangedOrderLines` (`:99`) and before `cartWrite.replaceItemsForCustomer`. `<i>` is the
-  index of the order line in display order, the order `GET /admin/orders/:id` lists. The buyer
-  route passes nothing and is unchanged (FR-039).
-- **Admin clone-to-quote**: the route `routes.ts:1507` passes `operatorAdminUserId` in
-  `CloneOptions`. `OrderCloneToQuoteService.clone` (`services/order-clone-to-quote-service.ts:56`) checks
+- **Admin reorder**: `OrderReorderService.reorder` (`services/order-reorder-service.ts:72`) takes a
+  **required** `lineCheck: OrderLineCheck` (`orders/backend/services/admin-product-visibility.ts:78`:
+  `AdminLineCheckOperator | { kind: 'buyer' }`). The admin route (`routes.ts:1498`) passes
+  `{ kind: 'admin', adminUserId }`; the buyer route (`:1476`) passes `{ kind: 'buyer' }`, whose lines
+  are not checked (FR-039, FR-097). The check runs after `loadArrangedOrderLines` (`:99`) and before
+  `cartWrite.replaceItemsForCustomer`. `<i>` is the index of the order line in display order, the
+  order `GET /admin/orders/:id` lists. *(As built in 9a-1; the first draft named an optional
+  `operatorAdminUserId`, removed in review 3a so no caller can reach an unchecked write by leaving
+  something out.)*
+- **Admin clone-to-quote**: the required `CloneOptions.lineCheck` — the admin route (`routes.ts:1523`)
+  passes `{ kind: 'admin', adminUserId }`, the buyer route (`:1540`) `{ kind: 'buyer' }`; an
+  `actor: 'operator'` clone with the buyer's line check is refused. `OrderCloneToQuoteService.clone` (`services/order-clone-to-quote-service.ts:56`) checks
   after `loadArrangedOrderLines` and before `rfq.createForCustomer`, with `<i>` as for reorder. This
   path does not reach `quote_request.create_on_behalf`, so Decision 2 does not cover it.
 
