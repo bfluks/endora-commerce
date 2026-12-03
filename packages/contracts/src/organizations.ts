@@ -2024,6 +2024,12 @@ const organizationSalesChannelIdsSchema = z
  */
 export const OrganizationSalesChannelOptionSchema = SalesChannelOptionSchema.extend({
   systemDefault: z.boolean(),
+  /**
+   * `specs/194-quote-request-parties/` (FR-021) — the channel's default currency (ISO 4217), which
+   * a quote raised on it is priced in, so a create screen can show it beside the channel. Optional
+   * so a reply from an older backend still reads; this backend always sends it.
+   */
+  defaultCurrency: z.string().regex(/^[A-Z]{3}$/).optional(),
 });
 export type OrganizationSalesChannelOption = z.infer<typeof OrganizationSalesChannelOptionSchema>;
 
