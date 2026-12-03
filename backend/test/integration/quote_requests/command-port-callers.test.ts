@@ -95,7 +95,7 @@ describe('quoteRequestCommandPort callers (spec 193, T119)', () => {
   const methods = (): Array<[string, () => Promise<unknown>]> => [
     ['create', () => port.create(createBody([{ productId: SEED_PRODUCT_101_ID, quantity: 1 }]))],
     ['update', () => port.update(quote.id, { items: [{ productId: SEED_PRODUCT_101_ID, quantity: 2 }] })],
-    ['setCustomFieldValues', () => port.setCustomFieldValues(quote.id, {})],
+    ['setCustomFieldValues', () => port.setCustomFieldValues(quote.id, async (current) => current)],
     ['assign', () => port.assign(quote.id, { adminUserId: TEST_ADMIN_ID })],
     ['approve', () => port.approve(quote.id, {})],
     ['cancel', () => port.cancel(quote.id, { reason: 'spec 193 T119' })],
