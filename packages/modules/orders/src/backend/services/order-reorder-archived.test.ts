@@ -80,11 +80,11 @@ describe('OrderReorderService — archived is archivedAt (spec 163)', () => {
       { can: async () => false } as unknown as OrganizationPermissionPort,
     );
 
-    const result = await service.reorder(ORDER.id, {
-      customerAccountId: 'cust-1',
-      organizationId: 'org-1',
-      salesChannelId: 'channel-1',
-    });
+    const result = await service.reorder(
+      ORDER.id,
+      { customerAccountId: 'cust-1', organizationId: 'org-1', salesChannelId: 'channel-1' },
+      { lineCheck: { kind: 'buyer' } },
+    );
 
     expect(seeded).toEqual(['p-live', 'p-off']);
     expect(result.unavailableItems).toEqual([
@@ -115,20 +115,30 @@ describe('OrderReorderService — the operator’s reorder (spec 193, security r
 
   it('checks the lines for the administrator the route names', async () => {
     const { service, assertLinesInCategory } = rig();
-    await service.reorder(ORDER.id, CTX, { notifyCustomer: true, operatorAdminUserId: 'admin-1' });
+    await service.reorder(ORDER.id, CTX, { notifyCustomer: true, lineCheck: { kind: 'admin', adminUserId: 'admin-1' } });
     expect(assertLinesInCategory).toHaveBeenCalledWith({ kind: 'admin', adminUserId: 'admin-1' }, expect.any(Array));
   });
 
-  it('refuses an operator’s reorder naming no administrator, seeding nothing', async () => {
+  it('an administrator’s refusal seeds nothing, with or without the e-mail', async () => {
     const { service, replaceItemsForCustomer, assertLinesInCategory } = rig();
-    await expect(service.reorder(ORDER.id, CTX, { notifyCustomer: true })).rejects.toThrow(/administrator/);
-    expect(assertLinesInCategory).not.toHaveBeenCalled();
+    const refusal = new Error('PRODUCT_NOT_IN_VISIBILITY_CATEGORY');
+    assertLinesInCategory.mockRejectedValue(refusal);
+    await expect(service.reorder(ORDER.id, CTX, { lineCheck: { kind: 'admin', adminUserId: 'admin-1' } })).rejects.toBe(refusal);
     expect(replaceItemsForCustomer).not.toHaveBeenCalled();
   });
 
-  it('the buyer’s reorder asks nothing', async () => {
+  it('the buyer’s reorder asks nothing — notifyCustomer is not what decides it', async () => {
     const { service, assertLinesInCategory } = rig();
-    await service.reorder(ORDER.id, CTX);
+    await service.reorder(ORDER.id, CTX, { lineCheck: { kind: 'buyer' } });
+    await service.reorder(ORDER.id, CTX, { lineCheck: { kind: 'buyer' }, notifyCustomer: true });
     expect(assertLinesInCategory).not.toHaveBeenCalled();
+  });
+
+  it('the choice is mandatory: a reorder that names no line check does not compile', () => {
+    const { service } = rig();
+    // @ts-expect-error — `lineCheck` is required.
+    void (() => service.reorder(ORDER.id, CTX, { notifyCustomer: true }));
+    // @ts-expect-error — and so are the options.
+    void (() => service.reorder(ORDER.id, CTX));
   });
 });

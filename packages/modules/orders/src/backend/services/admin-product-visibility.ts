@@ -70,13 +70,19 @@ export async function assertOrderLinesInCategory(
 }
 
 /**
- * Spec 193 (security review 3a, WARN 4) — the administrator an operator's reorder or clone is
- * checked for. The route sets the marker (`notifyCustomer`, `actor: 'operator'`) with the id; a
- * marker without an id is a composition fault and fails, never an unchecked write.
+ * Spec 193 (review 3a) — whom a reorder's or a clone-to-quote's lines are checked for, said by
+ * every caller: an administrator (or the named system) through {@link AdminLineCheckOperator}, or
+ * `{ kind: 'buyer' }` for the storefront's own action, whose lines no category narrows. Required, so
+ * a new caller cannot reach an unchecked write by leaving something out; no other option decides it.
  */
-export function operatorLineCheck(operatorAdminUserId: string | undefined, action: string): AdminLineCheckOperator {
-  if (typeof operatorAdminUserId !== 'string' || operatorAdminUserId.length === 0) {
-    throw new Error(`orders: an operator's ${action} was asked for with no administrator, so its lines cannot be checked.`);
-  }
-  return { kind: 'admin', adminUserId: operatorAdminUserId };
+export type OrderLineCheck = AdminLineCheckOperator | { readonly kind: 'buyer' };
+
+/** {@link assertOrderLinesInCategory} for an {@link OrderLineCheck}: a buyer's lines are not asked about. */
+export async function assertOrderLinesFor(
+  visibility: OrderLineVisibility | undefined,
+  lineCheck: OrderLineCheck,
+  lines: readonly OrderLineRef[],
+): Promise<void> {
+  if (lineCheck.kind === 'buyer') return;
+  await assertOrderLinesInCategory(visibility, lineCheck, lines);
 }

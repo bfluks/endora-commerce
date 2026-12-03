@@ -1479,12 +1479,17 @@ export async function registerOrderRoutes(
       const ctx = resolveCustomerContext(request);
       // Issue #665 — the service resolves the order through the read scope and
       // answers 404 for one outside it.
-      const result = await deps.orderReorderService.reorder(request.params.id, {
-        customerAccountId: ctx.customerAccountId,
-        organizationId: ctx.organizationId,
-        // The basket of the storefront the buyer reorders on.
-        salesChannelId: getResolvedChannel(request).id,
-      });
+      const result = await deps.orderReorderService.reorder(
+        request.params.id,
+        {
+          customerAccountId: ctx.customerAccountId,
+          organizationId: ctx.organizationId,
+          // The basket of the storefront the buyer reorders on.
+          salesChannelId: getResolvedChannel(request).id,
+        },
+        // Spec 193 — the buyer's own lines: no visibility category narrows them.
+        { lineCheck: { kind: 'buyer' } },
+      );
       return { data: result };
     },
   );
@@ -1506,8 +1511,8 @@ export async function registerOrderRoutes(
           // customer the e-mail invites back will find it.
           salesChannelId: order.salesChannelId,
         },
-        // Spec 193 (FR-039) — the operator's lines are checked; the buyer's route passes no one.
-        { notifyCustomer: true, operatorAdminUserId: operatorAdminUserIdOf(request) },
+        // Spec 193 (FR-039) — the operator's lines are checked against their visibility category.
+        { notifyCustomer: true, lineCheck: { kind: 'admin', adminUserId: operatorAdminUserIdOf(request) } },
       );
       return { data: { cartId: result.cartId, unavailableItems: result.unavailableItems } };
     },
@@ -1525,7 +1530,7 @@ export async function registerOrderRoutes(
       const result = await deps.orderCloneToQuoteService.clone(
         request.params.id,
         { customerAccountId: order.placedByCustomerAccountId, organizationId: order.organizationId },
-        { actor: 'operator', operatorAdminUserId: operatorAdminUserIdOf(request) },
+        { actor: 'operator', lineCheck: { kind: 'admin', adminUserId: operatorAdminUserIdOf(request) } },
       );
       return { data: result };
     },
@@ -1554,6 +1559,8 @@ export async function registerOrderRoutes(
         request.params.id,
         { customerAccountId: ctx.customerAccountId, organizationId: ctx.organizationId },
         {
+          // Spec 193 — the buyer's own lines: no visibility category narrows them.
+          lineCheck: { kind: 'buyer' },
           language: await request.responseLanguage(),
           ...(languageTag ? { languageTag } : {}),
           salesChannelId: getResolvedChannel(request).id,

@@ -11,7 +11,7 @@ import { ModuleDisabledError } from '@endora-commerce/platform/kernel';
 import { Order } from '../entities/order.entity.js';
 import { OrderAccessService, type OrderScopeContext } from './order-access-service.js';
 import { loadArrangedOrderLines } from './order-line-order.js';
-import { assertOrderLinesInCategory, operatorLineCheck, orderLineRefs, type OrderLineVisibility } from './admin-product-visibility.js';
+import { assertOrderLinesFor, orderLineRefs, type OrderLineCheck, type OrderLineVisibility } from './admin-product-visibility.js';
 
 /**
  * Feature 155 (FR-012, FR-030; `contracts/quote-requests-api.md` §3) — who is
@@ -23,12 +23,12 @@ import { assertOrderLinesInCategory, operatorLineCheck, orderLineRefs, type Orde
 export interface CloneOptions {
   actor?: 'operator';
   /**
-   * Spec 193 (FR-039) — the administrator cloning, set by the admin route only, with `actor`.
-   * The order's lines are then checked against their visibility category before the request is
-   * created. Never set for the buyer; `actor: 'operator'` without it is refused (security review
-   * 3a), never an unchecked clone.
+   * Spec 193 (FR-039, review 3a) — whom the order's lines are checked against a visibility
+   * category for, before the request is created: the administrator the admin route names, or
+   * `{ kind: 'buyer' }` for the buyer's clone. Required; `actor` decides the minimums only, and
+   * `actor: 'operator'` with the buyer's line check is refused.
    */
-  operatorAdminUserId?: string;
+  lineCheck: OrderLineCheck;
   /**
    * Feature 163 — the buyer's request: the language a refusal names a product in,
    * its language tag and its channel, which the lines are judged at
@@ -66,7 +66,7 @@ export class OrderCloneToQuoteService {
   async clone(
     orderId: string,
     ctx: OrderScopeContext,
-    options: CloneOptions = {},
+    options: CloneOptions,
   ): Promise<{ quoteRequestId: string }> {
     const rfq = this.getRfqService();
     if (!rfq) {
@@ -100,10 +100,10 @@ export class OrderCloneToQuoteService {
     // Spec 193 (FR-039, C1; research R-23 decision 3) — refused for a line outside the operator's
     // visibility category, `items.<i>` by this display order, before the request is created. This
     // path does not reach `quote_request.create_on_behalf`, which checks its own lines.
-    if (options.actor === 'operator' || options.operatorAdminUserId !== undefined) {
-      const operator = operatorLineCheck(options.operatorAdminUserId, 'clone to a quote request');
-      await assertOrderLinesInCategory(this.productVisibility, operator, orderLineRefs(items));
+    if (options.actor === 'operator' && options.lineCheck.kind === 'buyer') {
+      throw new Error("orders: an operator's clone to a quote request named the buyer's line check instead of its administrator, so its lines cannot be checked.");
     }
+    await assertOrderLinesFor(this.productVisibility, options.lineCheck, orderLineRefs(items));
 
     const input: CreateQuoteRequest = {
       items: items.map((it) => ({
