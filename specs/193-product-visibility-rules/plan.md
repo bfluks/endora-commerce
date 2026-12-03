@@ -24,7 +24,7 @@ spec.md *Session 2026-12-02*): § *Phases 9a / 9b — design*, research R-23 (li
 (sales-team allowance). Upstream drift at that date: § *Sequencing and spec 192*.
 
 **Block 9a-3 added (2026-12-03)** on `feat/193-product-visibility-rules` at `920f022807` (9a-1 built)
-for the owner decisions D1 – D10 and P1 – P4 (spec.md *Session 2026-12-03*; FR-095 – FR-103, SC-010,
+for the owner decisions D1 – D5, D7 – D10 and P1 – P4 (spec.md *Session 2026-12-03*; FR-095 – FR-103, SC-010,
 User Story 5): § *Block 9a-3 — design*, research R-25, contracts/admin-api.md §4, ports.md §7,
 threat-model.md TM-17 – TM-19.
 
@@ -431,9 +431,9 @@ The tasks were written to these answers, so no task changes.
 | FR-095 customer context on `quoteRequestCommandPort` | `quote_requests/backend/services/command-port-operator.ts`, called **first** in every method of `quote-request-command-port.ts` (before the body parse and the `source` check) | before anything is read or written; whatever the state of `product_visibility_rules` (P3) | `403 FORBIDDEN`, no `details`, platform sentence |
 | FR-095 impersonating administrator on the port | same: `actorAdminUserId` is `impersonation.realAdminUserId` (`platform/src/commands/actor.ts:28-34`) | — | judged as that real administrator (`422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` as on the admin route) |
 | FR-096 API key / worker / system on the port | same: the named `{ kind: 'system' }` | — | no check (unchanged) |
-| FR-098 API key create | first statement of `ApiKeyService.create` (`api_keys/backend/services/api-key-service.ts:91`) | after `requireAdmin('integrations:manage')` and the body schema; before the scope ceiling and the binding lookups | `403 FORBIDDEN`, `details = { reason, code: 'product_visibility_restricted_api_key_create' }` |
-| FR-099 impersonation, organisations route | `ImpersonationService.start` (`admin_users/backend/services/impersonation-service.ts:58`), after the caller's own checks (`:76-82`) | after `requireAdmin('customers:impersonate')`; before `findInOrganization` / `findById`, audit, reason row, session | `403 FORBIDDEN`, `details = { reason, code: 'product_visibility_restricted_impersonation_start' }` |
-| FR-099 impersonation, customers route | new pre-handler on `POST /api/v1/admin/customers/:id/impersonate` (`customers/backend/routes.admin.ts:460`): `[requireAdmin, refuseRestrictedImpersonationStart, requireCustomerId, requireCustomerExists]`, calling `impersonationPort.assertMayStart` | before the id shape check and the existence lookup, so unknown, malformed, deleted and existing ids answer alike (P2) | same as above (one raise site in `admin_users`) |
+| FR-098 API key create | first statement of `ApiKeyService.create` (`api_keys/backend/services/api-key-service.ts:86`) | after `requireAdmin('integrations:manage')` and the body schema; before the scope ceiling and the binding lookups | `403 FORBIDDEN`, `details = { reason, code: 'product_visibility_restricted_api_key_create' }` |
+| FR-099 impersonation, organisations route | `ImpersonationService.start` (`admin_users/backend/services/impersonation-service.ts:58`), after the caller's own checks (`:76-81`) | after `requireAdmin('customers:impersonate')`; before `findInOrganization` / `findById`, audit, reason row, session | `403 FORBIDDEN`, `details = { reason, code: 'product_visibility_restricted_impersonation_start' }` |
+| FR-099 impersonation, customers route | new pre-handler on `POST /api/v1/admin/customers/:id/impersonate` (`customers/backend/routes.admin.ts:461`): `[requireAdmin, refuseRestrictedImpersonationStart, requireCustomerId, requireCustomerExists]`, calling `impersonationPort.assertMayStart` | before the id shape check and the existence lookup, so unknown, malformed, deleted and existing ids answer alike (P2) | same as above (one raise site in `admin_users`) |
 
 - **Restricted** means `narrowsAdminProducts(scope)`: `restricted` or `no_category` (R-25 decision 2),
   read through `createDegradingAdminProductVisibility` with the presence probe. Absent / off ⇒
@@ -445,12 +445,16 @@ The tasks were written to these answers, so no task changes.
   texts are P1's verbatim. *Spelling to be confirmed by the product owner.*
 - **Not revoked, not ended** (D7, D8): nothing touches existing keys or running sessions. The
   residual window is the impersonation session's lifetime: `auth` `SESSION_TTL_SECONDS` = **30
-  days**, fixed at creation (R-25 decision 8).
+  days**, fixed at creation; a role change does not end it (R-25 decision 8).
+- **Logged, not audited**: each refusal writes one `warn` log line (no category, no target id); no
+  audit entry, as for the routes' other refusals (R-25 decision 4).
 
 ### Admin UI (FR-102) and the overview (FR-103)
 
 - `GET /api/v1/admin/me` gains `productVisibilityRestricted?: true` (present only for a restricted
-  caller while the module is present); `useAuth()` exposes it as a boolean (R-25 decision 6).
+  caller while the module is present); `useAuth()` exposes it as a boolean (R-25 decision 6). A
+  failure of that one read is logged and the field omitted, so sign-in never depends on the optional
+  module; the refusals themselves never catch.
 - **Disabled actions**: "Create API key" on `ApiKeysPage.tsx` (and the submit on
   `ApiKeyCreatePage.tsx` when opened by URL), and "Log in as customer" (`detail.action.impersonate`)
   on `CustomerDetail.tsx`. Each is focusable with `aria-disabled="true"`, does nothing when
@@ -474,16 +478,21 @@ The tasks were written to these answers, so no task changes.
 | Integration | `BT/integration/quote_requests/command-port-callers.test.ts` (new: US5-7, US5-8, US5-9 port half); `BT/integration/api_keys/product-visibility-refusal.test.ts` (new: US5-1, 2, 4, 5, 6); `BT/integration/admin_users/impersonation-product-visibility.test.ts` (new: US5-3, 4, 5, 13, both routes, P2); `BT/integration/orders/restricted-bypass-regressions.test.ts` (new: US5-9 intake half, US5-10) |
 | Component | `admin/test/modules/api_keys/ApiKeysPage.product-visibility.test.tsx`, `admin/test/modules/customers/CustomerDetail.product-visibility.test.tsx`, a case in `admin/test/modules/product_visibility_rules/ConfigurationPage.test.tsx`, an `useAuth` case under `admin/test/kit/` |
 
-### Open for the product owner (none blocks 9a-3a)
+### Open for the product owner
 
-1. **Token spelling** (R-25 decision 5): FR-100's sub-keys `product_visibility_restricted.api_key_create`
+Block 9a-3 does not start before `product-owner` runs analyze on it (the spec's header requires a
+re-analysis before FR-095 – FR-101 are built). Items 1 and 2 are open product calls:
+
+1. `[NEEDS CLARIFICATION]` **Token spelling** (R-25 decision 5): FR-100's sub-keys `product_visibility_restricted.api_key_create`
    / `.impersonation_start` go on the wire as `details.code`
    `product_visibility_restricted_api_key_create` / `…_impersonation_start` beside
    `details.reason = 'product_visibility_restricted'`; a token may not contain a dot. Confirm, or ask
-   for the envelope change (rejected alternative (b)). Needed before T123 / T125 freeze the bundle keys.
-2. **Organisation screens** (FR-102, US5-11): no "Log in as customer" action exists on any organisation
-   screen at `920f022807`; only the customer detail has one. Confirm FR-102's organisation half is
-   void, or name the screen. Needed before T129.
+   for the envelope change (rejected alternative (b)). FR-100's wording is the owner's, so the product
+   owner amends it either way. **Gates T122 – T125 and T129 – T130** (they assert the exact `details`
+   and bundle keys).
+2. `[NEEDS CLARIFICATION]` **Organisation screens** (FR-102, US5-11): no "Log in as customer" action
+   exists on any organisation screen at `920f022807`; only the customer detail has one. Confirm
+   FR-102's organisation half is void, or name the screen. **Gates T129.**
 3. **D8 window figure** (R-25 decision 8): the residual window is up to **30 days** (session lifetime,
    not renewed). The owner accepted D8 without this number; confirm it stands, or ask for a separate
    change (for example ending an administrator's impersonations when their role mapping changes). The

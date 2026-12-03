@@ -1379,7 +1379,7 @@ and catalog is already its consumer.
 **Off / detached**: no channel is governed, `excludedOnlyByRule` answers `false`, and every path is
 today's (FR-073, FR-058).
 
-## R-25 Who the line checks apply to, and the two ways around them (FR-095 – FR-103; owner decisions 2026-12-03 D1 – D10, P1 – P4)
+## R-25 Who the line checks apply to, and the two ways around them (FR-095 – FR-103; owner decisions 2026-12-03 D1 – D5, D7 – D10, P1 – P4)
 
 Measured on `feat/193-product-visibility-rules` at `920f022807` (block 9a-1 built). Paths as above;
 `CON/` is `packages/contracts/src/`, `BT/` is `backend/test/`.
@@ -1455,25 +1455,25 @@ asks `admin_users`** (FR-098 – FR-100; Dependencies *API keys and impersonatio
 
 **Decision 4: where each refusal sits — after the route's permission, before any target lookup** (P2).
 - **API key** (FR-098): the first statement of `ApiKeyService.create`
-  (`api_keys/backend/services/api-key-service.ts:91`), before the scope ceiling
-  (`API_KEY_SCOPE_NOT_HELD`, `:103`) and before `#validateCreate`, which reads the binding's
+  (`api_keys/backend/services/api-key-service.ts:86`), before the scope ceiling
+  (`API_KEY_SCOPE_NOT_HELD`, `:99`) and before `#validateCreate`, which reads the binding's
   organisation and customer account. The route's own steps before it are `requireAdmin('integrations:manage')`
-  and the body schema (`routes.ts:54-58`), neither of which looks anything up. A restricted
+  and the body schema (`routes.ts:56-59`), neither of which looks anything up. A restricted
   administrator therefore gets the same answer whatever the scopes and binding they send.
   `create`'s `createdByAdminUserId` becomes **required** (`string`): its only caller is the route,
   which always has it, and a key minted with no named issuer could not be judged (security review 3a:
   never infer the system from a missing id). No system issuer exists in the tree; none is added
   (YAGNI). This is a composer-facing change (upgrade note).
 - **Impersonation, organisations route** (`POST /api/v1/admin/organizations/:id/impersonate`,
-  `admin_users/backend/routes.impersonation.ts:70`): `requireAdmin('customers:impersonate')`, the body
+  `admin_users/backend/routes.impersonation.ts:71`): `requireAdmin('customers:impersonate')`, the body
   schema, then `ImpersonationService.start` (`services/impersonation-service.ts:58`). In `start`, the
   refusal comes after the caller's own checks (`isUuidShape(adminUserId)`, the administrator row,
   `:76-82` — about the caller, not the target) and **before** `findInOrganization` / `findById`
   (`:89-95`), the audit, the reason row and the session.
 - **Impersonation, customers route** (`POST /api/v1/admin/customers/:id/impersonate`,
-  `customers/backend/routes.admin.ts:460`): its guard chain `forCustomerSubResource` runs
+  `customers/backend/routes.admin.ts:461`): its guard chain `forCustomerSubResource` runs
   `requireCustomerId` (shape → 404) and `requireCustomerExists` (lookup → 404) **before** the handler
-  reaches `start` (`routes.admin.ts:258-285`). A refusal only in `start` would answer 404 for an
+  reaches `start` (`routes.admin.ts:258-284`). A refusal only in `start` would answer 404 for an
   unknown customer and 403 for a known one — the oracle P2 forbids. So this route's chain becomes
   `[requireAdmin('customers:impersonate'), refuseRestrictedImpersonationStart, requireCustomerId,
   requireCustomerExists]`, where the new pre-handler calls `impersonationPort.assertMayStart` for the
@@ -1481,6 +1481,11 @@ asks `admin_users`** (FR-098 – FR-100; Dependencies *API keys and impersonatio
   the only check for the organisations route and any other caller of the port).
 - The administrator's own session is untouched by a refusal: no cookie is set, no shadow cookie,
   no session row (FR-099).
+- **Refusals are logged, not audited.** Each refusal writes one structured `warn` log line (request
+  id, administrator id, the action, the reason; no category, no target id) through the module's logger,
+  so an operator can find repeated attempts. *Rejected*: an audit entry — the audit log records
+  Command Bus writes and a refusal writes nothing; neither route audits its other refusals today
+  (`API_KEY_SCOPE_NOT_HELD`, binding validation, `CUSTOMER_NOT_FOUND`).
 - *Rejected*: (a) only in `start` — breaks P2 on the customers route, as above; (b) only in the two
   routes — a third entry (an overlay calling `impersonationPort.start`) would be unchecked; (c) before
   `requireAdmin` — a caller without the permission must keep getting today's permission refusal, and
@@ -1534,10 +1539,17 @@ token, in `_i18n`'s bundle** (FR-100, P1).
   `productVisibilityRestricted: boolean` from it. `ApiKeysPage.tsx`, `ApiKeyCreatePage.tsx`
   (`api_keys/src/admin/pages/`) and `CustomerDetail.tsx` (`customers/src/admin/pages/`) read it —
   no module UI calls another module's API.
-- An unreadable scope while the module is present is **not** caught: `/me` answers 5xx. The route's
-  own comment rules the same for `adminRolePort` ("no `.catch` … fail-open", `routes.admin.ts:112-118`),
-  `check:port-catches` forbids a catch around a port call, and an administrator whose scope cannot be
-  read gets 5xx on every catalog read anyway.
+- **An unreadable scope while the module is present does not break sign-in.** `/me` catches a failure
+  of this one read, logs it in full (the error object, the administrator id, the request id) and omits
+  the field; a `ModuleDisabledError` is re-thrown, which is the form `check:port-catches` accepts
+  ("names `ModuleDisabledError` itself"). This fails open **only for a courtesy flag**: the refusals
+  themselves (FR-098, FR-099) never catch, so an administrator whose scope cannot be read gets 5xx on
+  create and start, never a key or a session. The route already rules that a convenience is never a
+  sign-in dependency (its preferences read, `routes.admin.ts:122-136`); `adminRolePort` is uncaught
+  there because `admin_roles` is a hard dependency, which `product_visibility_rules` is not.
+  *Rejected*: no catch — every administrator's sign-in, including the operator who would switch the
+  module off on **Platform → Modules**, would depend on an optional, off-by-default module; recovery
+  would need the deployment-owned platform-availability CLI.
 - `/me` is read at sign-in and on `refresh()`. A mapping change after that leaves a stale screen; the
   server still refuses (the disabled state is a courtesy, FR-102), and the two screens show the
   refusal's translated sentence when a `403` carries `details.reason = 'product_visibility_restricted'`
@@ -1585,10 +1597,21 @@ session); `auth`'s `SessionService.createSession` sets `expiresAt = now + SESSIO
 (`auth/backend/services/session-service.ts:14`, `:51`: **30 days**), fixed at creation and never
 renewed by activity (`touchLastSeen` stamps `lastSeenAt` only). Nothing impersonation-specific caps
 it; an administrator's sign-out ends only their admin session (`admin_users/backend/routes.public.ts:95`).
-A running impersonation ends early when: the administrator ends it (`POST /api/v1/admin/impersonation/end`);
-their password is changed or their account withdrawn (`destroyAllForAdmin` from
-`admin_users/backend/services/admin-user-service.ts:359`, which revokes the impersonations they
-started); their second factor is enforced or withdrawn (`mfa` `factor-withdrawal.ts:46`,
-`mfa-admin-enforcement.service.ts:52`); or the customer's sessions are revoked. **So the accepted window
-is up to 30 days**, and the documented operator remedy is to change that administrator's password or
-withdraw the account. *For the owner*: D8 was accepted without this figure.
+A running impersonation ends early when:
+- the administrator ends it (`POST /api/v1/admin/impersonation/end`);
+- `admin_users` withdraws the administrator's credentials — `#withdrawCredentials`
+  (`admin_users/backend/services/admin-user-service.ts:359`) calls `destroyAllForAdmin`, which revokes
+  their own sessions **and the impersonations they started** (`auth/.../session-service.ts:166-176`).
+  Its callers: `update` with `status: 'inactive'` (`:524`), a password change through `updateSelf`
+  (`:640`), `resetPassword` (`:695`), `restoreFromCli` (`:731`) and `softDelete` (`:749`). **A role
+  change does not call it**, so mapping the role to a category leaves the session running;
+- `mfa` enforces or withdraws the administrator's second factor (`factor-withdrawal.ts:46`,
+  `mfa-admin-enforcement.service.ts:52`);
+- the customer's sessions are revoked: `destroyAllForCustomer` removes every session whose
+  `customerAccountId` is the customer's (`session-service.ts:131-148`), impersonations included — on a
+  customer block or delete (`customer_accounts/backend/commands/customer-account-lifecycle.commands.ts:80`,
+  `:119`, `:174`) or a customer credential withdrawal (`customer_accounts/backend/services/credential-withdrawal.ts:53`).
+
+**So the accepted window is up to 30 days.** The documented operator remedy is to deactivate that
+administrator or reset their password, which ends the impersonations they started. *For the owner*:
+D8 was accepted without this figure.

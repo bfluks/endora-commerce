@@ -168,7 +168,7 @@ the audience still apply to an allowed line (9b-C1).
 
 | Field | Type | When |
 | --- | --- | --- |
-| `data.productVisibilityRestricted` | `true` (optional) | present only when the caller's role is mapped to a category or fail-closed and `product_visibility_rules` is present; absent otherwise (the answer is then byte-identical to today's) |
+| `data.productVisibilityRestricted` | `true` (optional) | present only when the caller's role is mapped to a category or fail-closed and `product_visibility_rules` is present; absent otherwise (the answer is then byte-identical to today's). A failure to read it is logged and the field omitted: sign-in never fails on it |
 
 **`GET /api/v1/admin/product-visibility/overview`** (FR-103) — `roles[].warnings[]` takes two more
 values beside `audit_logs_read`: `integrations_manage` (the role holds `integrations:manage`) and

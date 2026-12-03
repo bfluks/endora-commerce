@@ -38,7 +38,7 @@ Abbreviations: `PVR/` = `packages/modules/product_visibility_rules/src/`, `CAT/`
   OQ-D A, OQ-E A, OQ-F A, OQ-G 1, OQ-H signed off, I-2 A, I-3 A, I-4 A, plus Q1 A (first
   channel status write after admission exempt), Q2 A (rule keeps the previous price
   evaluation during a designation rebuild), Q3 (admin reorder / clone-to-quote and checkout of a
-  converted quote also accept rule-excluded products), H2 A (only the channel-row status counts). No task of Phases 1 – 10 is pending an owner answer; block 9a-3 has three product-owner confirmations open (plan.md § *Open for the product owner*), none blocking T118 – T122. Phase 11's owner questions are answered
+  converted quote also accept rule-excluded products), H2 A (only the channel-row status counts). No task of Phases 1 – 10 is pending an owner answer; block 9a-3 has product-owner confirmations open (plan.md § *Open for the product owner*, marked `[NEEDS CLARIFICATION]`): the token spelling gates T122 – T125 and T129 – T130, the organisation screens gate T129; T118 – T121 can start. Phase 11's owner questions are answered
   (2026-11-30, spec.md *Session 2026-11-30*): Q-S1 accepted (FR-061 sentence), Q-S2 **yes** (queue
   every per-product index update — T108 – T111 keep the `product.*`, category and `reindexProducts`
   rows), Q-S3 accepted, Q-S4 accepted and documented in T115. Spec 192 merged to `master` on
@@ -1104,10 +1104,14 @@ text fit.
 - US1-14 (screen half: no marker on order create) and the refusal as the operator sees it (T087a).
 - Q3 (hide once priced) as built (T086, T087).
 
-## Phase 9a-3 — restricted-role refusals (FR-095 – FR-103, US5, SC-010; owner decisions 2026-12-03 D1 – D10, P1 – P4)
+## Phase 9a-3 — restricted-role refusals (FR-095 – FR-103, US5, SC-010; owner decisions 2026-12-03 D1 – D5, D7 – D10, P1 – P4)
 
 **Design**: plan.md § *Block 9a-3 — design*, research R-25, contracts/admin-api.md §4, ports.md §7,
 events-and-errors.md §2, threat-model.md TM-17 – TM-19. Measured at `920f022807` (9a-1 built).
+**Analyze gate**: the spec (header, 2026-12-03) requires FR-095 – FR-101 to be re-analysed before
+they are built. No task of this phase starts before `product-owner` runs `speckit.analyze` clean on
+this plan and these tasks, and answers the `[NEEDS CLARIFICATION]` items of plan.md § *Open for the
+product owner* (the token spelling also needs FR-100's wording amended by the product owner).
 **Sequencing**: after 9a-1 (met). Runs as stream D in its own checkout, in parallel with 9a-2
 (stream C) — code files disjoint (plan.md § *Parallel builders*); the generated artefacts and the
 release / docs files are serialised (T132 – T134 vs T087b). Before starting: `git log` the files below
@@ -1190,8 +1194,9 @@ against `origin/master` for drift, as the Phase 9a gate note did.
   - Then T123.
 - [ ] T123 Implement T122 (`api_keys`, `_i18n`).
   - `ApiKeyService` constructor gains a required `issuerRestriction: { isRestricted(adminUserId):
-    Promise<boolean> }`; `create`'s `createdByAdminUserId` becomes required `string`; the refusal is
-    `create`'s first statement, `details.code` written as a literal.
+    Promise<boolean> }`; `create`'s `createdByAdminUserId` becomes required `string` (the route is its
+    only caller in the tree); the refusal is `create`'s first statement, `details.code` written as a
+    literal, with one `warn` log line (request id, administrator id, action; no category).
   - Wiring: `api_keys/backend/index.ts` (beside `listAdminPermissions`, `:81`) builds it from
     `createDegradingAdminProductVisibility({ isPresent: () => effectiveState.isPresent('product_visibility_rules'),
     port: () => lazyPort(ctx, 'adminProductVisibilityPort') })` + `isRestrictedAdmin`;
@@ -1223,8 +1228,9 @@ against `origin/master` for drift, as the Phase 9a gate note did.
   - Then T125.
 - [ ] T125 Implement T124 (`admin_users`, `customers`, `_i18n`).
   - `ImpersonationService` gains the restriction reader and `assertMayStart(adminUserId)`; `start`
-    calls it after `:76-82`, before `:89`. `createImpersonationPort` (`admin-user-ports.ts:166`) exposes
-    `assertMayStart`. Wiring in `admin_users/backend/index.ts` / `plugin.ts:146` as in T123; the
+    calls it after `:76-81`, before `:89`. `createImpersonationPort` (`admin-user-ports.ts:166`) exposes
+    `assertMayStart`; one `warn` log line per refusal, as T123. Wiring in
+    `admin_users/backend/index.ts` / `plugin.ts:146` as in T123; the
     `degrades-without` entry in `admin_users/manifest.ts` `nonBindingDependencies`.
   - `customers/backend/routes.admin.ts`: the impersonate route's pre-handlers become
     `[requireAdmin('customers:impersonate'), refuseRestrictedImpersonationStart, requireCustomerId,
@@ -1239,8 +1245,10 @@ against `origin/master` for drift, as the Phase 9a gate note did.
     `data.productVisibilityRestricted === true` for a domestic and for a fail-closed role; absent for
     the platform administrator, an unrestricted role, and with the module off or absent; the rest of
     the answer is identical with and without the module.
-  - Then `admin_users/backend/routes.admin.ts:106` sets it from the T125 reader (no `catch`, R-25
-    decision 6); regenerate the OpenAPI baseline.
+  - **Also fails today**: with the module present and the scope read throwing, `/me` still answers
+    `200` without the field and the error is logged in full; a `ModuleDisabledError` is not swallowed.
+  - Then `admin_users/backend/routes.admin.ts:106` sets it from the T125 reader, catching only that
+    read's failure (R-25 decision 6); regenerate the OpenAPI baseline.
   - *Acceptance*: the contract test and the OpenAPI baseline test pass.
 - [ ] T127 [P] **Regression pins for the paths that stay unchecked** (FR-096, FR-097, US5-9, US5-10),
   `BT/integration/orders/restricted-bypass-regressions.test.ts` (new). **All cases pass today**; they
@@ -1261,7 +1269,7 @@ against `origin/master` for drift, as the Phase 9a gate note did.
 - `pnpm --filter @endora-commerce/mod-admin-users exec vitest run src/backend/services/impersonation-service.test.ts src/backend/services/impersonation-service.product-visibility.test.ts`
 - `pnpm --filter backend exec vitest run test/integration/quote_requests/command-port-callers.test.ts test/integration/quote_requests/visibility-lines.test.ts test/integration/api_keys/product-visibility-refusal.test.ts test/integration/admin_users/impersonation-product-visibility.test.ts test/integration/admin_users/impersonation-reason-store.test.ts test/integration/orders/restricted-bypass-regressions.test.ts test/contract/admin_users/admin-me-product-visibility.contract.test.ts`
 - OpenAPI baseline contract test; `_i18n` `registered-bundles-shape` unit test
-- `pnpm --filter backend run check:error-translations && pnpm --filter backend run check:port-dependencies && pnpm --filter backend run check:port-catches`
+- `pnpm --filter backend run check:error-translations && pnpm --filter backend run check:port-dependencies && pnpm --filter backend run check:port-catches && pnpm --filter backend run check:port-shape`
 - `pnpm -r run typecheck`
 
 ### ✅ Review checkpoint 3d-1 — refusals backend
@@ -1272,7 +1280,8 @@ author's.
   carries only `reason` and `code`, and neither the message nor any header hints at a category or at
   mapped versus fail-closed; the customer refusal precedes the parse and touches no dependency; an
   impersonation is judged as the real administrator; the scope read is never caught; the two
-  `degrades-without` edges and the absent / off paths; TM-17 – TM-19.
+  `degrades-without` edges and the absent / off paths; the one deliberate catch on `/me` (a courtesy
+  flag only, logged, `ModuleDisabledError` re-thrown); TM-17 – TM-19.
 - **QA**: the cases marked "fails today" were seen failing before the change (in the PR or the
   builder's log); the regression pins are green before and after.
 - `product-owner` accepts FR-095 – FR-101 (server), US5-1 – US5-10, US5-13 and the wire spelling of
@@ -1349,9 +1358,12 @@ legibility on the overview, and confirmation that no organisation screen offers 
     and clone unchecked) and cannot start an impersonation while restricted; the customer refusal on
     `quoteRequestCommandPort`; the two refusals with their sentences and `details`.
   - The D8 window: an impersonation running when the role becomes restricted continues until it is
-    ended or expires — at most **30 days** after it started — and how to end it sooner (the
-    administrator ends it; changing that administrator's password or withdrawing the account revokes
-    the impersonations they started). Keys created earlier keep working (D7).
+    ended or expires — at most **30 days** after it started; changing the role does not end it — and
+    how to end it sooner: the administrator ends it, or an operator deactivates that administrator or
+    resets their password, which revokes the impersonations they started. Keys created earlier keep
+    working (D7).
+  - Document only what FR-088, FR-096, FR-097 and FR-101 list; nothing beyond them about
+    impersonation.
   - The disabled actions and the two new overview warnings.
   - *Not in this release*: rewrite to what is still pending — the 9a-2 marker and the 9b sales-team
     allowance — or only 9b if T087b has merged (plan.md § *Parallel builders*). The line checks are

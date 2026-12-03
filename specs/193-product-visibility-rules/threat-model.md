@@ -5,7 +5,7 @@ Reviewed: plan stage, `plan.md`, `research.md`, `data-model.md`, `contracts/*`, 
 This document extends the ten "Threat-model items" at the end of `tasks.md`; each finding names
 the task to add or amend. Hardening requirements only; no attack procedures.
 
-**Amended 2026-12-03** at `920f022807` (block 9a-1 built) for the owner decisions D1 – D10: actors,
+**Amended 2026-12-03** at `920f022807` (block 9a-1 built) for the owner decisions D1 – D5, D7 – D10: actors,
 TM-15 (one more accepted oracle), TM-17 – TM-19 and the §3 mapping.
 
 Severity: **block** = the plan cannot meet its own stated guarantee (FR-031/033/036, SC-003,
@@ -316,15 +316,18 @@ dependency added.
     customer-id shape and existence pre-handlers, so an unknown, malformed, deleted and existing
     customer answer identically (P2); the organisations route reaches `start` with no lookup first;
   - one raise site (`admin_users`); the administrator's own session and cookies are untouched by a
-    refusal;
+    refusal; each refusal is logged (`warn`, no category, no target id), not audited;
   - the Admin UI disables "Log in as customer" (courtesy only) and the overview warns per role holding
     `customers:impersonate` while restricted.
 - **Residual window (accepted, D8)**: a session started while the role was unrestricted keeps acting
   as the customer on the buyer routes until it is ended or expires. Its lifetime is `auth`'s
   `SESSION_TTL_SECONDS` = **30 days** from the start, fixed, not renewed by activity
-  (`auth/backend/services/session-service.ts:14`, `:51`). It ends sooner when the administrator ends it,
-  when that administrator's password is changed or the account withdrawn (`destroyAllForAdmin`), or
-  when a second factor is enforced or withdrawn. Documented for operators with that remedy (T132).
+  (`auth/backend/services/session-service.ts:14`, `:51`). It ends sooner when the administrator ends it;
+  when that administrator is deactivated, deleted, or has their password changed or reset
+  (`destroyAllForAdmin` revokes the impersonations they started) — **a role change does not end
+  it**; when a second factor is enforced or withdrawn; or when the customer is blocked or deleted.
+  Documented for operators with the remedy "deactivate the administrator or reset their password"
+  (T132; research R-25 decision 8).
 
 ### TM-19 [block] A customer context on the in-process quote port escalates to the system scope
 
