@@ -5,9 +5,9 @@
 **Status**: Draft — owner decisions of 2026-11-24 recorded under *Owner decisions*; all
 clarifications answered under *Clarifications* (OQ-9 left to the architect); clarify exhausted;
 plan and tasks done; analyze clean (round 3, 2026-11-25; Phase 11 re-analysed 2026-11-30; Phases 9a / 9b re-analysed in round 5, 2026-12-02, with the owner answers Q1 – Q4 and 9b-C1 – C3); build waits for owner go. **Reopened 2026-12-03**:
-the owner decisions D1 – D10 (*Session 2026-12-03*) add FR-095 – FR-103, SC-010 and User Story 5
-and amend FR-037, FR-039, FR-041, FR-086 and FR-088; clarify for them is exhausted; plan, tasks and the threat model must take them up
-and be re-analysed before FR-095 – FR-101 are built
+the owner decisions D1 – D15 (*Session 2026-12-03*) add FR-095 – FR-103, SC-010 and User Story 5
+and amend FR-037, FR-039, FR-041, FR-086 and FR-088; clarify for them is exhausted; plan, tasks and the threat model took them up as block 9a-3
+(research R-25) and analyze round 6 (2026-12-03) is clean
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
 website rule), with the owner decisions of 2026-11-24.
 **Depends on**: `specs/192-quote-request-draft-share/` (issue #1901) for the quote-request and
@@ -269,7 +269,7 @@ recorded here in generic terms.
   change's lines leave hidden products out; price-book row writes accepted, row reads covered by the
   grid narrowing; products export and import through `import_export` refused (`403`) for a
   restricted user; audit log and admin notifications accepted (the configuration overview warns
-  when a mapped role holds `audit_logs:read`); product feeds, CMS, blog, CRM and tasks accepted.
+  when a mapped role holds `audit_log:read`); product feeds, CMS, blog, CRM and tasks accepted.
   → FR-038, FR-083 – FR-088.
 - **I-2** — Explicit "unrestricted" mapping → **A**: a role can be mapped to **unrestricted** as well
   as to a category; such a role sees everything an unrestricted user sees, including products with
@@ -333,7 +333,7 @@ recorded here in generic terms.
   - bulk-operation list, detail, undo and execution rules (FR-033);
   - the not-cacheable header on the admin product list in every state (FR-036);
   - rules only narrow, never resurface inactive, archived or deleted products (FR-079);
-  - a single overview permission warning, for `audit_logs:read` (FR-086);
+  - a single overview permission warning, for `audit_log:read` (FR-086);
   - every item formerly listed as a product-owner proposal under *Assumptions*.
 - **Client analyze N8** — Does a channel status going from inactive to inherited count as "moving to
   active" (FR-092)? → product-owner clarification, consistent with N1 (no stored value is not
@@ -468,12 +468,41 @@ product on an order or a quote without passing a check. The ids D1 – D6 are di
   of a session started before the change, the administrator can act as that customer on the buyer
   routes, which have no administrator check (FR-097). → FR-100, *Edge Cases*.
 - **D9** — Should the Admin UI offer the refused actions to a restricted administrator? → **No:
-  "Create API key" and every "Log in as customer" entry (organisation and customer screens) are
-  disabled for a restricted or fail-closed administrator, with a tooltip saying why.** With the
+  "Create API key" and every "Log in as customer" entry (the customer screen; see D12 — no
+  organisation screen has one) are disabled for a restricted or fail-closed administrator, with a tooltip saying why.** With the
   module absent or off they behave as today. → FR-102.
 - **D10** — Should the configuration overview warn about these permissions? → **Yes**: a warning,
-  as for `audit_logs:read` (FR-086), when a role mapped to a category or fail-closed holds
+  as for `audit_log:read` (FR-086), when a role mapped to a category or fail-closed holds
   `integrations:manage` or `customers:impersonate`. → FR-086, FR-103.
+- **D11** (owner, after the plan of block 9a-3, research R-25 decision 5) — The refusal's message
+  keys cannot contain a dot (the error-translation check accepts a sub-key `[a-z][a-z0-9_]*` only).
+  → **Spell them with underscores**: `product_visibility_restricted_api_key_create` and
+  `product_visibility_restricted_impersonation_start`. The answer is `403 FORBIDDEN` with
+  `details = { reason: 'product_visibility_restricted', code: <that key> }`, nothing else in
+  `details`. A spelling change only; the meaning of P1 and FR-100 is unchanged. → FR-100, FR-102,
+  US5-1, US5-3, US5-11.
+- **D12** (owner) — FR-102 names "Log in as customer" actions on the organisation screens, but no
+  organisation screen has one; the only one is on the customer detail screen, labelled "Impersonate"
+  (pl "Zaloguj jako klient"). → **FR-102 covers that customer-detail action, and any future Admin UI
+  entry that starts an impersonation.** The server refusal still covers both API routes (FR-099).
+  → FR-102, US5-11, D9.
+- **D13** (owner, research R-25 decision 8) — How long is the D8 residual window? → **Up to 30 days,
+  kept and documented.** An impersonation session lasts at most 30 days from its start (the session
+  lifetime of `auth`, not renewed by activity). Neither a role change nor the administrator signing
+  out of the Admin UI ends it. It ends sooner when the administrator ends it; when that administrator
+  is deactivated or deleted, or their password is changed or reset; when a second factor is enforced
+  or withdrawn for them; or when the customer is blocked or deleted. The documented remedy is to
+  deactivate the administrator or reset their password. → FR-100, *Edge Cases*.
+- **D14** (spelling) — The audit-log read permission is `audit_log:read` (the spec wrote
+  `audit_log:read`). → FR-086, FR-103, D10, *Assumptions*.
+- **D15** (architect deviation, accepted by the product owner) — `customers` reads no visibility
+  scope: its impersonate route asks `admin_users` (`ImpersonationPort.assertMayStart`) before it
+  checks whether the customer exists, so the answer does not depend on the customer's existence
+  (P2). One module owns the refusal. → *Dependencies and sequencing*.
+- **Product-owner clarification** (consistent with D9 and FR-060, to be confirmed at acceptance) —
+  A screen opened before the user's role was mapped may still show the actions enabled; the server
+  refuses from the next request (FR-100), and the screen then shows the same FR-100 sentence instead
+  of the generic permission message. → FR-102.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -754,14 +783,17 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
 **Acceptance Scenarios**:
 
 1. **Given** a domestic user whose role holds `integrations:manage`, **When** they create an API
-   key, **Then** the server answers `403 FORBIDDEN` with the restricted-role reason and message, no
-   key is created and no token is returned; the answer names no category.
+   key, **Then** the server answers `403 FORBIDDEN` with `details = { reason:
+   'product_visibility_restricted', code: 'product_visibility_restricted_api_key_create' }` and that
+   key's sentence, no key is created and no token is returned; the answer names no category.
 2. **Given** a user whose role is fail-closed (no category) and holds `integrations:manage`,
    **When** they create an API key, **Then** they get the same refusal.
 3. **Given** a domestic user whose role holds `customers:impersonate`, **When** they start
    impersonating a customer through `POST /api/v1/admin/organizations/:id/impersonate` or
    `POST /api/v1/admin/customers/:id/impersonate`, **Then** the server answers `403 FORBIDDEN`
-   with the restricted-role reason and message and no impersonation starts; the answer is the same
+   with `details = { reason: 'product_visibility_restricted', code:
+   'product_visibility_restricted_impersonation_start' }` and that key's sentence, and no
+   impersonation starts; the answer is the same
    whether the target exists or not (P2).
 4. **Given** an unrestricted user (the platform administrator, a role holding a self-lifting
    permission, a role mapped to unrestricted, or an unmapped role that is not fail-closed), **When**
@@ -785,17 +817,21 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
     an order through the buyer routes, **Then** the lines come only from that customer's stored
     order and no visibility-category check runs.
 11. **Given** a domestic or fail-closed user whose role holds `integrations:manage` and
-    `customers:impersonate`, **When** they open the API keys screen and the organisation and customer
-    screens, **Then** "Create API key" and each "Log in as customer" action are disabled and their
-    tooltip gives the FR-100 sentence in the interface language, naming no category; **Given** an
+    `customers:impersonate`, **When** they open the API keys screen and a customer's detail screen,
+    **Then** "Create API key" and "Impersonate" are disabled, stay reachable by keyboard, and their
+    tooltip gives the FR-100 sentence (`product_visibility_restricted_api_key_create`,
+    `product_visibility_restricted_impersonation_start`) in the interface language, naming no
+    category; **Given** an
     unrestricted user, or the feature off, **Then** the actions are enabled as today.
 12. **Given** a role mapped to a category, or fail-closed, that holds `integrations:manage` or
     `customers:impersonate`, **When** a holder of `product_visibility:read` opens the configuration
     overview, **Then** it shows a warning naming the role and the permission; **Given** an
     unrestricted role holding them, **Then** no such warning is shown.
 13. **Given** a user who started impersonating a customer while unrestricted, **When** their role is
-    mapped to a category during the session, **Then** the session continues until it expires or is
-    ended, and their next attempt to start an impersonation is refused (D8).
+    mapped to a category during the session, **Then** the session continues until it expires (at
+    most 30 days after its start) or is ended, and their next attempt to start an impersonation is
+    refused (D8, D13); **When** an operator deactivates that administrator or resets their password,
+    **Then** the session ends.
 
 ---
 
@@ -907,9 +943,13 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   product is archived (FR-042, FR-088).
 - **A role becomes restricted after the fact**: an API key the user created while unrestricted
   keeps working, with no warning (D5, D7, FR-100). An impersonation session that is running when the
-  role becomes restricted runs until it expires or is ended as today (D8): for at most its remaining
-  lifetime the administrator can still act as that customer on the buyer routes. This residual
-  window is accepted; starting a new session is refused on the next request (FR-099, FR-100).
+  role becomes restricted runs until it expires or is ended as today (D8): the administrator can
+  still act as that customer on the buyer routes for **up to 30 days** from the session's start
+  (D13). Neither the role change nor signing out of the Admin UI ends it; it ends sooner when the
+  administrator ends it, is deactivated or deleted, has their password changed or reset, has a
+  second factor enforced or withdrawn, or when the customer is blocked or deleted. The documented
+  remedy is to deactivate the administrator or reset their password. This residual window is
+  accepted; starting a new session is refused on the next request (FR-099, FR-100).
 - **Impersonating administrator on the port**: a `quoteRequestCommandPort` call made in an
   impersonation session is judged by the real administrator, not by the impersonated customer
   (FR-095); on the buyer routes the same session acts as the customer (FR-097).
@@ -1225,7 +1265,7 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   (FR-023) is refused too; with the feature off, nobody is.
 - **FR-086**: The audit log and admin notifications that name products are accepted as they are (not
   narrowed); the feature's configuration overview MUST warn when a role mapped to a category (or
-  fail-closed) holds `audit_logs:read` (OQ-H), and, since 2026-12-03, when such a role holds
+  fail-closed) holds `audit_log:read` (OQ-H), and, since 2026-12-03, when such a role holds
   `integrations:manage` or `customers:impersonate` (FR-103, D10). These are the only permission
   warnings: the threat model's further warnings for `import_export:*` and `inventory:read` are not
   needed, because the
@@ -1345,7 +1385,7 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   `POST /api/v1/admin/organizations/:id/impersonate` and
   `POST /api/v1/admin/customers/:id/impersonate`. No impersonation starts, and the user's own
   administrator session is left as it was.
-- **FR-100** (D5, D7, D8, P1, P2): The refusals of FR-098 and FR-099:
+- **FR-100** (D5, D7, D8, D11, D13, P1, P2): The refusals of FR-098 and FR-099:
   - are judged from the user's role at the time of the request; a mapping change applies on the
     next request (FR-060);
   - do not apply to unrestricted users: the platform administrator (FR-022), a role holding a
@@ -1357,9 +1397,10 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
     is the same whether the customer, organisation or binding exists (P2);
   - carry the stable reason `product_visibility_restricted` beside the code `FORBIDDEN` (decided
     2026-12-03 under D5), so that a client and an operator can tell them from a missing
-    permission. The reason is also the message key: the translated sentence is found under
-    `product_visibility_restricted.api_key_create` for FR-098 and
-    `product_visibility_restricted.impersonation_start` for FR-099, in English and Polish. The
+    permission. The answer's `details` are exactly `{ reason: 'product_visibility_restricted',
+    code: <key> }`, and the key selects the translated sentence:
+    `product_visibility_restricted_api_key_create` for FR-098 and
+    `product_visibility_restricted_impersonation_start` for FR-099, in English and Polish (D11). The
     sentence names no category, no condition and no product, and does not say whether the role is
     mapped or fail-closed. The texts (P1):
     - API key, en: "Your role has limited product visibility, so it cannot create API keys. Ask an
@@ -1372,18 +1413,27 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
       jako klient. Poproś administratora z pełną widocznością produktów."
   - do not revoke, flag or warn about API keys created earlier (D5, D7);
   - do not end an impersonation session already running when the role becomes restricted: it runs
-    until it expires or is ended as today. The residual window — at most the remaining lifetime of
-    such a session — is accepted (D8).
+    until it expires or is ended as today. The residual window is accepted (D8, D13): **at most 30
+    days** from the session's start. Neither the role change nor the administrator signing out of the
+    Admin UI ends it; deactivating the administrator or resetting their password does, and is the
+    documented remedy.
 - **FR-101** (D1, P4): The changesets of this feature stay at **minor** (0.x). The upgrade note of
   the next version (`docs/docs/upgrading-an-instance/`, English and Polish) MUST list every
-  composer-facing breaking change of D1 and, as behaviour changes, the customer refusal of FR-095
+  composer-facing breaking change — at least those of D1, and any the build of FR-095 – FR-103 adds —
+  and, as behaviour changes, the customer refusal of FR-095
   and the refusals of FR-098 – FR-100 (P4). The documentation of FR-088 and the module pages of
   `api_keys`, `admin_users` and `customers` MUST describe FR-095 – FR-100 as shipped.
-- **FR-102** (D9): For a restricted user (mapped to a category, or fail-closed), the Admin UI MUST
-  show the "Create API key" action and every "Log in as customer" action (on the organisation and on
-  the customer screens) **disabled**, with a tooltip that says why, in English and Polish, using the
-  FR-100 sentences (`product_visibility_restricted.api_key_create`,
-  `product_visibility_restricted.impersonation_start`). The tooltip names no category, condition or
+- **FR-102** (D9, D12): For a restricted user (mapped to a category, or fail-closed), the Admin UI
+  MUST show **disabled**, with a tooltip that says why, in English and Polish: the "Create API key"
+  action (on the API keys screen, and the create form when opened directly), and the action that
+  starts an impersonation — today only "Impersonate" (pl "Zaloguj jako klient") on the customer
+  detail screen, and any Admin UI entry added later that starts one. No organisation screen has such
+  an action (D12). The tooltips use the FR-100 sentences
+  (`product_visibility_restricted_api_key_create`,
+  `product_visibility_restricted_impersonation_start`, D11). A screen opened before the role was
+  mapped may still show an action enabled; the server then refuses it and the screen shows the same
+  sentence instead of the generic permission message (product-owner clarification). The tooltip
+  names no category, condition or
   product, and is reachable by keyboard and by a screen reader. The actions are still refused by the
   server (FR-098, FR-099); the disabled state is a courtesy, not the control. Unrestricted users, and
   every user while `product_visibility_rules` is absent, disabled or switched off (FR-073), see the
@@ -1391,7 +1441,7 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   unchanged.
 - **FR-103** (D10): The configuration overview MUST warn, per role, when a role mapped to a category
   or fail-closed holds `integrations:manage` or `customers:impersonate`, as it does for
-  `audit_logs:read` (FR-086): the warning names the role and the permission and says that the role's
+  `audit_log:read` (FR-086): the warning names the role and the permission and says that the role's
   users cannot create API keys or log in as a customer while restricted (FR-098, FR-099). It is shown
   only while the feature is on; with the module absent, disabled or switched off there is no
   overview and no warning (FR-073).
@@ -1485,7 +1535,7 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   an impersonation are refused (FR-098, FR-099).
 - A role meant to be restricted does not hold a self-lifting permission; an instance that gives one
   to such a role makes it unrestricted (OQ-G, FR-026). The audit log is an investigation surface
-  and is not narrowed; giving `audit_logs:read` to a restricted role is the instance's choice, which
+  and is not narrowed; giving `audit_log:read` to a restricted role is the instance's choice, which
   the overview warns about (FR-086).
 - Two plan-stage answers were given with mild uncertainty ("probably"): OQ-B (FR-090, FR-091) and the
   OQ-H table (FR-083 – FR-087). They are recorded as decided; acceptance should confirm them with
@@ -1539,11 +1589,12 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   status merely because a product is hidden in every language would stop such a product being sold
   through the sales team; a connector setting to stop that is expected in a separate connector
   spec.
-- **API keys and impersonation** (FR-098 – FR-100): the refusals sit in `api_keys`, `admin_users`
-  and `customers`, which do not read a user's visibility scope today. How they read it, and that
-  they keep working when `product_visibility_rules` is absent (FR-100), is for the architect. The
-  disabled actions of FR-102 are on the `api_keys`, organisation and customer Admin UI screens, and
-  the warning of FR-103 on this feature's configuration overview.
+- **API keys and impersonation** (FR-098 – FR-100): the refusals sit in `api_keys` and
+  `admin_users`, which read the user's visibility scope and keep working when
+  `product_visibility_rules` is absent (FR-100). `customers` reads no scope: its impersonate route
+  asks `admin_users` before it looks the customer up (D15, P2). The disabled actions of FR-102 are on
+  the `api_keys` and customer-detail Admin UI screens, and the warning of FR-103 on this feature's
+  configuration overview.
 - **Module ownership** (a new module, or extending `catalog`, `price_lists` and `admin_roles`) is an
   architect decision (OQ-9); the product owner recommends a new module consuming the others through
   ports, detachable as a whole.
