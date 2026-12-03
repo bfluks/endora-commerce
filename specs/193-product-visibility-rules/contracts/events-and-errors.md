@@ -91,6 +91,17 @@ translated pl + en.
 | `CHANNEL_ALREADY_GOVERNED` | 409 | product_visibility_rules | second rule on a channel (FR-051) |
 | `PRODUCT_NOT_IN_VISIBILITY_CATEGORY` | 422 | product_visibility_rules (raised only by `adminProductVisibilityPort.assertLinesInCategory`, R-23) | an order or quote line (product or variant) outside a restricted caller's category: admin order create / preview / reorder / clone-to-quote, operator quote create and the new or variant-changed lines of a modify; `details = [{ path: 'items.<i>' }]` only (TM-15) |
 
+**Block 9a-3 (no new code; R-25)** — two refusal tokens on the existing `FORBIDDEN`, declared in
+`_i18n`'s manifest (`FORBIDDEN.tokens`) with en + pl sentences in `_i18n/i18n/{en,pl}.json`:
+
+| Code | Status | `details` | When |
+| --- | --- | --- | --- |
+| `FORBIDDEN` | 403 | `{ reason: 'product_visibility_restricted', code: 'product_visibility_restricted_api_key_create' }` | a restricted administrator creates an API key (FR-098) |
+| `FORBIDDEN` | 403 | `{ reason: 'product_visibility_restricted', code: 'product_visibility_restricted_impersonation_start' }` | a restricted administrator starts an impersonation, either route (FR-099) |
+| `FORBIDDEN` | 403 | none | a customer context (not an impersonating administrator) calls any method of `quoteRequestCommandPort` (FR-095); in-process, not an HTTP route of its own |
+
+No audit action is added: a refusal writes nothing, as every other refusal of these routes.
+
 ## 3. Audit actions (Command Bus, FR-070)
 
 `product_visibility.category.create|update|delete`, `product_visibility.role_mapping.set`,

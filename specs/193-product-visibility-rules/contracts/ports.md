@@ -286,3 +286,47 @@ Callers that set it (and only these, R-24 table):
 
 The buyer's own adds, listings, search, product URL and `POST /cart/from-quote-request/:id` never set
 it (FR-051; 9b-C3).
+
+## 7. Block 9a-3 — caller rules and restriction reads (FR-095 – FR-100; research R-25)
+
+**`quoteRequestCommandPort` (owner `quote_requests`) — who the caller is.** Decided by
+`commandPortOperator` from the ambient `CommandActor`, as the **first** step of every method
+(`create`, `update`, `setCustomFieldValues`, `assign`, `approve`, `cancel`, `sendDocument`, and any
+later one), before the input is parsed:
+
+| Ambient actor | Operator | Line check |
+| --- | --- | --- |
+| administrator (`actorAdminUserId` set) | `{ kind: 'admin', adminUserId }` | the administrator's scope |
+| administrator impersonating a customer (`impersonation.realAdminUserId`) | `{ kind: 'admin', adminUserId: <real admin> }` | the real administrator's scope, never the customer's |
+| administrator context with no id | — | throws (never the system) |
+| API key, worker, other system context | `{ kind: 'system' }` | none (D2) |
+| **customer, not impersonated** | — | **`403 FORBIDDEN`**, no `details`, nothing read or written; whatever the state of `product_visibility_rules` (D3, P3) |
+
+The `QuoteRequestCommandPort` doc comment in `CON/quote-requests.ts` states this table.
+
+**`isRestrictedAdmin(shell, adminUserId): Promise<boolean>`** (new, `CON/product-visibility.ts`) —
+`narrowsAdminProducts(await shell.scopeFor(adminUserId))`. With the owner absent the shell answers
+`system` without resolving the port ⇒ `false`. A failure while present is not caught.
+`PRODUCT_VISIBILITY_RESTRICTED_REASON = 'product_visibility_restricted'` is exported beside it; the
+raise sites still write their `details.code` token as a literal (the translation check reads
+literals).
+
+**`ImpersonationPort.assertMayStart(input: { adminUserId: string }): Promise<void>`** (new method,
+owner `admin_users`, `CON/admin-users.ts`) — resolves for an unrestricted administrator or while
+`product_visibility_rules` is absent / off; otherwise throws the `…_impersonation_start` refusal
+(admin-api.md §4). It reads no customer, organisation or session. `start` calls the same check after
+the caller's own checks and before the target lookup. Consumers: `customers`' impersonate route
+(pre-handler before the customer lookup). Adding a method to the port is a change for any composer
+implementing `ImpersonationPort` (none in the tree).
+
+**Consumers of `adminProductVisibilityPort` added in 9a-3** (`nonBindingDependencies`,
+`kind: 'degrades-without'`): `api_keys` (whenAbsent: "API keys are created as today; no administrator
+is refused for their product visibility") and `admin_users` (whenAbsent: "every administrator may
+start an impersonation as today, and /admin/me carries no restriction"). Both build the shell with
+`effectiveState.isPresent('product_visibility_rules')` and `lazyPort`, as `orders/backend/index.ts:714`
+does.
+
+**`ApiKeyService.create`** (`api_keys`, provided as `apiKeyService`): `createdByAdminUserId` becomes
+required (`string`); the restriction is read for that administrator. The constructor gains the
+restriction reader (`{ isRestricted(adminUserId): Promise<boolean> }`); a composition without it
+refuses to construct rather than create unchecked keys.

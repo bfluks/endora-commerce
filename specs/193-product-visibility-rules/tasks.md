@@ -38,13 +38,13 @@ Abbreviations: `PVR/` = `packages/modules/product_visibility_rules/src/`, `CAT/`
   OQ-D A, OQ-E A, OQ-F A, OQ-G 1, OQ-H signed off, I-2 A, I-3 A, I-4 A, plus Q1 A (first
   channel status write after admission exempt), Q2 A (rule keeps the previous price
   evaluation during a designation rebuild), Q3 (admin reorder / clone-to-quote and checkout of a
-  converted quote also accept rule-excluded products), H2 A (only the channel-row status counts). No task of Phases 1 – 10 is pending an owner answer. Phase 11's owner questions are answered
+  converted quote also accept rule-excluded products), H2 A (only the channel-row status counts). No task of Phases 1 – 10 is pending an owner answer; block 9a-3 has three product-owner confirmations open (plan.md § *Open for the product owner*), none blocking T118 – T122. Phase 11's owner questions are answered
   (2026-11-30, spec.md *Session 2026-11-30*): Q-S1 accepted (FR-061 sentence), Q-S2 **yes** (queue
   every per-product index update — T108 – T111 keep the `product.*`, category and `reindexProducts`
   rows), Q-S3 accepted, Q-S4 accepted and documented in T115. Spec 192 merged to `master` on
   2026-11-30 (PR #2009), so the gate on Phases 9a / 9b is met; see Phase 9a's gate note for what
   192 changed.
-- Threat model: `threat-model.md` (TM-1 – TM-16); mapping at the end of this file.
+- Threat model: `threat-model.md` (TM-1 – TM-19; TM-17 – TM-19 added 2026-12-03 for block 9a-3); mapping at the end of this file.
 
 ---
 
@@ -1072,9 +1072,13 @@ author's.
     message.
 - [ ] T087b Documentation and release for 9a.
   - The PVR module page (en + pl) gains the line refusal code and the order / quote line row of the
-    timing table, and drops "not checked in this release" (T094 note).
+    timing table. *(Amended 2026-12-03)* The *Not in this release* rewrite and the 9a-1 upgrade-note
+    items (D1 breaking changes, P4) moved to T132 / T133; T087b removes only the marker sentence
+    from *Not in this release* and, if T132 has not merged yet, the line-check sentence too. It is
+    never edited at the same time as T132 – T134 (plan.md § *Parallel builders*).
   - The `orders` and `quote_requests` module pages each get a sentence on the refusal.
-  - The release note section in `docs/docs/upgrading-an-instance/0.114.0.md` (+ pl).
+  - The release note section in `docs/docs/upgrading-an-instance/0.114.0.md` (+ pl) for the marker
+    and the screens only.
   - Regenerate the OpenAPI baseline (`backend/test/fixtures/openapi-baseline.json`) and run
     `manifests:generate` (never hand-merge).
   - Changesets for `contracts`, `orders`, `quote_requests`, `catalog`, `admin-kit` and PVR.
@@ -1099,6 +1103,307 @@ text fit.
 - US3-3 and US3-4.
 - US1-14 (screen half: no marker on order create) and the refusal as the operator sees it (T087a).
 - Q3 (hide once priced) as built (T086, T087).
+
+## Phase 9a-3 — restricted-role refusals (FR-095 – FR-103, US5, SC-010; owner decisions 2026-12-03 D1 – D10, P1 – P4)
+
+**Design**: plan.md § *Block 9a-3 — design*, research R-25, contracts/admin-api.md §4, ports.md §7,
+events-and-errors.md §2, threat-model.md TM-17 – TM-19. Measured at `920f022807` (9a-1 built).
+**Sequencing**: after 9a-1 (met). Runs as stream D in its own checkout, in parallel with 9a-2
+(stream C) — code files disjoint (plan.md § *Parallel builders*); the generated artefacts and the
+release / docs files are serialised (T132 – T134 vs T087b). Before starting: `git log` the files below
+against `origin/master` for drift, as the Phase 9a gate note did.
+**Failing first**: every test task below names which of its cases fail today. Cases marked
+**regression pin** pass on the current tree and must stay green; they are not evidence of the change.
+
+### Part 9a-3a — refusals, backend (checkpoint 3d-1)
+
+- [ ] T118 [P] **Port caller rules, failing unit tests first** (FR-095, D3, P3).
+  - `quote_requests/backend/services/command-port-operator.test.ts` (extend):
+    - **fails today**: `kind: 'customer'` with no administrator throws `HttpError` `403 FORBIDDEN` with
+      no `details`;
+    - pins: an impersonation actor (`kind: 'customer'`, `actorAdminUserId` = the real administrator)
+      answers `{ kind: 'admin', adminUserId: <real> }`; `kind: 'admin'` with no id throws a plain
+      `Error`; `system` / API key answer `{ kind: 'system' }`.
+  - `quote_requests/backend/services/quote-request-command-port.test.ts` (extend), **fails today**: for
+    each of `create`, `update`, `setCustomFieldValues`, `assign`, `approve`, `cancel`,
+    `sendDocument`, with the operator dep throwing the 403: the method rejects with it **even when
+    its input is invalid** (no `VALIDATION_FAILED`, no `source` 422 first), and `admin()` /
+    `documents()` are never called.
+  - Then T120.
+- [ ] T119 [P] **Failing integration test** `BT/integration/quote_requests/command-port-callers.test.ts`
+  (new), resolving `quoteRequestCommandPort` from the container and running each call inside a
+  `TenantContext`:
+  - **US5-7, fails today**: a customer context (no impersonation) calling each of the seven methods
+    gets `403 FORBIDDEN`; nothing is written — no quote row, no history row, no audit entry, no
+    notification, and the next operator create gets the next business number (none consumed). Run
+    once with `product_visibility_rules` **off**: still `403` (P3).
+  - **US5-8, regression pin** (9a-1 already resolves the impersonating administrator): an
+    impersonation context whose real administrator is domestic adds an out-of-category line through
+    `create` and `update` → `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, `details = [{ path: 'items.<i>' }]`;
+    with an unrestricted real administrator the same call succeeds.
+  - **US5-9 port half, regression pin**: under `withSystemScope` and under an API-key context, `create`
+    with an out-of-category product succeeds with the module on.
+  - *Acceptance*: FR-095, FR-096 (port), US5-7, US5-8, US5-9.
+- [ ] T120 Implement T118 / T119 (`quote_requests`).
+  - `command-port-operator.ts`: the customer branch throws `new HttpError(403, ERROR_CODES.FORBIDDEN,
+    '…')` (English, generic; no token, no details). Update the file's doc comment: the customer context
+    is refused, never read as the system.
+  - `quote-request-command-port.ts`: every method resolves `await this.deps.operator()` as its first
+    statement, then parses; `#options` takes the resolved operator instead of resolving it.
+  - `CON/quote-requests.ts`: the `QuoteRequestCommandPort` doc comment (`:1322`) and the
+    `create` note (`:943`) state the caller table of ports.md §7 (doc-comment hunk only).
+  - *Acceptance*: T118, T119 pass; `quote-request-admin-commands.test.ts`,
+    `BT/integration/quote_requests/visibility-lines.test.ts` stay green.
+- [ ] T121 [P] **Contracts, failing tests first** (`CON/product-visibility.test.ts`, extend):
+  - `isRestrictedAdmin(shell, id)`: absent ⇒ `false` and the port is never resolved; `system`,
+    `unrestricted` (each `reason`) ⇒ `false`; `restricted`, `no_category` ⇒ `true`; a throwing port
+    while present ⇒ rejects (not caught).
+  - Then add `isRestrictedAdmin` and `PRODUCT_VISIBILITY_RESTRICTED_REASON` (`CON/product-visibility.ts`);
+    `ImpersonationPort.assertMayStart({ adminUserId })` (`CON/admin-users.ts:295`, doc block with the
+    owner-off sentence); `adminMeResponseSchema` (`CON/admin.ts:101`) gains
+    `productVisibilityRestricted: z.literal(true).optional()`; `productVisibilityRoleWarningSchema`
+    (`CON/product-visibility.ts:512`) gains `integrations_manage`, `customers_impersonate`.
+  - *Acceptance*: contracts unit tests and `pnpm -r run typecheck` (the new port method makes
+    `admin_users`' adapter fail to compile until T125 — land T121 and T125 in one commit, or stub
+    `assertMayStart` to the T125 behaviour).
+- [ ] T122 [P] **API-key refusal, failing tests first** (FR-098, FR-100).
+  - Unit `api_keys/backend/services/api-key-service.product-visibility.test.ts` (new), **fails
+    today**: with the reader answering restricted, `create` rejects `403 FORBIDDEN` with
+    `details` exactly `{ reason: 'product_visibility_restricted', code:
+    'product_visibility_restricted_api_key_create' }`; the binding ports are never called; no
+    `API_KEY_SCOPE_NOT_HELD` even when the scopes exceed the issuer's; no row persisted, no audit.
+    Unrestricted: today's behaviour (the existing `scope-ceiling.test.ts` cases stay green).
+  - Integration `BT/integration/api_keys/product-visibility-refusal.test.ts` (new):
+    - **US5-1, US5-2 (fail today)**: a domestic role and a fail-closed role, each holding
+      `integrations:manage`, `POST /api/v1/admin/api-keys` → the refusal; no key listed afterwards,
+      no `bearerToken` in the body; en and pl sentences by the caller's language equal FR-100's texts;
+      the body names no category.
+    - **P2 (fails today)**: the same answer, byte for byte, for a body binding an existing organisation,
+      an unknown one, and none.
+    - **US5-4, pins**: platform administrator, a self-lifting role, a role mapped to unrestricted, an
+      unmapped role without `rfqs:handle` → `201` as today.
+    - **US5-5, pins**: module switched off, and module absent → `201` for the domestic role.
+    - **US5-6, pin**: a key created before the role was mapped keeps authenticating with its scopes
+      after the mapping (D7).
+    - **FR-100 timing (fails today)**: map the role between two creates → the second is refused.
+    - `GET` and `DELETE /api/v1/admin/api-keys[/:id]` work for the domestic role (FR-098).
+  - Then T123.
+- [ ] T123 Implement T122 (`api_keys`, `_i18n`).
+  - `ApiKeyService` constructor gains a required `issuerRestriction: { isRestricted(adminUserId):
+    Promise<boolean> }`; `create`'s `createdByAdminUserId` becomes required `string`; the refusal is
+    `create`'s first statement, `details.code` written as a literal.
+  - Wiring: `api_keys/backend/index.ts` (beside `listAdminPermissions`, `:81`) builds it from
+    `createDegradingAdminProductVisibility({ isPresent: () => effectiveState.isPresent('product_visibility_rules'),
+    port: () => lazyPort(ctx, 'adminProductVisibilityPort') })` + `isRestrictedAdmin`;
+    `plugin.ts` `IntegrationsModuleOptions` passes it.
+  - `api_keys/manifest.ts` `nonBindingDependencies`: the `degrades-without` entry (ports.md §7).
+  - `_i18n`: token `product_visibility_restricted_api_key_create` in `FORBIDDEN.tokens`
+    (`_i18n/src/manifest.ts:177`), sentences in `_i18n/i18n/{en,pl}.json` (P1 verbatim).
+  - *Acceptance*: T122 passes; `check:error-translations`, `check:port-dependencies`,
+    `check:port-catches` green.
+- [ ] T124 [P] **Impersonation refusal, failing tests first** (FR-099, FR-100, P2, D8).
+  - Unit `admin_users/backend/services/impersonation-service.product-visibility.test.ts` (new), **fails
+    today**: restricted ⇒ `start` rejects with the `…_impersonation_start` refusal after the
+    administrator row is read and before `customerAccounts.findById` / `findInOrganization`; no audit
+    `recordWithin`, no reason row, no `createSession`. `assertMayStart` gives the same error; it
+    resolves for unrestricted and with the reader answering "absent".
+  - Integration `BT/integration/admin_users/impersonation-product-visibility.test.ts` (new):
+    - **US5-3 (fails today)**: a domestic role holding `customers:impersonate` on
+      `POST /api/v1/admin/organizations/:id/impersonate` and on
+      `POST /api/v1/admin/customers/:id/impersonate` → the refusal; no `Set-Cookie` for the session or
+      the shadow cookie; `GET /api/v1/admin/me` with the admin cookie still answers (session untouched).
+    - **P2 (fails today)**: on the customers route the status and body are identical for an existing
+      customer, an unknown UUID, a non-UUID id and a soft-deleted customer; on the organisations route
+      for an existing and an unknown organisation / customer pair.
+    - **US5-4, US5-5, pins**: unrestricted roles and the module off / absent start as today.
+    - **US5-13 (D8), pin for the running session**: start while unrestricted; map the role; the
+      impersonation cookie still answers a buyer route (`GET /api/v1/cart`) until ended; a second start
+      is refused.
+    - en and pl sentences equal FR-100's; the body names no category.
+  - Then T125.
+- [ ] T125 Implement T124 (`admin_users`, `customers`, `_i18n`).
+  - `ImpersonationService` gains the restriction reader and `assertMayStart(adminUserId)`; `start`
+    calls it after `:76-82`, before `:89`. `createImpersonationPort` (`admin-user-ports.ts:166`) exposes
+    `assertMayStart`. Wiring in `admin_users/backend/index.ts` / `plugin.ts:146` as in T123; the
+    `degrades-without` entry in `admin_users/manifest.ts` `nonBindingDependencies`.
+  - `customers/backend/routes.admin.ts`: the impersonate route's pre-handlers become
+    `[requireAdmin('customers:impersonate'), refuseRestrictedImpersonationStart, requireCustomerId,
+    requireCustomerExists]`; the new pre-handler resolves the acting administrator
+    (`resolveModerationActor`) and calls `impersonationService.assertMayStart`. No other route of the
+    file changes.
+  - `_i18n`: token `product_visibility_restricted_impersonation_start` and its en / pl sentences.
+  - *Acceptance*: T124 passes; `BT/integration/admin_users/impersonation-reason-store.test.ts` and
+    `admin_users/backend/services/impersonation-service.test.ts` stay green.
+- [ ] T126 **`/admin/me` field, failing contract test first** (FR-102 server half).
+  - `BT/contract/admin_users/admin-me-product-visibility.contract.test.ts` (new), **fails today**:
+    `data.productVisibilityRestricted === true` for a domestic and for a fail-closed role; absent for
+    the platform administrator, an unrestricted role, and with the module off or absent; the rest of
+    the answer is identical with and without the module.
+  - Then `admin_users/backend/routes.admin.ts:106` sets it from the T125 reader (no `catch`, R-25
+    decision 6); regenerate the OpenAPI baseline.
+  - *Acceptance*: the contract test and the OpenAPI baseline test pass.
+- [ ] T127 [P] **Regression pins for the paths that stay unchecked** (FR-096, FR-097, US5-9, US5-10),
+  `BT/integration/orders/restricted-bypass-regressions.test.ts` (new). **All cases pass today**; they
+  pin D2 and D4 against a later change.
+  - `POST /api/v1/external/orders` with an `orders:write` key places an order holding a product outside
+    every category, module on (US5-9 intake half).
+  - An administrator impersonating a customer (session started while unrestricted, then the role
+    mapped — the D8 window — and, separately, an unrestricted one) runs the buyer reorder
+    (`POST /api/v1/orders/:id/reorder`) and clone (`POST /api/v1/orders/:id/clone-to-quote`) of an
+    order holding such a product: both succeed, the lines are exactly the stored order's, and the
+    port's `assertLinesInCategory` is not called (spy) (US5-10).
+  - *Acceptance*: FR-096, FR-097.
+
+**Verification (9a-3a)**:
+- `pnpm --filter @endora-commerce/contracts exec vitest run src/product-visibility.test.ts`
+- `pnpm --filter @endora-commerce/mod-quote-requests exec vitest run src/backend/services/command-port-operator.test.ts src/backend/services/quote-request-command-port.test.ts src/backend/commands/quote-request-admin-commands.test.ts`
+- `pnpm --filter @endora-commerce/mod-api-keys exec vitest run src/backend/services`
+- `pnpm --filter @endora-commerce/mod-admin-users exec vitest run src/backend/services/impersonation-service.test.ts src/backend/services/impersonation-service.product-visibility.test.ts`
+- `pnpm --filter backend exec vitest run test/integration/quote_requests/command-port-callers.test.ts test/integration/quote_requests/visibility-lines.test.ts test/integration/api_keys/product-visibility-refusal.test.ts test/integration/admin_users/impersonation-product-visibility.test.ts test/integration/admin_users/impersonation-reason-store.test.ts test/integration/orders/restricted-bypass-regressions.test.ts test/contract/admin_users/admin-me-product-visibility.contract.test.ts`
+- OpenAPI baseline contract test; `_i18n` `registered-bundles-shape` unit test
+- `pnpm --filter backend run check:error-translations && pnpm --filter backend run check:port-dependencies && pnpm --filter backend run check:port-catches`
+- `pnpm -r run typecheck`
+
+### ✅ Review checkpoint 3d-1 — refusals backend
+
+`code-reviewer`, `security-engineer` and `qa-engineer` review in parallel, on a model other than the
+author's.
+- **Security**: the refusal precedes every target lookup and the bodies are identical (P2); `details`
+  carries only `reason` and `code`, and neither the message nor any header hints at a category or at
+  mapped versus fail-closed; the customer refusal precedes the parse and touches no dependency; an
+  impersonation is judged as the real administrator; the scope read is never caught; the two
+  `degrades-without` edges and the absent / off paths; TM-17 – TM-19.
+- **QA**: the cases marked "fails today" were seen failing before the change (in the PR or the
+  builder's log); the regression pins are green before and after.
+- `product-owner` accepts FR-095 – FR-101 (server), US5-1 – US5-10, US5-13 and the wire spelling of
+  the tokens (R-25 decision 5).
+
+### Part 9a-3b — screens and overview (checkpoint 3d-2; after T126)
+
+- [ ] T128 [P] **`useAuth` exposes the restriction, failing test first**
+  (`admin/test/kit/admin-auth-product-visibility.test.tsx`, new; the `/me` stubbing as in
+  `admin/test/kit/admin-preferences-carry-over.test.tsx`): `productVisibilityRestricted` is `true` when `/admin/me` carries
+  the field and `false` when it is absent; `refresh()` updates it. Then
+  `packages/admin-kit/src/lib/auth.tsx` (`AuthContextValue`, `:128`; the `/me` read, `:235`).
+- [ ] T129 [P] **Failing component tests** (FR-102, US5-11, the stale-screen fallback).
+  - `admin/test/modules/api_keys/ApiKeysPage.product-visibility.test.tsx` (new):
+    - restricted: "Create API key" has `aria-disabled="true"`, stays in the tab order, does not
+      navigate when activated, and its `aria-describedby` text is exactly FR-100's API-key sentence
+      (en, and pl with the pl bundle); the list and revoke stay enabled;
+    - unrestricted, and with the flag absent (module off): enabled as today;
+    - `ApiKeyCreatePage` opened by URL while restricted: submit disabled the same way, the sentence
+      shown;
+    - **fallback**: flag absent, the create answers `403` with `details.reason =
+      'product_visibility_restricted'` → the page shows the answer's `message`, not the generic
+      permission text.
+  - `admin/test/modules/customers/CustomerDetail.product-visibility.test.tsx` (new): the same four
+    shapes for "Log in as customer" (`detail.action.impersonate`) with the impersonation sentence;
+    the other actions of the page are unchanged.
+  - The organisation screens: no case — no such action exists (R-25); the designer confirms at 3d-2.
+- [ ] T130 Implement T129 in `ApiKeysPage.tsx`, `ApiKeyCreatePage.tsx` (`api_keys/src/admin/pages/`) and
+  `CustomerDetail.tsx` (`customers/src/admin/pages/`): the reason text from `useTranslation('core')`
+  (`errors.FORBIDDEN.product_visibility_restricted_*`), the disabled-with-reason pattern the designer
+  sets (plan.md § *Admin UI*; precedents `ui/help-tip.tsx`, `SaveSessionActions.tsx`).
+  *Acceptance*: T128, T129 pass.
+- [ ] T131 **Overview warnings, failing tests first** (FR-103, FR-086, US5-12).
+  - `BT/integration/product_visibility_rules/configuration.test.ts` (extend): a mapped role and a
+    fail-closed role holding `integrations:manage` / `customers:impersonate` carry
+    `integrations_manage` / `customers_impersonate` in `roles[].warnings` (both when both); an
+    unrestricted role holding them carries none; the existing `audit_logs_read` cases stay green.
+    `BT/integration/product_visibility_rules/off-state.config.test.ts` stays green (no overview while
+    off).
+  - `admin/test/modules/product_visibility_rules/ConfigurationPage.test.tsx` (extend): each warning is
+    shown on its role row with the role name and the permission, en and pl; `real-bundles.test.tsx`
+    stays green.
+  - Then `PVR/backend/services/visibility-config.service.ts:138`, `PVR/admin/lib/labels.ts:31`,
+    `PVR/admin/components/RolesSection.tsx:200`, and `roleWarning.integrations_manage` /
+    `roleWarning.customers_impersonate` in `PVR/i18n/{en,pl}.json` (the role's users cannot create API
+    keys / log in as a customer while restricted; no category named).
+
+**Verification (9a-3b)**:
+- `pnpm --filter admin exec vitest run test/modules/api_keys test/modules/customers/CustomerDetail.product-visibility.test.tsx test/modules/customers/CustomerDetail.impersonation.test.tsx test/modules/product_visibility_rules test/kit/admin-auth-product-visibility.test.tsx`
+- `pnpm --filter backend exec vitest run test/integration/product_visibility_rules/configuration.test.ts test/integration/product_visibility_rules/off-state.config.test.ts`
+- `pnpm run check:language`
+
+### ✅ Review checkpoint 3d-2 — screens and overview
+
+The same reviewers as 3d-1, plus `designer`: the disabled-with-reason pattern (keyboard focus,
+screen-reader description, hover and focus reveal), pl text fit on both screens, the warnings'
+legibility on the overview, and confirmation that no organisation screen offers "Log in as customer".
+`product-owner` accepts FR-102, FR-103, US5-11, US5-12 and SC-010.
+
+### Part 9a-3c — docs and release (after 3d-2; serialised with T087b)
+
+- [ ] T132 **Documentation** (FR-088, FR-096, FR-097, FR-101). Pages: the PVR page in three copies
+  (`docs/docs/modules/product-visibility-rules.md`,
+  `docs/i18n/pl/docusaurus-plugin-content-docs/current/modules/product-visibility-rules.md`,
+  `packages/modules/product_visibility_rules/docs/product-visibility-rules.md` — keep the English
+  copies identical); the `api_keys`, `admin_users` and `customers` module pages (package `docs/` and
+  their `docs/docs/modules/` + pl copies).
+  - *Accepted oracles*: add "a quote modify's paired stored line whose product is hidden **and**
+    archived answers `409 PRODUCT_ARCHIVED` — the user already holds that line, so the answer reveals
+    only that its product is archived".
+  - New section on who is checked: the callers acting with the system scope (API keys, workers, the
+    external order intake `POST /api/v1/external/orders`) and that a restricted user cannot reach them
+    by creating a key; an impersonating administrator acts as the customer on the buyer routes (reorder
+    and clone unchecked) and cannot start an impersonation while restricted; the customer refusal on
+    `quoteRequestCommandPort`; the two refusals with their sentences and `details`.
+  - The D8 window: an impersonation running when the role becomes restricted continues until it is
+    ended or expires — at most **30 days** after it started — and how to end it sooner (the
+    administrator ends it; changing that administrator's password or withdrawing the account revokes
+    the impersonations they started). Keys created earlier keep working (D7).
+  - The disabled actions and the two new overview warnings.
+  - *Not in this release*: rewrite to what is still pending — the 9a-2 marker and the 9b sales-team
+    allowance — or only 9b if T087b has merged (plan.md § *Parallel builders*). The line checks are
+    shipped (9a-1) and leave this section here.
+  - One or two sentences each on the `api_keys` page (create refused for restricted roles, list and
+    revoke unchanged, earlier keys kept), the `admin_users` page (impersonation start refused, running
+    sessions kept, `/admin/me` field) and the `customers` page ("Log in as customer" disabled, the
+    route's refusal before the customer lookup).
+  - *Acceptance*: `module-documentation.md`; `pnpm run check:language`; the docs build.
+- [ ] T133 **Upgrade note** `docs/docs/upgrading-an-instance/0.114.0.md` and its pl copy
+  (`docs/i18n/pl/docusaurus-plugin-content-docs/current/upgrading-an-instance/0.114.0.md`), section
+  *Product visibility rules ships off* (`:397`) (FR-101, D1, P4).
+  - Fix its opening: "nothing changes until an operator turns it on" is no longer true for composers
+    (the breaking changes below) or for the port's customer refusal, which applies with the module off.
+  - **For module and overlay authors — breaking (0.x minor, D1)**: the required `productVisibility`
+    option of the `orders` and `quote_requests` modules; the required `lineCheck` option of
+    `OrderReorderService.reorder` and `OrderCloneToQuoteService.clone` (`operatorAdminUserId`
+    removed); `OrderCreationAdminService.create` requires `adminUserId: string`; the `kind` of
+    `QuoteRequestOperator`; the new port methods (`assertLinesInCategory`, `noFixedPrice`,
+    `ImpersonationPort.assertMayStart`); `ApiKeyService.create` requires `createdByAdminUserId` and the
+    service and `ImpersonationService` take the restriction reader.
+  - **For API clients — behaviour (P4)**: for a restricted administrator `422
+    PRODUCT_NOT_IN_VISIBILITY_CATEGORY` comes before `404` and `409` on the operator quote create /
+    modify and the admin order create; a restricted administrator keeps, re-quantities and removes an
+    existing hidden line on a quote modify; a customer context on `quoteRequestCommandPort` gets `403`
+    (D3); a restricted administrator's API-key create and impersonation start get `403` with
+    `details.reason = 'product_visibility_restricted'` (D5); `/admin/me` may carry
+    `productVisibilityRestricted`.
+  - **For operators**: the disabled actions and the new overview warnings; earlier keys and running
+    impersonations are kept (D7, D8, 30 days).
+  - Header (`:15`): its "Every change below is additive" covers only the *Admin form extensions,
+    continued* section; leave it, and make sure no sentence of this section claims additivity.
+  - *Acceptance*: `pnpm run check:language`; the docs build.
+- [ ] T134 **Changesets and generated artefacts** (FR-101: all stay **minor**, D1).
+  - Fix `.changeset/193-order-quote-line-checks.md`: drop "a caller with no administrator is never
+    refused"; say the system scope is named and a customer context on `quoteRequestCommandPort` is
+    refused (once T120 has merged); add the required `productVisibility` option of `orders` and
+    `quote_requests`.
+  - New `.changeset/193-restricted-role-refusals.md`, minor for `@endora-commerce/contracts`,
+    `@endora-commerce/mod-quote-requests`, `@endora-commerce/mod-api-keys`,
+    `@endora-commerce/mod-admin-users`, `@endora-commerce/mod-customers`, `@endora-commerce/mod-i18n`,
+    `@endora-commerce/admin-kit` and `@endora-commerce/mod-product-visibility-rules` (the Admin UI
+    pages ship in the module packages; no separate admin app package changes).
+  - Regenerate the OpenAPI baseline and run `manifests:generate` / `composer:generate`; never
+    hand-merge with stream C.
+  - *Acceptance*: `release-intent.md`; the changeset lint; the OpenAPI baseline contract test.
+
+**Verification (9a-3c)**: `pnpm run check:language`; docs build; OpenAPI baseline contract test;
+`pnpm --filter backend run check:error-translations`; `pnpm -r run typecheck`.
+
+`product-owner` accepts FR-088 (2026-12-03 additions), FR-101 and the documentation half of
+FR-096 / FR-097.
 
 ## Phase 9b — sales-team purchase paths for rule-excluded products (block 3 of 3; FR-090, FR-091, OQ-B B, Q3, N1, H2 A)
 
@@ -1585,7 +1890,18 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | FR-079 | T037 (admin reads), T055, T056, T068 (governed channel, stream B) |
 | FR-080 – FR-082 | T045, T046, T048 (assistant-tools test, 5b), T051 (SC-009 sweep), T065 (sales_channels details) |
 | FR-083 – FR-085 | T051 – T054 |
-| FR-086 – FR-088 | T017, T021, T094 (docs) |
+| FR-086 – FR-088 | T017, T021 (FR-086 audit warning), T094 (docs); 2026-12-03 additions: T131 (FR-086 + FR-103 warnings), T132 (FR-088 hidden + archived `409` oracle, system-scope callers, buyer-side impersonation, refusals, D8 window, disabled actions and warnings) |
+| FR-095 | T118, T119 (US5-7 incl. module off — P3; US5-8), T120 |
+| FR-096 | T119 (US5-9 port half), T127 (external intake), T132 (docs) |
+| FR-097 | T127 (US5-10 buyer reorder / clone under impersonation), T132 (docs) |
+| FR-098 | T122 (unit + integration: US5-1, US5-2, P2, list / revoke unchanged), T123 |
+| FR-099 | T124 (both routes, P2 incl. non-UUID / unknown / deleted, admin session untouched), T125 |
+| FR-100 | T122, T124 (unrestricted kinds US5-4, module off / absent US5-5, next-request timing, en / pl texts, no category), T122 US5-6 (D7), T124 US5-13 (D8) |
+| FR-101 | T133 (upgrade note D1 + P4), T134 (changesets minor), T132 (module pages) |
+| FR-102 | T126 (`/admin/me`), T128, T129 (disabled + tooltip en / pl, keyboard, screen reader, enabled when off, stale-screen fallback), T130 |
+| FR-103 | T131 |
+| US5-1 – US5-13 | US5-1, 2, 4, 5, 6: T122 · US5-3, 13: T124 · US5-7, 8: T119 · US5-9: T119, T127 · US5-10: T127 · US5-11: T129 · US5-12: T131 |
+| SC-010 | T119, T122, T124 (100 % refused / today's), T129, T131 |
 | FR-090, FR-091 | T089 (incl. N1 setup, US4-12, US4-13, audience / window still refused), T090, T091, T091a, T092, T093, T093c (9b-C1 – C3, resolved 2026-12-02) |
 | FR-087 (CRM opportunity paths) | T080, T083 (one case each; R-19 verified no separate path) |
 | FR-092, FR-093 | T049 (hookable inventory test), T068 (incl. H2 A: a per-language status write never reactivates), T070 |
@@ -1620,5 +1936,9 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | TM-13 module off lifts restrictions | T024, T077, T094 |
 | TM-14 client caches | T037, T039 (`no-store`), T076, T078 |
 | TM-15 accepted oracles (note) | T080, Phase 9a gate note, T094 |
+| TM-15 (2026-12-03) hidden + archived `409` on a paired quote line | T132 |
 | TM-16 checked items (note) | no task |
+| TM-17 restricted administrator mints an API key | T122, T123, T126, T129 – T131, T132 |
+| TM-18 restricted administrator impersonates a customer (D8 window accepted) | T124, T125, T126, T127, T129 – T131, T132 |
+| TM-19 customer context on the in-process port | T118, T119, T120 |
 | TM-12 (by analogy) `search.index.products_synced` is a hint | T112 (channel ids only; unparsable ⇒ drop), checkpoint 4 |

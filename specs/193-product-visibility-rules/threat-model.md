@@ -5,6 +5,9 @@ Reviewed: plan stage, `plan.md`, `research.md`, `data-model.md`, `contracts/*`, 
 This document extends the ten "Threat-model items" at the end of `tasks.md`; each finding names
 the task to add or amend. Hardening requirements only; no attack procedures.
 
+**Amended 2026-12-03** at `920f022807` (block 9a-1 built) for the owner decisions D1 – D10: actors,
+TM-15 (one more accepted oracle), TM-17 – TM-19 and the §3 mapping.
+
 Severity: **block** = the plan cannot meet its own stated guarantee (FR-031/033/036, SC-003,
 FR-073) until fixed; **warn** = close before the Phase 5/7 review checkpoint; **note** = record.
 
@@ -21,7 +24,10 @@ FR-073) until fixed; **warn** = close before the Phase 5/7 review checkpoint; **
 Actors: unrestricted admin; restricted admin (mapped); no-category admin (fail-closed);
 configuration manager; module-activation holder; connector via `salesChannelMembershipPort`; API-key
 integration; background workers acting for a requester; the assistant (LLM) tools; an in-process
-module that can emit events.
+module that can emit events; *(2026-12-03)* an administrator impersonating a customer (acting on the
+buyer routes as that customer); a **customer context calling an in-process port** (a module's code
+running for a storefront request that resolves another module's port, such as
+`quoteRequestCommandPort`).
 
 Trust boundaries that are new: (1) module-produced SQL text embedded into another module's
 statement; (2) a kernel governor consulted inside every membership write; (3) an in-process event
@@ -260,6 +266,9 @@ no server cache (no ETag / cache layer found in catalog admin paths).
 - `PRODUCT_NOT_IN_VISIBILITY_CATEGORY` vs `PRODUCT_NOT_FOUND` on order/quote lines: caller supplied
   the id; keep `details` to `items.<i>` only (no category name, price, flag).
 - `visibility.categoryName` in the list response is the caller's own category.
+- *(2026-12-03, owner-accepted)* On a quote modify, a line paired with a stored line whose product is
+  hidden from the caller **and** archived answers `409 PRODUCT_ARCHIVED`. The caller already holds
+  that line, so the answer reveals only that its product is archived. Documented in T132.
 
 ### TM-16 [note] Plan items checked and adequate as drafted
 
@@ -268,6 +277,75 @@ and unmappable; fail-closed cases in item 7 provided TM-3 and TM-7(4); no per-ro
 no amounts in `price_lists.catalogue_prices_changed` (names only); configuration writes through the
 Command Bus with before/after; module tables classified platform-global (no tenant data); no
 dependency added.
+
+### TM-17 [block] A restricted administrator mints an API key and orders hidden products through the external API
+
+*Added 2026-12-03 (owner decisions D2, D5, D7, D9, D10; FR-096, FR-098, FR-100, FR-102, FR-103).*
+- Where: `POST /api/v1/admin/api-keys` (`integrations:manage`) issues a key with any scope the issuer's
+  role holds; `POST /api/v1/external/orders` (`orders:write`) places orders with no administrator, so
+  no visibility check runs there (D2, by design).
+- Risk: a restricted role that also holds `integrations:manage` and `orders:write` converts its own
+  restriction into an unrestricted integration path.
+- Required:
+  - `ApiKeyService.create` refuses a restricted issuer (mapped or fail-closed) with `403 FORBIDDEN`,
+    `details = { reason: 'product_visibility_restricted', code: '…_api_key_create' }`, as its first
+    statement — after the route's permission and before the scope ceiling and the binding lookups,
+    so the answer does not depend on the binding's existence;
+  - the restriction is read per request through the degrading shell; a scope read failure is not
+    caught (no fail-open); absent / off ⇒ no refusal (FR-100);
+  - `createdByAdminUserId` is required, so no key is minted for an unnamed issuer;
+  - keys minted before the role was restricted keep working (D7, accepted; documented);
+  - the Admin UI disables "Create API key" (courtesy only) and the overview warns per role holding
+    `integrations:manage` while restricted.
+- Residual (accepted, D7): a key created while unrestricted. The operator can list and revoke keys.
+
+### TM-18 [block] A restricted administrator impersonates a customer and adds hidden products on buyer routes
+
+*Added 2026-12-03 (D4, D5, D8, D9, D10; FR-097, FR-099, FR-100, FR-102, FR-103).*
+- Where: `POST /api/v1/admin/organizations/:id/impersonate` and
+  `POST /api/v1/admin/customers/:id/impersonate` (`customers:impersonate`) mint an impersonation
+  session; on the buyer routes (cart, quick order, quote request, order, reorder, clone) the session
+  acts as the customer and runs no administrator check (D4, by design).
+- Risk: a restricted role holding `customers:impersonate` reaches hidden products through the
+  customer's own purchase paths.
+- Required:
+  - `ImpersonationService.start` refuses a restricted administrator with `403 FORBIDDEN`,
+    `details = { reason: 'product_visibility_restricted', code: '…_impersonation_start' }`, after the
+    caller's own checks and before any target lookup, audit, reason row or session;
+  - the customers route runs the same check (`impersonationPort.assertMayStart`) **before** its
+    customer-id shape and existence pre-handlers, so an unknown, malformed, deleted and existing
+    customer answer identically (P2); the organisations route reaches `start` with no lookup first;
+  - one raise site (`admin_users`); the administrator's own session and cookies are untouched by a
+    refusal;
+  - the Admin UI disables "Log in as customer" (courtesy only) and the overview warns per role holding
+    `customers:impersonate` while restricted.
+- **Residual window (accepted, D8)**: a session started while the role was unrestricted keeps acting
+  as the customer on the buyer routes until it is ended or expires. Its lifetime is `auth`'s
+  `SESSION_TTL_SECONDS` = **30 days** from the start, fixed, not renewed by activity
+  (`auth/backend/services/session-service.ts:14`, `:51`). It ends sooner when the administrator ends it,
+  when that administrator's password is changed or the account withdrawn (`destroyAllForAdmin`), or
+  when a second factor is enforced or withdrawn. Documented for operators with that remedy (T132).
+
+### TM-19 [block] A customer context on the in-process quote port escalates to the system scope
+
+*Added 2026-12-03 (D3, P3; FR-095).*
+- Where: `quoteRequestCommandPort` (`quote_requests/backend/services/command-port-operator.ts`) mapped
+  every caller without an administrator id, a customer included, to the named system, whose line
+  check refuses nothing; the port checks no permission ("the caller is the gate").
+- Risk: any module code running for a storefront request that resolves the port could create a quote
+  on behalf, modify lines, approve, cancel, assign, send a document or write custom fields with no
+  check.
+- Required:
+  - a customer context that is not an impersonating administrator is refused `403 FORBIDDEN` for
+    every method, as the first step — before the input is parsed and before any read;
+  - an impersonating administrator is judged as the real administrator (`realAdminUserId`), never as
+    the customer;
+  - API keys, workers and other system contexts keep the named system scope (D2); an administrator
+    context with no id fails;
+  - the refusal holds whatever the state of `product_visibility_rules` (P3): it is the port's own
+    authorisation.
+- No caller in the tree resolves the port at `920f022807`; the risk is an overlay's. The upgrade note
+  lists the behaviour change.
 
 ## 3. Task changes requested (summary)
 
@@ -295,6 +373,11 @@ dependency added.
 | TM-12 | T030 |
 | TM-13 | T024, T067, T079 |
 | TM-14 | T066, T068 |
+| TM-15 (2026-12-03 oracle) | T132 |
+| TM-17 | T122, T123, T126, T129 – T131, T132 (current ids) |
+| TM-18 | T124, T125, T126, T127, T129 – T131, T132 (current ids) |
+| TM-19 | T118, T119, T120 (current ids) |
 
 Re-review on the diff: Phase 4 (flags, scope), Phase 5a/5b (by-id inventory, bulk), Phase 7
-(governor), Phase 9 (lines) — against TM-1 - TM-14.
+(governor), Phase 9 (lines) — against TM-1 - TM-14; block 9a-3 (checkpoints 3d-1, 3d-2) against
+TM-17 – TM-19.

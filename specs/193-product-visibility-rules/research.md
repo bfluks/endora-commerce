@@ -1378,3 +1378,217 @@ and catalog is already its consumer.
 
 **Off / detached**: no channel is governed, `excludedOnlyByRule` answers `false`, and every path is
 today's (FR-073, FR-058).
+
+## R-25 Who the line checks apply to, and the two ways around them (FR-095 – FR-103; owner decisions 2026-12-03 D1 – D10, P1 – P4)
+
+Measured on `feat/193-product-visibility-rules` at `920f022807` (block 9a-1 built). Paths as above;
+`CON/` is `packages/contracts/src/`, `BT/` is `backend/test/`.
+
+**Decision 1: the customer refusal lives in `quote_requests/backend/services/command-port-operator.ts`,
+and the operator is decided first in every port method** (FR-095, D2, D3, P3).
+- `commandPortOperator` maps the ambient `CommandActor` (`platform/src/commands/actor.ts:26`):
+  - `actorAdminUserId !== null` ⇒ `{ kind: 'admin', adminUserId }`. An impersonation context sets
+    `actorAdminUserId` to `impersonation.realAdminUserId` (`actor.ts:28-34`) with `kind: 'customer'`,
+    so an impersonating administrator is judged as that real administrator (US5-8);
+  - `kind === 'admin'` with no id ⇒ throws, as built in 9a-1;
+  - **`kind === 'customer'` with no administrator ⇒ `403 FORBIDDEN`** (new): an existing code, no
+    `details`, no refusal token — the platform sentence for `FORBIDDEN` applies. It is the port's own
+    authorisation, not a visibility rule, so it is decided without asking `product_visibility_rules`
+    and holds whatever that module's state (P3);
+  - anything else (`system`, an API key) ⇒ the named `{ kind: 'system' }` (D2).
+- Today every method of `QuoteRequestCommandService` (`services/quote-request-command-port.ts`)
+  parses its input, and `#options` validates `source`, **before** `this.deps.operator()` runs. FR-095
+  says "before it reads or writes anything", and a customer context must learn nothing — not even
+  whether its body is well formed. So each method resolves the operator as its first statement and
+  passes it on; `#options` takes the resolved operator.
+- *Rationale*: the operator is already decided in this one function for all seven methods
+  (`create`, `update`, `setCustomFieldValues`, `assign`, `approve`, `cancel`, `sendDocument`), so a
+  refusal there covers "every method" by construction, including methods added later.
+- *Rejected*:
+  - (a) a check in each method — seven places that can drift;
+  - (b) treating the customer as the system (today) — D3;
+  - (c) gating on `product_visibility_rules` — P3 says the refusal is not a visibility rule;
+  - (d) a `401` — the caller is authenticated; it is not allowed.
+- **Callers in the tree**: none. `quoteRequestCommandPort` is provided (`quote_requests/backend/index.ts:718`)
+  and named as `custom_fields`' aggregate port (`CON/custom-fields.ts:119`), but no module resolves it
+  at `920f022807`. The refusal therefore changes no in-tree path; it is a behaviour change for
+  composers' overlay modules (upgrade note, P4). Its test drives the port under a customer
+  `TenantContext` directly.
+
+**Decision 2: one restriction predicate, read through the existing degrading shell.** `CON/product-visibility.ts`
+gains `isRestrictedAdmin(shell, adminUserId): Promise<boolean>` = `narrowsAdminProducts(await
+shell.scopeFor(adminUserId))`: `restricted` and `no_category` (fail-closed) are restricted (FR-023,
+the glossary's "restricted includes fail-closed"); `system` and `unrestricted` (platform
+administrator, self-lifting, mapped unrestricted, unmapped non-fail-closed — FR-100) are not. The shell
+(`createDegradingAdminProductVisibility`, `CON/product-visibility.ts:256`) answers `system` without
+resolving the port when `effectiveState.isPresent('product_visibility_rules')` is false — which is
+"absent, disabled or switched off" (`platform/src/kernel/lifecycle/effective-state.ts:104`; the
+module's activation setting is folded into presence). A failure while present is **not** caught
+(TM-3 (4)): the request answers 5xx, never "unrestricted".
+- *Rationale*: the same predicate that decides whether a list is narrowed decides the refusal, so
+  "restricted" cannot mean two things (FR-098 – FR-100, FR-102, FR-103 all say "mapped to a category,
+  or fail-closed").
+- *Rejected*: (a) reading `admin_roles` and the mapping table from `api_keys` / `admin_users` — a
+  second implementation of FR-023 and a read of another module's table (Principle I); (b) a new port
+  method `isRestricted(adminUserId)` on `AdminProductVisibilityPort` — the shell already answers it
+  and a new method is one more contract surface for every implementer.
+
+**Decision 3: `api_keys` and `admin_users` read it through `degrades-without` edges; `customers`
+asks `admin_users`** (FR-098 – FR-100; Dependencies *API keys and impersonation*).
+- `api_keys`: `nonBindingDependencies` gains `{ moduleId: 'product_visibility_rules', name:
+  'adminProductVisibilityPort', kind: 'degrades-without', whenAbsent: 'API keys are created as today;
+  no administrator is refused for their product visibility' }`. The shell is built in
+  `api_keys/backend/index.ts` beside `listAdminPermissions` (`:81`), with the presence probe and
+  `lazyPort`, exactly as `orders/backend/index.ts:714-717` builds `createOrderLineVisibility`.
+- `admin_users`: the same edge (`whenAbsent: 'every administrator may start an impersonation as
+  today, and /admin/me carries no restriction'`). `product_visibility_rules` reaches `admin_users`
+  transitively, so the edge must be non-binding; the precedent is the `assets_library`
+  `degrades-without` entry in the same manifest (`admin_users/manifest.ts:127`).
+- `customers`: **no new edge.** Its impersonate route already calls `admin_users`' `impersonationPort`
+  (`customers/backend/index.ts:383`, `admin_users` in its `dependencies`). `ImpersonationPort`
+  (`CON/admin-users.ts:295`) gains `assertMayStart({ adminUserId }): Promise<void>`, answered by
+  `ImpersonationService`, so the policy has one owner and one raise site.
+- *Rejected*: (a) a `customers` → `product_visibility_rules` edge — a second raise site for the same
+  refusal that could drift from `admin_users`' sentence or order; (b) binding `dependencies` — would
+  make `api_keys` and `admin_users` (both platform-critical) undeactivatable with, or require,
+  an off-by-default module.
+
+**Decision 4: where each refusal sits — after the route's permission, before any target lookup** (P2).
+- **API key** (FR-098): the first statement of `ApiKeyService.create`
+  (`api_keys/backend/services/api-key-service.ts:91`), before the scope ceiling
+  (`API_KEY_SCOPE_NOT_HELD`, `:103`) and before `#validateCreate`, which reads the binding's
+  organisation and customer account. The route's own steps before it are `requireAdmin('integrations:manage')`
+  and the body schema (`routes.ts:54-58`), neither of which looks anything up. A restricted
+  administrator therefore gets the same answer whatever the scopes and binding they send.
+  `create`'s `createdByAdminUserId` becomes **required** (`string`): its only caller is the route,
+  which always has it, and a key minted with no named issuer could not be judged (security review 3a:
+  never infer the system from a missing id). No system issuer exists in the tree; none is added
+  (YAGNI). This is a composer-facing change (upgrade note).
+- **Impersonation, organisations route** (`POST /api/v1/admin/organizations/:id/impersonate`,
+  `admin_users/backend/routes.impersonation.ts:70`): `requireAdmin('customers:impersonate')`, the body
+  schema, then `ImpersonationService.start` (`services/impersonation-service.ts:58`). In `start`, the
+  refusal comes after the caller's own checks (`isUuidShape(adminUserId)`, the administrator row,
+  `:76-82` — about the caller, not the target) and **before** `findInOrganization` / `findById`
+  (`:89-95`), the audit, the reason row and the session.
+- **Impersonation, customers route** (`POST /api/v1/admin/customers/:id/impersonate`,
+  `customers/backend/routes.admin.ts:460`): its guard chain `forCustomerSubResource` runs
+  `requireCustomerId` (shape → 404) and `requireCustomerExists` (lookup → 404) **before** the handler
+  reaches `start` (`routes.admin.ts:258-285`). A refusal only in `start` would answer 404 for an
+  unknown customer and 403 for a known one — the oracle P2 forbids. So this route's chain becomes
+  `[requireAdmin('customers:impersonate'), refuseRestrictedImpersonationStart, requireCustomerId,
+  requireCustomerExists]`, where the new pre-handler calls `impersonationPort.assertMayStart` for the
+  acting administrator before any customer lookup. `start` keeps its own check (defence in depth, and
+  the only check for the organisations route and any other caller of the port).
+- The administrator's own session is untouched by a refusal: no cookie is set, no shadow cookie,
+  no session row (FR-099).
+- *Rejected*: (a) only in `start` — breaks P2 on the customers route, as above; (b) only in the two
+  routes — a third entry (an overlay calling `impersonationPort.start`) would be unchecked; (c) before
+  `requireAdmin` — a caller without the permission must keep getting today's permission refusal, and
+  FR-100 orders the refusal after the route's permission check.
+
+**Decision 5: the envelope — `details.reason` is the stable reason, `details.code` the sentence
+token, in `_i18n`'s bundle** (FR-100, P1).
+- Wire shape of both refusals: `403`, `error.code = 'FORBIDDEN'`,
+  `error.details = { reason: 'product_visibility_restricted', code: '<token>' }` with
+  `<token>` = `product_visibility_restricted_api_key_create` or
+  `product_visibility_restricted_impersonation_start`. Nothing else in `details` (every scalar there
+  becomes an interpolation parameter, `platform/src/http/error-envelope.ts:505`; none may hint at a
+  category, a condition, or mapped versus fail-closed).
+- How the sentence is found: the envelope looks up `errors.<CODE>.<details.code>` in the bundle the
+  routing map assigns to `FORBIDDEN` (`error-envelope.ts:470-515`, issue #65). `FORBIDDEN` is declared
+  by `_i18n` (`_i18n/src/manifest.ts:177`, client namespace `core`), so the two sentences go in
+  `packages/modules/_i18n/i18n/{en,pl}.json` as `errors.FORBIDDEN.product_visibility_restricted_api_key_create`
+  and `errors.FORBIDDEN.product_visibility_restricted_impersonation_start`, and the two tokens join
+  `FORBIDDEN.tokens` in that manifest beside `organization_cannot_transact`. The raise sites write the
+  token as a **literal** (`check:error-translations` reads literal `details.code` values at
+  `new HttpError(…)` sites, `backend/scripts/check-error-translations.ts:1187`).
+- **Why not the spec's dotted keys**: FR-100 names the keys `product_visibility_restricted.api_key_create`
+  and `.impersonation_start`. A token may not contain a dot: the bundle key grammar is
+  `^errors\.([A-Z][A-Z0-9_]*)(?:\.([a-z][a-z0-9_]*))?$` (`check-error-translations.ts:963`). The plan
+  keeps FR-100's meaning — one stable reason `product_visibility_restricted` beside `FORBIDDEN`, two
+  sentences selected per action — and spells the sub-key with `_`. **For the product owner to
+  confirm** (wire spelling only; the texts are P1's verbatim).
+- The Admin UI reads the same two keys through `useTranslation('core')` for the FR-102 tooltips, so
+  each sentence has exactly one source. `core` is loaded whatever `product_visibility_rules`' state,
+  which the stale-screen fallback needs.
+- The port's customer refusal (Decision 1) carries **no** reason and no token: it is not a
+  visibility refusal.
+- *Rejected*:
+  - (a) `details.code = 'product_visibility_restricted'` with one sentence — P1 fixes two texts;
+  - (b) extending the envelope and the check script to a two-segment token
+    (`errors.FORBIDDEN.<reason>.<action>`) — a platform change to the error pipeline every module
+    shares, and to a 95 KB check script, for a spelling; Complexity Tracking would need it for no
+    behaviour gain;
+  - (c) a new error code `PRODUCT_VISIBILITY_RESTRICTED` — D3 / D5 say "an existing code; no new
+    error code";
+  - (d) the sentences in PVR's bundle — the envelope cannot route a `FORBIDDEN` token to a second
+    bundle (one owner per code), and the bundle is absent when the module is not installed.
+
+**Decision 6: the Admin UI learns the restriction from `/api/v1/admin/me`** (FR-102).
+- `GET /api/v1/admin/me` (`admin_users/backend/routes.admin.ts:106`) gains
+  `productVisibilityRestricted?: true`: present only when the caller is restricted (Decision 2) and the
+  module is present; absent otherwise, so an unrestricted answer is byte-identical to today's (the
+  `noFixedPrice?: true` precedent, SC-003). It names no category and does not say mapped or
+  fail-closed. `adminMeResponseSchema` (`CON/admin.ts:101`) gains the optional field.
+- `admin-kit`'s `useAuth()` (`admin-kit/src/lib/auth.tsx:448`) exposes
+  `productVisibilityRestricted: boolean` from it. `ApiKeysPage.tsx`, `ApiKeyCreatePage.tsx`
+  (`api_keys/src/admin/pages/`) and `CustomerDetail.tsx` (`customers/src/admin/pages/`) read it —
+  no module UI calls another module's API.
+- An unreadable scope while the module is present is **not** caught: `/me` answers 5xx. The route's
+  own comment rules the same for `adminRolePort` ("no `.catch` … fail-open", `routes.admin.ts:112-118`),
+  `check:port-catches` forbids a catch around a port call, and an administrator whose scope cannot be
+  read gets 5xx on every catalog read anyway.
+- `/me` is read at sign-in and on `refresh()`. A mapping change after that leaves a stale screen; the
+  server still refuses (the disabled state is a courtesy, FR-102), and the two screens show the
+  refusal's translated sentence when a `403` carries `details.reason = 'product_visibility_restricted'`
+  instead of the generic permission text (stale-screen fallback).
+- **Accessibility**: a natively `disabled` button takes no focus, so its tooltip is unreachable by
+  keyboard. The action is rendered focusable with `aria-disabled="true"`, its activation is a no-op,
+  and `aria-describedby` points at the reason (visible on hover and focus through admin-kit
+  `ui/help-tip.tsx`, or as text beside it — the designer's call). Precedent for `aria-disabled`:
+  `admin-kit/src/components/save-session/SaveSessionActions.tsx`.
+- *Rejected*: (a) a new `GET /api/v1/admin/product-visibility/me` — every consuming screen would call
+  another module's route and handle its 404 when the module is absent; (b) per-module affordance
+  fields (`meta.canCreate` on the key list, a flag on the customer detail) — three modules each
+  restating the same fact, and `customers` would need its own edge; (c) inferring it on the client
+  from permissions — the mapping is not in the permissions.
+
+**Where the "Log in as customer" actions are** (FR-102, US5-11): at `920f022807` the only one is on
+the customer detail (`CustomerDetail.tsx:659-665`, label `detail.action.impersonate`, en
+"Impersonate", pl "Zaloguj jako klient"). No organisation screen offers one: a search of
+`packages/modules/organizations/src/admin`, `packages/admin-shell/src` and `admin/src` for
+`impersonat` finds only the banner shown *during* an impersonation
+(`admin-shell/src/components/ImpersonationBanner.tsx`) and the audit-log filter. The server route
+`POST /api/v1/admin/organizations/:id/impersonate` has no Admin UI caller. **For the product owner**:
+FR-102's "on the organisation screens" has no surface to disable in this tree; the plan disables the
+customer-detail action and asks the designer to confirm none is reachable from the organisation
+members list.
+
+**Decision 7: the overview warnings** (FR-103, FR-086).
+`productVisibilityRoleWarningSchema` (`CON/product-visibility.ts:512`, today `['audit_logs_read']`)
+gains `integrations_manage` and `customers_impersonate`. `VisibilityConfigService.overview`
+(`PVR/backend/services/visibility-config.service.ts:138`) adds each for a role whose effect is
+`mapped` or `sees_no_products` and whose permissions include `integrations:manage` or
+`customers:impersonate` — the same condition as the audit warning. The screen
+(`PVR/admin/components/RolesSection.tsx:200`, `admin/lib/labels.ts:31`) renders them per role with
+new PVR bundle keys `roleWarning.integrations_manage` / `roleWarning.customers_impersonate` (en + pl):
+the role's users cannot create API keys / log in as a customer while restricted. With the module off
+there is no overview (FR-073). The permission codes are literal (only `*` is a wildcard,
+`CON/admin-roles.ts:78`, and a `*` role is self-lifting, so never warned). *Note*: the audit warning's
+code is `audit_log:read` in the tree (`audit_logs/src/manifest.ts:72`); the spec writes
+`audit_logs:read` — a spelling in the spec, not a behaviour difference.
+
+**Decision 8: the D8 residual window is bounded by the session lifetime, 30 days.**
+`ImpersonationService.start` mints the session through `sessionPort.createSession({ kind:
+'impersonation', … })` (`impersonation-service.ts:135`, the only mint site of an impersonation
+session); `auth`'s `SessionService.createSession` sets `expiresAt = now + SESSION_TTL_SECONDS`
+(`auth/backend/services/session-service.ts:14`, `:51`: **30 days**), fixed at creation and never
+renewed by activity (`touchLastSeen` stamps `lastSeenAt` only). Nothing impersonation-specific caps
+it; an administrator's sign-out ends only their admin session (`admin_users/backend/routes.public.ts:95`).
+A running impersonation ends early when: the administrator ends it (`POST /api/v1/admin/impersonation/end`);
+their password is changed or their account withdrawn (`destroyAllForAdmin` from
+`admin_users/backend/services/admin-user-service.ts:359`, which revokes the impersonations they
+started); their second factor is enforced or withdrawn (`mfa` `factor-withdrawal.ts:46`,
+`mfa-admin-enforcement.service.ts:52`); or the customer's sessions are revoked. **So the accepted window
+is up to 30 days**, and the documented operator remedy is to change that administrator's password or
+withdraw the account. *For the owner*: D8 was accepted without this figure.

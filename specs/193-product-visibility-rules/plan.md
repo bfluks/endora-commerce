@@ -23,6 +23,11 @@ and `packages/platform/src/kernel/sales-channels` at `origin/master` `4d77386d82
 spec.md *Session 2026-12-02*): § *Phases 9a / 9b — design*, research R-23 (line checks) and R-24
 (sales-team allowance). Upstream drift at that date: § *Sequencing and spec 192*.
 
+**Block 9a-3 added (2026-12-03)** on `feat/193-product-visibility-rules` at `920f022807` (9a-1 built)
+for the owner decisions D1 – D10 and P1 – P4 (spec.md *Session 2026-12-03*; FR-095 – FR-103, SC-010,
+User Story 5): § *Block 9a-3 — design*, research R-25, contracts/admin-api.md §4, ports.md §7,
+threat-model.md TM-17 – TM-19.
+
 **Rebased (2026-11-25, after Phase 3)** onto `origin/master` **`26a40f13a`** (#1910, MikroORM 7.2.11 with legacy decorators): entity decorators come from `@mikro-orm/decorators/legacy`; no file this plan cites by line changed in that drift except entity imports (`price_lists` entities, catalog ordering). Phase 4 on is built on MikroORM 7; earlier line citations stay as measured at `c3e8a8755`.
 
 ## Summary
@@ -146,6 +151,32 @@ see the 9a / 9b rows below the table.*
 - **XII**: channel scoping is unchanged for buyers. The allowance is asked only on sales-team paths
   and lives in the owner of the availability rule.
 
+**Block 9a-3 re-check (2026-12-03; R-25)** — passes, no new deviation, no new dependency:
+- **I Modular**: two new `degrades-without` edges, `api_keys` → `adminProductVisibilityPort` and
+  `admin_users` → `adminProductVisibilityPort`, both in `nonBindingDependencies` (precedent: the
+  `assets_library` entry in `admin_users/manifest.ts:127`; `product_visibility_rules` reaches
+  `admin_users` transitively, so a binding edge would close a cycle). `customers` gains **no** edge: it
+  asks `admin_users`' `impersonationPort` (already a dependency) through the new
+  `assertMayStart`. No module reads another module's table; the restriction is the shell's
+  `narrowsAdminProducts(scopeFor(id))`, the same predicate as list narrowing.
+- **II API-first**: contracts first — `isRestrictedAdmin` and `PRODUCT_VISIBILITY_RESTRICTED_REASON`
+  (`CON/product-visibility.ts`), `ImpersonationPort.assertMayStart` (`CON/admin-users.ts`), the
+  optional `productVisibilityRestricted?: true` on `adminMeResponseSchema` (`CON/admin.ts`), the two
+  new values of `productVisibilityRoleWarningSchema`. `ApiKeyService.create`'s
+  `createdByAdminUserId` becomes required (composer-facing; upgrade note).
+- **III TDD**: each part opens with failing tests; the regression pins (US5-8, US5-9, US5-10) are
+  marked as passing today.
+- **XI Tenancy / XIII Command Bus**: no new write, no new table. The port refusal comes before any
+  Command runs; the API-key and impersonation refusals come before the audit entry, the reason row,
+  the key row and the session (nothing audited for a refusal, as for every other refusal of these
+  routes).
+- **XVII Toggleable**: with `product_visibility_rules` absent, disabled or switched off, no API-key
+  or impersonation refusal, no `/me` field, no disabled action, no overview (FR-100, FR-102, FR-103).
+  **The one exception is deliberate**: the port's customer refusal (FR-095) is `quote_requests`' own
+  authorisation and holds whatever that module's state (P3).
+- **IX UI reuse**: admin-kit `useAuth`, `ui/help-tip.tsx`, `aria-disabled` as in
+  `SaveSessionActions.tsx`; no new primitive unless the designer asks for one.
+
 ## Project Structure
 
 ### Documentation (this feature)
@@ -224,6 +255,19 @@ packages/modules/product_visibility_rules/src/backend/{index.ts,services/product
 packages/modules/carts/src/backend/services/{cart-service,cart-availability,cart-minimums,cart-approval-service}.ts   # cart-conversion-service unchanged (9b-C3 resolved)
 packages/modules/orders/src/backend/{routes.ts,services/{order-service,placement-minimums,order-creation-admin-service}.ts}
 packages/modules/quote_requests/src/backend/services/rfq-service.ts
+# Block 9a-3 (R-25):
+packages/contracts/src/{product-visibility,admin-users,admin}.ts   # + a doc-comment hunk in quote-requests.ts (QuoteRequestCommandPort)
+packages/modules/quote_requests/src/backend/services/{command-port-operator,quote-request-command-port}.ts
+packages/modules/api_keys/src/{manifest.ts,backend/{index,plugin,routes}.ts,backend/services/api-key-service.ts}
+packages/modules/api_keys/src/admin/pages/{ApiKeysPage,ApiKeyCreatePage}.tsx
+packages/modules/admin_users/src/{manifest.ts,backend/{index,plugin,routes.admin}.ts}
+packages/modules/admin_users/src/backend/services/{impersonation-service,admin-user-ports}.ts
+packages/modules/customers/src/backend/routes.admin.ts          # impersonate pre-handler before the customer lookup
+packages/modules/customers/src/admin/pages/CustomerDetail.tsx
+packages/admin-kit/src/lib/auth.tsx                              # useAuth().productVisibilityRestricted
+packages/modules/_i18n/{src/manifest.ts,i18n/{en,pl}.json}       # FORBIDDEN tokens + sentences
+packages/modules/product_visibility_rules/src/{backend/services/visibility-config.service.ts,admin/{lib/labels.ts,components/RolesSection.tsx}}
+packages/modules/product_visibility_rules/i18n/{en,pl}.json      # roleWarning.* only
 ```
 
 **Structure Decision**: one new module package beside its peers under `packages/modules/`;
@@ -375,7 +419,85 @@ The tasks were written to these answers, so no task changes.
 | --- | --- | --- | --- |
 | **9a-1 Line checks (backend)** | T080a, T080, T083, T081, T081a, T082, T084, T088 | checkpoint 3a: code-reviewer, security-engineer (TM-15 details, the system scope named and never inferred from a missing id), qa-engineer | the commercial guard; no UI |
 | **9a-2 Marker and refusal on screens** | T085, T085a, T085b, T086, T087, T087a, T087b | checkpoint 3b: + designer | UI plus two additive read fields; depends on 9a-1's port shell |
+| **9a-3 Restricted-role refusals** (FR-095 – FR-103, 2026-12-03) | T118 – T134 | checkpoints 3d-1 (backend), 3d-2 (+ designer), then acceptance | closes the two ways around 9a-1's checks; after 9a-1 (met). **May run in parallel with 9a-2** as its own stream in a separate checkout: its code files are disjoint from 9a-2's (§ *Parallel builders*); the shared files are the generated artefacts and the release / docs files, serialised as stated there |
 | **9b Sales-team allowance** (9b-C1 – C3 answered 2026-12-02) | T089, T090, T091, T091a, T092, T093, T093c, T093a, T093b | checkpoint 3c: security-engineer (no buyer path admits; quote origin vouched), qa | touches `orders/backend/routes.ts` and the services 9a-1 edits, so it is **not** a parallel stream to 9a-1. It may run beside 9a-2, which owns no file of 9b, only in a separate checkout and after 9a-1 has merged into the branch |
+
+## Block 9a-3 — design (2026-12-03; research R-25; FR-095 – FR-103, US5, SC-010)
+
+### Where each refusal lives
+
+| Requirement | Where | When (relative to the route) | Answer |
+| --- | --- | --- | --- |
+| FR-095 customer context on `quoteRequestCommandPort` | `quote_requests/backend/services/command-port-operator.ts`, called **first** in every method of `quote-request-command-port.ts` (before the body parse and the `source` check) | before anything is read or written; whatever the state of `product_visibility_rules` (P3) | `403 FORBIDDEN`, no `details`, platform sentence |
+| FR-095 impersonating administrator on the port | same: `actorAdminUserId` is `impersonation.realAdminUserId` (`platform/src/commands/actor.ts:28-34`) | — | judged as that real administrator (`422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` as on the admin route) |
+| FR-096 API key / worker / system on the port | same: the named `{ kind: 'system' }` | — | no check (unchanged) |
+| FR-098 API key create | first statement of `ApiKeyService.create` (`api_keys/backend/services/api-key-service.ts:91`) | after `requireAdmin('integrations:manage')` and the body schema; before the scope ceiling and the binding lookups | `403 FORBIDDEN`, `details = { reason, code: 'product_visibility_restricted_api_key_create' }` |
+| FR-099 impersonation, organisations route | `ImpersonationService.start` (`admin_users/backend/services/impersonation-service.ts:58`), after the caller's own checks (`:76-82`) | after `requireAdmin('customers:impersonate')`; before `findInOrganization` / `findById`, audit, reason row, session | `403 FORBIDDEN`, `details = { reason, code: 'product_visibility_restricted_impersonation_start' }` |
+| FR-099 impersonation, customers route | new pre-handler on `POST /api/v1/admin/customers/:id/impersonate` (`customers/backend/routes.admin.ts:460`): `[requireAdmin, refuseRestrictedImpersonationStart, requireCustomerId, requireCustomerExists]`, calling `impersonationPort.assertMayStart` | before the id shape check and the existence lookup, so unknown, malformed, deleted and existing ids answer alike (P2) | same as above (one raise site in `admin_users`) |
+
+- **Restricted** means `narrowsAdminProducts(scope)`: `restricted` or `no_category` (R-25 decision 2),
+  read through `createDegradingAdminProductVisibility` with the presence probe. Absent / off ⇒
+  `system` ⇒ nothing refused. A failure while present is not caught.
+- **Reason and sentences** (R-25 decision 5): `details.reason = 'product_visibility_restricted'` is the
+  stable reason a client branches on; `details.code` is the sentence token the envelope looks up under
+  `errors.FORBIDDEN.<token>` in `_i18n`'s bundle (`core` on the client). The spec's dotted sub-keys
+  are spelled with `_` because a token may not contain a dot (`check-error-translations.ts:963`);
+  texts are P1's verbatim. *Spelling to be confirmed by the product owner.*
+- **Not revoked, not ended** (D7, D8): nothing touches existing keys or running sessions. The
+  residual window is the impersonation session's lifetime: `auth` `SESSION_TTL_SECONDS` = **30
+  days**, fixed at creation (R-25 decision 8).
+
+### Admin UI (FR-102) and the overview (FR-103)
+
+- `GET /api/v1/admin/me` gains `productVisibilityRestricted?: true` (present only for a restricted
+  caller while the module is present); `useAuth()` exposes it as a boolean (R-25 decision 6).
+- **Disabled actions**: "Create API key" on `ApiKeysPage.tsx` (and the submit on
+  `ApiKeyCreatePage.tsx` when opened by URL), and "Log in as customer" (`detail.action.impersonate`)
+  on `CustomerDetail.tsx`. Each is focusable with `aria-disabled="true"`, does nothing when
+  activated, and has `aria-describedby` on the reason, shown on hover and focus. The reason is the
+  `core` key of the matching refusal, so the tooltip and the server answer are one sentence. List and
+  revoke of keys and every other customer action are unchanged.
+- **No organisation-screen action exists** at `920f022807` (R-25): the organisation half of FR-102 has
+  no surface. Raised to the product owner; the designer confirms at checkpoint 3d-2.
+- **Stale screen**: a `403` whose `details.reason` is `product_visibility_restricted` shows the server's
+  translated sentence (`error.message`) on both screens, not the generic permission text.
+- **Overview** (FR-103): `productVisibilityRoleWarningSchema` gains `integrations_manage` and
+  `customers_impersonate`, set by `VisibilityConfigService.overview` beside `audit_logs_read` for
+  `mapped` / `sees_no_products` roles; rendered per role by `RolesSection.tsx`.
+
+### Test strategy (9a-3)
+
+| Level | Files |
+| --- | --- |
+| Unit | `quote_requests/backend/services/{command-port-operator,quote-request-command-port}.test.ts` (extend); `CON/product-visibility.test.ts` (`isRestrictedAdmin`); `api_keys/backend/services/api-key-service.product-visibility.test.ts` (new); `admin_users/backend/services/impersonation-service.product-visibility.test.ts` (new); the overview warnings in `BT/integration/product_visibility_rules/configuration.test.ts` (extend, where `audit_logs_read` is tested) |
+| Contract | `BT/contract/admin_users/admin-me-product-visibility.contract.test.ts` (new); OpenAPI baseline |
+| Integration | `BT/integration/quote_requests/command-port-callers.test.ts` (new: US5-7, US5-8, US5-9 port half); `BT/integration/api_keys/product-visibility-refusal.test.ts` (new: US5-1, 2, 4, 5, 6); `BT/integration/admin_users/impersonation-product-visibility.test.ts` (new: US5-3, 4, 5, 13, both routes, P2); `BT/integration/orders/restricted-bypass-regressions.test.ts` (new: US5-9 intake half, US5-10) |
+| Component | `admin/test/modules/api_keys/ApiKeysPage.product-visibility.test.tsx`, `admin/test/modules/customers/CustomerDetail.product-visibility.test.tsx`, a case in `admin/test/modules/product_visibility_rules/ConfigurationPage.test.tsx`, an `useAuth` case under `admin/test/kit/` |
+
+### Open for the product owner (none blocks 9a-3a)
+
+1. **Token spelling** (R-25 decision 5): FR-100's sub-keys `product_visibility_restricted.api_key_create`
+   / `.impersonation_start` go on the wire as `details.code`
+   `product_visibility_restricted_api_key_create` / `…_impersonation_start` beside
+   `details.reason = 'product_visibility_restricted'`; a token may not contain a dot. Confirm, or ask
+   for the envelope change (rejected alternative (b)). Needed before T123 / T125 freeze the bundle keys.
+2. **Organisation screens** (FR-102, US5-11): no "Log in as customer" action exists on any organisation
+   screen at `920f022807`; only the customer detail has one. Confirm FR-102's organisation half is
+   void, or name the screen. Needed before T129.
+3. **D8 window figure** (R-25 decision 8): the residual window is up to **30 days** (session lifetime,
+   not renewed). The owner accepted D8 without this number; confirm it stands, or ask for a separate
+   change (for example ending an administrator's impersonations when their role mapping changes). The
+   docs state it either way (T132).
+4. Spec wording: FR-086 / *Session 2026-12-03* write `audit_logs:read`; the permission code in the tree
+   is `audit_log:read` (`audit_logs/src/manifest.ts:72`). Spelling only.
+
+### Block 9a-3 checkpoints
+
+| Part | Tasks | Review gate |
+| --- | --- | --- |
+| **9a-3a Refusals (backend)** | T118 – T127 | **checkpoint 3d-1**: `code-reviewer`, `security-engineer`, `qa-engineer` in parallel, on a model other than the author's. Security: refusal before any target lookup (P2, identical bodies), no category or mapped / fail-closed hint in `details` or message, customer refusal before the parse, impersonation judged as the real administrator, no catch around the scope read, the two `degrades-without` edges |
+| **9a-3b Screens and overview** | T128 – T131 | **checkpoint 3d-2**: the same three, plus `designer` (disabled-with-reason pattern, keyboard and screen-reader reach, pl text fit, no organisation-screen action) |
+| **9a-3c Docs and release** | T132 – T134 | `product-owner` acceptance of FR-095 – FR-103, US5-1 – US5-13 and SC-010; `code-reviewer` on the changesets and upgrade note |
 
 ## Sequencing and spec 192
 
@@ -424,6 +546,22 @@ under N1, R-18). This plan does not wait for it.
 | --- | --- | --- |
 | **A — admin reads** | 5a, 5b, 5c (+ T067, T070, T076, T085) | `packages/modules/catalog/**` (incl. `catalog-bulk-update.service.ts`), `packages/modules/price_lists/src/backend/services/price-book-reads.ts`, `packages/modules/price_lists/src/manifest.ts`; in 5c `packages/modules/inventory/src/backend/{routes.admin,prompt-tools}.ts`, `price_lists/src/backend/routes.price-books.ts` (price-history routes), `import_export/src/backend/services/adapters/products.adapter.ts`; `backend/test/{contract,integration}/catalog/visibility-*`, perf bench |
 | **B — website rule** | 6, 7 | `packages/platform/src/kernel/sales-channels/**`, `packages/platform/src/kernel/ports/sales-channel.ts`, `packages/modules/sales_channels/**`, `product_visibility_rules/src/backend/{services/{product-rule-evaluator,website-rule.service,membership-governor,product-rule-governance}.ts,workers/website-rule-worker.ts}` (incl. the only writer of `website_rule_admissions`, T058), the `sales_channels` part of the FR-082 sweep (T065), `backend/test/integration/product_visibility_rules/{website-*,admission,off-state.website-rule,off-state.governance}.test.ts`, `backend/test/contract/sales_channels/governed-membership.contract.test.ts` |
+
+**Blocks 9a-2 and 9a-3 may run as two streams** (after 9a-1, which is built), each in its own checkout:
+
+| Stream | Block | Owns (exclusive) |
+| --- | --- | --- |
+| **C — marker** | 9a-2 | `catalog/**` (marker), `PVR/backend/services/admin-visibility-scope.ts`, `CON/catalog.ts`, `CON/quote-requests.ts` `quoteRequestItemSchema`, `quote_requests/backend/services/rfq-admin-service.ts`, `quote_requests/src/admin/**`, `orders/src/admin/**`, admin-kit `components/{product-picker,product-browser}/**` and the admin-kit bundle, their tests |
+| **D — refusals** | 9a-3 | `quote_requests/backend/services/{command-port-operator,quote-request-command-port}.ts` (+ tests), `api_keys/**`, `admin_users/**`, `customers/src/backend/routes.admin.ts`, `customers/src/admin/pages/CustomerDetail.tsx`, admin-kit `lib/auth.tsx`, `CON/{admin-users,admin}.ts`, `CON/product-visibility.ts` (new helper, reason constant, warning enum), `_i18n` manifest and bundles, `PVR/backend/services/visibility-config.service.ts`, `PVR/admin/{lib/labels.ts,components/RolesSection.tsx}`, `PVR/i18n/*.json` (`roleWarning.*` keys), their tests |
+
+Shared, serialised: the `QuoteRequestCommandPort` doc comment in `CON/quote-requests.ts` (stream D
+edits only that comment; stream C only `quoteRequestItemSchema`), the generated artefacts (OpenAPI
+baseline, `manifests:generate`, registries — the second to merge regenerates, never hand-merges), and
+the release / docs files: the PVR module page (en, pl, module-local copy), `0.114.0.md` (en, pl) and
+`.changeset/`. Stream D's docs (T132 – T134) and stream C's T087b are never edited at the same time:
+whichever merges second re-writes *Not in this release* to the state then true (only 9b pending once
+both have merged). 9b runs after 9a-1 as planned; it shares with stream D only the
+`CON/quote-requests.ts` file (different hunks) and the release / docs files.
 
 **Phase 11 (R-22) is one stream**, after T098 and before T099: it owns
 `packages/modules/search/**`, `packages/contracts/src/search.ts`,

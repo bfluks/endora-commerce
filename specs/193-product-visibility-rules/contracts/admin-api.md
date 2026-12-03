@@ -124,3 +124,57 @@ Admin reorder has no channel filter today and stays so. Every other out-of-chann
 today, including `POST /cart/from-quote-request/:id` (9b-C3, resolved 2026-12-02: not an accepted-quote
 conversion) and the customer's checkout of an operator-reordered cart (9b-C2). The publication window and
 the audience still apply to an allowed line (9b-C1).
+
+## 4. Block 9a-3 — restricted-role refusals (FR-095 – FR-103; research R-25)
+
+**Shared envelope of the two refusals** (FR-098, FR-099, FR-100):
+
+```json
+{ "error": {
+    "code": "FORBIDDEN",
+    "message": "<P1 sentence in the response language>",
+    "details": { "reason": "product_visibility_restricted",
+                 "code": "product_visibility_restricted_api_key_create" } } }
+```
+
+- `details.reason` is always `product_visibility_restricted`: the stable value a client branches on
+  to tell this refusal from a missing permission (whose `FORBIDDEN` carries no such reason).
+- `details.code` is `product_visibility_restricted_api_key_create` (FR-098) or
+  `product_visibility_restricted_impersonation_start` (FR-099). It selects the sentence
+  `errors.FORBIDDEN.<details.code>` in the `_i18n` bundle (`core` on the client); en and pl texts are
+  FR-100's (P1). The spec's `product_visibility_restricted.api_key_create` /
+  `.impersonation_start` are spelled with `_` because a refusal token may not contain a dot (R-25
+  decision 5; spelling to be confirmed by the product owner).
+- Nothing else is in `details`: no category, condition, product, role, or mapped versus fail-closed.
+- Raised only for a restricted caller (mapped or fail-closed) while `product_visibility_rules` is
+  present and on; never for unrestricted callers; never while the module is absent, disabled or
+  switched off.
+- Order (P2): after the route's permission check (`integrations:manage`, `customers:impersonate`) and
+  body schema; before any lookup of the target. The answer is byte-identical whether the
+  organisation, the customer (unknown, malformed id, soft-deleted, existing) or the key's binding
+  exists.
+
+| Route | Refusal | What is not done |
+| --- | --- | --- |
+| `POST /api/v1/admin/api-keys` | `…_api_key_create` | no key row, no token, no audit entry, no binding lookup, no scope-ceiling answer |
+| `POST /api/v1/admin/organizations/:id/impersonate` | `…_impersonation_start` | no customer lookup, no audit entry, no reason row, no session, no cookie; the admin session is unchanged |
+| `POST /api/v1/admin/customers/:id/impersonate` | `…_impersonation_start` | as above; the id's shape and existence are not checked first |
+| `GET` / `DELETE /api/v1/admin/api-keys[/:id]` | — | unchanged (FR-098) |
+| `POST /api/v1/admin/impersonation/end` | — | unchanged; a running session is not ended (D8) |
+
+**`quoteRequestCommandPort` callers** (FR-095, FR-096; in-process, not HTTP): see ports.md §7.
+
+**`GET /api/v1/admin/me`** (FR-102) — additive optional field:
+
+| Field | Type | When |
+| --- | --- | --- |
+| `data.productVisibilityRestricted` | `true` (optional) | present only when the caller's role is mapped to a category or fail-closed and `product_visibility_rules` is present; absent otherwise (the answer is then byte-identical to today's) |
+
+**`GET /api/v1/admin/product-visibility/overview`** (FR-103) — `roles[].warnings[]` takes two more
+values beside `audit_logs_read`: `integrations_manage` (the role holds `integrations:manage`) and
+`customers_impersonate` (the role holds `customers:impersonate`), each only for a role whose
+`effect` is `mapped` or `sees_no_products`.
+
+**Not changed**: `POST /api/v1/external/orders` (API key, `orders:write`) runs no visibility check
+(FR-096, D2); the buyer reorder (`POST /api/v1/orders/:id/reorder`) and clone
+(`POST /api/v1/orders/:id/clone-to-quote`) run none, also under an impersonation (FR-097, D4).
