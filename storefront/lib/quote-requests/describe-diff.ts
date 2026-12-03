@@ -11,14 +11,16 @@ import { tForLocale } from '../i18n/messages';
  * product on several lines, the group of the line an entry is about (research
  * N-32) — *Other items* for an ungrouped one.
  */
-export function describeRfqDiff(d: RfqDiffEntry, locale: string): string {
+export function describeRfqDiff(d: RfqDiffEntry, locale: string, currency?: string): string {
   const t = tForLocale(locale);
+  // `specs/194-quote-request-parties/` (FR-023) — a price names its currency wherever it is shown.
+  const unit = (value: number): string =>
+    currency !== undefined ? `${unitPriceDisplayText(value)} ${currency}` : unitPriceDisplayText(value);
   const line = (entry: { productName: string; groupName?: string | null }): string =>
     entry.groupName === undefined
       ? entry.productName
       : `${entry.productName} (${entry.groupName ?? t('lineGroups.otherItems')})`;
-  const price = (value: number | null): string =>
-    value !== null ? unitPriceDisplayText(value) : '\u2014';
+  const price = (value: number | null): string => (value !== null ? unit(value) : '\u2014');
   switch (d.kind) {
     case 'header_note':
       return format(t('quoteRequest.diff.headerNote'), {
@@ -30,7 +32,7 @@ export function describeRfqDiff(d: RfqDiffEntry, locale: string): string {
         ? format(t('quoteRequest.diff.lineAddedAt'), {
             line: line(d),
             quantity: String(d.quantity),
-            price: unitPriceDisplayText(d.agreedUnitPrice),
+            price: unit(d.agreedUnitPrice),
           })
         : format(t('quoteRequest.diff.lineAdded'), { line: line(d), quantity: String(d.quantity) });
     case 'line_removed':
