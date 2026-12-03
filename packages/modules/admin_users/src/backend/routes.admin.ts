@@ -22,7 +22,6 @@ import type { AdminUser } from './entities/admin-user.entity.js';
 import type { TwoFactorEnrolmentReader } from './services/two-factor-enrolments.js';
 import { roleTwoFactorRefusal, turnsTwoFactorOn } from './services/role-two-factor.js';
 import {
-  ModuleDisabledError,
   type PlatformLogger,
   type RequireAdminFactory,
   type SettingsReadPort,
@@ -152,18 +151,18 @@ export async function registerAdminUsersAdminRoutes(
       // flag for the Admin UI, present only when the admin is restricted, so
       // an unrestricted answer is the one it was before. Sign-in never depends
       // on `product_visibility_rules`, an optional module that is off by
-      // default: a failure of this one read is logged in full and the flag
-      // omitted. That fails open only for the flag — the refusals themselves
-      // (API key create, impersonation start) never catch, so an admin whose
-      // scope cannot be read gets no key and no session. A
-      // `ModuleDisabledError` is not swallowed.
+      // default: a failure of this one read — a `ModuleDisabledError`
+      // included — is logged in full and the flag omitted. That fails open
+      // only for the flag — the refusals themselves (API key create,
+      // impersonation start) never catch, so an admin whose scope cannot be
+      // read gets no key and no session. `deps.log` is the module logger,
+      // which names the request (`reqId`) on every line.
       let productVisibilityRestricted = false;
       try {
         productVisibilityRestricted = await deps.productVisibilityRestriction.isRestricted(adminUser.id);
       } catch (error) {
-        if (error instanceof ModuleDisabledError) throw error;
         deps.log.error(
-          { err: error, adminUserId: adminUser.id, requestId: request.id },
+          { err: error, adminUserId: adminUser.id },
           'product visibility restriction unreadable; /admin/me served without it',
         );
       }

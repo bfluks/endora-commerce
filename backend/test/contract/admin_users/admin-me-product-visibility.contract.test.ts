@@ -24,8 +24,9 @@ const MODULE = 'product_visibility_rules';
  *
  * `productVisibilityRestricted: true` is present only for a role mapped to a category or fail-closed
  * while `product_visibility_rules` is present; otherwise the field is absent and the answer is the
- * one it was before. It names no category. A failure of this one read never fails sign-in: the field
- * is omitted and the error logged in full — but a `ModuleDisabledError` is not swallowed.
+ * one it was before. It names no category. A failure of this one read never fails sign-in — a
+ * `ModuleDisabledError` included: the field is omitted and the error logged in full, on the module
+ * logger, which names the request (`reqId`).
  */
 describe('GET /admin/me — productVisibilityRestricted (spec 193, T126)', () => {
   let h: BackendServerHandle;
@@ -114,8 +115,11 @@ describe('GET /admin/me — productVisibilityRestricted (spec 193, T126)', () =>
     },
   );
 
-  it('a failing scope read omits the field, answers 200 and is logged in full', async () => {
-    const failure = new Error('visibility scope unreadable (spec 193 T126)');
+  it.each([
+    ['a failing scope read', () => new Error('visibility scope unreadable (spec 193 T126)')],
+    ['a ModuleDisabledError', () => new ModuleDisabledError(MODULE)],
+  ])('%s omits the field, answers 200 and is logged in full', async (_name, makeFailure) => {
+    const failure = makeFailure();
     const error = vi.spyOn(h.app.log, 'error');
     try {
       const res = await failingScope(failure, () => me(domestic.cookies));
@@ -124,15 +128,11 @@ describe('GET /admin/me — productVisibilityRestricted (spec 193, T126)', () =>
       expect(res.body.data['adminUser']).toMatchObject({ id: domestic.adminUserId });
       const logged = error.mock.calls.find(([obj]) => (obj as { err?: unknown }).err === failure);
       expect(logged, 'the failure is logged with the error object').toBeDefined();
-      expect(logged![0]).toMatchObject({ adminUserId: domestic.adminUserId });
+      expect(logged![0]).toMatchObject({ adminUserId: domestic.adminUserId, module: 'admin_users' });
+      expect((logged![0] as { reqId?: unknown }).reqId, 'the module logger names the request').toEqual(expect.any(String));
+      expect(logged![0], 'the request is named once, by the module logger').not.toHaveProperty('requestId');
     } finally {
       error.mockRestore();
     }
-  });
-
-  it('a ModuleDisabledError is not swallowed', async () => {
-    const res = await failingScope(new ModuleDisabledError(MODULE), () => me(domestic.cookies));
-    expect(res.status, res.raw).toBe(503);
-    expect(res.body.error?.code).toBe('MODULE_DISABLED');
   });
 });
