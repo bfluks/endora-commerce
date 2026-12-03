@@ -1,5 +1,6 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
+  isUuidShape,
   productStatusChanges,
   type ProductScopeStatus,
   type ProductStatusFacts,
@@ -13,9 +14,14 @@ import type { Command } from '@endora-commerce/platform/commands';
  * flags, and its stored channel-scoped status cells, read on the Command's own transaction before
  * its run and after it, then reduced to what moved (`productStatusChanges`). Two statements per
  * read, whatever the number of products.
+ *
+ * An id without the shape of a uuid names no product and is left out before the `::uuid[]` cast,
+ * which PostgreSQL would answer with 22P02 (a 500): the hooked writers take ids from the route or
+ * the request body, and a malformed one must reach the Command, which answers its own not-found
+ * exactly as for a well-formed id that names nothing.
  */
 export async function readProductStatusFacts(em: EntityManager, productIds: readonly string[]): Promise<ProductStatusFacts[]> {
-  const ids = [...new Set(productIds)];
+  const ids = [...new Set(productIds)].filter(isUuidShape);
   if (ids.length === 0) return [];
   const array = `{${ids.join(',')}}`;
   const products = await em.execute<Array<{ id: string; status: 'active' | 'inactive'; archived: boolean; deleted: boolean }>>(

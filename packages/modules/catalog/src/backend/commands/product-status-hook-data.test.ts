@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { Command, CommandContext } from '@endora-commerce/platform/commands';
-import { withProductStatusHookData } from './product-status-hook-data.js';
+import { readProductStatusFacts, withProductStatusHookData } from './product-status-hook-data.js';
 
 /**
  * Spec 193 T049 after merging `specs/193-admin-form-extensions/` — `product.update` and the two
@@ -50,5 +50,43 @@ describe('withProductStatusHookData', () => {
     const data = (await runAndHookData(command((result) => ({ productId: P, changedFields: ['name'], result })))) as Record<string, unknown>;
     expect(data).toMatchObject({ productId: P, changedFields: ['name'], result: 'ok' });
     expect(data.products).toHaveLength(1);
+  });
+});
+
+/**
+ * A route- or body-supplied id that is not a canonical uuid names no product: the read must not
+ * hand it to the `::uuid[]` cast (PostgreSQL 22P02, a 500), so the wrapped Command answers its own
+ * not-found exactly as it does for a well-formed id that names nothing.
+ */
+describe('readProductStatusFacts with an id that is not a uuid', () => {
+  function recordingEm(): { em: EntityManager; params: unknown[][] } {
+    const params: unknown[][] = [];
+    const execute = async (sql: string, bound: unknown[]) => {
+      params.push(bound);
+      return sql.includes('from "products"') ? [{ id: P, status: 'active', archived: false, deleted: false }] : [];
+    };
+    return { em: { execute } as unknown as EntityManager, params };
+  }
+
+  it('reads nothing when no id has the shape of a uuid', async () => {
+    const { em, params } = recordingEm();
+    expect(await readProductStatusFacts(em, ['1c0785cf', 'not-a-uuid'])).toEqual([]);
+    expect(params).toEqual([]);
+  });
+
+  it('binds only the canonical ids when malformed ones ride along', async () => {
+    const { em, params } = recordingEm();
+    await readProductStatusFacts(em, ['1c0785cf', P, "x'}"]);
+    expect(params).toEqual([[`{${P}}`], [`{${P}}`, `{${P}}`]]);
+  });
+
+  it('lets the wrapped Command answer for a malformed id', async () => {
+    const { em } = recordingEm();
+    const notFound = new Error('PRODUCT_NOT_FOUND');
+    const wrapped = withProductStatusHookData(
+      { ...command(), run: async () => { throw notFound; } },
+      ['1c0785cf'],
+    );
+    await expect(wrapped.run({ em } as unknown as CommandContext)).rejects.toBe(notFound);
   });
 });
