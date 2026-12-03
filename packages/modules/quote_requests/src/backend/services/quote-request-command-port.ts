@@ -55,6 +55,11 @@ import type { RfqAdminService } from './rfq-admin-service.js';
  * The operator the history names is the ambient one: the administrator of the
  * tenant context, with the label the admin routes show, else the system
  * (`'System'`, as the order-completion reactor and the carry receiver write).
+ *
+ * Spec 193 (FR-095, research R-25 decision 1) — every method resolves that
+ * operator as its **first** statement, before it parses its input: a customer
+ * context is refused `403 FORBIDDEN` there (`command-port-operator.ts`), so it
+ * learns nothing — not even whether its input was well formed.
  */
 
 export interface QuoteRequestCommandServiceDeps {
@@ -72,8 +77,9 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
   constructor(private readonly deps: QuoteRequestCommandServiceDeps) {}
 
   async create(input: AdminCreateQuoteRequest, options: AggregateCommandOptions = {}): Promise<QuoteRequestRecord> {
+    const operator = await this.deps.operator();
     const body = adminCreateQuoteRequestSchema.parse(input);
-    const write = await this.#options(options);
+    const write = this.#options(operator, options);
     const admin = this.deps.admin();
     // `specs/192-quote-request-draft-share/` (FR-005) — unshared, nothing recorded for the customer: no kick.
     const rfq = await admin.runWrite(makeCreateOnBehalfCommand(admin.commandDeps, { ...write, body }), { notifies: false });
@@ -85,8 +91,9 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
     patch: AdminPatchQuoteRequest,
     options: AggregateCommandOptions = {},
   ): Promise<QuoteRequestRecord> {
+    const operator = await this.deps.operator();
     const body = adminPatchQuoteRequestSchema.parse(patch);
-    const write = await this.#options(options);
+    const write = this.#options(operator, options);
     const admin = this.deps.admin();
     const rfq = await admin.runWrite(
       makeModifyQuoteRequestCommand(admin.commandDeps, { ...write, quoteRequestId: id, body }),
@@ -100,7 +107,8 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
     merge: CustomFieldMerge,
     options: AggregateCommandOptions = {},
   ): Promise<QuoteRequestRecord> {
-    const write = await this.#options(options);
+    const operator = await this.deps.operator();
+    const write = this.#options(operator, options);
     const admin = this.deps.admin();
     const rfq = await admin.runWrite(
       makeSetQuoteRequestCustomFieldValuesCommand({
@@ -119,8 +127,9 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
     input: { adminUserId: string | null },
     options: AggregateCommandOptions = {},
   ): Promise<QuoteRequestRecord> {
+    const operator = await this.deps.operator();
     const { adminUserId } = assignInputSchema.parse(input);
-    const write = await this.#options(options);
+    const write = this.#options(operator, options);
     const admin = this.deps.admin();
     const rfq = await admin.runWrite(
       makeAssignQuoteRequestCommand(admin.commandDeps, { ...write, quoteRequestId: id, adminUserId }),
@@ -134,8 +143,9 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
     input: AdminApproveQuoteRequest,
     options: AggregateCommandOptions = {},
   ): Promise<QuoteRequestRecord> {
+    const operator = await this.deps.operator();
     const { note } = adminApproveQuoteRequestSchema.parse(input ?? {});
-    const write = await this.#options(options);
+    const write = this.#options(operator, options);
     const admin = this.deps.admin();
     const rfq = await admin.runWrite(
       makeApproveQuoteRequestCommand(admin.commandDeps, { ...write, quoteRequestId: id, note }),
@@ -149,8 +159,9 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
     input: { reason: string | null },
     options: AggregateCommandOptions = {},
   ): Promise<QuoteRequestRecord> {
+    const operator = await this.deps.operator();
     const { reason } = adminCancelQuoteRequestSchema.parse({ reason: input?.reason ?? undefined });
-    const write = await this.#options(options);
+    const write = this.#options(operator, options);
     const admin = this.deps.admin();
     const rfq = await admin.runWrite(
       makeCancelQuoteRequestCommand(admin.commandDeps, { ...write, quoteRequestId: id, reason }),
@@ -164,22 +175,27 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
     input: QuoteRequestPdfSendRequest,
     options: AggregateCommandOptions = {},
   ): Promise<QuoteRequestPdfSendResult> {
+    const operator = await this.deps.operator();
     const body = quoteRequestPdfSendRequestSchema.parse(input);
     // Sending never touches the offer: no version to compare.
-    const { operator, source, extensions } = await this.#options(options);
+    const { source, extensions } = this.#options(operator, options);
     return this.deps.documents().send(operator, id, body, { source, extensions });
   }
 
   /**
-   * The options as the Commands take them, with the ambient operator. An
-   * invalid `source` is refused before anything is read or written.
+   * The options as the Commands take them, with the operator the method
+   * resolved first. An invalid `source` is refused before anything is read or
+   * written — but after the caller is decided (spec 193 FR-095).
    */
-  async #options(options: AggregateCommandOptions): Promise<{
+  #options(
+    operator: QuoteRequestOperator,
+    options: AggregateCommandOptions,
+  ): {
     operator: QuoteRequestOperator;
     expectedVersion: number | null;
     source: string | undefined;
     extensions: Readonly<Record<string, unknown>> | undefined;
-  }> {
+  } {
     if (options.source !== undefined && !aggregateCommandSourceSchema.safeParse(options.source).success) {
       throw new HttpError(
         422,
@@ -189,7 +205,7 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
       );
     }
     return {
-      operator: await this.deps.operator(),
+      operator,
       expectedVersion: options.expectedVersion ?? null,
       source: options.source,
       extensions: options.extensions,

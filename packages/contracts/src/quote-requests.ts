@@ -941,7 +941,9 @@ export const RFQ_CREATED_BY_ADMIN_EVENT = 'rfq.created_by_admin.v1';
  *
  * `adminUserId` is the administrator who created it — `null` since issue #1824
  * when `quoteRequestCommandPort.create` ran with no administrator present (a
- * worker under `withSystemScope`).
+ * worker under `withSystemScope`, or an API key). Under an impersonation it is
+ * the real administrator; a customer context is refused before anything is
+ * created (spec 193 FR-095).
  */
 export interface RfqCreatedByAdminEventPayload {
   rfqId: string;
@@ -1345,6 +1347,21 @@ export interface QuoteRequestReadPort {
  * an operator shares the quote in the Admin UI, and only then is the customer
  * notified.
  *
+ * **Who may call it** (spec 193 FR-095, FR-096; D2, D3, P3). The caller is
+ * decided from the ambient actor as the **first** step of every method, before
+ * its input is parsed:
+ *
+ * | Ambient actor | Acts as | Product visibility line check |
+ * | --- | --- | --- |
+ * | administrator | that administrator | the administrator's scope |
+ * | administrator impersonating a customer | the real administrator | the real administrator's scope, never the customer's |
+ * | administrator context with no id | — | throws (never the system) |
+ * | API key, worker, other system context | the named system | none |
+ * | customer, not an impersonation | — | `403 FORBIDDEN`, no `details`, nothing read or written |
+ *
+ * The customer refusal is the port's own authorisation, not a visibility rule:
+ * it holds whatever the state of `product_visibility_rules`.
+ *
  * **Inputs and refusals are the admin route's.** Each input is the body the
  * route validates, parsed here with the same schema — an invalid one throws
  * the validation error the route answers `400 VALIDATION_FAILED` with — and
@@ -1387,6 +1404,11 @@ export interface QuoteRequestCommandPort {
    * `422 RFQ_SALES_CHANNEL_NOT_ALLOWED` (`no_channel`), so a server-side caller
    * names the channel. Emits `rfq.created_by_admin.v1`, whose `adminUserId` is
    * `null` when no administrator was present.
+   *
+   * Spec 193 — its lines are checked against the caller's product visibility
+   * category as the table above says: an administrator's (an impersonating
+   * one's real) scope, none for the system; a customer context is refused
+   * before anything else.
    *
    * The quote starts **unshared** (`sharedWithCustomer: false`, `expiresAt`
    * `null`): `expiresInDays`, else the `quote_requests.default_validity_days`
