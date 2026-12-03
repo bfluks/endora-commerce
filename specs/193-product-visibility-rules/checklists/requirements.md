@@ -30,7 +30,8 @@
   answers (US1 8–11, US2 7–9, US3 2–5, US4 3, 6–8) and the 2026-11-25 answers (US1 12–14 for
   FR-005 variants, FR-039 and the marker on order create; US2 10–11 for FR-001 / FR-007); the
   plan-stage answers (US1 15–20, US2 12–15, US4 9–11 for FR-025 – FR-026, FR-060 – FR-062,
-  FR-076 – FR-077, FR-080 – FR-085, FR-090 – FR-093)
+  FR-076 – FR-077, FR-080 – FR-085, FR-090 – FR-093); the 2026-12-03 decisions D1 – D15 and
+  P1 – P4 (US5 1–13 and SC-010 for FR-095 – FR-103; analyze round 6 clean)
 - [x] User scenarios cover primary flows
 - [ ] Feature meets measurable outcomes defined in Success Criteria — not assessable before plan
 - [x] No implementation details leak into specification

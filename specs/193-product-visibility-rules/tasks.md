@@ -38,7 +38,7 @@ Abbreviations: `PVR/` = `packages/modules/product_visibility_rules/src/`, `CAT/`
   OQ-D A, OQ-E A, OQ-F A, OQ-G 1, OQ-H signed off, I-2 A, I-3 A, I-4 A, plus Q1 A (first
   channel status write after admission exempt), Q2 A (rule keeps the previous price
   evaluation during a designation rebuild), Q3 (admin reorder / clone-to-quote and checkout of a
-  converted quote also accept rule-excluded products), H2 A (only the channel-row status counts). No task of Phases 1 – 10 is pending an owner answer; block 9a-3 has product-owner confirmations open (plan.md § *Open for the product owner*, marked `[NEEDS CLARIFICATION]`): the token spelling gates T122 – T125 and T129 – T130, the organisation screens gate T129; T118 – T121 can start. Phase 11's owner questions are answered
+  converted quote also accept rule-excluded products), H2 A (only the channel-row status counts). No task of Phases 1 – 10 is pending an owner answer; block 9a-3's product-owner confirmations were answered on 2026-12-03 (spec.md D11 – D14; plan.md § *Open for the product owner*) and analyze round 6 is clean, so T118 – T134 may start. Phase 11's owner questions are answered
   (2026-11-30, spec.md *Session 2026-11-30*): Q-S1 accepted (FR-061 sentence), Q-S2 **yes** (queue
   every per-product index update — T108 – T111 keep the `product.*`, category and `reindexProducts`
   rows), Q-S3 accepted, Q-S4 accepted and documented in T115. Spec 192 merged to `master` on
@@ -1109,9 +1109,9 @@ text fit.
 **Design**: plan.md § *Block 9a-3 — design*, research R-25, contracts/admin-api.md §4, ports.md §7,
 events-and-errors.md §2, threat-model.md TM-17 – TM-19. Measured at `920f022807` (9a-1 built).
 **Analyze gate**: the spec (header, 2026-12-03) requires FR-095 – FR-101 to be re-analysed before
-they are built. No task of this phase starts before `product-owner` runs `speckit.analyze` clean on
-this plan and these tasks, and answers the `[NEEDS CLARIFICATION]` items of plan.md § *Open for the
-product owner* (the token spelling also needs FR-100's wording amended by the product owner).
+they are built. **Met 2026-12-03**: `product-owner` ran `speckit.analyze` (round 6,
+`analysis.md`) clean on this plan and these tasks, and answered the items of plan.md § *Open for the
+product owner* (spec.md D11 – D14; FR-100, FR-102 amended).
 **Sequencing**: after 9a-1 (met). Runs as stream D in its own checkout, in parallel with 9a-2
 (stream C) — code files disjoint (plan.md § *Parallel builders*); the generated artefacts and the
 release / docs files are serialised (T132 – T134 vs T087b). Before starting: `git log` the files below

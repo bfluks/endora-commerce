@@ -480,25 +480,21 @@ The tasks were written to these answers, so no task changes.
 
 ### Open for the product owner
 
-Block 9a-3 does not start before `product-owner` runs analyze on it (the spec's header requires a
-re-analysis before FR-095 – FR-101 are built). Items 1 and 2 are open product calls:
+Block 9a-3 was gated on `product-owner` analyze; analyze round 6 (2026-12-03, `analysis.md`) is
+clean, so the block may start. The four items below were answered on 2026-12-03 (spec.md
+*Session 2026-12-03*, D11 – D14) and FR-100, FR-102, US5-1, US5-3, US5-11 and US5-13 amended:
 
-1. `[NEEDS CLARIFICATION]` **Token spelling** (R-25 decision 5): FR-100's sub-keys `product_visibility_restricted.api_key_create`
-   / `.impersonation_start` go on the wire as `details.code`
-   `product_visibility_restricted_api_key_create` / `…_impersonation_start` beside
-   `details.reason = 'product_visibility_restricted'`; a token may not contain a dot. Confirm, or ask
-   for the envelope change (rejected alternative (b)). FR-100's wording is the owner's, so the product
-   owner amends it either way. **Gates T122 – T125 and T129 – T130** (they assert the exact `details`
-   and bundle keys).
-2. `[NEEDS CLARIFICATION]` **Organisation screens** (FR-102, US5-11): no "Log in as customer" action
-   exists on any organisation screen at `920f022807`; only the customer detail has one. Confirm
-   FR-102's organisation half is void, or name the screen. **Gates T129.**
-3. **D8 window figure** (R-25 decision 8): the residual window is up to **30 days** (session lifetime,
-   not renewed). The owner accepted D8 without this number; confirm it stands, or ask for a separate
-   change (for example ending an administrator's impersonations when their role mapping changes). The
-   docs state it either way (T132).
-4. Spec wording: FR-086 / *Session 2026-12-03* write `audit_logs:read`; the permission code in the tree
-   is `audit_log:read` (`audit_logs/src/manifest.ts:72`). Spelling only.
+1. **Token spelling** (R-25 decision 5) — **resolved, D11**: the wire spelling
+   `details = { reason: 'product_visibility_restricted', code:
+   'product_visibility_restricted_api_key_create' | 'product_visibility_restricted_impersonation_start' }`
+   is confirmed; no envelope change. T122 – T125 and T129 – T130 are no longer gated.
+2. **Organisation screens** (FR-102, US5-11) — **resolved, D12**: no organisation screen has the
+   action; FR-102 covers the customer detail's "Impersonate" and any later Admin UI entry that starts
+   an impersonation. T129 is no longer gated; the designer still confirms at 3d-2.
+3. **D8 window figure** (R-25 decision 8) — **resolved, D13**: up to **30 days**, kept and
+   documented with the remedy (deactivate the administrator or reset their password). No separate
+   change.
+4. Spec wording `audit_logs:read` — **resolved, D14**: the spec now writes `audit_log:read`.
 
 ### Block 9a-3 checkpoints
 
