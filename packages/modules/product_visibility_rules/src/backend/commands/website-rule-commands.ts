@@ -66,10 +66,11 @@ async function loadRule(em: Em, id: string, expectedVersion?: number): Promise<P
  * while governed leaves its rows behind (no foreign key leaves this module, data-model §0). The
  * service names them; the Command removes them in its own transaction before it decides.
  */
-async function dropDeadAttachments(em: Em, deadChannelIds: readonly string[]): Promise<void> {
-  if (deadChannelIds.length === 0) return;
-  await em.nativeDelete(WebsiteRuleAttachment, { salesChannelId: { $in: [...deadChannelIds] } });
-  await em.nativeDelete(WebsiteRuleAdmission, { salesChannelId: { $in: [...deadChannelIds] } });
+async function dropDeadAttachments(em: Em, deadChannelIds: readonly string[]): Promise<{ attachments: number; admissions: number }> {
+  if (deadChannelIds.length === 0) return { attachments: 0, admissions: 0 };
+  const attachments = await em.nativeDelete(WebsiteRuleAttachment, { salesChannelId: { $in: [...deadChannelIds] } });
+  const admissions = await em.nativeDelete(WebsiteRuleAdmission, { salesChannelId: { $in: [...deadChannelIds] } });
+  return { attachments, admissions };
 }
 
 async function attachedChannelIds(em: Em, ruleId: string): Promise<string[]> {
@@ -266,6 +267,49 @@ export function websiteRuleChangeCommand(
         result: { previewId, productRuleId: rule.id, salesChannelIds: channelIds },
         before,
         after: { ...ruleState(rule), salesChannelIds: channelIds },
+      };
+    },
+  };
+}
+
+/**
+ * `product_visibility.website_rule.sweep_deleted_channels` — the system removes the attachment and
+ * the admissions ledger of each sales channel that no longer exists (a channel deleted while
+ * governed leaves them: no foreign key leaves this module, data-model §0). The service names the
+ * channels that no longer resolve; this Command deletes their rows in one transaction with one
+ * audit entry (Constitution XIII, FR-070). It runs in the system scope of the lifecycle subscriber or
+ * the hourly reconcile, so the entry names no administrator.
+ *
+ * The audit state is ids, rule versions and a count — attachments are platform-global
+ * configuration (FR-075). A sweep that removes nothing — a second delivery of the event, a sweep
+ * that lost a race to another — records nothing. Answers the channels whose rows it removed.
+ */
+export function websiteRuleSweepDeletedChannelsCommand(goneChannelIds: readonly string[]): Command<string[]> {
+  const channelIds = [...new Set(goneChannelIds)].sort();
+  return {
+    action: A.WEBSITE_RULE_SWEEP_DELETED_CHANNELS,
+    objectType: 'website_rule_attachment',
+    // One operation over many channels: the operation's own id (`Command.objectId`).
+    objectId: randomUUID(),
+    async run({ em }) {
+      const attachments = await em.find(WebsiteRuleAttachment, { salesChannelId: { $in: channelIds } }, { orderBy: { salesChannelId: 'asc' } });
+      const admitted = await em.getConnection().execute<Array<{ sales_channel_id: string }>>(
+        `select distinct "sales_channel_id" from "website_rule_admissions" where "sales_channel_id" = any(?::uuid[])`,
+        [`{${channelIds.join(',')}}`],
+        'all',
+        em.getTransactionContext(),
+      );
+      const removed = await dropDeadAttachments(em, channelIds);
+      if (removed.attachments === 0 && removed.admissions === 0) return { result: [], before: null, after: null, skipAudit: true };
+      const swept = [...new Set([...attachments.map((a) => a.salesChannelId), ...admitted.map((r) => r.sales_channel_id)])].sort();
+      return {
+        result: swept,
+        before: {
+          salesChannelIds: swept,
+          attachments: attachments.map((a) => ({ salesChannelId: a.salesChannelId, productRuleId: a.productRuleId, appliedRuleVersion: a.appliedRuleVersion })),
+          admissionCount: removed.admissions,
+        },
+        after: null,
       };
     },
   };

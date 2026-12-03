@@ -24,6 +24,7 @@
   "auditLog.product_visibility.role_mapping.set": "Role visibility mapping changed",
   "auditLog.product_visibility.designation.set": "Catalogue price book designated",
   "auditLog.product_visibility.designation.clear": "Catalogue price book designation cleared",
+  "auditLog.product_visibility.website_rule.sweep_deleted_channels": "Website rules of deleted sales channels removed",
   "nav.productVisibility.label": "Product visibility",
   "nav.websiteRules.label": "Website rules",
   "config.page.title": "Product visibility",

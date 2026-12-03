@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { enterSystemScope } from '@endora-commerce/platform/kernel';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { withModuleOff } from '../../helpers/off-state.js';
 import { attachRuleBySql, clearWebsiteRules, createChannel, createProduct, websiteRules } from './website-rule-fixtures.js';
+
+const SWEEP = 'product_visibility.website_rule.sweep_deleted_channels';
 
 /**
  * Spec 193 T101 [real DB] — a sales channel deleted while a website rule governs it leaves its
@@ -11,6 +14,11 @@ import { attachRuleBySql, clearWebsiteRules, createChannel, createProduct, websi
  * and at the start of the hourly reconcile, the rows of channels that no longer resolve go.
  * A deactivated channel still exists and keeps its rows; while the module is off nothing
  * subscribes, and the reconcile after it is back sweeps what was missed.
+ *
+ * The rows are operator configuration (an attachment is FR-070's "a rule's attachment to a
+ * channel"), so each sweep that removes any is one system-scope Command with one audit entry
+ * (Constitution XIII): no actor, the swept channels, their rules and admission counts; a sweep
+ * that removes nothing records nothing.
  */
 const ADMIN = { b2b_session: 'stub-admin-session' };
 
@@ -23,6 +31,13 @@ describe('website rule rows of a deleted channel are swept (spec 193, T101)', ()
     attachments: (await sql<{ n: number }>(`select count(*)::int as n from "website_rule_attachments" where "sales_channel_id" = ?`, [channelId]))[0]!.n,
     admissions: (await sql<{ n: number }>(`select count(*)::int as n from "website_rule_admissions" where "sales_channel_id" = ?`, [channelId]))[0]!.n,
   });
+  const sweepEntries = async (channelId: string) =>
+    sql<{ actor_admin_user_id: string | null; object_type: string; state_before: Record<string, unknown> | null; state_after: unknown }>(
+      `select "actor_admin_user_id", "object_type", "state_before", "state_after" from "audit_log_entries"
+        where "action" = ? and jsonb_exists(("state_before")::jsonb -> 'salesChannelIds', ?)`,
+      [SWEEP, channelId],
+    );
+  const allSweepEntries = async () => (await sql<{ n: number }>(`select count(*)::int as n from "audit_log_entries" where "action" = ?`, [SWEEP]))[0]!.n;
   const codeOf = async (id: string) => (await sql<{ code: string }>(`select "code" from "sales_channels" where "id" = ?`, [id]))[0]!.code;
 
   /** A channel governed by the test rule, with one admissions row; no bridge row, so it deletes freely. */
@@ -65,13 +80,33 @@ describe('website rule rows of a deleted channel are swept (spec 193, T101)', ()
     await deleteChannel(doomed);
     await eventually(async () => JSON.stringify(await rowsOf(doomed)) === JSON.stringify({ attachments: 0, admissions: 0 }));
     expect(await rowsOf(keptChannel)).toEqual({ attachments: 1, admissions: 1 });
+    await eventually(async () => (await sweepEntries(doomed)).length > 0);
+    const entries = await sweepEntries(doomed);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.actor_admin_user_id).toBeNull();
+    expect(entries[0]!.object_type).toBe('website_rule_attachment');
+    expect(entries[0]!.state_before).toEqual({
+      salesChannelIds: [doomed],
+      attachments: [{ salesChannelId: doomed, productRuleId: ruleId, appliedRuleVersion: 1 }],
+      admissionCount: 1,
+    });
+    expect(entries[0]!.state_after).toBeNull();
+    expect(JSON.stringify(entries[0]!.state_before)).not.toContain(keptChannel);
   });
 
   it('a second delivery of the event changes nothing', async () => {
-    const before = { kept: await rowsOf(keptChannel), all: await sql(`select count(*)::int as n from "website_rule_attachments"`) };
+    const before = {
+      kept: await rowsOf(keptChannel),
+      all: await sql(`select count(*)::int as n from "website_rule_attachments"`),
+      audited: await allSweepEntries(),
+    };
     h.eventBus.emit('sales_channels.lifecycle_changed' as never, { eventId: 'again', occurredAt: new Date().toISOString(), channelCode: 'gone', invalidateAll: true } as never);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect({ kept: await rowsOf(keptChannel), all: await sql(`select count(*)::int as n from "website_rule_attachments"`) }).toEqual(before);
+    expect({
+      kept: await rowsOf(keptChannel),
+      all: await sql(`select count(*)::int as n from "website_rule_attachments"`),
+      audited: await allSweepEntries(),
+    }).toEqual(before);
   });
 
   it('a deactivated channel still exists and keeps its rows', async () => {
@@ -90,8 +125,13 @@ describe('website rule rows of a deleted channel are swept (spec 193, T101)', ()
       expect(await rowsOf(doomed)).toEqual({ attachments: 1, admissions: 1 });
     });
     expect(await rowsOf(doomed)).toEqual({ attachments: 1, admissions: 1 });
-    await websiteRules(h).reconcileAll();
+    // The hourly reconcile runs in the worker's system scope; the sweep's Command needs one.
+    await enterSystemScope('test: hourly website-rule reconcile', () => websiteRules(h).reconcileAll());
     expect(await rowsOf(doomed)).toEqual({ attachments: 0, admissions: 0 });
     expect(await rowsOf(keptChannel)).toEqual({ attachments: 1, admissions: 1 });
+    expect((await sweepEntries(doomed)).map((e) => e.actor_admin_user_id)).toEqual([null]);
+    const audited = await allSweepEntries();
+    await enterSystemScope('test: hourly website-rule reconcile', () => websiteRules(h).reconcileAll());
+    expect(await allSweepEntries(), 'a reconcile with nothing to sweep records nothing').toBe(audited);
   });
 });

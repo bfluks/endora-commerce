@@ -24,6 +24,7 @@
   "auditLog.product_visibility.role_mapping.set": "Zmieniono przypisanie roli do widoczności",
   "auditLog.product_visibility.designation.set": "Wskazano cennik ceny katalogowej",
   "auditLog.product_visibility.designation.clear": "Usunięto wskazanie cennika ceny katalogowej",
+  "auditLog.product_visibility.website_rule.sweep_deleted_channels": "Usunięto reguły witryn usuniętych kanałów sprzedaży",
   "nav.productVisibility.label": "Widoczność produktów",
   "nav.websiteRules.label": "Reguły witryn",
   "config.page.title": "Widoczność produktów",

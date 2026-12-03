@@ -79,6 +79,8 @@ export const PRODUCT_VISIBILITY_AUDIT_ACTIONS = {
   WEBSITE_RULE_ATTACH: 'product_visibility.website_rule.attach',
   WEBSITE_RULE_CHANGE: 'product_visibility.website_rule.change',
   WEBSITE_RULE_DETACH: 'product_visibility.website_rule.detach',
+  /** The system removes the attachments and admissions of sales channels that no longer exist. */
+  WEBSITE_RULE_SWEEP_DELETED_CHANNELS: 'product_visibility.website_rule.sweep_deleted_channels',
 } as const;
 
 const CURRENCY_CODE = z.string().regex(/^[A-Z]{3}$/, 'ISO 4217 currency code');

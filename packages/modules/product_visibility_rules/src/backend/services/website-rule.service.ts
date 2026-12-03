@@ -29,6 +29,7 @@ import {
   websiteRuleAttachCommand,
   websiteRuleChangeCommand,
   websiteRuleDetachCommand,
+  websiteRuleSweepDeletedChannelsCommand,
   type WebsiteRuleConfirmed,
 } from '../commands/website-rule-commands.js';
 import { ProductRule } from '../entities/product-rule.entity.js';
@@ -636,6 +637,11 @@ export class WebsiteRuleService {
    * data-model §0). Run on every `sales_channels.lifecycle_changed` — a delete emits it, and there
    * is no dedicated delete event — and at the start of the hourly reconcile. Idempotent; a
    * deactivated channel still resolves and keeps its rows. Answers the channels swept.
+   *
+   * The rows are operator configuration, so the delete is one Command with one audit entry
+   * ({@link websiteRuleSweepDeletedChannelsCommand}, Constitution XIII); both callers run in the
+   * system scope (the lifecycle subscriber and the reconcile worker), which the Command Bus needs.
+   * Nothing gone: no Command, no entry.
    */
   async sweepDeletedChannels(): Promise<string[]> {
     const conn = this.#em().getConnection();
@@ -647,11 +653,7 @@ export class WebsiteRuleService {
     const live = await this.#liveChannelIds();
     const gone = rows.map((r) => r.sales_channel_id).filter((id) => !live.has(id));
     if (gone.length === 0) return [];
-    await this.#em().transactional(async (tx) => {
-      await tx.getConnection().execute(`delete from "website_rule_admissions" where "sales_channel_id" = any(?::uuid[])`, [uuidArray(gone)], 'run', tx.getTransactionContext());
-      await tx.getConnection().execute(`delete from "website_rule_attachments" where "sales_channel_id" = any(?::uuid[])`, [uuidArray(gone)], 'run', tx.getTransactionContext());
-    });
-    return gone;
+    return this.deps.commandBus.run(websiteRuleSweepDeletedChannelsCommand(gone));
   }
 
   /**

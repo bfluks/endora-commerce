@@ -106,7 +106,10 @@ No audit action is added: a refusal writes nothing, as every other refusal of th
 
 `product_visibility.category.create|update|delete`, `product_visibility.role_mapping.set`,
 `product_visibility.designation.set|clear`, `product_visibility.product_rule.create|update|delete`,
-`product_visibility.website_rule.attach|change|detach`. Each with before/after per
+`product_visibility.website_rule.attach|change|detach`, and the system's
+`product_visibility.website_rule.sweep_deleted_channels` (the attachments and admissions of sales
+channels that no longer exist; no administrator, `stateBefore` names the channels, their rules and
+the admission count, nothing recorded when nothing was removed). Each with before/after per
 `specs/conventions/audit-state.md`; audit references registered with `auditReferenceRegistry` so
 the audit log links to the configuration screen. Membership changes made by the rule keep the
 kernel's per-membership audit row with `source: 'website_rule:<ruleId>'` (FR-072).
