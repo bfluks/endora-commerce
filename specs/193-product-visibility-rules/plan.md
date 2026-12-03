@@ -183,11 +183,11 @@ see the 9a / 9b rows below the table.*
 
 ```text
 specs/193-product-visibility-rules/
-├── spec.md            # product-owner
+├── spec.md            # endora-commerce-product-owner
 ├── plan.md            # this file
 ├── research.md        # R-1 … R-22 decisions with rejected alternatives (R-17: threat-model amendments;
 │                      # R-22: search index queue)
-├── threat-model.md    # security-engineer (TM-1 … TM-16); mapped to tasks at the end of tasks.md
+├── threat-model.md    # independent security review (TM-1 … TM-16); mapped to tasks at the end of tasks.md
 ├── data-model.md      # tables, derived tables, states
 ├── quickstart.md      # how to see each user story working
 ├── contracts/
@@ -417,10 +417,10 @@ The tasks were written to these answers, so no task changes.
 
 | Block | Tasks | Review | Why separate |
 | --- | --- | --- | --- |
-| **9a-1 Line checks (backend)** | T080a, T080, T083, T081, T081a, T082, T084, T088 | checkpoint 3a: code-reviewer, security-engineer (TM-15 details, the system scope named and never inferred from a missing id), qa-engineer | the commercial guard; no UI |
+| **9a-1 Line checks (backend)** | T080a, T080, T083, T081, T081a, T082, T084, T088 | checkpoint 3a: independent code, security (TM-15 details, the system scope named and never inferred from a missing id) and QA review, on a model other than the author's | the commercial guard; no UI |
 | **9a-2 Marker and refusal on screens** | T085, T085a, T085b, T086, T087, T087a, T087b | checkpoint 3b: + designer | UI plus two additive read fields; depends on 9a-1's port shell |
 | **9a-3 Restricted-role refusals** (FR-095 – FR-103, 2026-12-03) | T118 – T134 | checkpoints 3d-1 (backend), 3d-2 (+ designer), then acceptance | closes the two ways around 9a-1's checks; after 9a-1 (met). **May run in parallel with 9a-2** as its own stream in a separate checkout: its code files are disjoint from 9a-2's (§ *Parallel builders*); the shared files are the generated artefacts and the release / docs files, serialised as stated there |
-| **9b Sales-team allowance** (9b-C1 – C3 answered 2026-12-02) | T089, T090, T091, T091a, T092, T093, T093c, T093a, T093b | checkpoint 3c: security-engineer (no buyer path admits; quote origin vouched), qa | touches `orders/backend/routes.ts` and the services 9a-1 edits, so it is **not** a parallel stream to 9a-1. It may run beside 9a-2, which owns no file of 9b, only in a separate checkout and after 9a-1 has merged into the branch |
+| **9b Sales-team allowance** (9b-C1 – C3 answered 2026-12-02) | T089, T090, T091, T091a, T092, T093, T093c, T093a, T093b | checkpoint 3c: independent security (no buyer path admits; quote origin vouched) and QA review, on a model other than the author's | touches `orders/backend/routes.ts` and the services 9a-1 edits, so it is **not** a parallel stream to 9a-1. It may run beside 9a-2, which owns no file of 9b, only in a separate checkout and after 9a-1 has merged into the branch |
 
 ## Block 9a-3 — design (2026-12-03; research R-25; FR-095 – FR-103, US5, SC-010)
 
@@ -480,7 +480,7 @@ The tasks were written to these answers, so no task changes.
 
 ### Open for the product owner
 
-Block 9a-3 was gated on `product-owner` analyze; analyze round 6 (2026-12-03, `analysis.md`) is
+Block 9a-3 was gated on `endora-commerce-product-owner` analyze; analyze round 6 (2026-12-03, `analysis.md`) is
 clean, so the block may start. The four items below were answered on 2026-12-03 (spec.md
 *Session 2026-12-03*, D11 – D14) and FR-100, FR-102, US5-1, US5-3, US5-11 and US5-13 amended:
 
@@ -500,9 +500,9 @@ clean, so the block may start. The four items below were answered on 2026-12-03 
 
 | Part | Tasks | Review gate |
 | --- | --- | --- |
-| **9a-3a Refusals (backend)** | T118 – T127 | **checkpoint 3d-1**: `code-reviewer`, `security-engineer`, `qa-engineer` in parallel, on a model other than the author's. Security: refusal before any target lookup (P2, identical bodies), no category or mapped / fail-closed hint in `details` or message, customer refusal before the parse, impersonation judged as the real administrator, no catch around the scope read, the two `degrades-without` edges |
-| **9a-3b Screens and overview** | T128 – T131 | **checkpoint 3d-2**: the same three, plus `designer` (disabled-with-reason pattern, keyboard and screen-reader reach, pl text fit, no organisation-screen action) |
-| **9a-3c Docs and release** | T132 – T134 | `product-owner` acceptance of FR-095 – FR-103, US5-1 – US5-13 and SC-010; `code-reviewer` on the changesets and upgrade note |
+| **9a-3a Refusals (backend)** | T118 – T127 | **checkpoint 3d-1**: independent code, security and QA review in parallel, on a model other than the author's. Security: refusal before any target lookup (P2, identical bodies), no category or mapped / fail-closed hint in `details` or message, customer refusal before the parse, impersonation judged as the real administrator, no catch around the scope read, the two `degrades-without` edges |
+| **9a-3b Screens and overview** | T128 – T131 | **checkpoint 3d-2**: the same three reviews, plus `endora-commerce-designer` (disabled-with-reason pattern, keyboard and screen-reader reach, pl text fit, no organisation-screen action) |
+| **9a-3c Docs and release** | T132 – T134 | `endora-commerce-product-owner` acceptance of FR-095 – FR-103, US5-1 – US5-13 and SC-010; independent code review on the changesets and upgrade note |
 
 ## Sequencing and spec 192
 

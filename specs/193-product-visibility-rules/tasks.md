@@ -67,7 +67,7 @@ Abbreviations: `PVR/` = `packages/modules/product_visibility_rules/src/`, `CAT/`
   definition with Zod bounds (TM-11), admin API request/response schemas (contracts/ports.md §1, §2, §4;
   admin-api.md §1). Tests first: `CON/product-visibility.test.ts` (rule definition limits, nesting,
   threshold enum, overview shape).
-- [ ] T004 [P] `CON/errors.ts`: the ten codes of events-and-errors.md §2; `CON/price-lists.ts`:
+- [x] T004 [P] `CON/errors.ts`: the ten codes of events-and-errors.md §2; `CON/price-lists.ts`:
   `CatalogueReferencePricePort`, `DesignationStatus`, `CataloguePricesChangedEventSchema`.
   *Build note (Phase 1)*: the `price-lists.ts` half and the spellings (`PRODUCT_VISIBILITY_ERROR_CODES`)
   landed in Phase 1; each code joins `ERROR_CODES`, the manifest and the minted-codes ledger with its
@@ -77,7 +77,8 @@ Abbreviations: `PVR/` = `packages/modules/product_visibility_rules/src/`, `CAT/`
   `ERROR_CODES`, `PVR/manifest.ts` `errorCodes` and the minted-codes ledger with its first raise site,
   the order / quote line checks. **Re-planned 2026-12-02 (R-23)**: the only raise site is the port's
   `assertLinesInCategory` in PVR (owner `product_visibility_rules` in the routing ledger), built in
-  **T080a** together with the `ERROR_CODES`, manifest, ledger and bundle entries. Left unticked until T080a.
+  **T080a** together with the `ERROR_CODES`, manifest, ledger and bundle entries. *Done*: T080a is done and
+  `PRODUCT_NOT_IN_VISIBILITY_CATEGORY` is in `ERROR_CODES` (`CON/errors.ts`), so all ten codes are there.
 - [x] T005 Migration 1 (configuration): `pnpm --filter backend run migration:new -- --module product_visibility_rules --name visibility_configuration`
   — `visibility_categories`, `visibility_category_conditions`, `visibility_role_mappings`,
   `catalogue_price_designations`, `product_rules`, `website_rule_attachments` (data-model.md §1;
@@ -655,8 +656,8 @@ Stream B owns the files listed in plan.md § *Parallel builders*.
 
 ### ✅ Review checkpoint 1 — backend block (after Phases 1 – 7)
 
-`qa-engineer`, `code-reviewer`, `security-engineer` in parallel on a model other than the
-author's, against `threat-model.md` TM-1 – TM-14 (re-review Phases 4, 5a/5b, 7); `product-owner`
+Independent QA, code and security review in parallel, on a model other than the
+author's, against `threat-model.md` TM-1 – TM-14 (re-review Phases 4, 5a/5b, 7); `endora-commerce-product-owner`
 checks the **ungated** backend FRs — FR-001 – FR-036, FR-038, FR-050 – FR-062, FR-070 – FR-073,
 FR-075, FR-077 – FR-088, FR-092, FR-093 — traceability (M5, L6; FR-074 and FR-076 are UI strings and
 the activation text, accepted at checkpoint 2). FR-037, FR-039 – FR-043, FR-090, FR-091 are gated on spec 192 and
@@ -807,8 +808,8 @@ landed red test first.
 
 ### ✅ Review checkpoint 2 — UI block
 
-`designer` + `code-reviewer` + `qa-engineer` in parallel (different model from the author);
-`product-owner` accepts US1 (except its gated scenarios US1-9, US1-13, US1-14, US1-20), US2 and US4
+`endora-commerce-designer` plus independent code and QA review in parallel (on a model other than the author's);
+`endora-commerce-product-owner` accepts US1 (except its gated scenarios US1-9, US1-13, US1-14, US1-20), US2 and US4
 (except its gated scenarios US4-10, US4-12 and US4-13 — N4, R1; accepted at checkpoint 3c), plus FR-074 and FR-076,
 against quickstart.md (M5). Release before checkpoints 3a – 3c ships no gated behaviour: Phases 9a/9b do
 not start until spec 192 merges (it merged on 2026-11-30, PR #2009).
@@ -996,12 +997,12 @@ What 192 changed, and where this phase meets it:
 
 ### ✅ Review checkpoint 3a — line checks backend
 
-`code-reviewer`, `security-engineer` and `qa-engineer` review in parallel, on a model other than the
+Independent code, security and QA review in parallel, on a model other than the
 author's.
 - **Security**: TM-15 details shape; the system scope is named (`kind: 'system'`), never inferred
   from a missing id and never "unrestricted";
   refusal before numbering and writes; no hook added.
-- `product-owner` accepts FR-037, FR-039, FR-041, FR-042, US1-9, US1-13, US1-14 (backend half), US1-20,
+- `endora-commerce-product-owner` accepts FR-037, FR-039, FR-041, FR-042, US1-9, US1-13, US1-14 (backend half), US1-20,
   US3-1, US3-2 and US3-5 (backend), and the Session 2026-12-02 answers Q1, Q2 and Q4 as built (T083, T084).
 
 ### Phase 9a-2 — marker and refusal on screens (block 2 of 3; after 9a-1)
@@ -1094,9 +1095,9 @@ author's.
 
 ### ✅ Review checkpoint 3b — marker and screens
 
-The same reviewers as 3a, plus `designer`: marker legibility, distinct from the unpriced state, pl
+The same reviewers as 3a, plus `endora-commerce-designer`: marker legibility, distinct from the unpriced state, pl
 text fit.
-`product-owner` accepts:
+`endora-commerce-product-owner` accepts:
 - FR-040: products are narrowed by the list of Phase 5a. The variant half is the server's (T083 per
   variant), because no quote screen has a variant chooser.
 - FR-043.
@@ -1109,7 +1110,7 @@ text fit.
 **Design**: plan.md § *Block 9a-3 — design*, research R-25, contracts/admin-api.md §4, ports.md §7,
 events-and-errors.md §2, threat-model.md TM-17 – TM-19. Measured at `920f022807` (9a-1 built).
 **Analyze gate**: the spec (header, 2026-12-03) requires FR-095 – FR-101 to be re-analysed before
-they are built. **Met 2026-12-03**: `product-owner` ran `speckit.analyze` (round 6,
+they are built. **Met 2026-12-03**: `endora-commerce-product-owner` ran `speckit.analyze` (round 6,
 `analysis.md`) clean on this plan and these tasks, and answered the items of plan.md § *Open for the
 product owner* (spec.md D11 – D14; FR-100, FR-102 amended).
 **Sequencing**: after 9a-1 (met). Runs as stream D in its own checkout, in parallel with 9a-2
@@ -1283,7 +1284,7 @@ against `origin/master` for drift, as the Phase 9a gate note did.
 
 ### ✅ Review checkpoint 3d-1 — refusals backend
 
-`code-reviewer`, `security-engineer` and `qa-engineer` review in parallel, on a model other than the
+Independent code, security and QA review in parallel, on a model other than the
 author's.
 - **Security**: the refusal precedes every target lookup and the bodies are identical (P2); `details`
   carries only `reason` and `code`, and neither the message nor any header hints at a category or at
@@ -1293,7 +1294,7 @@ author's.
   flag only, logged, `ModuleDisabledError` re-thrown); TM-17 – TM-19.
 - **QA**: the cases marked "fails today" were seen failing before the change (in the PR or the
   builder's log); the regression pins are green before and after.
-- `product-owner` accepts FR-095 – FR-101 (server), US5-1 – US5-10, US5-13 and the wire spelling of
+- `endora-commerce-product-owner` accepts FR-095 – FR-101 (server), US5-1 – US5-10, US5-13 and the wire spelling of
   the tokens (R-25 decision 5).
 
 ### Part 9a-3b — screens and overview (checkpoint 3d-2; after T126)
@@ -1347,10 +1348,10 @@ author's.
 
 ### ✅ Review checkpoint 3d-2 — screens and overview
 
-The same reviewers as 3d-1, plus `designer`: the disabled-with-reason pattern (keyboard focus,
+The same reviewers as 3d-1, plus `endora-commerce-designer`: the disabled-with-reason pattern (keyboard focus,
 screen-reader description, hover and focus reveal), pl text fit on both screens, the warnings'
 legibility on the overview, and confirmation that no organisation screen offers "Log in as customer".
-`product-owner` accepts FR-102, FR-103, US5-11, US5-12 and SC-010.
+`endora-commerce-product-owner` accepts FR-102, FR-103, US5-11, US5-12 and SC-010.
 
 ### Part 9a-3c — docs and release (after 3d-2; serialised with T087b)
 
@@ -1422,11 +1423,18 @@ legibility on the overview, and confirmation that no organisation screen offers 
   - Regenerate the OpenAPI baseline and run `manifests:generate` / `composer:generate`; never
     hand-merge with stream C.
   - *Acceptance*: `release-intent.md`; the changeset lint; the OpenAPI baseline contract test.
+  - *Status (2026-12-03, compliance fix round)*: changesets done. `193-order-quote-line-checks.md` is fixed
+    as above. The refusals are split one file per meaning instead of the one file named above:
+    `193-api-keys-restricted-issuer.md` (api-keys, contracts), `193-customers-impersonation-refusal.md`,
+    `193-i18n-restricted-refusals.md`, and the admin-users half added to `193-admin-ui.md`.
+    `@endora-commerce/admin-kit` is not changed by the branch, so it carries no entry.
+    `check:release-intent` and `manifests:check` are green. **Open:** the OpenAPI baseline was not
+    regenerated or run in that round, so this task stays unticked.
 
 **Verification (9a-3c)**: `pnpm run check:language`; docs build; OpenAPI baseline contract test;
 `pnpm --filter backend run check:error-translations`; `pnpm -r run typecheck`.
 
-`product-owner` accepts FR-088 (2026-12-03 additions), FR-101 and the documentation half of
+`endora-commerce-product-owner` accepts FR-088 (2026-12-03 additions), FR-101 and the documentation half of
 FR-096 / FR-097.
 
 ## Phase 9b — sales-team purchase paths for rule-excluded products (block 3 of 3; FR-090, FR-091, OQ-B B, Q3, N1, H2 A)
@@ -1568,13 +1576,13 @@ Design: research R-24, contracts/ports.md §2 and §6.
 
 ### ✅ Review checkpoint 3c — sales-team allowance
 
-`security-engineer` re-reviews:
+An independent security review, on a model other than the author's, re-checks:
 - no buyer-initiated path sets the flag;
 - the quote origin is vouched before placement admits a line;
 - window and audience still apply.
 
-`qa-engineer` and `code-reviewer` review in parallel.
-`product-owner` accepts:
+Independent QA and code review in parallel, on a model other than the author's.
+`endora-commerce-product-owner` accepts:
 - US4-10, US4-12 and US4-13;
 - FR-090 and FR-091;
 - the answers to 9b-C1 – C3 as built.
@@ -1636,7 +1644,7 @@ rows and nothing stays inline in queued mode; Q-S1 / Q-S3 / Q-S4 accepted. One s
 (plan.md § *Parallel builders*). `SRCH/` = `packages/modules/search/src/backend/`.
 **[PG]** = needs the Postgres, Redis and Meilisearch services (`pnpm run dev:infra:test`); every
 other test here runs in `test:unit:fast` or the package's own suite. Owner per task: the module
-named; builder `developer` (the repo's `endora-commerce-dev`). Re-measure before starting:
+named; builder `endora-commerce-dev`. Re-measure before starting:
 `git log --oneline 7f932d0f8c..origin/master -- packages/modules/search packages/platform/src/events packages/platform/src/kernel/sales-channels packages/contracts/src/search.ts`
 (at `4d77386d82`: only `271f1b5c55`, a version bump).
 
@@ -1737,9 +1745,9 @@ the existing search integration files `pnpm --filter backend exec vitest run tes
 
 ### Review checkpoint 4 — search backend block (after T111)
 
-`code-reviewer`, `security-engineer` (event as a hint, no tenant data in Redis keys or logs beyond
-ids and Meilisearch errors, system scope only with work) and `qa-engineer` in parallel, on a
-different model than the builder; `product-owner` checks R-22's consistency table against FR-059.
+Independent code, security (event as a hint, no tenant data in Redis keys or logs beyond
+ids and Meilisearch errors, system scope only with work) and QA review in parallel, on a
+model other than the builder's; `endora-commerce-product-owner` checks R-22's consistency table against FR-059.
 
 *Build note — fix round after checkpoint 4 (2026-12-01).* Where it differs from T105 / T106 /
 T109 above, R-22 (items 1, 3, 7) is current: bisection only for a **deterministic** failure
@@ -1839,7 +1847,7 @@ short page (Q-S3).
   anything derived from the added paths (T097's step). `check:release-intent --since` the merge
   base: 0 violations.
 - [x] T117 [PG] **Closing — re-run the T098 bench** (owner `product_visibility_rules`, builder
-  `developer`; same machine notes as R-16): the whole file at 50 000 products, twice, plus the
+  `endora-commerce-dev`; same machine notes as R-16): the whole file at 50 000 products, twice, plus the
   `PERF_MEILI=true` case once. Record in research R-16 (*T098 follow-up*) and R-22 (*Performance
   targets*: measured replaces estimate) and `specs/pricing/read-paths-and-performance.md` §7. Fix the
   bench's regression bound for `search`'s per-event dispatch from the measured mean (R-22 expects
@@ -1863,7 +1871,7 @@ short page (Q-S3).
 
 ### Review checkpoint 5 — after T117
 
-Same reviewers as checkpoint 4 on the catalog diff and the bench; `product-owner` accepts FR-061 /
+Same reviewers as checkpoint 4 on the catalog diff and the bench; `endora-commerce-product-owner` accepts FR-061 /
 SC-005 against T117's numbers (or rules on the fallback wording).
 
 ---

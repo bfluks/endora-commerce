@@ -33,7 +33,7 @@
   FR-076 – FR-077, FR-080 – FR-085, FR-090 – FR-093); the 2026-12-03 decisions D1 – D15 and
   P1 – P4 (US5 1–13 and SC-010 for FR-095 – FR-103; analyze round 6 clean)
 - [x] User scenarios cover primary flows
-- [ ] Feature meets measurable outcomes defined in Success Criteria — not assessable before plan
+- [ ] Feature meets measurable outcomes defined in Success Criteria — the plan exists now (`plan.md`). The success criteria are judged at product-owner acceptance, not at specification: `acceptance-checkpoint-2.md` and `acceptance-checkpoint-5.md` record SC-001 – SC-003 and SC-005 – SC-007, and the rest (SC-010 included) are still open. Tick this when the last acceptance records them all.
 - [x] No implementation details leak into specification
 
 ## Notes
