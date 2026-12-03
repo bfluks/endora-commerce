@@ -47,7 +47,7 @@ export const OrganizationSalesChannelsResponseSchema = z.object({
     options: z.array(
       SalesChannelOptionSchema.extend({
         systemDefault: z.boolean(),
-        // Added by `specs/194-quote-request-parties/` (FR-021): the channel's default currency, which
+        // Added by `specs/196-quote-request-parties/` (FR-021): the channel's default currency, which
         // the quote request create screen shows beside each channel. Optional for an older backend.
         defaultCurrency: z.string().regex(/^[A-Z]{3}$/).optional(),
       }),

@@ -152,7 +152,7 @@ describe('admin Organization sales channels', () => {
       expect(byId.get(inactiveId)?.active).toBe(false);
       expect(byId.get(defaultId)?.systemDefault).toBe(true);
       expect(byId.get(channelA)?.systemDefault).toBe(false);
-      // 194 FR-021 — each option carries its channel's default currency.
+      // 196 FR-021 — each option carries its channel's default currency.
       expect(byId.get(channelA)?.defaultCurrency).toBe('PLN');
       expect(byId.get(channelB)?.defaultCurrency).toBe('EUR');
     });

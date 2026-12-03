@@ -65,7 +65,7 @@ import {
  *
  * The backend endpoint `POST /api/v1/admin/quote-requests` already exists and
  * validates the org/customer/products; this page is the missing admin UI for
- * it. `specs/194-quote-request-parties/` T044: the customer is chosen branch
+ * it. `specs/196-quote-request-parties/` T044: the customer is chosen branch
  * first — a branch search (`branch-search`) naming each match with its head
  * office — then the contact and the payer from the branch's party candidates.
  * Opened with `customerAccountId`, the customer's Organization is the branch
@@ -221,7 +221,7 @@ export function RfqCreatePage(): ReactNode {
   // Read once: what the page was opened with does not change under the form.
   const [openedWith] = useState(() => readOpenedWith(searchParams));
 
-  // `specs/194-quote-request-parties/` T044 (FR-001, FR-003, FR-004) — the branch first, found by
+  // `specs/196-quote-request-parties/` T044 (FR-001, FR-003, FR-004) — the branch first, found by
   // name or tax ID with its head office (branch search); then its contact and its payer, read
   // together from the branch's party candidates. The branch decides everything below it, so it is
   // the first choice (Tesler: the payer and the contacts are derived, not typed).
@@ -281,7 +281,7 @@ export function RfqCreatePage(): ReactNode {
   const [channelsFor, setChannelsFor] = useState('');
   const organizationId = branch?.organizationId ?? '';
   const chosenChannelId = organizationId !== '' && channelsFor === organizationId ? salesChannelId : '';
-  // 194 FR-021 — the quote's currency is the chosen channel's default one; absent from an older backend.
+  // 196 FR-021 — the quote's currency is the chosen channel's default one; absent from an older backend.
   const chosenChannelCurrency = channelOptions?.find((c) => c.id === chosenChannelId)?.defaultCurrency;
   const channelRef = useRef(chosenChannelId);
   useEffect(() => {
@@ -947,7 +947,7 @@ export function RfqCreatePage(): ReactNode {
                 options={channelOptions.map((c) => ({
                   value: c.id,
                   label: channelLabel(c, locale),
-                  // 194 FR-021 — the currency the quote is priced in on this channel, beside it.
+                  // 196 FR-021 — the currency the quote is priced in on this channel, beside it.
                   description: c.defaultCurrency
                     ? t('rfqCreate.channelOption', { code: c.code, currency: c.defaultCurrency })
                     : c.code,
@@ -1258,7 +1258,7 @@ export function RfqCreatePage(): ReactNode {
               ? tGroups('parties.branch.required')
               : !channelChosen && (channelOptions?.length ?? 0) > 0
               ? t('rfqCreate.gate.missingChannel')
-              : // `specs/194-quote-request-parties/` — why Save waits on the parties, beside it too.
+              : // `specs/196-quote-request-parties/` — why Save waits on the parties, beside it too.
                 candidates.status === 'failed'
                 ? tGroups('parties.candidates.error')
                 : ready !== null && chosenContact === null

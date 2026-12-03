@@ -13,7 +13,7 @@ import { tForLocale } from '../i18n/messages';
  */
 export function describeRfqDiff(d: RfqDiffEntry, locale: string, currency?: string): string {
   const t = tForLocale(locale);
-  // `specs/194-quote-request-parties/` (FR-023) — a price names its currency wherever it is shown.
+  // `specs/196-quote-request-parties/` (FR-023) — a price names its currency wherever it is shown.
   const unit = (value: number): string =>
     currency !== undefined ? `${unitPriceDisplayText(value)} ${currency}` : unitPriceDisplayText(value);
   const line = (entry: { productName: string; groupName?: string | null }): string =>

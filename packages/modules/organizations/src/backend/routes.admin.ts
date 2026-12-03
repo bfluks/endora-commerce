@@ -731,7 +731,7 @@ export async function registerOrganizationsAdminRoutes(
         name: c.name,
         active: c.active,
         systemDefault: c.systemDefault,
-        // 194 FR-021 — the currency a quote raised on this channel is priced in.
+        // 196 FR-021 — the currency a quote raised on this channel is priced in.
         defaultCurrency: c.defaultCurrency,
       }));
 

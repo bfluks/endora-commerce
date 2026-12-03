@@ -5,7 +5,7 @@
 '@endora-commerce/mod-i18n': patch
 ---
 
-**Quote request parties: the create screen shows each channel's currency** (`specs/194-quote-request-parties/`, T044, FR-021).
+**Quote request parties: the create screen shows each channel's currency** (`specs/196-quote-request-parties/`, T044, FR-021).
 
 `@endora-commerce/contracts`: `OrganizationSalesChannelOptionSchema` (and so `OrganizationSalesChannelsResponseSchema` and `OrganizationSalesChannelOptionsResponseSchema`) gains an optional `defaultCurrency`, an ISO 4217 code. A reply without it still parses.
 

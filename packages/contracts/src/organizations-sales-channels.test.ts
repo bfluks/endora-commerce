@@ -55,7 +55,7 @@ describe('OrganizationSalesChannelsResponseSchema', () => {
     expect(parsed.data.options[0]?.systemDefault).toBe(true);
   });
 
-  it('carries each option\'s default currency, and still reads an older reply without it (194 FR-021)', () => {
+  it('carries each option\'s default currency, and still reads an older reply without it (196 FR-021)', () => {
     const option = { id: B, code: 'retail', name: { en: 'Retail' }, active: true, systemDefault: false };
     const parsed = OrganizationSalesChannelsResponseSchema.parse({
       data: { organizationId: A, assignedSalesChannelIds: [B], options: [{ ...option, defaultCurrency: 'EUR' }] },
