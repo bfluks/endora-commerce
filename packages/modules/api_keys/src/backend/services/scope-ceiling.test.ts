@@ -37,7 +37,7 @@ describe('ApiKeyService.create — the scopes an administrator may issue', () =>
       name: 'pim',
       scopes: ['catalog:read'],
       createdByAdminUserId: ISSUER,
-      grantorPermissions: ['integrations:manage', 'catalog:read'],
+      grantorPermissions: async () => ['integrations:manage', 'catalog:read'],
     });
 
     expect(apiKey.scopes).toEqual(['catalog:read']);
@@ -52,7 +52,7 @@ describe('ApiKeyService.create — the scopes an administrator may issue', () =>
         name: 'pim',
         scopes: ['catalog:read', 'catalog:write'],
         createdByAdminUserId: ISSUER,
-      grantorPermissions: ['integrations:manage', 'catalog:read'],
+      grantorPermissions: async () => ['integrations:manage', 'catalog:read'],
       }),
     ).rejects.toMatchObject({
       statusCode: 403,
@@ -75,7 +75,7 @@ describe('ApiKeyService.create — the scopes an administrator may issue', () =>
           customerAccountId: '00000000-0000-4000-8000-0000000000ac',
         },
         createdByAdminUserId: ISSUER,
-      grantorPermissions: ['integrations:manage'],
+      grantorPermissions: async () => ['integrations:manage'],
       }),
     ).rejects.toMatchObject({
       statusCode: 403,
@@ -91,7 +91,7 @@ describe('ApiKeyService.create — the scopes an administrator may issue', () =>
       name: 'pim',
       scopes: ['catalog:read', 'catalog:write'],
       createdByAdminUserId: ISSUER,
-      grantorPermissions: ['*'],
+      grantorPermissions: async () => ['*'],
     });
 
     expect(apiKey.scopes).toEqual(['catalog:read', 'catalog:write']);

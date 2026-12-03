@@ -62,7 +62,7 @@ describe('ApiKeyService.create — a restricted administrator is refused (spec 1
     const { service, persisted, emFactory, record, log } = build(true);
 
     const refusal = await service
-      .create({ name: 'erp', scopes: ['orders:write'], createdByAdminUserId: ADMIN_ID, grantorPermissions: ['orders:write'] })
+      .create({ name: 'erp', scopes: ['orders:write'], createdByAdminUserId: ADMIN_ID, grantorPermissions: async () => ['orders:write'] })
       .then(
         () => {
           throw new Error('expected a refusal');
@@ -82,7 +82,7 @@ describe('ApiKeyService.create — a restricted administrator is refused (spec 1
   it('refuses before the scope ceiling: no API_KEY_SCOPE_NOT_HELD even for scopes the issuer lacks', async () => {
     const { service } = build(true);
     await expect(
-      service.create({ name: 'erp', scopes: ['catalog:write'], createdByAdminUserId: ADMIN_ID, grantorPermissions: ['integrations:manage'] }),
+      service.create({ name: 'erp', scopes: ['catalog:write'], createdByAdminUserId: ADMIN_ID, grantorPermissions: async () => ['integrations:manage'] }),
     ).rejects.toMatchObject(REFUSAL);
   });
 
@@ -94,17 +94,42 @@ describe('ApiKeyService.create — a restricted administrator is refused (spec 1
         scopes: ['orders:write'],
         binding: { organizationId: ORG_ID, salesChannelId: ORG_ID, customerAccountId: ORG_ID },
         createdByAdminUserId: ADMIN_ID,
-        grantorPermissions: ['orders:write'],
+        grantorPermissions: async () => ['orders:write'],
       }),
     ).rejects.toMatchObject(REFUSAL);
     expect(lookedUp).toEqual([]);
+  });
+
+  it("refuses before the issuer's permissions are read: the refusal is the first read after the route permission", async () => {
+    const { service } = build(true);
+    const grantorPermissions = vi.fn(async () => ['orders:write']);
+    await expect(
+      service.create({ name: 'erp', scopes: ['orders:write'], createdByAdminUserId: ADMIN_ID, grantorPermissions }),
+    ).rejects.toMatchObject(REFUSAL);
+    expect(grantorPermissions).not.toHaveBeenCalled();
+  });
+
+  it("reads an unrestricted issuer's permissions once, after the restriction", async () => {
+    const order: string[] = [];
+    const { service, isRestricted } = build(false);
+    isRestricted.mockImplementationOnce(async () => {
+      order.push('restriction');
+      return false;
+    });
+    const grantorPermissions = vi.fn(async () => {
+      order.push('permissions');
+      return ['catalog:read'];
+    });
+    await service.create({ name: 'pim', scopes: ['catalog:read'], createdByAdminUserId: ADMIN_ID, grantorPermissions });
+    expect(order).toEqual(['restriction', 'permissions']);
+    expect(grantorPermissions).toHaveBeenCalledTimes(1);
   });
 
   it('does not catch a failing restriction read: no key is minted (TM-3 (4))', async () => {
     const failure = new Error('scope unreadable');
     const { service, persisted } = build(failure);
     await expect(
-      service.create({ name: 'erp', scopes: ['orders:write'], createdByAdminUserId: ADMIN_ID, grantorPermissions: ['orders:write'] }),
+      service.create({ name: 'erp', scopes: ['orders:write'], createdByAdminUserId: ADMIN_ID, grantorPermissions: async () => ['orders:write'] }),
     ).rejects.toBe(failure);
     expect(persisted).toEqual([]);
   });
@@ -115,7 +140,7 @@ describe('ApiKeyService.create — a restricted administrator is refused (spec 1
       name: 'pim',
       scopes: ['catalog:read'],
       createdByAdminUserId: ADMIN_ID,
-      grantorPermissions: ['catalog:read'],
+      grantorPermissions: async () => ['catalog:read'],
     });
     expect(apiKey.scopes).toEqual(['catalog:read']);
     expect(bearerToken).toMatch(/^sk_live_/);

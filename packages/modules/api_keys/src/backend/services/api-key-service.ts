@@ -123,17 +123,20 @@ export class ApiKeyService {
      */
     createdByAdminUserId: string;
     /**
-     * The issuing administrator's effective permission codes. A key acts with
-     * the scopes it is issued, so issuing one hands those scopes out — and the
-     * issuer may hand out only what their own role holds.
+     * Reads the issuing administrator's effective permission codes. A key acts
+     * with the scopes it is issued, so issuing one hands those scopes out — and
+     * the issuer may hand out only what their own role holds. Read only once
+     * the issuer is not refused for their product visibility, so the refusal is
+     * the first read after the route's permission check.
      */
-    grantorPermissions: readonly string[];
+    grantorPermissions: () => Promise<readonly string[]>;
   }): Promise<CreateApiKeyResult> {
     // Spec 193 (FR-098, FR-100, P2) — first: after the route's permission and
-    // body schema, before the scope ceiling and before the binding is looked
-    // up, so a refused issuer gets the same answer whatever scopes and binding
-    // they sent. The answer names no category; nothing is written or audited
-    // (a refusal writes nothing, as this route's other refusals).
+    // body schema, before the issuer's permissions are read, before the scope
+    // ceiling and before the binding is looked up, so a refused issuer gets the
+    // same answer whatever scopes and binding they sent. The answer names no
+    // category; nothing is written or audited (a refusal writes nothing, as
+    // this route's other refusals).
     if (await this.issuerRestriction.isRestricted(input.createdByAdminUserId)) {
       this.log.warn(
         {
@@ -150,7 +153,7 @@ export class ApiKeyService {
         { reason: PRODUCT_VISIBILITY_RESTRICTED_REASON, code: 'product_visibility_restricted_api_key_create' },
       );
     }
-    const notHeld = permissionsNotHeld(input.scopes, input.grantorPermissions);
+    const notHeld = permissionsNotHeld(input.scopes, await input.grantorPermissions());
     if (notHeld.length > 0) {
       const scopes = notHeld.join(', ');
       throw new HttpError(
