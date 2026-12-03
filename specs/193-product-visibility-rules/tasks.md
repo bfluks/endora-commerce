@@ -153,7 +153,7 @@ migration up/down on a fresh test DB (`backend-test-suite.md` § *Which backend 
   unrestricted is refused (`409 ROLE_NOT_MAPPABLE`); a mapped role that later gains such a permission
   is reported `unrestricted — mapping without effect` on the overview (re-read on every request; role
   edits in `admin_roles` do not call this module); **FR-086**: overview warns on a mapped or
-  fail-closed role holding `audit_logs:read`.
+  fail-closed role holding `audit_log:read`.
 - [x] T018 [P] Failing test `…/configuration-audit.test.ts`: one audit entry per write with actor,
   before, after (FR-070, `audit-state.md`); read permission sees, cannot write (US2-4).
 - [x] T019 Commands under `PVR/backend/commands/` (category, role mapping, designation) and
@@ -171,7 +171,7 @@ migration up/down on a fresh test DB (`backend-test-suite.md` § *Which backend 
   `unmappable_unrestricted` / `mapping_without_effect` / `sees_no_products` — FR-023, FR-024, FR-026)
   from `permissionService` + `adminRolePort.list` (TM-4 b: `mapping_without_effect` flags a mapped role
   that gained a self-lifting permission); warning flag on a mapped or fail-closed role holding
-  `audit_logs:read` (FR-086 — the only warning); designation statuses;
+  `audit_log:read` (FR-086 — the only warning); designation statuses;
   served generation; `notApplied: true` is impossible while off (screens absent) — the off-state
   notice lives in the activation texts (T077).
 - [x] T022 Audit references (`auditReferenceRegistry`) and history labels pl+en.
@@ -1358,7 +1358,8 @@ legibility on the overview, and confirmation that no organisation screen offers 
     and clone unchecked) and cannot start an impersonation while restricted; the customer refusal on
     `quoteRequestCommandPort`; the two refusals with their sentences and `details`.
   - The D8 window: an impersonation running when the role becomes restricted continues until it is
-    ended or expires — at most **30 days** after it started; changing the role does not end it — and
+    ended or expires — at most **30 days** after it started; neither changing the role nor signing out
+    of the Admin UI ends it — and
     how to end it sooner: the administrator ends it, or an operator deactivates that administrator or
     resets their password, which revokes the impersonations they started. Keys created earlier keep
     working (D7).
@@ -1908,11 +1909,11 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | FR-097 | T127 (US5-10 buyer reorder / clone under impersonation), T132 (docs) |
 | FR-098 | T122 (unit + integration: US5-1, US5-2, P2, list / revoke unchanged), T123 |
 | FR-099 | T124 (both routes, P2 incl. non-UUID / unknown / deleted, admin session untouched), T125 |
-| FR-100 | T122, T124 (unrestricted kinds US5-4, module off / absent US5-5, next-request timing, en / pl texts, no category), T122 US5-6 (D7), T124 US5-13 (D8) |
+| FR-100 | T122, T124 (unrestricted kinds US5-4, module off / absent US5-5, next-request timing, en / pl texts, no category), T122 US5-6 (D7), T124 US5-13 (D8), `backend/test/integration/auth/session-destroy-all-for-admin.test.ts` (D8 early-end paths) |
 | FR-101 | T133 (upgrade note D1 + P4), T134 (changesets minor), T132 (module pages) |
 | FR-102 | T126 (`/admin/me`), T128, T129 (disabled + tooltip en / pl, keyboard, screen reader, enabled when off, stale-screen fallback), T130 |
 | FR-103 | T131 |
-| US5-1 – US5-13 | US5-1, 2, 4, 5, 6: T122 · US5-3, 13: T124 · US5-7, 8: T119 · US5-9: T119, T127 · US5-10: T127 · US5-11: T129 · US5-12: T131 |
+| US5-1 – US5-13 | US5-1, 2, 4, 5, 6: T122 · US5-3, 13: T124 (US5-13 also `backend/test/integration/auth/session-destroy-all-for-admin.test.ts`) · US5-7, 8: T119 · US5-9: T119, T127 · US5-10: T127 · US5-11: T129 · US5-12: T131 |
 | SC-010 | T119, T122, T124 (100 % refused / today's), T129, T131 |
 | FR-090, FR-091 | T089 (incl. N1 setup, US4-12, US4-13, audience / window still refused), T090, T091, T091a, T092, T093, T093c (9b-C1 – C3, resolved 2026-12-02) |
 | FR-087 (CRM opportunity paths) | T080, T083 (one case each; R-19 verified no separate path) |

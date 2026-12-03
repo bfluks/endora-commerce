@@ -203,7 +203,7 @@ no server cache (no ETag / cache layer found in catalog admin paths).
   admin reads and all assistant tools that take a product id resolve through the scoped lookup; the
   price-history-by-product route answers as absent when the product is hidden (a read, not an
   "edit", so FR-038 does not cover it). The overview screen should warn when a mapped role holds
-  `import_export:*`, `inventory:read` or `audit_logs:read`.
+  `import_export:*`, `inventory:read` or `audit_log:read`.
 
 ### TM-10 [warn] Governor token and governor registration
 
@@ -357,7 +357,7 @@ dependency added.
 > TM-4 (b)'s `liftable` flag is named `mapping_without_effect` in the plan (owner OQ-G 1 made such roles
 > always unrestricted). TM-11's per-channel admin scope check is not applicable: the platform has no
 > per-channel admin scope (recorded). TM-9's recommended overview warnings (`import_export:*`,
-> `inventory:read`, `audit_logs:read`) were replaced by FR-086: only the `audit_logs:read` warning is
+> `inventory:read`, `audit_log:read`) were replaced by FR-086: only the `audit_log:read` warning is
 > planned (L4).
 
 | Finding | Tasks to add or amend |

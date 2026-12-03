@@ -10,7 +10,7 @@ to end since FR-026 makes every `product_visibility:manage` holder unrestricted;
 depth and unit-tested with a stubbed scope (T020). The overview
 reports `mapping_without_effect` for a mapped role that later gained `*`, `product_visibility:manage`,
 `platform.modules.activate` or `admin_users:manage` (always unrestricted, FR-026), and warns on a
-mapped or fail-closed role holding `audit_logs:read` (FR-086).
+mapped or fail-closed role holding `audit_log:read` (FR-086).
 
 ## 1. Configuration — `/api/v1/admin/product-visibility`
 
@@ -144,7 +144,7 @@ the audience still apply to an allowed line (9b-C1).
   `errors.FORBIDDEN.<details.code>` in the `_i18n` bundle (`core` on the client); en and pl texts are
   FR-100's (P1). The spec's `product_visibility_restricted.api_key_create` /
   `.impersonation_start` are spelled with `_` because a refusal token may not contain a dot (R-25
-  decision 5; spelling to be confirmed by the product owner).
+  decision 5; owner decision D11).
 - Nothing else is in `details`: no category, condition, product, role, or mapped versus fail-closed.
 - Raised only for a restricted caller (mapped or fail-closed) while `product_visibility_rules` is
   present and on; never for unrestricted callers; never while the module is absent, disabled or

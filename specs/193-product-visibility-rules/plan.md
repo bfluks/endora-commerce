@@ -603,7 +603,7 @@ No owner question blocks a phase: Phases 1 – 10 (H2 answered 2026-11-25; 9a / 
 | I-4 values for not-yet-admitted products (FR-093) | **A**: stored, never add membership | R-11; T070 |
 | Q2 designation rebuild and the website rule | **A**: the rule's price conditions keep the previous evaluation (no storefront drop / re-add); admin restricted reads stay fail-closed | R-11, R-17; T026, T059 |
 | H2 which channel status counts (FR-090 – FR-092) | **A**: only the channel-row status; per-language statuses decide storefront per-language visibility only, never a sales-team path or a reactivation; FR-093 pending cells do not count | R-11, R-18; T068, T089, T090 |
-| Analyze round (spec `7297a69c7`): FR-079 rules only narrow; FR-031 aggregates; FR-033 bulk operations; FR-036 `no-store` in every module state; FR-043 pinned texts; FR-086 only the `audit_logs:read` warning | recorded in spec | FR-079: T037, T055; FR-031: T037, T039, T047; FR-033: T036, T042; FR-036: T037, T039; FR-043: T085 – T087; FR-086: T021 |
+| Analyze round (spec `7297a69c7`): FR-079 rules only narrow; FR-031 aggregates; FR-033 bulk operations; FR-036 `no-store` in every module state; FR-043 pinned texts; FR-086 only the `audit_log:read` warning | recorded in spec | FR-079: T037, T055; FR-031: T037, T039, T047; FR-033: T036, T042; FR-036: T037, T039; FR-043: T085 – T087; FR-086: T021 |
 | N1 stored channel status for rule-excluded products (FR-090, FR-091) | the currently stored channel status always counts, whenever it was written; per-language never | ports §2, R-18; T089, T091 |
 | FR-093 writers and read (round 2) | every writer stores pending values; unrestricted admins read them | R-11; T070 |
 | Release of order checks before spec 192 | **moot** — 192 merged 2026-11-30, gate released | § *Sequencing*; tasks.md Phase 9a |
@@ -636,7 +636,7 @@ stays reserved for T117 (a measured miss), when it goes back to the owner.
   | Price history change lines (`…/price-history/:changeId/lines`, `:552-567`) | **Narrowed** (hidden products' lines dropped) | Lists products of a change | T053 |
   | Price book rows (`…/rows`, read and write) | **Accepted** for writes (FR-038); reads covered by the grid narrowing (T043, T044) | Owner ruling OQ-3: price-book edits by id are not refused | — |
   | `import_export` products export / import (`import_export/.../adapters/products.adapter.ts`) | **Refused (403)** for a non-unrestricted scope | An export lists the whole catalogue; an import by SKU writes a hidden product and its result is an oracle; narrowing a file format is out of scope | T054 |
-  | Audit log and admin notifications naming products | **Accepted**, documented; overview warns when a mapped role holds `audit_logs:read` | Narrowing audit history needs its own spec; audit is an investigation surface | — |
+  | Audit log and admin notifications naming products | **Accepted**, documented; overview warns when a mapped role holds `audit_log:read` | Narrowing audit history needs its own spec; audit is an investigation surface | — |
   | Product feeds, CMS / blog / CRM / tasks product inputs | **Accepted** (FR-038, spec Out of Scope) | Already decided | — |
 
 ## Complexity Tracking

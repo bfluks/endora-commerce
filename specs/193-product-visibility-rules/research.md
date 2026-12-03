@@ -1511,8 +1511,8 @@ token, in `_i18n`'s bundle** (FR-100, P1).
   and `.impersonation_start`. A token may not contain a dot: the bundle key grammar is
   `^errors\.([A-Z][A-Z0-9_]*)(?:\.([a-z][a-z0-9_]*))?$` (`check-error-translations.ts:963`). The plan
   keeps FR-100's meaning — one stable reason `product_visibility_restricted` beside `FORBIDDEN`, two
-  sentences selected per action — and spells the sub-key with `_`. **For the product owner to
-  confirm** (wire spelling only; the texts are P1's verbatim).
+  sentences selected per action — and spells the sub-key with `_`. **Settled by owner decision D11**
+  (spec.md *Session 2026-12-03*): underscores, a spelling change only; the texts are P1's verbatim.
 - The Admin UI reads the same two keys through `useTranslation('core')` for the FR-102 tooltips, so
   each sentence has exactly one source. `core` is loaded whatever `product_visibility_rules`' state,
   which the stale-screen fallback needs.
@@ -1571,10 +1571,10 @@ the customer detail (`CustomerDetail.tsx:659-665`, label `detail.action.imperson
 `packages/modules/organizations/src/admin`, `packages/admin-shell/src` and `admin/src` for
 `impersonat` finds only the banner shown *during* an impersonation
 (`admin-shell/src/components/ImpersonationBanner.tsx`) and the audit-log filter. The server route
-`POST /api/v1/admin/organizations/:id/impersonate` has no Admin UI caller. **For the product owner**:
-FR-102's "on the organisation screens" has no surface to disable in this tree; the plan disables the
-customer-detail action and asks the designer to confirm none is reachable from the organisation
-members list.
+`POST /api/v1/admin/organizations/:id/impersonate` has no Admin UI caller. **Settled by owner decision
+D12**: FR-102 covers the customer detail's "Impersonate" action, and any future Admin UI entry that
+starts an impersonation; the server refusal still covers both API routes (FR-099). The designer
+confirms at checkpoint 3d-2 that no other entry exists.
 
 **Decision 7: the overview warnings** (FR-103, FR-086).
 `productVisibilityRoleWarningSchema` (`CON/product-visibility.ts:512`, today `['audit_logs_read']`)
@@ -1587,8 +1587,7 @@ new PVR bundle keys `roleWarning.integrations_manage` / `roleWarning.customers_i
 the role's users cannot create API keys / log in as a customer while restricted. With the module off
 there is no overview (FR-073). The permission codes are literal (only `*` is a wildcard,
 `CON/admin-roles.ts:78`, and a `*` role is self-lifting, so never warned). *Note*: the audit warning's
-code is `audit_log:read` in the tree (`audit_logs/src/manifest.ts:72`); the spec writes
-`audit_logs:read` — a spelling in the spec, not a behaviour difference.
+code is `audit_log:read` (`audit_logs/src/manifest.ts:72`), as the spec now writes it (D14).
 
 **Decision 8: the D8 residual window is bounded by the session lifetime, 30 days.**
 `ImpersonationService.start` mints the session through `sessionPort.createSession({ kind:
