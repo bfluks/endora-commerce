@@ -2,7 +2,7 @@
 "@endora-commerce/contracts": patch
 ---
 
-The contract-surface entries spec 193 adds to `@endora-commerce/contracts`, as `specs/conventions/contract-surface.md` derives them, for an overlay or integration deciding what it may depend on:
+The contract-surface entries `specs/193-product-visibility-rules/` adds to `@endora-commerce/contracts`, as `specs/conventions/contract-surface.md` derives them, for an overlay or integration deciding what it may depend on:
 
 - **Port container names (frozen):** `adminProductVisibilityPort` and `productRuleGovernancePort` (owner `product_visibility_rules`), `catalogueReferencePricePort` (owner `price_lists`).
 - **Port methods (stable, call):** `AdminProductVisibilityPort.resolveScope`, `systemScope`, `productPredicate`, `variantPredicate`, `filterVisible`, `checkLines`; `ProductRuleGovernancePort.governedChannels`, `meetsRule`, `excludedOnlyByRule`; `CatalogueReferencePricePort.resolve`, `designationStatus`, `designationStatuses`, `changeWatermark`, `designatableBooks`.
