@@ -450,8 +450,9 @@ product on an order or a quote without passing a check. The ids D1 – D6 are di
   archived answers `409 PRODUCT_ARCHIVED`. The administrator already holds that line, so the answer
   reveals only that its product is archived. → FR-088, *Edge Cases*.
 - **Product-owner proposals (not owner decisions; to be confirmed at acceptance)**:
-  - **P1** — The refusal's reason identifier `product_visibility_restricted` and its two message
-    texts (FR-100).
+  - **P1** — The wording of the two refusal texts (FR-100). The reason identifier and message keys
+    (`product_visibility_restricted`, `.api_key_create`, `.impersonation_start`) are decided under
+    D5, which left their choice to the product owner.
   - **P2** — The refusals of FR-098 and FR-099 come before the target is looked up (the customer,
     the organisation, the key's binding), so a refused administrator learns nothing about the
     target (FR-100).
@@ -1322,20 +1323,24 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
     behaviour is then today's, as for every consumer that degrades without the module;
   - come after the permission check of the route and before the target is looked up, so the answer
     is the same whether the customer, organisation or binding exists (P2);
-  - carry the stable reason `product_visibility_restricted`, so that a client and an operator can
-    tell them from a missing permission, and a translated message (English and Polish) that names
-    no category, no condition, no product, and does not say whether the role is mapped or
-    fail-closed. The texts (P1):
-    - API key, en: "Your role can see only part of the product catalogue, so it cannot create API
-      keys. Ask an administrator with full product visibility."
-    - API key, pl: "Twoja rola widzi tylko część katalogu produktów, więc nie może tworzyć kluczy
+  - carry the stable reason `product_visibility_restricted` beside the code `FORBIDDEN` (decided
+    2026-12-03 under D5), so that a client and an operator can tell them from a missing
+    permission. The reason is also the message key: the translated sentence is found under
+    `product_visibility_restricted.api_key_create` for FR-098 and
+    `product_visibility_restricted.impersonation_start` for FR-099, in English and Polish. The
+    sentence names no category, no condition and no product, and does not say whether the role is
+    mapped or fail-closed. The texts (P1):
+    - API key, en: "Your role has limited product visibility, so it cannot create API keys. Ask an
+      administrator with full product visibility."
+    - API key, pl: "Twoja rola ma ograniczoną widoczność produktów, więc nie może tworzyć kluczy
       API. Poproś administratora z pełną widocznością produktów."
-    - Impersonation, en: "Your role can see only part of the product catalogue, so it cannot log in
-      as a customer. Ask an administrator with full product visibility."
-    - Impersonation, pl: "Twoja rola widzi tylko część katalogu produktów, więc nie może logować się
+    - Impersonation, en: "Your role has limited product visibility, so it cannot log in as a
+      customer. Ask an administrator with full product visibility."
+    - Impersonation, pl: "Twoja rola ma ograniczoną widoczność produktów, więc nie może logować się
       jako klient. Poproś administratora z pełną widocznością produktów."
-  - do not revoke API keys created earlier, nor end impersonation sessions already running (D5;
-    whether they should is open for the owner).
+  - do not revoke API keys created earlier (D5; whether they should be is open for the owner).
+    What happens to an impersonation session already running when the role becomes restricted is
+    not decided (open for the owner; *Edge Cases*).
 - **FR-101** (D1, P4): The changesets of this feature stay at **minor** (0.x). The upgrade note of
   the next version (`docs/docs/upgrading-an-instance/`, English and Polish) MUST list every
   composer-facing breaking change of D1 and, as behaviour changes, the customer refusal of FR-095
@@ -1518,5 +1523,3 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   concern of the core `admin_users` and `customers` modules, unchanged by this spec and handled
   separately (D6). This spec only refuses the start of an impersonation to restricted users
   (FR-099).
-- Revoking API keys, or ending impersonation sessions, that exist when a role becomes restricted
-  (open for the owner; FR-100).
