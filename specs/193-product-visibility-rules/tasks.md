@@ -1255,6 +1255,10 @@ against `origin/master` for drift, as the Phase 9a gate note did.
   - Then `admin_users/backend/routes.admin.ts:106` sets it from the T125 reader, catching only that
     read's failure (R-25 decision 6); regenerate the OpenAPI baseline.
   - *Acceptance*: the contract test and the OpenAPI baseline test pass.
+  *Build note*: the OpenAPI baseline did not change — for `/admin/me` it records only
+  `responses.200.description` (`backend/test/fixtures/openapi-baseline.json:4432`), not the response body.
+  *Build note (checkpoint 3d-1)*: a `ModuleDisabledError` from the read is now handled like any other
+  failure — the field is omitted and the error logged in full — since sign-in never depends on the module.
 - [x] T127 [P] **Regression pins for the paths that stay unchecked** (FR-096, FR-097, US5-9, US5-10),
   `BT/integration/orders/restricted-bypass-regressions.test.ts` (new). **All cases pass today**; they
   pin D2 and D4 against a later change.
