@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import { KeyRound, Plus } from 'lucide-react';
 import type { ApiKey, ApiKeyListResponse } from '@endora-commerce/contracts';
 import { Link } from 'react-router-dom';
-import { ApiError, apiClient, formatDateTime } from '@endora-commerce/admin-kit/lib';
+import { ApiError, apiClient, formatDateTime, useAuth } from '@endora-commerce/admin-kit/lib';
 import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
 import {
   Badge,
@@ -31,11 +31,21 @@ import { API_KEYS_NEW_PATH } from '../paths.js';
  * key* — the form is long, and the one-time token it ends on deserves a screen
  * of its own rather than a card above a list. *Revoke* is in the row's overflow
  * menu and confirmed (Fitts: destructive actions get distance).
+ *
+ * **A restricted administrator** (`specs/193-product-visibility-rules/` FR-102, D9): the server
+ * refuses them the create (FR-098), so *New API key* is not a link for them but an
+ * `aria-disabled` button — still in the tab order, doing nothing — described by FR-100's sentence,
+ * shown beside it rather than in a hover tooltip, so it reaches the keyboard, the screen reader
+ * and a touch screen alike. The sentence is the `core` key the refusal itself is worded from. The
+ * empty list then offers no create: one reason on the screen, not two. List and revoke are
+ * unchanged.
  */
 export default function ApiKeysPage(): ReactNode {
   const t = useTranslation('core');
   const { language } = useTranslationContext();
   const { confirm, confirmDialog } = useConfirmDialog();
+  const { productVisibilityRestricted } = useAuth();
+  const restrictedReasonId = useId();
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [load, setLoad] = useState<ListPageLoad>({ kind: 'loading' });
   // Feature 062 — best-effort id → name lookup for the binding column.
@@ -112,16 +122,39 @@ export default function ApiKeysPage(): ReactNode {
     </Button>
   );
 
+  const headerAction = productVisibilityRestricted ? (
+    <span className="inline-flex flex-col items-end gap-1">
+      <Button
+        type="button"
+        aria-disabled="true"
+        aria-describedby={restrictedReasonId}
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+      >
+        <Plus aria-hidden="true" />
+        {t('apiKeys.create.action')}
+      </Button>
+      <span id={restrictedReasonId} className="max-w-xs text-right text-xs text-muted-foreground">
+        {t('errors.FORBIDDEN.product_visibility_restricted_api_key_create')}
+      </span>
+    </span>
+  ) : (
+    newKeyLink('default')
+  );
+
   return (
     <>
       <ListPage
         title={t('apiKeys.page.title')}
-        actions={newKeyLink('default')}
+        actions={headerAction}
         load={load}
         onRetry={(): void => void refresh()}
       >
         {keys.length === 0 ? (
-          <EmptyState icon={<KeyRound size={20} />} title={t('apiKeys.empty')} action={newKeyLink('outline')} />
+          <EmptyState
+            icon={<KeyRound size={20} />}
+            title={t('apiKeys.empty')}
+            {...(productVisibilityRestricted ? {} : { action: newKeyLink('outline') })}
+          />
         ) : (
           <Table>
             <TableHeader>

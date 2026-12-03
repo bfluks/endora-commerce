@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, type MutableRefObject, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useId, useRef, type MutableRefObject, type ReactNode, type RefObject } from 'react';
 import { ChevronDown, MoreVertical } from 'lucide-react';
 import { Button } from '../ui/button.js';
 import { cn } from '../lib/utils.js';
@@ -141,6 +141,15 @@ export interface RowActionMenuItemProps {
   onSelect?: (() => void) | undefined;
   disabled?: boolean;
   title?: string | undefined;
+  /**
+   * The entry is unavailable **for this reason**, said to the operator (`specs/193-product-visibility-rules/`
+   * FR-102). Unlike `disabled`, which Radix skips on the arrow keys and which takes no pointer, the
+   * entry stays in the menu's keyboard order, is announced unavailable (`aria-disabled`), shows the
+   * reason as a second line and carries it as its description, and does nothing when chosen — the
+   * menu stays open on it. Its accessible name is still `children` alone. Use it where the operator
+   * cannot remove the cause on this screen; `onSelect`, `disabled` and `title` are ignored.
+   */
+  disabledReason?: string | undefined;
   /** Irreversible actions (delete, revoke). Renders in the destructive colour. */
   destructive?: boolean;
   /**
@@ -157,10 +166,33 @@ export function RowActionMenuItem({
   onSelect,
   disabled = false,
   title,
+  disabledReason,
   destructive = false,
   asChild = false,
 }: RowActionMenuItemProps): ReactNode {
   const deferred = useContext(DeferredActionContext);
+  const labelId = useId();
+  const reasonId = useId();
+  if (disabledReason !== undefined) {
+    return (
+      <DropdownMenuItem
+        aria-disabled="true"
+        aria-labelledby={labelId}
+        aria-describedby={reasonId}
+        // Choosing it does nothing, and keeps the menu open on the reason.
+        onSelect={(event): void => event.preventDefault()}
+        className="cursor-not-allowed flex-col items-start gap-0.5"
+      >
+        {/* Only the label is dimmed: the reason is text to read, and keeps its contrast. */}
+        <span id={labelId} className="opacity-50">
+          {children}
+        </span>
+        <span id={reasonId} className="max-w-64 whitespace-normal text-xs text-muted-foreground">
+          {disabledReason}
+        </span>
+      </DropdownMenuItem>
+    );
+  }
   const select = (): void => {
     if (!onSelect) return;
     // Inside a `RowActionMenu`: run after the menu has closed and focus is settled.

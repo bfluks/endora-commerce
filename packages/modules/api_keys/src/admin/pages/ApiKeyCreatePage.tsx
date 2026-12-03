@@ -1,8 +1,8 @@
-import { useCallback, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { useCallback, useId, useState, type FormEvent, type ReactNode } from 'react';
+import { Check, Copy, Lock } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { ApiKeyBinding, CreateApiKeyResponse } from '@endora-commerce/contracts';
-import { ApiError, apiClient } from '@endora-commerce/admin-kit/lib';
+import { ApiError, apiClient, useAuth } from '@endora-commerce/admin-kit/lib';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import {
   Alert,
@@ -70,12 +70,20 @@ interface CreateKeyInput {
  * *Platform key* or *Organization key*. The binding trio appears only for the
  * second, and each kind offers only the scopes it may hold, so the rules the
  * form used to explain in three paragraphs and three errors are what it offers.
+ *
+ * **Opened by URL by a restricted administrator** (`specs/193-product-visibility-rules/` FR-102):
+ * FR-100's sentence stands above the form, before anything is typed, and the submit is
+ * `aria-disabled` and described by it; the form sends nothing, from the button or from Enter in a
+ * field. A screen opened before the role was mapped still submits, and the server's refusal is
+ * shown as its own sentence in the error alert, as every refusal here is.
  */
 export default function ApiKeyCreatePage(): ReactNode {
   const t = useTranslation('core');
   const [error, setError] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const { productVisibilityRestricted } = useAuth();
+  const restrictedReasonId = useId();
 
   const copyToken = useCallback(async (token: string): Promise<void> => {
     try {
@@ -141,12 +149,23 @@ export default function ApiKeyCreatePage(): ReactNode {
       ) : (
         <Card>
           <CardContent>
+            {productVisibilityRestricted ? (
+              <Alert className="mb-4">
+                <Lock aria-hidden="true" className="h-4 w-4" />
+                <AlertDescription id={restrictedReasonId}>
+                  {t('errors.FORBIDDEN.product_visibility_restricted_api_key_create')}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             {error ? (
               <Alert variant="destructive" className="mb-4">
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             ) : null}
-            <CreateKeyForm onSubmit={handleCreate} />
+            <CreateKeyForm
+              onSubmit={handleCreate}
+              {...(productVisibilityRestricted ? { refusedReasonId: restrictedReasonId } : {})}
+            />
           </CardContent>
         </Card>
       )}
@@ -156,6 +175,12 @@ export default function ApiKeyCreatePage(): ReactNode {
 
 function CreateKeyForm(props: {
   onSubmit: (input: CreateKeyInput) => Promise<void>;
+  /**
+   * The id of the reason the server would refuse this administrator the create
+   * (`specs/193-product-visibility-rules/` FR-102). Set, the submit is `aria-disabled` and
+   * described by it, and nothing is sent.
+   */
+  refusedReasonId?: string;
 }): ReactNode {
   const t = useTranslation('core');
   const [name, setName] = useState('');
@@ -210,7 +235,7 @@ function CreateKeyForm(props: {
 
   const onSubmit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
-    if (!canSubmit) return;
+    if (!canSubmit || props.refusedReasonId !== undefined) return;
     setSubmitting(true);
     try {
       await props.onSubmit({
@@ -342,9 +367,21 @@ function CreateKeyForm(props: {
         <Button asChild variant="outline">
           <Link to={API_KEYS_PATH}>{t('common.action.cancel')}</Link>
         </Button>
-        <Button type="submit" disabled={!canSubmit} aria-busy={submitting}>
-          {submitting ? t('apiKeys.create.submitting') : t('apiKeys.create.submit')}
-        </Button>
+        {props.refusedReasonId !== undefined ? (
+          // aria-disabled, not disabled: it stays focusable, so its reason is read (WCAG 2.1.1).
+          <Button
+            type="submit"
+            aria-disabled="true"
+            aria-describedby={props.refusedReasonId}
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          >
+            {t('apiKeys.create.submit')}
+          </Button>
+        ) : (
+          <Button type="submit" disabled={!canSubmit} aria-busy={submitting}>
+            {submitting ? t('apiKeys.create.submitting') : t('apiKeys.create.submit')}
+          </Button>
+        )}
       </div>
     </form>
   );

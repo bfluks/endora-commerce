@@ -249,7 +249,7 @@ function CustomerDetailScreen({ id }: { id: string }): ReactNode {
   const t = useTranslation('customers');
   const tCore = useTranslation('core');
   const adminLanguage = useTranslationContext().language;
-  const { hasPermission } = useAuth();
+  const { hasPermission, productVisibilityRestricted } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = customerTabOf(searchParams.get('tab'));
   const selectTab = (next: CustomerTab): void => {
@@ -653,9 +653,15 @@ function CustomerDetailScreen({ id }: { id: string }): ReactNode {
                   {t('detail.action.resetMfa')}
                 </RowActionMenuItem>
               ) : null}
-              {/* Issue #1328 — asks for a reason first; no second start while this one is open. */}
+              {/* Issue #1328 — asks for a reason first; no second start while this one is open.
+                  `specs/193-product-visibility-rules/` FR-102 — the server refuses a restricted
+                  administrator the start (FR-099), so the entry says why instead, in the words of
+                  that refusal, and stays reachable with the arrow keys. */}
               {!c.deleted ? (
                 <RowActionMenuItem
+                  {...(productVisibilityRestricted
+                    ? { disabledReason: tCore('errors.FORBIDDEN.product_visibility_restricted_impersonation_start') }
+                    : {})}
                   disabled={impersonation.phase === 'active'}
                   onSelect={(): void => {
                     setImpersonateError(null);
