@@ -182,6 +182,8 @@ export const manifest = defineModuleManifest({
       // restricted administrator refused an API key; `details.reason` is
       // `product_visibility_restricted` beside it.
       'product_visibility_restricted_api_key_create',
+      // … and refused the start of an impersonation (FR-099).
+      'product_visibility_restricted_impersonation_start',
     ] },
     { code: 'INTERNAL', tokens: ['customer_account_organization_missing'] },
     { code: 'NOT_FOUND' },
