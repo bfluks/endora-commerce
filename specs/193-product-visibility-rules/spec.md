@@ -10,7 +10,7 @@ and amend FR-037, FR-039, FR-041, FR-086 and FR-088; clarify for them is exhaust
 (research R-25) and analyze round 6 (2026-12-03) is clean; D16 and D17 (*Session 2026-12-04*)
 amend FR-102 and FR-103 at checkpoint 3d-2. D18 – D21 (*Session 2026-12-04 — owner answers after the
 master merge*, research R-26) add FR-104 and US5-14 – US5-18 (the admin quick order on behalf,
-block 9c) and amend FR-037, FR-039, FR-041, FR-088, FR-090, FR-091, FR-101 and US4-10; analyze
+block 9c) and amend FR-037, FR-038, FR-039, FR-041, FR-088, FR-090, FR-091, FR-101 and US4-10; analyze
 round 7 (2026-12-04) is clean for blocks 9b and 9c, with test and text fixes listed for the
 architect
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
@@ -540,9 +540,8 @@ TM-21) put four questions to the owner (plan.md § *Open for the product owner*,
 owner answered them on 2026-12-04.
 
 - **D18** (item 5) — The in-process order placement port (`orderCommandPort.place`) places the lines
-  a basket holds and runs no visibility-category check, whoever calls it. Is a call by an
-  administrator without an impersonation checked? → **A: accepted and documented; no code change in
-  this spec.** The port is judged by who acts and its caller is the gate: a customer acts as the
+  a basket holds. How is a call by an administrator without an impersonation judged? → **A: accepted
+  and documented; no code change in this spec.** The port is judged by who acts and its caller is the gate: a customer acts as the
   buyer, an administrator impersonating a customer acts as that customer (FR-097), an API key, a
   worker or the system acts with the system scope (FR-096), and an administrator without an
   impersonation is not checked by this feature. No shipped admin route places through the port; the
@@ -1049,9 +1048,8 @@ on behalf, then build to the customer's basket and to a quote request with the h
 - **Quick order on behalf with a hidden line** (D19): a build with any line outside the user's
   category is refused as a whole, before anything is written; the user rebuilds without the refused
   lines. An import never tells a hidden SKU from an unknown one (FR-104).
-- **In-process order placement** (D18, accepted): `orderCommandPort.place` runs no
-  visibility-category check for any caller; it is judged by who acts, and its caller is the gate.
-  It places only what a basket holds, and every administrator entry that chooses a basket's lines
+- **In-process order placement** (D18, accepted): `orderCommandPort.place` is judged by who acts,
+  and its caller is the gate. It places only what a basket holds, and every administrator entry that chooses a basket's lines
   is checked (FR-037, FR-039, FR-104). Documented under FR-088.
 - **Feature off**: see FR-073.
 
@@ -1190,7 +1188,7 @@ on behalf, then build to the customer's basket and to a quote request with the h
   price-book rows, SEO data, inventory writes (stock levels, thresholds, inventory import), and other
   modules' product-id inputs (blog, CMS, CRM, tasks, product feeds and the like) — MUST NOT be
   narrowed or refused by this feature. The exceptions are decided individually in FR-080 – FR-088
-  (OQ-D, OQ-E, OQ-H).
+  (OQ-D, OQ-E, OQ-H) and FR-104 (the quick order on behalf, D19).
 - **FR-039**: For a restricted user, the admin order preview MUST answer a line whose product or
   variant is outside the user's category as admin order create does (FR-037: the same refusal,
   naming the lines); admin reorder and admin clone-to-quote MUST refuse such lines, per variant,
