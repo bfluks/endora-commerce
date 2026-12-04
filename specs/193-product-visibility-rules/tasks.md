@@ -1324,13 +1324,22 @@ author's.
   (`errors.FORBIDDEN.product_visibility_restricted_*`), the disabled-with-reason pattern the designer
   sets (plan.md § *Admin UI*; precedents `ui/help-tip.tsx`, `SaveSessionActions.tsx`).
   *Acceptance*: T128, T129 pass.
-  *Build note (block 9a-3b)*: the reason is **visible text** linked by `aria-describedby`, not a hover
-  tooltip (R-25 decision 6, the designer's call): beside *New API key*, above the create form, and as
-  the second line of the *Impersonate* entry. The kit has no tooltip primitive and `HelpTip` rejects
-  hover-only text (WCAG 1.4.13, touch). Radix skips a `disabled` menu item on the arrow keys, so the
-  kit's `RowActionMenuItem` gained `disabledReason` (focusable, `aria-disabled`, no action, menu stays
-  open). The empty key list offers no create while restricted (one reason per screen). The stale-screen
-  fallback needed no code: both screens already showed the refusal's `message`; the cases are pins.
+  *Build note (block 9a-3b)*: the reason is **visible text** linked by `aria-describedby`, shown on
+  hover, on focus and at a glance (R-25 decision 6, the designer's call): beside *New API key*, above
+  the create form, and as the second line of the *Impersonate* entry. The kit has no hover-text
+  primitive and `HelpTip` rejects hover-only text (WCAG 1.4.13, touch). Radix skips a `disabled` menu
+  item on the arrow keys, so the kit's `RowActionMenuItem` gained `disabledReason` (focusable,
+  `aria-disabled`, no action, menu stays open). The empty key list offers no create while restricted
+  (one reason per screen). The stale-screen fallback needed no code: both screens already showed the
+  refusal's `message`; the cases are pins.
+  *Checkpoint 3d-2 fix round (owner decisions 2026-12-04)*: the reason beside the three controls is a
+  short hint (≤ 80 characters) — `core` `apiKeys.create.restricted.hint` and `customers`
+  `detail.impersonate.restricted.hint`, en and pl; FR-100's full sentence stays the server refusal's
+  message only. The create form's fields are a disabled `<fieldset>` while restricted. The list
+  header's reason reads left-aligned under the action on a phone and right-aligned from `sm` up.
+  `RowActionMenuItem`'s props are a union (`disabledReason` takes no action, link, title or
+  destructive styling; an empty reason is none); the kit `Button` styles `aria-disabled` itself and the
+  menu item shows `not-allowed` on an `aria-disabled` entry.
 - [x] T131 **Overview warnings, failing tests first** (FR-103, FR-086, US5-12).
   - `BT/integration/product_visibility_rules/configuration.test.ts` (extend): a mapped role and a
     fail-closed role holding `integrations:manage` / `customers:impersonate` carry
@@ -1437,7 +1446,9 @@ legibility on the overview, and confirmation that no organisation screen offers 
     as above. The refusals are split one file per meaning instead of the one file named above:
     `193-api-keys-restricted-issuer.md` (api-keys, contracts), `193-customers-impersonation-refusal.md`,
     `193-i18n-restricted-refusals.md`, and the admin-users half added to `193-admin-ui.md`.
-    `@endora-commerce/admin-kit` is not changed by the branch, so it carries no entry.
+    `@endora-commerce/admin-kit` changed in block 9a-3b (`useAuth().productVisibilityRestricted`,
+    `RowActionMenuItem`'s `disabledReason`, the `aria-disabled` look of `Button` and of a menu entry)
+    and carries `.changeset/193-admin-kit-product-visibility-restricted.md`.
     `check:release-intent` and `manifests:check` are green. **Open:** the OpenAPI baseline was not
     regenerated or run in that round, so this task stays unticked.
 
@@ -1940,7 +1951,7 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | FR-099 | T124 (both routes, P2 incl. non-UUID / unknown / deleted, admin session untouched), T125 |
 | FR-100 | T122, T124 (unrestricted kinds US5-4, module off / absent US5-5, next-request timing, en / pl texts, no category), T122 US5-6 (D7), T124 US5-13 (D8), `backend/test/integration/auth/session-destroy-all-for-admin.test.ts` (D8 early-end paths) |
 | FR-101 | T133 (upgrade note D1 + P4), T134 (changesets minor), T132 (module pages) |
-| FR-102 | T126 (`/admin/me`), T128, T129 (disabled + tooltip en / pl, keyboard, screen reader, enabled when off, stale-screen fallback), T130 |
+| FR-102 | T126 (`/admin/me`), T128, T129 (disabled + reason en / pl, keyboard, screen reader, enabled when off, stale-screen fallback), T130 |
 | FR-103 | T131 |
 | US5-1 – US5-13 | US5-1, 2, 4, 5, 6: T122 · US5-3, 13: T124 (US5-13 also `backend/test/integration/auth/session-destroy-all-for-admin.test.ts`) · US5-7, 8: T119 · US5-9: T119, T127 · US5-10: T127 · US5-11: T129 · US5-12: T131 |
 | SC-010 | T119, T122, T124 (100 % refused / today's), T129, T131 |
