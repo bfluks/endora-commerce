@@ -7,7 +7,8 @@ clarifications answered under *Clarifications* (OQ-9 left to the architect); cla
 plan and tasks done; analyze clean (round 3, 2026-11-25; Phase 11 re-analysed 2026-11-30; Phases 9a / 9b re-analysed in round 5, 2026-12-02, with the owner answers Q1 – Q4 and 9b-C1 – C3); build waits for owner go. **Reopened 2026-12-03**:
 the owner decisions D1 – D15 (*Session 2026-12-03*) add FR-095 – FR-103, SC-010 and User Story 5
 and amend FR-037, FR-039, FR-041, FR-086 and FR-088; clarify for them is exhausted; plan, tasks and the threat model took them up as block 9a-3
-(research R-25) and analyze round 6 (2026-12-03) is clean
+(research R-25) and analyze round 6 (2026-12-03) is clean; D16 and D17 (*Session 2026-12-04*)
+amend FR-102 and FR-103 at checkpoint 3d-2
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
 website rule), with the owner decisions of 2026-11-24.
 **Depends on**: `specs/192-quote-request-draft-share/` (issue #1901) for the quote-request and
@@ -469,7 +470,8 @@ product on an order or a quote without passing a check. The ids D1 – D6 are di
   routes, which have no administrator check (FR-097). → FR-100, *Edge Cases*.
 - **D9** — Should the Admin UI offer the refused actions to a restricted administrator? → **No:
   "Create API key" and every "Log in as customer" entry (the customer screen; see D12 — no
-  organisation screen has one) are disabled for a restricted or fail-closed administrator, with a tooltip saying why.** With the
+  organisation screen has one) are disabled for a restricted or fail-closed administrator, with a
+  reason saying why** (since D16, a short hint always visible beside the control). With the
   module absent or off they behave as today. → FR-102.
 - **D10** — Should the configuration overview warn about these permissions? → **Yes**: a warning,
   as for `audit_log:read` (FR-086), when a role mapped to a category or fail-closed holds
@@ -503,6 +505,28 @@ product on an order or a quote without passing a check. The ids D1 – D6 are di
   A screen opened before the user's role was mapped may still show the actions enabled; the server
   refuses from the next request (FR-100), and the screen then shows the same FR-100 sentence instead
   of the generic permission message. → FR-102.
+
+### Session 2026-12-04 — owner decisions at checkpoint 3d-2 (screens and overview)
+
+- **D16** — How does a disabled action say why? FR-102 asked for a tooltip, but the admin kit has no
+  tooltip primitive, and a hover-only text is unreachable by touch and fails WCAG 1.4.13. → **No
+  hover text. Each disabled action carries a short reason, always visible beside the control and
+  linked to it by `aria-describedby`**, so keyboard, touch and screen-reader users reach it. The
+  reason is a short hint of at most about 80 characters; FR-100's full sentence stays the server
+  refusal's message only. The hints:
+  - `core` `apiKeys.create.restricted.hint` — en "Limited product visibility: this role cannot
+    create API keys.", pl "Ograniczona widoczność produktów: ta rola nie może tworzyć kluczy API.";
+  - `customers` `detail.impersonate.restricted.hint` — en "Limited product visibility: this role
+    cannot log in as a customer.", pl "Ograniczona widoczność produktów: ta rola nie może logować się
+    jako klient."
+
+  While the role is restricted, the API key create form shows its fields disabled, and the empty
+  API-key list offers no create action. → FR-102, D9, US5-11.
+- **D17** — How do the overview warnings of FR-103 read? → **They describe the permission in words,
+  as the audit-log warning does, and do not show the permission code; the role is named by the row
+  the warning sits on.** The pl `customers_impersonate` warning reads "Ma uprawnienie do logowania się
+  jako klient, ale przy ograniczonej widoczności produktów jej użytkownicy nie mogą z niego
+  korzystać."; the en text is unchanged. → FR-103, US5-12.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -818,14 +842,17 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
     order and no visibility-category check runs.
 11. **Given** a domestic or fail-closed user whose role holds `integrations:manage` and
     `customers:impersonate`, **When** they open the API keys screen and a customer's detail screen,
-    **Then** "Create API key" and "Impersonate" are disabled, stay reachable by keyboard, and their
-    tooltip gives the FR-100 sentence (`product_visibility_restricted_api_key_create`,
-    `product_visibility_restricted_impersonation_start`) in the interface language, naming no
-    category; **Given** an
-    unrestricted user, or the feature off, **Then** the actions are enabled as today.
+    **Then** "Create API key" and "Impersonate" are disabled and stay reachable by keyboard, and
+    each shows beside it, always visible and linked by `aria-describedby`, its short hint
+    (`apiKeys.create.restricted.hint`, `detail.impersonate.restricted.hint`) in the interface
+    language, naming no category (D16); **When** they open the API key create form directly,
+    **Then** its fields and submit are disabled and the hint is shown; **When** their API-key list is
+    empty, **Then** it offers no create action; **Given** an unrestricted user, or the feature off,
+    **Then** the actions are enabled as today.
 12. **Given** a role mapped to a category, or fail-closed, that holds `integrations:manage` or
     `customers:impersonate`, **When** a holder of `product_visibility:read` opens the configuration
-    overview, **Then** it shows a warning naming the role and the permission; **Given** an
+    overview, **Then** that role's row shows a warning that describes the permission in words, not
+    by its code (D17); **Given** an
     unrestricted role holding them, **Then** no such warning is shown.
 13. **Given** a user who started impersonating a customer while unrestricted, **When** their role is
     mapped to a category during the session, **Then** the session continues until it expires (at
@@ -1423,26 +1450,30 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   and, as behaviour changes, the customer refusal of FR-095
   and the refusals of FR-098 – FR-100 (P4). The documentation of FR-088 and the module pages of
   `api_keys`, `admin_users` and `customers` MUST describe FR-095 – FR-100 as shipped.
-- **FR-102** (D9, D12): For a restricted user (mapped to a category, or fail-closed), the Admin UI
-  MUST show **disabled**, with a tooltip that says why, in English and Polish: the "Create API key"
-  action (on the API keys screen, and the create form when opened directly), and the action that
-  starts an impersonation — today only "Impersonate" (pl "Zaloguj jako klient") on the customer
-  detail screen, and any Admin UI entry added later that starts one. No organisation screen has such
-  an action (D12). The tooltips use the FR-100 sentences
-  (`product_visibility_restricted_api_key_create`,
-  `product_visibility_restricted_impersonation_start`, D11). A screen opened before the role was
-  mapped may still show an action enabled; the server then refuses it and the screen shows the same
-  sentence instead of the generic permission message (product-owner clarification). The tooltip
-  names no category, condition or
-  product, and is reachable by keyboard and by a screen reader. The actions are still refused by the
+- **FR-102** (D9, D12, D16): For a restricted user (mapped to a category, or fail-closed), the
+  Admin UI MUST show **disabled**, each with a reason that says why, in English and Polish: the
+  "Create API key" action (on the API keys screen), and the action that starts an impersonation —
+  today only "Impersonate" (pl "Zaloguj jako klient") on the customer detail screen, and any Admin UI
+  entry added later that starts one. No organisation screen has such an action (D12). The reason is
+  a short hint (at most about 80 characters), **always visible beside the control**, never hover-only
+  text, and linked to it by `aria-describedby`, so it is reachable by keyboard, touch and screen
+  reader (D16): `core` `apiKeys.create.restricted.hint` and `customers`
+  `detail.impersonate.restricted.hint`, with the texts of D16. FR-100's full sentence stays the
+  server refusal's message only. While the role is restricted, the API key create form, when opened
+  directly, shows its fields and submit disabled with the same hint, and an empty API-key list
+  offers no create action. A screen opened before the role was mapped may still show an action
+  enabled; the server then refuses it and the screen shows the refusal's FR-100 sentence instead of
+  the generic permission message (product-owner clarification). No hint names a category, condition
+  or product. The actions are still refused by the
   server (FR-098, FR-099); the disabled state is a courtesy, not the control. Unrestricted users, and
   every user while `product_visibility_rules` is absent, disabled or switched off (FR-073), see the
   actions as today. Other actions on those screens (listing and revoking API keys, for example) are
   unchanged.
-- **FR-103** (D10): The configuration overview MUST warn, per role, when a role mapped to a category
+- **FR-103** (D10, D17): The configuration overview MUST warn, per role, when a role mapped to a category
   or fail-closed holds `integrations:manage` or `customers:impersonate`, as it does for
-  `audit_log:read` (FR-086): the warning names the role and the permission and says that the role's
-  users cannot create API keys or log in as a customer while restricted (FR-098, FR-099). It is shown
+  `audit_log:read` (FR-086): the warning sits on the role's row, describes the permission in words
+  (not by its code, D17) and says that the role's users cannot create API keys or log in as a
+  customer while restricted (FR-098, FR-099). It is shown
   only while the feature is on; with the module absent, disabled or switched off there is no
   overview and no warning (FR-073).
 
