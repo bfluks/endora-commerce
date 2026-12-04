@@ -347,6 +347,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     ...(options.customFieldListFilter ? { customFieldListFilter: options.customFieldListFilter } : {}),
     assigneeEligibility,
     productVisibility: options.productVisibility,
+    ...(options.log ? { log: options.log } : {}),
   });
 
   const expiryWorker = new RfqExpiryWorker({

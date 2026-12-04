@@ -816,7 +816,9 @@ export async function registerCatalogAdminRoutes(
     };
   }>(
     '/api/v1/admin/catalog/products/:id',
-    { preHandler: requireAdmin('catalog:read') },
+    // Spec 193 (FR-043) — the detail carries a per-administrator `noFixedPrice`: never cached, as
+    // the list. The hidden-product guard (an app-level `preHandler`) answers before this handler.
+    { onRequest: noStore, preHandler: requireAdmin('catalog:read') },
     async (request) => {
       // `specs/193-admin-form-extensions/` D-300.1 — parsed first: a malformed list is refused
       // before anything is read.

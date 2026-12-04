@@ -28,7 +28,7 @@ import {
 import type { EventBase } from '@endora-commerce/platform/events';
 import { HttpError } from '@endora-commerce/platform/http';
 import { recordAuditFromContext, type Command, type CommandBus } from '@endora-commerce/platform/commands';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import type { AuditPort, PlatformLogger } from '@endora-commerce/platform/kernel';
 import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import { orgConstraintFor, orgScopeSql, reachesNoOrganization } from '@endora-commerce/platform/tenancy';
 import type {
@@ -233,6 +233,11 @@ export interface RfqAdminServiceDeps {
    * category, asked by the create and modify Commands (`commandDeps`).
    */
   productVisibility: QuoteLineVisibility;
+  /**
+   * Spec 193 — where a failed "no fixed price" read after a committed write is logged, in full.
+   * Absent: not logged.
+   */
+  log?: PlatformLogger;
 }
 
 export class RfqAdminService {
@@ -678,11 +683,44 @@ export class RfqAdminService {
    * (FR-043, M7, OQ-12): each line the shell marks for the requesting administrator gains
    * `noFixedPrice: true`, read live whatever the line's agreed price; with nothing marked — an
    * unrestricted administrator, `product_visibility_rules` off — the answer is the serializer's
-   * own, untouched (SC-003). A failure of the read is not caught (TM-3 (4)). The customer's
+   * own, untouched (SC-003). Here a failure of the read is not caught: the detail has written
+   * nothing, so it fails loud. The writes answer through {@link #adminViewAfterWrite}. The customer's
    * answers never come through here.
    */
   async #adminView(ctx: AdminContext, em: EntityManager, rfq: QuoteRequest): Promise<RfqDto> {
     const dto = await this.deps.rfqService.serializeFull(em, rfq, /* includeFullActorIdentity */ true);
+    return this.#withNoFixedPrice(ctx, dto);
+  }
+
+  /**
+   * {@link #adminView} for a write whose Command has already committed. The marker is
+   * informational (narrowing decisions fail closed elsewhere, and the write's lines were admitted
+   * before the commit by `assertLinesInCategory`), so a failed read of it must not turn a saved
+   * change into an error — a retried create would make a second quote. The answer is then the
+   * serializer's, unmarked, and the whole error is logged.
+   */
+  async #adminViewAfterWrite(
+    ctx: AdminContext,
+    em: EntityManager,
+    rfq: QuoteRequest,
+    operation: 'createOnBehalf' | 'modify' | 'share' | 'approve' | 'cancel' | 'assign',
+  ): Promise<RfqDto> {
+    const dto = await this.deps.rfqService.serializeFull(em, rfq, /* includeFullActorIdentity */ true);
+    try {
+      return await this.#withNoFixedPrice(ctx, dto);
+    } catch (err) {
+      const operator = RfqAdminService.operatorOf(ctx);
+      this.deps.log?.error(
+        { err, quoteRequestId: rfq.id, operation, operatorKind: operator.kind, adminUserId: ctx.adminUserId },
+        'quote_requests: the "no fixed price" marker could not be read after a committed write; answered unmarked',
+      );
+      return dto;
+    }
+  }
+
+  async #withNoFixedPrice(ctx: AdminContext, dto: RfqDto): Promise<RfqDto> {
+    // Deliberately live, after a commit too: `checkLines` reads the category as it is now, not as
+    // it was when the line was stored or admitted.
     const marked = await this.deps.productVisibility.noFixedPriceLines(
       RfqAdminService.operatorOf(ctx),
       dto.items.map((item) => ({ productId: item.productId, variantId: item.variantId })),
@@ -715,7 +753,7 @@ export class RfqAdminService {
       }),
       { notifies: true },
     );
-    return this.#adminView(ctx, this.deps.emFactory(), rfq);
+    return this.#adminViewAfterWrite(ctx, this.deps.emFactory(), rfq, 'approve');
   }
 
   // -------------------------------------------------------------------------
@@ -786,7 +824,7 @@ export class RfqAdminService {
       }),
       { notifies: true },
     );
-    return this.#adminView(ctx, this.deps.emFactory(), rfq);
+    return this.#adminViewAfterWrite(ctx, this.deps.emFactory(), rfq, 'cancel');
   }
 
   /** `quote_requests.default_validity_days`; `0` when no reader is composed. */
@@ -828,7 +866,7 @@ export class RfqAdminService {
       { notifies: true },
     );
     const em = this.deps.emFactory();
-    return this.#adminView(ctx, em, await this.findVisibleForAdmin(em, ctx, rfqId));
+    return this.#adminViewAfterWrite(ctx, em, await this.findVisibleForAdmin(em, ctx, rfqId), 'share');
   }
 
   // -------------------------------------------------------------------------
@@ -846,7 +884,7 @@ export class RfqAdminService {
       }),
       { notifies: false },
     );
-    return this.#adminView(ctx, this.deps.emFactory(), rfq);
+    return this.#adminViewAfterWrite(ctx, this.deps.emFactory(), rfq, 'assign');
   }
 
   // -------------------------------------------------------------------------
@@ -868,7 +906,7 @@ export class RfqAdminService {
       }),
       { notifies: true },
     );
-    return this.#adminView(ctx, this.deps.emFactory(), rfq);
+    return this.#adminViewAfterWrite(ctx, this.deps.emFactory(), rfq, 'modify');
   }
 
   // -------------------------------------------------------------------------
@@ -914,7 +952,7 @@ export class RfqAdminService {
       makeCreateOnBehalfCommand(this.deps, { operator: RfqAdminService.operatorOf(ctx), body }),
       { notifies: false },
     );
-    return this.#adminView(ctx, this.deps.emFactory(), rfq);
+    return this.#adminViewAfterWrite(ctx, this.deps.emFactory(), rfq, 'createOnBehalf');
   }
 
   // -------------------------------------------------------------------------

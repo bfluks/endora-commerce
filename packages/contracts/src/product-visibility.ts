@@ -350,6 +350,9 @@ export type AdminProductListVisibility = z.infer<typeof adminProductListVisibili
  * solely through a "≥ 0" condition at price 0, read from the catalogue-price flags the list is
  * narrowed by; **absent** otherwise — for an unrestricted caller (SC-003), with
  * `product_visibility_rules` off, and on variant rows.
+ *
+ * It documents the shape: no route parses its answer with it (the admin product serializer is not
+ * schema-driven), and its one consumer is the contract test that holds the answers to it.
  */
 export const adminProductNoFixedPriceSchema = z.object({
   noFixedPrice: z.literal(true).optional(),

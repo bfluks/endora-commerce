@@ -221,13 +221,15 @@ describe('catalog admin lists — narrowed by the visibility category (spec 193,
     }
   });
 
-  it('FR-036, TM-14: the list answers are not cacheable, with the module on and off', async () => {
+  it('FR-036, TM-14: the list and detail answers are not cacheable, with the module on and off', async () => {
     const probes = async () => {
       for (const cookies of [ADMIN, fx.restricted.cookies]) {
         expect((await get(`${LIST}?pageSize=1`, cookies)).headers['cache-control']).toBe('private, no-store');
         expect((await post(`${LIST}/resolve-ids`, { q: stamp }, cookies)).headers['cache-control']).toBe('private, no-store');
         expect((await post(`${LIST}/batch-by-id`, { ids: priced }, cookies)).headers['cache-control']).toBe('private, no-store');
         expect((await get(`${LIST}/${fx.configurable.id}/variants`, cookies)).headers['cache-control']).toBe('private, no-store');
+        // The detail carries a per-administrator field too (`noFixedPrice`).
+        expect((await get(`${LIST}/${fx.configurable.id}`, cookies)).headers['cache-control']).toBe('private, no-store');
       }
     };
     await probes();
