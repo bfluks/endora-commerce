@@ -295,3 +295,29 @@ describe('RfqDetail Modify — a line outside the visibility category (FR-041)',
     expect(saveButton()).toBeEnabled();
   });
 });
+
+describe('RfqDetail Modify — the refusal around the line (review fixes)', () => {
+  it('while a marked line holds Save back, the bar says why, tied to Save; removing it clears the reason and the sentence', async () => {
+    patchSpy.mockRejectedValueOnce(refusal([{ path: 'items.2' }]));
+    await openModify();
+    expect(screen.queryByText(quote('visibility.refused.hint'))).toBeNull();
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(saveButton()).toBeDisabled());
+    expect(saveButton()).toHaveAccessibleDescription(quote('visibility.refused.hint'));
+    expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
+
+    await userEvent.click(within(line('Nut')).getByRole('button', { name: core('rfq.detail.modify.remove') }));
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+    expect(screen.queryByText(quote('visibility.refused.hint'))).toBeNull();
+  });
+
+  it('any other refusal of the save stays when a line is removed', async () => {
+    patchSpy.mockRejectedValueOnce(new ApiError(409, { error: { code: 'VERSION_CONFLICT', message: 'Someone changed it first.' } }));
+    await openModify();
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(screen.getByText('Someone changed it first.')).toBeInTheDocument());
+    await userEvent.click(within(line('Nut')).getByRole('button', { name: core('rfq.detail.modify.remove') }));
+    expect(screen.getByText('Someone changed it first.')).toBeInTheDocument();
+  });
+});
+

@@ -268,3 +268,71 @@ describe('OrderCreatePage — a create refused for a line outside the visibility
     expect(submitButton()).toBeDisabled();
   });
 });
+
+describe('OrderCreatePage — the refusal around the line (review fixes)', () => {
+  it('a create refused for a line the group order sends first marks that line, not the first one added', async () => {
+    // Alpha is added first, but its group is moved below Bravo's: Bravo is items.0.
+    createAnswer = refusal([{ path: 'items.0' }]);
+    const user = userEvent.setup();
+    await renderPage();
+    await pickOption(user, byId('paymentMethodId'), 'Payment 1');
+    await pickOption(user, byId('deliveryMethodId'), 'Delivery 1');
+    await addLine(user, 'Alpha widget');
+    await addLine(user, 'Bravo widget');
+    for (const [name, line] of [['Hall A', 'Alpha widget'], ['Hall B', 'Bravo widget']] as const) {
+      await user.click(screen.getByRole('button', { name: orders('lineGroups.addGroup') }));
+      const names = screen.getAllByRole('textbox', { name: orders('lineGroups.groupName') });
+      await user.type(names.at(-1)!, name);
+      await user.click(screen.getByRole('button', { name: orders('lineGroups.moveToGroup').replace('{name}', line) }));
+      await user.click(await screen.findByRole('menuitem', { name }));
+    }
+    await user.click(screen.getByRole('button', { name: orders('lineGroups.moveUp').replace('{name}', 'Hall B') }));
+    await waitFor(() => expect(submitButton()).toBeEnabled());
+
+    await user.click(submitButton());
+    const note = orders('visibility.line.outside');
+    await waitFor(() => expect(within(lineRow('Bravo widget')).getByText(note)).toBeInTheDocument());
+    const create = postSpy.mock.calls.find(([path]) => path === '/api/v1/admin/orders');
+    expect((create?.[1] as PreviewBody).items.map((it) => it.productId)).toEqual(['p-bravo', 'p-alpha']);
+    expect(within(lineRow('Alpha widget')).queryByText(note)).toBeNull();
+    await waitFor(() => expect(qtyInput('Bravo widget')).toHaveFocus());
+  });
+
+  it('while a marked line holds Create back, the bar says why, tied to the button; removing the line lifts both', async () => {
+    createAnswer = refusal([{ path: 'items.1' }]);
+    const user = userEvent.setup();
+    await renderPage();
+    await pickOption(user, byId('paymentMethodId'), 'Payment 1');
+    await pickOption(user, byId('deliveryMethodId'), 'Delivery 1');
+    await addLine(user, 'Alpha widget');
+    await addLine(user, 'Bravo widget');
+    await waitFor(() => expect(submitButton()).toBeEnabled());
+    expect(screen.queryByText(orders('visibility.refused.hint'))).toBeNull();
+
+    await user.click(submitButton());
+    await waitFor(() => expect(submitButton()).toBeDisabled());
+    expect(submitButton()).toHaveAccessibleDescription(orders('visibility.refused.hint'));
+    expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
+
+    await user.click(within(lineRow('Bravo widget')).getByRole('button', { name: `${core('common.action.delete')} Bravo widget` }));
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+    expect(screen.queryByText(orders('visibility.refused.hint'))).toBeNull();
+  });
+
+  it('the preview answer is said in a polite region that was there before it (not an interrupting alert)', async () => {
+    refusedProducts = new Set(['p-alpha']);
+    const user = userEvent.setup();
+    await renderPage();
+    const region = document.querySelector('[data-preview-message]');
+    expect(region).not.toBeNull();
+    expect(region).toHaveAttribute('role', 'status');
+    expect(region).toBeEmptyDOMElement();
+
+    await addLine(user, 'Alpha widget');
+    await waitFor(() => expect(within(region as HTMLElement).getByText(SENTENCE)).toBeInTheDocument());
+    expect(screen.getByText(SENTENCE).closest('[role="alert"]')).toBeNull();
+    // The same region carries the generic failure.
+    expect(document.querySelector('[data-preview-message]')).toBe(region);
+  });
+});
+

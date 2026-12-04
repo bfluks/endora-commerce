@@ -216,3 +216,57 @@ describe('RfqCreatePage — a line outside the visibility category (FR-041)', ()
     expect(saveButton()).toBeEnabled();
   });
 });
+
+describe('RfqCreatePage — the refusal around the line (review fixes)', () => {
+  it('a refusal for the line the group order sends first marks that line, not the first one added', async () => {
+    // Alpha is added first, but its group is moved below Bravo's: Bravo is items.0.
+    createAnswer = refusal([{ path: 'items.0' }]);
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: core('rfqCreate.field.customer') })).toHaveValue('Jan Kowalski'));
+    await addLine(user, 'Alpha widget');
+    await addLine(user, 'Bravo widget');
+    for (const [name, line] of [['Hall A', 'Alpha widget'], ['Hall B', 'Bravo widget']] as const) {
+      await user.click(screen.getByRole('button', { name: quote('lineGroups.addGroup') }));
+      const names = screen.getAllByRole('textbox', { name: quote('lineGroups.groupName') });
+      await user.type(names.at(-1)!, name);
+      await user.click(screen.getByRole('button', { name: quote('lineGroups.moveToGroup').replace('{name}', line) }));
+      await user.click(await screen.findByRole('menuitem', { name }));
+    }
+    await user.click(screen.getByRole('button', { name: quote('lineGroups.moveUp').replace('{name}', 'Hall B') }));
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+
+    await user.click(saveButton());
+    const note = quote('visibility.line.outside');
+    await waitFor(() => expect(within(lineRow('Bravo widget')).getByText(note)).toBeInTheDocument());
+    expect((creates()[0]!['items'] as Array<{ productId: string }>).map((it) => it.productId)).toEqual(['p-bravo', 'p-alpha']);
+    expect(within(lineRow('Alpha widget')).queryByText(note)).toBeNull();
+    await waitFor(() => expect(qtyInput('Bravo widget')).toHaveFocus());
+  });
+
+  it('while a marked line holds the create back, the bar says why; removing the line clears the reason and the sentence', async () => {
+    const user = userEvent.setup();
+    await readyWithThreeLines(user);
+    expect(screen.queryByText(quote('visibility.refused.hint'))).toBeNull();
+    await user.click(saveButton());
+    await waitFor(() => expect(screen.getByText(quote('visibility.refused.hint'))).toBeInTheDocument());
+    const primary = screen.getByText(quote('visibility.refused.hint')).id;
+    expect(document.querySelector(`[aria-describedby~="${primary}"]`)).not.toBeNull();
+    expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
+
+    await user.click(within(lineRow('Bravo widget')).getByRole('button', { name: `${core('common.action.delete')} Bravo widget` }));
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+    expect(screen.queryByText(quote('visibility.refused.hint'))).toBeNull();
+  });
+
+  it('any other refusal stays when a line is removed', async () => {
+    createAnswer = new ApiError(500, { error: { code: 'INTERNAL', message: 'The server failed.' } });
+    const user = userEvent.setup();
+    await readyWithThreeLines(user);
+    await user.click(saveButton());
+    await waitFor(() => expect(screen.getByText('The server failed.')).toBeInTheDocument());
+    await user.click(within(lineRow('Bravo widget')).getByRole('button', { name: `${core('common.action.delete')} Bravo widget` }));
+    expect(screen.getByText('The server failed.')).toBeInTheDocument();
+  });
+});
+

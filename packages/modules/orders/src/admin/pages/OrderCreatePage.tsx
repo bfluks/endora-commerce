@@ -1456,9 +1456,9 @@ export function OrderCreatePage(): ReactNode {
                           <p
                             id={`${rowId}-refused`}
                             data-visibility-refused=""
-                            className="mt-1 flex items-center gap-1 text-xs font-medium text-destructive"
+                            className="mt-1 flex items-start gap-1 text-xs font-medium text-destructive"
                           >
-                            <EyeOff className="size-3.5 shrink-0" aria-hidden="true" />
+                            <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                             <span>{tGroups('visibility.line.outside')}</span>
                           </p>
                         ) : null}
@@ -1466,6 +1466,8 @@ export function OrderCreatePage(): ReactNode {
                       <TableCell>
                         <Input
                           id={`${rowId}-qty`}
+                          // A refused create focuses this field: it clears the sticky bar (WCAG 2.4.11).
+                          className="scroll-mb-32"
                           type="text"
                           inputMode="numeric"
                           aria-labelledby={`${itemsId}-qty ${rowId}-name`}
@@ -1580,11 +1582,16 @@ export function OrderCreatePage(): ReactNode {
         </Card>
       ) : null}
 
-      {previewMessage !== null ? (
-        <Alert variant="destructive" className="mb-4">
-          <AlertDescription>{previewMessage}</AlertDescription>
-        </Alert>
-      ) : null}
+      {/* The preview answers in the background while the operator types: a polite region, mounted
+          empty from the first render so the text that arrives in it is announced (WCAG 4.1.3);
+          the banner inside it is not a live region of its own. */}
+      <div role="status" data-preview-message="">
+        {previewMessage !== null ? (
+          <Alert variant="destructive" live="off" className="mb-4">
+            <AlertDescription>{previewMessage}</AlertDescription>
+          </Alert>
+        ) : null}
+      </div>
 
       {canSeeCustomFields ? (
         <div className="mb-4">
@@ -1617,7 +1624,9 @@ export function OrderCreatePage(): ReactNode {
           said beside them rather than at the top of the page. */}
       <StickyFormActions
         desktop="sticky"
-        error={error ?? (visibilityRefusal?.source === 'create' ? visibilityRefusal.message : null)}
+        error={error ?? (visibilityRefusal?.source === 'create' && refusedOnForm ? visibilityRefusal.message : null)}
+        // While a marked line holds Create back, the note says why (always visible, describes it).
+        note={refusedOnForm ? tGroups('visibility.refused.hint') : null}
         secondary={
           <Button asChild variant="outline" className="min-h-11 sm:min-h-9">
             <Link to={openedWith.returnTo ?? '/orders'}>{t('common.action.cancel')}</Link>

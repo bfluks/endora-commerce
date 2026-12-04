@@ -14,7 +14,9 @@ import { adminSession, modulePresence, withSession } from '../../helpers/render-
  *
  * The admin quote line carries `noFixedPrice: true` for a restricted administrator whatever its
  * agreed price (the product fact); the screen applies Q3: the marker shows only while the line
- * has no agreed price above 0 — the stored one on Overview, the one in the field under Modify.
+ * has no agreed price above 0 — the stored one on Overview; under Modify the stored one too until the
+ * operator edits the field, then the typed one (the field opens with the customer's desired price
+ * when nothing is agreed, and that is not an agreed price).
  * The product picker of a Modify line is asked for the marker too, and a product picked there
  * carries its flag to the line. The marker never changes whether the quote can be shared.
  *
@@ -293,5 +295,68 @@ describe('RfqDetail — the "no fixed price" marker under Modify (FR-043, Q3)', 
     const replaced = screen.getAllByRole('group').find((group) => within(group).queryByRole('button', { name: 'pick p-new-plain' }));
     expect(replaced).toBeDefined();
     await waitFor(() => expect(within(replaced!).queryByText(MARKER.en)).toBeNull());
+  });
+
+  /** A marked line with no agreed price whose customer proposed 9.99 (quantity 2, so it can be split). */
+  function proposedPayload(): Record<string, unknown> {
+    const payload = rfqPayload([LINES[0]!]);
+    const item = (payload['items'] as Array<Record<string, unknown>>)[0]!;
+    item['desiredUnitPrice'] = 9.99;
+    item['quantity'] = 2;
+    return payload;
+  }
+
+  it('a customer proposal in the field is not an agreed price: the marker shows on Overview and on Modify', async () => {
+    serve(proposedPayload());
+    renderDetail();
+    await screen.findByText('Unpriced zero widget', { selector: 'strong' });
+    expect(within(overviewRow('Unpriced zero widget')).getByText(MARKER.en)).toBeInTheDocument();
+    await openModify();
+    const line = modifyLine('Unpriced zero widget');
+    expect(agreedInput(line).value).toBe('9.99');
+    expect(within(line).getByText(MARKER.en)).toBeInTheDocument();
+    // Edited down to 0 it stays; a price above 0 typed by the operator hides it.
+    await userEvent.clear(agreedInput(line));
+    await userEvent.type(agreedInput(line), '0');
+    expect(within(line).getByText(MARKER.en)).toBeInTheDocument();
+  });
+
+  it('typing a price above 0 hides it, and typing back the opening value shows it again', async () => {
+    serve(proposedPayload());
+    renderDetail();
+    await openModify();
+    const line = modifyLine('Unpriced zero widget');
+    await userEvent.clear(agreedInput(line));
+    await userEvent.type(agreedInput(line), '12');
+    expect(within(line).queryByText(MARKER.en)).toBeNull();
+    await userEvent.clear(agreedInput(line));
+    await userEvent.type(agreedInput(line), '9.99');
+    expect(within(line).getByText(MARKER.en)).toBeInTheDocument();
+  });
+
+  it('a stored agreed price above 0 hides it until the operator edits it down to 0', async () => {
+    serve(rfqPayload());
+    renderDetail();
+    await openModify();
+    const line = modifyLine('Agreed zero widget');
+    expect(within(line).queryByText(MARKER.en)).toBeNull();
+    await userEvent.clear(agreedInput(line));
+    await userEvent.type(agreedInput(line), '0');
+    expect(within(line).getByText(MARKER.en)).toBeInTheDocument();
+  });
+
+  it('a line split off an unedited proposed line keeps the marker, as the line it came from', async () => {
+    serve(proposedPayload());
+    renderDetail();
+    await openModify();
+    await userEvent.click(screen.getByRole('button', { name: 'Split line: Unpriced zero widget' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Split line: Unpriced zero widget' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Split line' }));
+    const halves = await screen.findAllByRole('group', { name: 'Unpriced zero widget' });
+    expect(halves).toHaveLength(2);
+    for (const half of halves) {
+      expect(agreedInput(half).value).toBe('9.99');
+      expect(within(half).getByText(MARKER.en)).toBeInTheDocument();
+    }
   });
 });

@@ -555,6 +555,9 @@ describe('ProductPicker — the "no fixed price" marker', () => {
     // Text, not a colour: it is part of the option's accessible name.
     expect(zero.textContent).toContain('no fixed price');
     expect(within(screen.getByRole('option', { name: /^Priced widget/ })).queryByText('no fixed price')).toBeNull();
+    // Told apart from the plain outline badge (Inactive): a decorative icon, hidden from assistive technology.
+    const marker = within(zero).getByText('no fixed price').closest('[data-no-fixed-price]');
+    expect(marker?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
   });
 
   it('speaks the Polish fixed text to a Polish admin', async () => {

@@ -486,6 +486,11 @@ export function RfqCreatePage(): ReactNode {
    * rows, and while one is still on the form the request is not offered again.
    */
   const [refusedKeys, setRefusedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  /**
+   * The server's sentence of that refusal, apart from `error`: it goes once no marked line is on
+   * the form, while any other refusal stays.
+   */
+  const [refusalMessage, setRefusalMessage] = useState<string | null>(null);
   /** The line whose quantity field takes the focus once the refused create has settled. */
   const [focusLineKey, setFocusLineKey] = useState<string | null>(null);
   const { confirm, confirmDialog } = useConfirmDialog();
@@ -777,6 +782,7 @@ export function RfqCreatePage(): ReactNode {
     setError(null);
     setCustomFieldErrors({});
     setRefusedKeys(new Set());
+    setRefusalMessage(null);
     // The lines in the order `items` sends them: a refusal names them by that index.
     const sentKeys = orderedLines.map((l) => l.row.key);
     try {
@@ -814,12 +820,15 @@ export function RfqCreatePage(): ReactNode {
     } catch (err) {
       // Only the create can land here: a refused share leaves for the quote.
       setCustomFieldErrors(customFieldErrorsOf(err) ?? {});
-      setError(err instanceof ApiError ? err.envelope.error.message : t('rfqCreate.error'));
       const refusal = productVisibilityLineRefusalOf(err);
-      if (refusal !== null) {
-        const keys = refusedLineKeys(refusal, sentKeys);
+      const keys = refusal === null ? new Set<string>() : refusedLineKeys(refusal, sentKeys);
+      if (refusal !== null && keys.size > 0) {
+        setRefusalMessage(refusal.message);
         setRefusedKeys(keys);
         setFocusLineKey(sentKeys.find((key) => keys.has(key)) ?? null);
+      } else {
+        // Any other refusal — or one naming no line this screen sent — is said as it is.
+        setError(err instanceof ApiError ? err.envelope.error.message : t('rfqCreate.error'));
       }
     } finally {
       setBusy(null);
@@ -1044,9 +1053,9 @@ export function RfqCreatePage(): ReactNode {
                           <p
                             id={`${rowId}-refused`}
                             data-visibility-refused=""
-                            className="mt-1 flex items-center gap-1 text-xs font-medium text-destructive"
+                            className="mt-1 flex items-start gap-1 text-xs font-medium text-destructive"
                           >
-                            <EyeOff className="size-3.5 shrink-0" aria-hidden="true" />
+                            <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                             <span>{tGroups('visibility.line.outside')}</span>
                           </p>
                         ) : null}
@@ -1054,6 +1063,8 @@ export function RfqCreatePage(): ReactNode {
                       <TableCell className="align-top">
                         <Input
                           id={`${rowId}-qty`}
+                          // A refused create focuses this field: it clears the sticky bar (WCAG 2.4.11).
+                          className="scroll-mb-32"
                           type="text"
                           inputMode="numeric"
                           aria-labelledby={`${itemsId}-qty ${rowId}-name`}
@@ -1217,17 +1228,19 @@ export function RfqCreatePage(): ReactNode {
           tells the customer, so it is asked first. */}
       <StickyFormActions
         desktop="sticky"
-        error={error}
+        error={error ?? (refusedOnForm ? refusalMessage : null)}
         note={
           created
             ? null
-            : !channelChosen && (channelOptions?.length ?? 0) > 0
-              ? t('rfqCreate.gate.missingChannel')
-              : canSave && !allPriced
-                ? tGroups('create.gate.prices')
-                : canSave && defaultPending
-                  ? tGroups('create.gate.defaults')
-                  : null
+            : refusedOnForm
+              ? tGroups('visibility.refused.hint')
+              : !channelChosen && (channelOptions?.length ?? 0) > 0
+                ? t('rfqCreate.gate.missingChannel')
+                : canSave && !allPriced
+                  ? tGroups('create.gate.prices')
+                  : canSave && defaultPending
+                    ? tGroups('create.gate.defaults')
+                    : null
         }
         secondary={
           created ? (
