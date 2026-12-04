@@ -8,7 +8,11 @@ plan and tasks done; analyze clean (round 3, 2026-11-25; Phase 11 re-analysed 20
 the owner decisions D1 – D15 (*Session 2026-12-03*) add FR-095 – FR-103, SC-010 and User Story 5
 and amend FR-037, FR-039, FR-041, FR-086 and FR-088; clarify for them is exhausted; plan, tasks and the threat model took them up as block 9a-3
 (research R-25) and analyze round 6 (2026-12-03) is clean; D16 and D17 (*Session 2026-12-04*)
-amend FR-102 and FR-103 at checkpoint 3d-2
+amend FR-102 and FR-103 at checkpoint 3d-2. D18 – D21 (*Session 2026-12-04 — owner answers after the
+master merge*, research R-26) add FR-104 and US5-14 – US5-18 (the admin quick order on behalf,
+block 9c) and amend FR-037, FR-039, FR-041, FR-088, FR-090, FR-091, FR-101 and US4-10; analyze
+round 7 (2026-12-04) is clean for blocks 9b and 9c, with test and text fixes listed for the
+architect
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
 website rule), with the owner decisions of 2026-11-24.
 **Depends on**: `specs/192-quote-request-draft-share/` (issue #1901) for the quote-request and
@@ -528,6 +532,46 @@ product on an order or a quote without passing a check. The ids D1 – D6 are di
   jako klient, ale przy ograniczonej widoczności produktów jej użytkownicy nie mogą z niego
   korzystać."; the en text is unchanged. → FR-103, US5-12.
 
+### Session 2026-12-04 — owner answers after the master merge (research R-26, plan.md items 5 – 8)
+
+The merge of `origin/master` made order placement one Command and brought two admin entry points
+into view that this spec did not name. The architect's ruling (research R-26, threat model TM-20,
+TM-21) put four questions to the owner (plan.md § *Open for the product owner*, items 5 – 8). The
+owner answered them on 2026-12-04.
+
+- **D18** (item 5) — The in-process order placement port (`orderCommandPort.place`) places the lines
+  a basket holds and runs no visibility-category check, whoever calls it. Is a call by an
+  administrator without an impersonation checked? → **A: accepted and documented; no code change in
+  this spec.** The port is judged by who acts and its caller is the gate: a customer acts as the
+  buyer, an administrator impersonating a customer acts as that customer (FR-097), an API key, a
+  worker or the system acts with the system scope (FR-096), and an administrator without an
+  impersonation is not checked by this feature. No shipped admin route places through the port; the
+  lines it places come from a basket, every administrator entry that chooses a basket's lines is
+  checked (FR-037, FR-039, FR-104), and the lines of an approved quote copied into a basket were
+  checked when they were added (FR-041, FR-042). The FR-088 documentation carries this row; the threat model
+  records it (TM-20). Caller rules for `orderCommandPort.place` and `cartWritePort`, on the pattern
+  of FR-095, are a follow-up outside this spec. → FR-088, *Edge Cases*, *Out of Scope*.
+- **D19** (item 6) — The admin quick order on behalf (the "Quick order on behalf" screen,
+  `POST /api/v1/admin/quick-order/import` and `/build`) is an administrator entry that FR-037,
+  FR-039 and FR-041 did not name. Must it apply the same line checks? → **A: yes, in this spec, as
+  block 9c.**
+  - The build checks every line before anything is written, for both targets (the customer's basket
+    and a new quote request for the customer), with the refusal of FR-037 / FR-041:
+    `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, each refused line named `items.<i>`.
+  - The import answers a SKU whose product or variant is hidden from the administrator exactly as an
+    unknown SKU.
+  - The administrator is named explicitly by the request, never inferred.
+  - With `product_visibility_rules` absent or off, both behave as today; `quick_order` declares that
+    it degrades without the module.
+  → FR-037, FR-039, FR-041, FR-088, FR-101, FR-104, US5-14 – US5-18.
+- **D20** (item 7) — Operator quote create flags a line whose product the website rule excludes
+  with the advisory warning `PRODUCT_UNAVAILABLE_IN_SCOPE`, although FR-090 keeps such a line
+  through conversion. → **Leave it.** The warning refuses nothing; FR-091's list of admin paths
+  stays closed. → FR-091.
+- **D21** (item 8) — How does the buyer's cart show a line kept by FR-090? → **Confirmed: it reads
+  as available and is judged on its minimums, and it carries no link to the product page**, because
+  that page still answers as for an absent product (FR-051). → FR-090, US4-10.
+
 ## User Scenarios & Testing *(mandatory)*
 
 The examples use four categories an operator might configure: **domestic** (currency A > 0),
@@ -766,7 +810,9 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
    reactivation (H2).
 10. **Given** a product excluded from a governed channel only by its website rule, **When** a buyer
     converts an accepted quote that has a line for it into a cart on that channel, **Then** the line
-    is kept and the buyer can check out and place the order with it; **When** an administrator
+    is kept and the buyer can check out and place the order with it; in the cart the line reads as
+    available, is judged on its minimums, and carries no link to the product page (D21, FR-051);
+    **When** an administrator
     creates or previews an order, reorders a past order, or clones an order into a quote on that
     channel with that product, **Then** the channel membership check does not refuse it (the
     visibility-category check of FR-037 and FR-039 still applies to restricted users); **When** the
@@ -793,8 +839,8 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
 ### User Story 5 - A restricted user cannot step around the line checks (Priority: P2; after Phase 9a-1)
 
 A restricted sales representative must not reach a hidden product through a path that has no
-administrator line check: an API key they create, a customer they impersonate, or a direct call of
-the quote command port from a customer context.
+administrator line check: an API key they create, a customer they impersonate, a direct call of
+the quote command port from a customer context, or the quick order on behalf of a customer (D19).
 
 **Why this priority**: Without it, the order and quote line checks of FR-037, FR-039 and FR-041 can be
 bypassed by any restricted user who also holds `integrations:manage` or `customers:impersonate`
@@ -803,6 +849,8 @@ bypassed by any restricted user who also holds `integrations:manage` or `custome
 **Independent Test**: As a domestic user whose role also holds `integrations:manage` and
 `customers:impersonate`, try to create an API key and to impersonate a customer; repeat as an
 unrestricted user and with the feature off; call `quoteRequestCommandPort` from a customer context.
+As a domestic user holding `orders:write`, paste one visible and one hidden SKU into the quick order
+on behalf, then build to the customer's basket and to a quote request with the hidden line.
 
 **Acceptance Scenarios**:
 
@@ -859,6 +907,24 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
     most 30 days after its start) or is ended, and their next attempt to start an impersonation is
     refused (D8, D13); **When** an operator deactivates that administrator or resets their password,
     **Then** the session ends.
+14. **Given** a domestic user holding `orders:write` and a customer they may order for, **When** they
+    build a quick order on behalf to that customer's basket with one line whose product (or variant,
+    FR-005) is outside their category, **Then** the server answers
+    `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, naming that line as `items.<i>` by its index in the
+    request, and the customer's basket is unchanged, its other lines included (D19, FR-104).
+15. **Given** the same user, **When** they build the same lines to a quote request for the customer,
+    **Then** the server gives the same answer and no quote request is created (D19, FR-104).
+16. **Given** a domestic or fail-closed user, **When** they import pasted rows into the quick order
+    on behalf whose SKU names a hidden product, a hidden variant, or a product whose attribute
+    columns resolve to a hidden variant, **Then** each such row is answered exactly as a row whose
+    SKU is unknown (rejected as product not found, with the same fields), and the import's summary
+    counts it as an unknown SKU would be counted (D19, FR-104).
+17. **Given** an unrestricted user, or `product_visibility_rules` absent or switched off, **When**
+    they import or build a quick order on behalf, **Then** the behaviour is today's (FR-073); **Given**
+    a domestic user whose lines are all visible, **When** they build, **Then** the build answers as
+    today.
+18. **Given** a buyer, or an administrator impersonating that buyer, **When** they use the buyer's
+    own quick order (import and build), **Then** no visibility-category check runs (FR-097).
 
 ---
 
@@ -980,6 +1046,13 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
 - **Impersonating administrator on the port**: a `quoteRequestCommandPort` call made in an
   impersonation session is judged by the real administrator, not by the impersonated customer
   (FR-095); on the buyer routes the same session acts as the customer (FR-097).
+- **Quick order on behalf with a hidden line** (D19): a build with any line outside the user's
+  category is refused as a whole, before anything is written; the user rebuilds without the refused
+  lines. An import never tells a hidden SKU from an unknown one (FR-104).
+- **In-process order placement** (D18, accepted): `orderCommandPort.place` runs no
+  visibility-category check for any caller; it is judged by who acts, and its caller is the gate.
+  It places only what a basket holds, and every administrator entry that chooses a basket's lines
+  is checked (FR-037, FR-039, FR-104). Documented under FR-088.
 - **Feature off**: see FR-073.
 
 ## Requirements *(mandatory)*
@@ -1110,7 +1183,7 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
 - **FR-037**: Creating an order in the Admin UI with a line whose product (or variant, FR-005) is
   outside the restricted user's category MUST be refused by the server, naming the offending lines,
   with the same refusal as quote lines (FR-041); nothing of the request is saved. Other admin entry
-  paths: FR-039. The "no fixed price" marker of FR-043 is not shown on order create. The API-key
+  paths: FR-039, and the quick order on behalf of a customer (FR-104, D19). The "no fixed price" marker of FR-043 is not shown on order create. The API-key
   order intake (`POST /api/v1/external/orders`) is not an admin entry path and is not checked
   (FR-096).
 - **FR-038**: Edits addressed by product or variant id outside the catalog admin routes —
@@ -1121,9 +1194,11 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
 - **FR-039**: For a restricted user, the admin order preview MUST answer a line whose product or
   variant is outside the user's category as admin order create does (FR-037: the same refusal,
   naming the lines); admin reorder and admin clone-to-quote MUST refuse such lines, per variant,
-  with the same refusal, naming the lines, and create nothing. The storefront (buyer) reorder and
-  clone paths are not affected, also when an administrator impersonating the customer uses them
-  (FR-097). Unrestricted users see today's behaviour.
+  with the same refusal, naming the lines, and create nothing. The admin quick-order build into a
+  customer's basket MUST refuse such lines the same way, before anything is written (FR-104, D19).
+  The storefront (buyer) reorder, clone and quick-order paths are not affected, also when an
+  administrator impersonating the customer uses them (FR-097). Unrestricted users see today's
+  behaviour.
 
 **Quote requests** (sequenced after spec 192 — see *Dependencies and sequencing*)
 
@@ -1140,7 +1215,8 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   check; the line's price and quantity are unaffected (2026-12-02, Q4; FR-005). Sharing the quote
   (`quote_request.share`) changes no line and MUST NOT re-check existing lines (2026-12-02, Q1, Q2).
   Who is checked when the caller uses `quoteRequestCommandPort` rather than the admin route is
-  decided by FR-095.
+  decided by FR-095. A quote request created for a customer by the admin quick-order build is a
+  create: every line is checked, and no quote request is created when one is refused (FR-104, D19).
 - **FR-042**: Lines already on a quote whose product is no longer in the user's category MUST stay
   on the quote and stay editable: quantity and price can be changed and the line can be removed.
   Such a line's product and variant MUST NOT be changed through FR-042: a variant change goes
@@ -1311,7 +1387,14 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   `409 PRODUCT_ARCHIVED`; the callers that act with the system scope (FR-096); what an
   impersonating administrator does on the buyer routes (FR-097); the refusals of FR-095 and
   FR-098 – FR-100, the accepted residual window of D8; and the disabled actions and overview
-  warnings of FR-102 and FR-103.
+  warnings of FR-102 and FR-103. It MUST also list (2026-12-04): the quick order on behalf of a
+  customer, its import as **narrowed** (a hidden SKU answers as an unknown one) and its build as
+  **refused** per line (FR-104, D19); and the in-process order placement port
+  (`orderCommandPort.place`) as **judged by who acts; the caller is the gate**: a customer acts as
+  the buyer, an administrator impersonating a customer as that customer (FR-097), an API key, a
+  worker or the system with the system scope (FR-096), and an administrator without an impersonation
+  is not checked by this feature, accepted because no shipped admin route places through the port
+  and every administrator entry that chooses a basket's lines is checked (D18).
 **Website rule — sales-team purchase paths and channel-level status** (OQ-B, OQ-F, I-4 — 2026-11-25)
 
 - **FR-090**: When an accepted quote is converted into a cart, a line whose product (or variant) is
@@ -1324,7 +1407,9 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   FR-093). Checking out such a cart MUST keep the line through
   order placement: no step from conversion to the placed order MAY drop or refuse it for the same
   reason (Q-3 b). The storefront listings, search,
-  type-ahead and product URL still do not show the product (FR-051). With the feature off (FR-073)
+  type-ahead and product URL still do not show the product (FR-051). In the buyer's cart such a line
+  reads as available and is judged on its minimums, and it carries no link to the product page
+  (D21). With the feature off (FR-073)
   or after the rule is detached (FR-058), the channel is not governed and conversion behaves as
   today (OQ-B).
   "Converting an accepted quote into a cart" means the paths that seed the cart from the approved
@@ -1342,6 +1427,9 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   visibility-category check of FR-037
   and FR-039 still applies to restricted users. With the feature off (FR-073) or after a rule is
   detached (FR-058), that channel is not governed and today's channel check applies unchanged.
+  The list of paths above is closed (D20): operator quote create keeps today's behaviour for such a
+  line, including its advisory availability warning (`PRODUCT_UNAVAILABLE_IN_SCOPE`), which refuses
+  nothing; the admin quick-order build (FR-104) treats such a line as today.
 - **FR-092**: A product's **channel status** moving to active on a governed channel MUST count as a
   reactivation for that channel (FR-059): its membership of that channel is removed in the same
   transaction and the rule re-admits it within 5 minutes. A write that does not move the channel
@@ -1449,7 +1537,11 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   composer-facing breaking change — at least those of D1, and any the build of FR-095 – FR-103 adds —
   and, as behaviour changes, the customer refusal of FR-095
   and the refusals of FR-098 – FR-100 (P4). The documentation of FR-088 and the module pages of
-  `api_keys`, `admin_users` and `customers` MUST describe FR-095 – FR-100 as shipped.
+  `api_keys`, `admin_users` and `customers` MUST describe FR-095 – FR-100 as shipped. The upgrade
+  note MUST also list, as a behaviour change, the quick order on behalf of FR-104 (the build's
+  refusal and the import's narrowing for restricted users) and that `quick_order` now degrades
+  without `product_visibility_rules` (D19); the `quick_order` module page MUST describe FR-104 as
+  shipped.
 - **FR-102** (D9, D12, D16): For a restricted user (mapped to a category, or fail-closed), the
   Admin UI MUST show **disabled**, each with a reason that says why, in English and Polish: the
   "Create API key" action (on the API keys screen), and the action that starts an impersonation —
@@ -1476,6 +1568,34 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   customer while restricted (FR-098, FR-099). It is shown
   only while the feature is on; with the module absent, disabled or switched off there is no
   overview and no warning (FR-073).
+
+**Admin quick order on behalf** (owner decision 2026-12-04, D19)
+
+- **FR-104** (D19): The quick order on behalf of a customer (the "Quick order on behalf" screen;
+  `POST /api/v1/admin/quick-order/import` and `POST /api/v1/admin/quick-order/build`) MUST, for a
+  restricted user (FR-023: mapped to a category, or fail-closed):
+  - **build**: check every line, each product or variant on its own (FR-005), for both targets —
+    the customer's basket and a new quote request for the customer — before anything is written.
+    When any line is outside the user's category, the whole build is refused with the refusal of
+    FR-037 and FR-041: `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, each refused line named `items.<i>`
+    by its index in the request. The customer's basket is then unchanged, and no quote request is
+    created or numbered. A line naming a product or variant that does not exist is outside the
+    category too and is refused the same way, so the answer never tells a hidden product from a
+    missing one (product-owner clarification, consistent with D1's order of answers and FR-033);
+  - **import**: answer a row whose product or variant is hidden from the user — named by its SKU,
+    by a variant SKU, or resolved to a variant through attribute columns — exactly as a row whose
+    SKU is unknown: rejected as product not found, with the same fields, and counted in the summary
+    as an unknown SKU is. No part of the answer tells a hidden SKU from an unknown one;
+  - judge the administrator who makes the request, named explicitly; the check is never inferred
+    from the kind of call, and never falls back to the system scope.
+
+  The "Quick order on behalf" screen shows the refusal in the user's interface language (English,
+  Polish) and identifies the refused lines; an import row answered as unknown reads as any unknown
+  SKU's row. Unrestricted users, and every user while `product_visibility_rules` is absent, disabled
+  or switched off (FR-073), see today's behaviour. The buyer's own quick order (import and build),
+  also when an administrator impersonating the customer uses it, runs no visibility-category check
+  (FR-097). A line whose product the website rule alone excludes is treated by the build as today
+  (FR-091).
 
 ### Key Entities
 
@@ -1626,6 +1746,10 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   asks `admin_users` before it looks the customer up (D15, P2). The disabled actions of FR-102 are on
   the `api_keys` and customer-detail Admin UI screens, and the warning of FR-103 on this feature's
   configuration overview.
+- **Quick order on behalf** (FR-104, D19): the check sits in `quick_order`, which reads the
+  administrator's visibility scope and keeps working when `product_visibility_rules` is absent
+  (FR-073). It touches no file of the sales-team allowance (FR-090, FR-091), so it can be built
+  beside it.
 - **Module ownership** (a new module, or extending `catalog`, `price_lists` and `admin_roles`) is an
   architect decision (OQ-9); the product owner recommends a new module consuming the others through
   ports, detachable as a whole.
@@ -1646,9 +1770,9 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
 - Narrowing or refusing other modules' product-id inputs (FR-038): price-book row edits, SEO, price
   explainer resolve, inventory writes, blog, CMS, CRM, tasks, product feeds, the audit log and admin
   notifications. In scope instead: admin order create, order preview, reorder and clone-to-quote
-  (FR-037, FR-039); cross-references, assistant tools, inventory lists, price history, and the
-  products export and import (FR-080 – FR-085).
-- The storefront (buyer) reorder and clone-to-quote paths: governed by today's storefront rules and
+  (FR-037, FR-039); the quick order on behalf of a customer (FR-104); cross-references, assistant
+  tools, inventory lists, price history, and the products export and import (FR-080 – FR-085).
+- The storefront (buyer) reorder, clone-to-quote and quick-order paths: governed by today's storefront rules and
   the website rule, not by visibility categories, also when an administrator impersonates the
   customer (FR-097). The one buyer-side exception is converting an
   accepted quote into a cart (not the buyer's from-quote-request copy, 9b-C3), which keeps rule-excluded lines (FR-090, OQ-B).
@@ -1658,3 +1782,7 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
   concern of the core `admin_users` and `customers` modules, unchanged by this spec and handled
   separately (D6). This spec only refuses the start of an impersonation to restricted users
   (FR-099).
+- Caller rules for the in-process order placement port (`orderCommandPort.place`) and the basket
+  write port (`cartWritePort`) on the pattern of FR-095: a follow-up outside this spec (D18). This
+  spec documents the port's treatment (FR-088) and checks every administrator entry that chooses a
+  basket's lines (FR-037, FR-039, FR-104).

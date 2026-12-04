@@ -2245,6 +2245,14 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
   (T085b build note). Making the whole post-commit answer safe — answer the committed id and
   version, or serialize inside the Command — is a quote_requests change of its own.
 
+## Open items outside this spec
+
+- *(follow-up, owner decision D18, 2026-12-04; threat model TM-20)* Caller rules for
+  `orderCommandPort.place` and `cartWritePort` on the pattern of FR-095: who may call them, and which
+  callers are checked against an administrator's visibility category. Not built in this spec; this
+  spec only documents the port's treatment in the FR-088 table (T093b). Tracked here, not as a task
+  of this feature.
+
 ---
 
 ## FR → test map

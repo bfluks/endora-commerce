@@ -34,7 +34,8 @@ R-26):
   (§ *Sales-team allowance*, tasks.md Phase 9b);
 - the admin quick order on behalf is added as gated block 9c (tasks.md Phase 9c);
 - `orderCommandPort.place` is recorded as TM-20;
-- two scope questions and one minor one go to the owner (§ *Open for the product owner*, items 5 – 7).
+- two scope questions and one minor one go to the owner (§ *Open for the product owner*, items 5 – 7),
+  plus one product-owner confirmation (item 8). **All four answered 2026-12-04** (spec.md D18 – D21).
 
 **Rebased (2026-11-25, after Phase 3)** onto `origin/master` **`26a40f13a`** (#1910, MikroORM 7.2.11 with legacy decorators): entity decorators come from `@mikro-orm/decorators/legacy`; no file this plan cites by line changed in that drift except entity imports (`price_lists` entities, catalog ordering). Phase 4 on is built on MikroORM 7; earlier line citations stay as measured at `c3e8a8755`.
 
@@ -569,9 +570,12 @@ clean, so the block may start. The four items below were answered on 2026-12-03 
    change.
 4. Spec wording `audit_logs:read` — **resolved, D14**: the spec now writes `audit_log:read`.
 
-**Open after the master merge (2026-12-04, research R-26; not yet answered).** Each needs the
-owner because it changes or confirms the scope of FR-037 / FR-039 / FR-041 / FR-096. Each has a
-recommended default.
+**Open after the master merge (2026-12-04, research R-26) — answered by the owner on 2026-12-04**
+(spec.md *Session 2026-12-04 — owner answers after the master merge*, D18 – D21): item 5 **A**
+(D18), item 6 **A** (D19; spec FR-104, US5-14 – US5-18, and FR-037 / FR-039 / FR-041 / FR-088 /
+FR-101 amended), item 7 **leave it** (D20; FR-091), item 8 **confirmed** (D21; FR-090, US4-10).
+The text below is kept as the record of the question. Each needed the owner because it changes or
+confirms the scope of FR-037 / FR-039 / FR-041 / FR-096. Each had a recommended default.
 - Items 6 and 7 do not block block 9b. Item 6's files (`quick_order`) are disjoint from 9b's.
 - Item 5's option B, if chosen, edits T093's files (`order-command-port.ts`, the placement `write`),
   so it would be built after T093 in the same stream.
@@ -580,7 +584,10 @@ recommended default.
      upgrade-note list);
   2. analyze is clean on the amended plan and tasks.
 
-5. **`orderCommandPort.place` called by an administrator without an impersonation** (R-26
+5. **Answered — A (D18)**: accepted and documented, no code change; FR-088's row and TM-20; the
+   follow-up for caller rules is an open item outside this spec (tasks.md § *Open items outside this
+   spec*).
+   **`orderCommandPort.place` called by an administrator without an impersonation** (R-26
    decision 1; threat model TM-20). The port places a basket's lines with no visibility-category
    check under any caller. Its only in-tree caller is the buyer's one-click; admin order create calls
    `OrderService.placeOrder` itself after its FR-037 check. Options:
@@ -596,14 +603,15 @@ recommended default.
      impersonating administrator stay as today (the buyer, FR-097). System and API-key callers stay
      unchecked (FR-096). Composer-facing behaviour change, listed in the upgrade note (FR-101).
      Built after T093, in the same stream (same files).
-6. **Admin quick order on behalf** (`POST /api/v1/admin/quick-order/import` and `/build`, the
+6. **Answered — A (D19)**: fixed in this spec as block 9c (spec FR-104, US5-14 – US5-18).
+   **Admin quick order on behalf** (`POST /api/v1/admin/quick-order/import` and `/build`, the
    "Quick order on behalf" screen; R-26 decision 2; TM-21). It is shipped, guarded by `orders:write`
    only, and no line check runs. The build writes the lines into the customer's basket (target
    `cart`), or creates a quote request for the customer through `createForCustomer` (target
    `quote_request`). The import recognises a hidden product's SKU and returns its ids. These are the
    counterparts of admin reorder (FR-039) and operator quote create (FR-041), which are checked, and
    of the products import TM-9 refuses. Options:
-   - **A (recommended)**: in this spec, as block 9c (tasks T135 – T138, gated on this answer).
+   - **A (recommended)**: in this spec, as block 9c (tasks T135 – T138a, gated on this answer).
      - **Build**: every line checked against the administrator's category before the target module
        is asked, for both targets. The answer is `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with
        `items.<i>`, and nothing is written.
@@ -615,13 +623,15 @@ recommended default.
      simpler, but it removes a working tool from a sales representative whose lines are all
      visible.
    - **C**: accept and document as a known gap.
-7. **Operator quote create's availability warning** for a rule-excluded product (R-26 decision 4).
+7. **Answered — leave it (D20)**: FR-091's list stays closed; the warning stays advisory.
+   **Operator quote create's availability warning** for a rule-excluded product (R-26 decision 4).
    Today `onBehalfWarnings` flags the line `PRODUCT_UNAVAILABLE_IN_SCOPE`, although FR-090 keeps it
    through conversion. **Recommended: leave it.** FR-091's list is closed, and the warning is
    advisory and refuses nothing. Alternative: pass the 9b flag there so the warning disappears for
    rule-excluded lines.
 
-8. **Product-owner confirmation (not a scope change), block 9b**: in the buyer's cart view, a line
+8. **Answered — confirmed (D21)**: FR-090 and US4-10 now say it.
+   **Product-owner confirmation (not a scope change), block 9b**: in the buyer's cart view, a line
    kept by FR-090 reads **available** and is judged on its minimums. It carries **no product link**
    (no slug or URL key), because its product page still answers 404 (FR-051). **Recommended:
    confirm.** The alternative, a link that leads to a 404, is worse. This refines the cart half of
@@ -773,8 +783,8 @@ stays reserved for T117 (a measured miss), when it goes back to the owner.
   | `import_export` products export / import (`import_export/.../adapters/products.adapter.ts`) | **Refused (403)** for a non-unrestricted scope | An export lists the whole catalogue; an import by SKU writes a hidden product and its result is an oracle; narrowing a file format is out of scope | T054 |
   | Audit log and admin notifications naming products | **Accepted**, documented; overview warns when a mapped role holds `audit_log:read` | Narrowing audit history needs its own spec; audit is an investigation surface | — |
   | Product feeds, CMS / blog / CRM / tasks product inputs | **Accepted** (FR-038, spec Out of Scope) | Already decided | — |
-| Admin quick order import (`POST /api/v1/admin/quick-order/import`, `quick_order/backend/routes.admin.ts:81`) | **Pending owner item 6**; recommended **narrowed**: a hidden SKU is rejected as `product_not_found`, like an unknown SKU | It resolves SKUs with the `'unrestricted'` audience and no channel (`catalog-lookup.ts:61`, `:88`, `:102`) and returns `productId`, `variantId` and the resolved variant SKU: the same disclosure as the product list | T136 |
-| Admin quick order build (`POST /api/v1/admin/quick-order/build`, `routes.admin.ts:97`) | **Pending owner item 6**; recommended **refused** per line, as admin reorder and operator quote create | It writes the lines into the customer's basket or creates a quote request for the customer with no line check (`quick-order-build-service.ts:182`, `:236`) | T135 |
+| Admin quick order import (`POST /api/v1/admin/quick-order/import`, `quick_order/backend/routes.admin.ts:81`) | **Narrowed** (owner item 6 A, D19; FR-104): a hidden SKU is rejected as `product_not_found`, like an unknown SKU | It resolves SKUs with the `'unrestricted'` audience and no channel (`catalog-lookup.ts:61`, `:88`, `:102`) and returns `productId`, `variantId` and the resolved variant SKU: the same disclosure as the product list | T136 |
+| Admin quick order build (`POST /api/v1/admin/quick-order/build`, `routes.admin.ts:97`) | **Refused** per line (owner item 6 A, D19; FR-104), as admin reorder and operator quote create | It writes the lines into the customer's basket or creates a quote request for the customer with no line check (`quick-order-build-service.ts:182`, `:236`) | T135 |
 
 ## Complexity Tracking
 

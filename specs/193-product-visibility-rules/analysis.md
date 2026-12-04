@@ -133,3 +133,110 @@ Coverage checked: FR-095 (T118 – T120; US5-7 with the module off for P3; US5-8
 Contradictions: none left between spec, plan, tasks, research, contracts and threat model on the envelope, the token spelling, the screens, the 30-day window, the P2 ordering (refusal after the route's permission, before any target lookup — R-25 decision 4, TM-17, TM-18, T122, T124) or the module-off behaviour. The `/admin/me` catch (R-25 decision 6) fails open only for the courtesy flag; the refusals never catch, which FR-102 ("a courtesy, not the control") allows. Constitution fit: the two new `degrades-without` edges (`api_keys`, `admin_users`) are non-binding; `customers` gains no edge (D15); TDD order holds (each implement task follows its failing tests, regression pins marked); changesets minor (D1); docs and upgrade note tasks present; no D6 content in docs, plan or threat model.
 
 Not verified (out of scope for analyze): the code line citations of R-25 and T118 – T134 were not re-measured; the architect measured them at `920f022807`.
+
+## Round 7 — 2026-12-04 (block 9b re-anchored after the master merge; block 9c; owner answers D18 – D21)
+
+Analyzed `88b8cebfd0` plus this round's spec amendment, read-only for code except to confirm cited
+facts. `.specify/scripts/bash/check-prerequisites.sh` refuses the branch name
+(`feat/193-product-visibility-rules` is not `NNN-slug`), so the feature directory was taken directly:
+`specs/193-product-visibility-rules/` (not `specs/193-admin-form-extensions/`, which shares the
+number). The `before_analyze` / `after_analyze` hooks are optional commits; this round is committed
+by hand.
+
+Read: spec.md *Session 2026-12-03*, *Session 2026-12-04* (D16, D17) and this round's session,
+FR-037 / FR-039 / FR-041 / FR-087 / FR-088 / FR-090 / FR-091 / FR-101 / FR-104, US4-10, US5,
+*Edge Cases*, *Dependencies*, *Out of Scope*; plan.md § *Phases 9a / 9b — design*, § *Open for the
+product owner* items 5 – 8, the blocks table, the TM-9 surfaces; research R-24 (correction note) and
+R-26; tasks.md Phase 9b (T089 – T093b, checkpoint 3c) and Phase 9c (T135 – T138a, checkpoint 3e),
+the FR → test map, the threat-model map; threat-model.md TM-20, TM-21; contracts/ports.md §6.
+Code confirmed: `backend/test/integration/orders/order-command-port.place.test.ts` (its cases, none
+quote-bound); `quick_order/src/backend/services/quick-order-build-service.ts` (`QuickOrderBuildOptions`
+is not exported from the package, so T135a's new option is not composer-facing; the basket build
+reports a line it cannot add per index today); `product_visibility_rules/src/backend/services/admin-visibility-scope.ts`
+`checkLines` (an id with no catalogue price, a missing product included, is not visible;
+`no_category` refuses every line); `backend/test/fixtures/error-code-routing/reference-ledgers.ts`
+(`PRODUCT_NOT_IN_VISIBILITY_CATEGORY` routed to `product_visibility_rules`); `quick_order`
+`routes.admin.ts` already declares a `422` response on the build.
+
+Owner answers recorded this round (spec.md *Session 2026-12-04 — owner answers after the master
+merge*):
+- **D18** (item 5, A) — `orderCommandPort.place` is judged by who acts and the caller is the gate;
+  an administrator without an impersonation is not checked, accepted and documented (FR-088 row,
+  TM-20). The caller-rules follow-up is an open item outside this spec (tasks.md § *Open items
+  outside this spec*).
+- **D19** (item 6, A) — the admin quick order on behalf is fixed in this spec as block 9c: new
+  FR-104 and US5-14 – US5-18; FR-037, FR-039, FR-041 point to it; FR-088 lists the import as
+  narrowed and the build as refused per line; FR-101 adds the upgrade-note line and the module page.
+- **D20** (item 7) — the operator quote create's advisory warning stays; FR-091 says its list is
+  closed.
+- **D21** (item 8) — a line kept by FR-090 reads available in the cart, is judged on its minimums,
+  and has no product link; FR-090 and US4-10 say so.
+- **Product-owner clarification** (FR-104, to be confirmed at acceptance, as A5 in round 6): a build
+  line naming a product or variant that does not exist is refused like a hidden one, so the refusal
+  never tells the two apart. It follows from D1's order of answers (the category refusal comes
+  before not-found answers for a restricted administrator) and FR-033, and it is what the existing
+  port does (`checkLines`).
+
+plan.md items 5 – 8 are marked answered, with the TM-9 rows for the quick-order import and build.
+
+**Criterion**: "clean" means 0 CRITICAL and 0 HIGH, and no finding that needs an owner answer or
+changes the production code a builder writes. MEDIUM and LOW findings below are test and text fixes
+for the architect, to be folded in before the task they name is built.
+
+### Block 9b (T089 – T093b, checkpoint 3c)
+
+**Verdict: analyze clean** — 0 CRITICAL, 0 HIGH, 1 MEDIUM, 3 LOW. Block 9b may start once B1 is
+folded into T089 / T093 (a test case and a sentence; no code change).
+
+| ID | Severity | Location | Summary | Owner of fix |
+| --- | --- | --- | --- | --- |
+| B1 | MEDIUM | tasks.md T093 ("Placing a quote-bound basket through the port is the regression case in `BT/integration/orders/order-command-port.place.test.ts`, and it stays green"); T089 ("No other placement entry admits") | That file has no quote-bound case (its cases are a payer, the audit origin, validation and module-off; none names a quote), so "stays green" pins nothing. Placement admits by the **vouched** quote whichever entry places (ports.md §6), so a quote-bound basket placed through the port by its buyer is a checkout of that cart: FR-090 ("no step from conversion to the placed order MAY drop or refuse it") and D18 (the port is judged by who acts; a customer acts as the buyer) require the rule-excluded line to be **kept** when the quote vouches and refused when it does not. | architect: make it a new failing-first case (in T089's file or the port test) with that expected result; reword T089's bullet to "no other placement entry admits a line that is not bound to a vouched quote (a one-click working basket, an API-intake order)". |
+| B2 | LOW | tasks.md T092 ("**Before building**: the product owner confirms … item 8"); T089 acceptance line | Item 8 is confirmed (D21). | architect: mark the precondition met; add D21 to T089's acceptance. |
+| B3 | LOW | tasks.md T093b (FR-088 bullet: "Owner item 5 decides the row …"); FR → test map, FR-086 – FR-088 row | D18 decided the row: an administrator without an impersonation is not checked, accepted, because no shipped admin route places through the port and every administrator entry that chooses a basket's lines is checked (spec FR-088, 2026-12-04 addition). | architect: write the D18 row into T093b; add T093b (D18 row) to the map row. |
+| B4 | LOW | research.md R-26 (intro: "Decisions 1 and 2 are recommendations awaiting the owner"; the decision 1 and 2 headings); threat-model.md header (lines 11 – 12), TM-20 ("recommended answer A pending"), TM-21 (title "[block, pending owner]", "recommended answer A pending"), §3 rows TM-20 ("a follow-up issue under answer A") and TM-21 ("gated on owner item 6"); plan.md § *Not changed, noted for the product owner* ("Owner item 7 below") | Stale "pending" text after D18 – D21. The TM-20 follow-up is now the open item in tasks.md § *Open items outside this spec*, not an issue. | architect |
+
+Checked and consistent: R-24's correction note against T092 / T093 (one availability read in
+`addItems`; the cart view as a caller; the vouch moved before the availability read in the
+`order.place` Command's `write`); ports.md §6's caller list against T091a – T093c; the flag never on
+`OrderPlaceOptions`, never forwarded by the port, never derived from `origin` or `minimums: 'warn'`
+(T093, T093c, checkpoint 3c) against FR-104's last sentence (the quick-order build treats a
+rule-excluded line as today); 9b-C1 – C3 unchanged; window, audience and channel status still refuse
+(T089, T090, T091a). D20 needs no task: operator quote create's code is untouched and FR-091 now
+pins today's behaviour. TDD order holds (T089, T090, T091a open failing). Constitution: II
+(the placement option is internal), XIII (no new write or hook), XVII (module off ⇒ today: T089,
+T090, T091a) — no conflict.
+
+### Block 9c (T135 – T138a, checkpoint 3e)
+
+**Verdict: analyze clean** — 0 CRITICAL, 0 HIGH, 2 MEDIUM, 4 LOW. With the owner's answer (D19)
+and this spec amendment, **the 9c gate is met** (tasks.md Phase 9c: 1. owner answer, 2. spec
+amendment, 3. clean analyze). C1 and C2 add failing-first cases to T135 / T136 and must be folded in
+before T135 is built; C3 – C6 are text.
+
+| ID | Severity | Location | Summary | Owner of fix |
+| --- | --- | --- | --- | --- |
+| C1 | MEDIUM | tasks.md T135, T136 | FR-104 and US5-16 cover a **fail-closed** user (FR-023); T135 and T136 name only "a restricted administrator" with a category. No case pins that a fail-closed build refuses every line and a fail-closed import answers every row as an unknown SKU. | architect: add the fail-closed case to T135 (both targets) and T136. |
+| C2 | MEDIUM | tasks.md T135; spec FR-104 (product-owner clarification) | A build line naming a product or variant that does not exist is refused like a hidden one for a restricted user (`422`, whole build), where today the basket build reports it per index and adds the rest. No case pins it, nor that an unrestricted user keeps today's per-line report. | architect: add both cases to T135 (both targets). |
+| C3 | LOW | tasks.md Phase 9c header ("FR-037, FR-039, FR-041, FR-087, FR-088"; "None of FR-037, FR-039, FR-041 or FR-087 names this surface today"), T135 / T136 / T138a acceptance lines, checkpoint 3e ("accepts owner item 6 as built"), FR → test map | FR-104 and US5-14 – US5-18 are new and not cited. FR-087 is about other modules' entries (CMS, CRM and the like), not this surface. No map row lists T135 – T138a. | architect: cite FR-104 (and drop FR-087) in the header; T135 → US5-14, US5-15, US5-17, US5-18; T136 → US5-16, US5-17; checkpoint 3e accepts FR-104 and US5-14 – US5-18; add an FR-104 map row and add 9c tasks to the FR-037 / FR-039, FR-041, FR-088 and FR-101 rows. |
+| C4 | LOW | tasks.md T135, T136 | US5-18 covers the buyer's own **import** as well as the build, also by an impersonating administrator. T135 tests the buyer's build; T136 states "the buyer's import never supplies it" as code only. | architect: add a buyer-import case (plain buyer and impersonating administrator) to T135's integration file. |
+| C5 | LOW | tasks.md Phase 9c preamble ("**Gated — do not build until all three of these hold**"; "If the owner picks **B** … **C** …"); plan.md blocks table, 9c row ("gated on owner item 6, then the spec amendment and a clean analyze") | The gate is met (this round); the B / C branches are void. | architect: mark the gate met with a pointer to this round; drop or strike the B / C branches. |
+| C6 | LOW | tasks.md *Verification (9c)*; `backend/test/fixtures/error-code-routing/reference-ledgers.ts` (`PRODUCT_NOT_IN_VISIBILITY_CATEGORY` reason) | The verification list does not run T138a's component test. The ledger's reason lists the code's consumers (`orders`, `quote_requests`); `quick_order` becomes one. | architect: add `pnpm --filter admin exec vitest run test/modules/quick_order/QuickOrderOnBehalfPage.visibility-refusal.test.tsx`; have T135a or T138 add `quick_order` to the ledger reason (text only; the owner module is unchanged). |
+
+Coverage (9c, amended spec): FR-104 build, basket target → T135 (US5-14), T135a, T138a; quote target
+→ T135 (US5-15), T135a; import → T136 (US5-16); operator named, never inferred → T135a, checkpoint
+3e; unrestricted / module off / all lines visible → T135, T136 (US5-17); buyer's paths → T135
+(US5-18; import half C4); module degrades → T137 (FR-073, constitution XVII); FR-088 2026-12-04 rows
+→ T138 (quick order), T093b (port, B3); FR-101 → T138 (upgrade note, module page, changeset);
+FR-039 / FR-041 quick-order pointers → T135. `QuickOrderBuildOptions` is module-internal, so its new
+required option is not a composer-facing break for FR-101. The `422` is already declared on the
+build route, so no OpenAPI change is expected; the error code already exists (9a-1), so no new
+translation. TDD order holds (T135, T136, T138a open failing). 9c's files are disjoint from 9b's
+(spec *Dependencies*, plan blocks table).
+
+Contradictions: none left between spec, plan, tasks, research, ports and threat model on D18 – D21
+once B4 and C5 are applied (they are stale status text, not conflicting rules). Ambiguity: none
+material. Nothing is open for the human; the FR-104 clarification on missing products is confirmed
+at acceptance.
+
+Not verified (out of scope for analyze): the code line citations of R-26, T089 – T093c and
+T135 – T138a were not re-measured; the architect measured them at `f584b49da2`.
