@@ -21,7 +21,7 @@ import { RfqParties } from '../../../../components/rfq/RfqParties';
 import { convertQuoteToOrder } from '../../../../lib/quote-requests/convert-action';
 import { getSalesChannelAccess } from '../../../../lib/api/sales-channel';
 import { redirect } from 'next/navigation';
-import { lineAmountHalfUp, unitPriceDisplayText } from '@endora-commerce/contracts';
+import { lineAmountHalfUp } from '@endora-commerce/contracts';
 import { GroupedLineRows, quoteSectionTotals } from '../../../../components/line-groups/GroupedLineRows';
 import { describeRfqDiff } from '../../../../lib/quote-requests/describe-diff';
 import type { Metadata } from 'next';
@@ -258,9 +258,9 @@ export default async function QuoteRequestDetailPage({
                     </td>
                     <td>{it.quantity}</td>
                     {/* Unit prices: their significant places, up to four (owner ruling of 2026-10-25). */}
-                    {/* FR-023: every price names its currency. */}
-                    <td>{it.desiredUnitPrice !== null ? `${unitPriceDisplayText(it.desiredUnitPrice)} ${it.lineCurrency}` : '—'}</td>
-                    <td>{it.agreedUnitPrice !== null ? `${unitPriceDisplayText(it.agreedUnitPrice)} ${it.lineCurrency}` : '—'}</td>
+                    {/* FR-023: every price names its currency, through the formatter the totals use (owner manual test 2026-12-04, item 7). */}
+                    <td>{it.desiredUnitPrice !== null ? formatMoney(it.desiredUnitPrice, it.lineCurrency, undefined, { unitPrice: true }) : '—'}</td>
+                    <td>{it.agreedUnitPrice !== null ? formatMoney(it.agreedUnitPrice, it.lineCurrency, undefined, { unitPrice: true }) : '—'}</td>
                     <td style={{ fontWeight: 600 }}>
                       {lineTotal !== null ? formatMoney(lineTotal, it.lineCurrency) : '—'}
                     </td>

@@ -2,6 +2,7 @@ import { unitPriceDisplayText } from '@endora-commerce/contracts';
 import type { RfqDiffEntry } from '../api/rfq';
 import { format } from '../i18n/format';
 import { tForLocale } from '../i18n/messages';
+import { formatMoney } from '../i18n/money';
 
 /**
  * One entry of the customer's comparison with the last revision they saw, as
@@ -13,9 +14,10 @@ import { tForLocale } from '../i18n/messages';
  */
 export function describeRfqDiff(d: RfqDiffEntry, locale: string, currency?: string): string {
   const t = tForLocale(locale);
-  // `specs/196-quote-request-parties/` (FR-023) — a price names its currency wherever it is shown.
+  // `specs/196-quote-request-parties/` (FR-023) — a price names its currency wherever it is shown,
+  // formatted as the page's totals are (owner manual test 2026-12-04, item 7).
   const unit = (value: number): string =>
-    currency !== undefined ? `${unitPriceDisplayText(value)} ${currency}` : unitPriceDisplayText(value);
+    currency !== undefined ? formatMoney(value, currency, undefined, { unitPrice: true }) : unitPriceDisplayText(value);
   const line = (entry: { productName: string; groupName?: string | null }): string =>
     entry.groupName === undefined
       ? entry.productName
