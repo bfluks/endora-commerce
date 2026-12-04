@@ -235,9 +235,10 @@ export interface RfqAdminServiceDeps {
   productVisibility: QuoteLineVisibility;
   /**
    * Spec 193 — where a failed "no fixed price" read after a committed write is logged, in full.
-   * Absent: not logged.
+   * Required: the write answers unmarked, so the log is the only trace of the failure.
+   * `quoteRequestsModule` falls back to the console when its own `log` is absent.
    */
-  log?: PlatformLogger;
+  log: PlatformLogger;
 }
 
 export class RfqAdminService {
@@ -710,7 +711,7 @@ export class RfqAdminService {
       return await this.#withNoFixedPrice(ctx, dto);
     } catch (err) {
       const operator = RfqAdminService.operatorOf(ctx);
-      this.deps.log?.error(
+      this.deps.log.error(
         { err, quoteRequestId: rfq.id, operation, operatorKind: operator.kind, adminUserId: ctx.adminUserId },
         'quote_requests: the "no fixed price" marker could not be read after a committed write; answered unmarked',
       );

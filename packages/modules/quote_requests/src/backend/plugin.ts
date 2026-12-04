@@ -255,6 +255,17 @@ export interface QuoteRequestsModuleHandle {
   salesRepAssignment: SalesRepAssignmentPort;
 }
 
+/**
+ * Where the module writes when the composition hands it no `log` (a fixture, a hand-built
+ * composition): the console, with the bound object kept whole so an `err` keeps its stack.
+ */
+const consoleLogger: PlatformLogger = {
+  // eslint-disable-next-line no-console
+  info: (obj, msg) => console.info(msg, obj),
+  warn: (obj, msg) => console.warn(msg, obj),
+  error: (obj, msg) => console.error(msg, obj),
+};
+
 export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
   register: (app: FastifyInstance) => Promise<void>;
   handle: () => QuoteRequestsModuleHandle;
@@ -347,7 +358,8 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     ...(options.customFieldListFilter ? { customFieldListFilter: options.customFieldListFilter } : {}),
     assigneeEligibility,
     productVisibility: options.productVisibility,
-    ...(options.log ? { log: options.log } : {}),
+    // Never absent: a failed marker read after a committed write is swallowed, so it must be said.
+    log: options.log ?? consoleLogger,
   });
 
   const expiryWorker = new RfqExpiryWorker({
