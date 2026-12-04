@@ -1349,7 +1349,7 @@ author's.
     keys / log in as a customer while restricted; no category named).
   *Build note (block 9a-3b)*: warnings are emitted in one fixed order (`audit_logs_read`,
   `integrations_manage`, `customers_impersonate`). The copy names the permission by its capability, as
-  the audit warning does, without the catalogue label's "+ webhooks"; the role is named by its row.
+  the audit warning does; the role is named by its row.
 
 **Verification (9a-3b)**:
 - `pnpm --filter admin exec vitest run test/modules/api_keys test/modules/customers/CustomerDetail.product-visibility.test.tsx test/modules/customers/CustomerDetail.impersonation.test.tsx test/modules/product_visibility_rules test/kit/admin-auth-product-visibility.test.tsx`
