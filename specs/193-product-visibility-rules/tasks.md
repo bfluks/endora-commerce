@@ -1385,7 +1385,7 @@ legibility on the overview, and confirmation that no organisation screen offers 
 
 ### Part 9a-3c — docs and release (after 3d-2; serialised with T087b)
 
-- [ ] T132 **Documentation** (FR-088, FR-096, FR-097, FR-101). Pages: the PVR page in three copies
+- [x] T132 **Documentation** (FR-088, FR-096, FR-097, FR-101). Pages: the PVR page in three copies
   (`docs/docs/modules/product-visibility-rules.md`,
   `docs/i18n/pl/docusaurus-plugin-content-docs/current/modules/product-visibility-rules.md`,
   `packages/modules/product_visibility_rules/docs/product-visibility-rules.md` — keep the English
@@ -1418,7 +1418,17 @@ legibility on the overview, and confirmation that no organisation screen offers 
     sessions kept, `/admin/me` field) and the `customers` page ("Log in as customer" disabled, the
     route's refusal before the customer lookup).
   - *Acceptance*: `module-documentation.md`; `pnpm run check:language`; the docs build.
-- [ ] T133 **Upgrade note** `docs/docs/upgrading-an-instance/0.114.0.md` and its pl copy
+  *Build note (9a-3c)*: the English site copy `docs/docs/modules/product-visibility-rules.md` is not
+  committed (`module-documentation.md` item 1: `composer:generate` places it from the module's own
+  `docs/`), so the English edit is the package page and the site copy is regenerated. New sections on
+  the PVR page: *Order and quote lines* with *Callers that act with the system scope*, *An
+  impersonating administrator*, *The customer context on the quote port*, *Refusals for a restricted
+  administrator*, *Impersonations already running* and *What the Admin UI shows*; the role-mapping
+  warnings, the hidden + archived oracle, the off-state bullets and *Not in this release* (marker and
+  sales-team allowance left; 9a-2 has not merged). The surface-table rows and the timing row for
+  order / quote lines stay T087b's. Polish pages re-pinned by name; `check:docs-translations`,
+  `check:module-docs`, `check:doc-snippets` and `check:language` green.
+- [x] T133 **Upgrade note** `docs/docs/upgrading-an-instance/0.114.0.md` and its pl copy
   (`docs/i18n/pl/docusaurus-plugin-content-docs/current/upgrading-an-instance/0.114.0.md`), section
   *Product visibility rules ships off* (`:397`) (FR-101, D1, P4).
   - Fix its opening: "nothing changes until an operator turns it on" is no longer true for composers
@@ -1442,6 +1452,12 @@ legibility on the overview, and confirmation that no organisation screen offers 
   - Header (`:15`): its "Every change below is additive" covers only the *Admin form extensions,
     continued* section; leave it, and make sure no sentence of this section claims additivity.
   - *Acceptance*: `pnpm run check:language`; the docs build.
+  *Build note (9a-3c)*: three migrations named (the third alters the module's own
+  `website_rule_admissions`, so "create and extend"); sub-sections *For operators*, *For API clients
+  and integrators* and *For module and overlay authors* with their own anchors, en and pl. The
+  header's "Every change below is additive" is the opening of *Admin form extensions, continued*
+  and scopes to that section only; left as it is, and the PVR section now says which of its changes
+  apply whether the module is on or off.
 - [ ] T134 **Changesets and generated artefacts** (FR-101: all stay **minor**, D1).
   - Fix `.changeset/193-order-quote-line-checks.md`: drop "a caller with no administrator is never
     refused"; say the system scope is named and a customer context on `quoteRequestCommandPort` is
@@ -1464,6 +1480,12 @@ legibility on the overview, and confirmation that no organisation screen offers 
     and carries `.changeset/193-admin-kit-product-visibility-restricted.md`.
     `check:release-intent` and `manifests:check` are green. **Open:** the OpenAPI baseline was not
     regenerated or run in that round, so this task stays unticked.
+  - *Status (2026-12-04, block 9a-3c)*: `check:release-intent` (plain and `--since origin/master`),
+    `manifests:check`, `overlay:check` and `pnpm install --frozen-lockfile --lockfile-only` green.
+    **Still open:** the OpenAPI baseline (`backend/test/contract/kernel/openapi-baseline.test.ts`,
+    regenerated with `UPDATE_OPENAPI_BASELINE=1`) boots the backend test server against Postgres,
+    and the build environment had no database, so it was neither regenerated nor run. Run it on a
+    machine with the test services; the second stream to merge regenerates, never hand-merges.
 
 **Verification (9a-3c)**: `pnpm run check:language`; docs build; OpenAPI baseline contract test;
 `pnpm --filter backend run check:error-translations`; `pnpm -r run typecheck`.
