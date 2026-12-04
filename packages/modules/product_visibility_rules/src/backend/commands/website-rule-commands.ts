@@ -12,6 +12,7 @@ import { ProductRule } from '../entities/product-rule.entity.js';
 import { WebsiteRuleAdmission } from '../entities/website-rule-admission.entity.js';
 import { WebsiteRuleAttachment } from '../entities/website-rule-attachment.entity.js';
 import { WebsiteRulePreview } from '../entities/website-rule-preview.entity.js';
+import { uuidArray } from '../sql-arrays.js';
 
 /**
  * The product-rule and website-rule Commands (FR-050 – FR-053, FR-056,
@@ -295,7 +296,7 @@ export function websiteRuleSweepDeletedChannelsCommand(goneChannelIds: readonly 
       const attachments = await em.find(WebsiteRuleAttachment, { salesChannelId: { $in: channelIds } }, { orderBy: { salesChannelId: 'asc' } });
       const admitted = await em.getConnection().execute<Array<{ sales_channel_id: string }>>(
         `select distinct "sales_channel_id" from "website_rule_admissions" where "sales_channel_id" = any(?::uuid[])`,
-        [`{${channelIds.join(',')}}`],
+        [uuidArray(channelIds)],
         'all',
         em.getTransactionContext(),
       );

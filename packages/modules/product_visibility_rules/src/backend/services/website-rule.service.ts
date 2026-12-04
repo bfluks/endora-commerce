@@ -46,6 +46,7 @@ import {
   type ProductRuleFacts,
   type RuleAttributeIndex,
 } from './product-rule-evaluator.js';
+import { uuidArray } from '../sql-arrays.js';
 
 /**
  * The website rule (research R-9 – R-11; FR-050 – FR-061,
@@ -142,10 +143,6 @@ interface EvaluationContext {
   readonly attributes: RuleAttributeIndex;
   /** Currency → served generation, for the currencies whose flags a rule may read now. */
   readonly generations: ReadonlyMap<string, number>;
-}
-
-function uuidArray(values: readonly string[]): string {
-  return `{${values.join(',')}}`;
 }
 
 function chunks<T>(values: readonly T[], size: number): T[][] {
