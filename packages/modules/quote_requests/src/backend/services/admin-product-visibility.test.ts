@@ -53,3 +53,58 @@ describe('quote_requests — the admin product visibility shell (spec 193 T084)'
     expect(asked).toEqual([{ scope: RESTRICTED, lines: LINES }]);
   });
 });
+
+/**
+ * Spec 193 T085b (FR-043, M7, OQ-12) — the admin quote line marker through the same shell: the
+ * live `checkLines` for a restricted operator, nothing asked of the port otherwise.
+ */
+describe('quote_requests — the no-fixed-price marker of an admin quote line (spec 193 T085b)', () => {
+  const LINE_REFS = [
+    { productId: P, variantId: null },
+    { productId: P, variantId: '0e8a3b2c-4444-4222-8333-abcdefabcdef' },
+  ];
+
+  it('module absent, the system scope, or an unrestricted operator: no line is marked and the port is not asked', async () => {
+    const absent = createQuoteLineVisibility({ isPresent: () => false, port: untouchable });
+    expect(await absent.noFixedPriceLines(ADMIN, LINE_REFS)).toEqual([false, false]);
+    const present = createQuoteLineVisibility({ isPresent: () => true, port: untouchable });
+    expect(await present.noFixedPriceLines({ kind: 'system' }, LINE_REFS)).toEqual([false, false]);
+    const port = {
+      resolveScope: async () => ({ kind: 'unrestricted', roleId: 'r', reason: 'unmapped' }),
+      checkLines: async () => {
+        throw new Error('checkLines was asked for an unrestricted operator');
+      },
+    } as unknown as AdminProductVisibilityPort;
+    const unrestricted = createQuoteLineVisibility({ isPresent: () => true, port: () => port });
+    expect(await unrestricted.noFixedPriceLines(ADMIN, LINE_REFS)).toEqual([false, false]);
+  });
+
+  it('a restricted operator: the live check, one entry per line in order, each on its own variant', async () => {
+    const asked: unknown[] = [];
+    const port = {
+      resolveScope: async () => RESTRICTED,
+      checkLines: async (scope: AdminProductVisibilityScope, lines: unknown) => {
+        asked.push({ scope, lines });
+        return [
+          { visible: true, noFixedPrice: false },
+          { visible: true, noFixedPrice: true },
+        ];
+      },
+    } as unknown as AdminProductVisibilityPort;
+    const shell = createQuoteLineVisibility({ isPresent: () => true, port: () => port });
+    expect(await shell.noFixedPriceLines(ADMIN, LINE_REFS)).toEqual([false, true]);
+    expect(asked).toEqual([{ scope: RESTRICTED, lines: LINE_REFS }]);
+  });
+
+  it('no lines: no scope is read', async () => {
+    const shell = createQuoteLineVisibility({ isPresent: () => true, port: untouchable });
+    expect(await shell.noFixedPriceLines(ADMIN, [])).toEqual([]);
+  });
+
+  it('present and failing, the failure is not caught (TM-3 (4))', async () => {
+    const failure = new Error('scope unreadable');
+    const port = { resolveScope: async () => Promise.reject(failure) } as unknown as AdminProductVisibilityPort;
+    const shell = createQuoteLineVisibility({ isPresent: () => true, port: () => port });
+    await expect(shell.noFixedPriceLines(ADMIN, LINE_REFS)).rejects.toBe(failure);
+  });
+});

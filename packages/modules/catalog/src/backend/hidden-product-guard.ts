@@ -7,6 +7,7 @@ import {
   isNarrowed,
   productStanding,
   variantStanding,
+  withNoFixedPrice,
   SYSTEM_PRODUCT_SCOPE,
   type AdminProductReadScope,
   type CatalogAdminProductVisibility,
@@ -192,6 +193,15 @@ export interface CatalogRequestVisibility {
   hiddenFor(request: FastifyRequest): HiddenProducts;
   /** {@link isProductHidden}, answered with `404 PRODUCT_NOT_FOUND` "Product not found." */
   refuseHiddenProduct(request: FastifyRequest, productId: string): Promise<void>;
+  /**
+   * Spec 193 T085a (FR-043) — the admin product rows with the "no fixed price" marker for this
+   * request's caller (`withNoFixedPrice`): one read per page, the rows as they are for a caller
+   * that narrows nothing.
+   */
+  withNoFixedPrice<T extends { readonly id: string }>(
+    request: FastifyRequest,
+    rows: readonly T[],
+  ): Promise<ReadonlyArray<T | (T & { noFixedPrice: true })>>;
 }
 
 export function createCatalogRequestVisibility(deps: {
@@ -232,6 +242,9 @@ export function createCatalogRequestVisibility(deps: {
         request.log.debug({ route: request.routeOptions.url }, 'catalog: admin product hidden by visibility rules');
         throw new HttpError(404, ERROR_CODES.PRODUCT_NOT_FOUND, 'Product not found.');
       }
+    },
+    async withNoFixedPrice(request, rows) {
+      return withNoFixedPrice(deps.visibility, await scopeOf(request), rows);
     },
   };
 }

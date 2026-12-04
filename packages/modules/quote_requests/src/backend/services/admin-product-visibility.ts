@@ -28,6 +28,17 @@ export interface QuoteLineVisibility {
    * (security review 3a). A `QuoteRequestOperator` is such an operator as it is.
    */
   assertLinesInCategory(operator: AdminLineCheckOperator, lines: readonly QuoteLineRef[]): Promise<void>;
+  /**
+   * Spec 193 T085b (FR-043, M7, OQ-12; research R-23 decision 4) — for an admin answer of the full
+   * quote: per line, in order, whether it carries the "no fixed price" marker for this operator,
+   * read live (`checkLines`) on the line's own variant. The module absent, the system scope or an
+   * unrestricted operator mark nothing and ask the port nothing; a failure while present is not
+   * caught (TM-3 (4)).
+   */
+  noFixedPriceLines(
+    operator: AdminLineCheckOperator,
+    lines: ReadonlyArray<{ readonly productId: string; readonly variantId: string | null }>,
+  ): Promise<ReadonlyArray<boolean>>;
 }
 
 export function createQuoteLineVisibility(deps: {
@@ -40,6 +51,11 @@ export function createQuoteLineVisibility(deps: {
       if (lines.length === 0) return;
       const scope = await lineCheckScope(base, operator);
       await base.assertLinesInCategory(scope, lines);
+    },
+    async noFixedPriceLines(operator, lines) {
+      if (lines.length === 0) return [];
+      const scope = await lineCheckScope(base, operator);
+      return (await base.checkLines(scope, lines)).map((answer) => answer.noFixedPrice);
     },
   };
 }

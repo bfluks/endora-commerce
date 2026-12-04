@@ -108,6 +108,16 @@ export const quoteRequestItemSchema = z.object({
   groupId: uuidSchema.nullable().default(null),
   /** Feature 159 — 0-based order within the line's section (its group, or the ungrouped lines). */
   position: z.number().int().nonnegative().default(0),
+  /**
+   * `specs/193-product-visibility-rules/` (FR-043, OQ-12) — **admin replies only**, and only to an
+   * administrator restricted to a visibility category: `true` when the line's product (or its
+   * variant) is visible to them only through a "≥ 0" condition at price 0, read live. It is the
+   * product fact whatever the line's agreed price; the screen shows the marker only while the line
+   * has no agreed price above 0. It never decides `QUOTE_INCOMPLETE` or the share. Absent
+   * otherwise — for an unrestricted administrator, with `product_visibility_rules` off, and in
+   * every customer reply.
+   */
+  noFixedPrice: z.literal(true).optional(),
 });
 export type QuoteRequestItem = z.infer<typeof quoteRequestItemSchema>;
 

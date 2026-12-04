@@ -759,7 +759,8 @@ export async function registerCatalogAdminRoutes(
         ...(q['pageSize'] ? { pageSize: Number.parseInt(q['pageSize'], 10) } : {}),
       });
       return {
-        data: result.items.map(serializeAdminProduct),
+        // Spec 193 T085a (FR-043) — `noFixedPrice: true` on a row only for a restricted caller (SC-003).
+        data: await requestVisibility.withNoFixedPrice(request, result.items.map(serializeAdminProduct)),
         pagination: {
           page: result.page,
           pageSize: result.pageSize,
@@ -822,7 +823,10 @@ export async function registerCatalogAdminRoutes(
       const { extensions: requested } = ExtensionsQuerySchema.parse({ extensions: request.query.extensions });
       const product = await adminService.getProductById(request.params.id);
       const categoryIds = await adminService.getProductCategoryIds(request.params.id);
-      const base = await withExtensions({ ...serializeAdminProduct(product), categoryIds }, requestedExtensions(requested));
+      // Spec 193 T085a (FR-043) — `noFixedPrice: true` only for a restricted caller (SC-003).
+      const detail = { ...serializeAdminProduct(product), categoryIds };
+      const [marked = detail] = await requestVisibility.withNoFixedPrice(request, [detail]);
+      const base = await withExtensions(marked, requestedExtensions(requested));
       const channelIdRaw = request.query.channelId;
       const languageCodeRaw = request.query.languageCode;
       const includeOverridesMap =

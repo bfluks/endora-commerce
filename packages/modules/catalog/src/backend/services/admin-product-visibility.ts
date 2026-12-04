@@ -72,6 +72,27 @@ export function requireVisibility(
 }
 
 /**
+ * Spec 193 T085a (FR-043, OQ-12; research R-23 decision 4) — the admin product list page or the
+ * detail with the "no fixed price" marker: a row the caller sees only through a "≥ 0" condition at
+ * price 0 gains `noFixedPrice: true`, in one port read for the whole page (from the flags tables,
+ * the generation the list is narrowed by). A scope that narrows nothing gets `rows` back as they
+ * are — the same array, no key added, no port asked — so an unrestricted answer stays byte for byte
+ * what it was (SC-003); so does a page nothing on is marked. Present and failing, the read is not
+ * caught (TM-3 (4)).
+ */
+export async function withNoFixedPrice<T extends { readonly id: string }>(
+  visibility: CatalogAdminProductVisibility | undefined,
+  scope: AdminProductReadScope,
+  rows: readonly T[],
+): Promise<ReadonlyArray<T | (T & { noFixedPrice: true })>> {
+  const narrowing = requireVisibility(visibility, scope);
+  if (!narrowing || rows.length === 0) return rows;
+  const marked = await narrowing.noFixedPrice(scope, rows.map((row) => row.id));
+  if (marked.size === 0) return rows;
+  return rows.map((row) => (marked.has(row.id) ? { ...row, noFixedPrice: true as const } : row));
+}
+
+/**
  * Spec 193 (FR-080) — which of the named products are hidden from the caller, for a service that
  * answers about other products (a link's target, a grouped child, a bundle option). Bound to the
  * caller's scope by the route; {@link NO_PRODUCT_HIDDEN} for a caller that narrows nothing.

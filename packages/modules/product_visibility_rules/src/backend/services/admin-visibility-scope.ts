@@ -272,10 +272,35 @@ export class AdminVisibilityScopeService implements AdminProductVisibilityPort {
   }
 
   /**
-   * Spec 193 Phase 9a (research R-23 decision 4) — declared with the line refusal; the flags read
-   * lands with the marker (T085a). Until then no product carries the marker.
+   * Spec 193 Phase 9a (research R-23 decision 4; FR-043, OQ-12) — the ids among `productIds` that
+   * carry the "no fixed price" marker for this scope, in one read of the **flags tables** at the
+   * served generations the scope carries (in-force designations only), so the marker comes from
+   * the same state the list is narrowed by: visible through a `gte_zero` condition, and no
+   * condition's currency has a `has_positive` row for the product. That is `checkLines`'
+   * `visible && !positive` over the flags. A scope with no `gte_zero` condition can mark nothing
+   * (a `gt_zero` condition met is a positive price), and every scope but `restricted` marks
+   * nothing; neither reads.
    */
-  async noFixedPrice(_scope: AdminProductVisibilityScope, _productIds: readonly string[]): Promise<ReadonlySet<string>> {
-    return new Set<string>();
+  async noFixedPrice(scope: AdminProductVisibilityScope, productIds: readonly string[]): Promise<ReadonlySet<string>> {
+    if (scope.kind !== 'restricted') return new Set<string>();
+    const atZero = scope.conditions.filter((c) => c.threshold === 'gte_zero');
+    if (atZero.length === 0) return new Set<string>();
+    const ids = [...new Set(productIds)].filter((id) => UUID_RE.test(id));
+    if (ids.length === 0) return new Set<string>();
+    const visible = this.#fragment(`x."product_id"`, 'product_catalogue_prices', 'product_id', atZero);
+    const positive: string[] = [];
+    const positiveParams: unknown[] = [];
+    for (const c of scope.conditions) {
+      positive.push(`(p."currency_code" = ? and p."generation" = ?)`);
+      positiveParams.push(c.currencyCode, c.generation);
+    }
+    const rows = await this.deps.emFactory().execute<Array<{ id: string }>>(
+      `select x."product_id" as "id" from (select unnest(?::uuid[]) as "product_id") x
+        where ${visible.sql}
+          and not exists (select 1 from "product_catalogue_prices" p
+                           where p."product_id" = x."product_id" and p."has_positive" and (${positive.join(' or ')}))`,
+      [`{${ids.join(',')}}`, ...visible.params, ...positiveParams],
+    );
+    return new Set(rows.map((r) => r.id));
   }
 }

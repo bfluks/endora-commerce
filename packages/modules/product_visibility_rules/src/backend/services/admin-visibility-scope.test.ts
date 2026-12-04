@@ -27,6 +27,8 @@ interface World {
   generations: Array<{ currencyCode: string; servedGeneration: number; builtForPriceListId: string | null; builtForSalesChannelId: string | null }>;
   prices?: Record<string, Record<string, CatalogueReferenceLine[]>>;
   sql?: Array<{ sql: string; params: unknown[] }>;
+  /** What the flags read answers (`em.execute`); empty by default. */
+  rows?: Array<{ id: string }>;
 }
 
 function world(over: Partial<World> = {}): World {
@@ -63,7 +65,7 @@ function service(w: World): AdminVisibilityScopeService {
     find: async (cls: unknown) => rows(cls),
     execute: async (sql: string, params: unknown[]) => {
       (w.sql ??= []).push({ sql, params });
-      return [];
+      return w.rows ?? [];
     },
   };
   const deps: AdminVisibilityScopeDeps = {
@@ -358,10 +360,57 @@ describe('assertLinesInCategory — the one raise site of the line refusal (R-23
   });
 });
 
-describe('noFixedPrice — declared in 9a-1, read in T085a', () => {
-  it('answers an empty set until the flags read lands', async () => {
-    const s = service(world());
-    const scope = await s.resolveScope('u');
-    expect([...(await s.noFixedPrice(scope, ['0e8a3b2c-1111-4222-8333-abcdefabcdef']))]).toEqual([]);
+describe('noFixedPrice — the marker read from the flags tables (T085a, FR-043, OQ-12)', () => {
+  const P_ZERO = '0e8a3b2c-1111-4222-8333-abcdefabcdef';
+  const P_POS = '0e8a3b2c-2222-4222-8333-abcdefabcdef';
+  const restricted = (conditions: Array<{ currencyCode: string; threshold: 'gt_zero' | 'gte_zero'; generation: number }>): AdminProductVisibilityScope => ({
+    kind: 'restricted',
+    roleId: ROLE,
+    category: { id: CAT, name: 'W' },
+    conditions,
+  });
+  const untouchable = (): never => {
+    throw new Error('a read');
+  };
+
+  it('one read for the page: visible through a gte_zero condition, and no condition currency has a positive row', async () => {
+    const w = world({ rows: [{ id: P_ZERO }] });
+    const s = service(w);
+    const scope = restricted([
+      { currencyCode: 'EUR', threshold: 'gte_zero', generation: 2 },
+      { currencyCode: 'PLN', threshold: 'gt_zero', generation: 3 },
+    ]);
+    expect([...(await s.noFixedPrice(scope, [P_ZERO, P_POS, P_ZERO]))]).toEqual([P_ZERO]);
+    expect(w.sql).toHaveLength(1);
+    const { sql, params } = w.sql![0]!;
+    expect(sql.split('?').length - 1).toBe(params.length);
+    expect(sql).not.toMatch(/'/);
+    // The ids once each, then the gte_zero condition (visible), then every condition (positive anywhere).
+    expect(params).toEqual([`{${P_ZERO},${P_POS}}`, 'EUR', 2, 'EUR', 2, 'PLN', 3]);
+    expect(sql).toMatch(/"product_catalogue_prices"/);
+    expect(sql).toMatch(/not exists/);
+    expect(sql).toMatch(/"has_positive"/);
+  });
+
+  it('a scope with no gte_zero condition marks nothing, without a read', async () => {
+    const w = world({ rows: [{ id: P_ZERO }] });
+    const s = service(w);
+    expect([...(await s.noFixedPrice(restricted([{ currencyCode: 'PLN', threshold: 'gt_zero', generation: 3 }]), [P_ZERO]))]).toEqual([]);
+    expect(w.sql ?? []).toEqual([]);
+  });
+
+  it('every scope but restricted is empty without a read (OQ-12), and so is no id in canonical form', async () => {
+    const s = new AdminVisibilityScopeService({ emFactory: untouchable, permissions: untouchable, currencies: untouchable, prices: untouchable });
+    const gte = restricted([{ currencyCode: 'EUR', threshold: 'gte_zero', generation: 2 }]);
+    for (const scope of [
+      s.systemScope(),
+      { kind: 'unrestricted', roleId: ROLE, reason: 'unmapped' } as const,
+      { kind: 'no_category', roleId: ROLE } as const,
+      restricted([]),
+    ]) {
+      expect([...(await s.noFixedPrice(scope, [P_ZERO]))], scope.kind).toEqual([]);
+    }
+    expect([...(await s.noFixedPrice(gte, []))]).toEqual([]);
+    expect([...(await s.noFixedPrice(gte, ['not-a-uuid', "x'); drop table products; --"]))]).toEqual([]);
   });
 });

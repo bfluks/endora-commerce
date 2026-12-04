@@ -343,6 +343,19 @@ export const adminProductListVisibilitySchema = z.object({
 });
 export type AdminProductListVisibility = z.infer<typeof adminProductListVisibilitySchema>;
 
+/**
+ * Spec 193 (FR-043, OQ-12; contracts/admin-api.md §3) — the "no fixed price" marker on a catalog
+ * admin product, merged into each row of `GET /api/v1/admin/catalog/products` and into
+ * `GET /api/v1/admin/catalog/products/:id`. `true` only for a restricted caller who sees the product
+ * solely through a "≥ 0" condition at price 0, read from the catalogue-price flags the list is
+ * narrowed by; **absent** otherwise — for an unrestricted caller (SC-003), with
+ * `product_visibility_rules` off, and on variant rows.
+ */
+export const adminProductNoFixedPriceSchema = z.object({
+  noFixedPrice: z.literal(true).optional(),
+});
+export type AdminProductNoFixedPrice = z.infer<typeof adminProductNoFixedPriceSchema>;
+
 /** The visibility note a list answer carries for a scope, or `undefined` when it carries none. */
 export function adminProductListVisibility(scope: AdminProductVisibilityScope): AdminProductListVisibility | undefined {
   switch (scope.kind) {

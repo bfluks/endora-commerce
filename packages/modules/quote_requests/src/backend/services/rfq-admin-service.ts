@@ -509,11 +509,7 @@ export class RfqAdminService {
   async getById(ctx: AdminContext, rfqId: string): Promise<RfqDto> {
     const em = this.deps.emFactory();
     const rfq = await this.findVisibleForAdmin(em, ctx, rfqId);
-    const dto = await this.deps.rfqService.serializeFull(
-      em,
-      rfq,
-      /* includeFullActorIdentity */ true,
-    );
+    const dto = await this.#adminView(ctx, em, rfq);
     // Enrich with Organization + Customer display fields so the admin detail
     // can render them by name (parity with the Order detail view).
     const [org, customer] = await Promise.all([
@@ -676,6 +672,30 @@ export class RfqAdminService {
     return { kind: 'admin', adminUserId: ctx.adminUserId, roleLabel: ctx.roleLabel };
   }
 
+  /**
+   * The full quote as an admin answer (`serializeFull` with the admin's keys) — the detail, and the
+   * answer of every write that returns the quote. `specs/193-product-visibility-rules/` T085b
+   * (FR-043, M7, OQ-12): each line the shell marks for the requesting administrator gains
+   * `noFixedPrice: true`, read live whatever the line's agreed price; with nothing marked — an
+   * unrestricted administrator, `product_visibility_rules` off — the answer is the serializer's
+   * own, untouched (SC-003). A failure of the read is not caught (TM-3 (4)). The customer's
+   * answers never come through here.
+   */
+  async #adminView(ctx: AdminContext, em: EntityManager, rfq: QuoteRequest): Promise<RfqDto> {
+    const dto = await this.deps.rfqService.serializeFull(em, rfq, /* includeFullActorIdentity */ true);
+    const marked = await this.deps.productVisibility.noFixedPriceLines(
+      RfqAdminService.operatorOf(ctx),
+      dto.items.map((item) => ({ productId: item.productId, variantId: item.variantId })),
+    );
+    if (!marked.includes(true)) return dto;
+    return {
+      ...dto,
+      items: dto.items.map((item, index) =>
+        marked[index] === true ? { ...item, noFixedPrice: true as const } : item,
+      ),
+    };
+  }
+
   // -------------------------------------------------------------------------
   // Approve (US2)
   // -------------------------------------------------------------------------
@@ -695,7 +715,7 @@ export class RfqAdminService {
       }),
       { notifies: true },
     );
-    return this.deps.rfqService.serializeFull(this.deps.emFactory(), rfq, true);
+    return this.#adminView(ctx, this.deps.emFactory(), rfq);
   }
 
   // -------------------------------------------------------------------------
@@ -766,7 +786,7 @@ export class RfqAdminService {
       }),
       { notifies: true },
     );
-    return this.deps.rfqService.serializeFull(this.deps.emFactory(), rfq, true);
+    return this.#adminView(ctx, this.deps.emFactory(), rfq);
   }
 
   /** `quote_requests.default_validity_days`; `0` when no reader is composed. */
@@ -808,7 +828,7 @@ export class RfqAdminService {
       { notifies: true },
     );
     const em = this.deps.emFactory();
-    return this.deps.rfqService.serializeFull(em, await this.findVisibleForAdmin(em, ctx, rfqId), true);
+    return this.#adminView(ctx, em, await this.findVisibleForAdmin(em, ctx, rfqId));
   }
 
   // -------------------------------------------------------------------------
@@ -826,7 +846,7 @@ export class RfqAdminService {
       }),
       { notifies: false },
     );
-    return this.deps.rfqService.serializeFull(this.deps.emFactory(), rfq, true);
+    return this.#adminView(ctx, this.deps.emFactory(), rfq);
   }
 
   // -------------------------------------------------------------------------
@@ -848,7 +868,7 @@ export class RfqAdminService {
       }),
       { notifies: true },
     );
-    return this.deps.rfqService.serializeFull(this.deps.emFactory(), rfq, true);
+    return this.#adminView(ctx, this.deps.emFactory(), rfq);
   }
 
   // -------------------------------------------------------------------------
@@ -894,7 +914,7 @@ export class RfqAdminService {
       makeCreateOnBehalfCommand(this.deps, { operator: RfqAdminService.operatorOf(ctx), body }),
       { notifies: false },
     );
-    return this.deps.rfqService.serializeFull(this.deps.emFactory(), rfq, true);
+    return this.#adminView(ctx, this.deps.emFactory(), rfq);
   }
 
   // -------------------------------------------------------------------------

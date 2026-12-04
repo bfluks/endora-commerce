@@ -119,7 +119,7 @@ export interface QuoteRequestAdminCommandDeps {
    * presence probe: create checks every line, modify the new and variant-changed ones. Required —
    * the module's absence is decided inside it, never by leaving it out.
    */
-  readonly productVisibility: QuoteLineVisibility;
+  readonly productVisibility: Pick<QuoteLineVisibility, 'assertLinesInCategory'>;
   /** Feature 055 — validates and merges custom-field values; absent = values are not written. */
   readonly customFieldValues?: CustomFieldValuePort | undefined;
   /**
