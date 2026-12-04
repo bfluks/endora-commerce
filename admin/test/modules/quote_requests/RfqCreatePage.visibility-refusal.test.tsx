@@ -261,8 +261,11 @@ describe('RfqCreatePage — the refusal around the line (review fixes)', () => {
     expect(screen.queryByText(quote('visibility.refused.hint'))).toBeNull();
     await user.click(saveButton());
     await waitFor(() => expect(screen.getByText(quote('visibility.refused.hint'))).toBeInTheDocument());
-    const primary = screen.getByText(quote('visibility.refused.hint')).id;
-    expect(document.querySelector(`[aria-describedby~="${primary}"]`)).not.toBeNull();
+    // Both held-back create buttons carry the reason: Create and share, and Save without sharing.
+    expect(saveButton()).toBeDisabled();
+    expect(saveButton()).toHaveAccessibleDescription(quote('visibility.refused.hint'));
+    const hintId = screen.getByText(quote('visibility.refused.hint')).id;
+    expect(document.querySelectorAll(`[aria-describedby~="${hintId}"]`)).toHaveLength(2);
     expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
 
     await user.click(within(lineRow('Bravo widget')).getByRole('button', { name: `${core('common.action.delete')} Bravo widget` }));

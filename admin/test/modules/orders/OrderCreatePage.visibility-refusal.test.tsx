@@ -302,6 +302,8 @@ describe('OrderCreatePage — the refusal around the line (review fixes)', () =>
     await user.click(screen.getByRole('button', { name: orders('lineGroups.moveToGroup').replace('{name}', 'Alpha widget') }));
     await user.click(await screen.findByRole('menuitem', { name: 'Hall B' }));
     await addToGroup(user, 'Hall A', 'Bravo widget', orders('lineGroups.addProduct'));
+    // The preview of the lines in their sent order has answered: only then is the create the last word.
+    await waitFor(() => expect(previewBodies().at(-1)?.items.map((it) => it.productId)).toEqual(['p-bravo', 'p-alpha']));
     await waitFor(() => expect(submitButton()).toBeEnabled());
 
     await user.click(submitButton());
@@ -321,6 +323,7 @@ describe('OrderCreatePage — the refusal around the line (review fixes)', () =>
     await pickOption(user, byId('deliveryMethodId'), 'Delivery 1');
     await addLine(user, 'Alpha widget');
     await addLine(user, 'Bravo widget');
+    await waitFor(() => expect(previewBodies().at(-1)?.items).toHaveLength(2));
     await waitFor(() => expect(submitButton()).toBeEnabled());
     expect(screen.queryByText(orders('visibility.refused.hint'))).toBeNull();
 

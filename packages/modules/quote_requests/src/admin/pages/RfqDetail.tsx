@@ -2009,46 +2009,46 @@ function ModifyCard({
                 >
                   {/* The focused product field of a refused line clears the sticky save bar (WCAG 2.4.11). */}
                   <div className="min-w-0 space-y-1 [&_input]:scroll-mb-32">
-                  <ProductPicker
-                    mode="select"
-                    id={`rfq-modify-${l.key}-product`}
-                    ariaLabel={t('rfq.detail.modify.product')}
-                    value={l.productId || null}
-                    showNoFixedPriceMarker
-                    invalid={refused}
-                    ariaDescribedBy={refused ? refusedId : undefined}
-                    onPickProduct={(item): void => {
-                      if (item.noFixedPrice === true) updateLine(l.key, { noFixedPrice: true });
-                    }}
-                    onChange={(v): void => {
-                      // Switching products invalidates any prior agreed price; clear
-                      // it and let the price-list value prefill for the new product.
-                      // The line is no longer the stored row it was: drop its id
-                      // and variant so the server treats it as a new line.
-                      updateLine(l.key, {
-                        id: undefined,
-                        splitFromId: undefined,
-                        productId: v ?? '',
-                        variantId: null,
-                        agreedUnitPrice: '',
-                        currentPrice: undefined,
-                        noFixedPrice: undefined,
-                      });
-                      unmark(l.key);
-                      if (v) prefillAgreed(l.key, { productId: v, variantId: null, quantity: qtyNum });
-                    }}
-                  />
-                  {showsMarker ? <NoFixedPriceMarker /> : null}
-                  {refused ? (
-                    <p
-                      id={refusedId}
-                      data-visibility-refused=""
-                      className="flex items-start gap-1 text-xs font-medium text-destructive"
-                    >
-                      <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                      <span>{tGroups('visibility.line.outside')}</span>
-                    </p>
-                  ) : null}
+                    <ProductPicker
+                      mode="select"
+                      id={`rfq-modify-${l.key}-product`}
+                      ariaLabel={t('rfq.detail.modify.product')}
+                      value={l.productId || null}
+                      showNoFixedPriceMarker
+                      invalid={refused}
+                      ariaDescribedBy={refused ? refusedId : undefined}
+                      onPickProduct={(item): void => {
+                        if (item.noFixedPrice === true) updateLine(l.key, { noFixedPrice: true });
+                      }}
+                      onChange={(v): void => {
+                        // Switching products invalidates any prior agreed price; clear
+                        // it and let the price-list value prefill for the new product.
+                        // The line is no longer the stored row it was: drop its id
+                        // and variant so the server treats it as a new line.
+                        updateLine(l.key, {
+                          id: undefined,
+                          splitFromId: undefined,
+                          productId: v ?? '',
+                          variantId: null,
+                          agreedUnitPrice: '',
+                          currentPrice: undefined,
+                          noFixedPrice: undefined,
+                        });
+                        unmark(l.key);
+                        if (v) prefillAgreed(l.key, { productId: v, variantId: null, quantity: qtyNum });
+                      }}
+                    />
+                    {showsMarker ? <NoFixedPriceMarker /> : null}
+                    {refused ? (
+                      <p
+                        id={refusedId}
+                        data-visibility-refused=""
+                        className="flex items-start gap-1 text-xs font-medium text-destructive"
+                      >
+                        <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                        <span>{tGroups('visibility.line.outside')}</span>
+                      </p>
+                    ) : null}
                   </div>
                   <div className="space-y-1">
                     <Input

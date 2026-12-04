@@ -1229,6 +1229,9 @@ export function RfqCreatePage(): ReactNode {
       <StickyFormActions
         desktop="sticky"
         error={error ?? (refusedOnForm ? refusalMessage : null)}
+        // The refusal's reason holds both create buttons back, so it describes *Save without
+        // sharing* too (never a Cancel).
+        noteDescribes={refusedOnForm ? 'primary-and-disabled' : 'primary'}
         note={
           created
             ? null
