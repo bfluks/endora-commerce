@@ -1,19 +1,25 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type { FilterQuery } from '@mikro-orm/core';
+import { raw, type FilterQuery } from '@mikro-orm/core';
 import {
   ERROR_CODES,
+  NEWSLETTER_SUBSCRIBER_CSV_COLUMNS,
+  type SubscriberConsentCsvEntry,
+  type SubscriberConsentRecord,
   type SubscriberDetail,
   type SubscriberListQuery,
   type SubscriberListResponse,
   type SubscriberStatus,
   type SubscriberSummary,
+  isUuidShape,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import { makeDeactivateSubscriberCommand } from '../commands/deactivate-subscriber.command.js';
+import { makeDeleteSubscriberCommand } from '../commands/delete-subscriber.command.js';
+import { NewsletterSubscriberConsent } from '../entities/newsletter-subscriber-consent.entity.js';
 import { NewsletterSubscriber } from '../entities/newsletter-subscriber.entity.js';
 import { NewsletterTag } from '../entities/newsletter-tag.entity.js';
 import { NewsletterSubscriberTag } from '../entities/newsletter-subscriber-tag.entity.js';
-import { NewsletterSuppression } from '../entities/newsletter-suppression.entity.js';
 
 /** Filter fields shared by list + export (explicit `| undefined` for exactOptionalPropertyTypes). */
 export interface SubscriberFilter {
@@ -21,9 +27,12 @@ export interface SubscriberFilter {
   tag?: string | undefined;
   channel?: string | undefined;
   q?: string | undefined;
+  /** Feature 196 (FR-024) — subscribers with no non-withdrawn record of this code. */
+  missingConsent?: string | undefined;
 }
 
-const CSV_COLUMNS = ['email', 'status', 'tags', 'source', 'consentAt', 'unsubscribedAt', 'unsubscribeReason', 'customFields'] as const;
+/** How many subscriber ids one consent-record read names. */
+const CONSENT_READ_CHUNK = 1000;
 
 function csvCell(value: string): string {
   return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -33,10 +42,18 @@ function csvCell(value: string): string {
 export class NewsletterSubscriberAdminService {
   constructor(
     private readonly emFactory: () => EntityManager,
-    private readonly auditLog?: AuditPort,
+    private readonly commandBus: CommandBus,
   ) {}
 
-  private async buildWhere(em: EntityManager, query: SubscriberFilter): Promise<FilterQuery<NewsletterSubscriber>> {
+  /**
+   * The filter as a factory: the `missingConsent` clause is a `raw()` key, which
+   * MikroORM releases once a statement consumes it, so every statement asks for
+   * a fresh `where`.
+   */
+  private async buildWhere(
+    em: EntityManager,
+    query: SubscriberFilter,
+  ): Promise<() => FilterQuery<NewsletterSubscriber>> {
     const where: Record<string, unknown> = {};
     if (query.status) where['status'] = query.status;
     if (query.channel) where['salesChannelId'] = query.channel;
@@ -46,7 +63,41 @@ export class NewsletterSubscriberAdminService {
       const links = tag ? await em.find(NewsletterSubscriberTag, { tagId: tag.id }) : [];
       where['id'] = { $in: links.map((l) => l.subscriberId) };
     }
-    return where as FilterQuery<NewsletterSubscriber>;
+    const missingConsent = query.missingConsent;
+    return () =>
+      (missingConsent === undefined
+        ? { ...where }
+        : {
+            ...where,
+            // Feature 196 (FR-024) — this module's own table, correlated with
+            // the subscriber rows the scoped read already filters.
+            [raw(
+              (alias: string) =>
+                `not exists (select 1 from "newsletter_subscriber_consents" "nsc" where "nsc"."subscriber_id" = ${alias}."id" and "nsc"."code" = ? and "nsc"."withdrawn_at" is null)`,
+              [missingConsent],
+            )]: [],
+          }) as FilterQuery<NewsletterSubscriber>;
+  }
+
+  /**
+   * The consent records of `subscriberIds`, newest first, through the scoped
+   * entity manager (FR-031): a record is read only with its subscriber.
+   */
+  private async consentsFor(em: EntityManager, subscriberIds: string[]): Promise<Map<string, NewsletterSubscriberConsent[]>> {
+    const map = new Map<string, NewsletterSubscriberConsent[]>();
+    for (let start = 0; start < subscriberIds.length; start += CONSENT_READ_CHUNK) {
+      const records = await em.find(
+        NewsletterSubscriberConsent,
+        { subscriberId: { $in: subscriberIds.slice(start, start + CONSENT_READ_CHUNK) } },
+        { orderBy: { grantedAt: 'desc', code: 'asc', id: 'asc' } },
+      );
+      for (const record of records) {
+        const list = map.get(record.subscriberId) ?? [];
+        list.push(record);
+        map.set(record.subscriberId, list);
+      }
+    }
+    return map;
   }
 
   private async tagsFor(em: EntityManager, subscriberIds: string[]): Promise<Map<string, string[]>> {
@@ -69,11 +120,12 @@ export class NewsletterSubscriberAdminService {
   async list(query: SubscriberListQuery): Promise<SubscriberListResponse> {
     const em = this.emFactory();
     const where = await this.buildWhere(em, query);
-    const [rows, total] = await em.findAndCount(NewsletterSubscriber, where, {
-      orderBy: { createdAt: 'desc' },
+    const rows = await em.find(NewsletterSubscriber, where(), {
+      orderBy: { createdAt: 'desc', id: 'desc' },
       limit: query.pageSize,
       offset: (query.page - 1) * query.pageSize,
     });
+    const total = await em.count(NewsletterSubscriber, where());
     const tagMap = await this.tagsFor(em, rows.map((r) => r.id));
     return {
       items: rows.map((r) => this.toSummary(r, tagMap.get(r.id) ?? [])),
@@ -85,58 +137,45 @@ export class NewsletterSubscriberAdminService {
 
   async getDetail(id: string): Promise<SubscriberDetail> {
     const em = this.emFactory();
+    if (!isUuidShape(id)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Subscriber not found.');
     const sub = await em.findOne(NewsletterSubscriber, { id });
     if (!sub) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Subscriber not found.');
     const tagMap = await this.tagsFor(em, [id]);
-    return this.toDetail(sub, tagMap.get(id) ?? []);
+    const consents = (await this.consentsFor(em, [id])).get(id) ?? [];
+    return this.toDetail(sub, tagMap.get(id) ?? [], consents);
   }
 
+  /** The `newsletter_subscriber.deactivate` Command (issue #1381): the write and its entry commit together. */
   async deactivate(id: string, expectedVersion: number): Promise<SubscriberDetail> {
+    const sub = await this.commandBus.run(makeDeactivateSubscriberCommand({ subscriberId: id, expectedVersion }));
     const em = this.emFactory();
-    const sub = await em.findOne(NewsletterSubscriber, { id });
-    if (!sub) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Subscriber not found.');
-    if (sub.version !== expectedVersion) {
-      throw new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'Subscriber was modified.');
-    }
-    sub.status = 'deactivated';
-    sub.deactivatedAt = new Date();
-    sub.version += 1;
-    await em.persistAndFlush(sub);
-    await this.auditLog?.record({
-      action: 'newsletter_deactivate',
-      objectType: 'newsletter_subscriber',
-      objectId: sub.id,
-      stateAfter: { status: 'deactivated' },
-    });
-    const tagMap = await this.tagsFor(em, [id]);
-    return this.toDetail(sub, tagMap.get(id) ?? []);
+    const tagMap = await this.tagsFor(em, [sub.id]);
+    const consents = (await this.consentsFor(em, [sub.id])).get(sub.id) ?? [];
+    return this.toDetail(sub, tagMap.get(sub.id) ?? [], consents);
   }
 
+  /** The `newsletter_subscriber.delete` Command (issue #1381): the delete and its entry commit together. */
   async remove(id: string): Promise<void> {
-    const em = this.emFactory();
-    const sub = await em.findOne(NewsletterSubscriber, { id });
-    if (!sub) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Subscriber not found.');
-    // Retain a suppression keyed by email so the address stays unmailable (R6).
-    const existing = await em.findOne(NewsletterSuppression, { email: sub.email });
-    if (!existing) {
-      em.create(NewsletterSuppression, { email: sub.email, reason: 'unsubscribe', detail: 'deleted' });
-    }
-    await this.auditLog?.record({
-      action: 'newsletter_delete',
-      objectType: 'newsletter_subscriber',
-      objectId: sub.id,
-      stateBefore: { email: sub.email },
-    });
-    await em.removeAndFlush(sub); // bridges cascade via FK
+    await this.commandBus.run(makeDeleteSubscriberCommand({ subscriberId: id }));
   }
 
   async exportCsv(query: SubscriberFilter): Promise<string> {
     const em = this.emFactory();
     const where = await this.buildWhere(em, query);
-    const rows = await em.find(NewsletterSubscriber, where, { orderBy: { createdAt: 'desc' } });
+    const rows = await em.find(NewsletterSubscriber, where(), { orderBy: { createdAt: 'desc' } });
     const tagMap = await this.tagsFor(em, rows.map((r) => r.id));
-    const lines = [CSV_COLUMNS.join(',')];
+    const consentMap = await this.consentsFor(em, rows.map((r) => r.id));
+    const lines = [NEWSLETTER_SUBSCRIBER_CSV_COLUMNS.join(',')];
     for (const r of rows) {
+      // Feature 196 (FR-022) — appended after the eight existing columns, newest
+      // first, and without the text (shown on the detail instead).
+      const consents: SubscriberConsentCsvEntry[] = (consentMap.get(r.id) ?? []).map((record) => ({
+        code: record.code,
+        type: record.type,
+        language: record.language,
+        grantedAt: record.grantedAt.toISOString(),
+        withdrawnAt: record.withdrawnAt?.toISOString() ?? null,
+      }));
       lines.push(
         [
           r.email,
@@ -147,6 +186,7 @@ export class NewsletterSubscriberAdminService {
           r.unsubscribedAt?.toISOString() ?? '',
           r.unsubscribeReason ?? '',
           JSON.stringify(r.customFields),
+          JSON.stringify(consents),
         ]
           .map((v) => csvCell(String(v)))
           .join(','),
@@ -160,25 +200,42 @@ export class NewsletterSubscriberAdminService {
       id: s.id,
       email: s.email,
       status: s.status,
-      source: s.source,
-      salesChannelId: s.salesChannelId,
+      // `?? null`: the ORM hydrates a NULL column as absent, and the contract says `null`.
+      source: s.source ?? null,
+      salesChannelId: s.salesChannelId ?? null,
       tags,
       consentAt: s.consentAt?.toISOString() ?? null,
       createdAt: s.createdAt.toISOString(),
     };
   }
 
-  private toDetail(s: NewsletterSubscriber, tags: string[]): SubscriberDetail {
+  private toDetail(s: NewsletterSubscriber, tags: string[], consents: NewsletterSubscriberConsent[]): SubscriberDetail {
     return {
       ...this.toSummary(s, tags),
-      customerAccountId: s.customerAccountId,
+      customerAccountId: s.customerAccountId ?? null,
       customFields: s.customFields,
       confirmedAt: s.confirmedAt?.toISOString() ?? null,
       unsubscribedAt: s.unsubscribedAt?.toISOString() ?? null,
-      unsubscribeReason: s.unsubscribeReason,
+      unsubscribeReason: s.unsubscribeReason ?? null,
       deactivatedAt: s.deactivatedAt?.toISOString() ?? null,
       version: s.version,
       updatedAt: s.updatedAt.toISOString(),
+      consents: consents.map(toConsentRecord),
+      // US4-2 — a consent time from before itemised consents: said, not invented.
+      consentWithoutRecords: Boolean(s.consentAt) && consents.length === 0,
     };
   }
+}
+
+function toConsentRecord(record: NewsletterSubscriberConsent): SubscriberConsentRecord {
+  return {
+    id: record.id,
+    code: record.code,
+    type: record.type,
+    text: record.text,
+    language: record.language,
+    grantedAt: record.grantedAt.toISOString(),
+    source: record.source,
+    withdrawnAt: record.withdrawnAt?.toISOString() ?? null,
+  };
 }

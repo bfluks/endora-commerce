@@ -76,7 +76,14 @@ const SUBJECTS: readonly Subject[] = [
       'new-newsletter-campaign',
       'open-newsletter',
       'open-newsletter-automations',
+      // The three below arrived with issue #516: the sidebar's remaining
+      // screens (Principle XVI).
+      'open-newsletter-blocks',
       'open-newsletter-campaigns',
+      // Feature 196 — the Consents screen (FR-025).
+      'open-newsletter-consents',
+      'open-newsletter-provider',
+      'open-newsletter-tags',
     ],
     axis: 'deactivated',
     admin: newsletterAdmin,
@@ -85,7 +92,12 @@ const SUBJECTS: readonly Subject[] = [
   // words rather than restated here.
   {
     module: 'transactional_emails',
-    actions: ['open-email-blocks', 'open-email-templates', 'open-transactional-emails'],
+    actions: [
+      'open-email-blocks',
+      'open-email-branding',
+      'open-email-templates',
+      'open-transactional-emails',
+    ],
     axis: 'platform-unavailable',
     admin: transactionalEmailsAdmin,
   },
@@ -210,6 +222,8 @@ describe('batch 11 contributes no palette action while off (Constitution XVII it
     // silently give both routes the same `kind`.
     expect((newsletterAdmin.routes ?? []).map((route) => route.path)).toEqual([
       '/newsletter/subscribers',
+      // Feature 196 — one subscriber and its consent evidence.
+      '/newsletter/subscribers/:id',
       '/newsletter/campaigns',
       '/newsletter/campaigns/new',
       '/newsletter/campaigns/:id',
@@ -220,6 +234,10 @@ describe('batch 11 contributes no palette action while off (Constitution XVII it
       '/newsletter/tags',
       '/newsletter/blocks',
       '/newsletter/provider',
+      // Feature 196 — the consent definitions.
+      '/newsletter/consents',
+      '/newsletter/consents/new',
+      '/newsletter/consents/:id',
     ]);
     expect((transactionalEmailsAdmin.routes ?? []).map((route) => route.path)).toEqual([
       '/transactional-emails',
@@ -227,6 +245,7 @@ describe('batch 11 contributes no palette action while off (Constitution XVII it
       '/transactional-emails/blocks/:id',
       '/transactional-emails/templates',
       '/transactional-emails/templates/:id',
+      '/transactional-emails/branding',
       '/transactional-emails/:code',
     ]);
   });

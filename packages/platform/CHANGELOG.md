@@ -1,5 +1,1383 @@
 # @endora-commerce/platform
 
+## 0.113.0
+
+### Minor Changes
+
+- 96cdc66: `SalesChannelMembershipService.replaceChannelsForEntity` (`salesChannelMembershipPort`) now answers `previousChannelIds`: the entity's channel ids before the replacement, sorted, from the writer's own read on the manager it writes on (inside the caller's transaction when it passes `em`). It is set both when the set changed and when it was already in place. `MembershipMutationResult` gains it as an optional field; the other mutations do not set it, and existing callers are unaffected (issue #1821).
+- 16901b6: **Side-table entity extensions: declared, verified at `migrate` and at boot** (issue #1834, `specs/187-side-table-extensions/`). A module that keeps a table of its own whose single-column primary key is a cascading foreign key to an extensible host's primary key declares it in its manifest's `extends` (see `@endora-commerce/contracts`), and the platform holds it on identical terms for core modules, installed packages and overlay modules:
+
+  - **Composition** — `resolveEntityExtensions` (on `./db`) refuses a host that is not extensible (`host-not-extensible`, listing the nine), a host owner outside the module's dependency closure (`host-not-a-dependency`), a module declaring on its own aggregate (`self-extension`) and a table declared twice (`duplicate-table`). The manifest registry, the static registry every `module:*` command builds (`module:install` exits 65) and the migration merge all ask it. `ENTITY_EXTENSION_HOSTS` maps each `<ownerModuleId>.<EntityClassName>` to its `EntityExtensionHost`.
+  - **ORM discovery** — after the declared-columns rule, every ORM initialisation holds each custom-field host binding to the class mapping its table (`host-binding-mismatch`) and each declared table to an entity of the declaring module (`table-not-owned`), keyed by exactly one property (`primary-key-not-single`) of the host key's type (`primary-key-type-mismatch`), with the tenancy its host admits (`tenancy-mismatch`): a side table of `organizations` is `@GlobalEntity()` or `@OrgScoped()` keyed by its primary key; of an `@OrgScoped` host, `@TransitivelyScoped('<HostClass>', '<pkProperty>')` — never a copied `organization_id`; of a global host, `@GlobalEntity()`; of a rule-scoped host, `@RuleScoped()`. `mikroOrmConfigFrom` takes `entityExtensions` (defaulting to what the merge resolved) and `coreEntityOwners`.
+  - **The database** — one catalog query, inside the `migrateUpVerified` transaction after D2's verifier and read-only in `composeApp` after the ORM opens: a declared table must exist (`table-missing`) with a foreign key equal to its primary key referencing its host's primary key (`foreign-key-missing`) and `on delete cascade` (`foreign-key-not-cascade`). A finding rolls the `migrate` run back, or stops the boot, with `EntityExtensionDriftError` naming every finding.
+  - **Undeclared side tables** — a table whose primary key is a foreign key to a host's and which nothing declares is logged at `warn`: `undeclared-entity-extension` when a composed module's entity maps it (naming the `extends` entry to add), `unowned-entity-extension` when none does. **In this release `ENTITY_EXTENSION_UNDECLARED_POLICY` is `'warn'`; from the next release an undeclared side table a composed module owns is refused at `migrate` and at boot.** Add the declaration now. An unowned one stays a warning.
+  - **`module:schema-extensions`** — `list` prints an `Entity extensions (side tables)` section (and `--json` an `entityExtensions` key) with each side table's module, origin, host, table, constraint and status (`verified`, `violation:<rule>`, `undeclared`, `unowned`), derived on each run and never written to the ledger; `audit-packages` prints one verdict per installed package's `extends` entry without a database; `drop` on a module with only side tables says they go with `module:uninstall --hard`.
+
+  A composition that declares nothing and keeps no such table pays one catalog query at `migrate` and at boot, and nothing changes for it.
+
+- 76b51f4: **Breaking change** (issue #1835, owner ruling on #1983): `ModuleContext` gains a new **required** member, `entityExtensionLoaders(entries)`. Code that only calls a context the platform builds needs no change; code that constructs a `ModuleContext` object of its own (a hand-written test double) fails to type-check until it adds the method.
+
+  **Side-table extensions on host read ports** (`specs/187-side-table-extensions/` B1). A module whose manifest `extends` a host registers one bulk loader per host with `ctx.entityExtensionLoaders([{ host: 'organizations.Organization', schema, load: async (ids, { em }) => Map }])` (new `EntityExtensionLoaderEntry` on `./kernel`). The module id is stamped by the context; registration is refused as `EntityExtensionInvalidError` for a host the manifest does not extend (`loader-without-extension`), a second loader for one host (`duplicate-loader`) or a call after composition (`registration-after-seal`).
+
+  The kernel registers `entityExtensionReads` (`EntityExtensionReads` on `./kernel`): a host read port hands it the records it authorised with the caller's `include` and its own entity manager. Without `include` the records come back as given and nothing runs. With it: at most 8 distinct includes (`422 VALIDATION_FAILED` past that or for anything but `extensions.<moduleId>`); an include no composed loader serves for the host is `422 ENTITY_EXTENSION_UNCLAIMED` before any loader runs; a switched-off module is skipped (key absent); each present module's loader is called once, in include order, with the records' ids, its values parsed with its schema (`EntityExtensionLoaderOutputError`, 500, on a refusal) and attached as `extensions.<moduleId>` (`null` without a value). `lazyEntityExtensionReads(resolve)` (on `./kernel`) is how a host module holds it, so a read without `include` resolves nothing.
+
+  New on `./composition`: `EntityExtensionLoaderRegistry`, `entityExtensionDeclarationsFrom(manifests)` and `createEntityExtensionReads`; `ComposeModulesOptions` gains `entityExtensionLoaderRegistry`, sealed after the command-middleware registry. `composeApp` builds the registry from the composed manifests and registers `entityExtensionReads`.
+
+- 8f34079: **Breaking change** (issue #1848): an instance's overlay code is compiled, and a compiled tree that no
+  longer matches `apps/` refuses to start.
+
+  Overlay modules under `apps/<deployment>/modules/` used to be loaded as TypeScript with the types
+  stripped, which strips decorators with them. They are now compiled like the rest of the backend:
+
+  - `endora build overlays [--watch]` (new) refuses a broken layout, compiles `apps/` with the
+    instance's own `tsc -p backend/tsconfig.apps.json` into `backend/dist/apps`, and copies each
+    module's `i18n/` beside the code. The backend member's `build` is
+    `tsc -p tsconfig.json && endora build overlays`, and `dev` runs `endora build overlays --watch`.
+  - The compiled entry points (`index`, `worker`, `cli`, `module-commands/runtime`) compose from
+    `backend/dist` and pass the instance root as `deploymentSourceRoot`. Before importing any overlay
+    code, the platform compares every compiled unit with its source. An edit that was not rebuilt
+    (`stale`), a module that was never built (`unbuilt`) or a compiled file whose source is gone
+    (`orphan`) is refused with both paths and `Rebuild: pnpm run build`.
+  - An overlay module is flat and is not a package. A `manifest.ts` below a module's root
+    (`nested-module`) and a `package.json`, `tsconfig*.json` or bundler or test configuration inside
+    a module (`package-in-disguise`) are refused by the build and by every process that resolves
+    overlay modules.
+  - `ComposeAppOptions`, `RunCliOptions` and `InstanceOperatorRuntimeOptions` take an optional
+    `deploymentSourceRoot`. Without it, one line at boot says that freshness was not compared.
+  - `@endora-commerce/cli` is declared in every new instance, because `build` runs it.
+
+  **Upgrading an instance from 0.112.0 takes two runs of `pnpm run upgrade`.** The first run is made
+  by the 0.112.0 CLI. It moves every release package to 0.113.0 and runs `setup`, and the instance
+  keeps starting on its old wiring: overlay code is not compiled, and one line at boot says nothing
+  was compared. The second run is made by the 0.113.0 CLI. It finds the instance at 0.113.0 and
+  brings the wiring to the new rendering:
+
+  - `backend/src/index.ts`, `backend/src/worker.ts`, `backend/src/cli.ts` and
+    `backend/src/module-commands/runtime.ts` are rewritten;
+  - `backend/tsconfig.apps.json` is written if it is absent;
+  - the backend member's `build`, `dev` and `typecheck` scripts, the root `typecheck`, and the
+    `typecheck` term of `setup` are moved.
+
+  A file is rewritten only while it is exactly what 0.112.0 wrote. A file you edited is reported and
+  left as it is. Re-apply your edit to the new rendering, which `endora new instance` shows, and run
+  `pnpm run build`. From 0.113.0 on, one run of `pnpm run upgrade` does both halves: it hands the
+  rest to the CLI it just installed (`endora upgrade --finish`).
+
+- 4ec838b: Principle XI at boot (issue #1849, `specs/190-overlay-full-modules/` FR-020 – FR-021). The platform
+  refuses to configure the ORM when a persisted entity carries no tenancy classification
+  (`@OrgScoped`, `@CustomerScoped`, `@TransitivelyScoped`, `@RuleScoped` or `@GlobalEntity`), or more
+  than one. The refusal is `UnclassifiedEntityError`, raised by `configuredEntitiesFrom` before any
+  connection opens. It names every such class and who contributed it (`core` or the npm package name),
+  in every process that configures the ORM: the API, the worker, `migrate`, `module:*` and the test
+  harness. Embeddables and abstract bases are exempt, as MikroORM's own metadata records them.
+
+  **Upgrade note.** An installed third-party package whose entity has no classification, or two, now
+  stops the boot instead of running untenanted. Add exactly one classification decorator to each such
+  entity. No package in this repository is affected.
+
+- 223cec6: An overlay module may own database tables (issue #1850, `specs/190-overlay-full-modules/`
+  FR-030 – FR-038). The platform reads the active deployment's overlay schema at runtime, as it reads
+  an installed package's, and the refusals that stopped it are removed.
+
+  - **Entities.** `backend.ts` exports `entities`, an array of classes. Each class needs exactly one
+    tenancy classification and decorators from `@mikro-orm/decorators/legacy`. Every class under the
+    module's `entities/` that carries entity metadata must be in that export.
+  - **Migrations.** The module's `migrations/` directory is read one file at a time, with no barrel.
+    Each file is named `<YYYYMMDDTHHmmss>_<module-segment>_<slug>` and exports exactly one class
+    whose name the filename derives (`Migration<STAMP><PascalCaseTail>`), scoped by the module id.
+    The migrations are ordered by the manifest's `dependencies` and owned by the module, so
+    `module:uninstall --hard` reverts them. Each one runs inside the foreign-schema guard with the
+    module's own entities as its owned set and no exemption. A write to another module's table is
+    refused at `migrate` and the run rolls back.
+  - **Refusals.** A schema that breaks these rules stops the API, the worker, `migrate` and every
+    `module:*` command before anything opens. The refusal is `OverlaySchemaError`, and its `verdict`
+    is `entities-not-array`, `entity-not-class`, `migration-file-shape` or
+    `overlay-entity-unexported`. Each is printed as one sentence naming the file.
+  - **API.** `configuredEntitiesFrom({ coreEntities, env, deploymentRoot })` and
+    `discoverConfiguredMigrations(sources, env, deploymentRoot)` take the directory that holds
+    `apps/`. Without it, or with `DEPLOYMENT` unset, the result is unchanged. `MigrationOrigin` gains
+    `'overlay'`, and `ConfiguredMigrations` gains `overlays`. `composeApp`'s ORM reads the overlay
+    schema from its `deploymentRoot`.
+  - **Deprecated.** `refuseOverlaySchema` in `@endora-commerce/platform/composition` no longer
+    refuses anything and is removed in 0.114.0. It is kept as a no-op so the 0.112.0 `migrate.ts`
+    still loads on an upgrade's first run. `endora generate` no longer refuses a `migrations/` or
+    `entities/` directory under an overlay module.
+  - **Not yet scaffolded.** `endora new module --entities` and `--tenant-scope` still refuse for an
+    overlay module, and say to write the entity and the migration by hand.
+
+  **Upgrading an instance.** `backend/src/migrate.ts` imports `refuseOverlaySchema`, which now does
+  nothing; delete the import and the call before 0.114.0, which removes it.
+  `backend/src/mikro-orm.config.ts` does not yet pass the deployment root, so without it overlay
+  migrations are not applied. `endora upgrade` rewrites both files while
+  they are still exactly what 0.112.0 rendered. The new `mikro-orm.config.ts` passes
+  `deploymentRoot` (`backend/dist`), and `migrate.ts` catches a refusal with `exitOnRefusal`. A file
+  you edited is reported and left as it is. In that case, delete the `refuseOverlaySchema` import and
+  call, and pass `deploymentRoot: fileURLToPath(new URL('.', import.meta.url))` to
+  `configuredEntitiesFrom` and as the third argument of `discoverConfiguredMigrations`.
+
+- 9ba6c77: An overlay module that owns tables now has a visible lifecycle and a place in the divergence
+  report (issue #1851, `specs/190-overlay-full-modules/` FR-045 – FR-047).
+
+  - **`module:status` lists a module's migrations.** `module:status <id>` prints the migrations the
+    module owns under its row. Each one shows its class name, its origin (`core`, `external` for an
+    installed package, `overlay`, `generated`) and whether the database has applied it or it is
+    still pending. With `--json`, every row carries the same list as `migrations`. The listing comes
+    from the order `migrate` runs and the ownership `module:uninstall --hard` reverts by, so it shows
+    exactly what a hard uninstall would revert. A host passes that order through the new optional
+    `OperatorRuntime.migrations`. `instanceOperatorRuntime` passes the instance's own order, so an
+    instance's `module:status` lists its overlay modules' migrations with no change to its wiring.
+    A runtime without it lists no migrations, as before.
+  - **`column-extension` divergence kind.** `DivergenceKind` in `@endora-commerce/contracts` gains
+    `'column-extension'`. `DivergenceDetail` gains its detail, which carries `dataRung: 'D2'` and
+    the physical `x_*` columns. `endora generate` records one entry for each
+    `defineColumnExtension(…)` call in an overlay module, keyed
+    `column-extension:<module>:<host>`. The entry's subject is the host table and its owner is the
+    module that owns the host. Like every other kind, it needs a sentence in the deployment's
+    `divergence.ts` `reasons`. A host it cannot read as a literal is reported as `computed-subject`,
+    and a table that is not an extensible host as `unowned-subject`. An exhaustive `switch` over
+    `DivergenceKind` needs one more case.
+  - **An overlay module's own tables are not a divergence.** The report's `notRecorded` boundary
+    now names "an overlay module's own entities and migrations". After upgrading, run
+    `endora generate` to re-render `divergence.generated.md` and `.json`. The re-rendered files
+    carry the new boundary line and the new kind in `recorded`.
+
+- 0de7d8b: An overlay module's `x_*` columns are checked against the whole composed module graph (issue
+  #1853, `specs/190-overlay-full-modules/` FR-065 – FR-066).
+
+  - **V10 follows dependencies through core and the installed packages.** An overlay module that
+    exports `schemaExtensions` passes V10 (`host-not-a-dependency`) when the host's owning module
+    is anywhere in its dependency closure. That closure now runs through core modules and the
+    installed packages as well as the deployment's other overlay modules. So an overlay that
+    depends on `customers` can declare columns on `organizations` without naming `organizations`
+    directly. `discoverConfiguredMigrations` builds the graph for you. If you call
+    `overlaySchemaContributionsUnder` or `discoverOverlaySchema` yourself, pass the edges of the
+    modules outside the overlay root in the new option `OverlaySchemaOptions.composedDependencies`.
+    Without it, a dependency outside the root counts as a direct edge only, as before.
+  - **`configuredEntitiesFrom` no longer checks overlay `schemaExtensions`.** It builds the entity
+    set without the composed graph, so it could refuse a declaration that the migration merge
+    accepts. It now reads overlay modules with the new option
+    `OverlaySchemaOptions.schemaExtensions: false`, which skips V9 – V11 and contributes no
+    declarations. The merge and the ORM configuration built from it still check and use every
+    declaration.
+  - Nothing else changes for an overlay declarer. The generated step at the head of its block, the
+    `schema_extensions` ledger rows under its id, the verifier, `module:schema-extensions list` and
+    `drop`, and the `orphaned` rows a hard uninstall leaves all work as they do for an installed
+    package.
+
+- dae6119: **Breaking: MikroORM 7.** The platform and every module package now run on MikroORM 7.2.11
+  (issue #1866). Their `@mikro-orm/core`, `@mikro-orm/postgresql` and `@mikro-orm/migrations` peers
+  move from `^6` to `^7.2.11`, and every package that declares an entity gains a
+  `@mikro-orm/decorators` `^7.2.11` peer: MikroORM 7 moved the entity decorators out of
+  `@mikro-orm/core`, and the packages now import them from `@mikro-orm/decorators/legacy`. An instance
+  raises its own `@mikro-orm/*` ranges to `^7.2.11` and adds `@mikro-orm/decorators` before upgrading;
+  `docs/docs/upgrading-an-instance.md#mikro-orm-7` lists the API changes for an instance's own code.
+
+  No migration comes with the switch, the migration history is read as before, and the platform's ORM
+  configuration keeps MikroORM 6's `joined` loading, `forceUtcTimezone: false` and late `onCreate`
+  hooks, so queries send the statements they sent on 6.
+
+- dae6119: MikroORM 7 changes in `@endora-commerce/platform`'s own exports (issue #1866):
+
+  - `migrateUpVerified(orm, …)` (`./db`) resolves to MikroORM 7's `MigrationInfo[]` (`{ name, path? }`)
+    instead of 6's `UmzugMigration[]`; `runMigrationCommand` drives `orm.migrator`.
+  - A guarded package migration is offered no query builder: MikroORM 6's connection-less
+    `this.getKnex()` is gone with knex, and `getKysely()` is refused on its entity manager.
+  - `queryText(query, platform?)` (`./db`) renders a `raw()` fragment and a native query builder with
+    their own parameters, and throws on a statement of a shape it cannot render instead of judging
+    `[object …]` text.
+  - The excluded-set tenant predicate is a `raw()` subquery instead of a connection-less knex builder;
+    the rows it lets through are unchanged.
+  - The demo reset's "no second connection" guard now holds the `pg` pool
+    (`getConnection().getNativeClient()`), and refuses to start a reset when the connection offers no
+    pool, rather than running unguarded.
+  - The schema-extension accessor queries the projection's entity rather than its name, which
+    MikroORM 7 refuses on the entity manager.
+
+- 8c4cf3b: MikroORM 7 (issue #1866). The platform declares `reflect-metadata` (`^0.2.2`) as a peer, and
+  `endora new instance` writes it beside `@mikro-orm/decorators`. `@mikro-orm/decorators/legacy`
+  imports it at load time while its own manifest calls that peer optional, so an instance that
+  installed the platform's other peers and not this one could not import the platform's kernel.
+- d47ec87: Declared command middleware on the Command Bus (`specs/189-command-middleware/`, issue #1840). A module declares `commandMiddleware` in its manifest and registers the code with the new `ctx.commandMiddleware([{ id, phase: 'admit', admit }, { id, phase: 'observe', observe }])`. The bus runs every present, matching `admit` before a Command does anything — the root before its transaction opens, and every child Command, hook-started ones included, at entry — with metadata only (`CommandAdmissionMeta`: action, object, actor, organisation, request metadata, lineage). An `admit` refuses by throwing `CommandRefusedError` with a code its module declares; a timeout or any other throw refuses with `503 COMMAND_ADMISSION_TIMEOUT` / `COMMAND_ADMISSION_FAILED`. `module.activation.set` is never admitted. After the run commits, rolls back or is refused, each present, matching `observe` receives a names-only `CommandRunOutcome`, detached from the caller, time-limited and capped in flight; an installed package's observer gets the request id and no IP address or user agent. A middleware calling `CommandBus.run` is refused with `500 COMMAND_MIDDLEWARE_REENTRY`. Switching a module off skips its middleware on the next Command. An installed package may contribute `observe` only (`CommandMiddlewareOriginError`). Two overlapping `admit` middlewares from modules no dependency orders refuse composition unless the deployment's `divergence.ts` declares `commandMiddlewareOrder`. With no middleware composed the bus behaves exactly as before.
+
+  New on `./commands`: `CommandRefusedError`, the handler and outcome types, the composition refusals and `currentCommandMiddlewareOrigin`. New on `./composition`: `CommandMiddlewareRegistry` and `commandMiddlewareFrom`; `ComposeAppOptions` gains `commandMiddlewareOrder`, and `composeApp` builds the registry and passes it to the bus and to `composeModules`. `ModuleEntry` gains `origin` and `installedPackageName`, stamped by the overlay and package loaders: an installed package is `core` only when its own package name and module id are one of this release's first-party module packages (the new generated `FIRST_PARTY_MODULE_PACKAGES`), and `package` otherwise. The boot log gains one `kernel.command-middleware` line when any middleware is composed.
+
+- 130825d: Deprecates an overlay module's decoration of the four guard seams (`specs/189-command-middleware/`, issue #1841; D-296, narrowing D-156.4). `ctx.di.decorate('commandBus' | 'auditLogService' | 'eventBus' | 'emFactory', …)` from a deployment's overlay module still composes and keeps its wrap in this release, and now logs `kernel.decoration.deprecated` at `warn` once per (module, name), with `{ overlay, registration, replacement, refusedFrom: '0.114.0', ruling: 'D-296' }`. The decoration's `DecorationRecord` and its `kernel.decorations` line carry `deprecated: true`. **From 0.114.0 composition refuses it with `GuardSeamDecorationError`.** Replace the wrap before then:
+
+  | Wrapped name      | Replacement                                                                                                                            |
+  | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+  | `commandBus`      | command middleware: `admit` to refuse, `observe` to measure; a command hook for one declared action                                    |
+  | `auditLogService` | `observe` middleware for an extra sink, or a read of `audit_log_entries` for a durable one; the audit writer itself is not replaceable |
+  | `eventBus`        | `ctx.subscribe` for a reaction; an `afterCommit` hook for durable delivery                                                             |
+  | `emFactory`       | none. Tenant scoping is not overridable (Principle XI). Ask the owning module for a port                                               |
+
+  Nothing else changes: an overlay may still decorate another overlay module's registration, a workspace module's, and any other root-supplied registration (`redis`, `orm`, `requireAdmin`, …) with no warning. Core modules and installed packages are refused exactly as before.
+
+- 3086641: The record merge runner tells the host when a merge stops in `needs_attention` or completes, by
+  calling the host's optional `MergeHostImplementation.onStateChanged` after the state is committed
+  and announced (issue #1907). A host that throws is logged and changes nothing.
+- 9c4ffea: The record merge mechanism (issue #1907, `specs/192-organization-merge/`).
+
+  - `ModuleContext.merge` — `ctx.merge.host(type, impl)` for the module that declares
+    `merge.hosts`, and `ctx.merge.participate(host, key, participant)` for every module whose
+    `merge.participates` entry moves records. Composition seals the registry and refuses a
+    registration without a declaration, a declaration without a registration, and a host declared
+    by two modules. In a context built by hand for one module both calls are no-ops.
+  - `./kernel` publishes the `RecordMergeService` and `RecordMergeBeginInput` types: what a host's
+    Commands call through the root-registered `recordMergeService`.
+  - `./tenancy` publishes `mergeWriteRefusal(hostType, id)`. The org write guard and the request
+    scope now refuse a write naming the loser of a running merge (`409 RECORD_MERGE_IN_PROGRESS`,
+    except inside that merge's own `record-merge:<id>` system scope) and a write naming a merged
+    Organization (`409 ORGANIZATION_MERGED` with `details.survivorId`).
+  - A cross-cutting migration adds `record_merges`, `record_merge_steps`, `record_merge_locks` and a
+    partial index on `audit_log_entries ((state_after ->> 'mergeId'))`.
+  - The runner consumes the BullMQ queue `platform.record-merge`, started by `_lifecycle` where the
+    process runs workers, with a repeatable catch-up every fifteen minutes and on every module
+    presence change, so a participant that was off runs its deferred step when it is back.
+  - `./composition` (host-internal) gains `RecordMergeRegistry`, `mergeDeclarationsFrom`,
+    `createRecordMergeRuntime`, `KERNEL_MERGE_PARTICIPATIONS` and the three entity classes; a root
+    that composes by hand passes `mergeRegistry` and `mergeDeclarations` to `composeModules` and
+    registers `recordMergeService` and `recordMergeRuntime`.
+  - The freeze holds every declared reference, not only an `@OrgScoped` row's `organizationId`: a new
+    ORM subscriber refuses a create, upsert or update that sets any declared, not `kept`, reference —
+    a `@GlobalEntity` row, an id array, a text key, a polymorphic id — to a frozen or archived record.
+    `./tenancy` publishes `assertMergeWritable(hostType, ids)`, which a module calls before setting
+    one in SQL or a native ORM call.
+  - A merge is refused `409 RECORD_MERGE_ALREADY_RUNNING` while its loser is the survivor of a
+    completed merge with a step left to catch up, and a write naming a record merged twice over
+    carries its last survivor.
+  - The runtime coverage twin reads the ORM's metadata `Map` (MikroORM 7); it read nothing before, so
+    a start was never refused for an uncovered module.
+
+- 2206909: `@endora-commerce/platform`: new `EventBus.afterScope(fn)` (issue #1926). Inside an
+  `EventBus.run` scope it queues `fn`; when the scope's function resolves, the queued functions
+  run in order, each awaited, and only then do the scope's buffered events dispatch. When the
+  scope throws, they are discarded with the events. Outside any scope `fn` runs and is awaited
+  immediately. `CommandBus.run` wraps its transaction in a scope, so for a Command `fn` runs after
+  the commit. A deferred function that throws is logged the way a failing event handler is; the
+  remaining deferred functions still run, the events still dispatch, and the scope does not reject.
+
+  `SalesChannelMembershipService` (`salesChannelMembershipPort`) now enlists in the caller's
+  transaction when `options.em` has one open. Each `sales_channel.membership.changed` audit entry is
+  recorded with `AuditPort.recordWithin(options.em, …)`, so it rolls back with the caller. Before,
+  a vetoed `organization.create` or a failed `organization.register` left entries behind for an
+  Organization that was never created. The Organization access-cache drop is deferred with
+  `EventBus.afterScope`, so it runs after the commit and before `sales_channels.membership_changed`
+  is dispatched. Before, it ran before the commit, and a request in that gap could re-cache the old
+  channel set for up to five minutes. Callers that pass no `em`, or an `em` with no transaction
+  open, behave as before. If you call the writer with `em` from a plain `em.transactional(...)`
+  outside a Command, wrap that transaction in `eventBus.run(...)` to get the post-commit drop.
+  Without that wrapper the drop runs at once.
+
+  `@endora-commerce/mod-customer-accounts`: standalone registration and the federated sign-in's
+  account creation run their transaction inside an `EventBus.run` scope, so the personal
+  organisation's access-cache drop follows the commit.
+
+  `@endora-commerce/contracts` and `@endora-commerce/mod-sales-channels`: documentation only. The
+  `SALES_CHANNEL_AUDIT_ACTIONS` header and the `sales_channels` developer guide say when a
+  membership entry is co-transactional.
+
+- 7150080: **Side-table loaders on the admin `?extensions=` read** (`specs/193-admin-form-extensions/` WP-B2, FR-015, ruling D-300.1; 187 R-17).
+
+  - `EntityExtensionLoaderEntry` gains an optional `adminReads?: boolean`. A loader registered with `ctx.entityExtensionLoaders([{ host, schema, load, adminReads: true }])` is also served by `schemaExtensionReads` on its host's admin detail and list reads under `extensions.<moduleId>`: called once per response with the records' ids on the route's entity manager, every value parsed with its schema (`EntityExtensionLoaderOutputError` on a refusal), `null` on a record without a value. Each value must be an object keyed by field, or `null` (ruling D-300.24); anything else — an array, a string, a number, a boolean — fails the read with `EntityExtensionLoaderOutputError`. A loader without `adminReads` keeps any value type on the read ports. Without `adminReads`, or while the module is switched off, the key is omitted and the loader is not called; a key no module serves is omitted, never `422`. A loader without `adminReads` behaves exactly as before.
+  - New loader-registration refusal `loader-and-columns-on-one-host` (`EntityExtensionInvalidError`): a loader with `adminReads: true` from a module that also declares `adminReads` D2 columns on the same host table. `EntityExtensionLoaderRegistryOptions` gains `columnExtensions`, the column declarations it is judged against; `RegisteredEntityExtensionLoader` gains `adminReads`.
+  - `createSchemaExtensionReads` takes an optional `loaders` (the loader registry); `composeApp` passes it, and the column declarations to the loader registry.
+  - New on `./db`: `recordedSchemaExtensions()`, the column declarations the ORM configuration recorded, throwing when none has recorded them yet (D-300.23). It is the reader `composeApp` hands the loader registry, so a composition that registers modules before configuring its ORM fails loudly on its first `adminReads` loader instead of skipping `loader-and-columns-on-one-host`.
+  - **Type widening**: `ExtensionAttributeMap`'s per-module value is now `Record<string, ExtensionJsonValue> | null` — `null` for a served module with no value for the record (D-300.25). Code that indexes into a module's attributes checks for `null` first.
+
+- 8c2920c: `FormRegistry.seal` refuses a deployment tightening that rejects one of a field's declared `systemValues` with the composition code `rule-excludes-system-value` (`specs/193-admin-form-extensions/` D-300.31). The refusal names the declaring module, the field and the value. A value is checked against the merged rule as the field-rule check would check it, and an empty value against a tightened `required`. A configuration that would make an owner's own system write fail at run time is therefore refused at boot. It is additive: a field without `systemValues` is sealed as before.
+- 24ed8a1: **`fieldSlotInputInvalid(moduleId, [{ key, message }])`** on `@endora-commerce/platform/kernel` (`specs/193-admin-form-extensions/` `contracts/field-slots.md` §4, D-300.59). A slot module's cross-key invariant lives in its hook's `write`, checked against the stored row merged with the incoming keys; the builder refuses it with the platform's `422 FIELD_SLOT_INPUT_INVALID`, one `details[]` entry per key at `extensions.<moduleId>.<key>`, so an inline-edit host says it at the field that was saved. Additive.
+- c947da0: **The operator form layout, the platform half** (`specs/193-admin-form-extensions/` WP-L1, rulings D-300.6, D-300.12, D-300.17, D-300.45, D-300.51 and D-300.52).
+
+  - **Slot rows on the effective forms.** `GET /api/v1/admin/effective-forms` now serves, per form, `slots`: each operator row on a slot key (`<moduleId>.<localKey>`, neither a core key nor a declared family member) whose module is effectively present, on a form whose field set's owner and declaring module are present. A row holding a kind outside `SLOT_OPERATOR_KINDS` is not served (`no-longer-accepted`); a `before` or `after` wins over `section`, and an anchor the form does not show or an undeclared section is dropped (`position-fallback`). The key is absent when a form has no such row, so the body and its `ETag` are unchanged for every deployment without one.
+  - **`FormLayoutRegistry`** (type, on `./kernel`; implemented by `FormRegistry` and resolved as `formRegistry`) is what the owner of the operator layer asks of the sealed form model: `validateLayout(formId, fields)` (the `FORM_LAYOUT_OVERRIDE_INVALID` details of one batch — `override-not-accepted`, `hidden-required-field`, `required-not-fillable` with no exemption, `unknown-field`, `unknown-section`, `unknown-form`, `language-missing`, `too-long`), `layoutForms(rows)` and `layoutForm(formId, rows)` (the screen's list and detail, with `code-hidden`, `code-read-only`, `not-fillable`, `required` and `not-accepted` locks, the `active` / `owner-absent` / `orphaned` / `no-longer-accepted` statuses and the `position-fallback` notice), `layoutRekeys(rows)` (rows on a live deprecated alias) and `bumpLayoutGeneration()`. Before the seal every form is unknown.
+  - **Required after the fact** (D-300.51). An operator `hidden` or `readOnly` on a create-form field that a present module makes required is no longer served: the effective forms ignore that row while the module is present (and the detail lists it `no-longer-accepted`), and apply it again when the module is off. A batch's refusals carry one code per path: `hidden-required-field` first, then `override-not-accepted`, then `required-not-fillable` (D-300.45).
+  - **Freshness** (SC-008). `FormRegistry.effectiveForms()` asks the operator layer on every read and memoises over the array it answers, so a change reaches every process within the provider's own TTL, once. `FormRegistryOptions` loses `ttlMs` and `now`, which only bounded the memo's own TTL.
+  - **`fieldSlotHook` refuses a schema that does not accept `{}`** (D-300.17): a slot value is never required, because an operator may hide the slot and a hidden slot is never submitted. The call throws while the module registers, naming the hook and the remedy (make every key optional); composition names the module. Every slot schema whose keys are all optional is unaffected.
+
+- a7ef81c: **Admin form extensions, the platform half** (`specs/193-admin-form-extensions/` WP-B, ruling D-300).
+
+  **Breaking change** (`specs/193-admin-form-extensions/` ruling D-300.13, as for #1835): `ModuleContext` gains two new **required** members, `fieldSets(entries)` and `fieldFormats(entries)`. Code that only calls a context the platform builds needs no change; code that constructs a `ModuleContext` object of its own (a hand-written test double) fails to type-check until it adds both methods.
+
+  - **Field sets' writers** — `ctx.fieldSets([{ set, writers: [{ on, mode, writes, project, ruleCheckOnly?, scoped? }] }])` lists the actions that write an owner's own field set, each with a pure projection from its hook data to the field values (`FieldSetRegistration`, `FieldSetWriter`, `FieldProjection`, `FieldScopedProjection` on `./kernel`). `ctx.fieldFormats([{ id: '<moduleId>.<name>', validate }])` registers a module format's server validator (`FieldFormatRegistration`).
+  - **Composition** — `ComposeModulesOptions` gains `formRegistry` and `forms`; the registry is sealed after the side-table loader registry and before the boot phase, and refuses, naming the module, field set, field and remedy: duplicate field sets and forms, unknown field sets, fields, forms, sections and controls, a form declared by a module that does not depend on the set's owner, writers registered by another module or on an action that is not hookable with `beforeCommit` (or a rule-check-only writer on a hookable one), `accepts-unenforceable`, unknown permissions, and every override refusal of `contracts/field-overrides.md` §3 — `override-not-accepted`, `hidden-required-field`, `default-on-hidden`, `default-type-mismatch`, `required-not-fillable` (a hidden field effectively required on a create form, D-300.12), `override-loosens-rule`, `override-contradiction`, `override-conflict`, `control-type-mismatch`, `control-format-conflict` (a `validation.format` other than the control's own, so the API and the form hold one format), `format-without-validator`, `condition-foreign-field`, `foreign-override`, `override-owner-not-a-dependency`, `PackageFormOverrideNotGrantedError` and `InvalidFormOverrideGrantError`. An override naming a deprecated alias is warned (`deprecated-target`).
+  - **The field-rule check** — the Command Bus runs it first in a writer's `beforeCommit` phase, before every module hook and outside hook ordering, also on a rule-check-only writer no module may hook. It holds the present modules' tightened `validation`, `requiredWhen`, control formats and `writePermission` over the projection, skips buyer self-service writes — a customer acting for itself, or a Command that declares the new `buyerSelfService: true` (inherited by its children) run by a `system` or `customer` actor with no acting admin (D-300.3, D-300.10) — and is not retroactive: on an update only the fields the write set or cleared are held, and `requiredWhen` also when the write changed a field its condition reads (D-300.4, D-300.11). A violation is `422 FIELD_RULE_VIOLATION`, a forbidden change `403 FIELD_WRITE_FORBIDDEN`; the Command rolls back with no audit entry and no outbox row. A control's or module format lapses while the module that validates it is off; the override's other rules keep binding. `platform.integer` on a decimal field holds the value to a whole number on the server too. An action no rule applies to is unchanged — its hook data is not even computed. `CommandHookRegistry` gains `useFieldRuleCheck` and `fieldRuleCheck`.
+  - **Buyer self-service is declared (issue #2027).** `Command` gains `buyerSelfService?: true`. Only an action a composed manifest lists in the new `buyerSelfServiceActions` may carry it: `CommandHookCompositionInput` gains `buyerSelfServiceActions` (derived by `buyerSelfServiceActionsFrom(manifests)` on `./composition`), two modules listing one action refuse the composition (`DuplicateBuyerSelfServiceActionError`), and the bus throws `UndeclaredBuyerSelfServiceActionError` before `run` for a flagged Command of any other action, so nothing is written. A worker, an import or a callback cannot opt out of field rules by setting the flag.
+  - **`fieldSlotHook(spec)`** on `./kernel` builds a slot module's `beforeCommit` hooks: no-op without a slice, `422 FIELD_SLOT_INPUT_INVALID` with paths under `extensions.<moduleId>`, `403 FIELD_WRITE_FORBIDDEN` for a changed key the actor may not write, and the changed names noted on the owner's audit entry.
+  - **`GET /api/v1/admin/effective-forms`** (`_lifecycle`, `requireAdmin()` with no code) serves every present form's effective fields, layered core → deployment code → operator (`formLayoutOverrideSource`, when registered), with an `ETag` and `304` on a matching `If-None-Match`, memoised per presence snapshot and operator-layout generation; `b2b:form-layout:changed` drops the memo, and a 60-second TTL bounds a lost subscription.
+  - `_lifecycle` declares `FIELD_RULE_VIOLATION`, `FIELD_WRITE_FORBIDDEN` and `FIELD_SLOT_INPUT_INVALID`, with `fieldRules.*` sentences in `en` and `pl`. The error envelope translates a `details[]` entry marked with the sentence it carries into the response language; unmarked entries are unchanged.
+  - New on `./composition`: `FormRegistry` and `formDeclarationsFrom(manifests, grants)`; `composeApp` gains `formOverrideGrants`, builds the registry and registers it as `formRegistry`.
+
+### Patch Changes
+
+- 9f8567e: Raw SQL no longer goes through `getKnex()` (issue #1864, preparing MikroORM 7). The modules'
+  knex query builders and `getKnex().raw(…)` calls are now `em.execute(sql, params)` statements
+  with `?` / `??` placeholders, which MikroORM 6 fills in client-side with escaping
+  (`Platform.formatQuery`); a JavaScript array given to one `?` expands to a comma-separated list,
+  so id sets use one placeholder per id or a PostgreSQL array literal. The two order-lock
+  transactions (`invoices`' issuing lock and `returns`' settlement lock) use the connection API
+  (`getConnection().transactional` with `execute(…, trx)`). Results are unchanged; reads that used
+  to take a pooled connection of their own now run on the EntityManager's transaction context when
+  one is open.
+
+  `@endora-commerce/platform`: the foreign-schema guard now judges a package migration's
+  `execute(sql, params)` as the ORM renders it (`Platform.formatQuery`), so a table named through
+  a parameter is refused like a literal one.
+
+- abf09ea: The foreign-schema guard now covers the raw database handles a package migration can reach
+  (issue #1889). These are the migration's own `this.driver`, `this.ctx` and `this.getKnex()`,
+  the entity manager's `getDriver()` and `getConnection()`, the connection's client, `begin()`,
+  and the transaction a `getConnection().transactional(cb)` callback receives. Each of these
+  handles answers only the members it lists. Any other member is refused with
+  `ForeignSchemaWriteError`.
+
+  - The members that run SQL (`execute`) judge the statement first.
+  - A transaction is handed out sealed. It works only as the transaction context passed back to
+    `execute(…, trx)`, `commit`, `rollback`, `begin({ ctx })` or the entity manager.
+  - `this.getKnex()` is a connectionless builder. It can still build SQL for `addSql`, but running
+    a statement on it is refused.
+
+  What a migration may no longer do:
+
+  - run SQL directly through `getKnex().raw(…)`, a transaction object, the connection's `client`
+    or `loadFile()`;
+  - call a driver's `native*`, `find*` or `createQueryBuilder` members (use the entity manager,
+    which is guarded).
+
+  A migration that ran its own statements this way must move them to `this.execute(sql, params)`
+  or `addSql`. `dryRunStatements` seals the driver it offers in the same way.
+
+- b6bb058: The merge freeze answers a write naming an archived Project with the Project host's own
+  `409 PROJECT_MERGED` (with `survivorId`), instead of `RECORD_MERGE_RECORD_UNAVAILABLE` (issue #1907,
+  `specs/192-organization-merge/` US6).
+- a610930: `GET /api/v1/admin/effective-forms` now answers `Cache-Control: private, no-cache` beside its `ETag` (`specs/193-admin-form-extensions/` D-300.21). A browser may keep the body but must revalidate it on every fetch, and no shared cache may hold it. The admin kit's plain GET relies on that revalidation and sets no `If-None-Match` itself.
+- 17a4fe7: **The side-table verifier no longer refuses to boot after `module:uninstall --hard` of a package that declares `extends`** (issue #1982). A hard uninstall runs the package's `down()`, which drops its side tables, and deletes its `module_registrations` row. The package was still discovered, so its declaration still resolved, and the next boot stopped with `table-missing`.
+
+  `table-missing` is now exempt for a package whose schema is absent by design. The package must have no registration row, and none of its own migrations may be recorded in `mikro_orm_migrations`. The verifier reads the migration ownership from the ORM configuration. Every other rule still applies to every package: a broken foreign key, a missing cascade and an undeclared side table are refused as before. A package that is migrated but not yet installed is fully checked, and so is a module whose registration row is in any state. A core or overlay module is never exempt. The `module:schema-extensions list` row keeps its status. The exemption is looked up only when a package's table is missing, so the success path is still one catalog query.
+
+- c197958: A record-merge step now runs once even when BullMQ redelivers a stalled merge job (issue #2012).
+  The merge runner claims a step only from `pending`, `failed` or `deferred`. It refuses a step that
+  another runner holds (`running`) and a step that is already `done`. The one exception is the
+  finalize residue sweep, which re-opens a `done` step explicitly. Before this fix, a redelivered job
+  could claim the same step again after the first runner committed, so the step's batches ran twice.
+
+  A step left `running` by a runner that died is recovered when its claim stalls. The claim's
+  `started_at` is renewed by every committed batch and every failed attempt. Once it is older than
+  10 minutes, which is twice the worker's lock duration, the next run claims the step again. The
+  15-minute catch-up sweep is what re-enqueues that run. A step that its runner stops because the merge left its state is released back to
+  `pending`. That happens when a sibling sent the merge to `needs_attention`, or when the merge was
+  cancelled. A resume therefore claims the step at once and completes the merge. A run whose claim
+  finds the step already `done` treats it as done and carries on to finalize. Nothing changes in the schema, and nothing
+  changes for merge hosts or participants.
+
+- a99e377: Every `em.persistAndFlush(x)` and `em.removeAndFlush(x)` in the platform and the modules is now
+  written `em.persist(x).flush()` and `em.remove(x).flush()`. MikroORM 6 implements the two methods as
+  exactly that chain, so nothing behaves differently; MikroORM 7, which a coming release moves to
+  (issue #1073), removes them.
+
+  Your own overlay modules can be rewritten the same way now, while the instance is still on
+  MikroORM 6, with the codemod this repository uses for its own tree. It is one file that needs
+  nothing but the instance's own `typescript` and Node 22.18 or later. From the instance root, with
+  `<version>` the release this changeset ships in:
+
+  ```bash
+  curl -fsSL -o backend/persist-and-flush.ts \
+    https://raw.githubusercontent.com/endora-commerce/endora-commerce/v<version>/backend/scripts/codemods/persist-and-flush.ts
+  cd backend && node persist-and-flush.ts ../apps && rm persist-and-flush.ts
+  ```
+
+  It rewrites every call site, on any receiver, keeping `await` and the arguments, and turns a test
+  double that stood in for `persistAndFlush` (`persistAndFlush: vi.fn()`, `async persistAndFlush(x)
+{ … }`) into a `persist(x)` returning an object whose `flush()` does what the double did. A double
+  it cannot rewrite without guessing — one whose object already has a `persist` that does something,
+  one assigned onto an object, a spy — is listed as `path:line:column` with a reason, and the run
+  exits 1; fix those by hand and run it again. `--dry-run` reports without writing.
+
+- Updated dependencies [0fcda96]
+- Updated dependencies [d6ef074]
+- Updated dependencies [371fb4f]
+- Updated dependencies [7db432c]
+- Updated dependencies [1837f4d]
+- Updated dependencies [5952a86]
+- Updated dependencies [2bb1397]
+- Updated dependencies [51bfa47]
+- Updated dependencies [664454a]
+- Updated dependencies [c829c9d]
+- Updated dependencies [16901b6]
+- Updated dependencies [21c6326]
+- Updated dependencies [d840c69]
+- Updated dependencies [77387fc]
+- Updated dependencies [ca23912]
+- Updated dependencies [77387fc]
+- Updated dependencies [76b51f4]
+- Updated dependencies [ca23912]
+- Updated dependencies [ca23912]
+- Updated dependencies [21c6326]
+- Updated dependencies [4a2d43b]
+- Updated dependencies [ddc7558]
+- Updated dependencies [9ba6c77]
+- Updated dependencies [d47ec87]
+- Updated dependencies [130825d]
+- Updated dependencies [a3e5547]
+- Updated dependencies [3a15aa6]
+- Updated dependencies [4ca3caf]
+- Updated dependencies [4ca3caf]
+- Updated dependencies [85bc834]
+- Updated dependencies [3086641]
+- Updated dependencies [533f9f8]
+- Updated dependencies [b6bb058]
+- Updated dependencies [9c4ffea]
+- Updated dependencies [9a4b898]
+- Updated dependencies [2206909]
+- Updated dependencies [7150080]
+- Updated dependencies [beed028]
+- Updated dependencies [5ab72ad]
+- Updated dependencies [8b80bd6]
+- Updated dependencies [c03820a]
+- Updated dependencies [c18ca59]
+- Updated dependencies [dca8dc0]
+- Updated dependencies [753b15f]
+- Updated dependencies [c947da0]
+- Updated dependencies [de08084]
+- Updated dependencies [0e6a7d8]
+- Updated dependencies [c57db86]
+- Updated dependencies [6241fe0]
+- Updated dependencies [b684fca]
+- Updated dependencies [4aefc77]
+- Updated dependencies [3b6b9cc]
+  - @endora-commerce/contracts@0.113.0
+
+## 0.112.0
+
+### Minor Changes
+
+- f6dda10: `AuditPort` (`@endora-commerce/platform/kernel`) gains `queryFacets()`, which answers the actions the audit log holds and the object types they were recorded for (`AuditLogFacets`), at a cost bounded by the number of distinct actions rather than by the number of rows. `AuditLogFilter` gains `after?: AuditLogPosition` (`{ actedAt, id }`) for keyset pages, and `query()` now orders by `actedAt desc, id desc`, so a page boundary neither skips nor repeats an entry (issue #1555). A hand-written `AuditPort` test double must add `queryFacets`.
+- 8b29aae: Pricing can name an Organization other than the viewer's. `@endora-commerce/platform/http` exports `pricedAudienceOf(request)` and `providePricingSubjectResolver(resolver)` (type `PricingSubjectResolver`): without a contributed resolver `pricedAudienceOf` equals `productAudienceOf`; with one it adds `ProductAudience.pricingOrganizationId`, which visibility never reads. `ListingPriceViewerContext` gains an optional `displayModeOrganization`, so the price display mode can be resolved for the viewer while the price is resolved for another Organization. The catalogue listing and product page, cross-sell tiles, search hits and type-ahead, comparisons and the storefront resolved-price and display-mode endpoints now price for `pricingOrganizationId ?? organizationId` and resolve the display mode for the viewer. Nothing changes for a request no resolver names a pricing subject for; no new cache key is introduced.
+
+### Patch Changes
+
+- c878440: Un-awaited Promises found by the typed lint rules now enabled for the whole repository (issue #1027) are awaited, handled or marked as deliberate fire-and-forget. No behaviour changes:
+
+  - `resumeWorkersFor` no longer awaits BullMQ's synchronous `Worker.resume()`; the API interceptor pre-handler is typed as Fastify's async hook.
+  - The breakpoint video hook ignores a refused autoplay through `Promise.resolve(video.play()).catch(...)`.
+  - Admin screens wrap async form and button handlers in `void` (each handler catches its own errors), and the admin-search matchers of catalog, orders and quote requests are typed as returning `unknown`, because a Knex builder is thenable.
+
+- 1042e2a: `GET /api/v1/_health` now bounds every probe at 200 ms, as the health endpoint documentation already asked (issue #1337). Before, the database ping had no timeout and the Meilisearch ping waited 2000 ms, so a hung database held the request open. A probe that has not answered in time now counts as an unreachable dependency, and the endpoint answers `503` with that check `false`.
+- 9eee781: The Admin UI in Polish no longer shows four kinds of text in English (issue #1809).
+
+  - **Order statuses** are named in the admin's language on the Orders list, the order detail, the bulk status dialog and the Order statuses screen. The names were always stored per language; the screens read the English one.
+  - **CMS hooks**: the 23 seeded hooks, such as "Search Page Bottom", are named and described in the admin's language until an operator renames them. A renamed or custom hook keeps the operator's text.
+  - **Transactional e-mails**: each e-mail's name, description and the reason it cannot be switched off come from the sending module's bundle (`transactionalEmails.<code>.name`, `.description`, `.reason`), in the language the response is read in.
+  - **Platform → Modules**: each module's name, description and the reason it cannot be switched off come from the module's own bundle (`module.name`, `module.description`, `module.nonDeactivatableReason`). `GET /api/v1/admin/modules` gains an optional `nonDeactivatableReason` field on each row. `auth`, `currencies`, `email` and `languages` now ship translation bundles.
+
+  Each of these falls back to the English declared in code when a bundle has no entry. `endora new module` now writes `module.description` into the scaffolded bundles.
+
+- f74fe34: `carts`' `Migration20260611T140352CartsConsolidation` no longer adds or drops
+  `organizations.requires_cart_approval` (issue #611). The column belongs to `organizations`, which
+  already drops it in `Migration20261104T094535OrganizationsDropLegacyRoleColumns` and re-creates it
+  in that migration's `down()`. The old migration keeps its class name, so a database that has
+  already applied it does not change. A database migrated from empty now never has the column; its
+  final schema is the same as before. `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS` no longer lists `carts`
+  writing `organizations`.
+- 19eb7c0: `currencies` now creates its own `currencies` table in the new
+  `Migration20261117T065542CurrenciesTable` (issue #611), and the package publishes a
+  `./migrations` subpath. The migration creates the table, its two indexes, the `symbol_position`
+  and `decimal_places` columns and their two checks. It inserts the `PLN` (default) and `EUR` rows
+  only when it created the table itself. Until now `languages`'
+  `Migration20260425T161557LanguagesCurrenciesInit` created the table and its rows, and
+  `dictionaries`' `Migration20260506T112634DictionariesDictionaryInit` added the columns and checks.
+  Both keep their class names and no longer name `currencies` in `up()` or `down()`. Every statement
+  in the new migration is guarded, so a database that has already applied the old migrations does
+  not change, and a currency an operator edited or deleted stays as it is.
+  `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS` no longer lists `languages` or `dictionaries` writing
+  `currencies`.
+- 0fbf186: `organizations` now creates `organizations.customer_group_id` and
+  `organizations_customer_group_id_index` itself, in the new
+  `Migration20261117T033143OrganizationsCustomerGroupColumn` (issue #611). Until now only
+  `price_lists`' `Migration20260426T075235PriceListsPricingInit` created them, although the column
+  belongs to `organizations`' `Organization` entity. That migration keeps its class name and no
+  longer names `organizations` in `up()` or `down()`. The new migration uses `if not exists` with the
+  same type and index name, so a database that has already applied the old migration does not change.
+  `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS` no longer lists `price_lists` writing `organizations`.
+- Updated dependencies [65f9a7b]
+- Updated dependencies [3fdbe86]
+- Updated dependencies [bfc68c7]
+- Updated dependencies [9eaa409]
+- Updated dependencies [3872f3d]
+- Updated dependencies [bbfcd80]
+- Updated dependencies [41b598c]
+- Updated dependencies [467b075]
+- Updated dependencies [a56109e]
+- Updated dependencies [c15eb60]
+- Updated dependencies [33db45a]
+- Updated dependencies [074f500]
+- Updated dependencies [cec9beb]
+- Updated dependencies [90320fd]
+- Updated dependencies [42febee]
+- Updated dependencies [98c0411]
+- Updated dependencies [a8261aa]
+- Updated dependencies [f64646d]
+- Updated dependencies [f6dda10]
+- Updated dependencies [ee6062c]
+- Updated dependencies [4e668b5]
+- Updated dependencies [843ed42]
+- Updated dependencies [6155f4b]
+- Updated dependencies [5850aac]
+- Updated dependencies [8a5725e]
+- Updated dependencies [f915a24]
+- Updated dependencies [8a06dc5]
+- Updated dependencies [9eee781]
+- Updated dependencies [bd47236]
+- Updated dependencies [8b29aae]
+- Updated dependencies [8b29aae]
+- Updated dependencies [8b29aae]
+- Updated dependencies [8b29aae]
+- Updated dependencies [8b29aae]
+- Updated dependencies [398e6d2]
+- Updated dependencies [51c5072]
+- Updated dependencies [2e287a5]
+- Updated dependencies [9d6f006]
+- Updated dependencies [49328cf]
+- Updated dependencies [b3d4843]
+- Updated dependencies [27b977d]
+- Updated dependencies [5e2a12a]
+- Updated dependencies [5518a09]
+- Updated dependencies [5e380e3]
+- Updated dependencies [bfab5bd]
+  - @endora-commerce/contracts@0.112.0
+
+## 0.111.0
+
+### Minor Changes
+
+- 1937bed: `./lifecycle` exports `runInstanceSchemaExtensionsCommand({ ormConfig })` (issue #1036): `module:schema-extensions list | drop | audit-packages` for a tree that ships no generated index — an instance. It builds the same runtime as this repository's entry point from the instance's own `mikro-orm.config.js` alone: the ORM opened on first use, the "still declared" set `drop` refuses to touch read from what that configuration recorded (and refused, not read as empty, when it recorded nothing), the installed packages for `audit-packages` discovered as the instance's `migrate` discovers them, `schema_extension.drop` through a Command Bus, the system scope, the escape-hatch audit writer and diagnostics on stderr. It opens no Redis connection and resolves no manifest set.
+- 3f95d1c: **`beforeCommit` command hooks** (`specs/176-command-hooks-outbox/` P2, `contracts/command-hooks-api.md`).
+
+  - **`ModuleContext.commandHooks(entries)`** registers hooks on actions another module declared hookable; each entry's `data` is typed by the ref it names. The module id is stamped by the context; registration resolves nothing and refuses once composition is sealed.
+  - **`CommandBus`** runs the present hooks of a declared action after the owner's `run` and before its audit entry, on the same transaction, actor and `em`. A hook may run children through `ctx.run`, veto by throwing an `HttpError` (the whole Command rolls back), and name what it wrote with `ctx.noteAuditChanges(fields)` — merged as names into the owner's one entry under `stateAfter.extensions.<moduleId>.changedFields`. Notes force the entry: an owner answering `skipAudit` while a hook noted a write still records one, with `stateBefore: null` and `stateAfter: { extensions }`. A hook whose module is switched off is skipped per call. New refusals: `422 COMMAND_EXTENSION_UNCLAIMED` for an `extensions` key no present hook module claims (before any write), `500 COMMAND_HOOK_CYCLE` for an action reappearing in its own hook chain or a ninth level, `500 COMMAND_HOOK_DATA_MISSING` for a hooked Command without `hookData`.
+  - **`Command`** gains optional `hookData(result)`, `outboxData(result)` and `extensions`. A Command whose action nobody hooks behaves exactly as before.
+  - **`./commands`** publishes `CommandHookContext`, `BeforeCommitHook`, `CommandHookEntry`, `AfterCommitContext`, `AfterCommitHandler`, `CommandHookRefusal`, `currentCommandHookOrigin` / `CommandHookOrigin`, and the seven composition refusals (`UndeclaredHookableActionError`, `HookPhaseNotOfferedError`, `DuplicateHookableActionError`, `DuplicateCommandHookError`, `HookOwnerNotDependedOnError`, `UnorderedCommandHooksError`, `CommandHookOrderContradictionError`).
+  - **Composition** (`./composition`): `CommandHookRegistry`, `hookableActionsFrom(manifests)` and `moduleDependencyClosureFrom(manifests)`. `composeModules` takes `commandHookRegistry` and `commandHooks` and seals the registry after the decoration drain, before boot hooks; `composeApp` wires both and takes `commandHookOrder` from the deployment's declaration. A root that passes no registry runs no hooks, and `ctx.commandHooks` refuses there.
+  - **`GET /api/v1/admin/command-hooks`** (`_lifecycle`, behind `platform.modules.read`): every declared action and every hook at its position, with live module presence.
+  - **`afterCommit` is not delivered yet.** The types ship so a ref names both phases, but registering an `afterCommit` handler is refused until the transactional outbox lands, rather than accepting a handler nothing would call.
+
+- 27834f3: **`afterCommit` handlers, delivered through a transactional outbox** (`specs/176-command-hooks-outbox/` P3, `contracts/outbox-and-admin-api.md`).
+
+  - **`ctx.commandHooks` now accepts `phase: 'afterCommit'`.** Registering one used to throw. A handler receives `AfterCommitContext` — `messageId` (its idempotency key), `attempt`, the action and object, `organizationId`, the owner's `data`, and `causation` (the actor and request id recorded at commit). It runs after the owner's commit, at least once, in a scope pinned to the row's Organization (`single-org`, the system as actor), with the recorded request id as the scope's, so a Command it runs records the request that caused it. Handlers on one action are not ordered against each other and need no `commandHookOrder` entry.
+  - **`CommandBus`** writes one `command_outbox` row per present `afterCommit` handler on the Command's own transaction, after the audit entry and the buffered event; a rolled-back Command writes none, and a handler whose module is off gets none. The row's data is the owner's `outboxData`, refused with a 500 that names the offending keys (never the values) unless every value is a scalar or an array of scalars, with strings at most 128 characters and no whitespace or `@`. A hooked Command without `outboxData` is refused `500 COMMAND_HOOK_DATA_MISSING`, as one without `hookData` already was. After a commit that wrote rows, the bus enqueues a deduplicated wake-up and does not wait for it; a Redis failure there is swallowed.
+  - **New core migration** `Migration20261112T124348CoreCommandOutbox` creates the kernel-owned, platform-global `command_outbox` table. Run `migrate` on upgrade.
+  - **The drain** is a BullMQ job scheduler (`command_outbox.drain`, every 10 s) plus the wake-up, attached by `_lifecycle` through `ctx.worker` wherever the process runs workers. It claims with `for update skip locked` under a five-minute lease and skips, for the next reclaim, any claimed row whose turn comes after that lease ran out, retries with backoff `min(30 s · 2^(n-1), 1 h)`, and dead-letters after 10 attempts. A row whose handler module is off waits without spending an attempt; one whose module no longer registers the handler is dead-lettered `hook-unregistered`. A failure is stored as a code and a class, never its message. Delivered rows are purged after 7 days and dead rows after 90.
+  - **`PermanentOutboxFailure`** (`./commands`): throw it from a handler to dead-letter the row at once with its code.
+  - **`module:uninstall --hard <module>`** deletes that module's `command_outbox` rows. A soft uninstall keeps them.
+  - **`./composition`** gains `createCommandOutboxWake`, `CommandOutboxEntry`, `PostgresOutboxStore`, `drainCommandOutbox` and `runCommandOutboxDrainTick` for composition roots and their tests. `CommandBusOptions` gains `outboxWake`.
+  - The in-process `EventBus` and its subscribers are unchanged.
+
+- 190986e: **Operator routes over the command outbox** (`specs/176-command-hooks-outbox/` P4, FR-040, FR-041).
+
+  - **`GET /api/v1/admin/command-outbox?status=dead|pending|in_flight&limit=&cursor=`**, behind the new permission `platform.command_outbox.read`: one page of rows in a status (dead by default), keyset-paginated by the row's `sequence`, newest first. A row is served as its action, object, Organization id, handler (`hookModule`, `hookId`), status, attempts, last failure code and class, and dates. Its `data` is never served.
+  - **`POST /api/v1/admin/command-outbox/:id/retry`**, behind the new permission `platform.command_outbox.manage` (which `requires` `.read`): runs the audited Command `command_outbox.retry`, which puts a dead row back to `pending`, due now, with its attempts reset, and records `{ status: 'dead' } → { status: 'pending' }`. It answers `404 NOT_FOUND` for an unknown id and `409 COMMAND_OUTBOX_NOT_DEAD` for a row that is not dead.
+  - Both mount beside `GET /api/v1/admin/command-hooks`, so a composition with no command-hook registry serves neither. Grant the two codes to the admin roles that should see and retry dead deliveries; until then only the platform administrator does.
+  - **`GET /api/v1/admin/command-hooks`** now answers `position: null` for an `afterCommit` handler (see `@endora-commerce/contracts`).
+  - `_lifecycle` declares the two permissions and two ⌘K actions, labelled in English and Polish: `open-command-hooks` (`/platform/command-hooks`, behind `platform.modules.read`) and `open-command-outbox` (`/platform/command-hooks/outbox`, behind `platform.command_outbox.read`).
+
+- 8a4ca9c: **A package migration that writes another module's table now fails `migrate`** (`specs/178-extensible-columns/` FR-070, OD-17). Every migration of an installed package (origin `external`) runs inside a foreign-schema guard: each statement it hands to `addSql` or `execute` — knex builders by their rendered SQL, `do $$ … $$` blocks, function bodies and PL/pgSQL `execute` strings by their text — and every write through `getEntityManager()` (flush change sets, `insert*`, `upsert*`, `native*`, `execute`) is classified, and DDL or DML on a table the package's module does not own is refused with `ForeignSchemaWriteError` (`foreign-schema-write`, naming package, migration, table and statement); the whole run rolls back. Allowed: the module's own tables (mapped by its entities, or created by its migrations and mapped by no other module's entity), the platform's tables, DDL on a table the same migration creates, `update <host> set <own x_<module>_ columns>` on a host the module declares extension columns on, and the first-party R2 writes in `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS` (new on `./migrations`, generated from `check:module-boundary`'s ledger) — so an instance installing this platform's own modules migrates as before.
+
+  **Before upgrading**, run `module:schema-extensions audit-packages` (new verb, `runSchemaExtensionsCommand`) — in an instance root `pnpm run module:schema-extensions audit-packages` (issue #1036; an instance created before this release adds the command as described in _Upgrading an instance_): it applies the same classification to every installed package's migrations without executing them, lists each statement that would be refused and exits 65 when there is one. `./db` publishes `sqlWriteTargets`, `guardExternalMigration`, `dryRunStatements`, `auditForeignSchemaWrites` and `ForeignSchemaWriteError`; `configuredMigrationsFrom` accepts `foreignWriteExemptions`.
+
+  Hardened after review: the guard also refuses `create|alter|drop policy … on` a foreign table, a PL/pgSQL `execute` of a computed string (`format(…)`, a variable — unattributable, so refused), entity-manager query builders, `getConnection().execute`, forks and `transactional` callbacks writing a foreign table, and the entity manager's raw `getKnex()`; a `create table if not exists` on a table another module's entity maps licenses no DDL on it; a back-fill may set only the exact columns its module declares. Discovery refuses two modules' declarations resolving to one physical column or index name (`physical-name-collision`) and the keys `id` / `organizationId`. Dry runs (the guard's own-table discovery, `audit-packages`) cannot reach the database through `this.getKnex()` or `this.driver`. `module:schema-extensions drop --confirm` re-reads the planned rows under a lock inside the Command and aborts when one stopped being orphaned. Orphan marking at migrate runs only when the declaration context describes the ORM being migrated. The boot verifier names an unmigrated database and gives the restoring statement for an applied element dropped by hand.
+
+  D-291 R-A6: a package migration may not drop, truncate or `alter … drop` a table another module's entity maps — in `up()` or `down()`, whatever the same migration created — so a hard uninstall cannot take another module's table with it (`ForeignSchemaWriteError` carries `direction`). The only exemption is a first-party D-226 bridge, derived by `composer:generate` into `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS` as a `bridge` entry (`kind`, `direction`); today that is `inventory`'s `organization_warehouses`. In an instance, hard-uninstalling a module whose own historical `down()` would destroy another module's schema is now refused.
+
+  D-291 R-A7: a `down()` destruction of a table another module owns is allowed when that owner cannot be present as the revert runs — it depends on the reverting module, the reverting module is core, or both are non-deactivatable — for every author, through one predicate published on `./db` as `reverseEdgeClause` / `requiredModulesOf` (also `dependencyClosureOf`). `PackageSchemaContribution` gains `nonDeactivatable`; `configuredMigrationsFrom` accepts `requiredModules`. First-party sites are also rendered as `derived-down` exemption entries with their `clause`, so no first-party module's hard uninstall is refused.
+
+- c7ec2fa: Declared extension columns on core tables — the platform mechanism (`specs/178-extensible-columns/`). An installed module package may now declare additive `x_<moduleId>_*` columns on `organizations`, the one extensible host rolled out in this release (`SCHEMA_EXTENSION_ROLLOUT = ['organizations']`); a declaration on any other host is refused at discovery as `schema_extension_invalid (host-not-extensible)`, naming the extensible hosts. A deployment that declares no extension migrates, boots and behaves exactly as before.
+
+  - `./kernel`: `defineColumnExtension(decl)` (typed, frozen, validated at import), `columnExtensionSchema` / `columnExtensionPatchSchema` (Zod), `extensionColumns(decl, em)` — `get`, `load`, `set`, UPDATE-only, gated on the declaring module's presence (`ModuleDisabledError` when off), writes only inside a transaction, `set` returns `{ changedFields }` (names, never values) — and the errors `SchemaExtensionInvalidError`, `ExtensionHostRowNotFoundError`, `ExtensionWriteOutsideCommandError`, `ExtensionProjectionWriteError`, `ExtensionValueCorruptError`.
+  - An installed package declares extensions as a `schemaExtensions` array exported from its `./backend` subpath; `packageSchemaContributionsUnder` reads it and applies the package rules (module id, host dependency, one declaration per host). `PackageSchemaContribution` gains `schemaExtensions`.
+  - New platform table `schema_extensions` (core migration `Migration20261110T140633CoreSchemaExtensionsLedger`, entity `SchemaExtensionElement` on `./composition`).
+  - `MigrationOrigin` gains `'generated'`; the stamp `10000101T000000` is reserved for the platform's generated schema-extension step and refused on anything else (`MigrationOrderError` code `reserved-stamp`). `configuredMigrationsFrom` merges one generated step per declaring module, at the head of its block.
+  - `mikroOrmConfigFrom` always sets `discovery.checkDuplicateTableNames: false` together with a duplicate-table rule of its own that admits only the platform's projections of validated declarations, and refuses every other second mapping of a table by name (`DuplicateTableMappingError`).
+  - `./db`: `migrateUpVerified(orm)` — used by `migrate up` / `fresh` and lifecycle `install` — runs the migrations and the verifier in one transaction when anything is declared (a bare `migrator.up()` otherwise); `composeApp` verifies at boot (`SchemaExtensionDriftError`). Host seams for tests and composition roots: `createColumnExtension`, `extensionColumnsWithPresence`, `createSchemaExtensionReads`, `verifySchemaExtensions`, `inspectSchemaExtensions`, `EXTENSIBLE_HOSTS`, `SCHEMA_EXTENSION_ROLLOUT`.
+  - The kernel container gains `schemaExtensionReads` (extension attributes on admin reads; `organizations` attaches them on `?extensions=`).
+  - `./lifecycle`: `runSchemaExtensionsCommand` — `module:schema-extensions list` and the audited `drop <moduleId> [--key] [--confirm]` (`schema_extension.drop`). Hard-uninstalling a declaring module keeps its columns (ledger rows `orphaned`); hard-uninstalling a host marks its rows `dropped`.
+  - `migrateUpVerified` also, inside the same transaction: prunes migration-history rows that carry the reserved generated stamp and are not in the current list (each logged at `info`; no other row is touched), and marks `orphaned` the `applied` ledger rows of a module with no discovered declaration at all — a package removed without `uninstall --hard` — so `module:schema-extensions drop` can clean up after it. Boot stays read-only. A deployment with nothing of the kind to clean up still runs a bare `migrator.up()`.
+
+- a2d306f: `ADMIN_BASE_URL`, the admin panel's address, is now a platform input (issue #185). It is declared
+  in `PLATFORM_ENVIRONMENT_INPUTS` (`@endora-commerce/platform/env`) as an optional, platform-owned
+  address of the admin read by the backend, so an instance's `.env.example` lists it whether or not
+  `mfa` is installed.
+
+  `@endora-commerce/platform/kernel` exports `configuredAdminBaseUrl()`, the one reader any module
+  links into the admin panel through. It returns the configured address without trailing slashes
+  (`https://shop.example.com/admin`), or `null` when the variable is unset or blank; a caller omits
+  the link on `null`:
+
+  ```ts
+  import { configuredAdminBaseUrl } from '@endora-commerce/platform/kernel';
+
+  const base = configuredAdminBaseUrl();
+  const link = base === null ? null : `${base}/tasks/mine`;
+  ```
+
+  `composeApp()` refuses to boot, in every environment, when the variable is set but is not an
+  absolute `http`/`https` URL with a host and without a query or fragment. It throws
+  `AdminBaseUrlMalformedError`, whose message names the variable, its value and the rule.
+  A module that declared `ADMIN_BASE_URL` in its manifest's `env` removes the declaration;
+  `check:env-inputs` reports it as a module declaring a platform input.
+
+- 49b43de: **Breaking (0.x, so `minor`):** a sales representative's reach is no longer computed on every admin request (issue #955, owner ruling of 2026-11-10). `@endora-commerce/platform/tenancy` removes `isOrgInScope(id, ctx?)` and `ruleVisibleForScope(ids, ctx?)` — use `await orgInScope(id, ctx?)` and `await ruleInScope(ids, ctx?)`, or `const inScope = await orgScopeTest(ctx?)` for a synchronous predicate over rows you already hold — and `assignedOrganizationIdsForRanking(ctx?)` now returns a promise. They were removed rather than retyped because `if (!isOrgInScope(x))` over a promise is always false.
+
+  `AdminTenantScope`'s `excluding` member (`@endora-commerce/contracts`) replaces `excludedOrganizationIds` / `assignedOrganizationIds` with `loadReach(): Promise<{ excludedOrganizationIds, assignedOrganizationIds }>`, beside `excludedOrganizationsQuery`; the platform memoises it once per tenant context, and a failure rejects every helper that awaits it. `OrgConstraint`'s `excluded` arm and `AdminScopeInput` follow. `PreferenceActor`'s `salesperson.reaches(id)` returns `Promise<boolean>`, and `canManagePreference` (`quick_order`) is async. `adminTenantScopePort` (`organizations`) answers without calling `reachOf`. The listed modules move their call sites to the async helpers.
+
+- 5f8eede: The `excluded-set` tenant filter no longer ships the excluded organizations into each statement (issue #955, architect ruling of 2026-11-09). `AdminTenantScope`'s `excluding` member (`@endora-commerce/contracts`) gains a required `excludedOrganizationsQuery: { sql, params }` — the owner's uncorrelated `SELECT` of one uuid column — and `AdminScopeInput`, `TenantContext` and `OrgConstraint`'s `excluded` arm (`@endora-commerce/platform/tenancy`) carry it. An `excluding` scope or an `excluded` constraint without it is refused (`resolveTenantContext`, `orgConstraintFor`, `orgConstraintForAdminScope` throw), never read as "nothing excluded".
+
+  Both global filters and `orgScopeWhere(field)` render it as `{ [field]: { $ne: null, $nin: <query builder> } }` — `field is not null and field not in (<S>)` (was `{ [field]: { $ne: null, $nin: [...ids] } }`); `orgScopeSql(column)` renders `(column is not null and column not in (<S>))` with S's parameters (was `column <> all(?::uuid[])` with one array literal). Code that passes these fragments to the entity manager or into SQL needs no change; a test that builds an `excluded` constraint by hand must add the query.
+
+- 42a9a4b: A new tenant mode, `excluded-set`: every organization **except** a named set, for a sales representative's reach (issue #305). `AdminTenantScope` (`@endora-commerce/contracts`) gains the member `{ allowAll: false, reach: 'excluding', excludedOrganizationIds, assignedOrganizationIds }`; `resolveTenantContext` maps it to the new mode, whose filter is `organizationId IS NOT NULL AND organizationId NOT IN (excluded)` on the row's own column, for `@OrgScoped` and for `@CustomerScoped` entities that carry the column (those that do not are refused, as under `allowed-set`). A customer or a bound API key is refused an `excluded-set` context.
+
+  **Breaking: `OrgConstraint`'s `'set'` arm is removed.** It is `{ kind: 'allowed', organizationIds }` now (was `{ kind: 'set', organizationIds }`), beside the new `{ kind: 'excluded', excludedOrganizationIds, assignedOrganizationIds }`. A `constraint.kind === 'set'` comparison no longer compiles, deliberately: read the constraint through the helpers instead of its ids. `orgScopeWhere`, `isOrgInScope` and `ruleVisibleForScope` handle every arm and now also accept an `OrgConstraint` in place of a context; new on `@endora-commerce/platform/tenancy` are `orgScopeWhere` (now exported), `orgScopeSql(columnSql)` (one array parameter, for raw SQL), `reachesNoOrganization`, `assignedOrganizationIdsForRanking` and `orgConstraintForAdminScope(scope)`.
+
+  `PreferenceActor` (`@endora-commerce/contracts`): the `salesperson` member is `{ kind: 'salesperson', reaches(organizationId) }` (was `{ kind: 'salesperson', assignedOrganizationIds }`).
+
+- 8ae3f58: **Behaviour change: a line quantity has an upper bound, refused with a new error code, `LINE_QUANTITY_EXCEEDED`; and the quote request and return line arrays have a line-count bound** (issue #351). A quantity past the integer column it is stored in used to pass validation and answer `500`; it is now refused, in the reader's language.
+
+  New in `@endora-commerce/contracts`: `LINE_QUANTITY_MAX` (`1 000 000`, the same value as `ORDER_MINIMUM_MAX`, so the largest minimum stays orderable), `lineQuantitySchema` (a whole number in 1…`LINE_QUANTITY_MAX`), `boundedLineQuantity(schema)`, `isLineQuantityExceededIssue(issue)`, `LINE_QUANTITY_EXCEEDED` (also in `ERROR_CODES`) and `REQUEST_LINE_ITEMS_MAX` (`200`). `ADMIN_ORDER_MAX_ITEMS` and `QUICK_ORDER_BUILD_MAX_ITEMS` are now that constant under their own names; their value does not change.
+
+  **The new code.** Every request schema carrying a line quantity uses `lineQuantitySchema`: `addCartItemRequestSchema`, `updateCartItemRequestStrictSchema`, `createQuoteRequestSchema` / `patchQuoteRequestSchema` lines, `adminCreateQuoteRequestSchema` / `adminPatchQuoteRequestSchema` lines, `adminCreateOrderRequestSchema` / `adminOrderPreviewRequestSchema` items, `apiPlaceOrderRequestSchema` lines, `quickOrderBuildRequestSchema` items, `quickOrderOneClickRequestSchema`, `addShoppingListItemRequestSchema`, `updateShoppingListItemRequestSchema`, `createReturnCaseRequestSchema` lines, `catalogBulkPriceRequestSchema` lines, `cartSnapshotSchema` lines, and the packaging unit's `baseQuantity` in `createPackagingUnitRequestSchema` / `updatePackagingUnitRequestSchema`. A quantity past the bound is a Zod issue tagged `LINE_QUANTITY_EXCEEDED`. The error envelope in `@endora-commerce/platform` answers a request whose only failures are that issue with `400 LINE_QUANTITY_EXCEEDED` and a translated sentence (`@endora-commerce/mod-i18n` ships it in English and Polish), with `details` naming the field. A request that fails anything else as well stays `400 VALIDATION_FAILED`, with the issue among its details. `POST /api/v1/external/orders` and `POST /api/v1/external/catalog/prices` parse their bodies themselves and keep answering `422 VALIDATION_FAILED`; the detail's `issue` there is `LINE_QUANTITY_EXCEEDED`.
+
+  `@endora-commerce/mod-carts`: two cases are refused with `422 LINE_QUANTITY_EXCEEDED`, `details: { quantity, maximum }`, and write nothing: an add onto an existing basket line whose sum would pass the bound, and a packaging-unit add whose pieces (`baseQuantity × units`) would pass it. This covers the single and batch add, reorder and shopping list to cart. Signing in sums the anonymous basket into the customer's and keeps a summed line at the bound instead of failing the sign-in. `updateCartItemRequestSchema` (the line edit) now accepts any quantity from `0` (remove) to the bound; it stopped at `999`.
+
+  **Line counts.** The line arrays of `adminCreateQuoteRequestSchema`, `adminPatchQuoteRequestSchema` and `createReturnCaseRequestSchema` are bounded at `REQUEST_LINE_ITEMS_MAX`, as the customer's quote request create and edit already were: one line more is `400 VALIDATION_FAILED`. The value is shared but the refusal is not. The order intakes (admin create and preview, `POST /api/v1/external/orders`) and the quick-order build keep refusing more than 200 items with `422 VALIDATION_FAILED`, `details: { code: 'too_many_items', maximum: 200 }`, and the basket's own cap stays `422 CART_LINE_CAP_EXCEEDED`.
+
+  `@endora-commerce/admin-kit`: `parsePositiveInt` returns `null` past `LINE_QUANTITY_MAX`, so the admin order and quote request create screens mark such a line invalid before sending it. `@endora-commerce/mod-quick-order`: an imported row past the bound, and every row of a duplicate whose sum passes it, is rejected as `quantity_invalid` instead of being recognised into a build that would be refused. `@endora-commerce/mod-quote-requests`: the Modify tab's quantity input carries the bound as its `max`.
+
+### Patch Changes
+
+- ed57923: Published tarballs no longer carry source maps (issue #107). Every package publishes `dist` and
+  not `src`, so each `.js.map` and `.d.ts.map` pointed at source files no consumer had; they were
+  about a third of a tarball's unpacked size. Each package's `files` list now ends with
+  `"!dist/**/*.map"`: `@endora-commerce/mod-quick-order` packs 69 files instead of 131 (243.6 kB
+  unpacked instead of 359.9 kB), and `@endora-commerce/test-kit` packs 25 instead of 47. The
+  compiled JavaScript, the type declarations and every other shipped file are unchanged, and so is
+  every export. A stack trace from an installed package now names the compiled `dist` file rather
+  than a source path that does not exist in the install.
+- cffa0bf: A manifest action can declare the admin API route its screen opens on (issue #1088). `ModuleActionSchema` (`@endora-commerce/contracts`) gains an optional `entryApiRoute`, a path under `/api/v1/admin/` written as the route registers it; nothing reads it at runtime and existing manifests are unchanged. `check:action-route-permissions` (`@endora-commerce/cli/rules/action-route-permissions.js`) compares `requiredPermission` against that route alone, at a new `declared` resolution level, instead of reconstructing an entry route from `targetRoute`; a declared route that no registration answers is reported `unresolvable` rather than replaced by the reconstruction. Declare it only where the reconstruction picks the wrong route: a screen served by an API its admin path does not name. `_lifecycle`'s `open-command-outbox` declares `GET /api/v1/admin/command-outbox`, and `import_export`'s two actions declare `GET /api/v1/admin/import-export/entities`, so their three ledger entries in the repository host are gone. The admin-actions module documentation (English and Polish) describes the field.
+- 644739b: Cross-process cache subscribers no longer send `SUBSCRIBE` while their ioredis client is still in its handshake (issue #1096). In the `connect` state ioredis wrote the command straight to the socket; when its reply arrived before the ready check's `INFO`, ioredis refused that `INFO`, re-opened the connection, and a message published during the reconnect was lost. The new `subscribeWhenReady(client, ...channels)` in `@endora-commerce/platform/kernel` (with its structural type `HandshakeAwareSubscriber`) waits out the handshake and then subscribes. It rejects as `subscribe` does, including when the connection ends mid-handshake. The module-registry cache, the sales-channel access cache, the `custom_fields` definition cache and the `price_lists` pricing generation now subscribe through it. The cradle type `PricingGenerationSubscriber` in `price_lists` now extends `HandshakeAwareSubscriber`, so it also requires `status`, `once` and `removeListener`. The composition's ioredis subscriber already has them. Nothing else changes for a caller.
+- 4ecb155: Issue #1269 — `POST /api/v1/admin/command-outbox/:id/retry` answers an id that is not a uuid with `404 NOT_FOUND`, the same answer as for an unknown id, as every other id route does (issue #781's malformed-id contract). It answered `400 VALIDATION_FAILED`.
+
+  - **`@endora-commerce/contracts`**: `CommandOutboxRetryParamsSchema` accepts any string as `id`; it used to refuse a value that is not a uuid.
+  - **`@endora-commerce/platform`**: the retry route checks the id's shape itself and answers `404` before the database is read.
+
+  **On upgrade.** Nothing to migrate. A caller that relied on the `400` for a malformed id gets `404`.
+
+- 1acf873: `admin_users` now creates `admin_users.preferred_language` itself, in the new
+  `Migration20261114T002913AdminUsersPreferredLanguage` (issue #611). Until now only `_i18n`'s
+  `Migration20260507T091405I18nAdminI18nInit` created it, although the column belongs to
+  `admin_users`' `AdminUser` entity. That migration keeps its class name and no longer names
+  `admin_users` in `up()` or `down()`. The new migration uses `add column if not exists` with the
+  same type, so a database that has already applied the old migration does not change.
+  `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS` no longer lists `_i18n` writing `admin_users`.
+- edf46c9: `catalog` now creates `categories.main_image_asset_id`, its `categories_main_image_fk` foreign
+  key to `assets` and `categories_main_image_asset_id_index` itself, in the new
+  `Migration20261114T000706CatalogCategoryMainImage` (issue #611). Until now only
+  `assets_library`'s `Migration20260505T102206AssetsLibraryInit` created them, although the column
+  belongs to `catalog`'s `Category` entity. That migration keeps its class name and no longer
+  names `categories` in `up()` or `down()`. The new migration uses `if not exists` and a
+  `pg_constraint` check, so a database that has already applied the old migration does not change.
+  Its `down()` is empty: the `categories` rows outlive `catalog`, so a hard uninstall keeps their
+  main images. `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS` no longer lists `assets_library` writing
+  `categories`.
+- ef656f9: `languages` now creates `languages.native_label`, `is_rtl`, `fallback_code` and the
+  `languages_fallback_fk` self-reference itself, in the new
+  `Migration20261114T003519LanguagesDictionaryColumns` (issue #611). Until now only
+  `dictionaries`' `Migration20260506T112634DictionariesDictionaryInit` created them, although they
+  belong to `languages`' `Language` entity. That migration keeps its class name and no longer alters
+  `languages` in `up()` or `down()`. The new migration uses `if not exists` and a `pg_constraint`
+  check with the same types, defaults and constraint name, so a database that has already applied
+  the old migration does not change. `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS` no longer lists
+  `dictionaries` writing `languages`. The `currencies` columns the same `dictionaries` migration adds
+  stay where they are: `currencies` does not create its own table yet.
+- 71ec1f8: `payments` now creates `payments.provider_details`, `failure_reason` and `attempt_no` itself, in
+  the new `Migration20261114T001851PaymentsProcessColumns` (issue #611). Until now only
+  `payment_methods`' `Migration20260611T140353PaymentMethodsAdapter` created them, although they
+  belong to `payments`' `Payment` entity. That migration keeps its class name and no longer names
+  `payments` in `up()` or `down()`. The new migration uses `add column if not exists` with the same
+  types and default, so a database that has already applied the old migration does not change. Its
+  `down()` is empty: the `payments` table is created by the platform and its rows outlive the
+  module. `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS` no longer lists `payment_methods` writing
+  `payments`.
+- de28088: `AuditRedactionPort.redact` now finishes a target with more than 1,000 ids in one call: it looks the target's rows up 1,000 object ids at a time and still writes exactly one `audit.redacted` row per call (issue #959). Before, a subject with more than 1,000 addresses, in its personal organisation or in the retired personal book, was refused on every retention-sweep tick and never anonymised. `AUDIT_REDACTION_MAX_IDS_PER_TARGET` (`@endora-commerce/platform/kernel`) is now 10,000, a sanity limit rather than a batch size; a target above it is still refused. No other signature changes.
+- 9aff446: Issue #997 — an audit entry written through `CommandBus.run` now carries the remote IP address, user agent and request id of the request in flight, the same three fields a direct `auditLogService.record` call takes from the request (`request.ip`, the `user-agent` header, `request.id`). Before, the composed bus had no request-metadata resolver, so every bus-written entry had all three `null`, and a write moved onto the bus (Principle XIII) silently lost its IP.
+
+  - `CommandBus` reads the metadata from the ambient platform scope by default; the request-scope hook fills it, and a worker, CLI, boot, interval or system scope leaves it empty. A scope opened inside a request answers for itself, so a worker scope never inherits a request's values, and concurrent requests never see each other's. `CommandBusOptions.getRequestMeta` still overrides the default.
+  - The IP is `request.ip`, so it follows the server's `trustedProxy` setting exactly as the direct path does: the socket peer unless a deployment names the proxy hop it trusts.
+
+  **Behaviour change on upgrade.** Audit rows written by Commands during an HTTP request gain `ip_address`, `user_agent` and `request_id`. Rows written before the upgrade stay as they are, and rows written outside a request still carry none. Nothing in the schema changes.
+
+- 65cdd0e: **Behaviour change for API clients: the catalogue now reads `Accept-Language` as a q-weighted list matched against the sales channel's languages** (issue #397). The public catalogue (`/api/v1/catalog/*`) and the external catalogue (`/api/v1/external/catalog/*`) used to take the header's first entry verbatim, `;q=` parameter included. They now take the tags in descending `q`, match each against the channel's languages (exactly, then by base language, so `pl` reaches a `pl-PL` channel language), use the first tag the channel serves, and fall back to the channel's default language when it serves none. So `Accept-Language: en;q=0.1, pl-PL;q=0.9` is answered in Polish (it was English), `pl` on a `pl-PL` channel hits the `pl-PL` values and overrides directly, and a language the channel does not offer (one that is still stored on a category name, an attribute label or an asset alt text, for example) is no longer served: the response uses the channel default. A client that wants a language must ask for one the channel offers. A request with no `Accept-Language` header behaves as before.
+
+  New in `@endora-commerce/contracts`: `parseAcceptLanguage(header)`, which returns the header's tags heaviest `q` first, bounded to 512 characters and 10 tags. It moved here from the platform's internal `kernel/i18n/request-language.ts`, which now imports it. Also new: `requestScopeLanguage(channel, header)`, the header form of `scopeLanguageOf`. Prefer it to `scopeLanguageOf(channel, firstLanguageTag(header))`.
+
+- Updated dependencies [ee0698d]
+- Updated dependencies [9c8efbe]
+- Updated dependencies [3de70b4]
+- Updated dependencies [2ee4923]
+- Updated dependencies [e9df6b5]
+- Updated dependencies [3254098]
+- Updated dependencies [7616ef1]
+- Updated dependencies [ed57923]
+- Updated dependencies [cffa0bf]
+- Updated dependencies [c58acd1]
+- Updated dependencies [fc91398]
+- Updated dependencies [feaa40b]
+- Updated dependencies [d2f179f]
+- Updated dependencies [d16b343]
+- Updated dependencies [34b3387]
+- Updated dependencies [e283396]
+- Updated dependencies [4ecb155]
+- Updated dependencies [ff7bd10]
+- Updated dependencies [761d9c4]
+- Updated dependencies [8e7f794]
+- Updated dependencies [8e7f794]
+- Updated dependencies [f39d37f]
+- Updated dependencies [3f95d1c]
+- Updated dependencies [695636f]
+- Updated dependencies [27834f3]
+- Updated dependencies [190986e]
+- Updated dependencies [d14a4fd]
+- Updated dependencies [86a92af]
+- Updated dependencies [ee2a111]
+- Updated dependencies [c7ec2fa]
+- Updated dependencies [bfa1ac4]
+- Updated dependencies [aaa50ff]
+- Updated dependencies [6e528ad]
+- Updated dependencies [eedda68]
+- Updated dependencies [73e8e8c]
+- Updated dependencies [bf257b8]
+- Updated dependencies [e435bad]
+- Updated dependencies [5c148de]
+- Updated dependencies [036865c]
+- Updated dependencies [37532da]
+- Updated dependencies [bfdbeaf]
+- Updated dependencies [65f7abc]
+- Updated dependencies [a998fee]
+- Updated dependencies [20cda0c]
+- Updated dependencies [48b2505]
+- Updated dependencies [c24bd3c]
+- Updated dependencies [6b664cd]
+- Updated dependencies [cd05402]
+- Updated dependencies [91272e6]
+- Updated dependencies [eb4dbc6]
+- Updated dependencies [e2669cd]
+- Updated dependencies [aec841a]
+- Updated dependencies [da2b459]
+- Updated dependencies [77904b3]
+- Updated dependencies [4ab926c]
+- Updated dependencies [a3b1da5]
+- Updated dependencies [28fc1c7]
+- Updated dependencies [2b12d58]
+- Updated dependencies [9110863]
+- Updated dependencies [2905024]
+- Updated dependencies [ae1cedf]
+- Updated dependencies [6f0debc]
+- Updated dependencies [d6e7a55]
+- Updated dependencies [62d3e2d]
+- Updated dependencies [0b2f558]
+- Updated dependencies [dc9bbea]
+- Updated dependencies [7a3673f]
+- Updated dependencies [1c3366d]
+- Updated dependencies [ea965bb]
+- Updated dependencies [fc08f90]
+- Updated dependencies [d34fe02]
+- Updated dependencies [59b5246]
+- Updated dependencies [c55dcf5]
+- Updated dependencies [3e7b0b6]
+- Updated dependencies [d68aa70]
+- Updated dependencies [0b991d6]
+- Updated dependencies [9af7a64]
+- Updated dependencies [ecbebe2]
+- Updated dependencies [e61a12b]
+- Updated dependencies [d362c3c]
+- Updated dependencies [ef9630f]
+- Updated dependencies [b7a9c8e]
+- Updated dependencies [75f89d2]
+- Updated dependencies [ca66684]
+- Updated dependencies [b6fd6df]
+- Updated dependencies [6658f0f]
+- Updated dependencies [877477b]
+- Updated dependencies [767d5de]
+- Updated dependencies [d0c5dc8]
+- Updated dependencies [ac094f5]
+- Updated dependencies [61a6edf]
+- Updated dependencies [dd869ee]
+- Updated dependencies [ff6b599]
+- Updated dependencies [ac65359]
+- Updated dependencies [49b43de]
+- Updated dependencies [5f8eede]
+- Updated dependencies [44529a4]
+- Updated dependencies [af88938]
+- Updated dependencies [42a9a4b]
+- Updated dependencies [8ae3f58]
+- Updated dependencies [65cdd0e]
+  - @endora-commerce/contracts@0.111.0
+
+## 0.110.0
+
+### Minor Changes
+
+- 18cce2e: Two Command Bus extensions and an audit column (`specs/170-organization-roles/`).
+
+  - `CommandContext.run(child)` runs a child Command inside the parent's transaction, on its `em` and actor: the child records its own single audit entry (none when it answers `skipAudit`), its event is dispatched once on the parent's commit, and a throwing child rolls back the parent and every sibling. The bus always supplies `run`; it is optional on the type so that a context built by hand without the bus still compiles — a Command that runs children must throw when it is absent, never skip them.
+  - `CommandActor.actorCustomerAccountId` names a customer who acted for themselves; it stays `null` for an operator, a system or API-key actor and under impersonation, which keeps `actorAdminUserId` + `impersonatedCustomerAccountId`. `actorFromContext` fills it, `RecordAuditInput.actorCustomerAccountId` carries it through `AuditPort.recordWithin` and `recordAuditFromContext`, and `AuditLogEntry.actorCustomerAccountId` stores it. Optional on `CommandActor` for the same reason as `run`.
+  - Core migration `Migration20261103T162518CoreAuditActorCustomerAccount` adds the nullable `audit_log_entries.actor_customer_account_id` column. No backfill.
+  - The platform's `customerContextResolver`, `cartActorResolver` and `customerActorResolver` pass the actor's `organizationRoleId` through, and the error envelope answers the organization-permission guard's `CustomerSessionRequiredError` as `401 UNAUTHORIZED`.
+
+- 34485ae: `OrganizationReadPort` (`@endora-commerce/platform/kernel`) loses `loadCartApprovalPolicy(organizationId)`, which nothing called; the per-organization cart-approval policy it read is replaced by the `carts.order_without_approval` organization permission (`specs/170-organization-roles/`, OR-3, WP-03). The port is `{ loadEffectiveOrganization, assertCanTransact }`.
+- b59e5d5: Issue #349 — `POST /api/v1/admin/modules/mfa/activation` also refuses switching `mfa` off while any admin role requires two-step verification. `MFA_DEACTIVATION_BLOCKED` keeps its code and its sentence when only `mfa.admin.totp_enforced` requires it; `details` gains `roleCodes: string[]`, and when roles require it `details.roles` (the codes as text) and `details.code` (`role_requirement` or `setting_and_role_requirement`) pick and fill a sentence naming them.
+- 8ad737c: `GET /api/v1/admin/modules/:id/deactivation-impact` answers `404 MODULE_NOT_FOUND` for a module id neither the registry nor a manifest knows, as the activation write does. It answered `500` before: the id reached the response schema, whose module-id pattern refused it (issue #793).
+- e46d233: New kernel port `AuditRedactionPort` (exported from `@endora-commerce/platform/kernel` with `AuditRedactionInput`, `AuditRedactionTarget`, `AuditRedactionResult`, `AUDIT_REDACTED_ACTION` and `AUDIT_REDACTION_MAX_IDS_PER_TARGET`), whose platform-owned container name is `auditRedactionService`, beside `auditLogService` (`composeApp` registers it together with its first caller, the customers retention sweep). `redact({ reason: 'anonymization', subject, targets, subjectActorAccountId })` erases an anonymised subject's audit history in place: every key of `stateBefore` / `stateAfter` is kept, UUID ids, ISO timestamps, booleans, `null` and short codes under code keys (plus the caller's `keepKeys`) are kept, every custom-field value and every other value becomes `"[erased]"`, and the IP address and user agent are erased on the rows the subject wrote for itself. It works in chunks of 500 rows with one `UPDATE` each, skips rows already erased, catches rows written during the run, and records one `audit.redacted` row per subject. It refuses a call with no target, an empty target, a non-UUID id or more than 1,000 ids in one target. `AuditPort` is unchanged. The implementation, `AuditRedactionService(emFactory, auditLog)`, is on the host-internal `./composition` subpath beside `AuditLogService`.
+
+### Patch Changes
+
+- b2db8c3: English module names and admin sidebar labels are now sentence case, like the rest of the UI. The manifest `name` changes for 22 modules and for the platform's `_lifecycle` module ("Quote Requests" becomes "Quote requests", "API Keys" becomes "API keys", "Module Lifecycle" becomes "Module lifecycle"). The English `module.name` for Quick order, Quote requests and Shopping lists changes the same way. That string heads their permission groups on the organization role form and appears on the modules screen. The admin sidebar labels in blog ("Blog posts", "Blog categories", "Blog tags"), cms ("CMS pages", "CMS blocks", "CMS templates", "CMS hooks"), custom_fields ("Custom fields"), import_export ("Import / export"), newsletter ("Tags & fields") and transactional_emails ("Transactional emails", "Email blocks", "Email templates") change the same way. Product names (Google Analytics, Google Tag Manager, LinkedIn Ads, Meta Ads) keep their capitals. Polish strings do not change. If your code compares a manifest `name` against the old title-case string, update the comparison. Better, compare the module `id`.
+- d69e765: A path parameter that is not a UUID is answered exactly as a well-formed id that names nothing, on every customer- and admin-facing id route, mutations included, instead of `500` (issue #781). The shape is checked with `isUuidShape` from `@endora-commerce/contracts` before the database is asked, so a malformed id gets the route's own answer for an unknown record: its own not-found code (`404`), or the empty list or `204` the route gives an unknown id. Examples: `POST /api/v1/orders/:id/cancel` answers `404 ORDER_NOT_FOUND`; the returns comment, delivery-method and cancel routes and `POST /api/v1/organization/carts/:id/approve` and `/reject` answer `404 NOT_FOUND`.
+
+  Routes whose params schema demanded a UUID answered a malformed id `400 VALIDATION_FAILED`; they now answer `404` like an unknown id (owner ruling of 2026-11-05): `/api/v1/organizations/mine/roles/:id`, `/api/v1/admin/organizations/:id/roles[/:roleId]` and `…/permission-catalogue`, `/api/v1/organizations/mine/members/:id[/role]`, every `/api/v1/admin/product-feeds/:id…`, `/api/v1/admin/feed-templates/:id` and `/api/v1/admin/feed-taxonomies/revisions/:taxonomyId…` route, `/api/v1/admin/document-templates/:id…`, `/api/v1/admin/quote-requests/:id/document-templates`, `…/document-template` and `…/pdf`, the blog `url-redirects/:redirectId` and `addresses/:id` deletes, `PATCH /api/v1/admin/cms/hooks/:id/attachments/:blockId`, and `GET`, `PATCH` and `DELETE /api/v1/admin/import-export/profiles/:id` (`404 IMPORT_PROFILE_NOT_FOUND`). A client that told a malformed id from an unknown one by the `400` can no longer do so.
+
+  Every private copy of the UUID pattern is replaced by `isUuidShape`, `UUID_SHAPE_PATTERN` or, where a filter has always asked for RFC 9562 version and variant bits (the CRM board filters), `uuidSchema`; what each check accepts is unchanged, except that the invoice-ledger delivery retry now accepts any uuid-shaped id and answers an unknown one `404` from the lookup.
+
+- d46d414: A `module:*` command's `--json` answer is the only thing on its stdout again (issue #819). The platform's own log lines — the ORM bootstrap's tenancy-chain notice among them, emitted once any installed module has a transitive chain ending at a customer-scoped entity — reached `platformLogger()`'s stdout fallback in a process that builds no server, and landed in front of the JSON document.
+
+  `runInstanceOperatorCommand` now sends them to the command's `err` channel, one JSON line each (`{"level":…,"msg":…,…fields}`), for the run's duration. An application that builds its own `module:*` entry points calls the new `attachOperatorDiagnostics(err)` from `@endora-commerce/platform/lifecycle` before opening anything; it returns the detach.
+
+- 73e2eec: A module's install or uninstall hook that logs no longer breaks `module:install --json` (issue #825). The orchestrator's default lifecycle logger — the one every hook is handed on the `module:*` path — wrote with `console.log`, so a hook's `log.info(...)` landed on stdout in front of the JSON document.
+
+  That logger now writes through the platform's attached log destination when one is attached, and falls back to the console only when none is. Under a `module:*` command that destination is `attachOperatorDiagnostics(err)` (issue #819), so a hook's line arrives on the command's error channel as one JSON line, beside the platform's own; in a built server it is the server's logger.
+
+- 58a1632: `composeApp` registers `auditRedactionService`, the platform-owned `AuditRedactionPort`, beside `auditLogService`, now that its first caller, the customers retention sweep, reads it (issue #844).
+- 6d1d284: A process start now writes one `tenant.escape_hatch` audit row instead of one row per boot step (issue #120). Every server, worker and composing CLI command used to write about 25 rows before it did any work. Each boot step and module boot hook that entered a system scope (`boot: load module presence`, `boot: inventory`, …) had a row of its own. `composeApp` now brackets its boot through two new methods on the escape-hatch audit writer, `beginBoot()` and `endBoot()`. Every record inside the bracket whose reason starts with `boot: ` is folded into one row: scope `system`, entry point `boot`, reason `boot: process start`. The row's `state_after.breakdown` holds one `{ module, reason, occurrences }` entry per folded reason, and `state_after.occurrences` is their sum, so no entry goes uncounted. The following are recorded exactly as before: a CLI command's own `cli: …` entry, any record inside the bracket under another reason, and any `boot: …` record outside the bracket. The stderr line is still written for every entry. No migration is needed.
+
+  Upgrade note: an audit query that looked for a single boot step by its reason, such as `state_after->>'reason' = 'boot: load module presence'`, now finds that step inside the `breakdown` of the `boot: process start` row.
+
+- 99c075e: A setting that becomes `secret` no longer keeps its stored plaintext (issue #700). When `ManifestReconciler` applies the sanctioned `string` → `secret` upgrade, it now encrypts every non-empty value of that code, `settings.global_value` and each `setting_values` row, in the same flush as the type change, then drops the code's cache entries. `ManifestReconciler` takes an optional second argument, `{ secretEncryptionKey?, cache?, warn? }`; without a key the upgrade still applies, the values are left as they are, and a warning names the code. `composeApp` passes the key and the settings cache, and so does the module install path. `SettingsService.get` / `getMany` never cache a secret as plaintext: a legacy plain-string secret is cached as its envelope when a key is configured, and not cached at all otherwise. A new boot step, `backfillPlaintextSecrets` on `@endora-commerce/platform/composition`, runs after the settings reconcile and encrypts any non-envelope value of every `secret` setting. It is idempotent, so a value already in an envelope is never re-encrypted.
+
+  Upgrade note: existing plaintext secrets, including the `assets.s3.secret_access_key` and `assets.gcs.service_account_json` values stored before #333 made them `secret`, are encrypted at the first boot once `SETTINGS_SECRET_ENCRYPTION_KEY` is set. That boot logs one info line, `[settings] encrypted the stored plaintext of N secret setting(s): <codes>`, which names every code it encrypted and none of the values. Until the key is set, or while it is malformed, every boot logs one warning per code still holding plaintext, says whether the key is absent or malformed, and leaves the values unchanged.
+
+  Rotating credentials: database backups and Redis snapshots taken before that first boot with a key still hold those values in plaintext. If such backups or snapshots are kept under weaker access control than the credentials themselves, or cannot be purged, rotate every credential the info line names, not only the S3/GCS ones. Then save the new values again in the admin; they are written encrypted.
+
+- Updated dependencies [18cce2e]
+- Updated dependencies [9cfb28b]
+- Updated dependencies [a206da9]
+- Updated dependencies [34485ae]
+- Updated dependencies [0f1717c]
+- Updated dependencies [86e8761]
+- Updated dependencies [9bfb0b8]
+- Updated dependencies [ed5cf6a]
+- Updated dependencies [2da23d2]
+- Updated dependencies [2da23d2]
+- Updated dependencies [9d9c8df]
+- Updated dependencies [9d9c8df]
+- Updated dependencies [9d9c8df]
+- Updated dependencies [9d9c8df]
+- Updated dependencies [5303aab]
+- Updated dependencies [16f85f4]
+- Updated dependencies [270aa2b]
+- Updated dependencies [3f020ba]
+- Updated dependencies [b59e5d5]
+- Updated dependencies [bf1cc2d]
+- Updated dependencies [ff60e93]
+- Updated dependencies [6f19230]
+- Updated dependencies [77b8c37]
+- Updated dependencies [65104b8]
+- Updated dependencies [7acaa33]
+- Updated dependencies [7019c71]
+- Updated dependencies [4eee98b]
+- Updated dependencies [14ac256]
+- Updated dependencies [248bf1b]
+- Updated dependencies [4cf529d]
+- Updated dependencies [5e4dd48]
+- Updated dependencies [75b053f]
+- Updated dependencies [54fc8f1]
+- Updated dependencies [dac5795]
+- Updated dependencies [5bbb389]
+- Updated dependencies [d69e765]
+- Updated dependencies [dbc1cef]
+- Updated dependencies [a6bc891]
+- Updated dependencies [a9398c8]
+- Updated dependencies [0b56038]
+- Updated dependencies [717e4c6]
+- Updated dependencies [cea1470]
+- Updated dependencies [29d7e90]
+- Updated dependencies [57145f7]
+- Updated dependencies [58a1632]
+- Updated dependencies [e46d233]
+- Updated dependencies [14fe4fb]
+- Updated dependencies [76d89ab]
+- Updated dependencies [6bd2ab7]
+- Updated dependencies [a3502c0]
+- Updated dependencies [7a73cc8]
+- Updated dependencies [5ff8302]
+- Updated dependencies [c34b405]
+- Updated dependencies [5af8c25]
+- Updated dependencies [48f055e]
+- Updated dependencies [bf50b85]
+- Updated dependencies [2c6fba0]
+- Updated dependencies [0801f69]
+- Updated dependencies [d1c0d13]
+- Updated dependencies [32b4d0c]
+- Updated dependencies [3355e60]
+- Updated dependencies [7ce9b8a]
+  - @endora-commerce/contracts@0.110.0
+
+## 0.109.0
+
+### Minor Changes
+
+- 3ccf23b: A CMS save or publish answers once the storefront has dropped its cached copy, so the next storefront request shows the new content.
+
+  - `@endora-commerce/platform`: `StorefrontRevalidator` logs a call the storefront refuses (`{ status, tags }`; a 401 means `REVALIDATE_SECRET` differs between the backend and the storefront) and gives up after `timeoutMs` (new option, default 3000 ms). Both used to pass silently.
+  - `@endora-commerce/mod-cms`: `CmsContentInvalidator` awaits its `publish` callback, which may now return a promise (`CmsModuleOptions.publishContentChange: (change) => void | Promise<void>`). The module dispatches `cms.content_changed.v1` in an EventBus scope and its storefront-revalidation subscriber returns the revalidation, so a page, block, template or hook write waits for it (bounded by the revalidator's timeout, never failing the write).
+
+- 4cb0a7d: Product data scopes — checkpoint C/E/Q review fixes.
+
+  - **Platform:** new `withSystemScopeActingFor(adminUserId, reason, fn)` in `@endora-commerce/platform/tenancy` — a worker's system scope acting for the admin who queued the work, so its Commands are audited with that admin.
+  - **Catalog — audit:** a queued bulk Archive / Restore and a queued bulk scoped-status edit audit each product with the admin who requested the operation (it was a null actor). The API-key upsert `PUT /api/v1/catalog/products/by-sku/:sku` of an existing product is now the audited `product.update` Command, its entry naming the key (`apiKeyId` in the after-state); it is still never checked by the completeness gate.
+  - **Catalog — Archive / Restore** lock the product row, so a concurrent single and bulk Archive transition the product once: one audit entry, one `product.archived.v1`.
+  - **Catalog:** a composition that cannot build the completeness gate logs one warning instead of running unchecked silently.
+  - **SEO:** the cached sitemaps are marked stale on a change of the global status, archive, visibility or organization list, and on `product.archived.v1`, as they already were on the scoped values and URL keys.
+  - **Behaviour change for API clients (contracts, SEO):** an override's `ogImageUrl` must be an `http(s)` URL or a path starting with a single `/` (`ogImageUrlSchema`); `javascript:`, `data:` and other schemes are refused with `400 VALIDATION_FAILED`. The read shape accepts any stored string.
+  - **Contracts:** `effectiveOrderRules` and `effectiveKeys` are documented as applying no availability — a buyer-facing caller filters with `filterAvailable` first.
+
+- f148418: The storefront probes that take a bare product id follow product data scopes per sales channel and language.
+
+  - **Behaviour change for API clients — price and stock probes:** `GET /api/v1/storefront/products/:id/resolved-price`, `GET /api/v1/storefront/pricing/display-mode/:productId`, `GET /api/v1/storefront/inventory/stock/:id` and both notify-when-available routes (`POST /api/v1/storefront/inventory/notify-when-available`, `POST /api/v1/catalog/products/:id/notify-when-available`) answer only about a product available at the request's channel and language to the caller now. A product that is switched off there, outside its publication window, sold on another channel or outside the channel's audience rule gets each route's existing `404`, the same body an id nobody sells gets; a notify-when-available request for such a product can no longer reach `409 PRODUCT_UNMANAGED_STOCK` or `422 PRODUCT_IN_STOCK`.
+  - **Composition:** `price_lists`' plugin options and `inventory`'s plugin options take `catalogAvailability` (`catalogProductAvailabilityPort`), required; `AvailabilityNotificationService` takes it in place of the sales-channel membership port, and `SubscribeInput` gains `languageTag`.
+  - **Caching:** `markPersonalisedPricing` now marks every response for an authenticated caller `private, no-store`, not only one naming an organisation; `GET /api/v1/catalog/filters` and `GET /api/v1/catalog/categories` call it, since their counts and tree follow the caller's audience. Anonymous responses stay unstamped.
+  - **Product page:** an archived product answers `410` only where it would be available with the archive taken away; otherwise (switched off in that channel or language, outside its window) it answers the absent product's `404`.
+  - **Buyer seams name their channel:** `CreateForCustomerOptions.salesChannelId` (and the draft-edit and resubmit options) carry the channel the buyer's route resolved; quick order's pasted-SKU lookup takes it too; the basket asks availability at its own channel. The audience-only answer remains only for callers outside a request.
+  - **Helpers:** `@endora-commerce/contracts` exports `toScopeChannel`, `scopeLanguageOf` and `firstLanguageTag`. `BundleService.validateConfiguration` requires its availability filter.
+
+- 3ea1249: `StorefrontRevalidator.revalidate` is bounded and no longer silent about a refusal. Each call carries `AbortSignal.timeout(5000)`, and a non-2xx answer from the storefront's `/api/revalidate` — a `401` from a `REVALIDATE_SECRET` the two sides disagree on, a `400`, a `5xx` — is logged at warn level with its status and the number of tags (never the secret), as a transport failure already was. It still resolves either way: a revalidation never fails the write that asked for it. Before, a wrong secret left every tagged storefront entry stale with nothing in the log.
+- 61fc321: The storefront language is part of the URL path (`/pl/p/wiertarka`, `/en/p/drill`, issue #396).
+
+  **Upgrade note for operators: existing sales channels keep their addresses.** The migration
+  `Migration20261029T152922CoreSalesChannelsPrefixDefaultLanguage` adds the per-channel setting
+  _Prefix the default language in URLs_ and switches it **off** on every channel that exists when it
+  runs, so default-language URLs stay unprefixed; channels created later start **on**. To adopt
+  prefixes for the default language too, switch _Prefix the default language in URLs_ on in
+  _Sales channels_ → the channel. Other languages are prefixed either way: a former
+  `/p/<key>?lang=<L>` link answers a permanent redirect to `/<prefix>/p/<key>`. A CMS page whose slug
+  starts with a channel language prefix can no longer be saved.
+
+  `@endora-commerce/contracts`:
+
+  - New: `channelUrlLanguages`, `channelUrlLanguageAliases`, `storefrontPagePath`,
+    `storefrontPagePathFor`, `storefrontDefaultPath`, `channelUrlLanguageSchema`,
+    `channelUrlLanguageAliasSchema`, `URL_LANGUAGE_PREFIX_PATTERN`, types `ChannelUrlFacts`,
+    `ChannelUrlLanguage`, `ChannelUrlLanguageAlias`; `productDefaultPath(key)`.
+  - **`productPath` takes the channel's URL facts and never appends `?lang=`:**
+    `productPath({ key, languageCode, channelDefaultLanguage })` (`/p/drill?lang=en-US`) becomes
+    `productPath({ key, languageCode, channel })` (`/en/p/drill`), where `channel` is any
+    `{ languages, defaultLanguage, prefixDefaultLanguage }` — the cached channel satisfies it.
+  - `productKeyResolutionSchema`'s `redirect` requires `permanent` (`false` for a key of another
+    channel language, answered 307); `productPagePathsSchema` requires `xDefault`.
+  - Sales channel shapes carry `prefixDefaultLanguage` (create defaults to `true`); the public
+    channel read answers `prefixDefaultLanguage`, `urlLanguages` and `urlLanguageAliases`.
+  - `cmsPageUrl` (163 R24) takes the channel's URL facts and composes the prefixed path:
+    `cmsPageUrl({ path, languageCode, channelDefaultLanguage })` (`/about-us?lang=en-US`) becomes
+    `cmsPageUrl({ path, languageCode, channel })` (`/en/about-us`). The resolved CMS page's `url` and
+    `alternates`, and the storefront page index, therefore carry each language's own slug under its
+    prefix.
+  - `CmsPageRecord` gains optional `languages` and `translations` (the `seo` sitemap lists each
+    language at its own slug); `cmsPageSummarySchema` gains an optional
+    `shadowedByLanguagePrefix` (any of the page's slugs, per-language ones included).
+
+  Emitters (catalog, seo sitemap, product feeds, organizations, customers, newsletter, comparisons,
+  mfa, invoices) compose prefixed storefront URLs; the product feed `link` uses the product's key in
+  the feed language; the invoice e-mail links the storefront order page; the admin password reset
+  links `/password-reset/confirm`. `cms-components` localizes block links through the render
+  context's `localizePath`.
+
+- f261ed3: The sales channel's `isPublic` flag is retired in favour of the pricing display-mode chain
+  (issue #492; closes #467). The flag was documented as anonymous-price visibility, but every read of
+  it withheld prices from **everyone** on the channel, signed-in buyers included, beside a chain that
+  already says "prices after sign-in" per channel: `pricing.unauthenticated_display_mode = none`.
+
+  **Behaviour change.** Signed-in buyers on a channel that had `isPublic = false` now see prices
+  according to the display-mode chain (their organization's override, else the channel's
+  `pricing.default_display_mode`), where they used to see none — on the catalogue listing, the product
+  page, product links, search, comparisons, and the price sort and range, which are no longer refused
+  to them. Anonymous visitors on such a channel still see no prices: the migration below carries that
+  half of the flag over. A channel that had `isPublic = false` **and** its own value for
+  `pricing.unauthenticated_display_mode` keeps that value, so its anonymous visitors now see prices if
+  that value is a priced mode. A new channel, the boot-time default channel included, no longer starts
+  with prices hidden from everyone; it follows the chain like any other.
+
+  The display-mode chain itself is unchanged (owner ruling of 2026-10-28): a product or category
+  override takes precedence over the channel's `pricing.unauthenticated_display_mode`, also for
+  anonymous visitors, so a product overridden to `gross_only` shows its price to guests on a channel
+  whose guest mode is `none`. An organization override still applies to signed-in buyers only.
+
+  - **`@endora-commerce/platform`.** New migration `Migration20261028T173317CoreSalesChannelsRetireIsPublic`
+    (core): every channel with `is_public = false` and no value of its own for
+    `pricing.unauthenticated_display_mode` gets `"none"` as its per-channel value, then
+    `sales_channels.is_public` is dropped. It refuses — rather than migrating into showing prices — a
+    database that has a non-public channel but no registered `pricing.unauthenticated_display_mode`
+    setting; start the platform once on the previous release, so the settings reconciler registers
+    it, and migrate again. Because the column is dropped, stop processes running the previous release
+    before migrating. `SalesChannel.isPublic` and `CachedChannel.isPublic` are removed;
+    `SALES_CHANNELS_CACHE_KEY_PREFIX` moves from `sales-channels:v3:` to `sales-channels:v4:`, so no
+    process reads an entry cached in the other shape. The default-channel reconciler no longer sets
+    the flag.
+  - **`@endora-commerce/contracts`.** `ResolvedSearchChannel.isPublic` is removed — drop it from the
+    context you hand `SearchQueryPort`. No public HTTP shape carried the flag, so no response changes
+    shape. The `SALES_CHANNEL_AUDIT_ACTIONS` documentation now says who writes each row: the identity
+    Commands (with `stateBefore` / `stateAfter` snapshots) since #484.
+  - **`@endora-commerce/mod-catalog`.** `CatalogResolvedChannel.isPublic` and the `isPublic` field of
+    `ProductLinkService`'s storefront context are removed. The catalogue no longer skips pricing on
+    a channel: prices follow the viewer's display mode (a viewer whose mode is `none` gets the
+    withheld answer, `resolvedPrice.displayMode: 'none'`, where the channel used to answer
+    `resolvedPrice: null`). The price controls are refused only where the page's display mode is
+    `none`; the reason "This sales channel does not publish prices…" is gone.
+  - **`@endora-commerce/mod-search`.** The service's `ResolvedSearchChannel.isPublic` is removed, and
+    hits are always resolved for the viewer.
+  - **`@endora-commerce/mod-comparisons`.** A comparison is priced for the viewer on every channel.
+  - **`@endora-commerce/mod-sales-channels`.** The channel form's _Open to anonymous visitors_ hint
+    gains a second line pointing to the guest display mode, with a link to _Pricing settings_
+    (`identity.anonymousAccess.pricesHint`, `identity.anonymousAccess.pricesLink`, English and
+    Polish). New channels are no longer written with the flag.
+  - **`@endora-commerce/mod-price-lists`, `@endora-commerce/mod-i18n`.** _Pricing settings_ states,
+    under the two default modes, that a channel's own value wins over them and that a product or
+    category override takes precedence over both, for anonymous visitors too
+    (`priceLists.displayModes.settings.precedenceHint`).
+  - **`@endora-commerce/demo-composition`.** The `pl_b2b_vip` channel is created without the flag and
+    a new step, _the VIP channel hides prices until sign-in_, sets its
+    `pricing.unauthenticated_display_mode` to `none`; its signed-in buyers see prices. `pl_retail`
+    publishes prices to everyone, as before.
+  - **`@endora-commerce/mod-settings`, `@endora-commerce/cli`.** Comments only: the cache-clear
+    namespace names the new key prefix, and the channel-resolution rule no longer cites the flag.
+
+- 302e5ce: A price-sorted or price-filtered catalogue cursor no longer reveals anything about a product the
+  viewer may not see (issue #497). Such a cursor was base64 of JSON. A page cut by its scan budget
+  continues from where its scan stopped, which can be a product hidden from the viewer, and under a
+  price sort that position held the product's resolved price and id; a full page ended on its last
+  card, whose price the viewer's display mode may withhold while the price order still ranks it.
+
+  - **`@endora-commerce/mod-catalog`.** Every cursor the price walks issue —
+    `GET /api/v1/catalog/products` and the external catalogue API with `sort=price`, `sort=-price`,
+    or `minPrice` / `maxPrice` under another sort — is sealed: it decodes to nothing and cannot be
+    altered or forged. Paging is unchanged: a budget-cut page is still short or empty with
+    `hasMore: true`, the walk still moves forward, and it still meets every product it shows once.
+    The module now resolves the container value `cursorSeal` (`CatalogCradle.cursorSeal`), and
+    `CatalogQueryService` takes it as a new last constructor argument; a price walk without it
+    throws. The default listing's cursor is unchanged.
+  - **Cursors in flight.** A price-walk cursor of the old, readable format — a storefront link held
+    across the upgrade — no longer continues the walk: it is discarded like any cursor that does not
+    parse, and the listing answers its first page (`200`, not `400`). So does a cursor that was
+    altered, and every price-walk cursor issued before the instance's `SESSION_COOKIE_SECRET` changes.
+  - **`@endora-commerce/platform`.** New `createCursorSeal(secret)` on `./composition`: AES-256-GCM
+    from `node:crypto`, its keys derived with HKDF from the secret, the purpose bound as additional
+    data, the plaintext padded to 128-byte blocks so a token's length does not follow an amount's
+    digits. Deterministic (a synthetic IV, an HMAC of purpose and payload): one position seals to
+    one token, so a storefront's next-page link stays one URL a cache and a crawler can reuse.
+    `composeApp` registers `cursorSeal: createCursorSeal(process.env.SESSION_COOKIE_SECRET)`; no new
+    environment input. The key is derived on first use, so a composition without a session
+    key is not refused, and a seal or an open without one throws.
+  - **`@endora-commerce/test-kit`.** `composeTestServer` registers a `cursorSeal` with a pinned test
+    key; a harness's own `values.cursorSeal` overrides it.
+
+### Patch Changes
+
+- 5d192d3: A storefront added after an `endora install --no-storefront` run is no longer a silent mismatch of `REVALIDATE_SECRET` (#112).
+
+  - `endora install --no-storefront`: the closing text says whether `REVALIDATE_SECRET` in the instance's `.env` holds a value (a plain run generates none, so it is empty), what to set before a storefront is added, and prints the command that adds it — `pnpm exec endora install <dir>-storefront --only storefront --api-url … --storefront-url … --revalidate-secret <the same value>`. The refusal for a storefront that cannot be written from here, and the wizard's parts question, point at the same command instead of `endora new storefront <dir>`.
+  - `StorefrontRevalidator`: a warning identical to one logged in the last minute — same storefront, same status, or a transport failure again — is held and counted, and the next one logged carries `suppressed`, the number held. A 2xx answer clears the record for that storefront. A revalidator constructed without `logger` now reports through the platform logger instead of discarding the warning, so a refusal during a module activation or from the settings cache screen is logged too. The secret is never logged.
+
+- a166cfd: `orderMigrations` (`@endora-commerce/platform/db`) refuses a registry entry whose `cls` is `undefined` or `null` with a `MigrationOrderError` of the new code `'missing-class'`, naming the entry's position and owning module and pointing at `pnpm run build:packages`. It used to die on a `TypeError` reading `.name` of `undefined`, which is what a migration registry hands over when a module package's built `dist` no longer exports a class the registry imports. A consumer switching exhaustively over `MigrationOrderErrorCode` gains one case.
+
+  Every package's `build` script now deletes its own `dist` before compiling (`scripts/clean-package-dist.mjs` in the repository), so the compiled output of a deleted source no longer survives a rebuild. Nothing a package publishes changes shape; only its contents stop carrying files whose sources are gone.
+
+- b0a1e48: The command-palette actions of the administration modules (`admin_feedback`, `admin_roles`, `admin_search`, `admin_users`, `api_keys`, `audit_logs`, `mfa`, `settings`, `webhooks`, the kernel-served `module_lifecycle`) keep only English `keywords` in their manifests. Their Polish search words moved to each module's `i18n/pl.json` under the action's new `keywordsKey`, with an English entry in `i18n/en.json` (issue #573, following #560), and the ones that had been written without diacritics now carry them (`użytkownicy`). A Polish operator finds the same screens by the same words; an English-language admin is no longer offered the Polish ones.
+- 9cb3c8d: `check:platform-surface` gains a signal for issue #84: a name the platform's published barrels export and a workspace package the platform depends on (`@endora-commerce/contracts`) also exports must resolve to that package's own declaration, or it is a finding. `@endora-commerce/cli/rules/platform-surface.js` exports `scanSharedNames`, `checkSharedNames`, `sharedNameRefusal`, `sharedNameRemedyOf` and `dependencyDeclarations`, with the `SharedNameInput`, `SharedNameFinding`, `SharedNameFindingKind`, `SharedNameScan`, `SharedNameResult` and `LedgeredSharedName` types.
+
+  `@endora-commerce/platform`: the lifecycle orchestrator's optional `log` dependency is typed as the contracts' `ModuleLifecycleLogger` instead of an inline copy of the same shape. Structurally identical, so no caller changes.
+
+- Updated dependencies [d2acc82]
+- Updated dependencies [22604fa]
+- Updated dependencies [e64ed74]
+- Updated dependencies [50338a6]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [22604fa]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [9ff8307]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [07f3764]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [ea892d5]
+- Updated dependencies [678fed1]
+- Updated dependencies [dcbd154]
+- Updated dependencies [a76d6ee]
+- Updated dependencies [22604fa]
+- Updated dependencies [9a38360]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [bdef54c]
+- Updated dependencies [1b4f2b7]
+- Updated dependencies [d560d58]
+- Updated dependencies [dd6deb2]
+- Updated dependencies [3f697a3]
+- Updated dependencies [df0a90e]
+- Updated dependencies [3ccf23b]
+- Updated dependencies [3ccf23b]
+- Updated dependencies [3ccf23b]
+- Updated dependencies [3ccf23b]
+- Updated dependencies [3ccf23b]
+- Updated dependencies [3ccf23b]
+- Updated dependencies [3ccf23b]
+- Updated dependencies [774d23e]
+- Updated dependencies [4cb0a7d]
+- Updated dependencies [0e33ca9]
+- Updated dependencies [f148418]
+- Updated dependencies [8ef189b]
+- Updated dependencies [4bc5c7f]
+- Updated dependencies [eba4fd8]
+- Updated dependencies [61fc321]
+- Updated dependencies [9b3e7f0]
+- Updated dependencies [ecdd2f7]
+- Updated dependencies [ecdd2f7]
+- Updated dependencies [b7baf8a]
+- Updated dependencies [56e237d]
+- Updated dependencies [d50b874]
+- Updated dependencies [0a816a0]
+- Updated dependencies [f261ed3]
+- Updated dependencies [c73366c]
+- Updated dependencies [b25d8be]
+- Updated dependencies [5038a3a]
+- Updated dependencies [df95f59]
+- Updated dependencies [1fd4822]
+- Updated dependencies [0f5bcde]
+- Updated dependencies [c72a83e]
+- Updated dependencies [ed85493]
+- Updated dependencies [3174251]
+- Updated dependencies [55864a1]
+- Updated dependencies [11b0eb8]
+- Updated dependencies [b8b6eed]
+- Updated dependencies [2aa2c9b]
+- Updated dependencies [883d192]
+- Updated dependencies [5114576]
+- Updated dependencies [8f7c38e]
+  - @endora-commerce/contracts@0.109.0
+
+## 0.108.0
+
+### Minor Changes
+
+- 4da88fd: **New: `request.responseLanguage()`** on every request of a composition that installs the error envelope (`registerErrorEnvelope`). It answers the language the envelope translates an error sentence into — the admin's stored preference for an admin, otherwise the q-sorted `Accept-Language`, otherwise the channel's default language — so a handler can name things in a refusal in the same language as its sentence. Resolved lazily, once per request, and shared with the envelope; it never throws, answering `LANGUAGE_FALLBACK` when no language resolver was injected or the resolver failed. The declaration rides on `@endora-commerce/platform/http`; no new export. Registering the error envelope twice on one app with a different `resolvePreferredLanguage` now throws at registration; twice with the same resolver shares the first registration's resolution.
+- 8f0fd0e: A typed money amount with more than two decimal places is refused with `400 AMOUNT_PRECISION_EXCEEDED`, never rounded (issue #417, owner ruling of 2026-10-24).
+
+  - `@endora-commerce/contracts`: new `money-input` module — `twoDecimalAmount(schema)` for a number schema, `twoDecimalAmountString(schema)` for a decimal string, `addAmountPrecisionIssue(ctx, path)` for a `superRefine` that decides per field, `hasAtMostTwoDecimals(value)`, `isAmountPrecisionIssue(issue)` and the `AMOUNT_PRECISION_EXCEEDED` constant; new `ERROR_CODES.AMOUNT_PRECISION_EXCEEDED`.
+  - `@endora-commerce/platform`: the error envelope answers `400 AMOUNT_PRECISION_EXCEEDED` when every failed issue of a request is the precision issue, whether the route validated through the type provider or parsed the body itself; a request failing anything else as well stays `VALIDATION_FAILED`, the precision issue listed among its details.
+  - `@endora-commerce/mod-i18n`: declares the code in the platform block, with its sentence in English and Polish.
+
+- a8919dc: A unit price keeps up to four decimal places, unrounded, from the price book to the invoice line; only the line value is rounded (owner ruling of 2026-10-25).
+
+  - `@endora-commerce/contracts`: new `unitPriceHalfUp(value)` (a unit price at its four places, as `numeric(14,4)` stores it), `unitPriceFractionDigits(value)` and `unitPriceDisplayText(value)` (the one display rule: two places when places three and four are zero, otherwise the significant places, up to four), `grossUnitPriceHalfUp(net, rate, unit?)` (a displayed gross unit price: two places for a two-place net, four for a sub-cent one) and `UNIT_PRICE_PLACES`. In `money-input`: `fourDecimalUnitPrice(schema)`, `fourDecimalUnitPriceString(schema)`, `hasAtMostFourDecimals(value)`, `isUnitPricePrecisionIssue(issue)` and the `UNIT_PRICE_PRECISION_EXCEEDED` constant; new `ERROR_CODES.UNIT_PRICE_PRECISION_EXCEEDED`. A quote's `desiredUnitPrice` (`createQuoteRequestLineSchema`) and `agreedUnitPrice` (`adminCreateQuoteRequestLineSchema`, `adminPatchQuoteRequestLineSchema`) now accept four places; a fifth is refused with the new code. Typed money amounts keep `twoDecimalAmount`. A `money` document value (`documentValueSchema`, `DocumentValue`) takes an optional `unitPrice: true`, and `formatDocumentValue` shows such a value with its significant places, up to four, never fewer than the format's `decimals`.
+  - `@endora-commerce/platform`: the error envelope answers `400 UNIT_PRICE_PRECISION_EXCEEDED` when every failed issue of a request is the unit-price precision issue; a request refused for an amount and a unit price at once stays `VALIDATION_FAILED`.
+  - `@endora-commerce/mod-i18n`: declares `UNIT_PRICE_PRECISION_EXCEEDED` in the platform block, with its sentence in English and Polish.
+
+### Patch Changes
+
+- 5bddd11: `productAudienceOf(request)` now carries the signed-in customer's `customerAccountId` on the `ProductAudience` it answers for a customer actor (D-287 P0), so catalogue, search, comparison and product-link pricing can apply the customer's own customer group. Visibility is unchanged: `isProductVisibleTo` does not read it.
+- Updated dependencies [0bd5a2b]
+- Updated dependencies [20af5d5]
+- Updated dependencies [cf7a9c0]
+- Updated dependencies [c8aa175]
+- Updated dependencies [1284428]
+- Updated dependencies [1df7a5e]
+- Updated dependencies [14bcf1d]
+- Updated dependencies [789f917]
+- Updated dependencies [d231c48]
+- Updated dependencies [e47b84b]
+- Updated dependencies [9434cbc]
+- Updated dependencies [87ac085]
+- Updated dependencies [87f673d]
+- Updated dependencies [ad341ed]
+- Updated dependencies [301a69f]
+- Updated dependencies [1377dc8]
+- Updated dependencies [af57b55]
+- Updated dependencies [49d82dd]
+- Updated dependencies [72f9cec]
+- Updated dependencies [6f1e0ec]
+- Updated dependencies [0d0a1c6]
+- Updated dependencies [61a1188]
+- Updated dependencies [56b075d]
+- Updated dependencies [53e88c7]
+- Updated dependencies [eda7da8]
+- Updated dependencies [359ee2b]
+- Updated dependencies [8f0fd0e]
+- Updated dependencies [cc98507]
+- Updated dependencies [ced7b20]
+- Updated dependencies [f3598cd]
+- Updated dependencies [6177c81]
+- Updated dependencies [2effab9]
+- Updated dependencies [c8b20f6]
+- Updated dependencies [29180cd]
+- Updated dependencies [0f09369]
+- Updated dependencies [52884d6]
+- Updated dependencies [0071cd7]
+- Updated dependencies [3e949eb]
+- Updated dependencies [403ccc1]
+- Updated dependencies [2b8bd26]
+- Updated dependencies [8a2fc1b]
+- Updated dependencies [ec14b96]
+- Updated dependencies [a4cd906]
+- Updated dependencies [5bddd11]
+- Updated dependencies [a8919dc]
+  - @endora-commerce/contracts@0.108.0
+
+## 0.107.0
+
+### Minor Changes
+
+- 248a9df: The sales-channel resolver now decides who may use the channel it resolved.
+
+  After a request's channel is resolved — by API-key binding, `X-Sales-Channel`, `?salesChannel=`,
+  the host map or the system-default fallback — an **anonymous** request is answered only on a
+  channel open to anonymous visitors, and a **customer** request (impersonation included) only on a
+  channel assigned to the customer's Organization in `sales_channel_organizations`. Refusals are 403
+  `SALES_CHANNEL_SIGN_IN_REQUIRED` / `SALES_CHANNEL_NOT_PERMITTED` with `details.channelCode`.
+  Administrator and API-key requests and every `/api/v1/admin/*` path are not decided.
+
+  **Module authors: a route a visitor must reach before signing in, or that is called with no
+  storefront channel at all, must declare `config: { salesChannelAccess: 'open' }`.** That covers
+  sign-in, registration and account-recovery routes, e-mail links, feed downloads and — the case
+  easy to miss — **payment-provider and carrier callbacks**: they arrive anonymously with no channel
+  signal, resolve to the system-default channel, and are refused when an operator closes that
+  channel. The option is typed on Fastify's `FastifyContextConfig` through the `./http` barrel; an
+  open route is still resolved (an unknown channel still answers 400) and keeps its own guards.
+
+  New on `./kernel`:
+
+  - `SalesChannelAccessPort` — `decide(actor, channel)`, `permittedChannelIds(organizationId)` and
+    `assertCustomerMayUse(organizationId, channelId)` (throws the 403 refusal), registered by both
+    composition roots as `salesChannelAccessPort` for sign-in paths that must decide before a session
+    exists.
+  - `SalesChannelAccessCacheInvalidation` — the invalidating half of the per-Organization
+    permitted-channel cache (`salesChannelAccessCache`): a per-process LRU (30 s) over Redis, dropped
+    by the membership writer as part of every change of an Organization's channels and announced on
+    `b2b:sales-channel-access:changed`, so every process follows within the LRU window.
+
+  Also:
+
+  - `SalesChannel` gains `anonymousAccess` (column `sales_channels.anonymous_access`, default `true`,
+    core migration `Migration20261018T101912CoreSalesChannelsAnonymousAccess`); the cached channel
+    carries it and the channel cache key moves to `sales-channels:v3:`. The default channel the
+    reconciler creates is open.
+  - `MembershipMutationOptions` gains `em`: the bridge statements run on that `EntityManager`, so a
+    caller can bind channels inside the transaction that creates the entity.
+  - The OpenAPI document carries the two refusals as shared response components
+    (`SalesChannelSignInRequired`, `SalesChannelNotPermitted`); `GET /api/v1/storefront/module-presence`
+    and the OpenAPI routes are open.
+
+- 5865c59: The API description is available to administrators with the `platform.api_description.read` permission and to API keys with the `platform.api_description.read` scope.
+
+  **`@endora-commerce/platform`.**
+
+  - New permission `platform.api_description.read` (_Read the API description_), declared by `_lifecycle`'s manifest with English and Polish labels. The platform administrator grants it through an admin role.
+  - `GET /api/v1/_openapi.json` and `GET /api/v1/_docs` now answer only an administrator holding the code or an API key whose scopes include it. Anybody else is answered `401 UNAUTHORIZED` (no administrator session or key, a customer session included) or `403 FORBIDDEN` (an administrator or a key without the code). Both stay outside the sales-channel access rule (`salesChannelAccess: 'open'`). Responses carry `Cache-Control: private, no-store`.
+  - New admin route `GET /api/v1/admin/api-description`, gated on the same code, serving the same document to the Admin UI.
+  - `buildServer` no longer mounts the two routes. It decorates the root instance with `apiDescription(): OpenAPIV3_1.Document` (built on first call, as before), and `_lifecycle` mounts the routes where `auth`'s `requireAdmin` port is available. A composition that mounts no `_lifecycle` serves no API description; one that called `buildServer` and read `/api/v1/_openapi.json` in-process reads `app.apiDescription()` instead, or sends credentials. `registerOpenApiRoutes` is removed; it was reachable only through the host-internal `./http/openapi` subpath.
+  - The reference page loads `swagger-ui-dist@5.33.3` from jsDelivr with Subresource Integrity on both files (`swagger-ui.css` `sha384-Ov4/wv3j2bmct8cDc5X4ngJZohVPzEmc6uDPH8WeljUxO5vtoykvMEfbu9Vh6RaW`, `swagger-ui-bundle.js` `sha384-h00llMzD1afyNow1pDmnZKlHsUZgp9KE9HXLFXF2CvbwsBY0+WBO4f75SfGwvM4K`) and `crossorigin="anonymous"`; it used to load an unpinned version.
+  - A command-palette action, _API description_, targets `/api-description` and requires the new code.
+
+  **`@endora-commerce/contracts`.** `apiKeyScopeSchema` gains `'platform.api_description.read'`, so an administrator who holds the code can issue an API key that reads the API description.
+
+  **`@endora-commerce/admin-shell`.** New kernel-served screen `/api-description` (_System → API description_, gated on `platform.api_description.read`): the document's title, version and endpoint count, a JSON download, and a link that opens the interactive reference on the API's own address in a new tab, carrying the administrator session.
+
+  **`@endora-commerce/mod-i18n`.** The screen's strings and its navigation label in English and Polish (`platform.apiDescription.*`, `appShell.nav.platformApiDescription`).
+
+  **`@endora-commerce/mod-api-keys`.** The module page lists the new scope.
+
+### Patch Changes
+
+- cd272e5: A request refused by the rate limiter is answered `429 RATE_LIMITED` in the standard error envelope instead of `500 INTERNAL`.
+
+  `registerErrorEnvelope`'s error handler now recognises the error `@fastify/rate-limit` throws (`statusCode: 429`) — for the host's global per-client limit and for any route's own `config.rateLimit` alike — and keeps the limiter's `Retry-After` and `x-ratelimit-*` headers. The refusal is no longer logged as an unhandled error. Only the limiter's own refusal is mapped: a thrown `statusCode: 429` on a reply the limiter has not stamped with `Retry-After` — an upstream client's 429 escaping a handler, say — still answers `500 INTERNAL` and is logged. Other thrown errors carrying a `statusCode` are unchanged: they still answer `500 INTERNAL` and are logged.
+
+- 1525d86: Customer sign-in, the customer second factor and password-reset requests are now limited per
+  account, the way administrator sign-in already was.
+
+  - `@endora-commerce/platform/kernel` publishes `AuthenticationAttemptThrottle`, the attempt
+    counter administrator sign-in used, with the profile types an owner of accounts builds one
+    over (`AttemptThrottleProfile`, `AttemptPolicy`, `AttemptCounterStore`, `ThrottledAttempt`,
+    `ThrottledCheckResult`, `ThrottledCredentialState`) and `ADDRESS_POLICY`, `ACCOUNT_POLICY`,
+    `ABANDONED_AFTER_SECONDS`, `DEFAULT_STORE_DEADLINE_MS`, `addressOrigin`. `admin_users`' own
+    throttle is now a profile over it; its keys, cookie values, codes and audit rows are unchanged.
+  - `@endora-commerce/contracts` adds `CustomerAuthenticationThrottlePort` (container name
+    `customerAuthenticationThrottlePort`, owner `customer_accounts`) with
+    `CustomerAuthenticationAttempt`, `CustomerAuthenticationCheckResult`,
+    `CustomerAuthenticationOrigin` and `CustomerAuthenticationFactor`; the error codes
+    `CUSTOMER_AUTHENTICATION_THROTTLED` (429, with `Retry-After`) and
+    `CUSTOMER_AUTHENTICATION_UNAVAILABLE` (503); the cookie name
+    `CUSTOMER_KNOWN_DEVICE_COOKIE_NAME` (`b2b_customer_device`) and its lifetime. Optional
+    additions: `CustomerLoginInput.knownDevice`, `CustomerLoginResult.knownDevice`, and a second
+    `context` argument on `CustomerPasswordResetPort.requestReset`.
+  - `customer_accounts` counts wrong passwords per folded e-mail address (50 in 30 minutes from a
+    device the account has not signed in on, 10 from a known one), and password-reset requests per
+    address (5 an hour). There is no per-address counter: the storefront signs shoppers in from its
+    own server. A completed sign-in sets the signed `b2b_customer_device` cookie, and an attempt
+    carrying it is held to that device's own budget. Asking for a new reset link retires the
+    earlier unused ones.
+  - `mfa` checks customer second-factor codes inside the customer throttle (20 in 30 minutes,
+    10 from a known device) and sets the customer known-device cookie when a customer sign-in
+    completes there.
+  - `organizations` reads and sets the customer known-device cookie on
+    `POST /api/v1/auth/customer/login` and reads it on `POST /api/v1/auth/password-reset/request`.
+
+- 4e82450: The error envelope (`registerErrorEnvelope`) now answers a request body Fastify refuses to parse as a 4xx refusal of the request, instead of `500 INTERNAL`. An empty body sent with `Content-Type: application/json` (for example a `DELETE` from a caller that sets the header on every request) and a malformed JSON body answer `400`, a body over `bodyLimit` answers `413`, and a media type with no parser answers `415` — each with Fastify's own status, the `VALIDATION_FAILED` code, Fastify's message and the `requestId`. These are no longer written to the error log as unhandled faults. Only Fastify's own `FST_*` errors are mapped this way; any other unrecognised throw is still a logged `500`.
+- 0472475: Two changes that keep a stored protection from being dropped as a side effect of another change.
+
+  - **`mfa` is not switched off while administrators are required to use a second factor.** `POST /api/v1/admin/modules/mfa/activation` with `{ active: false }` answers `409 MFA_DEACTIVATION_BLOCKED` (`details.setting: 'mfa.admin.totp_enforced'`) while that setting is on, and changes nothing. Turn the requirement off first; the switch-off then goes through as before, and switching `mfa` back on is never refused. `mfa` publishes the answer as `mfaDeactivationGuardPort` (`MfaDeactivationGuardPort` in `@endora-commerce/contracts`).
+  - **A stored credential secret is not carried over to a changed endpoint.** `PUT /api/v1/admin/credentials/:code` that changes a field saying where the record's secrets are sent — an LLM `baseUrl`, an SMTP `host` — answers `422 CREDENTIAL_SECRET_REENTRY_REQUIRED` (`details.fields` lists the secret keys) unless every stored secret is re-entered in the same request. The admin form marks those secret fields as soon as the endpoint is edited. `FieldDefinition` gains an optional `endpoint` flag (defaulting to `true` for `format: 'url'` fields) and `@endora-commerce/contracts` exports `isCredentialEndpointField`; a module registering its own configuration type gets the rule for its URL fields without a change, and declares `endpoint: true` on a host field that is not a URL.
+
+- Updated dependencies [fcf4d09]
+- Updated dependencies [70bb5e5]
+- Updated dependencies [76f9757]
+- Updated dependencies [05d0650]
+- Updated dependencies [bf9881f]
+- Updated dependencies [8397b0f]
+- Updated dependencies [8397b0f]
+- Updated dependencies [dd939be]
+- Updated dependencies [d571d8c]
+- Updated dependencies [34f97ae]
+- Updated dependencies [f61fea3]
+- Updated dependencies [afaa86a]
+- Updated dependencies [248a9df]
+- Updated dependencies [cb098b7]
+- Updated dependencies [3d5a203]
+- Updated dependencies [edac0be]
+- Updated dependencies [fe48d6d]
+- Updated dependencies [4f9daef]
+- Updated dependencies [5865c59]
+- Updated dependencies [7d2d00f]
+- Updated dependencies [e9a92b9]
+- Updated dependencies [d76291d]
+- Updated dependencies [1525d86]
+- Updated dependencies [ecd23de]
+- Updated dependencies [0472475]
+- Updated dependencies [dd9ab59]
+- Updated dependencies [30c61d9]
+- Updated dependencies [3acae57]
+- Updated dependencies [b96321c]
+- Updated dependencies [9d8f8c5]
+  - @endora-commerce/contracts@0.107.0
+
 ## 0.106.0
 
 ### Minor Changes

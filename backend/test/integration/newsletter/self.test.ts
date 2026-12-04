@@ -1,11 +1,17 @@
+// `dist`, not `src`: `NewsletterSubscriber` is a `@TransitivelyScoped` parent since feature 196
+// (`NewsletterSubscriberConsent` names it), and the platform resolves a tenant chain by class
+// name, so a second copy of the class loaded from source is refused at ORM init. The services
+// below are the module instance the composed platform already holds (`check:singleton-identity`).
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import type { z } from 'zod';
 import { setupTestDb, type TestDb } from '../../helpers/test-db.js';
+import { newsletterConsentDeps } from '../../helpers/newsletter-consents.js';
 import { customerAccountPortsFor } from '../../helpers/customer-account-ports.js';
-import { NewsletterTokenHelper } from '../../../../packages/modules/newsletter/src/backend/services/token.helper.js';
-import { NewsletterOptInService } from '../../../../packages/modules/newsletter/src/backend/services/opt-in.service.js';
-import { NewsletterSubscriberService } from '../../../../packages/modules/newsletter/src/backend/services/subscriber.service.js';
-import { NewsletterSelfService } from '../../../../packages/modules/newsletter/src/backend/services/self.service.js';
+import { newsletterTestCommandBus } from '../../helpers/newsletter-command-bus.js';
+import { NewsletterTokenHelper } from '../../../../packages/modules/newsletter/dist/backend/services/token.helper.js';
+import { NewsletterOptInService } from '../../../../packages/modules/newsletter/dist/backend/services/opt-in.service.js';
+import { NewsletterSubscriberService } from '../../../../packages/modules/newsletter/dist/backend/services/subscriber.service.js';
+import { NewsletterSelfService } from '../../../../packages/modules/newsletter/dist/backend/services/self.service.js';
 import type { SettingsService } from '../../../src/kernel/settings/settings.service.js';
 import {
   CustomerAccount,
@@ -57,7 +63,7 @@ describe('newsletter self-service (US9)', () => {
         country: 'PL',
       },
     });
-    await em.persistAndFlush(organization);
+    await em.persist(organization).flush();
     organizationId = organization.id;
 
     const account = em.create(CustomerAccount, {
@@ -67,19 +73,20 @@ describe('newsletter self-service (US9)', () => {
       firstName: 'Self',
       lastName: 'Service',
     });
-    await em.persistAndFlush(account);
+    await em.persist(account).flush();
     accountId = account.id;
 
     const optIn = new NewsletterOptInService(new FakeSettings() as unknown as SettingsService, new NewsletterTokenHelper('s'));
     const subscribers = new NewsletterSubscriberService({
       emFactory: () => db.em(),
       optIn,
-      resolveDefaultChannelId: async () => null,
+      ...newsletterConsentDeps(() => db.em()),
       // The real read port over this transaction's own rows, so the
       // organisation the subscriber carries is the one the account really has
       // rather than one a stub asserted.
       customerAccounts: customerAccountPortsFor(() => db.em()).read,
       links: { confirm: (t) => `c?${t}`, unsubscribe: (t) => `u?${t}` },
+      commandBus: newsletterTestCommandBus(() => db.em()),
     });
     self = new NewsletterSelfService(() => db.em(), subscribers);
   });
@@ -92,7 +99,11 @@ describe('newsletter self-service (US9)', () => {
 
     expect(await self.getStatus(email)).toMatchObject({ subscribed: false, status: null, tags: [] });
 
-    const sub = await self.subscribe(email, accountId, ['promo']);
+    const sub = await self.subscribe(email, accountId, {
+      tags: ['promo'],
+      consents: ['newsletter_marketing'],
+      channelId: await newsletterConsentDeps(() => db.em()).resolveDefaultChannelId(),
+    });
     expect(sub.status).toBe('active');
 
     db.em().clear();

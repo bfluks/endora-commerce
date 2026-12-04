@@ -1,15 +1,20 @@
 import type { ReactNode } from 'react';
-import Link from 'next/link';
 import type { RequestContext } from '../../lib/api/client';
-import { getCmsBlockByCode } from '../../lib/api/cms';
-import { getNewsletterStatus } from '../../lib/api/newsletter';
-import { PageBuilderRender } from '../PageBuilderRender';
+import { getNewsletterConsents, getNewsletterStatus } from '../../lib/api/newsletter';
+import { tForLocale } from '../../lib/i18n/messages';
+import { NewsletterConsentGuard } from './NewsletterConsentGuard';
+import { NewsletterConsentList } from './NewsletterConsentList';
 
 /**
- * Newsletter-consent checkbox for the registration form (feature 048). The
- * label content is the predefined `newsletter_consent` CMS block (which links to
- * the Privacy Policy page); a built-in default is shown when the block is not
- * resolvable. Renders nothing when the newsletter module is disabled.
+ * The registration form's newsletter consents (feature 048; `specs/196-newsletter-consents/` US6,
+ * FR-019): one checkbox per consent definition that applies to the request's channel, with its text
+ * in the page language, read from the newsletter (`getNewsletterConsents`) — no longer the
+ * `newsletter_consent` CMS block, so the CMS being off changes nothing here.
+ *
+ * Each box posts its code as `newsletterConsents`. None is `required` to the browser: registration
+ * never waits on the newsletter. A ticked box asks for every required one too
+ * (`NewsletterConsentGuard`); the action subscribes only when at least one is ticked. Renders nothing
+ * while the newsletter is disabled or offers no consent.
  */
 export async function NewsletterConsent({
   channelCode,
@@ -20,22 +25,20 @@ export async function NewsletterConsent({
 }): Promise<ReactNode> {
   const status = await getNewsletterStatus(channelCode);
   if (!status.enabled) return null;
-
-  const block = await getCmsBlockByCode('newsletter_consent', ctx).catch(() => null);
-
+  const consents = await getNewsletterConsents(ctx);
+  if (consents.length === 0) return null;
+  const t = tForLocale(ctx.locale ?? '');
   return (
-    <label className="b2b-auth__consent" style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem' }}>
-      <input type="checkbox" name="newsletterConsent" value="on" style={{ marginTop: '0.25rem' }} />
-      <span className="b2b-auth__consent-text">
-        {block ? (
-          <PageBuilderRender data={block.content.data} />
-        ) : (
-          <>
-            Yes, I would like to receive the newsletter and marketing emails. See our{' '}
-            <Link href="/privacy-policy">Privacy Policy</Link>.
-          </>
-        )}
-      </span>
-    </label>
+    <fieldset className="b2b-auth__consent">
+      <legend className="sr-only">{t('auth.registerCustomer.newsletterLegend')}</legend>
+      <NewsletterConsentList
+        consents={consents}
+        name="newsletterConsents"
+        required="data"
+        idPrefix="register-newsletter-consent"
+        className="b2b-auth__consent-list"
+      />
+      <NewsletterConsentGuard message={t('auth.registerCustomer.newsletterPartial')} />
+    </fieldset>
   );
 }

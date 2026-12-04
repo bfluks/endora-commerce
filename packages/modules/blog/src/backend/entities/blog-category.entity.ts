@@ -1,6 +1,17 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property } from '@mikro-orm/decorators/legacy';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
+
+/**
+ * The id the boot seed gives the system `Default` category (issue #2130), in
+ * the pattern of `inventory`'s `DEFAULT_WAREHOUSE_ID`. `blog_categories` has no
+ * unique key for the system row, so the primary key is what makes two
+ * processes seeding at once create one row rather than two. An instance whose
+ * system row predates this id keeps that row: the seed only creates one when
+ * no live system row exists.
+ */
+export const DEFAULT_BLOG_CATEGORY_ID = '00000000-0000-4000-8000-0000000b1016';
 
 /**
  * BlogCategory — adjacency-list tree node. The `name`, `description`,

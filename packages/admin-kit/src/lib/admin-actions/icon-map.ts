@@ -15,6 +15,7 @@ import {
   Download,
   Edit,
   Eraser,
+  FileCheck,
   FilePlus,
   FileDown,
   FileText,
@@ -38,6 +39,7 @@ import {
   Plus,
   PlusCircle,
   PlusSquare,
+  Puzzle,
   Receipt,
   Rss,
   Scale,
@@ -167,6 +169,12 @@ const ICON_MAP: Record<KnownIconName, LucideIcon> = {
   // `specs/143-crm-sales-opportunities/` (US22) — the same, for `crm`'s
   // Calendar sidebar entry and palette action.
   CalendarDays,
+  // `specs/180-off-platform-complaints/` (US7) — the same, for `returns`'
+  // *Return and complaint terms* palette action.
+  FileCheck,
+  // `specs/193-admin-form-extensions/` (issue #2113) — `_lifecycle`'s *Form
+  // extensions* entry and action, distinct from *Form layout*'s `ClipboardList`.
+  Puzzle,
 };
 
 export function resolveIcon(name: string): LucideIcon {

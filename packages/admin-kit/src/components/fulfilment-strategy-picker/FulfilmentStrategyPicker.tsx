@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
-import type { FulfilmentStrategy } from '@endora-commerce/contracts';
+import { fulfilmentStrategySchema, type FulfilmentStrategy } from '@endora-commerce/contracts';
 import { Button } from '../../ui/button.js';
 import { Label } from '../../ui/label.js';
 import { Select } from '../../ui/select.js';
@@ -52,15 +52,12 @@ export interface FulfilmentStrategyPickerProps {
   disabled?: boolean;
   /** Disambiguates element ids when several pickers share a page. */
   idPrefix?: string;
+  /** Ids of a description and, while invalid, an error rendered by the caller — added to the strategy select's `aria-describedby`. */
+  describedBy?: string | undefined;
+  /** The strategy fails validation: `aria-invalid` on its select. */
+  invalid?: boolean;
 }
 
-const STRATEGIES: FulfilmentStrategy[] = [
-  'any',
-  'default_first',
-  'lowest_stock_first',
-  'highest_stock_first',
-  'defined_order',
-];
 
 export function FulfilmentStrategyPicker({
   value,
@@ -69,6 +66,8 @@ export function FulfilmentStrategyPicker({
   allowInherit = false,
   disabled = false,
   idPrefix = 'fulfilment',
+  describedBy,
+  invalid = false,
 }: FulfilmentStrategyPickerProps): ReactNode {
   const t = useTranslation('core');
   const order = value.warehouseOrder ?? [];
@@ -98,10 +97,14 @@ export function FulfilmentStrategyPicker({
           id={`${idPrefix}-strategy`}
           value={value.strategy ?? ''}
           disabled={disabled}
+          aria-describedby={describedBy}
+          {...(invalid ? { 'aria-invalid': true } : {})}
           onChange={(e): void => setStrategy(e.target.value)}
         >
           {allowInherit ? <option value="">{t('fulfilment.inherit')}</option> : null}
-          {STRATEGIES.map((s) => (
+          {/* Derived from the contract (#98): a strategy added there is offered
+              here without a second edit; its copy is `fulfilment.strategy.<id>`. */}
+          {fulfilmentStrategySchema.options.map((s) => (
             <option key={s} value={s}>
               {t(`fulfilment.strategy.${s}`)}
             </option>

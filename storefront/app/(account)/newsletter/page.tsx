@@ -1,12 +1,19 @@
-import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { getSessionCookie } from '../../../lib/session';
 import {
+  NewsletterConsentRequiredError,
+  getNewsletterConsents,
   getSelfNewsletter,
   selfSubscribeNewsletter,
   selfUnsubscribeNewsletter,
 } from '../../../lib/api/newsletter';
+import { NewsletterConsentList } from '../../../components/newsletter/NewsletterConsentList';
+import { newsletterConsentCodes } from '../../../components/newsletter/consent-codes';
 import type { Metadata } from 'next';
+import { localeRedirect } from '../../../lib/i18n/navigation';
+import { getServerContext } from '../../../lib/server-context';
+import { tForLocale } from '../../../lib/i18n/messages';
+import { format } from '../../../lib/i18n/format';
 
 /**
  * Not indexed (`specs/098-storefront-ssr-seo-a11y-suite/`, FR-010): an
@@ -19,54 +26,93 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
  * Customer account newsletter panel (feature 048, US9). Shows whether the
  * signed-in customer is subscribed and which tags they hold, and lets them
  * subscribe / unsubscribe (with an optional reason).
+ *
+ * Feature 196 (`specs/196-newsletter-consents/` US6-4, FR-019): subscribing offers the newsletter's
+ * consent definitions for the request's channel, in the page language — the required ones required —
+ * and sends the ticked codes with the page language on the request's context. A refusal for missing
+ * required consents comes back as `?error=consent&missing=<codes>`, shown at each.
  */
-export default async function AccountNewsletterPage(): Promise<ReactNode> {
+export default async function AccountNewsletterPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ error?: string; missing?: string }>;
+} = {}): Promise<ReactNode> {
   const session = await getSessionCookie();
-  if (!session) redirect('/login?next=/newsletter');
+  if (!session) return await localeRedirect('/login?next=/newsletter');
 
   const status = await getSelfNewsletter(session);
+  const { locale, ctx } = await getServerContext();
+  const t = tForLocale(locale);
+  const sp = (await searchParams) ?? {};
+  const consents = status.subscribed ? [] : await getNewsletterConsents(ctx);
+  const missing = sp.error === 'consent' ? newsletterConsentCodes((sp.missing ?? '').split(',')) : [];
+  // A missing code this page does not show: the consents changed since it was rendered.
+  const unknownMissing = sp.error === 'consent' && (missing.length === 0 || missing.some((code) => !consents.some((c) => c.code === code)));
 
-  async function subscribe(): Promise<void> {
+  async function subscribe(formData: FormData): Promise<void> {
     'use server';
     const s = await getSessionCookie();
-    if (!s) redirect('/login?next=/newsletter');
-    await selfSubscribeNewsletter(s);
-    redirect('/newsletter');
+    if (!s) return await localeRedirect('/login?next=/newsletter');
+    const { locale: language, ctx: requestCtx } = await getServerContext();
+    const codes = newsletterConsentCodes(formData.getAll('consents'));
+    try {
+      await selfSubscribeNewsletter(s, { ...(codes.length > 0 ? { consents: codes } : {}), language }, requestCtx);
+    } catch (err) {
+      if (err instanceof NewsletterConsentRequiredError) {
+        const refused = newsletterConsentCodes(err.missingConsentCodes);
+        return await localeRedirect(`/newsletter?error=consent&missing=${refused.join(',')}`);
+      }
+      throw err;
+    }
+    return await localeRedirect('/newsletter');
   }
 
   async function unsubscribe(formData: FormData): Promise<void> {
     'use server';
     const s = await getSessionCookie();
-    if (!s) redirect('/login?next=/newsletter');
+    if (!s) return await localeRedirect('/login?next=/newsletter');
     const reason = String(formData.get('reason') ?? '').trim();
     await selfUnsubscribeNewsletter(s, reason || undefined);
-    redirect('/newsletter');
+    return await localeRedirect('/newsletter');
   }
 
   return (
     <section className="space-y-4">
-      <h1 className="text-2xl font-semibold">Newsletter</h1>
+      <h1 className="text-2xl font-semibold">{t('account.newsletter.heading')}</h1>
       {status.subscribed ? (
         <>
-          <p className="text-sm">
-            You are <strong>subscribed</strong>.
-          </p>
+          <p className="text-sm">{t('account.newsletter.subscribed')}</p>
           {status.tags.length > 0 ? (
-            <p className="text-sm text-muted-foreground">Tags: {status.tags.map((t) => t.name).join(', ')}</p>
+            <p className="text-sm text-muted-foreground">
+              {format(t('account.newsletter.tags'), { tags: status.tags.map((tag) => tag.name).join(', ') })}
+            </p>
           ) : null}
           <form action={unsubscribe} className="flex flex-col gap-2 sm:max-w-md">
-            <textarea name="reason" rows={2} placeholder="Reason (optional)" className="rounded border px-3 py-2 text-sm" />
+            <textarea name="reason" rows={2} placeholder={t('account.newsletter.reason')} className="rounded border px-3 py-2 text-sm" />
             <button type="submit" className="self-start rounded border px-4 py-2 text-sm font-medium">
-              Unsubscribe
+              {t('account.newsletter.unsubscribe')}
             </button>
           </form>
         </>
       ) : (
         <>
-          <p className="text-sm">You are not subscribed to our newsletter.</p>
-          <form action={subscribe}>
-            <button type="submit" className="rounded bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
-              Subscribe
+          <p className="text-sm">{t('account.newsletter.notSubscribed')}</p>
+          <form action={subscribe} className="flex flex-col gap-3 sm:max-w-md">
+            <NewsletterConsentList
+              consents={consents}
+              name="consents"
+              required="browser"
+              idPrefix="account-newsletter-consent"
+              missing={missing}
+              errorText={t('account.newsletter.consentMissing')}
+            />
+            {unknownMissing ? (
+              <p role="alert" className="text-sm text-destructive">
+                {t('account.newsletter.consentReload')}
+              </p>
+            ) : null}
+            <button type="submit" className="self-start rounded bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
+              {t('account.newsletter.subscribe')}
             </button>
           </form>
         </>

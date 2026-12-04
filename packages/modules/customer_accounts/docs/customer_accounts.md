@@ -1,23 +1,29 @@
 ---
-title: customer_accounts
-description: Customer login, password reset, 2FA, role assignment
+title: Customer accounts
+description: Customer login, password reset, two-step verification, role assignment
 ---
 
-# `customer_accounts`
+# Customer accounts (`customer_accounts`)
 
-Per-user state for Customers: login, password management, optional 2FA,
+Per-user state for Customers: login, password management, optional two-step verification,
 role within their Organization. Backed by the shared `auth` session
 service; this module owns the customer-facing identity surface.
 
 ## Public surface
 
+The sign-in, password and reset routes are served by the `organizations` module over this
+module's services.
+
 | Verb + Path | Purpose |
 | --- | --- |
-| `POST /api/v1/auth/login` | Email + password (+ TOTP step if 2FA enabled) |
-| `POST /api/v1/auth/logout` | Destroy session |
+| `POST /api/v1/auth/customer/login` | E-mail + password. When a second factor is required it answers `mfaRequired` (with a `challengeId`) or `mfaSetupRequired` (with a `setupTicket`) and sets no session; the second step is the `mfa` module's `POST /api/v1/auth/customer/mfa/verify` |
+| `POST /api/v1/auth/customer/logout` | Destroy session |
 | `POST /api/v1/me/password` | Change password (rejects wrong `currentPassword`). A successful change signs the account out of every other session (the one the request was made from is kept), retires its outstanding reset tokens and withdraws any sign-in it had begun and not finished. |
 | `POST /api/v1/auth/password-reset/request` | Begin reset flow. A new link retires every earlier unused one, so only the newest e-mail works. Repeated requests for one address are limited (see below) |
 | `POST /api/v1/auth/password-reset/confirm` | Redeem reset token. A redeemed token signs the account out of **every** session, retires its other outstanding reset tokens and withdraws any sign-in it had begun and not finished. |
+| `GET /api/v1/admin/customer-groups` | Admin: list customer groups (`customer_groups:read`) |
+| `PUT /api/v1/admin/customer-groups/:code` | Admin: create or update the group with that code — `name`, optional `description` (`customer_groups:write`) |
+| `DELETE /api/v1/admin/customer-groups/:id` | Admin: delete a customer group, `204` (`customer_groups:write`) |
 
 ## Limits on repeated attempts
 
@@ -59,18 +65,371 @@ When a delay starts for an existing account, one audit entry
 answer within three seconds the attempt is refused with **503
 `CUSTOMER_AUTHENTICATION_UNAVAILABLE`**.
 
+## Organization roles
+
+Every account holds exactly one **organization role**, a role of its own
+Organization: *Administrator*, *Member* or a custom role the Organization's
+administrators defined (the roles themselves, their permissions and their
+routes belong to the `organizations` module). The database holds the
+assignment: an account cannot point at another Organization's role, and a role
+that any account still holds — a blocked or removed one included — cannot be
+deleted.
+
+- **New accounts.** The person who registers a company is its *Administrator*.
+  An individual (B2C) customer is the *Administrator* of their own personal
+  Organization — after self-registration and after a first sign-in through an
+  external identity provider alike. An invited member gets the role the
+  invitation names.
+- **Moving an account.** When an operator assigns a customer to another
+  company, the customer becomes that company's *Administrator* if they
+  administered the company they came from, and its *Member* otherwise; a custom
+  role does not travel. A customer coming from their own personal Organization
+  becomes a *Member*. Detaching a customer from a company, or assigning them
+  back to the personal Organization that records them as its owner, makes them
+  its *Administrator* again. Anyone else assigned to a personal Organization
+  keeps its *Member* role, and so does every member of an older personal
+  Organization that records no owner.
+- **The last administrator.** An Organization keeps at least one active
+  administrator: demoting or removing the last one is refused with **409
+  `CANNOT_DEMOTE_LAST_ADMIN`** / **409 `CANNOT_REMOVE_LAST_ADMIN`**. A blocked
+  administrator does not count. Two administrators stepping down at the same
+  moment cannot both succeed. If another change to the same member, such as a
+  move or another role change, lands while the request waits its turn, the
+  request is refused with **409 `VERSION_CONFLICT`**. Reload and decide again.
+- **The next request.** The session reads the account on every request, so a
+  role change applies to the member's very next request, on every server.
+
+Role changes are Commands, each recorded in the audit log against the
+Organization:
+
+| Action | When |
+| --- | --- |
+| `customer_account.change_role` | An account is moved to another role — also once per member when a role they hold is deleted and its members move to a replacement |
+| `customer_account.remove_member` | A member is removed from the Organization |
+| `customer_account.promote_organization_admin` | An operator restores access to an Organization left without an administrator |
+
+A role change also announces `customer_account.organization_role_changed.v1`
+once it is committed.
+
+### Creating an account from another module
+
+`customer_account.create` has one implementation, published two ways:
+
+- `customerAccountCommandPort.create(input, options?)` creates the account in a
+  transaction of its own — the operator's member direct-create uses it (see
+  *Server-side writes* below);
+- `customerAccountMemberCommandPort.prepareCreate(input)` hashes the password
+  and returns a builder; `.command({ organizationId, organizationRoleId })`
+  is the Command, which a caller runs as a **child** of its own Command through
+  `ctx.run`, so the account commits or rolls back with the caller's write.
+  `organizations`' self-registration uses it. Prepare it before your own
+  Command runs: the hash is slow by design and must not run inside a
+  transaction.
+
+Either way, a personal Organization belongs to the customer it was created
+for. The Command refuses an account in another customer's personal
+Organization with `422 ORGANIZATION_PERSONAL`, token `assign_member`, before
+it writes anything; run as a child, it rolls the parent back. The rule is read
+on the Command's own transaction, so a personal Organization your Command
+provisioned for the prepared account's id takes that account and no other.
+
+Both refuse an address already registered with **409
+`EMAIL_ALREADY_REGISTERED`**, from the pre-check and from the unique index.
+
+### Stamping a verified address from another module
+
+`customer_account.email_verified` is published the same two ways:
+`customerAccountCommandPort.markEmailVerified(id, { verifiedAt })` runs it in a
+transaction of its own, and
+`customerAccountMemberCommandPort.markEmailVerifiedCommand(id, { verifiedAt })`
+returns it for a caller to run as a **child** through `ctx.run`. The
+verification link in `organizations` uses the child: the stamp, the token's
+consumption, the registrant's join-request submit and their entries commit
+together, and two clicks on one link stamp the account once. An account
+already verified keeps its first stamp and records nothing; an unknown id is
+**404 `NOT_FOUND`**.
+
+### What the audit log holds
+
+The platform audit log is read by everybody holding `audit_log:read`, whichever
+organizations they may see, so an account's entries carry names and structure,
+never its values:
+
+- a profile change (`customer_account.update_profile`) names the fields that
+  changed as `changedFields`, without the e-mail or the names;
+- an account's creation (`customer_account.create`, `.register_standalone`,
+  `.register_social`) names the fields it was created with, its role by id and
+  whether its address was confirmed. `customer_account.create` is a Command:
+  the first user of a business registration is created by it inside the
+  registration's transaction, so its entry is written with the
+  `organization.register` entry and carries the same request id;
+- a move between Organizations (`customer_account.organization_assigned`,
+  `.organization_unassigned`, `.attach_organization`) is recorded as
+  `changedFields: ['organizationId', 'organizationRoleId']`, with the role ids
+  but not the Organizations;
+- a block (`customer_account.blocked`, `.unblocked`) records when, its source
+  and `hasBlockReason`, never the reason;
+- a custom-field change (`customer.custom_fields.update`) names the changed keys
+  as `changedCustomFields`;
+- a role change records the role by id and kind, never a custom role's name;
+- a preferred-language change (`customer_account.set_preferred_language`)
+  records `changedFields: ['preferredLanguage']` and where it came from as
+  `source` (`self_service`, `sign_in`, the code a server-side caller passed, or
+  `null` when it passed none), never the language;
+- a roll-up change (`customer_account.set_subtree_rollup`) records the
+  `subtreeRollupEnabled` flag before and after. It is a Command, so the entry
+  is written in the change's transaction.
+
+The account itself holds the values.
+
+## Server-side writes
+
+Another module, an overlay module or an integration worker (an ERP or CRM
+connector) writes a customer account through **`customerAccountCommandPort`**,
+the account's write port, declared as `CustomerAccountCommandPort` in
+`@endora-commerce/contracts`. It never writes this module's table itself.
+Resolve it per use with
+`lazyPort<CustomerAccountCommandPort>(ctx, 'customerAccountCommandPort')`, with
+`customer_accounts` in the calling module's manifest `dependencies`.
+
+| Method | Audit action | What the admin does the same way |
+| --- | --- | --- |
+| `create(input, options?)` | `customer_account.create` | `POST /api/v1/admin/organizations/:id/members` |
+| `createStandalone(input, options?)` | `customer_account.register_standalone` | — (the buyer's `POST /api/v1/customers/register`) |
+| `updateProfile(id, patch, options?)` | `customer_account.update_profile` | `PATCH /api/v1/admin/organizations/:id/members/:customerAccountId` |
+| `block(id, { reason? }, options?)` | `customer_account.blocked` | `POST /api/v1/admin/customers/:id/block` |
+| `unblock(id, options?)` | `customer_account.unblocked` | `POST /api/v1/admin/customers/:id/unblock` |
+| `softDelete(id, options?)` | `customer_account.deleted` | `DELETE /api/v1/admin/customers/:id` |
+| `restore(id, options?)` | `customer_account.restored` | `POST /api/v1/admin/customers/:id/restore` |
+| `setCustomerGroup(id, { customerGroupId }, options?)` | `customer_account.group_assigned` | `PUT /api/v1/admin/customers/:id/customer-group` |
+| `setCustomFieldValues(id, merge, options?)` | `customer.custom_fields.update` | `PATCH /api/v1/admin/customers/:id/custom-fields` |
+| `setSubtreeRollup(id, { enabled }, options?)` | `customer_account.set_subtree_rollup` | `PATCH /api/v1/admin/organizations/:id/members/:customerAccountId/rollup` |
+| `promoteToOrganizationAdmin(id, options?)` | `customer_account.promote_organization_admin` | — |
+| `markEmailVerified(id, { verifiedAt }, options?)` | `customer_account.email_verified` | — (the buyer's verification link) |
+| `changeRole(id, { organizationRoleId }, options?)` | `customer_account.change_role` | `PATCH /api/v1/admin/organizations/:id/members/:customerAccountId/role` |
+| `setPreferredLanguage(id, { language }, options?)` | `customer_account.set_preferred_language` | — (the buyer's own account page) |
+| `removeMember(id, options?)` | `customer_account.remove_member` | `DELETE /api/v1/admin/organizations/:id/members/:customerAccountId` |
+| `anonymize(id, options?)` | `customer_account.anonymized` | — (the retention sweep) |
+
+**One write path.** The admin endpoints of `customers` and `organizations` call
+this port, so an operator's click and a server-side call run the same Command:
+one audit entry with the same state, in the write's own transaction. The
+member-panel endpoints also record their own `customer_account.admin_*` entry
+(that an operator edited the panel); the port does not. Inputs are validated
+with the endpoints' limits, and refusals are the endpoints' errors with their
+codes — `422 VALIDATION_FAILED` for an input outside them, `404
+CUSTOMER_NOT_FOUND` on the block, deletion, restore and group methods and `404
+NOT_FOUND` on the others, as their endpoints answer, and each operation's own
+(`409 EMAIL_ALREADY_REGISTERED`, `409 CUSTOMER_ALREADY_DELETED`, `409
+CUSTOMER_NOT_DELETED`, `409 CUSTOMER_RESTORE_WINDOW_ELAPSED`, `409
+CANNOT_DEMOTE_LAST_ADMIN`, `409 CANNOT_REMOVE_LAST_ADMIN`). A block, a deletion,
+a role change or a member's removal answers `409 VERSION_CONFLICT` when another
+write changed the account's Organization or role while it waited for the
+account's lock.
+
+**Blocking and deleting.** Both refuse, with `409 ORG_OWNER_DEPLETION`, to leave
+a company Organization without an active, unblocked *Administrator*; the
+holders are locked before they are counted, so two such writes cannot both
+pass. A personal Organization's only member may be blocked and deleted. Once
+the write has committed, the account's sessions end, so a blocked or deleted
+buyer is signed out at once; if the session store cannot be reached the write
+stands and the failure is logged. Blocking an account that is already blocked,
+or unblocking one that is not, changes and records nothing.
+
+**Who wrote it.** The actor is the ambient one, never a parameter: an
+administrator inside an admin request, or under `withSystemScopeActingFor`; the
+**system** actor under `withSystemScope` in a worker, which records no
+administrator — a block by the system leaves `blockedByAdminUserId` empty. With
+no tenant context at all the write is refused before anything is stored. The
+port checks no permission — the caller is the gate — so never resolve it for a
+customer-facing route. The admin's own gates are not on the port either: the
+`customers:manage` permission, a sales representative's reach, the member
+panel's `expectedUpdatedAt` check, and the restore window of
+`customers.deletion_retention_days`, which the admin endpoint applies before
+the retention sweep has reached a deleted account.
+
+**Options** (the last parameter of every method):
+
+- `source` — a lower-case code naming the integration (`erp`,
+  `erp.customer-master`, at most 64 characters), recorded as `source` in the
+  audit entry beside the actor. Any other value is refused with `422
+  VALIDATION_FAILED` before anything is read or written.
+- `expectedVersion` — ignored: an account has no version.
+- `extensions` — input for command hooks on the action, keyed by the hook's
+  module id. Three actions are hookable, both before and after the commit:
+  `customer_account.create` (`create`), `customer_account.update_profile`
+  (`updateProfile`) and `customer.custom_fields.update`
+  (`setCustomFieldValues`); their refs are `CUSTOMER_ACCOUNT_HOOKABLE_ACTIONS`
+  in `@endora-commerce/contracts`, which also holds `changeOrganization`, the
+  membership move, a hookable action that is not on this port. A key that no present hook module claims on
+  the action — on any other method, every key — is refused with `422
+  COMMAND_EXTENSION_UNCLAIMED` before anything is written.
+
+**Not on the port.** Moving an account to another Organization (the
+`setOrganization`, `detachToPersonalOrganization` and `attachToOrganization`
+methods of the older ports) belongs to the Organization membership, which has
+its own port. Passwords, sign-in and its limits are authentication, not writes
+an integration performs. A sign-in's capture of an unknown preferred language
+stays `customerAccountPreferencePort.captureIfUnset`, and the buyer's own choice
+on the account page stays `customerAccountPreferencePort.setPreferredLanguage`,
+which runs the same Command with the code `self_service`.
+
+**Removed in 0.114.0.** The writes `customerAccountLifecycleWritePort` and
+`customerAccountMemberWritePort` carried, deprecated in 0.113.0, are gone; call
+the method of the same name here. Those two ports keep only their Organization
+moves. The sweep's work list, `listDueForAnonymization` and
+`hasDueForAnonymization`, is `customerAccountReadPort`'s.
+
+## Preferred language
+
+Every account can record the language its owner reads, as
+`CustomerAccountRecord.preferredLanguage`: one language tag, spelled as the
+sales channel that captured it spells it (`pl-PL`, `en-US`), or `null` while it
+is not known. It is what e-mails composed for the account outside a request are
+meant to be written in. Inside a request nothing changes: the response language
+still follows the request's `Accept-Language` header.
+
+**Where it comes from.**
+
+- **At account creation**, from the creating request: its `Accept-Language`
+  header, resolved against the request's sales channel — the tags in order of
+  preference (`q`), each matched exactly or else by base language (`en` →
+  `en-US`); the first one the channel offers wins, else the channel's default
+  language. That
+  covers business registration, individual (B2C) registration, accepting an
+  invitation (the invitee's language, not the inviter's) and a first sign-in
+  through an external identity provider (the language of the page the sign-in
+  was started on). An account an operator creates on the organization panel
+  records none.
+- **At sign-in, only while it is unknown** — an account that predates the field,
+  or that an operator created. The language is taken once the password, the
+  block and the store access have been accepted, before any second factor is
+  asked for; a federated sign-in to an existing account is treated the same way.
+  A refused sign-in records nothing, an operator impersonating the customer
+  records nothing, and a sign-in never replaces a language the account already
+  has. If recording it fails, the sign-in still succeeds.
+- **The customer's own choice** on the storefront account page — the only thing
+  that replaces a stored language. See the `customers` module.
+
+**Reading it.** `customerAccountReadPort` returns the field on every record. A
+sender resolves it against the channel it renders for:
+`scopeLanguageOf(renderChannel, preferredLanguage)` — the exact language, else
+one of the same base language, else that channel's default. A language the
+channel no longer offers therefore falls back rather than failing, and nothing
+is migrated when a channel drops a language.
+
+**Writing it from another module.** `customerAccountPreferencePort` has two
+methods, both running the `customer_account.set_preferred_language` Command:
+`setPreferredLanguage(customerAccountId, tag)` stores the tag as given (the
+caller has checked it against the request's channel) and answers 404
+`NOT_FOUND` for an unknown account; `captureIfUnset(customerAccountId, tag)`
+writes only while the account has no language and otherwise does nothing — no
+write and no audit entry.
+
+**Personal data.** The language describes a person. It is never written into an
+audit entry, never logged, and the anonymisation sweep erases it with the name
+and the e-mail; an account anonymised before the field existed that still holds
+one is finished by the next sweep.
+
 ## Entities
 
-`CustomerAccount` (email, passwordHash, role), `PasswordResetToken`. Role is
-enum `organization_admin | regular_user`.
+`CustomerAccount` (email, passwordHash, organizationRoleId, preferredLanguage), `PasswordResetToken`.
+`organizationRoleId` names the account's organization role. The older two-value
+`role` (`organization_admin | regular_user`) is still kept in step with it while
+the platform moves off it, and will be removed.
 
 ## Extension points
 
-- **Password policy** — `password-hasher.ts` wraps argon2id; tune cost
+- **Rules on the profile fields** — the account's e-mail, first name and last
+  name are the field set `customer_account` (`CUSTOMER_ACCOUNT_FIELD_SET` in
+  `@endora-commerce/contracts`). Besides a label, help text, a placeholder, a
+  position and a behaviour, a deployment may narrow each field's validation or
+  require a write permission for it. The server enforces the rule on the
+  admin member create, the profile edit and a registration a system caller
+  starts. It does not enforce it on a buyer's own storefront write (a
+  self-registration, an invitation acceptance or a federated sign-in). The
+  retention sweep's anonymisation (`customer_account.anonymized`) is
+  declared an **erasure**: no such rule refuses it, and it is still a Command
+  Bus write with its audit entry (constitution XV,
+  `specs/193-admin-form-extensions/` D-300.54).
+
+  **A bound API key cannot change a field that has a write permission.** Once
+  a deployment sets a `writePermission` on one of the three fields, a write
+  that changes that field with an API key bound to an organization is refused
+  with `403 FIELD_WRITE_FORBIDDEN`, `details[].reason`
+  `api-key-scopes-unresolved`, and nothing is written. A key's scopes do not
+  reach the Command yet, so the platform cannot tell whether the key holds the
+  permission, and it refuses rather than guess. The organization field set
+  behaves the same way. An unbound key acts as the system: it is not checked
+  for the permission, and the deployment's validation still applies to it. If
+  an integration that uses a bound key has to change the field, either leave
+  that field without a write permission, or make the write from an
+  administrator session that holds the permission, or with an unbound key. The
+  *Admin form extensions* guide lists which rule applies to which caller.
+- **Password policy** — the platform's `password-hasher.ts`
+  (`packages/platform/src/kernel/crypto/`) wraps argon2id; tune cost
   parameters there.
 - **Backup codes and second factors** — not this module's. Customer and admin
-  2FA is the `mfa` module's, over `mfa_enrolments`, served at
+  two-step verification is the `mfa` module's, over `mfa_enrolments`, served at
   `/api/v1/account/mfa/*`; recovery codes are single-use rows there. The
   superseded scaffolding this bullet used to point at
   (`totp-enrolment-service.ts`) was deleted on 2026-08-25 — it could never
   complete a single enrolment.
+
+## Moving an account to another organization {#membership}
+
+`membershipPort` (`MembershipPort` in `@endora-commerce/contracts`) is the one way to change
+which Organization an account belongs to. Each call runs the Command
+`customer_account.organization.change`, which writes one audit entry and emits one
+`customer_account.organization_changed.v1`:
+
+- `changeOrganization({ customerAccountId, organizationId, organizationRoleId?, source })` moves
+  the account into another Organization. Without a role it gets that Organization's *Member*.
+  The one exception is the recorded owner returning to their own personal Organization, who
+  gets its *Administrator*. Another account already in that Organization gets its *Member*,
+  and so does a member of a personal Organization that records no owner.
+  A role of another Organization answers `404`. Moving the last active Administrator out of a
+  company answers `409 ORG_OWNER_DEPLETION`. A personal source Organization is never refused.
+  Moving an account into the Organization it already belongs to with another role is a role
+  change: taking the last active Administrator off *Administrator* that way answers `409
+  ORG_OWNER_DEPLETION` too, whether the Organization is a company or personal.
+  A move or a detach answers `409 VERSION_CONFLICT` when another write moved the account, or
+  changed its role, while it waited for the account's lock.
+  Moving the account into another customer's personal Organization answers
+  `422 ORGANIZATION_PERSONAL`, token `assign_member`, whatever the `source`; the owner can
+  always be moved back into their own. The rule is read on the Command's own transaction, so of
+  two concurrent moves into an older personal Organization that records no owner, exactly one
+  succeeds and the other is refused.
+  A move to where the account already is changes nothing, writes no entry and emits no event.
+- `detachToPersonal({ customerAccountId, source })` moves the account back into its own personal
+  Organization, and provisions that Organization when it does not exist.
+- `changeCommand(…)` returns the same move or detach as a Command, for a caller that runs it as
+  a child on its own transaction. An approved join request does this with
+  `source: 'join_request'`.
+
+`source` is one of `MEMBERSHIP_CHANGE_SOURCES` (`operator`, `join_request`, `integration`,
+`record_merge`, `personal_organization_repair`) or another code of the aggregate-command source
+shape. The audit entry records `mode` and `source`, never an Organization's name.
+
+The event carries `customerAccountId`, `fromOrganizationId`, `toOrganizationId`,
+`organizationRoleId`, `mode`, `source` and `mergeId`. The moved person's session is kept: their
+next request resolves the new Organization. Their basket in the old Organization stays there.
+
+**Deprecated in 0.114.0** (removal no earlier than the release after it):
+`CustomerAccountLifecycleWritePort.setOrganization` is replaced by
+`membershipPort.changeOrganization`. `CustomerAccountLifecycleWritePort.detachToPersonalOrganization`
+and `CustomerAccountMemberWritePort.attachToOrganization` are replaced by
+`membershipPort.detachToPersonal`. `setOrganization` and `detachToPersonalOrganization` already
+delegate to the Command. `attachToOrganization` still writes directly, in a transaction of its own, and like the Command it
+refuses binding an account into a personal Organization that is not its own with
+`422 ORGANIZATION_PERSONAL`, token `assign_member`, before anything is written.
+`CustomerAccountOrganizationMoveInput.actorAdminUserId` is ignored: the actor is the ambient one.
+
+## When organizations are merged {#when-organizations-are-merged}
+
+Every member of the duplicate, removed and blocked accounts included, moves to the organization
+that stays, one audited membership change per account (`customer_account.organization.change` in
+the mode `merge`). Roles are matched by name, and a custom role the organization that stays
+lacks is copied first. Members stay signed in and act for the organization that stays from their
+next request. Two accounts of one person stay two accounts. See *Merging duplicate
+organizations* in the Organizations documentation.

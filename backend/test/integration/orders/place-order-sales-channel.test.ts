@@ -5,6 +5,7 @@ import {
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
 import { seedCartForStubCustomer, SEED_PAYMENT_METHOD_ID } from '../../helpers/seed-commerce.js';
+import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 import { TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { EventBus } from '@endora-commerce/platform/events';
 import {
@@ -15,7 +16,7 @@ import { PaymentAdapterRegistry } from '../../../../packages/modules/payment_met
 import { EnumOrderStatusRegistry } from '../../../../packages/modules/payment_methods/src/backend/services/order-status-registry.port.js';
 import { builtInPaymentAdapters } from '../../../../packages/modules/payments/src/backend/adapters/built-in-adapters.js';
 import { SalesChannel } from '@endora-commerce/platform/kernel';
-import { orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
+import { orderPlacementCommandBus, orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
 
 /**
  * Issue #85 / D-48 — an order records the channel it was placed through.
@@ -66,6 +67,7 @@ describe('placeOrder — the recorded sales channel (issue #85)', () => {
     const registry = new PaymentAdapterRegistry();
     for (const a of builtInPaymentAdapters()) registry.register(a, 'payments');
     return new OrderService(h.em, new EventBus() as OrderEventBus, undefined, undefined, undefined, {
+      commandBus: orderPlacementCommandBus(h),
       neighbours: orderServiceNeighbours(h.em),
       // Issue #124 — a rig states its own tax authority. `OrderService` has no
       // fallback rate, so an order it cannot price is refused rather than taxed
@@ -118,6 +120,10 @@ describe('placeOrder — the recorded sales channel (issue #85)', () => {
     });
     expect(created.statusCode).toBe(201);
     const newDefaultId = (created.json() as { id: string }).id;
+    // Feature 163 (FR-001, FR-006) — placement refuses a basket line whose
+    // product the order's channel does not carry, so the new default channel
+    // carries the seeded basket's product 101.
+    await h.salesChannels.membershipService.addToChannel(newDefaultId, 'product', SEED_PRODUCT_101_ID);
 
     const moved = await h.app.inject({
       method: 'POST',

@@ -1,4 +1,5 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property, Unique } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property, Unique } from '@mikro-orm/decorators/legacy';
 import { OrgScoped } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
@@ -16,6 +17,12 @@ import { randomUUID } from 'crypto';
  * 001 convention). Customer accept/reject revision additionally pin
  * `expectedRevisionNumber` against `current_revision_number`
  * (research §R3).
+ *
+ * Orthogonal to the status: `sharedWithCustomer`
+ * (`specs/192-quote-request-draft-share/`). An operator's new quote starts
+ * unshared — still `Created from admin`, but invisible and silent to every
+ * customer read — until the share Command (`quote_request.share`) flips it.
+ * Every other creation path keeps the column's default, `true`.
  */
 export type QuoteRequestStatus =
   | 'Created from admin'
@@ -51,6 +58,12 @@ export class QuoteRequest {
     | 'convertedOrderId'
     | 'salesChannelId'
     | 'documentTemplateId'
+    | 'sharedWithCustomer'
+    | 'sharedAt'
+    | 'sharedByAdminUserId'
+    | 'shareValidityDays'
+    | 'payerOrganizationId'
+    | 'payerFixedAt'
     | 'version';
 
   @PrimaryKey({ type: 'uuid' })
@@ -172,6 +185,58 @@ export class QuoteRequest {
    */
   @Property({ type: 'uuid', nullable: true })
   documentTemplateId?: string | null;
+
+  /**
+   * `specs/192-quote-request-draft-share/` (data-model §1) — whether any
+   * customer read may return this quote; `false` is the Admin UI's *Draft*.
+   * Only `createOnBehalf` writes `false`, only the share Command writes it back
+   * to `true`, and nothing makes a shared quote unshared again (FR-025).
+   */
+  @Property({ type: 'boolean' })
+  sharedWithCustomer: boolean = true;
+
+  /** When an operator shared a quote that started unshared; `null` otherwise. */
+  @Property({ type: 'datetime', nullable: true })
+  sharedAt?: Date | null;
+
+  /** Who shared it. A plain uuid, no foreign key (as `createdByAdminUserId`). Admin replies only. */
+  @Property({ type: 'uuid', nullable: true })
+  sharedByAdminUserId?: string | null;
+
+  /**
+   * The validity days applied at the share (`expiresAt = sharedAt + days`);
+   * `null` = no deadline. Kept after the share as the record of what was applied.
+   */
+  @Property({ type: 'integer', nullable: true })
+  shareValidityDays?: number | null;
+
+  /**
+   * `specs/199-quote-request-parties/` (data-model §1) — the payer: the
+   * Organization that pays for and is invoiced for what the branch
+   * (`organizationId`) buys. `null` only while it is still to be picked
+   * (several payer links and nobody picked, or a quote from before the feature
+   * the `parties-fill` CLI has not reached). A plain uuid with no foreign key,
+   * as `organizationId`; an Organization merge re-points both.
+   */
+  @Property({ type: 'uuid', nullable: true })
+  @Index()
+  payerOrganizationId?: string | null;
+
+  /**
+   * When the payer was fixed — at the share, or at the first operator response
+   * to a customer request; `null` = still open. Never set on an unshared quote
+   * (data-model I-4). Once set, only an Organization merge rewrites the payer.
+   */
+  @Property({ type: 'datetime', nullable: true })
+  payerFixedAt?: Date | null;
+
+  /**
+   * The document currency (FR-020, FR-025): the raised-on channel's default
+   * currency, written once at creation and never changed. Every line carries it
+   * (data-model I-1). Required, so no creation path can leave it out.
+   */
+  @Property({ type: 'string', length: 3, columnType: 'char(3)' })
+  currency!: string;
 
   @Property({ type: 'integer' })
   version: number = 0;

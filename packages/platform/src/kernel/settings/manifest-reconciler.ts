@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   ModuleSettingsManifestSchema,
@@ -8,6 +9,11 @@ import {
 import { SettingGroup } from './setting-group.entity.js';
 import { Setting } from './setting.entity.js';
 import { SalesChannel } from '../sales-channels/sales-channel.entity.js';
+import type { SettingsCacheInvalidation } from './settings-cache.js';
+import {
+  encryptPlaintextSecretValues,
+  type PlaintextSecretOptions,
+} from './plaintext-secret-backfill.js';
 
 /**
  * Manifest reconciler — feature 004 / US1 (T023).
@@ -16,6 +22,10 @@ import { SalesChannel } from '../sales-channels/sales-channel.entity.js';
  * contains every declared group and setting. Idempotent: re-running adds only
  * missing rows; never overwrites administrator-chosen `setting_values`. Boot
  * sync NEVER deletes — only `modules:uninstall` removes entries (R-1).
+ *
+ * Safe to run in two processes at once (issue #2130): the API and the worker
+ * both reconcile at boot, and a missing group or setting is inserted
+ * idempotently — see {@link ManifestReconciler.insertGroup}.
  *
  * Errors:
  *   - {@link ManifestSchemaInvalid} — Zod parse failed.
@@ -83,6 +93,16 @@ export interface ReconciliationOptions {
   dryRun?: boolean;
 }
 
+/**
+ * What the reconciler needs to carry out a `string` → `secret` upgrade in full
+ * (issue #700): the key to encrypt the code's stored values with, and the cache
+ * to drop afterwards. Without a key the upgrade still applies and a warning
+ * names the code; the boot backfill encrypts the values once a key is set.
+ */
+export interface ManifestReconcilerOptions extends PlaintextSecretOptions {
+  readonly cache?: SettingsCacheInvalidation | undefined;
+}
+
 export interface ModuleReconciliationResult {
   moduleCode: string;
   addedGroups: number;
@@ -115,7 +135,13 @@ function isJsonEqual(a: unknown, b: unknown): boolean {
 }
 
 export class ManifestReconciler {
-  constructor(private readonly em: EntityManager) {}
+  /** Settings this `apply()` moved from `string` to `secret`. */
+  private secretUpgrades: Setting[] = [];
+
+  constructor(
+    private readonly em: EntityManager,
+    private readonly options: ManifestReconcilerOptions = {},
+  ) {}
 
   /**
    * Apply the supplied manifests to the database.
@@ -155,6 +181,7 @@ export class ManifestReconciler {
 
     const channels = await loadChannelLookup(this.em);
 
+    this.secretUpgrades = [];
     const perModule: ModuleReconciliationResult[] = [];
     let totalAddedGroups = 0;
     let totalAddedSettings = 0;
@@ -167,7 +194,23 @@ export class ManifestReconciler {
     }
 
     if (!options.dryRun) {
+      // Issue #700 — the type change and the encryption of the values it
+      // reclassifies commit in the one flush, so no reader ever sees a `secret`
+      // whose stored values the upgrade has not reached.
+      const upgraded = await encryptPlaintextSecretValues(
+        this.em,
+        this.secretUpgrades,
+        this.options,
+      );
       await this.em.flush();
+      // After the commit: the cache may hold what a process resolved while the
+      // code was still a `string`, which is the plaintext, whether or not it
+      // could be encrypted just now.
+      if (this.options.cache) {
+        for (const code of [...upgraded.encryptedCodes, ...upgraded.plaintextCodes]) {
+          await this.options.cache.invalidateAfterWrite(code);
+        }
+      }
     }
 
     return { perModule, totalAddedGroups, totalAddedSettings };
@@ -188,11 +231,39 @@ export class ManifestReconciler {
 
     // Groups first.
     for (const entry of manifest.groups) {
-      const existing = await this.em.findOne(
+      let existing = await this.em.findOne(
         SettingGroup,
         { code: entry.code },
         { populate: ['salesChannels'] },
       );
+      if (!existing && !options.dryRun) {
+        // Partial commit, deliberately. The insert below is its own statement:
+        // with no surrounding transaction it commits here, group and scope
+        // together, before the rest of this `apply()` runs — not in the final
+        // flush. So a later throw in the same batch (a code conflict, a
+        // breaking change) leaves the groups and settings inserted before it.
+        // That is safe because every such row is exactly what the manifest
+        // declares, nothing reads it as half-made (row and scope are one
+        // statement), and the next boot finds it existing and reconciles it
+        // like any other. It is also not new: MikroORM's auto-flush already
+        // wrote each created group at the next look-up, long before the final
+        // flush. Under a caller's transaction, the statement joins it and
+        // rolls back with it.
+        if (await this.insertGroup(moduleCode, entry, channels)) {
+          addedGroups += 1;
+          continue;
+        }
+        // Issue #2130 — read as missing above, not inserted here: another
+        // process booting beside this one (the API and the worker both run
+        // this reconciler) inserted it in between. Its row and its scope are
+        // there now, committed together; reconcile it exactly as a later boot
+        // would, so the outcome matches the two boots having run in turn.
+        existing = await this.em.findOneOrFail(
+          SettingGroup,
+          { code: entry.code },
+          { populate: ['salesChannels'] },
+        );
+      }
       if (existing) {
         if (existing.ownerModule !== moduleCode) {
           throw new GroupCodeConflict(entry.code, existing.ownerModule, moduleCode);
@@ -215,6 +286,8 @@ export class ManifestReconciler {
         }
         if (changed) updatedGroups += 1;
       } else {
+        // Reached only on a dry run (`options.dryRun`), unchanged by issue
+        // #2130; a real run inserted the row above.
         const group = this.em.create(SettingGroup, {
           code: entry.code,
           name: entry.name,
@@ -245,11 +318,29 @@ export class ManifestReconciler {
         });
       }
 
-      const existing = await this.em.findOne(
+      let existing = await this.em.findOne(
         Setting,
         { code: entry.code },
         { populate: ['salesChannels', 'group'] },
       );
+      if (!existing && !options.dryRun) {
+        // Partial commit, as for groups above: the setting and its scope commit
+        // in this statement, before the final flush, which then carries only
+        // updates of existing rows and the secret upgrades. A later throw
+        // leaves this row, which is the declared row in full and is reconciled
+        // as existing on the next boot; a stored value is never written here.
+        if (await this.insertSetting(moduleCode, entry, group, channels)) {
+          addedSettings += 1;
+          continue;
+        }
+        // Issue #2130 — inserted by the process booting beside this one; see
+        // the same branch for groups above.
+        existing = await this.em.findOneOrFail(
+          Setting,
+          { code: entry.code },
+          { populate: ['salesChannels', 'group'] },
+        );
+      }
       if (existing) {
         if (existing.ownerModule !== moduleCode) {
           throw new SettingCodeConflict(entry.code, existing.ownerModule, moduleCode);
@@ -257,15 +348,17 @@ export class ManifestReconciler {
         const valueType: SettingValueType = entry.valueType;
         // `string` → `secret` is the ONE sanctioned non-breaking valueType
         // upgrade (feature 043): the write schema is unchanged (plain
-        // string), stored plaintext values keep resolving through the
-        // codec's legacy passthrough and are re-encrypted on the next
-        // write. Auto-applying it here lets pre-043 rows (or test
+        // string). Auto-applying it here lets pre-043 rows (or test
         // databases reseeded out of band) self-heal at boot instead of
-        // failing the whole reconciliation.
+        // failing the whole reconciliation. The values stored as plain
+        // strings are encrypted in the same flush (issue #700) — the codec's
+        // legacy passthrough would otherwise keep them, and every cache fill
+        // of them, plaintext until an operator happened to save each one.
         const isSanctionedSecretUpgrade =
           existing.valueType === 'string' && valueType === 'secret';
         if (isSanctionedSecretUpgrade) {
           existing.valueType = valueType;
+          this.secretUpgrades.push(existing);
         } else if (existing.valueType !== valueType && !options.force) {
           throw new BreakingChangeRejected(
             entry.code,
@@ -380,6 +473,7 @@ export class ManifestReconciler {
         }
         if (changed) updatedSettings += 1;
       } else {
+        // A dry run, as for groups above.
         const setting = this.em.create(Setting, {
           code: entry.code,
           name: entry.name,
@@ -428,4 +522,146 @@ export class ManifestReconciler {
       orphanSettings,
     };
   }
+
+  /**
+   * Insert a declared group read as missing, with its channel scope, and say
+   * whether this call inserted it.
+   *
+   * `on conflict ("code") do nothing` is what makes two backends booting side
+   * by side safe (issue #2130): both read "missing", both insert, and without
+   * it the slower one dies on `setting_groups_code_unique` and aborts its boot.
+   * The scope rows are written by the same statement, from the row it actually
+   * inserted, so they commit with it: the process that loses the race reads
+   * the group back with its scope already there and adds nothing to it, where
+   * two separate writes would race again on `setting_group_sales_channels`.
+   * Same shape as the `languages` seed (`LanguageSeedService.ensureSeeded`) and
+   * the transactional e-mail reconciler (#2066).
+   */
+  private async insertGroup(
+    moduleCode: string,
+    entry: ModuleSettingsManifest['groups'][number],
+    channels: ChannelLookup,
+  ): Promise<boolean> {
+    // command-coverage-ignore: idempotent boot reconcile of a module's declared
+    // setting group — a system-invariant repair, not an operator-initiated
+    // audited write; it never touches an existing row.
+    const inserted = (await this.em.execute(
+      `with "inserted" as (
+         insert into "setting_groups"
+           ("id","code","name","is_system_protected","owner_module","created_at","updated_at")
+         values (?, ?, ?, ?, ?, now(), now())
+         on conflict ("code") do nothing
+         returning "id"
+       ), "scope" as (
+         insert into "setting_group_sales_channels" ("setting_group_id","sales_channel_id")
+         select i."id", c."id"::uuid
+           from "inserted" i cross join jsonb_array_elements_text(?::jsonb) as c("id")
+       )
+       select "id" from "inserted"`,
+      [
+        randomUUID(),
+        entry.code,
+        entry.name,
+        entry.isSystemProtected ?? false,
+        moduleCode,
+        JSON.stringify(scopeIds(entry.salesChannelCodes, channels)),
+      ],
+    )) as Array<{ id: string }>;
+    return inserted.length > 0;
+  }
+
+  /**
+   * Insert a declared setting read as missing, with its channel scope, and say
+   * whether this call inserted it — the same statement shape as
+   * {@link insertGroup}, for the same reason, on `settings_code_unique` and
+   * `setting_sales_channels`.
+   *
+   * Every column the create path set is named, `multiline` included: a new row
+   * on a `settings` table the multiline migration has not reached is refused
+   * loudly, as it was before.
+   */
+  private async insertSetting(
+    moduleCode: string,
+    entry: ModuleSettingsManifest['settings'][number],
+    group: SettingGroup,
+    channels: ChannelLookup,
+  ): Promise<boolean> {
+    // command-coverage-ignore: idempotent boot reconcile of a module's declared
+    // setting — a system-invariant repair, not an operator-initiated audited
+    // write; it never touches an existing row or a stored value.
+    const inserted = (await this.em.execute(
+      `with "inserted" as (
+         insert into "settings"
+           ("id","code","name","group_id","value_type","default_value","owner_module",
+            "description","enum_options","configuration_type","hidden","multiline",
+            "created_at","updated_at")
+         values (?, ?, ?, ?, ?::"setting_value_type", ?::jsonb, ?, ?, ?::jsonb, ?, ?, ?,
+                 now(), now())
+         on conflict ("code") do nothing
+         returning "id"
+       ), "scope" as (
+         insert into "setting_sales_channels" ("setting_id","sales_channel_id")
+         select i."id", c."id"::uuid
+           from "inserted" i cross join jsonb_array_elements_text(?::jsonb) as c("id")
+       )
+       select "id" from "inserted"`,
+      [
+        randomUUID(),
+        entry.code,
+        entry.name,
+        group.id,
+        entry.valueType,
+        defaultValueJson(moduleCode, entry),
+        moduleCode,
+        entry.description ?? null,
+        // `enum_options` is nullable, and "no options" is SQL NULL, as the ORM
+        // wrote it — never the JSON literal `null`.
+        entry.enumOptions ? JSON.stringify(entry.enumOptions) : null,
+        entry.configurationType ?? null,
+        entry.hidden ?? false,
+        entry.multiline ?? false,
+        JSON.stringify(scopeIds(entry.salesChannelCodes, channels)),
+      ],
+    )) as Array<{ id: string }>;
+    return inserted.length > 0;
+  }
+}
+
+/**
+ * A setting's declared default as the text of a `jsonb` value.
+ *
+ * `default_value` is `NOT NULL`, so a declared `null` (allowed for a `json`
+ * setting, whose schema is `z.unknown()`) is stored as the JSON literal
+ * `null`, never as SQL NULL; it reads back as `null`, so the next boot finds
+ * it unchanged. `undefined` has no JSON form — `JSON.stringify` returns
+ * `undefined`, which would reach the driver as a missing binding — so a
+ * manifest that omits the default is refused here, by name, as the create
+ * path refused it before with a not-null violation.
+ */
+function defaultValueJson(
+  moduleCode: string,
+  entry: ModuleSettingsManifest['settings'][number],
+): string {
+  if (entry.defaultValue === undefined) {
+    throw new ManifestSchemaInvalid({
+      moduleCode,
+      settingCode: entry.code,
+      field: 'defaultValue',
+      issue: 'A setting must declare a defaultValue; use null for an empty json setting.',
+    });
+  }
+  return JSON.stringify(entry.defaultValue);
+}
+
+/**
+ * The ids of the declared scope's channels that exist, in a stable order. A
+ * code naming no channel is skipped, as the create path always did.
+ */
+function scopeIds(codes: readonly string[] | undefined, channels: ChannelLookup): string[] {
+  const ids = new Set<string>();
+  for (const code of codes ?? []) {
+    const channel = channels.byCode.get(code);
+    if (channel) ids.add(channel.id);
+  }
+  return [...ids].sort();
 }

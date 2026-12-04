@@ -146,6 +146,14 @@ export interface DivergenceEnvironment {
   readonly rootSupplied: ReadonlySet<string>;
   readonly routes: ReadonlyMap<string, string | null>;
   readonly seams: readonly string[];
+  /** Hookable action → the module whose manifest declares it (176), the owner of a `command-hook` entry. */
+  readonly actionOwners: ReadonlyMap<string, string>;
+  /** Field-set id → the module that declares it (193). */
+  readonly fieldSetOwners: ReadonlyMap<string, string>;
+  /** Policy point id → its owner and combiner (188), from the generated index. */
+  readonly policyPoints: ReadonlyMap<string, { readonly owner: string; readonly combiner: 'chain' | 'commutative' }>;
+  /** The tree's core module ids (188): a grant naming one is `policy-grant-not-a-package`. */
+  readonly coreModules: ReadonlySet<string>;
   /** Files opened building all of the above — the run's `files`, half of it. */
   readonly filesRead: number;
   /** Every module source the walk opened — issue #215's floor, as its input. */
@@ -335,11 +343,48 @@ async function buildEnvironment(): Promise<DivergenceEnvironment> {
   // emitted-artefact freshness refusal is computed over, because the owner map's
   // third source reads a package's build output.
   const index = (await import(pathToFileURL(layout.manifestIndexPath).href)) as {
-    DISCOVERED_MANIFESTS?: ReadonlyArray<{ manifestPath?: string }>;
+    DISCOVERED_MANIFESTS?: ReadonlyArray<{
+      manifestPath?: string;
+      manifest?: {
+        id?: string;
+        hookableActions?: ReadonlyArray<{ action: string }>;
+        fieldSets?: ReadonlyArray<{ id: string }>;
+        policyPoints?: ReadonlyArray<{ id: string; combiner: 'chain' | 'commutative' }>;
+      };
+    }>;
   };
   const manifestLocations = (index.DISCOVERED_MANIFESTS ?? [])
     .map((entry) => entry.manifestPath)
     .filter((path): path is string => path !== undefined);
+  // `specs/176-command-hooks-outbox/` — who declares each hookable action, from
+  // the same generated index: the owner a `command-hook` entry names.
+  const actionOwners = new Map<string, string>();
+  for (const entry of index.DISCOVERED_MANIFESTS ?? []) {
+    const moduleId = entry.manifest?.id;
+    if (moduleId === undefined) continue;
+    for (const declaration of entry.manifest?.hookableActions ?? []) actionOwners.set(declaration.action, moduleId);
+  }
+  // `specs/193-admin-form-extensions/` FR-070 — who declares each field set, from
+  // the same index: the owner a `form-override` or `form-override-grant` names.
+  const fieldSetOwners = new Map<string, string>();
+  for (const entry of index.DISCOVERED_MANIFESTS ?? []) {
+    const moduleId = entry.manifest?.id;
+    if (moduleId === undefined) continue;
+    for (const set of entry.manifest?.fieldSets ?? []) fieldSetOwners.set(set.id, moduleId);
+  }
+
+  // `specs/188-policy-points/` FR-016 — who declares each policy point, with its
+  // combiner, from the same index: the owner a `policy-participant` or
+  // `policy-participant-grant` entry names. The core ids are what a grant may
+  // not name.
+  const policyPoints = new Map<string, { owner: string; combiner: 'chain' | 'commutative' }>();
+  const coreModules = new Set<string>();
+  for (const entry of index.DISCOVERED_MANIFESTS ?? []) {
+    const moduleId = entry.manifest?.id;
+    if (moduleId === undefined) continue;
+    coreModules.add(moduleId);
+    for (const point of entry.manifest?.policyPoints ?? []) policyPoints.set(point.id, { owner: moduleId, combiner: point.combiner });
+  }
 
   return {
     layout,
@@ -347,6 +392,10 @@ async function buildEnvironment(): Promise<DivergenceEnvironment> {
     rootSupplied: rootSuppliedNames({ rootNames, kernelNames, owners }),
     routes: routeIdentities(routeSources),
     seams: moduleContextSeams(seamSource),
+    actionOwners,
+    fieldSetOwners,
+    policyPoints,
+    coreModules,
     filesRead: routeSources.length,
     moduleFiles,
     moduleIdOfFile: (file) => moduleOf(file, layout.hostResidentModules),
@@ -392,6 +441,17 @@ async function loadDeclaration(deployment: string | null): Promise<{
   omittedModules: ReadonlyArray<{ moduleId: string; reason: string }>;
   decorationOrder: Readonly<Record<string, readonly string[]>>;
   reasons: Readonly<Record<string, string>>;
+  // `specs/189-command-middleware/` FR-031 — the derivation's
+  // `stale-middleware-order` / `incomplete-middleware-order` read it.
+  commandMiddlewareOrder?: readonly string[] | undefined;
+  // `specs/193-admin-form-extensions/` FR-051 — the `form-override-grant` entries.
+  formOverrideGrants?:
+    | Readonly<Record<string, ReadonlyArray<{ moduleId: string; packageName: string; reason: string }>>>
+    | undefined;
+  // `specs/188-policy-points/` FR-016 — the `policy-participant-grant` entries.
+  policyParticipantGrants?:
+    | Readonly<Record<string, ReadonlyArray<{ moduleId: string; packageName: string; reason: string }>>>
+    | undefined;
 }> {
   const empty = { omittedModules: [], decorationOrder: {}, reasons: {} };
   if (deployment === null) return empty;
@@ -447,6 +507,10 @@ export async function renderDivergence(
       routes: shared.routes,
       owners: shared.owners,
       rootSupplied: shared.rootSupplied,
+      actionOwners: shared.actionOwners,
+      fieldSetOwners: shared.fieldSetOwners,
+      policyPoints: shared.policyPoints,
+      coreModules: shared.coreModules,
       declaration: await loadDeclaration(deployment),
       seams: shared.seams,
     },

@@ -1,6 +1,7 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { FastifyRequest } from 'fastify';
 import type { DictionaryValidator,
+  CatalogProductAvailabilityPort,
   DictionaryReferenceRegistryPort,
 } from '@endora-commerce/contracts';
 import type { AuditPort } from '@endora-commerce/platform/kernel';
@@ -8,7 +9,7 @@ import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { EventBus } from '@endora-commerce/platform/events';
 import type {
   CatalogCategoryReadPort,
-  CatalogCategoryWritePort,
+  CatalogCategoryCommandPort,
   CatalogProductReadPort,
   CustomerAccountReadPort,
   EmailDefaultsRegistryPort,
@@ -22,6 +23,7 @@ import type {
 } from '@endora-commerce/contracts';
 import { resolveAllocations, resolveEffectiveFulfilmentStrategy } from '@endora-commerce/contracts';
 import type { AuditReferenceRegistryPort } from '@endora-commerce/contracts';
+import { AvailabilityNotificationOrganizationMergeParticipant, type AvailabilityNotificationMergeParticipantDeps } from './merge/organization-merge-participant.js';
 /**
  * This module's own `EntityManager`-taking interface (feature 080, T048;
  * D-169), which cannot live beside the four above: `@endora-commerce/contracts`
@@ -33,7 +35,6 @@ import type { ModuleContext } from '@endora-commerce/platform/kernel';
 import { lazyPort } from '@endora-commerce/platform/kernel';
 import { effectiveState } from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
-import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import type { SalesChannelResolutionPort } from '@endora-commerce/platform/kernel';
 import type { SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { inventoryModule, type InventoryModuleOptions } from './plugin.js';
@@ -153,13 +154,26 @@ export interface InventoryCradle {
 }
 
 export function registerModule(ctx: ModuleContext): void {
+  // `specs/192-organization-merge/` T051 — this module's part of an
+  // Organization merge, under the key its manifest declares.
+  const mergeDeps = (): AvailabilityNotificationMergeParticipantDeps => ctx.cradle<AvailabilityNotificationMergeParticipantDeps>();
+  ctx.merge.participate(
+    'organization',
+    'availability-notifications',
+    new AvailabilityNotificationOrganizationMergeParticipant({
+      emFactory: () => mergeDeps().emFactory(),
+      commandBus: { run: (command) => mergeDeps().commandBus.run(command) },
+    }),
+  );
+
   ctx.di.register({
     inventory: ctx
-      .asFunction(({ emFactory, eventBus, auditLogService }: InventoryCradle) =>
+      .asFunction(({ emFactory, eventBus, auditLogService, commandBus }: InventoryCradle) =>
         inventoryModule({
           emFactory,
           eventBus,
           auditLogService,
+          commandBus,
           settingsService: lazyPort<SettingsReadPort>(ctx, 'settingsReadPort'),
           channelResolver: lazyPort<SalesChannelResolutionPort>(
             ctx,
@@ -171,17 +185,18 @@ export function registerModule(ctx: ModuleContext): void {
           // files. Every one of them kept answering with its owner switched off.
           catalogProducts: lazyPort<CatalogProductReadPort>(ctx, 'catalogProductReadPort'),
           catalogCategories: lazyPort<CatalogCategoryReadPort>(ctx, 'catalogCategoryReadPort'),
-          catalogCategoryWrites: lazyPort<CatalogCategoryWritePort>(
+          catalogCategoryCommands: lazyPort<CatalogCategoryCommandPort>(
             ctx,
-            'catalogCategoryWritePort',
+            'catalogCategoryCommandPort',
           ),
           customerAccounts: lazyPort<CustomerAccountReadPort>(ctx, 'customerAccountReadPort'),
-          // Issue #259 — the channel assortment gate on the notify-me seam. A
-          // kernel registration, not a module's, so there is no edge to declare
-          // in the manifest.
-          salesChannelMembership: lazyPort<SalesChannelMembershipPort>(
+          // Issue #259 / feature 163 — the availability gate on the notify-me
+          // seam and the stock figure: `catalog`'s answer at the request's
+          // (channel, language), membership included. `catalog` is a declared
+          // dependency.
+          catalogAvailability: lazyPort<CatalogProductAvailabilityPort>(
             ctx,
-            'salesChannelMembershipPort',
+            'catalogProductAvailabilityPort',
           ),
           mailer: lazyPort<EmailMailerPort>(ctx, 'emailMailer'),
           requireAdmin: (permission) => async (req, reply) =>
@@ -555,8 +570,8 @@ export const entities = [
  * would evaluate `warehouse.entity.ts` a second time and the reconciler would
  * `em.create` a `WarehouseChannelAssignment` class the ORM has never heard of
  * (D-160.6.1). D-168 bars an entity class from leaving by this door; a service
- * and a constant are not entities, and `price_lists`' `DefaultPriceListMigrator`
- * / `DEFAULT_PRICE_LIST_ID` pair is the precedent for exactly this shape.
+ * and a constant are not entities, and `price_lists`' `seedDemoPriceBooks` /
+ * `DEMO_PRICE_BOOKS` pair is a second instance of exactly this shape.
  */
 export { WarehouseChannelReconciler } from './services/warehouse-channel-reconciler.js';
 export { DEFAULT_WAREHOUSE_ID } from './entities/warehouse.entity.js';

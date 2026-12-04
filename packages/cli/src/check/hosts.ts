@@ -42,6 +42,15 @@ import {
   PREFIX as BLOCK_RENDERERS_PREFIX,
 } from '../rules/block-renderers.js';
 import { checkBundlePairing, type ModuleUnderCheck } from '../rules/bundle-pairing.js';
+import { checkExtensibleTables, publishedBindings } from '../rules/extensible-tables.js';
+import {
+  ENTITY_HINT,
+  checkMergeParticipation,
+  persistedEntitiesFromSource,
+  polymorphicCandidatesFromSource,
+  polymorphicReferenceAdvisories,
+  type PolymorphicCandidate,
+} from '../rules/merge-participation.js';
 import {
   analyzeSource as commandCoverageAnalyse,
   collectScannedFiles,
@@ -51,6 +60,11 @@ import {
   analyzeSource as containerAnalyse,
   collectModuleFiles,
 } from '../rules/container-imports.js';
+import {
+  analyzeSource as entityDecoratorsAnalyse,
+  collectSourceFiles as collectEntityDecoratorFiles,
+  findingMessage as entityDecoratorsMessage,
+} from '../rules/entity-decorators.js';
 import {
   checkNulBytes,
   isScannablePath,
@@ -90,6 +104,7 @@ import {
 import {
   checkPlatformSurface,
   collectPlatformSurfaceSources,
+  collectPlatformSurfaceTestSources,
   keyOf as platformSurfaceKeyOf,
   remedyOf as platformSurfaceRemedy,
 } from '../rules/platform-surface.js';
@@ -452,6 +467,39 @@ const bundlePairing: PackageRuleHost = (layout) => {
       key: `${finding.kind}|${finding.language ?? '-'}|${layout.keyOf(finding.path)}`,
       location: layout.keyOf(finding.path),
       message: `${finding.kind}: ${finding.detail}`,
+    })),
+  );
+};
+
+/* -------------------------------------------------------- entity-decorators */
+
+const entityDecorators: PackageRuleHost = (layout) => {
+  const id = 'check:entity-decorators';
+  const entry = entryOf(id);
+  const files = collectEntityDecoratorFiles([layout.sourceRoot]);
+  const coverage = coverageOf(layout, files, opensTypeScript);
+  if (isRefusal(coverage)) return unreadable(id, coverage.refusal, null);
+  if (coverage === null) return notApplicable(id, absentDeclaration(entry));
+
+  const readSize: ReadSizeInput = {
+    prefix: '[entity-decorators]',
+    files: files.length,
+    coverage: [coverage],
+  };
+  const short = readSizeOrShortWalk(id, readSize);
+  if (!short.ok) return short.result;
+
+  const findings = files.flatMap((file) =>
+    entityDecoratorsAnalyse(readFileSync(file, 'utf8'), layout.keyOf(file)),
+  );
+  return ran(
+    id,
+    readSize,
+    findings.map((finding) => ({
+      rule: id,
+      key: `${finding.file}|${finding.name}|${finding.specifier}`,
+      location: `${finding.file}:${finding.line}`,
+      message: entityDecoratorsMessage(finding),
     })),
   );
 };
@@ -944,7 +992,15 @@ const platformSurface: PackageRuleHost = (layout) => {
     );
   }
 
-  const sources = new Map(files.map((file) => [layout.keyOf(file), readFileSync(file, 'utf8')]));
+  // The package's tests join the population after the coverage floor, which is
+  // about its production sources: a test is judged on the host subpaths it
+  // names and on nothing else (issue #114).
+  const sources = new Map(
+    [...files, ...collectPlatformSurfaceTestSources(layout.sourceRoot)].map((file) => [
+      layout.keyOf(file),
+      readFileSync(file, 'utf8'),
+    ]),
+  );
   const readSize: ReadSizeInput = {
     prefix: '[platform-surface]',
     files: sources.size,
@@ -1757,6 +1813,232 @@ function ownProvidedNames(sources: ReadonlyMap<string, string>): ReadonlySet<str
   return names;
 }
 
+/* -------------------------------------------------------- extensible-tables */
+
+/**
+ * `specs/178-extensible-columns/` FR-072 over one module package: no migration
+ * of a module owning an extensible table rebuilds it. The subject is derived
+ * from the published bindings, so a package whose module owns none is
+ * `not-applicable` with the sentence saying why; one that owns some and ships
+ * no migration source is `unreadable` — every extensible table is created by a
+ * migration of its owner.
+ */
+const extensibleTables: PackageRuleHost = (layout) => {
+  const id = 'check:extensible-tables';
+  const entry = entryOf(id);
+  const bindings = publishedBindings().filter((binding) => binding.ownerModuleId === layout.moduleId);
+  if (bindings.length === 0) return notApplicable(id, absentDeclaration(entry));
+
+  const directory = join(layout.sourceRoot, 'migrations');
+  let names: string[] = [];
+  try {
+    names = readdirSync(directory).sort();
+  } catch {
+    names = [];
+  }
+  const files = names
+    .filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts') && name !== 'index.ts')
+    .map((name) => join(directory, name));
+  if (files.length === 0) {
+    return unreadable(
+      id,
+      `module "${layout.moduleId}" owns ${bindings.map((binding) => `"${binding.table}"`).join(', ')}, which ` +
+        `every instance creates from its migrations, and no migration source was found under ` +
+        `${layout.keyOf(directory)}. Supply the sources, or this rule has nothing to judge.`,
+      null,
+    );
+  }
+  const result = checkExtensibleTables({
+    migrations: new Map(
+      files.map((file) => [layout.keyOf(file), { moduleId: layout.moduleId, text: readFileSync(file, 'utf8') }]),
+    ),
+    bindings,
+    owners: null,
+  });
+  const readSize: ReadSizeInput = {
+    prefix: '[extensible-tables]',
+    files: result.files,
+    sites: result.sites,
+    coverage: [{ source: 'extensible-owners', expected: result.owners.expected, covered: result.owners.covered }],
+  };
+  const short = readSizeOrShortWalk(id, readSize);
+  if (!short.ok) return short.result;
+  const findings: Finding[] = result.findings.map((finding) => ({
+    rule: id,
+    key: `${finding.location.replace(/:\d+$/, '')}:${finding.table}`,
+    location: finding.location,
+    message: finding.message,
+  }));
+  return ran(id, readSize, findings);
+};
+
+/* ------------------------------------------------------- merge-participation */
+
+/** One `merge.participates` entry, as the emitted manifest declares it in literals. */
+interface EmittedMergeParticipation {
+  readonly host: 'organization' | 'project';
+  readonly key: string;
+  readonly phase?: string;
+  readonly references: readonly {
+    readonly entity: string;
+    readonly property: string;
+    readonly polymorphic?: { readonly discriminator: string; readonly value: string };
+    readonly disposition: 're_point' | 'union' | 'survivor_wins' | 'survivor_wins_fill_gaps' | 'sum' | 'stricter' | 'kept';
+  }[];
+}
+
+/**
+ * The manifest's `merge.participates`, read as literal AST nodes from the
+ * emitted manifest — the file the platform composes — under the same currency
+ * rule as {@link readEmittedManifest}. `null` when the artefact is stale or a
+ * declaration is not written in literals: fail closed, never a guess.
+ */
+function readEmittedMergeParticipations(layout: PackageLayout): EmittedMergeParticipation[] | null {
+  const root = layout.layers.find((layer) => layer.subpath === '.');
+  if (root === undefined) return null;
+  const artefact = join(layout.packageRoot, ...root.target.replace(/^\.\//, '').split('/'));
+  try {
+    if (statSync(root.entry).mtimeMs > statSync(artefact).mtimeMs) return null;
+  } catch {
+    return null;
+  }
+  const sf = ts.createSourceFile(artefact, readFileSync(artefact, 'utf8'), ts.ScriptTarget.Latest, true);
+  const property = (object: ts.ObjectLiteralExpression, name: string): ts.Expression | undefined =>
+    object.properties.find(
+      (member): member is ts.PropertyAssignment =>
+        ts.isPropertyAssignment(member) &&
+        (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) &&
+        member.name.text === name,
+    )?.initializer;
+  const literal = (node: ts.Node | undefined): string | null =>
+    node !== undefined && ts.isStringLiteralLike(node) ? node.text : null;
+  let unreadableDeclaration = false;
+  const out: EmittedMergeParticipation[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isObjectLiteralExpression(node)) {
+      const merge = property(node, 'merge');
+      if (merge !== undefined && ts.isObjectLiteralExpression(merge)) {
+        const participates = property(merge, 'participates');
+        if (participates !== undefined) {
+          if (!ts.isArrayLiteralExpression(participates)) {
+            unreadableDeclaration = true;
+            return;
+          }
+          for (const element of participates.elements) {
+            const references = ts.isObjectLiteralExpression(element) ? property(element, 'references') : undefined;
+            const host = ts.isObjectLiteralExpression(element) ? literal(property(element, 'host')) : null;
+            const key = ts.isObjectLiteralExpression(element) ? literal(property(element, 'key')) : null;
+            if (host === null || key === null || references === undefined || !ts.isArrayLiteralExpression(references)) {
+              unreadableDeclaration = true;
+              continue;
+            }
+            const phase = literal(property(element as ts.ObjectLiteralExpression, 'phase'));
+            const refs: EmittedMergeParticipation['references'][number][] = [];
+            for (const reference of references.elements) {
+              if (!ts.isObjectLiteralExpression(reference)) {
+                unreadableDeclaration = true;
+                continue;
+              }
+              const entity = literal(property(reference, 'entity'));
+              const prop = literal(property(reference, 'property'));
+              const disposition = literal(property(reference, 'disposition'));
+              const polymorphic = property(reference, 'polymorphic');
+              if (entity === null || prop === null || disposition === null) {
+                unreadableDeclaration = true;
+                continue;
+              }
+              let poly: { discriminator: string; value: string } | undefined;
+              if (polymorphic !== undefined) {
+                const discriminator = ts.isObjectLiteralExpression(polymorphic) ? literal(property(polymorphic, 'discriminator')) : null;
+                const value = ts.isObjectLiteralExpression(polymorphic) ? literal(property(polymorphic, 'value')) : null;
+                if (discriminator === null || value === null) {
+                  unreadableDeclaration = true;
+                  continue;
+                }
+                poly = { discriminator, value };
+              }
+              refs.push({
+                entity,
+                property: prop,
+                disposition: disposition as EmittedMergeParticipation['references'][number]['disposition'],
+                ...(poly ? { polymorphic: poly } : {}),
+              });
+            }
+            out.push({
+              host: host as EmittedMergeParticipation['host'],
+              key,
+              ...(phase !== null ? { phase } : {}),
+              references: refs,
+            });
+          }
+          return;
+        }
+      }
+    }
+    node.forEachChild(visit);
+  };
+  sf.forEachChild(visit);
+  return unreadableDeclaration ? null : out;
+}
+
+/**
+ * `specs/192-organization-merge/` FR-045 over one module package: every
+ * persisted reference to a mergeable record its own entities hold is declared,
+ * with a disposition, by its own manifest's `merge.participates`. The
+ * population is the package's own `@Entity()` sources; a package that persists
+ * nothing has no subject. There is no pending ledger at this scope — a
+ * reference the repository ledgers is a finding here, which is the truth
+ * about the package.
+ */
+const mergeParticipation: PackageRuleHost = (layout) => {
+  const id = 'check:merge-participation';
+  const files = walkEverything(layout.sourceRoot).filter(
+    (file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file) && !file.endsWith('.d.ts'),
+  );
+  const candidates: (PolymorphicCandidate & { moduleId: string })[] = [];
+  const population = files.flatMap((file) => {
+    const text = readFileSync(file, 'utf8');
+    if (!ENTITY_HINT.test(text)) return [];
+    for (const candidate of polymorphicCandidatesFromSource(text, file)) candidates.push({ moduleId: layout.moduleId, ...candidate });
+    return persistedEntitiesFromSource(text, file).map((entity) => ({ moduleId: layout.moduleId, ...entity }));
+  });
+  if (population.length === 0) {
+    return notApplicable(id, 'the package declares no persisted entity, so no row of it can reference a mergeable record');
+  }
+  const declared = readEmittedMergeParticipations(layout);
+  if (declared === null) {
+    return unreadable(
+      id,
+      "the module manifest's `merge.participates` could not be read as literals at the package's root `exports` " +
+        'target. Build the package, and write the declaration as literal objects.',
+      null,
+    );
+  }
+  const declarations = declared.map((participation) => ({ moduleId: layout.moduleId, ...participation }));
+  const result = checkMergeParticipation({ population, declarations });
+  const readSize: ReadSizeInput = {
+    prefix: '[merge-participation]',
+    files: files.length,
+    sites: result.sites,
+    coverage: [{ source: 'entities', expected: population.length, covered: population.length }],
+  };
+  const findings: Finding[] = result.findings.map((finding) => ({
+    rule: id,
+    key: `${finding.kind}:${finding.entity}.${finding.property}`,
+    location: `${finding.entity}.${finding.property}`,
+    message: finding.message,
+  }));
+  // Issue #2070: a reference behind a discriminator is advised, never a finding.
+  const advisories: Finding[] = polymorphicReferenceAdvisories({ candidates, declarations }).map((advisory) => ({
+    rule: id,
+    key: `${advisory.kind}:${advisory.entity}.${advisory.property}`,
+    location: `${advisory.entity}.${advisory.property}`,
+    message: advisory.message,
+  }));
+  const outcome = ran(id, readSize, findings);
+  return advisories.length > 0 ? { ...outcome, advisories } : outcome;
+};
+
 export const PACKAGE_HOSTS: ReadonlyMap<string, PackageRuleHost> = new Map<
   string,
   PackageRuleHost
@@ -1768,10 +2050,13 @@ export const PACKAGE_HOSTS: ReadonlyMap<string, PackageRuleHost> = new Map<
   ['check:command-coverage', commandCoverage],
   ['check:container-imports', containerImports],
   ['check:default-language-prose', defaultLanguageProse],
+  ['check:entity-decorators', entityDecorators],
   ['check:entry-presence', entryPresence],
   ['check:diacritic-folds', diacriticFolds],
   ['check:entry-scope', entryScope],
+  ['check:extensible-tables', extensibleTables],
   ['check:kernel-boundary', kernelBoundary],
+  ['check:merge-participation', mergeParticipation],
   ['check:nul-bytes', nulBytes],
   ['check:platform-surface', platformSurface],
   ['check:port-catches', portCatches],

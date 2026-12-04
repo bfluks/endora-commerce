@@ -1,4 +1,5 @@
 import { apiClient } from '@endora-commerce/admin-kit/lib';
+import type { QuickOrderBuildResponse } from '@endora-commerce/contracts';
 /**
  * Admin quick-order bindings (feature 039). Wraps the `/api/v1/admin/quick-order`
  * endpoints; the operator acts on behalf of a customer + organization.
@@ -12,7 +13,19 @@ export type QuickOrderRejectionReason =
   | 'malformed_row'
   | 'variant_not_resolved'
   | 'variant_ambiguous'
-  | 'row_limit_exceeded';
+  | 'row_limit_exceeded'
+  /** Feature 155 — the product's total across the file is below its pieces minimum (buyer's import). */
+  | 'below_minimum';
+
+/**
+ * Feature 155 (FR-011 (a), P1 C) — the operator's import keeps a row whose
+ * product's file total is below the pieces minimum, and flags it instead.
+ */
+export interface QuickOrderMinimumWarning {
+  reason: 'below_minimum';
+  minimum: number;
+  productTotal: number;
+}
 
 export interface RecognizedQuickOrderItem {
   line: number;
@@ -22,28 +35,40 @@ export interface RecognizedQuickOrderItem {
   resolvedVariantSku?: string | null;
   quantity: number;
   mergedFromLines?: number[];
+  warning?: QuickOrderMinimumWarning;
 }
 
 export interface RejectedQuickOrderItem {
   line: number;
   raw: string;
   reason: QuickOrderRejectionReason;
+  /** Feature 155 — on `below_minimum`: the product's pieces minimum. */
+  minimum?: number;
+  /** Feature 155 — on `below_minimum`: the file total the verdict used. */
+  productTotal?: number;
 }
 
 export interface QuickOrderImportResponse {
   recognized: RecognizedQuickOrderItem[];
   rejected: RejectedQuickOrderItem[];
-  summary: { recognizedCount: number; rejectedCount: number; mergedCount: number; truncated: boolean };
+  summary: {
+    recognizedCount: number;
+    rejectedCount: number;
+    mergedCount: number;
+    truncated: boolean;
+    /** Feature 155 — operator's import: recognised rows carrying a `warning`. */
+    warningCount?: number;
+  };
 }
 
 export type QuickOrderTarget = 'cart' | 'quote_request';
 
-export interface QuickOrderBuildResponse {
-  target: QuickOrderTarget;
-  cartId?: string;
-  checkoutUrl?: string;
-  quoteRequestId?: string;
-}
+/**
+ * The build's response and one line of its report, from `@endora-commerce/contracts`
+ * (feature 194): target `cart` reports every line it did not add, keyed by `index`, with a
+ * `reason` (`below_minimum`, `product_not_found` or `refused` + `code`), and `addedCount`.
+ */
+export type { QuickOrderBuildResponse, QuickOrderBuildReportLine } from '@endora-commerce/contracts';
 
 export interface OnBehalfOf {
   customerAccountId: string;

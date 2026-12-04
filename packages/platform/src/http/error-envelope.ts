@@ -1,8 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { LANGUAGE_FALLBACK, ERROR_CODES, type ErrorCode, type ErrorEnvelope, type ModuleErrorCode, type SupportedLanguage } from '@endora-commerce/contracts';
+import { CustomerSessionRequiredError, ERROR_CODES, isAmountPrecisionIssue, isLineQuantityExceededIssue, isUnitPricePrecisionIssue, LINE_QUANTITY_MAX, type ErrorCode, type ErrorEnvelope, type ModuleErrorCode, type SupportedLanguage } from '@endora-commerce/contracts';
 import { ZodError, type core as zodCore } from 'zod';
 import { hasZodFastifySchemaValidationErrors } from '@fastify/type-provider-zod';
 import { OrgWriteOutOfScopeError } from '../tenancy/tenant-context.js';
+import { localizableMessageRef } from './localizable-detail.js';
+import { installResponseLanguage } from './response-language.js';
 
 /**
  * Fastify plugin that converts every error — Zod validation failures, MikroORM unique-constraint
@@ -145,12 +147,15 @@ export interface ErrorEnvelopeOptions {
 }
 
 export function registerErrorEnvelope(app: FastifyInstance, options: ErrorEnvelopeOptions = {}): void {
+  // Feature 155 (D3/D4) — `request.responseLanguage()`, the one answer a
+  // handler names a product in and this envelope translates the sentence into.
+  const responseLanguage = installResponseLanguage(app, options.resolvePreferredLanguage);
   app.addHook('preSerialization', async (request, reply, payload) => {
     if (!options.translateErrorMessage || !isErrorEnvelope(payload)) return payload;
     const target = options.errorTranslationTargets?.[payload.error.code];
     if (!target) return payload;
     try {
-      return await localizeErrorEnvelope(options, target, payload, request, reply);
+      return await localizeErrorEnvelope(options, target, payload, request, reply, responseLanguage);
     } catch (error) {
       // **Localising an error may never replace the error.**
       //
@@ -218,11 +223,11 @@ export function registerErrorEnvelope(app: FastifyInstance, options: ErrorEnvelo
     // Fastify wraps Zod validation errors from the Zod type provider — detect them via
     // the helper exposed by @fastify/type-provider-zod, then fall back to a plain ZodError.
     if (hasZodFastifySchemaValidationErrors(error)) {
+      const validation = withDecidedUnionEntries(error.validation);
       const envelope: ErrorEnvelope = {
         error: {
-          code: ERROR_CODES.VALIDATION_FAILED,
-          message: 'Request failed validation.',
-          details: error.validation.map((issue) => ({
+          ...validationCode(validation),
+          details: validation.map((issue) => ({
             path: issue.instancePath.replace(/^\//, '').replace(/\//g, '.'),
             issue: issue.message ?? 'invalid',
           })),
@@ -234,11 +239,11 @@ export function registerErrorEnvelope(app: FastifyInstance, options: ErrorEnvelo
     }
 
     if (error instanceof ZodError) {
+      const issues = withDecidedUnions(error.issues);
       const envelope: ErrorEnvelope = {
         error: {
-          code: ERROR_CODES.VALIDATION_FAILED,
-          message: 'Request failed validation.',
-          details: error.issues.map((issue: zodCore.$ZodIssue) => ({
+          ...validationCode(issues),
+          details: issues.map((issue: zodCore.$ZodIssue) => ({
             path: issue.path.map(String).join('.'),
             issue: issue.message,
           })),
@@ -278,6 +283,21 @@ export function registerErrorEnvelope(app: FastifyInstance, options: ErrorEnvelo
         reply.header(name, value);
       }
       reply.status(error.statusCode).send(envelope);
+      return;
+    }
+
+    // The organization-permission guard's refusal of a request that carries no
+    // customer (`specs/170-organization-roles/`, research R-20). The guard is a
+    // plain function in `@endora-commerce/contracts`, which cannot construct
+    // `HttpError`, so it throws its own class; this is the same `401
+    // UNAUTHORIZED` `requireCustomer` answers, and silent like it. Recognised
+    // by class, never by its `statusCode` — that is not a claim this handler
+    // takes from an arbitrary thrown object.
+    if (error instanceof CustomerSessionRequiredError) {
+      const envelope: ErrorEnvelope = {
+        error: { code: ERROR_CODES.UNAUTHORIZED, message: error.message, requestId },
+      };
+      reply.status(401).send(envelope);
       return;
     }
 
@@ -432,6 +452,7 @@ async function localizeErrorEnvelope(
   payload: ErrorEnvelope,
   request: FastifyRequest,
   reply: FastifyReply,
+  responseLanguage: (request: FastifyRequest) => Promise<SupportedLanguage>,
 ): Promise<ErrorEnvelope> {
   // Narrowing only: the hook already refused a composition that injects no
   // translator, and this is the same `options` object.
@@ -482,7 +503,7 @@ async function localizeErrorEnvelope(
   // the place a client can branch on too.
   const params = messageParams(payload.error.details);
   const token = refusalToken(payload.error.details);
-  const language = (await options.resolvePreferredLanguage?.(request)) ?? LANGUAGE_FALLBACK;
+  const language = await responseLanguage(request);
   const translated = await options.translateErrorMessage({
     moduleId: target.moduleId,
     key: token === null ? target.key : `${target.key}.${token}`,
@@ -491,12 +512,25 @@ async function localizeErrorEnvelope(
     ...(params ? { params } : {}),
     request,
   });
+  // `specs/193-admin-form-extensions/` FR-042 — the entries a thrower marked
+  // with the sentence they carry, in the same language. The same reference
+  // when nothing is marked, which is every error but the field-rule ones.
+  const details = await localizeDetails(options.translateErrorMessage, payload.error.details, language, request);
+  const withDetails = details === payload.error.details ? payload : { ...payload, error: { ...payload.error, details } };
   // A sentence with a placeholder nothing filled is worse than the prose the
   // thrower wrote: `The "{module}" module is off` tells the operator less than
   // the original message and looks broken doing it. Same ruling as the missing
   // token key above — untranslated prose that is true beats a rendered
   // sentence that is not.
-  if (hasUnfilledPlaceholder(translated)) return payload;
+  if (hasUnfilledPlaceholder(translated)) {
+    // The details may still have been translated: then the body is in that
+    // language, and says so, for the reason the header is set below.
+    if (withDetails !== payload) {
+      reply.header('Content-Language', language);
+      varyBy(reply, 'Accept-Language');
+    }
+    return withDetails;
+  }
   // Say which language was chosen, and that the body varies with the header
   // that chose it (D-139 § 8.2). The sales-channel resolver already echoes
   // `X-Sales-Channel` on every response for exactly this reason, and the
@@ -512,12 +546,161 @@ async function localizeErrorEnvelope(
   reply.header('Content-Language', language);
   varyBy(reply, 'Accept-Language');
   return {
-    ...payload,
+    ...withDetails,
     error: {
-      ...payload.error,
+      ...withDetails.error,
       message: translated,
     },
   };
+}
+
+/**
+ * Each `details[]` entry marked by `localizableDetail` with its `message` in
+ * `language`, from the bundle the mark names; a sentence the bundle lacks, or
+ * one with a placeholder nothing filled, keeps the thrower's English. The new
+ * entries are plain copies, so the mark stays off the wire either way. The
+ * same `details` reference when no entry is marked.
+ */
+async function localizeDetails(
+  translate: NonNullable<ErrorEnvelopeOptions['translateErrorMessage']>,
+  details: ErrorEnvelope['error']['details'],
+  language: SupportedLanguage,
+  request: FastifyRequest,
+): Promise<ErrorEnvelope['error']['details']> {
+  if (!Array.isArray(details) || !details.some((entry) => localizableMessageRef(entry) !== undefined)) return details;
+  return Promise.all(
+    (details as readonly Record<string, unknown>[]).map(async (entry) => {
+      const ref = localizableMessageRef(entry);
+      if (ref === undefined || typeof entry['message'] !== 'string') return entry;
+      const message = await translate({
+        moduleId: ref.moduleId,
+        key: ref.key,
+        language,
+        originalMessage: entry['message'],
+        ...(ref.params ? { params: { ...ref.params } } : {}),
+        request,
+      });
+      return { ...entry, message: hasUnfilledPlaceholder(message) ? entry['message'] : message };
+    }),
+  ) as Promise<ErrorEnvelope['error']['details']>;
+}
+
+/**
+ * Issue codes saying the input is not this shape at all, as opposed to a value
+ * of the right shape that fails a check (`too_big`, `custom`, a format).
+ */
+const SHAPE_MISMATCH_CODES = new Set([
+  'invalid_type',
+  'invalid_value',
+  'unrecognized_keys',
+  'invalid_union',
+  'invalid_key',
+  'invalid_element',
+]);
+
+interface BranchIssue {
+  readonly code: string;
+  readonly path: readonly PropertyKey[];
+  readonly message: string;
+  readonly [key: string]: unknown;
+}
+
+/**
+ * The issues of the one branch of a failed union whose shape the input has, or
+ * `null` when none or several qualify.
+ *
+ * A union reports `invalid_union`, at its own path, when every branch failed
+ * and none can be told apart as the one meant. Zod 4.3 told them apart by
+ * whether a branch's failure was a check (it went on) or a shape mismatch (it
+ * aborted); Zod 4.6 also aborts on an oversized array (it caps the array before
+ * reading its elements), so a request in the right shape with one line too
+ * many came back as `path: ''` instead of `lines`. Asking which branch failed
+ * only on values restores the answer clients read.
+ */
+function decidedUnionBranch(errors: unknown): readonly BranchIssue[] | null {
+  if (!Array.isArray(errors)) return null;
+  const matched = errors.filter(
+    (branch): branch is BranchIssue[] =>
+      Array.isArray(branch) &&
+      branch.length > 0 &&
+      branch.every(
+        (issue: unknown) =>
+          typeof issue === 'object' &&
+          issue !== null &&
+          typeof (issue as { code?: unknown }).code === 'string' &&
+          Array.isArray((issue as { path?: unknown }).path) &&
+          !SHAPE_MISMATCH_CODES.has((issue as { code: string }).code),
+      ),
+  );
+  return matched.length === 1 ? matched[0]! : null;
+}
+
+/** {@link decidedUnionBranch} over a `ZodError`'s issues: a decided union is replaced by its branch's issues. */
+function withDecidedUnions(issues: readonly zodCore.$ZodIssue[]): zodCore.$ZodIssue[] {
+  return issues.flatMap((issue) => {
+    if (issue.code !== 'invalid_union') return [issue];
+    const branch = decidedUnionBranch(issue.errors);
+    if (!branch) return [issue];
+    return withDecidedUnions(
+      branch.map((inner) => ({ ...inner, path: [...issue.path, ...inner.path] }) as unknown as zodCore.$ZodIssue),
+    );
+  });
+}
+
+/**
+ * {@link withDecidedUnions} over the type provider's wrapped issues, whose
+ * `instancePath` is the issue's path and whose `params` carry the rest of it.
+ */
+function withDecidedUnionEntries<T extends { keyword: string; instancePath: string; message?: string; params: object }>(
+  entries: readonly T[],
+): T[] {
+  return entries.flatMap((entry) => {
+    if (entry.keyword !== 'invalid_union') return [entry];
+    const branch = decidedUnionBranch((entry.params as { errors?: unknown }).errors);
+    if (!branch) return [entry];
+    const prefix = entry.instancePath.replace(/\/$/, '');
+    return withDecidedUnionEntries(
+      branch.map((inner) => {
+        const { code, path, message, ...rest } = inner;
+        const instancePath = `${prefix}/${path.map(String).join('/')}`;
+        return { ...entry, keyword: code, instancePath, schemaPath: `#${instancePath}/${code}`, message, params: rest };
+      }),
+    );
+  });
+}
+
+/**
+ * The code and message a failed validation answers with. `VALIDATION_FAILED`,
+ * unless every issue is the money-precision refusal (issue #417, owner ruling
+ * of 2026-10-24): a typed amount with more than two decimal places is
+ * `AMOUNT_PRECISION_EXCEEDED`, one code for every money field, and a code the
+ * envelope translates — `VALIDATION_FAILED` is never translated (see
+ * `localizeErrorEnvelope`). A request that fails anything else as well keeps
+ * the generic code, with the precision issue listed among its details.
+ *
+ * A typed **unit price** keeps four places (owner ruling of 2026-10-25), and
+ * one with more is `UNIT_PRICE_PRECISION_EXCEEDED`, a sibling code whose
+ * sentence says four. A request refused for both kinds at once has no one
+ * sentence that is true, so it keeps the generic code.
+ *
+ * A line quantity past `LINE_QUANTITY_MAX` is `LINE_QUANTITY_EXCEEDED`, on the
+ * same terms (issue #351, architect ruling R1 on PR #1009): only when every
+ * issue is that one.
+ */
+function validationCode(issues: readonly unknown[]): { code: ErrorCode; message: string } {
+  if (issues.length > 0 && issues.every(isAmountPrecisionIssue)) {
+    return { code: ERROR_CODES.AMOUNT_PRECISION_EXCEEDED, message: 'An amount has more than two decimal places.' };
+  }
+  if (issues.length > 0 && issues.every(isUnitPricePrecisionIssue)) {
+    return { code: ERROR_CODES.UNIT_PRICE_PRECISION_EXCEEDED, message: 'A unit price has more than four decimal places.' };
+  }
+  if (issues.length > 0 && issues.every(isLineQuantityExceededIssue)) {
+    return {
+      code: ERROR_CODES.LINE_QUANTITY_EXCEEDED,
+      message: `A line quantity may be at most ${LINE_QUANTITY_MAX.toLocaleString('en-US')}.`,
+    };
+  }
+  return { code: ERROR_CODES.VALIDATION_FAILED, message: 'Request failed validation.' };
 }
 
 /**

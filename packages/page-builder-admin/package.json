@@ -1,7 +1,11 @@
 {
   "name": "@endora-commerce/page-builder-admin",
-  "version": "0.106.0",
+  "version": "0.113.0",
   "type": "module",
+  "sideEffects": [
+    "*.css",
+    "./dist/email/EmailEditorPane.js"
+  ],
   "endora": {
     "type": "admin-ui"
   },
@@ -29,13 +33,14 @@
   },
   "files": [
     "dist",
-    "tailwind.css"
+    "tailwind.css",
+    "!dist/**/*.map"
   ],
   "engines": {
     "node": ">=22.18.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node ../../scripts/clean-package-dist.mjs --src src --out dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint src"
   },
@@ -58,12 +63,12 @@
     "@endora-commerce/page-builder-core": "workspace:^",
     "@puckeditor/core": "^0.23.0",
     "@types/node": "^22.9.0",
-    "@types/react": "^19.2.14",
-    "@types/react-dom": "^19.2.3",
-    "lucide-react": "^1.11.0",
-    "react": "^19.2.5",
-    "react-dom": "^19.2.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "lucide-react": "^1.82.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5.9.3",
-    "vite": "^7.3.2"
+    "vite": "^8.3.8"
   }
 }

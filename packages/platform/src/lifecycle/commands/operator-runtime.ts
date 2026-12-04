@@ -5,6 +5,60 @@ import type { RegisteredManifestEntry } from '../manifest-registry.js';
 import type { LoadedManifestRegistry } from '../services/manifest-loader.js';
 import type { MigrationOwnership } from '../services/migration-ownership.js';
 import { ModuleLifecycleOrchestrator } from '../services/orchestrator.js';
+import type { MigrationOrigin } from '../../db/migration-order.js';
+
+/**
+ * What `module:status` lists a module's migrations from
+ * (`specs/190-overlay-full-modules/` FR-045): the merged order's entries with
+ * their origins, and the ownership answer `uninstall --hard` reverts by.
+ *
+ * Structurally a slice of the platform's `ConfiguredMigrations`, so a host hands
+ * over the value its ORM configuration was built from and the listing is the
+ * same population a hard uninstall would revert — not a second derivation of it.
+ */
+export interface MigrationCatalogue {
+  readonly registered: readonly { readonly name: string; readonly origin: MigrationOrigin }[];
+  readonly ownership: MigrationOwnership;
+}
+
+/**
+ * The {@link MigrationCatalogue} a host hands `module:status`, from the order
+ * its ORM configuration was built from and the instance-resolved manifest set:
+ * the order unchanged, its ownership answer extended to cover **every overlay
+ * module in the set**.
+ *
+ * An overlay module the discovery did not see — no deployment root was
+ * supplied, or the module ships no migration — is still a module this build
+ * ships, so it is covered and owns none (`[]`), never *"cannot answer"*
+ * (`null`). Both runtimes build their catalogue here (issue #1940): the
+ * instance's entry point and this repository's `module:status` script used to
+ * disagree, and the same migration-less overlay module read "(no migrations)"
+ * in one and "not known to this platform's migration order" in the other.
+ */
+export function migrationCatalogueFor(
+  configured: MigrationCatalogue,
+  entries: readonly RegisteredManifestEntry[],
+): MigrationCatalogue {
+  return { registered: configured.registered, ownership: withOverlayCoverage(configured.ownership, entries) };
+}
+
+/** {@link migrationCatalogueFor}'s ownership half. */
+function withOverlayCoverage(
+  discovered: MigrationOwnership,
+  entries: readonly RegisteredManifestEntry[],
+): MigrationOwnership {
+  const overlayIds = new Set(
+    entries.filter((entry) => entry.origin === 'overlay').map((entry) => entry.manifest.id),
+  );
+  return {
+    coveredModuleIds: new Set([...discovered.coveredModuleIds, ...overlayIds]),
+    migrationNamesFor(moduleId: string): readonly string[] | null {
+      const names = discovered.migrationNamesFor(moduleId);
+      if (names !== null) return names;
+      return overlayIds.has(moduleId) ? [] : null;
+    },
+  };
+}
 
 /**
  * The three things only the tree that installs the platform can build
@@ -99,6 +153,14 @@ export interface OperatorRuntime {
    * and `instanceOperatorRuntime` reads it from the installed packages.
    */
   readonly migrationOwnership?: () => Promise<MigrationOwnership>;
+  /**
+   * `status` only — this platform's migration order, with origins, so a module's
+   * row can list its applied and pending migrations (190, FR-045). Absent means
+   * the host cannot say, and `status` lists none rather than guessing; it is a
+   * thunk for {@link OperatorRuntime.resources}' reason — reading it discovers
+   * every installed package and the deployment's overlay schema.
+   */
+  readonly migrations?: () => Promise<MigrationCatalogue>;
   /**
    * Ask the operator to confirm a destructive step. **Absent means this run
    * cannot ask** (R2.7), and the body refuses rather than proceeding; present

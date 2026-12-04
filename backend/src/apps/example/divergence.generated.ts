@@ -11,16 +11,352 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
   },
   "overlayModules": [
     "carrier_fixture",
+    "command_hook_fixture",
+    "command_middleware_fixture",
     "erp_challenger_fixture",
     "erp_incumbent_fixture",
+    "example_erp_keys",
     "example_overlay",
+    "form_extension_fixture",
     "ledger_challenger_fixture",
     "ledger_vendor_fixture",
+    "moderation_policy_fixture",
+    "overlay_notes_fixture",
     "payment_gateway_fixture",
     "pim_challenger_fixture",
     "pim_incumbent_fixture"
   ],
   "entries": [
+    {
+      "key": "column-extension:overlay_notes_fixture:organizations",
+      "kind": "column-extension",
+      "module": "overlay_notes_fixture",
+      "subject": "organizations",
+      "owner": "organizations",
+      "rung": null,
+      "detail": {
+        "kind": "column-extension",
+        "dataRung": "D2",
+        "columns": [
+          "x_overlay_notes_fixture_last_note_at"
+        ]
+      },
+      "reason": "Core keeps an Organization’s columns its own. This fixture adds one nullable column to `organizations`, for when the organization’s last note was written, through the generated schema-extension step an installed package would use: ledgered under the fixture’s id, and kept as orphaned with its values when the fixture is hard-uninstalled. On the organizations admin reads it is served under `extensions.overlay_notes_fixture` only to an administrator who asks for it with `?extensions=overlay_notes_fixture` and holds `overlay_notes_fixture:read`; for anyone else the key is absent and the column is not read. No core column is changed, and nothing core runs reads it on its own."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:crm.opportunity.create#observe-opportunity-create",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "crm.opportunity.create",
+      "owner": "crm",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "observe-opportunity-create"
+      },
+      "reason": "Core creates an Opportunity in one audited Command. This fixture takes part in that write only for an Opportunity whose title carries its marker: inside the same transaction it records an audit entry of its own and names what it wrote in the core entry, so the admin form’s slot values have a hook module to reach. Any other title passes through untouched."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:crm.opportunity.update#observe-opportunity-update",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "crm.opportunity.update",
+      "owner": "crm",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "observe-opportunity-update"
+      },
+      "reason": "The same hook on an Opportunity edit — every inline save, the admin PATCH and the port. On a marked title it writes its own audit entry inside the edit’s transaction; any other title passes through untouched."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:customer_account.create#observe-account-create",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "customer_account.create",
+      "owner": "customer_accounts",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "observe-account-create"
+      },
+      "reason": "Core creates a customer account in one audited Command, the admin member create among its callers. This fixture takes part in it only for an account whose first name carries its marker and whose write handed the fixture its own `extensions` slice: it names a field in the account's one audit entry, so the contract test can see the slice arrive. It writes nothing and changes nothing for any other account."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:organization.admin_patch#observe-admin-patch",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "organization.admin_patch",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "observe-admin-patch"
+      },
+      "reason": "Core edits an Organization from the admin in one audited Command. This fixture takes part in that edit only when the request hands it a slice of its own: inside the same transaction it records an audit entry of its own and names what it wrote in the core entry, and refuses the edit with its own code when the slice asks it to, so the whole edit rolls back. An edit without its slice passes through untouched."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:organization.create#deliver-create",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "organization.create",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "afterCommit",
+        "id": "deliver-create"
+      },
+      "reason": "After an Organization is created, the outbox delivers this handler one row of ids and codes, at least once and in a context pinned to that Organization. For an Organization its beforeCommit hook saw marked, in the same process, it records what it was handed in an audit entry of its own, which the outbox integration tests read; for any other it does nothing."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:organization.create#observe-create",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "organization.create",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "observe-create"
+      },
+      "reason": "Core creates an Organization in one audited Command. This fixture takes part in that write only for an Organization whose name carries its marker: inside the same transaction it records an audit entry of its own, names what it wrote in the core entry, and refuses with its own translated code when the name also carries its veto word. It is the reference hook module the command-hook contract tests compose, and it changes nothing for any other name."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:organization.register#deliver-register",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "organization.register",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "afterCommit",
+        "id": "deliver-register"
+      },
+      "reason": "The same handler on storefront self-registration: its row is written in the registration transaction, so a registration that rolls back leaves none, and delivery restores the new Organization's context and the registration's request id. It acts only on a marked name."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:organization.register#observe-register",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "organization.register",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "observe-register"
+      },
+      "reason": "The same hook on storefront self-registration, which is one Command since spec 176 P1. On a marked name it writes its own audit entry inside the registration transaction and may refuse the registration with its own code, so the whole registration — Organization, first account, token — rolls back; any other name passes through untouched."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:product.create#observe-product-create",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "product.create",
+      "owner": "catalog",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "observe-product-create"
+      },
+      "reason": "Core creates a product in one audited Command. This fixture takes part in that write only when the request hands it a slice of its own: inside the same transaction it records an audit entry of its own and names what it wrote in the core entry, so the product form’s slot values have a hook module to reach. A product created without its slice passes through untouched."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:product.update#observe-product-update",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "product.update",
+      "owner": "catalog",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "observe-product-update"
+      },
+      "reason": "The same hook on a product’s Global edit — the admin PATCH, the editor’s Save of slot values, the API-key upsert and the port. Handed its slice, it writes its own audit entry inside the edit’s transaction, and refuses the edit with its own code when the slice asks it to, so the whole edit rolls back; an edit without its slice passes through untouched."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:projects.project.create#observe-project-create",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "projects.project.create",
+      "owner": "projects",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "observe-project-create"
+      },
+      "reason": "Core creates a Project in one audited Command. This fixture takes part in that write only when the request hands it a slice of its own: inside the same transaction it records an audit entry of its own and names what it wrote in the core entry, so the admin form’s slot values have a hook module to reach. A Project created without its slice passes through untouched."
+    },
+    {
+      "key": "command-hook:command_hook_fixture:projects.project.update#observe-project-update",
+      "kind": "command-hook",
+      "module": "command_hook_fixture",
+      "subject": "projects.project.update",
+      "owner": "projects",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "observe-project-update"
+      },
+      "reason": "The same hook on a Project edit, the admin PATCH and the port. Handed its slice, it writes its own audit entry inside the edit’s transaction, and refuses the edit with its own code when the slice asks it to, so the whole edit rolls back; an edit without its slice passes through untouched."
+    },
+    {
+      "key": "command-hook:example_erp_keys:organization.create#fill-erp-key",
+      "kind": "command-hook",
+      "module": "example_erp_keys",
+      "subject": "organization.create",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "fill-erp-key"
+      },
+      "reason": "Core creates an Organization in one audited Command. When a server-side caller such as an ERP import hands the create an ERP key under `extensions.example_erp_keys`, this module writes the key into its own side table inside that transaction and names the field, never the value, in the core entry; a malformed key or one another Organization holds is refused with its own translated code and the whole create rolls back. A create without the extension, every administrator create included, is untouched."
+    },
+    {
+      "key": "command-hook:form_extension_fixture:organization.admin_patch#organization-profile-organization-admin-patch",
+      "kind": "command-hook",
+      "module": "form_extension_fixture",
+      "subject": "organization.admin_patch",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "organization-profile-organization-admin-patch",
+        "unprojected": [
+          {
+            "action": "organization.merge.finalize",
+            "reason": "The merge’s finalisation writes the strategy fixed at its start, in the runner’s system scope, with no slice: the same gap as the merge start, held by the next edit of either."
+          },
+          {
+            "action": "organization.merge.start",
+            "reason": "A merge fixes the survivor’s fulfilment strategy from the operator’s field choices, while this fixture’s merge participant keeps the survivor’s profile, or takes the loser’s when the survivor has none, so after a merge the two may disagree until the next edit of either."
+          }
+        ]
+      },
+      "reason": "The same slot write on the operator’s edit of an Organization: the customer number and the dispatch policy its fields add to the Organization page are written to its side table inside the edit’s transaction and named in the edit’s one entry. The dispatch policy replaces core’s fulfilment strategy on that page and projects onto it: an edit setting a policy also sets the strategy to its projection, in the same Command and entry, and an edit whose strategy disagrees with the policy sent, or else the stored one, is refused with the fixture’s own translated code. An edit without its slice that leaves the strategy alone is untouched."
+    },
+    {
+      "key": "command-hook:form_extension_fixture:organization.create#organization-profile-organization-create",
+      "kind": "command-hook",
+      "module": "form_extension_fixture",
+      "subject": "organization.create",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "command-hook",
+        "phase": "beforeCommit",
+        "id": "organization-profile-organization-create",
+        "unprojected": [
+          {
+            "action": "organization.merge.finalize",
+            "reason": "The merge’s finalisation writes the strategy fixed at its start, in the runner’s system scope, with no slice: the same gap as the merge start, held by the next edit of either."
+          },
+          {
+            "action": "organization.merge.start",
+            "reason": "A merge fixes the survivor’s fulfilment strategy from the operator’s field choices, while this fixture’s merge participant keeps the survivor’s profile, or takes the loser’s when the survivor has none, so after a merge the two may disagree until the next edit of either."
+          }
+        ]
+      },
+      "reason": "Core creates an Organization in one audited Command. When the create hands this fixture a slice of its own — the ERP customer number its slot field adds after the tax ID — it validates the slice, writes it to its own side table inside that transaction and names the field, never the value, in the core entry; a malformed slice is refused with the platform’s slot code and the whole create rolls back, and so is a dispatch policy, because the create does not write the fulfilment strategy the policy projects onto. A create without its slice is untouched."
+    },
+    {
+      "key": "command-middleware:command_middleware_fixture:erasure-hold-marked",
+      "kind": "command-middleware",
+      "module": "command_middleware_fixture",
+      "subject": "erasure-hold-marked",
+      "owner": null,
+      "rung": 2,
+      "detail": {
+        "kind": "command-middleware",
+        "phase": "admit",
+        "id": "erasure-hold-marked",
+        "actions": [
+          "customer_account.anonymized",
+          "organization.anonymized"
+        ]
+      },
+      "reason": "Core admits every Command. For a request whose id carries this fixture’s erasure-hold marker, it refuses the two declared erasures, which it names exactly — the shape a legal hold takes — so the tests can show that only an exact listing refuses an erasure (D-296.11). It changes nothing for any other request."
+    },
+    {
+      "key": "command-middleware:command_middleware_fixture:hold-marked",
+      "kind": "command-middleware",
+      "module": "command_middleware_fixture",
+      "subject": "hold-marked",
+      "owner": null,
+      "rung": 2,
+      "detail": {
+        "kind": "command-middleware",
+        "phase": "admit",
+        "id": "hold-marked",
+        "actions": [
+          "organization."
+        ]
+      },
+      "reason": "Core admits every Command. This fixture refuses an Organization write — a child write inside a bigger one included — only for a request whose id carries its hold marker, with its own translated code and before anything is written. It is the reference admission rule the command-middleware contract tests compose, and it changes nothing for any other request."
+    },
+    {
+      "key": "command-middleware:command_middleware_fixture:record-marked",
+      "kind": "command-middleware",
+      "module": "command_middleware_fixture",
+      "subject": "record-marked",
+      "owner": null,
+      "rung": 2,
+      "detail": {
+        "kind": "command-middleware",
+        "phase": "observe",
+        "id": "record-marked",
+        "actions": [
+          "organization."
+        ]
+      },
+      "reason": "After a marked request’s Organization write has committed or rolled back, this fixture keeps the run’s names-only summary and the tenant context it was observed in, which the command-middleware tests read. It cannot slow, fail or change the write, and it ignores every request that does not carry its marker."
+    },
+    {
+      "key": "command-middleware:command_middleware_fixture:refuse-all-marked",
+      "kind": "command-middleware",
+      "module": "command_middleware_fixture",
+      "subject": "refuse-all-marked",
+      "owner": null,
+      "rung": 2,
+      "detail": {
+        "kind": "command-middleware",
+        "phase": "admit",
+        "id": "refuse-all-marked",
+        "actions": "*"
+      },
+      "reason": "Core admits every Command. For a request whose id carries this fixture’s refuse-all marker, it refuses every Command — the catch-all rule a maintenance switch would be — so the tests can show that a declared erasure, and every Command under one, still passes such a rule (D-296.11). It changes nothing for any other request."
+    },
+    {
+      "key": "command-middleware:example_overlay:organization-timing",
+      "kind": "command-middleware",
+      "module": "example_overlay",
+      "subject": "organization-timing",
+      "owner": null,
+      "rung": 2,
+      "detail": {
+        "kind": "command-middleware",
+        "phase": "observe",
+        "id": "organization-timing",
+        "actions": [
+          "organization."
+        ]
+      },
+      "reason": "Core runs no middleware on the Command Bus. After any write that touched an Organization has committed or rolled back, this deployment logs how long it took and how it ended — the action, the outcome, the error code and a count, never a value. It is the reference `observe` middleware: it cannot slow, fail or change the write, and it replaces what a deployment used to do by wrapping `commandBus`."
+    },
     {
       "key": "decoration:example_overlay:pricingService",
       "kind": "decoration",
@@ -33,6 +369,120 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
         "depth": null
       },
       "reason": "Core resolves a line price from the price lists a customer is entitled to. This deployment prefixes the resolved list id so that a reference reader can see, on a live response, which layer produced the price. The wrap delegates to `price_lists` and adjusts what core returned, so a core fix to `resolveLinePrice` still reaches this deployment — which is the whole difference between decorating and replacing (D-28)."
+    },
+    {
+      "key": "form-override:command_hook_fixture:organization.orderConfirmationEmails",
+      "kind": "form-override",
+      "module": "command_hook_fixture",
+      "subject": "organization.orderConfirmationEmails",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "form-override",
+        "kinds": [
+          "hidden"
+        ],
+        "presentationOnly": true
+      },
+      "reason": "Core shows the order-confirmation e-mails on the Organization page. This fixture hides them there, presentation only, so the contract test can show that a hidden field is still written by the admin API. Switch the fixture off to show the field again."
+    },
+    {
+      "key": "form-override:form_extension_fixture:organization.fulfilmentStrategy",
+      "kind": "form-override",
+      "module": "form_extension_fixture",
+      "subject": "organization.fulfilmentStrategy",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "form-override",
+        "kinds": [
+          "hidden"
+        ],
+        "presentationOnly": true
+      },
+      "reason": "Core shows the fulfilment strategy on the Organization page. This deployment hides it there, presentation only, because its dispatch policy takes the field’s place and projects onto it (the field replacement pattern); the API still writes the field."
+    },
+    {
+      "key": "form-override:form_extension_fixture:organization.name",
+      "kind": "form-override",
+      "module": "form_extension_fixture",
+      "subject": "organization.name",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "form-override",
+        "kinds": [
+          "validation"
+        ],
+        "presentationOnly": false
+      },
+      "reason": "Core accepts an Organization name of up to 255 characters. The ERP this deployment exports to holds 80, so every write of a name — the forms, the admin API, the integration port, an import and a merge — is refused above 80 rather than cut on export."
+    },
+    {
+      "key": "form-override:form_extension_fixture:organization.orderConfirmationEmails",
+      "kind": "form-override",
+      "module": "form_extension_fixture",
+      "subject": "organization.orderConfirmationEmails",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "form-override",
+        "kinds": [
+          "requiredWhen"
+        ],
+        "presentationOnly": false
+      },
+      "reason": "Core makes the order-confirmation e-mails optional. This deployment sends a VAT-exempt customer’s confirmations to its own accounts office, so every write that leaves a VAT-exempt Organization without an address, or clears its list, is refused."
+    },
+    {
+      "key": "form-override:form_extension_fixture:organization.taxId",
+      "kind": "form-override",
+      "module": "form_extension_fixture",
+      "subject": "organization.taxId",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "form-override",
+        "kinds": [
+          "label",
+          "help",
+          "behaviour"
+        ],
+        "presentationOnly": true
+      },
+      "reason": "Core labels the field \"Tax ID\". This deployment’s operators know it as NIP, so the forms say NIP, explain it, and strip spaces and hyphens as it is typed. Presentation only: the mask binds the form, and the API accepts what core accepts."
+    },
+    {
+      "key": "form-override:form_extension_fixture:organization.vatStatus",
+      "kind": "form-override",
+      "module": "form_extension_fixture",
+      "subject": "organization.vatStatus",
+      "owner": "organizations",
+      "rung": 2,
+      "detail": {
+        "kind": "form-override",
+        "kinds": [
+          "writePermission"
+        ],
+        "presentationOnly": false
+      },
+      "reason": "Core lets any administrator who may manage organizations change the VAT status. This deployment treats it as part of the tax identity, so only an administrator who may change the tax ID changes it; anyone else is refused and nothing is written. The ERP customer number its slot adds is guarded by the same permission."
+    },
+    {
+      "key": "form-override:form_extension_fixture:product.name",
+      "kind": "form-override",
+      "module": "form_extension_fixture",
+      "subject": "product.name",
+      "owner": "catalog",
+      "rung": 2,
+      "detail": {
+        "kind": "form-override",
+        "kinds": [
+          "validation"
+        ],
+        "presentationOnly": false
+      },
+      "reason": "Core accepts a product name of up to 255 characters, at Global and in every channel and language. The ERP this deployment exports to holds 120, so every write of a product name — the product editor, the admin API, the integration port, the products import, a duplicate and a copy to other channels — is refused above 120, at every scope, rather than cut on export."
     },
     {
       "key": "interceptor:example_overlay:GET /api/v1/admin/example-overlay/ping#post",
@@ -83,6 +533,40 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       "reason": "The exclusive capability’s enforcement, which is each member’s own. It runs before the kernel’s activation handler, asks `invoice_ledger` whether a sibling vendor is already active, and refuses with the owner’s code when one is. It vetoes only a request naming this module and only when that request switches it on; every other activation, and every deactivation, passes through untouched."
     },
     {
+      "key": "policy-participant:moderation_policy_fixture:organizations.moderation#domains",
+      "kind": "policy-participant",
+      "module": "moderation_policy_fixture",
+      "subject": "organizations.moderation#domains",
+      "owner": "organizations",
+      "rung": 3,
+      "detail": {
+        "kind": "policy-participant",
+        "point": "organizations.moderation",
+        "combiner": "commutative",
+        "participantId": "domains",
+        "position": null,
+        "override": null
+      },
+      "reason": "Core moderates a new Organization by the moderation setting alone. This rule holds a registration whose first account e-mail domain is on the fixture list, and fails on purpose for two marker domains so the tests show a failing rule holding with participant_failed. It has no objection to every other registration and writes nothing."
+    },
+    {
+      "key": "policy-participant:moderation_policy_fixture:organizations.moderation#registry",
+      "kind": "policy-participant",
+      "module": "moderation_policy_fixture",
+      "subject": "organizations.moderation#registry",
+      "owner": "organizations",
+      "rung": 3,
+      "detail": {
+        "kind": "policy-participant",
+        "point": "organizations.moderation",
+        "combiner": "commutative",
+        "participantId": "registry",
+        "position": null,
+        "override": null
+      },
+      "reason": "Core moderates a new Organization by the moderation setting alone. For a registration from this fixture’s marker domain, this rule approves when the company registry confirmed the tax ID and holds when it did not; any hold wins, so under the manual setting it never approves anyone. It has no objection to every other registration, which is the reference contributed rule the moderation-policy tests compose."
+    },
+    {
       "key": "port-consumed:carrier_fixture:shippingAdapterRegistry",
       "kind": "port-consumed",
       "module": "carrier_fixture",
@@ -93,6 +577,18 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
         "kind": "port-consumed"
       },
       "reason": "The contribution seam `delivery_methods` publishes for a module that ships parcels, reached from this fixture’s boot hook so that the carrier port keeps an implementor in this repository after feature 134’s wave 1 removes `inpost` and `dhl_parcel` (FR-021, FR-063). It is rung 3 read exactly as the ladder intends: the owner published the seam, the consumer declares the dependency, and nothing of `delivery_methods` is wrapped or replaced. The fixture is a reference implementor rather than a delivery capability — it seeds no method, owns no table and serves no route — so what this deployment gains is a contributor to an existing registry and no behaviour a shop would notice."
+    },
+    {
+      "key": "port-consumed:example_erp_keys:organizationDetailsPort",
+      "kind": "port-consumed",
+      "module": "example_erp_keys",
+      "subject": "organizationDetailsPort",
+      "owner": "organizations",
+      "rung": 3,
+      "detail": {
+        "kind": "port-consumed"
+      },
+      "reason": "The names its ERP-key list shows, read through the port `organizations` publishes for Organization records rather than by a join on a table this module does not own. Read-only, in the caller’s tenant context, and resolved per call, so `organizations` stays the one owner of what an Organization record is."
     },
     {
       "key": "port-consumed:ledger_challenger_fixture:invoiceLedgerRegistryPort",
@@ -251,6 +747,18 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       "reason": "The contribution seam `payment_methods` publishes for a module that settles a payment, reached from this fixture’s boot hook so that the gateway port keeps an implementor in this repository after feature 134’s wave 2 removes `autopay`, `paypal`, `payu`, `stripe` and `tpay` (FR-021, FR-063). It is the carrier fixture’s entry above one family over, and rung 3 read exactly as the ladder intends: the owner published the seam, the consumer declares the dependency, and nothing of `payment_methods` is wrapped or replaced. The fixture is a reference implementor rather than a payment capability — it seeds no method, owns no table and serves no route — so what this deployment gains is a contributor to an existing registry and no behaviour a shop would notice."
     },
     {
+      "key": "port-provided:example_erp_keys:exampleErpKeysPort",
+      "kind": "port-provided",
+      "module": "example_erp_keys",
+      "subject": "exampleErpKeysPort",
+      "owner": "example_erp_keys",
+      "rung": 3,
+      "detail": {
+        "kind": "port-provided"
+      },
+      "reason": "Core has no notion of an external ERP key. This port answers an Organization’s key, and the Organization holding a key, from this module’s own side table and in the caller’s scope; its types are in the module’s `ports.ts`. It fails closed while the module is off, and nothing in core resolves it."
+    },
+    {
       "key": "registration:example_overlay:exampleOverlayService",
       "kind": "registration",
       "module": "example_overlay",
@@ -301,9 +809,16 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
   ],
   "boundary": {
     "recorded": [
+      "column-extension",
+      "command-hook",
+      "command-middleware",
       "decoration",
+      "form-override",
+      "form-override-grant",
       "interceptor",
       "omission",
+      "policy-participant",
+      "policy-participant-grant",
       "port-consumed",
       "port-provided",
       "registration",
@@ -312,6 +827,26 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       "worker"
     ],
     "notRecorded": [
+      {
+        "seam": "ctx.entityExtensionLoaders",
+        "why": "the module's own side table, read only for a caller that names this module in `include`; without it the host's read answers exactly as core does"
+      },
+      {
+        "seam": "ctx.fieldFormats",
+        "why": "a validator for a format in the module's own namespace, which only a control the module itself declares can require"
+      },
+      {
+        "seam": "ctx.fieldSets",
+        "why": "the writers of the module's own field set, which only its owner may register; the field-rule check they enable enforces rules other modules declare, and those are recorded where they are declared"
+      },
+      {
+        "seam": "ctx.merge.host",
+        "why": "the module's own record type made mergeable; the runner calls it for that record type only"
+      },
+      {
+        "seam": "ctx.merge.participate",
+        "why": "the module's own records following a merge, declared in its own manifest; a participation naming another module's entity is refused at composition"
+      },
       {
         "seam": "ctx.onBoot",
         "why": "the module's own boot hook, run inside its own system scope; it contributes nothing another module resolves"
@@ -327,6 +862,18 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       {
         "seam": "manifest.ts declarations (permissions, palette actions, i18n bundles, CLI commands)",
         "why": "each is a module declaring its own surface, and each is already swept by the instrument that owns it — the permission inventory, the bundle-shape test, the action-route check"
+      },
+      {
+        "seam": "an overlay module's own entities and migrations",
+        "why": "a table an overlay module creates is its own surface, migrated under the foreign-schema guard with no exemption, so it cannot touch a table it does not own; what it declares on another module's table is recorded, as a column extension"
+      },
+      {
+        "seam": "an admin layer's slot fields (`AdminContributions.fields`)",
+        "why": "a slot field is the module's own value, stored in its own side table or its own columns and written by its own hook on the host's write — the hook is recorded, as a command hook, and any change to the host form's own fields is recorded, as a form override"
+      },
+      {
+        "seam": "a port an overlay module consumes from a sibling overlay module",
+        "why": "the port is the deployment's own surface and diverges from nothing in core — its provider's `port-provided` is recorded; the consumer's import is held by the overlay boundary analysis (`check:module-boundary`, `endora generate`) and its edge by the manifest `dependencies`"
       }
     ],
     "runtimeOnly": [
@@ -337,6 +884,14 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       {
         "fact": "the operator's activation choices",
         "why": "presence is the conjunction of two orthogonal axes (Principle XVII), and activation is a Setting in the store. Whether a divergence recorded here is live is the running instance’s answer, and a build-time artefact gating on it would be the shape D-67/D-68 refuse"
+      },
+      {
+        "fact": "a granted package's policy participants",
+        "why": "a package is discovered at run time, so which participants it contributes to a point it is granted is a fact about a process; the grant is recorded here, and the boot refuses a grant that describes nothing (`InvalidPolicyParticipantGrantError`)"
+      },
+      {
+        "fact": "chain position and observed overrides",
+        "why": "a chain participant’s position depends on core contributors and on the origin tiers, and whether it reads the previous verdict is observed per evaluation; `detail.position` is `null` here, and the platform screen and `kernel.policies` carry both"
       },
       {
         "fact": "whether each decoration applied, and at what depth",

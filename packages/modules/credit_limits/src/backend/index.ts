@@ -6,18 +6,27 @@ import type { ModuleContext, RequireAdminFactory } from '@endora-commerce/platfo
 import { lazyPort } from '@endora-commerce/platform/kernel';
 import {
   CREDIT_LIMIT_WEBHOOK_EVENT_TYPES,
+  type CreditAvailabilityReadPort,
   type CreditLimitReadPort,
+  type OrderReadPort,
   type OrganizationDetailsPort,
+  type OrganizationPermissionPort,
   type OrganizationInheritancePort,
   type WebhookEventRegistryPort,
 } from '@endora-commerce/contracts';
 import { CreditLimitService, type CreditLimitEventBus } from './services/credit-limit-service.js';
 import { CreditLimitReadService } from './services/credit-limit-read.js';
 import { CreditTopupProvider } from './services/credit-topup.js';
+import { CreditAvailabilityReadService } from './services/credit-availability-read.js';
 import { registerCreditLimitsRoutes } from './routes.js';
 import { CreditLimit } from './entities/credit-limit.entity.js';
 import { CreditLimitReservation } from './entities/credit-limit-reservation.entity.js';
 import { CreditLimitReturnTopup } from './entities/credit-limit-return-topup.entity.js';
+import {
+  CREDIT_EXPOSURE_MERGE_PARTICIPATION_KEY,
+  CREDIT_LIMIT_MERGE_PARTICIPATION_KEY,
+  CreditLimitOrganizationMergeParticipant,
+} from './merge/organization-merge-participant.js';
 
 /**
  * `credit_limits` — an optional Command Bus on the one write that must be
@@ -118,6 +127,20 @@ export function registerModule(ctx: ModuleContext): void {
    * the whole point of the inheritance, so the org filter would answer the
    * empty set for every descendant.
    */
+  /**
+   * `specs/182-related-payers/` RP-16 (c) — an Organization's available credit, as the
+   * buyer's own credit widget computes it, for the checkout's payer list. The service is
+   * this module's own gated port, read per call.
+   */
+  ctx.di.providePort<CreditAvailabilityReadPort>(
+    'creditAvailabilityReadPort',
+    ctx
+      .asFunction(
+        () => new CreditAvailabilityReadService(() => lazyPort<CreditLimitService>(ctx, 'creditLimitService')),
+      )
+      .singleton(),
+  );
+
   ctx.di.providePort<CreditLimitReadPort>(
     'creditLimitReadPort',
     ctx
@@ -164,6 +187,12 @@ export function registerModule(ctx: ModuleContext): void {
       // another module's gate, so a captured reference would keep answering
       // after an operator switched that module off.
       organizationDetailsPort: lazyPort<OrganizationDetailsPort>(ctx, 'organizationDetailsPort'),
+      // Issue #748 — which reservations the buyer's view lists. Both owners
+      // are this module's `dependencies` already (`organizations` is
+      // non-deactivatable; `orders` is bound for the reservation foreign key),
+      // so neither adds an edge or an off-state consequence.
+      organizationPermissionPort: lazyPort<OrganizationPermissionPort>(ctx, 'organizationPermissionPort'),
+      orderReadPort: lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
       requireCustomer,
       requireAdmin,
       resolveCustomerContext: customerContextResolver,
@@ -195,6 +224,27 @@ export function registerModule(ctx: ModuleContext): void {
       registry.register({ ownerModuleId: 'credit_limits', eventType });
     }
   });
+  /**
+   * `specs/192-organization-merge/` T046 (OQ-8) — this module's part of an
+   * Organization merge, through `credit_limit.merge_reassign`: in
+   * `configuration` the survivor keeps its limit or takes the loser's; in
+   * `records` the loser's reservations and return top-ups follow the survivor.
+   * Registration only; the platform's runner calls them.
+   */
+  const mergeDeps = {
+    emFactory: () => ctx.cradle<CreditLimitsCradle>().emFactory(),
+    commandBus: () => ctx.cradle<CreditLimitsCradle>().commandBus,
+  };
+  ctx.merge.participate(
+    'organization',
+    CREDIT_LIMIT_MERGE_PARTICIPATION_KEY,
+    new CreditLimitOrganizationMergeParticipant('limit', mergeDeps),
+  );
+  ctx.merge.participate(
+    'organization',
+    CREDIT_EXPOSURE_MERGE_PARTICIPATION_KEY,
+    new CreditLimitOrganizationMergeParticipant('exposure', mergeDeps),
+  );
 }
 
 /**

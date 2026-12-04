@@ -25,6 +25,29 @@ import { capabilityKeyRe } from './capabilities.js';
 import { transactionalEmailManifestEntrySchema } from './transactional-emails.js';
 import { BlockCategorySchema, BlockDefinitionSchema, blockNameRe } from './cms.js';
 import { EnvironmentInputSchema } from './environment-inputs.js';
+import { HookableActionDeclarationSchema, hookableActionRe } from './command-hooks.js';
+import { moduleMergeDeclarationSchema } from './record-merge.js';
+import {
+  POLICY_POINT_ID_RE,
+  PolicyContributionDeclarationSchema,
+  PolicyPointDeclarationSchema,
+  type PolicyCombiner,
+} from './policy-points.js';
+import {
+  CommandMiddlewareDeclarationSchema,
+  assertCommandMiddlewareRules,
+  type CommandMiddlewarePhase,
+} from './command-middleware.js';
+import {
+  AdminFormDeclarationSchema,
+  FieldOverrideSchema,
+  FieldSetDeclarationSchema,
+  InputControlDeclarationSchema,
+  MAX_FORM_OVERRIDES_PER_MODULE,
+  assertAdminFormManifestRules,
+  fieldSetIdRe,
+  type FieldOverrideKind,
+} from './admin-forms.js';
 
 // ---------------------------------------------------------------------------
 // Identifier / version regexes
@@ -506,6 +529,29 @@ export const OmittedModuleSchema = z.object({
 export type OmittedModule = z.infer<typeof OmittedModuleSchema>;
 
 /**
+ * One installed third-party package admitted to one policy point
+ * (`specs/188-policy-points/` FR-023, ruling D-295 item 5, research R-12).
+ *
+ * Named by its module id **and** its installed package name, and both must
+ * match the composed entry (`specs/189-command-middleware/contracts/module-origin.md`
+ * §5.3), so an npm alias cannot borrow another package's grant. One entry
+ * covers every participant that module declares for the point, and nothing
+ * else. The reason is inline, as an omission's is, because the report cannot
+ * derive a package's participation: the grant is the only record of it.
+ */
+export const PolicyParticipantGrantSchema = z
+  .object({
+    /** The granted package's module id (its `endora.id`). */
+    moduleId: z.string().regex(moduleIdRe),
+    /** Its installed `package.json` `name`, scoped or not. */
+    packageName: z.string().min(1),
+    /** Why this deployment lets it take part — the review sentence. */
+    reason: z.string().min(20).max(800),
+  })
+  .strict();
+export type PolicyParticipantGrant = z.infer<typeof PolicyParticipantGrantSchema>;
+
+/**
  * Everything a deployment declares about how it means to differ from core.
  *
  * `backend/src/apps/<deployment>/divergence.ts`, exporting `divergence`. The
@@ -524,10 +570,10 @@ export type OmittedModule = z.infer<typeof OmittedModuleSchema>;
  * report's, so neither belongs here
  * (`specs/107-override-report-and-ladder/contracts/deployment-declaration.md` §5).
  *
- * Every field defaults to empty, so a declaration that leaves one out means
+ * Every field defaults to empty (or is optional), so a declaration that leaves one out means
  * "none of these" rather than "unparseable" — the reading an absent file already
  * gets. A deployment that diverges by nothing still ships the file with all
- * three written out, because the mechanism is easier to find than to remember.
+ * fields written out, because the mechanism is easier to find than to remember.
  */
 export const DeploymentDivergenceDeclarationSchema = z.object({
   /** The modules this deployment does not ship. D-101, unchanged in substance. */
@@ -544,8 +590,10 @@ export const DeploymentDivergenceDeclarationSchema = z.object({
    * to disagree.
    *
    * Only a deployment's own overlay modules can appear here: a core module and
-   * an installed package may not decorate a name they do not own (D-156.4), so
-   * every ambiguity this can resolve is between two of them.
+   * an installed package may not decorate a name they do not own (D-156.4,
+   * narrowed by D-296 for the four guard seams only — `GUARD_SEAM_REGISTRATIONS`
+   * — which an overlay may decorate in 0.113.0 with a warning and not from
+   * 0.114.0), so every ambiguity this can resolve is between two of them.
    *
    * Nothing reads it yet — the supply is P4 of
    * `specs/107-override-report-and-ladder/`.
@@ -569,11 +617,139 @@ export const DeploymentDivergenceDeclarationSchema = z.object({
    * `specs/107-override-report-and-ladder/`.
    */
   reasons: z.record(z.string().min(1), z.string().min(20).max(800)).default({}),
+  /**
+   * Execution order, per hookable action, for command-hook modules that no
+   * manifest dependency orders (`specs/176-command-hooks-outbox/` FR-014, OD-1).
+   *
+   * Two hook modules on one action and phase with no dependency path between
+   * them refuse composition (`UnorderedCommandHooksError`) unless the
+   * deployment names both here, first runs first. An entry that contradicts a
+   * dependency path is refused too (`CommandHookOrderContradictionError`): the
+   * dependency graph is the order, and this only breaks ties it leaves open.
+   * It is the deployment's to own because two independent instance packages
+   * must not be made to depend on each other just to be ordered.
+   *
+   * Optional rather than defaulted, unlike the three fields above: it arrived
+   * after instances had scaffolded a typed `divergence.ts`, and a defaulted
+   * field is a required member of the inferred type — an upgrade would have
+   * turned every such file into a type error for a field it does not need.
+   * Absent means `{}`.
+   */
+  commandHookOrder: z
+    .record(z.string().regex(hookableActionRe), z.array(z.string().regex(moduleIdRe)).min(2))
+    .optional(),
+  /**
+   * Execution order for `admit` command middleware from modules that no
+   * manifest dependency orders (`specs/189-command-middleware/` FR-031,
+   * `contracts/command-middleware-api.md` §6): module ids, first runs first.
+   *
+   * Two such modules whose action filters can match a common action refuse
+   * composition (`UnorderedCommandMiddlewareError`) unless both are named here.
+   * An entry that contradicts a dependency path is refused
+   * (`CommandMiddlewareOrderContradictionError`), and so is one naming a module
+   * that contributes no `admit` (`StaleCommandMiddlewareOrderError`). One list
+   * rather than one per action: middleware is not attached to an action.
+   * `observe` middleware is never ordered.
+   *
+   * Optional rather than defaulted, for the reason `commandHookOrder` gives.
+   * Absent means `[]`.
+   */
+  commandMiddlewareOrder: z.array(z.string().regex(moduleIdRe)).min(2).optional(),
+  // `specs/193-admin-form-extensions/` — kept last, in its own block.
+  /**
+   * Which installed packages (origin `package`) may override fields of which
+   * field set (`specs/193-admin-form-extensions/` FR-051, ruling D-300.2,
+   * `contracts/field-overrides.md` §4): field-set id → grants.
+   *
+   * A permission, not an origin: the package stays `package`, nothing carries
+   * over to another field set, and a grant matches on the module id **and** the
+   * installed package name (`specs/189-command-middleware/contracts/module-origin.md`
+   * §5). Composition refuses a grant naming an unknown field set or module, a
+   * module that is not a package, or a mismatched package name
+   * (`InvalidFormOverrideGrantError`). A grant nothing of its package uses is
+   * refused by `check:admin-forms` / `endora generate` (`unused-grant`), which
+   * see both overrides and behaviours (owner ruling of 2026-12-01, #2098).
+   *
+   * Optional rather than defaulted, for the reason `commandHookOrder` gives.
+   * Absent means `{}`.
+   */
+  formOverrideGrants: z
+    .record(
+      z.string().regex(fieldSetIdRe),
+      z
+        .array(
+          z.strictObject({
+            moduleId: z.string().regex(moduleIdRe),
+            packageName: z.string().min(1),
+            // The same cap as `FieldOverride.reason` (D-300.16).
+            reason: z.string().min(1).max(280),
+          }),
+        )
+        .min(1),
+    )
+    .optional(),
+  // `specs/188-policy-points/` — kept last, in its own block.
+  /**
+   * Execution order, per `chain` policy point, for contributing modules of one
+   * origin tier that no manifest dependency orders (`specs/188-policy-points/`
+   * FR-006, research R-4): module ids, first runs first.
+   *
+   * Contributors run in origin tiers — `core`, then `package`, then
+   * `deployment` — and this only breaks ties **within** a tier. Composition
+   * refuses an entry for a `commutative` point (`PolicyOrderOnCommutativePointError`),
+   * one naming modules of two tiers, and one that contradicts a dependency
+   * path (`PolicyOrderContradictionError`).
+   *
+   * Optional rather than defaulted, for the reason `commandHookOrder` gives.
+   * Absent means `{}`.
+   */
+  policyOrder: z
+    .record(z.string().regex(POLICY_POINT_ID_RE), z.array(z.string().regex(moduleIdRe)).min(2))
+    .optional(),
+  /**
+   * Which installed third-party packages (origin `package`) may take part in
+   * which policy point (`specs/188-policy-points/` FR-013, FR-023, ruling
+   * D-295 item 5): point id → grants. See {@link PolicyParticipantGrantSchema}.
+   *
+   * A permission, not an origin: the package stays `package`, it still cannot
+   * decorate, and nothing carries over to another point (FR-025). Composition
+   * refuses a package participant with no grant for its point
+   * (`PackagePolicyParticipantNotGrantedError`), and a grant naming an unknown
+   * point or module, a module that is not a package, a mismatched package
+   * name, or a package declaring no participation for the point
+   * (`InvalidPolicyParticipantGrantError`).
+   *
+   * Optional rather than defaulted, for the reason `commandHookOrder` gives.
+   * Absent means "no package takes part anywhere".
+   */
+  policyParticipantGrants: z
+    .record(z.string().regex(POLICY_POINT_ID_RE), z.array(PolicyParticipantGrantSchema).min(1))
+    .superRefine((value, ctx) => {
+      for (const [pointId, grants] of Object.entries(value)) {
+        const seen = new Set<string>();
+        grants.forEach((grant, index) => {
+          if (seen.has(grant.moduleId)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [pointId, index, 'moduleId'],
+              message: `module "${grant.moduleId}" is granted twice for "${pointId}"; one entry covers every participant it declares for the point`,
+            });
+          }
+          seen.add(grant.moduleId);
+        });
+      }
+    })
+    .optional(),
 })
-  // Three fields are the whole vocabulary, so a fourth is a typo — and a
+  // These eight fields — `omittedModules`, `decorationOrder`, `reasons`,
+  // `commandHookOrder`, `commandMiddlewareOrder`, `formOverrideGrants`,
+  // `policyOrder` and `policyParticipantGrants` — are the whole vocabulary, so
+  // a ninth is a typo — and a
   // mistyped field name under a lenient object is silently stripped, which
   // reads as "this deployment declares nothing" for a file whose author wrote
-  // a declaration. Refusing it names the key.
+  // a declaration. Refusing it names the key. A deployment that writes a field
+  // an older platform does not know is refused by that platform, which is
+  // correct: it would otherwise run without the order it declared.
   .strict();
 export type DeploymentDivergenceDeclaration = z.infer<
   typeof DeploymentDivergenceDeclarationSchema
@@ -583,10 +759,25 @@ export type DeploymentDivergenceDeclaration = z.infer<
  * One kind of divergence a deployment's tree can hold
  * (`specs/107-override-report-and-ladder/data-model.md` §2.3).
  *
- * Nine, and every one of them is one seam of `ModuleContext` — seven read off
- * the members themselves, plus `port-consumed` (which is `lazyPort` over the
- * cradle rather than a member) and `omission` (which comes from the declaration
- * and from no seam at all). `routes`, `ungatedRoutes`, `onBoot` and the manifest
+ * Sixteen. Eleven are one seam of `ModuleContext` each — nine read off the
+ * members themselves (`command-middleware`, `ctx.commandMiddleware`, is the
+ * ninth: `specs/189-command-middleware/` FR-034), plus `port-consumed` (which is
+ * `lazyPort` over the cradle rather than a member) and `omission` (which comes
+ * from the declaration and from no seam at all). The twelfth, `column-extension`, is a module's
+ * `defineColumnExtension(…)` declaration on a table another module owns
+ * (`specs/190-overlay-full-modules/` FR-047) — exported schema rather than a
+ * seam call, and a divergence because the table is not the overlay's. An
+ * overlay's **own** entities and migrations are not one, for the reason below.
+ * The last two are `specs/193-admin-form-extensions/` FR-070's: `form-override`,
+ * a manifest `formOverrides` entry on another module's field set, and
+ * `form-override-grant`, a deployment's `formOverrideGrants` entry letting an
+ * installed package override one (D-300.2). A module's slot fields are its own
+ * surface and are not one. `specs/188-policy-points/` FR-016 adds two more at
+ * rung 3: `policy-participant`, an overlay module's `policyContributions` entry
+ * on another module's policy point, and `policy-participant-grant`, a
+ * deployment's `policyParticipantGrants` entry admitting an installed package
+ * to one (D-295 item 5). A module declaring its own point is not one.
+ * `routes`, `ungatedRoutes`, `onBoot` and the manifest
  * declarations are deliberately absent for one uniform reason: each is a module
  * acting on its **own** surface, which is not a divergence from core. They are
  * named in {@link DivergenceBoundary.notRecorded} so a reader can tell "not a
@@ -601,7 +792,14 @@ export type DivergenceKind =
   | 'interceptor'
   | 'decoration'
   | 'root-plugin'
-  | 'worker';
+  | 'worker'
+  | 'command-hook'
+  | 'command-middleware'
+  | 'column-extension'
+  | 'form-override'
+  | 'form-override-grant'
+  | 'policy-participant'
+  | 'policy-participant-grant';
 
 /**
  * `<kind>:<module>:<subject>` — the three facts that identify a divergence
@@ -648,6 +846,81 @@ export type DivergenceDetail =
   | { readonly kind: 'registration' }
   | { readonly kind: 'worker' }
   | { readonly kind: 'root-plugin'; readonly declaredReason: string }
+  | {
+      readonly kind: 'command-hook';
+      /** `beforeCommit` or `afterCommit`. */
+      readonly phase: 'beforeCommit' | 'afterCommit';
+      /** The hook's id, unique within its module. */
+      readonly id: string;
+      /**
+       * A `fieldSlotHook`'s writers of a projected core key that the projection
+       * does not hold, each with the deployment's reason, sorted by action
+       * (`specs/193-admin-form-extensions/` D-300.80). Absent when there are none.
+       */
+      readonly unprojected?: readonly { readonly action: string; readonly reason: string }[];
+    }
+  | {
+      readonly kind: 'command-middleware';
+      /** `admit` or `observe` (`specs/189-command-middleware/` FR-034). */
+      readonly phase: CommandMiddlewarePhase;
+      /** The middleware's id, unique within its module. */
+      readonly id: string;
+      /** The action filter as the manifest wrote it. */
+      readonly actions: '*' | readonly string[];
+    }
+  | {
+      readonly kind: 'column-extension';
+      /**
+       * The data ladder's rung (`docs/docs/architecture/customisation-ladder.md`
+       * *The data ladder*). {@link DivergenceEntry.rung} is the escalation
+       * ladder's, which ranks ways of changing what core *does*; a declared
+       * column is new data on a table another module owns, so its cost is on the
+       * other ladder and is carried here rather than as a number that would read
+       * as rung 2 (`specs/190-overlay-full-modules/` FR-047).
+       */
+      readonly dataRung: 'D2';
+      /** The physical `x_<module>_*` columns the declaration adds, sorted. */
+      readonly columns: readonly string[];
+    }
+  | {
+      readonly kind: 'form-override';
+      /**
+       * The override kinds this module sets on the field, across every override
+       * it declares on it, in `FIELD_OVERRIDE_KINDS` order
+       * (`specs/193-admin-form-extensions/contracts/field-overrides.md` §5).
+       */
+      readonly kinds: readonly FieldOverrideKind[];
+      /** True when every kind is presentation: no API write path changes. */
+      readonly presentationOnly: boolean;
+    }
+  | {
+      readonly kind: 'form-override-grant';
+      /** The installed package name the grant matches, beside the module id (D-300.2). */
+      readonly packageName: string;
+    }
+  | {
+      readonly kind: 'policy-participant';
+      /** The policy point id (`specs/188-policy-points/` FR-016). */
+      readonly point: string;
+      readonly combiner: PolicyCombiner;
+      readonly participantId: string;
+      /**
+       * The chain position — `null` in the committed artefact, for the reason
+       * a decoration's `depth` is: it depends on core contributors and on the
+       * origin tiers, which the overlay walk does not see. The runtime plan
+       * fills it in (research R-13).
+       */
+      readonly position: number | null;
+      /** `declared` when the manifest says the participant replaces rather than refines `previous`. */
+      readonly override: 'declared' | null;
+    }
+  | {
+      readonly kind: 'policy-participant-grant';
+      /** The policy point the deployment admits the package to (D-295 item 5). */
+      readonly point: string;
+      /** The installed package name the grant matches, beside the module id. */
+      readonly packageName: string;
+    }
   | { readonly kind: 'omission' };
 
 /** One divergence: what, who wrote it, who owns it, at what cost, and why. */
@@ -669,11 +942,13 @@ export interface DivergenceEntry {
    * (`specs/107-override-report-and-ladder/contracts/escalation-ladder.md` §2),
    * or `null` for a kind that sits on no rung.
    *
-   * `null` is three kinds and they are the three the ladder's own table marks
+   * `null` is four kinds. Three are the ones the ladder's own table marks
    * `—`: `registration` and `worker` are a module contributing its **own**
    * surface, and `omission` comes from the declaration rather than from a seam.
    * The ladder ranks ways of changing what *core* does, so a rung number on
-   * those would be a cost this repository does not claim they have. A
+   * those would be a cost this repository does not claim they have. The fourth,
+   * `column-extension`, is new data rather than changed behaviour: its rung is
+   * the data ladder's D2, carried in its detail as `dataRung`. A
    * `ModuleContext` member that the rung table classifies **not at all** is a
    * different state and is the `unclassified-seam` finding.
    */
@@ -776,6 +1051,11 @@ export const errorCodeTokenRe = /^[a-z][a-z0-9_]*$/;
  * does not know the token set cannot tell `errors.CART_COUPON_REJECTED.expired`
  * from a key whose tail is not a code at all — which is a finding. Fourteen keys
  * in `invoices` and `carts` have this shape today.
+ *
+ * A code raised with a `details.code` the static read cannot spell — a
+ * variable, a details object handed down, a spread — **must** declare its
+ * `tokens` (issue #83). **`tokens: []` is a declaration**, not an absence: it
+ * states that such a raise's `details` never carries a `code`.
  */
 export const ModuleErrorCodeDeclarationSchema = z.object({
   code: z.string().regex(errorCodeRe),
@@ -803,6 +1083,142 @@ export const ExclusiveCapabilitySchema = z.object({
   errorCode: z.string().regex(errorCodeRe),
 });
 export type ExclusiveCapability = z.infer<typeof ExclusiveCapabilitySchema>;
+
+/**
+ * The shape of an **organization permission** code (`specs/170-organization-roles/`,
+ * FR-020, research R-2): `<module>.<action>`, lower snake case, exactly one dot.
+ *
+ * The operator vocabulary is `<area>:<action>` (`permissions` below). Two
+ * shapes make a mix-up visible in review, and the permission inventory's
+ * `cross-vocabulary` finding makes it fail the build.
+ */
+export const ORGANIZATION_PERMISSION_CODE = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
+
+/**
+ * One organization permission a module declares — a buyer action its routes
+ * or services gate (`contracts/organization-permissions-manifest.md` §1).
+ *
+ * `label` and `description` are the English fallbacks; the translations live
+ * in the declaring module's own bundle under
+ * `organizationPermissions.<code>.label` and `.description`. `memberDefault`
+ * says whether an Organization's *Member* role holds the code from the moment
+ * it is first offered (FR-021, research R-17).
+ */
+export const moduleOrganizationPermissionDeclarationSchema = z
+  .object({
+    code: z.string().regex(ORGANIZATION_PERMISSION_CODE),
+    label: z.string().min(1).max(160),
+    description: z.string().min(1).max(500),
+    memberDefault: z.boolean(),
+  })
+  .strict();
+export type ModuleOrganizationPermissionDeclaration = z.infer<
+  typeof moduleOrganizationPermissionDeclarationSchema
+>;
+
+// ---------------------------------------------------------------------------
+// Entity extensions — side tables on extensible hosts
+// (`specs/187-side-table-extensions/`, D-294; data ladder D1)
+// ---------------------------------------------------------------------------
+
+/**
+ * One side table this module owns on an extensible host
+ * (`specs/187-side-table-extensions/contracts/entity-extension-declaration.md`
+ * §1, FR-001).
+ *
+ * It carries no columns: the table, its entity and its migration are the
+ * declaring module's own. What the declaration adds is the claim the platform
+ * verifies — at `migrate` and at boot — that the table's single-column primary
+ * key is a cascading foreign key to the host's primary key, and that its
+ * tenancy follows its host's.
+ */
+export const EntityExtensionDeclarationSchema = z
+  .object({
+    /** `<ownerModuleId>.<EntityClassName>` of an extensible host, e.g. `organizations.Organization`. */
+    entity: z.string().regex(/^_?[a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9]*$/),
+    /** The declaring module's own table: lower-case identifier, ≤ 63 bytes. */
+    table: z.string().regex(/^[a-z][a-z0-9_]*$/).max(63),
+  })
+  .strict();
+export type EntityExtensionDeclaration = z.infer<typeof EntityExtensionDeclarationSchema>;
+
+/** At most this many side tables per module (FR-001). */
+export const MAX_ENTITY_EXTENSIONS_PER_MODULE = 16;
+
+/**
+ * E5 (`duplicate-table`) — the one entity-extension rule one manifest can
+ * decide alone. E2 – E4 need every composed manifest (which hosts exist, who
+ * owns them, the dependency closure), so they are the platform's
+ * (`@endora-commerce/platform`, `resolveEntityExtensions`).
+ */
+function assertEntityExtensionRules(m: ModuleManifest): void {
+  const seen = new Set<string>();
+  for (const declaration of m.extends ?? []) {
+    if (seen.has(declaration.table)) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" declares side table "${declaration.table}" twice ` +
+          '(duplicate-table). A table extends one host; list it once.',
+      );
+    }
+    seen.add(declaration.table);
+  }
+}
+
+/**
+ * Where the platform found a composed module — its **trust tier**
+ * (`specs/189-command-middleware/contracts/module-origin.md` §1, ruling D-296.10;
+ * that contract is the single statement of this type).
+ *
+ * - `core`: a workspace module of this repository, composed through the
+ *   generated composer; or, in an instance, an installed package that is one of
+ *   this release's first-party module packages.
+ * - `deployment`: a per-deployment overlay module.
+ * - `package`: every other installed package.
+ *
+ * **Derived, never declared.** The loader that found the module stamps it on the
+ * composed entry; a manifest cannot carry it ({@link defineModuleManifest}
+ * refuses an `origin` key), and a per-point grant in a deployment's divergence
+ * declaration never changes it (§5). It is not the platform's discovery type
+ * `ModuleIdClaimOrigin` (`core` / `overlay` / `package`), which answers a
+ * different question (§6). A consumer that shows a tier uses these three words.
+ */
+export const MODULE_ORIGINS = ['core', 'deployment', 'package'] as const;
+export type ModuleOrigin = (typeof MODULE_ORIGINS)[number];
+
+/**
+ * The guard seams: the four registrations a composition root supplies through which Principles XI
+ * and XIII are enforced (`specs/189-command-middleware/contracts/guard-seam-narrowing.md` §1, owner
+ * ruling D-296.5 as amended).
+ *
+ * **A list, not a derivation**, because no ledger fact tells a guard seam from other root plumbing
+ * (`redis`, `orm`, `requireAdmin`, …). D-296 narrows D-156.4 for these four names only: an overlay
+ * module's decoration of one is deprecated in 0.113.0 and refused from 0.114.0, while every other
+ * root-supplied registration stays decoratable by an overlay. Changing the list is a ruling that
+ * amends D-296, and `modules.test.ts` pins it.
+ */
+export const GUARD_SEAM_REGISTRATIONS = ['commandBus', 'auditLogService', 'eventBus', 'emFactory'] as const;
+export type GuardSeamRegistration = (typeof GUARD_SEAM_REGISTRATIONS)[number];
+
+export const isGuardSeamRegistration = (name: string): name is GuardSeamRegistration =>
+  (GUARD_SEAM_REGISTRATIONS as readonly string[]).includes(name);
+
+const GUARD_SEAM_REPLACEMENTS: Readonly<Record<GuardSeamRegistration, string>> = {
+  commandBus:
+    'command middleware: `admit` to refuse, `observe` to measure; a command hook for one declared action',
+  auditLogService:
+    '`observe` middleware for an extra sink, or a read of `audit_log_entries` for a durable one; the audit writer itself is not replaceable',
+  eventBus: '`ctx.subscribe` for a reaction; an `afterCommit` hook for durable delivery',
+  emFactory: 'none. Tenant scoping is not overridable (Principle XI). Ask the owning module for a port',
+};
+
+/**
+ * What to use instead of decorating a guard seam (`guard-seam-narrowing.md` §2). The one statement
+ * of the replacement table: the platform's warning and the CLI's `deprecated-decoration` finding
+ * both read it from here, because the CLI reads an instance without loading the platform.
+ */
+export function guardSeamReplacementFor(name: GuardSeamRegistration): string {
+  return GUARD_SEAM_REPLACEMENTS[name];
+}
 
 export const ModuleManifestSchema = z.object({
   id: z.string().regex(moduleIdRe),
@@ -878,6 +1294,17 @@ export const ModuleManifestSchema = z.object({
    * when the module is enabled (feature 026).
    */
   permissions: z.array(modulePermissionDeclarationSchema).optional(),
+  /**
+   * The **organization** permissions this module declares — the buyer actions
+   * its routes and services gate (`specs/170-organization-roles/`, FR-020). A
+   * different vocabulary from `permissions` above, which is the operator's;
+   * the two never meet. Each code sits in this module's own namespace
+   * (`<id>.<action>`), which {@link defineModuleManifest} enforces.
+   *
+   * Absent means "this module gates no buyer action", which is true of most
+   * modules and is not a finding.
+   */
+  organizationPermissions: z.array(moduleOrganizationPermissionDeclarationSchema).optional(),
   /**
    * Per-module transactional email declarations (feature 047). Each entry is
    * reconciled into `transactional_emails` at boot; default subject/content are
@@ -994,8 +1421,229 @@ export const ModuleManifestSchema = z.object({
    * is true of most modules and is not a finding.
    */
   env: z.array(EnvironmentInputSchema).optional(),
+  /**
+   * The Command actions this module opens to command hooks, and for which
+   * phases (`specs/176-command-hooks-outbox/` FR-010,
+   * `contracts/command-hooks-api.md` §1).
+   *
+   * Each entry is derived from a typed ref the module publishes in
+   * `@endora-commerce/contracts` (`toHookableActionDeclaration(ref)`), so the
+   * manifest and every hook author name one constant. The declaration is a
+   * public contract: a composition refuses a hook on an action no composed
+   * module declares, or for a phase this list does not offer. Declare only a
+   * Command whose `run` is complete and that is not reversible.
+   *
+   * {@link defineModuleManifest} refuses one action listed twice; two modules
+   * declaring one action is the composer's refusal, because it needs both.
+   *
+   * Absent means "nothing in this module is hookable", which is true of most
+   * modules and is not a finding.
+   */
+  hookableActions: z.array(HookableActionDeclarationSchema).optional(),
+  /**
+   * The actions this module may run as a buyer's own storefront write
+   * (`specs/193-admin-form-extensions/` D-300.10, issue #2027): a Command of
+   * one of them may claim `buyerSelfService`, which the platform's field-rule
+   * check skips under a `system` or `customer` actor with no acting admin, and
+   * every child Command it runs inherits. The Command Bus refuses the claim on
+   * any action no composed module lists here, so a worker, an import or a
+   * callback cannot opt out of field rules by setting it. The claim is the
+   * grant the kernel mints per listed action for this module only, from
+   * `ctx.buyerSelfServiceGrant(action)` (`specs/189-command-middleware/`
+   * D-296.14): another module cannot claim this module's action.
+   *
+   * {@link defineModuleManifest} refuses one action listed twice; two modules
+   * listing one action is the composer's refusal. Absent means none.
+   */
+  buyerSelfServiceActions: z.array(z.string().regex(hookableActionRe)).readonly().optional(),
+  /**
+   * The **owner** actions this module may claim as a buyer's own write through
+   * the owner's port (`specs/189-command-middleware/` D-296.15, issue #2207):
+   * `customers` lists `customer_account.register_standalone`, which it asks of
+   * `customerAccountCommandPort.createStandalone` for the storefront
+   * registration. Each entry earns this module one caller-held
+   * `BuyerSelfServiceCallGrant`, from `ctx.buyerSelfServiceCallGrant(action)`,
+   * which the owner's port checks before it puts its own grant on the
+   * Command; a port that offers the option refuses anything else.
+   *
+   * The composer seals the list before the first module registers and refuses
+   * an action no composed manifest lists in `buyerSelfServiceActions`, one this
+   * module owns itself, and one whose owner is not among this module's
+   * `dependencies`, `acknowledgedDependencies` or `refuses-without` edges.
+   * {@link defineModuleManifest} refuses one action listed twice. Absent means
+   * none.
+   */
+  buyerSelfServiceCalls: z.array(z.string().regex(hookableActionRe)).readonly().optional(),
+  /**
+   * This module's rule-check-only actions (`specs/193-admin-form-extensions/`
+   * `contracts/field-rules.md` §2, issue #2030): Commands it runs that are
+   * never hookable and that a field set may list as a `ruleCheckOnly` writer.
+   * A listed action belongs to this module, whatever its namespace; an action
+   * no manifest lists belongs to the module that declares hookable actions in
+   * its namespace (the segment before the first dot).
+   *
+   * {@link defineModuleManifest} refuses one action listed twice, or listed
+   * here and in this manifest's `hookableActions`; two modules listing one
+   * action, or one module listing another's hookable action, is the form
+   * registry's refusal. Absent means none.
+   */
+  ruleCheckActions: z.array(z.string().regex(hookableActionRe)).readonly().optional(),
+  /**
+   * This module's erasure Commands that no field set of its own carries
+   * (`specs/189-command-middleware/` D-296.13, FR-066, issue #2189): each runs
+   * a personal-data erasure on the Command Bus — typically from an event and a
+   * reconciliation, with no form behind it. A listed action is this module's,
+   * whatever its namespace, as in `ruleCheckActions`. The composition adds it
+   * to the declared erasures beside a field set's `erasures`: the kernel mints
+   * its erasure grant (`ctx.erasureGrant(action)`, D-296.12), and only an
+   * `admit` that names it exactly may refuse it (D-296.11).
+   *
+   * {@link defineModuleManifest} refuses one action listed twice, or listed
+   * here and in this manifest's `ruleCheckActions`; two modules listing one
+   * action, an action of another module, a rule-check action, and an action a
+   * field set also declares an erasure are the form registry's refusals.
+   * Absent means none.
+   */
+  erasureActions: z.array(z.string().regex(hookableActionRe)).readonly().optional(),
+  /**
+   * The record merge (`specs/192-organization-merge/`,
+   * `contracts/merge-mechanism.md` §1): `hosts` — the record types this module
+   * owns and lets the platform merge; `participates` — every reference this
+   * module's persisted rows hold to a host's records, with its disposition and
+   * phase. Each participation that moves anything is registered at composition
+   * with `ctx.merge.participate(host, key, participant)`, and the host with
+   * `ctx.merge.host(type, impl)`; a declaration without its registration (or
+   * the reverse) refuses the boot.
+   *
+   * `check:merge-participation` holds every persisted `organizationId` /
+   * `*OrganizationId(s)` / `projectId` / `*ProjectId` property to exactly one
+   * declaration of its own module (FR-045), and the platform refuses a merge
+   * start while a present module holds an undeclared one (R-9).
+   *
+   * Absent means "this module neither hosts nor references a mergeable
+   * record", which is true of most modules and is not a finding.
+   */
+  merge: moduleMergeDeclarationSchema.optional(),
+  // `specs/187-side-table-extensions/` — kept last, in its own block.
+  /**
+   * Side tables this module owns on extensible hosts (data ladder D1,
+   * `specs/187-side-table-extensions/` FR-001). Declaring creates no lifecycle
+   * edge of its own: the host's owner must already be in `dependencies`
+   * (FR-004), which is what orders the migrations.
+   *
+   * Absent means "this module extends no host", which is true of most modules
+   * and is not a finding.
+   */
+  extends: z.array(EntityExtensionDeclarationSchema).max(MAX_ENTITY_EXTENSIONS_PER_MODULE).optional(),
+  /**
+   * The command middleware this module contributes to the Command Bus
+   * (`specs/189-command-middleware/` FR-001, `contracts/command-middleware-api.md`
+   * §1): code that runs for **every** Command whose action matches the filter,
+   * children included — `admit` before the Command does anything, `observe`
+   * after its run committed or rolled back.
+   *
+   * The code is registered through `ctx.commandMiddleware` with the same id and
+   * phase; composition refuses a declaration without a registration and the
+   * reverse. Which phases a module may contribute is decided at composition
+   * from its **derived** origin, never from here: an installed third-party
+   * package may contribute `observe` only (D-296.3).
+   *
+   * {@link defineModuleManifest} refuses one id declared twice, a `timeoutMs`
+   * above its phase's maximum, and a filter list with a duplicate or a covered
+   * entry. Absent means "this module contributes no middleware", which is true
+   * of most modules and is not a finding.
+   */
+  commandMiddleware: z.array(CommandMiddlewareDeclarationSchema).optional(),
+  // `specs/193-admin-form-extensions/` — kept last, in its own block.
+  /**
+   * The field sets this module owns, one per host entity
+   * (`contracts/form-field-declaration.md` §2, FR-001): the constants its
+   * contracts file declares with `defineFieldSet`. `ownerModuleId` must equal
+   * this manifest's id.
+   */
+  fieldSets: z.array(FieldSetDeclarationSchema).readonly().optional(),
+  /**
+   * The admin forms this module's screens render, each over a field set
+   * (`defineAdminForm`). The field set may be another module's — the module
+   * whose screen renders the form declares it, and depends on the set's owner
+   * (FR-083).
+   */
+  adminForms: z.array(AdminFormDeclarationSchema).readonly().optional(),
+  /**
+   * Overrides of fields of another module's field set (`contracts/field-overrides.md`
+   * §1, FR-020): honoured from origin `deployment`, and from `package` only
+   * under a `formOverrideGrants` entry (FR-051); at most 200.
+   */
+  formOverrides: z.array(FieldOverrideSchema).max(MAX_FORM_OVERRIDES_PER_MODULE).readonly().optional(),
+  /**
+   * The input controls this module's admin layer supplies (`contracts/input-controls.md`
+   * §1, FR-031), each `<moduleId>.<name>`; the components are its admin `controls`.
+   */
+  inputControls: z.array(InputControlDeclarationSchema).readonly().optional(),
+  // `specs/188-policy-points/` — kept last, in its own block.
+  /**
+   * The policy points this module owns (`specs/188-policy-points/` FR-001,
+   * FR-002): decisions other modules may take part in. Each entry is derived
+   * from the ref the module publishes (`toPolicyPointDeclaration(ref)`), and
+   * the code binds its default with `ctx.policyPoint(ref, …)`.
+   *
+   * {@link defineModuleManifest} refuses an id not prefixed by this manifest's
+   * id and one id listed twice; two modules declaring one id is the
+   * composer's refusal. Absent means "this module owns no policy point".
+   */
+  policyPoints: z.array(PolicyPointDeclarationSchema).optional(),
+  /**
+   * The participants this module contributes to other modules' policy points
+   * (FR-003, research R-2): the code registers each with
+   * `ctx.policyParticipants` under the same id, and composition refuses either
+   * without the other. A non-binding edge: it orders nothing, binds no
+   * operator, and is dropped when the point's owner is not composed (FR-004).
+   * It coexists with `dependencies` on the owner and is not a
+   * `nonBindingDependencies` entry.
+   *
+   * {@link defineModuleManifest} refuses a duplicate `(point, id)` and a
+   * contribution to this module's own point. Absent means none.
+   */
+  policyContributions: z.array(PolicyContributionDeclarationSchema).optional(),
 });
 export type ModuleManifest = z.infer<typeof ModuleManifestSchema>;
+
+/**
+ * `specs/188-policy-points/` FR-002, FR-003 — what one manifest can decide
+ * about its policy declarations on its own. A point id is owned by the module
+ * that prefixes it; a module's own participant is its default, declared in
+ * `policyPoints`, never contributed.
+ */
+function assertPolicyPointRules(m: ModuleManifest): void {
+  const points = new Set<string>();
+  for (const point of m.policyPoints ?? []) {
+    const owner = point.id.slice(0, point.id.indexOf('.'));
+    if (owner !== m.id) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" declares policy point "${point.id}", whose owner prefix is ` +
+          `"${owner}". A module declares only its own points, as \`${m.id}.<camelName>\`.`,
+      );
+    }
+    if (points.has(point.id)) {
+      throw new Error(`[contracts/modules] manifest "${m.id}" declares policy point "${point.id}" twice.`);
+    }
+    points.add(point.id);
+  }
+  const participations = new Set<string>();
+  for (const contribution of m.policyContributions ?? []) {
+    const key = `${contribution.point}#${contribution.id}`;
+    if (contribution.point.slice(0, contribution.point.indexOf('.')) === m.id) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" contributes "${key}" to its own point. An owner's ` +
+          'participant is its default, bound with `ctx.policyPoint`; drop the contribution.',
+      );
+    }
+    if (participations.has(key)) {
+      throw new Error(`[contracts/modules] manifest "${m.id}" contributes "${key}" twice.`);
+    }
+    participations.add(key);
+  }
+}
 
 /**
  * The three cross-field activation rules (feature 073,
@@ -1215,6 +1863,42 @@ function assertNonBindingRules(m: ModuleManifest): void {
  * condition it on, and adding one would be a self-certified exemption issued by
  * the measured party.
  */
+/**
+ * The organization-permission rules `defineModuleManifest` can decide from one
+ * manifest (`contracts/organization-permissions-manifest.md` §1; research R-2):
+ * the code's shape, its namespace, and no code twice. Whether a code is also an
+ * operator code, enforced somewhere and labelled in every language needs the
+ * whole tree, and is the permission inventory's.
+ */
+function assertOrganizationPermissionRules(m: ModuleManifest): void {
+  const seen = new Set<string>();
+  for (const declaration of m.organizationPermissions ?? []) {
+    const code = declaration.code;
+    if (!ORGANIZATION_PERMISSION_CODE.test(code)) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" declares organization permission ` +
+          `"${code}", which is not \`<module>.<action>\` in lower snake case ` +
+          `(${String(ORGANIZATION_PERMISSION_CODE)}) — the operator vocabulary is ` +
+          '`<area>:<action>`, and the two never meet.',
+      );
+    }
+    if (code.slice(0, code.indexOf('.')) !== m.id) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" declares organization permission ` +
+          `"${code}", which is outside its own namespace ("${m.id}.<action>") — a ` +
+          'code is declared by the module whose buyer action it gates.',
+      );
+    }
+    if (seen.has(code)) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" declares organization permission ` +
+          `"${code}" twice — one code has one label, one description and one default.`,
+      );
+    }
+    seen.add(code);
+  }
+}
+
 function assertErrorCodeRules(m: ModuleManifest): void {
   const seenCodes = new Set<string>();
   for (const declaration of m.errorCodes ?? []) {
@@ -1453,11 +2137,87 @@ function assertEnvironmentInputRules(m: ModuleManifest): void {
 }
 
 /**
+ * `specs/176-command-hooks-outbox/` FR-010 — one action is declared once per
+ * manifest. A second entry would offer the union of two phase lists nobody
+ * wrote as one, so it is refused with the module and the action named.
+ */
+function assertHookableActionRules(m: ModuleManifest): void {
+  const seen = new Set<string>();
+  for (const declaration of m.hookableActions ?? []) {
+    if (seen.has(declaration.action)) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" declares hookable action "${declaration.action}" ` +
+          'twice. List each action once, with every phase it offers.',
+      );
+    }
+    seen.add(declaration.action);
+  }
+  const buyer = new Set<string>();
+  for (const action of m.buyerSelfServiceActions ?? []) {
+    if (buyer.has(action)) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" lists buyer self-service action "${action}" twice. List each action once.`,
+      );
+    }
+    buyer.add(action);
+  }
+  // `specs/189-command-middleware/` D-296.15 — one grant per listed call.
+  const calls = new Set<string>();
+  for (const action of m.buyerSelfServiceCalls ?? []) {
+    if (calls.has(action)) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" lists buyer self-service call "${action}" twice. List each action once.`,
+      );
+    }
+    calls.add(action);
+  }
+  const ruleCheck = new Set<string>();
+  for (const action of m.ruleCheckActions ?? []) {
+    if (ruleCheck.has(action)) {
+      throw new Error(`[contracts/modules] manifest "${m.id}" lists rule-check action "${action}" twice. List each action once.`);
+    }
+    if (seen.has(action)) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" lists rule-check action "${action}", which it also declares hookable. ` +
+          'A rule-check-only action is never hookable (FR-113): drop it from one of the two lists.',
+      );
+    }
+    ruleCheck.add(action);
+  }
+  // `specs/189-command-middleware/` D-296.13 — an erasure is never a writer a
+  // narrowed rule reaches, so it is never a rule-check action either.
+  const erasures = new Set<string>();
+  for (const action of m.erasureActions ?? []) {
+    if (erasures.has(action)) {
+      throw new Error(`[contracts/modules] manifest "${m.id}" lists erasure action "${action}" twice. List each action once.`);
+    }
+    if (ruleCheck.has(action)) {
+      throw new Error(
+        `[contracts/modules] manifest "${m.id}" lists erasure action "${action}", which it also lists in ruleCheckActions. ` +
+          'An erasure is never held to a narrowed rule (constitution XV): drop it from one of the two lists.',
+      );
+    }
+    erasures.add(action);
+  }
+}
+
+/**
  * Identity-with-validation helper for module authors. Modules export a
  * single `manifest` constant via this helper so TypeScript inference is
  * preserved and the loader can ingest the validated payload directly.
  */
 export function defineModuleManifest(m: ModuleManifest): ModuleManifest {
+  // `specs/189-command-middleware/contracts/module-origin.md` §3 — origin is
+  // where the loader found the module, never something it says about itself.
+  // The schema is not strict, so the key would be stripped silently and its
+  // author would believe it did something.
+  if (Object.prototype.hasOwnProperty.call(m, 'origin')) {
+    throw new Error(
+      `[contracts/modules] manifest "${m.id}" declares an \`origin\`. A module's origin is derived ` +
+        'from where the platform found it and cannot be declared ' +
+        '(specs/189-command-middleware/contracts/module-origin.md). Remove the key.',
+    );
+  }
   // Reject self-dependencies up front — Zod's array regex doesn't catch
   // this because the id field's regex applies independently per element.
   if (m.dependencies.includes(m.id)) {
@@ -1497,9 +2257,15 @@ export function defineModuleManifest(m: ModuleManifest): ModuleManifest {
   assertNonBindingRules(m);
   assertCapabilityRules(m);
   assertErrorCodeRules(m);
+  assertOrganizationPermissionRules(m);
   assertBlockRules(m);
   assertDemoRules(m);
   assertEnvironmentInputRules(m);
+  assertHookableActionRules(m);
+  assertEntityExtensionRules(m);
+  assertCommandMiddlewareRules(m);
+  assertAdminFormManifestRules(m);
+  assertPolicyPointRules(m);
   return ModuleManifestSchema.parse(m);
 }
 
@@ -2040,8 +2806,15 @@ export const ModuleListItemStateSchema = z.enum([
 
 export const ModuleListItemSchema = z.object({
   id: z.string(),
+  /** The module's name and description, in the language the response is read in (issue #1809). */
   name: z.string(),
   description: z.string().nullable(),
+  /**
+   * Why the module cannot be switched off — its manifest's `activation.reason`,
+   * in the language the response is read in — or `null` for a module that can
+   * be (issue #1809). Optional on the wire so an older server still parses.
+   */
+  nonDeactivatableReason: z.string().nullable().optional(),
   version: z.object({
     registered: z.string().nullable(),
     onDisk: z.string().nullable(),

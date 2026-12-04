@@ -29,7 +29,7 @@ import {
  * `transitive-parent-resolution.test.ts`, which makes no claim about the real
  * platform.
  */
-/** The nine child tables of a Sales Opportunity, each scoped through it. */
+/** The ten child tables of a Sales Opportunity, each scoped through it. */
 const CRM_OPPORTUNITY_CHILDREN = [
   'CrmOpportunityAttachment',
   'CrmOpportunityComment',
@@ -39,6 +39,8 @@ const CRM_OPPORTUNITY_CHILDREN = [
   'CrmOpportunityReference',
   'CrmOpportunityStatusHistory',
   'CrmOpportunityTag',
+  // Issue #470 — the values the platform audit log no longer carries.
+  'CrmOpportunityValueChange',
   'CrmStatusPropagation',
 ] as const;
 
@@ -100,12 +102,51 @@ describe('the committed platform’s transitive tenancy chains', () => {
     // `transitive-parent-module-ownership.test.ts` holds. The row follows the
     // account rather than copying an organization id that would go stale when
     // the account moves (research R10).
-    expect(transitive.map((meta) => meta.className).sort()).toEqual([
-      ...CRM_OPPORTUNITY_CHILDREN,
-      'Invoice',
-      'InvoiceExternalAttachment',
-      'QuoteRequestAccountPolicy',
-    ]);
+    // **Two more since `specs/159-quote-request-item-groups/`** (research R-7):
+    // `QuoteRequestItemGroup` -> `QuoteRequest` and `OrderItemGroup` -> `Order`,
+    // each a named group of its document's lines, one hop to a parent owned by
+    // the same module — the shape of the CRM children.
+    // **One more since `specs/170-forms-module/`** (research § Principle XI
+    // review): `FormEntryNote` -> `FormEntry`, an employee's note on a form
+    // entry, one hop to a parent owned by the same module — and the first chain
+    // here whose terminus is `customer`-scoped rather than `org`-scoped.
+    // **One more since `specs/196-newsletter-consents/`** (research R-3):
+    // `NewsletterSubscriberConsent` -> `NewsletterSubscriber`, the consents a
+    // subscriber gave, one hop to a `customer`-scoped parent owned by the same
+    // module, so an Organization merge that re-points the subscriber moves them.
+    expect(transitive.map((meta) => meta.className).sort()).toEqual(
+      [
+        ...CRM_OPPORTUNITY_CHILDREN,
+        'FormEntryNote',
+        'Invoice',
+        'InvoiceExternalAttachment',
+        'NewsletterSubscriberConsent',
+        'OrderItemGroup',
+        'QuoteRequestAccountPolicy',
+        'QuoteRequestItemGroup',
+      ].sort(),
+    );
+    for (const [className, parentClassName, fk] of [
+      ['QuoteRequestItemGroup', 'QuoteRequest', 'quoteRequestId'],
+      ['OrderItemGroup', 'Order', 'orderId'],
+    ] as const) {
+      const group = transitive.find((meta) => meta.className === className);
+      expect(group, className).toMatchObject({ parentClassName, fk });
+      expect(resolveTransitiveParent(group!), className).toMatchObject({
+        className: parentClassName,
+        scope: 'org',
+        key: 'organizationId',
+      });
+    }
+    const subscriberConsent = transitive.find((meta) => meta.className === 'NewsletterSubscriberConsent');
+    expect(subscriberConsent).toMatchObject({ parentClassName: 'NewsletterSubscriber', fk: 'subscriberId' });
+    expect(resolveTransitiveParent(subscriberConsent!)).toMatchObject({
+      className: 'NewsletterSubscriber',
+      scope: 'customer',
+    });
+    const formEntryNote = transitive.find((meta) => meta.className === 'FormEntryNote');
+    expect(formEntryNote).toMatchObject({ parentClassName: 'FormEntry', fk: 'entryId' });
+    expect(resolveTransitiveParent(formEntryNote!)).toMatchObject({ className: 'FormEntry', scope: 'customer' });
     const accountPolicy = transitive.find((meta) => meta.className === 'QuoteRequestAccountPolicy');
     expect(accountPolicy).toMatchObject({ parentClassName: 'CustomerAccount', fk: 'customerAccountId' });
     expect(resolveTransitiveParent(accountPolicy!)).toMatchObject({

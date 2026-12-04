@@ -1,6 +1,13 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type { CustomFieldValidationError as CustomFieldValidationErrorDto, SupportedEntityType } from '@endora-commerce/contracts';
+import type {
+  CustomFieldCustomerDescription,
+  CustomFieldInputSurface,
+  CustomFieldValidationError as CustomFieldValidationErrorDto,
+  SupportedEntityType,
+  SupportedLanguage,
+} from '@endora-commerce/contracts';
 import type { CachedDefinition } from './custom-field-definitions-cache.js';
+import { hostStorageBinding } from './host-storage-binding.js';
 
 /**
  * Provides the live definitions (with options) for an entity type. Implemented
@@ -20,23 +27,40 @@ export class CustomFieldValidationError extends Error {
   }
 }
 
-/**
- * Host-table binding for the change-guard probes (read-only introspection,
- * feature 055; generalized to a per-host `{table, column}` pair by feature 061
- * — the `product` host stores its value bag in `products.attribute_values`).
- * Purely a storage binding: no host logic lives here.
- */
-const HOST_TABLE_BY_ENTITY: Record<SupportedEntityType, { table: string; column: string }> = {
-  category: { table: 'categories', column: 'custom_field_values' },
-  order: { table: 'orders', column: 'custom_field_values' },
-  organization: { table: 'organizations', column: 'custom_field_values' },
-  customer: { table: 'customer_accounts', column: 'custom_field_values' },
-  quote_request: { table: 'quote_requests', column: 'custom_field_values' },
-  product: { table: 'products', column: 'attribute_values' },
-  opportunity: { table: 'crm_opportunities', column: 'custom_field_values' },
-};
-
 const DEFAULT_TEXT_MAX = 10_000;
+
+/**
+ * Feature 175 (FR-013) — the longest text a BUYER may supply, after trimming.
+ * Tighter than {@link DEFAULT_TEXT_MAX}: the writer is anonymous.
+ */
+const CUSTOMER_INPUT_TEXT_MAX = 1_000;
+
+/** Feature 175 (FR-013) — the most keys one buyer-supplied group may carry. */
+const CUSTOMER_INPUT_MAX_KEYS = 50;
+
+/**
+ * Feature 175 — a sentence from this module's bundle, in `language`, or `null`
+ * when the bundle has none. Injected by the composition (`_i18n`'s
+ * `adminI18nService`), so the service stays testable with a stub.
+ */
+export type ValueMessageTranslate = (key: string, language: SupportedLanguage) => Promise<string | null>;
+
+/**
+ * Feature 175 — what a BUYER reads beside a refused field, per code, when no
+ * bundle sentence answers. The same sentences as `customFields.valueError.*`
+ * in `i18n/en.json`. None names the definition key or echoes the typed value:
+ * the storefront places each refusal under its field, and a key is not words
+ * a buyer knows (`specs/conventions/module-i18n.md`, case 1).
+ */
+const BUYER_MESSAGES: Readonly<Record<CustomFieldValidationErrorDto['code'], string>> = {
+  missing_required: 'This field is required.',
+  wrong_type: 'Enter a valid value.',
+  out_of_range: 'This value is too long.',
+  unknown_option: 'Choose one of the options.',
+  duplicate_option: 'Choose each option only once.',
+  not_open_for_input: 'This field cannot be filled in here.',
+  too_many_keys: 'Too many additional fields were sent at once.',
+};
 
 /**
  * CustomFieldValueService (feature 055) — validates a host record's custom-field
@@ -48,7 +72,11 @@ const DEFAULT_TEXT_MAX = 10_000;
  * (Principle I) and avoiding double-audit (Principle XIII / XIV).
  */
 export class CustomFieldValueService {
-  constructor(private readonly definitions: DefinitionSource) {}
+  constructor(
+    private readonly definitions: DefinitionSource,
+    /** Feature 175 — words a buyer's refusals; absent, the English sentences stand. */
+    private readonly translate?: ValueMessageTranslate,
+  ) {}
 
   /**
    * Validate an incoming patch against the entity's definitions and return the
@@ -89,6 +117,155 @@ export class CustomFieldValueService {
 
     if (errors.length > 0) throw new CustomFieldValidationError(errors);
     return merged;
+  }
+
+  /**
+   * Feature 175 — values a BUYER supplies on an input surface, for a record
+   * being created (`specs/175-buyer-input-custom-fields/` research R-3). Not
+   * {@link validateAndMerge}: that one drops unknown keys and enforces
+   * `required` across every definition, which is the administrator's rule set.
+   *
+   * In order: more than 50 keys is refused with `too_many_keys` before any
+   * definition is read (its `field` is the entity type; a caller naming its
+   * groups otherwise replaces it); every key must be a live definition open
+   * on `surface` — `customer` audience, not `page_builder`, `customerInput`
+   * naming the surface — or it is refused with `not_open_for_input`; each open
+   * definition is then judged: a string is trimmed and a whitespace-only one is
+   * empty, an empty required field is `missing_required`, a text over 1 000
+   * characters is `out_of_range`, and anything else goes through {@link coerce}
+   * exactly as the administrator's values do. Every refusal is collected into
+   * one {@link CustomFieldValidationError}. Answers a fresh bag holding only
+   * the supplied open keys — there is no stored bag on a record being created.
+   *
+   * Every refusal's `message` is a sentence a buyer can read beside the field
+   * — never the key, never the typed value — and, given `language`, it is this
+   * module's bundle sentence for the code in that language
+   * (`customFields.valueError.<code>`). The code stays the machine token.
+   */
+  async validateForCustomerInput(
+    entityType: SupportedEntityType,
+    values: Record<string, unknown> | undefined,
+    surface: CustomFieldInputSurface,
+    language?: SupportedLanguage,
+  ): Promise<Record<string, unknown>> {
+    const supplied = values ?? {};
+    const keys = Object.keys(supplied);
+    if (keys.length > CUSTOMER_INPUT_MAX_KEYS) {
+      throw new CustomFieldValidationError(
+        await this.worded([{ field: entityType, code: 'too_many_keys', message: BUYER_MESSAGES.too_many_keys }], language),
+      );
+    }
+
+    const open = openOn(await this.definitions.listForEntity(entityType), surface);
+    const errors = notOpenRefusals(keys, open);
+
+    const bag: Record<string, unknown> = {};
+    for (const { definition, options } of open) {
+      const key = definition.key;
+      const given = Object.prototype.hasOwnProperty.call(supplied, key) ? supplied[key] : undefined;
+      const judged = judgeBuyerValue(definition, options, given);
+      if ('code' in judged) errors.push({ field: key, code: judged.code, message: BUYER_MESSAGES[judged.code] });
+      else if (!judged.empty) bag[key] = judged.value;
+    }
+
+    if (errors.length > 0) throw new CustomFieldValidationError(await this.worded(errors, language));
+    return bag;
+  }
+
+  /**
+   * A BUYER's edit of an existing record's values on an account surface
+   * (`organization.account`). The rules of {@link validateForCustomerInput},
+   * applied to a patch merged into the stored bag: only the keys the patch
+   * names are judged — `required` included, so an open field the buyer left
+   * alone and every closed or internal field never block the save — and every
+   * other stored key is kept as it is. `currentBag` is copied, not mutated.
+   */
+  async validateAndMergeForCustomerInput(
+    entityType: SupportedEntityType,
+    currentBag: Record<string, unknown>,
+    patch: Record<string, unknown> | undefined,
+    surface: CustomFieldInputSurface,
+    language?: SupportedLanguage,
+  ): Promise<Record<string, unknown>> {
+    const supplied = patch ?? {};
+    const keys = Object.keys(supplied);
+    if (keys.length > CUSTOMER_INPUT_MAX_KEYS) {
+      throw new CustomFieldValidationError(
+        await this.worded([{ field: entityType, code: 'too_many_keys', message: BUYER_MESSAGES.too_many_keys }], language),
+      );
+    }
+    const merged: Record<string, unknown> = { ...currentBag };
+    if (keys.length === 0) return merged;
+
+    const open = openOn(await this.definitions.listForEntity(entityType), surface);
+    const errors = notOpenRefusals(keys, open);
+    for (const { definition, options } of open) {
+      const key = definition.key;
+      if (!Object.prototype.hasOwnProperty.call(supplied, key)) continue;
+      const judged = judgeBuyerValue(definition, options, supplied[key]);
+      if ('code' in judged) errors.push({ field: key, code: judged.code, message: BUYER_MESSAGES[judged.code] });
+      else if (judged.empty) delete merged[key];
+      else merged[key] = judged.value;
+    }
+
+    if (errors.length > 0) throw new CustomFieldValidationError(await this.worded(errors, language));
+    return merged;
+  }
+
+  /**
+   * A record's custom fields as its buyer reads them: the live
+   * `customer`-audience definitions except `page_builder`, in display order,
+   * labels and options in `language` with `labelDefault` as the fallback, the
+   * value `bag` holds (`null` when none) and whether the field is open on
+   * `surface`. An internal field — and so its value — is never answered.
+   */
+  async describeForCustomer(
+    entityType: SupportedEntityType,
+    bag: Record<string, unknown>,
+    surface: CustomFieldInputSurface,
+    language: string,
+  ): Promise<CustomFieldCustomerDescription[]> {
+    const fields: CustomFieldCustomerDescription[] = [];
+    for (const { definition, options } of await this.definitions.listForEntity(entityType)) {
+      if (definition.audience !== 'customer' || definition.valueType === 'page_builder') continue;
+      const stored = Object.prototype.hasOwnProperty.call(bag, definition.key) ? bag[definition.key] : undefined;
+      fields.push({
+        key: definition.key,
+        valueType: definition.valueType as CustomFieldCustomerDescription['valueType'],
+        required: definition.required,
+        label: definition.label?.[language] || definition.labelDefault,
+        options: [...options]
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((option) => ({ value: option.value, label: option.label?.[language] || option.labelDefault })),
+        sortOrder: definition.sortOrder,
+        value: stored ?? null,
+        open: (definition.customerInput ?? []).includes(surface),
+      });
+    }
+    return fields.sort((a, b) => a.sortOrder - b.sortOrder);
+  }
+
+  /**
+   * The refusals with each message in `language`, where this module's bundle
+   * has the sentence. A miss, or a translator that fails, keeps the English
+   * sentence: wording a refusal may never replace it.
+   */
+  private async worded(
+    errors: CustomFieldValidationErrorDto[],
+    language: SupportedLanguage | undefined,
+  ): Promise<CustomFieldValidationErrorDto[]> {
+    const translate = this.translate;
+    if (language === undefined || translate === undefined) return errors;
+    return Promise.all(
+      errors.map(async (error) => {
+        try {
+          const sentence = await translate(`customFields.valueError.${error.code}`, language);
+          return sentence ? { ...error, message: sentence } : error;
+        } catch {
+          return error;
+        }
+      }),
+    );
   }
 
   /**
@@ -143,7 +320,7 @@ export class CustomFieldValueService {
     entityType: SupportedEntityType,
     key: string,
   ): Promise<boolean> {
-    const { table, column } = HOST_TABLE_BY_ENTITY[entityType];
+    const { table, column } = hostStorageBinding(entityType);
     const rows = await em.getConnection().execute<{ one: number }[]>(
       `select 1 as one from "${table}" where jsonb_exists("${column}", ?) limit 1`,
       [key],
@@ -164,7 +341,7 @@ export class CustomFieldValueService {
     key: string,
     optionValue: string,
   ): Promise<boolean> {
-    const { table, column } = HOST_TABLE_BY_ENTITY[entityType];
+    const { table, column } = hostStorageBinding(entityType);
     const rows = await em.getConnection().execute<{ one: number }[]>(
       `select 1 as one from "${table}" ` +
         `where "${column}"->>? = ? ` +
@@ -177,15 +354,61 @@ export class CustomFieldValueService {
 }
 
 /** A value is "empty" (⇒ absent) when undefined, null, '', or an empty array. */
-function isEmpty(v: unknown): boolean {
+export function isEmpty(v: unknown): boolean {
   return v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
 }
 
 type CoerceOk = { value: unknown };
 type CoerceErr = { code: CustomFieldValidationErrorDto['code']; message: string };
 
-/** Validate + coerce one value by its declared type. Returns the stored value or a typed error. */
-function coerce(
+/**
+ * The definitions a BUYER may write on `surface`: live, `customer` audience,
+ * not `page_builder`, and `customerInput` naming the surface. The one openness
+ * rule of the registration and the account edit alike.
+ */
+function openOn(defs: CachedDefinition[], surface: CustomFieldInputSurface): CachedDefinition[] {
+  return defs.filter(
+    ({ definition }) =>
+      definition.audience === 'customer' &&
+      definition.valueType !== 'page_builder' &&
+      (definition.customerInput ?? []).includes(surface),
+  );
+}
+
+/** `not_open_for_input` for every supplied key that is not open — refused, never dropped. */
+function notOpenRefusals(keys: readonly string[], open: CachedDefinition[]): CustomFieldValidationErrorDto[] {
+  const openKeys = new Set(open.map(({ definition }) => definition.key));
+  return keys
+    .filter((key) => !openKeys.has(key))
+    .map((key) => ({ field: key, code: 'not_open_for_input' as const, message: BUYER_MESSAGES.not_open_for_input }));
+}
+
+/**
+ * One value a BUYER supplied for an open definition: a string is trimmed and a
+ * whitespace-only one is empty; an empty value is `missing_required` for a
+ * required field and `{ empty: true }` otherwise; text over 1 000 characters is
+ * `out_of_range`; anything else goes through {@link coerce}. The refusal carries
+ * only the code — the caller words it, since `coerce`'s sentence echoes the value.
+ */
+function judgeBuyerValue(
+  definition: CachedDefinition['definition'],
+  options: CachedDefinition['options'],
+  given: unknown,
+): { empty: true } | { empty: false; value: unknown } | { code: CustomFieldValidationErrorDto['code'] } {
+  const raw = typeof given === 'string' ? given.trim() : given;
+  if (isEmpty(raw)) return definition.required ? { code: 'missing_required' } : { empty: true };
+  if (definition.valueType === 'text' && typeof raw === 'string' && raw.length > CUSTOMER_INPUT_TEXT_MAX) {
+    return { code: 'out_of_range' };
+  }
+  const result = coerce(definition.valueType, raw, options);
+  return 'code' in result ? { code: result.code } : { empty: false, value: result.value };
+}
+
+/**
+ * Validate + coerce one value by its declared type. Returns the stored value or a typed error.
+ * Exported for the carry port (feature 162), which judges a carried value by the same rule.
+ */
+export function coerce(
   valueType: string,
   raw: unknown,
   options: { value: string }[],
@@ -234,6 +457,10 @@ function coerce(
       }
       return { value: [...(raw as string[])] };
     }
+    case 'page_builder':
+      // Feature 172 — a Page Builder document lives in its host's own storage
+      // and is never a value of the bag.
+      return { code: 'wrong_type', message: 'Page Builder content is not a field value.' };
     default:
       return { code: 'wrong_type', message: `Unsupported value type "${valueType}".` };
   }

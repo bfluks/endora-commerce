@@ -65,11 +65,18 @@ import type {
   Actor,
   AdminI18nTranslatePort,
   AdminUserReadPort,
+  DeploymentDivergenceDeclaration,
+  FormLayoutOverrideSource,
   ModuleSettingsManifest,
   SettingsManifestCollectionPort,
 } from '@endora-commerce/contracts';
 
 import { CommandBus } from '../commands/index.js';
+import { CommandHookRegistry } from '../commands/hooks/registry.js';
+import { CommandMiddlewareRegistry } from '../commands/middleware/registry.js';
+import { ErasureGrantRegistry } from '../commands/erasure-grant.js';
+import { BuyerSelfServiceGrantRegistry } from '../commands/buyer-self-service-grant.js';
+import { createCommandOutboxWake } from '../commands/outbox/wake.js';
 import { configuredEntitiesFrom } from '../db/configured-entities.js';
 import { discoverConfiguredMigrations } from '../db/configured-migrations.js';
 import { mikroOrmConfigFrom } from '../db/mikro-orm.config.js';
@@ -81,6 +88,7 @@ import { ApiInterceptorRegistry } from '../http/interceptors/index.js';
 import type { ModulePlugin } from '../http/server.js';
 import { StorefrontRevalidator } from '../http/storefront-revalidator.js';
 import { AuditLogService } from '../kernel/audit/audit-log-service.js';
+import { AuditRedactionService } from '../kernel/audit/audit-redaction-service.js';
 import {
   attachEscapeHatchAuditWriter,
   type EscapeHatchAuditWriter,
@@ -100,12 +108,42 @@ import {
 import { effectiveState } from '../kernel/lifecycle/effective-state.js';
 import { publishStateChanged, registryCache } from '../kernel/lifecycle/registry-cache.js';
 import { requiredModulesFrom } from '../kernel/lifecycle/required-modules.js';
+import {
+  commandMiddlewareFrom,
+  hookableActionsFrom,
+  moduleDependencyClosureFrom,
+  buyerSelfServiceActionsFrom,
+  buyerSelfServiceCallsFrom,
+} from '../kernel/lifecycle/command-hook-inputs.js';
 import { platformLogger } from '../kernel/logging.js';
+import { RecordMergeRegistry } from '../kernel/merge/registry.js';
+import { mergeDeclarationsFrom } from '../kernel/merge/declarations.js';
+import { createRecordMergeRuntime } from '../kernel/merge/runtime.js';
+import {
+  activeSchemaExtensionContext,
+  activeSchemaExtensions,
+  recordedSchemaExtensions,
+} from '../kernel/schema-extensions/registry.js';
+import { createSchemaExtensionReads } from '../kernel/schema-extensions/reads.js';
+import { containerPermissionChecker } from '../kernel/forms/permissions.js';
+import { verifySchemaExtensions } from '../db/schema-extension-verifier.js';
+import { verifyEntityExtensions } from '../db/entity-extension-verifier.js';
+import { activeEntityExtensionContext } from '../kernel/entity-extensions/context.js';
+import { createEntityExtensionReads } from '../kernel/entity-extensions/reads.js';
+import {
+  EntityExtensionLoaderRegistry,
+  entityExtensionDeclarationsFrom,
+  entityExtensionPermissionsFrom,
+} from '../kernel/entity-extensions/registry.js';
 import { createRegistrationOwnership } from '../kernel/module-context.js';
+import { FormRegistry } from '../kernel/forms/registry.js';
+import { formDeclarationsFrom } from '../kernel/forms/inputs.js';
+import { PolicyRegistry, policyContributionsFrom, policyPointsFrom } from '../kernel/policies/registry.js';
 import {
   assertPublicApiBaseUrlConfigured,
   resolvePublicApiBaseUrl,
 } from '../kernel/public-api-base-url.js';
+import { assertAdminBaseUrlWellFormed } from '../kernel/admin-base-url.js';
 import { tenantContextMappingFor } from '../kernel/actor-tenant-context.js';
 import { registerRequestScopeHook } from '../kernel/request-scope-hook.js';
 import {
@@ -116,6 +154,7 @@ import { DefaultChannelReconciler } from '../kernel/sales-channels/default-chann
 import { enterSystemScope } from '../kernel/scope.js';
 import { composeSettingsKernel, type SettingsKernel } from '../kernel/settings/compose.js';
 import { ManifestReconciler } from '../kernel/settings/manifest-reconciler.js';
+import { backfillPlaintextSecrets } from '../kernel/settings/plaintext-secret-backfill.js';
 import {
   buildStaticRegistry,
   deploymentShippedEntries,
@@ -126,14 +165,14 @@ import {
   type RegisteredManifestEntry,
 } from '../lifecycle/index.js';
 import { lifecycleModuleFromStaticEntries } from '../lifecycle/plugin.js';
-import { activeOverlayModulesRoot } from '../overlay/deployment-roots.js';
-import { overlayModulesUnder } from '../overlay/overlay-runtime.js';
+import { overlayModulesFor } from '../overlay/overlay-runtime.js';
 import {
   discoverPackageModuleManifests,
   installedPackageModuleIdClaims,
   loadPackageModuleEntries,
 } from '../packages/package-runtime.js';
 import { nodeModulesRootsFor } from '../packages/installed-packages.js';
+import { createCursorSeal } from './cursor-seal.js';
 import { newsletterTokenSecretFrom } from './newsletter-token-secret.js';
 import { processRunsWorkersFor } from './process-runs-workers.js';
 import { forkScopedEm } from '../tenancy/scoped-em.js';
@@ -258,6 +297,17 @@ export interface ComposeAppOptions {
    * absent declaration and an empty one are deliberately the same answer.
    */
   readonly deploymentRoot: string;
+  /**
+   * The directory that holds `apps/` **as written**, when {@link deploymentRoot} holds it
+   * compiled (`specs/190-overlay-full-modules/` FR-015 – FR-016, #1848).
+   *
+   * An instance's compiled entry points pass `backend/dist` as the deployment root and the
+   * instance root here; every overlay unit is then judged against its source before
+   * anything is imported, and a stale, unbuilt or orphaned one refuses the boot
+   * (`OverlayBuildError`). Absent, nothing is compared and one line says so. Equal to
+   * {@link deploymentRoot} — a run from sources — there is nothing to compare.
+   */
+  readonly deploymentSourceRoot?: string;
   /** What only this build knows — see {@link AppComposition}. */
   readonly composition?: AppComposition;
   /**
@@ -325,6 +375,35 @@ export interface ComposeAppOptions {
    * Forwarded to `composeModules` unchanged and **checked, never applied**.
    */
   readonly decorationOrder?: Readonly<Record<string, readonly string[]>> | undefined;
+  /**
+   * The order this deployment declares for command-hook modules no manifest
+   * dependency ranks (`specs/176-command-hooks-outbox/` FR-014), read from the
+   * same `divergence.ts` as `decorationOrder` and forwarded to `composeModules`,
+   * which seals the command-hook registry against it.
+   */
+  readonly commandHookOrder?: Readonly<Record<string, readonly string[]>> | undefined;
+  /**
+   * The order this deployment declares for `admit` command middleware from
+   * modules no manifest dependency ranks (`specs/189-command-middleware/`
+   * FR-031), read from the same `divergence.ts` as `commandHookOrder` and
+   * forwarded to `composeModules`, which seals the middleware registry against it.
+   */
+  readonly commandMiddlewareOrder?: readonly string[] | undefined;
+  /**
+   * Which installed packages may override which field sets
+   * (`specs/193-admin-form-extensions/` FR-051, D-300.2), read from the same
+   * `divergence.ts` and forwarded to `composeModules`, which seals the form
+   * registry against it.
+   */
+  readonly formOverrideGrants?: DeploymentDivergenceDeclaration['formOverrideGrants'];
+  /**
+   * The tie-break within one origin tier for a `chain` policy point, and the
+   * installed packages admitted to a policy point (`specs/188-policy-points/`
+   * FR-006, FR-023, D-295 item 5), read from the same `divergence.ts` and
+   * forwarded to `composeModules`, which seals the policy registry against them.
+   */
+  readonly policyOrder?: DeploymentDivergenceDeclaration['policyOrder'];
+  readonly policyParticipantGrants?: DeploymentDivergenceDeclaration['policyParticipantGrants'];
   /**
    * The modules this deployment declares it omits (D-101), from the same
    * declaration `decorationOrder` comes from.
@@ -428,6 +507,7 @@ interface PlatformContainerReads {
 export async function defaultComposition(
   deploymentRoot: string,
   env: NodeJS.ProcessEnv,
+  deploymentSourceRoot?: string,
 ): Promise<Required<AppComposition>> {
   // Both overlay seams off one reader, over one id set
   // (`specs/124-instance-customisation-gap/` FR-001, FR-002). The registration
@@ -438,8 +518,11 @@ export async function defaultComposition(
   // fewer than the presence projection enumerated, which is A4's own
   // arithmetic, and no operator could switch the module off because there was
   // no manifest to gate it against (Principle XVII).
-  const overlayModules = overlayModulesUnder(activeOverlayModulesRoot(deploymentRoot, env), () =>
-    installedPackageModuleIdClaims(nodeModulesRootsFor(env)),
+  const overlayModules = overlayModulesFor(
+    { deploymentRoot, deploymentSourceRoot },
+    env,
+    () => installedPackageModuleIdClaims(nodeModulesRootsFor(env)),
+    { info: (line) => platformLogger().info({}, line) },
   );
   const overlay = await overlayModules.entries();
   const packages = await loadPackageModuleEntries(env);
@@ -448,10 +531,13 @@ export async function defaultComposition(
     overlay: () => overlayModules.manifests(),
     packages: () => discoverPackageModuleManifests(env),
   });
+  // The deployment root reaches the schema readers too (`specs/190-overlay-full-modules/`
+  // FR-035), so the ORM this composition opens maps the overlay modules' entities and
+  // knows the order their migrations were applied in.
   const bootstrap = createOrmBootstrap(async () => {
     const [entities, migrations] = await Promise.all([
-      configuredEntitiesFrom({ coreEntities: [], env }),
-      discoverConfiguredMigrations({ coreEntries: [], manifests: [] }, env),
+      configuredEntitiesFrom({ coreEntities: [], env, deploymentRoot }),
+      discoverConfiguredMigrations({ coreEntries: [], manifests: [] }, env, deploymentRoot),
     ]);
     return mikroOrmConfigFrom({ entities, migrations });
   });
@@ -505,6 +591,11 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
   // configuration problem" message plus `exit(1)`.
   assertPublicApiBaseUrlConfigured();
 
+  // Issue #185 — the admin's address is optional, but one that is set and
+  // malformed refuses the boot in every environment (architect ruling on
+  // #1078): it would leave every link into the admin broken or missing.
+  assertAdminBaseUrlWellFormed();
+
   // Resolved once, and only for the members the caller did not supply: the
   // default builds an ORM bootstrap and scans `node_modules`, and doing that
   // beside a caller that already handed over both would be two answers to one
@@ -513,12 +604,34 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
   const fallback =
     supplied.modules !== undefined && supplied.manifests !== undefined && supplied.orm !== undefined
       ? undefined
-      : await defaultComposition(deploymentRoot, process.env);
+      : await defaultComposition(deploymentRoot, process.env, options.deploymentSourceRoot);
   const moduleEntries = supplied.modules ?? fallback?.modules ?? [];
   const resolvedRegistry = supplied.manifests ?? fallback?.manifests ?? [];
   const ormLifecycle = supplied.orm ?? (fallback?.orm as AppOrmLifecycle);
 
   const orm = await ormLifecycle.open();
+  // `specs/178-extensible-columns/` FR-026 — the declared extension columns are
+  // held to the database before anything is composed over it: a column dropped
+  // by hand, or lost to an upgrade, fails the boot naming the module, the key,
+  // the column, the host and its owner's last executed migration. Read-only,
+  // and with no declaration it issues no statement at all.
+  await verifySchemaExtensions(
+    (sql, params = []) =>
+      orm.em.getConnection().execute(sql, params, 'all') as Promise<Record<string, unknown>[]>,
+    activeSchemaExtensionContext(),
+    (message) => platformLogger().warn({}, message),
+  );
+  // `specs/187-side-table-extensions/` FR-022, FR-023 — and the declared side
+  // tables, read-only, in one catalog query: a cascade dropped by hand, or a
+  // side table lost to an upgrade, fails the boot naming the module and the
+  // table; an undeclared one a composed module maps is refused (OR-8, from
+  // 0.114.0), and an unowned one is a `warn`.
+  await verifyEntityExtensions(
+    (sql, params = []) =>
+      orm.em.getConnection().execute(sql, params, 'all') as Promise<Record<string, unknown>[]>,
+    activeEntityExtensionContext(),
+    (message) => platformLogger().warn({}, message),
+  );
   // Feature 050 — the single EM-injection seam. `forkScopedEm` is a bare
   // `orm.em.fork()`: it stamps NOTHING, because the tenant filters read the
   // ambient TenantContext from AsyncLocalStorage **when the query is built**
@@ -571,6 +684,12 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
   // The writer keeps the stderr line, aggregates per flush window and writes on
   // a fork of its own; the reasoning is at the top of its file.
   const escapeHatchAudit = attachEscapeHatchAuditWriter({ em });
+  // Issue #120 — the boot is one access, not one per step: every `boot: …`
+  // widening from here to the end of `runBootHooks()` folds into a single
+  // `boot: process start` row that keeps the per-(module, reason) counts.
+  // Anything else recorded meanwhile is written as before; the writer's header
+  // carries the rule.
+  escapeHatchAudit.beginBoot();
 
   // Feature 090 Phase 2 — which bundle holds which error code's sentence,
   // derived from the manifests this deployment resolved rather than from a table
@@ -625,7 +744,109 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
   // Feature 054 (Principle XIII) — the Command Bus: the single, guaranteed audit
   // writer for sensitive writes. It forks the scoped EM, runs the write + one
   // audit insert co-transactionally, and dispatches the domain event on commit.
-  const commandBus = new CommandBus(orm, auditLogService, eventBus);
+  // No `getRequestMeta`: the bus reads the request in flight from the ambient
+  // platform scope by default, so an entry carries the same IP, user agent and
+  // request id a direct `auditLogService.record` call takes (issue #997).
+  //
+  // `specs/176-command-hooks-outbox/` P2 — the command-hook registry, shared by
+  // the bus (which runs the hooks) and every module context (which registers
+  // them); `composeModules` seals it below. Presence is the live effective
+  // state, asked per Command, so a switched-off hook module stops running on
+  // the next write without a restart.
+  const commandHookRegistry = new CommandHookRegistry({
+    isPresent: (moduleId) => effectiveState.isPresent(moduleId),
+  });
+  // P3 — the outbox drain's post-commit wake-up, on this process's Redis
+  // connection. Every process gets one, an API-only process included: the
+  // process that commits is the one that knows rows were written, and the
+  // drain itself runs wherever `_lifecycle` finds `processRunsWorkers`.
+  const commandOutboxWake = createCommandOutboxWake(redis);
+  // `specs/189-command-middleware/` P1 — the command-middleware registry, shared
+  // the same way: the bus asks it on every Command, every module context
+  // registers into it, `composeModules` seals it below. Presence is the live
+  // effective state, asked per call (FR-033), and its failures are logged on
+  // the platform logger, which `buildServer` binds to the application's own.
+  const commandMiddlewareRegistry = new CommandMiddlewareRegistry({
+    isPresent: (moduleId) => effectiveState.isPresent(moduleId),
+    log: platformLogger(),
+  });
+  // `specs/189-command-middleware/` D-296.12 — the erasure-grant registry,
+  // shared the same way: the bus binds every erasure Command's grant against
+  // it, every module context asks it, `composeModules` seals it below from the
+  // declared erasures.
+  const erasureGrantRegistry = new ErasureGrantRegistry();
+  // `specs/189-command-middleware/` D-296.14 — the buyer-self-service grant
+  // registry, shared the same way: `composeModules` seals it from the
+  // manifests' `buyerSelfServiceActions` before the first module registers.
+  const buyerSelfServiceGrantRegistry = new BuyerSelfServiceGrantRegistry();
+  // `specs/187-side-table-extensions/` B1 — the side-table loader registry,
+  // judged against every composed manifest's `extends` (L1) as each module
+  // registers, sealed by `composeModules` below; `entityExtensionReads` reads it.
+  // 193 FR-015 — and against the ORM's column declarations, so a module cannot
+  // serve one host's `extensions.<moduleId>` from both (L4). The reader refuses
+  // before the ORM configuration recorded them (D-300.23). Issue #2078 — and,
+  // at seal, every admin-read `readPermission` against the manifests' codes.
+  const entityExtensionLoaderRegistry = new EntityExtensionLoaderRegistry({
+    declarations: entityExtensionDeclarationsFrom(resolvedRegistry.map((entry) => entry.manifest)),
+    columnExtensions: recordedSchemaExtensions,
+    // D-300.69 — L6's column half reads through the same refusing reader: this
+    // root configures its ORM before it composes.
+    columnReadPermissions: recordedSchemaExtensions,
+    permissions: entityExtensionPermissionsFrom(resolvedRegistry.map((entry) => entry.manifest)),
+  });
+  // `specs/193-admin-form-extensions/` WP-B — the form registry: every module
+  // context registers its field sets' writers and its formats into it,
+  // `composeModules` seals it after the hook registry and attaches it there as
+  // the field-rule check source, and `_lifecycle` serves the effective forms
+  // from it. Presence is the live effective state, asked per call; the
+  // operator layer is `custom_fields`' port, read only when it is registered.
+  const formRegistry = new FormRegistry({
+    isPresent: (moduleId) => effectiveState.isPresent(moduleId),
+    presenceVersion: () => effectiveState.presenceVersion(),
+    operatorLayer: () =>
+      container.hasRegistration('formLayoutOverrideSource')
+        ? (container.cradle as unknown as { formLayoutOverrideSource: FormLayoutOverrideSource }).formLayoutOverrideSource
+        : undefined,
+    // Issue #2103 — every `writePermission`, the field-rule check's and
+    // `fieldSlotHook`'s, asked of this composition's `admin_roles`, which a
+    // request's platform scope cannot resolve.
+    permissionChecker: containerPermissionChecker(container),
+    log: platformLogger(),
+  });
+  // `specs/188-policy-points/` WP-A — the policy registry every module's
+  // `ctx.policyPoint` and `ctx.policyParticipants` register into, sealed by
+  // `composeModules` after the form registry; `_lifecycle` serves its plan.
+  // Presence is the live effective state, asked per evaluation.
+  const policyRegistry = new PolicyRegistry({
+    isPresent: (moduleId) => effectiveState.isPresent(moduleId),
+    log: platformLogger(),
+  });
+  const commandBus = new CommandBus(orm, auditLogService, eventBus, {
+    hooks: commandHookRegistry,
+    outboxWake: commandOutboxWake,
+    middleware: commandMiddlewareRegistry,
+    erasureGrants: erasureGrantRegistry,
+    buyerSelfServiceGrants: buyerSelfServiceGrantRegistry,
+  });
+
+  // `specs/192-organization-merge/` — the record merge: the registry every
+  // module's `ctx.merge` registers into (sealed by `composeModules` below), and
+  // the runtime around it — the service hosts call, the runner, its queue on
+  // this process's Redis, and the frozen set the tenant seams read. Presence is
+  // the live effective state, asked per step, so a switched-off participant is
+  // deferred and caught up without a restart (D-299).
+  const recordMergeRegistry = new RecordMergeRegistry({
+    warn: (message) => platformLogger().warn({}, message),
+  });
+  const recordMergeRuntime = createRecordMergeRuntime({
+    orm,
+    emFactory: em,
+    registry: recordMergeRegistry,
+    isPresent: (moduleId) => effectiveState.isPresent(moduleId),
+    onPresenceInstalled: (listener) => registryCache.onPresenceInstalled(listener),
+    redis,
+    log: platformLogger(),
+  });
 
   // Feature 060 — API interceptor registry. Modules register pre/post
   // interceptors against endpoints owned by other modules; execution is
@@ -680,6 +901,12 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
       process.env['NEWSLETTER_TOKEN_SECRET'],
       process.env['SESSION_COOKIE_SECRET'],
     ),
+    // Issue #497 — what a listing seals a cursor with when its next position
+    // may name a row the client must not learn about (the catalogue's price
+    // walk). A platform value rather than a module's: the key is derived from
+    // the session key every instance already has, so no module reads it and no
+    // operator provisions a new one. Keyed lazily — see `./cursor-seal.ts`.
+    cursorSeal: createCursorSeal(process.env['SESSION_COOKIE_SECRET'] ?? ''),
     // The one connection ioredis has put into subscriber mode. Shared, because
     // a subscriber connection cannot serve commands: a per-module one would
     // cost a socket per module and buy nothing.
@@ -690,12 +917,45 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
     // The audited write path (Principle XIII). A converted module resolves it
     // like any other platform service.
     commandBus,
+    // 176 P2 — so `_lifecycle` can serve the read-only execution plan over it.
+    commandHookRegistry,
+    // 193 WP-B — so `_lifecycle` can serve the effective forms from it.
+    formRegistry,
+    // 188 WP-A — so `_lifecycle` can serve the policy-point plan from it.
+    policyRegistry,
+    // `specs/192-organization-merge/` — what a merge host's Commands call, and the
+    // runtime `_lifecycle` starts the runner from.
+    recordMergeService: recordMergeRuntime.service,
+    recordMergeRuntime,
     // The resolved registry — core manifests plus this deployment's overlay
     // modules plus every installed package. `admin_roles` builds the permission
     // catalogue from it and cannot see it itself: which modules a deployment
     // ships is a composition input, not something a module decides.
     resolvedModuleRegistry: resolvedRegistry,
     auditLogService,
+    // Issue #844 — the one non-append write on the audit table, platform-owned
+    // beside its writer; the customers retention sweep is its caller.
+    auditRedactionService: new AuditRedactionService(em, auditLogService),
+    // `specs/178-extensible-columns/` FR-051 — extension attributes on the
+    // admin reads of an extensible host, over the declarations this platform's
+    // ORM registered and the effective module state.
+    schemaExtensionReads: createSchemaExtensionReads({
+      declarations: activeSchemaExtensions,
+      state: effectiveState,
+      // `specs/193-admin-form-extensions/` FR-015 — and the side-table loaders
+      // that opt into admin reads.
+      loaders: entityExtensionLoaderRegistry,
+      // Issue #2078 — a module's `readPermission` asked of this composition's
+      // `admin_roles`, which a request's platform scope cannot resolve.
+      permissionChecker: containerPermissionChecker(container),
+    }),
+    // `specs/187-side-table-extensions/` FR-054 — side-table values on the
+    // extensible hosts' read ports, over the loaders the modules registered and
+    // the effective module state.
+    entityExtensionReads: createEntityExtensionReads({
+      registry: entityExtensionLoaderRegistry,
+      state: effectiveState,
+    }),
     storefrontBaseUrl: process.env['STOREFRONT_BASE_URL'] ?? 'http://localhost:3000',
     // No verification-token probe outside a harness.
     organizationsExposeTestProbe: false,
@@ -722,6 +982,7 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
     emFactory: em,
     eventBus,
     redis,
+    redisSubscriber,
     auditLogService,
   });
 
@@ -811,7 +1072,60 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
     // emits in its own order and drains decorations once; this asserts that the
     // resulting order was the intended one and refuses when the two disagree.
     decorationOrder: options.decorationOrder,
+    // `specs/176-command-hooks-outbox/` P2 — sealed at the end of this call,
+    // against data derived from the same manifest set as `requiredModules`.
+    commandHookRegistry,
+    commandHooks: {
+      hookableActions: hookableActionsFrom(resolvedRegistry.map((entry) => entry.manifest)),
+      moduleDependencies: moduleDependencyClosureFrom(resolvedRegistry.map((entry) => entry.manifest)),
+      // 193 D-300.10, #2027 — the actions whose Commands may declare buyerSelfService.
+      buyerSelfServiceActions: buyerSelfServiceActionsFrom(resolvedRegistry.map((entry) => entry.manifest)),
+      // 189 D-296.15 — the owner actions each module claims through the owner's
+      // port; `composeModules` seals the caller grants from them.
+      buyerSelfServiceCalls: buyerSelfServiceCallsFrom(resolvedRegistry.map((entry) => entry.manifest)),
+      commandHookOrder: options.commandHookOrder,
+    },
+    // `specs/192-organization-merge/` — sealed at the end of the call, against
+    // the same manifest set.
+    mergeRegistry: recordMergeRegistry,
+    mergeDeclarations: mergeDeclarationsFrom(resolvedRegistry.map((entry) => entry.manifest)),
+    // 189 P1 — sealed after the hook registry, against the same manifest set;
+    // the composer adds each entry's origin.
+    commandMiddlewareRegistry,
+    commandMiddleware: {
+      declarations: commandMiddlewareFrom(resolvedRegistry.map((entry) => entry.manifest)),
+      moduleDependencies: moduleDependencyClosureFrom(resolvedRegistry.map((entry) => entry.manifest)),
+      commandMiddlewareOrder: options.commandMiddlewareOrder,
+    },
+    // 189 D-296.14 — sealed before the first module registers, from
+    // `commandHooks.buyerSelfServiceActions`.
+    buyerSelfServiceGrantRegistry,
+    // 189 D-296.12 — sealed after the form registry, from its erasures, and
+    // before the middleware registry, which reads them back.
+    erasureGrantRegistry,
+    // 187 B1 — sealed after the middleware registry.
+    entityExtensionLoaderRegistry,
+    // 193 WP-B — sealed after the loader registry, against the same manifest
+    // set and the deployment's grants.
+    formRegistry,
+    forms: formDeclarationsFrom(resolvedRegistry.map((entry) => entry.manifest), options.formOverrideGrants),
+    // 188 WP-A — sealed after the form registry, against the same manifest set
+    // and the deployment's tie-break and grants; the composer adds the origins.
+    policyRegistry,
+    policies: {
+      policyPoints: policyPointsFrom(resolvedRegistry.map((entry) => entry.manifest)),
+      policyContributions: policyContributionsFrom(resolvedRegistry.map((entry) => entry.manifest)),
+      moduleDependencies: moduleDependencyClosureFrom(resolvedRegistry.map((entry) => entry.manifest)),
+      policyOrder: options.policyOrder,
+      policyParticipantGrants: options.policyParticipantGrants,
+    },
   });
+
+  // The frozen and archived sets, before the first request can ask them, and
+  // their refresh on the merge channel (R-6). Never fatal: a set that failed
+  // to load is retried by the periodic reload.
+  await enterSystemScope('boot: load record merges', () => recordMergeRuntime.loadFreeze(), { entryPoint: 'boot' });
+  await recordMergeRuntime.watch(redisSubscriber);
 
   const composedContext: ComposedAppContext = {
     orm,
@@ -861,6 +1175,13 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
     // T129 and neither root registered it, so the channel-scoped storefront
     // stock read threw `AwilixResolutionError` on its first call.
     salesChannelResolutionPort: salesChannels.resolver,
+    // Feature 154 — the sales-channel access rule, for the paths that decide
+    // it before a request exists for the session in question (sign-in, second
+    // factor, federated callback) and for the storefront's access read.
+    salesChannelAccessPort: salesChannels.accessPolicy,
+    // Feature 154 — the per-Organization permitted-channel cache, which
+    // `sales_channels` drops when a channel delete rebinds or drops assignments.
+    salesChannelAccessCache: salesChannels.accessCache,
     /**
      * The channel a **channel-scoped** settings read resolves against outside a
      * request (worker, boot hook, CLI): the deployment's system-default sales
@@ -1109,6 +1430,8 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
     ): {
       customerAccountId: string;
       organizationId: string;
+      /** The member's organization role, when the auth hook knows it (feature 170, R-15). */
+      organizationRoleId: string | null;
       impersonatorAdminUserId?: string | null;
     } => {
       if (request.actor.kind !== 'customer') {
@@ -1125,6 +1448,7 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
       return {
         customerAccountId: request.actor.customerAccountId,
         organizationId: request.actor.organizationId,
+        organizationRoleId: request.actor.organizationRoleId ?? null,
         impersonatorAdminUserId: request.actor.impersonatorAdminUserId ?? null,
       };
     },
@@ -1148,6 +1472,7 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
           customer: {
             customerAccountId: request.actor.customerAccountId,
             organizationId: request.actor.organizationId,
+            organizationRoleId: request.actor.organizationRoleId ?? null,
           },
         };
       }
@@ -1195,6 +1520,7 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
       return {
         customerAccountId: request.actor.customerAccountId,
         organizationId: request.actor.organizationId ?? null,
+        organizationRoleId: request.actor.organizationRoleId ?? null,
       };
     },
   });
@@ -1279,10 +1605,32 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
   // operator merely `pnpm add`ed abort this boot.
   const settingsManifests: ModuleSettingsManifest[] = reads()
     .settingsManifestCollectionPort.collect(deploymentShippedEntries(resolvedRegistry));
-  const reconciler = new ManifestReconciler(em());
+  //
+  // Issue #700 — the reconciler gets the key and the cache, so a `string` →
+  // `secret` upgrade encrypts the values it reclassifies in the same flush and
+  // drops what a process cached while they were plaintext.
+  const settingsSecretKey = process.env['SETTINGS_SECRET_ENCRYPTION_KEY'] || undefined;
+  const reconciler = new ManifestReconciler(em(), {
+    secretEncryptionKey: settingsSecretKey,
+    cache: settings.cache,
+  });
   const reconciliation = await enterSystemScope(
     'boot: reconcile module settings manifests',
     () => reconciler.apply(settingsManifests),
+    { entryPoint: 'boot' },
+  );
+  // Issue #700 — and a database that took such an upgrade *before* the
+  // reconciler encrypted anything (#333's S3/GCS credentials) still stores the
+  // plaintext. Every boot encrypts any non-envelope value of a `secret` setting,
+  // packaged modules' included; an envelope is never touched, so the step is
+  // idempotent. Without a key it only warns, naming each code.
+  await enterSystemScope(
+    'boot: encrypt plaintext secret settings',
+    () =>
+      backfillPlaintextSecrets(em(), {
+        secretEncryptionKey: settingsSecretKey,
+        cache: settings.cache,
+      }),
     { entryPoint: 'boot' },
   );
   for (const perModule of reconciliation.perModule) {
@@ -1318,6 +1666,9 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
   // below it throws `ContributionWindowClosedError` naming the rule, rather
   // than landing somewhere no hook will read.
   await composedModules.runBootHooks();
+  // The bracket opened beside the writer closes here: what a plugin body,
+  // a worker or a request widens from now on is not the process start.
+  escapeHatchAudit.endBoot();
 
   return {
     orm,
@@ -1356,6 +1707,9 @@ export async function composeApp(options: ComposeAppOptions): Promise<ComposeApp
       // scope — and before the ORM closes, so the last records are written
       // rather than printed as unpersisted.
       await escapeHatchAudit.detach();
+      // The wake-up's producer queue shares `redis`; close it first.
+      await commandOutboxWake.close();
+      await recordMergeRuntime.close();
       redis.disconnect();
       redisSubscriber.disconnect();
       await ormLifecycle.close();
