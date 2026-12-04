@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ImpersonationService } from './impersonation-service.js';
 
 /**
- * Spec 193 block 9a-3 (T124; FR-099, FR-100, P2; TM-18) — an administrator whose role is mapped to a
+ * `specs/193-product-visibility-rules/` (T124; FR-099, FR-100, P2; TM-18) — an administrator whose role is mapped to a
  * product visibility category, or fail-closed, cannot start an impersonation: on the buyer routes
  * the session acts as the customer, with no administrator line check.
  *

@@ -129,7 +129,7 @@ export function registerModule(ctx: ModuleContext): void {
     return new Set(await mfaEnrolmentStatePort.activeSubjectIds('admin', adminUserIds));
   };
 
-  // Spec 193 block 9a-3 (FR-099, FR-102; research R-25 decision 3) — the
+  // `specs/193-product-visibility-rules/` (FR-099, FR-102; research R-25 decision 3) — the
   // administrator's product visibility, through the `degrades-without` shell
   // the manifest declares: the presence probe answers first, so with
   // `product_visibility_rules` absent, disabled or switched off nobody is

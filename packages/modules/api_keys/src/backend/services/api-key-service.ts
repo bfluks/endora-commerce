@@ -74,7 +74,7 @@ export interface ApiKeyBindingPorts {
 }
 
 /**
- * Spec 193 block 9a-3 (FR-098, FR-100; research R-25 decisions 2, 3) — whether an
+ * `specs/193-product-visibility-rules/` (FR-098, FR-100; research R-25 decisions 2, 3) — whether an
  * administrator's product visibility is restricted: their role is mapped to a
  * category, or fail-closed. A key acts with the system scope, which the order
  * and quote line checks do not narrow, so such an administrator may not issue
@@ -116,7 +116,7 @@ export class ApiKeyService {
     binding?: ApiKeyBinding;
     expiresAt?: Date;
     /**
-     * The issuing administrator. Required since spec 193 (block 9a-3): the
+     * The issuing administrator. Required since `specs/193-product-visibility-rules/` (FR-098): the
      * issuer's product visibility is judged before anything else, and a key
      * with no named issuer could not be judged — the system is never inferred
      * from a missing id.

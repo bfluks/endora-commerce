@@ -32,7 +32,7 @@ import { impersonationStartAuditState } from './impersonation-audit-state.js';
  * reason or the Organization. The reason goes to `admin_impersonation_reasons`
  * in the same transaction as the entry, so neither row lands without the other.
  *
- * Spec 193 block 9a-3 (FR-099, FR-100, P2) — an administrator whose product
+ * `specs/193-product-visibility-rules/` (FR-099, FR-100, P2) — an administrator whose product
  * visibility is restricted cannot start one: on the buyer routes the session
  * acts as the customer, with no administrator line check. `start` refuses
  * after its own checks of the caller and before the target is looked up;
@@ -41,7 +41,7 @@ import { impersonationStartAuditState } from './impersonation-audit-state.js';
  */
 
 /**
- * Spec 193 block 9a-3 (FR-099, FR-100, FR-102; research R-25 decisions 2, 3) —
+ * `specs/193-product-visibility-rules/` (FR-099, FR-100, FR-102; research R-25 decisions 2, 3) —
  * whether an administrator's product visibility is restricted (their role is
  * mapped to a category, or fail-closed). The composition answers it from
  * `product_visibility_rules` through the `degrades-without` shell: with that

@@ -40,7 +40,7 @@ export interface IntegrationsModuleOptions {
    */
   listAdminPermissions: (adminUserId: string) => Promise<readonly string[]>;
   /**
-   * Spec 193 block 9a-3 (FR-098) — whether an issuer's product visibility is
+   * `specs/193-product-visibility-rules/` (FR-098) — whether an issuer's product visibility is
    * restricted; such an administrator may not create a key. Required.
    */
   issuerRestriction: ApiKeyIssuerRestriction;

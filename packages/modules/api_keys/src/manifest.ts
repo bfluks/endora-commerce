@@ -107,7 +107,7 @@ export const manifest = defineModuleManifest({
   i18n: { bundlesDir: 'i18n' },
   docs: { dir: 'docs' },
   /**
-   * Spec 193 block 9a-3 (FR-098, FR-100; research R-25 decision 3;
+   * `specs/193-product-visibility-rules/` (FR-098, FR-100; research R-25 decision 3;
    * contracts/ports.md §7) — an administrator whose product visibility is
    * restricted may not create an API key. Non-binding: `product_visibility_rules`
    * is deactivatable and off by default, and `api_keys` must not become

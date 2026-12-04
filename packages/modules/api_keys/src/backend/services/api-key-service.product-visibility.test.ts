@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiKeyService, type ApiKeyBindingPorts } from './api-key-service.js';
 
 /**
- * Spec 193 block 9a-3 (T122; FR-098, FR-100, P2; TM-17) — an administrator whose role is mapped to
+ * `specs/193-product-visibility-rules/` (T122; FR-098, FR-100, P2; TM-17) — an administrator whose role is mapped to
  * a product visibility category, or fail-closed, cannot create an API key: a key acts with the
  * system scope, so it would carry them past the order and quote line checks.
  *
