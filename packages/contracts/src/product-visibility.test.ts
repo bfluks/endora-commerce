@@ -12,6 +12,7 @@ import {
   productVisibilityOverviewResponseSchema,
   productVisibilityRoleMappingBodySchema,
   productVisibilityRoleEffectSchema,
+  productVisibilityRoleWarningSchema,
   visibilityThresholdSchema,
   websiteRulePreviewCreateBodySchema,
   createDegradingAdminProductVisibility,
@@ -227,6 +228,31 @@ describe('overview (FR-023, FR-024, FR-026, FR-086)', () => {
     });
     expect(parsed.roles[0]?.warnings).toEqual(['audit_logs_read']);
     expect(parsed.roles[0]?.handlesQuoteRequests).toBe(true);
+  });
+
+  it('carries the integrations and impersonation warnings beside the audit one (FR-103, FR-086)', () => {
+    expect(productVisibilityRoleWarningSchema.options).toEqual([
+      'audit_logs_read',
+      'integrations_manage',
+      'customers_impersonate',
+    ]);
+    const parsed = productVisibilityOverviewResponseSchema.parse({
+      currencies: [],
+      categories: [],
+      roles: [
+        {
+          roleId: UUID,
+          code: 'sales',
+          name: 'Sales',
+          effect: 'sees_no_products',
+          handlesQuoteRequests: true,
+          warnings: ['audit_logs_read', 'integrations_manage', 'customers_impersonate'],
+        },
+      ],
+      productRules: [],
+      websiteRuleAttachments: [],
+    });
+    expect(parsed.roles[0]?.warnings).toEqual(['audit_logs_read', 'integrations_manage', 'customers_impersonate']);
   });
 
   it('requires each role to say whether it handles quote requests (C2-04)', () => {

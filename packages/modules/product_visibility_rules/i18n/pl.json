@@ -131,6 +131,8 @@
   "roleEffect.sees_no_products": "Brak kategorii — nie widzi żadnych produktów",
   "roleWarning.mapping_without_effect": "Przypisanie nie działa: rola ma teraz uprawnienie, które zawsze widzi wszystkie produkty.",
   "roleWarning.audit_logs_read": "Może czytać dziennik zdarzeń, w którym występują produkty niewidoczne dla roli.",
+  "roleWarning.integrations_manage": "Może zarządzać kluczami API, ale przy ograniczonej widoczności produktów jej użytkownicy nie mogą ich tworzyć.",
+  "roleWarning.customers_impersonate": "Może podszywać się pod klientów, ale przy ograniczonej widoczności produktów jej użytkownicy nie mogą logować się jako klient.",
   "designationReason.not_found": "cennik został usunięty",
   "designationReason.currency_mismatch": "cennik jest w innej walucie",
   "designationReason.not_regular": "cennik nie jest zwykłym cennikiem",

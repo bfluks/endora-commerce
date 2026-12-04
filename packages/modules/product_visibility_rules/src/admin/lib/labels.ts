@@ -26,9 +26,11 @@ export const roleEffectLabels = defineEnumLabels<ProductVisibilityRoleEffect>({
   sees_no_products: 'roleEffect.sees_no_products',
 });
 
-/** FR-086 — the only permission warning. */
+/** FR-086, FR-103 — the permission warnings. */
 export const roleWarningLabels = defineEnumLabels<ProductVisibilityOverviewResponse['roles'][number]['warnings'][number]>({
   audit_logs_read: 'roleWarning.audit_logs_read',
+  integrations_manage: 'roleWarning.integrations_manage',
+  customers_impersonate: 'roleWarning.customers_impersonate',
 });
 
 /** US2-11 — why a designated book does not price its currency now. */

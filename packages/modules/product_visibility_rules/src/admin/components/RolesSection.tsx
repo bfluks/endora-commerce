@@ -192,7 +192,11 @@ function RoleName({ role }: { readonly role: Role }): ReactNode {
   );
 }
 
-/** FR-026 (a mapping without effect) and FR-086 (the audit log names products) — in words, with an icon. */
+/**
+ * FR-026 (a mapping without effect), FR-086 (the audit log names products) and FR-103 (a permission
+ * whose action the role's users are refused while restricted: an API key, an impersonation) — in
+ * words, with an icon, on the role's own row, so each names its role and its permission.
+ */
 function RoleWarnings({ role }: { readonly role: Role }): ReactNode {
   const t = useTranslation('product_visibility_rules');
   const lines: string[] = [];

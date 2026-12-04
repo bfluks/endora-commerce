@@ -15,6 +15,7 @@ import {
   type ProductVisibilityMappingTarget,
   type ProductVisibilityOverviewResponse,
   type ProductVisibilityRoleMappingResponse,
+  type ProductVisibilityRoleWarning,
   type VisibilityCondition,
 } from '@endora-commerce/contracts';
 import type { Command } from '@endora-commerce/platform/commands';
@@ -46,6 +47,23 @@ const REFUSING_REASONS: ReadonlySet<DesignationNotInForceReason> = new Set([
   'audience_restricted',
   'not_on_channel',
 ]);
+
+/**
+ * FR-086, FR-103 — the permissions a role mapped to a category or fail-closed is warned about, in
+ * the order the overview lists them: one the feature does not narrow (the audit log names
+ * products), and two whose action its users are refused while restricted (an API key, FR-098; an
+ * impersonation, FR-099). Codes are literal: only `*` is a wildcard, and a `*` role is never
+ * restricted.
+ */
+const ROLE_WARNING_PERMISSIONS: ReadonlyArray<readonly [ProductVisibilityRoleWarning, string]> = [
+  ['audit_logs_read', PRODUCT_VISIBILITY_AUDIT_READ_PERMISSION],
+  ['integrations_manage', 'integrations:manage'],
+  ['customers_impersonate', 'customers:impersonate'],
+];
+
+function roleWarnings(permissions: readonly string[]): ProductVisibilityRoleWarning[] {
+  return ROLE_WARNING_PERMISSIONS.filter(([, code]) => permissions.includes(code)).map(([warning]) => warning);
+}
 
 export interface VisibilityConfigDeps {
   readonly emFactory: () => EntityManager;
@@ -135,7 +153,7 @@ export class VisibilityConfigService {
           effect,
           ...(target?.kind === 'category' ? { categoryId: target.categoryId } : {}),
           handlesQuoteRequests: handlesQuoteRequests(role),
-          warnings: restricted && role.permissions.includes(PRODUCT_VISIBILITY_AUDIT_READ_PERMISSION) ? ['audit_logs_read' as const] : [],
+          warnings: restricted ? roleWarnings(role.permissions) : [],
         };
       }),
       productRules: rules.map((r) => ({ id: r.id, name: r.name, version: r.version })),

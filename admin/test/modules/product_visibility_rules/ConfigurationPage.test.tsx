@@ -53,7 +53,7 @@ function overview(selfEffect: ProductVisibilityOverviewResponse['roles'][number]
       { roleId: SELF_ROLE, code: 'test_role', name: 'Admin', effect: selfEffect, handlesQuoteRequests: false, warnings: [] },
       { roleId: ROLE_PLATFORM, code: 'platform_admin', name: 'Platform administrator', effect: 'unmappable_unrestricted', handlesQuoteRequests: true, warnings: [] },
       { roleId: ROLE_REP, code: 'rep', name: 'Sales rep', effect: 'sees_no_products', handlesQuoteRequests: true, warnings: ['audit_logs_read'] },
-      { roleId: ROLE_MAPPED, code: 'rep_domestic', name: 'Domestic rep', effect: 'mapped', categoryId: CAT_DOMESTIC, handlesQuoteRequests: true, warnings: [] },
+      { roleId: ROLE_MAPPED, code: 'rep_domestic', name: 'Domestic rep', effect: 'mapped', categoryId: CAT_DOMESTIC, handlesQuoteRequests: true, warnings: ['integrations_manage', 'customers_impersonate'] },
       { roleId: ROLE_STALE, code: 'ops', name: 'Ops', effect: 'mapping_without_effect', categoryId: CAT_EXPORT, handlesQuoteRequests: true, warnings: [] },
       { roleId: ROLE_CLERK, code: 'clerk', name: 'Catalog clerk', effect: 'unrestricted', handlesQuoteRequests: false, warnings: [] },
     ],
@@ -354,6 +354,11 @@ describe('ConfigurationPage (T071)', () => {
     expect(within(roleRow('Sales rep')).getByText(k('roleEffect.sees_no_products'))).toBeInTheDocument();
     expect(within(roleRow('Ops')).getByText(k('roleWarning.mapping_without_effect'))).toBeInTheDocument();
     expect(within(roleRow('Sales rep')).getByText(k('roleWarning.audit_logs_read'))).toBeInTheDocument();
+    // FR-103 (US5-12) — each on its own role's row, and only there.
+    expect(within(roleRow('Domestic rep')).getByText(k('roleWarning.integrations_manage'))).toBeInTheDocument();
+    expect(within(roleRow('Domestic rep')).getByText(k('roleWarning.customers_impersonate'))).toBeInTheDocument();
+    expect(within(roleRow('Sales rep')).queryByText(k('roleWarning.integrations_manage'))).toBeNull();
+    expect(within(roleRow('Catalog clerk')).queryByText(k('roleWarning.customers_impersonate'))).toBeNull();
     expect(within(roleRow('Catalog clerk')).getByText(k('roleEffect.unrestricted'))).toBeInTheDocument();
   });
 

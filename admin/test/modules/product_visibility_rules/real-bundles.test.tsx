@@ -39,7 +39,7 @@ const OVERVIEW: ProductVisibilityOverviewResponse = {
   roles: [
     { roleId: SELF, code: 'test_role', name: 'Admin', effect: 'unmappable_unrestricted', handlesQuoteRequests: false, warnings: [] },
     { roleId: REP, code: 'rep', name: 'Sales rep', effect: 'sees_no_products', handlesQuoteRequests: true, warnings: ['audit_logs_read'] },
-    { roleId: QUOTE_REP, code: 'rep_domestic', name: 'Domestic rep', effect: 'mapped', categoryId: CAT, handlesQuoteRequests: true, warnings: [] },
+    { roleId: QUOTE_REP, code: 'rep_domestic', name: 'Domestic rep', effect: 'mapped', categoryId: CAT, handlesQuoteRequests: true, warnings: ['integrations_manage', 'customers_impersonate'] },
   ],
   productRules: [{ id: RULE, name: 'Flag A', version: 1 }],
   websiteRuleAttachments: [{ salesChannelId: CH_X, productRuleId: RULE, attachedAt: '2026-11-20T10:00:00.000Z' }],
@@ -144,6 +144,25 @@ describe('the admin screens against the real en and pl bundles (QA)', () => {
       expect(within(ask).getByText(expected)).toBeInTheDocument();
       expect(ask.textContent ?? '').not.toMatch(/\bif\b|jeśli/i);
       fireEvent.click(within(ask).getByRole('button', { name: t['config.cancel']! }));
+      expect(missingOwnKeys()).toEqual([]);
+    });
+
+    it(`a restricted role holding integrations:manage or customers:impersonate is warned on its row in ${language} (FR-103, US5-12)`, async () => {
+      const t = realBundle(language)[MODULE]!;
+      const expected = {
+        en: [
+          'Can manage API keys, but with limited product visibility its users cannot create them.',
+          'Can impersonate customers, but with limited product visibility its users cannot log in as a customer.',
+        ],
+        pl: [
+          'Może zarządzać kluczami API, ale przy ograniczonej widoczności produktów jej użytkownicy nie mogą ich tworzyć.',
+          'Może podszywać się pod klientów, ale przy ograniczonej widoczności produktów jej użytkownicy nie mogą logować się jako klient.',
+        ],
+      }[language];
+      render(<ConfigurationPage />, language);
+      await screen.findByRole('region', { name: t['config.roles.title']! });
+      const row = screen.getAllByText('Domestic rep').map((el) => el.closest('[data-role-row]')).find(Boolean) as HTMLElement;
+      for (const sentence of expected) expect(within(row).getByText(sentence)).toBeInTheDocument();
       expect(missingOwnKeys()).toEqual([]);
     });
 

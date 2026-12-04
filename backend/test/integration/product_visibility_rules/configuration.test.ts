@@ -238,6 +238,33 @@ describe('product visibility configuration (spec 193, US2)', () => {
       expect((await roleRow(unrestricted.roleId))?.warnings).toEqual([]);
       expect((await roleRow(plain.roleId))?.warnings).toEqual([]);
     });
+
+    it('warns on a mapped or fail-closed role holding integrations:manage or customers:impersonate, and only there (FR-103, US5-12)', async () => {
+      const { id } = await category('Integrators');
+      const mappedIntegrations = await roleWith(h, ['rfqs:handle', 'integrations:manage']);
+      await map(mappedIntegrations, { kind: 'category', categoryId: id });
+      const mappedImpersonate = await roleWith(h, ['rfqs:handle', 'customers:impersonate']);
+      await map(mappedImpersonate, { kind: 'category', categoryId: id });
+      const failClosedIntegrations = await roleWith(h, ['rfqs:handle', 'integrations:manage']);
+      const failClosedImpersonate = await roleWith(h, ['rfqs:handle', 'customers:impersonate']);
+      const failClosedAll = await roleWith(h, ['rfqs:handle', 'customers:impersonate', 'audit_log:read', 'integrations:manage']);
+      const mappedToUnrestricted = await roleWith(h, ['rfqs:handle', 'integrations:manage', 'customers:impersonate']);
+      await map(mappedToUnrestricted, { kind: 'unrestricted' });
+      const unrestricted = await roleWith(h, ['catalog:read', 'integrations:manage', 'customers:impersonate']);
+
+      expect((await roleRow(mappedIntegrations.roleId))?.warnings).toEqual(['integrations_manage']);
+      expect((await roleRow(mappedImpersonate.roleId))?.warnings).toEqual(['customers_impersonate']);
+      expect((await roleRow(failClosedIntegrations.roleId))?.warnings).toEqual(['integrations_manage']);
+      expect((await roleRow(failClosedImpersonate.roleId))?.warnings).toEqual(['customers_impersonate']);
+      // All three, in one fixed order whatever order the role holds them in.
+      expect((await roleRow(failClosedAll.roleId))?.warnings).toEqual([
+        'audit_logs_read',
+        'integrations_manage',
+        'customers_impersonate',
+      ]);
+      expect((await roleRow(mappedToUnrestricted.roleId))?.warnings).toEqual([]);
+      expect((await roleRow(unrestricted.roleId))?.warnings).toEqual([]);
+    });
   });
 
   describe('catalogue-price designations (FR-001, RQ-1 A, US2-8)', () => {

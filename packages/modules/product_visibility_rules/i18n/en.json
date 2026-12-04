@@ -131,6 +131,8 @@
   "roleEffect.sees_no_products": "No category — sees no products",
   "roleWarning.mapping_without_effect": "Its mapping has no effect: the role now holds a permission that always sees every product.",
   "roleWarning.audit_logs_read": "Can read the audit log, which names products the role cannot see.",
+  "roleWarning.integrations_manage": "Can manage API keys, but with limited product visibility its users cannot create them.",
+  "roleWarning.customers_impersonate": "Can impersonate customers, but with limited product visibility its users cannot log in as a customer.",
   "designationReason.not_found": "the price book was deleted",
   "designationReason.currency_mismatch": "the price book is in another currency",
   "designationReason.not_regular": "the price book is not a regular one",

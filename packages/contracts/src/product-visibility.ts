@@ -533,8 +533,14 @@ export const productVisibilityRoleEffectSchema = z.enum([
 ]);
 export type ProductVisibilityRoleEffect = z.infer<typeof productVisibilityRoleEffectSchema>;
 
-/** FR-086 — the only warning. */
-export const productVisibilityRoleWarningSchema = z.enum(['audit_logs_read']);
+/**
+ * FR-086, FR-103 — a role mapped to a category or fail-closed holds a permission the feature does
+ * not narrow (`audit_logs_read`: `audit_log:read`) or that its users are refused while restricted
+ * (`integrations_manage`: `integrations:manage`, FR-098; `customers_impersonate`:
+ * `customers:impersonate`, FR-099). A role carries them in this order.
+ */
+export const productVisibilityRoleWarningSchema = z.enum(['audit_logs_read', 'integrations_manage', 'customers_impersonate']);
+export type ProductVisibilityRoleWarning = z.infer<typeof productVisibilityRoleWarningSchema>;
 
 export const productVisibilityOverviewResponseSchema = z.object({
   currencies: z.array(
