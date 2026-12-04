@@ -582,9 +582,10 @@ pozycje i ilości widoczne na ekranie, w treści żądania `POST /api/v1/admin/o
 produktów jest włączony, podgląd i utworzenie zamówienia odrzucają pozycję
 ograniczonego administratora, której produktu on nie widzi, kodem
 `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`: ekran oznacza pozycję *Poza Twoją
-kategorią widoczności*, pokazuje komunikat raz i utrzymuje przycisk **Utwórz
-zamówienie** nieaktywny, dopóki pozycja nie zostanie usunięta; zamówienie nie
-powstaje. Kto jest ograniczony, opisuje strona tego modułu.
+kategorią widoczności. Usuń pozycję, aby kontynuować.*, pokazuje komunikat raz
+i utrzymuje przycisk **Utwórz zamówienie** nieaktywny, dopóki pozycja nie
+zostanie usunięta, z powodem *Usuń oznaczone pozycje, aby kontynuować.* pod
+nim; zamówienie nie powstaje. Kto jest ograniczony, opisuje strona tego modułu.
 
 **Najwyżej 200 pozycji.** `POST /api/v1/admin/orders` i `POST /api/v1/admin/orders/preview` w
 pierwszym kroku odrzucają więcej niż 200 pozycji, z kodem `422 VALIDATION_FAILED` i `details: {

@@ -358,9 +358,9 @@ istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione�
 | Wiersze listy produktów, szczegóły produktu i wiersze oferty w panelu | zawierają `noFixedPrice: true` dla produktu, który użytkownik widzi tylko przy cenie 0 (zob. [Oznaczenie „brak ustalonej ceny”](#no-fixed-price)) | mówi użytkownikowi, że produkt nie ma dla niego ustalonej ceny |
 | Feedy produktowe; produkty wskazywane i wzmiankowane w CMS, blogu, CRM, projektach, zadaniach | **Akceptowane** | to nie są odczyty produktów w panelu |
 
-Odpowiedzi listy produktów w panelu i szczegóły produktu są wysyłane z
-`Cache-Control: private, no-store` niezależnie od stanu modułu, więc żadna pamięć podręczna przeglądarki ani pośrednika nie poda odpowiedzi jednego
-użytkownika innemu.
+Odpowiedzi panelu z listą produktów i ze szczegółami produktu są wysyłane z
+`Cache-Control: private, no-store` niezależnie od stanu modułu, więc żadna pamięć podręczna
+przeglądarki ani pośrednika nie poda odpowiedzi jednego użytkownika innemu.
 
 ### Akceptowane wycieki informacji {#accepted-oracles}
 

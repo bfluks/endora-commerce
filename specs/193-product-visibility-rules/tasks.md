@@ -2054,6 +2054,12 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
   activation consequence (FR-076, TM-13) stays in the manifest description beside the switch.
   Needs a platform change to do more. The owner accepted the manifest description as FR-076's
   activation confirm, because the platform has no confirm-on-enable hook.
+- [ ] WT-5 *(backlog, pre-existing, out of this feature's scope)* An admin quote write still answers
+  an error after its Command committed when `serializeFull` itself throws (or, on the share, the
+  read-back `findVisibleForAdmin`): the change is saved, the answer says it failed, and a retried
+  create makes a second quote. The review-fix round made only the "no fixed price" read degrade
+  (T085b build note). Making the whole post-commit answer safe — answer the committed id and
+  version, or serialize inside the Command — is a quote_requests change of its own.
 
 ---
 

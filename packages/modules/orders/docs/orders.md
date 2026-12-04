@@ -620,9 +620,10 @@ payload.
 visibility rules module is on, the preview and the create refuse a restricted
 administrator's line whose product they do not see with
 `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`: the screen marks the line *Outside
-your visibility category*, shows the message once, and keeps **Create order**
-disabled until the line is removed; nothing is created. The module's own page
-describes who is restricted.
+your visibility category. Remove this line to continue.*, shows the message
+once, and keeps **Create order** disabled until the line is removed, with the
+reason *Remove the marked lines to continue.* under it; nothing is created. The
+module's own page describes who is restricted.
 
 **At most 200 lines.** `POST /api/v1/admin/orders` and
 `POST /api/v1/admin/orders/preview` refuse more than 200 items as their first
