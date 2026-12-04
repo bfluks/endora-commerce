@@ -481,6 +481,16 @@ modules are present. The payload is sent whole; the strict schemas are
 - **Slug uniqueness** — the slug is unique across all Sales Channels by
   default; override the slugifier in `catalog-admin.service.ts` if locale
   collisions become a concern.
+- **Availability for the sales team's purchase paths** — `catalogProductAvailabilityPort.filterAvailable`
+  answers which products are available at a sales channel and language to an audience now. With
+  `admitRuleExcluded: true` in its scope it also answers a product that is off the channel only
+  because a website rule leaves it out (the product visibility rules module's
+  `productRuleGovernancePort.excludedOnlyByRule`). Such a product is judged as if it were on the
+  channel: not archived or deleted, its channel status active (the channel's value, else the
+  product's own; a status set for one of the channel's languages is not read), inside its
+  publication window and admitted by its audience. Only the paths that keep an accepted quote's
+  lines and an administrator's order paths set it. Without the flag, with that module off, or on a
+  channel no rule governs, the answer is unchanged.
 - **Hookable status writes** — another module may take part, in the same transaction, in every
   catalog write that can make a product active again, through a `beforeCommit` command hook on the
   refs in `CATALOG_HOOKABLE_ACTIONS` (`@endora-commerce/contracts`), listing `catalog` in its

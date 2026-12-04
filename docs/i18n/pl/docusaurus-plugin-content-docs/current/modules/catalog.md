@@ -465,6 +465,16 @@ w całości; ścisłe schematy to `CATALOG_WEBHOOK_EVENT_SCHEMAS` w `@endora-com
 - **Unikalność sluga** — slug jest domyślnie unikalny we wszystkich kanałach sprzedaży; jeśli kolizje
   między językami staną się problemem, nadpisz mechanizm tworzenia slugów w
   `catalog-admin.service.ts`.
+- **Dostępność dla ścieżek zakupu zespołu sprzedaży** — `catalogProductAvailabilityPort.filterAvailable`
+  podaje, które produkty są teraz dostępne w kanale sprzedaży i języku dla danych odbiorców. Z
+  `admitRuleExcluded: true` w zakresie podaje także produkt, który jest poza kanałem tylko dlatego,
+  że pomija go reguła witryny (`productRuleGovernancePort.excludedOnlyByRule` modułu reguł
+  widoczności produktów). Taki produkt jest oceniany tak, jakby był w kanale: niezarchiwizowany i
+  nieusunięty, z aktywnym statusem w kanale (wartość kanału, w przeciwnym razie własny status
+  produktu; status ustawiony dla jednego z języków kanału nie jest odczytywany), w oknie publikacji
+  i dopuszczony przez swoich odbiorców. Ustawiają go tylko ścieżki, które zachowują pozycje
+  zaakceptowanej oferty, oraz ścieżki zamówień administratora. Bez tej flagi, z wyłączonym modułem
+  albo w kanale, którym nie rządzi żadna reguła, odpowiedź się nie zmienia.
 - **Zapisy statusu z hakami** — inny moduł może brać udział, w tej samej transakcji, w każdym zapisie
   katalogu, który może ponownie aktywować produkt, przez hak polecenia `beforeCommit` na referencjach
   z `CATALOG_HOOKABLE_ACTIONS` (`@endora-commerce/contracts`), wymieniając `catalog` w

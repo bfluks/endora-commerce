@@ -238,6 +238,10 @@ On a governed channel the rule is the only writer of product membership:
   restore are reactivations as above. The undo of a bulk edit is a reactivation as above too.
   The exemption of the first channel-status write after admission does not apply to a bulk edit:
   it is refused even then; use the product editor.
+- A **products import** that moves a product's channel status to active on a governed channel is a
+  reactivation as above: the real run takes the product off that channel until the rule admits it
+  again. The import's *Check file* step does not report this, because it is a side effect of the
+  write and not a refusal; the rule refuses no import row.
 - Channel-scoped and per-language values written for a product the rule has not admitted yet are
   stored, and the product appears with them on admission. Unrestricted administrators can read
   those pending values.
@@ -344,6 +348,8 @@ status, same error code — never as "forbidden", and nothing is written.
 | Organization merge: a hidden product's audience list (`allowed_organization_ids`, global and per channel) rewritten from the merged organization to the surviving one | **Accepted** | a system-side effect of the merge, not a product read |
 | A new line on an order or a quote: admin order create and preview, an operator's reorder and clone-to-quote, the operator's quote request create, and a quote modify's new line or changed variant | **Refused** `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, naming the lines; nothing is written (see [Order and quote lines](#line-checks)) | the user would place a product they do not see |
 | A line already on a quote | **Accepted**: kept, its quantity and price editable, removable | the user already holds the line |
+| The in-process order placement port `orderCommandPort.place` | **Judged by who acts; the caller is the gate**: a customer acts as the buyer; an administrator impersonating a customer acts as that customer; an API key, a worker or the system acts with the system scope; an administrator without an impersonation is **not checked** by this module | it places the lines a basket already holds; no shipped admin route places through it, and every administrator entry that chooses a basket's lines is checked |
+| A product a website rule alone leaves off the order's channel: admin order create and preview, an operator's reorder and clone-to-quote | **Accepted** for an administrator who may see the product (see [Sales-team purchase paths](#sales-team-paths)) | the sales team sells what the storefront does not list |
 | Product list rows, product detail and admin quote lines | carry `noFixedPrice: true` for a product the user sees only at price 0 (see [The "no fixed price" marker](#no-fixed-price)) | tells the user the product has no fixed price for them |
 | Product feeds; product inputs and mentions in CMS, blog, CRM, projects, tasks | **Accepted** | not admin product reads |
 
@@ -542,10 +548,43 @@ customer answer. Variant rows, `batch-by-id` and the catalog's write answers do 
 quote write has been saved but the marker cannot be read afterwards, the write's answer comes
 without it rather than as an error: the change is saved, and the next read of the quote carries it.
 
-## Not in this release {#not-in-this-release}
+## Sales-team purchase paths {#sales-team-paths}
 
-Converting an accepted quote into a cart, and the admin order paths, still treat a product a
-website rule keeps off a channel like any other product that is not on that channel.
+A product that a channel's website rule leaves out is not on the storefront: its product page,
+the listings, search and type-ahead do not show it, and a buyer cannot add it to a basket. The
+sales team can still sell it through an accepted quote and through the administrator's order
+paths, as if the product were on the channel.
+
+**Accepted quotes.** When an accepted quote is converted into the buyer's basket — the buyer's
+**Order this quote** (`POST /api/v1/quote-requests/:id/convert-to-order`) or the operator's
+**Prepare the customer's basket** (`POST /api/v1/admin/quote-requests/:id/prepare-customer-basket`)
+— such a line is kept through checkout:
+
+- In the basket it reads as available and is judged on its minimums, but it does not link to the
+  product page (`productSlug` is `null`), because that page still answers as for an absent product.
+- The checkout total preview and the placement keep it only while the basket's quote vouches for
+  it: the quote is the customer's organisation's, it can still be ordered and has not been, and the
+  basket still holds a line at the quote's agreed price.
+  The same holds when the basket is placed through `orderCommandPort.place`. A basket whose quote
+  does not vouch for it answers as today: `404 PRODUCT_NOT_FOUND`, naming the line.
+- `POST /api/v1/cart/from-quote-request/:id` copies a quote's lines into the basket like any other
+  add, so it still drops such a line as `not_purchasable`.
+
+**Administrator order paths.** Admin order create, its preview, and an operator's clone of an order
+to a quote request accept such a product. An operator's reorder seeds it into the customer's basket,
+as it seeds any product; the customer's own checkout of that basket refuses it, as for any line no
+quote vouches for. A restricted administrator still meets the visibility-category check first (see
+[Order and quote lines](#line-checks)). The operator's own quote request create still flags such a
+line with its advisory warning, and refuses nothing.
+
+**Only the website rule is set aside.** The product must be active and neither archived nor
+deleted. Its channel status on that channel must not be inactive. A stored value counts whenever it
+was written, and a channel status left to inherit counts as the product's own status. A status set
+for one of the channel's languages does not count. The product's publication window and its
+audience still apply. A product that is off the channel for any other reason is refused as before.
+
+With the module off, or after the rule is detached, the channel is not governed and every path
+treats such a product like any other product that is not on the channel.
 
 ## For module and overlay authors {#for-module-authors}
 
@@ -556,7 +595,9 @@ website rule keeps off a channel like any other product that is not on that chan
   `createDegradingAdminProductVisibility` from `@endora-commerce/contracts`, so that with the module
   absent or off every scope is the system's and nothing is narrowed. A present module whose port
   throws must fail the request, never answer unfiltered.
-- `productRuleGovernancePort` — see [Connectors](#connectors).
+- `productRuleGovernancePort` — see [Connectors](#connectors). Its `excludedOnlyByRule` answers
+  which products a governed channel's rule alone leaves out; the catalog's availability port asks it
+  when a caller sets `admitRuleExcluded` (see [Sales-team purchase paths](#sales-team-paths)).
 - The catalog's hidden-product guard answers before API pre-interceptors run, except on the routes
   that parse their own body or query first (content, scoped values, scopes, editor preference, URL
   keys, links): there a `phase: 'pre'` interceptor would receive a hidden product's id. Do not

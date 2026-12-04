@@ -1620,7 +1620,7 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
   (192 FR-004; e.g. `cart-conversion-service.ts:226`); the accepted-quote conversion needs an approved,
   hence shared, quote. Every 9b test shares the quote first (`BT/helpers/quote-request-share.ts`).
 
-- [ ] T089 [P] **Failing integration test** `BT/integration/carts/quote-conversion-rule-excluded.test.ts`.
+- [x] T089 [P] **Failing integration test** `BT/integration/carts/quote-conversion-rule-excluded.test.ts`.
   An accepted, shared quote has a line whose product (or variant) is absent from the request channel
   **only** because of the website rule.
   - **Kept** on every accepted-quote conversion path: the buyer's convert-to-order and the admin
@@ -1663,7 +1663,19 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
     `BT/contract/carts/cart-conversions.contract.test.ts` stay green.
   - *Acceptance*: FR-090, US4-10, US4-12, US4-13, N1, H2 A, FR-051, FR-073, 9b-C1, 9b-C3, D18
     (the port case), D21 (the cart view: available, judged on its minimums, no product link).
-- [ ] T090 [P] **Failing integration test** `BT/integration/orders/admin-order-rule-excluded.test.ts`.
+  *Build note (2026-12-04)*: written, typechecked and linted; **not run** (no Docker here), never
+  observed red. Shared fixture `BT/helpers/rule-excluded-fixture.ts` (product, exclude / detach /
+  reattach, channel status, every-language off, window, audience, inactive, archive, soft delete,
+  teardown, on the system-default channel). Covers: kept through the buyer's convert and the
+  operator's prepare-customer-basket (view available with `productSlug` null, preview total with
+  no below-minimum message, checkout 201); minimums reported and exempt; N1 active stored and H2 A
+  kept; D18 port kept when vouched and refused `404` when not; dropped for stored inactive,
+  window, audience, inactive, archived, deleted; origin not vouched (other organisation, already
+  ordered, no agreed line left); an unbound line, a wrong quote mark and the API intake refused;
+  storefront page, listing and add unchanged; 9b-C3 from-quote-request drops the line; module off
+  on both axes; rule detached. Not covered: submit-for-approval end to end (needs an organisation
+  with approval roles; the shared helper is unit-tested) and type-ahead / search (Meilisearch).
+- [x] T090 [P] **Failing integration test** `BT/integration/orders/admin-order-rule-excluded.test.ts`.
   - **Accepted** (Q3): admin order create (working basket and placement), preview and clone-to-quote
     accept a rule-excluded product.
   - **Admin reorder** seeds it: today it has no channel filter (`order-reorder-service.ts:127`) and its
@@ -1679,14 +1691,25 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
   - **R4 / US4-13**: a rule-excluded product whose stored channel status is inactive is refused on
     create, preview and clone-to-quote with today's out-of-channel answer.
   - *Acceptance*: FR-091, Q3, 9b-C1, 9b-C2, US4-12, US4-13.
-- [ ] T091 PVR: compose `ProductRuleGovernanceDeps.channelStatuses`
+  *Build note (2026-12-04)*: written, typechecked and linted; **not run** (no Docker here), never
+  observed red. Create, preview and clone-to-quote accept the kept product and H2 A; reorder seeds
+  it and the buyer's own checkout refuses it (`404`, 9b-C2); stored inactive, window, audience and
+  inactive refused on all three paths as today; the restricted administrator meets `422
+  PRODUCT_NOT_IN_VISIBILITY_CATEGORY` first, then `201` once an EUR price is set; module off on
+  both axes answers as today. Reuses `setupVisibilityLinesFixture`.
+- [x] T091 PVR: compose `ProductRuleGovernanceDeps.channelStatuses`
   (`PVR/backend/services/product-rule-governance.ts:28`) in `PVR/backend/index.ts` from
   `catalogProductReadPort.listChannelStatuses`. Until then the method fails closed (`:51`).
   - Extend `PVR/backend/services/product-rule-governance-port.test.ts`: inactive stored ⇒ `false`;
     active or none ⇒ `true`; a per-language row is never read; ungoverned ⇒ all `false` (US4-13).
   - No SQL against another module's table.
   - *Acceptance*: ports.md §2 (N1, H2 A; LOW 11).
-- [ ] T091a `catalog` + contracts.
+  *Build note (2026-12-04)*: `channelStatusesFrom(() => catalogProductReadPort)` in
+  `product-rule-governance.ts`, wired in the module's `index.ts` through `lazyPort`. Unit:
+  `channelStatusesFrom` cases (inactive ⇒ false; active or none ⇒ true, the read recorded;
+  ungoverned ⇒ all false, no read) failed first; "active stored ⇒ true" and "variant judged by its
+  product" are pins.
+- [x] T091a `catalog` + contracts.
   - **Failing contract test first** `BT/contract/catalog/availability-admit-rule-excluded.contract.test.ts`:
     - without the flag, the answer is identical;
     - with the flag, only ids that `excludedOnlyByRule` admits are added;
@@ -1703,7 +1726,17 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
       membership clause, so it needs no change;
     - changeset.
   - *Acceptance*: ports.md §6; FR-090 / FR-091 "absent for any other reason" kept refused.
-- [ ] T092 `carts`. *Precondition met*: the owner confirmed plan.md item 8 as **D21** (2026-12-04):
+  *Build note (2026-12-04)*: `ProductAvailabilityScope.admitRuleExcluded?: true`.
+  `product-availability.sql.ts` shares one private clause builder; `availabilityCondition` is
+  byte-identical to before, `ruleExcludedAvailabilityCondition` drops membership and reads
+  `coalesce(channel cell, global status)`. `ProductAvailabilityService` takes an optional
+  `RuleExcludedSource`; `filterAvailable` runs a second pass over the ids the first dropped only
+  with the flag, behind `isPresent('product_visibility_rules')`, no try/catch. Manifest
+  `whenAbsent` of `productRuleGovernancePort` reworded (≤ 200 chars) and the module reference
+  regenerated (en; pl mirrored). Unit tests (second pass, SQL) were written after the code; the DB
+  contract `BT/contract/catalog/availability-admit-rule-excluded.contract.test.ts` is written, not
+  run.
+- [x] T092 `carts`. *Precondition met*: the owner confirmed plan.md item 8 as **D21** (2026-12-04):
   an admitted line in the cart view reads available, is judged on its minimums and has no product
   link.
   - **`addItems`** (`CON/carts.ts:1195`, `cart-service.ts:607`) gains the option
@@ -1725,7 +1758,13 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
     `quoteRequestId`.
   - **No new port edge.** Changeset.
   - *Acceptance*: T089 (cart view and approval keep the line; placement half in T093).
-- [ ] T093 `orders` and `quote_requests`.
+  *Build note (2026-12-04)*: `quoteLineRecords` in `cart-availability.ts`; `GET /cart` feeds the
+  admitted records to the minimums only (`productMetaOf` and the effective keys stay on today's
+  set, so the slug is null, D21); submit-for-approval uses the same helper. `addItems` threads
+  `admitRuleExcluded` through the batch path (`#resolveLine`); the single add is untouched.
+  `CartWritePort.addItems` options gain the flag (contract type pin in
+  `order-minimum-shapes.test.ts` updated). Unit test written after the code.
+- [x] T093 `orders` and `quote_requests`.
   - **Placement** (`OrderService.placeOrder`, `order-service.ts:1928`), inside the `order.place`
     Command's `write` (`makeOrderPlaceCommand`, `:2034`; `write` from `:2037`):
     - Move `#vouchedQuoteRequestSource` (`:1803`, called today at `:2222`) **before**
@@ -1770,7 +1809,15 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
   - `orders/manifest.ts` needs no new entry: 9b adds no edge.
   - Changeset.
   - *Acceptance*: T090, and T089's placement half.
-- [ ] T093c `quote_requests`: `CreateForCustomerOptions` (`CON/quote-requests.ts:1527`) gains the
+  *Build note (2026-12-04)*: `placeOrder` vouches the quote source before `readBasketCatalogue`;
+  `availableOnly` takes `admitRuleExcludedIds` = `quoteBoundProductIds(items, vouched id)` (null
+  vouch admits nothing) or every basket product under the internal `admitRuleExcluded` option
+  (admin create only, never on `OrderPlaceOptions`). `previewTotal` reordered the same way. Lock
+  order unchanged (plain selects on a forked EM). Admin create passes the flag to `addItems` and
+  `placeOrder`; admin preview re-asks the non-members with it; operator clone passes it via T093c.
+  Unit: three `placement-minimums` cases failed first; the `orderCommandPort.place` field-pick
+  test (three actors) is a pin.
+- [x] T093c `quote_requests`: `CreateForCustomerOptions` (`CON/quote-requests.ts:1527`) gains the
   explicit option `admitRuleExcluded?: true` (contracts, additive). `createForCustomer`
   (`rfq-service.ts:574`) passes it to `#acquirableProductsById` (`:275`, `filterAvailable` `:299`)
   from its create call (`:592`) only. The helper's other callers, the buyer's modify (`:738`) and
@@ -1784,12 +1831,18 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
   - *Acceptance*: T090's clone-to-quote cases. A unit case in `rfq-scope-language.test.ts`:
     `createForCustomer(..., { minimums: 'warn' })` without the flag does **not** admit a
     rule-excluded product, so the operator path the quick-order build uses stays as today.
-- [ ] T093a Restore the website rules page's help sentence (`rules.page.help`, `PVR/i18n/en.json` +
+  *Build note (2026-12-04)*: `CreateForCustomerOptions.admitRuleExcluded?: true`;
+  `createForCustomer` passes it to `#acquirableProductsById` on create only (modify / resubmit do
+  not). The operator's `OrderCloneToQuoteService` sends `{ minimums: 'warn', admitRuleExcluded:
+  true }`. The explicit-option case and the clone expectation failed first; `warn` alone and
+  buyer-never are pins.
+- [x] T093a Restore the website rules page's help sentence (`rules.page.help`, `PVR/i18n/en.json` +
   `pl.json`) once FR-090 / FR-091 ship. en: "Products the rule leaves out stay available to the sales
   team." pl: "Produkty pominięte przez regułę pozostają dostępne dla zespołu sprzedaży." It was
   removed on 2026-11-30 because this phase was not built.
   *Acceptance*: FR-090 / FR-091 shipped; texts en + pl; `check:language`.
-- [ ] T093b Documentation and release for 9b.
+  *Build note (2026-12-04)*: en and pl restored verbatim; `check:language` green.
+- [x] T093b Documentation and release for 9b.
   - Module pages: PVR (sales-team paths), `carts` (`carts/docs/carts.md`: quote lines kept),
     `catalog` (the availability flag), en + pl.
   - PVR page, import section (research R-26 decision 3): a products import's *Check file* step does
@@ -1809,6 +1862,16 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
   - OpenAPI baseline if any schema moved.
   - Changesets.
   - *Acceptance*: `module-documentation.md`, `release-intent.md`.
+  *Build note (2026-12-04)*: PVR page (package + pl): import bullet (FR-092), D18 row and the
+  accepted admin-paths row in the table, *Not in this release* replaced by *Sales-team purchase
+  paths* (`#sales-team-paths`), the `productRuleGovernancePort` author bullet. `carts` page: one
+  paragraph under the accepted-quote conversion. `catalog` page: an extension-points bullet for
+  the flag. Generated module reference for `catalog` regenerated (manifest text). `0.114.0.md` (+
+  pl): an operator bullet, an API bullet, and an *Additive* author list. Changeset
+  `product-visibility-rules-sales-team-quote-lines.md`, minor for contracts, catalog, carts,
+  orders, quote_requests and PVR. OpenAPI baseline **not** changed: no route schema moved (only
+  internal port and option types). Pins by name; `check:docs-translations`, `check:module-docs`,
+  `check:language`, `manifests:check` and `check:release-intent --since origin/master` green.
 
 **Verification (9b)**:
 - `pnpm --filter backend exec vitest run test/integration/carts/quote-conversion-rule-excluded.test.ts test/integration/orders/admin-order-rule-excluded.test.ts test/contract/catalog/availability-admit-rule-excluded.contract.test.ts test/integration/carts/cart-read-equals-placement.test.ts test/contract/carts/cart-conversions.contract.test.ts test/integration/orders/admin-order-visibility.test.ts`

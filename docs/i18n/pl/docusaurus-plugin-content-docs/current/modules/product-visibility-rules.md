@@ -247,6 +247,10 @@ W kanale z regułą reguła jest jedynym, kto zapisuje przynależność produkt�
   produktu są ponowną aktywacją jak wyżej. Cofnięcie edycji zbiorczej też jest ponowną aktywacją jak
   wyżej. Wyjątek dla pierwszego zapisu statusu w kanale po dopuszczeniu nie dotyczy edycji
   zbiorczej: jest ona odrzucana także wtedy; użyj edytora produktu.
+- **Import produktów**, który zmienia status produktu w kanale z regułą na aktywny, jest ponowną
+  aktywacją jak wyżej: rzeczywisty import usuwa produkt z tego kanału, dopóki reguła ponownie go nie
+  dopuści. Krok *Sprawdź plik* tego nie zgłasza, bo jest to skutek uboczny zapisu, a nie odmowa;
+  reguła nie odrzuca żadnego wiersza importu.
 - Wartości zależne od kanału i od języka zapisane dla produktu, którego reguła jeszcze nie
   dopuściła, są zachowywane, a produkt pojawia się z nimi po dopuszczeniu. Administratorzy bez
   ograniczeń mogą odczytać te oczekujące wartości.
@@ -355,6 +359,8 @@ istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione�
 | Scalenie organizacji: lista odbiorców ukrytego produktu (`allowed_organization_ids`, globalna i w kanałach) przepisana ze scalanej organizacji na pozostającą | **Akceptowane** | systemowy skutek scalenia, nie odczyt produktu |
 | Nowy wiersz zamówienia lub oferty: tworzenie zamówienia w panelu i jego podgląd, ponowienie zamówienia i klonowanie do zapytania ofertowego przez operatora, tworzenie zapytania ofertowego przez operatora oraz nowy wiersz lub zmieniony wariant przy zmianie oferty | **Odrzucany** kodem `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` ze wskazaniem wierszy; nic nie jest zapisywane (zob. [Wiersze zamówień i ofert](#line-checks)) | użytkownik dodałby produkt, którego nie widzi |
 | Wiersz, który już jest w ofercie | **Akceptowany**: zostaje, jego ilość i cenę można zmienić, można go usunąć | użytkownik już ma ten wiersz |
+| Wewnętrzny port składania zamówienia `orderCommandPort.place` | **Oceniany według tego, kto działa; bramką jest wywołujący**: klient działa jako kupujący; administrator podszywający się pod klienta działa jako ten klient; klucz API, proces w tle lub system działa w zakresie systemowym; administrator bez podszywania się **nie jest sprawdzany** przez ten moduł | port składa wiersze, które koszyk już zawiera; żadna dostarczona trasa panelu nie składa przez niego zamówień, a każde wejście administratora, które wybiera wiersze koszyka, jest sprawdzane |
+| Produkt, który tylko reguła witryny trzyma poza kanałem zamówienia: tworzenie zamówienia w panelu i jego podgląd, ponowienie zamówienia i klonowanie do zapytania ofertowego przez operatora | **Akceptowany** dla administratora, który może widzieć produkt (zob. [Ścieżki zakupu zespołu sprzedaży](#sales-team-paths)) | zespół sprzedaży sprzedaje to, czego sklep nie pokazuje |
 | Wiersze listy produktów, szczegóły produktu i wiersze oferty w panelu | zawierają `noFixedPrice: true` dla produktu, który użytkownik widzi tylko przy cenie 0 (zob. [Oznaczenie „brak ustalonej ceny”](#no-fixed-price)) | mówi użytkownikowi, że produkt nie ma dla niego ustalonej ceny |
 | Feedy produktowe; produkty wskazywane i wzmiankowane w CMS, blogu, CRM, projektach, zadaniach | **Akceptowane** | to nie są odczyty produktów w panelu |
 
@@ -564,10 +570,44 @@ zawierają. Gdy zapis oferty został wykonany, ale oznaczenia nie da się potem 
 zapisu przychodzi bez niego zamiast jako błąd: zmiana jest zapisana, a następny odczyt oferty je
 zawiera.
 
-## Poza tą wersją {#not-in-this-release}
+## Ścieżki zakupu zespołu sprzedaży {#sales-team-paths}
 
-Zamiana zaakceptowanej oferty na koszyk i ścieżki zamówień w panelu nadal traktują produkt, który
-reguła witryny trzyma poza kanałem, jak każdy inny produkt spoza tego kanału.
+Produktu, który reguła witryny kanału pomija, nie ma w sklepie: nie pokazują go jego strona
+produktu, listy, wyszukiwanie ani podpowiedzi wyszukiwania, a kupujący nie może dodać go do
+koszyka. Zespół sprzedaży nadal może go sprzedać przez zaakceptowaną ofertę i przez ścieżki
+zamówień w panelu, tak jakby produkt był w kanale.
+
+**Zaakceptowane oferty.** Gdy zaakceptowana oferta trafia do koszyka kupującego — przez
+**Zamów tę ofertę** kupującego (`POST /api/v1/quote-requests/:id/convert-to-order`) albo
+**Przygotuj koszyk klienta** operatora (`POST /api/v1/admin/quote-requests/:id/prepare-customer-basket`)
+— taki wiersz zostaje aż do złożenia zamówienia:
+
+- W koszyku jest dostępny i oceniany według swoich minimów, ale nie prowadzi do strony produktu
+  (`productSlug` ma wartość `null`), bo ta strona nadal odpowiada jak dla nieistniejącego produktu.
+- Podgląd sumy zamówienia i złożenie zamówienia zachowują go tylko wtedy, gdy oferta koszyka za nim
+  poręcza: oferta należy do organizacji klienta, można ją jeszcze zamówić i nie została zamówiona, a
+  koszyk nadal zawiera wiersz w uzgodnionej cenie oferty. To samo dotyczy koszyka składanego przez
+  `orderCommandPort.place`. Koszyk, za którym oferta nie poręcza, dostaje odpowiedź jak dotąd:
+  `404 PRODUCT_NOT_FOUND` ze wskazaniem wiersza.
+- `POST /api/v1/cart/from-quote-request/:id` kopiuje wiersze oferty do koszyka jak każde inne
+  dodanie, więc nadal pomija taki wiersz jako `not_purchasable`.
+
+**Ścieżki zamówień w panelu.** Tworzenie zamówienia w panelu, jego podgląd i klonowanie zamówienia
+do zapytania ofertowego przez operatora akceptują taki produkt. Ponowienie zamówienia przez
+operatora umieszcza go w koszyku klienta, jak każdy produkt; złożenie zamówienia z tego koszyka
+przez samego klienta go odrzuca, jak każdy wiersz, za którym nie poręcza żadna oferta. Administrator
+z ograniczeniem nadal najpierw przechodzi sprawdzenie kategorii widoczności (zob.
+[Wiersze zamówień i ofert](#line-checks)). Tworzenie zapytania ofertowego przez operatora nadal
+oznacza taki wiersz ostrzeżeniem doradczym i niczego nie odrzuca.
+
+**Pomijana jest tylko reguła witryny.** Produkt musi być aktywny, niezarchiwizowany i nieusunięty.
+Jego status w tym kanale nie może być nieaktywny. Zapisana wartość liczy się niezależnie od tego,
+kiedy ją zapisano, a status kanału pozostawiony do dziedziczenia liczy się jako własny status
+produktu. Status ustawiony dla jednego z języków kanału się nie liczy. Okno publikacji i odbiorcy
+produktu nadal obowiązują. Produkt spoza kanału z każdego innego powodu jest odrzucany jak dotąd.
+
+Gdy moduł jest wyłączony albo reguła została odłączona, kanał nie podlega regule i każda ścieżka
+traktuje taki produkt jak każdy inny produkt spoza kanału.
 
 ## Dla autorów modułów i nakładek {#for-module-authors}
 
@@ -578,7 +618,9 @@ reguła witryny trzyma poza kanałem, jak każdy inny produkt spoza tego kanału
   `createDegradingAdminProductVisibility` z `@endora-commerce/contracts`, aby przy module nieobecnym
   lub wyłączonym każdy zakres był systemowy i nic nie było zawężane. Obecny moduł, którego port rzuca
   błąd, musi zakończyć żądanie błędem, nigdy odpowiedzią bez filtra.
-- `productRuleGovernancePort` — zob. [Konektory](#connectors).
+- `productRuleGovernancePort` — zob. [Konektory](#connectors). Jego `excludedOnlyByRule` podaje,
+  które produkty pomija wyłącznie reguła kanału z regułą; port dostępności katalogu pyta go, gdy
+  wywołujący ustawia `admitRuleExcluded` (zob. [Ścieżki zakupu zespołu sprzedaży](#sales-team-paths)).
 - Strażnik ukrytych produktów katalogu odpowiada przed uruchomieniem przechwytywaczy API typu `pre`,
   z wyjątkiem ścieżek, które najpierw same parsują treść lub zapytanie (treść, wartości zależne od
   zakresu, zakresy, preferencje edytora, klucze URL, powiązania): tam przechwytywacz `phase: 'pre'`
