@@ -128,7 +128,12 @@ beforeEach(() => {
     if (path.startsWith('/api/v1/admin/customers')) return Promise.resolve({ data: [CUSTOMER] });
     if (path.startsWith(`${LIST_PATH}?`)) {
       const q = (new URLSearchParams(path.split('?')[1]).get('q') ?? '').toLowerCase();
-      return Promise.resolve({ data: PRODUCTS.filter((p) => p.name.toLowerCase().includes(q)) });
+      const rows = PRODUCTS.filter((p) => p.name.toLowerCase().includes(q));
+      return Promise.resolve({
+        data: rows,
+        pagination: { page: 0, pageSize: 20, total: rows.length },
+        counts: { all: rows.length, active: rows.length, inactive: 0, archived: 0 },
+      });
     }
     if (path.endsWith('/sales-channels')) {
       return Promise.resolve(orgSalesChannels([{ id: 'chan-1', code: 'CH', name: { 'en-US': 'Channel 1' }, active: true }]));
@@ -170,6 +175,17 @@ async function addLine(user: User, name: string): Promise<void> {
   await user.clear(quick);
   await user.type(quick, name.split(' ')[0]!);
   await user.click(await screen.findByRole('option', { name: new RegExp(name) }));
+  await screen.findByText(name, { selector: '[data-line-name]' });
+}
+
+/** Through the group's own *Add product*: the product browser, one product ticked and added. */
+async function addToGroup(user: User, group: string, name: string, addProduct: string): Promise<void> {
+  await user.click(within(screen.getByRole('rowgroup', { name: group })).getByRole('button', { name: addProduct }));
+  const dialog = await screen.findByRole('dialog');
+  const box = await within(dialog).findByRole('checkbox', { name: `Select ${name}` });
+  await user.click(box);
+  await user.click(within(dialog).getByRole('button', { name: 'Add 1' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await screen.findByText(name, { selector: '[data-line-name]' });
 }
 
@@ -270,23 +286,22 @@ describe('OrderCreatePage — a create refused for a line outside the visibility
 });
 
 describe('OrderCreatePage — the refusal around the line (review fixes)', () => {
-  it('a create refused for a line the group order sends first marks that line, not the first one added', async () => {
-    // Alpha is added first, but its group is moved below Bravo's: Bravo is items.0.
+  it('a create refused for a line added into the first group after a later group’s line marks the line sent first', async () => {
+    // Alpha sits in Hall B; Bravo is added into the empty Hall A afterwards, so the form holds
+    // [Alpha, Bravo] while the create sends Hall A first: Bravo is items.0.
     createAnswer = refusal([{ path: 'items.0' }]);
     const user = userEvent.setup();
     await renderPage();
     await pickOption(user, byId('paymentMethodId'), 'Payment 1');
     await pickOption(user, byId('deliveryMethodId'), 'Delivery 1');
     await addLine(user, 'Alpha widget');
-    await addLine(user, 'Bravo widget');
-    for (const [name, line] of [['Hall A', 'Alpha widget'], ['Hall B', 'Bravo widget']] as const) {
+    for (const name of ['Hall A', 'Hall B']) {
       await user.click(screen.getByRole('button', { name: orders('lineGroups.addGroup') }));
-      const names = screen.getAllByRole('textbox', { name: orders('lineGroups.groupName') });
-      await user.type(names.at(-1)!, name);
-      await user.click(screen.getByRole('button', { name: orders('lineGroups.moveToGroup').replace('{name}', line) }));
-      await user.click(await screen.findByRole('menuitem', { name }));
+      await user.type(screen.getAllByRole('textbox', { name: orders('lineGroups.groupName') }).at(-1)!, name);
     }
-    await user.click(screen.getByRole('button', { name: orders('lineGroups.moveUp').replace('{name}', 'Hall B') }));
+    await user.click(screen.getByRole('button', { name: orders('lineGroups.moveToGroup').replace('{name}', 'Alpha widget') }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Hall B' }));
+    await addToGroup(user, 'Hall A', 'Bravo widget', orders('lineGroups.addProduct'));
     await waitFor(() => expect(submitButton()).toBeEnabled());
 
     await user.click(submitButton());

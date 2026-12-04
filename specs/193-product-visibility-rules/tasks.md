@@ -1137,11 +1137,11 @@ author's.
   no line still shows as the error). The order preview message sits in an always-mounted
   `role="status"` wrapper (inner Alert `live="off"`). Note rows top-aligned; focused fields get
   `scroll-mb-32` (WCAG 2.4.11); Modify's `save` returns early while `refusedOnForm` (guards the
-  leave dialog's `saveRef`). Index-shift cases added for grouped order on both create screens; the
-  mutation "create `sentKeys` from `items`" is equivalent on the create path today (the line-group
-  editor keeps the array in display order and Create needs every quantity valid), the preview-path
-  mutation is killed by the invalid-quantity case. `admin/test/kit/kit-refused-line-keys.test.ts`
-  installed from QA.
+  leave dialog's `saveRef`). Index-shift cases on both create screens: a line added through a group's
+  own *Add product* is held after a line the create sends later, so `items.0` is not the first line
+  held; each case fails under the mutation "create `sentKeys` from the unfiltered lines" (verified,
+  then restored). The preview-path mutation is killed by the invalid-quantity case.
+  `admin/test/kit/kit-refused-line-keys.test.ts` installed from QA.
 - [x] T087b Documentation and release for 9a.
   - The PVR module page (en + pl) gains the line refusal code and the order / quote line row of the
     timing table. *(Amended 2026-12-03)* The *Not in this release* rewrite and the 9a-1 upgrade-note
