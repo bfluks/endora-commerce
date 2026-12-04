@@ -1299,12 +1299,12 @@ author's.
 
 ### Part 9a-3b — screens and overview (checkpoint 3d-2; after T126)
 
-- [ ] T128 [P] **`useAuth` exposes the restriction, failing test first**
+- [x] T128 [P] **`useAuth` exposes the restriction, failing test first**
   (`admin/test/kit/admin-auth-product-visibility.test.tsx`, new; the `/me` stubbing as in
   `admin/test/kit/admin-preferences-carry-over.test.tsx`): `productVisibilityRestricted` is `true` when `/admin/me` carries
   the field and `false` when it is absent; `refresh()` updates it. Then
   `packages/admin-kit/src/lib/auth.tsx` (`AuthContextValue`, `:128`; the `/me` read, `:235`).
-- [ ] T129 [P] **Failing component tests** (FR-102, US5-11, the stale-screen fallback).
+- [x] T129 [P] **Failing component tests** (FR-102, US5-11, the stale-screen fallback).
   - `admin/test/modules/api_keys/ApiKeysPage.product-visibility.test.tsx` (new):
     - restricted: "Create API key" has `aria-disabled="true"`, stays in the tab order, does not
       navigate when activated, and its `aria-describedby` text is exactly FR-100's API-key sentence
@@ -1319,12 +1319,19 @@ author's.
     shapes for "Log in as customer" (`detail.action.impersonate`) with the impersonation sentence;
     the other actions of the page are unchanged.
   - The organisation screens: no case — no such action exists (R-25); the designer confirms at 3d-2.
-- [ ] T130 Implement T129 in `ApiKeysPage.tsx`, `ApiKeyCreatePage.tsx` (`api_keys/src/admin/pages/`) and
+- [x] T130 Implement T129 in `ApiKeysPage.tsx`, `ApiKeyCreatePage.tsx` (`api_keys/src/admin/pages/`) and
   `CustomerDetail.tsx` (`customers/src/admin/pages/`): the reason text from `useTranslation('core')`
   (`errors.FORBIDDEN.product_visibility_restricted_*`), the disabled-with-reason pattern the designer
   sets (plan.md § *Admin UI*; precedents `ui/help-tip.tsx`, `SaveSessionActions.tsx`).
   *Acceptance*: T128, T129 pass.
-- [ ] T131 **Overview warnings, failing tests first** (FR-103, FR-086, US5-12).
+  *Build note (block 9a-3b)*: the reason is **visible text** linked by `aria-describedby`, not a hover
+  tooltip (R-25 decision 6, the designer's call): beside *New API key*, above the create form, and as
+  the second line of the *Impersonate* entry. The kit has no tooltip primitive and `HelpTip` rejects
+  hover-only text (WCAG 1.4.13, touch). Radix skips a `disabled` menu item on the arrow keys, so the
+  kit's `RowActionMenuItem` gained `disabledReason` (focusable, `aria-disabled`, no action, menu stays
+  open). The empty key list offers no create while restricted (one reason per screen). The stale-screen
+  fallback needed no code: both screens already showed the refusal's `message`; the cases are pins.
+- [x] T131 **Overview warnings, failing tests first** (FR-103, FR-086, US5-12).
   - `BT/integration/product_visibility_rules/configuration.test.ts` (extend): a mapped role and a
     fail-closed role holding `integrations:manage` / `customers:impersonate` carry
     `integrations_manage` / `customers_impersonate` in `roles[].warnings` (both when both); an
@@ -1340,6 +1347,9 @@ author's.
     `PVR/admin/components/RolesSection.tsx:200`, and `roleWarning.integrations_manage` /
     `roleWarning.customers_impersonate` in `PVR/i18n/{en,pl}.json` (the role's users cannot create API
     keys / log in as a customer while restricted; no category named).
+  *Build note (block 9a-3b)*: warnings are emitted in one fixed order (`audit_logs_read`,
+  `integrations_manage`, `customers_impersonate`). The copy names the permission by its capability, as
+  the audit warning does, without the catalogue label's "+ webhooks"; the role is named by its row.
 
 **Verification (9a-3b)**:
 - `pnpm --filter admin exec vitest run test/modules/api_keys test/modules/customers/CustomerDetail.product-visibility.test.tsx test/modules/customers/CustomerDetail.impersonation.test.tsx test/modules/product_visibility_rules test/kit/admin-auth-product-visibility.test.tsx`
