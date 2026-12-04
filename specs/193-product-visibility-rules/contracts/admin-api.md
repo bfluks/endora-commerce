@@ -77,7 +77,8 @@ mapped or fail-closed role holding `audit_log:read` (FR-086).
 
 ## 3. Phases 9a, 9b (gate on spec 192 met; re-designed 2026-12-02, research R-23, R-24)
 
-**Refusal** (FR-037, FR-039, FR-041): `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`,
+**Refusal** (FR-037, FR-039, FR-041; and, since 2026-12-04, FR-104: the admin quick-order build
+`POST /api/v1/admin/quick-order/build`, both targets, block 9c): `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`,
 `details = [{ "path": "items.<i>" }, …]`, one entry per offending line in request order, nothing
 else in `details` (no category, price, flag, product name — TM-15); nothing is saved. Raised only for
 a `restricted` or `no_category` caller while `product_visibility_rules` is on. The system scope is
@@ -97,8 +98,10 @@ unchanged (FR-096).
 | `POST /api/v1/admin/quote-requests` (and `quoteRequestCommandPort.create`) | `body.items` | all (every line of a create is new) |
 | `PATCH /api/v1/admin/quote-requests/:id` (and `quoteRequestCommandPort.update`) | `body.items` | lines `pairLines` leaves unpaired, and paired lines whose variant changes (Q2, Q4); a paired line with an unchanged variant is never checked — quantity, price, removal stay free (FR-042) |
 | `POST /api/v1/admin/quote-requests/:id/share` | — | none: a share re-checks nothing (Q1) |
+| `POST /api/v1/admin/quick-order/build` (FR-104; targets `cart` and `quote_request`) | `body.items` | all. A line naming a missing product or variant is refused like a hidden one (FR-104 clarification); nothing is added to the basket and no quote is created |
+| `POST /api/v1/admin/quick-order/import` (FR-104) | — | not refused: narrowed. A hidden product's or variant's SKU is a `rejected` row `product_not_found`, as an unknown SKU. Through the existing `adminProductVisibilityPort.filterVisible` (`packages/contracts/src/product-visibility.ts:150`), so there is no contract change |
 
-The buyer's routes (storefront reorder, clone-to-quote, quote create / edit) are unchanged.
+The buyer's routes (storefront reorder, clone-to-quote, quote create / edit, quick-order import and build) are unchanged (FR-097, US5-18).
 
 **Marker** (FR-043, additive, restricted callers only, absent otherwise — SC-003):
 - `GET /api/v1/admin/catalog/products` rows and `GET /api/v1/admin/catalog/products/:id` gain

@@ -464,7 +464,7 @@ at `order-reorder-service.ts:127`. T091 composes the stored-channel-status reade
 **Not changed, noted for the product owner**: the operator quote create still warns
 `PRODUCT_UNAVAILABLE_IN_SCOPE` for a rule-excluded line (`rfq-admin-service.ts:926-942`,
 `onBehalfWarnings`). The warning is advisory and FR-091's list does not include operator quote
-create, so 9b leaves it. Owner item 7 below.
+create, so 9b leaves it. Answered by the owner as **D20** (item 7): left as it is.
 
 **Owner answers for 9b — all resolved 2026-12-02** (research R-24; spec.md *Session 2026-12-02*):
 - **9b-C1** — resolved: the window and the audience still apply to a rule-excluded line; only the
@@ -492,7 +492,7 @@ The tasks were written to these answers, so no task changes.
 | **9a-2 Marker and refusal on screens** | T085, T085a, T085b, T086, T087, T087a, T087b | checkpoint 3b: + designer | UI plus two additive read fields; depends on 9a-1's port shell |
 | **9a-3 Restricted-role refusals** (FR-095 – FR-103, 2026-12-03) | T118 – T134 | checkpoints 3d-1 (backend), 3d-2 (+ designer), then acceptance | closes the two ways around 9a-1's checks; after 9a-1 (met). **May run in parallel with 9a-2** as its own stream in a separate checkout: its code files are disjoint from 9a-2's (§ *Parallel builders*); the shared files are the generated artefacts and the release / docs files, serialised as stated there |
 | **9b Sales-team allowance** (9b-C1 – C3 answered 2026-12-02) | T089, T090, T091, T091a, T092, T093, T093c, T093a, T093b | checkpoint 3c: independent security (no buyer path admits; quote origin vouched) and QA review, on a model other than the author's | touches `orders/backend/routes.ts` and the services 9a-1 edits, so it is **not** a parallel stream to 9a-1. It may run beside 9a-2, which owns no file of 9b, only in a separate checkout and after 9a-1 has merged into the branch |
-| **9c Admin quick order on behalf** (R-26; **gated on owner item 6, then the spec amendment and a clean analyze**) | T135 – T138a | checkpoint 3e: independent security, QA and code review on a model other than the author's, plus `endora-commerce-designer` for T138a | `quick_order` only (plus its manifest and docs). Disjoint from 9b's files, so it may run as its own stream in a separate checkout once the owner answers; the generated artefacts and release / docs files are serialised as in § *Parallel builders* |
+| **9c Admin quick order on behalf** (R-26; owner D19, FR-104; **gate met**, `analysis.md` round 7) | T135 – T138a | checkpoint 3e: independent security, QA and code review on a model other than the author's, plus `endora-commerce-designer` for T138a | `quick_order` only (plus its manifest and docs). Disjoint from 9b's files, so it may run as its own stream in a separate checkout; the generated artefacts and release / docs files are serialised as in § *Parallel builders* |
 
 ## Block 9a-3 — design (2026-12-03; research R-25; FR-095 – FR-103, US5, SC-010)
 
@@ -611,7 +611,7 @@ confirms the scope of FR-037 / FR-039 / FR-041 / FR-096. Each had a recommended 
    `quote_request`). The import recognises a hidden product's SKU and returns its ids. These are the
    counterparts of admin reorder (FR-039) and operator quote create (FR-041), which are checked, and
    of the products import TM-9 refuses. Options:
-   - **A (recommended)**: in this spec, as block 9c (tasks T135 – T138a, gated on this answer).
+   - **A (recommended)**: in this spec, as block 9c (tasks T135 – T138a). Chosen as D19; gate met (`analysis.md` round 7).
      - **Build**: every line checked against the administrator's category before the target module
        is asked, for both targets. The answer is `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with
        `items.<i>`, and nothing is written.

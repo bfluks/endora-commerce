@@ -1639,8 +1639,9 @@ D8 was accepted without this figure.
 (`orders/backend/services/order-command-port.ts:169`). The deprecated `orderPlacementPort` now
 delegates to it (`orders/backend/index.ts:982-997`). The merge also brought the products-import dry
 run that holds field rules (`specs/193-admin-form-extensions/` D-300.95; that spec number collides
-with this one). Before block 9b is built, four questions were raised. Decisions 1 and 2 are
-**recommendations awaiting the owner** (plan.md § *Open for the product owner*, items 5 and 6).
+with this one). Before block 9b is built, four questions were raised. The owner answered decisions 1 and 2 with
+the recommended answers on 2026-12-04: **D18** and **D19** (spec.md; plan.md § *Open for the
+product owner*, items 5 and 6; `analysis.md` round 7).
 
 **Who writes the lines an order or a quote is made of** (measured at `f584b49da2`; every caller of
 `addItems`, `replaceItemsForCustomer` and `createForCustomer` outside tests):
@@ -1655,7 +1656,7 @@ with this one). Before block 9b is built, four questions were raised. Decisions 
 | `rfq-service.ts:1353` (`seedBasketFromApproved`) | buyer convert-to-order, admin `prepare-customer-basket` | either | none: the lines are the approved quote's, checked when added (FR-041); an existing line stays (FR-042) |
 | `quick-order-build-service.ts:182` (`cart`), `:236` (`quote_request`) | `POST /api/v1/admin/quick-order/build` | **administrator** | **none** (decision 2) |
 
-### Decision 1 — `orderCommandPort.place` (recommendation A; owner item 5; threat model TM-20)
+### Decision 1 — `orderCommandPort.place` (answer A, owner D18; item 5; threat model TM-20)
 
 **Measured**:
 - The port places the customer's active basket, or the working basket `workingBasketId` names.
@@ -1674,11 +1675,11 @@ with this one). Before block 9b is built, four questions were raised. Decisions 
   FR-037 check. The API intake calls it at `order-api-intake-service.ts:388`.
 - Before the merge, `orderPlacementPort.placeOrder` had the same gap. The merge did not open it.
 
-**Decision (recommended)**: no change to the port in this spec.
+**Decision (D18)**: no change to the port in this spec.
 - Record it as an accepted residual: TM-20, and the FR-088 documentation, which lists the port
   among the callers that are judged by who acts.
-- Raise a follow-up issue for FR-095-style caller rules on `orderCommandPort.place` and
-  `cartWritePort`.
+- The follow-up, FR-095-style caller rules on `orderCommandPort.place` and `cartWritePort`, is the
+  open item in tasks.md § *Open items outside this spec*.
 
 **Rationale**:
 1. No shipped route reaches the port as an administrator. Reaching it would take an overlay route.
@@ -1718,7 +1719,7 @@ with this one). Before block 9b is built, four questions were raised. Decisions 
   contract for work an administrator queued (`withSystemScopeActingFor`, origin `integration`),
   which the platform supports. That is a decision beyond product visibility.
 
-### Decision 2 — admin quick order on behalf (recommendation A; owner item 6; threat model TM-21)
+### Decision 2 — admin quick order on behalf (answer A, owner D19, FR-104; item 6; threat model TM-21)
 
 **Measured**:
 - **Routes**: `POST /api/v1/admin/quick-order/import` (`quick_order/backend/routes.admin.ts:80-93`)
@@ -1741,8 +1742,8 @@ with this one). Before block 9b is built, four questions were raised. Decisions 
   (`backend/test/contract/catalog/visibility-route-inventory.test.ts:43`). The right home for these
   routes is the TM-9 surfaces table and FR-088's documentation, not that test.
 
-**Decision (recommended)**: in this spec, block 9c (tasks T135 – T138), built only after the owner
-answers.
+**Decision (D19, FR-104, US5-14 – US5-18)**: in this spec, block 9c (tasks T135 – T138a). Its gate
+is met (`analysis.md` round 7).
 - **Build**: before the target module is asked, every line is checked with `assertLinesInCategory`
   for the administrator, for both targets: `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, `items.<i>`,
   nothing written. The operator is passed as a required, named `AdminLineCheckOperator` (security

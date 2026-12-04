@@ -1637,8 +1637,15 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
   - **Quote origin is verified**: a cart line whose claimed quote does not vouch at placement
     (issue #167) gets no allowance. That covers a basket whose `sourceQuoteRequestId` names a
     quote of another organisation, an already-ordered quote, or lines that do not match the quote.
-  - **No other placement entry admits**: the same rule-excluded product in a one-click working
-    basket (`orderCommandPort.place`) and in an API-intake order is refused as today.
+  - **No placement entry admits a line that is not bound to a vouched quote**: the same
+    rule-excluded product in a one-click working basket (`orderCommandPort.place`) and in an
+    API-intake order is refused as today.
+  - **Fails today — the port places a vouched quote-bound basket** (B1, analyze round 7; FR-090,
+    D18): the buyer's converted cart, placed through `orderCommandPort.place` under the buyer's own
+    context, **keeps** the rule-excluded line when the quote vouches, and **refuses** it (today's
+    out-of-channel answer) when the claimed quote does not vouch. Placement admits by the vouched
+    quote whichever entry places (ports.md §6). This case is in this file, not in
+    `BT/integration/orders/order-command-port.place.test.ts`, which has no quote-bound case.
   - **Cart view**: the admitted line reads available and carries no product link (no slug, no
     effective URL key), because the product URL still answers 404 (FR-051).
   - **N1 (owner)**: the setup stores a channel status for the governed non-member product.
@@ -1654,7 +1661,8 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
     channel language, with FR-093 pending cells, is kept through conversion, checkout and placement.
   - **Regression**: `BT/integration/carts/cart-read-equals-placement.test.ts` and
     `BT/contract/carts/cart-conversions.contract.test.ts` stay green.
-  - *Acceptance*: FR-090, US4-10, US4-12, US4-13, N1, H2 A, FR-051, FR-073, 9b-C1, 9b-C3.
+  - *Acceptance*: FR-090, US4-10, US4-12, US4-13, N1, H2 A, FR-051, FR-073, 9b-C1, 9b-C3, D18
+    (the port case), D21 (the cart view: available, judged on its minimums, no product link).
 - [ ] T090 [P] **Failing integration test** `BT/integration/orders/admin-order-rule-excluded.test.ts`.
   - **Accepted** (Q3): admin order create (working basket and placement), preview and clone-to-quote
     accept a rule-excluded product.
@@ -1695,8 +1703,9 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
       membership clause, so it needs no change;
     - changeset.
   - *Acceptance*: ports.md §6; FR-090 / FR-091 "absent for any other reason" kept refused.
-- [ ] T092 `carts`. **Before building**: the product owner confirms plan.md § *Open for the product
-  owner* item 8 (an admitted line in the cart view has no product link).
+- [ ] T092 `carts`. *Precondition met*: the owner confirmed plan.md item 8 as **D21** (2026-12-04):
+  an admitted line in the cart view reads available, is judged on its minimums and has no product
+  link.
   - **`addItems`** (`CON/carts.ts:1195`, `cart-service.ts:607`) gains the option
     `admitRuleExcluded`. It reaches the **one** availability read inside the batch, `#resolveLine`
     (`:1013`, `filterAvailable` at `:1057`). The batch minimums (`#judgeBatch`, `:806`) re-use the
@@ -1748,8 +1757,9 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
 
     New unit test `orders/backend/services/order-command-port.admit-rule-excluded.test.ts` (with a
     stub `orders()`): `place` hands `placeOrder` no `admitRuleExcluded`, whatever the options and
-    the ambient actor. Placing a quote-bound basket through the port is the regression case in
-    `BT/integration/orders/order-command-port.place.test.ts`, and it stays green.
+    the ambient actor. A quote-bound basket placed through the port is T089's failing-first case
+    (kept when the quote vouches, refused when not). The existing cases of
+    `BT/integration/orders/order-command-port.place.test.ts` stay green.
   - **Admin preview** (route `orders/backend/routes.ts:879`): the non-members of
     `filterEntityIdsInChannel` (`:1003`) are re-asked with the flag (`filterAvailable` with the flag)
     and treated as members, beside today's `filterAvailable` (`:1015`) and `inChannel` (`:1021`).
@@ -1785,9 +1795,16 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
   - PVR page, import section (research R-26 decision 3): a products import's *Check file* step does
     not report that a real run will take a reactivated product off a governed channel until the rule
     re-admits it (FR-092). This is a side effect, not a refusal: the rule refuses no import row.
-  - FR-088 table: name `orderCommandPort.place` among the callers that are judged by who acts
-    (customer as the buyer, an impersonating administrator as the customer, system and API key with
-    the system scope). Owner item 5 decides the row for an administrator without an impersonation.
+  - FR-088 table, the **D18 row**: `orderCommandPort.place` is judged by who acts and its caller is
+    the gate:
+    - a customer acts as the buyer;
+    - an impersonating administrator acts as the customer;
+    - system and API key act with the system scope;
+    - an administrator without an impersonation is **not checked**. This is accepted, because no
+      shipped admin route places through the port and every administrator entry that chooses a
+      basket's lines is checked.
+
+    The caller-rules follow-up is the open item in § *Open items outside this spec*.
   - The release note section in `0.114.0.md` (+ pl).
   - OpenAPI baseline if any schema moved.
   - Changesets.
@@ -1822,20 +1839,16 @@ Independent QA and code review in parallel, on a model other than the author's.
 
 ---
 
-## Phase 9c — admin quick order on behalf (FR-037, FR-039, FR-041, FR-087, FR-088; research R-26 decision 2; threat model TM-21)
+## Phase 9c — admin quick order on behalf (FR-104, FR-037, FR-039, FR-041, FR-088, FR-101; US5-14 – US5-18; owner D19; research R-26 decision 2; threat model TM-21)
 
-**Gated — do not build until all three of these hold**:
-1. the owner answers plan.md § *Open for the product owner* item 6;
-2. `endora-commerce-product-owner` amends spec.md: FR-037 / FR-039 / FR-041 name this entry,
-   FR-088 its rows, and FR-101 the upgrade-note line;
-3. `speckit.analyze` is clean on the amended spec, plan and these tasks.
+**Gate met (2026-12-04)**:
+1. the owner answered item 6 with A (**D19**);
+2. the product owner added FR-104 and US5-14 – US5-18, and FR-037 / FR-039 / FR-041 / FR-088 /
+   FR-101 now point to this entry;
+3. `analysis.md` round 7 is clean for 9c.
 
-None of FR-037, FR-039, FR-041 or FR-087 names this surface today.
-The tasks below are written to the recommended answer, **A**: line-check the build and narrow the
-import. If the owner picks **B** (refuse both routes for a restricted administrator), T135 and T136
-are replaced by one refusal before the body is read. The answer is `403 FORBIDDEN`, with the
-FR-100 shape and a new token. T137 and T138 stay. If the owner picks **C** (accept the gap), only
-T138's documentation row is built.
+The tasks line-check the build and narrow the import (D19). The round-7 items C1, C2 and C4 are
+folded into T135 and T136 below.
 Measured at `f584b49da2`. Module `quick_order` only, plus its manifest, docs and changeset.
 Disjoint from 9b, so it may run as its own stream in a separate checkout. The generated artefacts
 and the release / docs files are serialised as in plan.md § *Parallel builders*.
@@ -1851,12 +1864,27 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
     basket is unchanged.
   - **Fails today**, target `quote_request` (`:236`): the same refusal, and no quote request or
     business id is created.
+  - **Fails today — fail-closed** (FR-023; C1): an administrator whose role is fail-closed
+    (`no_category`) is refused for **every** line, on both targets, with every line's
+    `items.<i>`, and nothing is written.
+  - **Fails today — a missing product** (FR-104 product-owner clarification; C2): a line naming a
+    product or variant that does not exist is refused like a hidden one for a restricted
+    administrator. The whole build answers `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with that line's
+    path, on both targets. It is indistinguishable from a hidden line.
+  - **Regression pin — the same line, unrestricted** (C2): an unrestricted administrator keeps
+    today's answer:
+    - target `cart`: the per-line report (`product_not_found` by index), with the other lines added;
+    - target `quote_request`: today's whole-request answer.
   - Unchanged:
     - every line visible: the build answers as today;
     - an unrestricted administrator, and the module absent or off: today's answers (FR-073);
+    - a rule-excluded line is judged as today (FR-104; 9b's flag is never set here);
     - the buyer's own build (`POST /api/v1/quick-order/build`), including one made by an
-      impersonating administrator, runs no category check (FR-097).
-  - *Acceptance*: FR-037 / FR-041 for this entry (owner item 6 A), FR-073, FR-097.
+      impersonating administrator, runs no category check (FR-097);
+    - **the buyer's own import** (C4), by the buyer and by an impersonating administrator: a SKU
+      the buyer may see is recognised as today. No category narrows it (US5-18).
+  - *Acceptance*: FR-104, US5-14 (basket), US5-15 (quote), US5-17, US5-18, FR-037 / FR-039 / FR-041
+    pointers, FR-023, FR-073, FR-097.
 - [ ] T135a `quick_order`: the build check.
   - A module-local shell `quick_order/backend/services/admin-product-visibility.ts` over
     `createDegradingAdminProductVisibility` with the presence probe, copied in shape from
@@ -1869,7 +1897,11 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
   - The check runs in `build` after the item-count bounds (`:136-146`) and **before** `buildCart` /
     `buildQuoteRequest`, so nothing is written. `items.<i>` is the request index.
   - Composition in `quick_order/backend/index.ts`.
-  - *Acceptance*: T135.
+  - The error-code ledger: add `quick_order` to the consumers named in the reason of
+    `PRODUCT_NOT_IN_VISIBILITY_CATEGORY` in
+    `backend/test/fixtures/error-code-routing/reference-ledgers.ts`. This is text only: the owner
+    module is unchanged (C6).
+  - *Acceptance*: T135; FR-104.
 - [ ] T136 [P] **Failing test first**, then `quick_order`: the import narrowing.
   - Test: extend `quick_order/backend/services/import-pipeline.test.ts` with a stub visibility, and
     add a case to T135's integration file. **Fails today**: a restricted administrator's paste of a
@@ -1881,8 +1913,11 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
     resolution and before merging and the minimums warning. The admin route
     (`routes.admin.ts:80-93`) supplies it for the request's administrator through T135a's shell
     (`filterVisible`). The buyer's import never supplies it.
+  - **Fails today — fail-closed** (FR-023; C1): an administrator whose role is fail-closed gets
+    **every** pasted row answered as an unknown SKU (`rejected`, `product_not_found`), with a
+    `recognizedCount` of 0.
   - Unrestricted administrator, module absent or off: unchanged.
-  - *Acceptance*: FR-088 row (owner item 6 A), FR-005, FR-073.
+  - *Acceptance*: FR-104, US5-16, US5-17, FR-088 row, FR-005, FR-023, FR-073.
 - [ ] T137 `quick_order` manifest: a `degrades-without` entry on `product_visibility_rules`
   (`adminProductVisibilityPort`), with `whenAbsent` "every administrator's quick-order build and
   import behave as before: nothing is narrowed or refused" and a reason citing FR-037 / FR-041.
@@ -1902,12 +1937,13 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
     refusal once and marks the line rows from `details[].path` `items.<i>`, as `OrderCreatePage.tsx`
     does (9a-2 pattern). The form stays usable.
   - An import row narrowed by T136 reads exactly as an unknown SKU's row: no new state.
-  - *Acceptance*: `ux-laws` (`.claude/skills/ux-laws/SKILL.md`); en + pl; designer review at
-    checkpoint 3e.
+  - *Acceptance*: FR-104, US5-14, US5-15 (the refusal on the screen); `ux-laws`
+    (`.claude/skills/ux-laws/SKILL.md`); en + pl; designer review at checkpoint 3e.
 
 **Verification (9c)**:
 - `pnpm --filter backend exec vitest run test/integration/quick_order/admin-quick-order-visibility.test.ts`
 - `pnpm --filter @endora-commerce/mod-quick-order exec vitest run src/backend/services/import-pipeline.test.ts src/backend/services/quick-order-build-service.test.ts`
+- `pnpm --filter admin exec vitest run test/modules/quick_order/QuickOrderOnBehalfPage.visibility-refusal.test.tsx`
 - `pnpm --filter backend run check:port-dependencies && pnpm --filter backend run check:port-catches`
 - `pnpm -r run typecheck`
 
@@ -1921,7 +1957,8 @@ An independent security review, on a model other than the author's, re-checks th
 - the scope read is never caught.
 
 Independent QA and code review run in parallel. `endora-commerce-designer` reviews T138a.
-`endora-commerce-product-owner` accepts owner item 6 as built.
+`endora-commerce-product-owner` accepts FR-104, US5-14 – US5-18 and D19 as built, and confirms the
+FR-104 product-owner clarification (a missing product is refused like a hidden one).
 
 ---
 
@@ -2263,8 +2300,8 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | FR-010 – FR-014 | T003, T017 |
 | FR-020 – FR-026 | T017, T032, T071, T075 |
 | FR-030 – FR-036, FR-038 | T036, T037, T042 – T044, T047, T050 (FR-031 aggregates: T037, T047; FR-033 bulk operations: T036, T042; FR-036 `no-store`: T037) |
-| FR-037, FR-039 | T080a, T080 (incl. clone-to-quote and US1-20), T081, T081a, T082, T087a |
-| FR-040 – FR-043 | T083 (incl. Q1, Q2, Q4 cases), T084, T085 (contract `noFixedPrice`, list, detail and quote line), T085a, T085b, T086 (picker / browser / quote screens, Q3 hide-once-priced, pl + en texts), T087, T087a |
+| FR-037, FR-039 | T080a, T080 (incl. clone-to-quote and US1-20), T081, T081a, T082, T087a; quick-order pointer (FR-104): T135, T135a |
+| FR-040 – FR-043 | FR-041 quick-order pointer (FR-104): T135 (quote target), T135a; T083 (incl. Q1, Q2, Q4 cases), T084, T085 (contract `noFixedPrice`, list, detail and quote line), T085a, T085b, T086 (picker / browser / quote screens, Q3 hide-once-priced, pl + en texts), T087, T087a |
 | FR-050 – FR-053, FR-056 – FR-058 | T055, T056 |
 | FR-054, FR-055, FR-059 | T060, T062, T064, T065, T067, T068 |
 | FR-060 – FR-062 | T017 (FR-060 next-request integration case), T026, T029, T030, T032, T035, T059 |
@@ -2272,14 +2309,15 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | FR-079 | T037 (admin reads), T055, T056, T068 (governed channel, stream B) |
 | FR-080 – FR-082 | T045, T046, T048 (assistant-tools test, 5b), T051 (SC-009 sweep), T065 (sales_channels details) |
 | FR-083 – FR-085 | T051 – T054 |
-| FR-086 – FR-088 | T017, T021 (FR-086 audit warning), T094 (docs); 2026-12-03 additions: T131 (FR-086 + FR-103 warnings), T132 (FR-088 hidden + archived `409` oracle, system-scope callers, buyer-side impersonation, refusals, D8 window, disabled actions and warnings) |
+| FR-086 – FR-088 | T017, T021 (FR-086 audit warning), T094 (docs); 2026-12-03 additions: T131 (FR-086 + FR-103 warnings), T132 (FR-088 hidden + archived `409` oracle, system-scope callers, buyer-side impersonation, refusals, D8 window, disabled actions and warnings); 2026-12-04 additions: T093b (the D18 row for `orderCommandPort.place`), T138 (quick-order import narrowed, build refused per line) |
 | FR-095 | T118, T119 (US5-7 incl. module off — P3; US5-8), T120 |
 | FR-096 | T119 (US5-9 port half), T127 (external intake), T132 (docs) |
 | FR-097 | T127 (US5-10 buyer reorder / clone under impersonation), T132 (docs) |
 | FR-098 | T122 (unit + integration: US5-1, US5-2, P2, list / revoke unchanged), T123 |
 | FR-099 | T124 (both routes, P2 incl. non-UUID / unknown / deleted, admin session untouched), T125 |
 | FR-100 | T122, T124 (unrestricted kinds US5-4, module off / absent US5-5, next-request timing, en / pl texts, no category), T122 US5-6 (D7), T124 US5-13 (D8), `backend/test/integration/auth/session-destroy-all-for-admin.test.ts` (D8 early-end paths) |
-| FR-101 | T133 (upgrade note D1 + P4), T134 (changesets minor), T132 (module pages) |
+| FR-101 | T133 (upgrade note D1 + P4), T134 (changesets minor), T132 (module pages); T138 (quick-order upgrade-note line, `quick_order` module page, changeset) |
+| FR-104 | T135 (US5-14, US5-15, US5-17, US5-18; fail-closed; missing product), T135a, T136 (US5-16, US5-17; fail-closed), T137, T138, T138a |
 | FR-102 | T126 (`/admin/me`), T128, T129 (disabled + hint en / pl, keyboard, screen reader, enabled when off, stale-screen fallback), T130 |
 | FR-103 | T131 |
 | US5-1 – US5-13 | US5-1, 2, 4, 5, 6: T122 · US5-3, 13: T124 (US5-13 also `backend/test/integration/auth/session-destroy-all-for-admin.test.ts`) · US5-7, 8: T119 · US5-9: T119, T127 · US5-10: T127 · US5-11: T129 · US5-12: T131 |

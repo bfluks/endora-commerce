@@ -89,7 +89,7 @@ translated pl + en.
 | `WEBSITE_RULE_PREVIEW_LIMIT` | 409 | product_visibility_rules | per-admin concurrent preview cap or preview snapshot size cap reached (TM-11) |
 | `WEBSITE_RULE_PREVIEW_STALE` | 409 | product_visibility_rules | expired preview, rule version moved, channel taken |
 | `CHANNEL_ALREADY_GOVERNED` | 409 | product_visibility_rules | second rule on a channel (FR-051) |
-| `PRODUCT_NOT_IN_VISIBILITY_CATEGORY` | 422 | product_visibility_rules (raised only by `adminProductVisibilityPort.assertLinesInCategory`, R-23) | an order or quote line (product or variant) outside a restricted caller's category: admin order create / preview / reorder / clone-to-quote, operator quote create and the new or variant-changed lines of a modify; `details = [{ path: 'items.<i>' }]` only (TM-15) |
+| `PRODUCT_NOT_IN_VISIBILITY_CATEGORY` | 422 | product_visibility_rules (raised only by `adminProductVisibilityPort.assertLinesInCategory`, R-23) | an order or quote line (product or variant) outside a restricted caller's category: admin order create / preview / reorder / clone-to-quote, operator quote create and the new or variant-changed lines of a modify, and the admin quick-order build, both targets (FR-104, block 9c); `details = [{ path: 'items.<i>' }]` only (TM-15) |
 
 **Block 9a-3 (no new code; R-25)** — two refusal tokens on the existing `FORBIDDEN`, declared in
 `_i18n`'s manifest (`FORBIDDEN.tokens`) with en + pl sentences in `_i18n/i18n/{en,pl}.json`:
