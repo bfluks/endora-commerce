@@ -1,6 +1,8 @@
 import type { ChannelMemberEntityType } from '@endora-commerce/contracts';
+import type { EntityManager } from '@mikro-orm/postgresql';
 import type { CachedChannel } from '../sales-channels/sales-channels-cache.js';
 import type {
+  MembershipBatchResult,
   MembershipMutationOptions,
   MembershipMutationResult,
 } from '../sales-channels/sales-channel-membership.service.js';
@@ -55,6 +57,12 @@ export interface SalesChannelResolutionPort {
  * The membership bridge tables (`sales_channel_<entity>`). Every module that
  * scopes its own rows to a channel goes through this rather than writing the
  * bridge table itself — the sanctioned bridge accessor of Constitution XII.
+ *
+ * A pair on a channel a membership governor governs is skipped
+ * by default (listed in `skippedGovernedChannelIds`), refused with `409
+ * CHANNEL_MEMBERSHIP_GOVERNED` when `onGoverned: 'refuse'`, and written only
+ * with the governing module's `governorToken`. A caller that never passes
+ * either option behaves as before on every ungoverned channel.
  */
 export interface SalesChannelMembershipPort {
   addToChannel(
@@ -71,6 +79,37 @@ export interface SalesChannelMembershipPort {
     options?: MembershipMutationOptions,
   ): Promise<MembershipMutationResult>;
 
+  /**
+   * `addToChannel` for many entities of one type on one channel, set-based; per entity the
+   * single call's outcome, audit row and event (spec 193 R-11). Additive: the single-entity
+   * methods are unchanged. Ids are compared case-insensitively: lower-cased and deduplicated,
+   * so `changedIds` holds each changed entity once, in lower case.
+   *
+   * **Atomicity contract** (both batch methods): the batch is all or nothing. With `options.em`
+   * in an open transaction it enlists there — bridge rows and audit rows commit or roll back with
+   * the caller's write, and the cache drops and events follow the enclosing EventBus scope.
+   * Without one it opens its own transaction: a failure part-way leaves no bridge row and no audit
+   * row, and the events are emitted only after that transaction committed.
+   */
+  addManyToChannel(
+    channelId: string,
+    entityType: ChannelMemberEntityType,
+    entityIds: readonly string[],
+    options?: MembershipMutationOptions,
+  ): Promise<MembershipBatchResult>;
+
+  /**
+   * `removeFromChannel` for many entities of one type on one channel, set-based; FR-008 decided
+   * for every entity before any row is deleted, so a refused batch writes nothing. Ids are
+   * normalised as in `addManyToChannel`, and the same atomicity contract holds.
+   */
+  removeManyFromChannel(
+    channelId: string,
+    entityType: ChannelMemberEntityType,
+    entityIds: readonly string[],
+    options?: MembershipMutationOptions,
+  ): Promise<MembershipBatchResult>;
+
   /** Bind an entity to the system-default channel when it belongs to none (FR-008). */
   bindToDefaultIfEmpty(
     entityType: ChannelMemberEntityType,
@@ -81,6 +120,8 @@ export interface SalesChannelMembershipPort {
   /**
    * Replace an entity's complete channel membership set atomically.
    * Complete-record integrations use this instead of composing add/remove.
+   * Answers `previousChannelIds`, the set it replaced, read on the manager it
+   * writes on.
    */
   replaceChannelsForEntity(
     entityType: ChannelMemberEntityType,
@@ -103,6 +144,18 @@ export interface SalesChannelMembershipPort {
   ): Promise<MembershipMutationResult>;
 
   /**
+   * Whether `channelId` is governed for `entityType` and by which
+   * rule (its label, user-authored text). `null` when not governed or the governing module is
+   * absent. A governor that throws propagates: the caller refuses its write. Asked on `em` when
+   * given, inside its transaction.
+   */
+  isGoverned(
+    entityType: ChannelMemberEntityType,
+    channelId: string,
+    options?: { em?: EntityManager },
+  ): Promise<{ ruleLabel: string } | null>;
+
+  /**
    * Give the target every channel the source belongs to, one audited add per
    * membership (issue #185). `catalog`'s product duplication is the caller.
    */
@@ -111,7 +164,7 @@ export interface SalesChannelMembershipPort {
     sourceEntityId: string,
     targetEntityId: string,
     options?: MembershipMutationOptions,
-  ): Promise<{ copied: number }>;
+  ): Promise<{ copied: number; skippedGovernedChannelIds?: string[] }>;
 
   /**
    * Narrow a known set of entity ids to those bound to `channelId`. The
@@ -167,3 +220,58 @@ export interface SalesChannelMembershipPort {
 
 /** The channel resolved for the current scoped execution, or `null` outside HTTP. */
 export type ResolvedChannel = CachedChannel;
+
+/**
+ * The outcome of the sales-channel access rule (`specs/154-sales-channel-access/`,
+ * `contracts/channel-access-rule.md` §2).
+ */
+export type SalesChannelAccessDecision =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly code: 'SALES_CHANNEL_SIGN_IN_REQUIRED' | 'SALES_CHANNEL_NOT_PERMITTED';
+    };
+
+/**
+ * Who the rule is asked about. Administrators and API keys are not evaluated
+ * (owner decision D5), so they have no member here. An impersonated customer is
+ * a customer: impersonation reproduces the customer's view.
+ */
+export type SalesChannelAccessActor =
+  | { readonly kind: 'anonymous' }
+  | {
+      readonly kind: 'customer';
+      /** Session-derived, never client-supplied. `''` when the account has none. */
+      readonly organizationId: string;
+      readonly impersonatorAdminUserId?: string | null;
+    };
+
+/**
+ * Kernel port — the sales-channel access rule (feature 154). Registered by both
+ * composition roots as `salesChannelAccessPort`, ungated, like
+ * `salesChannelMembershipPort`; a consumer resolves it lazily and types on this.
+ *
+ * The rule itself runs in the channel resolver for every non-administrative
+ * request. This port is for the paths that must decide it **before** a request
+ * exists for the session in question — a sign-in, a second factor, a federated
+ * callback — and for the storefront's access read, which reports the decision
+ * instead of refusing.
+ */
+export interface SalesChannelAccessPort {
+  /** The channel ids an Organization may use (cached). An empty set when it has none. */
+  permittedChannelIds(organizationId: string): Promise<ReadonlySet<string>>;
+  /**
+   * The rule: an anonymous request only on a channel open to anonymous visitors;
+   * a customer only on a channel assigned to its Organization.
+   */
+  decide(
+    actor: SalesChannelAccessActor,
+    channel: Pick<CachedChannel, 'id' | 'code' | 'anonymousAccess'>,
+  ): Promise<SalesChannelAccessDecision>;
+  /**
+   * {@link decide} for a customer, throwing the 403 `SALES_CHANNEL_NOT_PERMITTED`
+   * refusal (with `details.channelCode`) — for sign-in paths, which must refuse
+   * before a session is created.
+   */
+  assertCustomerMayUse(organizationId: string | null, channelId: string): Promise<void>;
+}

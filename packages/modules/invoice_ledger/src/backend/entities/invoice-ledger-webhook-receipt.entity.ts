@@ -1,4 +1,5 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property, Unique } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property, Unique } from '@mikro-orm/decorators/legacy';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
@@ -22,6 +23,7 @@ export class InvoiceLedgerWebhookReceipt {
   @Property({ type: 'varchar', length: 128, fieldName: 'event_id' })
   eventId!: string;
 
+  // merge-participation: no-host-reference — `eventId` identifies the provider's webhook event, not a record
   @Property({ type: 'varchar', length: 64, fieldName: 'event_type' })
   eventType!: string;
 

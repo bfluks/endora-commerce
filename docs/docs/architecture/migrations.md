@@ -1,5 +1,5 @@
 ---
-title: Database Migrations (Naming, Registry & Ordering)
+title: Database migrations (naming, registry & ordering)
 ---
 
 # Database Migrations
@@ -112,6 +112,8 @@ cross-cutting migrations under `packages/platform/src/migrations/`. Both command
 repository's layout. If you are writing a module that ships as an installed npm package,
 neither is available to you: skip to
 [How to create a migration in an extension package](#how-to-create-a-migration-in-an-extension-package).
+A per-deployment overlay module has a section of its own:
+[How to create a migration in an overlay module](#how-to-create-a-migration-in-an-overlay-module).
 
 ```bash
 pnpm --filter backend run migration:new -- --module orders --name placement_intents
@@ -152,9 +154,10 @@ pnpm --filter backend run composer:generate
 The generator walks the platform's `packages/platform/src/migrations/` and every module's own `migrations/`
 directory, located the same way the scaffolder locates it, derives each class name from its filename, and refuses — rather than skips — a file it
 cannot place: an unrecognized `.ts` in a migrations directory, a class the file does
-not export, two files deriving the same name, or a migration under
-`src/apps/<deployment>/` (overlay modules cannot ship migrations, so registering one
-would be a new capability rather than a side effect of generating the list).
+not export, or two files deriving the same name. A migration under
+`src/apps/<deployment>/` is **validated and never registered**: an overlay module's
+migrations are read at runtime (see
+[How to create a migration in an overlay module](#how-to-create-a-migration-in-an-overlay-module)).
 
 **An unregistered migration does not run.** The registry is a static-import list, not
 a glob (glob discovery needs runtime dynamic `import()` of `.ts`, which Node's ESM
@@ -167,8 +170,11 @@ declared `moduleId` that disagrees with the owning directory, a filename segment
 disagrees with the module id, an unrecognized `.ts` file in a `migrations/` directory,
 and any leftover `NNN_`-numbered file.
 
-`mikro-orm migration:create` / `migration:generate` are **not** sanctioned: they write
-into a single configured path and cannot know the owning module.
+The MikroORM CLI (`@mikro-orm/cli`) is **not** installed, and the `mikro-orm` block it read
+from `backend/package.json` is gone (issue #1865). Its `migration:create` / `migration:generate`
+wrote into a single configured path and could not know the owning module, so create a migration
+with `pnpm --filter backend run migration:new` and apply, list or revert migrations with
+`migration:up`, `migration:pending` and `migration:down`.
 
 :::note Helper files
 A non-migration `.ts` helper may live inside a `migrations/` directory, but it must be
@@ -190,9 +196,9 @@ it. The host discovers a package's migrations at runtime instead, through the pa
 `./migrations` export.
 
 **There is no scaffolder for this, and one is not required.** A correct package migration is
-written by hand and the whole shape fits on this page. (`endora new migration` is planned as a
-subcommand of the `@endora-commerce/cli` binary; when it ships it will emit exactly what
-follows, and this section will point at it.)
+written by hand and the whole shape fits on this page. (`endora new migration` writes the
+migrations of an instance's own overlay modules, and refuses a package's id: an installed
+package's migrations are its author's, shipped in its `./migrations` export.)
 
 The worked example lives in this repository:
 **`backend/acceptance/fixture-package/`** — a synthetic third-party module package, built and
@@ -303,9 +309,15 @@ migration, by your module's install hook, or through the owning module's port at
 the platform itself owns need no declaration — the platform is always present and cannot
 appear in a `dependencies` array.
 
+**One exception, and it is column-granular:** a module that declares extension columns on an
+extensible host (see *Declaring columns on a core table* below) owns those `x_<moduleId>_*`
+columns, so its own migration may back-fill them — `update "<host>" set "x_<moduleId>_…" = …`,
+every column it sets being its own. Setting any other column of the host is still a write to a
+table another module owns.
+
 In this repository both rules are enforced by `pnpm --filter backend run check:module-boundary`,
-beside the foreign-key validator described below. As with the `./migrations` array, nothing in
-the host reads an installed package's migration SQL, so in a package they are yours to keep.
+beside the foreign-key validator described below. **For an installed package the host enforces
+the write rule itself, at `migrate`**: see *The foreign-schema guard* below.
 
 There is no other lever. Moving your timestamp cannot do it (see below), and there is no
 per-migration ordering edge.
@@ -382,16 +394,162 @@ answered, treat a naming mistake as an outage in someone else's shop.
 
 ### What a package may and may not ship
 
-A package may ship entities and migrations. A **per-deployment overlay module** under
-`backend/src/apps/` may not (the generator refuses both) — its remedy is always available and
-costs nothing but a directory: own the table from a core module and read it through that
-module's port. A third-party author has no core module, which is why the answer differs. See
-`docs/docs/architecture/overlay-pattern.md`.
+A package may ship entities and migrations, and so may a **per-deployment overlay module** —
+see [How to create a migration in an overlay module](#how-to-create-a-migration-in-an-overlay-module).
+Neither may change another module's schema: that is what the foreign-schema guard below refuses.
 
+### Declaring columns on a core table
+
+A package that needs a few fields **on** a core row rather than beside it declares them; it
+never writes the `alter table` itself. The declaration is code, exported from the package's
+`./backend` subpath as `schemaExtensions`:
+
+```ts
+export const acmeOrganizationColumns = defineColumnExtension({
+  host: 'organizations',
+  module: 'acme_erp',
+  columns: { erpCode: { type: 'varchar', length: 64, nullable: true, index: 'unique' } },
+});
+export const schemaExtensions = [acmeOrganizationColumns];
+```
+
+From that the platform derives **one generated migration step per declaring module**:
+
+- **Its name** is `Migration10000101T000000<ModulePrefix>SchemaExtensions<hash12>`, where
+  `hash12` digests the normalised declarations. The step is pending exactly when the
+  declarations changed, and the reserved stamp is refused on any migration a package writes.
+- **It runs at the head of the declaring module's block** — after every module it depends on,
+  the host included, and before the module's own migrations, so they can back-fill the new
+  columns on a fresh database.
+- **It reconciles, additively.** It adds missing columns and indexes, re-attaches an orphaned
+  element whose spec is unchanged, marks an element that is no longer declared `orphaned`, and
+  refuses any non-additive change (type, nullability, default). Every element is recorded in
+  the platform's `schema_extensions` ledger.
+- **It is verified.** `migrate up`, `migrate fresh` and lifecycle `install` run inside one
+  transaction and check every declared column and index before commit, so a run that loses one
+  rolls back; boot runs the same check read-only and refuses to start on drift, naming the
+  module, the column, the table and the last executed migration of the table's owner.
+- **Its `down()` drops nothing.** `module:uninstall --hard` of the declaring module marks its
+  elements `orphaned` and keeps the columns and their values;
+  `module:schema-extensions drop <moduleId> --confirm` drops orphaned elements as an audited
+  Command. Uninstalling the host while the declaring module is installed is refused
+  (`dependents-block`).
+
+The rules, the column types and the worked example are on
+[Declared extension columns](./schema-extensions.md). Core keeps its side of the promise in CI:
+an integration test applies the whole core migration order with sample `x_fixture_*` columns
+on every open extensible table and fails when a core migration loses one, and
+`check:extensible-tables` refuses, on every merge request, a migration of an extensible table's
+owner that rebuilds it (`drop table`, `rename to`, a `create table … as select` copy).
+
+### Declaring a side table on a core table
+
+A module that keeps its data **beside** a core row, in a table of its own whose one-column
+primary key is a foreign key to the core row's id, writes that table in its own migration like
+any other. It also names the table in its manifest:
+`extends: [{ entity: 'organizations.Organization', table: '<own table>' }]`. The platform
+generates nothing for it, but it adds a verifier step:
+
+- **Inside the migration transaction.** `migrate up`, `migrate fresh` and lifecycle `install`
+  check every declared side table with one catalog query, after the run's migrations and after
+  the extension-column check. The table must exist, its primary key must be a foreign key to
+  the host's primary key, and that key must be `on delete cascade`. A violation rolls the whole
+  run back.
+- **At boot.** The same query runs read-only, and a violation stops the backend from starting.
+- **Undeclared tables.** The query also reports tables with that shape that nobody declared. In
+  this release, one mapped by a module's entity is a warning, and it becomes a refusal in the
+  next release.
+
+The foreign key is not a foreign write, so the guard below lets it through. Uninstalling the
+module with `--hard` runs its own `down()`, which drops its own table. The rule is item 4b of
+`specs/conventions/module-migrations.md` in the repository. The guide with a worked module is
+[Side-table extensions](./side-table-extensions.md).
+
+### The foreign-schema guard
+
+Every migration an installed package ships runs inside a platform guard. It reads each statement
+the migration hands to `addSql` or `execute` — a `raw()` fragment or a query builder by the SQL it renders, a
+`do $$ … $$` block and a function body by their text, the string a PL/pgSQL `execute` runs as
+SQL — and **refuses** DDL or DML on a table the package's module does not own. The refusal is
+`foreign-schema-write`, naming the package, the migration, the table and the statement, and the
+whole `migrate` run rolls back.
+
+A table is the module's own when one of its entities maps it, or one of its migrations creates
+it and no other module's entity maps it. Also allowed:
+
+- the platform's own tables and `mikro_orm_migrations`;
+- DDL on a table the same migration creates — indexing it beside its `create table`, dropping it
+  in `down()` — **unless another module's entity maps it**: dropping, truncating or
+  `alter … drop`-ing such a table is refused in `up()` and `down()` alike. Two exemptions, both
+  derived: a first-party D-226 bridge (`bridge` entries), and a `down()` whose target's owner cannot
+  be present when it runs — the owner depends on the writer, the writer is core, or both are
+  non-deactivatable (one predicate, shared with `foreign-column-ddl.test.ts`, applied at run time
+  to every author and rendered for first-party migrations as `derived-down` entries);
+- `update "<host>" set "x_<moduleId>_…" = …` on a host the module declares extension columns
+  on, every set column its own — its back-fill;
+- the first-party writes recorded in `check:module-boundary`'s R2 ledger, which is what lets an
+  instance install this platform's own modules as packages. `composer:generate` renders them
+  into `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS` on `@endora-commerce/platform/migrations`, and
+  `overlay:check` holds the list to the ledger.
+
+`this.getEntityManager()` is no way around it: its flush is checked change set by change set,
+and its `insert*`, `upsert*`, `native*` and `execute` shortcuts are checked as well. Reads are
+never judged.
+
+**Before upgrading to the release that refuses**, an operator can see what it would refuse. In the
+instance root,
+
+```bash
+pnpm run module:schema-extensions audit-packages
+```
+
+runs the same classification over every installed package's migrations without executing any of
+them, prints each statement that would be refused, and exits 65 when there is one. In a checkout of
+the Endora Commerce repository the same command is
+`pnpm --filter backend run module:schema-extensions audit-packages`.
+
+
+## How to create a migration in an overlay module {#how-to-create-a-migration-in-an-overlay-module}
+
+A per-deployment overlay module may own tables, in an instance's `apps/<deployment>/modules/<id>/`
+and in this repository's `backend/src/apps/<deployment>/modules/<id>/`. Its migrations are its
+`migrations/` directory, and that is the whole of registering them:
+
+- **Discovery** — the platform reads the directory **file by file** when it configures the ORM,
+  from the deployment the process runs as. There is no `index.ts` and no committed registry:
+  `migrations-registry.generated.ts` stays core-only under every `DEPLOYMENT`, and
+  `composer:generate` validates an overlay's migrations — filename and class agreement, the
+  module-scoped name, uniqueness beside core — and emits none of them. With `DEPLOYMENT` unset,
+  no overlay migration is read.
+- **Naming** — exactly the rule above: `<YYYYMMDDTHHmmss>_<module>_<slug>.ts`, one exported class
+  whose name derives from the filename, its tail beginning with the module's own segment. A file
+  that does not agree stops the process that reads it, naming the file.
+- **Order** — the module's manifest `dependencies`, as for every module: a migration referencing
+  a core table runs after the one creating it when the module depends on its owner.
+- **The guard** — every overlay migration runs inside [the foreign-schema
+  guard](#the-foreign-schema-guard), with the module's own entities as its owned set and **no**
+  exemption: the first-party ledger does not reach it.
+- **Uninstall** — `module:uninstall --hard` reverts the module's chain; switching it off or a soft
+  uninstall keeps its tables.
+
+To write one:
+
+```bash
+# In an instance, from its root — into the deployment `.env` selects:
+pnpm exec endora new migration acme_loyalty --name add_tiers
+
+# In a checkout of the Endora Commerce repository:
+pnpm --filter backend run migration:new -- --module acme_loyalty --name add_tiers
+```
+
+Both name the file with the same implementation as every other scaffolded migration, clamped
+above `BASELINE_THROUGH`. In this repository `DEPLOYMENT`, when set, is the only deployment looked
+in, and an id two deployments hold is refused without it. `endora new module --entities` writes an
+overlay module's first migration the same way.
 
 ## Ordering rules
 
-`orderMigrations()` (`backend/src/db/migration-order.ts`) is a pure function: same
+`orderMigrations()` (`packages/platform/src/db/migration-order.ts`) is a pure function: same
 inputs, same output, no database, no clock, no environment. The emitted order is the
 concatenation of **two blocks**.
 

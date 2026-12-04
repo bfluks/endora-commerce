@@ -262,6 +262,33 @@ export const ESTATE: readonly EstateEntry[] = [
     tier: 'B',
   },
   {
+    id: 'check:admin-forms',
+    script: 'backend/scripts/check-admin-forms.ts',
+    scope: 'package',
+    // `specs/193-admin-form-extensions/` §6. The admin half, beside
+    // `check:admin-zones`: a package's slots and controls are judged against its
+    // own manifest and against the field sets and forms of the modules it
+    // depends on — peers' manifests, which is tier B — and its forms against the
+    // hosts that render them. The analysis is relocated already and its other
+    // reader is `endora generate`, so the package host is a population, not a
+    // rewrite.
+    host: pending('Phase 4'),
+    partial: [
+      {
+        signal: 'unrendered-form',
+        reason:
+          "a form a package lists may be rendered by a peer's screen (FR-083: the module whose " +
+          'screen renders it declares it), and a lone package supplies no peer host',
+      },
+    ],
+    subjectDeclaration: {
+      kind: 'exports-subpath',
+      declaration: '`exports` subpath publishing an admin layer',
+    },
+    readsArtefact: false,
+    tier: 'B',
+  },
+  {
     id: 'check:admin-surface',
     script: 'backend/scripts/check-admin-surface.ts',
     scope: 'package',
@@ -449,6 +476,31 @@ export const ESTATE: readonly EstateEntry[] = [
     tier: 'A',
   },
   {
+    id: 'check:custom-field-writes',
+    script: 'backend/scripts/check-custom-field-writes.ts',
+    scope: 'package',
+    // Feature 175 (`specs/175-buyer-input-custom-fields/` research R-11). A module
+    // package can be judged on its own declarations — the routes it registers,
+    // the bodies they validate with, the test its buyer surface names — and the
+    // analysis takes every input as an argument. What a package host still needs
+    // is two inputs it does not have on its own: the custom-field registry's
+    // input surfaces (`custom_fields`' source, a peer's) and the whole installed
+    // set, without which `entity-type-undeclared` would report every type the
+    // package does not host.
+    host: pending(
+      'a package-scope host reading the registry and the installed set over the peers, ' +
+        'the input `check:action-route-permissions` waits on as well',
+    ),
+    subjectDeclaration: {
+      kind: 'manifest-block',
+      declaration: 'a `customFieldWrites` export beside the module manifest',
+    },
+    // The declarations are read as source text; the body schemas out of the
+    // built contracts.
+    readsArtefact: true,
+    tier: 'B',
+  },
+  {
     id: 'check:default-language-prose',
     script: 'backend/scripts/check-default-language-prose.ts',
     scope: 'package',
@@ -559,6 +611,18 @@ export const ESTATE: readonly EstateEntry[] = [
     subjectDeclaration: null,
     readsArtefact: true,
     tier: 'C',
+  },
+  {
+    id: 'check:entity-decorators',
+    script: 'backend/scripts/check-entity-decorators.ts',
+    scope: 'package',
+    host: 'built',
+    subjectDeclaration: {
+      kind: 'exports-subpath',
+      declaration: '`exports` subpath publishing backend sources',
+    },
+    readsArtefact: false,
+    tier: 'A',
   },
   {
     id: 'check:entry-presence',
@@ -674,6 +738,57 @@ export const ESTATE: readonly EstateEntry[] = [
     subjectDeclaration: {
       kind: 'manifest-block',
       declaration: '`i18n.bundlesDir` in the module manifest',
+    },
+    readsArtefact: false,
+    tier: 'A',
+  },
+  {
+    id: 'check:merge-participation',
+    script: 'backend/scripts/check-merge-participation.ts',
+    scope: 'package',
+    /**
+     * `specs/192-organization-merge/` FR-045. The subject is the package's own
+     * persisted entities and its own manifest's `merge.participates`, both of
+     * which a module package holds whole: one module's references are declared
+     * by that module or by nobody. Read from the emitted manifest, as the
+     * platform composes it. The repository's pending ledger does not travel —
+     * a reference it lets stand is a finding about the package here.
+     */
+    host: 'built',
+    subjectDeclaration: {
+      kind: 'exports-subpath',
+      declaration: '`exports` subpath publishing entity classes',
+    },
+    readsArtefact: true,
+    tier: 'A',
+  },
+  {
+    id: 'check:extensible-tables',
+    script: 'backend/scripts/check-extensible-tables.ts',
+    scope: 'package',
+    /**
+     * `specs/178-extensible-columns/` FR-072. The subject is an extensible table
+     * the package's module owns — derived from the custom-field bindings
+     * `@endora-commerce/contracts` publishes, never declared by the package — and
+     * the population is that module's own migration sources. A third-party
+     * package owns no extensible table, so for it the verdict is the auditable
+     * `not-applicable`; a first-party module package that owns one is judged.
+     */
+    host: 'built',
+    partial: [
+      {
+        signal: 'binding-owner-mismatch',
+        reason:
+          'whether a binding names its table\'s real owner is a question about the entity ' +
+          'owner map over every installed module, which one package does not hold; the ' +
+          'repository host reconciles it over the whole tree',
+      },
+    ],
+    subjectDeclaration: {
+      kind: 'manifest-block',
+      declaration:
+        'extensible table owned by this module — a `CUSTOM_FIELD_HOST_BINDINGS` entry in ' +
+        '`@endora-commerce/contracts` naming its id',
     },
     readsArtefact: false,
     tier: 'A',
@@ -891,6 +1006,13 @@ export const ESTATE: readonly EstateEntry[] = [
           'an installed module package has no application tree, so the application-reach ' +
           'half has no subject here; declared vacuous rather than counted zero',
       },
+      {
+        signal: 'shared-published-name',
+        reason:
+          'issue #84’s half compares the platform’s published barrels with the workspace ' +
+          'packages the platform depends on; an installed module package is neither, so the ' +
+          'half has no subject here and is declared vacuous rather than counted zero',
+      },
     ],
     subjectDeclaration: {
       kind: 'exports-subpath',
@@ -1003,6 +1125,19 @@ export const ESTATE: readonly EstateEntry[] = [
     tier: 'A',
   },
   {
+    id: 'check-paid-admin-layers',
+    script: 'scripts/check-paid-admin-layers.sh',
+    scope: 'repository-only',
+    reason:
+      "its subject is this repository's own built packages read by the paid PIM modules of a " +
+      'private sibling checkout (`specs/193-admin-form-extensions/` FR-126) — a compatibility ' +
+      "question about the platform's next release, asked from its own tree. A module package " +
+      'consumes those packages and publishes none of them, so it has nothing for the rule to build.',
+    subjectDeclaration: null,
+    readsArtefact: true,
+    tier: 'C',
+  },
+  {
     id: 'check:pdfmake-footprint',
     script: 'scripts/check-pdfmake-footprint.sh',
     scope: 'repository-only',
@@ -1057,7 +1192,9 @@ export const ESTATE: readonly EstateEntry[] = [
       'it licensed — are asked of a member **of this publication set**, which a package ' +
       'outside a workspace does not belong to and cannot be given one of: there is no ' +
       '`ignore` list to be exempted by, no scope to agree with, and no configuration deciding ' +
-      'whether changesets can see it at all.',
+      'whether changesets can see it at all. Its contract-surface comparison (`--since`, ' +
+      'specs/186-aggregate-ports/) is measured against this repository’s own `v*` release ' +
+      'tags, which an instance does not have.',
     subjectDeclaration: null,
     readsArtefact: false,
     tier: 'C',
@@ -1185,6 +1322,34 @@ export const ESTATE: readonly EstateEntry[] = [
     // specifier. A rule that read only relative paths would classify that half
     // as platform-owned, which is the fail-open direction.
     tier: 'B',
+  },
+  {
+    id: 'check:text-budget',
+    script: 'backend/scripts/check-text-budget.ts',
+    scope: 'package',
+    /**
+     * Issue #1451 (UX audit DS-23). **Not `repository-only`**: the rule walks
+     * the module tree (`residueGuard: 'derived-population'`), and one package's
+     * English bundle is exactly the subject it judges — a module author can ask
+     * it about their own copy.
+     *
+     * The host is pending for a reason that is the rule's, not the package's:
+     * it landed as a ratchet whose ledger records **this repository's** copy as
+     * it stood (DEC-01, *"the check after the first text pass"*), and the
+     * analysis has not been relocated into `@endora-commerce/cli/rules`. A
+     * package host judges a package against an empty ledger, which is the right
+     * verdict for new copy and needs only that relocation.
+     */
+    host: pending(
+      'the relocation of the analysis into `@endora-commerce/cli/rules`; a lone package is judged against an empty ledger',
+    ),
+    subjectDeclaration: {
+      kind: 'manifest-block',
+      declaration: '`i18n.bundlesDir` in the module manifest',
+    },
+    // `bundlesDir` is read off the imported manifest, as `check:bundle-pairing` does.
+    readsArtefact: true,
+    tier: 'A',
   },
   {
     id: 'check:transaction-context',

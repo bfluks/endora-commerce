@@ -1,17 +1,21 @@
 import type { FastifyRequest } from 'fastify';
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type {
-  CustomerAccountReadPort,
-  OrganizationDetailsPort,
-  PermissionReadPort,
+import {
+  createDegradingAdminProductVisibility,
+  isRestrictedAdmin,
+  type AdminProductVisibilityPort,
+  type CustomerAccountReadPort,
+  type OrganizationDetailsPort,
+  type PermissionReadPort,
 } from '@endora-commerce/contracts';
 import type { AuditPort } from '@endora-commerce/platform/kernel';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { lazyPort } from '@endora-commerce/platform/kernel';
+import { effectiveState, lazyPort } from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { ApiKeyService } from './services/api-key-service.js';
 import { integrationsModule } from './plugin.js';
 import { ApiKey } from './entities/api-key.entity.js';
+import { ApiKeyOrganizationMergeParticipant, type ApiKeyMergeParticipantDeps } from './merge/organization-merge-participant.js';
 
 /**
  * `api_keys` — the module `auth` reads at every request (feature 072, wave 2,
@@ -65,7 +69,29 @@ export interface ApiKeysCradle {
 }
 
 export function registerModule(ctx: ModuleContext): void {
+  // `specs/192-organization-merge/` T055 — this module's part of an
+  // Organization merge, under the key its manifest declares.
+  const mergeDeps = (): ApiKeyMergeParticipantDeps => ctx.cradle<ApiKeyMergeParticipantDeps>();
+  ctx.merge.participate(
+    'organization',
+    'bound-keys',
+    new ApiKeyOrganizationMergeParticipant({
+      emFactory: () => mergeDeps().emFactory(),
+      commandBus: { run: (command) => mergeDeps().commandBus.run(command) },
+    }),
+  );
+
   const permissions = lazyPort<PermissionReadPort>(ctx, 'permissionService');
+  // `specs/193-product-visibility-rules/` (FR-098; research R-25 decision 3) — the issuer's
+  // product visibility, through the `degrades-without` shell the manifest
+  // declares: the presence probe answers first, so with
+  // `product_visibility_rules` absent, disabled or switched off nobody is
+  // restricted and the port is never resolved. A failure while present is not
+  // caught. Read per call: a mapping change applies on the next request.
+  const productVisibility = createDegradingAdminProductVisibility({
+    isPresent: () => effectiveState.isPresent('product_visibility_rules'),
+    port: () => lazyPort<AdminProductVisibilityPort>(ctx, 'adminProductVisibilityPort'),
+  });
   ctx.di.register({
     // One registration holds the whole graph: the two gates close over the
     // same `resolveScopedKey`, so building them separately would mean two
@@ -86,6 +112,10 @@ export function registerModule(ctx: ModuleContext): void {
             // `admin_roles`' gated permission read: a key's scopes are held to
             // its issuer's own permissions.
             listAdminPermissions: (adminUserId) => permissions.listPermissions(adminUserId),
+            issuerRestriction: {
+              isRestricted: (adminUserId) => isRestrictedAdmin(productVisibility, adminUserId),
+            },
+            log: ctx.log,
             // Feature 075 (D-87) — the two owners the binding rules ask about.
             // Both were `em.getKnex().raw('select … from "organizations"')` and
             // `… from "customer_accounts"` inside the service: raw SQL naming

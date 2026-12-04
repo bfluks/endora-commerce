@@ -1,5 +1,7 @@
 // @ts-check
 
+const { releaseUpgradeNoteDocIds } = require('./upgrade-notes.js');
+
 /** Stable sidebar translation key (`sidebar.main.category.<slug>`) with English label. */
 function categoryLabel(slug, message) {
   return message;
@@ -11,7 +13,17 @@ const sidebars = {
     'intro',
     'getting-started',
     'create-your-first-module',
-    'upgrading-an-instance',
+    {
+      type: 'category',
+      key: 'upgrading-an-instance',
+      label: categoryLabel('upgrading-an-instance', 'Upgrading an instance'),
+      link: { type: 'doc', id: 'upgrading-an-instance' },
+      collapsed: true,
+      // One page per release, newest first, derived from the files in
+      // `docs/upgrading-an-instance/` (`upgrade-notes.js`) — the release pull request adds its
+      // page and touches nothing here.
+      items: releaseUpgradeNoteDocIds(),
+    },
     {
       type: 'category',
       key: 'admin-ui',
@@ -31,8 +43,13 @@ const sidebars = {
         'architecture/custom-fields',
         'architecture/overlay-pattern',
         'architecture/customisation-ladder',
+        'architecture/contract-surface',
+        'architecture/schema-extensions',
+        'architecture/side-table-extensions',
+        'architecture/admin-form-extensions',
         'architecture/permissions',
         'architecture/pim-connector',
+        'architecture/channel-membership-governors',
       ],
     },
     {
@@ -87,7 +104,11 @@ const sidebars = {
       key: 'deployment',
       label: categoryLabel('deployment', 'Deployment'),
       link: { type: 'generated-index', title: 'Deployment' },
-      items: ['deployment/first-deployment-checklist'],
+      items: [
+        'deployment/first-deployment-checklist',
+        'deployment/storefront-supervisor',
+        'deployment/backend-supervisor',
+      ],
     },
   ],
 };

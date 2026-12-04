@@ -2,6 +2,7 @@ import { Cart, CartItem } from '../../helpers/package-entities.js';
 import { randomUUID } from 'crypto';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { OrganizationPermissionPort } from '@endora-commerce/contracts';
 
 import {
   setupBackendServer,
@@ -9,7 +10,8 @@ import {
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
 
-import { TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { TEST_ADMIN_ID, TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { systemDefaultSalesChannelId } from '../../helpers/sales-channel-fixtures.js';
 
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 
@@ -31,7 +33,8 @@ import { Order, OrderItem } from '../../helpers/package-entities.js';
  */
 describe('Order reorder', () => {
   let h: BackendServerHandle;
-  const ctx = { customerAccountId: TEST_CUSTOMER_ID, organizationId: TEST_ORGANIZATION_ID };
+  /** The lines go into the basket of the reordering request's channel — here the default's. */
+  let ctx: { customerAccountId: string; organizationId: string; salesChannelId: string };
   let orderId = '';
   const missingProductId = randomUUID();
 
@@ -40,7 +43,9 @@ describe('Order reorder', () => {
     const order = em.create(Order, {
       organizationId: TEST_ORGANIZATION_ID,
       placedByCustomerAccountId: TEST_CUSTOMER_ID,
-      salesChannelId: randomUUID(),
+      // A real channel: an operator's reorder seeds the basket of the order's
+      // own channel (`specs/154-sales-channel-access/`).
+      salesChannelId: ctx.salesChannelId,
       status: 'completed',
       deliveryAddress: { recipientName: 'A', street: 'S', city: 'C', postalCode: '00-000', country: 'PL' },
       billingAddress: { recipientName: 'A', street: 'S', city: 'C', postalCode: '00-000', country: 'PL' },
@@ -55,7 +60,7 @@ describe('Order reorder', () => {
       currency: 'PLN',
       placedAt: new Date(),
     });
-    await em.persistAndFlush(order);
+    await em.persist(order).flush();
     const items = [
       em.create(OrderItem, {
         orderId: order.id,
@@ -76,12 +81,17 @@ describe('Order reorder', () => {
         lineTotal: '10.00',
       }),
     ];
-    await em.persistAndFlush(items);
+    await em.persist(items).flush();
     return order.id;
   }
 
   beforeAll(async () => {
     h = await setupBackendServer();
+    ctx = {
+      customerAccountId: TEST_CUSTOMER_ID,
+      organizationId: TEST_ORGANIZATION_ID,
+      salesChannelId: await systemDefaultSalesChannelId(h.em()),
+    };
     orderId = await makeOrderWithItems();
   });
   afterAll(async () => {
@@ -105,14 +115,18 @@ describe('Order reorder', () => {
       cartWritePortOf(h),
       ports.catalogProductRead,
       ports.customerAccountRead,
+      h.container.resolve<OrganizationPermissionPort>('organizationPermissionPort'),
       resolveReorderEnabled,
       mailer,
+      undefined,
+      // Spec 193 — the operator's line check; every line passes here, it is not this file's subject.
+      { assertLinesInCategory: async () => undefined },
     );
   }
 
   it('rebuilds the cart from available items and reports the discontinued one', async () => {
     const svc = reorderService(async () => true);
-    const result = await svc.reorder(orderId, ctx);
+    const result = await svc.reorder(orderId, ctx, { lineCheck: { kind: 'buyer' } });
     expect(result.unavailableItems).toHaveLength(1);
     expect(result.unavailableItems[0]).toMatchObject({ productId: missingProductId, reason: 'discontinued' });
 
@@ -125,14 +139,15 @@ describe('Order reorder', () => {
 
   it('is refused when reorder is disabled for the scope (403)', async () => {
     const svc = reorderService(async () => false);
-    await expect(svc.reorder(orderId, ctx)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(svc.reorder(orderId, ctx, { lineCheck: { kind: 'buyer' } })).rejects.toMatchObject({ statusCode: 403 });
   });
 
   it('notifies the customer when reordered on their behalf', async () => {
     const acct = await h.em().findOne(CustomerAccount, { id: TEST_CUSTOMER_ID });
     const mailer = new InMemoryMailer();
     const svc = reorderService(async () => true, mailer);
-    await svc.reorder(orderId, ctx, { notifyCustomer: true });
+    // Spec 193 (review 3a) — an operator's reorder names the administrator its lines are checked for.
+    await svc.reorder(orderId, ctx, { notifyCustomer: true, lineCheck: { kind: 'admin', adminUserId: TEST_ADMIN_ID } });
     if (acct?.email) {
       expect(mailer.sent).toHaveLength(1);
       expect(mailer.sent[0]!.to).toBe(acct.email);

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
+import { tForLocale } from '../../../lib/i18n/messages';
+import { getServerContext } from '../../../lib/server-context';
 
 /**
  * Not indexed (`specs/098-storefront-ssr-seo-a11y-suite/`, FR-010): an
@@ -12,18 +14,21 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 export default async function NewsletterSubscribedPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string }>;
+  searchParams: Promise<{ status?: string; reason?: string }>;
 }): Promise<ReactNode> {
-  const { status } = await searchParams;
+  const { status, reason } = await searchParams;
+  const { locale } = await getServerContext();
+  const t = tForLocale(locale);
   const message =
     status === 'active'
-      ? 'You are subscribed. Thank you!'
+      ? t('content.newsletter.subscribed.active')
       : status === 'error'
-        ? 'We could not complete your subscription. Please try again.'
-        : 'Almost there — please check your inbox and confirm your subscription.';
+        ? // Feature 196: the required consents were not all given.
+          t(reason === 'consent' ? 'content.newsletter.subscribed.consent' : 'content.newsletter.subscribed.error')
+        : t('content.newsletter.subscribed.pending');
   return (
     <main className="mx-auto max-w-lg px-4 py-16 text-center">
-      <h1 className="text-2xl font-semibold">Newsletter</h1>
+      <h1 className="text-2xl font-semibold">{t('content.newsletter.heading')}</h1>
       <p className="mt-4 text-muted-foreground">{message}</p>
     </main>
   );

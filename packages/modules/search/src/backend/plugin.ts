@@ -4,8 +4,10 @@ import { z } from 'zod';
 import type {
   CatalogAttributeReadPort,
   CatalogCategoryReadPort,
+  CatalogProductAvailabilityPort,
+  CatalogProductUrlKeyReadPort,
   CatalogProductReadPort,
-  ListingPricePort,
+  ListingPriceDetailPort,
   OrganizationDetailsPort,
   SettingsAdminAuditContext,
   SettingsAdminPort,
@@ -22,6 +24,7 @@ import {
 } from './services/search-suggest.service.js';
 import { LlmToggleService } from './services/llm-toggle.service.js';
 import type { CredentialResolvePort } from './services/embedder-config-resolver.js';
+import { SearchIndexBusy, type SearchIndexSync } from './services/search-index-sync.js';
 import { SearchReindexWorker } from './services/search-reindex-worker.js';
 import { SearchPhraseRecorder } from './services/search-phrase-recorder.service.js';
 import {
@@ -32,7 +35,7 @@ import { registerSearchAdminRoutes } from './routes.admin.js';
 import { SettingNotRegistered, SettingOutOfScopeForChannel } from '@endora-commerce/platform/kernel';
 import type { SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { effectiveState } from '@endora-commerce/platform/kernel';
-import { enterSystemScope } from '@endora-commerce/platform/kernel';
+import { enterSystemScope, rethrowIfModuleDisabled } from '@endora-commerce/platform/kernel';
 import {
   DEFAULT_INDEX_TASK_TIMEOUT_SECONDS,
   DEFAULT_REINDEX_INTERVAL_MINUTES,
@@ -46,6 +49,9 @@ import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
  * timer would otherwise log it on every tick.
  */
 const warnedSearchConditions = new Set<string>();
+
+/** A full reindex that lost the index-sync lease part-way (spec 193, re-review W4). */
+const isLeaseLost = (err: unknown): boolean => err instanceof Error && err.name === 'SearchIndexLeaseLost';
 
 function warnOnceForSearch(condition: string, message: string): void {
   if (warnedSearchConditions.has(condition)) return;
@@ -96,6 +102,19 @@ export interface SearchModuleOptions {
    */
   catalogCategories: CatalogCategoryReadPort;
   /**
+   * Feature 163 — `catalog`'s availability answer: which channel members are
+   * effectively on in which channel language, with their effective window and
+   * audience (the indexer's documents), and which hits a caller may see at
+   * (channel, language) now (the query's hydration). Same binding `catalog`
+   * dependency as `catalogProducts`.
+   */
+  catalogAvailability: Pick<
+    CatalogProductAvailabilityPort,
+    'describeChannelAvailability' | 'filterAvailable' | 'effectiveOrderRules'
+  >;
+  /** Feature 163 (T113a, R28) — the effective URL key per channel language, for the result cards' links. */
+  catalogUrlKeys: Pick<CatalogProductUrlKeyReadPort, 'effectiveKeys'>;
+  /**
    * The `sales_channel_products` bridge, through the sanctioned accessor
    * (Constitution XII). Kernel-composed, so it is present for as long as the
    * platform is.
@@ -135,7 +154,7 @@ export interface SearchModuleOptions {
    * above covers the typeahead popup). A search hit is a listing and prices
    * through the same chain as the catalogue grid.
    */
-  listingPrices: ListingPricePort;
+  listingPrices: ListingPriceDetailPort;
   /**
    * `organizations`' read model — the customer group the pricing engine keys a
    * group-targeted list on. The enricher above already resolves it for the
@@ -150,6 +169,14 @@ export interface SearchModuleOptions {
    * `BACKEND_ROLE=api` process — and never in a test harness.
    */
   enableReindexScheduler: boolean;
+  /**
+   * Spec 193 (research R-22) — where every per-product index update goes: the
+   * `searchIndexSync` registration, queued where the composition offers a queue
+   * connection and inline where it states it has none. Required: a subscriber
+   * built without it would write the index inline beside the drain, which is
+   * the second writer R-22 exists to remove.
+   */
+  indexSync: Pick<SearchIndexSync, 'mark' | 'exclusive' | 'markSettingsDirty'>;
 }
 
 export interface SearchModuleHandle {
@@ -223,6 +250,7 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
     products: options.catalogProducts,
     categories: options.catalogCategories,
     channelMembership: options.salesChannelMembership,
+    availability: options.catalogAvailability,
     resolveTaskTimeoutMs: resolveIndexTaskTimeoutMs,
   });
   // Handlers only: `backend.ts` registers them through `ctx.subscribe`, which
@@ -230,6 +258,7 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
   const subscriber = new SearchEventSubscriber({
     emFactory: options.emFactory,
     indexer,
+    indexSync: options.indexSync,
     ...(options.settingsService !== undefined
       ? { settingsService: options.settingsService }
       : {}),
@@ -241,6 +270,8 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
     {},
     options.listingPrices,
     options.organizations,
+    options.catalogAvailability,
+    options.catalogUrlKeys,
   );
 
   // Settings-aware suggest config, with fallback to manifest defaults
@@ -330,6 +361,7 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
   const reindexWorker = new SearchReindexWorker({
     emFactory: options.emFactory,
     indexer,
+    exclusive: (reason, work, exclusiveOptions) => options.indexSync.exclusive(reason, work, exclusiveOptions),
   });
 
   return {
@@ -368,8 +400,21 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
       // the timer keeps polling the setting so it can be re-enabled live.
       if (options.enableReindexScheduler) {
         const DISABLED_POLL_MS = 60_000;
+        const isSweepDue = (minutes: number): boolean => Number.isFinite(minutes) && minutes > 0;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let stopped = false;
+        // Feature 163 (code review W1) — once per process, on the first tick
+        // the module is present: bring every existing channel index up to the
+        // settings this release's queries name (the availability fields
+        // filterable; an index without the 174 `texts` reindexed). Without it an index built
+        // before the upgrade refuses every query's availability filter and the
+        // listing falls back to Postgres until an operator reindexes. Bounded:
+        // one settings read per channel index, an update only where a setting is
+        // missing. Here rather than in a boot hook, so it runs where the sweep
+        // runs (the process that runs this module's workers), behind the same
+        // presence decision and inside the same system scope, and a slow or
+        // absent engine delays nothing at boot.
+        let querySettingsChecked = false;
 
         const scheduleNext = (delayMs: number): void => {
           if (stopped) return;
@@ -393,42 +438,114 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
             scheduleNext(DISABLED_POLL_MS);
             return;
           }
-          // Feature 072 (FR-020), issue #128 — the timer is the entry point, so
-          // the scope opens here: the setting read and the sweep both query, and
-          // outside a scope they would run on whatever tenancy the ambient store
-          // happened to hold. It goes around the *work* and not around the guard
-          // above, and the reschedule stays outside it, because this timer is the
-          // loop — a tick that failed to re-arm would stop the scheduler for the
-          // life of the process. `reindex()` is also reachable from the admin
-          // route, where the request's scope is already open and a second one
-          // would be wrong; that is why the scope lives at the timer rather than
-          // inside the worker.
-          void enterSystemScope(
-            'search: periodic reindex sweep',
-            async (): Promise<number> => {
-              let minutes = 0;
-              try {
-                minutes = await resolveReindexIntervalMinutes();
-              } catch (err) {
-                app.log.error({ err }, 'search reindex: failed to resolve interval setting');
-              }
-              // Disabled — poll on, so a re-enable takes effect live.
-              if (!Number.isFinite(minutes) || minutes <= 0) return DISABLED_POLL_MS;
-              try {
-                const result = await reindexWorker.reindex();
-                app.log.info({ result }, 'search reindex sweep completed');
-              } catch (err) {
-                app.log.error({ err }, 'search reindex sweep failed');
-              }
-              return minutes * 60_000;
-            },
-            { entryPoint: 'interval' },
-          )
+          void pollOnce()
             .then(scheduleNext)
             .catch((err: unknown) => {
               app.log.error({ err }, 'search reindex tick failed');
               scheduleNext(DISABLED_POLL_MS);
             });
+        };
+
+        /**
+         * One poll: read the cadence, then enter the system scope only if there
+         * is work.
+         *
+         * Issue #120 — with the sweep disabled this timer still polls every
+         * minute, so a re-enable takes effect live, and every poll used to open
+         * the system scope first: one `tenant.escape_hatch` row a minute that
+         * recorded no access. `search.reindex_interval_minutes` is read
+         * **platform-wide** (channel `null`) from `Setting`/`SettingValue`,
+         * which are `@GlobalEntity`, so the read touches no organisation's data
+         * and needs no widened scope. The scope is entered when the sweep is
+         * due or the once-per-process index-settings check is still pending —
+         * and when the read fails, because an unknown answer fails toward the
+         * audit row: the scoped body then reads again, exactly as it did before.
+         */
+        const pollOnce = async (): Promise<number> => {
+          let interval: { readonly minutes: number } | undefined;
+          try {
+            interval = { minutes: await resolveReindexIntervalMinutes() };
+          } catch {
+            // Read again, and reported, inside the scope below.
+            interval = undefined;
+          }
+          if (querySettingsChecked && interval !== undefined && !isSweepDue(interval.minutes)) {
+            // Disabled — poll on, so a re-enable takes effect live.
+            return DISABLED_POLL_MS;
+          }
+          // Feature 072 (FR-020), issue #128 — the timer is the entry point, so
+          // the scope opens here: the index check and the sweep both query, and
+          // outside a scope they would run on whatever tenancy the ambient store
+          // happened to hold. It goes around the *work* and not around the guard
+          // in `tick`, and the reschedule stays outside it, because this timer is
+          // the loop — a tick that failed to re-arm would stop the scheduler for
+          // the life of the process. `reindex()` is also reachable from the admin
+          // route, where the request's scope is already open and a second one
+          // would be wrong; that is why the scope lives at the timer rather than
+          // inside the worker.
+          return enterSystemScope(
+            'search: periodic reindex sweep',
+            async (): Promise<number> => {
+              if (!querySettingsChecked) {
+                querySettingsChecked = true;
+                try {
+                  // Spec 193 (review checkpoint 4, W3): it may reindex a channel, so it writes
+                  // under the index-sync lease; a drain pass holding it means "next poll".
+                  const channels = await options.indexSync.exclusive(
+                    'search: index settings check',
+                    (guard) => indexer.ensureQuerySettings(options.emFactory(), guard),
+                    { waitMs: 0 },
+                  );
+                  if (channels.length > 0) {
+                    app.log.info({ channels }, 'search: brought pre-upgrade channel indexes up to the query settings (a pre-174 index is reindexed)');
+                  }
+                } catch (err) {
+                  rethrowIfModuleDisabled(err);
+                  if (err instanceof SearchIndexBusy || isLeaseLost(err)) {
+                    querySettingsChecked = false;
+                    app.log.info({ err }, 'search: the index sync drain holds the index lease; the index settings check runs at the next poll');
+                    return DISABLED_POLL_MS;
+                  }
+                  // The listing already degrades to Postgres for an index that
+                  // refuses; the next process start tries again.
+                  app.log.warn({ err }, 'search: could not check the channel index settings');
+                }
+              }
+              let minutes = 0;
+              if (interval !== undefined) {
+                minutes = interval.minutes;
+              } else {
+                try {
+                  minutes = await resolveReindexIntervalMinutes();
+                } catch (err) {
+                  app.log.error({ err }, 'search reindex: failed to resolve interval setting');
+                }
+              }
+              // Disabled — poll on, so a re-enable takes effect live.
+              if (!isSweepDue(minutes)) return DISABLED_POLL_MS;
+              try {
+                // Spec 193 (review checkpoint 4, W3): under the index-sync lease, without waiting.
+                // A drain pass holding it is skip-and-retry: this timer polls again in 60 s
+                // (`DISABLED_POLL_MS`), the cadence it already keeps after a failed sweep.
+                const result = await reindexWorker.reindex({ waitMs: 0 });
+                app.log.info({ result }, 'search reindex sweep completed');
+              } catch (err) {
+                rethrowIfModuleDisabled(err);
+                if (err instanceof SearchIndexBusy) {
+                  app.log.info({ err }, 'search reindex sweep skipped: the index sync drain holds the index lease; retrying in 60 s');
+                  return DISABLED_POLL_MS;
+                }
+                if (isLeaseLost(err)) {
+                  // It wrote in place and stopped part-way: the indexes are not whole until it reruns.
+                  app.log.error({ err }, 'search reindex sweep failed: it lost the index lease part-way; retrying in 60 s');
+                  return DISABLED_POLL_MS;
+                }
+                app.log.error({ err }, 'search reindex sweep failed');
+              }
+              return minutes * 60_000;
+            },
+            { entryPoint: 'interval' },
+          );
         };
 
         // Kick off the first poll without an immediate reindex at boot.

@@ -1,6 +1,13 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { FastifyRequest } from 'fastify';
-import type { CartWritePort, CatalogProductReadPort, RfqCustomerPort } from '@endora-commerce/contracts';
+import type {
+  CartWritePort,
+  CatalogProductAvailabilityPort,
+  CatalogProductReadPort,
+  OrganizationPermissionPort,
+  RfqCustomerPort,
+} from '@endora-commerce/contracts';
+import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { AuditPort } from '@endora-commerce/platform/kernel';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
 import { lazyPort } from '@endora-commerce/platform/kernel';
@@ -9,6 +16,7 @@ import { shoppingListsModule, type ShoppingListsModuleOptions } from './plugin.j
 import { ShoppingListService } from './services/shopping-list-service.js';
 import { ShoppingListItem } from './entities/shopping-list-item.entity.js';
 import { ShoppingList } from './entities/shopping-list.entity.js';
+import { ShoppingListOrganizationMergeParticipant } from './merge/organization-merge-participant.js';
 
 /**
  * `shopping_lists` — six optional options that decided which routes exist
@@ -68,6 +76,7 @@ export interface ShoppingListsCradle {
 }
 
 export function registerModule(ctx: ModuleContext): void {
+  const permissions = lazyPort<OrganizationPermissionPort>(ctx, 'organizationPermissionPort');
   ctx.di.register({
     // Contribution point, defaulted to a no-op: a composition with no `carts`
     // save-to-list bridge simply never asks for the service.
@@ -93,6 +102,9 @@ export function registerModule(ctx: ModuleContext): void {
             // kernel registration, not a module's, so there is no edge to
             // declare here.
             lazyPort<SalesChannelMembershipPort>(ctx, 'salesChannelMembershipPort'),
+            // Feature 163 — `catalog`'s availability answer for the save seam
+            // and the conversions; `catalog` is a binding dependency already.
+            lazyPort<CatalogProductAvailabilityPort>(ctx, 'catalogProductAvailabilityPort'),
           ),
       )
       .singleton(),
@@ -106,6 +118,10 @@ export function registerModule(ctx: ModuleContext): void {
             ctx.cradle<ShoppingListsCradle>().requireCustomer(req, reply),
           resolveCustomerContext: (req: FastifyRequest) =>
             ctx.cradle<ShoppingListsCradle>().customerContextResolver(req),
+          // `specs/170-organization-roles/` — the route guards' port: a lazy
+          // proxy resolving per call, behind a thunk. `organizations` is a
+          // binding dependency already, and non-deactivatable.
+          organizationPermissions: () => permissions,
           exposeShoppingListService: (service) => {
             ctx.cradle<ShoppingListsCradle>().shoppingListServiceSink(service);
           },
@@ -133,6 +149,17 @@ export function registerModule(ctx: ModuleContext): void {
       .cradle<ShoppingListsCradle>()
       .shoppingListService.ensureDefault({ customerAccountId, organizationId });
   });
+
+  // `specs/192-organization-merge/` T051 — this module's part of an
+  // Organization merge, under the key its manifest declares.
+  ctx.merge.participate(
+    'organization',
+    'shopping-lists',
+    new ShoppingListOrganizationMergeParticipant({
+      emFactory: () => ctx.cradle<ShoppingListsCradle>().emFactory(),
+      commandBus: { run: (command) => ctx.cradle<{ commandBus: CommandBus }>().commandBus.run(command) },
+    }),
+  );
 
   ctx.routes(async (app) => {
     await ctx.cradle<ShoppingListsCradle>().shoppingLists(app);
@@ -165,3 +192,4 @@ export const entities = [
  * subpath.
  */
 export type { ShoppingListService } from './services/shopping-list-service.js';
+

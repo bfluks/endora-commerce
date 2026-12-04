@@ -52,6 +52,7 @@ import {
   PUBLISHED_SUBPATHS,
 } from '../../../scripts/lib/platform-surface.js';
 import { nodeWorkspaceFs, workspaceMembers } from '../../../scripts/lib/workspace-packages.js';
+import { previousBackendWiring } from '../../helpers/previous-wiring.js';
 import {
   platformPackageNameOf,
   platformSourceRootOf,
@@ -118,8 +119,20 @@ const PUBLISHED_KERNEL_SURFACE: Readonly<Record<string, readonly string[]>> = {
     'configuredPublicApiBaseUrl',
     'resolvePublicApiBaseUrl',
   ],
+  /**
+   * Issue #185 — the Admin UI's base address, the platform's input every module
+   * that mails an administrator links into the admin through. The boot-time
+   * refusal beside it, `assertAdminBaseUrlWellFormed`, is the host's and not published.
+   */
+  'admin-base-url.js': ['configuredAdminBaseUrl'],
   /** Row 11. */
   'lifecycle/effective-state.js': ['effectiveState', 'toModulePresenceDto'],
+  /**
+   * `specs/192-organization-merge/` — the service a merge host's Commands call,
+   * resolved as `recordMergeService`. Types only: the implementation, the
+   * registry and the runner are the host's (`./composition`).
+   */
+  'merge/service.js': ['RecordMergeService', 'RecordMergeBeginInput'],
   /**
    * Feature 132 — the three shapes `effectiveState`'s capability readers answer
    * in. Types only, and published for the reason the group header states: a
@@ -171,17 +184,39 @@ const PUBLISHED_KERNEL_SURFACE: Readonly<Record<string, readonly string[]>> = {
   'request-scope-hook.js': ['scopeRequestToActor'],
   /**
    * D-160.10 — the port replaces the class. `RecordAuditInput` and
-   * `AuditLogFilter` are the argument shapes of its own methods.
+   * `AuditLogFilter` are the argument shapes of its own methods;
+   * `AuditLogPosition` is the filter's keyset `after`, and `AuditLogFacets`
+   * the answer of `queryFacets` (issue #1555).
    */
-  'ports/audit.js': ['AuditPort', 'RecordAuditInput', 'AuditLogFilter'],
+  'ports/audit.js': ['AuditPort', 'RecordAuditInput', 'AuditLogFilter', 'AuditLogFacets', 'AuditLogPosition'],
   /** Row 37 — the return shape of every {@link AuditPort} method. */
   'audit/audit-log-entry.entity.js': ['AuditLogEntry'],
+  /**
+   * Issue #844 — the one non-append write on the audit table, a port of its own
+   * beside {@link AuditPort} so that port's contract stays append-only. The
+   * shapes are its own method's; the two constants are the action of the row it
+   * writes and the bound of one target.
+   */
+  'ports/audit-redaction.js': [
+    'AUDIT_REDACTED_ACTION',
+    'AUDIT_REDACTION_MAX_IDS_PER_TARGET',
+    'AuditRedactionPort',
+    'AuditRedactionInput',
+    'AuditRedactionResult',
+    'AuditRedactionTarget',
+  ],
   /** Row 44; `InProcessCacheLayer` is what a caller registers. */
   'cache/in-process-cache-registry.js': [
     'InProcessCacheRegistry',
     'inProcessCaches',
     'InProcessCacheLayer',
   ],
+  /**
+   * Issue #1096 — how a module's cross-process cache subscriber subscribes
+   * without racing ioredis's handshake (`custom_fields`, `price_lists`). The
+   * structural type is the parameter `subscribeWhenReady` takes.
+   */
+  'cache/subscribe-when-ready.js': ['subscribeWhenReady', 'HandshakeAwareSubscriber'],
   /** Rows 20 and 38. */
   'crypto/password-hasher.js': ['hashPassword', 'verifyPassword', 'verifyPasswordOrDummy'],
   /**
@@ -217,10 +252,21 @@ const PUBLISHED_KERNEL_SURFACE: Readonly<Record<string, readonly string[]>> = {
   'sales-channels/sales-channel-resolver.service.js': ['parseHostMap', 'ResolverError'],
   /** Row 52. */
   'sales-channels/no-system-default-channel.error.js': ['NoSystemDefaultChannel'],
-  /** Row 15 is **O**; these two are `SalesChannelMembershipPort`'s own shapes. */
+  /** Row 15 is **O**; these are `SalesChannelMembershipPort`'s own shapes (the batch one: spec 193 R-11). */
   'sales-channels/sales-channel-membership.service.js': [
+    'MembershipBatchResult',
     'MembershipMutationOptions',
     'MembershipMutationResult',
+  ],
+  /**
+   * Spec 193 (R-10, TM-10) — the governor contribution, types only: the registry class is the
+   * host's and the write token is opaque, so nothing published constructs one.
+   */
+  'sales-channels/membership-governors.js': [
+    'ChannelMembershipGovernance',
+    'ChannelMembershipGovernor',
+    'ChannelMembershipGovernorRegistryPort',
+    'GovernorWriteToken',
   ],
   /** Row 14. */
   'sales-channels/sales-channel-resolver.middleware.js': [
@@ -267,8 +313,103 @@ const PUBLISHED_KERNEL_SURFACE: Readonly<Record<string, readonly string[]>> = {
   'ports/settings.js': ['SettingsReadPort', 'SettingsReadResult'],
   'ports/sales-channel.js': [
     'ResolvedChannel',
+    'SalesChannelAccessPort',
     'SalesChannelMembershipPort',
     'SalesChannelResolutionPort',
+  ],
+  /** Feature 154 — the write seam a channel delete drops the access cache through. */
+  'sales-channels/sales-channel-access-cache.js': ['SalesChannelAccessCacheInvalidation'],
+  /**
+   * `specs/178-extensible-columns/` — the declaration API an installed package
+   * declares its extension columns with, the Zod schemas of its values, the
+   * accessor it reads and writes them through, and the errors and shapes those
+   * throw and answer in. The presence seam of the accessor, the projection and
+   * the ledger are **not** here: they are the host's (`./db`, `./composition`).
+   */
+  'schema-extensions/define.js': ['defineColumnExtension'],
+  'schema-extensions/zod.js': ['columnExtensionPatchSchema', 'columnExtensionSchema'],
+  'schema-extensions/accessor.js': ['ExtensionColumnsAccessor', 'extensionColumns'],
+  'schema-extensions/reads.js': ['ExtensionAttributeMap', 'ExtensionJsonValue', 'SchemaExtensionReads'],
+  /**
+   * `specs/187-side-table-extensions/` B1 (T034) — the entry a module hands
+   * `ctx.entityExtensionLoaders` for a side table its manifest `extends`. A
+   * module writes it; nothing else about the registry is a module's, so the
+   * registry class is on `./composition`, not here.
+   */
+  'entity-extensions/loaders.js': ['EntityExtensionLoaderEntry'],
+  /**
+   * T036 — the reads service a host read port hands its records to, and the
+   * lazy holder that resolves it only for a read that names an `include`. The
+   * factory is the root's, on `./composition`.
+   */
+  'entity-extensions/reads.js': ['EntityExtensionReads', 'lazyEntityExtensionReads'],
+  /**
+   * `specs/193-admin-form-extensions/` WP-B (T025) — what an owner hands
+   * `ctx.fieldSets` and `ctx.fieldFormats`, and the helper a slot module builds
+   * its `beforeCommit` hooks with. The registry, its seal and the effective
+   * forms are the host's (`./composition`).
+   */
+  'forms/types.js': ['FieldFormatRegistration', 'FieldProjection', 'FieldScopedProjection', 'FieldSetRegistration', 'FieldSetWriter'],
+  /**
+   * Issue #2080 — `fieldSlotHook`'s `projects`, the replacement pattern's
+   * projection onto core fields, which a slot module writes.
+   */
+  'forms/field-slot-hook.js': ['FieldSlotHookSpec', 'FieldSlotProjection', 'FieldSlotProjections', 'fieldSlotHook', 'fieldSlotInputInvalid'],
+  /**
+   * WP-L1 — what `custom_fields`, the owner of the operator layout layer, asks
+   * of the root's form registry (resolved as `formRegistry`). Types only: the
+   * registry class stays the host's. `FieldWritePermissionReader` is what a
+   * field set's owner asks of it ahead of a write (193 T107, issue #2094).
+   */
+  'forms/registry.js': ['FieldWritePermissionReader', 'FormLayoutRegistry', 'FormLayoutRekey'],
+  /** 193 T107 (issue #2094) — the answer `FieldWritePermissionReader.forbiddenFields` gives. */
+  'forms/field-rule-check.js': ['ForbiddenField'],
+  /**
+   * `specs/188-policy-points/` WP-A (T021) — what an owner hands
+   * `ctx.policyPoint` and gets back, what a contributor hands
+   * `ctx.policyParticipants`, the trace, the participant frame accessor, and
+   * the errors a module meets at composition or evaluation. The registry is
+   * the host's (`./composition`).
+   */
+  'policies/types.js': [
+    'PolicyEvaluation',
+    'PolicyEvaluator',
+    'PolicyParticipantContext',
+    'PolicyParticipantEntry',
+    'PolicyPointOptions',
+    'PolicyTraceEntry',
+  ],
+  'policies/frame.js': ['PolicyParticipantWriteError', 'currentPolicyParticipant'],
+  'policies/errors.js': [
+    'DuplicatePolicyParticipantError',
+    'DuplicatePolicyPointError',
+    'InvalidPolicyParticipantGrantError',
+    'OverrideOnCommutativePointError',
+    'PackagePolicyParticipantNotGrantedError',
+    'PolicyEvaluationError',
+    'PolicyOrderContradictionError',
+    'PolicyOrderOnCommutativePointError',
+    'PolicyPointNotInManifestError',
+    'UndeclaredPolicyParticipantError',
+    'UndeclaredPolicyPointError',
+    'UnorderedPolicyParticipantsError',
+  ],
+  'schema-extensions/errors.js': [
+    'ExtensionHostRowNotFoundError',
+    'ExtensionProjectionWriteError',
+    'ExtensionValueCorruptError',
+    'ExtensionWriteOutsideCommandError',
+    'SchemaExtensionInvalidError',
+  ],
+  'schema-extensions/types.js': [
+    'ColumnExtension',
+    'ColumnExtensionInput',
+    'ColumnExtensionPatch',
+    'ColumnExtensionValues',
+    'ColumnIndex',
+    'ColumnSpec',
+    'ColumnType',
+    'ExtensibleHostTable',
   ],
 };
 
@@ -299,10 +440,49 @@ const PUBLISHED_TENANCY_SURFACE: Readonly<Record<string, readonly string[]>> = {
     'TransitivelyScoped',
     'RuleScoped',
   ],
-  /** Row 21 — the one symbol of the escape hatch a module takes. */
-  'escape-hatch.js': ['withSystemScope'],
-  /** Row 28, plus `orgConstraintFor`'s return shape. */
-  'derived-scope.js': ['orgConstraintFor', 'isOrgInScope', 'ruleVisibleForScope', 'OrgConstraint'],
+  /**
+   * Row 21 — the symbols of the escape hatch a module takes. `withSystemScopeActingFor`
+   * joined `withSystemScope` in feature 163 (S-W2): a worker finishing work an admin
+   * queued runs system-scoped *as that admin*, so its Commands are audited with the
+   * requester — `catalog`'s `bulk-operation.service.ts` is the reach.
+   */
+  'escape-hatch.js': ['withSystemScope', 'withSystemScopeActingFor'],
+  /**
+   * Row 28, plus `orgConstraintFor`'s return shape. Issue #305 added the
+   * readers a module needs once a sales representative's reach is a
+   * complement (`excluded`): no module may read the constraint's id lists, so
+   * the `where` fragment (`orgScopeWhere`, which T042c had withdrawn as
+   * unreached), its SQL twin, the empty-reach test, the ranking ids and the
+   * reading of another administrator's scope are published instead. Issue
+   * #955 Phase 2 (owner ruling of 2026-11-10) replaced the synchronous
+   * `isOrgInScope` / `ruleVisibleForScope` with the async `orgInScope` /
+   * `ruleInScope`, and added `orgScopeTest`, the synchronous predicate a
+   * caller obtains once.
+   */
+  'derived-scope.js': [
+    'orgConstraintFor',
+    'orgInScope',
+    'ruleInScope',
+    'orgScopeTest',
+    'OrgConstraint',
+    'orgScopeWhere',
+    'orgScopeSql',
+    'OrgScopeSql',
+    'OrgScopeSource',
+    'reachesNoOrganization',
+    'assignedOrganizationIdsForRanking',
+    'orgConstraintForAdminScope',
+  ],
+  /**
+   * `specs/192-organization-merge/` — what a write naming a merging or merged
+   * record is answered: a host module asks it on its own routes.
+   */
+  'merge-freeze.js': ['mergeWriteRefusal'],
+  /**
+   * `specs/192-organization-merge/` FR-047 — the same answer for a module's own
+   * SQL setting a reference its manifest declares `freeze: 'guarded'`.
+   */
+  'merge-reference-guard.js': ['assertMergeWritable'],
 };
 
 /**
@@ -328,15 +508,104 @@ const PUBLISHED_COMMANDS_SURFACE: Readonly<Record<string, readonly string[]>> = 
     'CommandEvent',
     'AuditState',
     'CommandActor',
+    /** `specs/193-admin-form-extensions/` issue #2080 — `Command.fieldInput`'s shape, which an owner implements. */
+    'CommandFieldInput',
   ],
   /** Row 5's "+5" — two of the five. */
   'actor.js': ['resolveCommandActor', 'actorFromContext'],
   /** Row 5's second-largest symbol (51 reaches), plus its input shape. */
   'audit-from-context.js': ['recordAuditFromContext', 'AuditFromContextInput'],
-  /** Rows 5 and 33 — the class 75 module files name. */
-  'command-bus.js': ['CommandBus'],
+  /**
+   * Rows 5 and 33 — the class 75 module files name — plus `FieldRuleProbe`, the
+   * argument of its `checkFieldRules` (`specs/193-admin-form-extensions/`
+   * D-300.95, issue #2156): an argument shape of a published symbol.
+   */
+  'command-bus.js': ['CommandBus', 'FieldRuleProbe'],
   /** Row 5's "+5" — the undo helper, its parameters and its return. */
   'reversible.js': ['applyUndo', 'RevertRecord', 'RevertHandlers', 'UndoResult'],
+  /**
+   * `specs/176-command-hooks-outbox/` P2 (`contracts/command-hooks-api.md` §2) —
+   * what a hook author writes against: the entry `ctx.commandHooks` takes, the
+   * context it is handed, and the `afterCommit` shapes a ref names.
+   */
+  'hooks/types.js': [
+    'CommandHookContext',
+    'BeforeCommitHook',
+    'CommandHookEntry',
+    'AfterCommitContext',
+    'AfterCommitHandler',
+  ],
+  /** The veto class and the composition refusals a hook author meets at boot. */
+  'hooks/errors.js': [
+    'CommandHookRefusal',
+    'UndeclaredHookableActionError',
+    'HookPhaseNotOfferedError',
+    'DuplicateHookableActionError',
+    'DuplicateCommandHookError',
+    'HookOwnerNotDependedOnError',
+    'UnorderedCommandHooksError',
+    'CommandHookOrderContradictionError',
+  ],
+  /** The running hook, for an owner-side accessor (spec 178). */
+  'hooks/origin.js': ['currentCommandHookOrigin', 'CommandHookOrigin'],
+  /** 176 P3 — what an `afterCommit` handler throws to dead-letter its row at once. */
+  'outbox/errors.js': ['PermanentOutboxFailure'],
+  /**
+   * `specs/189-command-middleware/` P1 (`contracts/command-middleware-api.md`
+   * §2, §3) — what a middleware author writes against: the entry
+   * `ctx.commandMiddleware` takes, what `admit` and `observe` receive, and the
+   * running middleware's shape.
+   */
+  'middleware/types.js': [
+    'CommandAdmissionMeta',
+    'CommandAdmitHandler',
+    'CommandMiddlewareCallContext',
+    'CommandMiddlewareEntry',
+    'CommandMiddlewareOrigin',
+    'CommandObserveHandler',
+    'CommandRunEntry',
+    'CommandRunOutcome',
+  ],
+  /** The refusal class and the composition refusals a middleware author meets at boot. */
+  'middleware/errors.js': [
+    'CommandRefusedError',
+    'CommandRefusalStatus',
+    'UndeclaredCommandMiddlewareError',
+    'UnregisteredCommandMiddlewareError',
+    'CommandMiddlewarePhaseMismatchError',
+    'DuplicateCommandMiddlewareError',
+    'CommandMiddlewareOriginError',
+    'UnorderedCommandMiddlewareError',
+    'CommandMiddlewareOrderContradictionError',
+    'StaleCommandMiddlewareOrderError',
+    /**
+     * `specs/189-command-middleware/` D-296.11 (issue #2161) — what the
+     * retention sweep tells an admission refusal of an erasure apart by.
+     */
+    'isCommandAdmissionRefusal',
+  ],
+  /** The running middleware, for the re-entry guard's readers. */
+  'middleware/origin.js': ['currentCommandMiddlewareOrigin'],
+  /**
+   * `specs/189-command-middleware/` D-296.12 (issue #2171) — the token an
+   * erasure Command carries, and the composition refusal of a grant asked for
+   * an undeclared or a foreign erasure.
+   */
+  'erasure-grant.js': ['ErasureGrant', 'ErasureGrantCompositionError'],
+  /**
+   * `specs/189-command-middleware/` D-296.14 (issue #2172) — the token a
+   * buyer's own storefront Command carries as `Command.buyerSelfService`, and
+   * the composition refusal of a grant asked for an undeclared or a foreign
+   * action.
+   */
+  'buyer-self-service-grant.js': ['BuyerSelfServiceGrant', 'BuyerSelfServiceGrantCompositionError'],
+  /**
+   * `specs/189-command-middleware/` D-296.15 (issue #2207) — the composition
+   * refusal of a `buyerSelfServiceCalls` entry or ask a module may not make, or
+   * of an owner's check of an action it does not own. The grant type is
+   * `@endora-commerce/contracts`' and is not re-exported here.
+   */
+  'buyer-self-service-call-grant.js': ['BuyerSelfServiceCallGrantCompositionError'],
 };
 
 /** `src/http/index.ts` — the `./http` subpath, as MR !880 built it. */
@@ -347,6 +616,12 @@ const PUBLISHED_HTTP_SURFACE: readonly string[] = [
   'StorefrontRevalidator',
   'encodeCursor',
   'decodeCursor',
+  // `specs/182-related-payers/` research R-4 — the priced audience every catalogue-pricing route
+  // reads, and the one slot its contributor (`carts`) fills. Published beside `productAudienceOf`
+  // for the reason it is: one derivation of "who is priced", not one per module.
+  'pricedAudienceOf',
+  'providePricingSubjectResolver',
+  'PricingSubjectResolver',
 ];
 
 /** `src/events/index.ts` — the `./events` subpath, as MR !880 built it. */
@@ -448,10 +723,13 @@ const NOT_PUBLISHED: Readonly<Record<string, string>> = {
 
   // --- accidental-reach -------------------------------------------------
   ManifestReconciler: 'accidental-reach — §1.3 row 46; a component does not reach itself.',
+  backfillPlaintextSecrets:
+    'composition — a boot repair the root runs once; a module writes a secret through its seam.',
   ReconciliationResult: 'accidental-reach — the return of the above.',
 
   // --- unreached --------------------------------------------------------
   AuditLogService: 'superseded by `AuditPort` (D-160.10) — the class is not published.',
+  AuditRedactionService: 'superseded by `AuditRedactionPort` (issue #844) — the class is not published, as `AuditLogService` is not.',
   enterPlatformScope: 'unreached — `enterSystemScope` is the module-facing entry (row 13).',
   getCurrentPlatformScope: 'unreached — no module asks which scope it is in.',
   openPlatformScopeCount: 'unreached — a harness assertion over scope balance.',
@@ -501,9 +779,6 @@ const NOT_PUBLISHED: Readonly<Record<string, string>> = {
   setEscapeHatchAuditSink: 'composition — the host wires the escape hatch to the audit sink.',
   EscapeHatchAuditRecord: 'composition — the argument of that sink.',
   EscapeHatchAuditSink: 'composition — the type of that sink.',
-  orgScopeWhere:
-    'unreached — modules take `orgConstraintFor` and build their own `where`; ' +
-    'publishing a MikroORM fragment builder would freeze that shape into the contract.',
   TenantScopeMode: 'unreached — a member of `TenantContext`, read as `ctx.mode`, never declared.',
   TenantActor: 'unreached — a member of `TenantContext`, read as `ctx.actor`.',
   TenantImpersonation: 'unreached — as above.',
@@ -575,11 +850,18 @@ const HOST_COMPOSITION_SURFACE: Readonly<Record<string, readonly string[]>> = {
     'ComposeAppOptions',
     'ComposedAppContext',
   ],
+  // Issue #497 — the cursor seal both roots register as the `cursorSeal`
+  // value: `composeApp` keyed by the session key, the test kit by its own. A
+  // module resolves the value and declares the shape it uses in its cradle, so
+  // `CursorSeal` itself is not on the barrel (R3.1a).
+  'composition/cursor-seal.ts': ['createCursorSeal'],
   // What an entry point does with a refusal the platform wrote for the
   // operator: `exitOnRefusal` on `composeApp`'s promise in the API and the
-  // worker, `refuseOverlaySchema` in `migrate`, which composes nothing and has
-  // to ask. A scaffolded instance's three wiring files name them; a module has
-  // no process to exit.
+  // worker. A scaffolded instance's wiring names it; a module has no process to
+  // exit. `refuseOverlaySchema`, which `migrate` called, lost the schema
+  // refusal it carried (`specs/190-overlay-full-modules/` FR-037) and stays one
+  // release as a deprecated no-op, so the 0.112.0 `migrate` wiring still loads
+  // on the upgrade's first run (`test/unit/cli/previous-wiring-imports.test.ts`).
   'overlay/overlay-schema.ts': ['exitOnRefusal', 'refuseOverlaySchema'],
   'http/server.ts': ['buildServer', 'ModulePlugin'],
   'http/interceptors/index.ts': ['ApiInterceptorRegistry'],
@@ -643,6 +925,83 @@ const HOST_COMPOSITION_SURFACE: Readonly<Record<string, readonly string[]>> = {
   'kernel/lifecycle/registry-cache.ts': ['registryCache', 'publishStateChanged'],
   'kernel/lifecycle/activation-resolver.ts': ['activationDeclarationsFrom'],
   'kernel/lifecycle/required-modules.ts': ['requiredModulesFrom'],
+  // `specs/176-command-hooks-outbox/` P2 — the registry a root builds once and
+  // hands its `CommandBus` and `composeModules`, and the two derivations it is
+  // sealed against. Beside `requiredModulesFrom` for its reason; the test kit's
+  // `composeTestServer` and its `command-hooks` helper are the consumers.
+  'commands/hooks/registry.ts': ['CommandHookRegistry'],
+  // `specs/189-command-middleware/` D-296.15 — `buyerSelfServiceCallsFrom`, the
+  // callers' calls; `composeTestServer` and the backend helpers are its consumers.
+  'kernel/lifecycle/command-hook-inputs.ts': [
+    'buyerSelfServiceActionsFrom',
+    'buyerSelfServiceCallsFrom',
+    'commandMiddlewareFrom',
+    'hookableActionsFrom',
+    'moduleDependencyClosureFrom',
+  ],
+  // `specs/189-command-middleware/` P1 — the command-middleware registry, beside
+  // the hook registry for its reason; the test kit's `composeTestServer` and
+  // its `command-middleware` helpers are the consumers.
+  'commands/middleware/registry.ts': ['CommandMiddlewareRegistry'],
+  // `specs/189-command-middleware/` D-296.12 — the erasure-grant registry,
+  // beside the middleware registry for its reason; the test kit's
+  // `composeTestServer`, `composeModuleForTest` and `command-middleware`
+  // helpers are the consumers.
+  'commands/erasure-grant.ts': ['ErasureGrantRegistry'],
+  // `specs/189-command-middleware/` D-296.14 — the buyer-self-service grant
+  // registry, beside the erasure-grant registry for its reason; the test kit's
+  // `composeTestServer`, `composeModuleForTest` and `sealedBuyerSelfServiceGrants`
+  // are the consumers.
+  'commands/buyer-self-service-grant.ts': ['BuyerSelfServiceGrantRegistry'],
+  // `specs/189-command-middleware/` D-296.15 — the buyer-self-service call grant
+  // registry, beside the owner grants' for its reason. No root builds one
+  // (`composeModules` seals its own); the test kit's `composeModuleForTest` and
+  // `sealedBuyerSelfServiceCallGrants`, and the backend helpers, are the consumers.
+  'commands/buyer-self-service-call-grant.ts': ['BuyerSelfServiceCallGrantRegistry'],
+  // `specs/187-side-table-extensions/` B1 — the side-table loader registry and
+  // the reads service a root registers over it, beside the middleware registry
+  // for its reason; the test kit's `composeTestServer` is the consumer.
+  // Issue #2078 — and the permission vocabulary its seal judges a
+  // `readPermission` against.
+  'kernel/entity-extensions/registry.ts': ['EntityExtensionLoaderRegistry', 'entityExtensionDeclarationsFrom', 'entityExtensionPermissionsFrom'],
+  'kernel/entity-extensions/reads.ts': ['createEntityExtensionReads'],
+  // Issue #2078 — `admin_roles`' checker over a composed container, which a
+  // root hands the schema-extension reads it registers (a request's platform
+  // scope cannot resolve it); the test kit's `composeTestServer` is the consumer.
+  'kernel/forms/permissions.ts': ['containerPermissionChecker'],
+  // `specs/193-admin-form-extensions/` WP-B — the form registry a root builds
+  // once and hands `composeModules`, and the declarations it is sealed against,
+  // beside the loader registry for its reason; the test kit's
+  // `composeTestServer` is the consumer.
+  'kernel/forms/registry.ts': ['FormRegistry'],
+  'kernel/forms/inputs.ts': ['formDeclarationsFrom'],
+  // `specs/188-policy-points/` WP-A — the policy registry a root builds once and
+  // hands `composeModules`, and the two declarations it is sealed against,
+  // beside the form registry for its reason; the test kit's `composeTestServer`
+  // and its `policies` helpers are the consumers.
+  'kernel/policies/registry.ts': ['PolicyRegistry', 'policyContributionsFrom', 'policyPointsFrom'],
+  // `specs/176-command-hooks-outbox/` P3 — the outbox's host half. Both roots
+  // build the wake-up they hand their `CommandBus`; the generated entity
+  // registry names the entity class (`ModuleRegistration`'s reason, below);
+  // the store, the drain and one tick are what the integration tests drive
+  // against Postgres, since the shared test server runs no worker.
+  'commands/outbox/wake.ts': ['createCommandOutboxWake'],
+  'commands/outbox/command-outbox-entry.entity.ts': ['CommandOutboxEntry'],
+  'commands/outbox/store.ts': ['PostgresOutboxStore'],
+  'commands/outbox/drain.ts': ['drainCommandOutbox'],
+  'commands/outbox/drain-worker.ts': ['runCommandOutboxDrainTick'],
+  // `specs/192-organization-merge/` — the record merge's host half: the registry
+  // a root hands `composeModules`, the declarations it is sealed against, the
+  // runtime both roots build (the test kit's `composeTestServer` and the
+  // backend harness are the consumers), the entity classes the generated
+  // registry names, and the kernel's own participations the static check reads.
+  'kernel/merge/registry.ts': ['RecordMergeRegistry'],
+  'kernel/merge/declarations.ts': ['mergeDeclarationsFrom'],
+  'kernel/merge/runtime.ts': ['createRecordMergeRuntime', 'RecordMergeRuntime'],
+  'kernel/merge/completeness.ts': ['KERNEL_MERGE_PARTICIPATIONS'],
+  'kernel/merge/record-merge.entity.ts': ['RecordMerge'],
+  'kernel/merge/record-merge-step.entity.ts': ['RecordMergeStep'],
+  'kernel/merge/record-merge-lock.entity.ts': ['RecordMergeLock'],
   // Feature 132. The derivation and its refusal sit beside the two above for the
   // same reason: a root calls them once, before the first module registers, and a
   // module never does — it reads the result through `effectiveState`, which is on
@@ -666,8 +1025,18 @@ const HOST_COMPOSITION_SURFACE: Readonly<Record<string, readonly string[]>> = {
   // into `packages/platform/dist/` — a specifier that resolves in this checkout
   // and in no client's. One export here retired six re-export shims.
   'kernel/lifecycle/module-registration.entity.ts': ['ModuleRegistration'],
+  /**
+   * `specs/178-extensible-columns/` FR-022 — the ledger row, on this subpath for
+   * `ModuleRegistration`'s reason: the generated entity registry must name it
+   * and no module may.
+   */
+  'kernel/schema-extensions/schema-extension-element.entity.ts': ['SchemaExtensionElement'],
   'kernel/settings/compose.ts': ['composeSettingsKernel', 'SettingsKernel'],
   'kernel/settings/manifest-reconciler.ts': ['ManifestReconciler'],
+  // Issue #700 — the boot step that encrypts any plaintext a `secret` setting
+  // still stores. `composeApp` runs it; the integration test that proves no
+  // plaintext survives in either table or the cache calls it the same way.
+  'kernel/settings/plaintext-secret-backfill.ts': ['backfillPlaintextSecrets'],
   'kernel/sales-channels/compose.ts': ['composeSalesChannelsKernel', 'SalesChannelsKernel'],
   'kernel/sales-channels/default-channel-reconciler.ts': ['DefaultChannelReconciler'],
   // T118 — `createRequestLanguageResolver` was here and is not: the assembly
@@ -678,6 +1047,10 @@ const HOST_COMPOSITION_SURFACE: Readonly<Record<string, readonly string[]>> = {
   // deliberately not recorded beside it (D-100, and see the doc block above).
   'kernel/i18n/error-envelope-options.ts': ['composeErrorEnvelopeOptions'],
   'kernel/audit/audit-log-service.ts': ['AuditLogService'],
+  // Issue #844 — the redaction port's implementation, beside the writer's, for
+  // the same reason: the composition root constructs it, and the integration
+  // test that drives it against PostgreSQL constructs it the same way.
+  'kernel/audit/audit-redaction-service.ts': ['AuditRedactionService'],
   'tenancy/scoped-em.ts': ['forkScopedEm'],
   'tenancy/resolve-tenant-context.ts': ['resolveTenantContext', 'systemTenantContext'],
 };
@@ -898,6 +1271,13 @@ function consumerSourcesOutsideThePlatform(): ReadonlyMap<string, string> {
       '`subpathNamesIn` reads, or the wiring itself has moved',
   ).not.toEqual([]);
   for (const [path, text] of generated) sources.set(path, text);
+  // An instance upgraded from an earlier release runs its first `setup` on that
+  // release's wiring, so what a recorded rendering imports is still consumed
+  // (`helpers/previous-wiring.ts`). Derived, not listed: a name kept only for
+  // it leaves the population with the entry that recorded it.
+  for (const rendering of previousBackendWiring()) {
+    sources.set(`previous-wiring:${rendering.release}:${rendering.path}`, rendering.content);
+  }
   return sources;
 }
 
@@ -1275,7 +1655,7 @@ describe('the platform’s published surface', () => {
     expect(actual).toEqual(expected);
   });
 
-  it('the http barrel exports exactly the six symbols §1.3 marks P', () => {
+  it('the http barrel exports exactly the symbols §1.3 marks P, and R-4\'s priced audience', () => {
     expect([...new Set(barrelExports('http/index.ts'))].sort()).toEqual(
       [...PUBLISHED_HTTP_SURFACE].sort(),
     );

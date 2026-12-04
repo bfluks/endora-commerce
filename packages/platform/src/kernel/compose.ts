@@ -1,5 +1,18 @@
 import type { EventBus } from '../events/bus.js';
 import type { ApiInterceptorRegistry } from '../http/interceptors/index.js';
+import type { ModuleOrigin } from '@endora-commerce/contracts';
+import type { CommandHookCompositionInput, CommandHookRegistry } from '../commands/hooks/registry.js';
+import type { RecordMergeRegistry } from './merge/registry.js';
+import type { MergeCompositionDeclarations } from './merge/declarations.js';
+import type { CommandMiddlewareCompositionInput, CommandMiddlewareRegistry } from '../commands/middleware/registry.js';
+import type { EntityExtensionLoaderRegistry } from './entity-extensions/registry.js';
+import type { FormRegistry } from './forms/registry.js';
+import { ErasureGrantRegistry, type ErasureDeclaration } from '../commands/erasure-grant.js';
+import { BuyerSelfServiceGrantCompositionError, BuyerSelfServiceGrantRegistry } from '../commands/buyer-self-service-grant.js';
+import { BuyerSelfServiceCallGrantCompositionError, BuyerSelfServiceCallGrantRegistry } from '../commands/buyer-self-service-call-grant.js';
+import type { FormDeclarationsInput } from './forms/seal.js';
+import type { PolicyCompositionInput, PolicyRegistry } from './policies/registry.js';
+import { moduleOriginOf } from '../lifecycle/services/module-origin.js';
 import { registerValues, type KernelContainer } from './container.js';
 import { effectiveState } from './lifecycle/effective-state.js';
 import {
@@ -13,6 +26,7 @@ import {
   DuplicateRegistrationError,
   EagerResolutionError,
   ForeignDecorationError,
+  GuardSeamDecorationError,
   PackageDecorationNotOfferedError,
   createDecorationLedger,
   createDecorationQueue,
@@ -31,6 +45,7 @@ import type { PlatformLogger } from './logging.js';
 export {
   AmbiguousDecorationError,
   ForeignDecorationError,
+  GuardSeamDecorationError,
   PackageDecorationNotOfferedError,
   type DecorationLedger,
   type DecorationRecord,
@@ -121,7 +136,10 @@ function alreadyNamesTheModule(error: unknown): boolean {
     error instanceof EagerResolutionError ||
     error instanceof AmbiguousDecorationError ||
     error instanceof ForeignDecorationError ||
-    error instanceof PackageDecorationNotOfferedError
+    error instanceof GuardSeamDecorationError ||
+    error instanceof PackageDecorationNotOfferedError ||
+    error instanceof BuyerSelfServiceGrantCompositionError ||
+    error instanceof BuyerSelfServiceCallGrantCompositionError
   );
 }
 
@@ -139,7 +157,15 @@ export interface ModuleEntry {
    * Absent for every core module, and the generated composer is what sets it —
    * from the root the module was discovered under, never from anything the
    * module says about itself. It exempts the module from the ownership rule on
-   * `ctx.di.decorate`, which is why it is a location and not a declaration.
+   * `ctx.di.decorate` for every owner except two — an installed package and the
+   * four guard seams a composition root supplies — which is why it is a
+   * location and not a declaration.
+   *
+   * D-156.4, narrowed by D-296: the narrowing covers the four guard seams only
+   * (`GUARD_SEAM_REGISTRATIONS`: `commandBus`, `auditLogService`, `eventBus`,
+   * `emFactory`). An overlay's decoration of one is refused with
+   * {@link GuardSeamDecorationError} since 0.114.0, after one release of
+   * deprecation in 0.113.0. Every other name the exemption reaches is unchanged.
    */
   readonly overlay?: boolean;
   /**
@@ -159,6 +185,26 @@ export interface ModuleEntry {
    * granting a stranger the audit path.
    */
   readonly installedPackage?: boolean;
+  /**
+   * The module's trust tier (`specs/189-command-middleware/contracts/module-origin.md`
+   * §2): **set by the loader from where it found the module, never by the
+   * module**, through `moduleOriginOf`. Absent from the generated composer's
+   * entries, which are `core`; {@link composeModules} reads an absent value off
+   * `overlay` and `installedPackage` by the same table.
+   *
+   * It does not touch decoration: `overlay` and `installedPackage` keep their
+   * meaning and are not derived from it (§3). Read only by the contribution
+   * registries that ask for a tier — command middleware today.
+   */
+  readonly origin?: ModuleOrigin;
+  /**
+   * The `name` in the installed package's own `package.json` — not the
+   * dependency key it was installed under, so an npm alias shows its real
+   * name (`contracts/module-origin.md` §2). Set by the package loader only;
+   * absent for core and overlay entries. What a per-point grant is matched
+   * against (§5 item 3).
+   */
+  readonly installedPackageName?: string;
 }
 
 export interface ComposeModulesOptions {
@@ -167,6 +213,130 @@ export interface ComposeModulesOptions {
   readonly log: PlatformLogger;
   /** Absent in composition roots that mount no interceptor surface. */
   readonly interceptorRegistry?: ApiInterceptorRegistry | undefined;
+  /**
+   * The command-hook registry the root also handed its `CommandBus`
+   * (`specs/176-command-hooks-outbox/` P2). Every module's `ctx.commandHooks`
+   * registers into it, and this call **seals** it once the last module has
+   * registered — after the decoration drain, before the boot phase — which is
+   * where every composition refusal of FR-012 is raised. Absent in a
+   * composition root that wires no hooks; `ctx.commandHooks` then refuses.
+   */
+  readonly commandHookRegistry?: CommandHookRegistry | undefined;
+  /**
+   * What the registry is sealed against, as data the root derives — the same
+   * shape `requiredModules` has, for the same reason: the composer may not read
+   * a manifest. `hookableActionsFrom(manifests)` and
+   * `moduleDependencyClosureFrom(manifests)`, plus the deployment's
+   * `commandHookOrder` from its `divergence.ts`.
+   *
+   * Omitted with a registry present, the registry is sealed against nothing:
+   * no action is hookable, so any registered hook refuses the composition.
+   */
+  readonly commandHooks?: CommandHookCompositionInput | undefined;
+  /**
+   * The composition's record-merge registry (`specs/192-organization-merge/`).
+   * Every module's `ctx.merge` registers into it, and this call **seals** it
+   * once the last module has registered, against {@link mergeDeclarations}.
+   * Absent in a composition root that runs no merge; `ctx.merge` is then a no-op.
+   */
+  readonly mergeRegistry?: RecordMergeRegistry | undefined;
+  /**
+   * What the merge registry is sealed against — `mergeDeclarationsFrom(manifests)`,
+   * derived by the root from the same manifest set as `commandHooks`. Omitted
+   * with a registry present, it is sealed against nothing: a registration then
+   * refuses for want of a declaration.
+   */
+  readonly mergeDeclarations?: MergeCompositionDeclarations | undefined;
+  /**
+   * The command-middleware registry the root also handed its `CommandBus`
+   * (`specs/189-command-middleware/` P1). Every module's `ctx.commandMiddleware`
+   * registers into it, and this call seals it after the command-hook and form
+   * registries and before the boot phase, with the origin of each entry and
+   * the declared erasures the form seal validated — which the composer derives
+   * and nothing else may supply (`contracts/module-origin.md` §2, D-296.11).
+   * Absent in a root that wires no middleware; `ctx.commandMiddleware` then
+   * refuses.
+   */
+  readonly commandMiddlewareRegistry?: CommandMiddlewareRegistry | undefined;
+  /**
+   * What the middleware registry is sealed against, as data the root derives:
+   * `commandMiddlewareFrom(manifests)`, `moduleDependencyClosureFrom(manifests)`
+   * and the deployment's `commandMiddlewareOrder`. Omitted with a registry
+   * present, nothing is declared, so any registered middleware refuses.
+   */
+  readonly commandMiddleware?: Omit<CommandMiddlewareCompositionInput, 'origins' | 'erasureActions'> | undefined;
+  /**
+   * The side-table loader registry the root also hands `entityExtensionReads`
+   * (`specs/187-side-table-extensions/` B1). Every module's
+   * `ctx.entityExtensionLoaders` registers into it — judged against the
+   * declarations the root built it with — and this call seals it after the
+   * middleware registry, before the boot phase. Absent in a root that serves
+   * no extension includes; `ctx.entityExtensionLoaders` then refuses.
+   */
+  readonly entityExtensionLoaderRegistry?: EntityExtensionLoaderRegistry | undefined;
+  /**
+   * The form registry (`specs/193-admin-form-extensions/` WP-B). Every
+   * module's `ctx.fieldSets` and `ctx.fieldFormats` register into it, and this
+   * call seals it after the side-table loader registry and before the boot
+   * phase — with the origin map and the installed package names, which only
+   * the composer derives — then attaches it to the command-hook registry as
+   * the field-rule check source. Absent in a root that composes no form
+   * extensions; `ctx.fieldSets` then refuses.
+   */
+  readonly formRegistry?: FormRegistry | undefined;
+  /**
+   * What the form registry is sealed against, as data the root derives
+   * (`formDeclarationsFrom(manifests)`) plus the deployment's
+   * `formOverrideGrants`. Omitted with a registry present, nothing is
+   * declared, so any registered field set refuses.
+   */
+  readonly forms?: FormDeclarationsInput | undefined;
+  /**
+   * The erasure-grant registry the root also handed its `CommandBus`
+   * (`specs/189-command-middleware/` D-296.12). Every module's
+   * `ctx.erasureGrant` asks it, and this call seals it after the form registry
+   * and before the command-middleware registry, from the declared erasures —
+   * which the composer collects and nothing else may supply. Absent, the call
+   * seals one of its own, so a module still composes and no bus binds its
+   * grants: a declared erasure then runs nowhere.
+   */
+  readonly erasureGrantRegistry?: ErasureGrantRegistry | undefined;
+  /**
+   * The buyer-self-service grant registry the root also handed its
+   * `CommandBus` (`specs/189-command-middleware/` D-296.14). This call seals it
+   * before the first module registers, from `commandHooks.buyerSelfServiceActions`
+   * — the manifests' declarations the hook seal is handed — so every module's
+   * `ctx.buyerSelfServiceGrant` is judged at the call. Absent, the call seals
+   * one of its own, so a module still composes and no bus binds its grants.
+   */
+  readonly buyerSelfServiceGrantRegistry?: BuyerSelfServiceGrantRegistry | undefined;
+  /**
+   * The buyer-self-service call grant registry (`specs/189-command-middleware/`
+   * D-296.15). This call seals it in the same step as the owner grants, from
+   * `commandHooks.buyerSelfServiceCalls` judged against
+   * `commandHooks.buyerSelfServiceActions`, so every caller's
+   * `ctx.buyerSelfServiceCallGrant` and every owner's
+   * `ctx.buyerSelfServiceCallCheck` is judged at the call. No bus reads it, so
+   * a root need not pass one; absent, the call seals one of its own.
+   */
+  readonly buyerSelfServiceCallGrantRegistry?: BuyerSelfServiceCallGrantRegistry | undefined;
+  /**
+   * The policy registry (`specs/188-policy-points/` WP-A). Every module's
+   * `ctx.policyPoint` and `ctx.policyParticipants` register into it, and this
+   * call seals it after the command-middleware registry and before the boot
+   * phase — with the origin map and the installed package names, which only
+   * the composer derives. Absent in a root that composes no policy point; both
+   * seams then refuse.
+   */
+  readonly policyRegistry?: PolicyRegistry | undefined;
+  /**
+   * What the policy registry is sealed against, as data the root derives:
+   * `policyPointsFrom(manifests)`, `policyContributionsFrom(manifests)`,
+   * `moduleDependencyClosureFrom(manifests)`, and the deployment's
+   * `policyOrder` and `policyParticipantGrants`. Omitted with a registry
+   * present, nothing is declared, so any binding refuses.
+   */
+  readonly policies?: PolicyCompositionInput | undefined;
   /**
    * Share one ledger across several `composeModules` calls — which is what a
    * root does while modules are converted one batch at a time, so a converted
@@ -302,6 +472,17 @@ export interface ComposedModules {
   runBootHooks(): Promise<void>;
 }
 
+/** A composition that declares no form extensions. */
+const EMPTY_FORM_DECLARATIONS: FormDeclarationsInput = {
+  fieldSets: [],
+  adminForms: [],
+  formOverrides: [],
+  inputControls: [],
+  hookableActions: [],
+  moduleDependencies: {},
+  permissionCodes: [],
+};
+
 export function composeModules(
   entries: readonly ModuleEntry[],
   options: ComposeModulesOptions,
@@ -346,6 +527,23 @@ export function composeModules(
   const installedPackageModuleIds = new Set(
     entries.filter((entry) => entry.installedPackage === true).map((entry) => entry.id),
   );
+  // 189 D-296.12 — one per composition, whether or not the root shares it with its bus.
+  const erasureGrantRegistry = options.erasureGrantRegistry ?? new ErasureGrantRegistry();
+  // 189 D-296.14 — likewise, and sealed now: the declarations are the
+  // manifests', known before any module registers, so a module's ask for a
+  // grant is judged at the call and a foreign or undeclared one refuses here,
+  // before the boot phase. An action two manifests list refuses as the hook
+  // seal refuses it.
+  const buyerSelfServiceGrantRegistry = options.buyerSelfServiceGrantRegistry ?? new BuyerSelfServiceGrantRegistry();
+  buyerSelfServiceGrantRegistry.seal(options.commandHooks?.buyerSelfServiceActions ?? []);
+  // 189 D-296.15 — the callers' grants, in the same step: a call no owner
+  // declares, a call on the caller's own action and a call whose owner is not
+  // one of the caller's edges refuse here, before the first module registers.
+  const buyerSelfServiceCallGrantRegistry = options.buyerSelfServiceCallGrantRegistry ?? new BuyerSelfServiceCallGrantRegistry();
+  buyerSelfServiceCallGrantRegistry.seal({
+    calls: options.commandHooks?.buyerSelfServiceCalls ?? [],
+    owners: options.commandHooks?.buyerSelfServiceActions ?? [],
+  });
 
   // Read by every context this call creates, so the phase guard covers the
   // whole pass rather than one module at a time: module A resolving something
@@ -369,6 +567,21 @@ export function composeModules(
         ...(options.interceptorRegistry
           ? { interceptorRegistry: options.interceptorRegistry }
           : {}),
+        ...(options.commandHookRegistry
+          ? { commandHookRegistry: options.commandHookRegistry }
+          : {}),
+        ...(options.mergeRegistry ? { mergeRegistry: options.mergeRegistry } : {}),
+        ...(options.commandMiddlewareRegistry
+          ? { commandMiddlewareRegistry: options.commandMiddlewareRegistry }
+          : {}),
+        ...(options.entityExtensionLoaderRegistry
+          ? { entityExtensionLoaderRegistry: options.entityExtensionLoaderRegistry }
+          : {}),
+        ...(options.formRegistry ? { formRegistry: options.formRegistry } : {}),
+        erasureGrantRegistry,
+        buyerSelfServiceGrantRegistry,
+        buyerSelfServiceCallGrantRegistry,
+        ...(options.policyRegistry ? { policyRegistry: options.policyRegistry } : {}),
       });
 
       try {
@@ -415,6 +628,172 @@ export function composeModules(
       // this reason.
       if (alreadyNamesTheModule(err)) throw err;
       throw new ModuleCompositionError(pending.moduleId, 'decorate', err);
+    }
+  }
+
+  // ---- Sealing the command-hook registry (176 P2) ------------------------
+  //
+  // After the drain for the drain's own reason: registration order is
+  // meaningless, so what a hook may attach to is decided only once every
+  // module has registered. Before the boot phase, so a composition that hooks
+  // an undeclared action, or that cannot order two hook modules, refuses
+  // before any hook resolves anything. The errors name the modules, the hook
+  // and the action already, so they propagate unwrapped.
+  if (options.commandHookRegistry) {
+    options.commandHookRegistry.seal(
+      options.commandHooks ?? { hookableActions: [], moduleDependencies: {}, commandHookOrder: {} },
+    );
+  }
+
+  // ---- Sealing the record-merge registry (`specs/192-organization-merge/`) --
+  //
+  // At the same point and for the same reason as the command hooks: every
+  // module has registered, and nothing has resolved yet.
+  if (options.mergeRegistry) {
+    options.mergeRegistry.seal({
+      declarations: options.mergeDeclarations ?? { hosts: [], participations: [] },
+    });
+  }
+
+  // ---- The origin map -------------------------------------------------------
+  //
+  // The origin map is the composer's to build: from each entry's loader-stamped
+  // `origin`, or — for an entry no loader stamped — from the two flags by the
+  // same table (`contracts/module-origin.md` §2). One map, handed to every
+  // registry that reads a tier, and to nothing else.
+  const origins: Record<string, ModuleOrigin> = {};
+  for (const entry of entries) {
+    origins[entry.id] =
+      entry.origin ??
+      moduleOriginOf(entry.overlay === true ? 'overlay' : entry.installedPackage === true ? 'package' : 'core', false);
+  }
+
+  // ---- Sealing the side-table loader registry (187 B1) --------------------
+  //
+  // Every refusal of a loader (L1, L2) is raised at its registration, so the
+  // seal decides nothing but L3: from here on a loader registered from a
+  // command's context refuses rather than appearing in a running process.
+  options.entityExtensionLoaderRegistry?.seal();
+
+  // ---- Sealing the form registry (193 WP-B) --------------------------------
+  //
+  // After the hook seal, because the writers it judges are hookable actions
+  // the hook seal has already validated, and before the boot phase, so a
+  // deployment override that loosens a rule or targets a field nobody
+  // declared refuses before anything resolves. The same origin map the
+  // middleware registry reads, and the installed package names a grant is
+  // matched against (`contracts/module-origin.md` §5). Then the bus finds each
+  // writer's field-rule check through the hook registry it already has.
+  const installedPackageNames: Record<string, string> = {};
+  for (const entry of entries) {
+    if (entry.installedPackageName !== undefined) installedPackageNames[entry.id] = entry.installedPackageName;
+  }
+  if (options.formRegistry) {
+    const forms = options.forms ?? EMPTY_FORM_DECLARATIONS;
+    // `specs/189-command-middleware/` D-296.13 — a manifest's `erasureActions`
+    // declares an erasure only for a module this composition runs: a listing
+    // with no module to run it, or to ask for its grant, declares nothing, and
+    // so a catch-all `admit` keeps matching that action.
+    const composedIds = new Set(entries.map((entry) => entry.id));
+    const warnings = options.formRegistry.seal({
+      ...forms,
+      erasureActions: (forms.erasureActions ?? []).filter((listing) => composedIds.has(listing.moduleId)),
+      origins,
+      installedPackageNames,
+      // `specs/193-admin-form-extensions/` issue #2080 — the slot projections
+      // `fieldSlotHook` declared, which the hook seal collected above.
+      projections: options.commandHookRegistry?.slotProjections() ?? [],
+    });
+    for (const warning of warnings) {
+      options.log.warn(
+        { code: warning.code, module: warning.moduleId, fieldSet: warning.fieldSet, field: warning.field },
+        warning.message,
+      );
+    }
+    options.commandHookRegistry?.useFieldRuleCheck(options.formRegistry);
+    options.commandHookRegistry?.useFieldProjections(options.formRegistry);
+  }
+
+  // ---- Sealing the erasure-grant registry (189 D-296.12) -------------------
+  //
+  // After the form seal, which validated the erasures, and before the
+  // middleware seal, which reads them back from here. The declared erasures
+  // are the composer's to collect, each with its declaring module, from the
+  // form registry, which sealed both declaration sources into one list: the
+  // field sets' `erasures` and the manifests' `erasureActions` (D-296.13).
+  // Every grant a module asked for is judged now — an
+  // undeclared or foreign action refuses before the boot phase — and every
+  // declared erasure gets its one grant. A composition without a form
+  // registry declares none.
+  const erasureDeclarations: ErasureDeclaration[] = [...(options.formRegistry?.erasureDeclarations() ?? [])];
+  erasureGrantRegistry.seal(erasureDeclarations);
+
+  // ---- Sealing the command-middleware registry (189 P1) -------------------
+  //
+  // After the hook seal, before the boot phase, for the hook seal's reasons —
+  // and after the erasure-grant seal (`specs/189-command-middleware/`
+  // D-296.11, D-296.12): the declared erasures a catch-all or prefix `admit`
+  // must never match are the ones the grants were minted for, read as data.
+  // The bus refuses an erasure without its grant before admission, so what
+  // reaches the matcher under an erasure's name is bound.
+  if (options.commandMiddlewareRegistry) {
+    options.commandMiddlewareRegistry.seal({
+      declarations: options.commandMiddleware?.declarations ?? [],
+      moduleDependencies: options.commandMiddleware?.moduleDependencies ?? {},
+      commandMiddlewareOrder: options.commandMiddleware?.commandMiddlewareOrder,
+      origins,
+      erasureActions: erasureGrantRegistry.actions(),
+    });
+    // FR-034 — once at boot, beside `kernel.decorations`: what runs on every
+    // Command should be readable from the build.
+    const plan = options.commandMiddlewareRegistry.plan();
+    if (plan.length > 0) {
+      options.log.info(
+        {
+          middleware: plan.map((entry) => ({
+            module: entry.moduleId,
+            id: entry.id,
+            phase: entry.phase,
+            origin: entry.origin,
+            position: entry.position,
+            actions: entry.actions,
+            erasures: entry.erasures,
+          })),
+        },
+        'kernel.command-middleware',
+      );
+    }
+  }
+
+  // ---- Sealing the policy registry (`specs/188-policy-points/` WP-A) ------
+  //
+  // After the hook and middleware seals, before the boot phase, for their
+  // reasons: every module has registered, and nothing has resolved yet. The
+  // same origin map, and the installed package names a grant is matched
+  // against (`contracts/module-origin.md` §5); the registry reads them to
+  // place `chain` tiers and to apply grants, and nothing more.
+  if (options.policyRegistry) {
+    options.policyRegistry.seal(
+      options.policies ?? { policyPoints: [], policyContributions: [], moduleDependencies: {} },
+      { origins, installedPackageNames },
+    );
+    // FR-026 — once at boot, beside `kernel.decorations`: which modules decide
+    // what, with their origin and whether a grant admitted them.
+    const plan = options.policyRegistry.plan();
+    if (plan.items.length > 0) {
+      options.log.info(
+        {
+          participants: plan.items.map((item) => ({
+            point: item.point,
+            module: item.module,
+            participantId: item.participantId,
+            position: item.position,
+            origin: item.origin,
+            granted: item.granted,
+          })),
+        },
+        'kernel.policies',
+      );
     }
   }
 
@@ -476,6 +855,24 @@ export function composeModules(
         ...(options.interceptorRegistry
           ? { interceptorRegistry: options.interceptorRegistry }
           : {}),
+        // Sealed by now, so a hook registered from a command's context refuses
+        // with the registry's own message rather than "no registry mounted".
+        ...(options.commandHookRegistry
+          ? { commandHookRegistry: options.commandHookRegistry }
+          : {}),
+        ...(options.mergeRegistry ? { mergeRegistry: options.mergeRegistry } : {}),
+        ...(options.commandMiddlewareRegistry
+          ? { commandMiddlewareRegistry: options.commandMiddlewareRegistry }
+          : {}),
+        ...(options.entityExtensionLoaderRegistry
+          ? { entityExtensionLoaderRegistry: options.entityExtensionLoaderRegistry }
+          : {}),
+        ...(options.formRegistry ? { formRegistry: options.formRegistry } : {}),
+        // Sealed by now: a grant asked for here is judged at the call.
+        erasureGrantRegistry,
+        buyerSelfServiceGrantRegistry,
+        buyerSelfServiceCallGrantRegistry,
+        ...(options.policyRegistry ? { policyRegistry: options.policyRegistry } : {}),
       });
     },
     contribute(values: Readonly<Record<string, unknown>>): void {

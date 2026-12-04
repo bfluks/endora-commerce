@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { useState, type ReactNode } from 'react';
+import { expectNoAxeViolations } from '../helpers/axe';
 import { renderWithI18n } from '../helpers/render-with-i18n';
 
 /**
@@ -272,7 +274,9 @@ describe('CustomFieldValuesPanel — a cleared field is reported as `null`, neve
   ] as const;
 
   for (const { valueType, stored, clear } of cases) {
-    it(`hands \`save\` a null for a cleared ${valueType}, beside the untouched keys`, async () => {
+    // `other` has no definition, so the panel never rendered it as editable and
+    // — since feature 175 (FR-038) — does not send it: the server's merge keeps it.
+    it(`hands \`save\` a null for a cleared ${valueType}, and no key it did not render as editable`, async () => {
       getSpy.mockResolvedValue({
         data: [definition({ key: 'field', label: { en: 'Field' }, labelDefault: 'Field', valueType, options: [option] })],
       });
@@ -288,8 +292,8 @@ describe('CustomFieldValuesPanel — a cleared field is reported as `null`, neve
 
       await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
       const bag = save.mock.calls[0]?.[0] as Record<string, unknown>;
-      expect(bag).toStrictEqual({ field: null, other: 'kept' });
-      expect(JSON.parse(JSON.stringify(bag))).toStrictEqual({ field: null, other: 'kept' });
+      expect(bag).toStrictEqual({ field: null });
+      expect(JSON.parse(JSON.stringify(bag))).toStrictEqual({ field: null });
     });
 
     it(`tells an embedding host a null for a cleared ${valueType}`, async () => {
@@ -377,8 +381,10 @@ describe('CustomFieldValuesPanel — an empty entity type and a failed load are 
       bundle,
     );
 
+    // The kit's sentence, out of the shipped bundle rather than an English
+    // literal (issue #1433).
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('Failed to load.');
+    expect(alert.textContent).toContain(CORE_EN['customFields.loadFailed']);
   });
 
   it('clears a previous entity type\'s failure when the next read succeeds', async () => {
@@ -402,7 +408,7 @@ describe('CustomFieldValuesPanel — an empty entity type and a failed load are 
 });
 
 describe('CustomFieldValuesPanel — embedded in a form of the host\'s own (feature 143)', () => {
-  it('renders the fields and no button, and tells the host the whole bag on every change', async () => {
+  it('renders the fields and no button, and tells the host the editable bag on every change', async () => {
     getSpy.mockResolvedValue({ data: [definition()] });
     const onChange = vi.fn();
 
@@ -414,7 +420,8 @@ describe('CustomFieldValuesPanel — embedded in a form of the host\'s own (feat
     const input = await screen.findByLabelText('Loyalty tier');
     expect(screen.queryByRole('button', { name: COPY.save })).toBeNull();
     await userEvent.type(input, 'go');
-    expect(onChange).toHaveBeenLastCalledWith({ other: 1, loyalty_tier: 'go' });
+    // `other` has no definition and is not sent (feature 175, FR-038).
+    expect(onChange).toHaveBeenLastCalledWith({ loyalty_tier: 'go' });
   });
 
   it('shows a refusal at the field it names, in either mode', async () => {
@@ -431,9 +438,233 @@ describe('CustomFieldValuesPanel — embedded in a form of the host\'s own (feat
     );
 
     const input = await screen.findByLabelText('Loyalty tier');
-    const refusal = screen.getByRole('alert');
-    expect(refusal).toHaveTextContent('Field "loyalty_tier" is required.');
+    const refusal = screen.getByText('Field "loyalty_tier" is required.');
     expect(input.parentElement).toContainElement(refusal);
+  });
+});
+
+describe('CustomFieldValuesPanel — a refused field is marked invalid and described by its message (issue #2061)', () => {
+  /**
+   * The host owns the write, so the host learns which field was refused and
+   * hands it in as `fieldErrors`. The panel owes the field what `FormField`
+   * gives every other control (WCAG 3.3.1, 4.1.2): `aria-invalid`, so a host's
+   * "focus the first invalid control" reaches it, and `aria-describedby` at
+   * its message, so a screen reader hears the message on focus. The host's own
+   * refusal region announces the refusal, so the panel adds no live region of
+   * its own — two would read the same refusal twice.
+   */
+  const REFUSAL = 'Field "loyalty_tier" is required.';
+
+  const ofType = (valueType: string, extra: Record<string, unknown> = {}): Record<string, unknown> =>
+    definition({
+      valueType,
+      options:
+        valueType === 'select' || valueType === 'multiselect'
+          ? [
+              {
+                id: '00000000-0000-4000-8000-00000000e001',
+                value: 'gold',
+                label: { en: 'Gold' },
+                labelDefault: 'Gold',
+                isDefault: false,
+                sortOrder: 0,
+              },
+              {
+                id: '00000000-0000-4000-8000-00000000e002',
+                value: 'silver',
+                label: { en: 'Silver' },
+                labelDefault: 'Silver',
+                isDefault: false,
+                sortOrder: 1,
+              },
+            ]
+          : [],
+      ...extra,
+    });
+
+  it.each(['text', 'number', 'date', 'select', 'boolean'])(
+    'marks a refused %s input aria-invalid and describes it by the message',
+    async (valueType) => {
+      getSpy.mockResolvedValue({ data: [ofType(valueType)] });
+
+      renderWithI18n(
+        <CustomFieldValuesPanel
+          entityType="customer"
+          values={{}}
+          onChange={(): void => {}}
+          fieldErrors={{ loyalty_tier: REFUSAL }}
+        />,
+        bundle,
+      );
+
+      const input = await screen.findByLabelText('Loyalty tier');
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      const describedBy = input.getAttribute('aria-describedby') ?? '';
+      expect(describedBy).not.toBe('');
+      const message = document.getElementById(describedBy.split(' ')[0]!);
+      expect(message).toHaveTextContent(REFUSAL);
+      expect(input).toHaveAccessibleDescription(REFUSAL);
+    },
+  );
+
+  it('marks every option of a refused multiselect invalid, and describes the group by the message', async () => {
+    getSpy.mockResolvedValue({ data: [ofType('multiselect')] });
+
+    renderWithI18n(
+      <CustomFieldValuesPanel
+        entityType="customer"
+        values={{}}
+        onChange={(): void => {}}
+        fieldErrors={{ loyalty_tier: REFUSAL }}
+      />,
+      bundle,
+    );
+
+    const group = await screen.findByRole('group', { name: 'Loyalty tier' });
+    expect(group).toHaveAccessibleDescription(REFUSAL);
+    for (const option of [screen.getByRole('checkbox', { name: 'Gold' }), screen.getByRole('checkbox', { name: 'Silver' })]) {
+      expect(option).toHaveAttribute('aria-invalid', 'true');
+    }
+  });
+
+  it('leaves a field the host did not refuse valid and undescribed', async () => {
+    getSpy.mockResolvedValue({
+      data: [ofType('text'), ofType('text', { id: '00000000-0000-4000-8000-00000000d009', key: 'segment', label: { en: 'Segment' }, labelDefault: 'Segment' })],
+    });
+
+    renderWithI18n(
+      <CustomFieldValuesPanel
+        entityType="customer"
+        values={{}}
+        onChange={(): void => {}}
+        fieldErrors={{ loyalty_tier: REFUSAL }}
+      />,
+      bundle,
+    );
+
+    const other = await screen.findByLabelText('Segment');
+    expect(other).not.toHaveAttribute('aria-invalid');
+    expect(other).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('adds no live region of its own for a host-reported refusal, editable or not', async () => {
+    getSpy.mockResolvedValue({
+      data: [
+        ofType('text'),
+        definition({
+          id: '00000000-0000-4000-8000-00000000d175',
+          key: 'erp_code',
+          label: { en: 'ERP code' },
+          labelDefault: 'ERP code',
+          adminAccess: 'read',
+        }),
+      ],
+    });
+
+    renderWithI18n(
+      <CustomFieldValuesPanel
+        entityType="customer"
+        values={{}}
+        onChange={(): void => {}}
+        fieldErrors={{ loyalty_tier: REFUSAL, erp_code: 'Not a valid code.' }}
+      />,
+      bundle,
+    );
+
+    await screen.findByLabelText('Loyalty tier');
+    expect(screen.getByText(REFUSAL)).toBeInTheDocument();
+    expect(screen.getByText(/Not a valid code\./)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(document.querySelector('[aria-live]')).toBeNull();
+  });
+
+  it('announces its own failed save once: one alert, the fields marked but silent', async () => {
+    getSpy.mockResolvedValue({ data: [ofType('text')] });
+    const { ApiError } = await vi.importActual<typeof import('@endora-commerce/admin-kit/lib')>(
+      '@endora-commerce/admin-kit/lib',
+    );
+    const save = vi.fn().mockRejectedValue(
+      new ApiError(422, {
+        error: {
+          code: 'CUSTOM_FIELD_VALUE_INVALID',
+          message: 'Custom field validation failed.',
+          requestId: 'r',
+          details: [{ path: 'loyalty_tier', issue: REFUSAL }],
+        },
+      } as never),
+    );
+    function Host(): ReactNode {
+      const [errors, setErrors] = useState<Record<string, string>>({});
+      return (
+        <CustomFieldValuesPanel
+          entityType="customer"
+          values={{ loyalty_tier: 'gold' }}
+          fieldErrors={errors}
+          save={async (bag): Promise<void> => {
+            try {
+              await save(bag);
+            } catch (failure) {
+              setErrors({ loyalty_tier: REFUSAL });
+              throw failure;
+            }
+          }}
+        />
+      );
+    }
+
+    renderWithI18n(<Host />, bundle);
+
+    await userEvent.click(await screen.findByRole('button', { name: COPY.save }));
+    await waitFor(() => expect(screen.getByLabelText('Loyalty tier')).toHaveAttribute('aria-invalid', 'true'));
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('Custom field validation failed.');
+  });
+
+  it('passes axe with refused editable fields and refused and unrefused fields it shows no input for', async () => {
+    getSpy.mockResolvedValue({
+      data: [
+        ofType('text'),
+        ofType('multiselect', { id: '00000000-0000-4000-8000-00000000d00a', key: 'tags', label: { en: 'Tags' }, labelDefault: 'Tags' }),
+        definition({
+          id: '00000000-0000-4000-8000-00000000d175',
+          key: 'erp_code',
+          label: { en: 'ERP code' },
+          labelDefault: 'ERP code',
+          adminAccess: 'read',
+        }),
+        definition({
+          id: '00000000-0000-4000-8000-00000000d177',
+          key: 'account_manager',
+          label: { en: 'Account manager' },
+          labelDefault: 'Account manager',
+          adminAccess: 'read',
+        }),
+        definition({
+          id: '00000000-0000-4000-8000-00000000d176',
+          key: 'sync_checksum',
+          label: { en: 'Sync checksum' },
+          labelDefault: 'Sync checksum',
+          adminAccess: 'hidden',
+        }),
+      ],
+    });
+
+    const { container } = renderWithI18n(
+      <main>
+        <CustomFieldValuesPanel
+          entityType="customer"
+          values={{ account_manager: 'Anna Nowak' }}
+          onChange={(): void => {}}
+          fieldErrors={{ loyalty_tier: REFUSAL, tags: 'Pick one.', erp_code: 'Not a valid code.', sync_checksum: 'Too long.' }}
+        />
+      </main>,
+      bundle,
+    );
+
+    await screen.findByLabelText('Loyalty tier');
+    expect(screen.getByText('Anna Nowak')).toBeInTheDocument();
+    await expectNoAxeViolations(container);
   });
 
   it('labels a field and its options in the language it is given, the default label otherwise', async () => {
@@ -468,5 +699,362 @@ describe('CustomFieldValuesPanel — embedded in a form of the host\'s own (feat
     expect(await screen.findByLabelText('Poziom lojalności')).toBeTruthy();
     expect(screen.getByLabelText('Segment')).toBeTruthy();
     expect(screen.getByRole('option', { name: 'MŚP' })).toBeTruthy();
+  });
+});
+
+describe('CustomFieldValuesPanel — admin access (feature 175, FR-037, FR-038)', () => {
+  /**
+   * `read` and `hidden` are a convenience of this panel, not access control
+   * (OD-8): the API still accepts both. What the panel owes is to render a
+   * `read` field without an input, to omit a `hidden` one, and — the half that
+   * fixes a real overwrite race — to hand `save` / `onChange` only the keys it
+   * rendered as editable, so the server's merge keeps every other stored value,
+   * including one an integration wrote after the page was loaded.
+   */
+  const READ_COPY = {
+    read: copy('customFields.adminAccess.read'),
+    hidden: copy('customFields.adminAccess.hidden'),
+  };
+
+  const editable = definition();
+  const readOnly = definition({
+    id: '00000000-0000-4000-8000-00000000d175',
+    key: 'erp_code',
+    label: { en: 'ERP code' },
+    labelDefault: 'ERP code',
+    adminAccess: 'read',
+  });
+  const hidden = definition({
+    id: '00000000-0000-4000-8000-00000000d176',
+    key: 'sync_checksum',
+    label: { en: 'Sync checksum' },
+    labelDefault: 'Sync checksum',
+    adminAccess: 'hidden',
+  });
+  const stored = { loyalty_tier: 'gold', erp_code: 'ERP-001', sync_checksum: 'abc123' };
+
+  it('carries the access-level words in the shipped `core` bundle', () => {
+    expect(MISSING).toEqual([]);
+    expect(READ_COPY.read).toBeTruthy();
+    expect(READ_COPY.hidden).toBeTruthy();
+  });
+
+  it('renders a `read` field as its value with no input, and does not render a `hidden` one', async () => {
+    getSpy.mockResolvedValue({ data: [editable, readOnly, hidden] });
+
+    renderWithI18n(
+      <CustomFieldValuesPanel entityType="customer" values={stored} save={async (): Promise<void> => {}} />,
+      bundle,
+    );
+
+    await screen.findByLabelText('Loyalty tier');
+    expect(screen.getByText('ERP code')).toBeTruthy();
+    expect(screen.getByText('ERP-001')).toBeTruthy();
+    expect(screen.queryByLabelText('ERP code')).toBeNull();
+    expect(screen.getAllByRole('textbox')).toHaveLength(1);
+    expect(screen.queryByText('Sync checksum')).toBeNull();
+    expect(screen.queryByText('abc123')).toBeNull();
+  });
+
+  it('exposes a `read` field\'s value under its label, with no ARIA its element does not allow (issue #2219)', async () => {
+    getSpy.mockResolvedValue({ data: [editable, readOnly] });
+
+    renderWithI18n(
+      <CustomFieldValuesPanel entityType="customer" values={stored} save={async (): Promise<void> => {}} />,
+      bundle,
+    );
+
+    // A term and its definition, alone in their list: a screen reader reads the value under the field's label.
+    const term = await screen.findByRole('term');
+    expect(term).toHaveTextContent('ERP code');
+    const list = term.closest('dl');
+    expect(list).not.toBeNull();
+    const value = within(list as HTMLElement).getByRole('definition');
+    expect(value).toHaveTextContent('ERP-001');
+    expect(within(list as HTMLElement).getAllByRole('term')).toHaveLength(1);
+    expect(value.previousElementSibling).toBe(term);
+    expect(value).toHaveAttribute('id', 'cf-erp_code');
+    expect(value).not.toHaveAttribute('aria-readonly');
+    expect(document.querySelector('[aria-readonly]')).toBeNull();
+  });
+
+  it('shows a dash for a `read` field with no stored value', async () => {
+    getSpy.mockResolvedValue({ data: [readOnly] });
+
+    renderWithI18n(
+      <CustomFieldValuesPanel entityType="customer" values={{}} onChange={(): void => {}} />,
+      bundle,
+    );
+
+    expect(await screen.findByText('ERP code')).toBeTruthy();
+    expect(screen.getByText('—')).toBeTruthy();
+  });
+
+  it('hands `save` only the `edit` keys — a stored `read` or `hidden` value is not in the bag', async () => {
+    getSpy.mockResolvedValue({ data: [editable, readOnly, hidden] });
+    const save = vi.fn().mockResolvedValue(undefined);
+
+    renderWithI18n(<CustomFieldValuesPanel entityType="customer" values={stored} save={save} />, bundle);
+
+    const input = await screen.findByLabelText('Loyalty tier');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'silver');
+    await userEvent.click(screen.getByRole('button', { name: COPY.save }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]?.[0]).toStrictEqual({ loyalty_tier: 'silver' });
+  });
+
+  it('tells an embedding host only the `edit` keys on every change', async () => {
+    getSpy.mockResolvedValue({ data: [editable, readOnly, hidden] });
+    const onChange = vi.fn();
+
+    renderWithI18n(<CustomFieldValuesPanel entityType="customer" values={stored} onChange={onChange} />, bundle);
+
+    await userEvent.type(await screen.findByLabelText('Loyalty tier'), '!');
+    expect(onChange.mock.lastCall?.[0]).toStrictEqual({ loyalty_tier: 'gold!' });
+  });
+
+  it('names a refusal of a non-`edit` field with its label and level, and points to the Custom fields screen', async () => {
+    getSpy.mockResolvedValue({ data: [editable, readOnly, hidden] });
+
+    renderWithI18n(
+      <CustomFieldValuesPanel
+        entityType="customer"
+        values={stored}
+        onChange={(): void => {}}
+        fieldErrors={{ sync_checksum: 'Value is too long.' }}
+      />,
+      bundle,
+    );
+
+    await screen.findByLabelText('Loyalty tier');
+    const refusal = screen.getByText(/Value is too long\./);
+    expect(refusal).toHaveTextContent('Sync checksum');
+    expect(refusal).toHaveTextContent(READ_COPY.hidden);
+    expect(refusal).toHaveTextContent('Value is too long.');
+    expect(refusal).toHaveTextContent('Custom fields screen');
+  });
+
+  it('names a refusal of a non-`edit` field the host\'s own `save` answered with', async () => {
+    getSpy.mockResolvedValue({ data: [editable, readOnly] });
+    const { ApiError } = await vi.importActual<typeof import('@endora-commerce/admin-kit/lib')>(
+      '@endora-commerce/admin-kit/lib',
+    );
+    const save = vi.fn().mockRejectedValue(
+      new ApiError(422, {
+        error: {
+          code: 'CUSTOM_FIELD_VALUE_INVALID',
+          message: 'Custom field validation failed.',
+          requestId: 'r',
+          // The entry shape every host's custom-field 422 carries.
+          details: [{ path: 'erp_code', issue: 'Not a valid code.' }],
+        },
+      } as never),
+    );
+
+    renderWithI18n(<CustomFieldValuesPanel entityType="customer" values={stored} save={save} />, bundle);
+
+    await userEvent.click(await screen.findByRole('button', { name: COPY.save }));
+    await waitFor(() => expect(screen.getByText(/Not a valid code\./)).toBeTruthy());
+    const refusal = screen.getByText(/Not a valid code\./);
+    expect(refusal).toHaveTextContent('ERP code');
+    expect(refusal).toHaveTextContent(READ_COPY.read);
+    expect(refusal).toHaveTextContent('Custom fields screen');
+  });
+
+  it('renders nothing when every definition is `hidden`', async () => {
+    getSpy.mockResolvedValue({ data: [hidden] });
+
+    const { container } = renderWithI18n(
+      <CustomFieldValuesPanel entityType="customer" values={stored} save={async (): Promise<void> => {}} />,
+      bundle,
+    );
+
+    await waitFor(() => expect(getSpy).toHaveBeenCalled());
+    expect(container.textContent).toBe('');
+  });
+});
+
+describe('CustomFieldValuesPanel — only the keys the operator changed leave the panel (issue #1007)', () => {
+  /**
+   * Every host's write merges per key: a key the request leaves out keeps the
+   * value it holds when the write commits. A key the request carries is written
+   * as the request has it — so a bag of every key the panel loaded would write a
+   * stale value over one another writer changed after the page was loaded. The
+   * panel hands on the `edit` keys whose value differs from what it loaded.
+   */
+  const tier = definition();
+  const region = definition({
+    id: '00000000-0000-4000-8000-00000000d007',
+    key: 'region',
+    label: { en: 'Region' },
+    labelDefault: 'Region',
+    sortOrder: 1,
+  });
+  const stored = { loyalty_tier: 'gold', region: 'north' };
+
+  it('hands `save` the changed key and not the unchanged one', async () => {
+    getSpy.mockResolvedValue({ data: [tier, region] });
+    const save = vi.fn().mockResolvedValue(undefined);
+
+    renderWithI18n(<CustomFieldValuesPanel entityType="customer" values={stored} save={save} />, bundle);
+
+    const input = await screen.findByLabelText('Loyalty tier');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'silver');
+    await userEvent.click(screen.getByRole('button', { name: COPY.save }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]?.[0]).toStrictEqual({ loyalty_tier: 'silver' });
+  });
+
+  it('hands `save` a cleared key, and nothing for a key edited back to what was loaded', async () => {
+    getSpy.mockResolvedValue({ data: [tier, region] });
+    const save = vi.fn().mockResolvedValue(undefined);
+
+    renderWithI18n(<CustomFieldValuesPanel entityType="customer" values={stored} save={save} />, bundle);
+
+    const input = await screen.findByLabelText('Loyalty tier');
+    await userEvent.type(input, 'x');
+    await userEvent.type(input, '{Backspace}');
+    await userEvent.clear(screen.getByLabelText('Region'));
+    await userEvent.click(screen.getByRole('button', { name: COPY.save }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]?.[0]).toStrictEqual({ region: '' });
+  });
+
+  it('does not send a key again once a save has written it', async () => {
+    getSpy.mockResolvedValue({ data: [tier, region] });
+    const save = vi.fn().mockResolvedValue(undefined);
+
+    renderWithI18n(<CustomFieldValuesPanel entityType="customer" values={stored} save={save} />, bundle);
+
+    const input = await screen.findByLabelText('Loyalty tier');
+    await userEvent.type(input, '+');
+    await userEvent.click(screen.getByRole('button', { name: COPY.save }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+
+    await userEvent.type(screen.getByLabelText('Region'), '-east');
+    await userEvent.click(screen.getByRole('button', { name: COPY.save }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[0]?.[0]).toStrictEqual({ loyalty_tier: 'gold+' });
+    expect(save.mock.calls[1]?.[0]).toStrictEqual({ region: 'north-east' });
+  });
+
+  it('sends the key again after a refused save', async () => {
+    getSpy.mockResolvedValue({ data: [tier, region] });
+    const save = vi.fn().mockRejectedValueOnce(new Error('refused')).mockResolvedValue(undefined);
+
+    renderWithI18n(<CustomFieldValuesPanel entityType="customer" values={stored} save={save} />, bundle);
+
+    await userEvent.type(await screen.findByLabelText('Loyalty tier'), '+');
+    await userEvent.click(screen.getByRole('button', { name: COPY.save }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole('button', { name: COPY.save }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]?.[0]).toStrictEqual({ loyalty_tier: 'gold+' });
+  });
+
+  it('tells an embedding host the changed key and not the unchanged one', async () => {
+    getSpy.mockResolvedValue({ data: [tier, region] });
+    const onChange = vi.fn();
+
+    renderWithI18n(<CustomFieldValuesPanel entityType="customer" values={stored} onChange={onChange} />, bundle);
+
+    await userEvent.type(await screen.findByLabelText('Region'), '!');
+    expect(onChange.mock.lastCall?.[0]).toStrictEqual({ region: 'north!' });
+  });
+});
+
+describe('CustomFieldValuesPanel — a section, not a card (issue #1437, DS-03)', () => {
+  it('renders as a section of the host card by default: an h2 region, no card of its own', async () => {
+    getSpy.mockResolvedValue({ data: [definition()] });
+    renderWithI18n(<CustomFieldValuesPanel entityType="customer" values={{}} onChange={(): void => {}} />, bundle);
+
+    const heading = await screen.findByRole('heading', { level: 2, name: COPY.title });
+    expect(heading.closest('[data-slot=card]')).toBeNull();
+    expect(heading.closest('section')?.getAttribute('data-slot')).toBe('editor-section');
+  });
+
+  it('draws its own card with `chrome="card"`, for a panel standing alone on a page', async () => {
+    getSpy.mockResolvedValue({ data: [definition()] });
+    renderWithI18n(
+      <CustomFieldValuesPanel entityType="customer" values={{}} onChange={(): void => {}} chrome="card" />,
+      bundle,
+    );
+
+    const heading = await screen.findByRole('heading', { level: 2, name: COPY.title });
+    expect(heading.closest('[data-slot=card]')).not.toBeNull();
+  });
+
+  it('takes the heading level a host card needs through `titleAs`', async () => {
+    getSpy.mockResolvedValue({ data: [definition()] });
+    renderWithI18n(
+      <CustomFieldValuesPanel entityType="customer" values={{}} onChange={(): void => {}} titleAs="h3" />,
+      bundle,
+    );
+
+    expect(await screen.findByRole('heading', { level: 3, name: COPY.title })).toBeTruthy();
+  });
+});
+
+/**
+ * Issue #1808 (item 6) — the order detail showed a field by its raw code
+ * (`zrodlo_pozyskania`): the definition's Polish label was there, but the host
+ * passed no `language`, so the panel looked the label up in English and fell
+ * back to the default label, which the operator had typed as the code. With no
+ * `language` the panel now speaks the admin's own language.
+ */
+describe('CustomFieldValuesPanel — the labels follow the admin language (issue #1808)', () => {
+  const sourceField = (): Record<string, unknown> =>
+    definition({
+      entityType: 'order',
+      key: 'zrodlo_pozyskania',
+      label: { pl: 'Źródło pozyskania' },
+      labelDefault: 'zrodlo_pozyskania',
+    });
+
+  it('shows the label in the admin language when the host passes none', async () => {
+    getSpy.mockResolvedValue({ data: [sourceField()] });
+
+    renderWithI18n(
+      <CustomFieldValuesPanel entityType="order" values={{ zrodlo_pozyskania: 'Targi' }} save={async (): Promise<void> => {}} />,
+      bundle,
+      { language: 'pl' },
+    );
+
+    expect(await screen.findByLabelText('Źródło pozyskania')).toHaveValue('Targi');
+    expect(screen.queryByText('zrodlo_pozyskania')).toBeNull();
+  });
+
+  it('falls back to the default label when the language has an empty one', async () => {
+    getSpy.mockResolvedValue({
+      data: [definition({ label: { en: '' }, labelDefault: 'Loyalty tier' })],
+    });
+
+    renderWithI18n(
+      <CustomFieldValuesPanel entityType="customer" values={{}} save={async (): Promise<void> => {}} />,
+      bundle,
+    );
+
+    expect(await screen.findByLabelText('Loyalty tier')).toBeTruthy();
+  });
+
+  it('still honours an explicit `language` over the admin language', async () => {
+    getSpy.mockResolvedValue({
+      data: [definition({ label: { en: 'Loyalty tier', pl: 'Poziom lojalności' } })],
+    });
+
+    renderWithI18n(
+      <CustomFieldValuesPanel entityType="customer" language="en" values={{}} save={async (): Promise<void> => {}} />,
+      bundle,
+      { language: 'pl' },
+    );
+
+    expect(await screen.findByLabelText('Loyalty tier')).toBeTruthy();
   });
 });

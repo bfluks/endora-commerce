@@ -1,5 +1,5 @@
 ---
-sidebar_label: Admin UI Translations
+sidebar_label: Admin UI translations
 # check-language: allow-non-english — this page *is* the EN→PL glossary, so the
 # Polish column is its content, not untranslated prose. Kept in the YAML front
 # matter so it never reaches the rendered page in either Markdown or MDX mode.
@@ -35,6 +35,15 @@ first and only propose a glossary edit if the term genuinely does not fit.
 | sales channels          | kanały sprzedaży            | plural                                              |
 | price list              | cennik                      |                                                     |
 | price lists             | cenniki                     | plural                                              |
+| price book              | cennik                      | the D-287 model's price list; same Polish word      |
+| base price              | cena bazowa                 | a product's price in the base book of a currency    |
+| catalogue price         | cena katalogowa             | also "list price" beside the buyer's price          |
+| buyer price             | cena kupującego             |                                                     |
+| sale price              | cena promocyjna             | a sale book's price                                 |
+| price precedence        | kolejność cen               | the order of the twelve buyer cells                 |
+| price explainer         | wyjaśnienie ceny            | the admin screen                                    |
+| quantity tier           | próg ilościowy              |                                                     |
+| audience (price book)   | odbiorcy                    | who a price book's prices are for                   |
 | quote request           | zapytanie ofertowe          | the "RFQ" concept                                  |
 | quote requests          | zapytania ofertowe          | plural                                              |
 | order                   | zamówienie                  |                                                     |
@@ -46,6 +55,7 @@ first and only propose a glossary edit if the term genuinely does not fit.
 | role                    | rola                        |                                                     |
 | permission              | uprawnienie                 |                                                     |
 | audit log               | dziennik audytu             |                                                     |
+| two-step verification   | weryfikacja dwuetapowa      | the one MFA term; never "2FA" or "two-factor"       |
 | product                 | produkt                     |                                                     |
 | products                | produkty                    | nom. plural for `2-4`; `produktów` for `5+`         |
 | variant                 | wariant                     |                                                     |
@@ -79,6 +89,10 @@ first and only propose a glossary edit if the term genuinely does not fit.
 | saved view              | zapisany widok              | a named list setup; plural "zapisane widoki"        |
 | shared (saved view)     | udostępniony                | not "współdzielony"                                |
 | credit limit            | limit kredytowy             |                                                     |
+| minimum order quantity  | minimalna ilość zamówienia  | "Minimum" alone once the context is clear           |
+| packaging unit          | jednostka opakowania        |                                                     |
+| returnable              | podlega zwrotowi            | negated: "niepodlegający zwrotowi"                  |
+| bulk edit               | edycja masowa               | button: "Edycja masowa"                             |
 | asset                   | zasób                       | generic file/image asset                            |
 | integration             | integracja                  |                                                     |
 | webhook                 | webhook                     | proper noun; remains untranslated                   |
@@ -176,6 +190,11 @@ for a button that does not exist.
 | shadow (a file)             | przesłaniać                         |                                                                       |
 | check (`check:*` script)    | kontrola                            | the script name stays as written                                      |
 | guard                       | zabezpieczenie                      |                                                                       |
+| guard seam                  | punkt zabezpieczeń                  | the four names `GUARD_SEAM_REGISTRATIONS` lists                       |
+| command hook                | hook polecenia                      | `beforeCommit` / `afterCommit` stay as identifiers                    |
+| command middleware          | middleware poleceń                  | `admit` / `observe` stay as identifiers                               |
+| policy point; participant   | punkt decyzyjny; uczestnik          |                                                                       |
+| origin (module trust tier)  | pochodzenie                         | the values `core` / `deployment` / `package` stay as written          |
 | tenant; tenant isolation    | tenant; izolacja tenantów           | the Organization is the tenant; inflect: tenanta, tenantów            |
 | channel scoping             | zawężanie do kanału sprzedaży       |                                                                       |
 | setting key                 | klucz ustawienia                    |                                                                       |
@@ -183,6 +202,17 @@ for a button that does not exist.
 | command palette             | paleta poleceń                      |                                                                       |
 | divergence report           | raport rozbieżności                 |                                                                       |
 | customisation ladder; rung  | drabina dostosowań; stopień         |                                                                       |
+| side table                  | tabela poboczna                     | data ladder rung D1; never "tabela boczna"                            |
+| host (extensible host)      | gospodarz; rozszerzalny gospodarz   | the core entity a side table or extension column extends              |
+| loader (extension loader)   | loader                              | inflect: loadera, loaderze; `ctx.entityExtensionLoaders` stays        |
+| admin form extensions       | rozszerzenia formularzy panelu      | declared form → zadeklarowany formularz                               |
+| field set                   | zestaw pól                          | `defineFieldSet` stays                                                |
+| slot field                  | pole slotu                          | anchor → punkt zaczepienia                                            |
+| field override              | nadpisanie pola                     | override kind → rodzaj nadpisania                                     |
+| input control               | kontrolka wejściowa                 | platform control → kontrolka platformy                                |
+| field rule; tighten         | reguła pola; zaostrzyć              | field-rule check → kontrola reguł pól; tightened rule → reguła zaostrzona |
+| writer (of a field set)     | zapisujący                          | rule-check-only writer → zapisujący objęty tylko kontrolą reguł       |
+| operator layer              | warstwa operatora                   | the run-time form layout; the screen **Form layout** is **Układ formularzy** |
 | payload; request body       | treść; treść żądania                |                                                                       |
 | specification; spec         | specyfikacja                        |                                                                       |
 | pull request; merge         | pull request; scalenie              |                                                                       |

@@ -1,4 +1,10 @@
+import { definePolicyPoint, toPolicyPointDeclaration } from '@endora-commerce/contracts';
 import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { PolicyRegistry } from './policies/registry.js';
+import { CommandHookRegistry } from '../commands/hooks/registry.js';
+import { CommandMiddlewareOriginError } from '../commands/middleware/errors.js';
+import { CommandMiddlewareRegistry } from '../commands/middleware/registry.js';
 import { EventBus } from '../events/index.js';
 import { getTenantContext } from '../tenancy/tenant-context.js';
 import { createRootContainer, registerValues } from './container.js';
@@ -465,5 +471,197 @@ describe('D-156.6 — a root-supplied name is not a module to take', () => {
     expect(container.resolve<string>('pricingService')).toBe('core');
     expect(container.resolve<string>('promotionService')).toBe('promo');
     expect(container.resolve<string>('hostValue')).toBe('host');
+  });
+});
+
+describe('composeModules — command middleware (189 T015, FR-002, FR-034)', () => {
+  const DECLARED = [
+    { moduleId: 'acme_hold', id: 'hold', phase: 'admit' as const, actions: ['organization.'] },
+    { moduleId: 'acme_metrics', id: 'timing', phase: 'observe' as const, actions: '*' as const },
+  ];
+
+  it('seals the registry after the hook registry and before the boot phase, with each entry’s origin', async () => {
+    const order: string[] = [];
+    const hooks = new CommandHookRegistry();
+    const middleware = new CommandMiddlewareRegistry({ log: log() });
+    const sealHooks = hooks.seal.bind(hooks);
+    hooks.seal = (input) => {
+      order.push('hooks sealed');
+      sealHooks(input);
+    };
+    const sealMiddleware = middleware.seal.bind(middleware);
+    middleware.seal = (input) => {
+      order.push('middleware sealed');
+      expect(input.origins).toEqual({ acme_hold: 'deployment', acme_metrics: 'package', organizations: 'core' });
+      sealMiddleware(input);
+    };
+    const composed = composeModules(
+      [
+        entry('organizations', (ctx) => ctx.onBoot(() => void order.push('boot'))),
+        {
+          ...entry('acme_hold', (ctx) => ctx.commandMiddleware([{ id: 'hold', phase: 'admit', admit: () => undefined }])),
+          overlay: true,
+        },
+        {
+          ...entry('acme_metrics', (ctx) => ctx.commandMiddleware([{ id: 'timing', phase: 'observe', observe: () => undefined }])),
+          installedPackage: true,
+        },
+      ],
+      {
+        container: createRootContainer(),
+        eventBus: new EventBus(),
+        log: log(),
+        commandHookRegistry: hooks,
+        commandMiddlewareRegistry: middleware,
+        commandMiddleware: { declarations: DECLARED, moduleDependencies: {} },
+      },
+    );
+    expect(middleware.isSealed).toBe(true);
+    await composed.runBootHooks();
+    expect(order).toEqual(['hooks sealed', 'middleware sealed', 'boot']);
+  });
+
+  it('logs the composed middleware once, with module, id, phase, origin and position', () => {
+    const lines: Array<{ obj: unknown; msg: string }> = [];
+    const recording = { info: (obj: unknown, msg: string) => void lines.push({ obj, msg }), warn: () => {}, error: () => {} };
+    composeModules(
+      [
+        { ...entry('acme_hold', (ctx) => ctx.commandMiddleware([{ id: 'hold', phase: 'admit', admit: () => undefined }])), overlay: true },
+        { ...entry('acme_metrics', (ctx) => ctx.commandMiddleware([{ id: 'timing', phase: 'observe', observe: () => undefined }])), installedPackage: true },
+      ],
+      {
+        container: createRootContainer(),
+        eventBus: new EventBus(),
+        log: recording,
+        commandMiddlewareRegistry: new CommandMiddlewareRegistry({ log: recording }),
+        commandMiddleware: { declarations: DECLARED, moduleDependencies: {} },
+      },
+    );
+    const boot = lines.filter((line) => line.msg === 'kernel.command-middleware');
+    expect(boot).toEqual([
+      {
+        msg: 'kernel.command-middleware',
+        obj: {
+          middleware: [
+            { module: 'acme_hold', id: 'hold', phase: 'admit', origin: 'deployment', position: 1, actions: ['organization.'], erasures: [] },
+            { module: 'acme_metrics', id: 'timing', phase: 'observe', origin: 'package', position: null, actions: '*', erasures: [] },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it('logs nothing when no middleware is composed', () => {
+    const lines: string[] = [];
+    composeModules([entry('organizations', () => undefined)], {
+      container: createRootContainer(),
+      eventBus: new EventBus(),
+      log: { info: (_obj, msg) => void lines.push(msg), warn: () => {}, error: () => {} },
+      commandMiddlewareRegistry: new CommandMiddlewareRegistry({ log: log() }),
+    });
+    expect(lines).not.toContain('kernel.command-middleware');
+  });
+
+  it('refuses composition, unwrapped, when the registry refuses at sealing', () => {
+    expect(() =>
+      composeModules(
+        [{ ...entry('acme_pkg', (ctx) => ctx.commandMiddleware([{ id: 'hold', phase: 'admit', admit: () => undefined }])), installedPackage: true }],
+        {
+          container: createRootContainer(),
+          eventBus: new EventBus(),
+          log: log(),
+          commandMiddlewareRegistry: new CommandMiddlewareRegistry({ log: log() }),
+          commandMiddleware: {
+            declarations: [{ moduleId: 'acme_pkg', id: 'hold', phase: 'admit', actions: '*' }],
+            moduleDependencies: {},
+          },
+        },
+      ),
+    ).toThrow(CommandMiddlewareOriginError);
+  });
+});
+
+/**
+ * `specs/188-policy-points/` T018 (FR-026, `contracts/admin-and-introspection.md`
+ * §3): the composer seals the policy registry before the boot phase, with the
+ * origin map it resolved, and logs `kernel.policies` once — every participant
+ * with its position, origin and whether a grant admitted it.
+ */
+describe('composeModules — policy points (188 T018)', () => {
+  const POINT = definePolicyPoint({
+    id: 'widgets.screening',
+    combiner: 'chain',
+    input: z.object({}),
+    verdict: z.object({ ok: z.boolean() }),
+    defaultReasonCodes: [],
+  });
+  const REASON = 'Refines the widget screening for this composition test.';
+
+  it('seals the registry with the resolved origins and logs kernel.policies once', () => {
+    const lines: { obj: unknown; msg: string }[] = [];
+    const log = { info: (obj: object, msg: string) => void lines.push({ obj, msg }), warn: () => undefined, error: () => undefined };
+    const registry = new PolicyRegistry();
+    composeModules(
+      [
+        { id: 'widgets', version: '1.0.0', registerModule: (ctx) => void ctx.policyPoint(POINT, { default: () => ({ ok: true }) }) },
+        {
+          id: 'vendor_rules',
+          version: '1.0.0',
+          installedPackage: true,
+          installedPackageName: '@vendor/rules',
+          registerModule: (ctx) => ctx.policyParticipants([{ id: 'refine', point: POINT, decide: (_i, p) => p }]),
+        },
+        {
+          id: 'acme_rules',
+          version: '1.0.0',
+          overlay: true,
+          registerModule: (ctx) => ctx.policyParticipants([{ id: 'refine', point: POINT, decide: (_i, p) => p }]),
+        },
+      ],
+      {
+        container: createRootContainer(),
+        eventBus: new EventBus(),
+        log,
+        policyRegistry: registry,
+        policies: {
+          policyPoints: [{ moduleId: 'widgets', ...toPolicyPointDeclaration(POINT) }],
+          policyContributions: ['vendor_rules', 'acme_rules'].map((moduleId) => ({
+            moduleId,
+            point: POINT.id,
+            id: 'refine',
+            reasonCodes: [],
+            reason: REASON,
+          })),
+          moduleDependencies: {},
+          policyParticipantGrants: { [POINT.id]: [{ moduleId: 'vendor_rules', packageName: '@vendor/rules', reason: REASON }] },
+        },
+      },
+    );
+    expect(registry.isSealed).toBe(true);
+    const boot = lines.filter((line) => line.msg === 'kernel.policies');
+    expect(boot).toEqual([
+      {
+        msg: 'kernel.policies',
+        obj: {
+          participants: [
+            { point: 'widgets.screening', module: 'widgets', participantId: 'default', position: 1, origin: 'core', granted: false },
+            { point: 'widgets.screening', module: 'vendor_rules', participantId: 'refine', position: 2, origin: 'package', granted: true },
+            { point: 'widgets.screening', module: 'acme_rules', participantId: 'refine', position: 3, origin: 'deployment', granted: false },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it('logs nothing when no module declares a point', () => {
+    const lines: string[] = [];
+    const log = { info: (_obj: object, msg: string) => void lines.push(msg), warn: () => undefined, error: () => undefined };
+    composeModules([{ id: 'widgets', version: '1.0.0', registerModule: () => undefined }], {
+      container: createRootContainer(),
+      eventBus: new EventBus(),
+      log,
+      policyRegistry: new PolicyRegistry(),
+    });
+    expect(lines).not.toContain('kernel.policies');
   });
 });

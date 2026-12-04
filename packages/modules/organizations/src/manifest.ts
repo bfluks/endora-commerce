@@ -1,6 +1,14 @@
 import {
+  ORGANIZATION_FIELD_SET,
+  ORGANIZATION_FORMS,
+  ORGANIZATION_HOOKABLE_ACTIONS,
+  ORGANIZATION_POLICY_POINTS,
+  REGISTRATION_CONFLICT_POLICY_POINT,
   defineModuleManifest,
   defineModuleSettingsManifest,
+  toHookableActionDeclaration,
+  toPolicyPointDeclaration,
+  type CustomFieldWriteDeclaration,
   type ModuleDemoManifest,
 } from '@endora-commerce/contracts';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
@@ -40,7 +48,26 @@ export const ORGANIZATIONS_SETTING_CODES = {
   // Feature 056 — platform-wide factory default for credit inheritance across the
   // organization tree; a per-org `credit_inheritance_mode` column overrides it.
   CREDIT_INHERITANCE_MODE: 'organizations.hierarchy.credit_inheritance_mode',
+  // Feature 173 — the company registry lookup at storefront registration
+  // (`specs/173-registration-registry-lookup/`, data-model §4).
+  REGISTRY_LOOKUP_ENABLED: 'organizations.registration.registry_lookup_enabled',
+  GUS_CREDENTIALS: 'organizations.registration.gus_credentials',
+  REGISTRY_LOOKUP_PL_SOURCES: 'organizations.registration.registry_lookup_pl_sources',
+  // `specs/191-membership-join-requests/` data-model §2 — the join requests'
+  // platform-wide settings. The conflict policy is the default participant of
+  // the policy point `organizations.registrationConflict` (research R-9).
+  REGISTRATION_CONFLICT_POLICY: 'organizations.registration.conflict_policy',
+  JOIN_REQUESTS_DECIDED_BY: 'organizations.join_requests.decided_by',
+  JOIN_REQUESTS_EXPIRY_DAYS: 'organizations.join_requests.expiry_days',
+  JOIN_REQUESTS_DAILY_LIMIT: 'organizations.join_requests.daily_limit_per_organization',
+  // Research R-15, FR-081 — the zone whose midnight starts the daily limit's
+  // day. There is no platform-wide store time zone, so the module holds one,
+  // as `related_payers.time_zone`, `tasks.time_zone` and `returns.time_zone` do.
+  JOIN_REQUESTS_TIME_ZONE: 'organizations.join_requests.time_zone',
 } as const;
+
+/** `organizations.join_requests.time_zone`'s default, and what a zone the runtime does not know reads as. */
+export const ORGANIZATIONS_JOIN_REQUESTS_DEFAULT_TIME_ZONE = 'Europe/Warsaw';
 
 const settings = defineModuleSettingsManifest({
   moduleCode: 'organizations',
@@ -48,9 +75,12 @@ const settings = defineModuleSettingsManifest({
   settings: [
     {
       code: ORGANIZATIONS_SETTING_CODES.MODERATION_MODE,
-      name: 'Moderation mode for new Organizations',
+      name: 'Moderation default rule for new Organizations',
+      // `specs/188-policy-points/` FR-043 — the setting is the default rule of
+      // the `organizations.moderation` policy: contributed rules are evaluated
+      // beside it, and any hold wins, so `manual` never approves (D-295 item 6).
       description:
-        'Whether newly registered Organizations enter pending_verification (manual moderation) or active (auto-activation). One of: manual | auto.',
+        'The default rule of the moderation policy: auto approves a newly registered Organization, manual holds it in pending_verification. Rules a deployment contributes are evaluated beside it, and any hold wins. One of: manual | auto.',
       groupCode: 'organizations',
       valueType: 'string',
       defaultValue: 'manual',
@@ -73,6 +103,90 @@ const settings = defineModuleSettingsManifest({
       valueType: 'string',
       defaultValue: 'shared_pool',
     },
+    // Feature 173 (`contracts/admin-surfaces.md` §2). Platform-wide: the
+    // registries a business is looked up in are the deployment's choice, not a
+    // storefront's (owner decision OD-2). Off by default (OD-6), so merging
+    // sends no tax ID to a public registry before an operator decides to.
+    {
+      code: ORGANIZATIONS_SETTING_CODES.REGISTRY_LOOKUP_ENABLED,
+      name: 'Registration — company registry lookup',
+      description:
+        'Lets a business registering on the storefront pre-fill its company data from public registries by tax ID.',
+      groupCode: 'organizations',
+      valueType: 'boolean',
+      defaultValue: false,
+    },
+    {
+      code: ORGANIZATIONS_SETTING_CODES.GUS_CREDENTIALS,
+      name: 'Registration — GUS REGON credentials',
+      description:
+        'Optional GUS REGON key (Credentials screen) for Polish NIPs. Without it, only the VAT White List is asked.',
+      groupCode: 'organizations',
+      valueType: 'credential_ref',
+      configurationType: 'organizations_gus_bir',
+      defaultValue: '',
+    },
+    {
+      code: ORGANIZATIONS_SETTING_CODES.REGISTRY_LOOKUP_PL_SOURCES,
+      name: 'Registration — registries for Polish NIPs',
+      description:
+        'Which public registries the lookup asks for a Polish NIP. Other EU VAT numbers always use VIES.',
+      groupCode: 'organizations',
+      valueType: 'string',
+      enumOptions: ['gus_mf', 'gus', 'mf'],
+      defaultValue: 'gus_mf',
+    },
+    // `specs/191-membership-join-requests/` research R-9 — the default of the
+    // policy point `organizations.registrationConflict`; contributed
+    // participants refine it. `refuse` keeps today's registration (SC-001).
+    {
+      code: ORGANIZATIONS_SETTING_CODES.REGISTRATION_CONFLICT_POLICY,
+      name: 'Registration — a tax ID that already exists',
+      description:
+        'What a storefront registration with a tax ID a company already holds does. One of: refuse (the registration is refused, as before) | join_request (the person\'s account is created and the company is asked to accept them). A deployment may refine it per channel through the policy point organizations.registrationConflict.',
+      groupCode: 'organizations',
+      valueType: 'string',
+      enumOptions: ['refuse', 'join_request'],
+      defaultValue: 'refuse',
+    },
+    // `specs/191-membership-join-requests/` data-model §2 (OQ-4 confirmed:
+    // company administrators decide, 14 days, 20 per target per day). A value
+    // outside its range reads as the default.
+    {
+      code: ORGANIZATIONS_SETTING_CODES.JOIN_REQUESTS_DECIDED_BY,
+      name: 'Join requests — who decides',
+      description:
+        'Who decides a request to join a company that already holds the registrant\'s tax ID. One of: organization_administrators (the company\'s administrators; the operator when the company has none or is not active) | operator. The operator may decide any request.',
+      groupCode: 'organizations',
+      valueType: 'string',
+      enumOptions: ['organization_administrators', 'operator'],
+      defaultValue: 'organization_administrators',
+    },
+    {
+      code: ORGANIZATIONS_SETTING_CODES.JOIN_REQUESTS_EXPIRY_DAYS,
+      name: 'Join requests — days until a request expires',
+      description: 'How many days an undecided request to join a company stays open (1 to 90).',
+      groupCode: 'organizations',
+      valueType: 'number',
+      defaultValue: 14,
+    },
+    {
+      code: ORGANIZATIONS_SETTING_CODES.JOIN_REQUESTS_DAILY_LIMIT,
+      name: 'Join requests — daily limit per company',
+      description: 'How many requests to join one company may be made per day (1 to 1000). Further requests that day are refused.',
+      groupCode: 'organizations',
+      valueType: 'number',
+      defaultValue: 20,
+    },
+    {
+      code: ORGANIZATIONS_SETTING_CODES.JOIN_REQUESTS_TIME_ZONE,
+      name: 'Join requests — time zone of the daily limit',
+      description:
+        'The time zone, as an IANA name such as Europe/Warsaw, in which the daily limit of requests to join a company counts a day: it starts again at midnight there.',
+      groupCode: 'organizations',
+      valueType: 'string',
+      defaultValue: ORGANIZATIONS_JOIN_REQUESTS_DEFAULT_TIME_ZONE,
+    },
   ],
 });
 
@@ -81,6 +195,84 @@ const settings = defineModuleSettingsManifest({
  * extended by feature 026 with two settings keys (moderation mode + new
  * registration email recipients).
  */
+/**
+ * Feature 175 (`specs/175-buyer-input-custom-fields/` research R-11) — every
+ * write of this module's two custom-field hosts, for `check:custom-field-writes`:
+ * the Organization create and update, the member direct-create (the `customer`
+ * create; its values are `customers`' values patch), the member profile update
+ * (a `customer` update without values, which that values patch covers), the
+ * invitation exemption, the buyer input surface `organization.register` for
+ * both groups, and `organization.account` — the buyer's company page, where a
+ * member holding `organizations.edit_custom_fields` edits the Organization's
+ * open values. Read as a literal by the check: keep every entry a literal object.
+ */
+export const customFieldWrites = [
+  {
+    entityType: 'organization',
+    kind: 'create',
+    method: 'POST',
+    path: '/api/v1/admin/organizations',
+    body: 'AdminOrganizationCreateBodySchema',
+  },
+  {
+    entityType: 'organization',
+    kind: 'update',
+    method: 'PATCH',
+    path: '/api/v1/admin/organizations/:id',
+    body: 'adminPatchOrganizationRequestSchema',
+  },
+  {
+    entityType: 'customer',
+    kind: 'create',
+    method: 'POST',
+    path: '/api/v1/admin/organizations/:id/members',
+    body: 'adminDirectMemberToRoleRequestSchema',
+  },
+  {
+    entityType: 'customer',
+    kind: 'update',
+    method: 'PATCH',
+    path: '/api/v1/admin/organizations/:id/members/:customerAccountId',
+    body: 'adminPatchMemberProfileRequestSchema',
+  },
+  {
+    entityType: 'customer',
+    kind: 'create',
+    exempt:
+      'POST /api/v1/admin/organizations/:id/members/invite creates no account; the invited person creates it on acceptance, a buyer action.',
+  },
+  {
+    entityType: 'organization',
+    kind: 'buyer-input',
+    surface: 'organization.register',
+    method: 'POST',
+    path: '/api/v1/organizations/register',
+    body: 'registerOrganizationRequestSchema',
+    at: 'organization.customFieldValues',
+    test: 'backend/test/contract/organizations/register-custom-fields.contract.test.ts',
+  },
+  {
+    entityType: 'customer',
+    kind: 'buyer-input',
+    surface: 'organization.register',
+    method: 'POST',
+    path: '/api/v1/organizations/register',
+    body: 'registerOrganizationRequestSchema',
+    at: 'firstUser.customFieldValues',
+    test: 'backend/test/contract/organizations/register-custom-fields.contract.test.ts',
+  },
+  {
+    entityType: 'organization',
+    kind: 'buyer-input',
+    surface: 'organization.account',
+    method: 'PATCH',
+    path: '/api/v1/organizations/mine/custom-fields',
+    body: 'customerCustomFieldValuesRequestSchema',
+    at: 'values',
+    test: 'backend/test/contract/organizations/account-custom-fields.contract.test.ts',
+  },
+] satisfies CustomFieldWriteDeclaration[];
+
 export const manifest = defineModuleManifest({
   id: 'organizations',
   name: 'Organizations',
@@ -205,6 +397,43 @@ export const manifest = defineModuleManifest({
         'the audit rows stayed here. Same mutual pair, same trade.',
     },
     {
+      moduleId: 'customer_accounts',
+      port: 'customerAccountMemberCommandPort',
+      reason:
+        '`specs/176-command-hooks-outbox/` FR-002: a registration creates its first account ' +
+        "as a child `customer_account.create` Command of this module's `organization.register`, " +
+        'so the Organization and its administrator commit in one transaction; the Command and ' +
+        "the table are that module's. Same mutual pair, same trade.",
+    },
+    {
+      moduleId: 'customer_accounts',
+      port: 'customerAccountCommandPort',
+      reason:
+        '`specs/186-aggregate-ports/` US3 (issue #1822): the operator member panel — create, role, ' +
+        'roll-up, profile, removal and the break-glass recovery — writes through the CustomerAccount ' +
+        "aggregate port, so a server-side caller and an operator run that module's one Command per " +
+        'operation. Same mutual pair, same trade.',
+    },
+    {
+      moduleId: 'customer_accounts',
+      port: 'customerAccountRoleCommandPort',
+      reason:
+        '`specs/170-organization-roles/` WP-02b: deleting a role its members hold moves ' +
+        "each holder as a child `customer_account.change_role` Command of this module's " +
+        '`organization_role.delete`, in one transaction (research R-22); the Command and ' +
+        "the column are that module's. Same mutual pair, same trade.",
+    },
+    {
+      moduleId: 'customer_accounts',
+      port: 'membershipPort',
+      reason:
+        '`specs/191-membership-join-requests/` (#1831, #1832): the repair arm of ' +
+        '`ensureForCustomerAccount` binds an account to its personal Organization through ' +
+        "the membership Command, and approving a join request runs that Command as a child " +
+        "of `organization.join_request.approve`; the Command and the column are that " +
+        "module's. Same mutual pair, same trade.",
+    },
+    {
       moduleId: 'price_lists',
       port: 'priceListReadPort',
       reason:
@@ -230,6 +459,38 @@ export const manifest = defineModuleManifest({
    * to the **edge**, not to the owner, and the two consumers answer differently.
    */
   nonBindingDependencies: [
+    {
+      moduleId: 'credentials',
+      name: 'configurationTypeRegistry',
+      kind: 'contributes-to',
+      reason:
+        'Feature 173. A push, from a contribution-only boot hook, of the GUS REGON credential type ' +
+        'this module owns. The registry enumerates only types whose owner is present; nothing is read back. ' +
+        'Not `dependencies`: this module is the non-deactivatable tenancy root, so the edge would make ' +
+        '`credentials.enabled` a dead switch.',
+    },
+    {
+      moduleId: 'credentials',
+      name: 'credentialsService',
+      kind: 'degrades-without',
+      whenAbsent:
+        'the registration company lookup cannot use GUS; Polish lookups use the Ministry of Finance VAT White List alone',
+      reason:
+        'Feature 173 (research R-12). The lookup asks whether `credentials` is present, then resolves ' +
+        'the GUS credential through this port per lookup; an absent owner or an unresolvable credential ' +
+        'is the documented "GUS not configured" path (owner decision OD-1). The `cms` translation precedent.',
+    },
+    {
+      moduleId: 'webhooks',
+      name: 'webhookEventRegistry',
+      kind: 'contributes-to',
+      reason:
+        '`specs/192-organization-merge/` — a push, from a contribution-only boot hook, of ' +
+        '`organization.merged.v1`, the first Organization event offered for outbound delivery. Nothing ' +
+        'is read back: the registry leaves out every event type whose owner is not present, and ' +
+        '`webhooks` bridges and delivers through its own gated subscription. Not `dependencies`: this ' +
+        'module is non-deactivatable, so that would make `webhooks.enabled` a dead switch.',
+    },
     {
       moduleId: 'admin_search',
       name: 'adminSearchProviderRegistry',
@@ -261,6 +522,17 @@ export const manifest = defineModuleManifest({
         'either `admin_notification` table — and only the flip-time refusal that made ' +
         '`admin_notifications.enabled` a control an operator could move with nothing ' +
         'happening.',
+    },
+    {
+      moduleId: 'customer_notifications',
+      name: 'customerNotificationRecordPort',
+      kind: 'degrades-without',
+      whenAbsent:
+        'a registrant gets no entry about their join request\'s decision in the storefront notification centre; the e-mail still goes out',
+      reason:
+        '`specs/191-membership-join-requests/` R-17, FR-053 — the outbox handlers of the approve, reject ' +
+        'and expire Commands write one centre entry for the registrant. They ask `effectiveState.isPresent` ' +
+        'in front of the port and skip the entry without it; nothing in this module fails closed on it.',
     },
     {
       moduleId: 'credit_limits',
@@ -336,6 +608,60 @@ export const manifest = defineModuleManifest({
     },
     { code: 'customers:read', label: 'View customers' },
     { code: 'customers:manage', label: 'Manage customer organizations' },
+    // Feature 170 (`specs/170-organization-roles/` `contracts/operator-api.md`
+    // §1, owner ruling OR-7) — an Organization's roles on the operator's
+    // *Roles* tab. Assigning a role to a member stays `customers:manage`
+    // (FR-062). No palette action: the tab lives on `/organizations/:id`, a
+    // detail screen no action can target.
+    { code: 'organizations:read-roles', label: 'View organization roles' },
+    {
+      code: 'organizations:manage-roles',
+      label: 'Manage organization roles',
+      requires: ['organizations:read-roles'],
+    },
+    // `specs/177-tax-id-scope/` FR-017 — the installation's tax-ID scope. The
+    // routes also refuse a scoped administrator holding it (D-260).
+    {
+      code: 'organizations:manage-tax-id-scope',
+      label: 'Manage the tax-ID scope',
+      requires: ['customers:read'],
+    },
+    // `specs/177-tax-id-scope/` FR-031 — the personal → company conversion,
+    // an operator's action only (admin route, its screen and the detail button).
+    {
+      code: 'organizations:convert-to-company',
+      label: 'Convert personal organizations to companies',
+      requires: ['customers:read'],
+    },
+    // Issue #1040 — correcting a live company's tax ID (admin route, its screen
+    // and the detail button); an operator's action only.
+    {
+      code: 'organizations:change-tax-id',
+      label: "Change a company organization's tax ID",
+      requires: ['customers:read'],
+    },
+    // `specs/192-organization-merge/` FR-050 — irreversible, so its own grant
+    // (not `customers:manage`), and not in the predefined sales-representative
+    // role. The reach rule still applies to both Organizations.
+    {
+      code: 'organizations:merge',
+      label: 'Merge duplicate organizations',
+      requires: ['customers:read'],
+    },
+    // `specs/191-membership-join-requests/` (`contracts/admin-api.md` §1) — the
+    // operator's queue of requests to join a company: reading it shows the
+    // registrant's name, e-mail and note, so it is its own grant; deciding moves
+    // an account into an Organization.
+    {
+      code: 'organizations:read-join-requests',
+      label: 'View organization join requests',
+      requires: ['customers:read'],
+    },
+    {
+      code: 'organizations:decide-join-requests',
+      label: 'Approve and reject organization join requests',
+      requires: ['organizations:read-join-requests'],
+    },
   ],
   settings,
   /**
@@ -369,8 +695,136 @@ export const manifest = defineModuleManifest({
       icon: 'Building2',
       targetRoute: '/organizations',
       requiredPermission: 'customers:read',
-      keywords: ['org', 'orgs', 'customer', 'organization', 'organizacja', 'klient'],
+      keywords: ['org', 'orgs', 'customer', 'organization'],
+      keywordsKey: 'actions.openOrganizations.keywords',
       weight: 220,
+    },
+    // `specs/188-policy-points/` FR-042 (Principle XVI) — the moderation queue:
+    // the list filtered to pending, which says why each Organization waits,
+    // under the code the list enforces.
+    {
+      id: 'open-moderation-queue',
+      labelKey: 'actions.openModerationQueue.label',
+      descriptionKey: 'actions.openModerationQueue.description',
+      icon: 'Building2',
+      targetRoute: '/organizations/moderation',
+      requiredPermission: 'customers:read',
+      keywords: ['moderation', 'pending', 'verification', 'approve', 'queue'],
+      keywordsKey: 'actions.openModerationQueue.keywords',
+      weight: 215,
+    },
+    // `specs/191-membership-join-requests/` (`contracts/admin-api.md` §3,
+    // Principle XVI) — the operator's join-request queue, under the code its
+    // route and its list enforce.
+    {
+      id: 'open-organization-join-requests',
+      labelKey: 'actions.openOrganizationJoinRequests.label',
+      descriptionKey: 'actions.openOrganizationJoinRequests.description',
+      icon: 'UserPlus',
+      targetRoute: '/organizations/join-requests',
+      // The screen opens on the queue's own list, not on the roster the
+      // `/organizations` prefix would suggest (issue #1088).
+      entryApiRoute: '/api/v1/admin/organization-join-requests',
+      requiredPermission: 'organizations:read-join-requests',
+      keywords: ['join', 'request', 'membership', 'registration', 'company', 'tax'],
+      keywordsKey: 'actions.openOrganizationJoinRequests.keywords',
+      weight: 170,
+    },
+    // Feature 154 — the deep link to *New organization*, gated on the code its
+    // route and its write enforce.
+    {
+      id: 'new-organization',
+      labelKey: 'actions.newOrganization.label',
+      descriptionKey: 'actions.newOrganization.description',
+      icon: 'Building2',
+      targetRoute: '/organizations/new',
+      requiredPermission: 'customers:manage',
+      keywords: ['organization', 'new', 'create'],
+      keywordsKey: 'actions.newOrganization.keywords',
+      weight: 210,
+    },
+    // `specs/177-tax-id-scope/` (`contracts/admin-surfaces.md` §2, Principle XVI) —
+    // the Tax-ID scope screen, gated on the code its route and its API enforce.
+    {
+      id: 'open-tax-id-scope',
+      labelKey: 'actions.openTaxIdScope.label',
+      descriptionKey: 'actions.openTaxIdScope.description',
+      icon: 'Settings',
+      targetRoute: '/organizations/tax-id-scope',
+      requiredPermission: 'organizations:manage-tax-id-scope',
+      keywords: ['tax', 'nip', 'vat', 'scope', 'unique', 'branch'],
+      keywordsKey: 'actions.openTaxIdScope.keywords',
+      weight: 190,
+    },
+    // `specs/177-tax-id-scope/` (`contracts/admin-surfaces.md` §2) — the
+    // personal → company conversion screen, gated on the code its route and API enforce.
+    {
+      id: 'convert-personal-organization',
+      labelKey: 'actions.convertPersonalOrganization.label',
+      descriptionKey: 'actions.convertPersonalOrganization.description',
+      icon: 'Building2',
+      targetRoute: '/organizations/convert-to-company',
+      requiredPermission: 'organizations:convert-to-company',
+      keywords: ['convert', 'personal', 'company', 'b2c', 'b2b'],
+      keywordsKey: 'actions.convertPersonalOrganization.keywords',
+      weight: 185,
+    },
+    // Issue #1040 (Principle XVI) — the tax-ID correction screen, gated on the
+    // code its route and API enforce.
+    {
+      id: 'change-organization-tax-id',
+      labelKey: 'actions.changeOrganizationTaxId.label',
+      descriptionKey: 'actions.changeOrganizationTaxId.description',
+      icon: 'Edit',
+      targetRoute: '/organizations/change-tax-id',
+      requiredPermission: 'organizations:change-tax-id',
+      keywords: ['tax', 'nip', 'vat', 'change', 'correct', 'fix', 'company'],
+      keywordsKey: 'actions.changeOrganizationTaxId.keywords',
+      weight: 180,
+    },
+    // `specs/192-organization-merge/` FR-082 (Principle XVI) — the merge flow's
+    // screen and the merges list, both under `organizations:merge`. Each names
+    // the list route as its entry API: the flow's screen reads organizations
+    // through the picker, whose route is `customers:read`, and gates every
+    // merge call on `organizations:merge`.
+    {
+      id: 'merge-organizations',
+      labelKey: 'actions.mergeOrganizations.label',
+      descriptionKey: 'actions.mergeOrganizations.description',
+      icon: 'Building2',
+      targetRoute: '/organizations/merge',
+      entryApiRoute: '/api/v1/admin/organization-merges',
+      requiredPermission: 'organizations:merge',
+      keywords: ['merge', 'duplicate', 'organization', 'combine'],
+      keywordsKey: 'actions.mergeOrganizations.keywords',
+      weight: 175,
+    },
+    {
+      id: 'open-record-merges',
+      labelKey: 'actions.openRecordMerges.label',
+      descriptionKey: 'actions.openRecordMerges.description',
+      icon: 'Building2',
+      targetRoute: '/organizations/merges',
+      entryApiRoute: '/api/v1/admin/organization-merges',
+      requiredPermission: 'organizations:merge',
+      keywords: ['merge', 'merges', 'attention', 'resume', 'duplicate'],
+      keywordsKey: 'actions.openRecordMerges.keywords',
+      weight: 170,
+    },
+    // Feature 173 (`contracts/admin-surfaces.md` §5, Principle XVI) — the three
+    // registration-lookup settings. The generic Settings screen has no
+    // per-group address (the cms / google_tag_manager precedent), so the action
+    // opens `/settings`, under the code that screen enforces.
+    {
+      id: 'open-registration-registry-lookup-settings',
+      labelKey: 'actions.openRegistrationRegistryLookupSettings.label',
+      descriptionKey: 'actions.openRegistrationRegistryLookupSettings.description',
+      icon: 'Settings',
+      targetRoute: '/settings',
+      requiredPermission: 'settings:read',
+      keywords: ['registration', 'registry', 'lookup', 'vat', 'vies', 'company', 'tax'],
+      keywordsKey: 'actions.openRegistrationRegistryLookupSettings.keywords',
+      weight: 200,
     },
   ],
   // Feature 047 — admin-editable transactional emails owned by this module.
@@ -396,6 +850,21 @@ export const manifest = defineModuleManifest({
         { key: 'expiresOn', label: 'Expiry date', sampleValue: '2026-07-15' },
       ],
     },
+    // Issue #1371 — the self-service reset (`POST /api/v1/auth/password-reset/request`)
+    // minted a token and mailed nothing. `customers` owns the operator-started
+    // twin, `customer_password_reset_by_admin`.
+    {
+      code: 'customer_password_reset',
+      name: 'Password reset (customer)',
+      group: 'organizations',
+      variables: [
+        {
+          key: 'resetUrl',
+          label: 'Set-password link',
+          sampleValue: 'https://shop.example/password-reset/confirm?token=…',
+        },
+      ],
+    },
     {
       code: 'new_org_registration',
       name: 'New organization registration (admin)',
@@ -403,7 +872,12 @@ export const manifest = defineModuleManifest({
       variables: [
         { key: 'organizationName', label: 'Organization name', sampleValue: 'Acme Sp. z o.o.' },
         { key: 'taxId', label: 'Tax ID', sampleValue: 'PL1234567890' },
-        { key: 'statusLabel', label: 'Status', sampleValue: 'Oczekuje na weryfikację' },
+        {
+          key: 'statusLabel',
+          label: 'Status',
+          sampleValue: 'Awaiting verification',
+          sampleValueKey: 'emails.newOrgRegistration.sample.statusLabel',
+        },
         { key: 'linkPath', label: 'Admin link', sampleValue: '/organizations/…' },
       ],
     },
@@ -428,6 +902,78 @@ export const manifest = defineModuleManifest({
         { key: 'organizationName', label: 'Organization name', sampleValue: 'Acme Sp. z o.o.' },
         { key: 'reason', label: 'Rejection reason', sampleValue: 'Tax ID could not be verified.' },
       ],
+    },
+    // `specs/191-membership-join-requests/` `contracts/join-requests.md` §4 — the
+    // registrant on the join path confirms their address; the route sends it
+    // after the registration commits, because it carries the raw token.
+    {
+      code: 'organization_join_request_email_confirmation',
+      name: 'Join request — confirm your email (customer)',
+      group: 'organizations',
+      variables: [
+        { key: 'requestedName', label: 'Company name as typed', sampleValue: 'Acme Sp. z o.o.' },
+        { key: 'taxId', label: 'Tax ID', sampleValue: 'PL5260001246' },
+        { key: 'confirmUrl', label: 'Confirmation link', sampleValue: 'https://shop.example/verify?token=…' },
+      ],
+    },
+    // The notices of `contracts/join-requests.md` §4, sent from the outbox rows.
+    {
+      code: 'organization_join_request_received',
+      name: 'Join request received (company administrators)',
+      group: 'organizations',
+      variables: [
+        { key: 'requestedName', label: 'Company name as typed', sampleValue: 'Acme Sp. z o.o.' },
+        { key: 'taxId', label: 'Tax ID', sampleValue: 'PL5260001246' },
+        { key: 'registrantName', label: 'Registrant name', sampleValue: 'Jan Kowalski' },
+        { key: 'registrantEmail', label: 'Registrant e-mail', sampleValue: 'jan@example.com' },
+        { key: 'reviewUrl', label: 'Review link', sampleValue: 'https://shop.example/organization/members' },
+        { key: 'expiresOn', label: 'Expiry date', sampleValue: '2026-12-15' },
+      ],
+    },
+    {
+      code: 'organization_join_request_approved',
+      name: 'Join request approved (customer)',
+      group: 'organizations',
+      variables: [
+        { key: 'organizationName', label: 'Organization joined', sampleValue: 'Acme North Branch' },
+        { key: 'companyName', label: 'Company it is part of (branch only)', sampleValue: 'Acme Sp. z o.o.' },
+      ],
+    },
+    {
+      code: 'organization_join_request_rejected',
+      name: 'Join request rejected (customer)',
+      group: 'organizations',
+      variables: [
+        { key: 'requestedName', label: 'Company name as typed', sampleValue: 'Acme Sp. z o.o.' },
+        { key: 'reason', label: 'Rejection reason', sampleValue: 'We could not confirm you work here.' },
+      ],
+    },
+    {
+      code: 'organization_join_request_expired',
+      name: 'Join request expired (customer)',
+      group: 'organizations',
+      variables: [
+        { key: 'requestedName', label: 'Company name as typed', sampleValue: 'Acme Sp. z o.o.' },
+      ],
+    },
+  ],
+  /**
+   * What a member's organization role may do with the Organization itself.
+   * The buyer vocabulary, granted by an Organization's administrator on the
+   * storefront, never an operator code.
+   *
+   * - `organizations.edit_custom_fields` gates the buyer's edit of the
+   *   Organization's custom fields open on `organization.account`
+   *   (`PATCH /api/v1/organizations/mine/custom-fields`,
+   *   `routes.custom-fields.ts`). Reading them stays open to every member. Not
+   *   a member default: the administrators hold it.
+   */
+  organizationPermissions: [
+    {
+      code: 'organizations.edit_custom_fields',
+      label: "Edit the organization's additional fields",
+      description: 'Change the values of the additional company fields the store lets buyers edit on their account.',
+      memberDefault: false,
     },
   ],
   /**
@@ -537,7 +1083,192 @@ export const manifest = defineModuleManifest({
     { code: 'ORGANIZATION_HAS_CHILDREN', tokens: ['has_children'] },
     { code: 'ORGANIZATION_SUSPENDED' },
     { code: 'ORGANIZATION_TAX_ID_EXISTS' },
-    { code: 'ORGANIZATION_TREE_INVALID', tokens: ['cycle', 'max_depth_exceeded', 'path_unreadable'] },
+    // `specs/191-membership-join-requests/` (`contracts/join-requests.md` §3).
+    { code: 'ORGANIZATION_JOIN_REQUEST_LIMIT' },
+    { code: 'ORGANIZATION_JOIN_REQUEST_OPEN' },
+    { code: 'ORGANIZATION_JOIN_REQUEST_DECIDED' },
+    // Every raise carries one of the four tokens.
+    {
+      code: 'ORGANIZATION_JOIN_REQUEST_NOT_APPROVABLE',
+      tokens: ['target_not_active', 'placement_not_active', 'account_unavailable', 'account_moved'],
+    },
+    // Research R-10 — the company changed between the registration's pre-check and its write.
+    { code: 'REGISTRATION_CONFLICT_CHANGED' },
+    // `specs/177-tax-id-scope/` FR-015 — `{sharedTaxIdCount}` is always filled.
+    { code: 'ORGANIZATION_TAX_ID_SCOPE_DUPLICATES', tokens: ['shared_tax_ids'] },
+    // `specs/177-tax-id-scope/` FR-033 — every raise carries one of the three tokens.
+    // `specs/177-tax-id-scope/` review finding 2 — a lost lock, retryable.
+    { code: 'ORGANIZATION_WRITE_CONTENDED' },
+    {
+      code: 'ORGANIZATION_CONVERSION_REFUSED',
+      // Issue #1966 — `no_active_administrator`: the member is blocked or removed.
+      tokens: ['not_personal', 'deleted', 'owner_not_administrator', 'no_active_administrator'],
+    },
+    // Issue #1040 — every raise carries one of the two tokens.
+    { code: 'ORGANIZATION_TAX_ID_CHANGE_REFUSED', tokens: ['not_company', 'deleted'] },
+    {
+      code: 'ORGANIZATION_TREE_INVALID',
+      tokens: ['cycle', 'max_depth_exceeded', 'path_unreadable', 'tax_id_shared_across_trees'],
+    },
     { code: 'ORG_OWNER_DEPLETION' },
+    // Issue #629 (#86) — every raise carries one of the tokens; issue #1407
+    // added `assign_member` (another customer moved into a personal one).
+    { code: 'ORGANIZATION_PERSONAL', tokens: ['add_member', 'assign_member', 'invite', 'sales_rep'] },
+    // Issue #629 (#86) — `{currentStatusLabel}` and `{requiredStatusLabel}` are always filled.
+    { code: 'ORGANIZATION_STATUS_INVALID' },
+    // Feature 170 (`contracts/organization-permission-port.md` §3). The first is
+    // raised by this module's permission port on behalf of every module that
+    // gates a buyer action on an organization permission: the rule — what a
+    // role allows — is this module's, whichever module's action it refuses, the
+    // shape `ORG_OWNER_DEPLETION` set above. Its sentence names
+    // `{permissionLabel}`, which the raise always fills.
+    { code: 'ORGANIZATION_PERMISSION_REQUIRED' },
+    { code: 'ORGANIZATION_ROLE_NAME_TAKEN' },
+    { code: 'ORGANIZATION_ROLE_STALE' },
+    { code: 'ORGANIZATION_ROLE_LIMIT_REACHED' },
+    { code: 'ORGANIZATION_ROLE_PROTECTED' },
+    { code: 'ORGANIZATION_ROLE_REPLACEMENT_REQUIRED' },
+    { code: 'ORGANIZATION_PERMISSION_UNKNOWN' },
+    // `specs/192-organization-merge/` data-model §6 — the host's own merge refusals.
+    { code: 'ORGANIZATION_MERGE_PERSONAL' },
+    { code: 'ORGANIZATION_MERGE_TREE_INVALID', tokens: ['ancestor', 'different_trees'] },
+    { code: 'ORGANIZATION_MERGED' },
   ],
+  /**
+   * The Organization writes an instance may take part in through a command
+   * hook (`specs/176-command-hooks-outbox/` FR-024,
+   * `contracts/organization-hookable-actions.md`): the operator's create, the
+   * storefront self-registration, the operator's edit, the custom-field
+   * write, and — since issue #1057 — the personal → company conversion and the
+   * tax-ID correction. The refs are published in `@endora-commerce/contracts`, so this list
+   * and every hook author name one constant, and each Command's tests hold it
+   * to its ref with `expectHookableCommand`.
+   *
+   * None of the six is reversible, and each `run` is the complete write whose
+   * one audit entry a hook's noted changes merge into. The hierarchy moves are
+   * not declared: a declaration is a public contract, so each is added when
+   * something needs it.
+   */
+  hookableActions: [
+    ORGANIZATION_HOOKABLE_ACTIONS.create,
+    ORGANIZATION_HOOKABLE_ACTIONS.register,
+    ORGANIZATION_HOOKABLE_ACTIONS.adminPatch,
+    ORGANIZATION_HOOKABLE_ACTIONS.setCustomFieldValues,
+    ORGANIZATION_HOOKABLE_ACTIONS.convertToCompany,
+    ORGANIZATION_HOOKABLE_ACTIONS.changeTaxId,
+    // `specs/192-organization-merge/` FR-061 — a deployment may veto a merge.
+    ORGANIZATION_HOOKABLE_ACTIONS.mergeStart,
+    // `specs/191-membership-join-requests/` `contracts/join-requests.md` §1.
+    ORGANIZATION_HOOKABLE_ACTIONS.joinRequestCreate,
+    ORGANIZATION_HOOKABLE_ACTIONS.joinRequestSubmit,
+    ORGANIZATION_HOOKABLE_ACTIONS.joinRequestApprove,
+    ORGANIZATION_HOOKABLE_ACTIONS.joinRequestReject,
+    ORGANIZATION_HOOKABLE_ACTIONS.joinRequestWithdraw,
+    ORGANIZATION_HOOKABLE_ACTIONS.joinRequestExpire,
+  ].map(toHookableActionDeclaration),
+  /**
+   * `specs/193-admin-form-extensions/` D-300.10 (issue #2027) — the storefront
+   * self-registration runs anonymously, under a `system` actor nothing can
+   * tell apart from a worker, so its Command says it is a buyer's own write
+   * (`buyerSelfService`, the grant `ctx.buyerSelfServiceGrant` returns for an
+   * action listed here, `specs/189-command-middleware/` D-296.14) and the
+   * field-rule check skips it and the account it creates (D-300.3). The bus
+   * refuses the claim on an action no manifest lists here.
+   */
+  // `specs/191-membership-join-requests/` research R-10 — the join path of the
+  // same storefront registration: `organization.join_request.create` from the
+  // registration origin creates the account and its personal Organization as
+  // children, and sets the flag only there.
+  buyerSelfServiceActions: ['organization.register', 'organization.join_request.create'],
+  // `specs/189-command-middleware/` D-296.15 (issue #2207) — the invitation
+  // acceptance creates the invitee's account through
+  // `customerAccountCommandPort.create`, a buyer's own write of
+  // `customer_accounts`. The claim is the caller grant
+  // `ctx.buyerSelfServiceCallGrant` returns for the action listed here; the
+  // owner is reached through the `acknowledgedDependencies` edge on that port.
+  buyerSelfServiceCalls: ['customer_account.create'],
+  // `specs/193-admin-form-extensions/` field-rules.md §2 (issue #2030) — the
+  // Commands that write the organization set and are never hookable (D-300.27).
+  ruleCheckActions: ['organization.merge.finalize', 'organization.personal.provision', 'organization.update'],
+  // `specs/189-command-middleware/` D-296.13 (issue #2189) — the erasure no
+  // field set carries: a join request's free texts, erased with the person who
+  // typed them (`specs/191-membership-join-requests/` R-19), run as the root
+  // Command of the `customer_account.anonymized.v1` subscriber.
+  erasureActions: ['organization.join_request.erase_texts'],
+  /**
+   * The module's two policy points, both bound in `backend/index.ts` with
+   * `ctx.policyPoint`:
+   *
+   * - `specs/188-policy-points/` WP-B (FR-030) — the organization moderation
+   *   policy, `commutative`: the moderation setting is the default rule, a
+   *   deployment (or a package it grants) contributes rules beside it, any hold
+   *   wins and nothing rejects.
+   * - `specs/191-membership-join-requests/` research R-9
+   *   (`contracts/registration-conflict-policy.md`) — what a registration on a
+   *   tax ID that already exists does, `chain`: the setting
+   *   `organizations.registration.conflict_policy` is the default, a deployment
+   *   refines it.
+   */
+  policyPoints: [
+    toPolicyPointDeclaration(ORGANIZATION_POLICY_POINTS.moderation),
+    toPolicyPointDeclaration(REGISTRATION_CONFLICT_POLICY_POINT),
+  ],
+  /**
+   * `specs/193-admin-form-extensions/` WP-E1 (FR-001, FR-080) — the first
+   * adopter. The organization field set, whose writers the backend registers
+   * with `ctx.fieldSets`, and the two forms this module's screens render
+   * through the admin kit's declared form: *New organization* and the fields
+   * the Organization page's one Save writes. A module may add a slot field to
+   * either at an anchor, and a deployment may override what each field's
+   * `accepts` invites (`ORGANIZATION_FIELD_SET`).
+   */
+  fieldSets: [ORGANIZATION_FIELD_SET],
+  adminForms: [ORGANIZATION_FORMS.create, ORGANIZATION_FORMS.edit],
+  /**
+   * `specs/192-organization-merge/` — this module hosts the `organization`
+   * record type (`contracts/merge-mechanism.md` §1), and declares what its own
+   * rows referencing an Organization do in a merge (`participant-dispositions.md`
+   * §A). The host's structure step moves the first group itself; the
+   * allow-lists stay the survivor's (the loser's rows stay on the archived
+   * loser), and the tax-ID validations stay where they were recorded — the
+   * latest travels with a tax ID the survivor takes (FR-033).
+   */
+  merge: {
+    hosts: [{ type: 'organization' }],
+    participates: [
+      {
+        host: 'organization',
+        key: 'host-structure',
+        // FR-047: a reference is also set in SQL, each site asking the freeze first.
+        freeze: 'guarded',
+        phase: 'structure',
+        references: [
+          { entity: 'OrganizationRole', property: 'organizationId', disposition: 'union' },
+          { entity: 'OrganizationInvitation', property: 'organizationId', disposition: 're_point' },
+          { entity: 'OrganizationSalesRepAssignment', property: 'organizationId', disposition: 'union' },
+          // `specs/191-membership-join-requests/` (architect verdict A2): an open
+          // join request follows the survivor, re-routed against the merged
+          // company; a decided one stays the record of the loser it was
+          // addressed to (the structure step moves the open ones only).
+          { entity: 'OrganizationJoinRequest', property: 'organizationId', disposition: 're_point' },
+        ],
+      },
+      {
+        host: 'organization',
+        key: 'kept-on-loser',
+        references: [
+          { entity: 'OrganizationPaymentMethodLink', property: 'organizationId', disposition: 'survivor_wins' },
+          { entity: 'OrganizationDeliveryMethodLink', property: 'organizationId', disposition: 'survivor_wins' },
+          { entity: 'OrganizationWarehouseLink', property: 'organizationId', disposition: 'survivor_wins' },
+          { entity: 'OrganizationTaxIdValidation', property: 'organizationId', disposition: 'kept' },
+          // `specs/188-policy-points/` — why the loser was approved or held stays its own history.
+          { entity: 'OrganizationModerationEvaluation', property: 'organizationId', disposition: 'kept' },
+          // The archived loser's own pointer to its survivor (FR-051).
+          { entity: 'Organization', property: 'mergedIntoOrganizationId', disposition: 'kept' },
+          // `specs/191-membership-join-requests/` — an approval keeps where it placed the person.
+          { entity: 'OrganizationJoinRequest', property: 'placementOrganizationId', disposition: 'kept' },
+        ],
+      },
+    ],
+  },
 });

@@ -15,11 +15,17 @@ sentence this deployment wrote when it made the change.
 | Overlay module |
 | --- |
 | `carrier_fixture` |
+| `command_hook_fixture` |
+| `command_middleware_fixture` |
 | `erp_challenger_fixture` |
 | `erp_incumbent_fixture` |
+| `example_erp_keys` |
 | `example_overlay` |
+| `form_extension_fixture` |
 | `ledger_challenger_fixture` |
 | `ledger_vendor_fixture` |
+| `moderation_policy_fixture` |
+| `overlay_notes_fixture` |
 | `payment_gateway_fixture` |
 | `pim_challenger_fixture` |
 | `pim_incumbent_fixture` |
@@ -28,13 +34,78 @@ sentence this deployment wrote when it made the change.
 
 ### Endpoints this deployment intercepts
 
-rung 2 — run before or after what the owner already serves. Costs a coupling to an endpoint identity, which is versioned public API.
+rung 2 — run before or after what the owner already serves, or inside a write it declared hookable. Costs a coupling to an endpoint identity or a hookable action, both versioned public API.
 
 | What | Changed by | Owned by | Why |
 | --- | --- | --- | --- |
 | `GET /api/v1/admin/example-overlay/ping` (post) | `example_overlay` | `example_overlay` | Core serves nothing on this endpoint: the route is this deployment’s own, and the interceptor stamps its response so that the reference deployment demonstrates the rung-2 seam end to end. It runs after the handler and adds a field; it vetoes nothing and writes nothing, which is what a `post` interceptor may do. |
 | `POST /api/v1/admin/modules/:id/activation` (pre) | `ledger_challenger_fixture` | `_lifecycle` | The same enforcement `ledger_vendor_fixture` carries, for this member: it runs before the kernel’s activation handler and vetoes only a request switching this module on while a sibling vendor is active. Every other activation, and every deactivation, passes through untouched. |
 | `POST /api/v1/admin/modules/:id/activation` (pre) | `ledger_vendor_fixture` | `_lifecycle` | The exclusive capability’s enforcement, which is each member’s own. It runs before the kernel’s activation handler, asks `invoice_ledger` whether a sibling vendor is already active, and refuses with the owner’s code when one is. It vetoes only a request naming this module and only when that request switches it on; every other activation, and every deactivation, passes through untouched. |
+
+### Writes this deployment takes part in
+
+rung 2 — run before or after what the owner already serves, or inside a write it declared hookable. Costs a coupling to an endpoint identity or a hookable action, both versioned public API.
+
+| What | Changed by | Owned by | Why |
+| --- | --- | --- | --- |
+| `crm.opportunity.create` (beforeCommit, `observe-opportunity-create`) | `command_hook_fixture` | `crm` | Core creates an Opportunity in one audited Command. This fixture takes part in that write only for an Opportunity whose title carries its marker: inside the same transaction it records an audit entry of its own and names what it wrote in the core entry, so the admin form’s slot values have a hook module to reach. Any other title passes through untouched. |
+| `crm.opportunity.update` (beforeCommit, `observe-opportunity-update`) | `command_hook_fixture` | `crm` | The same hook on an Opportunity edit — every inline save, the admin PATCH and the port. On a marked title it writes its own audit entry inside the edit’s transaction; any other title passes through untouched. |
+| `customer_account.create` (beforeCommit, `observe-account-create`) | `command_hook_fixture` | `customer_accounts` | Core creates a customer account in one audited Command, the admin member create among its callers. This fixture takes part in it only for an account whose first name carries its marker and whose write handed the fixture its own `extensions` slice: it names a field in the account's one audit entry, so the contract test can see the slice arrive. It writes nothing and changes nothing for any other account. |
+| `organization.admin_patch` (beforeCommit, `observe-admin-patch`) | `command_hook_fixture` | `organizations` | Core edits an Organization from the admin in one audited Command. This fixture takes part in that edit only when the request hands it a slice of its own: inside the same transaction it records an audit entry of its own and names what it wrote in the core entry, and refuses the edit with its own code when the slice asks it to, so the whole edit rolls back. An edit without its slice passes through untouched. |
+| `organization.create` (afterCommit, `deliver-create`) | `command_hook_fixture` | `organizations` | After an Organization is created, the outbox delivers this handler one row of ids and codes, at least once and in a context pinned to that Organization. For an Organization its beforeCommit hook saw marked, in the same process, it records what it was handed in an audit entry of its own, which the outbox integration tests read; for any other it does nothing. |
+| `organization.create` (beforeCommit, `observe-create`) | `command_hook_fixture` | `organizations` | Core creates an Organization in one audited Command. This fixture takes part in that write only for an Organization whose name carries its marker: inside the same transaction it records an audit entry of its own, names what it wrote in the core entry, and refuses with its own translated code when the name also carries its veto word. It is the reference hook module the command-hook contract tests compose, and it changes nothing for any other name. |
+| `organization.register` (afterCommit, `deliver-register`) | `command_hook_fixture` | `organizations` | The same handler on storefront self-registration: its row is written in the registration transaction, so a registration that rolls back leaves none, and delivery restores the new Organization's context and the registration's request id. It acts only on a marked name. |
+| `organization.register` (beforeCommit, `observe-register`) | `command_hook_fixture` | `organizations` | The same hook on storefront self-registration, which is one Command since spec 176 P1. On a marked name it writes its own audit entry inside the registration transaction and may refuse the registration with its own code, so the whole registration — Organization, first account, token — rolls back; any other name passes through untouched. |
+| `product.create` (beforeCommit, `observe-product-create`) | `command_hook_fixture` | `catalog` | Core creates a product in one audited Command. This fixture takes part in that write only when the request hands it a slice of its own: inside the same transaction it records an audit entry of its own and names what it wrote in the core entry, so the product form’s slot values have a hook module to reach. A product created without its slice passes through untouched. |
+| `product.update` (beforeCommit, `observe-product-update`) | `command_hook_fixture` | `catalog` | The same hook on a product’s Global edit — the admin PATCH, the editor’s Save of slot values, the API-key upsert and the port. Handed its slice, it writes its own audit entry inside the edit’s transaction, and refuses the edit with its own code when the slice asks it to, so the whole edit rolls back; an edit without its slice passes through untouched. |
+| `projects.project.create` (beforeCommit, `observe-project-create`) | `command_hook_fixture` | `projects` | Core creates a Project in one audited Command. This fixture takes part in that write only when the request hands it a slice of its own: inside the same transaction it records an audit entry of its own and names what it wrote in the core entry, so the admin form’s slot values have a hook module to reach. A Project created without its slice passes through untouched. |
+| `projects.project.update` (beforeCommit, `observe-project-update`) | `command_hook_fixture` | `projects` | The same hook on a Project edit, the admin PATCH and the port. Handed its slice, it writes its own audit entry inside the edit’s transaction, and refuses the edit with its own code when the slice asks it to, so the whole edit rolls back; an edit without its slice passes through untouched. |
+| `organization.create` (beforeCommit, `fill-erp-key`) | `example_erp_keys` | `organizations` | Core creates an Organization in one audited Command. When a server-side caller such as an ERP import hands the create an ERP key under `extensions.example_erp_keys`, this module writes the key into its own side table inside that transaction and names the field, never the value, in the core entry; a malformed key or one another Organization holds is refused with its own translated code and the whole create rolls back. A create without the extension, every administrator create included, is untouched. |
+| `organization.admin_patch` (beforeCommit, `organization-profile-organization-admin-patch`) | `form_extension_fixture` | `organizations` | The same slot write on the operator’s edit of an Organization: the customer number and the dispatch policy its fields add to the Organization page are written to its side table inside the edit’s transaction and named in the edit’s one entry. The dispatch policy replaces core’s fulfilment strategy on that page and projects onto it: an edit setting a policy also sets the strategy to its projection, in the same Command and entry, and an edit whose strategy disagrees with the policy sent, or else the stored one, is refused with the fixture’s own translated code. An edit without its slice that leaves the strategy alone is untouched. **Writers its projection does not hold:** `organization.merge.finalize`: The merge’s finalisation writes the strategy fixed at its start, in the runner’s system scope, with no slice: the same gap as the merge start, held by the next edit of either. `organization.merge.start`: A merge fixes the survivor’s fulfilment strategy from the operator’s field choices, while this fixture’s merge participant keeps the survivor’s profile, or takes the loser’s when the survivor has none, so after a merge the two may disagree until the next edit of either. |
+| `organization.create` (beforeCommit, `organization-profile-organization-create`) | `form_extension_fixture` | `organizations` | Core creates an Organization in one audited Command. When the create hands this fixture a slice of its own — the ERP customer number its slot field adds after the tax ID — it validates the slice, writes it to its own side table inside that transaction and names the field, never the value, in the core entry; a malformed slice is refused with the platform’s slot code and the whole create rolls back, and so is a dispatch policy, because the create does not write the fulfilment strategy the policy projects onto. A create without its slice is untouched. **Writers its projection does not hold:** `organization.merge.finalize`: The merge’s finalisation writes the strategy fixed at its start, in the runner’s system scope, with no slice: the same gap as the merge start, held by the next edit of either. `organization.merge.start`: A merge fixes the survivor’s fulfilment strategy from the operator’s field choices, while this fixture’s merge participant keeps the survivor’s profile, or takes the loser’s when the survivor has none, so after a merge the two may disagree until the next edit of either. |
+
+### Command middleware this deployment runs on the Command Bus
+
+rung 2 — run before or after what the owner already serves, or inside a write it declared hookable. Costs a coupling to an endpoint identity or a hookable action, both versioned public API.
+
+| What | Changed by | Owned by | Why |
+| --- | --- | --- | --- |
+| `erasure-hold-marked` (admit, `customer_account.anonymized`, `organization.anonymized`) | `command_middleware_fixture` | the Command Bus (no module owns it) | Core admits every Command. For a request whose id carries this fixture’s erasure-hold marker, it refuses the two declared erasures, which it names exactly — the shape a legal hold takes — so the tests can show that only an exact listing refuses an erasure (D-296.11). It changes nothing for any other request. |
+| `hold-marked` (admit, `organization.`) | `command_middleware_fixture` | the Command Bus (no module owns it) | Core admits every Command. This fixture refuses an Organization write — a child write inside a bigger one included — only for a request whose id carries its hold marker, with its own translated code and before anything is written. It is the reference admission rule the command-middleware contract tests compose, and it changes nothing for any other request. |
+| `record-marked` (observe, `organization.`) | `command_middleware_fixture` | the Command Bus (no module owns it) | After a marked request’s Organization write has committed or rolled back, this fixture keeps the run’s names-only summary and the tenant context it was observed in, which the command-middleware tests read. It cannot slow, fail or change the write, and it ignores every request that does not carry its marker. |
+| `refuse-all-marked` (admit, every Command) | `command_middleware_fixture` | the Command Bus (no module owns it) | Core admits every Command. For a request whose id carries this fixture’s refuse-all marker, it refuses every Command — the catch-all rule a maintenance switch would be — so the tests can show that a declared erasure, and every Command under one, still passes such a rule (D-296.11). It changes nothing for any other request. |
+| `organization-timing` (observe, `organization.`) | `example_overlay` | the Command Bus (no module owns it) | Core runs no middleware on the Command Bus. After any write that touched an Organization has committed or rolled back, this deployment logs how long it took and how it ended — the action, the outcome, the error code and a count, never a value. It is the reference `observe` middleware: it cannot slow, fail or change the write, and it replaces what a deployment used to do by wrapping `commandBus`. |
+
+### Fields this deployment overrides on another module’s forms
+
+rung 2 — run before or after what the owner already serves, or inside a write it declared hookable. Costs a coupling to an endpoint identity or a hookable action, both versioned public API.
+
+| What | Changed by | Owned by | Why |
+| --- | --- | --- | --- |
+| `organization.orderConfirmationEmails` (hidden) | `command_hook_fixture` | `organizations` | Core shows the order-confirmation e-mails on the Organization page. This fixture hides them there, presentation only, so the contract test can show that a hidden field is still written by the admin API. Switch the fixture off to show the field again. |
+| `organization.fulfilmentStrategy` (hidden) | `form_extension_fixture` | `organizations` | Core shows the fulfilment strategy on the Organization page. This deployment hides it there, presentation only, because its dispatch policy takes the field’s place and projects onto it (the field replacement pattern); the API still writes the field. |
+| `organization.name` (validation) | `form_extension_fixture` | `organizations` | Core accepts an Organization name of up to 255 characters. The ERP this deployment exports to holds 80, so every write of a name — the forms, the admin API, the integration port, an import and a merge — is refused above 80 rather than cut on export. |
+| `organization.orderConfirmationEmails` (requiredWhen) | `form_extension_fixture` | `organizations` | Core makes the order-confirmation e-mails optional. This deployment sends a VAT-exempt customer’s confirmations to its own accounts office, so every write that leaves a VAT-exempt Organization without an address, or clears its list, is refused. |
+| `organization.taxId` (label, help, behaviour) | `form_extension_fixture` | `organizations` | Core labels the field "Tax ID". This deployment’s operators know it as NIP, so the forms say NIP, explain it, and strip spaces and hyphens as it is typed. Presentation only: the mask binds the form, and the API accepts what core accepts. |
+| `organization.vatStatus` (writePermission) | `form_extension_fixture` | `organizations` | Core lets any administrator who may manage organizations change the VAT status. This deployment treats it as part of the tax identity, so only an administrator who may change the tax ID changes it; anyone else is refused and nothing is written. The ERP customer number its slot adds is guarded by the same permission. |
+| `product.name` (validation) | `form_extension_fixture` | `catalog` | Core accepts a product name of up to 255 characters, at Global and in every channel and language. The ERP this deployment exports to holds 120, so every write of a product name — the product editor, the admin API, the integration port, the products import, a duplicate and a copy to other channels — is refused above 120, at every scope, rather than cut on export. |
+
+### Decisions this deployment takes part in
+
+rung 3 — a strategy port the owner published. Costs a dependency edge in your manifest; the owner keeps the seam and keeps fixing it behind you.
+
+| What | Changed by | Owned by | Why |
+| --- | --- | --- | --- |
+| `organizations.moderation#domains` | `moderation_policy_fixture` | `organizations` | Core moderates a new Organization by the moderation setting alone. This rule holds a registration whose first account e-mail domain is on the fixture list, and fails on purpose for two marker domains so the tests show a failing rule holding with participant_failed. It has no objection to every other registration and writes nothing. |
+| `organizations.moderation#registry` | `moderation_policy_fixture` | `organizations` | Core moderates a new Organization by the moderation setting alone. For a registration from this fixture’s marker domain, this rule approves when the company registry confirmed the tax ID and holds when it did not; any hold wins, so under the manual setting it never approves anyone. It has no objection to every other registration, which is the reference contributed rule the moderation-policy tests compose. |
+
+### Ports this deployment publishes
+
+rung 3 — a strategy port the owner published. Costs a dependency edge in your manifest; the owner keeps the seam and keeps fixing it behind you.
+
+| What | Changed by | Owned by | Why |
+| --- | --- | --- | --- |
+| `exampleErpKeysPort` | `example_erp_keys` | `example_erp_keys` | Core has no notion of an external ERP key. This port answers an Organization’s key, and the Organization holding a key, from this module’s own side table and in the caller’s scope; its types are in the module’s `ports.ts`. It fails closed while the module is off, and nothing in core resolves it. |
 
 ### Ports this deployment consumes
 
@@ -43,6 +114,7 @@ rung 3 — a strategy port the owner published. Costs a dependency edge in your 
 | What | Changed by | Owned by | Why |
 | --- | --- | --- | --- |
 | `shippingAdapterRegistry` | `carrier_fixture` | `delivery_methods` | The contribution seam `delivery_methods` publishes for a module that ships parcels, reached from this fixture’s boot hook so that the carrier port keeps an implementor in this repository after feature 134’s wave 1 removes `inpost` and `dhl_parcel` (FR-021, FR-063). It is rung 3 read exactly as the ladder intends: the owner published the seam, the consumer declares the dependency, and nothing of `delivery_methods` is wrapped or replaced. The fixture is a reference implementor rather than a delivery capability — it seeds no method, owns no table and serves no route — so what this deployment gains is a contributor to an existing registry and no behaviour a shop would notice. |
+| `organizationDetailsPort` | `example_erp_keys` | `organizations` | The names its ERP-key list shows, read through the port `organizations` publishes for Organization records rather than by a join on a table this module does not own. Read-only, in the caller’s tenant context, and resolved per call, so `organizations` stays the one owner of what an Organization record is. |
 | `invoiceLedgerRegistryPort` | `ledger_challenger_fixture` | `invoice_ledger` | The vendor mutex, asked from this module’s own activation interceptor. A second declared member is what keeps the refusal a property of a pair once the paid vendors leave: with `ledger_vendor_fixture` alone the family would have no sibling the registry knows from a declaration and no second interceptor on the shared route. |
 | `configurationTypeRegistry` | `ledger_vendor_fixture` | `credentials` | The credential shape this vendor’s connection takes, described to `credentials` from a boot hook so that its admin screen can render a form for it. A contribution, not a gate: the owner filters by contributor when it enumerates, so switching this module off withdraws the type while leaving any stored row visible. |
 | `credentialsService` | `ledger_vendor_fixture` | `credentials` | The fixture’s API key and webhook secret, resolved by the frozen credential code the delivery row carries rather than by a live settings read — freezing is the property the free ledger’s retry assertions are about, and a fixture that read live values would exercise the opposite of it. |
@@ -74,6 +146,14 @@ rung 4 — change what the container hands out. Costs a contract-version couplin
 | `ledgerFixtureDeliveryProcessor` | `ledger_vendor_fixture` | `ledger_vendor_fixture` | The vendor half of a delivery: the sequence of calls a ledger vendor makes between picking a queued row up and marking it delivered. It owns no queue and no worker, deliberately — a queue is a vendor’s own scaling decision and nothing in the ledger’s contract is expressed through one, so a fixture with a queue would add Redis to this deployment’s boot and prove nothing the free module owns. |
 | `ledgerFixtureHttp` | `ledger_vendor_fixture` | `ledger_vendor_fixture` | This vendor’s one outward port, declared in the module’s own directory rather than in `@endora-commerce/contracts` because nobody outside the module speaks it. It composes to a client that **refuses** every call, for the same reason `product_feeds`’ delivery adapters do: there is no remote here, so a code path that starts reaching for one has to fail loudly rather than quietly succeed. |
 
+### Columns this deployment adds to another module's table
+
+data ladder D2 — declared extension columns on a table another module owns. Costs a dependency on the host’s module; the platform generates the DDL, records it in a ledger and verifies it, and the host keeps its table and every column it did not let you declare.
+
+| What | Changed by | Owned by | Why |
+| --- | --- | --- | --- |
+| `organizations` (`x_overlay_notes_fixture_last_note_at`) | `overlay_notes_fixture` | `organizations` | Core keeps an Organization’s columns its own. This fixture adds one nullable column to `organizations`, for when the organization’s last note was written, through the generated schema-extension step an installed package would use: ledgered under the fixture’s id, and kept as orphaned with its values when the fixture is hard-uninstalled. On the organizations admin reads it is served under `extensions.overlay_notes_fixture` only to an administrator who asks for it with `?extensions=overlay_notes_fixture` and holds `overlay_notes_fixture:read`; for anyone else the key is absent and the column is not read. No core column is changed, and nothing core runs reads it on its own. |
+
 ## What this report does not cover
 
 A report that lists what it records and says nothing about the rest is indistinguishable
@@ -84,10 +164,18 @@ and the facts only a running instance can answer.
 
 | Seam | Why it is not a divergence |
 | --- | --- |
+| `ctx.entityExtensionLoaders` | the module's own side table, read only for a caller that names this module in `include`; without it the host's read answers exactly as core does |
+| `ctx.fieldFormats` | a validator for a format in the module's own namespace, which only a control the module itself declares can require |
+| `ctx.fieldSets` | the writers of the module's own field set, which only its owner may register; the field-rule check they enable enforces rules other modules declare, and those are recorded where they are declared |
+| `ctx.merge.host` | the module's own record type made mergeable; the runner calls it for that record type only |
+| `ctx.merge.participate` | the module's own records following a merge, declared in its own manifest; a participation naming another module's entity is refused at composition |
 | `ctx.onBoot` | the module's own boot hook, run inside its own system scope; it contributes nothing another module resolves |
 | `ctx.routes` | a route an overlay module registers is its own route, gated on its own module — not a change to what core serves |
 | `ctx.ungatedRoutes` | the module's own route, outside the module's own gate; the reason string is required at the call and is read there, and it removes no other module's gate |
 | `manifest.ts declarations (permissions, palette actions, i18n bundles, CLI commands)` | each is a module declaring its own surface, and each is already swept by the instrument that owns it — the permission inventory, the bundle-shape test, the action-route check |
+| `an overlay module's own entities and migrations` | a table an overlay module creates is its own surface, migrated under the foreign-schema guard with no exemption, so it cannot touch a table it does not own; what it declares on another module's table is recorded, as a column extension |
+| `an admin layer's slot fields (`AdminContributions.fields`)` | a slot field is the module's own value, stored in its own side table or its own columns and written by its own hook on the host's write — the hook is recorded, as a command hook, and any change to the host form's own fields is recorded, as a form override |
+| `a port an overlay module consumes from a sibling overlay module` | the port is the deployment's own surface and diverges from nothing in core — its provider's `port-provided` is recorded; the consumer's import is held by the overlay boundary analysis (`check:module-boundary`, `endora generate`) and its edge by the manifest `dependencies` |
 
 ### Facts only a running instance knows
 
@@ -95,5 +183,7 @@ and the facts only a running instance can answer.
 | --- | --- |
 | an installed extension package's interceptors and subscriptions | a package is discovered at run time and ships compiled output; what it registers is a fact about a process, not about this tree. An installed package cannot decorate at all (D-156.3), which is what keeps the highest-value seam inside this artefact |
 | the operator's activation choices | presence is the conjunction of two orthogonal axes (Principle XVII), and activation is a Setting in the store. Whether a divergence recorded here is live is the running instance’s answer, and a build-time artefact gating on it would be the shape D-67/D-68 refuse |
+| a granted package's policy participants | a package is discovered at run time, so which participants it contributes to a point it is granted is a fact about a process; the grant is recorded here, and the boot refuses a grant that describes nothing (`InvalidPolicyParticipantGrantError`) |
+| chain position and observed overrides | a chain participant’s position depends on core contributors and on the origin tiers, and whether it reads the previous verdict is observed per evaluation; `detail.position` is `null` here, and the platform screen and `kernel.policies` carry both |
 | whether each decoration applied, and at what depth | depth is a fact about a composition rather than about a tree: which wrap went innermost is what `decorationOrder` and the composer’s emission order decide together. `detail.depth` is `null` here rather than guessed |
 

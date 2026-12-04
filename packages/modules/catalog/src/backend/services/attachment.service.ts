@@ -11,7 +11,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
-import { UniqueConstraintViolationException } from '@mikro-orm/core';
+import { LockMode, UniqueConstraintViolationException } from '@mikro-orm/core';
 
 import {
   ERROR_CODES,
@@ -22,13 +22,17 @@ import {
   type ProductAttachment as ProductAttachmentDto,
   type CreateAttachmentRequest,
   type UpdateAttachmentRequest,
+  isUuidShape,
 } from '@endora-commerce/contracts';
 
 import { HttpError } from '@endora-commerce/platform/http';
-import type { CommandBus } from '@endora-commerce/platform/commands';
+import type { Command, CommandBus } from '@endora-commerce/platform/commands';
+import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import { Product } from '../entities/product.entity.js';
 import { AttachmentType } from '../entities/attachment-type.entity.js';
 import { ProductAttachment } from '../entities/product-attachment.entity.js';
+import { requireLinkableAsset } from './linkable-asset.js';
+import type { ProductVisibilityClause } from './admin-product-visibility.js';
 
 const ASSET_KINDS_ATTACHMENT = new Set(['pdf', 'certificate', 'other']);
 
@@ -44,6 +48,12 @@ export class AttachmentService {
      * `assets_library` off the port fails closed and the attach is refused.
      */
     private readonly assets?: AssetReadPort,
+    /**
+     * Feature 163 (FR-014) — which channels the product is a member of. Unused since feature 174
+     * retired the per-channel attachment writes on this route; kept so the composition root's
+     * signature does not move before T041 rewrites the service.
+     */
+    _membership?: Pick<SalesChannelMembershipPort, 'listChannelsForEntity'>,
   ) {}
 
   #requireAssets(): AssetReadPort {
@@ -77,13 +87,24 @@ export class AttachmentService {
 
   // -- Attachment Types -----------------------------------------------------
 
+  /** `CatalogAttachmentPort.listTypes` — a server-side read: `usageCount` counts every product. */
   async listTypes(): Promise<AttachmentTypeDto[]> {
+    return this.listTypesCounting(null);
+  }
+
+  /**
+   * The admin list. Spec 193 (FR-031) — `usageCount` counts the attachments of the caller's visible
+   * products only (`visible`, a clause over `"pa"."product_id"`; `null` = every product, `false` =
+   * none).
+   */
+  async listTypesCounting(visible: ProductVisibilityClause): Promise<AttachmentTypeDto[]> {
     const em = this.emFactory();
     const rows = (await em.execute(
       `select t.id, t.code, t.name, t.position, t.created_at, t.updated_at,
-              (select count(*)::int from product_attachments pa where pa.attachment_type_id = t.id) as usage_count
+              ${visible === false ? '0' : `(select count(*)::int from product_attachments pa where pa.attachment_type_id = t.id${visible ? ` and ${visible.sql}` : ''})`} as usage_count
        from attachment_types t
        order by t.position asc, t.code asc`,
+      visible ? [...visible.params] : [],
     )) as Array<{
       id: string;
       code: string;
@@ -138,11 +159,20 @@ export class AttachmentService {
     };
   }
 
+  /** Spec 193 (FR-031) — the answer's `usageCount` is counted as {@link listTypesCounting} counts it. */
   async updateType(
     id: string,
     req: UpdateAttachmentTypeRequest,
+    visible: ProductVisibilityClause,
   ): Promise<AttachmentTypeDto> {
     const t = await this.#audited('attachment_type.update', 'attachment_type', id, async (em) => {
+      if (!isUuidShape(id)) {
+        throw new HttpError(
+          404,
+          ERROR_CODES.ATTACHMENT_TYPE_NOT_FOUND,
+          `AttachmentType ${id} not found.`,
+        );
+      }
       const row = await em.findOne(AttachmentType, { id });
       if (!row) {
         throw new HttpError(
@@ -169,7 +199,7 @@ export class AttachmentService {
       }
       return { result: row, before, after: { code: row.code, name: row.name, position: row.position } };
     });
-    const usageCount = await this.#computeTypeUsage(this.emFactory(), id);
+    const usageCount = await this.#computeTypeUsage(this.emFactory(), id, visible);
     return {
       id: t.id,
       code: t.code,
@@ -181,8 +211,20 @@ export class AttachmentService {
     };
   }
 
-  async deleteType(id: string): Promise<void> {
+  /**
+   * Refused while any attachment uses the type, hidden products' included. Spec 193 (FR-031) — a
+   * caller whose product scope is narrowed (`discloseUsageCount` `false`) gets the refusal without a
+   * count, in neither the message nor the details: the number would disclose hidden products.
+   */
+  async deleteType(id: string, discloseUsageCount: boolean): Promise<void> {
     await this.#audited('attachment_type.delete', 'attachment_type', id, async (em) => {
+      if (!isUuidShape(id)) {
+        throw new HttpError(
+          404,
+          ERROR_CODES.ATTACHMENT_TYPE_NOT_FOUND,
+          `AttachmentType ${id} not found.`,
+        );
+      }
       const t = await em.findOne(AttachmentType, { id });
       if (!t) {
         throw new HttpError(
@@ -191,7 +233,14 @@ export class AttachmentService {
           `AttachmentType ${id} not found.`,
         );
       }
-      const usageCount = await this.#computeTypeUsage(em, id);
+      const usageCount = await this.#computeTypeUsage(em, id, null);
+      if (usageCount > 0 && !discloseUsageCount) {
+        throw new HttpError(
+          409,
+          ERROR_CODES.ATTACHMENT_TYPE_IN_USE,
+          `AttachmentType "${t.code}" is still referenced by attachments; reassign them first.`,
+        );
+      }
       if (usageCount > 0) {
         throw new HttpError(
           409,
@@ -226,10 +275,8 @@ export class AttachmentService {
     const em = this.emFactory();
     await this.#assertProductExists(em, productId);
 
-    const asset = await this.#requireAssets().findById(req.assetId);
-    if (!asset) {
-      throw new HttpError(404, ERROR_CODES.NOT_FOUND, `Asset ${req.assetId} not found.`);
-    }
+    // A hidden file answers as a missing one (feature 166, FR-006).
+    const asset = await requireLinkableAsset(this.#requireAssets(), req.assetId);
     if (!ASSET_KINDS_ATTACHMENT.has(asset.kind)) {
       throw new HttpError(
         400,
@@ -238,6 +285,13 @@ export class AttachmentService {
       );
     }
 
+    if (!isUuidShape(req.attachmentTypeId)) {
+      throw new HttpError(
+        404,
+        ERROR_CODES.ATTACHMENT_TYPE_NOT_FOUND,
+        `AttachmentType ${req.attachmentTypeId} not found.`,
+      );
+    }
     const type = await em.findOne(AttachmentType, { id: req.attachmentTypeId });
     if (!type) {
       throw new HttpError(
@@ -249,7 +303,9 @@ export class AttachmentService {
 
     const position = req.position ?? (await this.#nextPosition(em, productId));
     const id = randomUUID();
-    const attachment = await this.#audited('product_attachment.create', 'product_attachment', id, async (cem) => {
+    // Feature 163 (FR-080) — one audit entry per request, the Command's; the route
+    // writes none of its own. `product.updated.v1` `['attachments']` after commit.
+    const attachment = await this.#runAttachmentCommand('product_attachment.create', id, productId, async (cem) => {
       const created = cem.create(ProductAttachment, {
         id,
         productId,
@@ -263,7 +319,7 @@ export class AttachmentService {
       return {
         result: created,
         before: null,
-        after: { productId, assetId: req.assetId, attachmentTypeId: req.attachmentTypeId, name: req.name, position },
+        after: { ...attachmentProjection(created), assetId: req.assetId },
       };
     });
     return this.#attachmentDto(attachment);
@@ -274,8 +330,21 @@ export class AttachmentService {
     attachmentId: string,
     req: UpdateAttachmentRequest,
   ): Promise<ProductAttachmentDto> {
-    const a = await this.#audited('product_attachment.update', 'product_attachment', attachmentId, async (em) => {
-      const row = await em.findOne(ProductAttachment, { id: attachmentId, productId });
+    if (!isUuidShape(attachmentId) || !isUuidShape(productId)) {
+      throw new HttpError(
+        404,
+        ERROR_CODES.ATTACHMENT_NOT_FOUND,
+        `Attachment ${attachmentId} not found under Product ${productId}.`,
+      );
+    }
+    const a = await this.#runAttachmentCommand('product_attachment.update', attachmentId, productId, async (em) => {
+      // Locked, so concurrent writes on one attachment serialise and each audit
+      // `before` is its true predecessor (FR-081).
+      const row = await em.findOne(
+        ProductAttachment,
+        { id: attachmentId, productId },
+        { lockMode: LockMode.PESSIMISTIC_WRITE },
+      );
       if (!row) {
         throw new HttpError(
           404,
@@ -283,8 +352,15 @@ export class AttachmentService {
           `Attachment ${attachmentId} not found under Product ${productId}.`,
         );
       }
-      const before = { attachmentTypeId: row.attachmentTypeId, name: row.name, position: row.position };
+      const before = attachmentProjection(row);
       if (req.attachmentTypeId !== undefined) {
+        if (!isUuidShape(req.attachmentTypeId)) {
+          throw new HttpError(
+            404,
+            ERROR_CODES.ATTACHMENT_TYPE_NOT_FOUND,
+            `AttachmentType ${req.attachmentTypeId} not found.`,
+          );
+        }
         const type = await em.findOne(AttachmentType, { id: req.attachmentTypeId });
         if (!type) {
           throw new HttpError(
@@ -295,20 +371,25 @@ export class AttachmentService {
         }
         row.attachmentTypeId = req.attachmentTypeId;
       }
-      if (req.name !== undefined) row.name = req.name;
-      if (req.description !== undefined) row.description = req.description;
       if (req.position !== undefined) row.position = req.position;
-      return {
-        result: row,
-        before,
-        after: { attachmentTypeId: row.attachmentTypeId, name: row.name, position: row.position },
-      };
+      const after = attachmentProjection(row);
+      // A request that changes nothing writes and announces nothing.
+      if (JSON.stringify(before) === JSON.stringify(after)) return { result: row, unchanged: true };
+      await em.flush();
+      return { result: row, before, after };
     });
     return this.#attachmentDto(a);
   }
 
   async deleteAttachment(productId: string, attachmentId: string): Promise<void> {
     await this.#audited('product_attachment.delete', 'product_attachment', attachmentId, async (em) => {
+      if (!isUuidShape(attachmentId) || !isUuidShape(productId)) {
+        throw new HttpError(
+          404,
+          ERROR_CODES.ATTACHMENT_NOT_FOUND,
+          `Attachment ${attachmentId} not found under Product ${productId}.`,
+        );
+      }
       const a = await em.findOne(ProductAttachment, { id: attachmentId, productId });
       if (!a) {
         throw new HttpError(
@@ -327,7 +408,65 @@ export class AttachmentService {
 
   // -- INTERNALS ------------------------------------------------------------
 
+  /**
+   * Feature 163 (FR-080, FR-082) — an attachment write as a Command (`objectType:
+   * 'product_attachment'`): one audit entry whose projections carry the product, the
+   * translations and the hidden channels; `product.updated.v1` `['attachments']` after
+   * commit. `write` answers `unchanged` for a no-op — no audit row, no event.
+   */
+  async #runAttachmentCommand(
+    action: string,
+    attachmentId: string,
+    productId: string,
+    write: (em: EntityManager) => Promise<
+      | { result: ProductAttachment; unchanged: true }
+      | { result: ProductAttachment; before: Record<string, unknown> | null; after: Record<string, unknown> }
+    >,
+  ): Promise<ProductAttachment> {
+    const command: Command<{ row: ProductAttachment; changed: boolean }> = {
+      action,
+      objectType: 'product_attachment',
+      objectId: attachmentId,
+      run: async ({ em }) => {
+        const written = await write(em);
+        if ('unchanged' in written) return { result: { row: written.result, changed: false }, skipAudit: true };
+        return {
+          result: { row: written.result, changed: true },
+          before: written.before,
+          after: { ...written.after, changedFields: ['attachments'] },
+        };
+      },
+      event: ({ changed }) =>
+        changed
+          ? {
+              eventName: 'product.updated.v1',
+              payload: {
+                eventId: randomUUID(),
+                occurredAt: new Date().toISOString(),
+                productId,
+                changedFields: ['attachments'],
+              },
+            }
+          : undefined,
+    };
+    if (this.commandBus) return (await this.commandBus.run(command)).row;
+    return this.emFactory().transactional(async (em) => {
+      const outcome = await command.run({
+        em,
+        actor: { actorAdminUserId: null, impersonatedCustomerAccountId: null, kind: 'system' },
+      });
+      return outcome.result.row;
+    });
+  }
+
   async #assertProductExists(em: EntityManager, productId: string): Promise<void> {
+    if (!isUuidShape(productId)) {
+      throw new HttpError(
+        404,
+        ERROR_CODES.PRODUCT_NOT_FOUND,
+        `Product ${productId} not found.`,
+      );
+    }
     const product = await em.findOne(Product, { id: productId });
     if (!product) {
       throw new HttpError(
@@ -344,10 +483,11 @@ export class AttachmentService {
    * a pooled connection the guard answered from outside the transaction it is
    * guarding (issue #207).
    */
-  async #computeTypeUsage(em: EntityManager, typeId: string): Promise<number> {
+  async #computeTypeUsage(em: EntityManager, typeId: string, visible: ProductVisibilityClause): Promise<number> {
+    if (visible === false) return 0;
     const rows = (await em.execute(
-      `select count(*)::int as n from product_attachments where attachment_type_id = ?`,
-      [typeId],
+      `select count(*)::int as n from product_attachments pa where pa.attachment_type_id = ?${visible ? ` and ${visible.sql}` : ''}`,
+      [typeId, ...(visible ? visible.params : [])],
     )) as Array<{ n: number }>;
     return rows[0]?.n ?? 0;
   }
@@ -369,8 +509,23 @@ export class AttachmentService {
       name: a.name,
       description: a.description ?? null,
       position: a.position,
+      hidden: a.hidden,
       createdAt: a.createdAt.toISOString(),
       updatedAt: a.updatedAt.toISOString(),
     };
   }
+}
+
+/**
+ * The audit projection of one attachment write (FR-080): every field the PATCH accepts
+ * plus the product, so re-sending it (minus `productId`) restores the row (FR-081).
+ */
+function attachmentProjection(row: ProductAttachment): Record<string, unknown> {
+  return {
+    productId: row.productId,
+    attachmentTypeId: row.attachmentTypeId,
+    name: row.name,
+    description: row.description ?? null,
+    position: row.position,
+  };
 }

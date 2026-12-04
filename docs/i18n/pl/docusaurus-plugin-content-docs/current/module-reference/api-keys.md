@@ -16,7 +16,7 @@ Strona wygenerowana z manifestu modułu, bez żadnych ręcznych zmian. Co moduł
 | | |
 | --- | --- |
 | Identyfikator modułu | `api_keys` |
-| Nazwa | API Keys |
+| Nazwa | API keys |
 | Wersja | `1.0.0` |
 | Pakiet | `@endora-commerce/mod-api-keys` |
 | Licencja | `MIT` |
@@ -34,6 +34,7 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 | `customer_accounts` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `organizations` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `sales_channels` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
+| `product_visibility_rules` | nie | degrades-without `adminProductVisibilityPort` — klucze API są tworzone jak dotąd; żaden administrator nie dostaje odmowy z powodu swojej widoczności produktów |
 
 ## Uprawnienia
 

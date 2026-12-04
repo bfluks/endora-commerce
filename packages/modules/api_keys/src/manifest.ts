@@ -10,7 +10,7 @@ import { defineModuleManifest } from '@endora-commerce/contracts';
  */
 export const manifest = defineModuleManifest({
   id: 'api_keys',
-  name: 'API Keys',
+  name: 'API keys',
   description:
     'Programmatic API keys (Bearer tokens) used by integrations and webhooks.',
   version: '1.0.0',
@@ -71,7 +71,8 @@ export const manifest = defineModuleManifest({
       icon: 'KeyRound',
       targetRoute: '/api-keys',
       requiredPermission: 'integrations:manage',
-      keywords: ['api', 'api keys', 'klucze api', 'bearer', 'token', 'integration', 'integracja'],
+      keywords: ['api', 'api keys', 'bearer', 'token', 'integration'],
+      keywordsKey: 'actions.openApiKeys.keywords',
       weight: 700,
     },
   ],
@@ -106,6 +107,27 @@ export const manifest = defineModuleManifest({
   i18n: { bundlesDir: 'i18n' },
   docs: { dir: 'docs' },
   /**
+   * `specs/193-product-visibility-rules/` (FR-098, FR-100; research R-25 decision 3;
+   * contracts/ports.md §7) — an administrator whose product visibility is
+   * restricted may not create an API key. Non-binding: `product_visibility_rules`
+   * is deactivatable and off by default, and `api_keys` must not become
+   * undeactivatable with it or require it.
+   */
+  nonBindingDependencies: [
+    {
+      moduleId: 'product_visibility_rules',
+      name: 'adminProductVisibilityPort',
+      kind: 'degrades-without',
+      whenAbsent: 'API keys are created as today; no administrator is refused for their product visibility',
+      reason:
+        'Spec 193 (FR-098): a key acts with the system scope, which the order and quote line checks ' +
+        'do not narrow, so `ApiKeyService.create` refuses an issuer whose role is mapped to a visibility ' +
+        'category or fail-closed. Presence is probed in front of the port (`index.ts`, the shared ' +
+        '`createDegradingAdminProductVisibility` shell); absent reads as the system scope, so nobody is ' +
+        'refused, and a call made while present is never caught.',
+    },
+  ],
+  /**
    * The `API_KEY_*` codes — D-129's remaining sweep, Tier B
    * (`specs/090-module-owned-error-codes/d129-sweep.md` §5.2, Appendix A;
    * MR 5).
@@ -131,9 +153,11 @@ export const manifest = defineModuleManifest({
    * this module is off. `test/integration/_lifecycle/non-binding-degradation.integration.test.ts`
    * asserts it with a bound key and a mismatching `x-sales-channel` header.
    *
-   * **Two of the three have no sentence.** `API_KEY_CHANNEL_MISMATCH` and
-   * `API_KEY_NOT_BOUND` never had one and stay on `UNTRANSLATED_ERROR_CODES`,
-   * under this module instead of under `_i18n`.
+   * **`API_KEY_CHANNEL_MISMATCH` and `API_KEY_NOT_BOUND` had no sentence**
+   * until issue #86, and stood on `UNTRANSLATED_ERROR_CODES` under this module.
+   * Every raise of either writes a fixed English sentence and passes no
+   * `details`, so the bundle carries that sentence and its Polish twin, with no
+   * placeholder for the envelope to find unfilled and fall back to English on.
    *
    * `API_KEY_OUT_OF_SCOPE` was the third until issue #86, and the reason it was
    * ledgered is the reason it no longer is. It carried a placeholder —
@@ -157,5 +181,23 @@ export const manifest = defineModuleManifest({
     // Raised when an administrator asks for a scope their own role does not
     // hold; `details.scopes` names them for the sentence.
     { code: 'API_KEY_SCOPE_NOT_HELD' },
+    // Issue #644 — a bound key's service account that is blocked (reversible)
+    // or deleted / anonymized (terminal). Every raise carries one of the two
+    // tokens; the base sentence is only the fallback.
+    { code: 'API_KEY_SERVICE_ACCOUNT_INACTIVE', tokens: ['blocked', 'removed'] },
   ],
+  /**
+   * `specs/192-organization-merge/` T055 — in an Organization merge the loser's bound keys move to
+   * the survivor (OQ-9), and the preview lists them (`participant-dispositions.md` §A).
+   */
+  merge: {
+    participates: [
+      {
+        host: 'organization',
+        key: 'bound-keys',
+        phase: 'records',
+        references: [{ entity: 'ApiKey', property: 'organizationId', disposition: 're_point' }],
+      },
+    ],
+  },
 });

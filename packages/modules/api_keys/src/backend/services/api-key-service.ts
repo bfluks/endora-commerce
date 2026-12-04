@@ -2,16 +2,18 @@ import { createHash, randomBytes } from 'crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   ERROR_CODES,
+  PRODUCT_VISIBILITY_RESTRICTED_REASON,
   permissionsNotHeld,
   type ApiKeyBinding,
   type CustomerAccountReadPort,
   type OrganizationDetailsPort,
+  isUuidShape,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 import { ApiKey } from '../entities/api-key.entity.js';
 import { recordAuditFromContext } from '@endora-commerce/platform/commands';
 import { SalesChannel } from '@endora-commerce/platform/kernel';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import type { AuditPort, PlatformLogger } from '@endora-commerce/platform/kernel';
 
 /**
  * ApiKeyService (T227, extended by feature 062 — distributor binding).
@@ -22,6 +24,8 @@ import type { AuditPort } from '@endora-commerce/platform/kernel';
  *   (`API_KEY_SCOPE_NOT_HELD`); a holder of the wildcard may issue any.
  *   Validates the distributor binding rules B1–B5
  *   (specs/062-distributor-api/contracts/api-key-binding.md §2).
+ *   Refuses, before any of that, an issuer whose product visibility is
+ *   restricted (spec 193 FR-098).
  * - revoke: marks status='revoked', sets revokedAt.
  * - authenticate: hashes the supplied bearer, looks up by hash, validates
  *   status + expiry. Returns the resolved identity (incl. binding) or null.
@@ -69,10 +73,34 @@ export interface ApiKeyBindingPorts {
   customerAccounts: CustomerAccountReadPort;
 }
 
+/**
+ * `specs/193-product-visibility-rules/` (FR-098, FR-100; research R-25 decisions 2, 3) — whether an
+ * administrator's product visibility is restricted: their role is mapped to a
+ * category, or fail-closed. A key acts with the system scope, which the order
+ * and quote line checks do not narrow, so such an administrator may not issue
+ * one.
+ *
+ * The composition answers it from `product_visibility_rules` through the
+ * `degrades-without` shell: with that module absent, disabled or switched off
+ * nobody is restricted. Read per call, never cached (FR-100: a mapping change
+ * applies on the next request). A failure is not caught — a key is never
+ * minted for an issuer whose scope could not be read.
+ */
+export interface ApiKeyIssuerRestriction {
+  isRestricted(adminUserId: string): Promise<boolean>;
+}
+
 export class ApiKeyService {
   constructor(
     private readonly emFactory: () => EntityManager,
     private readonly bindingPorts: ApiKeyBindingPorts,
+    /**
+     * Required: a composition without it refuses to construct rather than
+     * issue keys nobody checked (spec 193, contracts/ports.md §7).
+     */
+    private readonly issuerRestriction: ApiKeyIssuerRestriction,
+    /** The module's logger — a refused issuer is reported on it. */
+    private readonly log: Pick<PlatformLogger, 'warn'>,
     private readonly auditLog?: AuditPort,
   ) {}
 
@@ -87,15 +115,45 @@ export class ApiKeyService {
     scopes: string[];
     binding?: ApiKeyBinding;
     expiresAt?: Date;
-    createdByAdminUserId?: string;
     /**
-     * The issuing administrator's effective permission codes. A key acts with
-     * the scopes it is issued, so issuing one hands those scopes out — and the
-     * issuer may hand out only what their own role holds.
+     * The issuing administrator. Required since `specs/193-product-visibility-rules/` (FR-098): the
+     * issuer's product visibility is judged before anything else, and a key
+     * with no named issuer could not be judged — the system is never inferred
+     * from a missing id.
      */
-    grantorPermissions: readonly string[];
+    createdByAdminUserId: string;
+    /**
+     * Reads the issuing administrator's effective permission codes. A key acts
+     * with the scopes it is issued, so issuing one hands those scopes out — and
+     * the issuer may hand out only what their own role holds. Read only once
+     * the issuer is not refused for their product visibility, so the refusal is
+     * the first read after the route's permission check.
+     */
+    grantorPermissions: () => Promise<readonly string[]>;
   }): Promise<CreateApiKeyResult> {
-    const notHeld = permissionsNotHeld(input.scopes, input.grantorPermissions);
+    // Spec 193 (FR-098, FR-100, P2) — first: after the route's permission and
+    // body schema, before the issuer's permissions are read, before the scope
+    // ceiling and before the binding is looked up, so a refused issuer gets the
+    // same answer whatever scopes and binding they sent. The answer names no
+    // category; nothing is written or audited (a refusal writes nothing, as
+    // this route's other refusals).
+    if (await this.issuerRestriction.isRestricted(input.createdByAdminUserId)) {
+      this.log.warn(
+        {
+          adminUserId: input.createdByAdminUserId,
+          action: 'api_key.create',
+          reason: PRODUCT_VISIBILITY_RESTRICTED_REASON,
+        },
+        'api key create refused: the administrator has restricted product visibility',
+      );
+      throw new HttpError(
+        403,
+        ERROR_CODES.FORBIDDEN,
+        'Your role has limited product visibility, so it cannot create API keys. Ask an administrator with full product visibility.',
+        { reason: PRODUCT_VISIBILITY_RESTRICTED_REASON, code: 'product_visibility_restricted_api_key_create' },
+      );
+    }
+    const notHeld = permissionsNotHeld(input.scopes, await input.grantorPermissions());
     if (notHeld.length > 0) {
       const scopes = notHeld.join(', ');
       throw new HttpError(
@@ -123,9 +181,7 @@ export class ApiKeyService {
           }
         : {}),
       ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
-      ...(input.createdByAdminUserId !== undefined
-        ? { createdByAdminUserId: input.createdByAdminUserId }
-        : {}),
+      createdByAdminUserId: input.createdByAdminUserId,
     });
     em.persist(apiKey);
     this.#audit(em, 'api_key.create', apiKey.id, null, {
@@ -155,6 +211,7 @@ export class ApiKeyService {
     input: { scopes: string[]; binding?: ApiKeyBinding; expiresAt?: Date },
   ): Promise<void> {
     const issues: ValidationIssue[] = [];
+    let inactiveAccount: HttpError | null = null;
     const hasOrdersScope = input.scopes.some((s) => s.startsWith('orders:'));
 
     if (hasOrdersScope && !input.binding) {
@@ -213,17 +270,38 @@ export class ApiKeyService {
       const account = await this.bindingPorts.customerAccounts.findById(
         input.binding.customerAccountId,
       );
-      const accountActive =
-        account !== null &&
-        account.blockedAt === null &&
-        account.deletedAt === null &&
-        account.anonymizedAt === null;
-      if (!account || !accountActive || account.organizationId !== input.binding.organizationId) {
-        // B3
+      // B3. A missing account and an account of another organization are
+      // validation: the id names nothing, or two submitted ids do not relate.
+      // An account of the bound organization that is blocked, deleted or
+      // anonymized is its stored state refusing a well-formed request (issue
+      // #644): it is still listed as an issue, and has its own code when it is
+      // the only one.
+      if (account === null) {
+        issues.push({ path: 'binding.customerAccountId', issue: 'Service account does not exist.' });
+      } else if (account.organizationId !== input.binding.organizationId) {
         issues.push({
           path: 'binding.customerAccountId',
-          issue: 'Service account must be an active customer account of the bound organization.',
+          issue: 'Service account does not belong to the bound organization.',
         });
+      } else if (
+        account.blockedAt !== null ||
+        account.deletedAt !== null ||
+        account.anonymizedAt !== null
+      ) {
+        const removed = account.deletedAt !== null || account.anonymizedAt !== null;
+        const issue = removed ? 'Service account has been removed.' : 'Service account is blocked.';
+        inactiveAccount = new HttpError(
+          422,
+          ERROR_CODES.API_KEY_SERVICE_ACCOUNT_INACTIVE,
+          issue,
+          {
+            code: removed ? 'removed' : 'blocked',
+            field: 'binding.customerAccountId',
+            customerAccountId: input.binding.customerAccountId,
+            organizationId: input.binding.organizationId,
+          },
+        );
+        issues.push({ path: 'binding.customerAccountId', issue });
       }
     }
 
@@ -232,6 +310,7 @@ export class ApiKeyService {
       issues.push({ path: 'expiresAt', issue: 'Expiry must be a future instant.' });
     }
 
+    if (inactiveAccount !== null && issues.length === 1) throw inactiveAccount;
     if (issues.length > 0) {
       throw new HttpError(
         422,
@@ -249,6 +328,9 @@ export class ApiKeyService {
 
   async revoke(apiKeyId: string): Promise<void> {
     const em = this.emFactory();
+    if (!isUuidShape(apiKeyId)) {
+      throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'API key not found.');
+    }
     const apiKey = await em.findOne(ApiKey, { id: apiKeyId });
     if (!apiKey) {
       throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'API key not found.');

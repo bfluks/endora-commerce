@@ -38,9 +38,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/bin/endora.js';
 
 import {
+  generateFindingsRefusal,
   generateReport,
   GenerateHostError,
-  GenerateInputError,
   runGenerate,
 } from '../src/generate/index.js';
 import {
@@ -54,6 +54,7 @@ import {
   seamsFromKernel,
 } from '../src/lib/divergence-artefacts.js';
 import { installedModulePackages, type ModulePackage } from '../src/lib/module-packages.js';
+import { guardSeamReplacementFor } from '@endora-commerce/contracts';
 
 const SCOPE = '@endora-commerce';
 const scratch: string[] = [];
@@ -135,6 +136,7 @@ function installPlatform(root: string): void {
       `    registerValues(container, {\n` +
       `        commandBus: buildCommandBus(),\n` +
       `        eventBus: new EventBus(),\n` +
+      `        redis: buildRedis(),\n` +
       `    });\n` +
       `    composedModules.contribute({ salesChannelCodeIdPort: buildChannelPort() });\n` +
       `    return container;\n` +
@@ -289,8 +291,80 @@ export function registerModule(ctx: ModuleContext): void {
     expect(json.entries).toContainEqual(expect.objectContaining({ subject: 'commandBus', owner: null }));
     // `unowned-subject` is the finding this discriminates against, and it is the
     // one an instance would raise for every decoration if the platform's own
-    // registrations were not read.
+    // registrations were not read. What it does raise is the guard-seam finding
+    // (189 FR-051, an error since 0.114.0, FR-052) — the case below — and
+    // nothing else.
+    expect(report?.findings.map((finding) => finding.kind)).toEqual(['deprecated-decoration']);
+  });
+
+  /**
+   * 189 T072, flipped by T080 (FR-051, FR-052, FR-053; `contracts/guard-seam-narrowing.md` §3,
+   * §4). D-296 narrows D-156.4 for the four guard seams only: an overlay's decoration of one is a
+   * `deprecated-decoration` finding — a warning in 0.113.0, an **error** since 0.114.0, when
+   * composition refuses it with `GuardSeamDecorationError` — and a decoration of any other
+   * root-supplied name — `redis` here — raises nothing.
+   */
+  function decoratingInstance(name: string): string {
+    const root = instance({
+      declaration: `export const divergence = {
+  omittedModules: [],
+  decorationOrder: {},
+  reasons: { 'decoration:acme_overlay:${name}': 'We wrap the root registration on purpose.' },
+};
+`,
+    });
+    write(
+      join(root, 'apps', 'acme', 'modules', 'acme_overlay', 'backend.ts'),
+      `import type { ModuleContext } from '@endora-commerce/platform/kernel';
+export function registerModule(ctx: ModuleContext): void {
+  ctx.di.decorate<Wrapped>('${name}', (inner) => wrap(inner));
+}
+`,
+    );
+    return root;
+  }
+
+  it('a guard-seam decoration is a `deprecated-decoration` error naming the replacement (189 FR-052)', () => {
+    const root = decoratingInstance('commandBus');
+    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    expect(report?.findings).toEqual([
+      {
+        kind: 'deprecated-decoration',
+        severity: 'error',
+        where: 'apps/acme/modules/acme_overlay/backend.ts',
+        detail: expect.stringContaining('acme_overlay') as unknown as string,
+      },
+    ]);
+    const [finding] = report!.findings;
+    expect(finding?.detail).toContain('commandBus');
+    expect(finding?.detail).toContain(guardSeamReplacementFor('commandBus'));
+  });
+
+  it('a decoration of another root-supplied name raises nothing (189 FR-053)', () => {
+    const root = decoratingInstance('redis');
+    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const json = JSON.parse(
+      report!.renderings.find((rendering) => rendering.outputPath.endsWith('.json'))!.content,
+    ) as { entries: ReadonlyArray<{ subject: string; owner: string | null }> };
+    expect(json.entries).toContainEqual(expect.objectContaining({ subject: 'redis', owner: null }));
     expect(report?.findings).toEqual([]);
+  });
+
+  it('`endora generate` refuses over a guard-seam decoration, and not over another root name (189 FR-052)', async () => {
+    const refused = await runGenerate({ cwd: decoratingInstance('commandBus') });
+    const printed = generateReport(refused).join('\n');
+    expect(printed).toMatch(/\n\s+\[deprecated-decoration\] apps\/acme\/modules\/acme_overlay\/backend\.ts/);
+    expect(printed).not.toContain('warnings:');
+    // The exit decision: `runGenerateCommand` returns 1 exactly when a refusal is not null.
+    expect(generateFindingsRefusal(refused)).toContain('[deprecated-decoration]');
+    expect(generateFindingsRefusal(await runGenerate({ cwd: decoratingInstance('redis') }))).toBeNull();
+
+    const failed = await runGenerate({
+      cwd: instance({
+        declaration: `export const divergence = { omittedModules: [], decorationOrder: {}, reasons: {} };\n`,
+      }),
+    });
+    expect(generateFindingsRefusal(failed)).toContain('[undeclared-divergence]');
   });
 
   it('reads `ModuleContext`’s members out of the platform’s emitted declarations', () => {
@@ -304,6 +378,300 @@ export function registerModule(ctx: ModuleContext): void {
     // `module` — an inline object of two properties — contributes itself.
     expect(seams).not.toContain('di');
     expect(seams).toContain('module');
+  });
+});
+
+describe('a port consumed from a sibling overlay module (190, overlay-ports.md §5, T036)', () => {
+  const OWNER_BACKEND = `import type { ModuleContext } from '@endora-commerce/platform/kernel';
+export function registerModule(ctx: ModuleContext): void {
+  ctx.di.providePort<LoyaltyReadPort>('acmeLoyaltyReadPort', ctx.asFunction(() => port).singleton());
+}
+`;
+  const CONSUMER_BACKEND = `import type { ModuleContext } from '@endora-commerce/platform/kernel';
+import { lazyPort } from '@endora-commerce/platform/kernel';
+import type { LoyaltyReadPort } from '../acme_loyalty/ports.js';
+export function registerModule(ctx: ModuleContext): void {
+  const loyalty = lazyPort<LoyaltyReadPort>(ctx, 'acmeLoyaltyReadPort');
+  const posts = lazyPort<BlogReadPort>(ctx, 'blogReadPort');
+  void loyalty;
+  void posts;
+}
+`;
+  const SIBLING_DECLARATION = `export const divergence = {
+  omittedModules: [],
+  decorationOrder: {},
+  reasons: {
+    'port-provided:acme_loyalty:acmeLoyaltyReadPort': 'The reports module reads loyalty points.',
+    'port-consumed:acme_overlay:blogReadPort': 'We read the published port rather than the table.',
+  },
+};
+`;
+
+  function consumerManifest(dependencies: string, extra = ''): string {
+    return (
+      `export const manifest = defineModuleManifest({\n` +
+      `  id: 'acme_overlay',\n  version: '1.0.0',\n  dependencies: ${dependencies},${extra}\n});\n`
+    );
+  }
+
+  function siblingInstance(
+    declaration = SIBLING_DECLARATION,
+    consumer: { manifest?: string | null; backend?: string } = {},
+  ): string {
+    const root = instance({ declaration });
+    write(
+      join(root, 'apps', 'acme', 'modules', 'acme_overlay', 'backend.ts'),
+      consumer.backend ?? CONSUMER_BACKEND,
+    );
+    const manifest =
+      consumer.manifest === undefined ? consumerManifest("['acme_loyalty']") : consumer.manifest;
+    if (manifest !== null) {
+      write(join(root, 'apps', 'acme', 'modules', 'acme_overlay', 'manifest.ts'), manifest);
+    }
+    write(
+      join(root, 'apps', 'acme', 'modules', 'acme_loyalty', 'manifest.ts'),
+      "export const manifest = { id: 'acme_loyalty', version: '1.0.0', dependencies: [] };\n",
+    );
+    write(join(root, 'apps', 'acme', 'modules', 'acme_loyalty', 'backend.ts'), OWNER_BACKEND);
+    write(
+      join(root, 'apps', 'acme', 'modules', 'acme_loyalty', 'ports.ts'),
+      'export interface LoyaltyReadPort { points(id: string): number }\n',
+    );
+    return root;
+  }
+
+  function reportOf(root: string) {
+    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const json = JSON.parse(
+      report!.renderings.find((rendering) => rendering.outputPath.endsWith('.json'))!.content,
+    ) as {
+      entries: ReadonlyArray<{ key: string; kind: string; subject: string; owner: string | null }>;
+      boundary: { notRecorded: ReadonlyArray<{ seam: string; why: string }> };
+    };
+    return { report: report!, json };
+  }
+
+  it('is not a divergence: no `port-consumed` entry, and no reason asked for', () => {
+    const { report, json } = reportOf(siblingInstance());
+    expect(json.entries.map((entry) => entry.key).sort()).toEqual([
+      'port-consumed:acme_overlay:blogReadPort',
+      'port-provided:acme_loyalty:acmeLoyaltyReadPort',
+    ]);
+    expect(report.findings).toEqual([]);
+  });
+
+  it('a reason written for it describes no divergence', () => {
+    const { report } = reportOf(
+      siblingInstance(
+        SIBLING_DECLARATION.replace(
+          'reasons: {',
+          "reasons: {\n    'port-consumed:acme_overlay:acmeLoyaltyReadPort': 'Reads points.',",
+        ),
+      ),
+    );
+    expect(report.findings.map((finding) => finding.detail)).toEqual([
+      expect.stringContaining('port-consumed:acme_overlay:acmeLoyaltyReadPort'),
+    ]);
+  });
+
+  it('is named under `notRecorded`, as the deployment’s own surface', () => {
+    const { json } = reportOf(siblingInstance());
+    const entry = json.boundary.notRecorded.find((note) =>
+      note.seam.includes('a sibling overlay module'),
+    );
+    expect(entry?.why).toContain('diverges from nothing in core');
+  });
+
+  // Issue #1952: the port is the deployment's own surface, so it asks for no
+  // reason — and its edge is what lets the lifecycle refuse switching the provider
+  // off underneath the consumer. A `lazyPort` name a sibling provides with no
+  // declared edge behind it is refused, whatever the consumer imports.
+  describe('the consumer declares the provider (issue #1952)', () => {
+    const LOCAL_COPY_BACKEND = `import type { ModuleContext } from '@endora-commerce/platform/kernel';
+import { lazyPort } from '@endora-commerce/platform/kernel';
+interface LoyaltyReadPort { points(id: string): number }
+export function registerModule(ctx: ModuleContext): void {
+  const loyalty = lazyPort<LoyaltyReadPort>(ctx, 'acmeLoyaltyReadPort');
+  const posts = lazyPort<BlogReadPort>(ctx, 'blogReadPort');
+  void loyalty;
+  void posts;
+}
+`;
+
+    function undeclared(root: string) {
+      return reportOf(root).report.findings.filter(
+        (finding) => finding.kind === 'undeclared-port-dependency',
+      );
+    }
+
+    it('is refused when the manifest does not declare the sibling, naming both modules and the port', async () => {
+      const root = siblingInstance(SIBLING_DECLARATION, { manifest: consumerManifest('[]') });
+      const findings = undeclared(root);
+      expect(findings).toHaveLength(1);
+      expect(findings[0]!.where).toBe('apps/acme/modules/acme_overlay/backend.ts:5');
+      expect(findings[0]!.detail).toContain("'acme_overlay'");
+      expect(findings[0]!.detail).toContain("'acme_loyalty'");
+      expect(findings[0]!.detail).toContain("'acmeLoyaltyReadPort'");
+      expect(findings[0]!.severity).toBeUndefined();
+
+      const result = await runGenerate({ cwd: root, dryRun: true });
+      expect(generateReport(result).join('\n')).toContain(
+        '[undeclared-port-dependency] apps/acme/modules/acme_overlay/backend.ts:5',
+      );
+      expect(generateFindingsRefusal(result)).toContain('[undeclared-port-dependency]');
+    });
+
+    it('is refused when the consumer has no manifest, or one whose list is not literal', () => {
+      expect(undeclared(siblingInstance(SIBLING_DECLARATION, { manifest: null }))).toHaveLength(1);
+      expect(
+        undeclared(
+          siblingInstance(SIBLING_DECLARATION, { manifest: consumerManifest('[...BASE_DEPENDENCIES]') }),
+        ),
+      ).toHaveLength(1);
+    });
+
+    it('passes when the manifest declares the sibling, and `endora generate` is clean', async () => {
+      const root = siblingInstance();
+      expect(undeclared(root)).toEqual([]);
+      const result = await runGenerate({ cwd: root, dryRun: true });
+      expect(result.overlayBoundary).toEqual([]);
+      expect(generateFindingsRefusal(result)).toBeNull();
+    });
+
+    it('passes when the sibling is declared transitively, through another overlay module', () => {
+      const root = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest("['acme_bridge']"),
+        backend: LOCAL_COPY_BACKEND,
+      });
+      write(
+        join(root, 'apps', 'acme', 'modules', 'acme_bridge', 'manifest.ts'),
+        "export const manifest = { id: 'acme_bridge', version: '1.0.0', dependencies: ['acme_loyalty'] as const };\n",
+      );
+      write(
+        join(root, 'apps', 'acme', 'modules', 'acme_bridge', 'backend.ts'),
+        'export function registerModule(): void {}\n',
+      );
+      expect(undeclared(root)).toEqual([]);
+    });
+
+    it('is refused with a local copy of the interface, which the overlay boundary cannot see', async () => {
+      const root = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest('[]'),
+        backend: LOCAL_COPY_BACKEND,
+      });
+      const result = await runGenerate({ cwd: root, dryRun: true });
+      // Nothing is imported from the sibling, so the import analysis has no edge…
+      expect(result.overlayBoundary).toEqual([]);
+      // …and the `lazyPort` name is what carries it.
+      expect(undeclared(root).map((finding) => finding.where)).toEqual([
+        'apps/acme/modules/acme_overlay/backend.ts:5',
+      ]);
+      expect(generateFindingsRefusal(result)).toContain('[undeclared-port-dependency]');
+    });
+
+    it('passes with a local copy when the manifest declares the sibling', () => {
+      const root = siblingInstance(SIBLING_DECLARATION, { backend: LOCAL_COPY_BACKEND });
+      expect(undeclared(root)).toEqual([]);
+    });
+
+    it('passes when the edge is an acknowledged or a non-binding dependency on that port', () => {
+      const acknowledged = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest(
+          '[]',
+          "\n  acknowledgedDependencies: [\n    { moduleId: 'acme_loyalty', port: 'acmeLoyaltyReadPort', reason: 'Reads points.' },\n  ],",
+        ),
+      });
+      expect(undeclared(acknowledged)).toEqual([]);
+
+      const nonBinding = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest(
+          '[]',
+          "\n  nonBindingDependencies: [\n    { moduleId: 'acme_loyalty', name: 'acmeLoyaltyReadPort', kind: 'degrades-without', whenAbsent: 'No points.', reason: 'Points are optional.' },\n  ],",
+        ),
+      });
+      expect(undeclared(nonBinding)).toEqual([]);
+
+      // An edge on another port, or on another module, declares nothing for this one.
+      const elsewhere = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest(
+          '[]',
+          "\n  acknowledgedDependencies: [\n    { moduleId: 'acme_loyalty', port: 'acmeLoyaltyWritePort', reason: 'Writes points.' },\n  ],",
+        ),
+      });
+      expect(undeclared(elsewhere)).toHaveLength(1);
+    });
+
+    // `check:port-dependencies` keys an acknowledged or non-binding edge on
+    // `<resolver>:<name>` and ignores the module it names; the refusal follows it.
+    it('accepts an acknowledged edge on the port whatever module it names, as the repository check does', () => {
+      const root = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest(
+          '[]',
+          "\n  acknowledgedDependencies: [\n    { moduleId: 'acme_points', port: 'acmeLoyaltyReadPort', reason: 'Reads points.' },\n  ],",
+        ),
+      });
+      expect(undeclared(root)).toEqual([]);
+    });
+
+    // The review of #2235: every spelling of the call the repository check reads
+    // is read here, through the one reader both share (`port-registrations.ts`).
+    const backendCalling = (preamble: string, call: string): string =>
+      `import type { ModuleContext } from '@endora-commerce/platform/kernel';\n` +
+      `${preamble}\n` +
+      `interface LoyaltyReadPort { points(id: string): number }\n` +
+      `export function registerModule(ctx: ModuleContext): void {\n` +
+      `  const loyalty = ${call};\n` +
+      `  void loyalty;\n` +
+      `}\n`;
+
+    it.each([
+      [
+        'an aliased import',
+        "import { lazyPort as lp } from '@endora-commerce/platform/kernel';",
+        "lp<LoyaltyReadPort>(ctx, 'acmeLoyaltyReadPort')",
+      ],
+      [
+        'a namespace import',
+        "import * as kernel from '@endora-commerce/platform/kernel';",
+        "kernel.lazyPort<LoyaltyReadPort>(ctx, 'acmeLoyaltyReadPort')",
+      ],
+      [
+        'a local binding of the helper',
+        "import { lazyPort } from '@endora-commerce/platform/kernel';\nconst port = lazyPort;",
+        "port<LoyaltyReadPort>(ctx, 'acmeLoyaltyReadPort')",
+      ],
+      [
+        'a deferred cradle read',
+        '',
+        "ctx.cradle<{ acmeLoyaltyReadPort: LoyaltyReadPort }>().acmeLoyaltyReadPort",
+      ],
+    ])('is refused when the port is resolved through %s', (_shape, preamble, call) => {
+      const backend = backendCalling(preamble, call);
+      const line = backend.split('\n').findIndex((text) => text.includes('const loyalty')) + 1;
+      const refused = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest('[]'),
+        backend,
+      });
+      expect(undeclared(refused).map((finding) => finding.where)).toEqual([
+        `apps/acme/modules/acme_overlay/backend.ts:${String(line)}`,
+      ]);
+      expect(undeclared(siblingInstance(SIBLING_DECLARATION, { backend }))).toEqual([]);
+    });
+
+    it('is refused for a cradle read inside a boot hook', () => {
+      const backend =
+        `import type { ModuleContext } from '@endora-commerce/platform/kernel';\n` +
+        `export function registerModule(ctx: ModuleContext): void {\n` +
+        `  ctx.onBoot(async () => {\n` +
+        `    const { acmeLoyaltyReadPort } = ctx.cradle<{ acmeLoyaltyReadPort: unknown }>();\n` +
+        `    void acmeLoyaltyReadPort;\n` +
+        `  });\n` +
+        `}\n`;
+      const refused = siblingInstance(SIBLING_DECLARATION, { manifest: consumerManifest('[]'), backend });
+      expect(undeclared(refused).map((finding) => finding.where)).toEqual([
+        'apps/acme/modules/acme_overlay/backend.ts:4',
+      ]);
+    });
   });
 });
 
@@ -747,62 +1115,39 @@ describe('a finding fails the command, after the report is written', () => {
 });
 
 /**
- * An overlay module contributes no schema (D-106). This repository's generator
- * refuses one; an instance has no such generator, and the platform's discovery
- * reads migrations and entities from installed packages alone — so a
- * `migrations/` directory in an overlay module was ignored, no table was
- * created, and the first report was a query against a relation that is not
- * there.
+ * An overlay module may own a table (`specs/190-overlay-full-modules/` FR-037,
+ * D-297). `endora generate` used to refuse a `migrations/` or `entities/`
+ * directory under one, because nothing in an instance read them; the platform
+ * now reads them at runtime from the deployment root (`overlay-schema.ts`), so
+ * the refusal is gone and the artefacts this command renders name none of it —
+ * which deployment a process runs as is a fact about the process (D-104).
  */
-describe('overlay schema is refused, not ignored', () => {
+describe('overlay schema is accepted, and rendered into nothing', () => {
   const overlayDir = (root: string): string =>
     join(root, 'apps', 'acme', 'modules', 'acme_overlay');
 
-  it('refuses a migration under an overlay module, before anything is written', async () => {
+  it('an overlay module shipping an entity and a migration generates as one without', async () => {
     const root = instance();
     write(
-      join(overlayDir(root), 'migrations', 'Migration20260101T000000_acme.ts'),
-      'export class Migration20260101T000000_acme {}\n',
+      join(overlayDir(root), 'migrations', '20260101T000000_acme_overlay_init.ts'),
+      'export class Migration20260101T000000AcmeOverlayInit {}\n',
     );
-    const error = await runGenerate({ cwd: root }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(GenerateInputError);
-    const message = (error as Error).message;
-    expect(message).toContain(
-      'apps/acme/modules/acme_overlay/migrations/Migration20260101T000000_acme.ts',
-    );
-    expect(message).toContain('no schema');
-    // The remedy, in terms an instance has: a module package.
-    expect(message).toContain('module package');
-    expect(() => readFileSync(join(root, 'apps', 'acme', 'divergence.generated.md'))).toThrow();
-  });
-
-  it('refuses a file under an `entities/` directory', async () => {
-    const root = instance();
-    write(join(overlayDir(root), 'entities', 'note.entity.ts'), 'export class Note {}\n');
-    const error = await runGenerate({ cwd: root }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(GenerateInputError);
-    expect((error as Error).message).toContain(
-      'apps/acme/modules/acme_overlay/entities/note.entity.ts',
-    );
-  });
-
-  it('refuses an `@Entity()` class wherever the file sits', async () => {
-    const root = instance();
     write(
-      join(overlayDir(root), 'note.ts'),
-      `import { Entity } from '@mikro-orm/core';\n@Entity()\nexport class Note {}\n`,
+      join(overlayDir(root), 'entities', 'note.entity.ts'),
+      `import { Entity } from '@mikro-orm/decorators/legacy';\n@Entity()\nexport class Note {}\n`,
     );
-    const error = await runGenerate({ cwd: root }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(GenerateInputError);
-    expect((error as Error).message).toContain('apps/acme/modules/acme_overlay/note.ts');
+    const result = await runGenerate({ cwd: root });
+    expect(result.divergence).toHaveLength(1);
+    expect(readFileSync(join(root, 'apps', 'acme', 'divergence.generated.md'), 'utf8')).not.toContain(
+      'Migration20260101T000000AcmeOverlayInit',
+    );
   });
 
-  it('is exit 1 through the program: the remedy is the operator’s', async () => {
+  it('is exit 0 through the program', async () => {
     const root = instance();
-    write(join(overlayDir(root), 'migrations', 'm.ts'), 'export {};\n');
+    write(join(overlayDir(root), 'migrations', '20260101T000000_acme_overlay_init.ts'), 'export {};\n');
     const result = await runProgram(['generate'], root);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain('apps/acme/modules/acme_overlay/migrations/m.ts');
+    expect(result.code, result.stderr).toBe(0);
   });
 
   it('an overlay module with neither is not refused', async () => {

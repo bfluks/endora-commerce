@@ -93,6 +93,14 @@ export const MIGRATED_MODULES: readonly string[] = [
   'crm',
   'admin_search',
   'document_templates',
+  'admin_feedback',
+  'tasks',
+  'projects',
+  // Feature 168 (plan R-7): every write of the module runs a Command.
+  'megamenu',
+  // `specs/193-product-visibility-rules/` FR-070: every configuration write, and the system's
+  // sweep of a deleted channel's rows, runs a Command.
+  'product_visibility_rules',
 ];
 
 /**

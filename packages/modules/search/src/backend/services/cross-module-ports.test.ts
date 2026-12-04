@@ -39,8 +39,8 @@ function productRecord(id: string): CatalogProductRecord {
     slug: `slug-${id}`,
     type: 'simple',
     status: 'active',
-    name: { 'en-US': `Product ${id}` },
-    description: {},
+    name: `Product ${id}`,
+    description: null,
     stockMode: null,
     visibility: 'public',
     attributeValues: {},
@@ -58,6 +58,8 @@ function productRecord(id: string): CatalogProductRecord {
     lowStockThresholdMode: 'cumulative',
     fulfilmentStrategy: null,
     fulfilmentStrategyWarehouseOrder: null,
+    minOrderQuantity: null,
+    returnable: false,
   };
 }
 
@@ -82,7 +84,6 @@ function organizationRecord(id: string, customerGroupId: string | null): Organiz
     rejectedAt: null,
     approvedAt: null,
     approvedByAdminUserId: null,
-    requiresCartApproval: false,
     fulfilmentStrategy: null,
     fulfilmentStrategyWarehouseOrder: null,
     parentId: null,
@@ -93,6 +94,7 @@ function organizationRecord(id: string, customerGroupId: string | null): Organiz
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
     deletedAt: null,
+    convertedToCompanyAt: null,
   };
 }
 
@@ -148,31 +150,39 @@ const attributeRead = {
 
 describe('search — the catalog and organizations reads go through ports', () => {
   it('resolves a product for the incremental index upsert from catalogProductReadPort', async () => {
-    const asked: string[] = [];
+    const asked: string[][] = [];
     const products = {
-      findById: async (id: string) => {
-        asked.push(id);
-        return null;
+      findByIds: async (ids: readonly string[]) => {
+        asked.push([...ids]);
+        return [];
       },
-      findByIds: async () => [],
       listValueOverridesByProductIds: async () => [],
     } as unknown as CatalogProductReadPort;
 
     const indexer = new SearchIndexer({
       attributeRead,
       products,
-      // Neither is reached: the product read answers "no such product" and
-      // `upsertProduct` returns before it asks anyone else anything.
+      // None is reached: the product read answers "no such product", and with
+      // no channel to reconcile there is nobody else to ask.
       categories: notReached('catalogCategoryReadPort'),
       channelMembership: notReached('salesChannelMembershipPort'),
+      availability: notReached('catalogProductAvailabilityPort'),
     });
-    // The port answers "no such product", so the method returns before it
-    // reaches Meilisearch — which is exactly the reach this case needs, since
-    // the read under test happens first.
-    const touched = await indexer.upsertProduct(refusingEm(), 'p1');
+    // Spec 193 (R-22): the upsert is `syncProducts` of one id, which reads the
+    // product in its batched form and reconciles every channel index. The one
+    // `SalesChannel` read is the kernel's table; it answers no channel, so the
+    // method returns before it reaches Meilisearch — the reach this case needs,
+    // since the read under test happens first.
+    const refusing = refusingEm();
+    const em = {
+      ...refusing,
+      find: async (entity: { name?: string }, ...rest: unknown[]) =>
+        entity.name === 'SalesChannel' ? [] : (refusing.find as (...a: unknown[]) => unknown)(entity, ...rest),
+    } as unknown as EntityManager;
+    const touched = await indexer.upsertProduct(em, 'p1');
 
     expect(touched).toEqual([]);
-    expect(asked).toEqual(['p1']);
+    expect(asked).toEqual([['p1']]);
   });
 
   it('prices a suggestion from the product and organisation rows the owners hand over', async () => {
@@ -191,19 +201,27 @@ describe('search — the catalog and organizations reads go through ports', () =
       },
     } as unknown as OrganizationDetailsPort;
 
-    const seen: Array<{ productId: string; organizationId: string | null }> = [];
+    // D-287 P0 — the popup prices its hits in one batched call; it was one
+    // `resolveEngine` per hit.
+    const seen: Array<{ productIds: string[]; organizationId: string | null; customerAccountId: string | null }> = [];
     const pricingService: SuggestionPriceResolverPort = {
-      resolveEngine: async (input) => {
+      resolveListingPriceDetails: async (input) => {
         seen.push({
-          productId: input.product.id,
+          productIds: input.products.map((p) => p.id),
           organizationId: input.context.organization?.id ?? null,
+          customerAccountId: input.context.customerAccountId ?? null,
         });
-        return {
-          base: { bracket: { amount: '12.00' } },
-          sale: null,
-          displayMode: 'net_only',
-          currencyCode: 'PLN',
-        };
+        return new Map(
+          input.products.map((p) => [
+            p.id,
+            {
+              price: { source: 'price_list', amount: '12.00', currency: 'PLN', priceListId: 'l', isSale: false },
+              basePrice: { amount: '12.00', currency: 'PLN' },
+              salePrice: null,
+              displayMode: 'net_only',
+            },
+          ]),
+        );
       },
     };
 
@@ -216,15 +234,16 @@ describe('search — the catalog and organizations reads go through ports', () =
     const items = [{ id: 'p1' }, { id: 'p2' }] as unknown as ProductSummary[];
     const out = await enrich(items, {
       organizationId: 'org-1',
+      customerAccountId: 'cust-1',
       resolvedChannel: { id: 'ch-1', defaultCurrency: 'PLN' },
     } as never);
 
     expect(askedProductIds).toEqual([['p1', 'p2']]);
     expect(askedOrgIds).toEqual(['org-1']);
     expect(seen).toEqual([
-      { productId: 'p1', organizationId: 'org-1' },
-      { productId: 'p2', organizationId: 'org-1' },
+      { productIds: ['p1', 'p2'], organizationId: 'org-1', customerAccountId: 'cust-1' },
     ]);
+    expect(out.map((i) => i.priceDisplayMode)).toEqual(['net_only', 'net_only']);
     expect(out.map((i) => i.basePrice)).toEqual([
       { amount: '12.00', currency: 'PLN' },
       { amount: '12.00', currency: 'PLN' },
@@ -247,12 +266,13 @@ describe('search — the catalog and organizations reads go through ports', () =
       catalogProducts: products,
       organizations,
       pricingService: {
-        resolveEngine: async () => ({
-          base: { bracket: null },
-          sale: null,
-          displayMode: 'net_only',
-          currencyCode: 'PLN',
-        }),
+        resolveListingPriceDetails: async (input) =>
+          new Map(
+            input.products.map((p) => [
+              p.id,
+              { price: { source: 'none' }, basePrice: null, salePrice: null, displayMode: 'net_only' },
+            ]),
+          ),
       },
     });
 
