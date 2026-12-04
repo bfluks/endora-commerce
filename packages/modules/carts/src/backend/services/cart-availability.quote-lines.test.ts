@@ -21,7 +21,7 @@ describe('quoteLineRecords (spec 193, T092)', () => {
       { productId: 'quoted', quoteRequestId: 'q-1' },
       { productId: 'quotedGone', quoteRequestId: 'q-1' },
       { productId: 'loose', quoteRequestId: null },
-    ], scope);
+    ], 'q-1', scope);
     expect(admitted).toEqual([rec('quoted')]);
     expect(filterAvailable).toHaveBeenCalledTimes(1);
     expect(filterAvailable).toHaveBeenCalledWith(['quoted', 'quotedGone'], { ...scope, admitRuleExcluded: true });
@@ -29,10 +29,27 @@ describe('quoteLineRecords (spec 193, T092)', () => {
 
   it('a basket with no quote-bound line, or no channel, asks nothing', async () => {
     const filterAvailable = vi.fn(async () => new Set<string>());
-    expect(await quoteLineRecords({ filterAvailable }, [rec('a')], [], [{ productId: 'a', quoteRequestId: null }], scope)).toEqual([]);
-    expect(await quoteLineRecords({ filterAvailable }, [rec('a')], [], [{ productId: 'a', quoteRequestId: 'q' }], { ...scope, channelId: null })).toEqual(
+    expect(await quoteLineRecords({ filterAvailable }, [rec('a')], [], [{ productId: 'a', quoteRequestId: null }], 'q', scope)).toEqual([]);
+    expect(await quoteLineRecords({ filterAvailable }, [rec('a')], [], [{ productId: 'a', quoteRequestId: 'q' }], 'q', { ...scope, channelId: null })).toEqual(
       [],
     );
+    expect(filterAvailable).not.toHaveBeenCalled();
+  });
+
+  it('a line is quote-bound only when its quote is the basket’s source quote', async () => {
+    const filterAvailable = vi.fn(async (ids: readonly string[]) => new Set(ids));
+    const items = [
+      { productId: 'ofSource', quoteRequestId: 'q-1' },
+      { productId: 'ofOther', quoteRequestId: 'q-2' },
+    ];
+    const records = [rec('ofSource'), rec('ofOther')];
+    // A line naming another quote than the basket's source is not admitted.
+    expect(await quoteLineRecords({ filterAvailable }, records, [], items, 'q-1', scope)).toEqual([rec('ofSource')]);
+    expect(filterAvailable).toHaveBeenLastCalledWith(['ofSource'], { ...scope, admitRuleExcluded: true });
+    filterAvailable.mockClear();
+    // A basket with no source quote admits nothing, whatever its lines carry.
+    expect(await quoteLineRecords({ filterAvailable }, records, [], items, null, scope)).toEqual([]);
+    expect(await quoteLineRecords({ filterAvailable }, records, [], items, undefined, scope)).toEqual([]);
     expect(filterAvailable).not.toHaveBeenCalled();
   });
 });

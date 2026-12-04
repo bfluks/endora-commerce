@@ -195,6 +195,11 @@ export async function availableOnly(
  * **vouched** source quote (`QuoteRequestSourceAssessment.sourceQuoteRequestId`, issue #167): a
  * line whose `quoteRequestId` is that quote's. A refused vouch (`null`) names none, and a line with
  * no quote is never matched by it.
+ *
+ * Invariant: the binding is by product, not by line — the availability read is per product, so a
+ * product named here is kept on every line of the basket. Only the accepted-quote seeding writes
+ * `quoteRequestId`, and it writes one quote's lines only, so a product on a bound line and on an
+ * unbound one is not reachable today.
  */
 export function quoteBoundProductIds(
   items: ReadonlyArray<{ productId: string; quoteRequestId?: string | null | undefined }>,

@@ -219,7 +219,14 @@ export class CartApprovalService {
         };
         const available = await availableRecords(this.availability, products, scope);
         // Spec 193 FR-090 — a line an accepted quote keeps is judged as the cart view judges it.
-        const quoteLines = await quoteLineRecords(this.availability, products, available, items, scope);
+        const quoteLines = await quoteLineRecords(
+          this.availability,
+          products,
+          available,
+          items,
+          cart.sourceQuoteRequestId,
+          scope,
+        );
         return withBasketOrderRules(this.availability, [...available, ...quoteLines], cart.salesChannelId);
       },
       // Feature 174 (FR-030) — a refusal names the product as the basket shows it.

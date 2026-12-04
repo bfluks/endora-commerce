@@ -257,7 +257,8 @@ export class ProductAvailabilityService implements CatalogProductAvailabilityPor
     // channel (`ruleExcludedAvailabilityCondition`). Every other id keeps today's answer.
     const dropped = ids.filter((id) => !available.has(id));
     if (dropped.length === 0) return available;
-    const excluded = [...(await this.ruleExcluded(channel.id, dropped))].filter((id) => dropped.includes(id));
+    const droppedIds = new Set(dropped);
+    const excluded = [...(await this.ruleExcluded(channel.id, dropped))].filter((id) => droppedIds.has(id));
     if (excluded.length === 0) return available;
     for (const id of await this.#idsMeeting(excluded, ruleExcludedAvailabilityCondition(sqlScope))) available.add(id);
     return available;
