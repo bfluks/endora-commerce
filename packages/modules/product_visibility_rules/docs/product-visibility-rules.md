@@ -577,8 +577,8 @@ quote vouches for. A restricted administrator still meets the visibility-categor
 [Order and quote lines](#line-checks)). The operator's own quote request create still flags such a
 line with its advisory warning, and refuses nothing.
 
-**Only the website rule is set aside.** The product must be active and neither archived nor
-deleted. Its channel status on that channel must not be inactive. A stored value counts whenever it
+**Only the website rule is set aside.** The product's own (global) status must be active, and it
+must be neither archived nor deleted. Its channel status on that channel must not be inactive. A stored value counts whenever it
 was written, and a channel status left to inherit counts as the product's own status. A status set
 for one of the channel's languages does not count. The product's publication window and its
 audience still apply. A product that is off the channel for any other reason is refused as before.

@@ -600,7 +600,8 @@ z ograniczeniem nadal najpierw przechodzi sprawdzenie kategorii widoczności (zo
 [Wiersze zamówień i ofert](#line-checks)). Tworzenie zapytania ofertowego przez operatora nadal
 oznacza taki wiersz ostrzeżeniem doradczym i niczego nie odrzuca.
 
-**Pomijana jest tylko reguła witryny.** Produkt musi być aktywny, niezarchiwizowany i nieusunięty.
+**Pomijana jest tylko reguła witryny.** Własny (globalny) status produktu musi być aktywny, a
+produkt nie może być zarchiwizowany ani usunięty.
 Jego status w tym kanale nie może być nieaktywny. Zapisana wartość liczy się niezależnie od tego,
 kiedy ją zapisano, a status kanału pozostawiony do dziedziczenia liczy się jako własny status
 produktu. Status ustawiony dla jednego z języków kanału się nie liczy. Okno publikacji i odbiorcy

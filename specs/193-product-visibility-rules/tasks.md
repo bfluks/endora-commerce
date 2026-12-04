@@ -1663,8 +1663,9 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
     `BT/contract/carts/cart-conversions.contract.test.ts` stay green.
   - *Acceptance*: FR-090, US4-10, US4-12, US4-13, N1, H2 A, FR-051, FR-073, 9b-C1, 9b-C3, D18
     (the port case), D21 (the cart view: available, judged on its minimums, no product link).
-  *Build note (2026-12-04)*: written, typechecked and linted; **not run** (no Docker here), never
-  observed red. Shared fixture `BT/helpers/rule-excluded-fixture.ts` (product, exclude / detach /
+  *Build note (2026-12-04)*: written, typechecked and linted here (no Docker). Red first on the fork
+  CI against the pre-change tree `f543bee08d`: 8 of this file's cases failed there (14 of 44 across
+  the three new DB files). Shared fixture `BT/helpers/rule-excluded-fixture.ts` (product, exclude / detach /
   reattach, channel status, every-language off, window, audience, inactive, archive, soft delete,
   teardown, on the system-default channel). Covers: kept through the buyer's convert and the
   operator's prepare-customer-basket (view available with `productSlug` null, preview total with
@@ -1675,6 +1676,15 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
   storefront page, listing and add unchanged; 9b-C3 from-quote-request drops the line; module off
   on both axes; rule detached. Not covered: submit-for-approval end to end (needs an organisation
   with approval roles; the shared helper is unit-tested) and type-ahead / search (Meilisearch).
+  *Fix round (2026-12-04, checkpoint 3c)*: CI at `92d4164b07` failed the other-organisation case
+  (`410 QUOTE_VALIDITY_ENDED`, `withdrawn`, not `404`). That is today's answer, not a regression:
+  on `f543bee08d` too, issue #167's commitment check (`#quoteCommitmentRefusal`) runs before the
+  minimums step that raises the unavailable-line `404`, and the vouch moving ahead of the catalogue
+  read did not move either. `withdrawn` is the token for a gone or no-longer-binding quote as well,
+  so nothing about the other organisation's quote is told; the case now pins `410` and that no
+  order is written. Added: a variant line (variant A of a configurable product the rule leaves
+  out, kept through convert and checkout, ordered on variant A) and a non-member of a channel no
+  rule governs (detached), dropped as today. Fixture gains `configurable(label)`.
 - [x] T090 [P] **Failing integration test** `BT/integration/orders/admin-order-rule-excluded.test.ts`.
   - **Accepted** (Q3): admin order create (working basket and placement), preview and clone-to-quote
     accept a rule-excluded product.
@@ -1691,8 +1701,9 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
   - **R4 / US4-13**: a rule-excluded product whose stored channel status is inactive is refused on
     create, preview and clone-to-quote with today's out-of-channel answer.
   - *Acceptance*: FR-091, Q3, 9b-C1, 9b-C2, US4-12, US4-13.
-  *Build note (2026-12-04)*: written, typechecked and linted; **not run** (no Docker here), never
-  observed red. Create, preview and clone-to-quote accept the kept product and H2 A; reorder seeds
+  *Build note (2026-12-04)*: written, typechecked and linted here (no Docker). Red first on the fork
+  CI against the pre-change tree `f543bee08d`: 3 of this file's cases failed there; green at
+  `92d4164b07`. Create, preview and clone-to-quote accept the kept product and H2 A; reorder seeds
   it and the buyer's own checkout refuses it (`404`, 9b-C2); stored inactive, window, audience and
   inactive refused on all three paths as today; the restricted administrator meets `422
   PRODUCT_NOT_IN_VISIBILITY_CATEGORY` first, then `201` once an EUR price is set; module off on
@@ -1734,8 +1745,10 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
   with the flag, behind `isPresent('product_visibility_rules')`, no try/catch. Manifest
   `whenAbsent` of `productRuleGovernancePort` reworded (≤ 200 chars) and the module reference
   regenerated (en; pl mirrored). Unit tests (second pass, SQL) were written after the code; the DB
-  contract `BT/contract/catalog/availability-admit-rule-excluded.contract.test.ts` is written, not
-  run.
+  contract `BT/contract/catalog/availability-admit-rule-excluded.contract.test.ts` was red first on
+  the fork CI against the pre-change tree `f543bee08d` (3 cases failed there) and is green at
+  `92d4164b07`. Fix round (checkpoint 3c): the second pass's membership test of the dropped ids is
+  a `Set`.
 - [x] T092 `carts`. *Precondition met*: the owner confirmed plan.md item 8 as **D21** (2026-12-04):
   an admitted line in the cart view reads available, is judged on its minimums and has no product
   link.
@@ -1764,6 +1777,15 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
   `admitRuleExcluded` through the batch path (`#resolveLine`); the single add is untouched.
   `CartWritePort.addItems` options gain the flag (contract type pin in
   `order-minimum-shapes.test.ts` updated). Unit test written after the code.
+  *Fix round (2026-12-04, checkpoint 3c, security W2)*: `quoteLineRecords` takes the basket's
+  `sourceQuoteRequestId`; a line is quote-bound only when its `quoteRequestId` equals it, and a
+  basket with no source quote admits nothing (placement still vouches the quote itself). The
+  by-product, not by-line binding is stated as an invariant beside the helper and beside
+  `quoteBoundProductIds`. Red first: the helper's source-match case and two of the new
+  `cart-approval-service.quote-lines.test.ts` cases (another quote, no source) failed on the
+  previous helper; the bound-line case there is a pin. A setter guard
+  (`BT/unit/product_visibility_rules/admit-rule-excluded-setters.test.ts`) fails when a module source
+  outside the reviewed list names `admitRuleExcluded` (checked red with a probe file, then removed).
 - [x] T093 `orders` and `quote_requests`.
   - **Placement** (`OrderService.placeOrder`, `order-service.ts:1928`), inside the `order.place`
     Command's `write` (`makeOrderPlaceCommand`, `:2034`; `write` from `:2037`):
