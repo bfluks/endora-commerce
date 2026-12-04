@@ -402,7 +402,7 @@ mark is tied to the line's product field for screen readers. The server's messag
 again." It names no category, condition or product.
 
 - On **Create order** the price preview already answers the refusal: the lines are marked as soon
-  as they are priced, and the form stays editable. **Create order** stays disabled while a marked
+  as the preview answers, and the form stays editable. **Create order** stays disabled while a marked
   line is on the form; removing it lifts the mark, and the next preview decides again.
 - On **Create quote request** both create buttons stay disabled while a marked line is on the form.
   Removing the line lifts its mark.
@@ -503,8 +503,8 @@ and cannot be edited.
 
 Where it is shown:
 
-- in the product picker and the product browser of **Create quote request** and of a quote's
-  **Modify** tab, under the product;
+- in the product picker and the product browser of **Create quote request**, and in the product
+  picker of a quote's **Modify** tab, under the product;
 - on a quote line — on **Create quote request**, on the quote's **Overview** and on **Modify** —
   only while the line has **no agreed price above 0**. Typing or storing a price above 0 hides it.
   On **Modify** the agreed price field opens with the customer's desired price when no price has

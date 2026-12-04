@@ -418,7 +418,7 @@ Twojej kategorii widoczności. Usuń zaznaczone pozycje i spróbuj ponownie.” 
 kategorii, warunku ani produktu.
 
 - Na ekranie **Utwórz zamówienie** odmowę zwraca już podgląd cen: wiersze są oznaczane, gdy tylko
-  zostaną wycenione, a formularz pozostaje edytowalny. Przycisk **Utwórz zamówienie** pozostaje
+  podgląd odpowie, a formularz pozostaje edytowalny. Przycisk **Utwórz zamówienie** pozostaje
   nieaktywny, dopóki na formularzu jest oznaczony wiersz; usunięcie go zdejmuje oznaczenie, a
   następny podgląd rozstrzyga ponownie.
 - Na ekranie **Utwórz zapytanie ofertowe** oba przyciski tworzenia pozostają nieaktywne, dopóki na
@@ -524,8 +524,8 @@ Tekst jest stały i nie można go edytować.
 
 Gdzie jest pokazywane:
 
-- w polu wyboru produktu i w przeglądarce produktów na ekranie **Utwórz zapytanie ofertowe** i na
-  zakładce **Modyfikacja** oferty, pod produktem;
+- w polu wyboru produktu i w przeglądarce produktów na ekranie **Utwórz zapytanie ofertowe** oraz w
+  polu wyboru produktu na zakładce **Modyfikacja** oferty, pod produktem;
 - przy wierszu oferty — na ekranie **Utwórz zapytanie ofertowe**, na zakładce **Przegląd** oferty i
   na zakładce **Modyfikacja** — tylko dopóki wiersz **nie ma uzgodnionej ceny powyżej 0**. Wpisanie
   lub zapisanie ceny powyżej 0 je ukrywa. Na zakładce **Modyfikacja** pole uzgodnionej ceny otwiera
