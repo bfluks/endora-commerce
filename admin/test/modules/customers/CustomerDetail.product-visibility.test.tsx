@@ -13,8 +13,9 @@ import { shippedCoreBundle, shippedModuleBundle } from '../../helpers/core-bundl
  * restricted.
  *
  * The server refuses such an administrator the start (FR-099). The entry stays in the "More"
- * menu, reachable with the arrow keys, announced unavailable and described by FR-100's
- * impersonation sentence, shown as its second line; choosing it opens no dialog and sends nothing.
+ * menu, reachable with the arrow keys, announced unavailable and described by a short reason
+ * (≤ 80 characters, owner decision 2026-12-04), shown as its second line; choosing it opens no dialog
+ * and sends nothing. FR-100's full sentence stays the server refusal's message.
  * Every other entry of the menu is unchanged. Unrestricted, or with the module absent or off (the
  * flag absent), it opens the reason dialog as today.
  *
@@ -58,7 +59,13 @@ const BUNDLES = {
   pl: { ...shippedCoreBundle('pl'), ...shippedModuleBundle('customers', 'pl') },
 };
 
-/** FR-100's impersonation sentence, verbatim (P1). */
+/** The short reason on the unavailable entry (owner decision 2026-12-04). */
+const HINT = {
+  en: 'Limited product visibility: this role cannot log in as a customer.',
+  pl: 'Ograniczona widoczność produktów: ta rola nie może logować się jako klient.',
+};
+
+/** FR-100's impersonation sentence, verbatim (P1): the server refusal's message only. */
 const SENTENCE = {
   en: 'Your role has limited product visibility, so it cannot log in as a customer. Ask an administrator with full product visibility.',
   pl: 'Twoja rola ma ograniczoną widoczność produktów, więc nie może logować się jako klient. Poproś administratora z pełną widocznością produktów.',
@@ -137,14 +144,16 @@ beforeEach(() => {
 });
 
 describe('CustomerDetail — Impersonate for a restricted administrator (FR-102, US5-11)', () => {
-  it('is unavailable, reachable with the arrow keys, and described by FR-100’s sentence', async () => {
+  it('is unavailable, reachable with the arrow keys, and described by its reason', async () => {
     renderDetail({ restricted: true });
     const menu = await openMore();
     const entry = within(menu).getByRole('menuitem', { name: T('detail.action.impersonate') });
 
     expect(entry).toHaveAttribute('aria-disabled', 'true');
-    expect(entry).toHaveAccessibleDescription(SENTENCE.en);
-    expect(within(entry).getByText(SENTENCE.en)).toBeVisible();
+    expect(entry).toHaveAccessibleDescription(HINT.en);
+    expect(within(entry).getByText(HINT.en)).toBeVisible();
+    expect(screen.queryByText(SENTENCE.en)).toBeNull();
+    expect(HINT.en.length).toBeLessThanOrEqual(80);
 
     const reached: Array<Element | null> = [];
     for (let i = 0; i < within(menu).getAllByRole('menuitem').length; i += 1) {
@@ -170,7 +179,8 @@ describe('CustomerDetail — Impersonate for a restricted administrator (FR-102,
     const menu = await openMore('pl');
     const entry = within(menu).getByRole('menuitem', { name: T('detail.action.impersonate', 'pl') });
     expect(entry).toHaveAttribute('aria-disabled', 'true');
-    expect(entry).toHaveAccessibleDescription(SENTENCE.pl);
+    expect(entry).toHaveAccessibleDescription(HINT.pl);
+    expect(HINT.pl.length).toBeLessThanOrEqual(80);
   });
 
   it('leaves the page’s other actions as they are', async () => {
@@ -198,7 +208,7 @@ describe('CustomerDetail — Impersonate, unrestricted or the module absent or o
     const menu = await openMore();
     const entry = within(menu).getByRole('menuitem', { name: T('detail.action.impersonate') });
     expect(entry).not.toHaveAttribute('aria-disabled');
-    expect(screen.queryByText(SENTENCE.en)).toBeNull();
+    expect(screen.queryByText(HINT.en)).toBeNull();
     await userEvent.click(entry);
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });

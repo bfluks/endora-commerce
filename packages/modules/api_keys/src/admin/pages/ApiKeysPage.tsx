@@ -34,11 +34,12 @@ import { API_KEYS_NEW_PATH } from '../paths.js';
  *
  * **A restricted administrator** (`specs/193-product-visibility-rules/` FR-102, D9): the server
  * refuses them the create (FR-098), so *New API key* is not a link for them but an
- * `aria-disabled` button — still in the tab order, doing nothing — described by FR-100's sentence,
- * shown beside it rather than in a hover tooltip, so it reaches the keyboard, the screen reader
- * and a touch screen alike. The sentence is the `core` key the refusal itself is worded from. The
- * empty list then offers no create: one reason on the screen, not two. List and revoke are
- * unchanged.
+ * `aria-disabled` button — still in the tab order, doing nothing — described by a short reason
+ * (≤ 80 characters, owner decision 2026-12-04) shown under it, so it reaches the keyboard, the
+ * screen reader and a touch screen alike; FR-100's full sentence is the server refusal's. On a
+ * phone the header wraps and the reason reads left-aligned under the action; from `sm` up it sits
+ * right-aligned beside the title. The empty list then offers no create: one reason on the screen,
+ * not two. List and revoke are unchanged.
  */
 export default function ApiKeysPage(): ReactNode {
   const t = useTranslation('core');
@@ -123,18 +124,13 @@ export default function ApiKeysPage(): ReactNode {
   );
 
   const headerAction = productVisibilityRestricted ? (
-    <span className="inline-flex flex-col items-end gap-1">
-      <Button
-        type="button"
-        aria-disabled="true"
-        aria-describedby={restrictedReasonId}
-        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-      >
+    <span className="inline-flex flex-col items-start gap-1 sm:items-end">
+      <Button type="button" aria-disabled="true" aria-describedby={restrictedReasonId}>
         <Plus aria-hidden="true" />
         {t('apiKeys.create.action')}
       </Button>
-      <span id={restrictedReasonId} className="max-w-xs text-right text-xs text-muted-foreground">
-        {t('errors.FORBIDDEN.product_visibility_restricted_api_key_create')}
+      <span id={restrictedReasonId} className="max-w-prose text-left text-xs text-muted-foreground sm:text-right">
+        {t('apiKeys.create.restricted.hint')}
       </span>
     </span>
   ) : (

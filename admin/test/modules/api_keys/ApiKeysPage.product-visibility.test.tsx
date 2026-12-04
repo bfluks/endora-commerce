@@ -13,10 +13,11 @@ import { shippedCoreBundle } from '../../helpers/core-bundle';
  * administrator whose product visibility is restricted.
  *
  * The server refuses such an administrator the create (FR-098), so the screen does not offer it:
- * the action is `aria-disabled`, stays in the tab order, does not navigate, and is described by
- * FR-100's sentence — the same `core` key the refusal is worded from, so tooltip and answer are one
- * sentence. Listing and revoking keys are unchanged. With the flag absent (unrestricted, or the
- * module absent or off) the action is a link to the form, as today.
+ * the action is `aria-disabled`, stays in the tab order, does not navigate, and is described by a
+ * short reason (owner decision 2026-12-04: a hint of at most ~80 characters, shown beside it). FR-100's
+ * full sentence stays the server refusal's message. Listing and revoking keys are unchanged. With
+ * the flag absent (unrestricted, or the module absent or off) the action is a link to the form, as
+ * today.
  *
  * **Stale screen** (product-owner clarification, FR-102): a screen opened before the role was
  * mapped still offers the create; the server's `403` with `details.reason =
@@ -49,11 +50,13 @@ const ApiKeyCreatePage = (await contributions.routes![1]!.component()).default a
 const EN = shippedCoreBundle('en');
 const PL = shippedCoreBundle('pl');
 
-/** FR-100's API-key sentence, verbatim (P1). */
+/** The short reason beside the disabled controls (owner decision 2026-12-04), ≤ 80 characters. */
+const HINT_EN = 'Limited product visibility: this role cannot create API keys.';
+const HINT_PL = 'Ograniczona widoczność produktów: ta rola nie może tworzyć kluczy API.';
+
+/** FR-100's API-key sentence, verbatim (P1): the server refusal's message only. */
 const SENTENCE_EN =
   'Your role has limited product visibility, so it cannot create API keys. Ask an administrator with full product visibility.';
-const SENTENCE_PL =
-  'Twoja rola ma ograniczoną widoczność produktów, więc nie może tworzyć kluczy API. Poproś administratora z pełną widocznością produktów.';
 
 const KEY = {
   id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
@@ -113,7 +116,7 @@ async function tabTo(element: HTMLElement): Promise<void> {
 }
 
 describe('ApiKeysPage — restricted administrator (FR-102, US5-11)', () => {
-  it('disables "New API key" with FR-100’s sentence, keeps it in the tab order, and does not navigate', async () => {
+  it('disables "New API key" with its reason, keeps it in the tab order, and does not navigate', async () => {
     renderAt('/api-keys', { restricted: true });
     await screen.findByText(KEY.name);
 
@@ -121,9 +124,11 @@ describe('ApiKeysPage — restricted administrator (FR-102, US5-11)', () => {
     const action = screen.getByRole('button', { name: t('apiKeys.create.action') });
     expect(action).toHaveAttribute('aria-disabled', 'true');
     expect(action).not.toBeDisabled();
-    expect(action).toHaveAccessibleDescription(SENTENCE_EN);
+    expect(action).toHaveAccessibleDescription(HINT_EN);
     // Shown, not only announced: read on hover, on focus and at a glance alike.
-    expect(screen.getByText(SENTENCE_EN)).toBeVisible();
+    expect(screen.getByText(HINT_EN)).toBeVisible();
+    expect(screen.queryByText(SENTENCE_EN)).toBeNull();
+    expect(HINT_EN.length).toBeLessThanOrEqual(80);
 
     await tabTo(action);
     expect(document.activeElement).toBe(action);
@@ -133,12 +138,17 @@ describe('ApiKeysPage — restricted administrator (FR-102, US5-11)', () => {
     expect(screen.getByRole('heading', { level: 1, name: t('apiKeys.page.title') })).toBeInTheDocument();
   });
 
-  it('names no category', async () => {
+  it('wraps its reason under the action, left-aligned on a phone and right-aligned beside it from sm up', async () => {
     renderAt('/api-keys', { restricted: true });
     await screen.findByText(KEY.name);
     const action = screen.getByRole('button', { name: t('apiKeys.create.action') });
-    expect(action.getAttribute('aria-describedby')).toBeTruthy();
-    expect(document.getElementById(action.getAttribute('aria-describedby')!)!.textContent).toBe(SENTENCE_EN);
+    const reason = document.getElementById(action.getAttribute('aria-describedby')!)!;
+    expect(reason.textContent).toBe(HINT_EN);
+    expect(reason.className).toContain('text-left');
+    expect(reason.className).toContain('sm:text-right');
+    expect(reason.className).toContain('max-w-prose');
+    expect(reason.parentElement!.className).toContain('items-start');
+    expect(reason.parentElement!.className).toContain('sm:items-end');
   });
 
   it('says it in Polish for a Polish operator', async () => {
@@ -146,7 +156,8 @@ describe('ApiKeysPage — restricted administrator (FR-102, US5-11)', () => {
     await screen.findByText(KEY.name);
     const action = screen.getByRole('button', { name: t('apiKeys.create.action', PL) });
     expect(action).toHaveAttribute('aria-disabled', 'true');
-    expect(action).toHaveAccessibleDescription(SENTENCE_PL);
+    expect(action).toHaveAccessibleDescription(HINT_PL);
+    expect(HINT_PL.length).toBeLessThanOrEqual(80);
   });
 
   it('keeps the list and revoke as they are', async () => {
@@ -166,7 +177,7 @@ describe('ApiKeysPage — restricted administrator (FR-102, US5-11)', () => {
     await screen.findByText(t('apiKeys.empty'));
     expect(screen.queryByRole('link', { name: t('apiKeys.create.action') })).toBeNull();
     expect(screen.getAllByRole('button', { name: t('apiKeys.create.action') })).toHaveLength(1);
-    expect(screen.getAllByText(SENTENCE_EN)).toHaveLength(1);
+    expect(screen.getAllByText(HINT_EN)).toHaveLength(1);
   });
 });
 
@@ -176,7 +187,7 @@ describe('ApiKeysPage — unrestricted, or the module absent or off (FR-102)', (
     await screen.findByText(KEY.name);
     const link = screen.getByRole('link', { name: t('apiKeys.create.action') });
     expect(link).not.toHaveAttribute('aria-disabled');
-    expect(screen.queryByText(SENTENCE_EN)).toBeNull();
+    expect(screen.queryByText(HINT_EN)).toBeNull();
     await userEvent.click(link);
     expect(await screen.findByText(t('apiKeys.create.title'))).toBeInTheDocument();
   });
@@ -188,28 +199,37 @@ describe('ApiKeyCreatePage — opened by URL (FR-102)', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: /catalog:read/ }));
   }
 
-  it('restricted: says why above the form and the submit is aria-disabled, described by it, and sends nothing', async () => {
+  it('restricted: says why above the form, the fields cannot be filled, and the submit is aria-disabled and sends nothing', async () => {
     renderAt('/api-keys/new', { restricted: true });
     await screen.findByText(t('apiKeys.create.title'));
-    expect(screen.getByText(SENTENCE_EN)).toBeVisible();
+    expect(screen.getByText(HINT_EN)).toBeVisible();
 
-    await fillForm();
+    // Nobody fills a form that cannot be sent.
+    const name = screen.getByLabelText(new RegExp(t('apiKeys.create.nameLabel')));
+    expect(name).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /catalog:read/ })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: new RegExp(t('apiKeys.create.kind.organization.label')) })).toBeDisabled();
+    await userEvent.type(name, 'Feed');
+    expect(name).toHaveValue('');
+
     const submit = screen.getByRole('button', { name: t('apiKeys.create.submit') });
     expect(submit).toHaveAttribute('aria-disabled', 'true');
     expect(submit).not.toBeDisabled();
-    expect(submit).toHaveAccessibleDescription(SENTENCE_EN);
-
+    expect(submit).toHaveAccessibleDescription(HINT_EN);
+    await tabTo(submit);
+    expect(document.activeElement).toBe(submit);
     await userEvent.click(submit);
-    // Enter in a field submits the form too.
-    await userEvent.type(screen.getByLabelText(new RegExp(t('apiKeys.create.nameLabel'))), '{Enter}');
+    await userEvent.keyboard('{Enter}');
     expect(postSpy).not.toHaveBeenCalled();
+    // The way back stays live.
+    expect(screen.getByRole('link', { name: t('common.action.cancel') })).not.toHaveAttribute('aria-disabled');
   });
 
   it('unrestricted: the submit is live and creates, with no sentence', async () => {
     postSpy.mockResolvedValue({ data: { bearerToken: 'tok_1', apiKey: KEY } });
     renderAt('/api-keys/new', { restricted: false });
     await screen.findByText(t('apiKeys.create.title'));
-    expect(screen.queryByText(SENTENCE_EN)).toBeNull();
+    expect(screen.queryByText(HINT_EN)).toBeNull();
     await fillForm();
     const submit = screen.getByRole('button', { name: t('apiKeys.create.submit') });
     expect(submit).not.toHaveAttribute('aria-disabled', 'true');

@@ -156,7 +156,7 @@ describe('the admin screens against the real en and pl bundles (QA)', () => {
         ],
         pl: [
           'Może zarządzać kluczami API, ale przy ograniczonej widoczności produktów jej użytkownicy nie mogą ich tworzyć.',
-          'Może podszywać się pod klientów, ale przy ograniczonej widoczności produktów jej użytkownicy nie mogą logować się jako klient.',
+          'Ma uprawnienie do logowania się jako klient, ale przy ograniczonej widoczności produktów jej użytkownicy nie mogą z niego korzystać.',
         ],
       }[language];
       render(<ConfigurationPage />, language);

@@ -72,9 +72,9 @@ interface CreateKeyInput {
  * form used to explain in three paragraphs and three errors are what it offers.
  *
  * **Opened by URL by a restricted administrator** (`specs/193-product-visibility-rules/` FR-102):
- * FR-100's sentence stands above the form, before anything is typed, and the submit is
- * `aria-disabled` and described by it; the form sends nothing, from the button or from Enter in a
- * field. A screen opened before the role was mapped still submits, and the server's refusal is
+ * the reason (a short hint; FR-100's full sentence is the server refusal's) stands above the form,
+ * the fields are a disabled `<fieldset>` so nobody fills what cannot be sent, and the submit is
+ * `aria-disabled`, still focusable, and described by the reason; the form sends nothing. A screen opened before the role was mapped still submits, and the server's refusal is
  * shown as its own sentence in the error alert, as every refusal here is.
  */
 export default function ApiKeyCreatePage(): ReactNode {
@@ -152,9 +152,7 @@ export default function ApiKeyCreatePage(): ReactNode {
             {productVisibilityRestricted ? (
               <Alert className="mb-4">
                 <Lock aria-hidden="true" className="h-4 w-4" />
-                <AlertDescription id={restrictedReasonId}>
-                  {t('errors.FORBIDDEN.product_visibility_restricted_api_key_create')}
-                </AlertDescription>
+                <AlertDescription id={restrictedReasonId}>{t('apiKeys.create.restricted.hint')}</AlertDescription>
               </Alert>
             ) : null}
             {error ? (
@@ -178,7 +176,7 @@ function CreateKeyForm(props: {
   /**
    * The id of the reason the server would refuse this administrator the create
    * (`specs/193-product-visibility-rules/` FR-102). Set, the submit is `aria-disabled` and
-   * described by it, and nothing is sent.
+   * described by it, the fields are disabled, and nothing is sent.
    */
   refusedReasonId?: string;
 }): ReactNode {
@@ -258,110 +256,113 @@ function CreateKeyForm(props: {
         void onSubmit(e);
       }}
     >
-      <FormField label={t('apiKeys.create.nameLabel')} required>
-        <Input
-          id="api-key-name"
-          value={name}
-          onChange={(e): void => setName(e.target.value)}
-          placeholder={t('apiKeys.create.namePlaceholder')}
-          required
-        />
-      </FormField>
-
-      <fieldset className="space-y-2">
-        <legend className="mb-1.5 text-sm font-medium">{t('apiKeys.create.kind.label')}</legend>
-        <div className="grid gap-2 md:grid-cols-2">
-          {API_KEY_KINDS.map((option) => (
-            <label
-              key={option.kind}
-              className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border p-3 has-[:checked]:border-primary"
-            >
-              <input
-                type="radio"
-                name="api-key-kind"
-                value={option.kind}
-                checked={kind === option.kind}
-                onChange={(): void => chooseKind(option.kind)}
-                className="mt-0.5 h-4 w-4 accent-primary"
-              />
-              <span className="space-y-0.5">
-                <span className="block text-sm font-medium">{t(option.labelKey)}</span>
-                <span className="block text-xs text-muted-foreground">{t(option.hintKey)}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-
-      {kind === 'organization' ? (
-        <div className="grid gap-4 md:grid-cols-3">
-          <FormField label={t('apiKeys.create.organizationLabel')} required>
-            {(control): ReactNode => (
-              <OrganizationPicker
-                id={control.id}
-                value={organizationId}
-                onChange={handleOrganizationChange}
-                ariaLabel={t('apiKeys.create.organizationLabel')}
-              />
-            )}
-          </FormField>
-          <FormField label={t('apiKeys.create.salesChannelLabel')} required>
-            {(control): ReactNode => (
-              <SalesChannelPicker
-                id={control.id}
-                value={salesChannelId}
-                onChange={setSalesChannelId}
-                ariaLabel={t('apiKeys.create.salesChannelLabel')}
-              />
-            )}
-          </FormField>
-          <FormField
-            label={t('apiKeys.create.serviceAccountLabel')}
-            hint={t('apiKeys.create.serviceAccount.hint')}
+      {/* Restricted: nothing here can be sent, so nothing can be filled in (the actions stay live). */}
+      <fieldset disabled={props.refusedReasonId !== undefined} className="min-w-0 space-y-4">
+        <FormField label={t('apiKeys.create.nameLabel')} required>
+          <Input
+            id="api-key-name"
+            value={name}
+            onChange={(e): void => setName(e.target.value)}
+            placeholder={t('apiKeys.create.namePlaceholder')}
             required
-          >
-            {(control): ReactNode => (
-              <CustomerPicker
-                id={control.id}
-                value={customerAccountId}
-                onChange={setCustomerAccountId}
-                status="active"
-                {...(organizationId !== null ? { organizationId } : {})}
-                disabled={organizationId === null}
-                ariaLabel={t('apiKeys.create.serviceAccountLabel')}
-              />
-            )}
-          </FormField>
-        </div>
-      ) : null}
+          />
+        </FormField>
 
-      <FormField label={t('apiKeys.create.scopesLabel')} hint={t('apiKeys.create.scopes.hint')} group required>
-        <div className="flex flex-wrap gap-2">
-          {offeredScopes.map((scope) => (
-            <label
-              key={scope}
-              className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-xs"
+        <fieldset className="space-y-2">
+          <legend className="mb-1.5 text-sm font-medium">{t('apiKeys.create.kind.label')}</legend>
+          <div className="grid gap-2 md:grid-cols-2">
+            {API_KEY_KINDS.map((option) => (
+              <label
+                key={option.kind}
+                className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border p-3 has-[:checked]:border-primary"
+              >
+                <input
+                  type="radio"
+                  name="api-key-kind"
+                  value={option.kind}
+                  checked={kind === option.kind}
+                  onChange={(): void => chooseKind(option.kind)}
+                  className="mt-0.5 h-4 w-4 accent-primary"
+                />
+                <span className="space-y-0.5">
+                  <span className="block text-sm font-medium">{t(option.labelKey)}</span>
+                  <span className="block text-xs text-muted-foreground">{t(option.hintKey)}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        {kind === 'organization' ? (
+          <div className="grid gap-4 md:grid-cols-3">
+            <FormField label={t('apiKeys.create.organizationLabel')} required>
+              {(control): ReactNode => (
+                <OrganizationPicker
+                  id={control.id}
+                  value={organizationId}
+                  onChange={handleOrganizationChange}
+                  ariaLabel={t('apiKeys.create.organizationLabel')}
+                />
+              )}
+            </FormField>
+            <FormField label={t('apiKeys.create.salesChannelLabel')} required>
+              {(control): ReactNode => (
+                <SalesChannelPicker
+                  id={control.id}
+                  value={salesChannelId}
+                  onChange={setSalesChannelId}
+                  ariaLabel={t('apiKeys.create.salesChannelLabel')}
+                />
+              )}
+            </FormField>
+            <FormField
+              label={t('apiKeys.create.serviceAccountLabel')}
+              hint={t('apiKeys.create.serviceAccount.hint')}
+              required
             >
-              <Checkbox checked={scopes.has(scope)} onChange={(): void => toggle(scope)} />
-              <code className="font-mono">{scope}</code>
-            </label>
-          ))}
-        </div>
-      </FormField>
+              {(control): ReactNode => (
+                <CustomerPicker
+                  id={control.id}
+                  value={customerAccountId}
+                  onChange={setCustomerAccountId}
+                  status="active"
+                  {...(organizationId !== null ? { organizationId } : {})}
+                  disabled={organizationId === null}
+                  ariaLabel={t('apiKeys.create.serviceAccountLabel')}
+                />
+              )}
+            </FormField>
+          </div>
+        ) : null}
 
-      <FormField
-        label={t('apiKeys.create.expiresLabel')}
-        hint={t('apiKeys.create.expires.hint')}
-        error={expiryError}
-      >
-        <Input
-          id="api-key-expires-at"
-          type="datetime-local"
-          className="md:max-w-xs"
-          value={expiresAt}
-          onChange={(e): void => setExpiresAt(e.target.value)}
-        />
-      </FormField>
+        <FormField label={t('apiKeys.create.scopesLabel')} hint={t('apiKeys.create.scopes.hint')} group required>
+          <div className="flex flex-wrap gap-2">
+            {offeredScopes.map((scope) => (
+              <label
+                key={scope}
+                className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-xs"
+              >
+                <Checkbox checked={scopes.has(scope)} onChange={(): void => toggle(scope)} />
+                <code className="font-mono">{scope}</code>
+              </label>
+            ))}
+          </div>
+        </FormField>
+
+        <FormField
+          label={t('apiKeys.create.expiresLabel')}
+          hint={t('apiKeys.create.expires.hint')}
+          error={expiryError}
+        >
+          <Input
+            id="api-key-expires-at"
+            type="datetime-local"
+            className="md:max-w-xs"
+            value={expiresAt}
+            onChange={(e): void => setExpiresAt(e.target.value)}
+          />
+        </FormField>
+      </fieldset>
 
       <div className="flex flex-wrap justify-end gap-2">
         <Button asChild variant="outline">

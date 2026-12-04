@@ -655,13 +655,16 @@ function CustomerDetailScreen({ id }: { id: string }): ReactNode {
               ) : null}
               {/* Issue #1328 — asks for a reason first; no second start while this one is open.
                   `specs/193-product-visibility-rules/` FR-102 — the server refuses a restricted
-                  administrator the start (FR-099), so the entry says why instead, in the words of
-                  that refusal, and stays reachable with the arrow keys. */}
-              {!c.deleted ? (
+                  administrator the start (FR-099), so the entry says why instead, in a short
+                  reason, and stays reachable with the arrow keys. `disabled` keeps its one meaning
+                  here: this screen's own session is already running. */}
+              {!c.deleted && productVisibilityRestricted ? (
+                <RowActionMenuItem disabledReason={t('detail.impersonate.restricted.hint')}>
+                  {t('detail.action.impersonate')}
+                </RowActionMenuItem>
+              ) : null}
+              {!c.deleted && !productVisibilityRestricted ? (
                 <RowActionMenuItem
-                  {...(productVisibilityRestricted
-                    ? { disabledReason: tCore('errors.FORBIDDEN.product_visibility_restricted_impersonation_start') }
-                    : {})}
                   disabled={impersonation.phase === 'active'}
                   onSelect={(): void => {
                     setImpersonateError(null);

@@ -179,6 +179,7 @@
   "apiKeys.create.submitting": "Creating…",
   "apiKeys.create.title": "Create new key",
   "apiKeys.create.action": "New API key",
+  "apiKeys.create.restricted.hint": "Limited product visibility: this role cannot create API keys.",
   "apiKeys.create.kind.label": "Key type",
   "apiKeys.create.kind.platform.label": "Platform key",
   "apiKeys.create.kind.platform.hint": "Catalog sync and reads at channel-default prices.",

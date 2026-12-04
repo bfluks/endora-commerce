@@ -179,6 +179,7 @@
   "apiKeys.create.submitting": "Tworzenie…",
   "apiKeys.create.title": "Utwórz nowy klucz",
   "apiKeys.create.action": "Nowy klucz API",
+  "apiKeys.create.restricted.hint": "Ograniczona widoczność produktów: ta rola nie może tworzyć kluczy API.",
   "apiKeys.create.kind.label": "Typ klucza",
   "apiKeys.create.kind.platform.label": "Klucz platformowy",
   "apiKeys.create.kind.platform.hint": "Synchronizacja i odczyt katalogu w cenach domyślnych kanału.",
