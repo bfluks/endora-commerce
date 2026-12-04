@@ -28,6 +28,14 @@ for the owner decisions D1 – D5, D7 – D10 and P1 – P4 (spec.md *Session 20
 User Story 5): § *Block 9a-3 — design*, research R-25, contracts/admin-api.md §4, ports.md §7,
 threat-model.md TM-17 – TM-19.
 
+**Merged `origin/master` (2026-12-04)** at `f584b49da2`; architect ruling before block 9b (research
+R-26):
+- 9b's anchors are re-measured, and its placement half now sits inside the `order.place` Command
+  (§ *Sales-team allowance*, tasks.md Phase 9b);
+- the admin quick order on behalf is added as gated block 9c (tasks.md Phase 9c);
+- `orderCommandPort.place` is recorded as TM-20;
+- two scope questions and one minor one go to the owner (§ *Open for the product owner*, items 5 – 7).
+
 **Rebased (2026-11-25, after Phase 3)** onto `origin/master` **`26a40f13a`** (#1910, MikroORM 7.2.11 with legacy decorators): entity decorators come from `@mikro-orm/decorators/legacy`; no file this plan cites by line changed in that drift except entity imports (`price_lists` entities, catalog ordering). Phase 4 on is built on MikroORM 7; earlier line citations stay as measured at `c3e8a8755`.
 
 ## Summary
@@ -148,6 +156,15 @@ see the 9a / 9b rows below the table.*
   `commandHookOrder` entry is needed (R-23).
 - **XVII**: with the module off, no refusal, no marker and no allowance (T088, T089, T090 off
   cases).
+
+**Re-check after the master merge (2026-12-04, R-26)**:
+- **II API-first**: correction. The `placeOrder` option `admitRuleExcluded` is internal to
+  `orders` (not `OrderPlaceOptions`), so it is not a contract change.
+- **I Modular**: block 9c, if the owner answers A, adds one `degrades-without` edge,
+  `quick_order` → `adminProductVisibilityPort`.
+- **XIII**: no new write and no command hook; the `order.place` hookable action is untouched.
+
+Verdict: pass, no new deviation.
 - **XII**: channel scoping is unchanged for buyers. The allowance is asked only on sales-team paths
   and lives in the owner of the availability rule.
 
@@ -323,14 +340,14 @@ every other change is a seam in the owner of the surface it narrows.
 
 ### Where each check lives
 
-| Surface | Check | Where (measured at `cc7bd1af46`) | `items.<i>` = |
+| Surface | Check | Where (as built; re-measured at `f584b49da2`, after the master merge) | `items.<i>` = |
 | --- | --- | --- | --- |
-| Admin order create (FR-037) | `assertLinesInCategory` | `OrderCreationAdminService.create`, after `assertNoArchivedProducts` (`order-creation-admin-service.ts:196`), before anything is written; route `orders/backend/routes.ts:856` (its only caller — the API-key intake places orders itself and is unchanged) | `body.items` index |
-| Admin order preview (FR-039) | same refusal | route `routes.ts:876`, after `assertCustomerInScope` (`:886`), before price and membership reads | `body.items` index |
-| Admin reorder (FR-039) | same, per variant | `OrderReorderService.reorder` (`order-reorder-service.ts:72`) after `loadArrangedOrderLines` (`:99`), with the required option `lineCheck: OrderLineCheck` (`{ kind: 'admin', adminUserId }` from the admin route `routes.ts:1498`, `{ kind: 'buyer' }` from the buyer route `:1476`) | order line in display order |
-| Admin clone-to-quote (FR-039) | same, per variant | `OrderCloneToQuoteService.clone` (`order-clone-to-quote-service.ts:56`) after `loadArrangedOrderLines` (`:80`), with the required `CloneOptions.lineCheck` (admin route `routes.ts:1523`; buyer route `:1540` passes `{ kind: 'buyer' }`) | as reorder |
-| Operator quote create (FR-041) | all lines | in `makeCreateOnBehalfCommand.run` (`quote-request-admin-commands.ts:652`) after `operatorLineProducts` (`:732`), before numbering | `body.items` index |
-| Operator quote modify (FR-041, FR-042, Q2, Q4) | unpaired lines (incl. `splitFromId`), and paired lines whose variant changes — each judged on the variant it will be **stored** with | in `makeModifyQuoteRequestCommand.run` (`:407`) after `pairLines` (`:473`) and `planLineGrouping` (`:492`), before `em.remove(existing)` (`:498`) | `body.items` index |
+| Admin order create (FR-037) | `assertLinesInCategory` | `OrderCreationAdminService.create` (`order-creation-admin-service.ts:147`): `assertOrderLinesInCategory` (`:214`) **before** `assertNoArchivedProducts` (`:218`), before anything is written; it then places through `OrderService.placeOrder` directly (`:340`), not through `orderCommandPort`. Route `orders/backend/routes.ts:859` (its only caller — the API-key intake places orders itself and is unchanged) | `body.items` index |
+| Admin order preview (FR-039) | same refusal | route `routes.ts:879`, after `assertCustomerInScope` (`:890`), at `:893-896`, before price and membership reads | `body.items` index |
+| Admin reorder (FR-039) | same, per variant | `OrderReorderService.reorder` (`order-reorder-service.ts:75`) after `loadArrangedOrderLines` (`:110`), check at `:114`, with the required option `lineCheck: OrderLineCheck` (`{ kind: 'admin', adminUserId }` from the admin route `routes.ts:1498`/`:1515`, `{ kind: 'buyer' }` from the buyer route `:1476`/`:1491`) | order line in display order |
+| Admin clone-to-quote (FR-039) | same, per variant | `OrderCloneToQuoteService.clone` (`order-clone-to-quote-service.ts:66`) after `loadArrangedOrderLines` (`:90`), check at `:106`, with the required `CloneOptions.lineCheck` (admin route `routes.ts:1523`/`:1533`; buyer route `:1540` passes `{ kind: 'buyer' }` at `:1563`) | as reorder |
+| Operator quote create (FR-041) | all lines | in `makeCreateOnBehalfCommand` (`quote-request-admin-commands.ts:717`), check at `:805`, before numbering | `body.items` index |
+| Operator quote modify (FR-041, FR-042, Q2, Q4) | unpaired lines (incl. `splitFromId`), and paired lines whose variant changes — each judged on the variant it will be **stored** with | in `makeModifyQuoteRequestCommand` (`:464`) after `pairLines` (`:524`), check at `:548`, before `planLineGrouping` (`:561`) and `em.remove(existing)` (`:567`) | `body.items` index |
 | Quote share (Q1) | none | `quote_request.share` untouched | — |
 
 - **Same refusal everywhere**: `assertLinesInCategory` raises `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`,
@@ -381,20 +398,72 @@ every other change is a seam in the owner of the surface it narrows.
 without the membership clause, with the **channel-row** status only (never per-language). The
 window, audience, archive and delete still apply: "as if the product were on that channel".
 
-The callers set the flag on these paths only:
-- basket reads and approval of lines carrying `quoteRequestId`. Only the accepted-quote seeding
-  writes it: `seedBasketFromApproved` → `replaceItemsForCustomer` (buyer convert-to-order, admin
-  `prepare-customer-basket`). That seeding itself has no channel filter;
-- placement for lines bound to the **vouched** source quote. The existing issue #167 vouching
-  (`order-service.ts:1727`, `:1798`) is what verifies the quote-origin claim;
-- admin order create: the working basket's `addItems`, where the option reaches `#resolveLine` and
-  the batch minimums read, and its `placeOrder`;
-- admin preview (`routes.ts:993-1010`);
-- the operator's clone-to-quote (`rfq-service.ts:299` through a `createForCustomer` option).
+**Re-measured at `f584b49da2`** (the merge of `origin/master`; research R-26). Master made order
+placement one Command (`order.place`, issue #1887): `OrderService.placeOrder` (`order-service.ts:1928`)
+now builds `makeOrderPlaceCommand` (`:2034`) and runs everything from the basket read to the cart's
+completion inside its `write` (`:2037`). The allowance plugs in **inside that `write`**, not around
+the Command, and adds nothing to the `order.place` hook data or outbox. Every other 9b seam was
+untouched by the merge; only the line numbers below moved (most of them by this branch's own 9a
+work). The callers set the flag on these paths only:
+- **basket reads and approval** of lines carrying `quoteRequestId`: the cart view
+  (`carts/backend/routes.ts:521`, `availableRecords`) and submit-for-approval
+  (`cart-approval-service.ts:206-221` → `assertCartMeetsMinimums`, `cart-minimums.ts:367`, whose
+  `availableOnly` is read at `:395`). Only the accepted-quote seeding writes `quoteRequestId`:
+  `seedBasketFromApproved` (`rfq-service.ts:1238`) → `replaceItemsForCustomer`
+  (`rfq-service.ts:1353`, stamped at `cart-read-port.ts:150`), from the buyer's convert-to-order
+  (`rfq-service.ts:1205`, `:1212`) and the admin `prepare-customer-basket`
+  (`rfq-admin-service.ts:785`, `:797`). The seeding itself has no channel filter. In the cart view an
+  admitted line reads available and is judged on its minimums, but gets **no product link**: the
+  slug and effective URL key stay computed over today's set, because the product URL still answers
+  404 (FR-051);
+- **placement and the checkout total preview**, for lines bound to the **vouched** source quote.
+  The vouch (`#vouchedQuoteRequestSource`, `order-service.ts:1803`, issue #167) runs today **after**
+  the availability read (`readBasketCatalogue` + `availableOnly`, `:2207-2213`; vouch `:2222`;
+  commitment `#quoteCommitmentRefusal` `:1732`, called at `:2234`). 9b moves the vouch **before** the
+  availability read inside the same `write`. That keeps the lock order the method documents at `:1791-1802` (the
+  request's advisory lock first, then the `stock_levels` row locks; the catalogue read takes no row
+  lock: its reads, and `#namesAt`'s, are `catalog` port reads off the placement transaction).
+  The admitted ids are the products of the lines whose `quoteRequestId` (`CartItemRecord`,
+  `contracts/src/carts.ts:934`) equals the vouched
+  `sourceQuoteRequestId`, asked a second time with the flag; every other line is judged as today. The
+  total preview (`previewTotal`, `:1514`) reads availability at `:1638-1644` before its lock-free
+  twin `#previewedQuoteRequestSource` (`:1655`); it is reordered the same way;
+- **admin order create**: the working basket's `addItems` (`order-creation-admin-service.ts:332`),
+  where the option reaches `#resolveLine`'s availability read (`cart-service.ts:1057`). That is the
+  **only** availability read inside `addItems`: the batch minimums (`#judgeBatch`, `:806`) re-use
+  the products `#resolveLine` vetted and read only `effectiveOrderRules`, which reads channel-scope
+  rows with no membership clause (`product-availability.service.ts:377`). Plus the `placeOrder`
+  option `admitRuleExcluded: true` (`:340`, beside `atChannelDefaultLanguage` at `:359`);
+- **admin preview** (`orders/backend/routes.ts:1001-1021`: `filterEntityIdsInChannel` `:1003`,
+  `filterAvailable` `:1015`, `inChannel` `:1021`);
+- **the operator's clone-to-quote**: `OrderCloneToQuoteService.clone` (`:116`) passes an explicit
+  `createForCustomer` option, which reaches `#acquirableProductsById` (`rfq-service.ts:275`,
+  `filterAvailable` `:299`) from the create path (`:592`) only. That helper has two other callers
+  (the buyer's modify `:738` and resubmit `:951`), which never pass it.
+
+**Where the option may live** (security, checkpoint 3c):
+- `admitRuleExcluded` on placement is an option of `OrderService.placeOrder`'s **internal** options
+  only (`order-service.ts:1937-1987`, like `atChannelDefaultLanguage`). It is **never** a field of
+  the published `OrderPlaceOptions` (`contracts/src/orders.ts:1939`) or `OrderPlacementPort`, and
+  `OrderCommandService.place` (`order-command-port.ts:187`) never forwards it. So no in-process
+  caller of `orderCommandPort.place` can ask for it.
+- It is **never derived** from the placement's `origin`: an impersonating administrator on the buyer
+  checkout is `on_behalf` too, and acts as the customer (FR-097, 9b-C2).
+- On `createForCustomer` it is an explicit option of `CreateForCustomerOptions`
+  (`contracts/src/quote-requests.ts:1527`). It is **never derived** from `minimums: 'warn'` or from
+  an operator actor, because the admin quick-order build creates through the same method with
+  `minimums: 'warn'` (`quick_order/backend/services/quick-order-build-service.ts:236`).
 
 Admin reorder and the quote basket seeding (`seedBasketFromApproved`) have no channel filter today,
-so they need no change; their cases are tests. T091 composes the stored-channel-status reader into
-`ProductRuleGovernance`, which until then fails closed.
+so they need no change; their cases are tests. Reorder re-prices through `repriceLinesForCustomer`
+(`cart-service.ts:1493`), which reads prices and no membership; the no-filter ruling is the comment
+at `order-reorder-service.ts:127`. T091 composes the stored-channel-status reader into
+`ProductRuleGovernance`, which until then fails closed (`product-rule-governance.ts:51`).
+
+**Not changed, noted for the product owner**: the operator quote create still warns
+`PRODUCT_UNAVAILABLE_IN_SCOPE` for a rule-excluded line (`rfq-admin-service.ts:926-942`,
+`onBehalfWarnings`). The warning is advisory and FR-091's list does not include operator quote
+create, so 9b leaves it. Owner item 7 below.
 
 **Owner answers for 9b — all resolved 2026-12-02** (research R-24; spec.md *Session 2026-12-02*):
 - **9b-C1** — resolved: the window and the audience still apply to a rule-excluded line; only the
@@ -422,6 +491,7 @@ The tasks were written to these answers, so no task changes.
 | **9a-2 Marker and refusal on screens** | T085, T085a, T085b, T086, T087, T087a, T087b | checkpoint 3b: + designer | UI plus two additive read fields; depends on 9a-1's port shell |
 | **9a-3 Restricted-role refusals** (FR-095 – FR-103, 2026-12-03) | T118 – T134 | checkpoints 3d-1 (backend), 3d-2 (+ designer), then acceptance | closes the two ways around 9a-1's checks; after 9a-1 (met). **May run in parallel with 9a-2** as its own stream in a separate checkout: its code files are disjoint from 9a-2's (§ *Parallel builders*); the shared files are the generated artefacts and the release / docs files, serialised as stated there |
 | **9b Sales-team allowance** (9b-C1 – C3 answered 2026-12-02) | T089, T090, T091, T091a, T092, T093, T093c, T093a, T093b | checkpoint 3c: independent security (no buyer path admits; quote origin vouched) and QA review, on a model other than the author's | touches `orders/backend/routes.ts` and the services 9a-1 edits, so it is **not** a parallel stream to 9a-1. It may run beside 9a-2, which owns no file of 9b, only in a separate checkout and after 9a-1 has merged into the branch |
+| **9c Admin quick order on behalf** (R-26; **gated on owner item 6, then the spec amendment and a clean analyze**) | T135 – T138a | checkpoint 3e: independent security, QA and code review on a model other than the author's, plus `endora-commerce-designer` for T138a | `quick_order` only (plus its manifest and docs). Disjoint from 9b's files, so it may run as its own stream in a separate checkout once the owner answers; the generated artefacts and release / docs files are serialised as in § *Parallel builders* |
 
 ## Block 9a-3 — design (2026-12-03; research R-25; FR-095 – FR-103, US5, SC-010)
 
@@ -498,6 +568,68 @@ clean, so the block may start. The four items below were answered on 2026-12-03 
    documented with the remedy (deactivate the administrator or reset their password). No separate
    change.
 4. Spec wording `audit_logs:read` — **resolved, D14**: the spec now writes `audit_log:read`.
+
+**Open after the master merge (2026-12-04, research R-26; not yet answered).** Each needs the
+owner because it changes or confirms the scope of FR-037 / FR-039 / FR-041 / FR-096. Each has a
+recommended default.
+- Items 6 and 7 do not block block 9b. Item 6's files (`quick_order`) are disjoint from 9b's.
+- Item 5's option B, if chosen, edits T093's files (`order-command-port.ts`, the placement `write`),
+  so it would be built after T093 in the same stream.
+- An answer that adds scope (item 5 B, item 6 A or B) follows the Spec Kit order before it is built:
+  1. `endora-commerce-product-owner` amends spec.md (FR-037 / FR-039 / FR-041 / FR-088, and FR-101's
+     upgrade-note list);
+  2. analyze is clean on the amended plan and tasks.
+
+5. **`orderCommandPort.place` called by an administrator without an impersonation** (R-26
+   decision 1; threat model TM-20). The port places a basket's lines with no visibility-category
+   check under any caller. Its only in-tree caller is the buyer's one-click; admin order create calls
+   `OrderService.placeOrder` itself after its FR-037 check. Options:
+   - **A (recommended)**: accept and document. No shipped route reaches it as an administrator. The
+     lines come from a basket, so the honest checks sit at the basket writers (item 6 closes the one
+     unchecked admin writer). FR-088's documentation names the port with "the caller is the gate".
+     Follow-up issue: caller rules for `orderCommandPort.place` and `cartWritePort` on the pattern of
+     FR-095.
+   - **B**: in this spec, one task: `OrderCommandService.place` hands `placeOrder` an internal
+     `lineCheck`. For an `admin` actor without an impersonation, the basket's lines are checked
+     against that administrator's category inside the placement `write`, before the first side
+     effect: `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, `items.<i>` in basket order. A customer and an
+     impersonating administrator stay as today (the buyer, FR-097). System and API-key callers stay
+     unchecked (FR-096). Composer-facing behaviour change, listed in the upgrade note (FR-101).
+     Built after T093, in the same stream (same files).
+6. **Admin quick order on behalf** (`POST /api/v1/admin/quick-order/import` and `/build`, the
+   "Quick order on behalf" screen; R-26 decision 2; TM-21). It is shipped, guarded by `orders:write`
+   only, and no line check runs. The build writes the lines into the customer's basket (target
+   `cart`), or creates a quote request for the customer through `createForCustomer` (target
+   `quote_request`). The import recognises a hidden product's SKU and returns its ids. These are the
+   counterparts of admin reorder (FR-039) and operator quote create (FR-041), which are checked, and
+   of the products import TM-9 refuses. Options:
+   - **A (recommended)**: in this spec, as block 9c (tasks T135 – T138, gated on this answer).
+     - **Build**: every line checked against the administrator's category before the target module
+       is asked, for both targets. The answer is `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with
+       `items.<i>`, and nothing is written.
+     - **Import**: a hidden product's or variant's SKU is rejected as `product_not_found`, exactly
+       as an unknown SKU.
+     - `quick_order` gains a `degrades-without` edge on `product_visibility_rules`. With the module
+       off or absent, behaviour is as today.
+   - **B**: refuse both routes outright (`403`) for a restricted administrator, like FR-098. This is
+     simpler, but it removes a working tool from a sales representative whose lines are all
+     visible.
+   - **C**: accept and document as a known gap.
+7. **Operator quote create's availability warning** for a rule-excluded product (R-26 decision 4).
+   Today `onBehalfWarnings` flags the line `PRODUCT_UNAVAILABLE_IN_SCOPE`, although FR-090 keeps it
+   through conversion. **Recommended: leave it.** FR-091's list is closed, and the warning is
+   advisory and refuses nothing. Alternative: pass the 9b flag there so the warning disappears for
+   rule-excluded lines.
+
+8. **Product-owner confirmation (not a scope change), block 9b**: in the buyer's cart view, a line
+   kept by FR-090 reads **available** and is judged on its minimums. It carries **no product link**
+   (no slug or URL key), because its product page still answers 404 (FR-051). **Recommended:
+   confirm.** The alternative, a link that leads to a 404, is worse. This refines the cart half of
+   FR-090 and US4-10 and is a buyer-visible state, so the product owner confirms it before T092 is
+   built.
+
+The products import's dry run (master D-300.95, `specs/193-admin-form-extensions/`) needs no owner
+answer: R-26 decision 3 confirms the merge's resolution.
 
 ### Block 9a-3 checkpoints
 
@@ -641,6 +773,8 @@ stays reserved for T117 (a measured miss), when it goes back to the owner.
   | `import_export` products export / import (`import_export/.../adapters/products.adapter.ts`) | **Refused (403)** for a non-unrestricted scope | An export lists the whole catalogue; an import by SKU writes a hidden product and its result is an oracle; narrowing a file format is out of scope | T054 |
   | Audit log and admin notifications naming products | **Accepted**, documented; overview warns when a mapped role holds `audit_log:read` | Narrowing audit history needs its own spec; audit is an investigation surface | — |
   | Product feeds, CMS / blog / CRM / tasks product inputs | **Accepted** (FR-038, spec Out of Scope) | Already decided | — |
+| Admin quick order import (`POST /api/v1/admin/quick-order/import`, `quick_order/backend/routes.admin.ts:81`) | **Pending owner item 6**; recommended **narrowed**: a hidden SKU is rejected as `product_not_found`, like an unknown SKU | It resolves SKUs with the `'unrestricted'` audience and no channel (`catalog-lookup.ts:61`, `:88`, `:102`) and returns `productId`, `variantId` and the resolved variant SKU: the same disclosure as the product list | T136 |
+| Admin quick order build (`POST /api/v1/admin/quick-order/build`, `routes.admin.ts:97`) | **Pending owner item 6**; recommended **refused** per line, as admin reorder and operator quote create | It writes the lines into the customer's basket or creates a quote request for the customer with no line check (`quick-order-build-service.ts:182`, `:236`) | T135 |
 
 ## Complexity Tracking
 

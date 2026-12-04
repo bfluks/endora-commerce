@@ -8,6 +8,9 @@ the task to add or amend. Hardening requirements only; no attack procedures.
 **Amended 2026-12-03** at `920f022807` (block 9a-1 built) for the owner decisions D1 – D5, D7 – D10: actors,
 TM-15 (one more accepted oracle), TM-17 – TM-19 and the §3 mapping.
 
+**Amended 2026-12-04** at `f584b49da2` (after the merge of `origin/master`; research R-26): TM-20
+(note) and TM-21 (block, pending the owner's answer to plan.md item 6), and the §3 mapping.
+
 Severity: **block** = the plan cannot meet its own stated guarantee (FR-031/033/036, SC-003,
 FR-073) until fixed; **warn** = close before the Phase 5/7 review checkpoint; **note** = record.
 
@@ -350,6 +353,57 @@ dependency added.
 - No caller in the tree resolves the port at `920f022807`; the risk is an overlay's. The upgrade note
   lists the behaviour change.
 
+### TM-20 [note] The in-process order placement port runs no visibility-category check
+
+*Added 2026-12-04, after the merge of `origin/master` (research R-26 decision 1; plan.md owner
+item 5, recommended answer A pending).*
+- Where: `orderCommandPort.place` (`orders/backend/services/order-command-port.ts:169`), published
+  by master's "order placement is one Command" (#1887). The deprecated `orderPlacementPort`, which
+  had the same property before the merge, delegates to it.
+- What it does: places the lines a customer's basket (or a named working basket) holds. The port
+  checks no permission; the caller is the gate. Placement re-judges channel availability but not an
+  administrator's visibility category.
+- Callers in the tree:
+  - the buyer's one-click buy, under the customer's own context;
+  - no administrator route. Admin order create places through the order service after its own
+    FR-037 check.
+- Assessment: an administrator-context call (origin `integration`) would place a basket without a
+  category check, but only an overlay's route could make one. Every administrator writer of basket
+  lines is checked, except the admin quick-order build, which TM-21 covers. With TM-21 closed, such
+  a placement can only order lines that a buyer or a checked writer put in the basket.
+- Required: none in this spec under the recommended answer:
+  - document in FR-088's table that the port is judged by who acts and that its caller is the gate;
+  - open a follow-up for caller rules on `orderCommandPort.place` and `cartWritePort`.
+
+  The 9b allowance (`admitRuleExcluded`) is unreachable through this port: it is never a field of
+  `OrderPlaceOptions` and never derived from the placement origin (tasks.md T093, checkpoint 3c).
+- Rejected mitigation: a `beforeCommit` hook on `order.place`. It runs after every other write and
+  refusal, and its data carries no lines.
+
+### TM-21 [block, pending owner] An administrator entry path builds a basket or a quote with no line check
+
+*Added 2026-12-04 (research R-26 decision 2; plan.md owner item 6, recommended answer A pending;
+tasks.md Phase 9c).*
+- Where: `POST /api/v1/admin/quick-order/import` and `POST /api/v1/admin/quick-order/build`
+  (`quick_order/backend/routes.admin.ts:80`, `:96`), guarded by `orders:write` and used by the
+  "Quick order on behalf" screen. They predate this feature.
+- Risk:
+  - for a restricted administrator, the import recognises products outside their category, and
+    returns their identifiers;
+  - the build places such products in a customer's basket, or on a new quote request for the
+    customer, with no visibility-category check.
+
+  This is the same outcome FR-037, FR-039 and FR-041 refuse on admin order create, reorder,
+  clone-to-quote and operator quote create.
+- Required (recommended answer A):
+  - the build checks every line for the named administrator before the target module is asked, with
+    the FR-041 refusal (`items.<i>`);
+  - the import rejects a hidden product or variant exactly as an unknown SKU, with no count, field
+    or line ordering that tells them apart;
+  - the operator is named, never inferred, and the scope read is never caught;
+  - absent / off: as today.
+- Residual: none beyond the module-wide off state (TM-13).
+
 ## 3. Task changes requested (summary)
 
 > **Pointer (architect, analyze round)**: the task ids below are the ids of `tasks.md` at `9eb9e8eb1`;
@@ -380,7 +434,9 @@ dependency added.
 | TM-17 | T122, T123, T126, T129 – T131, T132 (current ids) |
 | TM-18 | T124, T125, T126, T127, T129 – T131, T132 (current ids) |
 | TM-19 | T118, T119, T120 (current ids) |
+| TM-20 | T093 (the allowance unreachable through the port), T093b (FR-088 row); a follow-up issue under answer A |
+| TM-21 | T135, T135a, T136, T137, T138, T138a (gated on owner item 6) |
 
 Re-review on the diff: Phase 4 (flags, scope), Phase 5a/5b (by-id inventory, bulk), Phase 7
 (governor), Phase 9 (lines) — against TM-1 - TM-14; block 9a-3 (checkpoints 3d-1, 3d-2) against
-TM-17 – TM-19.
+TM-17 – TM-19; block 9b (checkpoint 3c) against TM-20; block 9c (checkpoint 3e) against TM-21.

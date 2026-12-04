@@ -277,15 +277,28 @@ interface ProductAvailabilityScope {
 }
 ```
 
-Callers that set it (and only these, R-24 table):
-- `carts`: the reads and approval of basket lines carrying `quoteRequestId`, which only the
-  accepted-quote seeding writes;
-- `orders`: placement for lines bound to the vouched source quote, admin order create (working
-  basket and its placement) and admin preview;
-- `quote_requests`: `createForCustomer` when the operator clones an order.
+Callers that set it (and only these, R-24 table; re-measured at `f584b49da2`, R-26 decision 4):
+- `carts`: the cart view (`carts/backend/routes.ts:521`) and submit-for-approval
+  (`cart-approval-service.ts:206-221`), for the products of basket lines carrying `quoteRequestId`
+  only, which only the accepted-quote seeding writes (`cart-read-port.ts:150`). The cart view still
+  gives such a line no product link (FR-051). Inside `addItems`, `#resolveLine` (`cart-service.ts:1057`)
+  is the one read, and it receives the flag from admin order create only;
+- `orders`:
+  - placement and the checkout total preview, for the products of lines bound to the **vouched**
+    source quote only. The vouch runs first inside the `order.place` Command's `write`;
+  - admin order create (its working basket and its placement);
+  - admin preview.
 
-The buyer's own adds, listings, search, product URL and `POST /cart/from-quote-request/:id` never set
-it (FR-051; 9b-C3).
+  On placement the flag is an option of `OrderService.placeOrder`'s internal options only. It is
+  never a field of `OrderPlaceOptions` / `OrderPlacementPort`, never forwarded by
+  `orderCommandPort.place`, and never derived from the placement origin;
+- `quote_requests`: `createForCustomer`'s explicit `CreateForCustomerOptions.admitRuleExcluded`,
+  passed by `OrderCloneToQuoteService` when the operator clones an order. It reaches only the create
+  path's availability read, and is never derived from `minimums: 'warn'`, which the admin quick-order
+  build also passes.
+
+The buyer's own adds, listings, search, product URL, `POST /cart/from-quote-request/:id`, the
+one-click buy and the API intake never set it (FR-051; 9b-C3; FR-096).
 
 ## 7. Block 9a-3 — caller rules and restriction reads (FR-095 – FR-100; research R-25)
 

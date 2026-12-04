@@ -1275,6 +1275,16 @@ lines.**
 
 ## R-24 The sales-team allowance for rule-excluded products (FR-090, FR-091; owner OQ-B B, Q3, N1, H2 A)
 
+> **Re-measured at `f584b49da2` (2026-12-04, after the merge of `origin/master`; R-26 decision 4).**
+> The line numbers below are those of `cc7bd1af46`; plan.md § *Sales-team allowance* and tasks.md
+> Phase 9b carry the current ones. Three statements below are **corrected** there:
+> - `addItems` asks availability only in `#resolveLine`. `cart-minimums.ts:395` is
+>   `assertCartMeetsMinimums`, which only submit-for-approval calls. The batch minimums inside
+>   `addItems` (`#judgeBatch`) read no availability.
+> - Placement is now one Command (`order.place`). Its availability read precedes the quote vouch
+>   inside the Command's `write`, so 9b moves the vouch first.
+> - The cart view's own availability read (`carts/backend/routes.ts:521`) is a caller too.
+
 **Measured**: every place that decides "this product is purchasable on this channel" on the paths of
 FR-090 / FR-091. Two seams answer it.
 
@@ -1354,7 +1364,7 @@ absent for another reason and is dropped as today.
 | Buyer's `POST /cart/from-quote-request/:id` (`cart-conversion-service.ts:203`, `:245`) | **none in this plan**: today's behaviour (9b-C3 resolved 2026-12-02) | — |
 | Basket reads and approval (`cart-minimums.ts:395`, `cart-approval-service.ts:215`) and the cart view | `availableRecords` asks a second time with the flag, for the products of lines whose `quoteRequestId` is set | the line carries `quoteRequestId`. Its only writer is `replaceItemsForCustomer` with `sourceQuoteRequestId` (`cart-read-port.ts:105`, issue #167); no buyer route writes it |
 | Placement (`order-service.ts:2136`) and total preview (`:1634`) | `availableOnly` gains `admitRuleExcludedIds`; ids of lines bound to the **vouched** source quote are admitted | the quote origin is verified by placement's existing vouching (`#quoteCommitmentRefusal` `order-service.ts:1727`, `#vouchedQuoteRequestSource` `:1798`, issue #167): a line whose claimed quote does not vouch gets no allowance |
-| Admin order create (`order-creation-admin-service.ts:136`) | `addItems(..., { admitRuleExcluded: true })` for the working basket. The option reaches **every** availability read inside `addItems`: `#resolveLine` (`cart-service.ts:1057`) and the batch minimums judgement (`cart-minimums.ts:395`), which runs with `onBelowMinimum: 'throw'`. Plus the `placeOrder` option `admitRuleExcluded: true` (admin create only, beside `atChannelDefaultLanguage`) | the caller is the admin create service |
+| Admin order create (`order-creation-admin-service.ts:136`) | `addItems(..., { admitRuleExcluded: true })` for the working basket. The option reaches the one availability read inside `addItems`, `#resolveLine` (`cart-service.ts:1057`); the batch minimums re-use the vetted products and read no availability (corrected 2026-12-04, R-26 decision 4). Plus the `placeOrder` option `admitRuleExcluded: true` (admin create only, beside `atChannelDefaultLanguage`) | the caller is the admin create service |
 | Admin preview (`routes.ts:993-1010`) | non-members re-asked with the flag and treated as members; `filterAvailable` with the flag | always (operator route) |
 | Admin reorder (`routes.ts:1483`) | none: reorder has no channel filter and its re-pricing reads no membership (verified); the seeding is a test case. Whether the **customer's checkout** of that cart keeps the line is answered: it does not (9b-C2, 2026-12-02) | — |
 | Admin clone-to-quote (`routes.ts:1507` → `rfq-service.ts:299`) | `RfqCustomerPort.createForCustomer` option `admitRuleExcluded: true`, passed only when `actor: 'operator'` | operator actor |
@@ -1621,3 +1631,186 @@ A running impersonation ends early when:
 **So the accepted window is up to 30 days.** The documented operator remedy is to deactivate that
 administrator or reset their password, which ends the impersonations they started. *For the owner*:
 D8 was accepted without this figure.
+
+## R-26 After the merge of `origin/master` (`f584b49da2`): order placement as one Command, admin quick order on behalf, the import dry run, and the 9b seams (2026-12-04)
+
+**Context**: the merge brought master's "order placement is one Command" (#1887, #2165, #2166): the
+`order.place` hookable action (`contracts/src/order-hooks.ts:111`) and `orderCommandPort.place`
+(`orders/backend/services/order-command-port.ts:169`). The deprecated `orderPlacementPort` now
+delegates to it (`orders/backend/index.ts:982-997`). The merge also brought the products-import dry
+run that holds field rules (`specs/193-admin-form-extensions/` D-300.95; that spec number collides
+with this one). Before block 9b is built, four questions were raised. Decisions 1 and 2 are
+**recommendations awaiting the owner** (plan.md § *Open for the product owner*, items 5 and 6).
+
+**Who writes the lines an order or a quote is made of** (measured at `f584b49da2`; every caller of
+`addItems`, `replaceItemsForCustomer` and `createForCustomer` outside tests):
+
+| Writer | Caller | Actor | Visibility-category check |
+| --- | --- | --- | --- |
+| `cartService.addItem` (`carts/backend/routes.ts:707`), `one-click-service.ts:196`, `cart-conversion-service.ts:131` and `:273`, `shopping-list-service.ts:393` and `:459`, `quote_requests/backend/routes.customer.ts:177` | buyer routes | customer, or an impersonating administrator acting as the customer (FR-097) | none, by design (D4) |
+| `order-api-intake-service.ts:381` | `POST /api/v1/external/orders` | API key | none, by design (FR-096) |
+| `order-creation-admin-service.ts:332` | admin order create | administrator | **yes** (`:214`, FR-037) |
+| `order-reorder-service.ts:175` | admin / buyer reorder | administrator / buyer | **yes** for the administrator (`:114`, FR-039) |
+| `order-clone-to-quote-service.ts:116` | admin / buyer clone-to-quote | administrator / buyer | **yes** for the administrator (`:106`, FR-039) |
+| `rfq-service.ts:1353` (`seedBasketFromApproved`) | buyer convert-to-order, admin `prepare-customer-basket` | either | none: the lines are the approved quote's, checked when added (FR-041); an existing line stays (FR-042) |
+| `quick-order-build-service.ts:182` (`cart`), `:236` (`quote_request`) | `POST /api/v1/admin/quick-order/build` | **administrator** | **none** (decision 2) |
+
+### Decision 1 — `orderCommandPort.place` (recommendation A; owner item 5; threat model TM-20)
+
+**Measured**:
+- The port places the customer's active basket, or the working basket `workingBasketId` names.
+  It checks no permission ("the caller is the gate", `order-command-port.ts:44`).
+- Placement re-judges channel availability (`order-service.ts:2207-2213`) but runs no
+  visibility-category check, whoever the caller is.
+- The audit origin follows the ambient actor (`orders/backend/commands/order-place.command.ts:45-55`):
+  - a `customer` actor gives `storefront`;
+  - an impersonation gives `on_behalf`;
+  - an `admin` actor without an impersonation, or `system`, gives `integration`.
+- In-tree callers:
+  - the buyer's one-click (`quick_order/backend/routes.one-click.ts:77` → `one-click-service.ts:214`,
+    behind `requireCustomer` and two organisation permissions);
+  - the deprecated `orderPlacementPort`, which has no in-tree caller.
+- Admin order create does not use the port: it calls `OrderService.placeOrder` (`:340`) after its own
+  FR-037 check. The API intake calls it at `order-api-intake-service.ts:388`.
+- Before the merge, `orderPlacementPort.placeOrder` had the same gap. The merge did not open it.
+
+**Decision (recommended)**: no change to the port in this spec.
+- Record it as an accepted residual: TM-20, and the FR-088 documentation, which lists the port
+  among the callers that are judged by who acts.
+- Raise a follow-up issue for FR-095-style caller rules on `orderCommandPort.place` and
+  `cartWritePort`.
+
+**Rationale**:
+1. No shipped route reaches the port as an administrator. Reaching it would take an overlay route.
+2. `place` takes no lines: it places what a basket holds. The table above shows every
+   administrator writer of a basket is checked except the quick-order build. Decision 2 closes
+   that one. After that, an administrator-actor placement can only order lines a buyer or a
+   checked writer put there.
+3. FR-095's caller rules do not transplant.
+   - FR-095's customer refusal (D3) would break the one-click buy, the port's only caller.
+   - FR-095 judges an impersonating administrator as the real administrator, but on the buyer
+     routes FR-097 / D4 say they act as the customer. `ambientAdminUserId`
+     (`order-command-port.ts:215`) resolves `impersonation.realAdminUserId` first, so re-using it
+     would contradict D4.
+   - The only arm left open is an `admin` actor without an impersonation (origin `integration`),
+     and it has no caller in the tree.
+
+**Alternatives**:
+- (B) **Line check in `place` for an `admin` actor without an impersonation**. Kept as the owner's
+  alternative (plan.md item 5):
+  - `OrderCommandService.place` hands `placeOrder` an internal `lineCheck`;
+  - `placeOrder` runs `assertOrderLinesInCategory` over the basket's lines inside the `write`,
+    before the first side effect, through the existing `orders` shell
+    (`orders/backend/services/admin-product-visibility.ts`; `orders` already declares the
+    `degrades-without` edge for 9a-1).
+
+  Cost: one task, plus an upgrade-note line (FR-101). It is not the default, because it guards one
+  entry to the basket's lines and not the writers.
+- (C) **A `beforeCommit` hook on `order.place` owned by `product_visibility_rules`**. Rejected:
+  - the hook runs **last**, after the order, stock, credit, promotions and the payment row are
+    written (`order-hooks.ts:19-23`), so the `422` would come after every `409` and break D1's
+    ordering;
+  - the hook data carries ids only, not the lines (`order-hooks.ts:25-26`);
+  - it needs a new `product_visibility_rules` → `orders` edge;
+  - its `origin` puts admin create and an impersonated checkout under one value (`on_behalf`),
+    where FR-037 and FR-097 treat them differently.
+- (D) **Refuse an `admin` actor without an impersonation outright**. Rejected: it changes the port's
+  contract for work an administrator queued (`withSystemScopeActingFor`, origin `integration`),
+  which the platform supports. That is a decision beyond product visibility.
+
+### Decision 2 — admin quick order on behalf (recommendation A; owner item 6; threat model TM-21)
+
+**Measured**:
+- **Routes**: `POST /api/v1/admin/quick-order/import` (`quick_order/backend/routes.admin.ts:80-93`)
+  and `POST /api/v1/admin/quick-order/build` (`:96-139`). Both are guarded by `orders:write` only
+  and are used by the shipped "Quick order on behalf" screen
+  (`quick_order/admin/pages/QuickOrderOnBehalfPage.tsx:112`, `:130`).
+- **Import**: resolves pasted SKUs with the literal audience `'unrestricted'` and no sales-channel
+  narrowing (`catalog-lookup.ts:61`, `:88`, `:102`). Each recognised row returns `productId`,
+  `variantId`, `resolvedVariantSku`, and a `below_minimum` warning with the product's minimum
+  (`contracts/src/quick-order.ts:69-90`). For a restricted administrator, a hidden product's SKU is
+  recognised, and its ids come back.
+- **Build, target `cart`**: `cartWritePort.addItems` into the customer's basket on the request's
+  channel (`quick-order-build-service.ts:182`). The basket judges the buyer's audience and channel
+  only. The customer can then order the lines. This is the counterpart of admin reorder (FR-039),
+  which is checked.
+- **Build, target `quote_request`**: `RfqCustomerPort.createForCustomer(..., { minimums: 'warn' })`
+  (`:236`). This creates a quote request for the customer. It is the counterpart of operator quote
+  create (FR-041), which is checked.
+- Neither route is in the route inventory. That test is scoped by prefix to `/api/v1/admin/catalog/`
+  (`backend/test/contract/catalog/visibility-route-inventory.test.ts:43`). The right home for these
+  routes is the TM-9 surfaces table and FR-088's documentation, not that test.
+
+**Decision (recommended)**: in this spec, block 9c (tasks T135 – T138), built only after the owner
+answers.
+- **Build**: before the target module is asked, every line is checked with `assertLinesInCategory`
+  for the administrator, for both targets: `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, `items.<i>`,
+  nothing written. The operator is passed as a required, named `AdminLineCheckOperator` (security
+  review 3a), never inferred from `actor: 'operator'`. The buyer's build is not checked (FR-097).
+- **Import**: for a restricted administrator, a recognised row whose product (or, for a variant
+  row, whose variant, FR-005) is not visible is moved to `rejected` with `product_not_found`, the
+  answer an unknown SKU gets. This follows quick order's own "absent alike" rule (issue #227,
+  `import-pipeline.ts:91-101`) and FR-030's narrowing.
+  - The summary counts are computed after narrowing, so they reveal nothing.
+  - A merged row that holds a hidden product is rejected under the line it was reported on.
+- **Wiring**: a module-local shell over `createDegradingAdminProductVisibility`, as in
+  `orders/backend/services/admin-product-visibility.ts`, plus a `degrades-without` entry in
+  `quick_order`'s manifest. With the module absent or off, behaviour is today's.
+
+**Rationale**: FR-037, FR-039 and FR-041 promise that a restricted administrator cannot put a
+hidden product on an order or a quote through an admin entry path. FR-087 says the same of other
+modules' entries. The quick-order build is such an entry, with a shipped screen. The import is a
+product-data read of the same class as the products import TM-9 refuses, but at line level, so
+narrowing is possible and cheaper than a refusal.
+
+**Alternatives**:
+- (B) refuse both routes with `403` for a restricted administrator, as FR-098 does: simpler, but it
+  takes the tool from a representative whose lines are all visible;
+- (C) accept as a known gap: contradicts FR-037 / FR-041's promise on a shipped screen.
+
+### Decision 3 — products import dry run (confirmed, with a correction to the premise)
+
+**Measured**:
+- `product_visibility_rules` registers **no** refusal on the import Command:
+  - its only hook there is `reactivation-scoped-values-import`
+    (`product_visibility_rules/backend/index.ts:293`), which runs `applyStatusWrite`
+    (`website-rule.service.ts:499`);
+  - `applyStatusWrite` removes a reactivated product from a governed channel with the governor token,
+    or records the first post-admission write. It never refuses (FR-092, FR-093);
+  - the module registers no `admit` middleware: the only registration in the tree is the example
+    fixture `backend/src/apps/example/modules/command_middleware_fixture/`.
+- Cells for a governed channel that is pending admission are planned **identically** by the dry run
+  and the real run. Both use the same `importDeps`, including `governedChannels`
+  (`catalog/backend/index.ts:1095`, `catalog-bulk-import.service.ts:252-253`,
+  `scoped-values-import.ts:476` → `pendingScopeOptions`). So a `SCOPE_INVALID` refusal is predicted
+  alike.
+- The `products` key is added by `withProductStatusHookData` (`scoped-values-import.ts:426`) for our
+  hook. It is not part of the published `ProductScopedValuesHookData`, and a field rule does not read
+  it.
+- A restricted administrator never reaches either run: the products import answers `403` first
+  (FR-085, `import_export/backend/routes.ts:43-45`).
+
+**Decision**: the merge's resolution stands. `scoped-values-import.dry-run.test.ts` compares the
+field-rule hook data without `products`. What the dry run cannot show is a **side effect**, not a
+refusal: a real run that moves a product's channel status to active on a governed channel takes the
+product off that channel until the rule re-admits it (FR-092). The PVR module page says so in its
+import section (T093b).
+
+### Decision 4 — block 9b on the merged tree
+
+Every 9b file except `order-service.ts` is unchanged by the merge; the anchors moved through this
+branch's own 9a work. The new anchors are in plan.md § *Sales-team allowance* and tasks.md Phase 9b.
+Four design statements change:
+1. **Placement**: the allowance lives inside the `order.place` Command's `write`. The quote vouch
+   moves **before** the availability read, keeping the documented lock order. The admitted ids are
+   those of lines bound to the vouched quote. The total preview is reordered alike. Nothing is added
+   to the hook data or the outbox.
+2. **`addItems`** has one availability read (`#resolveLine`); R-24's minimums claim is corrected.
+3. **The cart view** (`carts/backend/routes.ts:521`) is a caller. An admitted line reads available
+   and is judged on its minimums, but gets no product link (FR-051).
+4. **Where the flag may live**:
+   - on placement, only in `OrderService.placeOrder`'s internal options: never on `OrderPlaceOptions`,
+     never forwarded by `orderCommandPort.place`, never derived from `origin`;
+   - on `createForCustomer`, as an explicit option reaching only the create path's
+     `#acquirableProductsById` (`:592`), never derived from `minimums: 'warn'`, which the quick-order
+     build also passes.
