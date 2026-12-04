@@ -1355,8 +1355,11 @@ author's.
   - `admin/test/modules/product_visibility_rules/ConfigurationPage.test.tsx` (extend): each warning is
     shown on its role's row, the role named by the row, the permission described in words (D17), en
     and pl; `real-bundles.test.tsx` stays green.
-  - [ ] *Open item (D17, follow-up in 9a-3c)*: a case asserting the warning text shows neither
-    `integrations:manage` nor `customers:impersonate` (the codes), en and pl.
+  - [x] *Open item (D17, follow-up in 9a-3c)*: a case asserting the warning text shows neither
+    `integrations:manage` nor `customers:impersonate` (the codes), en and pl. *Done in 9a-3c*: the
+    case renders the module's real `en.json` / `pl.json`, finds both warnings on the role's row and
+    asserts the row's text holds neither code; a regression pin (green on the tree it was added to),
+    shown to fail when a code is injected into the pl warning.
   - Then `productVisibilityRoleWarningSchema` (`CON/product-visibility.ts`) gains
     `integrations_manage` and `customers_impersonate` (moved here from T121, see its build note),
     `PVR/backend/services/visibility-config.service.ts:138`, `PVR/admin/lib/labels.ts:31`,

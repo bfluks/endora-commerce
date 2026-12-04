@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -361,6 +363,30 @@ describe('ConfigurationPage (T071)', () => {
     expect(within(roleRow('Catalog clerk')).queryByText(k('roleWarning.customers_impersonate'))).toBeNull();
     expect(within(roleRow('Catalog clerk')).getByText(k('roleEffect.unrestricted'))).toBeInTheDocument();
   });
+
+  it.each(['en', 'pl'] as const)(
+    'describes the API-key and impersonation permissions in words, never by their codes (FR-103, D17) — %s',
+    async (language) => {
+      const file = resolve(__dirname, `../../../../packages/modules/${MODULE}/i18n/${language}.json`);
+      const bundle = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>;
+      renderWithI18n(
+        withSession(
+          <MemoryRouter initialEntries={['/product-visibility']}>
+            <ConfigurationPage />
+          </MemoryRouter>,
+          { session: adminSession({ permissions: MANAGE }) },
+        ),
+        { [MODULE]: bundle },
+        { language },
+      );
+      await screen.findByText(bundle['roleWarning.integrations_manage']!);
+      const row = roleRow('Domestic rep');
+      expect(within(row).getByText(bundle['roleWarning.integrations_manage']!)).toBeInTheDocument();
+      expect(within(row).getByText(bundle['roleWarning.customers_impersonate']!)).toBeInTheDocument();
+      expect(row.textContent).not.toContain('integrations:manage');
+      expect(row.textContent).not.toContain('customers:impersonate');
+    },
+  );
 
   it('says how many roles see no products until mapped (US2-9)', async () => {
     render();
