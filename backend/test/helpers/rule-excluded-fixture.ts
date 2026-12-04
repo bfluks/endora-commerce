@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { BackendServerHandle } from './test-server.js';
 import { Product } from './package-entities.js';
-import { createMinimumProduct } from './order-minimum-fixture.js';
+import { createMinimumProduct, createMinimumVariant } from './order-minimum-fixture.js';
 import { systemDefaultSalesChannelId } from './sales-channel-fixtures.js';
 import { attachRuleBySql, clearWebsiteRules } from '../integration/product_visibility_rules/website-rule-fixtures.js';
 
@@ -22,6 +22,8 @@ export interface RuleExcludedFixture {
   readonly run: string;
   /** A priced, live member of the channel, not stock-managed. */
   product(label: string): Promise<{ id: string; sku: string; slug: string }>;
+  /** A configurable product with two variants, otherwise as {@link product}. */
+  configurable(label: string): Promise<{ id: string; sku: string; slug: string; variantA: string; variantB: string }>;
   /** The rule governs the channel (once) and the products are no longer its members. */
   exclude(...productIds: string[]): Promise<void>;
   /** Detach every rule: the channel is governed by none (FR-058). */
@@ -62,6 +64,20 @@ export async function setupRuleExcludedFixture(h: BackendServerHandle): Promise<
       const created = await createMinimumProduct(em, { sku, nameEn: `${label} ${run}`, namePl: `${label} ${run}`, channelIds: [channelId] });
       await em.nativeUpdate(Product, { id: created.id }, { manageStock: false });
       return { id: created.id, sku, slug: sku.toLowerCase() };
+    },
+    async configurable(label) {
+      const sku = `PVR9B-${label}-${run}`.toUpperCase();
+      const created = await createMinimumProduct(em, {
+        sku,
+        nameEn: `${label} ${run}`,
+        namePl: `${label} ${run}`,
+        type: 'configurable',
+        channelIds: [channelId],
+      });
+      await em.nativeUpdate(Product, { id: created.id }, { manageStock: false });
+      const variantA = await createMinimumVariant(em, created.id, `${sku}-A`);
+      const variantB = await createMinimumVariant(em, created.id, `${sku}-B`);
+      return { id: created.id, sku, slug: sku.toLowerCase(), variantA, variantB };
     },
     async exclude(...productIds) {
       if (!attached) await attach();

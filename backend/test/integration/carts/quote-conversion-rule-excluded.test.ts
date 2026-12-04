@@ -75,6 +75,8 @@ describe('accepted-quote lines a website rule alone leaves out are kept (spec 19
   const p: Record<string, { id: string; sku: string; slug: string }> = {};
   /** Accepted quotes, by scenario. */
   const q: Record<string, string> = {};
+  /** A configurable product the rule leaves out, quoted on its variant A. */
+  let configurable: Awaited<ReturnType<RuleExcludedFixture['configurable']>>;
 
   const sql = <T = Record<string, unknown>>(statement: string, params: unknown[] = []) => h.em().getConnection().execute<T[]>(statement, params);
   const inject = async (method: 'GET' | 'POST', url: string, cookies: Record<string, string>, payload?: unknown): Promise<Reply> => {
@@ -85,9 +87,14 @@ describe('accepted-quote lines a website rule alone leaves out are kept (spec 19
     sql(`update "carts" set "status" = 'completed' where "customer_account_id" = ? and "status" = 'active'`, [TEST_CUSTOMER_ID]);
 
   /** A quote of the buyer's with these lines, priced by the operator and accepted by the buyer. */
-  async function acceptedQuote(productIds: readonly string[], quantity = 7): Promise<string> {
+  async function acceptedQuote(
+    productIds: readonly string[],
+    quantity = 7,
+    variantId?: string,
+  ): Promise<string> {
+    const line = (productId: string) => ({ productId, ...(variantId ? { variantId } : {}), quantity });
     const created = await inject('POST', '/api/v1/quote-requests', CUSTOMER, {
-      items: productIds.map((productId) => ({ productId, quantity, desiredUnitPrice: 12 })),
+      items: productIds.map((productId) => ({ ...line(productId), desiredUnitPrice: 12 })),
     });
     if (created.status !== 201) throw new Error(`acceptedQuote (create): ${created.status} ${created.raw}`);
     const rfq = created.body.data as { id: string; version: number };
@@ -96,7 +103,7 @@ describe('accepted-quote lines a website rule alone leaves out are kept (spec 19
       url: `/api/v1/admin/quote-requests/${rfq.id}`,
       cookies: ADMIN,
       headers: { 'if-match': `"${rfq.version}"` },
-      payload: { items: productIds.map((productId) => ({ productId, quantity, agreedUnitPrice: 11.25 })) },
+      payload: { items: productIds.map((productId) => ({ ...line(productId), agreedUnitPrice: 11.25 })) },
     });
     if (priced.statusCode !== 200) throw new Error(`acceptedQuote (price): ${priced.statusCode} ${priced.body}`);
     const detail = await inject('GET', `/api/v1/quote-requests/${rfq.id}`, CUSTOMER);
@@ -195,9 +202,12 @@ describe('accepted-quote lines a website rule alone leaves out are kept (spec 19
       'offDeactivated',
       'offPlatform',
       'detached',
+      'ungovernedNonMember',
     ]) {
       p[label] = await fx.product(label);
     }
+    configurable = await fx.configurable('keptVariant');
+    p['keptVariant'] = configurable;
     // Accepted while every product is still on the channel.
     const single = [
       'kept',
@@ -219,8 +229,10 @@ describe('accepted-quote lines a website rule alone leaves out are kept (spec 19
       'offDeactivated',
       'offPlatform',
       'detached',
+      'ungovernedNonMember',
     ];
     for (const label of single) q[label] = await acceptedQuote([p[label]!.id]);
+    q['keptVariant'] = await acceptedQuote([configurable.id], 7, configurable.variantA);
     q['keptMinimum'] = await acceptedQuote([p['keptMinimum']!.id], 5);
     q['fromQuoteRequest'] = await acceptedQuote([p['member']!.id, p['fromQuoteRequest']!.id]);
 
@@ -285,6 +297,19 @@ describe('accepted-quote lines a website rule alone leaves out are kept (spec 19
       await expectKeptThroughCheckout(p['storedActive']!.id);
     });
 
+    it('a variant line: the quote’s line on variant A is kept through convert and checkout', async () => {
+      await convertQuoteRequestToCart(h, q['keptVariant']!);
+      const line = (await cartView()).find((item) => item.productId === configurable.id) as (CartLine & { variantId?: string | null }) | undefined;
+      expect(line, 'no line of the configurable product').toBeDefined();
+      expect(line!.variantId).toBe(configurable.variantA);
+      const orderId = await expectKeptThroughCheckout(configurable.id);
+      const variants = await sql<{ variant_id: string | null }>(
+        `select "variant_id" from "order_items" where "order_id" = ? and "product_id" = ?`,
+        [orderId, configurable.id],
+      );
+      expect(variants.map((r) => r.variant_id)).toEqual([configurable.variantA]);
+    });
+
     it('H2 A / US4-12 — active on the channel row, inactive in every channel language: kept', async () => {
       await convertQuoteRequestToCart(h, q['everyLanguageOff']!);
       await expectKeptThroughCheckout(p['everyLanguageOff']!.id);
@@ -332,6 +357,15 @@ describe('accepted-quote lines a website rule alone leaves out are kept (spec 19
     it('deleted', async () => {
       await expectNotKept(q['deleted']!, p['deleted']!.id);
     });
+
+    it('a non-member of a channel no rule governs (FR-058)', async () => {
+      await fx.detach();
+      try {
+        await expectNotKept(q['ungovernedNonMember']!, p['ungovernedNonMember']!.id);
+      } finally {
+        await fx.reattach();
+      }
+    });
   });
 
   describe('the quote origin is verified at placement (issue #167)', () => {
@@ -342,10 +376,19 @@ describe('accepted-quote lines a website rule alone leaves out are kept (spec 19
         .organization_id;
       await sql(`update "quote_requests" set "organization_id" = ? where "id" = ?`, [other, q['notVouchedOrg']]);
       try {
-        const line = lineOf(await cartView(), p['notVouchedOrg']!.id)!;
+        expect(lineOf(await cartView(), p['notVouchedOrg']!.id)).toBeDefined();
+        // Today's answer, unchanged by this spec: the basket is priced at a quote that no longer
+        // binds for this organisation, which issue #167 refuses before the basket's products are
+        // judged (`410 QUOTE_VALIDITY_ENDED`, `withdrawn` — the same token as a quote that is gone
+        // or no longer in force, so nothing about the other organisation's quote is told). The
+        // line is never placed.
+        const before = (await sql<{ n: number }>(`select count(*)::int as n from "orders" where "organization_id" = ?`, [TEST_ORGANIZATION_ID]))[0]!.n;
         const placed = await checkout();
-        expect(placed.status, placed.raw).toBe(404);
-        expect(placed.body.error.details.cartItemIds).toEqual([line.id]);
+        expect(placed.status, placed.raw).toBe(410);
+        expect(placed.body.error.code).toBe(ERROR_CODES.QUOTE_VALIDITY_ENDED);
+        expect(placed.body.error.details.code).toBe('withdrawn');
+        const after = (await sql<{ n: number }>(`select count(*)::int as n from "orders" where "organization_id" = ?`, [TEST_ORGANIZATION_ID]))[0]!.n;
+        expect(after).toBe(before);
       } finally {
         await sql(`update "quote_requests" set "organization_id" = ? where "id" = ?`, [own, q['notVouchedOrg']]);
       }
