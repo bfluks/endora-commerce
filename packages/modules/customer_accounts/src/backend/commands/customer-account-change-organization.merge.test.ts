@@ -45,31 +45,45 @@ function world(options: { mergeState?: RecordMergeRecord['state'] } = {}) {
   } as unknown as CustomerAccount;
   let flushed = 0;
   let locked = 0;
+  const organizationReads: Array<[string, 'for_share' | 'none']> = [];
   const em = {
     findOne: async () => account,
     flush: async () => {
       flushed += 1;
     },
-    // The only administrator of the loser: the account itself.
-    execute: async () => {
+    // Issue #2211 — the one account lock of a move; the only administrator
+    // of the loser is the account itself. The mode merge takes none.
+    execute: async (_sql: string, params: string[]) => {
       locked += 1;
-      return [{ id: ACCOUNT }];
+      return [{ id: ACCOUNT, organization_id: params[1] ?? account.organizationId, organization_role_id: params[2] ?? account.organizationRoleId, deleted_at: null, blocked_at: null }];
     },
+    refresh: async (row: unknown) => row,
   };
   const roles: Record<string, Record<string, 'administrator' | 'member'>> = {
     [LOSER]: { [LOSER_ADMIN]: 'administrator' },
     [SURVIVOR]: { [SURVIVOR_ADMIN]: 'administrator', [SURVIVOR_MEMBER]: 'member' },
   };
   const deps: ChangeOrganizationCommandDeps = {
-    roles: {
+    // Issue #1966 — `organizations`' facts, on the Command's own em; each
+    // Organization read is recorded with its lock.
+    organizationFacts: () => ({
       findRole: async (organizationId, roleId) => {
         const kind = roles[organizationId]?.[roleId];
         return kind ? ({ id: roleId, kind, name: kind } as never) : null;
       },
       predefinedRoleId: async (organizationId, kind) =>
         Object.entries(roles[organizationId] ?? {}).find(([, k]) => k === kind)?.[0] ?? 'missing',
-    },
-    organizations: () => ({ findById: async (id: string) => organization(id) }),
+      organization: async (id: string, lock) => {
+        organizationReads.push([id, lock]);
+        return organization(id);
+      },
+      isPersonalLocked: async () => {
+        throw new Error('test: the move reads the source through organization(), not the depletion guard’s read');
+      },
+      isOwnPersonalOrganization: async () => false,
+    }),
+    // Issue #1407 — company Organizations only here, so the rule never refuses.
+    personalMembership: () => ({ assertMembershipAllowedWithin: async () => undefined }),
     recordMerge: () => ({
       getWithin: async () =>
         ({
@@ -88,7 +102,7 @@ function world(options: { mergeState?: RecordMergeRecord['state'] } = {}) {
     toRecord: async (row) => ({ id: row.id, organizationId: row.organizationId }) as unknown as CustomerAccountRecord,
   };
   const ctx = { em, actor: { kind: 'system', actorAdminUserId: null, impersonatedCustomerAccountId: null } } as unknown as CommandContext;
-  return { account, deps, ctx, flushed: () => flushed, locked: () => locked };
+  return { account, deps, ctx, flushed: () => flushed, locked: () => locked, organizationReads };
 }
 
 const mergeInput = (overrides: Partial<MembershipChangeInput> = {}): MembershipChangeInput => ({
@@ -117,6 +131,11 @@ describe('customer_account.organization.change — the mode merge', () => {
     const outcome = await inMerge(() => command.run(w.ctx));
     expect(w.account).toMatchObject({ organizationId: SURVIVOR, organizationRoleId: SURVIVOR_ADMIN });
     expect(w.locked()).toBe(0);
+    // Issue #1966 — a merge reads the survivor and the archived loser unlocked.
+    expect(w.organizationReads).toEqual([
+      [SURVIVOR, 'none'],
+      [LOSER, 'none'],
+    ]);
     expect(outcome.after).toMatchObject({ mode: 'merge', source: 'record_merge', mergeId: MERGE });
     expect(JSON.stringify(outcome.after)).not.toContain(SURVIVOR);
     const event = command.event?.(outcome.result);
@@ -133,6 +152,11 @@ describe('customer_account.organization.change — the mode merge', () => {
       code: 'ORG_OWNER_DEPLETION',
     });
     expect(w.flushed()).toBe(0);
+    // Issue #1966 — a move holds its source for share before it locks the holders.
+    expect(w.organizationReads).toEqual([
+      [SURVIVOR, 'none'],
+      [LOSER, 'for_share'],
+    ]);
   });
 
   it('refuses the mode merge outside its merge’s scope', async () => {

@@ -98,10 +98,13 @@ function sources(dir: string): string[] {
   });
 }
 
-/** Every `export const …_ACTION = '…'`: the constant's name and the action it names. */
+/**
+ * Every `const …_ACTION = '…'`, exported or module-local (`scoped-values-import.ts` names its
+ * action with a local constant): the constant's name and the action it names.
+ */
 function actionConstants(files: readonly string[]): Map<string, string> {
   const out = new Map<string, string>();
-  const re = /export\s+const\s+([A-Z][A-Z0-9_]*_ACTION)\s*=\s*'([a-z_.]+)'/g;
+  const re = /(?:export\s+)?const\s+([A-Z][A-Z0-9_]*_ACTION)\s*=\s*'([a-z_.]+)'/g;
   for (const file of files) {
     for (const match of readFileSync(file, 'utf8').matchAll(re)) out.set(match[1]!, match[2]!);
   }
@@ -125,7 +128,7 @@ function literalActions(): Map<string, string[]> {
         if (action) add(action, file);
       }
     }
-    const code = text.replace(/^import[^;]*;/gms, '').replace(/export\s+const\s+[A-Z][A-Z0-9_]*_ACTION\s*=/g, '');
+    const code = text.replace(/^import[^;]*;/gms, '').replace(/(?:export\s+)?const\s+[A-Z][A-Z0-9_]*_ACTION\s*=/g, '');
     for (const [name, action] of constants) {
       if (new RegExp(`\\b${name}\\b`).test(code)) add(action, file);
     }

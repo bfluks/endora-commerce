@@ -12,6 +12,7 @@ import type { FastifyInstance } from 'fastify';
 import {
   guardSeamReplacementFor,
   isGuardSeamRegistration,
+  type GuardSeamRegistration,
   type HookableActionRef,
   type MergeHostImplementation,
   type MergeParticipant,
@@ -26,12 +27,16 @@ import type { CommandHookRegistry } from '../commands/hooks/registry.js';
 import type { CommandHookEntry } from '../commands/hooks/types.js';
 import type { RecordMergeRegistry } from './merge/registry.js';
 import type { CommandMiddlewareRegistry } from '../commands/middleware/registry.js';
-import type { AnyPolicyPointRef, PolicyPointRef } from '@endora-commerce/contracts';
+import type { ErasureGrant, ErasureGrantRegistry } from '../commands/erasure-grant.js';
+import type { BuyerSelfServiceGrant, BuyerSelfServiceGrantRegistry } from '../commands/buyer-self-service-grant.js';
+import type { BuyerSelfServiceCallGrantRegistry } from '../commands/buyer-self-service-call-grant.js';
+import type { AnyPolicyPointRef, BuyerSelfServiceCallGrant, PolicyPointRef } from '@endora-commerce/contracts';
 import type { PolicyRegistry } from './policies/registry.js';
 import type { PolicyEvaluator, PolicyParticipantEntry, PolicyPointOptions } from './policies/types.js';
 import type { CommandMiddlewareEntry } from '../commands/middleware/types.js';
 import type { EntityExtensionLoaderEntry } from './entity-extensions/loaders.js';
 import type { EntityExtensionLoaderRegistry } from './entity-extensions/registry.js';
+import { slotWritePermissionsOf } from './forms/field-slot-hook.js';
 import type { FormRegistry } from './forms/registry.js';
 import type { FieldFormatRegistration, FieldSetRegistration } from './forms/types.js';
 import {
@@ -228,13 +233,6 @@ export interface DecorationRecord {
   readonly owner: string | undefined;
   /** 1-based position in the wrapping chain for this name; innermost first. */
   readonly depth: number;
-  /**
-   * Set, and only ever to `true`, when a deployment's overlay module decorated one of the four
-   * guard seams a composition root supplies (`specs/189-command-middleware/` FR-050; D-296,
-   * narrowing D-156.4). Deprecated in 0.113.0 and refused from 0.114.0. Absent on every other
-   * decoration, a root-supplied name outside the four (`redis`, `orm`, …) included.
-   */
-  readonly deprecated?: true;
 }
 
 /**
@@ -325,7 +323,10 @@ export class AmbiguousDecorationError extends Error {
  * `auditLogService` to change what the audit records — so the rule as stated
  * and the code as written disagree, and the code is the one that runs.
  *
- * **That is deliberate and it stays, except for the four guard seams.** A deployment owns its instance outright:
+ * **That is deliberate and it stays, except for the four guard seams.** The exemption covers
+ * every owner except two: an installed package ({@link PackageDecorationNotOfferedError}) and the
+ * four guard seams a composition root supplies ({@link GuardSeamDecorationError}, since 0.114.0).
+ * A deployment owns its instance outright:
  * it edits its own `apps/<deployment>/` tree, it builds the image, and it
  * answers to nobody but itself — so refusing it `commandBus` would defend the
  * audit path against the one party entitled to change it, while a deployment
@@ -341,11 +342,11 @@ export class AmbiguousDecorationError extends Error {
  *
  * **D-156.4, narrowed by D-296** (`specs/189-command-middleware/contracts/guard-seam-narrowing.md`).
  * The narrowing covers the four guard seams only — `commandBus`, `auditLogService`, `eventBus`,
- * `emFactory` (`GUARD_SEAM_REGISTRATIONS`) — because command middleware and command hooks now
- * give a deployment a declared way to do what wrapping them did. An overlay's decoration of one
- * is deprecated in 0.113.0 (it composes, is warned as `kernel.decoration.deprecated` and is marked
- * `deprecated` in the ledger) and refused from 0.114.0. Every other root-supplied name (`redis`,
- * `orm`, `requireAdmin`, …) stays decoratable by an overlay exactly as above.
+ * `emFactory` (`GUARD_SEAM_REGISTRATIONS`) — because command middleware and command hooks give a
+ * deployment a declared way to do what wrapping them did. An overlay's decoration of one is
+ * refused with {@link GuardSeamDecorationError}; it was deprecated for one release, 0.113.0, and
+ * is refused since 0.114.0. Every other root-supplied name (`redis`, `orm`, `requireAdmin`, …)
+ * stays decoratable by an overlay exactly as above.
  *
  * **An installed extension package is** (D-156.1–D-156.9). `loadPackageModuleEntries`
  * therefore sets no `overlay` flag, and that is the ruled behaviour rather than
@@ -387,6 +388,41 @@ export class ForeignDecorationError extends Error {
         `docs/docs/architecture/customisation-ladder.md.`,
     );
     this.name = 'ForeignDecorationError';
+  }
+}
+
+/**
+ * A deployment's overlay module decorated one of the four guard seams a
+ * composition root supplies — `commandBus`, `auditLogService`, `eventBus`,
+ * `emFactory` (`GUARD_SEAM_REGISTRATIONS`) — through which Principles XI and
+ * XIII are enforced (`specs/189-command-middleware/` FR-052; D-296, narrowing
+ * D-156.4; `contracts/guard-seam-narrowing.md` §4).
+ *
+ * Raised since 0.114.0, after one release of warning (0.113.0's
+ * `kernel.decoration.deprecated`), and **before anything is recorded**: no
+ * ledger entry, no parked inner resolver, so the container keeps the root's own
+ * registration. It is the overlay half of {@link ForeignDecorationError}'s
+ * exemption taken back for these four names and no others: an overlay may still
+ * wrap another overlay module's registration, a workspace module's, and every
+ * other root-supplied name (`redis`, `orm`, …).
+ *
+ * The message carries the declared replacement from `guardSeamReplacementFor`,
+ * which `@endora-commerce/contracts` holds once for this error and the CLI's
+ * `deprecated-decoration` finding alike.
+ */
+export class GuardSeamDecorationError extends Error {
+  constructor(
+    readonly registrationName: GuardSeamRegistration,
+    readonly moduleId: string,
+  ) {
+    super(
+      `[kernel] overlay module '${moduleId}' cannot decorate '${registrationName}': it is a ` +
+        `guard seam through which Principles XI and XIII are enforced, and since 0.114.0 ` +
+        `(D-296, narrowing D-156.4) no module decorates a guard seam. ` +
+        `${guardSeamReplacementFor(registrationName)}. ` +
+        `See docs/docs/architecture/customisation-ladder.md.`,
+    );
+    this.name = 'GuardSeamDecorationError';
   }
 }
 
@@ -521,12 +557,7 @@ export function createDecorationQueue(): DecorationQueue {
  */
 export interface DecorationLedger {
   /** @throws {AmbiguousDecorationError} when two modules decorate `name` unordered. */
-  record(
-    name: string,
-    moduleId: string,
-    owner: string | undefined,
-    flags?: { readonly deprecated?: boolean },
-  ): DecorationRecord;
+  record(name: string, moduleId: string, owner: string | undefined): DecorationRecord;
   /** A private name for the resolver being wrapped, unique across the container. */
   innerNameFor(name: string): string;
   readonly entries: readonly DecorationRecord[];
@@ -546,7 +577,7 @@ export function createDecorationLedger(
       return `${name}$undecorated$${counter}`;
     },
 
-    record(name, moduleId, owner, flags) {
+    record(name, moduleId, owner) {
       const prior = entries.filter((entry) => entry.name === name);
       const priorModules = [...new Set(prior.map((entry) => entry.moduleId))];
 
@@ -586,7 +617,6 @@ export function createDecorationLedger(
         moduleId,
         owner,
         depth: prior.length + 1,
-        ...(flags?.deprecated === true ? { deprecated: true as const } : {}),
       };
       entries.push(entry);
       return entry;
@@ -871,6 +901,85 @@ export interface ModuleContext {
   fieldSets(entries: readonly FieldSetRegistration[]): void;
 
   /**
+   * The erasure grant of one of this module's own declared erasures
+   * (`specs/189-command-middleware/` D-296.12, FR-064): the frozen token the
+   * kernel mints per declared erasure action. Close over it in the factory of
+   * the erasure Command and set it as `Command.erasure`; the Command Bus runs
+   * a declared erasure only with its own grant, and refuses anything else
+   * `COMMAND_ERASURE_UNBOUND`. Only a bound erasure, and the Commands it runs
+   * as children, pass a catch-all or prefix `admit` (D-296.11).
+   *
+   * The grant is delivered here and never through the container. Ask for it
+   * while registering, in any order relative to `fieldSets`: the composition
+   * judges it once every module has registered, and refuses an action that is
+   * not a declared erasure, or that another module declared
+   * (`ErasureGrantCompositionError`). An erasure is declared by a field set's
+   * `erasures` or, when no field set carries it, by the module manifest's
+   * `erasureActions` (D-296.13); the grant is the same either way.
+   *
+   * ```ts
+   * const anonymization = ctx.erasureGrant('customer_account.anonymized');
+   * // … makeAnonymizeCustomerAccountCommand({ customerAccountId, erasure: anonymization })
+   * ```
+   */
+  erasureGrant(action: string): ErasureGrant;
+
+  /**
+   * The buyer-self-service grant of one of this module's own
+   * `buyerSelfServiceActions` (`specs/189-command-middleware/` D-296.14,
+   * FR-065): the frozen token the kernel mints per action a manifest lists.
+   * Close over it in the factory of the buyer's own storefront Command and set
+   * it as `Command.buyerSelfService`; the Command Bus honours the claim only
+   * with this grant, and refuses anything else — a bare `true` included —
+   * `COMMAND_BUYER_SELF_SERVICE_UNBOUND`.
+   *
+   * The grant is delivered here and never through the container. The actions
+   * are the manifests', known before any module registers, so the ask is judged
+   * at the call: an action no manifest lists, or that another module's manifest
+   * lists, refuses the composition (`BuyerSelfServiceGrantCompositionError`).
+   *
+   * ```ts
+   * const registration = ctx.buyerSelfServiceGrant('organization.register');
+   * // … makeRegisterOrganizationCommand({ events, buyerSelfService: registration }, input)
+   * ```
+   */
+  buyerSelfServiceGrant(action: string): BuyerSelfServiceGrant;
+
+  /**
+   * The caller grant of one of the owner actions this module's manifest lists
+   * in `buyerSelfServiceCalls` (`specs/189-command-middleware/` D-296.15,
+   * FR-067): the frozen token the kernel mints per listed call, proving to the
+   * owner's port that this module may claim the action as a buyer's own write.
+   * Ask once while registering, close over it in the service that calls the
+   * port, and pass it as the port's `options.buyerSelfService`.
+   *
+   * Delivered here and never through the container. Judged at the call: an
+   * action the manifest does not list refuses the composition
+   * (`BuyerSelfServiceCallGrantCompositionError`, `unlisted`). It is not a
+   * `BuyerSelfServiceGrant`; the Command Bus never accepts it on a Command.
+   *
+   * ```ts
+   * const registration = ctx.buyerSelfServiceCallGrant('customer_account.register_standalone');
+   * // … accounts.createStandalone(input, { buyerSelfService: registration })
+   * ```
+   */
+  buyerSelfServiceCallGrant(action: string): BuyerSelfServiceCallGrant;
+
+  /**
+   * The owner's check of the caller grants for one of this module's own
+   * `buyerSelfServiceActions` (`specs/189-command-middleware/` D-296.15,
+   * FR-067). A port that offers a `buyerSelfService` option calls it on the
+   * option before it builds the Command: it returns for a caller grant this
+   * composition minted for the action, and throws
+   * `500 COMMAND_BUYER_SELF_SERVICE_CALL_UNBOUND` for anything else — a bare
+   * `true`, a copy, the owner's own grant, another action's or another
+   * composition's grant. Asking is the owner's opt-in; there is no owner-side
+   * list. An action this module does not own refuses the composition
+   * (`not-owner`). Delivered by closure, never through the container.
+   */
+  buyerSelfServiceCallCheck(action: string): (claim: unknown) => void;
+
+  /**
    * Server validators of this module's own field formats
    * (`specs/193-admin-form-extensions/` FR-033, `contracts/input-controls.md`
    * §1): the format a control in the manifest's `inputControls` declares, as
@@ -1023,6 +1132,27 @@ export interface ModuleContextOptions {
    * `fieldFormats` then refuse.
    */
   readonly formRegistry?: FormRegistry;
+  /**
+   * The composition's erasure-grant registry (`specs/189-command-middleware/`
+   * D-296.12). `composeModules` always passes one; absent in a context built by
+   * hand, where `erasureGrant` then refuses.
+   */
+  readonly erasureGrantRegistry?: ErasureGrantRegistry;
+  /**
+   * The composition's buyer-self-service grant registry
+   * (`specs/189-command-middleware/` D-296.14). `composeModules` always passes
+   * one, sealed before the first module registers; absent in a context built
+   * by hand, where `buyerSelfServiceGrant` then refuses.
+   */
+  readonly buyerSelfServiceGrantRegistry?: BuyerSelfServiceGrantRegistry;
+  /**
+   * The composition's buyer-self-service call grant registry
+   * (`specs/189-command-middleware/` D-296.15). `composeModules` always passes
+   * one, sealed before the first module registers; absent in a context built
+   * by hand, where `buyerSelfServiceCallGrant` and `buyerSelfServiceCallCheck`
+   * then refuse.
+   */
+  readonly buyerSelfServiceCallGrantRegistry?: BuyerSelfServiceCallGrantRegistry;
   /**
    * The composition's policy registry (`specs/188-policy-points/`). Absent in a
    * root that composes no policy points; `policyPoint` and
@@ -1268,7 +1398,7 @@ export function createModuleContext(options: ModuleContextOptions): ModuleContex
           // it is why the flag is never the mechanism by which an installed
           // *package* would be granted decoration. The narrowing covers the four
           // guard seams only (`GUARD_SEAM_REGISTRATIONS`): an overlay's wrap of one
-          // is deprecated in 0.113.0 (step 4 below) and refused from 0.114.0. See
+          // is refused with `GuardSeamDecorationError` (step 4 below). See
           // `ForeignDecorationError`'s doc block; it is written out there rather
           // than here because the older prose said otherwise and the next
           // reader's instinct is to "fix" this line.
@@ -1288,31 +1418,15 @@ export function createModuleContext(options: ModuleContextOptions): ModuleContex
               throw new ForeignDecorationError(name, module.id, owner);
             }
           }
-          // Step 4 of `guard-seam-narrowing.md` §1 (189 FR-050; D-296, narrowing
+          // Step 4 of `guard-seam-narrowing.md` §1 (189 FR-052; D-296, narrowing
           // D-156.4). Reached only by an overlay or by the owner itself, and the
           // owner half is what makes it "a root's guard seam" rather than "a
-          // string". 0.113.0: record, warn once per (module, name), flag the
-          // entry. 0.114.0 throws here, before anything is recorded.
-          const deprecated =
-            isDeploymentOverlay && owner === undefined && isGuardSeamRegistration(name);
-          if (deprecated) {
-            const warnedAlready = decorations.entries.some(
-              (entry) => entry.name === name && entry.moduleId === module.id,
-            );
-            if (!warnedAlready) {
-              log.warn(
-                {
-                  overlay: module.id,
-                  registration: name,
-                  replacement: guardSeamReplacementFor(name),
-                  refusedFrom: '0.114.0',
-                  ruling: 'D-296',
-                },
-                'kernel.decoration.deprecated',
-              );
-            }
+          // string". Thrown before anything is recorded, so a refused wrap
+          // leaves the container and the ledger as they were.
+          if (isDeploymentOverlay && owner === undefined && isGuardSeamRegistration(name)) {
+            throw new GuardSeamDecorationError(name, module.id);
           }
-          decorations.record(name, module.id, owner, { deprecated });
+          decorations.record(name, module.id, owner);
           const inner = container.getRegistration(name) as Resolver<T>;
           // Re-registering the previous resolver under a private name keeps the
           // inner instance resolving through the SAME container or scope, so its
@@ -1336,7 +1450,7 @@ export function createModuleContext(options: ModuleContextOptions): ModuleContex
             // resolve the name raised `AwilixResolutionError: … has a shorter
             // lifetime than its ancestor` — measured on `commandBus` behind
             // `catalog`, which is a name D-156.4 sanctioned a deployment overlay
-            // wrapping by name (deprecated by D-296 since 0.113.0) (`specs/124-instance-customisation-gap/` FR-003).
+            // wrapping by name (refused since 0.114.0, D-296) (`specs/124-instance-customisation-gap/` FR-003).
             //
             // The pair means "root-resolved constant", which is SINGLETON: two
             // resolutions give the same object, which is the whole contract of
@@ -1451,6 +1565,17 @@ export function createModuleContext(options: ModuleContextOptions): ModuleContex
             }) as CommandHookEntry,
         ),
       );
+      // Issue #2099 (D-300.91): a `fieldSlotHook`'s `writePermissions`, which
+      // the rebuild above drops, go to the form registry — judged at the seal,
+      // served to the admin as `slotPermissions`. A slot hook naming none is
+      // forwarded too, as `{}`, so the seal sees every action a key's module
+      // covers. Without a form registry no form is served, so there is nothing to tell.
+      for (const entry of entries as readonly CommandHookEntry[]) {
+        const writePermissions = slotWritePermissionsOf(entry);
+        if (writePermissions !== undefined && formRegistry) {
+          formRegistry.registerSlotWritePermissions(module.id, [entry.on.action], writePermissions);
+        }
+      }
     },
 
     merge: {
@@ -1524,6 +1649,49 @@ export function createModuleContext(options: ModuleContextOptions): ModuleContex
           ...(entry.erasures === undefined ? {} : { erasures: entry.erasures }),
         })),
       );
+    },
+
+    erasureGrant(action) {
+      if (!options.erasureGrantRegistry) {
+        throw new Error(
+          `[kernel] module '${module.id}' asked for the erasure grant of '${action}', but this composition root ` +
+            'mounts no erasure-grant registry.',
+        );
+      }
+      // The module id is stamped here, never taken from the caller.
+      return options.erasureGrantRegistry.grant(module.id, action);
+    },
+
+    buyerSelfServiceGrant(action) {
+      if (!options.buyerSelfServiceGrantRegistry) {
+        throw new Error(
+          `[kernel] module '${module.id}' asked for the buyer-self-service grant of '${action}', but this composition ` +
+            'root mounts no buyer-self-service grant registry.',
+        );
+      }
+      // The module id is stamped here, never taken from the caller.
+      return options.buyerSelfServiceGrantRegistry.grant(module.id, action);
+    },
+
+    buyerSelfServiceCallGrant(action) {
+      if (!options.buyerSelfServiceCallGrantRegistry) {
+        throw new Error(
+          `[kernel] module '${module.id}' asked for the buyer-self-service call grant of '${action}', but this composition ` +
+            'root mounts no buyer-self-service call grant registry.',
+        );
+      }
+      // The module id is stamped here, never taken from the caller.
+      return options.buyerSelfServiceCallGrantRegistry.grant(module.id, action);
+    },
+
+    buyerSelfServiceCallCheck(action) {
+      if (!options.buyerSelfServiceCallGrantRegistry) {
+        throw new Error(
+          `[kernel] module '${module.id}' asked for the buyer-self-service call check of '${action}', but this composition ` +
+            'root mounts no buyer-self-service call grant registry.',
+        );
+      }
+      return options.buyerSelfServiceCallGrantRegistry.check(module.id, action);
     },
 
     fieldFormats(entries) {

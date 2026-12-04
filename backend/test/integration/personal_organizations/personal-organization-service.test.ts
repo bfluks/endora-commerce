@@ -140,11 +140,116 @@ describe('PersonalOrganizationService', () => {
     expect(account.organizationId).toBe(company.id);
   });
 
-  it('rejects attaching a second member to a personal org (single-member invariant)', async () => {
-    const a1 = await makePersonalAccount();
-    await expect(svc.assertMembershipAllowed(a1.organizationId, em)).rejects.toThrow(
-      /single-member/,
-    );
+  /**
+   * Issue #1407 — a personal organization belongs to the person it was made
+   * for (owner decision): any other customer is refused `422
+   * ORGANIZATION_PERSONAL` (token `assign_member`), even once that person is
+   * gone. It was `409 VERSION_CONFLICT`, a stale-write code, and nothing
+   * called it.
+   */
+  const refusalOf = (org: Organization) => ({
+    statusCode: 422,
+    code: 'ORGANIZATION_PERSONAL',
+    details: { code: 'assign_member', organizationId: org.id, organizationName: org.name },
+  });
+
+  it('refuses another customer moving into a personal org (#1407)', async () => {
+    const owner = await makePersonalAccount();
+    const stranger = await makePersonalAccount();
+    const org = await em.findOneOrFail(Organization, { id: owner.organizationId });
+    await expect(svc.assertMembershipAllowed(org.id, stranger.id, em)).rejects.toMatchObject(refusalOf(org));
+  });
+
+  it('allows the owner into their own personal org (#1407)', async () => {
+    // The owner is matched by `personalAccountId`, so their own active
+    // membership is never counted against them.
+    const owner = await makePersonalAccount();
+    await expect(svc.assertMembershipAllowed(owner.organizationId, owner.id, em)).resolves.toBeUndefined();
+  });
+
+  it('refuses another customer even after the owner is deleted (#1407)', async () => {
+    const owner = await makePersonalAccount();
+    const stranger = await makePersonalAccount();
+    owner.deletedAt = new Date();
+    await em.flush();
+    const org = await em.findOneOrFail(Organization, { id: owner.organizationId });
+    await expect(svc.assertMembershipAllowed(org.id, stranger.id, em)).rejects.toMatchObject(refusalOf(org));
+  });
+
+  describe('a legacy personal org with no recorded owner (#1407)', () => {
+    const legacyOrg = async (): Promise<Organization> => {
+      const org = em.create(Organization, {
+        name: 'Legacy Person',
+        status: 'active',
+        vatStatus: 'vat_exempt',
+        isPersonal: true,
+        personalAccountId: null,
+        registeredAddress: { street: '-', city: '-', postalCode: '-', country: 'PL' },
+      });
+      await em.persist(org).flush();
+      return org;
+    };
+    const memberOf = async (org: Organization): Promise<CustomerAccount> => {
+      const account = em.create(CustomerAccount, {
+        organizationId: org.id,
+        email: `legacy-${randomUUID().slice(0, 8)}@ex.test`,
+        passwordHash: 'x'.repeat(60),
+        firstName: 'Legacy',
+        lastName: 'Person',
+      });
+      await em.persist(account).flush();
+      return account;
+    };
+
+    it('refuses a stranger while another customer is an active member', async () => {
+      const org = await legacyOrg();
+      await memberOf(org);
+      const stranger = await makePersonalAccount();
+      await expect(svc.assertMembershipAllowed(org.id, stranger.id, em)).rejects.toMatchObject(refusalOf(org));
+    });
+
+    it('allows the account that is its only active member', async () => {
+      const org = await legacyOrg();
+      const member = await memberOf(org);
+      await expect(svc.assertMembershipAllowed(org.id, member.id, em)).resolves.toBeUndefined();
+    });
+
+    /**
+     * Review of PR #2186 — being let in is not being the owner: with no
+     * recorded owner, nobody is, so nobody gets the owner's Administrator
+     * default.
+     */
+    it('is nobody’s own, not even its only active member’s', async () => {
+      const org = await legacyOrg();
+      const member = await memberOf(org);
+      await expect(svc.isOwnPersonalOrganization(org.id, member.id, em)).resolves.toBe(false);
+    });
+  });
+
+  /**
+   * Review of PR #2186 — `isOwnPersonalOrganization` answers whether the
+   * account is the one the personal organisation records (`personalAccountId`),
+   * which is what `customer_account.organization.change` grants the
+   * Administrator default to.
+   */
+  describe('isOwnPersonalOrganization', () => {
+    it('is true for the recorded owner', async () => {
+      const owner = await makePersonalAccount();
+      await expect(svc.isOwnPersonalOrganization(owner.organizationId, owner.id, em)).resolves.toBe(true);
+    });
+
+    it('is false for another customer, member or not', async () => {
+      const owner = await makePersonalAccount();
+      const stranger = await makePersonalAccount();
+      await expect(svc.isOwnPersonalOrganization(owner.organizationId, stranger.id, em)).resolves.toBe(false);
+    });
+
+    it('is false for a company and for an id that is not a uuid', async () => {
+      const company = await seedAdHocOrganization(em, 'Ownership company');
+      const stranger = await makePersonalAccount();
+      await expect(svc.isOwnPersonalOrganization(company.id, stranger.id, em)).resolves.toBe(false);
+      await expect(svc.isOwnPersonalOrganization('not-a-uuid', stranger.id, em)).resolves.toBe(false);
+    });
   });
 
   it('allows membership on a company org', async () => {
@@ -157,6 +262,7 @@ describe('PersonalOrganizationService', () => {
       registeredAddress: { street: '-', city: '-', postalCode: '-', country: 'PL' },
     });
     await em.persist(company).flush();
-    await expect(svc.assertMembershipAllowed(company.id, em)).resolves.toBeUndefined();
+    const stranger = await makePersonalAccount();
+    await expect(svc.assertMembershipAllowed(company.id, stranger.id, em)).resolves.toBeUndefined();
   });
 });

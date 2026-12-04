@@ -629,8 +629,8 @@ the whole phrase: each line continues it rather than starting it again.
 ### Carousels: controls, grid and filter
 
 The options below are on the Carousel; the arrow placement, style,
-alignment and the loop apply to the product slider and the latest posts
-carousel as well.
+alignment, the loop and the transition apply to the product slider and the
+latest posts carousel as well.
 
 | Option | Where | What it does |
 | --- | --- | --- |
@@ -641,8 +641,11 @@ carousel as well.
 | **Controls alignment** | Responsive tab | Where the arrows and dots below the slides sit, per breakpoint: **Center** (default), **At the start**, **At the end**, **Spread out**, or **Arrows at both ends** with the dots centred between them. Only the position changes: the keyboard order stays previous, dots, next. |
 | **Align the controls to** | General tab | **The content edge** (default) or **The first slide**: the arrows and dots below the slides line up with the first slide instead of the content. With **Bleed past the content edge**, the controls then end where the first slide ends rather than at the content's edge. Arrows in the header or over the slides do not move. |
 | **Loop at the ends** | General tab | **Yes** (default, as before): the previous arrow on the first slide goes to the last one, and the next arrow on the last slide back to the first. **No**: the carousel stops at its ends, and the arrow that cannot go further is disabled — a screen reader announces it as unavailable and the Tab key skips it; if it had the keyboard focus, the focus moves to the other arrow. Autoplay then stops on the last slide. |
+| **Transition duration (ms)** | General tab | How long a change of slide takes, 200–2000 ms. Left empty (default), the browser's own smooth scroll is used for the slide effect (about 300 ms) and 400 ms for the fade, as before. With a duration, the slide effect moves at that speed whatever the browser; a click on an arrow or a dot during the movement continues from where the slides are, and a swipe, a wheel or a touch on the slides stops it and leaves the slides to the visitor. With **Loop at the ends**, going from the last slide to the first one (or back) is an instant jump rather than a sweep across every slide. With **Autoplay**, the interval is at least the duration plus one second. For a visitor who prefers reduced motion the slides still change instantly, as before. |
+| **Transition easing** | General tab | The speed curve of the transition: **Ease** (default) starts quickly and settles gently, **Ease in and out** starts and ends gently, **Linear** moves at a constant speed. It applies to the fade, and to the slide effect once a **Transition duration** is set. |
 | **Disabled arrow look (no loop)** | Controls (General tab) | How an arrow disabled at an end looks: **Dimmed** (default), **Light outline (dark backgrounds)** — a transparent arrow with a faint white outline — or **Color**, an outline in the **Disabled arrow color** (a brand colour or a hex value). |
 | **Layout** | General tab | **Carousel** (default) or **Grid**. A grid shows every item in **Columns** per breakpoint (1–6, set on the Responsive tab), with no arrows, dots or autoplay. Every item kind works in both. |
+| **Align captions** | Responsive tab | Per breakpoint, off by default. On, every **Carousel image** caption keeps room for two of its lines and starts at the top of it, so the captions of one row begin on the same line whether they take one line or two. A longer caption shows two lines ending in "…"; a screen reader still reads all of it. Turn it on only where your captions fit in two lines — for example from desktop up, leaving phones unshortened. Works in both layouts and every caption placement; the read-more label keeps its corner. |
 | **Filter** | General tab | **Show a filter bar**, the **“All” label** (left empty, the page language's word is shown) and the **tags to filter by**, each with the label visitors see. **Bar style**: **Pills** (default) or **Underlined tabs**, a line under the bar with the chosen tag underlined. **Bar alignment**: **Left** (default), **Center** or **Right**. **Buttons that do not fit**: **Wrap onto more lines** (default) or **Scroll in one line**. |
 
 To filter, give each item its **Tags** (comma-separated, for example
@@ -1297,21 +1300,75 @@ behaves alike wherever it appears:
   settings every block shares (name, **Hide on**, spacing, border, background,
   corners, shadow, typography), which are translated once for all blocks.
 
+### Custom CSS {#custom-css}
+
+Every block has a **Custom CSS** field on its **Advanced** tab, for a look its
+options do not offer. What you write applies to that block only: declarations
+style the block itself, and you may nest rules (`& .class { … }`, `h2 { … }`)
+and `@media`, `@supports` or `@container` conditions. Nothing outside the block
+is affected, and the canvas shows the result as you type.
+
+The text names nothing that belongs to the block, so copying it into another
+block — on any page — gives the same look there. Duplicating a block copies it
+too.
+
+For example, to keep a hero's title on the first screen of a short laptop
+window, cap the height of the image above the text:
+
+```css
+@media (min-width: 768px) {
+  --cmsc-hero-media-max-h: max(200px, 96svh - 21rem);
+}
+```
+
+The image keeps its full width and is cropped around its focal point once it
+reaches the cap; on a taller window it keeps its own height.
+
+Saving refuses CSS that does not parse, CSS that would load something or paint
+another element (`url()`, `image()`, `image-set()`, `element()`, `@import`,
+`@font-face`), `position: fixed`, `@keyframes`, `@layer` and other rules that
+reach the whole page, and the characters `<` and `\`; the message names what was
+refused and where. Up to 4,000 characters.
+
+Anyone who may edit the content may write custom CSS, so treat it like the
+content itself: it can make its own block unreadable, and an absolutely
+positioned element can still be placed over the blocks around it. Review custom
+CSS as you review the rest of a page before you publish it.
+
+Class names inside blocks (`.cmsc-pb-…`) may change between releases. The
+custom properties in [Per-block custom CSS](./extending-page-builder.md#per-block-custom-css)
+are kept stable, so prefer them.
+
+### Social links in circles and the read-more colour {#social-circles-and-read-more-colour}
+
+- **Social links** have an **Icons in circles** layout: each icon sits in a
+  filled circle 2.2 times its size (48 px for the default 22 px icon), in the
+  **Circle color** you choose. Pointing at a link, or reaching it with the
+  keyboard, turns the circle to the brand's primary colour and the icon white
+  (the brand's text colour on primary).
+- **Carousel image**: the read-more label in the image's corner takes a
+  **Read-more label color** of its own, as the hero's eyebrow does; left empty,
+  it keeps the caption's colour.
+
 ### Motion
 
 Motion is opt-in and restrained:
 
 - **Entrance reveal** of a Section (none or fade-up), and a block-level
-  reveal on the hero and the statement (none, fade-up, or words appearing one
-  by one); each can be limited to desktop.
+  reveal on the hero and the statement (none, fade-up, words appearing one
+  by one, or **Words rise**, where each word also moves up into place); each
+  can be limited to desktop. On the hero, **Reveal applies to** chooses the
+  statement, the body or both; each of them animates on its own when it comes
+  into view, its words counted from its first.
 - **Hover zoom** on carousel images, carousel split slides and link tiles.
 - Carousel autoplay is off unless switched on, pauses on hover and focus, and
   has a pause button.
 
 Nothing moves for a visitor who prefers reduced motion, and every text is in
-the server-rendered HTML and visible before any script runs: the hidden
-starting state is applied by a script only after the page has loaded, and
-content already on screen is left as it is. The one exception the page cannot
+the server-rendered HTML and is never left hidden: content on screen when the
+page opens animates in from the first paint, with no script and without first
+showing and then hiding it, and content further down animates when it is
+scrolled to. Nothing animates in the editor. The one exception the page cannot
 control is an animated SVG chosen as the dark scheme's decorative backdrop: it
 stops under reduced motion only if the SVG itself says so (see
 [The decorative backdrop](./brand.md#the-decorative-backdrop)).

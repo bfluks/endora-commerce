@@ -34,7 +34,9 @@ import type { ModerationActor } from './customer-moderation-service.js';
  * `membershipPort`'s one audited Command, `customer_account.organization.change`
  * with `source: 'operator'`, which also refuses moving a company's last
  * administrator (`409 ORG_OWNER_DEPLETION`, research R-5) — for *assign* too,
- * which never checked it. The authority checks and the role rule stay here,
+ * which never checked it — and refuses assigning anyone to another customer's
+ * personal Organization (issue #1407, `422 ORGANIZATION_PERSONAL`). The
+ * authority checks and the role rule stay here,
  * because they are this module's policy.
  */
 export class CustomerOrgAssignmentService {
@@ -73,10 +75,14 @@ export class CustomerOrgAssignmentService {
       throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Organization not found.');
     }
 
+    // Issue #2147 — into a personal Organization no role is named, and this
+    // route grants none: the membership Command gives its recorded owner the
+    // role provisioning gave (Administrator), and anyone else its Member.
+    const organizationRoleId = org.isPersonal ? undefined : await this.roleInTarget(customer, organizationId);
     const moved = await this.membership.changeOrganization({
       customerAccountId: customer.id,
       organizationId,
-      organizationRoleId: await this.roleInTarget(customer, organizationId),
+      ...(organizationRoleId === undefined ? {} : { organizationRoleId }),
       source: MEMBERSHIP_CHANGE_SOURCES.operator,
     });
     return moved.customerAccount;

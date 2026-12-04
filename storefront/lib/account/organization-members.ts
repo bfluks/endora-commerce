@@ -30,6 +30,10 @@ const ERROR_KEYS = {
   NOT_FOUND: 'account.members.error.NOT_FOUND',
   FORBIDDEN: 'account.members.adminRequired',
   VALIDATION_FAILED: 'account.members.error.VALIDATION_FAILED',
+  // Issue #1407 — a personal (individual) account's invitation (token `invite`).
+  ORGANIZATION_PERSONAL: 'account.members.error.ORGANIZATION_PERSONAL',
+  // Issue #2211 — a role change or removal another change to the member overtook.
+  VERSION_CONFLICT: 'account.members.error.VERSION_CONFLICT',
   INVITE_FAILED: 'account.members.inviteFailed',
   ROLE_FAILED: 'account.members.roleFailed',
   REMOVE_FAILED: 'account.members.removeFailed',

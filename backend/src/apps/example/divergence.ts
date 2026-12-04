@@ -160,8 +160,9 @@ export const divergence: DeploymentDivergenceDeclaration = {
       'transaction, so a registration that rolls back leaves none, and delivery restores the new ' +
       "Organization's context and the registration's request id. It acts only on a marked name.",
     // `form_extension_fixture` — `specs/193-admin-form-extensions/` WP-G (T075):
-    // a slot, four overrides and the replacement pattern on the organization
-    // forms. It ships off; each entry says what it changes while switched on.
+    // a slot, overrides and the replacement pattern on the organization forms,
+    // and one rule on the product field set (T072). It ships off; each entry
+    // says what it changes while switched on.
     'command-hook:form_extension_fixture:organization.create#organization-profile-organization-create':
       'Core creates an Organization in one audited Command. When the create hands this fixture a slice ' +
       'of its own — the ERP customer number its slot field adds after the tax ID — it validates the ' +
@@ -199,6 +200,12 @@ export const divergence: DeploymentDivergenceDeclaration = {
       'Core shows the fulfilment strategy on the Organization page. This deployment hides it there, ' +
       'presentation only, because its dispatch policy takes the field’s place and projects onto it ' +
       '(the field replacement pattern); the API still writes the field.',
+    // `specs/193-admin-form-extensions/` T072 — the product half of the 4-path parity.
+    'form-override:form_extension_fixture:product.name':
+      'Core accepts a product name of up to 255 characters, at Global and in every channel and ' +
+      'language. The ERP this deployment exports to holds 120, so every write of a product name — ' +
+      'the product editor, the admin API, the integration port, the products import, a duplicate and ' +
+      'a copy to other channels — is refused above 120, at every scope, rather than cut on export.',
     // `ledger_vendor_fixture` — D-256's wave-4 prologue. Twelve entries, and the
     // count is the point rather than an accident: a ledger vendor is the widest
     // consumer surface `invoice_ledger` and `invoices` publish, and after wave 4
@@ -326,9 +333,12 @@ export const divergence: DeploymentDivergenceDeclaration = {
     'column-extension:overlay_notes_fixture:organizations':
       'Core keeps an Organization’s columns its own. This fixture adds one nullable column to ' +
       '`organizations`, for when the organization’s last note was written, through the generated ' +
-      'schema-extension step an installed package would use: ledgered under the fixture’s id, ' +
-      'never exposed on an admin read, and kept as orphaned with its values when the fixture is ' +
-      'hard-uninstalled. No core column is changed, and nothing core runs reads it.',
+      'schema-extension step an installed package would use: ledgered under the fixture’s id, and ' +
+      'kept as orphaned with its values when the fixture is hard-uninstalled. On the organizations ' +
+      'admin reads it is served under `extensions.overlay_notes_fixture` only to an administrator who ' +
+      'asks for it with `?extensions=overlay_notes_fixture` and holds `overlay_notes_fixture:read`; for ' +
+      'anyone else the key is absent and the column is not read. No core column is changed, and ' +
+      'nothing core runs reads it on its own.',
     // `example_erp_keys` — 190 US8 (#1856), the reference overlay module. Its
     // side table on `organizations` is its own surface (`notRecorded`, with its
     // extension-attribute loader); what reaches into core is the three below.
@@ -360,13 +370,23 @@ export const divergence: DeploymentDivergenceDeclaration = {
       'interceptor stamps its response so that the reference deployment demonstrates the ' +
       'rung-2 seam end to end. It runs after the handler and adds a field; it vetoes nothing ' +
       'and writes nothing, which is what a `post` interceptor may do.',
-    // `command_middleware_fixture` — 189 P1. Two entries, one per declared
+    // `command_middleware_fixture` — 189 P1. One entry per declared
     // middleware, because a middleware is keyed by its id.
     'command-middleware:command_middleware_fixture:hold-marked':
       'Core admits every Command. This fixture refuses an Organization write — a child write ' +
       'inside a bigger one included — only for a request whose id carries its hold marker, with ' +
       'its own translated code and before anything is written. It is the reference admission ' +
       'rule the command-middleware contract tests compose, and it changes nothing for any other request.',
+    'command-middleware:command_middleware_fixture:refuse-all-marked':
+      'Core admits every Command. For a request whose id carries this fixture’s refuse-all marker, it ' +
+      'refuses every Command — the catch-all rule a maintenance switch would be — so the tests can show ' +
+      'that a declared erasure, and every Command under one, still passes such a rule (D-296.11). It ' +
+      'changes nothing for any other request.',
+    'command-middleware:command_middleware_fixture:erasure-hold-marked':
+      'Core admits every Command. For a request whose id carries this fixture’s erasure-hold marker, it ' +
+      'refuses the two declared erasures, which it names exactly — the shape a legal hold takes — so the ' +
+      'tests can show that only an exact listing refuses an erasure (D-296.11). It changes nothing for any ' +
+      'other request.',
     'command-middleware:command_middleware_fixture:record-marked':
       'After a marked request’s Organization write has committed or rolled back, this fixture keeps ' +
       'the run’s names-only summary and the tenant context it was observed in, which the ' +

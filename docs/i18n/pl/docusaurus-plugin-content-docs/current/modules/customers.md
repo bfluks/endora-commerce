@@ -64,7 +64,9 @@ zamiast być wyłączane jako przypadek szczególny.
   członka z rolą Administrator organizacji firmowej (`409 ORG_OWNER_DEPLETION`);
   zablokowani administratorzy się nie liczą. Nie dotyczy
   organizacji osobistej, której jedyny członek ma rolę Administrator: zablokowanie lub usunięcie
-  takiego klienta jest dozwolone.
+  takiego klienta jest dozwolone. Jeśli w czasie, gdy akcja czeka na swoją kolej, organizacja lub
+  rola tego klienta zostanie zmieniona w inny sposób, akcja jest odrzucana z `409
+  VERSION_CONFLICT`: odśwież dane klienta i spróbuj ponownie.
 - Logowanie jako klient; audytowane jako `impersonation.start` / `impersonation.end`. Odpowiedź
   podaje `organizationRole` klienta, a logowanie jako klient działa dokładnie z jego uprawnieniami
   w organizacji. Na ekranie klienta *Zaloguj jako klient* najpierw pyta o opcjonalny powód (na
@@ -253,7 +255,7 @@ Trasy administracyjne są chronione przez `customers:read` (odczyt), `customers:
 | `DELETE /api/v1/admin/customers/:id` · `POST .../restore` | administrator | Usunięcie miękkie / przywrócenie |
 | `POST /api/v1/admin/customers/:id/impersonate` | administrator | Rozpoczęcie logowania jako klient |
 | `POST /api/v1/admin/customers/:id/password-reset` | administrator | E-mail z linkiem do ustawienia hasła |
-| `POST/DELETE /api/v1/admin/customers/:id/organization` | administrator | Przypisanie do organizacji / odłączenie |
+| `POST/DELETE /api/v1/admin/customers/:id/organization` | administrator | Przypisanie do organizacji / odłączenie. Przypisanie klienta do organizacji osobistej innego klienta zwraca `422 ORGANIZATION_PERSONAL` (token `assign_member`) i niczego nie zapisuje; właściciela można przypisać z powrotem do jego własnej |
 | `PUT /api/v1/admin/customers/:id/customer-group` | administrator | Ustawienie / usunięcie grupy klientów |
 | `PATCH /api/v1/admin/customers/:id/custom-fields` | administrator | Scalenie wartości pól niestandardowych klienta (`customers:manage`); odrzucona wartość daje `422 CUSTOM_FIELD_VALUE_INVALID` i nic nie zapisuje. Klucz treści `extensions` niesie wartości pól dodawanych przez moduły na stronie klienta, według identyfikatora modułu, przekazywane do `customer.custom_fields.update`; klucz, którego nie przejmuje żaden obecny moduł, daje `422 COMMAND_EXTENSION_UNCLAIMED`. Gdy żadne pole klienta nie ma klucza `extensions`, wartość, która nie jest takim obiektem, daje `422 VALIDATION_FAILED`. Gdy pole klienta ma klucz `extensions` (utworzone przed zarezerwowaniem klucza), klucz oznacza to pole, a wysłane pod nim wartości modułów dają `422 CUSTOM_FIELD_EXTENSIONS_KEY_TAKEN`. Przy żadnej odmowie nic nie jest zapisywane |
 | `GET /api/v1/admin/customers/:id/addresses` | administrator | Tylko do odczytu: `{ organization, personal }` — książka organizacji oraz wiersze osobistej książki, których zadanie nie przeniosło, każdy z `mergeRefusal` |

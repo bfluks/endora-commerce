@@ -687,15 +687,31 @@ the other. The images, the files and their fields are as before, and adding,
 removing and reordering still apply at once. Neither can be made read-only. A
 hidden one is not shown, and neither is the `product.editor.field.after` zone
 that renders before it, with the same props as before. When both are hidden the
-tab is not shown, and a link to it opens **Details**. The **Attributes** tab
-shows its fields as before and accepts no override yet.
+tab is not shown, and a link to it opens **Details**.
+
+The **Attributes** tab renders through the form as well: its attributes are one
+field of the form, `attributeValues.*`, and each attribute is a member of it,
+`attributeValues.<code>`. An override of the whole field adds a heading and a
+line under it above the attributes; with none, the tab is as before. An override
+of one attribute, written for its code, applies at Global, at a channel and at a
+channel and language alike: a new label, a help text, and a position before or
+after another attribute. Without a position the attributes keep the order of the
+attribute set. An attribute cannot be hidden or made read-only by the form: its
+definition decides whether it is required. Each attribute keeps its
+`product.editor.field.after` zone, with the same props. An override of an
+attribute this product's attribute set does not have changes nothing on this
+product. When the attribute no longer exists, the tab's notice names its code;
+when an attribute was placed next to one that no longer exists, it stays in its
+place and the notice says why. The editor asks whether such an attribute exists
+once while it is open, with `GET /api/v1/admin/catalog/attributes/:code`.
 
 A position moves a field within its own tab only. A field placed on another tab
 — **Name** on **Media & files**, or **Gallery** in **Content** — stays in its
-own section, in its own place. Another module's field placed on **Media &
-files** or **Attributes**, or placed next to a field moved there, is shown on
-**Details**, after the last field. Each tab shows one notice that names every
-field it kept and the section the layout put it in.
+own section, in its own place. The attributes as a whole stay on **Attributes**
+wherever a position puts them. Another module's field placed on **Media &
+files** or **Attributes** — next to one attribute included — or placed next to a
+field moved there, is shown on **Details**, after the last field. Each tab shows
+one notice that names every field it kept and the section the layout put it in.
 
 **Name**, **URL key** and **Description** also accept a tightened rule — a
 shorter maximum length, a pattern, a format — and a permission an operator
@@ -715,11 +731,40 @@ save, an import, a bulk edit, duplicating a product, and the status of a sales
 channel or of a channel and language (`PATCH …/products/:id/scopes`, and the
 bulk edit of a channel status, which writes through it). A write that breaks the
 rule is refused with `422 FIELD_RULE_VIOLATION` and nothing of it is saved; a
-write without the permission is refused with `403 FIELD_WRITE_FORBIDDEN`. A
+write without the permission is refused with `403 FIELD_WRITE_FORBIDDEN`. The
+bulk edit of a channel status is not one write: a refusal there is per product
+and covers that product's status write alone. The product is reported as failed
+and the other products still change, and what the same request changed on it
+first — its own fields and its sales channels — is already saved and stays. A
 status that was set before the rule stays until someone changes it.
 **Visibility** and **Publication window** take presentation overrides only, and
 so do **Type**, **Attribute Set**, **Categories**, **Gallery** and
 **Attachments**.
+
+Each attribute accepts a tightened rule as well, written for its code
+(`product.attributeValues.<code>`) — a shorter maximum length, a pattern or
+fewer allowed values — but not the attributes as a whole: what type an
+attribute holds is its definition's, so one rule cannot fit them all, and the
+form refuses such an override when the modules start. A rule cannot make an
+attribute required either, and is refused when the modules start if it tries:
+whether an attribute applies to a product is its attribute set's, so make it
+required with its **Required** setting (`isRequired`) on the attribute set. The
+rule binds every write of the attribute: creating and editing a product, a bulk
+edit, the editor's save, an import, duplicating a product and copying a value to
+other channels, at Global, at a channel and at a channel and language. An
+attribute with a value per language is held language by language, and an
+attribute empty in every language has no value. A length or a pattern binds text
+values only, so a number, yes/no or date attribute is never held to one. A
+product whose attribute set lacks the attribute has no value for it, so creating,
+upserting or duplicating it is never refused by the rule. An edit is held only on
+the attributes it changes, so a value set before the rule stays until someone
+changes it. A changed attribute is held in all its languages, because the
+attribute is one key: changing its English value holds its Polish one too.
+Re-sending a value with its languages in another order is no change. A write
+that breaks the rule is refused with `422 FIELD_RULE_VIOLATION`, nothing of it
+is saved, and the editor shows the refusal under the attribute; it does the same
+for a refusal of any other field it shows, **Name** included. For a hook on
+`product.update`, `changedAttributeKeys` names the attributes the update changed.
 
 Another module's field placed in the form is saved by the editor's one
 **Save**, with the product's other changes. Its value belongs to the product,
@@ -893,6 +938,14 @@ and add:
 | Card image background | The colour of the box behind each card's image: a brand colour or a hex value. Empty keeps the card style's own light grey. |
 | Divider under each card | **None** (as before) or **Line**: a 1 px line under each card, in the **Divider color** you pick or the neutral border colour. A bordered card's bottom edge becomes the line; a showcase card gets it 16 px below its text. |
 | Card link label | The text of the showcase card's link; "More" when empty. |
+| Short description color | Where a card shows the short description: **Muted** (as before) or **Text color**, the colour the product name has. The rest of the section keeps its muted texts. |
+| Card title size | The product name's size per breakpoint (Responsive tab): **Default** (the card style's own), a step of the type scale, or **Custom (px)** with a **Card title line height** of its own. |
+| Image ratio | The image frame's shape per breakpoint (Responsive tab): a preset or your own width:height, each number 1–100 (for example `70:100`, a portrait frame). Empty keeps today's square frame. The image stays inside the frame, whole and uncropped. |
+| Rounded corners | **None**, **Small**, **Medium** or **Large**. Empty keeps today's 8 px. On a bordered card it rounds the card; on the showcase card, which has no border, it rounds the image frame. |
+| Zoom on hover | The card's image grows slightly inside its frame when a shopper points at the card or tabs to its link; nothing moves for a visitor who prefers reduced motion. |
+| Card padding | Space around the whole card, per breakpoint: a step of the spacing scale or **Custom (px)**. Empty: none, as before. |
+| Text padding | Space above and beside the text under the image, per breakpoint. A breakpoint left empty keeps the card style's own (12 px; 8 px compact; 16 px above and none beside on showcase). |
+| Read-more icon, alignment and weight | On the showcase card: an **Arrow** or **Plus** after the link's text, the link at the card's **Left** (default) or **Right** edge, and its weight. The link's accessible name stays its text and the product name. |
 | Gap (grid) | A spacing step or **Custom gap (px)**, per breakpoint. A grid saved with a gap in pixels opens on Custom with that number and looks as before. The category grid's gap works the same way. |
 | Equal items height (grid) | Per breakpoint, next to the columns and the view, on the **Responsive** tab; a value saved before applies at every width. The category grid's works the same way. |
 | Button below the products | An optional button under the grid or slider. |

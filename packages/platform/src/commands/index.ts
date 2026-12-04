@@ -60,8 +60,12 @@ export {
 export { resolveCommandActor, actorFromContext } from './actor.js';
 /** Row 5's second-largest symbol — 51 reaches — plus its own input shape. */
 export { recordAuditFromContext, type AuditFromContextInput } from './audit-from-context.js';
-/** Rows 5 and 33 — the class 75 module files name. */
-export { CommandBus } from './command-bus.js';
+/**
+ * Rows 5 and 33 — the class 75 module files name. `FieldRuleProbe` is the
+ * argument of its `checkFieldRules` (`specs/193-admin-form-extensions/`
+ * D-300.95): a dry run asks the field-rule check a real run would ask.
+ */
+export { CommandBus, type FieldRuleProbe } from './command-bus.js';
 /**
  * The stored-revert undo (US2). `applyUndo`'s argument and return shapes travel
  * with it; `UndoStatus`, `RevertConflict` and `RevertConflictReason` are members
@@ -130,6 +134,8 @@ export type {
 export {
   CommandRefusedError,
   type CommandRefusalStatus,
+  /** D-296.11 — what the retention sweep logs a refused erasure by. */
+  isCommandAdmissionRefusal,
   UndeclaredCommandMiddlewareError,
   UnregisteredCommandMiddlewareError,
   CommandMiddlewarePhaseMismatchError,
@@ -140,3 +146,28 @@ export {
   StaleCommandMiddlewareOrderError,
 } from './middleware/errors.js';
 export { currentCommandMiddlewareOrigin } from './middleware/origin.js';
+/**
+ * Erasure grants (`specs/189-command-middleware/` D-296.12, FR-064): the token
+ * an erasure Command carries as `Command.erasure`, which its module receives
+ * from `ctx.erasureGrant(action)`, and the composition refusal of a grant asked
+ * for an undeclared or a foreign erasure. The registry is `./composition`'s: a
+ * root builds it, a module never does.
+ */
+export { type ErasureGrant, ErasureGrantCompositionError } from './erasure-grant.js';
+/**
+ * Buyer-self-service grants (`specs/189-command-middleware/` D-296.14,
+ * FR-065): the token a buyer's own storefront Command carries as
+ * `Command.buyerSelfService`, which its module receives from
+ * `ctx.buyerSelfServiceGrant(action)`, and the composition refusal of a grant
+ * asked for an undeclared or a foreign action. The registry is
+ * `./composition`'s: a root builds it, a module never does.
+ */
+export { type BuyerSelfServiceGrant, BuyerSelfServiceGrantCompositionError } from './buyer-self-service-grant.js';
+/**
+ * Buyer-self-service call grants (`specs/189-command-middleware/` D-296.15,
+ * FR-067): the composition refusal of a `buyerSelfServiceCalls` entry or ask a
+ * module may not make, or of an owner's check of an action it does not own.
+ * The grant type is `@endora-commerce/contracts`' `BuyerSelfServiceCallGrant`,
+ * which the port signatures name; the registry is `./composition`'s.
+ */
+export { BuyerSelfServiceCallGrantCompositionError } from './buyer-self-service-call-grant.js';

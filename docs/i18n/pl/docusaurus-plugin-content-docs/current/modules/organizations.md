@@ -63,18 +63,20 @@ wymagają `customers:manage`, chyba że wiersz podaje inny kod.
 | `DELETE /api/v1/admin/organizations/:id/members/:customerAccountId` | administrator | Usunięcie miękkie członka (z ochroną ostatniego administratora) |
 | `POST /api/v1/admin/organizations/:id/recover-admin-access` | administrator | Procedura awaryjna — nadanie istniejącemu członkowi roli Administrator |
 
-**Edycja profilu członka: luka w ekranie, nie w egzekwowaniu reguł.** Okna *Dodaj członka*
-(utworzenie konta od razu) i *Edytuj członka* na stronie organizacji edytują `email`, `firstName` i
-`lastName` ze zbioru pól `customer_account`. Te okna nie są formularzem deklarowanym, więc nie
-pokazują efektywnych reguł pól, które ustawia wdrożenie albo warstwa operatora: pole z
-`writePermission`, którego operator nie ma, pozostaje edytowalne, a walidacja zawężona przez
-wdrożenie nie jest sprawdzana przed zapisem. Serwer nadal egzekwuje każdą regułę przy zapisie, a
-okno pokazuje odmowę pod polem, którego dotyczy — `403 FIELD_WRITE_FORBIDDEN`,
-`422 FIELD_RULE_VIOLATION` albo szczegół walidacji żądania — z komunikatem odpowiedzi pod
-formularzem. Nadpisania prezentacji na tych kluczach (etykieta, pomoc, kolejność, tylko do odczytu)
-nie działają w tych oknach, a `hidden` nigdy ich nie dotyczy, bo wszystkie trzy pola są wymagane.
-Pokazanie tam efektywnych reguł to
-[zgłoszenie #2115](https://github.com/endora-commerce/endora-commerce/issues/2115).
+**Edycja profilu członka: reguły egzekwowane przez serwer.** Okna *Dodaj członka* (utworzenie konta
+od razu) i *Edytuj członka* na stronie organizacji edytują `email`, `firstName` i `lastName` ze
+zbioru pól `customer_account`. Nie są formularzem deklarowanym, więc reguły, które wdrożenie ustawia
+na tych polach, odczytują z reguł zbiorów pól w efektywnych formularzach (zgłoszenie #2115). Pole,
+którego `writePermission` operator nie ma, jest pokazywane tylko do odczytu. Walidacja zawężona
+przez wdrożenie oraz `requiredWhen`, który czyta tylko te trzy pola, są sprawdzane przed zapisem, z
+tymi samymi zdaniami co odmowa serwera. Utworzenie konta zapisuje wszystkie trzy pola, więc gdy
+któreś z nich jest tylko do odczytu, okno odmawia utworzenia i mówi dlaczego pod tym polem.
+Wysłanie zaproszenia nie tworzy konta i te reguły go nie dotyczą. Serwer nadal egzekwuje każdą
+regułę przy zapisie, także `requiredWhen` czytający inne pole. Odmowa jest pokazywana pod polem,
+którego dotyczy (`403 FIELD_WRITE_FORBIDDEN`, `422 FIELD_RULE_VIOLATION` albo szczegół walidacji
+żądania), a komunikat odpowiedzi pod formularzem. Nadpisania prezentacji, które wdrożenie albo
+układ formularzy operatora ustawia na formularzach (etykieta, pomoc, kolejność, tylko do odczytu,
+ukrycie), nie dotyczą tych okien.
 
 **Do których organizacji sięga przedstawiciel handlowy.** Reguła jest jedna i stosuje ją każdy ekran panelu: przedstawiciel handlowy sięga do każdej organizacji, której **nie prowadzi inny przedstawiciel**. O tym, kto prowadzi organizację, decydują jej własne przypisania; z `organizations:rollup` — najbliższa organizacja w łańcuchu „ona sama i jej organizacje nadrzędne”, która ma jakiekolwiek przypisanie. Przedstawiciel sięga więc do organizacji przypisanych do niego (z roll-upem także do poddrzewa poniżej, bez gałęzi przypisanych komuś innemu) i do każdej organizacji, do której nie przypisano żadnego przedstawiciela — rejestracji oczekującej na zatwierdzenie oraz każdej organizacji osobistej (B2C), do której nie można nikogo przypisać.
 
@@ -145,6 +147,17 @@ dodana reguła).
 - **Reguły moderacji** — punkt polityki `organizations.moderation` rozstrzyga, czy nowa organizacja
   zostaje zatwierdzona automatycznie, czy czeka na operatora; wdrożenie albo pakiet, któremu wdrożenie
   to przyznało, dodaje do niego reguły (zob. *Polityka moderacji* niżej).
+- **Reguły na polach organizacji a anonimizacja retencyjna** — zawężona przez wdrożenie walidacja,
+  warunkowa wymagalność ani uprawnienie do zapisu na zestawie pól organizacji
+  (`ORGANIZATION_FIELD_SET` w `@endora-commerce/contracts`) nigdy nie odrzucają anonimizacji, którą
+  zadanie retencyjne wykonuje na organizacji osobistej bez żadnego aktywnego członka. Ta anonimizacja
+  (`organization.anonymized`) jest zadeklarowana jako **usunięcie danych** (erasure): zmienia nazwę
+  organizacji na *Deleted customer*, czyści wiersze adresu rejestrowego i opróżnia listę odbiorców
+  potwierdzeń zamówień bez względu na regułę ustawioną na tych polach. Działa na szynie poleceń i
+  zapisuje jeden wpis audytu (konstytucja XV, `specs/193-admin-form-extensions/` T134). Zanonimizowana
+  organizacja, której zapisane wartości łamią regułę dodaną później, pozostaje bez zmian. Middleware
+  poleceń obejmujące wszystkie akcje (`actions: '*'`) nadal uruchamia się na anonimizacji, a takie,
+  które ją odrzuca, wstrzymuje zadanie dla tej organizacji (zgłoszenie #2161).
 
 ### Akcje dostępne dla hooków
 
@@ -1264,8 +1277,16 @@ Operator dodający członka bezpośrednio do organizacji osobistej
 `422 ORGANIZATION_PERSONAL` (token `add_member`, `details.organizationId`,
 `organizationName`).
 
-Organizacje firmowe (B2B) pozostają bez zmian — reguła jednoosobowości (`assertMembershipAllowed`)
-odrzuca tylko dodanie drugiego członka do organizacji osobistej.
+Organizacja osobista jest na stałe związana z klientem, dla którego ją utworzono. Przeniesienie do
+niej **każdego innego** klienta jest odrzucane `422 ORGANIZATION_PERSONAL` (token `assign_member`,
+`details.organizationId`, `organizationName`) — zarówno z ekranu klienta w panelu administracyjnym
+(`POST /api/v1/admin/customers/:id/organization`), jak i przy przeniesieniu członkostwa — także po
+usunięciu lub zanonimizowaniu właściciela. Właściciela zawsze można przenieść z powrotem do jego
+własnej organizacji. Organizacja osobista utworzona, zanim istniało powiązanie z kontem (bez
+`personalAccountId`), odrzuca klienta, dopóki aktywnym członkiem jest w niej inny klient.
+
+Organizacje firmowe (B2B) pozostają bez zmian — reguła
+(`PersonalOrganizationPort.assertMembershipAllowed`) odrzuca tylko organizację osobistą.
 
 ### Zamiana organizacji osobistej na firmową
 
@@ -1323,6 +1344,7 @@ ponów weryfikację w panelu walidacji VAT.
 | `409 ORGANIZATION_CONVERSION_REFUSED` `not_personal` | Organizacja już jest firmowa |
 | `409 ORGANIZATION_CONVERSION_REFUSED` `deleted` | Organizacja jest usunięta albo jej klient został zanonimizowany przez proces retencji |
 | `409 ORGANIZATION_CONVERSION_REFUSED` `owner_not_administrator` | Członek nie ma roli *Administrator* — to błąd danych do zgłoszenia, a nie błąd operatora |
+| `409 ORGANIZATION_CONVERSION_REFUSED` `no_active_administrator` | Organizacja nie ma aktywnego, niezablokowanego *Administratora*: jej członek jest zablokowany albo usunięty. Odblokuj lub przywróć członka, a potem zamień organizację |
 | `409 ORGANIZATION_WRITE_CONTENDED` | Równoległa zmiana organizacji (na przykład zmiana zakresu unikalności NIP) trzymała blokadę; spróbuj ponownie |
 | `404 NOT_FOUND` | Nieznana albo poza zasięgiem przedstawiciela handlowego |
 
@@ -1819,7 +1841,7 @@ Jak operator scala organizacje, śledzi scalanie i je wznawia w panelu administr
 
 | Metoda i ścieżka | Uprawnienie | Działanie |
 | --- | --- | --- |
-| `POST /api/v1/admin/organizations/:id/merge-preview` | `organizations:merge` | `{ loserId }` — odmowy, liczba rekordów do przeniesienia w każdym obszarze i różniące się wartości. Niczego nie zapisuje. |
+| `POST /api/v1/admin/organizations/:id/merge-preview` | `organizations:merge` | `{ loserId }` — odmowy, liczba rekordów do przeniesienia w każdym obszarze i różniące się wartości. Każde różniące się pole niesie `writable`: `false`, gdy przyjęcie wartości scalanej organizacji zmieniłoby pole, do którego `writePermission` nie masz, więc rozpoczęcie odrzuciłoby ten wybór z `403`. Reguły walidacji nie są tu oceniane, bo zależą od wybranej wartości. Gdy suma e-maili do potwierdzeń zamówień zmienia listę organizacji, która zostaje, `orderConfirmationEmails: { writable, permission? }` mówi to samo o nich, a `permission` wymienia brakujące uprawnienie, gdy `writable` ma wartość `false`; w przeciwnym razie go nie ma. Niczego nie zapisuje. |
 | `POST /api/v1/admin/organizations/:id/merges` | `organizations:merge` | `{ loserId, fieldChoices?, customFieldChoices?, acknowledgeIrreversible: true }` — ponownie sprawdza podgląd i rozpoczyna scalanie (`202`). Reguły pól wdrożenia obowiązują wynik w organizacji docelowej: wybrana wartość, która łamie zaostrzoną regułę, daje `422 FIELD_RULE_VIOLATION`, a zmieniane pole, do którego `writePermission` nie masz, daje `403 FIELD_WRITE_FORBIDDEN`; `details[].path` wskazuje pole i nic nie zostaje zapisane, zamrożone ani zakolejkowane. |
 | `GET /api/v1/admin/organization-merges` | `organizations:merge` | `?state=&organizationId=` — scalenia, do których obu organizacji masz dostęp. |
 | `GET /api/v1/admin/organization-merges/:mergeId` | `customers:read` | Jedno scalenie wraz z krokami. |
@@ -1968,6 +1990,11 @@ zaproszonej osoby; nigdy nazwy ani opisu roli niestandardowej.
   identyfikatory.
 - **`organization_role.create`**, **`.update`**, **`.delete`** — jak opisano
   przy rolach powyżej.
+- **`organization.anonymized`** — anonimizacja organizacji osobistej bez aktywnego członka przez
+  zadanie retencyjne, bez aktora: czy organizacja była już usunięta, czy istniały nazwa prawna oraz
+  powód blokady lub odrzucenia, ilu było odbiorców potwierdzeń zamówień i które klucze pól
+  niestandardowych miały wartość. Zapisywany tylko wtedy, gdy anonimizacja coś zmieniła, w jej
+  transakcji.
 
 Wpisy zapisane, zanim instancję zaktualizowano do wydania, które wprowadziło tę
 zmianę, pozostają takie, jakie zostały zapisane.

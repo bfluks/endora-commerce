@@ -25,12 +25,15 @@ of `backend/src` — so the CLI waives a changeset for the code the package ship
 for the README, which ships in nothing. **The honest question is "does this commit change what
 a published package emits?"**, and the answer is a function of the package's
 `tsconfig.build.json`, not of a path. `check:release-intent -- --since`, the second command in
-`release:changeset`, asks it; nothing else in this repository can.
+`release:changeset`, asks it; nothing else in this repository can. It is a `backend` script, not
+a root one, so it is run as `pnpm --filter backend run check:release-intent -- --since <ref>`.
 
 ```bash
 pnpm changeset             # write one (interactive)
 pnpm changeset --empty     # record "this change carries no release meaning"
 pnpm changeset:status      # what would be bumped
+pnpm --filter backend run check:release-intent -- --since origin/master
+                           # does this change what a published package emits?
 pnpm run version:packages  # cut a release branch: consume the changesets, bump, commit
 ```
 
@@ -59,8 +62,9 @@ hookable action, its hook or outbox data and the other entries overlays compile 
 incompatibly only after one release that shipped them `@deprecated`, or as a ruled break with a
 D-number, an upgrade note and a ledger entry (D-293.3, D-293.7). The changeset for such a change is
 still required, and is still written for the consumer; the tiers, the deprecation grammar and the
-exception are `contract-surface.md`'s, and so is the status of their comparison inside
-`check:release-intent --since`.
+exception are `contract-surface.md`'s. The comparison that holds them runs inside
+`check:release-intent --since`, against the previous `v*` release tag (its row in
+`check-inventory.md`).
 
 **One level is not yours to choose: `major` is refused while the package is in `0.x`** (D-225,
 owner ruling of 2026-09-11, amended 2026-09-13 — no package leaves `0.x` until a release

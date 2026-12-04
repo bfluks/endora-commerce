@@ -41,7 +41,7 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
           "x_overlay_notes_fixture_last_note_at"
         ]
       },
-      "reason": "Core keeps an Organization’s columns its own. This fixture adds one nullable column to `organizations`, for when the organization’s last note was written, through the generated schema-extension step an installed package would use: ledgered under the fixture’s id, never exposed on an admin read, and kept as orphaned with its values when the fixture is hard-uninstalled. No core column is changed, and nothing core runs reads it."
+      "reason": "Core keeps an Organization’s columns its own. This fixture adds one nullable column to `organizations`, for when the organization’s last note was written, through the generated schema-extension step an installed package would use: ledgered under the fixture’s id, and kept as orphaned with its values when the fixture is hard-uninstalled. On the organizations admin reads it is served under `extensions.overlay_notes_fixture` only to an administrator who asks for it with `?extensions=overlay_notes_fixture` and holds `overlay_notes_fixture:read`; for anyone else the key is absent and the column is not read. No core column is changed, and nothing core runs reads it on its own."
     },
     {
       "key": "command-hook:command_hook_fixture:crm.opportunity.create#observe-opportunity-create",
@@ -274,6 +274,24 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       "reason": "Core creates an Organization in one audited Command. When the create hands this fixture a slice of its own — the ERP customer number its slot field adds after the tax ID — it validates the slice, writes it to its own side table inside that transaction and names the field, never the value, in the core entry; a malformed slice is refused with the platform’s slot code and the whole create rolls back, and so is a dispatch policy, because the create does not write the fulfilment strategy the policy projects onto. A create without its slice is untouched."
     },
     {
+      "key": "command-middleware:command_middleware_fixture:erasure-hold-marked",
+      "kind": "command-middleware",
+      "module": "command_middleware_fixture",
+      "subject": "erasure-hold-marked",
+      "owner": null,
+      "rung": 2,
+      "detail": {
+        "kind": "command-middleware",
+        "phase": "admit",
+        "id": "erasure-hold-marked",
+        "actions": [
+          "customer_account.anonymized",
+          "organization.anonymized"
+        ]
+      },
+      "reason": "Core admits every Command. For a request whose id carries this fixture’s erasure-hold marker, it refuses the two declared erasures, which it names exactly — the shape a legal hold takes — so the tests can show that only an exact listing refuses an erasure (D-296.11). It changes nothing for any other request."
+    },
+    {
       "key": "command-middleware:command_middleware_fixture:hold-marked",
       "kind": "command-middleware",
       "module": "command_middleware_fixture",
@@ -306,6 +324,21 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
         ]
       },
       "reason": "After a marked request’s Organization write has committed or rolled back, this fixture keeps the run’s names-only summary and the tenant context it was observed in, which the command-middleware tests read. It cannot slow, fail or change the write, and it ignores every request that does not carry its marker."
+    },
+    {
+      "key": "command-middleware:command_middleware_fixture:refuse-all-marked",
+      "kind": "command-middleware",
+      "module": "command_middleware_fixture",
+      "subject": "refuse-all-marked",
+      "owner": null,
+      "rung": 2,
+      "detail": {
+        "kind": "command-middleware",
+        "phase": "admit",
+        "id": "refuse-all-marked",
+        "actions": "*"
+      },
+      "reason": "Core admits every Command. For a request whose id carries this fixture’s refuse-all marker, it refuses every Command — the catch-all rule a maintenance switch would be — so the tests can show that a declared erasure, and every Command under one, still passes such a rule (D-296.11). It changes nothing for any other request."
     },
     {
       "key": "command-middleware:example_overlay:organization-timing",
@@ -434,6 +467,22 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
         "presentationOnly": false
       },
       "reason": "Core lets any administrator who may manage organizations change the VAT status. This deployment treats it as part of the tax identity, so only an administrator who may change the tax ID changes it; anyone else is refused and nothing is written. The ERP customer number its slot adds is guarded by the same permission."
+    },
+    {
+      "key": "form-override:form_extension_fixture:product.name",
+      "kind": "form-override",
+      "module": "form_extension_fixture",
+      "subject": "product.name",
+      "owner": "catalog",
+      "rung": 2,
+      "detail": {
+        "kind": "form-override",
+        "kinds": [
+          "validation"
+        ],
+        "presentationOnly": false
+      },
+      "reason": "Core accepts a product name of up to 255 characters, at Global and in every channel and language. The ERP this deployment exports to holds 120, so every write of a product name — the product editor, the admin API, the integration port, the products import, a duplicate and a copy to other channels — is refused above 120, at every scope, rather than cut on export."
     },
     {
       "key": "interceptor:example_overlay:GET /api/v1/admin/example-overlay/ping#post",

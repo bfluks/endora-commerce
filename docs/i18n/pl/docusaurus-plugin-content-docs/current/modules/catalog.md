@@ -653,14 +653,28 @@ pod nim, a pozycja ustawia jedną sekcję przed drugą. Zdjęcia, pliki i ich po
 dodawanie, usuwanie i zmiana kolejności nadal działają od razu. Żadnej z nich nie można ustawić
 tylko do odczytu. Ukryta sekcja nie jest pokazywana, podobnie jak strefa
 `product.editor.field.after`, która renderuje się przed nią, z tymi samymi właściwościami co dotąd.
-Gdy obie są ukryte, zakładka nie jest pokazywana, a link do niej otwiera **Szczegóły**. Zakładka
-**Atrybuty** pokazuje pola tak jak dotąd i na razie nie przyjmuje nadpisań.
+Gdy obie są ukryte, zakładka nie jest pokazywana, a link do niej otwiera **Szczegóły**.
+
+Przez formularz renderowana jest też zakładka **Atrybuty**: jej atrybuty to jedno pole formularza,
+`attributeValues.*`, a każdy atrybut jest jego elementem, `attributeValues.<kod>`. Nadpisanie całego
+pola dodaje nad atrybutami nagłówek i wiersz pod nim; bez niego zakładka jest taka jak dotąd.
+Nadpisanie jednego atrybutu, zapisane dla jego kodu, działa tak samo na poziomie globalnym, kanału
+oraz kanału i języka: nowa etykieta, tekst pomocy oraz pozycja przed innym atrybutem albo po nim. Bez
+pozycji atrybuty zachowują kolejność z zestawu atrybutów. Formularz nie może ukryć atrybutu ani
+ustawić go tylko do odczytu: o tym, czy atrybut jest wymagany, decyduje jego definicja. Każdy atrybut
+zachowuje swoją strefę `product.editor.field.after`, z tymi samymi właściwościami. Nadpisanie
+atrybutu, którego nie ma w zestawie atrybutów tego produktu, niczego w tym produkcie nie zmienia. Gdy
+atrybut już nie istnieje, powiadomienie zakładki podaje jego kod; gdy atrybut umieszczono obok
+takiego, który już nie istnieje, zostaje on na swoim miejscu, a powiadomienie mówi dlaczego. Edytor
+pyta, czy taki atrybut istnieje, jeden raz, dopóki jest otwarty, przez
+`GET /api/v1/admin/catalog/attributes/:code`.
 
 Pozycja przenosi pole tylko w obrębie jego własnej zakładki. Pole umieszczone na innej zakładce —
 **Nazwa** na **Multimedia i pliki** albo **Galeria** w sekcji **Treść** — zostaje w swojej sekcji,
-na swoim miejscu. Pole innego modułu umieszczone na zakładce **Multimedia i pliki** albo
-**Atrybuty**, albo obok pola tam przeniesionego, jest pokazywane na zakładce **Szczegóły**, po
-ostatnim polu. Każda zakładka pokazuje jedno powiadomienie, które wymienia każde zatrzymane pole i
+na swoim miejscu. Atrybuty jako całość zostają na zakładce **Atrybuty**, gdziekolwiek umieści je
+pozycja. Pole innego modułu umieszczone na zakładce **Multimedia i pliki** albo **Atrybuty** — także
+obok jednego atrybutu — albo obok pola tam przeniesionego, jest pokazywane na zakładce
+**Szczegóły**, po ostatnim polu. Każda zakładka pokazuje jedno powiadomienie, które wymienia każde zatrzymane pole i
 sekcję, w której umieścił je układ.
 
 **Nazwa**, **Klucz URL** i **Opis** przyjmują też zaostrzoną regułę — krótszą długość maksymalną,
@@ -678,10 +692,35 @@ statusu: utworzenie i edycję produktu, zapis w edytorze, import, edycję zbiorc
 produktu oraz status kanału sprzedaży albo kanału i języka (`PATCH …/products/:id/scopes` oraz
 zbiorczą edycję statusu w kanale, która zapisuje przez niego). Zapis, który łamie regułę, jest
 odrzucany z `422 FIELD_RULE_VIOLATION` i nic z niego nie zostaje zapisane; zapis bez uprawnienia
-jest odrzucany z `403 FIELD_WRITE_FORBIDDEN`. Status ustawiony przed wprowadzeniem reguły pozostaje,
-dopóki ktoś go nie zmieni. **Widoczność** i **Okres publikacji** przyjmują tylko nadpisania
+jest odrzucany z `403 FIELD_WRITE_FORBIDDEN`. Zbiorcza edycja statusu w kanale nie jest jednym
+zapisem: odmowa dotyczy w niej pojedynczego produktu i tylko zapisu jego statusu. Ten produkt jest
+zgłaszany jako nieudany, pozostałe produkty nadal się zmieniają, a to, co to samo żądanie zmieniło
+w nim wcześniej — jego własne pola i kanały sprzedaży — jest już zapisane i zostaje. Status
+ustawiony przed wprowadzeniem reguły pozostaje, dopóki ktoś go nie zmieni. **Widoczność** i **Okres publikacji** przyjmują tylko nadpisania
 prezentacji, podobnie jak **Rodzaj**, **Zestaw atrybutów**, **Kategorie**, **Galeria** i
 **Załączniki**.
+
+Każdy atrybut również przyjmuje zaostrzoną regułę, zapisaną dla jego kodu
+(`product.attributeValues.<kod>`) — krótszą długość maksymalną, wzorzec albo mniej dozwolonych
+wartości — ale nie atrybuty jako całość: typ wartości atrybutu wynika z jego definicji, więc jedna
+reguła nie pasuje do wszystkich, a formularz odrzuca takie nadpisanie przy starcie modułów. Reguła nie
+może też uczynić atrybutu wymaganym i jest odrzucana przy starcie modułów, gdy próbuje: to, czy atrybut
+dotyczy produktu, wynika z jego zestawu atrybutów, więc atrybut staje się wymagany przez swoje
+ustawienie **Wymagany** (`isRequired`) w zestawie atrybutów. Reguła wiąże każdy zapis atrybutu: utworzenie i edycję produktu, edycję zbiorczą, zapis w
+edytorze, import, duplikowanie produktu i kopiowanie wartości do innych kanałów, na poziomie
+globalnym, kanału oraz kanału i języka. Atrybut z wartością dla każdego języka jest sprawdzany język
+po języku, a atrybut pusty we wszystkich językach nie ma wartości. Długość i wzorzec dotyczą tylko
+wartości tekstowych, więc atrybut liczbowy, tak/nie albo z datą nigdy nie jest nimi sprawdzany.
+Produkt, którego zestaw atrybutów nie zawiera atrybutu, nie ma dla niego wartości, więc jego
+utworzenie, upsert ani duplikowanie nigdy nie są przez regułę odrzucane. Edycja jest sprawdzana tylko
+dla atrybutów, które zmienia, więc wartość ustawiona przed wprowadzeniem reguły pozostaje, dopóki ktoś
+jej nie zmieni. Zmieniony atrybut jest sprawdzany we wszystkich swoich językach, bo atrybut to jeden
+klucz: zmiana wartości angielskiej sprawdza też polską. Ponowne wysłanie wartości z językami w innej
+kolejności nie jest zmianą. Zapis, który
+łamie regułę, jest odrzucany z `422 FIELD_RULE_VIOLATION`, nic z niego nie zostaje zapisane, a
+edytor pokazuje odmowę pod atrybutem; tak samo postępuje z odmową dla każdego innego pola, które
+pokazuje, także **Nazwy**. Dla hooka na `product.update` pole `changedAttributeKeys` wymienia
+atrybuty zmienione przez aktualizację.
 
 Pole innego modułu umieszczone w formularzu zapisuje jeden przycisk **Zapisz** edytora, razem z
 pozostałymi zmianami produktu. Jego wartość należy do produktu, a nie do kanału czy języka, więc
@@ -841,6 +880,14 @@ widok — i dodają:
 | Tło obrazu karty | Kolor pola za obrazem każdej karty: kolor marki albo wartość szesnastkowa. Puste pole zostawia jasnoszare tło właściwe stylowi karty. |
 | Linia pod każdą kartą | **Brak** (jak dotąd) albo **Linia**: linia o grubości 1 px pod każdą kartą, w wybranym **kolorze linii** albo w neutralnym kolorze obramowania. W karcie z obramowaniem linią staje się jej dolna krawędź; karta „showcase” dostaje ją 16 px pod tekstem. |
 | Etykieta linku karty | Tekst linku na karcie showcase; „More”, gdy pole jest puste. |
+| Kolor krótkiego opisu | Gdy karta pokazuje krótki opis: **Wyciszony** (jak dotąd) albo **Kolor tekstu**, czyli kolor nazwy produktu. Pozostałe wyciszone teksty sekcji się nie zmieniają. |
+| Rozmiar tytułu karty | Rozmiar nazwy produktu dla każdego progu (karta Responsive): **Domyślny** (właściwy stylowi karty), stopień skali typograficznej albo **Własny (px)** z własną **wysokością linii tytułu karty**. |
+| Proporcje obrazu | Kształt ramki zdjęcia dla każdego progu (karta Responsive): gotowa proporcja albo własna szerokość:wysokość, każda liczba 1–100 (na przykład `70:100`, ramka pionowa). Puste pole zostawia dzisiejszą kwadratową ramkę. Zdjęcie mieści się w ramce w całości, bez przycinania. |
+| Zaokrąglone narożniki | **Brak**, **Małe**, **Średnie** albo **Duże**. Puste pole zostawia dzisiejsze 8 px. Na karcie z obramowaniem zaokrągla kartę; na karcie showcase, która nie ma obramowania, zaokrągla ramkę zdjęcia. |
+| Powiększenie po najechaniu | Zdjęcie karty lekko powiększa się w ramce, gdy kupujący wskaże kartę kursorem albo przejdzie klawiszem Tab do jej linku; dla odwiedzającego, który woli ograniczony ruch, nic się nie porusza. |
+| Odstęp wewnątrz karty | Odstęp wokół całej karty dla każdego progu: stopień skali odstępów albo **Własny (px)**. Puste pole: brak, jak dotąd. |
+| Odstęp wokół tekstu | Odstęp nad tekstem pod zdjęciem i po jego bokach, dla każdego progu. Próg bez wartości zachowuje odstęp właściwy stylowi karty (12 px; 8 px na karcie kompaktowej; 16 px nad tekstem i brak po bokach na karcie showcase). |
+| Ikona, wyrównanie i grubość linku „Czytaj więcej” | Na karcie showcase: **Strzałka** albo **Plus** za tekstem linku, link przy **lewej** (domyślnie) albo **prawej** krawędzi karty oraz jego grubość. Dostępna nazwa linku pozostaje jego tekstem i nazwą produktu. |
 | Odstęp (siatka) | Stopień skali odstępów albo **Własny odstęp (px)**, dla każdego progu. Siatka zapisana z odstępem w pikselach otwiera się z wartością własną o tej liczbie i wygląda jak dotąd. Odstęp siatki kategorii działa tak samo. |
 | Równa wysokość elementów (siatka) | Dla każdego progu, obok kolumn i widoku, na karcie **Responsive**; wartość zapisana wcześniej obowiązuje na każdej szerokości. Tak samo działa w siatce kategorii. |
 | Przycisk pod produktami | Opcjonalny przycisk pod siatką lub sliderem. |

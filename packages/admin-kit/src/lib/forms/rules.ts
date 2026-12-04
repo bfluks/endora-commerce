@@ -10,9 +10,10 @@
  * and never one the server would not raise:
  *
  * - a create holds every field;
- * - an edit holds a field only when the operator changed or cleared it, and a
- *   `requiredWhen` also when a field its condition reads changed — so a record
- *   stored before a rule existed stays editable in its other fields.
+ * - an edit holds a field only when the operator changed or cleared it, and
+ *   each module's `requiredWhen` also when a field **its own** condition reads
+ *   changed (D-300.94) — so a record stored before a rule existed stays
+ *   editable in its other fields.
  *
  * The core declaration's own `required` and bounds are the host's to validate,
  * as they were before it adopted (its write schema answers them); this check
@@ -23,6 +24,7 @@ import {
   evaluateFieldCondition,
   isEmptyFieldValue,
   type EffectiveField,
+  type EffectiveFieldRule,
   type FieldCondition,
   type FieldRuleCode,
   type FieldSetDeclaration,
@@ -40,11 +42,24 @@ export interface ClientFieldViolation {
   readonly messageKey?: string;
 }
 
+/**
+ * The rules one field is checked against: a declared form's `EffectiveField`,
+ * or a served `fieldSets` entry (issue #2115, D-300.90), which has no
+ * `control`. A missing control means no integer check.
+ *
+ * The parameters take `EffectiveField | ClientFieldRule` rather than the
+ * second alone, which `EffectiveField` already satisfies: an object literal
+ * is checked for excess properties, and a union admits the properties of
+ * either member, so a caller writing an `EffectiveField` literal compiles as
+ * it did before.
+ */
+export type ClientFieldRule = EffectiveFieldRule & { readonly control?: string | null };
+
 export interface ClientFieldViolationsInput {
   readonly mode: 'create' | 'edit';
   readonly fieldSet: Pick<FieldSetDeclaration, 'fields'>;
-  /** The form's effective fields. */
-  readonly fields: readonly EffectiveField[];
+  /** The form's effective fields, or a field set's served rules. */
+  readonly fields: readonly (EffectiveField | ClientFieldRule)[];
   /** The keys this submission carries: rendered and writable (or derived). Nothing else can be fixed here. */
   readonly keys: readonly string[];
   readonly values: Readonly<Record<string, unknown>>;
@@ -76,7 +91,7 @@ function numberOf(value: unknown): number | null {
 }
 
 /** The single module that set `validation` on the field, whose bundle holds its `messageKey`. */
-function validationModule(field: EffectiveField): string | undefined {
+function validationModule(field: ClientFieldRule): string | undefined {
   const setters = field.overriddenBy.filter((entry) => entry.kinds.includes('validation'));
   return setters.length === 1 ? setters[0]!.module : undefined;
 }
@@ -102,7 +117,7 @@ function compiled(source: string): RegExp {
  * with the `u` flag, and each format. An empty value breaks only `required`,
  * which the caller decides.
  */
-function violationsOf(type: FieldValueType, field: EffectiveField, value: unknown): Omit<ClientFieldViolation, 'path'>[] {
+function violationsOf(type: FieldValueType, field: ClientFieldRule, value: unknown): Omit<ClientFieldViolation, 'path'>[] {
   if (isEmptyFieldValue(value)) return [];
   const rules = field.validation ?? {};
   const message = rules.messageKey === undefined ? {} : { messageKey: rules.messageKey, ...(validationModule(field) === undefined ? {} : { messageModule: validationModule(field)! }) };
@@ -139,10 +154,20 @@ function violationsOf(type: FieldValueType, field: EffectiveField, value: unknow
   return found;
 }
 
-/** Whether the effective field is required for these values: tightened `required`, or a true `requiredWhen`. */
-export function isEffectivelyRequired(field: EffectiveField | undefined, values: Readonly<Record<string, unknown>>): boolean {
+/**
+ * The served `requiredWhen` contributions of a field, one per module (issue
+ * #2129, D-300.94): the list, or — from a server that serves none — the
+ * deprecated combined key as one condition, as `patterns` falls back to
+ * `pattern`.
+ */
+export function requiredWhenConditionsOf(field: EffectiveField | ClientFieldRule): readonly FieldCondition[] {
+  return field.requiredWhenConditions ?? (field.requiredWhen === undefined ? [] : [field.requiredWhen]);
+}
+
+/** Whether the effective field is required for these values: tightened `required`, or any true `requiredWhen` contribution. */
+export function isEffectivelyRequired(field: EffectiveField | ClientFieldRule | undefined, values: Readonly<Record<string, unknown>>): boolean {
   if (field === undefined) return false;
-  return field.validation?.required === true || (field.requiredWhen !== undefined && evaluateFieldCondition(field.requiredWhen, values));
+  return field.validation?.required === true || requiredWhenConditionsOf(field).some((condition) => evaluateFieldCondition(condition, values));
 }
 
 /** The effective rules the submission breaks, over the server's held set (D-300.11). */
@@ -156,12 +181,13 @@ export function clientFieldViolations(input: ClientFieldViolationsInput): Client
   for (const field of input.fields) {
     if (!keys.has(field.key)) continue;
     const touched = isCreate || changed(field.key);
-    const condition = field.requiredWhen;
-    const conditionHeld = condition !== undefined && (touched || conditionFields(condition).some(changed));
-    if (!touched && !conditionHeld) continue;
+    // D-300.11, D-300.94: each contribution is held on its own — when the
+    // field was touched, or a field that contribution reads changed.
+    const held = requiredWhenConditionsOf(field).filter((condition) => touched || conditionFields(condition).some(changed));
+    if (!touched && held.length === 0) continue;
     const value = own(input.values, field.key);
     const required =
-      (touched && field.validation?.required === true) || (conditionHeld && evaluateFieldCondition(condition!, input.values));
+      (touched && field.validation?.required === true) || held.some((condition) => evaluateFieldCondition(condition, input.values));
     if (required && isEmptyFieldValue(value)) {
       const message = field.validation?.messageKey === undefined ? {} : { messageKey: field.validation.messageKey, ...(validationModule(field) === undefined ? {} : { messageModule: validationModule(field)! }) };
       violations.push({ path: field.key, code: 'required', ...message });

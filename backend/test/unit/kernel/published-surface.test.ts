@@ -358,9 +358,12 @@ const PUBLISHED_KERNEL_SURFACE: Readonly<Record<string, readonly string[]>> = {
   /**
    * WP-L1 — what `custom_fields`, the owner of the operator layout layer, asks
    * of the root's form registry (resolved as `formRegistry`). Types only: the
-   * registry class stays the host's.
+   * registry class stays the host's. `FieldWritePermissionReader` is what a
+   * field set's owner asks of it ahead of a write (193 T107, issue #2094).
    */
-  'forms/registry.js': ['FormLayoutRegistry', 'FormLayoutRekey'],
+  'forms/registry.js': ['FieldWritePermissionReader', 'FormLayoutRegistry', 'FormLayoutRekey'],
+  /** 193 T107 (issue #2094) — the answer `FieldWritePermissionReader.forbiddenFields` gives. */
+  'forms/field-rule-check.js': ['ForbiddenField'],
   /**
    * `specs/188-policy-points/` WP-A (T021) — what an owner hands
    * `ctx.policyPoint` and gets back, what a contributor hands
@@ -512,8 +515,12 @@ const PUBLISHED_COMMANDS_SURFACE: Readonly<Record<string, readonly string[]>> = 
   'actor.js': ['resolveCommandActor', 'actorFromContext'],
   /** Row 5's second-largest symbol (51 reaches), plus its input shape. */
   'audit-from-context.js': ['recordAuditFromContext', 'AuditFromContextInput'],
-  /** Rows 5 and 33 — the class 75 module files name. */
-  'command-bus.js': ['CommandBus'],
+  /**
+   * Rows 5 and 33 — the class 75 module files name — plus `FieldRuleProbe`, the
+   * argument of its `checkFieldRules` (`specs/193-admin-form-extensions/`
+   * D-300.95, issue #2156): an argument shape of a published symbol.
+   */
+  'command-bus.js': ['CommandBus', 'FieldRuleProbe'],
   /** Row 5's "+5" — the undo helper, its parameters and its return. */
   'reversible.js': ['applyUndo', 'RevertRecord', 'RevertHandlers', 'UndoResult'],
   /**
@@ -571,9 +578,34 @@ const PUBLISHED_COMMANDS_SURFACE: Readonly<Record<string, readonly string[]>> = 
     'UnorderedCommandMiddlewareError',
     'CommandMiddlewareOrderContradictionError',
     'StaleCommandMiddlewareOrderError',
+    /**
+     * `specs/189-command-middleware/` D-296.11 (issue #2161) — what the
+     * retention sweep tells an admission refusal of an erasure apart by.
+     */
+    'isCommandAdmissionRefusal',
   ],
   /** The running middleware, for the re-entry guard's readers. */
   'middleware/origin.js': ['currentCommandMiddlewareOrigin'],
+  /**
+   * `specs/189-command-middleware/` D-296.12 (issue #2171) — the token an
+   * erasure Command carries, and the composition refusal of a grant asked for
+   * an undeclared or a foreign erasure.
+   */
+  'erasure-grant.js': ['ErasureGrant', 'ErasureGrantCompositionError'],
+  /**
+   * `specs/189-command-middleware/` D-296.14 (issue #2172) — the token a
+   * buyer's own storefront Command carries as `Command.buyerSelfService`, and
+   * the composition refusal of a grant asked for an undeclared or a foreign
+   * action.
+   */
+  'buyer-self-service-grant.js': ['BuyerSelfServiceGrant', 'BuyerSelfServiceGrantCompositionError'],
+  /**
+   * `specs/189-command-middleware/` D-296.15 (issue #2207) — the composition
+   * refusal of a `buyerSelfServiceCalls` entry or ask a module may not make, or
+   * of an owner's check of an action it does not own. The grant type is
+   * `@endora-commerce/contracts`' and is not re-exported here.
+   */
+  'buyer-self-service-call-grant.js': ['BuyerSelfServiceCallGrantCompositionError'],
 };
 
 /** `src/http/index.ts` — the `./http` subpath, as MR !880 built it. */
@@ -898,11 +930,34 @@ const HOST_COMPOSITION_SURFACE: Readonly<Record<string, readonly string[]>> = {
   // sealed against. Beside `requiredModulesFrom` for its reason; the test kit's
   // `composeTestServer` and its `command-hooks` helper are the consumers.
   'commands/hooks/registry.ts': ['CommandHookRegistry'],
-  'kernel/lifecycle/command-hook-inputs.ts': ['buyerSelfServiceActionsFrom', 'commandMiddlewareFrom', 'hookableActionsFrom', 'moduleDependencyClosureFrom'],
+  // `specs/189-command-middleware/` D-296.15 — `buyerSelfServiceCallsFrom`, the
+  // callers' calls; `composeTestServer` and the backend helpers are its consumers.
+  'kernel/lifecycle/command-hook-inputs.ts': [
+    'buyerSelfServiceActionsFrom',
+    'buyerSelfServiceCallsFrom',
+    'commandMiddlewareFrom',
+    'hookableActionsFrom',
+    'moduleDependencyClosureFrom',
+  ],
   // `specs/189-command-middleware/` P1 — the command-middleware registry, beside
   // the hook registry for its reason; the test kit's `composeTestServer` and
   // its `command-middleware` helpers are the consumers.
   'commands/middleware/registry.ts': ['CommandMiddlewareRegistry'],
+  // `specs/189-command-middleware/` D-296.12 — the erasure-grant registry,
+  // beside the middleware registry for its reason; the test kit's
+  // `composeTestServer`, `composeModuleForTest` and `command-middleware`
+  // helpers are the consumers.
+  'commands/erasure-grant.ts': ['ErasureGrantRegistry'],
+  // `specs/189-command-middleware/` D-296.14 — the buyer-self-service grant
+  // registry, beside the erasure-grant registry for its reason; the test kit's
+  // `composeTestServer`, `composeModuleForTest` and `sealedBuyerSelfServiceGrants`
+  // are the consumers.
+  'commands/buyer-self-service-grant.ts': ['BuyerSelfServiceGrantRegistry'],
+  // `specs/189-command-middleware/` D-296.15 — the buyer-self-service call grant
+  // registry, beside the owner grants' for its reason. No root builds one
+  // (`composeModules` seals its own); the test kit's `composeModuleForTest` and
+  // `sealedBuyerSelfServiceCallGrants`, and the backend helpers, are the consumers.
+  'commands/buyer-self-service-call-grant.ts': ['BuyerSelfServiceCallGrantRegistry'],
   // `specs/187-side-table-extensions/` B1 — the side-table loader registry and
   // the reads service a root registers over it, beside the middleware registry
   // for its reason; the test kit's `composeTestServer` is the consumer.

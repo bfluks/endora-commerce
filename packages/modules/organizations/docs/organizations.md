@@ -64,17 +64,20 @@ writes need `customers:manage`, unless a row names another code.
 | `DELETE /api/v1/admin/organizations/:id/members/:customerAccountId` | admin | Soft-remove member (last-administrator guard) |
 | `POST /api/v1/admin/organizations/:id/recover-admin-access` | admin | Break-glass — give an existing member the Administrator role |
 
-**Editing a member's profile: a gap in the screen, not in enforcement.** The Organization page's
-*Add member* (create the account now) and *Edit member* dialogs edit `email`, `firstName` and
-`lastName` of the `customer_account` field set. The dialogs are not a declared form, so they do not
-show the effective field rules that a deployment or the operator layer sets on those fields: a field
-with a `writePermission` the operator lacks stays editable, and validation a deployment narrowed is
-not checked before saving. The server still enforces every rule on save, and the dialog shows a
-refusal under the field it concerns — `403 FIELD_WRITE_FORBIDDEN`, `422 FIELD_RULE_VIOLATION` or a
-request validation detail — with the response's message below the form. Presentation overrides on
-those keys (label, help, order, read-only) have no effect on these dialogs, and `hidden` never
-applies to them, because all three fields are required. Showing the effective rules there is
-[issue #2115](https://github.com/endora-commerce/endora-commerce/issues/2115).
+**Editing a member's profile: the server-enforced rules.** The Organization page's *Add member*
+(create the account now) and *Edit member* dialogs edit `email`, `firstName` and `lastName` of the
+`customer_account` field set. They are not a declared form, so they read the rules a deployment sets
+on those fields from the effective forms' field-set rules (issue #2115). A field whose
+`writePermission` the operator lacks is shown read-only. Validation a deployment narrowed, and a
+`requiredWhen` that reads only these three fields, are checked before saving, with the same
+sentences as the server's refusal. Creating an account writes all three fields, so when one of them
+is read-only the dialog refuses the create and says why under that field. Sending an invitation
+creates no account, and these rules do not apply to it. The server still enforces every rule on
+save, including a `requiredWhen` that reads another field. A refusal is shown under the field it
+concerns (`403 FIELD_WRITE_FORBIDDEN`, `422 FIELD_RULE_VIOLATION` or a request validation detail),
+and the response's message is shown below the form. Presentation overrides that a deployment or the
+operator's form layout sets on forms (label, help, order, read-only, hidden) do not apply to these
+dialogs.
 
 **Which Organizations a sales representative reaches.** There is one rule, and every admin surface applies it: a sales representative reaches every Organization that is **not governed by another representative**. An Organization is governed by its own assignments; with `organizations:rollup`, by the nearest Organization on its ancestor-or-self chain that carries any assignment. So a representative reaches the Organizations assigned to them (with roll-up, the subtree below them, minus any branch assigned to somebody else), and every Organization no representative is assigned to — a registration awaiting approval, and every personal (B2C) Organization, which can never be assigned.
 
@@ -152,6 +155,19 @@ moderation policy again on it when at least one contributed rule takes part).
   whether a new Organization is approved automatically or waits for an
   operator; a deployment, or a package the deployment grants it, contributes
   rules to it (see *Moderation policy* below).
+- **Rules on the organization fields, and the retention scrub** — a
+  deployment's narrowed validation, conditional required-ness or write
+  permission on the organization field set (`ORGANIZATION_FIELD_SET` in
+  `@endora-commerce/contracts`) never refuses the retention sweep's scrub of a
+  personal organization that has no live member. That scrub
+  (`organization.anonymized`) is declared an **erasure**: it renames the
+  organization *Deleted customer*, blanks the registered address lines and
+  empties the order-confirmation recipients whatever rule is set on those
+  fields. It runs on the Command Bus and writes one audit entry (constitution
+  XV, `specs/193-admin-form-extensions/` T134). A scrubbed organization whose
+  stored values break a rule added later stays as it is. A Command middleware
+  that admits every action (`actions: '*'`) still runs on the scrub, and one
+  that refuses it stops the sweep for that organization (issue #2161).
 
 ### Hookable actions
 
@@ -1320,9 +1336,19 @@ An operator adding a member to a personal organization directly
 `422 ORGANIZATION_PERSONAL` (token `add_member`, `details.organizationId`,
 `organizationName`).
 
-Company (B2B) organizations are unaffected — the single-member invariant
-(`assertMembershipAllowed`) only rejects adding a second member to a
-personal org.
+A personal organization is permanently tied to the customer it was created
+for. Moving **any other** customer into it is refused
+`422 ORGANIZATION_PERSONAL` (token `assign_member`, `details.organizationId`,
+`organizationName`) — through the admin customer screen
+(`POST /api/v1/admin/customers/:id/organization`) and through the membership
+move — even after the owner has been deleted or anonymized. The owner can
+always be moved back into their own. A personal organization created before
+the account link existed (no `personalAccountId`) refuses a customer while
+another customer is an active member of it.
+
+Company (B2B) organizations are unaffected — the rule
+(`PersonalOrganizationPort.assertMembershipAllowed`) refuses only a
+personal organization.
 
 ### Converting a personal organization to a company
 
@@ -1385,6 +1411,7 @@ VAT validation panel.
 | `409 ORGANIZATION_CONVERSION_REFUSED` `not_personal` | The organization is already a company |
 | `409 ORGANIZATION_CONVERSION_REFUSED` `deleted` | The organization is deleted, or its customer was erased by the retention sweep |
 | `409 ORGANIZATION_CONVERSION_REFUSED` `owner_not_administrator` | The member does not hold *Administrator* — a data fault to report, not an operator's error |
+| `409 ORGANIZATION_CONVERSION_REFUSED` `no_active_administrator` | The organization has no active, unblocked *Administrator*: its member is blocked or deleted. Unblock or restore the member, then convert |
 | `409 ORGANIZATION_WRITE_CONTENDED` | A concurrent change to organizations (for example a tax-ID scope switch) held the lock; try again |
 | `404 NOT_FOUND` | Unknown, or outside a sales representative's reach |
 
@@ -1893,7 +1920,7 @@ How an operator merges, follows and resumes a merge in the Admin UI is the
 
 | Method and path | Permission | What it does |
 | --- | --- | --- |
-| `POST /api/v1/admin/organizations/:id/merge-preview` | `organizations:merge` | `{ loserId }` — refusals, per area how many records would follow, and the values that differ. Writes nothing. |
+| `POST /api/v1/admin/organizations/:id/merge-preview` | `organizations:merge` | `{ loserId }` — refusals, per area how many records would follow, and the values that differ. Each differing field carries `writable`: `false` when taking the loser's value would change a field whose `writePermission` you lack, so the start would refuse that choice with `403`. Validation rules are not judged here, because they depend on the chosen value. When the union of the order-confirmation e-mails changes the survivor's list, `orderConfirmationEmails: { writable, permission? }` says the same of them, `permission` naming the one you lack when `writable` is `false`; absent otherwise. Writes nothing. |
 | `POST /api/v1/admin/organizations/:id/merges` | `organizations:merge` | `{ loserId, fieldChoices?, customFieldChoices?, acknowledgeIrreversible: true }` — re-checks the preview and starts the merge (`202`). The deployment's field rules hold the outcome on the survivor: a chosen value that breaks a tightened rule is `422 FIELD_RULE_VIOLATION`, and a changed field whose `writePermission` you lack is `403 FIELD_WRITE_FORBIDDEN`; `details[].path` names the field, and nothing is recorded, frozen or enqueued. |
 | `GET /api/v1/admin/organization-merges` | `organizations:merge` | `?state=&organizationId=` — merges both of whose organizations you reach. |
 | `GET /api/v1/admin/organization-merges/:mergeId` | `customers:read` | One merge with its steps. |
@@ -2036,6 +2063,12 @@ never a custom role's name or description.
   and its role by id.
 - **`organization_role.create`**, **`.update`**, **`.delete`** — as described
   under the roles above.
+- **`organization.anonymized`** — the retention sweep's scrub of a personal
+  organization with no live member, with no actor: whether it was already
+  deleted, whether a legal name and a block or rejection reason existed, how
+  many order-confirmation recipients there were and which custom-field keys
+  held a value. Written only when the scrub changed something, in its
+  transaction.
 
 Entries written before an instance was upgraded to the release that made this
 change are kept as they were stored.

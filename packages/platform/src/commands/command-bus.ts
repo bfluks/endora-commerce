@@ -6,14 +6,22 @@ import { forkScopedEm } from '../tenancy/scoped-em.js';
 import { getTenantContext } from '../tenancy/tenant-context.js';
 import { HttpError } from '../http/error-envelope.js';
 import type { EventBus } from '../events/bus.js';
-import { COMMAND_HOOK_MAX_DEPTH, outboxDataViolations } from '@endora-commerce/contracts';
+import { COMMAND_HOOK_MAX_DEPTH, hookableActionRe, outboxDataViolations } from '@endora-commerce/contracts';
 import { resolveCommandActor } from './actor.js';
 import type { AuditState, Command, CommandActor, CommandContext } from './command.js';
-import { UndeclaredBuyerSelfServiceActionError, extensionUnclaimed, hookCycle, hookDataMissing } from './hooks/errors.js';
+import { buyerSelfServiceUnbound, type BuyerSelfServiceGrant, type BuyerSelfServiceGrantRegistry } from './buyer-self-service-grant.js';
+import { erasureUnbound, type ErasureGrantRegistry } from './erasure-grant.js';
+import {
+  InvalidHookActionError,
+  UndeclaredBuyerSelfServiceActionError,
+  extensionUnclaimed,
+  hookCycle,
+  hookDataMissing,
+} from './hooks/errors.js';
 import { runWithFieldPermissionChecker } from './hooks/field-permission.js';
 import { runWithCommandHookOrigin } from './hooks/origin.js';
 import type { CommandHookRegistry } from './hooks/registry.js';
-import type { FieldProjectionRun } from './hooks/types.js';
+import type { FieldProjectionRun, FieldRuleCheck } from './hooks/types.js';
 import { middlewareLabel, middlewareReentry } from './middleware/errors.js';
 import { currentCommandMiddlewareOrigin } from './middleware/origin.js';
 import type { CommandMiddlewareRegistry } from './middleware/registry.js';
@@ -77,8 +85,56 @@ import type { OutboxWakePort } from './outbox/wake.js';
  * filter matches any attempted Command receives a names-only summary,
  * detached from the caller. A middleware that runs a Command is refused
  * (`COMMAND_MIDDLEWARE_REENTRY`). With no middleware composed, none of this
- * allocates or awaits anything (FR-035).
+ * allocates or awaits anything (FR-035). A declared erasure, and every Command
+ * under one, is admitted only by an `admit` that lists its action exactly —
+ * never by `'*'` or a prefix (D-296.11, FR-063); `observe` still sees it.
+ *
+ * **Erasure grants** (D-296.12, FR-064, issue #2171). An erasure is one only
+ * when it carries the grant the composition minted for its action
+ * (`Command.erasure`): a declared erasure without it, and a grant on any other
+ * Command, is refused `COMMAND_ERASURE_UNBOUND` — the root before admission
+ * and before the transaction, a child before its admission — whether or not
+ * middleware is composed. Only a bound erasure starts the lineage its children
+ * pass catch-all admission under; they need no grant of their own.
+ *
+ * **Buyer-self-service grants** (D-296.14, FR-065, issue #2172). A
+ * `buyerSelfService` claim is one only when it is the grant the composition
+ * minted for the Command's hook key, for the module whose manifest lists it:
+ * a claim on an action no manifest lists is refused
+ * `UndeclaredBuyerSelfServiceActionError`, and any other unbound claim — a
+ * bare `true`, a copy, another module's grant — `COMMAND_BUYER_SELF_SERVICE_UNBOUND`,
+ * at the same points as an unbound erasure and by `checkFieldRules` alike.
+ * Only a bound claim starts the buyer-self-service lineage.
+ *
+ * **Hook key and audit action** (issue #1887). Everything hook-facing above —
+ * the hooks, the projection step, the field-rule check, `extensions` claims,
+ * outbox rows and the hook-cycle bound — is keyed on the Command's hook key,
+ * `hookAction ?? action`. The audit entry, the domain event and middleware
+ * keep the audit `action`.
  */
+
+/**
+ * What {@link CommandBus.checkFieldRules} is asked about
+ * (`specs/193-admin-form-extensions/` D-300.95, issue #2156): the identity of
+ * the Command a caller would run, and the hook data that Command's `hookData`
+ * would return. Nothing here is written anywhere.
+ */
+export interface FieldRuleProbe {
+  /** The audit action of the Command the probe stands for. */
+  readonly action: string;
+  /** Its `hookAction`, when it sets one; the check is keyed on `hookAction ?? action`. */
+  readonly hookAction?: string;
+  readonly objectType: string;
+  readonly objectId: string;
+  /** What `Command.hookData` would return for the write. */
+  readonly data: unknown;
+  /**
+   * The Command's `buyerSelfService` claim (D-300.10): the grant its owner
+   * received from `ctx.buyerSelfServiceGrant` (189 D-296.14). Bound exactly as
+   * `run` binds it, so the dry run and the run agree.
+   */
+  readonly buyerSelfService?: BuyerSelfServiceGrant;
+}
 
 /** Optional per-request metadata (correlation id + client info) stamped onto audit rows. */
 export interface CommandRequestMeta {
@@ -120,6 +176,21 @@ export interface CommandBusOptions {
    * existed.
    */
   middleware?: CommandMiddlewareRegistry;
+  /**
+   * The composed erasure-grant registry (189 D-296.12). Both composition roots
+   * pass the one they hand `composeModules`, which seals it from the declared
+   * erasures. A bus without one binds no grant: a Command carrying one is
+   * refused, and no action is a declared erasure beyond the middleware
+   * registry's.
+   */
+  erasureGrants?: ErasureGrantRegistry;
+  /**
+   * The composed buyer-self-service grant registry (189 D-296.14). Both
+   * composition roots pass the one they hand `composeModules`, which seals it
+   * from the manifests' `buyerSelfServiceActions`. A bus without one binds no
+   * claim: every `buyerSelfService` is refused.
+   */
+  buyerSelfServiceGrants?: BuyerSelfServiceGrantRegistry;
 }
 
 /**
@@ -166,16 +237,60 @@ interface RunState {
  * business, as they were before hooks existed.
  */
 interface Lineage {
+  /** The audit actions above, as `admit` middleware sees them (189 FR-011). */
   readonly ancestors: readonly string[];
+  /**
+   * The hook keys above, one per ancestor (issue #1887). The cycle check runs
+   * on these, so a hook that runs a sibling Command with another audit action
+   * and the same hook key is a cycle. Internal: never handed to middleware.
+   */
+  readonly hookKeys: readonly string[];
   readonly viaHook: boolean;
   /**
-   * A Command at or above this point declared `buyerSelfService`
+   * A Command at or above this point carried a bound `buyerSelfService`
    * (`specs/193-admin-form-extensions/` D-300.10): the flag reaches every child.
    */
   readonly buyerSelfService: boolean;
+  /**
+   * A Command at or above this point is a bound erasure
+   * (`specs/189-command-middleware/` D-296.11, D-296.12): only an `admit` that
+   * lists a child's action exactly may refuse it, since a refused child fails
+   * the erasure. Set only by a Command whose grant the bus bound. Internal,
+   * like `hookKeys`: never handed to middleware.
+   */
+  readonly underErasure: boolean;
 }
 
-const ROOT_LINEAGE: Lineage = { ancestors: [], viaHook: false, buyerSelfService: false };
+const ROOT_LINEAGE: Lineage = { ancestors: [], hookKeys: [], viaHook: false, buyerSelfService: false, underErasure: false };
+
+/**
+ * The action a Command's hooks are keyed on: its `hookAction` when set, else
+ * its audit action (issue #1887). Everything a hook module sees or claims
+ * follows this; the audit entry, the event and middleware keep `action`.
+ */
+function hookKey(command: Pick<Command<unknown>, 'action' | 'hookAction'>): string {
+  return command.hookAction ?? command.action;
+}
+
+/**
+ * Refuse a `hookAction` that cannot be what its owner meant (issue #1887):
+ * not hookable-action syntax, outside its audit action's namespace (the
+ * leading segment — the Command names no owner module, and nothing declares
+ * an audit action, so the namespace is the one owner both strings share), or,
+ * on a bus with a registry, declared hookable by no composed module, which a
+ * typo would otherwise turn into a Command that silently runs no hooks.
+ */
+function assertHookAction(command: Pick<Command<unknown>, 'action' | 'hookAction'>, hooks: CommandHookRegistry | undefined): void {
+  const hookAction = command.hookAction;
+  if (hookAction === undefined) return;
+  if (!hookableActionRe.test(hookAction)) throw new InvalidHookActionError(command.action, hookAction, 'syntax');
+  if (hookAction.split('.')[0] !== command.action.split('.')[0]) {
+    throw new InvalidHookActionError(command.action, hookAction, 'namespace');
+  }
+  if (hooks !== undefined && hooks.declaration(hookAction) === undefined) {
+    throw new InvalidHookActionError(command.action, hookAction, 'undeclared');
+  }
+}
 
 /** A noted change is a field name: list 1 of `audit-state.md`, never a value. */
 const NOTED_FIELD_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
@@ -195,6 +310,11 @@ export class CommandBus {
     refuseWriteInPolicyParticipant('CommandBus.run');
     // Fail-closed: no ambient TenantContext ⇒ throws before any write (Principle XI).
     const actor = resolveCommandActor();
+    // D-296.12 — an unbound erasure is refused before root admission and before
+    // the transaction, with or without middleware composed.
+    this.boundErasure(command);
+    // D-296.14 — so is an unbound buyer-self-service claim.
+    this.boundBuyerSelfService(command, hookKey(command));
     // 189 FR-035 — with no middleware composed this is the whole difference
     // from the bus before middleware existed: one check, no allocation.
     const middleware = this.options.middleware;
@@ -210,6 +330,121 @@ export class CommandBus {
     });
     this.wakeOutbox(state);
     return result;
+  }
+
+  /**
+   * Runs the field-rule check `run` would run in `beforeCommit` for `probe`;
+   * writes nothing (`specs/193-admin-form-extensions/` D-300.95, research R-39).
+   *
+   * It repeats `execute`'s order up to the check and nothing else: the actor,
+   * failing closed without a tenant; the `hookAction` check; the binding of a
+   * `buyerSelfService` claim (D-296.14); the projection step's `derive` (a probe
+   * carries no `extensions`) and, where that derives a run, its agreement check
+   * on a non-transactional read fork; then the field-rule check of the hook
+   * key, given the projection. No `admit` is asked, no module hook runs, and no
+   * audit entry, outbox row or event is written. A refusal is the `HttpError`
+   * `run` throws: `422 FIELD_RULE_VIOLATION` or `403 FIELD_WRITE_FORBIDDEN`.
+   *
+   * What it cannot say is what `run` would decide past the check: other
+   * modules' `beforeCommit` hooks and `admit` middleware may still refuse.
+   */
+  async checkFieldRules(probe: FieldRuleProbe): Promise<void> {
+    const actor = resolveCommandActor();
+    const hooks = this.options.hooks;
+    assertHookAction(probe, hooks);
+    const key = hookKey(probe);
+    const buyerSelfService = this.boundBuyerSelfService(probe, key);
+    if (hooks === undefined) return;
+    await this.checkFieldStage({
+      key,
+      objectType: probe.objectType,
+      objectId: probe.objectId,
+      data: probe.data,
+      extensions: undefined,
+      // Read only, and forked only when a projection has an agreement to check.
+      em: () => forkScopedEm(this.orm),
+      actor,
+      buyerSelfService,
+      projection: hooks.projectionSource(key)?.derive({ action: key, extensions: undefined, fieldInput: undefined }),
+      fieldRuleCheck: hooks.fieldRuleCheck(key),
+    });
+  }
+
+  /**
+   * Whether `command` is a bound erasure (`specs/189-command-middleware/`
+   * D-296.12, FR-064); refuses `COMMAND_ERASURE_UNBOUND` when it is not bound
+   * and claims to be one — it carries a grant that is not the one minted for
+   * its action, or its action is a declared erasure and it carries none. Fail
+   * closed: a bus without a grant registry binds nothing. Allocates nothing.
+   */
+  private boundErasure(command: Pick<Command<unknown>, 'action' | 'erasure'>): boolean {
+    const grants = this.options.erasureGrants;
+    if (command.erasure !== undefined) {
+      if (grants?.isBound(command) === true) return true;
+      throw erasureUnbound(command.action, 'forged');
+    }
+    if (grants?.isErasure(command.action) === true || this.options.middleware?.isErasure(command.action) === true) {
+      throw erasureUnbound(command.action, 'missing');
+    }
+    return false;
+  }
+
+  /**
+   * Whether `subject` carries a bound buyer-self-service claim
+   * (`specs/193-admin-form-extensions/` D-300.10, #2027;
+   * `specs/189-command-middleware/` D-296.14, FR-065). The claim skips the
+   * field-rule check, so it is refused unless it is the grant minted for the
+   * hook key: on an action no manifest lists, `UndeclaredBuyerSelfServiceActionError`;
+   * on a declared one, anything but its grant — a bare `true`, a copy, another
+   * module's — `COMMAND_BUYER_SELF_SERVICE_UNBOUND`. Fail closed: a bus without
+   * a grant registry binds nothing. `run`, `execute` and {@link checkFieldRules}
+   * each ask it at their own point in their order. Allocates nothing.
+   */
+  private boundBuyerSelfService(subject: { readonly buyerSelfService?: unknown }, key: string): boolean {
+    const claim = subject.buyerSelfService;
+    if (claim === undefined) return false;
+    const grants = this.options.buyerSelfServiceGrants;
+    if (grants?.isBound(key, claim) === true) return true;
+    if (!(grants?.isDeclared(key) === true || this.options.hooks?.isBuyerSelfServiceAction(key) === true)) {
+      throw new UndeclaredBuyerSelfServiceActionError(key);
+    }
+    throw buyerSelfServiceUnbound(key, claim);
+  }
+
+  /**
+   * The field stage of `beforeCommit`, shared by `run` and {@link checkFieldRules}
+   * (D-300.95): where the projection step derived a run, its agreement check
+   * (issue #2080, D-300.73), then the field-rule check of the hook key (FR-041),
+   * which reports a refusal on a derived key at the slot's path. `em` is asked
+   * for only when there is an agreement to check.
+   */
+  private async checkFieldStage(stage: {
+    readonly key: string;
+    readonly objectType: string;
+    readonly objectId: string;
+    readonly data: unknown;
+    readonly extensions: Readonly<Record<string, unknown>> | undefined;
+    readonly em: () => EntityManager;
+    readonly actor: CommandActor;
+    readonly buyerSelfService: boolean;
+    readonly projection: FieldProjectionRun | undefined;
+    readonly fieldRuleCheck: FieldRuleCheck | undefined;
+  }): Promise<void> {
+    const { key, objectType, objectId, data, actor, projection, fieldRuleCheck } = stage;
+    if (projection !== undefined) {
+      await projection.agree({ action: key, objectType, objectId, data, extensions: stage.extensions, em: stage.em(), actor });
+    }
+    if (fieldRuleCheck !== undefined) {
+      await fieldRuleCheck({
+        action: key,
+        objectType,
+        objectId,
+        data,
+        actor,
+        buyerSelfService: stage.buyerSelfService,
+        ...(projection !== undefined && projection.projected.size > 0 ? { projected: projection.projected } : {}),
+      });
+    }
   }
 
   /**
@@ -241,6 +476,8 @@ export class CommandBus {
     // again without end, and an observer running one is a writer.
     const origin = currentCommandMiddlewareOrigin();
     if (origin !== undefined) throw middlewareReentry(middlewareLabel(origin.moduleId, origin.id), command.action);
+    // Issue #1887 — the root is admitted before `execute`, so it is checked first here.
+    assertHookAction(command, this.options.hooks);
     const meta = (this.options.getRequestMeta ?? currentRequestMeta)() ?? {};
     const record: RunRecord | undefined = middleware.hasObserve ? { entries: [], refusal: null } : undefined;
     const state: RunState = { outboxRows: 0, middleware, ...(record ? { record } : {}) };
@@ -291,7 +528,7 @@ export class CommandBus {
       : undefined;
     if (entry) state.record!.entries.push(entry);
     if (!middleware.hasAdmit || EXEMPT.has(command.action)) return entry;
-    const answer = middleware.admit(typeof meta === 'function' ? meta() : meta);
+    const answer = middleware.admit(typeof meta === 'function' ? meta() : meta, lineage.underErasure);
     const refusal = answer instanceof Promise ? await answer : answer;
     if (refusal === null) return entry;
     if (entry) entry.refused = true;
@@ -316,8 +553,18 @@ export class CommandBus {
     isRoot = false,
   ): Promise<TResult> {
     const hooks = this.options.hooks;
-    if (lineage.viaHook && (lineage.ancestors.includes(command.action) || lineage.ancestors.length >= COMMAND_HOOK_MAX_DEPTH)) {
-      throw hookCycle(command.action, lineage.ancestors);
+    // Issue #1887 — before the key is used for anything, so a refused
+    // hookAction is not admitted, captured or run.
+    assertHookAction(command, hooks);
+    // D-296.12 — before admission, so an unbound erasure is never admitted,
+    // captured or run; the root was checked in `run` already.
+    const erasure = this.boundErasure(command);
+    const key = hookKey(command);
+    // D-296.14 — likewise an unbound buyer-self-service claim; the root was
+    // checked in `run` already.
+    const buyerSelfService = this.boundBuyerSelfService(command, key);
+    if (lineage.viaHook && (lineage.hookKeys.includes(key) || lineage.ancestors.length >= COMMAND_HOOK_MAX_DEPTH)) {
+      throw hookCycle(key, lineage.hookKeys);
     }
     // 189 FR-010 — a child is admitted after the hook-cycle check and before
     // anything else; the root was admitted before its transaction opened.
@@ -328,28 +575,25 @@ export class CommandBus {
         : undefined;
     // FR-019 — before capture, so a refused extension costs no write.
     this.assertExtensionsClaimed(command);
-    // `specs/193-admin-form-extensions/` D-300.10, #2027 — the flag skips the
-    // field-rule check, so only an action its owner declared may carry it.
-    // Fail closed, before anything is written; a bus without a registry
-    // knows of no declared action.
-    if (command.buyerSelfService === true && !(hooks?.isBuyerSelfServiceAction(command.action) ?? false)) {
-      throw new UndeclaredBuyerSelfServiceActionError(command.action);
-    }
     // `specs/193-admin-form-extensions/` issue #2080, D-300.73 — the projection
     // step: a present slot module's projection is derived into the owner's
     // input before `capture`, so `run`, the audit state, the hook data and the
     // field-rule check see it as caller input. An action with no projection
     // costs one map lookup.
-    const projection = hooks?.projectionSource(command.action)?.derive({
-      action: command.action,
+    const projection = hooks?.projectionSource(key)?.derive({
+      action: key,
       extensions: command.extensions,
       fieldInput: command.fieldInput,
     });
 
     const below: Lineage = {
       ancestors: [...lineage.ancestors, command.action],
+      hookKeys: [...lineage.hookKeys, key],
       viaHook: lineage.viaHook,
-      buyerSelfService: lineage.buyerSelfService || command.buyerSelfService === true,
+      // D-300.10, D-296.14 — a bound claim only; its children inherit it.
+      buyerSelfService: lineage.buyerSelfService || buyerSelfService,
+      // D-296.11, D-296.12 — a bound erasure only; its children inherit it.
+      underErasure: lineage.underErasure || erasure,
     };
     const ctx: CommandContext = {
       em,
@@ -408,14 +652,15 @@ export class CommandBus {
     actor: CommandActor,
     meta: CommandRequestMeta,
   ): number {
-    const present = hooks.afterCommit(command.action).filter((handler) => hooks.isPresent(handler.moduleId));
+    const key = hookKey(command);
+    const present = hooks.afterCommit(key).filter((handler) => hooks.isPresent(handler.moduleId));
     if (present.length === 0) return 0;
-    if (!command.outboxData) throw hookDataMissing(command.action, 'outboxData');
+    if (!command.outboxData) throw hookDataMissing(key, 'outboxData');
     const data = command.outboxData(result);
     const violations = outboxDataViolations(data);
     if (violations.length > 0) {
       throw new Error(
-        `[command-hooks] the owner of '${command.action}' returned outbox data that is not audit-state.md list 1: ` +
+        `[command-hooks] the owner of '${key}' returned outbox data that is not audit-state.md list 1: ` +
           violations.map((violation) => `'${violation.key}' (${violation.issue})`).join(', ') +
           '. An outbox row is platform-global and stores ids, codes, booleans, counts, dates and field names ' +
           'only; a handler re-reads anything else through the owner after the commit.',
@@ -424,7 +669,8 @@ export class CommandBus {
     const organizationId = typeof data.organizationId === 'string' ? data.organizationId : null;
     for (const handler of present) {
       const row = new CommandOutboxEntry();
-      row.action = command.action;
+      // The hook key: the drain refuses a row whose action is not its handler's.
+      row.action = key;
       row.objectType = command.objectType;
       row.objectId = command.objectId;
       row.organizationId = organizationId;
@@ -446,11 +692,12 @@ export class CommandBus {
     const keys = Object.keys(command.extensions ?? {});
     if (keys.length === 0) return;
     const hooks = this.options.hooks;
-    const claimants = hooks?.claimants(command.action) ?? new Set<string>();
+    const action = hookKey(command);
+    const claimants = hooks?.claimants(action) ?? new Set<string>();
     const unclaimed = keys
       .filter((key) => !(claimants.has(key) && hooks!.isPresent(key)))
       .sort();
-    if (unclaimed.length > 0) throw extensionUnclaimed(command.action, unclaimed);
+    if (unclaimed.length > 0) throw extensionUnclaimed(action, unclaimed);
   }
 
   /**
@@ -479,44 +726,35 @@ export class CommandBus {
     below: Lineage,
     projection: FieldProjectionRun | undefined,
   ): Promise<ReadonlyMap<string, ReadonlySet<string>> | undefined> {
-    const present = hooks.beforeCommit(command.action).filter((hook) => hooks.isPresent(hook.moduleId));
-    const fieldRuleCheck = hooks.fieldRuleCheck(command.action);
+    const key = hookKey(command);
+    const present = hooks.beforeCommit(key).filter((hook) => hooks.isPresent(hook.moduleId));
+    const fieldRuleCheck = hooks.fieldRuleCheck(key);
     if (present.length === 0 && fieldRuleCheck === undefined && projection === undefined) return undefined;
-    if (!command.hookData) throw hookDataMissing(command.action);
+    if (!command.hookData) throw hookDataMissing(key);
     const data = command.hookData(result);
-    if (projection !== undefined) {
-      await projection.agree({
-        action: command.action,
-        objectType: command.objectType,
-        objectId: command.objectId,
-        data,
-        extensions: command.extensions,
-        em,
-        actor,
-      });
-    }
-    if (fieldRuleCheck !== undefined) {
-      await fieldRuleCheck({
-        action: command.action,
-        objectType: command.objectType,
-        objectId: command.objectId,
-        data,
-        actor,
-        buyerSelfService: below.buyerSelfService,
-        ...(projection !== undefined && projection.projected.size > 0 ? { projected: projection.projected } : {}),
-      });
-    }
+    await this.checkFieldStage({
+      key,
+      objectType: command.objectType,
+      objectId: command.objectId,
+      data,
+      extensions: command.extensions,
+      em: () => em,
+      actor,
+      buyerSelfService: below.buyerSelfService,
+      projection,
+      fieldRuleCheck,
+    });
     if (present.length === 0) return undefined;
     const noted = new Map<string, Set<string>>();
-    const viaHook: Lineage = { ancestors: below.ancestors, viaHook: true, buyerSelfService: below.buyerSelfService };
+    const viaHook: Lineage = { ...below, viaHook: true };
     // Issue #2103 — `fieldSlotHook` asks a `writePermission` of the checker the
     // field-rule check asks, the form registry's, which no hook context carries.
     const permissionChecker = hooks.fieldPermissionChecker();
     for (const hook of present) {
       await runWithFieldPermissionChecker(permissionChecker, () =>
-        runWithCommandHookOrigin({ moduleId: hook.moduleId, hookId: hook.id, action: command.action }, () =>
+        runWithCommandHookOrigin({ moduleId: hook.moduleId, hookId: hook.id, action: key }, () =>
           hook.handler({
-            action: command.action,
+            action: key,
             objectType: command.objectType,
             objectId: command.objectId,
             data,
@@ -530,7 +768,7 @@ export class CommandBus {
                 if (typeof field !== 'string' || !NOTED_FIELD_RE.test(field)) {
                   throw new Error(
                     `[command-hooks] hook '${hook.moduleId}#${hook.id}' noted ${JSON.stringify(field)} on ` +
-                      `'${command.action}', which is not a field name. noteAuditChanges takes the names ` +
+                      `'${key}', which is not a field name. noteAuditChanges takes the names ` +
                       'of the fields a hook wrote, never their values (specs/conventions/audit-state.md).',
                   );
                 }

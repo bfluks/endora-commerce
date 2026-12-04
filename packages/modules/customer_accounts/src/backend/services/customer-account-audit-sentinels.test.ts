@@ -138,6 +138,15 @@ class FakeEm {
 
   async flush(): Promise<void> {}
 
+  /** Issue #2211 — the account lock: no administrator is locked beside these accounts. */
+  async execute(): Promise<Row[]> {
+    return [];
+  }
+
+  async refresh(row: object): Promise<object> {
+    return row;
+  }
+
   async transactional<T>(fn: (em: FakeEm) => Promise<T>): Promise<T> {
     return fn(this);
   }
@@ -165,6 +174,8 @@ function harness() {
   const noEnrolments = async () => new Set<string>();
   const provision = {
     provisionFor: async () => ({ id: ORG, administratorRoleId: ROLE }),
+    // Issue #2146 — company targets only here, so the personal-membership rule allows every write.
+    assertMembershipAllowedWithin: async () => undefined,
   } as unknown as PersonalOrganizationProvisionApi;
   // Since `specs/186-aggregate-ports/` (#1822) the lifecycle and member writes
   // are the aggregate port's Commands.
@@ -173,8 +184,13 @@ function harness() {
     emFactory: () => em as never,
     twoFactorEnrolments: noEnrolments,
     // Nobody here holds the Administrator role, so the depletion guard reads nothing more.
-    roles: { findRole: async () => null, predefinedRoleId: async () => ADMINISTRATOR_ROLE },
-    isPersonal: async () => false,
+    organizationFacts: () => ({
+      organization: async () => null,
+      isPersonalLocked: async () => false,
+      isOwnPersonalOrganization: async () => false,
+      findRole: async () => null,
+      predefinedRoleId: async () => ADMINISTRATOR_ROLE,
+    }),
     personalOrganizations: provision,
     sessions: { destroyAllForCustomer: async () => undefined },
     afterCommit: async (fn) => fn(),
@@ -182,17 +198,19 @@ function harness() {
   // `specs/191-membership-join-requests/` (#1831) — the two Organization moves
   // are the membership Command; ORG and NEW_ORG are personal, so no holder lock.
   const membership = createMembershipPort({
-    roles: {
+    organizationFacts: () => ({
       findRole: async (organizationId: string, roleId: string) =>
         (organizationId === NEW_ORG && roleId === NEW_ROLE) || (organizationId === DETACHED_ORG && roleId === DETACHED_ROLE)
           ? ({ id: roleId, kind: 'member', name: S.role } as never)
           : null,
       predefinedRoleId: async () => NEW_ROLE,
-    },
-    organizations: () => ({
-      findById: async (id: string) =>
+      organization: async (id: string) =>
         ({ id, name: S.organizationName, isPersonal: true, deletedAt: null, mergedIntoOrganizationId: null }) as unknown as OrganizationRecord,
+      isPersonalLocked: async () => true,
+      isOwnPersonalOrganization: async () => false,
     }),
+    // Issue #1407 — NEW_ORG takes this account, so the personal-membership rule allows it.
+    personalMembership: () => ({ assertMembershipAllowedWithin: async () => undefined }),
     recordMerge: () => ({ getWithin: async () => null }),
     personalOrganizations: () => ({ provisionFor: async () => ({ id: DETACHED_ORG, administratorRoleId: DETACHED_ROLE }) }),
     toRecord: async (row) => ({ id: row.id }) as never,
@@ -201,7 +219,7 @@ function harness() {
   const lifecycle = new CustomerAccountLifecycleWriteService({ membership });
   // The attach keeps its hand-written entry on the narrow port; it is
   // deprecated in favour of `membershipPort.detachToPersonal`.
-  const members = new CustomerAccountMemberWriteService(() => em as never, noEnrolments, audit as never);
+  const members = new CustomerAccountMemberWriteService(() => em as never, noEnrolments, provision, audit as never);
   return { em, entries, commandBus, commands, lifecycle, members };
 }
 
@@ -341,13 +359,14 @@ describe('customer_accounts audit state carries names, never values (#470)', () 
       { id: NEW_ROLE, kind: 'custom', name: S.role },
     ];
     const deps: CustomerAccountRoleCommandDeps = {
-      roles: {
+      organizationFacts: () => ({
         findRole: async (_org: string, id: string) => roles.find((role) => role.id === id) ?? null,
         predefinedRoleId: async () => randomUUID(),
-      },
+      }),
       store: () => ({
         findMember: async () => account,
-        lockActiveHolders: async () => [],
+        lockAccounts: async () => [],
+        reload: async () => true,
         save: async () => undefined,
       }),
     } as never;

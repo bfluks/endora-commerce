@@ -20,9 +20,11 @@ import {
   type CustomerAccountRecord,
 } from '@endora-commerce/contracts';
 import type { Command } from '@endora-commerce/platform/commands';
+import { sealedBuyerSelfServiceGrants } from '@endora-commerce/test-kit/command-hooks';
 import { expectFieldSetMatchesSchemas, expectFieldSetWriters } from '@endora-commerce/test-kit/forms';
 import { manifest } from '../../manifest.js';
 import { makeAdminPatchOrganizationCommand } from '../commands/admin-patch-organization.command.js';
+import { makeAnonymizePersonalOrganizationCommand } from '../commands/anonymize-personal-organization.command.js';
 import { makeConvertToCompanyCommand } from '../commands/convert-to-company.command.js';
 import { makeCreateOrganizationCommand } from '../commands/create-organization.command.js';
 import { makeRegisterOrganizationCommand } from '../commands/register-organization.command.js';
@@ -77,8 +79,11 @@ const account: Command<CustomerAccountRecord> = {
   run: async () => ({ result: { id: ACCOUNT_ID } as CustomerAccountRecord }),
 };
 
+// `specs/189-command-middleware/` D-296.14 — the grants `registerModule` would receive.
+const GRANTS = sealedBuyerSelfServiceGrants((manifest.buyerSelfServiceActions ?? []).map((action) => ({ moduleId: 'organizations', action })));
+
 function registerCommand() {
-  return makeRegisterOrganizationCommand({ events: { emit: () => undefined } as never }, {
+  return makeRegisterOrganizationCommand({ events: { emit: () => undefined } as never, buyerSelfService: GRANTS.grantOf('organization.register') }, {
     request: { organization: createInput } as never,
     taxId: createInput.taxId,
     salesChannelId: CHANNEL,
@@ -284,7 +289,7 @@ describe('the manifest declares the field set, its forms and the buyer write (FR
   it('lists organization.register as a buyer self-service action, and its Command says so', () => {
     // `specs/191-membership-join-requests/` R-10 — and the join path of the same registration.
     expect(manifest.buyerSelfServiceActions).toEqual(['organization.register', 'organization.join_request.create']);
-    expect(registerCommand().buyerSelfService).toBe(true);
+    expect(registerCommand().buyerSelfService).toBe(GRANTS.grantOf('organization.register'));
   });
 
   it('marks only the registration origin of organization.join_request.create as buyer self-service', () => {
@@ -298,7 +303,12 @@ describe('the manifest declares the field set, its forms and the buyer write (FR
     ).toBeUndefined();
     expect(
       makeRegistrationJoinRequestCommand(
-        { events: { emit: () => undefined } as never, settings, provisionCommand: () => ({}) as never },
+        {
+          events: { emit: () => undefined } as never,
+          settings,
+          provisionCommand: () => ({}) as never,
+          buyerSelfService: GRANTS.grantOf('organization.join_request.create'),
+        },
         {
           taxId: 'PL1111111111',
           expectedOrganizationId: ORG_ID,
@@ -310,7 +320,7 @@ describe('the manifest declares the field set, its forms and the buyer write (FR
           language: null,
         },
       ).buyerSelfService,
-    ).toBe(true);
+    ).toBe(GRANTS.grantOf('organization.join_request.create'));
   });
 
   it('marks no operator write as buyer self-service', () => {
@@ -326,5 +336,20 @@ describe('ruleCheckActions (#2030 ruling on #2086, field-rules.md §2)', () => {
     const ruleCheckOnly = organizationFieldSetRegistration.writers.filter((writer) => writer.ruleCheckOnly === true).map((writer) => writer.on.action);
     expect([...(manifest.ruleCheckActions ?? [])].sort()).toEqual([...ruleCheckOnly].sort());
     expect([...(manifest.ruleCheckActions ?? [])].sort()).toEqual(['organization.merge.finalize', 'organization.personal.provision', 'organization.update']);
+  });
+});
+
+describe('the personal-organisation scrub is a declared erasure (T134, #2039, constitution 4.7.0 XV)', () => {
+  it('declares the retention sweep’s scrub an erasure, the Command’s own action and record', () => {
+    const command = makeAnonymizePersonalOrganizationCommand({ organizationId: '00000000-0000-4000-8000-000000203902' });
+    expect(command.action).toBe('organization.anonymized');
+    expect(organizationFieldSetRegistration.erasures).toEqual([{ action: command.action, objectType: command.objectType }]);
+  });
+
+  it('is never a writer, a hookable action or a rule-check action: no deployment rule may reach it', () => {
+    const writers = new Set(organizationFieldSetRegistration.writers.map((writer) => writer.on.action));
+    expect(writers.has('organization.anonymized')).toBe(false);
+    expect((manifest.hookableActions ?? []).map((declaration) => declaration.action)).not.toContain('organization.anonymized');
+    expect(manifest.ruleCheckActions ?? []).not.toContain('organization.anonymized');
   });
 });

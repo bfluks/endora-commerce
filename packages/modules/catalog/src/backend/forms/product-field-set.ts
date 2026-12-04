@@ -60,11 +60,17 @@ import {
  *   action, `product.bulk_update.scoped_status` (FR-113), registered here as a
  *   scoped rule-check-only writer of `status`.
  *
- * `writes` lists only what the projection returns (I-5). The attribute-value
- * family is written by the global update and the bulk edit too, but
- * `ProductUpdateHookData.changedFields` names `attributeValues` alone, not the
- * members that changed, so neither projects a member's change and neither lists
- * the family: it is written, and not projected, there. The duplicate and the
+ * - WP-P7b (T113, D-300.35, D-300.88) — the attribute family: the update and
+ *   the bulk edit's item list it, and name as changed exactly the members
+ *   `ProductUpdateHookData.changedAttributeKeys` names, so an edit of one
+ *   attribute is not held to another's rule (D-300.11). Every projection returns
+ *   a language-scoped member (`{ "<lang>": value }`) as one flat array of its
+ *   non-empty values, so a length bound or a pattern is held on each language's
+ *   value, and an all-empty map holds no value to bound. A member takes no
+ *   `required` (D-300.92): whether it applies to a product is the attribute
+ *   set's, data.
+ *
+ * `writes` lists only what the projection returns (I-5). The duplicate and the
  * copy also copy gallery and attachment values, composites that admit no rule,
  * and do not project them. `product-writers.test.ts` derives every bus write of
  * `catalog` from its sources and classifies it against the set (D-300.49).
@@ -132,9 +138,18 @@ const CREATE_WRITES = [
   'categories',
   ATTRIBUTE_FAMILY,
 ] as const satisfies readonly ProductFieldKey[];
-const UPDATE_WRITES = ['attributeSetId', 'name', 'description', 'status', 'audience', 'window', 'categories'] as const satisfies readonly ProductFieldKey[];
-/** What a bulk edit's product write can change: status, visibility, attribute set and categories (and attribute values, not projected). */
-const BULK_ITEM_WRITES = ['attributeSetId', 'status', 'audience', 'categories'] as const satisfies readonly ProductFieldKey[];
+const UPDATE_WRITES = [
+  'attributeSetId',
+  'name',
+  'description',
+  'status',
+  'audience',
+  'window',
+  'categories',
+  ATTRIBUTE_FAMILY,
+] as const satisfies readonly ProductFieldKey[];
+/** What a bulk edit's product write can change: status, visibility, attribute set, categories and attribute values. */
+const BULK_ITEM_WRITES = ['attributeSetId', 'status', 'audience', 'categories', ATTRIBUTE_FAMILY] as const satisfies readonly ProductFieldKey[];
 const SCOPED_WRITES = [
   'attributeSetId',
   'name',
@@ -149,6 +164,21 @@ const SCOPED_WRITES = [
 
 const iso = (value: Date | string | null | undefined): string | null =>
   value === null || value === undefined ? null : value instanceof Date ? value.toISOString() : value;
+
+const isLanguageMap = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isBlank = (value: unknown): boolean => value === undefined || value === null || value === '';
+
+/**
+ * A member's value as the field-rule check reads it (D-300.35): a language-scoped member
+ * (`{ "<lang>": value }`, a multiselect's `{ "<lang>": [..] }` included) is one flat array of its
+ * languages' values with `undefined`, `null` and `''` dropped — the check holds an array element by
+ * element, and skips a nested array — so `[]` when every language is blank. Any other value as
+ * stored.
+ */
+function memberValue(value: unknown): unknown {
+  return isLanguageMap(value) ? Object.values(value).flat().filter((element) => !isBlank(element)) : value;
+}
 
 /** The field values a product record holds, under the field set's keys; the family as its members. */
 function recordValues(product: CatalogProductRecord, categoryIds: readonly string[] | undefined): Record<string, unknown> {
@@ -165,7 +195,7 @@ function recordValues(product: CatalogProductRecord, categoryIds: readonly strin
     // Absent when the write named no category set: the hook data does not carry one then.
     categories: categoryIds === undefined ? undefined : [...categoryIds],
   };
-  for (const [key, value] of Object.entries(product.attributeValues ?? {})) values[`${ATTRIBUTE_MEMBER}${key}`] = value;
+  for (const [key, value] of Object.entries(product.attributeValues ?? {})) values[`${ATTRIBUTE_MEMBER}${key}`] = memberValue(value);
   return values;
 }
 
@@ -199,20 +229,25 @@ const SCOPES_WRITES = ['status', 'audience', 'window'] as const satisfies readon
 /** What the bulk edit's channel status changes: one Channel or Channel × language status. */
 const BULK_SCOPED_STATUS_WRITES = ['status'] as const satisfies readonly ProductFieldKey[];
 
-/** The field set's keys an update's `changedFields` names, among what this writer writes. */
-function changedOf(changedFields: readonly string[], writes: readonly string[]): string[] {
+/**
+ * The field set's keys an update's `changedFields` names, among what this writer writes, and — for
+ * the family — each member `changedAttributeKeys` names, never the family itself.
+ */
+function changedOf(changedFields: readonly string[], changedAttributeKeys: readonly string[], writes: readonly string[]): string[] {
   const keys = new Set<string>();
   for (const field of changedFields) {
     const key = CHANGED_FIELD_KEYS[field];
     if (key !== undefined && writes.includes(key)) keys.add(key);
   }
+  if (writes.includes(ATTRIBUTE_FAMILY)) for (const code of changedAttributeKeys) keys.add(`${ATTRIBUTE_MEMBER}${code}`);
   return [...keys];
 }
 
 function updateProjection(writes: readonly ProductFieldKey[]) {
   return (data: unknown) => {
-    const { product, changedFields, categoryIds } = data as ProductUpdateHookData;
-    return { after: pick(recordValues(product, categoryIds), writes), changed: changedOf(changedFields, writes) };
+    const { product, changedFields, changedAttributeKeys, categoryIds } = data as ProductUpdateHookData;
+    // `?? []`: a hook data built before WP-P7b carries no codes, and then names no member.
+    return { after: pick(recordValues(product, categoryIds), writes), changed: changedOf(changedFields, changedAttributeKeys ?? [], writes) };
   };
 }
 
@@ -235,7 +270,8 @@ function scopeValues(after: Readonly<Record<string, unknown>>, writes: readonly 
   const values: Record<string, unknown> = {};
   for (const [path, value] of Object.entries(after)) {
     const key = path.startsWith('attribute:') ? `${ATTRIBUTE_MEMBER}${path.slice('attribute:'.length)}` : SCOPED_PATH_KEYS[path];
-    if (key !== undefined && writesKey(writes, key)) values[key] = isInherit(value) ? undefined : value;
+    if (key === undefined || !writesKey(writes, key)) continue;
+    values[key] = isInherit(value) ? undefined : key.startsWith(ATTRIBUTE_MEMBER) ? memberValue(value) : value;
   }
   return values;
 }
@@ -350,3 +386,26 @@ export const productFieldSetRegistration: FieldSetRegistration = {
     },
   ],
 };
+
+/** What the family's member source reads: every attribute definition, through the module's one attribute read model. */
+export interface ProductAttributeKeysReader {
+  listAll(): Promise<readonly { readonly key: string }[]>;
+}
+
+/**
+ * `specs/193-admin-form-extensions/` WP-P7a (D-300.86) — the registration with
+ * the attribute family's live members: every attribute definition's key,
+ * prefixed (`attributeValues.color`). The operator screen's detail asks it,
+ * only for a form with a row on a member, to say which member rows name an
+ * attribute that no longer exists. It reads through `CatalogAttributeReadService`
+ * (`catalogAttributeReadPort`), whose `emFactory` forks an `EntityManager` per
+ * read; the effective forms and the field-rule check never ask it.
+ */
+export function productFieldSetRegistrationWith(attributes: () => ProductAttributeKeysReader): FieldSetRegistration {
+  return {
+    ...productFieldSetRegistration,
+    familyMembers: {
+      [ATTRIBUTE_FAMILY]: async () => (await attributes().listAll()).map((attribute) => `${ATTRIBUTE_MEMBER}${attribute.key}`),
+    },
+  };
+}

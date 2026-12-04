@@ -1,6 +1,8 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { OutboxData } from '@endora-commerce/contracts';
 import type { EventBase } from '../events/bus.js';
+import type { BuyerSelfServiceGrant } from './buyer-self-service-grant.js';
+import type { ErasureGrant } from './erasure-grant.js';
 
 /**
  * Command Bus core types (feature 054 — Uniform Write Auditing & Undo,
@@ -108,6 +110,22 @@ export interface CommandOutcome<TResult> {
 export interface Command<TResult = unknown> {
   /** Stable dot-namespaced action, e.g. `product.update`, `credit_limit.adjust`. */
   readonly action: string;
+  /**
+   * The hookable action this Command runs as, when it differs from its audit
+   * `action` (issue #1887; `specs/186-aggregate-ports/` research R-24.6). One
+   * write reachable through several audit actions — `order.place`,
+   * `order.place_on_behalf`, `order.place_via_api_key` — declares one hookable
+   * action, and each of those Commands sets `hookAction: 'order.place'`; the
+   * hook data says which path it was.
+   *
+   * The hook key (`hookAction ?? action`) is what `beforeCommit` hooks,
+   * `afterCommit` handlers and their outbox rows, the field-rule check, the
+   * projection step, `extensions` claims, the buyer-self-service declaration
+   * and the hook-cycle bound key on. The audit entry, the domain event and
+   * command middleware (`admit`, `observe`, the action filters) keep `action`.
+   * Omit it when the two are the same, which is almost always.
+   */
+  readonly hookAction?: string;
   /** Polymorphic type of the affected object, e.g. `product`. */
   readonly objectType: string;
   /** Id of the affected object (or the operation id for a composite/bulk command). */
@@ -162,8 +180,16 @@ export interface Command<TResult = unknown> {
    * Honoured only on an actor with no acting admin whose kind is `system` or
    * `customer`; on an admin, an API key or an impersonating admin it is
    * ignored. It grants nothing else: no gate, guard or audit reads it.
+   *
+   * The claim is the grant the kernel minted for this Command's own action
+   * (`specs/189-command-middleware/` D-296.14, issue #2172): the module whose
+   * manifest lists the action in `buyerSelfServiceActions` receives it from
+   * `ctx.buyerSelfServiceGrant(action)` while it registers and sets it here.
+   * Anything else — a bare `true` (accepted before 0.114.0), a copy, another
+   * module's grant — is refused `500 COMMAND_BUYER_SELF_SERVICE_UNBOUND` before
+   * admission. A child inherits a bound claim and needs no grant of its own.
    */
-  readonly buyerSelfService?: true;
+  readonly buyerSelfService?: BuyerSelfServiceGrant;
 
   /**
    * The owner's seam for a slot projection (`specs/193-admin-form-extensions/`
@@ -173,6 +199,18 @@ export interface Command<TResult = unknown> {
    * Command without it with `500 COMMAND_FIELD_INPUT_MISSING`.
    */
   readonly fieldInput?: CommandFieldInput;
+
+  /**
+   * The erasure grant this Command runs under (`specs/189-command-middleware/`
+   * D-296.12, issue #2171): set only by the factory of a declared erasure, to
+   * the grant its module received from `ctx.erasureGrant(action)` while it
+   * registered. A declared erasure without it, and a grant on any other
+   * Command — another action, another module's erasure, a copy — is refused
+   * `500 COMMAND_ERASURE_UNBOUND` before admission. Only a bound erasure passes
+   * a catch-all or prefix `admit` (D-296.11), and so do the Commands it runs as
+   * children, which need no grant of their own.
+   */
+  readonly erasure?: ErasureGrant;
 }
 
 /**

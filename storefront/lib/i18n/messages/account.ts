@@ -373,6 +373,10 @@ export const account = defineMessages({
       'Your organization has no active administrator, so its only pending administrator invitation cannot be revoked.',
     'account.members.error.NOT_FOUND': 'This member, invitation or role no longer exists. Reload the page and try again.',
     'account.members.error.VALIDATION_FAILED': 'Check the e-mail address and try again.',
+    'account.members.error.ORGANIZATION_PERSONAL':
+      'Your account is a personal (individual) one, so it cannot invite members.',
+    'account.members.error.VERSION_CONFLICT':
+      'This member was changed by someone else in the meantime. Reload the page and try again.',
     'account.members.error.FAILED': 'Something went wrong. Try again.',
 
     // Roles (`/organization/roles`, feature 170).
@@ -533,6 +537,13 @@ export const account = defineMessages({
     'account.newsletter.reason': 'Reason (optional)',
     'account.newsletter.unsubscribe': 'Unsubscribe',
     'account.newsletter.subscribe': 'Subscribe',
+    /** Feature 196: at a required consent the subscription was refused without. */
+    'account.newsletter.consentMissing': 'Please accept this consent to subscribe.',
+    /** Feature 196: the refusal named a consent this page does not show. */
+    'account.newsletter.consentReload': 'The consents have changed. Please reload the page and try again.',
+    /** Feature 196 (US6-2): registration created the account; partial consents meant no subscription. */
+    'account.newsletter.notSubscribedAfterRegistration':
+      'Your account has been created, but the newsletter subscription was not made because not every required consent was given. You can subscribe on the Newsletter page.',
 
     // Orders (`/orders`, `/orders/[id]`, `components/orders/`).
     'account.orders.heading': 'Orders',
@@ -845,6 +856,11 @@ export const account = defineMessages({
     'account.quoteRequest.event.resubmitted': 'Submitted again',
     'account.quoteRequest.event.noteAdded': 'Note added',
     'account.quoteRequest.event.shared': 'Quote prepared for you',
+    'account.quoteRequest.role.platformAdministrator': 'Platform administrator',
+    'account.quoteRequest.role.salesRepresentative': 'Sales representative',
+    'account.quoteRequest.role.customer': 'Customer',
+    'account.quoteRequest.role.system': 'System',
+    'account.quoteRequest.role.administrator': 'Administrator',
     'account.quoteRequest.acceptFailed': 'Could not accept the changes.',
     'account.quoteRequest.rejectFailed': 'Could not reject the changes.',
     'account.quoteRequest.resubmitFailed': 'Could not submit the request again.',
@@ -1304,6 +1320,10 @@ export const account = defineMessages({
       'Twoja organizacja nie ma aktywnego administratora, więc nie można cofnąć jej jedynego oczekującego zaproszenia dla administratora.',
     'account.members.error.NOT_FOUND': 'Ten członek, zaproszenie lub rola już nie istnieje. Odśwież stronę i spróbuj ponownie.',
     'account.members.error.VALIDATION_FAILED': 'Sprawdź adres e-mail i spróbuj ponownie.',
+    'account.members.error.ORGANIZATION_PERSONAL':
+      'Twoje konto jest osobiste (indywidualne), dlatego nie może zapraszać członków.',
+    'account.members.error.VERSION_CONFLICT':
+      'Ten członek został w międzyczasie zmieniony przez kogoś innego. Odśwież stronę i spróbuj ponownie.',
     'account.members.error.FAILED': 'Coś poszło nie tak. Spróbuj ponownie.',
 
     'account.roles.heading': 'Role',
@@ -1462,6 +1482,10 @@ export const account = defineMessages({
     'account.newsletter.reason': 'Powód (opcjonalnie)',
     'account.newsletter.unsubscribe': 'Wypisz się',
     'account.newsletter.subscribe': 'Zapisz się',
+    'account.newsletter.consentMissing': 'Zaznacz tę zgodę, aby się zapisać.',
+    'account.newsletter.consentReload': 'Zgody się zmieniły. Odśwież stronę i spróbuj ponownie.',
+    'account.newsletter.notSubscribedAfterRegistration':
+      'Konto zostało założone, ale nie zapisaliśmy Cię do newslettera, bo nie zaznaczono wszystkich wymaganych zgód. Możesz zapisać się na stronie Newsletter.',
 
     'account.orders.heading': 'Zamówienia',
     'account.orders.col.placed': 'Data złożenia',
@@ -1771,6 +1795,11 @@ export const account = defineMessages({
     'account.quoteRequest.event.resubmitted': 'Złożono ponownie',
     'account.quoteRequest.event.noteAdded': 'Dodano notatkę',
     'account.quoteRequest.event.shared': 'Przygotowano dla Ciebie ofertę',
+    'account.quoteRequest.role.platformAdministrator': 'Administrator platformy',
+    'account.quoteRequest.role.salesRepresentative': 'Przedstawiciel handlowy',
+    'account.quoteRequest.role.customer': 'Klient',
+    'account.quoteRequest.role.system': 'System',
+    'account.quoteRequest.role.administrator': 'Administrator',
     'account.quoteRequest.acceptFailed': 'Nie udało się zaakceptować zmian.',
     'account.quoteRequest.rejectFailed': 'Nie udało się odrzucić zmian.',
     'account.quoteRequest.resubmitFailed': 'Nie udało się ponownie złożyć zapytania.',

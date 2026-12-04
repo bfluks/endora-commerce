@@ -286,6 +286,7 @@ never a copy — `.agents/skills/ux-laws/SKILL.md` is one. Update it in place.
 - 143-crm-sales-opportunities: one new runtime dependency: `@dnd-kit/core`, see Complexity Tracking
 - 147-saved-views: `axe-core` added as an `admin` devDependency (test-only)
 - 151-page-builder-translate: one new workspace library package `@endora-commerce/llm-client` (code moved from `prompt_actions`)
+- 195-page-builder-styling-gaps: one new runtime dependency: `postcss` in `@endora-commerce/page-builder-core`, backend-only subpath, see Complexity Tracking
 
 ## Project Structure
 
@@ -293,5 +294,5 @@ See "Repo map" above.
 
 ## Recent Changes
 - 193-product-visibility-rules
-- 192-quote-request-draft-share
-- feat/182-related-payers
+- 195-page-builder-styling-gaps
+- 196-newsletter-consents

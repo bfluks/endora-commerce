@@ -839,6 +839,11 @@ not by the Command type: the storefront registration is a `createStandalone` cal
 `createStandalone`'s options carry `buyerSelfService?: true`, as
 `CustomerAccountMemberWritePort.create`'s input does.
 
+**Amended (`specs/189-command-middleware/` D-296.14, R-25).** `Command.buyerSelfService` is the
+grant the kernel mints per listed action for the module whose manifest lists it, asked with
+`ctx.buyerSelfServiceGrant(action)`; a bare `true` is refused `COMMAND_BUYER_SELF_SERVICE_UNBOUND`.
+The port options and inputs above stay boolean, and the owner puts its own grant on the Command.
+
 ### R-24.3: Non-retroactivity covers every rule kind (D-300.11)
 
 **Decision.** WP-B's reading is confirmed. On an update the check holds a field only when the write
@@ -1412,6 +1417,17 @@ XV and D-300.3 already say.
   may not make. That needs the preview to carry each offered field's effective `writePermission`,
   which is a new read on the sealed registry. It is recorded as a follow-up issue. The server
   refusal above is the control, because a screen is never access control.
+  - *Amendment (issue #2169, architect ruling, no ruling number).* T107 (#2094) locks the offered
+    fields, but the e-mail union is never a choice, so it cannot be locked. The preview carries
+    an additive, optional `orderConfirmationEmails: { writable, permission? }` beside `fields`.
+    The admin route sends it only when the union is in `survivor.changed`, answered by
+    `forbiddenFields` on the key `orderConfirmationEmails`, with `permission` only when
+    `writable` is `false`; absent means not judged. When it is `false`, the screen shows the
+    read-only combined row before the start, as a notice: Next and Merge stay enabled, and the
+    start's `403` stays the control. Two shapes were rejected. A row in `fields` would present a
+    non-choice as an offered field, and its code in `fieldChoices` would be refused `400` by the
+    start body's closed enum. A refusal in `refusals` would make the preview's refusals depend on
+    the actor, where they now describe the pair, and would disable Next.
 
 **Rationale.** The values a merge copies are already stored, but the survivor's field changes, and
 the operator chooses the change. That is an operator write, held like any other (D-300.11). Holding
@@ -3226,7 +3242,7 @@ not owed work.
   additive, and it is the route when a case asks. Until then the editor's notice is what an
   operator sees.
 
-## R-35: Phase 12 rulings (D-300.83 to D-300.89; architect rulings, 2026-12-02)
+## R-35: Phase 12 rulings (D-300.83 to D-300.92; architect rulings, 2026-12-02)
 
 WP-P7 (the product editor's *Attributes* tab, FR-123) stopped before it changed any code, on
 `master` at `ad386f6b8`. None of these rulings changes an owner answer. R-33 is taken by the open
@@ -3400,3 +3416,142 @@ refused once the family accepts it.
   the projected members, a second code path for one key.
 - *A new composition code.* `override-not-accepted` with a family-specific message and remedy says
   the same, and adds nothing to `FORM_COMPOSITION_CODES`.
+
+### R-35.8: No `required` on a member (D-300.92)
+
+**Decision.** The seal refuses `validation.required` on a family member (`attributeValues.<code>`)
+with `override-not-accepted`; a member's presence is its owner's, for an attribute the Required
+setting on the attribute set. Length, pattern and format bounds stay accepted: they bind only a
+value the record holds, so a product whose set lacks the attribute is never refused by one.
+
+**Rejected.**
+- *(a) A per-member applicability predicate, or an out-of-set mark on the projection,* so that
+  `required` binds only the records whose set holds the attribute. It duplicates the attribute's
+  Required flag, needs the set's attribute codes in the hook data of every writer, and adds a
+  platform projection field that one owner would use.
+
+## R-36: Field-set rules for a surface that is not a declared form (D-300.90, architect ruling, 2026-12-02)
+
+Issue #2115, a follow-up to #2105 item 2. Neither alternative changes an owner answer. R-35 is
+taken by the open #2126 (D-300.83 to D-300.89), and D-300.91 by #2099's slot permissions.
+
+**Measured.** The organization member dialog (`OrganizationMembersSection.tsx`) edits
+`customer_account` `email`, `firstName` and `lastName`, and it is not a declared form. The only
+form over that set, `customer_account.edit`, is `customers`' and has a slot-only `details` section
+(D-300.55), so `computeEffectiveForms` served no entry for those keys and the dialog had no source
+for the rules a deployment sets on them. A guarded field stayed editable and a narrowed rule was
+met only on save. The server refused every such write, so this was a gap in the UX and not in
+access control (constitution XV). The member create's writer names no `changed`, so the check
+counts every key it writes with a value as changed (field-rules.md §5 step 5): a `writePermission`
+on any profile key refuses a create by an operator who lacks it.
+
+**Decision.** Option (b) of the issue, narrowed. The effective forms serve, beside `forms`, the
+server-enforced kinds per field set while its owner is present, computed by the same
+`effectiveValidation` as a form's field and therefore equal to it. A surface that holds a set's
+core keys without being a declared form reads them through `useEffectiveFieldRules`. It works out
+read-only from its own permissions and runs `clientFieldViolations` over its own keys, and it
+evaluates a `requiredWhen` only when every leaf is one of those keys. Presentation kinds stay
+form-level: they are layout decisions about a form, and a surface that is not a form has no layout
+for them to describe. The operator layer sets no server kind (D-300.6), so it adds nothing. Slot
+keys have no rule here; their write permission is per form (D-300.91).
+
+**Rejected.**
+- *(a) A declared member form, e.g. `customer_account.member`.* FR-083 requires the module that
+  renders a form to depend on its field set's owner, and `customer_accounts` depends on
+  `organizations`, the tenancy root, so `organizations` cannot take that dependency. Declaring the
+  form from `customer_accounts` for a screen `organizations` renders would need an FR-083
+  amendment, and a second ruling on whether a declaring module may be a non-renderer. Both
+  are new rules for the same UX result.
+- *Leave the documented gap.* The server keeps enforcing, and the operator learns of a rule only
+  on save, as an error naming a field the dialog let them edit. The gap was documented on the
+  organizations module page under #2105. Closing it costs one optional response key, computed with
+  code that already exists.
+
+## R-37: A field-rule refusal of an import row (D-300.93; architect ruling, 2026-12-02)
+
+**Rejected.** *Listing it in `fieldErrors`*, which says the row's other cells applied, while a rule
+refusal writes nothing for the row; *a follow-up issue*, which would leave SC-002 and US scenario 4
+unmet on the import path.
+
+## R-38: Each `requiredWhen` contribution served and held on its own (D-300.94, architect ruling, 2026-12-02)
+
+Issue #2129, raised in the review of #2127. It changes no owner answer. D-300.93 and R-37 are taken
+by #2154.
+
+**Measured.** The server's field-rule check holds each module's `requiredWhen` on its own changed
+fields (`field-rule-check.ts`, D-300.11, FR-045): a contribution is held when the write touched the
+field or changed a field that contribution reads, and the field is required when any held one is
+true. The effective forms served one contribution as declared and several as one
+`{ any: [c1, c2] }`, and the admin kit held that whole condition as soon as any of its leaves
+changed. With two modules on `lastName`, c1 reading `firstName` and c2 reading `email`, an edit that
+changes only `firstName` while c1 is false and c2 is true was accepted by the server and blocked by
+the client, on a record whose `lastName` was stored empty. From the served shape the kit could not
+do better: a combined `{ any }` is indistinguishable from one module's own top-level `any`, which
+the server holds as one condition.
+
+The combination also broke the condition caps: wrapping two contributions adds a level and sums
+their leaves, so two depth-4 contributions, or two of 9 and 8 leaves, make a combined condition
+`FieldConditionSchema` refuses. On master that did not reach the endpoint: composition refused such
+a pair at boot as `override-conflict` (`seal.ts`), so a deployment whose two modules were each
+within the caps did not start. With the contributions served apart, that refusal is lifted.
+
+**Decision.** Option (a) of the issue, exact. `EffectiveFieldSchema` gains
+`requiredWhenConditions`, every present module's `requiredWhen`, one per contribution, in module
+order, each as declared and without de-duplication, and `EffectiveFieldRuleSchema` picks it, so
+`fieldSets[].fields` carries it too. The combined `requiredWhen` stays one release, deprecated since
+0.114.0, served as before and left out only when the combination breaks the caps. The kit reads the
+list, falling back to the combined key as one condition, as it does for `patterns`; it holds each
+condition whose own leaves changed, or all of them when the field was touched, and requires the
+field when any held one is true. `isEffectivelyRequired` is true when any condition is. A D-300.90
+surface applies "every leaf is a held key" to each condition on its own. The shared vectors
+(`REQUIRED_WHEN_CONTRIBUTION_VECTORS`) pin the two-module case, a single module's top-level `any`,
+and two contributions that only fit the caps apart, for the server's check, the effective forms and
+the kit.
+
+**Rejected.**
+- *(b) Split a top-level `any` in the kit and hold each element on its own.* Exact for several
+  modules, but knowingly more lenient than the server when one module writes a top-level `any`,
+  whose refusal then shows only on save. It also leaves the size-bound failure in place: the
+  combined condition still has to fit the caps to be served at all.
+- *Tell the contributions apart by `overriddenBy`.* One module may declare `requiredWhen` on a key
+  in two overrides, so the number of modules naming the kind is not the number of contributions,
+  and the served condition still cannot be split back into them.
+- *Make the server hold the combined condition as one.* Stricter than today, and it would change
+  D-300.11: a write changing a field that only one module's condition reads would hold every
+  module's condition, refusing edits of records stored before a rule existed.
+
+## R-39: The import dry run holds field rules (D-300.95; architect ruling, 2026-12-03, issue #2156)
+
+**Question.** The products import's *Check file* step (`importProducts` with `dryRun`) plans each
+row with `planScopedImport` and never runs `product.scoped_values.import`. Field rules (FR-113) are
+enforced only on the Command Bus, in `beforeCommit`, so the dry run passes a row that the real
+import then refuses with `FIELD_RULE_VIOLATION`. D-300.93 recorded this as a known limit.
+
+**Decision.** Option (1): the dry run runs the platform's field-rule check itself. The public
+`CommandBus` gains `checkFieldRules(probe)`, exported with `FieldRuleProbe` from the
+`@endora-commerce/platform/commands` barrel. It repeats `execute`'s order up to the check and does
+nothing else: the actor (fail closed), `hookAction`, the `buyerSelfService` declaration, the
+projection step's `derive` and agreement check (on a non-transactional read fork), then the
+check. It does not run `admit`, module hooks, the audit entry, the outbox or events. A refusal is
+the same `HttpError` the real run throws, so `ruleRefusalOf` reports the row as it does on import.
+Catalog builds the hook data for both paths with one builder, `planImport` (plan, drop unchanged
+cells, hook scopes). Without it, a dry run would refuse an unchanged re-import of a value stored
+before the rule, which breaks D-300.11 and FR-114. The stated limits: other modules' `beforeCommit`
+hooks are not run, `admit` middleware is not asked, and URL-key availability is not checked.
+
+**Rejected.**
+- *(2) The real Command in a transaction that is always rolled back.* `CommandBus.run` always
+  commits on its own fork: there is no caller-held transaction for it to join, so the bus would
+  need a "roll back" mode on its write path. Even then, `observe` and `admit` middleware run
+  outside the transaction and would escape the rollback. Module `beforeCommit` hooks may enqueue
+  to BullMQ or call HTTP, and nothing rolls those back. The run also takes write locks (the scope
+  version bump, `lockAndCheck` on URL keys), so a dry run would block real imports.
+- *Exposing the registry or `fieldRuleCheck` through the kernel or `ModuleContext`.* A module
+  would hold the check without the actor resolution, the `hookAction` and `buyerSelfService`
+  guards and the projection step that the bus applies in front of it. Every caller would have to
+  repeat that order, and each repetition could drift from the bus.
+- *A DI port.* It adds a published contract, a registration and an off-state for what is one
+  method on a class every module already resolves (`commandBus`). The ruling adds no new port.
+- *Catalog re-implementing the rules.* The rules are deployment data, merged across modules by the
+  platform's form registry. A copy in catalog would drift from the real check on the first rule
+  kind it did not know.

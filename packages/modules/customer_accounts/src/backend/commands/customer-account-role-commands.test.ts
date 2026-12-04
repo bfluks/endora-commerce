@@ -7,10 +7,11 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import { ERROR_CODES, type OrganizationRoleKind } from '@endora-commerce/contracts';
 import type { Command, CommandContext, CommandOutcome } from '@endora-commerce/platform/commands';
 import type {
+  AdministratorSet,
   CustomerAccountRoleCommandDeps,
   CustomerAccountRoleRow,
   CustomerAccountRoleStore,
-  OrganizationRoleLookup,
+  OrganizationFacts,
 } from './customer-account-role-rules.js';
 import { makeChangeCustomerAccountRoleCommand } from './customer-account-change-role.command.js';
 import { makeRemoveMemberCommand } from './customer-account-remove-member.command.js';
@@ -22,7 +23,7 @@ import { makePromoteOrganizationAdminCommand } from './customer-account-promote-
  * §2–§3; research R-22, R-29, R-32; FR-005, FR-065).
  *
  * Each Command is run directly — `command.run(ctx)` — against an in-memory
- * account store and role lookup, so the audit state, the `skipAudit` decision,
+ * account store and role lookup bound to the Command's `em` (issue #1966), so the audit state, the `skipAudit` decision,
  * the lock and the event are read off the outcome exactly as the bus would
  * receive them. The bus itself (one entry, co-transactional, event on commit)
  * is the platform's; the lock's effect against a real database is
@@ -39,8 +40,12 @@ interface Role {
   name: string | null;
 }
 
-class MemoryRoles implements OrganizationRoleLookup {
+class MemoryRoles implements OrganizationFacts {
   readonly roles: Role[] = [];
+  /** Each `EntityManager` the facts were bound to, in order (issue #1966). */
+  readonly boundTo: unknown[] = [];
+  /** How many times the locked personal read was asked. */
+  personalReads = 0;
 
   constructor() {
     for (const organizationId of [ORG, OTHER_ORG]) {
@@ -67,11 +72,27 @@ class MemoryRoles implements OrganizationRoleLookup {
   async predefinedRoleId(organizationId: string, kind: 'administrator' | 'member') {
     return this.of(organizationId, kind).id;
   }
+
+  async isPersonalLocked() {
+    this.personalReads += 1;
+    return false;
+  }
+
+  async organization() {
+    return null;
+  }
+
+  async isOwnPersonalOrganization() {
+    return false;
+  }
 }
 
 class MemoryAccounts implements CustomerAccountRoleStore {
   readonly rows = new Map<string, CustomerAccountRoleRow & { blockedAt: Date | null }>();
-  readonly locks: Array<{ organizationId: string; roleId: string }> = [];
+  /** Every account-lock statement (issue #2211: exactly one per Command). */
+  readonly locks: Array<{ subjectId: string; administrators: AdministratorSet | null }> = [];
+  /** Runs inside the lock, as a write another transaction committed before it would. */
+  beforeLock: (() => void) | null = null;
 
   seed(organizationId: string, organizationRoleId: string, options: { blocked?: boolean; deleted?: boolean } = {}) {
     const row = {
@@ -85,22 +106,32 @@ class MemoryAccounts implements CustomerAccountRoleStore {
     return row;
   }
 
+  /** The Command's own copy, as the unit of work holds one. */
   async findMember(organizationId: string, customerAccountId: string) {
     const row = this.rows.get(customerAccountId);
-    return row && row.organizationId === organizationId && row.deletedAt === null ? row : null;
+    return row && row.organizationId === organizationId && row.deletedAt === null ? { ...row } : null;
   }
 
-  async lockActiveHolders(organizationId: string, roleId: string) {
-    this.locks.push({ organizationId, roleId });
+  async lockAccounts(subjectId: string, administrators: AdministratorSet | null) {
+    this.beforeLock?.();
+    this.locks.push({ subjectId, administrators });
+    if (administrators === null) return [];
     return [...this.rows.values()]
       .filter(
         (r) =>
-          r.organizationId === organizationId &&
-          r.organizationRoleId === roleId &&
+          r.organizationId === administrators.organizationId &&
+          r.organizationRoleId === administrators.roleId &&
           r.deletedAt === null &&
           r.blockedAt === null,
       )
       .map((r) => r.id);
+  }
+
+  async reload(row: CustomerAccountRoleRow) {
+    const stored = this.rows.get(row.id);
+    if (!stored) return false;
+    Object.assign(row, stored);
+    return true;
   }
 
   async save(row: CustomerAccountRoleRow) {
@@ -111,13 +142,21 @@ class MemoryAccounts implements CustomerAccountRoleStore {
 function fixture() {
   const roles = new MemoryRoles();
   const accounts = new MemoryAccounts();
-  const deps: CustomerAccountRoleCommandDeps = { roles, store: () => accounts };
+  const deps: CustomerAccountRoleCommandDeps = {
+    organizationFacts: (em) => {
+      roles.boundTo.push(em);
+      return roles;
+    },
+    store: () => accounts,
+  };
   const admin = roles.of(ORG, 'administrator');
   const member = roles.of(ORG, 'member');
   return { roles, accounts, deps, admin, member };
 }
 
-const ctx = { em: {} as EntityManager, actor: { actorAdminUserId: null, impersonatedCustomerAccountId: null, kind: 'customer' } } as CommandContext;
+/** The bus's transactional `em`; the facts must be bound to this one. */
+const BUS_EM = { name: 'the Command’s transactional em' } as unknown as EntityManager;
+const ctx = { em: BUS_EM, actor: { actorAdminUserId: null, impersonatedCustomerAccountId: null, kind: 'customer' } } as CommandContext;
 
 async function run<T>(command: Command<T>): Promise<CommandOutcome<T>> {
   return command.run(ctx);
@@ -235,7 +274,8 @@ describe('customer_account.change_role', () => {
       run(makeChangeCustomerAccountRoleCommand(deps, { organizationId: ORG, customerAccountId: only.id, roleId: member.id })),
     );
     expect(err).toMatchObject({ statusCode: 409, code: ERROR_CODES.CANNOT_DEMOTE_LAST_ADMIN });
-    expect(accounts.locks).toEqual([{ organizationId: ORG, roleId: admin.id }]);
+    // Issue #2211 — the account and the administrators, in one lock.
+    expect(accounts.locks).toEqual([{ subjectId: only.id, administrators: { organizationId: ORG, roleId: admin.id } }]);
     expect(accounts.rows.get(only.id)?.organizationRoleId).toBe(admin.id);
   });
 
@@ -266,7 +306,7 @@ describe('customer_account.remove_member', () => {
     const only = accounts.seed(ORG, admin.id);
     const err = await refusal(run(makeRemoveMemberCommand(deps, { organizationId: ORG, customerAccountId: only.id })));
     expect(err).toMatchObject({ statusCode: 409, code: ERROR_CODES.CANNOT_REMOVE_LAST_ADMIN });
-    expect(accounts.locks).toEqual([{ organizationId: ORG, roleId: admin.id }]);
+    expect(accounts.locks).toEqual([{ subjectId: only.id, administrators: { organizationId: ORG, roleId: admin.id } }]);
     expect(accounts.rows.get(only.id)?.deletedAt).toBeNull();
   });
 
@@ -301,6 +341,97 @@ describe('customer_account.promote_organization_admin', () => {
     const outcome = await run(command);
     expect(outcome.skipAudit).toBe(true);
     expect(command.event?.(outcome.result)).toBeUndefined();
+  });
+});
+
+describe('the member Commands read the Organization on their own transaction (#1966)', () => {
+  it('binds the role reads of each Command to the em the bus handed it, and never asks the personal flag', async () => {
+    const { roles, accounts, deps, admin, member } = fixture();
+    accounts.seed(ORG, admin.id);
+    const demoted = accounts.seed(ORG, admin.id);
+    const removed = accounts.seed(ORG, member.id);
+    const promoted = accounts.seed(ORG, member.id);
+
+    await run(makeChangeCustomerAccountRoleCommand(deps, { organizationId: ORG, customerAccountId: demoted.id, roleId: member.id }));
+    await run(makeRemoveMemberCommand(deps, { organizationId: ORG, customerAccountId: removed.id }));
+    await run(makePromoteOrganizationAdminCommand(deps, { organizationId: ORG, customerAccountId: promoted.id }));
+
+    expect(roles.boundTo).toEqual([BUS_EM, BUS_EM, BUS_EM]);
+    // The last-administrator guard of a member Command has no personal exemption.
+    expect(roles.personalReads).toBe(0);
+  });
+});
+
+/**
+ * Issue #2211 — the lock order of `lockOrganizations`: the member Commands take
+ * no Organization lock, then one account lock — the subject, with the
+ * administrators only when the last-administrator guard applies — and decide
+ * on the reloaded row, refusing `409 VERSION_CONFLICT` when its Organization or
+ * role moved on while the Command waited.
+ */
+describe('the member Commands’ lock order (#2211)', () => {
+  it('locks only the account when the guard does not apply: a promotion, a member’s role change and removal', async () => {
+    const { roles, accounts, deps, admin, member } = fixture();
+    const custom = roles.add(ORG, 'custom', 'Buyer');
+    accounts.seed(ORG, admin.id);
+    const promoted = accounts.seed(ORG, member.id);
+    const changed = accounts.seed(ORG, member.id);
+    const removed = accounts.seed(ORG, member.id);
+
+    await run(makeChangeCustomerAccountRoleCommand(deps, { organizationId: ORG, customerAccountId: promoted.id, roleId: admin.id }));
+    await run(makeChangeCustomerAccountRoleCommand(deps, { organizationId: ORG, customerAccountId: changed.id, roleId: custom.id }));
+    await run(makeRemoveMemberCommand(deps, { organizationId: ORG, customerAccountId: removed.id }));
+
+    expect(accounts.locks).toEqual([
+      { subjectId: promoted.id, administrators: null },
+      { subjectId: changed.id, administrators: null },
+      { subjectId: removed.id, administrators: null },
+    ]);
+    expect(roles.personalReads).toBe(0);
+  });
+
+  it.each([
+    ['moved to another Organization', (row: { organizationId: string }) => (row.organizationId = OTHER_ORG)],
+    ['given another role', (row: { organizationRoleId: string }, memberRoleId: string) => (row.organizationRoleId = memberRoleId)],
+  ] as const)('refuses 409 VERSION_CONFLICT when the account was %s while the Command waited for its lock', async (_name, change) => {
+    for (const command of ['change_role', 'remove_member'] as const) {
+      const { accounts, deps, admin, member } = fixture();
+      accounts.seed(ORG, admin.id);
+      const subject = accounts.seed(ORG, admin.id);
+      accounts.beforeLock = () => {
+        const committed = { ...accounts.rows.get(subject.id)! };
+        change(committed as never, member.id);
+        accounts.rows.set(subject.id, committed);
+      };
+      const err = await refusal(
+        command === 'change_role'
+          ? run(makeChangeCustomerAccountRoleCommand(deps, { organizationId: ORG, customerAccountId: subject.id, roleId: member.id }))
+          : run(makeRemoveMemberCommand(deps, { organizationId: ORG, customerAccountId: subject.id })),
+      );
+      expect(err).toMatchObject({ statusCode: 409, code: ERROR_CODES.VERSION_CONFLICT });
+      expect(accounts.locks).toHaveLength(1);
+    }
+  });
+
+  it('answers not-found when the account was removed while remove_member waited for its lock', async () => {
+    const { accounts, deps, admin, member } = fixture();
+    accounts.seed(ORG, admin.id);
+    const subject = accounts.seed(ORG, member.id);
+    accounts.beforeLock = () => accounts.rows.set(subject.id, { ...accounts.rows.get(subject.id)!, deletedAt: new Date() });
+    const err = await refusal(run(makeRemoveMemberCommand(deps, { organizationId: ORG, customerAccountId: subject.id })));
+    expect(err).toMatchObject({ statusCode: 404, code: ERROR_CODES.NOT_FOUND });
+  });
+
+  it('counts the administrators as they are once locked, not as they were read', async () => {
+    const { accounts, deps, admin, member } = fixture();
+    const subject = accounts.seed(ORG, admin.id);
+    const other = accounts.seed(ORG, admin.id);
+    // The other administrator is blocked by a write that commits first.
+    accounts.beforeLock = () => accounts.rows.set(other.id, { ...accounts.rows.get(other.id)!, blockedAt: new Date() });
+    const err = await refusal(
+      run(makeChangeCustomerAccountRoleCommand(deps, { organizationId: ORG, customerAccountId: subject.id, roleId: member.id })),
+    );
+    expect(err).toMatchObject({ statusCode: 409, code: ERROR_CODES.CANNOT_DEMOTE_LAST_ADMIN });
   });
 });
 

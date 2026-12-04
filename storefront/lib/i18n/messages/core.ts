@@ -192,6 +192,8 @@ export const core = defineMessages({
     'quickOrder.build.noneAdded': 'No lines were added to your cart.',
     'quickOrder.build.rejectedHeading': 'Not added to the cart',
     'quickOrder.build.rejectedLine': '{product} × {quantity} — {reason}',
+    // Feature 194 — a line the cart refused with a code the storefront has no sentence for.
+    'quickOrder.build.refused': 'Could not be added to the cart',
     'quickOrder.build.openCart': 'Open cart',
     'shoppingList.skip.heading': 'Not added to the cart',
     'shoppingList.skip.rfqHeading': 'Not added to the quote request',
@@ -556,6 +558,8 @@ export const core = defineMessages({
     'cms.pageNavigation.label': 'On this page',
     // Feature 169 (US7): `newsletter.Signup`'s message for a required attribute left empty.
     'newsletter.signup.fields': 'Please fill in the required fields.',
+    /** Feature 196 (FR-018): the newsletter's consents changed since the page was rendered. */
+    'newsletter.signup.consentReload': 'The consents have changed. Please reload the page and try again.',
     // Feature 169 (data-model §5.4): the default words of the `cms.ContactForm` block.
     'cms.contactForm.label': 'Contact form',
     'cms.contactForm.field.name': 'Name',
@@ -575,6 +579,8 @@ export const core = defineMessages({
     'cms.contactForm.required': '(required)',
     'cms.contactForm.fieldRequired': 'This field is required.',
     'cms.contactForm.fieldEmail': 'Enter a valid e-mail address.',
+    'cms.contactForm.newsletterConsentMissing':
+      'You have not been subscribed to the newsletter: tick every required newsletter consent to subscribe.',
   },
   'pl-PL': {
     'a11y.skipToContent': 'Przejdź do treści',
@@ -757,6 +763,7 @@ export const core = defineMessages({
     'quickOrder.build.noneAdded': 'Do koszyka nie dodano żadnej pozycji.',
     'quickOrder.build.rejectedHeading': 'Nie dodano do koszyka',
     'quickOrder.build.rejectedLine': '{product} × {quantity} — {reason}',
+    'quickOrder.build.refused': 'Nie udało się dodać do koszyka',
     'quickOrder.build.openCart': 'Otwórz koszyk',
     'shoppingList.skip.heading': 'Nie dodano do koszyka',
     'shoppingList.skip.rfqHeading': 'Nie dodano do zapytania ofertowego',
@@ -1051,6 +1058,7 @@ export const core = defineMessages({
     'cms.carousel.filterCount': 'Pokazano {n} z {m}',
     'cms.pageNavigation.label': 'Na tej stronie',
     'newsletter.signup.fields': 'Uzupełnij wymagane pola.',
+    'newsletter.signup.consentReload': 'Zgody się zmieniły. Odśwież stronę i spróbuj ponownie.',
     'cms.contactForm.label': 'Formularz kontaktowy',
     'cms.contactForm.field.name': 'Imię i nazwisko',
     'cms.contactForm.field.email': 'E-mail',
@@ -1069,5 +1077,7 @@ export const core = defineMessages({
     'cms.contactForm.required': '(wymagane)',
     'cms.contactForm.fieldRequired': 'To pole jest wymagane.',
     'cms.contactForm.fieldEmail': 'Wpisz poprawny adres e-mail.',
+    'cms.contactForm.newsletterConsentMissing':
+      'Nie zapisano Cię do newslettera: zaznacz wszystkie wymagane zgody newslettera, aby się zapisać.',
   },
 });
