@@ -1056,6 +1056,15 @@ author's.
     to `Pick<QuoteLineVisibility, 'assertLinesInCategory'>`. Unit cases:
     `quote_requests/backend/services/admin-product-visibility.test.ts`,
     `rfq-admin-service-no-fixed-price.test.ts`.
+  - *Build note (2026-12-04, review fixes)*: the six writes (create on behalf, modify, share,
+    approve, cancel, assign) answer through `#adminViewAfterWrite`: a failed `noFixedPriceLines`
+    read after the Command committed logs the whole error (`{ err, quoteRequestId, operation,
+    operatorKind, adminUserId }`, error level) and answers the serializer's dto unmarked, so a
+    retried create no longer duplicates the quote. `getById` still fails loud. Admission is
+    unchanged (`assertLinesInCategory`, before commit, fail-closed). `RfqAdminServiceDeps.log?`
+    is filled from the module's `options.log`. `GET /api/v1/admin/catalog/products/:id` is now
+    `onRequest: noStore` like the list (the hidden-product guard is an app-level `preHandler`, so it
+    still answers first); `visibility-list.test.ts` probes the detail header (DB-backed).
 - [x] T086 [P] **Failing component tests.**
   - **Admin-kit picker and browser** (`admin/test/kit/kit-pickers.test.tsx`,
     `admin/test/kit/kit-product-browser.test.tsx`):
@@ -1091,6 +1100,14 @@ author's.
   null) shows it — product-owner to confirm. The picker's marker is per product; a stored line's is per
   variant (the server's). `batch-by-id` needs no field: the picker warms its selection through
   `GET /products/:id`, which carries it; only catalog's own screens call `batch-by-id`.
+  *Build note (2026-12-04, review fixes)*: **Modify** no longer reads the opening field as agreed:
+  a kept or split line shows the marker while its stored `agreedUnitPrice` is not above 0, until
+  the operator edits the field (text differs from the card's opening value, `baselineLines`; a
+  split line compares to its source line's), after which the typed price decides; an added or
+  switched line keeps the typed rule; Overview unchanged. Supersedes the "product-owner to confirm"
+  above. `NoFixedPriceMarker` gains a darker border (`border-muted-foreground/50`) and a decorative
+  `Tag` icon so it is not read as the *Inactive* outline badge. The QA characterisation case is in
+  `RfqDetail.no-fixed-price.test.tsx`, flipped, with typing, edit-to-0 and split cases.
 - [x] T087a **Refusal on screens, failing tests first**
   (`admin/test/modules/orders/OrderCreatePage.visibility-refusal.test.tsx`,
   `admin/test/modules/quote_requests/RfqDetail.visibility-refusal.test.tsx`, and a case in
@@ -1111,6 +1128,20 @@ author's.
   leaves it out), and a refused save (not a background preview) moves the
   focus to the first marked line. `RfqCreatePage.visibility-refusal.test.tsx` holds the quote-create
   case.
+  *Build note (2026-12-04, review fixes)*: row note `visibility.line.outside` now "Outside your
+  visibility category. Remove this line to continue." (pl "Poza Twoją kategorią widoczności. Usuń
+  pozycję, aby kontynuować."); while a marked line remains the sticky bar's note is
+  `visibility.refused.hint` ("Remove the marked lines to continue.", in `orders` and
+  `quote_requests`), describing the primary (D16 pattern). The refusal sentence is its own state on
+  all three screens and goes once no marked line would be sent; other errors stay (a refusal naming
+  no line still shows as the error). The order preview message sits in an always-mounted
+  `role="status"` wrapper (inner Alert `live="off"`). Note rows top-aligned; focused fields get
+  `scroll-mb-32` (WCAG 2.4.11); Modify's `save` returns early while `refusedOnForm` (guards the
+  leave dialog's `saveRef`). Index-shift cases added for grouped order on both create screens; the
+  mutation "create `sentKeys` from `items`" is equivalent on the create path today (the line-group
+  editor keeps the array in display order and Create needs every quantity valid), the preview-path
+  mutation is killed by the invalid-quantity case. `admin/test/kit/kit-refused-line-keys.test.ts`
+  installed from QA.
 - [x] T087b Documentation and release for 9a.
   - The PVR module page (en + pl) gains the line refusal code and the order / quote line row of the
     timing table. *(Amended 2026-12-03)* The *Not in this release* rewrite and the 9a-1 upgrade-note

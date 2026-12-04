@@ -347,8 +347,8 @@ status, same error code — never as "forbidden", and nothing is written.
 | Product list rows, product detail and admin quote lines | carry `noFixedPrice: true` for a product the user sees only at price 0 (see [The "no fixed price" marker](#no-fixed-price)) | tells the user the product has no fixed price for them |
 | Product feeds; product inputs and mentions in CMS, blog, CRM, projects, tasks | **Accepted** | not admin product reads |
 
-Admin product list answers are sent `Cache-Control: private, no-store` whatever the module's state,
-so no browser or proxy cache serves one user's answer to another.
+Admin product list answers and the product detail are sent `Cache-Control: private, no-store`
+whatever the module's state, so no browser or proxy cache serves one user's answer to another.
 
 ### Accepted oracles {#accepted-oracles}
 
@@ -396,10 +396,15 @@ its product.
 ### A refused line on the screens {#line-refusal-on-screens}
 
 **Create order**, **Create quote request** and a quote's **Modify** tab show the refusal on the
-lines it names. Each such line is marked "Outside your visibility category", with an icon, and the
-mark is tied to the line's product field for screen readers. The server's message is shown once:
-"Some lines name a product outside your visibility category. Remove the marked lines and try
-again." It names no category, condition or product.
+lines it names. Each such line is marked "Outside your visibility category. Remove this line to
+continue.", with an icon, and the mark is tied to the line's field for screen readers. The server's
+message is shown once: "Some lines name a product outside your visibility category. Remove the
+marked lines and try again." It names no category, condition or product, and it goes as soon as no
+marked line would still be sent.
+
+While a marked line holds the button back, a short reason stays visible under it — "Remove the
+marked lines to continue." — and is tied to it for screen readers, so a disabled button always says
+why.
 
 - On **Create order** the price preview already answers the refusal: the lines are marked as soon
   as the preview answers, and the form stays editable. **Create order** stays disabled while a marked
@@ -410,7 +415,8 @@ again." It names no category, condition or product.
   the line, choosing another product for it, or setting its quantity to 0 (which leaves it out of
   the revision) lifts the mark.
 
-After a refused create or save the focus moves to the first marked line. Unrestricted
+After a refused create or save the focus moves to the first marked line, scrolled clear of the
+action bar at the bottom of the screen. Unrestricted
 administrators, and everyone while the module is off, never see the mark.
 
 ### Callers that act with the system scope {#system-scope-callers}
@@ -508,12 +514,19 @@ Where it is shown:
 - on a quote line — on **Create quote request**, on the quote's **Overview** and on **Modify** —
   only while the line has **no agreed price above 0**. Typing or storing a price above 0 hides it.
   On **Modify** the agreed price field opens with the customer's desired price when no price has
-  been agreed yet, so a line whose customer proposed a price above 0 shows no marker there while
-  the **Overview** still shows it.
+  been agreed yet; that is not an agreed price, so the marker stays on such a line, as on the
+  **Overview**, until you type a price above 0 into the field. A line you split off another keeps
+  the marker the same way. A new line, or one switched to another product, follows the price typed
+  into its field.
 
 It is **never** shown on **Create order**, to an unrestricted administrator, or while the module is
-off. In the picker and the browser the marker is per product; on a stored quote line it is per
-variant.
+off. It looks like a small tag with the words, so it is not confused with the *Inactive* status
+beside a product.
+
+**In the picker and the browser the marker is per product; on a stored quote line it is per
+variant.** A product whose variants are priced differently may therefore carry the marker in the
+picker while one of its stored lines does not, or the other way round. Both answers come from the
+same catalogue prices and the same category.
 
 **The marker is information only and blocks nothing by itself.** A marked line can be saved,
 shared, approved and ordered like any other; whether a quote is complete still depends only on
@@ -525,7 +538,9 @@ In the admin API the marker is the optional field `noFixedPrice: true`, on the r
 of every admin answer that returns a whole quote request (`data.items[].noFixedPrice`). On a quote
 line the API answers it whatever the agreed price; only the screens hide it once the line is
 priced. It is absent for unrestricted administrators, while the module is off, and in every
-customer answer. Variant rows, `batch-by-id` and the catalog's write answers do not carry it.
+customer answer. Variant rows, `batch-by-id` and the catalog's write answers do not carry it. When a
+quote write has been saved but the marker cannot be read afterwards, the write's answer comes
+without it rather than as an error: the change is saved, and the next read of the quote carries it.
 
 ## Not in this release {#not-in-this-release}
 

@@ -358,8 +358,8 @@ istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione�
 | Wiersze listy produktów, szczegóły produktu i wiersze oferty w panelu | zawierają `noFixedPrice: true` dla produktu, który użytkownik widzi tylko przy cenie 0 (zob. [Oznaczenie „brak ustalonej ceny”](#no-fixed-price)) | mówi użytkownikowi, że produkt nie ma dla niego ustalonej ceny |
 | Feedy produktowe; produkty wskazywane i wzmiankowane w CMS, blogu, CRM, projektach, zadaniach | **Akceptowane** | to nie są odczyty produktów w panelu |
 
-Odpowiedzi listy produktów w panelu są wysyłane z `Cache-Control: private, no-store` niezależnie od
-stanu modułu, więc żadna pamięć podręczna przeglądarki ani pośrednika nie poda odpowiedzi jednego
+Odpowiedzi listy produktów w panelu i szczegóły produktu są wysyłane z
+`Cache-Control: private, no-store` niezależnie od stanu modułu, więc żadna pamięć podręczna przeglądarki ani pośrednika nie poda odpowiedzi jednego
 użytkownika innemu.
 
 ### Akceptowane wycieki informacji {#accepted-oracles}
@@ -412,10 +412,15 @@ niezależnie od produktu.
 
 Ekrany **Utwórz zamówienie**, **Utwórz zapytanie ofertowe** i zakładka **Modyfikacja** oferty
 pokazują odmowę przy wierszach, które wskazuje. Każdy taki wiersz jest oznaczony „Poza Twoją
-kategorią widoczności”, z ikoną, a oznaczenie jest powiązane z polem produktu wiersza na potrzeby
-czytników ekranu. Komunikat serwera jest pokazywany raz: „Niektóre pozycje wskazują produkt spoza
-Twojej kategorii widoczności. Usuń zaznaczone pozycje i spróbuj ponownie.” Nie wymienia żadnej
-kategorii, warunku ani produktu.
+kategorią widoczności. Usuń pozycję, aby kontynuować.”, z ikoną, a oznaczenie jest powiązane z polem
+wiersza na potrzeby czytników ekranu. Komunikat serwera jest pokazywany raz: „Niektóre pozycje
+wskazują produkt spoza Twojej kategorii widoczności. Usuń zaznaczone pozycje i spróbuj ponownie.”
+Nie wymienia żadnej kategorii, warunku ani produktu i znika, gdy tylko żaden oznaczony wiersz nie
+byłby już wysłany.
+
+Dopóki oznaczony wiersz blokuje przycisk, pod nim widnieje krótki powód — „Usuń oznaczone pozycje,
+aby kontynuować.” — powiązany z przyciskiem na potrzeby czytników ekranu, więc nieaktywny przycisk
+zawsze mówi, dlaczego.
 
 - Na ekranie **Utwórz zamówienie** odmowę zwraca już podgląd cen: wiersze są oznaczane, gdy tylko
   podgląd odpowie, a formularz pozostaje edytowalny. Przycisk **Utwórz zamówienie** pozostaje
@@ -427,7 +432,8 @@ kategorii, warunku ani produktu.
   wiersz byłby nadal wysłany. Usunięcie wiersza, wybór innego produktu albo ustawienie ilości 0
   (co pomija wiersz w rewizji) zdejmuje oznaczenie.
 
-Po odrzuconym utworzeniu lub zapisie fokus przechodzi do pierwszego oznaczonego wiersza.
+Po odrzuconym utworzeniu lub zapisie fokus przechodzi do pierwszego oznaczonego wiersza, przewiniętego
+tak, by nie zasłaniał go pasek akcji u dołu ekranu.
 Administratorzy bez ograniczeń, a gdy moduł jest wyłączony — wszyscy, nigdy nie widzą oznaczenia.
 
 ### Wywołujący działający z zakresem systemowym {#system-scope-callers}
@@ -529,13 +535,19 @@ Gdzie jest pokazywane:
 - przy wierszu oferty — na ekranie **Utwórz zapytanie ofertowe**, na zakładce **Przegląd** oferty i
   na zakładce **Modyfikacja** — tylko dopóki wiersz **nie ma uzgodnionej ceny powyżej 0**. Wpisanie
   lub zapisanie ceny powyżej 0 je ukrywa. Na zakładce **Modyfikacja** pole uzgodnionej ceny otwiera
-  się z ceną oczekiwaną przez klienta, gdy cena nie została jeszcze uzgodniona, więc wiersz, dla
-  którego klient zaproponował cenę powyżej 0, nie ma tam oznaczenia, choć zakładka **Przegląd** nadal
-  je pokazuje.
+  się z ceną oczekiwaną przez klienta, gdy cena nie została jeszcze uzgodniona; to nie jest cena
+  uzgodniona, więc taki wiersz zachowuje oznaczenie, tak jak na zakładce **Przegląd**, dopóki nie
+  wpiszesz w pole ceny powyżej 0. Wiersz wydzielony z innego zachowuje oznaczenie w ten sam sposób.
+  Nowy wiersz albo wiersz przełączony na inny produkt kieruje się ceną wpisaną w jego pole.
 
 Oznaczenie **nigdy** nie jest pokazywane na ekranie **Utwórz zamówienie**, administratorowi bez
-ograniczeń ani gdy moduł jest wyłączony. W polu wyboru i w przeglądarce oznaczenie dotyczy produktu;
-przy zapisanym wierszu oferty — wariantu.
+ograniczeń ani gdy moduł jest wyłączony. Wygląda jak mała metka ze słowami, więc nie myli się ze
+statusem *Nieaktywny* obok produktu.
+
+**W polu wyboru i w przeglądarce oznaczenie dotyczy produktu; przy zapisanym wierszu oferty —
+wariantu.** Produkt, którego warianty mają różne ceny, może więc mieć oznaczenie w polu wyboru, a
+jeden z jego zapisanych wierszy nie — albo odwrotnie. Obie odpowiedzi wynikają z tych samych cen
+katalogowych i tej samej kategorii.
 
 **Oznaczenie jest tylko informacją i samo niczego nie blokuje.** Oznaczony wiersz można zapisać,
 udostępnić, zaakceptować i zamówić jak każdy inny; o kompletności oferty nadal decydują wyłącznie
@@ -548,7 +560,9 @@ każdej odpowiedzi panelu zwracającej całe zapytanie ofertowe (`data.items[].n
 wierszu oferty API zwraca je niezależnie od uzgodnionej ceny; tylko ekrany ukrywają je po wycenie
 wiersza. Nie ma go dla administratorów bez ograniczeń, gdy moduł jest wyłączony, ani w żadnej
 odpowiedzi dla klienta. Wiersze wariantów, `batch-by-id` i odpowiedzi zapisów katalogu go nie
-zawierają.
+zawierają. Gdy zapis oferty został wykonany, ale oznaczenia nie da się potem odczytać, odpowiedź
+zapisu przychodzi bez niego zamiast jako błąd: zmiana jest zapisana, a następny odczyt oferty je
+zawiera.
 
 ## Poza tą wersją {#not-in-this-release}
 
