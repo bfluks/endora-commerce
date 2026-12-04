@@ -1806,7 +1806,7 @@ export const account = defineMessages({
     'account.quoteRequest.event.shared': 'Przygotowano dla Ciebie ofertę',
     'account.quoteRequest.event.partiesChanged': 'Zmieniono osobę kontaktową',
     'account.quoteRequest.actor.platformAdministrator': 'Administrator platformy',
-    'account.quoteRequest.actor.salesRepresentative': 'Przedstawiciel handlowy',
+    'account.quoteRequest.actor.salesRepresentative': 'Opiekun handlowy',
     'account.quoteRequest.actor.customer': 'Klient',
     'account.quoteRequest.actor.system': 'System',
     'account.quoteRequest.actor.administrator': 'Administrator',
