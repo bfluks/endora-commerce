@@ -109,7 +109,7 @@ import { catalogModule, type CatalogModuleOptions } from './plugin.js';
 import type { CustomFieldDefinitionApplyApi } from './commands/attribute-commands.js';
 import { CatalogAdminService } from './services/catalog-admin.service.js';
 import { CatalogBulkImportService } from './services/catalog-bulk-import.service.js';
-import { ProductAvailabilityService } from './services/product-availability.service.js';
+import { ProductAvailabilityService, type RuleExcludedSource } from './services/product-availability.service.js';
 import { ProductUrlKeyReadService } from './services/url-key-resolution.service.js';
 import {
   PRODUCT_PAGE_CHANGE_EVENTS,
@@ -513,6 +513,22 @@ export function registerModule(ctx: ModuleContext): void {
     return channels
       .filter((channel): channel is NonNullable<typeof channel> => channel !== null)
       .map((channel) => ({ ...toScopeChannel(channel), code: channel.code, name: channel.name }));
+  };
+
+  /**
+   * Spec 193 FR-090, FR-091 (`ProductAvailabilityScope.admitRuleExcluded`, research R-24) — the
+   * products a governed channel's website rule alone leaves out, for `filterAvailable`'s sales-team
+   * paths. The same presence probe as above: absent, nothing is governed, so nothing is admitted
+   * and the answer is today's (FR-073); present, a failing call is not caught, so the caller's read
+   * fails rather than admitting anything.
+   */
+  const ruleExcludedProducts: RuleExcludedSource = async (channelId, productIds) => {
+    if (!effectiveState.isPresent('product_visibility_rules')) return new Set();
+    const answers = await productRuleGovernance.excludedOnlyByRule(
+      channelId,
+      productIds.map((productId) => ({ productId })),
+    );
+    return new Set(productIds.filter((_, index) => answers[index] === true));
   };
 
   const inventoryStockRead = lazyPort<InventoryStockReadPort>(ctx, 'inventoryStockReadPort');
@@ -1148,6 +1164,7 @@ export function registerModule(ctx: ModuleContext): void {
             emFactory,
             lazyPort<SalesChannelMembershipPort>(ctx, 'salesChannelMembershipPort'),
             lazyPort<SalesChannelResolutionPort>(ctx, 'salesChannelResolutionPort'),
+            ruleExcludedProducts,
           ),
       )
       .singleton(),

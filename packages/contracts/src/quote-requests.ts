@@ -1571,6 +1571,16 @@ export interface CreateForCustomerOptions {
    * rule. In-process only, like `minimums`.
    */
   salesChannelId?: string;
+  /**
+   * `specs/193-product-visibility-rules/` FR-091 — the operator's clone of an order to a quote
+   * request (`orders`' `OrderCloneToQuoteService`): a line whose product is absent from the
+   * channel only because the channel's website rule leaves it out is accepted, judged as if it were
+   * on the channel (`ProductAvailabilityScope.admitRuleExcluded`). Reaches the create's
+   * availability read only. **Explicit, never derived** from `minimums: 'warn'` or from who is
+   * acting: the admin quick-order build creates with `minimums: 'warn'` and does not set it.
+   * In-process only: no HTTP body can carry it.
+   */
+  admitRuleExcluded?: true;
 }
 
 export interface RfqCustomerPort {

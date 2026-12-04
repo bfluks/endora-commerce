@@ -1018,7 +1018,25 @@ export async function registerOrderRoutes(
               audience: customerAudience(organizationId),
             })
           : new Set<string>();
-      const inChannel = new Set(members.filter((id) => availableHere.has(id)));
+      // Spec 193 FR-091 (Q3 a) — a product absent from the channel only because its website rule
+      // leaves it out is offered here, as admin order create accepts it: judged as if it were a
+      // member (window, audience and channel status still apply). Every other non-member is
+      // reported as not offered, as today.
+      const memberSet = new Set(members);
+      const nonMembers = idsToCheck.filter((id) => !memberSet.has(id));
+      const admittedHere =
+        nonMembers.length > 0
+          ? await deps.catalogProductAvailability.filterAvailable(nonMembers, {
+              channelId: body.salesChannelId,
+              languageCode: null,
+              audience: customerAudience(organizationId),
+              admitRuleExcluded: true,
+            })
+          : new Set<string>();
+      const inChannel = new Set([
+        ...members.filter((id) => availableHere.has(id)),
+        ...nonMembers.filter((id) => admittedHere.has(id)),
+      ]);
 
       // Steps 1–4 per line, first match wins; an orderable line keeps its price.
       type EvaluatedLine =

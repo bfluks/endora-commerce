@@ -43,11 +43,12 @@ describe('163 — order clone to a quote request', () => {
     expect(createForCustomer.mock.calls[0]?.[2]).toEqual({ language: 'pl', languageTag: 'de-DE', salesChannelId: B2C });
   });
 
+  // Spec 193 T093c (FR-091) — and admits a product the website rule alone leaves out, explicitly.
   it('keeps the operator’s clone at minimums warn, with no tag', async () => {
     const assertLinesInCategory = vi.fn(async () => {});
     const { service, createForCustomer } = rig({ assertLinesInCategory });
     await service.clone('00000000-0000-4000-8000-781000000012', CTX, { actor: 'operator', lineCheck: ADMIN });
-    expect(createForCustomer.mock.calls[0]?.[2]).toEqual({ minimums: 'warn' });
+    expect(createForCustomer.mock.calls[0]?.[2]).toEqual({ minimums: 'warn', admitRuleExcluded: true });
     expect(assertLinesInCategory).toHaveBeenCalledWith(ADMIN, [{ productId: 'prod-1', variantId: null, path: 'items.0' }]);
   });
 });

@@ -14,9 +14,9 @@ import type { WebsiteRuleService } from './website-rule.service.js';
  *
  * `excludedOnlyByRule` needs the product's **stored channel status** (scope level `channel`,
  * owner N1). `catalogProductReadPort.listChannelStatuses` reads that cell (added for R-11's
- * admission record); composing it here belongs to the gated sales-team phase, 9b. Until a reader
- * is composed through {@link ProductRuleGovernanceDeps.channelStatuses} the method fails closed — every ref `false`, so no sales-team path admits a rule-excluded product
- * on this answer.
+ * admission record); the module composes it through {@link channelStatusesFrom} (Phase 9b, T091).
+ * Without a reader in {@link ProductRuleGovernanceDeps.channelStatuses} the method fails closed —
+ * every ref `false`, so no sales-team path admits a rule-excluded product on this answer.
  */
 export type StoredChannelStatus = 'active' | 'inactive' | null;
 
@@ -26,6 +26,17 @@ export interface ProductRuleGovernanceDeps {
   readonly products: () => Pick<CatalogProductReadPort, 'findByIds'>;
   /** Stored channel status per product on the channel (`null` = inherit / none). Absent ⇒ fail closed. */
   readonly channelStatuses?: (salesChannelId: string, productIds: readonly string[]) => Promise<ReadonlyMap<string, StoredChannelStatus>>;
+}
+
+/**
+ * Spec 193 T091 (owner N1, H2 A) — the stored channel status reader, over catalog's read port: the
+ * channel cell only (`listChannelStatuses`), never a per-language status. A cell that inherits, and
+ * a product with no cell, read `null` — not inactive.
+ */
+export function channelStatusesFrom(
+  products: () => Pick<CatalogProductReadPort, 'listChannelStatuses'>,
+): NonNullable<ProductRuleGovernanceDeps['channelStatuses']> {
+  return (salesChannelId, productIds) => products().listChannelStatuses(salesChannelId, productIds);
 }
 
 export class ProductRuleGovernance implements ProductRuleGovernancePort {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CatalogProductRecord, ProductRuleDefinition } from '@endora-commerce/contracts';
-import { ProductRuleGovernance, type ProductRuleGovernanceDeps } from './product-rule-governance.js';
+import { channelStatusesFrom, ProductRuleGovernance, type ProductRuleGovernanceDeps } from './product-rule-governance.js';
 
 /**
  * `productRuleGovernancePort` (FR-055), the read a
@@ -65,9 +65,51 @@ describe('ProductRuleGovernance (FR-055)', () => {
       expect(await port.excludedOnlyByRule(G, [{ productId: P2 }])).toEqual([false]);
     });
 
+    it('an active stored channel status counts as not inactive', async () => {
+      const port = new ProductRuleGovernance(deps({ channelStatuses: async (_c, ids) => new Map(ids.map((id) => [id, 'active'] as const)) }));
+      expect(await port.excludedOnlyByRule(G, [{ productId: P2 }])).toEqual([true]);
+    });
+
+    it('a variant ref is judged by its product', async () => {
+      const port = new ProductRuleGovernance(deps({ channelStatuses: async () => new Map() }));
+      expect(await port.excludedOnlyByRule(G, [{ productId: P2, variantId: 'v-1' }, { productId: P1, variantId: 'v-2' }])).toEqual([true, false]);
+    });
+
     it('fails closed (all false) while no reader of the stored channel status is composed', async () => {
       const port = new ProductRuleGovernance(deps());
       expect(await port.excludedOnlyByRule(G, [{ productId: P2 }])).toEqual([false]);
     });
+  });
+});
+
+/**
+ * Spec 193 T091 (owner N1, H2 A; ports.md §2) — the stored-channel-status reader the module
+ * composes: `catalogProductReadPort.listChannelStatuses`, the channel cell (scope level `channel`)
+ * only. The stub offers no other read, so a per-language status cannot be consulted.
+ */
+describe('channelStatusesFrom — the composed stored channel status reader (T091)', () => {
+  function composed(stored: ReadonlyMap<string, 'active' | 'inactive' | null>) {
+    const calls: Array<{ channelId: string; ids: readonly string[] }> = [];
+    const reader = channelStatusesFrom(() => ({
+      listChannelStatuses: async (channelId: string, ids: readonly string[]) => {
+        calls.push({ channelId, ids });
+        return new Map(ids.map((id) => [id, stored.get(id) ?? null]));
+      },
+    }));
+    return { port: new ProductRuleGovernance(deps({ channelStatuses: reader })), calls };
+  }
+
+  it('inactive stored ⇒ false; active or none ⇒ true (N1)', async () => {
+    const P4 = 'aaaaaaaa-0000-4000-8000-000000000004';
+    const P5 = 'aaaaaaaa-0000-4000-8000-000000000005';
+    const { port, calls } = composed(new Map([[P2, 'inactive'], [P4, 'active']]));
+    expect(await port.excludedOnlyByRule(G, [{ productId: P2 }, { productId: P4 }, { productId: P5 }])).toEqual([false, true, true]);
+    expect(calls).toEqual([{ channelId: G, ids: [P2, P4, P5] }]);
+  });
+
+  it('ungoverned ⇒ all false, and the channel cell is not read (US4-13)', async () => {
+    const { port, calls } = composed(new Map());
+    expect(await port.excludedOnlyByRule(U, [{ productId: P2 }, { productId: P3 }])).toEqual([false, false]);
+    expect(calls).toEqual([]);
   });
 });

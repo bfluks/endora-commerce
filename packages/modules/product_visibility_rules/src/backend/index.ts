@@ -36,7 +36,7 @@ import { createFlagsProducer, startFlagsWorker, type FlagsProducer } from './wor
 import { VisibilityConfigService } from './services/visibility-config.service.js';
 import { WebsiteRuleGovernorHandle } from './services/membership-governor.js';
 import { WebsiteRuleService } from './services/website-rule.service.js';
-import { ProductRuleGovernance } from './services/product-rule-governance.js';
+import { channelStatusesFrom, ProductRuleGovernance } from './services/product-rule-governance.js';
 import {
   createPresenceEpochs,
   createWebsiteRuleProducer,
@@ -201,6 +201,8 @@ export function registerModule(ctx: ModuleContext): void {
             rules: productVisibilityWebsiteRules,
             membership: () => lazyPort<SalesChannelMembershipPort>(ctx, 'salesChannelMembershipPort'),
             products: () => lazyPort<CatalogProductReadPort>(ctx, 'catalogProductReadPort'),
+            // Spec 193 T091 (N1, H2 A) — the stored channel status `excludedOnlyByRule` reads.
+            channelStatuses: channelStatusesFrom(() => lazyPort<CatalogProductReadPort>(ctx, 'catalogProductReadPort')),
           }),
       )
       .singleton(),

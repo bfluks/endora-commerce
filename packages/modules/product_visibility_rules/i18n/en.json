@@ -148,7 +148,7 @@
   "preview.slow": "This is taking longer than usual.",
   "preview.again": "New preview",
   "rules.page.title": "Website rules",
-  "rules.page.help": "A website rule decides which products a sales channel offers: an active product is on the channel exactly when it meets the rule. Detaching a rule keeps the channel's products as they are.",
+  "rules.page.help": "A website rule decides which products a sales channel offers: an active product is on the channel exactly when it meets the rule. Products the rule leaves out stay available to the sales team. Detaching a rule keeps the channel's products as they are.",
   "rules.unknownRule": "Unknown product rule",
   "rules.channels.title": "Governed sales channels",
   "rules.channels.description": "Each channel follows at most one product rule.",

@@ -486,12 +486,14 @@ export const manifest = defineModuleManifest({
       name: 'productRuleGovernancePort',
       kind: 'degrades-without',
       whenAbsent:
-        'no sales channel is governed by a website rule: a scoped value for a channel the product ' +
-        'is not a member of is refused (`SCOPE_INVALID`), exactly as before the feature',
+        'no sales channel is governed by a website rule: a scoped value for a non-member channel ' +
+        'is refused (`SCOPE_INVALID`) and `admitRuleExcluded` admits nothing, as before the feature',
       reason:
         'Spec 193 T070 (FR-093, I-4). Scoped-value writers (the admin save, copy to channels, the ' +
         'scopes update, URL keys, the CSV import and a connector through `catalogProductCommandPort.applyScopedValues`) store values for a ' +
-        'governed channel the rule has not admitted the product to yet. Presence is probed in front ' +
+        'governed channel the rule has not admitted the product to yet. Spec 193 T091a (FR-090, ' +
+        'FR-091): `catalogProductAvailabilityPort.filterAvailable` with `admitRuleExcluded` asks ' +
+        '`excludedOnlyByRule` which products only the rule leaves out. Presence is probed in front ' +
         'of the port (`index.ts`), absent reads as "nothing governed", and a call made while ' +
         'present is never caught.',
     },

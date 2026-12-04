@@ -120,7 +120,9 @@ export class OrderCloneToQuoteService {
       },
       input,
       options.actor === 'operator'
-        ? { minimums: 'warn' }
+        ? // Spec 193 FR-091 (T093c) — the operator's clone accepts a product the website rule
+          // alone leaves out of the channel; explicit, never read from `minimums`.
+          { minimums: 'warn', admitRuleExcluded: true }
         : {
             ...(options.language ? { language: options.language } : {}),
             ...(options.languageTag ? { languageTag: options.languageTag } : {}),

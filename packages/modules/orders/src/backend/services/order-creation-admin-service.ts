@@ -335,6 +335,9 @@ export class OrderCreationAdminService {
         workingBasket: true,
         keepRepeatedLines: true,
         ...(options.language ? { language: options.language } : {}),
+        // Spec 193 FR-091 (Q3 a) — a product only the channel's website rule leaves out is
+        // accepted, judged as if it were on the channel; window, audience and status still apply.
+        admitRuleExcluded: true,
       });
 
       order = await this.orderService.placeOrder(
@@ -357,6 +360,9 @@ export class OrderCreationAdminService {
           // the default and off in `pl-PL` was admitted by the add and refused
           // here for a Polish-speaking operator.
           atChannelDefaultLanguage: true,
+          // Spec 193 FR-091 (Q3 a) — placement keeps what the working basket accepted above: every
+          // line of an admin create, not only quote-bound ones. Internal to `placeOrder`.
+          admitRuleExcluded: true,
           ...(lineGrouping ? { lineGrouping } : {}),
           ...(Object.keys(customFieldValues).length > 0 ? { customFieldValues } : {}),
           workingBasketId: working.cart.id,

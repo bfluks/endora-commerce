@@ -42,14 +42,51 @@ export function basketScopeLanguage(channelId: string, languageTag: string | und
 export async function availableRecords<T extends { id: string }>(
   availability: Pick<CatalogProductAvailabilityPort, 'filterAvailable'>,
   records: readonly T[],
-  scope: { channelId: string | null | undefined; languageCode: string | null; audience: ProductAudience },
+  scope: {
+    channelId: string | null | undefined;
+    languageCode: string | null;
+    audience: ProductAudience;
+    /** Spec 193 FR-090 — {@link quoteLineRecords}' ask only. */
+    admitRuleExcluded?: true;
+  },
 ): Promise<T[]> {
   if (records.length === 0 || !scope.channelId) return [...records];
   const available = await availability.filterAvailable(
     records.map((r) => r.id),
-    { channelId: scope.channelId, languageCode: scope.languageCode, audience: scope.audience },
+    {
+      channelId: scope.channelId,
+      languageCode: scope.languageCode,
+      audience: scope.audience,
+      ...(scope.admitRuleExcluded ? { admitRuleExcluded: scope.admitRuleExcluded } : {}),
+    },
   );
   return records.filter((r) => available.has(r.id));
+}
+
+/**
+ * `specs/193-product-visibility-rules/` FR-090 (D21) — the records, among those
+ * {@link availableRecords} left out, of a product an accepted quote's line keeps: the product of a
+ * line carrying `quoteRequestId` (only the accepted-quote seeding writes it,
+ * `replaceItemsForCustomer` with `sourceQuoteRequestId`), asked again with
+ * `admitRuleExcluded` — absent from the channel **only** because its website rule leaves it out,
+ * judged as if it were on the channel. Every other record keeps today's answer.
+ *
+ * The caller judges these lines available and on their minimums, but never links them to the
+ * product page: that page still answers as for an absent product (FR-051), so the slug and URL key
+ * stay computed over {@link availableRecords}' answer alone.
+ */
+export async function quoteLineRecords<T extends { id: string }>(
+  availability: Pick<CatalogProductAvailabilityPort, 'filterAvailable'>,
+  records: readonly T[],
+  available: readonly T[],
+  items: ReadonlyArray<{ productId: string; quoteRequestId?: string | null | undefined }>,
+  scope: { channelId: string | null | undefined; languageCode: string | null; audience: ProductAudience },
+): Promise<T[]> {
+  const kept = new Set(available.map((r) => r.id));
+  const quoteBound = new Set(items.filter((item) => item.quoteRequestId != null).map((item) => item.productId));
+  const asked = records.filter((r) => quoteBound.has(r.id) && !kept.has(r.id));
+  if (asked.length === 0 || !scope.channelId) return [];
+  return availableRecords(availability, asked, { ...scope, admitRuleExcluded: true });
 }
 
 /**
