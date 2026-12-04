@@ -31,7 +31,7 @@ import { quoteRequestErrorText } from '../../../../lib/quote-requests/error-noti
 import { LocalizedLink } from '../../../../lib/i18n/localized-link';
 import { tForLocale } from '../../../../lib/i18n/messages';
 import { format } from '../../../../lib/i18n/format';
-import { quoteRequestEventLabel, quoteRequestStatusLabel } from '../../../../lib/account/labels';
+import { quoteRequestActorLabel, quoteRequestEventLabel, quoteRequestStatusLabel } from '../../../../lib/account/labels';
 
 /**
  * Not indexed (`specs/098-storefront-ssr-seo-a11y-suite/`, FR-010): an
@@ -347,7 +347,7 @@ export default async function QuoteRequestDetailPage({
               >
                 <div style={{ fontSize: 12, color: 'var(--ink-500)' }}>
                   {new Date(e.createdAt).toLocaleString(locale)}
-                  {e.actorRoleLabel ? ` · ${e.actorRoleLabel}` : null}
+                  {e.actorRoleLabel ? ` · ${quoteRequestActorLabel(t, e.actorRoleLabel)}` : null}
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 500 }}>{quoteRequestEventLabel(t, e.eventType)}</div>
               </li>

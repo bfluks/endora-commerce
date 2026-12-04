@@ -80,6 +80,27 @@ const QUOTE_REQUEST_EVENT_KEYS: Readonly<Record<string, MessageKey>> = {
   'parties-changed': 'account.quoteRequest.event.partiesChanged',
 };
 
+/**
+ * The actor labels the platform stores on a quote-request history event (`actorRoleLabel`): English
+ * words written when the event was recorded, so stored data, not a catalogue key (owner manual test
+ * 2026-12-04, item 8). The ones the platform itself writes are said in the page's language at render
+ * time; any other — an operator's own role name — is shown as stored. The admin history maps the
+ * same set (`RfqHistory.tsx`, `ROLE_KEYS`).
+ */
+const QUOTE_REQUEST_ACTOR_KEYS: Readonly<Record<string, MessageKey>> = {
+  'Platform administrator': 'account.quoteRequest.actor.platformAdministrator',
+  'Sales representative': 'account.quoteRequest.actor.salesRepresentative',
+  Customer: 'account.quoteRequest.actor.customer',
+  System: 'account.quoteRequest.actor.system',
+  Administrator: 'account.quoteRequest.actor.administrator',
+};
+
+/** A quote-request history event's actor in the page's language, or as stored for one this catalogue does not know. */
+export function quoteRequestActorLabel(t: Translate, stored: string): string {
+  const key = QUOTE_REQUEST_ACTOR_KEYS[stored];
+  return key ? t(key) : stored;
+}
+
 /** A quote-request history event in the page's language, or its type for one this catalogue does not know. */
 export function quoteRequestEventLabel(t: Translate, eventType: string): string {
   const key = QUOTE_REQUEST_EVENT_KEYS[eventType];
