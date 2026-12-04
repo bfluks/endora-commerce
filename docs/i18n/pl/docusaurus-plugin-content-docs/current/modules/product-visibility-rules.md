@@ -22,7 +22,9 @@ Moduł jest dostarczany **wyłączony**. Wdrożenie wersji, która go zawiera, n
 żadnego użytkownika ani żadnego kanału sprzedaży, dopóki operator go nie włączy: żadna lista
 produktów nie jest zawężana, żaden kanał nie podlega regule, a ekrany i API modułu nie istnieją.
 Gdy moduł jest wyłączony, nie da się niczego skonfigurować, więc przed pierwszym włączeniem nie ma
-czego przygotowywać.
+czego przygotowywać. Jedna odmowa dostarczana obok niego nie należy do tego modułu i działa
+niezależnie od tego, czy jest włączony: kontekst klienta wywołujący port poleceń zapytań ofertowych
+jest odrzucany (zob. [Kontekst klienta w porcie zapytań ofertowych](#quote-port-customer-context)).
 
 **Skonfiguruj go zaraz po pierwszym włączeniu.** Od tej chwili każda rola, która obsługuje zapytania
 ofertowe (ma `rfqs:handle`), nie jest przypisana i nie ma żadnego z
@@ -54,7 +56,12 @@ wszystkie produkty — a platforma działa tak, jakby modułu nie zainstalowano:
 - żaden wiersz zamówienia ani zapytania ofertowego nie jest sprawdzany względem kategorii: zapisane
   reguły nie są egzekwowane w zamówieniach ani zapytaniach ofertowych (sprawdzenie wierszy działa
   bez modułu w trybie `degrades-without`);
+- żaden administrator nie dostaje odmowy utworzenia klucza API ani rozpoczęcia logowania jako
+  klient, a panel administracyjny oferuje obie akcje jak dotąd;
 - ekrany konfiguracji i API `/api/v1/admin/product-visibility` nie istnieją.
+
+Zapisane kategorie, przypisania i wskazania cenników nie są nigdzie egzekwowane, dopóki moduł jest
+wyłączony.
 
 Cała konfiguracja zostaje zachowana. Ponowne włączenie przywraca ją bez zmian, a moduł sprawdza
 wtedy każdy kanał z regułą i w razie potrzeby przelicza ceny katalogowe. Ekran konfiguracji powtarza
@@ -159,8 +166,16 @@ rola obsługuje zapytania ofertowe. Dopóki nie zostanie ponownie przypisana, ni
 żadnych produktów.” Usunięcie przypisania każdej innej roli działa od razu. Przypisanie działa od
 następnego żądania jej użytkowników; nikt nie musi logować się ponownie.
 
-Przegląd ostrzega o ograniczonej roli, która ma `audit_log:read`: dziennik zdarzeń wymienia
-produkty, których ta rola nie widzi (zob. [Co widzi ograniczony administrator](#admin-surfaces)).
+Przegląd ostrzega, w wierszu danej roli, o ograniczonej roli, która ma:
+
+- `audit_log:read`: dziennik zdarzeń wymienia produkty, których ta rola nie widzi (zob.
+  [Co widzi ograniczony administrator](#admin-surfaces));
+- `integrations:manage`: rola może zarządzać kluczami API, ale jej użytkownicy nie mogą ich tworzyć,
+  dopóki rola jest ograniczona (zob. [Odmowy dla ograniczonego administratora](#restricted-refusals));
+- `customers:impersonate`: rola może logować się jako klient, ale jej użytkownicy nie mogą rozpocząć
+  takiego logowania, dopóki rola jest ograniczona.
+
+Każde ostrzeżenie opisuje uprawnienie słowami i nie pokazuje jego kodu.
 
 ### API konfiguracji {#configuration-api}
 
@@ -361,6 +376,10 @@ akceptowane:
   reguły i kanał: to konfiguracja, nie dane produktu.
 - **Kto czym się zajmuje.** Przegląd mówi każdemu z uprawnieniem `product_visibility:read`, które
   role obsługują zapytania ofertowe lub czytają dziennik zdarzeń: to konfiguracja.
+- **Ukryty i zarchiwizowany wiersz, który już jest w ofercie.** Przy zmianie oferty wiersz
+  sparowany z zapisanym wierszem, którego produkt jest ukryty **i** zarchiwizowany, dostaje
+  odpowiedź `409 PRODUCT_ARCHIVED`. Użytkownik ma już ten wiersz, więc odpowiedź mówi mu tylko, że
+  jego produkt jest zarchiwizowany.
 - **Produkt usunięty miękko, który reguły użytkownika przepuszczają.** Każda ścieżka oznaczona przez
   katalog jako `ANY` w `BY_ID_ROUTES` (`hidden-product-guard.ts`) nadal działa na usuniętym
   produkcie — duplikowanie, podgląd zmiany zestawu atrybutów, galeria, załączniki, jednostki
@@ -374,13 +393,107 @@ akceptowane:
 Odmowy konektora i importu CSV nadal wymieniają produkt, który ma dany klucz: działają bez zakresu
 administratora, a import CSV jest dla ograniczonych użytkowników odrzucany.
 
+## Wiersze zamówień i ofert {#line-checks}
+
+Ograniczony administrator nie może dodać do zamówienia ani oferty produktu, którego nie widzi.
+Tworzenie zamówienia w panelu, jego podgląd, ponowienie zamówienia i klonowanie do zapytania
+ofertowego przez operatora oraz tworzenie zapytania ofertowego przez operatora odrzucają taki
+wiersz kodem `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`; tak samo zmiana oferty dla nowego wiersza
+lub wiersza, którego wariant się zmienia. Odmowa pada przed `404 PRODUCT_NOT_FOUND` i
+`409 PRODUCT_ARCHIVED`, więc produkt nieistniejący, ukryty oraz ukryty i zarchiwizowany dostają tę
+samą odpowiedź. Wiersz, który już jest w ofercie, można zachować, zmienić jego ilość lub usunąć,
+niezależnie od produktu.
+
+### Wywołujący działający z zakresem systemowym {#system-scope-callers}
+
+Sprawdzenie wierszy dotyczy administratorów. Każdy inny wywołujący ścieżki zamówień i ofert działa
+z **zakresem systemowym**: żadna kategoria nie jest sprawdzana i ten moduł niczego nie odrzuca.
+
+- **Klucz API**, w tym zewnętrzne przyjmowanie zamówień `POST /api/v1/external/orders` (powiązany
+  klucz z `orders:write`). Pozostaje niesprawdzane.
+- **Worker** lub inny proces **systemowy**, na przykład wywołujący port poleceń zapytań ofertowych
+  (`quoteRequestCommandPort`).
+
+Ograniczony administrator nie dotrze do tych ścieżek, tworząc klucz API: utworzenie jest odrzucane
+(zob. [Odmowy dla ograniczonego administratora](#restricted-refusals)).
+
+### Administrator zalogowany jako klient {#impersonating-administrator}
+
+Administrator zalogowany jako klient **działa jako ten klient** na ścieżkach kupującego: ponowienie
+zamówienia i klonowanie przez kupującego nie sprawdzają kategorii, a ich wiersze pochodzą wyłącznie
+z zapisanego zamówienia tego klienta. W porcie poleceń zapytań ofertowych ta sama sesja jest oceniana
+jako prawdziwy administrator, nigdy jako klient. Ograniczony administrator nie może rozpocząć
+logowania jako klient (zob. [Odmowy dla ograniczonego administratora](#restricted-refusals)).
+
+### Kontekst klienta w porcie zapytań ofertowych {#quote-port-customer-context}
+
+Kontekst klienta, który nie jest administratorem zalogowanym jako klient, dostaje
+`403 FORBIDDEN`, bez `details`, od każdej metody `quoteRequestCommandPort`: tworzenia w imieniu
+klienta, zmiany wierszy, akceptacji, anulowania, przypisania, wysłania dokumentu i zapisu pól
+dodatkowych. Nic nie jest dla niego odczytywane ani zapisywane. To własna autoryzacja modułu
+`quote_requests`, nie reguła widoczności, więc działa **także wtedy, gdy ten moduł jest wyłączony
+lub nieobecny**.
+
+### Odmowy dla ograniczonego administratora {#restricted-refusals}
+
+Dwie akcje pozwoliłyby ograniczonemu administratorowi dodać produkt do zamówienia lub oferty
+ścieżką, która nie sprawdza żadnego administratora, więc są odrzucane:
+
+| Akcja | Ścieżka | `details.code` | Komunikat |
+| --- | --- | --- | --- |
+| Utworzenie klucza API | `POST /api/v1/admin/api-keys` | `product_visibility_restricted_api_key_create` | „Twoja rola ma ograniczoną widoczność produktów, więc nie może tworzyć kluczy API. Poproś administratora z pełną widocznością produktów.” |
+| Rozpoczęcie logowania jako klient | `POST /api/v1/admin/customers/:id/impersonate`, `POST /api/v1/admin/organizations/:id/impersonate` | `product_visibility_restricted_impersonation_start` | „Twoja rola ma ograniczoną widoczność produktów, więc nie może logować się jako klient. Poproś administratora z pełną widocznością produktów.” |
+
+Obie odpowiadają `403 FORBIDDEN` z `details` równym dokładnie
+`{ "reason": "product_visibility_restricted", "code": <kod powyżej> }`, więc klient API odróżni je
+od braku uprawnienia. Komunikat jest tłumaczony (angielski i polski) i nie wymienia żadnej
+kategorii, warunku ani produktu.
+
+- Odmowa pada po sprawdzeniu uprawnienia ścieżki i **przed wyszukaniem celu**, więc odpowiedź jest
+  taka sama niezależnie od tego, czy klient, organizacja lub powiązanie istnieją.
+- Jest oceniana według roli administratora w chwili żądania: zmiana przypisania działa od
+  następnego żądania.
+- Administratorzy bez ograniczeń nie dostają odmowy, a nikt jej nie dostaje, gdy ten moduł jest
+  nieobecny, wyłączony lub przełączony na wyłączony.
+- Wyświetlanie i unieważnianie kluczy API działa bez zmian. Klucze utworzone wcześniej przez
+  administratora, który jest teraz ograniczony, nadal działają; nie są unieważniane ani oznaczane.
+
+### Trwające logowania jako klient {#running-impersonations}
+
+Odmowa dotyczy **rozpoczęcia** logowania jako klient. Sesja, która trwa w chwili, gdy rola
+administratora staje się ograniczona, działa dalej, dopóki nie zostanie zakończona lub nie wygaśnie
+— **najwyżej 30 dni** od rozpoczęcia. Zmiana roli jej nie kończy, podobnie jak wylogowanie się
+administratora z panelu administracyjnego. Dopóki trwa, administrator może działać jako ten klient na
+ścieżkach kupującego.
+
+Aby zakończyć ją wcześniej, administrator kończy ją sam albo operator **dezaktywuje tego
+administratora lub resetuje jego hasło**, co unieważnia rozpoczęte przez niego sesje logowania jako
+klient.
+
+### Co pokazuje panel administracyjny {#disabled-actions}
+
+Ograniczony administrator widzi odrzucane akcje jako nieaktywne, każdą z krótkim powodem, który jest
+zawsze widoczny obok kontrolki i powiązany z nią jako jej opis, więc dociera do niego użytkownik
+klawiatury, ekranu dotykowego i czytnika ekranu. Nigdy nie jest to tekst widoczny tylko po
+najechaniu kursorem.
+
+- **Klucze API**: *Nowy klucz API* jest nieaktywny, a pod nim widnieje „Ograniczona widoczność
+  produktów: ta rola nie może tworzyć kluczy API.” Formularz tworzenia, otwarty bezpośrednio,
+  pokazuje ten sam powód, nieaktywne pola i niedostępny przycisk zapisu. Pusta lista nie oferuje
+  tworzenia. Wyświetlanie i unieważnianie działają bez zmian.
+- **Szczegóły klienta**: *Zaloguj jako klient* w menu *Więcej* jest nieaktywne, a jego drugi wiersz
+  to „Ograniczona widoczność produktów: ta rola nie może logować się jako klient.”
+
+Ekran otwarty, zanim rola została przypisana, może nadal oferować akcję; serwer ją wtedy odrzuca, a
+ekran pokazuje komunikat odmowy. Administratorzy bez ograniczeń, a gdy moduł jest wyłączony —
+wszyscy, widzą obie akcje jak dotąd. Ostrzeżenia przeglądu o rolach z tymi uprawnieniami opisuje
+[Przypisania ról](#role-mappings).
+
 ## Poza tą wersją {#not-in-this-release}
 
-**Wiersze** zamówień i zapytań ofertowych nie są jeszcze sprawdzane względem kategorii użytkownika:
-tworzenie zamówienia w panelu, podgląd, ponowienie zamówienia, klonowanie do zapytania ofertowego
-i wiersze zapytań ofertowych przyjmują każdy produkt jak dotąd, a oznaczenie „brak ustalonej ceny”
-nie jest pokazywane. Zamiana zaakceptowanej oferty na koszyk i ścieżki zamówień w panelu nadal
-traktują produkt, który reguła witryny trzyma poza kanałem, jak każdy inny produkt spoza tego kanału.
+Oznaczenie „brak ustalonej ceny” nie jest jeszcze pokazywane na ekranach zamówień i ofert. Zamiana
+zaakceptowanej oferty na koszyk i ścieżki zamówień w panelu nadal traktują produkt, który reguła
+witryny trzyma poza kanałem, jak każdy inny produkt spoza tego kanału.
 
 ## Dla autorów modułów i nakładek {#for-module-authors}
 

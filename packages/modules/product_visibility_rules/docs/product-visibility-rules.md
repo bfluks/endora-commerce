@@ -20,7 +20,9 @@ The two parts are configured separately and either can be used without the other
 The module ships **off**. Deploying a release that contains it changes nothing for any user or any
 sales channel until an operator switches it on: no product list is narrowed, no channel is
 governed, and its screens and API are absent. Nothing can be configured while it is off, so there is
-nothing to prepare before the first enable.
+nothing to prepare before the first enable. One refusal that ships beside it is not this module's
+and applies whether it is on or off: a customer context calling the quote request command port is
+refused (see [The customer context on the quote port](#quote-port-customer-context)).
 
 **Configure it right after you first switch it on.** From that moment, every role that handles
 quote requests (holds `rfqs:handle`), is not mapped and holds none of the
@@ -49,7 +51,11 @@ lifecycle log.
 - channel memberships stay as the rules last left them;
 - no order or quote request line is checked against a category: the stored rules are not enforced
   on orders or quote requests (the line check degrades without the module, `degrades-without`);
+- no administrator is refused an API key or the start of an impersonation, and the Admin UI offers
+  both as before;
 - the configuration screens and the `/api/v1/admin/product-visibility` API are absent.
+
+Stored categories, mappings and designations are not enforced anywhere while the module is off.
 
 The whole configuration is kept. Switching the module on again restores it unchanged, and the
 module then re-checks every governed channel against its rule and rebuilds catalogue prices where
@@ -153,8 +159,16 @@ that handles quote requests (holds `rfqs:handle`) asks first: "This role handles
 Until it is mapped again it will see no products." Removing any other role's mapping applies at
 once. A mapping applies from its users' next request; nobody has to sign in again.
 
-The overview warns about a restricted role that holds `audit_log:read`: the audit log names
-products the role cannot see (see [What a restricted administrator sees](#admin-surfaces)).
+The overview warns, on the role's own row, about a restricted role that holds:
+
+- `audit_log:read`: the audit log names products the role cannot see (see
+  [What a restricted administrator sees](#admin-surfaces));
+- `integrations:manage`: the role may manage API keys, but its users cannot create one while
+  restricted (see [Refusals for a restricted administrator](#restricted-refusals));
+- `customers:impersonate`: the role may log in as a customer, but its users cannot start an
+  impersonation while restricted.
+
+Each warning describes the permission in words and does not show its code.
 
 ### The configuration API {#configuration-api}
 
@@ -350,6 +364,9 @@ accepted:
   rule and the channel: configuration, not product data.
 - **Who handles what.** The overview tells any holder of `product_visibility:read` which roles handle
   quote requests or read the audit log: configuration.
+- **A hidden and archived line already on a quote.** On a quote modify, a line paired with a stored
+  line whose product is hidden **and** archived answers `409 PRODUCT_ARCHIVED`. The user already
+  holds that line, so the answer tells them only that its product is archived.
 - **A soft-deleted product the user's rules let through.** Every route the catalog marks `ANY` in
   `BY_ID_ROUTES` (`hidden-product-guard.ts`) still acts on a deleted product — duplicate,
   attribute-set preview, gallery, attachments, packaging units, variant update and delete, and the
@@ -362,13 +379,102 @@ accepted:
 Connector and CSV-import refusals keep naming the product holding a key: they run without an
 administrator's scope, and the CSV import is refused to restricted users.
 
+## Order and quote lines {#line-checks}
+
+A restricted administrator cannot put a product they do not see on an order or a quote. The admin
+order create, its preview, an operator's reorder and clone-to-quote, and the operator's quote
+request create refuse such a line with `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, and so does a
+quote modify for a new line or a line whose variant changes. The refusal comes before
+`404 PRODUCT_NOT_FOUND` and `409 PRODUCT_ARCHIVED`, so a missing, hidden or hidden archived product
+answers alike. A line already on a quote can be kept, given another quantity or removed, whatever
+its product.
+
+### Callers that act with the system scope {#system-scope-callers}
+
+The line check applies to administrators. Every other caller of the order and quote paths acts
+with the **system scope**: no category is checked and nothing is refused by this module.
+
+- An **API key**, including the external order intake `POST /api/v1/external/orders` (a bound key
+  with `orders:write`). It stays unchecked.
+- A **worker** or another **system** process, for example one that calls the quote request command
+  port (`quoteRequestCommandPort`).
+
+A restricted administrator cannot reach these paths by creating an API key: the create is refused
+(see [Refusals for a restricted administrator](#restricted-refusals)).
+
+### An impersonating administrator {#impersonating-administrator}
+
+An administrator who impersonates a customer **acts as that customer** on the buyer routes: the
+buyer's reorder and clone check no category, and their lines come only from that customer's stored
+order. On the quote request command port the same session is judged as the real administrator,
+never as the customer. A restricted administrator cannot start an impersonation (see
+[Refusals for a restricted administrator](#restricted-refusals)).
+
+### The customer context on the quote port {#quote-port-customer-context}
+
+A customer context that is not an impersonating administrator is refused `403 FORBIDDEN`, with no
+`details`, by every method of `quoteRequestCommandPort`: creating on behalf, changing lines,
+approving, cancelling, assigning, sending a document and writing custom fields. Nothing is read or
+written for it. This is the `quote_requests` module's own authorisation, not a visibility rule, so it
+applies **even while this module is off or absent**.
+
+### Refusals for a restricted administrator {#restricted-refusals}
+
+Two actions would let a restricted administrator place a product on an order or a quote through a
+path that checks no administrator, so they are refused:
+
+| Action | Route | `details.code` | Message |
+| --- | --- | --- | --- |
+| Create an API key | `POST /api/v1/admin/api-keys` | `product_visibility_restricted_api_key_create` | "Your role has limited product visibility, so it cannot create API keys. Ask an administrator with full product visibility." |
+| Start an impersonation | `POST /api/v1/admin/customers/:id/impersonate`, `POST /api/v1/admin/organizations/:id/impersonate` | `product_visibility_restricted_impersonation_start` | "Your role has limited product visibility, so it cannot log in as a customer. Ask an administrator with full product visibility." |
+
+Both answer `403 FORBIDDEN` with `details` of exactly
+`{ "reason": "product_visibility_restricted", "code": <the code above> }`, so a client can tell
+them from a missing permission. The message is translated (English and Polish) and names no
+category, condition or product.
+
+- The refusal comes after the route's permission check and **before the target is looked up**, so
+  the answer is the same whether the customer, organisation or binding exists.
+- It is judged from the administrator's role at the time of the request: a mapping change applies
+  from the next request.
+- Unrestricted administrators are not refused, and nobody is refused while this module is absent,
+  disabled or switched off.
+- Listing and revoking API keys are unchanged. Keys created earlier by an administrator who is now
+  restricted keep working; they are not revoked or flagged.
+
+### Impersonations already running {#running-impersonations}
+
+The refusal applies to **starting** an impersonation. An impersonation that is running when the
+administrator's role becomes restricted continues until it is ended or expires — **up to 30 days**
+from its start. Changing the role does not end it, and neither does the administrator signing out
+of the Admin UI. Until it ends, the administrator can act as that customer on the buyer routes.
+
+To end it sooner, the administrator ends it, or an operator **deactivates that administrator or
+resets their password**, which revokes the impersonations they started.
+
+### What the Admin UI shows {#disabled-actions}
+
+A restricted administrator sees the refused actions disabled, each with a short reason that is
+always visible beside the control and linked to it as its description, so keyboard, touch and
+screen-reader users reach it. It is never hover-only text.
+
+- **API keys**: *New API key* is disabled, with "Limited product visibility: this role cannot
+  create API keys." under it. The create form, opened directly, shows the same reason, its fields
+  disabled and its submit unavailable. An empty list offers no create action. Listing and revoking
+  are unchanged.
+- **Customer detail**: *Impersonate* in the *More* menu is disabled, with "Limited product
+  visibility: this role cannot log in as a customer." as its second line.
+
+A screen opened before the role was mapped may still offer an action; the server then refuses it,
+and the screen shows the refusal's message. Unrestricted administrators, and everyone while the
+module is off, see both actions as before. The overview's warnings about roles holding these
+permissions are described under [Role mappings](#role-mappings).
+
 ## Not in this release {#not-in-this-release}
 
-Order and quote **lines** are not checked against a user's category yet: admin order create,
-preview, reorder, clone-to-quote and quote-request lines accept any product as before, and the
-"no fixed price" marker is not shown. Converting an accepted quote into a cart, and the admin order
-paths, still treat a product a website rule keeps off a channel like any other product that is not
-on that channel.
+The "no fixed price" marker is not shown on the order and quote screens yet. Converting an accepted
+quote into a cart, and the admin order paths, still treat a product a website rule keeps off a
+channel like any other product that is not on that channel.
 
 ## For module and overlay authors {#for-module-authors}
 
