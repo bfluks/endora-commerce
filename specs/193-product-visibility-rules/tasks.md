@@ -1111,7 +1111,7 @@ author's.
   leaves it out), and a refused save (not a background preview) moves the
   focus to the first marked line. `RfqCreatePage.visibility-refusal.test.tsx` holds the quote-create
   case.
-- [ ] T087b Documentation and release for 9a.
+- [x] T087b Documentation and release for 9a.
   - The PVR module page (en + pl) gains the line refusal code and the order / quote line row of the
     timing table. *(Amended 2026-12-03)* The *Not in this release* rewrite and the 9a-1 upgrade-note
     items (D1 breaking changes, P4) moved to T132 / T133; T087b removes only the marker sentence
@@ -1125,6 +1125,24 @@ author's.
   - Changesets for `contracts`, `orders`, `quote_requests`, `catalog`, `admin-kit` and PVR.
   - *Acceptance*: `module-documentation.md`, `release-intent.md`, and the OpenAPI baseline contract
     test green.
+  *Build note (2026-12-04)*: docs only, after T132 – T134 merged. PVR page (package `docs/` + pl):
+  *A refused line on the screens* under *Order and quote lines* (row note, the server's sentence
+  once, which button stays disabled and what lifts the mark per screen); a new section *The "no
+  fixed price" marker* (who sees it, where, hidden once priced on screen but answered by the API
+  whatever the price, the Modify-versus-Overview difference, information only); the timing row for
+  the line check and the marker; three surface-table rows (new line refused, existing line kept,
+  `noFixedPrice` on list / detail / quote lines); *Not in this release* keeps only the sales-team
+  allowance sentence. `orders` and `quote_requests` pages (+ pl): one paragraph each.
+  `0.114.0.md` (+ pl): two operator bullets (screens, marker), the `noFixedPrice` API bullet, and
+  the breaking `QuoteLineVisibility.noFixedPriceLines` bullet. The four changesets already named
+  contracts, orders, quote_requests, catalog, admin-kit, i18n and PVR, all minor: unchanged. The
+  OpenAPI baseline was **not** regenerated here (verified unchanged on CI after T085 – T085b) and
+  its contract test did not run locally (no Docker); no manifest or registry changed, so
+  `manifests:generate` was not needed. Pins by name; `check:docs-translations`,
+  `check:module-docs`, `check:doc-snippets`, `check:language`, `check:release-intent --since
+  origin/master` and the docs build (en + pl) green. For the product owner: the Modify-versus-
+  Overview marker difference and the row note wording "Outside your visibility category" / "Poza
+  Twoją kategorią widoczności" are documented as built and still await confirmation.
 - [x] T088 (extend) Off-state: the `noFixedPrice` fields are absent with the module off.
   *Build note (2026-12-04)*: `off-state.lines.test.ts` gains an "EUR ≥ 0" operator and `103` at EUR 0;
   on, the catalog list, detail and quote line carry the marker (baseline); off on either axis none

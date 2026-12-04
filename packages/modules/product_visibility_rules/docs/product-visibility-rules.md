@@ -272,6 +272,7 @@ section of this site.
 | A product or variant price row on the base or designated book | within 60 s (usually within 5 s) | within 5 minutes |
 | A catalogue-wide row on the designated book (all products, a category, an attribute), or a category membership or attribute value such a row selects by | within 150 s | within 5 minutes |
 | An attribute value a rule uses, or the rule itself | not affected | within 5 minutes, storefront search index included |
+| Any change above, for the order and quote line check and the "no fixed price" marker | as for admin product reads: the check and the marker read the same catalogue prices, from the next order or quote request on | not affected |
 
 So for up to 60 s after a price change (150 s after a catalogue-wide one) the admin product list
 and search may still show a product that lost its qualifying price, or not yet show one that gained
@@ -341,6 +342,9 @@ status, same error code — never as "forbidden", and nothing is written.
 | Organization merge preview `POST /api/v1/admin/organizations/:id/merge-preview` (`organizations:merge`): how many product audience lists name the merged organization | **Accepted for now — follow-up**: counts every product, hidden ones included | a merge participant is not told who asks; narrowing needs a change to the merge participant contract |
 | The merge record's and its start audit entry's per-module totals (`participantCounts`) | **Not narrowed yet — follow-up**: count every product, hidden ones included | taken from the unnarrowed preview when the merge starts |
 | Organization merge: a hidden product's audience list (`allowed_organization_ids`, global and per channel) rewritten from the merged organization to the surviving one | **Accepted** | a system-side effect of the merge, not a product read |
+| A new line on an order or a quote: admin order create and preview, an operator's reorder and clone-to-quote, the operator's quote request create, and a quote modify's new line or changed variant | **Refused** `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, naming the lines; nothing is written (see [Order and quote lines](#line-checks)) | the user would place a product they do not see |
+| A line already on a quote | **Accepted**: kept, its quantity and price editable, removable | the user already holds the line |
+| Product list rows, product detail and admin quote lines | carry `noFixedPrice: true` for a product the user sees only at price 0 (see [The "no fixed price" marker](#no-fixed-price)) | tells the user the product has no fixed price for them |
 | Product feeds; product inputs and mentions in CMS, blog, CRM, projects, tasks | **Accepted** | not admin product reads |
 
 Admin product list answers are sent `Cache-Control: private, no-store` whatever the module's state,
@@ -388,6 +392,26 @@ quote modify for a new line or a line whose variant changes. The refusal comes b
 `404 PRODUCT_NOT_FOUND` and `409 PRODUCT_ARCHIVED`, so a missing, hidden or hidden archived product
 answers alike. A line already on a quote can be kept, given another quantity or removed, whatever
 its product.
+
+### A refused line on the screens {#line-refusal-on-screens}
+
+**Create order**, **Create quote request** and a quote's **Modify** tab show the refusal on the
+lines it names. Each such line is marked "Outside your visibility category", with an icon, and the
+mark is tied to the line's product field for screen readers. The server's message is shown once:
+"Some lines name a product outside your visibility category. Remove the marked lines and try
+again." It names no category, condition or product.
+
+- On **Create order** the price preview already answers the refusal: the lines are marked as soon
+  as they are priced, and the form stays editable. **Create order** stays disabled while a marked
+  line is on the form; removing it lifts the mark, and the next preview decides again.
+- On **Create quote request** both create buttons stay disabled while a marked line is on the form.
+  Removing the line lifts its mark.
+- On **Modify**, **Save revision** stays disabled while a marked line would still be sent. Removing
+  the line, choosing another product for it, or setting its quantity to 0 (which leaves it out of
+  the revision) lifts the mark.
+
+After a refused create or save the focus moves to the first marked line. Unrestricted
+administrators, and everyone while the module is off, never see the mark.
 
 ### Callers that act with the system scope {#system-scope-callers}
 
@@ -470,11 +494,43 @@ and the screen shows the refusal's message. Unrestricted administrators, and eve
 module is off, see both actions as before. The overview's warnings about roles holding these
 permissions are described under [Role mappings](#role-mappings).
 
+## The "no fixed price" marker {#no-fixed-price}
+
+A restricted administrator may see a product only because a condition "has a catalogue price,
+including zero" is met at price 0: none of their category's conditions is met with a price above
+0. Such a product is marked **"no fixed price"** (Polish: "brak ustalonej ceny"). The text is fixed
+and cannot be edited.
+
+Where it is shown:
+
+- in the product picker and the product browser of **Create quote request** and of a quote's
+  **Modify** tab, under the product;
+- on a quote line — on **Create quote request**, on the quote's **Overview** and on **Modify** —
+  only while the line has **no agreed price above 0**. Typing or storing a price above 0 hides it.
+  On **Modify** the agreed price field opens with the customer's desired price when no price has
+  been agreed yet, so a line whose customer proposed a price above 0 shows no marker there while
+  the **Overview** still shows it.
+
+It is **never** shown on **Create order**, to an unrestricted administrator, or while the module is
+off. In the picker and the browser the marker is per product; on a stored quote line it is per
+variant.
+
+**The marker is information only and blocks nothing by itself.** A marked line can be saved,
+shared, approved and ordered like any other; whether a quote is complete still depends only on
+missing agreed prices (`QUOTE_INCOMPLETE`). It looks different from the note on a line without a
+price, and says something different: it is about the catalogue, not about this quote.
+
+In the admin API the marker is the optional field `noFixedPrice: true`, on the rows of
+`GET /api/v1/admin/catalog/products`, on `GET /api/v1/admin/catalog/products/:id`, and on the lines
+of every admin answer that returns a whole quote request (`data.items[].noFixedPrice`). On a quote
+line the API answers it whatever the agreed price; only the screens hide it once the line is
+priced. It is absent for unrestricted administrators, while the module is off, and in every
+customer answer. Variant rows, `batch-by-id` and the catalog's write answers do not carry it.
+
 ## Not in this release {#not-in-this-release}
 
-The "no fixed price" marker is not shown on the order and quote screens yet. Converting an accepted
-quote into a cart, and the admin order paths, still treat a product a website rule keeps off a
-channel like any other product that is not on that channel.
+Converting an accepted quote into a cart, and the admin order paths, still treat a product a
+website rule keeps off a channel like any other product that is not on that channel.
 
 ## For module and overlay authors {#for-module-authors}
 

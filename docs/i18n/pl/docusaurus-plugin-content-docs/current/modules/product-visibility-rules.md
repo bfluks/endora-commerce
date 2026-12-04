@@ -281,6 +281,7 @@ Architektura tej witryny.
 | Wiersz ceny produktu lub wariantu w cenniku bazowym lub wskazanym | w ciągu 60 s (zwykle w ciągu 5 s) | w ciągu 5 minut |
 | Wiersz ogólnokatalogowy we wskazanym cenniku (wszystkie produkty, kategoria, atrybut) albo przynależność do kategorii lub wartość atrybutu, po której taki wiersz wybiera | w ciągu 150 s | w ciągu 5 minut |
 | Wartość atrybutu używanego przez regułę albo sama reguła | bez wpływu | w ciągu 5 minut, łącznie z indeksem wyszukiwania witryny |
+| Każda z powyższych zmian — dla sprawdzenia wierszy zamówień i ofert oraz oznaczenia „brak ustalonej ceny” | jak dla odczytów produktów w panelu: sprawdzenie i oznaczenie czytają te same ceny katalogowe, od następnego zamówienia lub zapytania ofertowego | bez wpływu |
 
 Przez maksymalnie 60 s po zmianie ceny (150 s po zmianie ogólnokatalogowej) lista produktów
 i wyszukiwanie w panelu mogą więc nadal pokazywać produkt, który stracił kwalifikującą cenę, albo
@@ -352,6 +353,9 @@ istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione�
 | Podgląd scalenia organizacji `POST /api/v1/admin/organizations/:id/merge-preview` (`organizations:merge`): ile list odbiorców produktów wskazuje scalaną organizację | **Na razie akceptowane — do dalszej pracy**: liczy każdy produkt, także ukryty | uczestnik scalenia nie wie, kto pyta; zawężenie wymaga zmiany kontraktu uczestnika scalenia |
 | Sumy modułów w zapisie scalenia i we wpisie dziennika jego rozpoczęcia (`participantCounts`) | **Jeszcze niezawężane — do dalszej pracy**: liczą każdy produkt, także ukryty | pochodzą z niezawężonego podglądu w chwili rozpoczęcia scalenia |
 | Scalenie organizacji: lista odbiorców ukrytego produktu (`allowed_organization_ids`, globalna i w kanałach) przepisana ze scalanej organizacji na pozostającą | **Akceptowane** | systemowy skutek scalenia, nie odczyt produktu |
+| Nowy wiersz zamówienia lub oferty: tworzenie zamówienia w panelu i jego podgląd, ponowienie zamówienia i klonowanie do zapytania ofertowego przez operatora, tworzenie zapytania ofertowego przez operatora oraz nowy wiersz lub zmieniony wariant przy zmianie oferty | **Odrzucany** kodem `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` ze wskazaniem wierszy; nic nie jest zapisywane (zob. [Wiersze zamówień i ofert](#line-checks)) | użytkownik dodałby produkt, którego nie widzi |
+| Wiersz, który już jest w ofercie | **Akceptowany**: zostaje, jego ilość i cenę można zmienić, można go usunąć | użytkownik już ma ten wiersz |
+| Wiersze listy produktów, szczegóły produktu i wiersze oferty w panelu | zawierają `noFixedPrice: true` dla produktu, który użytkownik widzi tylko przy cenie 0 (zob. [Oznaczenie „brak ustalonej ceny”](#no-fixed-price)) | mówi użytkownikowi, że produkt nie ma dla niego ustalonej ceny |
 | Feedy produktowe; produkty wskazywane i wzmiankowane w CMS, blogu, CRM, projektach, zadaniach | **Akceptowane** | to nie są odczyty produktów w panelu |
 
 Odpowiedzi listy produktów w panelu są wysyłane z `Cache-Control: private, no-store` niezależnie od
@@ -403,6 +407,28 @@ lub wiersza, którego wariant się zmienia. Odmowa pada przed `404 PRODUCT_NOT_F
 `409 PRODUCT_ARCHIVED`, więc produkt nieistniejący, ukryty oraz ukryty i zarchiwizowany dostają tę
 samą odpowiedź. Wiersz, który już jest w ofercie, można zachować, zmienić jego ilość lub usunąć,
 niezależnie od produktu.
+
+### Odrzucony wiersz na ekranach {#line-refusal-on-screens}
+
+Ekrany **Utwórz zamówienie**, **Utwórz zapytanie ofertowe** i zakładka **Modyfikacja** oferty
+pokazują odmowę przy wierszach, które wskazuje. Każdy taki wiersz jest oznaczony „Poza Twoją
+kategorią widoczności”, z ikoną, a oznaczenie jest powiązane z polem produktu wiersza na potrzeby
+czytników ekranu. Komunikat serwera jest pokazywany raz: „Niektóre pozycje wskazują produkt spoza
+Twojej kategorii widoczności. Usuń zaznaczone pozycje i spróbuj ponownie.” Nie wymienia żadnej
+kategorii, warunku ani produktu.
+
+- Na ekranie **Utwórz zamówienie** odmowę zwraca już podgląd cen: wiersze są oznaczane, gdy tylko
+  zostaną wycenione, a formularz pozostaje edytowalny. Przycisk **Utwórz zamówienie** pozostaje
+  nieaktywny, dopóki na formularzu jest oznaczony wiersz; usunięcie go zdejmuje oznaczenie, a
+  następny podgląd rozstrzyga ponownie.
+- Na ekranie **Utwórz zapytanie ofertowe** oba przyciski tworzenia pozostają nieaktywne, dopóki na
+  formularzu jest oznaczony wiersz. Usunięcie wiersza zdejmuje oznaczenie.
+- Na zakładce **Modyfikacja** przycisk **Zapisz rewizję** pozostaje nieaktywny, dopóki oznaczony
+  wiersz byłby nadal wysłany. Usunięcie wiersza, wybór innego produktu albo ustawienie ilości 0
+  (co pomija wiersz w rewizji) zdejmuje oznaczenie.
+
+Po odrzuconym utworzeniu lub zapisie fokus przechodzi do pierwszego oznaczonego wiersza.
+Administratorzy bez ograniczeń, a gdy moduł jest wyłączony — wszyscy, nigdy nie widzą oznaczenia.
 
 ### Wywołujący działający z zakresem systemowym {#system-scope-callers}
 
@@ -489,11 +515,45 @@ ekran pokazuje komunikat odmowy. Administratorzy bez ograniczeń, a gdy moduł j
 wszyscy, widzą obie akcje jak dotąd. Ostrzeżenia przeglądu o rolach z tymi uprawnieniami opisuje
 [Przypisania ról](#role-mappings).
 
+## Oznaczenie „brak ustalonej ceny” {#no-fixed-price}
+
+Ograniczony administrator może widzieć produkt tylko dlatego, że warunek „ma cenę katalogową, także
+zerową” jest spełniony przy cenie 0: żaden warunek jego kategorii nie jest spełniony przy cenie
+powyżej 0. Taki produkt jest oznaczony **„brak ustalonej ceny”** (po angielsku: „no fixed price”).
+Tekst jest stały i nie można go edytować.
+
+Gdzie jest pokazywane:
+
+- w polu wyboru produktu i w przeglądarce produktów na ekranie **Utwórz zapytanie ofertowe** i na
+  zakładce **Modyfikacja** oferty, pod produktem;
+- przy wierszu oferty — na ekranie **Utwórz zapytanie ofertowe**, na zakładce **Przegląd** oferty i
+  na zakładce **Modyfikacja** — tylko dopóki wiersz **nie ma uzgodnionej ceny powyżej 0**. Wpisanie
+  lub zapisanie ceny powyżej 0 je ukrywa. Na zakładce **Modyfikacja** pole uzgodnionej ceny otwiera
+  się z ceną oczekiwaną przez klienta, gdy cena nie została jeszcze uzgodniona, więc wiersz, dla
+  którego klient zaproponował cenę powyżej 0, nie ma tam oznaczenia, choć zakładka **Przegląd** nadal
+  je pokazuje.
+
+Oznaczenie **nigdy** nie jest pokazywane na ekranie **Utwórz zamówienie**, administratorowi bez
+ograniczeń ani gdy moduł jest wyłączony. W polu wyboru i w przeglądarce oznaczenie dotyczy produktu;
+przy zapisanym wierszu oferty — wariantu.
+
+**Oznaczenie jest tylko informacją i samo niczego nie blokuje.** Oznaczony wiersz można zapisać,
+udostępnić, zaakceptować i zamówić jak każdy inny; o kompletności oferty nadal decydują wyłącznie
+brakujące uzgodnione ceny (`QUOTE_INCOMPLETE`). Wygląda inaczej niż uwaga przy wierszu bez ceny i
+mówi co innego: dotyczy katalogu, nie tej oferty.
+
+W API panelu oznaczenie to opcjonalne pole `noFixedPrice: true` w wierszach
+`GET /api/v1/admin/catalog/products`, w `GET /api/v1/admin/catalog/products/:id` oraz w wierszach
+każdej odpowiedzi panelu zwracającej całe zapytanie ofertowe (`data.items[].noFixedPrice`). Przy
+wierszu oferty API zwraca je niezależnie od uzgodnionej ceny; tylko ekrany ukrywają je po wycenie
+wiersza. Nie ma go dla administratorów bez ograniczeń, gdy moduł jest wyłączony, ani w żadnej
+odpowiedzi dla klienta. Wiersze wariantów, `batch-by-id` i odpowiedzi zapisów katalogu go nie
+zawierają.
+
 ## Poza tą wersją {#not-in-this-release}
 
-Oznaczenie „brak ustalonej ceny” nie jest jeszcze pokazywane na ekranach zamówień i ofert. Zamiana
-zaakceptowanej oferty na koszyk i ścieżki zamówień w panelu nadal traktują produkt, który reguła
-witryny trzyma poza kanałem, jak każdy inny produkt spoza tego kanału.
+Zamiana zaakceptowanej oferty na koszyk i ścieżki zamówień w panelu nadal traktują produkt, który
+reguła witryny trzyma poza kanałem, jak każdy inny produkt spoza tego kanału.
 
 ## Dla autorów modułów i nakładek {#for-module-authors}
 
