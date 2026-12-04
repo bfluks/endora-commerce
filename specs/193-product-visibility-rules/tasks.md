@@ -1007,7 +1007,7 @@ author's.
 
 ### Phase 9a-2 — marker and refusal on screens (block 2 of 3; after 9a-1)
 
-- [ ] T085 [A] **Failing contract test** `BT/contract/catalog/no-fixed-price-field.contract.test.ts`
+- [x] T085 [A] **Failing contract test** `BT/contract/catalog/no-fixed-price-field.contract.test.ts`
   (C1).
   - `noFixedPrice: true` appears on `GET /api/v1/admin/catalog/products` rows and on
     `GET …/products/:id` only for a restricted caller whose only met condition is `gte_zero` at price
@@ -1018,7 +1018,12 @@ author's.
     absent for unrestricted callers.
   - The customer's quote replies never carry it.
   - *Acceptance*: FR-043, M7, OQ-12, SC-003.
-- [ ] T085a `noFixedPrice(scope, productIds)` in `PVR/backend/services/admin-visibility-scope.ts`, read
+  - *Build note (2026-12-04)*: the catalogue is `visibility-lines-fixture.ts`'s plus a second
+    category "EUR ≥ 0" for the marker operator, with `103` and the configurable product's red variant
+    at EUR 0 (flags rebuilt). The unrestricted cases also compare the list and detail byte for byte
+    with the module-off answers. DB-backed: written and type-checked, run on CI; the failing-first
+    evidence is the unit cases of T085a / T085b (the positive cases cannot pass before them).
+- [x] T085a `noFixedPrice(scope, productIds)` in `PVR/backend/services/admin-visibility-scope.ts`, read
   from the flags tables (`has_positive`, the served generation, in-force designations only), with a
   unit case.
   - `catalog`: the admin list row and detail schemas in `CON/catalog.ts` gain the optional
@@ -1027,13 +1032,30 @@ author's.
     for a restricted scope (one call per page).
   - Changeset.
   - *Acceptance*: T085's catalog cases.
-- [ ] T085b `quote_requests`: `quoteRequestItemSchema` (`CON/quote-requests.ts:46`) gains
+  - *Build note (2026-12-04)*: **deviation** — `CON/catalog.ts` has no Zod schema for the admin list
+    row or the detail (the route's `serializeAdminProduct` is local), so the field is published as
+    `adminProductNoFixedPriceSchema` / `AdminProductNoFixedPrice` in `CON/product-visibility.ts`,
+    beside `adminProductListVisibilitySchema`. The decoration is `withNoFixedPrice(visibility, scope,
+    rows)` in `catalog/backend/services/admin-product-visibility.ts`, reached through
+    `CatalogRequestVisibility.withNoFixedPrice(request, rows)`; `batch-by-id`, variant rows and the
+    write answers are not decorated. The port's read marks a product visible through a `gte_zero`
+    condition with no `has_positive` row at any condition's currency and served generation; a scope
+    with no `gte_zero` condition reads nothing. Changeset
+    `.changeset/product-visibility-rules-no-fixed-price-marker.md`.
+- [x] T085b `quote_requests`: `quoteRequestItemSchema` (`CON/quote-requests.ts:46`) gains
   `noFixedPrice?: true` (admin replies only, documented like `referencePrice`).
   - `RfqAdminService.getById` (`rfq-admin-service.ts:503`) and every admin answer of the full quote
     run `checkLines` through the T084 shell for a restricted scope.
   - Customer serializers are untouched.
   - Changeset.
   - *Acceptance*: T085's quote line cases.
+  - *Build note (2026-12-04)*: the T084 shell gains `noFixedPriceLines(operator, lines)` (over
+    `checkLines`); `RfqAdminService` routes every `serializeFull(…, true)` — detail, create, modify,
+    share, approve, cancel, assign — through one private `#adminView`, which returns the serializer's
+    object untouched when nothing is marked. `QuoteRequestAdminCommandDeps.productVisibility` narrows
+    to `Pick<QuoteLineVisibility, 'assertLinesInCategory'>`. Unit cases:
+    `quote_requests/backend/services/admin-product-visibility.test.ts`,
+    `rfq-admin-service-no-fixed-price.test.ts`.
 - [ ] T086 [P] **Failing component tests.**
   - **Admin-kit picker and browser** (`admin/test/kit/kit-pickers.test.tsx`,
     `admin/test/kit/kit-product-browser.test.tsx`):
@@ -1085,7 +1107,10 @@ author's.
   - Changesets for `contracts`, `orders`, `quote_requests`, `catalog`, `admin-kit` and PVR.
   - *Acceptance*: `module-documentation.md`, `release-intent.md`, and the OpenAPI baseline contract
     test green.
-- [ ] T088 (extend) Off-state: the `noFixedPrice` fields are absent with the module off.
+- [x] T088 (extend) Off-state: the `noFixedPrice` fields are absent with the module off.
+  *Build note (2026-12-04)*: `off-state.lines.test.ts` gains an "EUR ≥ 0" operator and `103` at EUR 0;
+  on, the catalog list, detail and quote line carry the marker (baseline); off on either axis none
+  does and the port is not called.
 
 **Verification (9a-2)**:
 - `pnpm --filter backend exec vitest run test/contract/catalog/no-fixed-price-field.contract.test.ts test/integration/product_visibility_rules/off-state.lines.test.ts test/contract/quote_requests`
