@@ -174,8 +174,9 @@ see the 9a / 9b rows below the table.*
   or impersonation refusal, no `/me` field, no disabled action, no overview (FR-100, FR-102, FR-103).
   **The one exception is deliberate**: the port's customer refusal (FR-095) is `quote_requests`' own
   authorisation and holds whatever that module's state (P3).
-- **IX UI reuse**: admin-kit `useAuth`, `ui/help-tip.tsx`, `aria-disabled` as in
-  `SaveSessionActions.tsx`; no new primitive unless the designer asks for one.
+- **IX UI reuse**: admin-kit `useAuth`, `aria-disabled` as in `SaveSessionActions.tsx`, and the kit's
+  `RowActionMenuItem.disabledReason` for a menu entry; the reason is always-visible text (D16), no
+  hover primitive.
 
 ## Project Structure
 
@@ -455,12 +456,14 @@ The tasks were written to these answers, so no task changes.
   caller while the module is present); `useAuth()` exposes it as a boolean (R-25 decision 6). A
   failure of that one read is logged and the field omitted, so sign-in never depends on the optional
   module; the refusals themselves never catch.
-- **Disabled actions**: "Create API key" on `ApiKeysPage.tsx` (and the submit on
-  `ApiKeyCreatePage.tsx` when opened by URL), and "Log in as customer" (`detail.action.impersonate`)
-  on `CustomerDetail.tsx`. Each is focusable with `aria-disabled="true"`, does nothing when
-  activated, and has `aria-describedby` on the reason, shown on hover and focus. The reason is the
-  `core` key of the matching refusal, so the tooltip and the server answer are one sentence. List and
-  revoke of keys and every other customer action are unchanged.
+- **Disabled actions** (D16): "New API key" on `ApiKeysPage.tsx` (and the submit on
+  `ApiKeyCreatePage.tsx` when opened by URL), and "Impersonate" (`detail.action.impersonate`) on
+  `CustomerDetail.tsx`. Each is focusable with `aria-disabled="true"`, does nothing when activated, and
+  has a short hint **always visible beside it**, linked by `aria-describedby`: `core`
+  `apiKeys.create.restricted.hint` and `customers` `detail.impersonate.restricted.hint` (en, pl). No
+  hover text. FR-100's sentence is only the server refusal's message and the stale-screen fallback.
+  While restricted, the create form's fields are disabled and the empty key list offers no create
+  action. List and revoke of keys and every other customer action are unchanged.
 - **No organisation-screen action exists** at `920f022807` (R-25): the organisation half of FR-102 has
   no surface. Raised to the product owner; the designer confirms at checkpoint 3d-2.
 - **Stale screen**: a `403` whose `details.reason` is `product_visibility_restricted` shows the server's

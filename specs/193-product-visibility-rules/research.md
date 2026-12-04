@@ -1513,9 +1513,11 @@ token, in `_i18n`'s bundle** (FR-100, P1).
   keeps FR-100's meaning — one stable reason `product_visibility_restricted` beside `FORBIDDEN`, two
   sentences selected per action — and spells the sub-key with `_`. **Settled by owner decision D11**
   (spec.md *Session 2026-12-03*): underscores, a spelling change only; the texts are P1's verbatim.
-- The Admin UI reads the same two keys through `useTranslation('core')` for the FR-102 tooltips, so
-  each sentence has exactly one source. `core` is loaded whatever `product_visibility_rules`' state,
-  which the stale-screen fallback needs.
+- *(Amended by owner decision D16, 2026-12-04)* The screens do **not** reuse these sentences for the
+  disabled actions: each reads its own short hint (`core` `apiKeys.create.restricted.hint`,
+  `customers` `detail.impersonate.restricted.hint`, en and pl, at most about 80 characters). FR-100's
+  sentence is used only as the server refusal's message and, on a stale screen, as the fallback the
+  page shows from that refusal. `core` is loaded whatever `product_visibility_rules`' state.
 - The port's customer refusal (Decision 1) carries **no** reason and no token: it is not a
   visibility refusal.
 - *Rejected*:
@@ -1554,11 +1556,16 @@ token, in `_i18n`'s bundle** (FR-100, P1).
   server still refuses (the disabled state is a courtesy, FR-102), and the two screens show the
   refusal's translated sentence when a `403` carries `details.reason = 'product_visibility_restricted'`
   instead of the generic permission text (stale-screen fallback).
-- **Accessibility**: a natively `disabled` button takes no focus, so its tooltip is unreachable by
-  keyboard. The action is rendered focusable with `aria-disabled="true"`, its activation is a no-op,
-  and `aria-describedby` points at the reason (visible on hover and focus through admin-kit
-  `ui/help-tip.tsx`, or as text beside it — the designer's call). Precedent for `aria-disabled`:
-  `admin-kit/src/components/save-session/SaveSessionActions.tsx`.
+- **Accessibility** (*settled by owner decision D16*): no hover text. The kit has no tooltip
+  primitive, and hover-only text is unreachable by touch and fails WCAG 1.4.13. Each disabled action is
+  focusable with `aria-disabled="true"`, does nothing when activated, and carries a short hint
+  **always visible beside the control**, linked by `aria-describedby`, so keyboard, touch and
+  screen-reader users reach it. In a row menu the entry uses the kit's
+  `RowActionMenuItem.disabledReason` (`admin-kit/src/components/RowActionMenu.tsx`: focusable,
+  `aria-disabled`, no action), because Radix skips a natively `disabled` item on the arrow keys.
+  Precedent for `aria-disabled` on a button: `admin-kit/src/components/save-session/SaveSessionActions.tsx`.
+  While restricted, the API key create form's fields are disabled and the empty key list offers no
+  create action.
 - *Rejected*: (a) a new `GET /api/v1/admin/product-visibility/me` — every consuming screen would call
   another module's route and handle its 404 when the module is absent; (b) per-module affordance
   fields (`meta.canCreate` on the key list, a flag on the customer detail) — three modules each

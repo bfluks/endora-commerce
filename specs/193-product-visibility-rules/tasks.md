@@ -1307,22 +1307,27 @@ author's.
 - [x] T129 [P] **Failing component tests** (FR-102, US5-11, the stale-screen fallback).
   - `admin/test/modules/api_keys/ApiKeysPage.product-visibility.test.tsx` (new):
     - restricted: "Create API key" has `aria-disabled="true"`, stays in the tab order, does not
-      navigate when activated, and its `aria-describedby` text is exactly FR-100's API-key sentence
-      (en, and pl with the pl bundle); the list and revoke stay enabled;
+      navigate when activated, and its `aria-describedby` text is the always-visible hint `core`
+      `apiKeys.create.restricted.hint` (en, and pl with the pl bundle; D16), not FR-100's sentence;
+      the list and revoke stay enabled;
+    - restricted with an empty key list: no create action is offered, and the reason is said once,
+      beside the header action;
     - unrestricted, and with the flag absent (module off): enabled as today;
-    - `ApiKeyCreatePage` opened by URL while restricted: submit disabled the same way, the sentence
-      shown;
+    - `ApiKeyCreatePage` opened by URL while restricted: the hint shown above the form, the fields
+      disabled (a disabled `<fieldset>`), the submit `aria-disabled` and sending nothing;
     - **fallback**: flag absent, the create answers `403` with `details.reason =
       'product_visibility_restricted'` → the page shows the answer's `message`, not the generic
       permission text.
-  - `admin/test/modules/customers/CustomerDetail.product-visibility.test.tsx` (new): the same four
-    shapes for "Log in as customer" (`detail.action.impersonate`) with the impersonation sentence;
-    the other actions of the page are unchanged.
+  - `admin/test/modules/customers/CustomerDetail.product-visibility.test.tsx` (new): the same shapes
+    for "Impersonate" (`detail.action.impersonate`), its `aria-describedby` text the hint `customers`
+    `detail.impersonate.restricted.hint` (D16); the fallback shows the refusal's own sentence; the
+    other actions of the page are unchanged.
   - The organisation screens: no case — no such action exists (R-25); the designer confirms at 3d-2.
 - [x] T130 Implement T129 in `ApiKeysPage.tsx`, `ApiKeyCreatePage.tsx` (`api_keys/src/admin/pages/`) and
-  `CustomerDetail.tsx` (`customers/src/admin/pages/`): the reason text from `useTranslation('core')`
-  (`errors.FORBIDDEN.product_visibility_restricted_*`), the disabled-with-reason pattern the designer
-  sets (plan.md § *Admin UI*; precedents `ui/help-tip.tsx`, `SaveSessionActions.tsx`).
+  `CustomerDetail.tsx` (`customers/src/admin/pages/`): the reason is the D16 hint — `core`
+  `apiKeys.create.restricted.hint` and `customers` `detail.impersonate.restricted.hint` — always
+  visible beside the control and linked by `aria-describedby` (plan.md § *Admin UI*; precedents
+  `SaveSessionActions.tsx`, `RowActionMenuItem.disabledReason`).
   *Acceptance*: T128, T129 pass.
   *Build note (block 9a-3b)*: the reason is **visible text** linked by `aria-describedby`, shown on
   hover, on focus and at a glance (R-25 decision 6, the designer's call): beside *New API key*, above
@@ -1348,8 +1353,10 @@ author's.
     `BT/integration/product_visibility_rules/off-state.config.test.ts` stays green (no overview while
     off).
   - `admin/test/modules/product_visibility_rules/ConfigurationPage.test.tsx` (extend): each warning is
-    shown on its role row with the role name and the permission, en and pl; `real-bundles.test.tsx`
-    stays green.
+    shown on its role's row, the role named by the row, the permission described in words (D17), en
+    and pl; `real-bundles.test.tsx` stays green.
+  - [ ] *Open item (D17, follow-up in 9a-3c)*: a case asserting the warning text shows neither
+    `integrations:manage` nor `customers:impersonate` (the codes), en and pl.
   - Then `productVisibilityRoleWarningSchema` (`CON/product-visibility.ts`) gains
     `integrations_manage` and `customers_impersonate` (moved here from T121, see its build note),
     `PVR/backend/services/visibility-config.service.ts:138`, `PVR/admin/lib/labels.ts:31`,
@@ -1367,8 +1374,9 @@ author's.
 
 ### ✅ Review checkpoint 3d-2 — screens and overview
 
-The same reviewers as 3d-1, plus `endora-commerce-designer`: the disabled-with-reason pattern (keyboard focus,
-screen-reader description, hover and focus reveal), pl text fit on both screens, the warnings'
+The same reviewers as 3d-1, plus `endora-commerce-designer`: the disabled-with-reason pattern — the
+hint always visible beside the control, reachable by keyboard, touch and screen reader (D16) — pl text
+fit on both screens, the warnings'
 legibility on the overview, and confirmation that no organisation screen offers "Log in as customer".
 `endora-commerce-product-owner` accepts FR-102, FR-103, US5-11, US5-12 and SC-010.
 
@@ -1396,7 +1404,9 @@ legibility on the overview, and confirmation that no organisation screen offers 
     working (D7).
   - Document only what FR-088, FR-096, FR-097 and FR-101 list; nothing beyond them about
     impersonation.
-  - The disabled actions and the two new overview warnings.
+  - The disabled actions, each with its always-visible short hint (D16: "New API key", the create
+    form's disabled fields, no create in the empty list; "Impersonate" on the customer detail), and
+    the two new overview warnings on the role's row, the permission described in words (D17).
   - *Not in this release*: rewrite to what is still pending — the 9a-2 marker and the 9b sales-team
     allowance — or only 9b if T087b has merged (plan.md § *Parallel builders*). The line checks are
     shipped (9a-1) and leave this section here.
@@ -1951,7 +1961,7 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | FR-099 | T124 (both routes, P2 incl. non-UUID / unknown / deleted, admin session untouched), T125 |
 | FR-100 | T122, T124 (unrestricted kinds US5-4, module off / absent US5-5, next-request timing, en / pl texts, no category), T122 US5-6 (D7), T124 US5-13 (D8), `backend/test/integration/auth/session-destroy-all-for-admin.test.ts` (D8 early-end paths) |
 | FR-101 | T133 (upgrade note D1 + P4), T134 (changesets minor), T132 (module pages) |
-| FR-102 | T126 (`/admin/me`), T128, T129 (disabled + reason en / pl, keyboard, screen reader, enabled when off, stale-screen fallback), T130 |
+| FR-102 | T126 (`/admin/me`), T128, T129 (disabled + hint en / pl, keyboard, screen reader, enabled when off, stale-screen fallback), T130 |
 | FR-103 | T131 |
 | US5-1 – US5-13 | US5-1, 2, 4, 5, 6: T122 · US5-3, 13: T124 (US5-13 also `backend/test/integration/auth/session-destroy-all-for-admin.test.ts`) · US5-7, 8: T119 · US5-9: T119, T127 · US5-10: T127 · US5-11: T129 · US5-12: T131 |
 | SC-010 | T119, T122, T124 (100 % refused / today's), T129, T131 |
