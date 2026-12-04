@@ -166,6 +166,11 @@ interface AdminRfqItem {
   noFixedPrice?: true;
 }
 
+/** Whether Modify's save sends this line in `items`: it names a product and a quantity above 0. */
+function sendsLine(l: { productId: string; quantity: string }): boolean {
+  return l.productId.trim().length > 0 && Number(l.quantity) > 0;
+}
+
 /** `specs/193-product-visibility-rules/` Q3 — a marked line with no agreed price above 0. */
 function showsNoFixedPrice(marked: boolean, agreed: number | null): boolean {
   return marked && !(agreed !== null && agreed > 0);
@@ -1617,7 +1622,7 @@ function ModifyCard({
         ...groups.flatMap((group) => lines.filter((l) => l.groupKey === group.key)),
         ...lines.filter((l) => l.groupKey === null || !known.has(l.groupKey)),
       ];
-      const sent = ordered.filter((l) => l.productId.trim().length > 0 && Number(l.quantity) > 0);
+      const sent = ordered.filter(sendsLine);
       sentKeys = sent.map((l) => l.key);
       const items = sent.map((l) => ({
           // A kept line names its stored row and restates its variant and note,
@@ -1700,7 +1705,10 @@ function ModifyCard({
     document.getElementById(`rfq-modify-${focusLineKey}-product`)?.focus();
     setFocusLineKey(null);
   }, [focusLineKey, busy]);
-  const refusedOnForm = lines.some((l) => refusedKeys.has(l.key));
+  // A marked line holds the save back only while the save would still send it: a line whose
+  // quantity is set to 0 leaves the request, so it no longer stands in the way.
+  const isRefused = (l: ModifyLineDraft): boolean => refusedKeys.has(l.key) && sendsLine(l);
+  const refusedOnForm = lines.some(isRefused);
   const unmark = (key: string): void =>
     setRefusedKeys((prev) => {
       if (!prev.has(key)) return prev;
@@ -1947,7 +1955,7 @@ function ModifyCard({
               // shown while the field holds no price above 0 (Q3). Refused: words and an icon,
               // tied to the product field (FR-041).
               const marked = orig ? orig.noFixedPrice === true : l.noFixedPrice === true;
-              const refused = refusedKeys.has(l.key);
+              const refused = isRefused(l);
               const refusedId = `rfq-modify-${l.key}-refused`;
               return (
                 <div

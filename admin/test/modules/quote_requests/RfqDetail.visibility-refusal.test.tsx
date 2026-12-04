@@ -266,6 +266,26 @@ describe('RfqDetail Modify — a line outside the visibility category (FR-041)',
     expect(saveButton()).toBeEnabled();
   });
 
+  it('setting the marked line to quantity 0 leaves it out, so Save goes and the request omits it', async () => {
+    patchSpy.mockRejectedValueOnce(refusal([{ path: 'items.2' }]));
+    await openModify();
+    await userEvent.click(saveButton());
+    const note = quote('visibility.line.outside');
+    await waitFor(() => expect(within(line('Nut')).getByText(note)).toBeInTheDocument());
+    expect(saveButton()).toBeDisabled();
+
+    const nutQty = within(line('Nut')).getByRole('spinbutton', { name: core('rfq.detail.modify.quantity') });
+    await userEvent.clear(nutQty);
+    await userEvent.type(nutQty, '0');
+    expect(within(line('Nut')).queryByText(note)).toBeNull();
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+
+    patchSpy.mockResolvedValueOnce({ data: rfqPayload() });
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(2));
+    expect(sentItems().map((item) => item['id'])).toEqual([BOLT.id, WASHER.id]);
+  });
+
   it('a refusal naming no line it can place says the sentence and marks nothing', async () => {
     patchSpy.mockRejectedValue(refusal({ unexpected: true }));
     await openModify();

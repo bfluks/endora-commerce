@@ -1107,7 +1107,8 @@ author's.
   `quote_requests` (en "Outside your visibility category", pl "Poza Twoją kategorią widoczności" —
   owner to confirm), with an icon; the sentence is shown once. `ProductPicker` gained `invalid` /
   `ariaDescribedBy` so Modify can tie the note to the product field. Beyond the task: Save / Create
-  stay disabled while a marked line remains, and a refused save (not a background preview) moves the
+  stay disabled while a marked line remains (in Modify, while the save would still send it — quantity 0
+  leaves it out), and a refused save (not a background preview) moves the
   focus to the first marked line. `RfqCreatePage.visibility-refusal.test.tsx` holds the quote-create
   case.
 - [ ] T087b Documentation and release for 9a.
