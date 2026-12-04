@@ -1458,7 +1458,7 @@ legibility on the overview, and confirmation that no organisation screen offers 
   header's "Every change below is additive" is the opening of *Admin form extensions, continued*
   and scopes to that section only; left as it is, and the PVR section now says which of its changes
   apply whether the module is on or off.
-- [ ] T134 **Changesets and generated artefacts** (FR-101: all stay **minor**, D1).
+- [x] T134 **Changesets and generated artefacts** (FR-101: all stay **minor**, D1).
   - Fix `.changeset/193-order-quote-line-checks.md`: drop "a caller with no administrator is never
     refused"; say the system scope is named and a customer context on `quoteRequestCommandPort` is
     refused (once T120 has merged); add the required `productVisibility` option of `orders` and
@@ -1486,6 +1486,10 @@ legibility on the overview, and confirmation that no organisation screen offers 
     regenerated with `UPDATE_OPENAPI_BASELINE=1`) boots the backend test server against Postgres,
     and the build environment had no database, so it was neither regenerated nor run. Run it on a
     machine with the test services; the second stream to merge regenerates, never hand-merges.
+  - *Status (2026-12-04, fork CI)*: `test/contract/kernel/openapi-baseline.test.ts` and
+    `test/contract/http/malformed-id.contract.test.ts` ran against Postgres on the fork CI at a412eb4d29:
+    2 files, 28 tests, 0 failed. The committed baseline already matches, so nothing was regenerated.
+    Ticked.
 
 **Verification (9a-3c)**: `pnpm run check:language`; docs build; OpenAPI baseline contract test;
 `pnpm --filter backend run check:error-translations`; `pnpm -r run typecheck`.
