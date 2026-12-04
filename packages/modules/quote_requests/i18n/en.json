@@ -178,6 +178,7 @@
   "lineGroups.announce.atEnd": "{name} is already last.",
   "lineGroups.announce.handle": "Move line {name}",
   "lineGroups.announce.groupHandle": "Move group {name}",
+  "visibility.line.outside": "Outside your visibility category",
   "history.carrySource": "Sales opportunity {reference}",
   "history.carryLine": "{field} — {reason}",
   "history.carryReason.target_missing": "the quote request has no field with this key",

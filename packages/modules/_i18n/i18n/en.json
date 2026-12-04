@@ -812,6 +812,7 @@
   "productBrowser.reason.notActive": "Not active — cannot be added",
   "productBrowser.reason.archived": "Archived — cannot be added",
   "productBrowser.reason.limitReached": "Selection limit reached",
+  "productBrowser.marker.noFixedPrice": "no fixed price",
   "productBrowser.selection.count": "{count} selected",
   "productBrowser.selection.clear": "Clear selection",
   "productBrowser.selection.showSelected": "Show selected only",

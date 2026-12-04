@@ -1056,7 +1056,7 @@ author's.
     to `Pick<QuoteLineVisibility, 'assertLinesInCategory'>`. Unit cases:
     `quote_requests/backend/services/admin-product-visibility.test.ts`,
     `rfq-admin-service-no-fixed-price.test.ts`.
-- [ ] T086 [P] **Failing component tests.**
+- [x] T086 [P] **Failing component tests.**
   - **Admin-kit picker and browser** (`admin/test/kit/kit-pickers.test.tsx`,
     `admin/test/kit/kit-product-browser.test.tsx`):
     - the marker shows only when the host passes `showNoFixedPriceMarker` and the row has
@@ -1073,7 +1073,7 @@ author's.
     - the share action's enabled state is the same with and without the marker.
   - **Order screens**: a case in `admin/test/modules/orders/OrderCreatePage.product-browser.test.tsx`
     asserts no marker on order create.
-- [ ] T087 Implement T086.
+- [x] T087 Implement T086.
   - `ProductBrowserItem` (`product-browser/types.ts`) gains `noFixedPrice?: boolean`, mapped in
     `product-browser-api.ts`.
   - `ProductPicker.tsx` and `ProductBrowserDialog.tsx` take the prop `showNoFixedPriceMarker` and
@@ -1083,7 +1083,15 @@ author's.
   - The fixed texts go in the admin-kit bundle (en + pl, not editable).
   - Changeset.
   - *Acceptance*: T086 passes (FR-040, FR-043, Q3, US3-3, US3-4, OQ-12, RQ-2 C).
-- [ ] T087a **Refusal on screens, failing tests first**
+  *Build note*: one kit component, `NoFixedPriceMarker` (neutral outline `Badge`, words not colour),
+  used by the picker, the browser and both quote screens. The texts are `productBrowser.marker.noFixedPrice`
+  in the kit's `core` bundle (`packages/modules/_i18n`, where the other `productBrowser.*` keys live).
+  In **Modify** Q3 reads the agreed field as typed (it opens with agreed ?? desired), so a line whose
+  customer proposed a price above 0 shows no marker there while the overview (stored agreed price
+  null) shows it — product-owner to confirm. The picker's marker is per product; a stored line's is per
+  variant (the server's). `batch-by-id` needs no field: the picker warms its selection through
+  `GET /products/:id`, which carries it; only catalog's own screens call `batch-by-id`.
+- [x] T087a **Refusal on screens, failing tests first**
   (`admin/test/modules/orders/OrderCreatePage.visibility-refusal.test.tsx`,
   `admin/test/modules/quote_requests/RfqDetail.visibility-refusal.test.tsx`, and a case in
   `RfqCreatePage.*`):
@@ -1093,6 +1101,15 @@ author's.
   - Then implement in the three pages.
   - *Acceptance*: FR-037, FR-041 "naming the lines" as the operator sees it; no product data in the
     message.
+  *Build note*: the reading is shared in admin-kit (`productVisibilityLineRefusalOf`,
+  `refusedLineKeys`); each page captures the keys of the lines it sent at send time and maps
+  `items.<i>` through them. The row note is a module key, `visibility.line.outside` in `orders` and
+  `quote_requests` (en "Outside your visibility category", pl "Poza Twoją kategorią widoczności" —
+  owner to confirm), with an icon; the sentence is shown once. `ProductPicker` gained `invalid` /
+  `ariaDescribedBy` so Modify can tie the note to the product field. Beyond the task: Save / Create
+  stay disabled while a marked line remains, and a refused save (not a background preview) moves the
+  focus to the first marked line. `RfqCreatePage.visibility-refusal.test.tsx` holds the quote-create
+  case.
 - [ ] T087b Documentation and release for 9a.
   - The PVR module page (en + pl) gains the line refusal code and the order / quote line row of the
     timing table. *(Amended 2026-12-03)* The *Not in this release* rewrite and the 9a-1 upgrade-note

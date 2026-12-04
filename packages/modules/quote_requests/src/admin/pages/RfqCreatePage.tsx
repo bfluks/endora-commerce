@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Trash2 } from 'lucide-react';
-import { ApiError, apiClient, useAuth, withReturnTo } from '@endora-commerce/admin-kit/lib';
+import { EyeOff, Trash2 } from 'lucide-react';
+import {
+  ApiError,
+  apiClient,
+  productVisibilityLineRefusalOf,
+  refusedLineKeys,
+  useAuth,
+  withReturnTo,
+} from '@endora-commerce/admin-kit/lib';
 import {
   Alert,
   AlertDescription,
@@ -30,6 +37,7 @@ import {
   pickCategoryDisplayName,
   ProductBrowserDialog,
   ProductBrowserTrigger,
+  NoFixedPriceMarker,
   ProductPicker,
   parsePositiveInt,
   productDisplayName,
@@ -97,6 +105,11 @@ interface LineRow {
   quantityInput: string;
   agreedUnitPrice: string;
   priceSource: 'resolved' | 'manual' | 'none';
+  /**
+   * `specs/193-product-visibility-rules/` (FR-043) — the product came with `noFixedPrice`: the
+   * line shows the "no fixed price" marker while it has no agreed price above 0 (Q3).
+   */
+  noFixedPrice: boolean;
 }
 
 const SEARCH_DEBOUNCE_MS = 250;
@@ -285,7 +298,17 @@ function productLine(item: ProductBrowserItem, groupKey: string | null, key: str
     quantityInput: '1',
     agreedUnitPrice: '',
     priceSource: 'none',
+    noFixedPrice: item.noFixedPrice === true,
   };
+}
+
+/**
+ * `specs/193-product-visibility-rules/` Q3 — a marked line shows the marker only while it has no
+ * agreed price above 0: none yet, 0, or a value that is not a price. Never anything else: the
+ * marker decides no action (the share is `allPriced`'s alone).
+ */
+function showsNoFixedPrice(row: Pick<LineRow, 'noFixedPrice'>, price: number | null): boolean {
+  return row.noFixedPrice && !(price !== null && price > 0);
 }
 
 /** The panel's starting bag: a new quote request has none. */
@@ -457,6 +480,14 @@ export function RfqCreatePage(): ReactNode {
    */
   const started = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * `specs/193-product-visibility-rules/` (FR-041) — the lines the last create was refused for
+   * (`PRODUCT_NOT_IN_VISIBILITY_CATEGORY`), by key. The sentence is `error`'s; these mark the
+   * rows, and while one is still on the form the request is not offered again.
+   */
+  const [refusedKeys, setRefusedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  /** The line whose quantity field takes the focus once the refused create has settled. */
+  const [focusLineKey, setFocusLineKey] = useState<string | null>(null);
   const { confirm, confirmDialog } = useConfirmDialog();
 
   // ---- agreed-price prefill (FR-031…FR-033, research R-11)
@@ -648,8 +679,17 @@ export function RfqCreatePage(): ReactNode {
   const daysInvalid = validity.input.kind === 'invalid';
   // Until the default is known the question could not name the validity the share writes.
   const defaultPending = defaultDays.status === 'loading' && !validityTouched;
+  const refusedOnForm = lines.some((row) => refusedKeys.has(row.key));
   const canSave =
-    hasOrg && lines.length > 0 && linesSavable && groupsNamed && channelChosen && !daysInvalid && busy === null && !created;
+    hasOrg &&
+    lines.length > 0 &&
+    linesSavable &&
+    groupsNamed &&
+    channelChosen &&
+    !daysInvalid &&
+    !refusedOnForm &&
+    busy === null &&
+    !created;
   const canShare = canSave && allPriced && !defaultPending;
   /** What the create sends as `expiresInDays`; absent = the store's default, applied by the server. */
   const daysPayload = validity.payload;
@@ -736,6 +776,9 @@ export function RfqCreatePage(): ReactNode {
     setBusy(mode);
     setError(null);
     setCustomFieldErrors({});
+    setRefusedKeys(new Set());
+    // The lines in the order `items` sends them: a refusal names them by that index.
+    const sentKeys = orderedLines.map((l) => l.row.key);
     try {
       const res = await apiClient.post<{ data: { id: string; businessId?: string; version: number }; warnings?: AdminQuoteRequestWarning[] }>('/api/v1/admin/quote-requests', {
         organizationId: customer.organizationId,
@@ -772,10 +815,23 @@ export function RfqCreatePage(): ReactNode {
       // Only the create can land here: a refused share leaves for the quote.
       setCustomFieldErrors(customFieldErrorsOf(err) ?? {});
       setError(err instanceof ApiError ? err.envelope.error.message : t('rfqCreate.error'));
+      const refusal = productVisibilityLineRefusalOf(err);
+      if (refusal !== null) {
+        const keys = refusedLineKeys(refusal, sentKeys);
+        setRefusedKeys(keys);
+        setFocusLineKey(sentKeys.find((key) => keys.has(key)) ?? null);
+      }
     } finally {
       setBusy(null);
     }
   };
+
+  // A refused create takes the operator to the first marked line, once the form is usable again.
+  useEffect(() => {
+    if (focusLineKey === null || busy !== null) return;
+    document.getElementById(`${itemsId}-${focusLineKey}-qty`)?.focus();
+    setFocusLineKey(null);
+  }, [focusLineKey, busy, itemsId]);
 
   /** *Share with customer* after a create that warned (US2 #8). */
   const shareAfterWarnings = (): Promise<void> => once(shareAfterWarningsNow);
@@ -880,6 +936,7 @@ export function RfqCreatePage(): ReactNode {
                 rules={RFQ_PRODUCT_RULES}
                 includeArchived
                 placeholder={t('rfqCreate.placeholder.product')}
+                showNoFixedPriceMarker
               />
             </div>
           </div>
@@ -888,6 +945,7 @@ export function RfqCreatePage(): ReactNode {
             title={t('rfqCreate.items.browse')}
             rules={RFQ_PRODUCT_RULES}
             alreadyAddedIds={NO_IDS}
+            showNoFixedPriceMarker
             onConfirm={(picked): void => {
               if (browserConfirmed.current) return;
               browserConfirmed.current = true;
@@ -968,6 +1026,12 @@ export function RfqCreatePage(): ReactNode {
                   // No price yet is allowed on an unshared quote (FR-013): said, not flagged as an error.
                   const priceMissing = price === null && !priceInvalid && !isResolving;
                   const priceNoteShown = priceMissing || priceInvalid;
+                  // `specs/193-product-visibility-rules/` (FR-041) — refused: said in words with an
+                  // icon, never by colour alone, and tied to the line's first field.
+                  const refused = refusedKeys.has(row.key);
+                  const qtyDescribedBy = [quantity === null ? `${rowId}-qty-reason` : null, refused ? `${rowId}-refused` : null]
+                    .filter((id): id is string => id !== null)
+                    .join(' ');
                   return (
                     <>
                       <TableCell>
@@ -975,6 +1039,17 @@ export function RfqCreatePage(): ReactNode {
                           {row.name}
                         </div>
                         <div className="font-mono text-xs text-muted-foreground">{row.sku}</div>
+                        {showsNoFixedPrice(row, price) ? <NoFixedPriceMarker className="mt-1" /> : null}
+                        {refused ? (
+                          <p
+                            id={`${rowId}-refused`}
+                            data-visibility-refused=""
+                            className="mt-1 flex items-center gap-1 text-xs font-medium text-destructive"
+                          >
+                            <EyeOff className="size-3.5 shrink-0" aria-hidden="true" />
+                            <span>{tGroups('visibility.line.outside')}</span>
+                          </p>
+                        ) : null}
                       </TableCell>
                       <TableCell className="align-top">
                         <Input
@@ -982,8 +1057,8 @@ export function RfqCreatePage(): ReactNode {
                           type="text"
                           inputMode="numeric"
                           aria-labelledby={`${itemsId}-qty ${rowId}-name`}
-                          aria-invalid={quantity === null || undefined}
-                          aria-describedby={quantity === null ? `${rowId}-qty-reason` : undefined}
+                          aria-invalid={quantity === null || refused || undefined}
+                          aria-describedby={qtyDescribedBy === '' ? undefined : qtyDescribedBy}
                           value={row.quantityInput}
                           onChange={(e): void => setQuantity(row.key, e.target.value)}
                         />

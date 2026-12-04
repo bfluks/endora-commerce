@@ -812,6 +812,7 @@
   "productBrowser.reason.notActive": "Nieaktywny — nie można dodać",
   "productBrowser.reason.archived": "Zarchiwizowany — nie można dodać",
   "productBrowser.reason.limitReached": "Osiągnięto limit zaznaczenia",
+  "productBrowser.marker.noFixedPrice": "brak ustalonej ceny",
   "productBrowser.selection.count": "Zaznaczono: {count}",
   "productBrowser.selection.clear": "Wyczyść zaznaczenie",
   "productBrowser.selection.showSelected": "Pokaż tylko zaznaczone",

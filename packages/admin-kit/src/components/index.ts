@@ -191,6 +191,8 @@ export { RuleBuilder } from './rule-builder/RuleBuilder.js';
 export { ProductBrowserDialog } from './product-browser/ProductBrowserDialog.js';
 export type { ProductBrowserDialogProps } from './product-browser/ProductBrowserDialog.js';
 export { ProductBrowserTrigger } from './product-browser/ProductBrowserTrigger.js';
+export { NoFixedPriceMarker } from './product-browser/NoFixedPriceMarker.js';
+export type { NoFixedPriceMarkerProps } from './product-browser/NoFixedPriceMarker.js';
 export type { ProductBrowserTriggerProps } from './product-browser/ProductBrowserTrigger.js';
 export { parsePositiveInt, productDisplayName } from './product-browser/product-line.js';
 export { isProductArchived, productSelectability, productSelectabilityReasonKey } from './product-browser/selectability.js';
