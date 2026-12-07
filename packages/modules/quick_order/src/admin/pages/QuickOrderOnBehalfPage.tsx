@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { EyeOff } from 'lucide-react';
 import { ApiError, productVisibilityLineRefusalOf, refusedLineKeys } from '@endora-commerce/admin-kit/lib';
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Card, CardContent, CardHeader, CardTitle, Label, Textarea, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, PageHeader } from '@endora-commerce/admin-kit/ui';
@@ -105,6 +105,14 @@ export function QuickOrderOnBehalfPage(): ReactNode {
    */
   const [refusedLines, setRefusedLines] = useState<ReadonlySet<string> | null>(null);
   const refusedHintId = useId();
+  /**
+   * The clicked build button is disabled by the refusal, so the keyboard focus would fall to the
+   * page: it moves to the first marked row's note instead, which says what to do.
+   */
+  const firstRefusedRef = useRef<HTMLParagraphElement | null>(null);
+  useEffect(() => {
+    if (refusedLines !== null && !busy) firstRefusedRef.current?.focus();
+  }, [refusedLines, busy]);
 
   // Counted off the rows rather than read from `summary.warningCount`, which is
   // optional: the note then cannot disagree with the badges below it.
@@ -298,7 +306,7 @@ export function QuickOrderOnBehalfPage(): ReactNode {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {preview.recognized.map((r) => (
+                  {preview.recognized.map((r, index) => (
                     <TableRow key={r.line}>
                       <TableCell>{r.line}</TableCell>
                       <TableCell>
@@ -307,7 +315,13 @@ export function QuickOrderOnBehalfPage(): ReactNode {
                         {refusedLines?.has(String(r.line)) ? (
                           <p
                             data-visibility-refused=""
-                            className="mt-1 flex items-start gap-1 text-xs font-medium text-destructive"
+                            ref={
+                              preview.recognized.findIndex((row) => refusedLines.has(String(row.line))) === index
+                                ? firstRefusedRef
+                                : undefined
+                            }
+                            tabIndex={-1}
+                            className="mt-1 flex items-start gap-1 text-xs font-medium text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                             <span>{t('onBehalf.visibility.line.outside')}</span>

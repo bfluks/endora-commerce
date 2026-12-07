@@ -173,6 +173,8 @@ describe.each<Language>(['en', 'pl'])('Quick order on behalf — a build refused
       const mark = within(rowOf('ALPHA')).getByText(note()).closest('[data-visibility-refused]') as HTMLElement;
       expect(mark).not.toBeNull();
       expect(mark.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+      // The clicked button is disabled, so the focus moves to the first marked row's note.
+      await waitFor(() => expect(mark).toHaveFocus());
     },
   );
 

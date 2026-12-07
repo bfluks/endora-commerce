@@ -430,7 +430,8 @@ why.
 On **Quick order on behalf** the rows of the preview are marked instead: "Outside your visibility
 category. Remove this row from the file and preview again." The rows can only be changed in the
 file, so **Build cart** and **Build quote request** stay disabled, with "Remove the marked rows from
-the file and preview again to build." beside them, until a new preview replaces the rows.
+the file and preview again to build." beside them, until a new preview replaces the rows. After a
+refused build the focus moves to the first marked row.
 
 After a refused create or save the focus moves to the first marked line, scrolled clear of the
 action bar at the bottom of the screen. Unrestricted

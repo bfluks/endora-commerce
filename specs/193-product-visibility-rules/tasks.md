@@ -2078,7 +2078,9 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
     an `EyeOff` icon and `onBehalf.visibility.line.outside`. The page has no `StickyFormActions` and
     no way to edit a row, so the row text points at the file, and both build buttons are disabled
     while a marked row is on the preview, with `onBehalf.visibility.refused.hint` visible beside
-    them and linked by `aria-describedby`; a new preview (or the next build) clears it. Failing
+    them and linked by `aria-describedby`; a new preview (or the next build) clears it. The clicked
+    button is disabled by the refusal, so the focus moves to the first marked row's note
+    (`tabIndex={-1}`). Failing
     first: all 12 cases (en + pl) failed before the change; the "other failure" and "narrowed row"
     cases are regression pins that failed only because the new keys were missing.
 

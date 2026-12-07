@@ -448,7 +448,8 @@ Na ekranie **Szybkie zamówienie w imieniu klienta** oznaczane są zamiast tego 
 „Poza Twoją kategorią widoczności. Usuń ten wiersz z pliku i ponów podgląd.” Wiersze można zmienić
 tylko w pliku, więc przyciski **Zbuduj koszyk** i **Zbuduj zapytanie ofertowe** pozostają nieaktywne,
 z tekstem „Usuń oznaczone wiersze z pliku i ponów podgląd, aby zbudować.” obok nich, dopóki nowy
-podgląd nie zastąpi wierszy.
+podgląd nie zastąpi wierszy. Po odrzuconym budowaniu fokus przechodzi do pierwszego oznaczonego
+wiersza.
 
 Po odrzuconym utworzeniu lub zapisie fokus przechodzi do pierwszego oznaczonego wiersza, przewiniętego
 tak, by nie zasłaniał go pasek akcji u dołu ekranu.

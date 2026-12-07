@@ -310,17 +310,26 @@ describe('admin quick order on behalf — the visibility category (spec product-
       expect(res.body.data.summary).toMatchObject({ recognizedCount: 0, rejectedCount: 3 });
     });
 
+    /** Unnarrowed, the blue variant's SKU and the attribute columns naming it are one merged line. */
+    const unnarrowed = { recognizedCount: 4, rejectedCount: 0, mergedCount: 1 };
+
     it('an unrestricted administrator recognises the hidden SKUs as today (FR-073)', async () => {
       const res = await importCsv(ADMIN, hiddenCsv());
       expect(res.status, res.raw).toBe(200);
       expect(res.body.data.rejected).toEqual([]);
-      expect(res.body.data.summary).toMatchObject({ recognizedCount: 5, rejectedCount: 0 });
+      expect(res.body.data.summary).toMatchObject(unnarrowed);
+      expect((res.body.data.recognized as Array<{ productId: string; variantId: string | null }>).map((r) => [r.productId, r.variantId])).toEqual([
+        [SEED_PRODUCT_101_ID, null],
+        [SEED_PRODUCT_102_ID, null],
+        [fx.cfg.id, fx.cfg.blue],
+        [fx.cfg.id, fx.cfg.red],
+      ]);
     });
 
     it.each(AXES)('%s: with the module off the restricted administrator’s import is today’s, and the port is not asked', async (axis) => {
       const res = await withModuleOff('product_visibility_rules', axis, () => importCsv(fx.restricted.cookies, hiddenCsv()));
       expect(res.status, res.raw).toBe(200);
-      expect(res.body.data.summary).toMatchObject({ recognizedCount: 5, rejectedCount: 0 });
+      expect(res.body.data.summary).toMatchObject(unnarrowed);
       expect(asked).toEqual([]);
     });
 
