@@ -5,7 +5,7 @@ Scope: T085 – T088 and T087b, range a9ce7feb3a..4cc26fc92e. Code, security, QA
 and re-review: no blocker) are inputs, not repeated.
 
 **Verdict: ACCEPTED-WITH-CONDITIONS.** No blocking drift between spec, code, tests and docs. Six decisions taken during the
-block are listed for the human owner, who may overrule them; browser checks remain (conditions).
+block were confirmed by the human owner on 2026-12-07 (D23 – D26); browser checks remain (conditions).
 
 ## Verdict per item
 | Item | Verdict | Evidence |
@@ -23,6 +23,7 @@ block are listed for the human owner, who may overrule them; browser checks rema
 | T085 – T088, T087b | accepted | ticked tasks match the tree: tests exist at the paths named; build notes are accurate against the diff. T087b says the OpenAPI baseline was not regenerated because CI showed it unchanged: the baseline contract test is green on the fork CI run (55 files, 623 tests, 0 failed), which is the proof; I could not run it (no Docker). |
 
 ## Decisions for the human owner (taken in the block; I judged them, they may be overruled)
+*Status 2026-12-07: decisions 1 – 4 confirmed by the owner (spec D23, D24, D25, D26); decision 6 (voice of the copy) confirmed with D24; decision 5 (marker look) remains a browser check.*
 1. **Modify marker rule** — stored agreed price decides until the operator edits the field, then the typed price; overview uses
    the stored price. **Accepted.** Consequence the owner should know: a line whose customer proposed a price shows the marker
    in Modify until the operator types or confirms a price, and the overview shows it for as long as nothing is agreed. This
@@ -69,8 +70,8 @@ block are listed for the human owner, who may overrule them; browser checks rema
 1. **Human browser checks (3b)**: legibility of the marker badge (not read as the *Inactive* badge), Polish fit at 360 px of the
    row note and the bar reason beside the sticky actions, focus landing clear of the sticky bar after a refused save,
    screen-reader announcement of the preview status region and the button reason.
-2. **Owner confirmation** of the copy (decisions 2, 6) and the Modify rule (decision 1); a changed answer is a copy or small
-   code change, not a re-acceptance of the block.
+2. **Closed 2026-12-07**: the owner confirmed the copy (decisions 2, 6), the Modify rule (decision 1), Save / Create disabled while a marked
+   line remains (decision 3) and the failed marker read after a committed write (decision 4) — spec D23 – D26, FR-043. FR-043 now carries the Modify sentence.
 3. The OpenAPI baseline contract test needs Postgres: accepted on the fork CI (green); re-confirm on the next CI run on the tip.
 
 ## Evidence run by me

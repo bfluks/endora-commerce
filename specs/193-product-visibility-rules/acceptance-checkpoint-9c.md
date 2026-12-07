@@ -4,8 +4,8 @@ Product owner, 2026-12-07, tip cd725d6bd8 (feat/193-product-visibility-rules), b
 I did not author this code. Scope: FR-104, US5-14 – US5-18, D19 (with its 2026-12-04 clarification), the pointers in
 FR-037 / FR-039 / FR-041 / FR-088 / FR-101, and T135, T135a, T136, T137, T138, T138a. The code, security, QA and designer reviews of 3e are inputs, not repeated.
 
-**Verdict: ACCEPTED-WITH-CONDITIONS.** No blocking drift between spec, code, tests and docs. One product-owner clarification awaits the
-owner's confirmation (condition 1); the others are notes.
+**Verdict: ACCEPTED-WITH-CONDITIONS.** No blocking drift between spec, code, tests and docs. The one product-owner clarification was confirmed by the
+owner on 2026-12-07 (condition 1, closed); the others are notes.
 
 ## Verdict per requirement
 | Item | Verdict | Evidence |
@@ -15,7 +15,7 @@ owner's confirmation (condition 1); the others are notes.
 | FR-104 import narrowing, indistinguishable from unknown | accepted | `import-pipeline.ts`: hidden products and by-SKU variants are dropped before any row is judged, so the row falls through to the unknown-SKU answer at its own place; whole-response comparison with the fixture where the SKUs do not exist (`import-pipeline.test.ts`, integration) |
 | FR-104 attribute columns (clarified D19) | accepted | by-parent variants are filtered before the columns are matched: a hidden variant answers `variant_not_resolved`, never ambiguous; a product with variants but none visible answers `variant_not_resolved`, never simple. Matches spec FR-104, US5-16 and D19 as corrected in `cd725d6bd8` (spec wording written by me; the T136 note's "left to the product owner" is closed) |
 | FR-104 fail-closed (FR-023) | accepted | integration: every line refused with every `items.<i>`; every import row unknown, `recognizedCount` 0 |
-| FR-104 missing product refused like hidden (PO clarification) | accepted as built, **awaits owner** | integration cases on both targets (product and variant id); unrestricted administrator keeps today's answers (regression pins: cart per-line report, quote today's whole-request answer). See condition 1 |
+| FR-104 missing product refused like hidden (PO clarification) | accepted as built; owner confirmed 2026-12-07 (D22) | integration cases on both targets (product and variant id); unrestricted administrator keeps today's answers (regression pins: cart per-line report, quote today's whole-request answer). Condition 1 (closed) |
 | FR-104 screen | accepted | `QuickOrderOnBehalfPage.tsx` + 12 component cases (en, pl): sentence once, rows marked from `details[].path`, both builds disabled with the hint, focus to the first marked row, announced once; designer's two WARNs fixed in `cf1c3c39a1` |
 | FR-073 / off-state | accepted | manifest `nonBindingDependencies` `degrades-without` on `product_visibility_rules` (`adminProductVisibilityPort`); presence probed in `index.ts` in front of the lazy port; absent reads as the system scope; scope read failure answers 5xx (TM-3 (4)) |
 | FR-097 buyer paths untouched, US5-18 | accepted | the buyer's route supplies no `visibility` and no `lineCheck`; integration pins buyer import and build, also by an impersonating administrator |
@@ -37,9 +37,9 @@ owner's confirmation (condition 1); the others are notes.
 - The generated module-reference row for quick order carries the `degrades-without` line (en; pl pinned).
 
 ## Conditions
-1. **Human owner to confirm**: for a restricted administrator a build line naming a missing product (or variant) is refused as a hidden
+1. **Closed 2026-12-07**: the owner confirmed (D22) that for a restricted administrator a build line naming a missing product (or variant) is refused as a hidden
    one (`422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`), not `404 PRODUCT_NOT_FOUND` / the per-line report. Reason: D1 and FR-033, no hidden-versus-missing tell.
-   Unrestricted administrators keep today's answers. Built, documented in all three places. If the owner declines: spec FR-104, T135 case, docs.
+   Unrestricted administrators keep today's answers. Built, documented in all three places; spec FR-104 records the confirmation.
 2. **Human**: the fork's `dco` job fails because the fork lacks `origin/master`; confirm on the real repository's CI. The 0.115.0 add/add
    conflict with master's own page is resolved at the later master merge (the older product-visibility sections of 0.114.0.md must move there too).
 3. **Accepted note**: a product whose variants are all hidden answers `variant_not_resolved` while a variantless product is accepted: shows

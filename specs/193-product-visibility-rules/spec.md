@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/193-product-visibility-rules`
 **Created**: 2026-11-24
-**Status**: Draft — owner decisions of 2026-11-24 recorded under *Owner decisions*; all
+**Status**: Accepted with conditions (2026-12-07; see `acceptance-final.md`). History: owner decisions of 2026-11-24 recorded under *Owner decisions*; all
 clarifications answered under *Clarifications* (OQ-9 left to the architect); clarify exhausted;
 plan and tasks done; analyze clean (round 3, 2026-11-25; Phase 11 re-analysed 2026-11-30; Phases 9a / 9b re-analysed in round 5, 2026-12-02, with the owner answers Q1 – Q4 and 9b-C1 – C3); build waits for owner go. **Reopened 2026-12-03**:
 the owner decisions D1 – D15 (*Session 2026-12-03*) add FR-095 – FR-103, SC-010 and User Story 5
@@ -12,7 +12,8 @@ amend FR-102 and FR-103 at checkpoint 3d-2. D18 – D21 (*Session 2026-12-04 —
 master merge*, research R-26) add FR-104 and US5-14 – US5-18 (the admin quick order on behalf,
 block 9c) and amend FR-037, FR-038, FR-039, FR-041, FR-088, FR-090, FR-091, FR-101 and US4-10; analyze
 round 7 (2026-12-04) is clean for blocks 9b and 9c, with test and text fixes listed for the
-architect
+architect; D22 – D26 (*Session 2026-12-07*) are the owner's confirmations at the final acceptance.
+**Acceptance**: `acceptance-final.md` (2026-12-07) — accepted with conditions; the branch is ready to be prepared for the upstream PR once the pre-PR steps listed there are done
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
 website rule), with the owner decisions of 2026-11-24.
 **Depends on**: `specs/192-quote-request-draft-share/` (issue #1901) for the quote-request and
@@ -582,6 +583,32 @@ owner answered them on 2026-12-04.
 - **D21** (item 8) — How does the buyer's cart show a line kept by FR-090? → **Confirmed: it reads
   as available and is judged on its minimums, and it carries no link to the product page**, because
   that page still answers as for an absent product (FR-051). → FR-090, US4-10.
+
+### Session 2026-12-07 — owner confirmations at the final acceptance
+
+The owner confirmed on 2026-12-07 the two product-owner clarifications and the six build decisions
+that the checkpoint acceptances (`acceptance-checkpoint-9c.md`, `acceptance-checkpoint-9a-2.md`)
+had left open for him. They change no behaviour already built; D22 closes the clarification
+inside FR-104, D23 – D26 confirm the decisions of block 9a-2.
+
+- **D22** — For a restricted administrator, does a quick-order build line naming a product or
+  variant that does not exist get refused like a hidden one? → **Confirmed: yes**, as
+  `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` naming `items.<i>`, so the answer never tells a hidden
+  product from a missing one (D1, FR-033). Unrestricted administrators keep today's answers. → FR-104, US5-14.
+- **D23** — The Modify marker rule. → **Confirmed**: on the quote Modify screen the line's stored
+  agreed price decides whether the marker shows, until the operator edits the price field; from then
+  on the typed price decides. Create follows the typed price; the overview follows the stored price.
+  → FR-043.
+- **D24** — The copy of the refusal on the order and quote screens. → **Confirmed**: the row note
+  EN "Outside your visibility category. Remove this line to continue." / PL "Poza Twoją kategorią
+  widoczności. Usuń pozycję, aby kontynuować."; the reason beside the disabled button EN "Remove the
+  marked lines to continue." / PL "Usuń oznaczone pozycje, aby kontynuować." → FR-037, FR-041, FR-104.
+- **D25** — Save and Create stay disabled while a marked line remains. → **Confirmed.** The mark is
+  lifted by removing the line (in Modify also by choosing another product or quantity 0), never by a
+  retry. → FR-037, FR-041.
+- **D26** — A marker read that fails after a write already committed. → **Confirmed**: the write
+  answers without the marker and the full error is logged; reading the quote's detail still fails
+  loudly. → FR-043.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -1246,6 +1273,9 @@ on behalf, then build to the customer's basket and to a quote request with the h
   and not editable: English **"no fixed price"**, Polish **"brak ustalonej ceny"** (owner decision:
   a fixed text; the Polish wording is the owner's, confirmed 2026-11-25, N7). Unrestricted users MUST NOT see the
   marker, and it MUST NOT be shown on admin order create, order preview or reorder (RQ-2).
+  On the quote Modify screen the stored agreed price decides until the operator edits the price
+  field, then the typed price (D23); a failed marker read after a committed write answers without
+  the marker and logs the full error (D26).
 
 **Website rule**
 
@@ -1594,7 +1624,8 @@ on behalf, then build to the customer's basket and to a quote request with the h
     by its index in the request. The customer's basket is then unchanged, and no quote request is
     created or numbered. A line naming a product or variant that does not exist is outside the
     category too and is refused the same way, so the answer never tells a hidden product from a
-    missing one (product-owner clarification, consistent with D1's order of answers and FR-033);
+    missing one (product-owner clarification, consistent with D1's order of answers and FR-033;
+    confirmed by the owner 2026-12-07, D22);
   - **import**: answer a row whose SKU names a hidden product, or a hidden variant, exactly as a row
     whose SKU is unknown: rejected as product not found, with the same fields, and counted in the
     summary as an unknown SKU is. Attribute columns are matched against the variants visible to the
