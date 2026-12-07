@@ -359,6 +359,8 @@ istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione�
 | Scalenie organizacji: lista odbiorców ukrytego produktu (`allowed_organization_ids`, globalna i w kanałach) przepisana ze scalanej organizacji na pozostającą | **Akceptowane** | systemowy skutek scalenia, nie odczyt produktu |
 | Nowy wiersz zamówienia lub oferty: tworzenie zamówienia w panelu i jego podgląd, ponowienie zamówienia i klonowanie do zapytania ofertowego przez operatora, tworzenie zapytania ofertowego przez operatora oraz nowy wiersz lub zmieniony wariant przy zmianie oferty | **Odrzucany** kodem `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` ze wskazaniem wierszy; nic nie jest zapisywane (zob. [Wiersze zamówień i ofert](#line-checks)) | użytkownik dodałby produkt, którego nie widzi |
 | Wiersz, który już jest w ofercie | **Akceptowany**: zostaje, jego ilość i cenę można zmienić, można go usunąć | użytkownik już ma ten wiersz |
+| Szybkie zamówienie w imieniu klienta, jego import `POST /api/v1/admin/quick-order/import` | **Zawężany**: SKU, którego produktu lub wariantu użytkownik nie widzi — własny SKU, SKU wariantu albo kolumny atrybutów — dostaje odpowiedź jak nieznany SKU (`product_not_found`, liczony jak nieznany) | zwraca identyfikatory produktów i wariantów dla wklejonych SKU |
+| Szybkie zamówienie w imieniu klienta, jego budowanie `POST /api/v1/admin/quick-order/build`, do koszyka klienta lub nowego zapytania ofertowego | **Odrzucane** według wierszy kodem `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` ze wskazaniem wierszy; wiersz wskazujący brakujący produkt jest odrzucany tak samo; nic nie jest zapisywane (zob. [Wiersze zamówień i ofert](#line-checks)) | użytkownik dodałby do koszyka lub oferty produkt, którego nie widzi |
 | Wewnętrzny port składania zamówienia `orderCommandPort.place` | **Oceniany według tego, kto działa; bramką jest wywołujący**: klient działa jako kupujący; administrator podszywający się pod klienta działa jako ten klient; klucz API, proces w tle lub system działa w zakresie systemowym; administrator bez podszywania się **nie jest sprawdzany** przez ten moduł | port składa wiersze, które koszyk już zawiera; żadna dostarczona trasa panelu nie składa przez niego zamówień, a każde wejście administratora, które wybiera wiersze koszyka, jest sprawdzane |
 | Produkt, który tylko reguła witryny trzyma poza kanałem zamówienia: tworzenie zamówienia w panelu i jego podgląd, ponowienie zamówienia i klonowanie do zapytania ofertowego przez operatora | **Akceptowany** dla administratora, który może widzieć produkt (zob. [Ścieżki zakupu zespołu sprzedaży](#sales-team-paths)) | zespół sprzedaży sprzedaje to, czego sklep nie pokazuje |
 | Wiersze listy produktów, szczegóły produktu i wiersze oferty w panelu | zawierają `noFixedPrice: true` dla produktu, który użytkownik widzi tylko przy cenie 0 (zob. [Oznaczenie „brak ustalonej ceny”](#no-fixed-price)) | mówi użytkownikowi, że produkt nie ma dla niego ustalonej ceny |
@@ -409,7 +411,11 @@ Ograniczony administrator nie może dodać do zamówienia ani oferty produktu, k
 Tworzenie zamówienia w panelu, jego podgląd, ponowienie zamówienia i klonowanie do zapytania
 ofertowego przez operatora oraz tworzenie zapytania ofertowego przez operatora odrzucają taki
 wiersz kodem `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`; tak samo zmiana oferty dla nowego wiersza
-lub wiersza, którego wariant się zmienia. Odmowa pada przed `404 PRODUCT_NOT_FOUND` i
+lub wiersza, którego wariant się zmienia. Tak samo szybkie zamówienie w imieniu klienta, dla obu
+swoich celów: jeden odrzucony wiersz odrzuca całe budowanie, nic nie trafia do koszyka klienta i nie
+powstaje żadne zapytanie ofertowe, a wiersz wskazujący produkt, który nie istnieje, jest odrzucany
+tak samo. Jego import odpowiada na SKU ukrytego produktu lub wariantu jak na nieznany SKU (strona
+modułu Szybkie zamówienia, `quick_order`). Odmowa pada przed `404 PRODUCT_NOT_FOUND` i
 `409 PRODUCT_ARCHIVED`, więc produkt nieistniejący, ukryty oraz ukryty i zarchiwizowany dostają tę
 samą odpowiedź. Wiersz, który już jest w ofercie, można zachować, zmienić jego ilość lub usunąć,
 niezależnie od produktu.
@@ -437,6 +443,12 @@ zawsze mówi, dlaczego.
 - Na zakładce **Modyfikacja** przycisk **Zapisz rewizję** pozostaje nieaktywny, dopóki oznaczony
   wiersz byłby nadal wysłany. Usunięcie wiersza, wybór innego produktu albo ustawienie ilości 0
   (co pomija wiersz w rewizji) zdejmuje oznaczenie.
+
+Na ekranie **Szybkie zamówienie w imieniu klienta** oznaczane są zamiast tego wiersze podglądu:
+„Poza Twoją kategorią widoczności. Usuń ten wiersz z pliku i ponów podgląd.” Wiersze można zmienić
+tylko w pliku, więc przyciski **Zbuduj koszyk** i **Zbuduj zapytanie ofertowe** pozostają nieaktywne,
+z tekstem „Usuń oznaczone wiersze z pliku i ponów podgląd, aby zbudować.” obok nich, dopóki nowy
+podgląd nie zastąpi wierszy.
 
 Po odrzuconym utworzeniu lub zapisie fokus przechodzi do pierwszego oznaczonego wiersza, przewiniętego
 tak, by nie zasłaniał go pasek akcji u dołu ekranu.

@@ -1941,7 +1941,7 @@ Disjoint from 9b, so it may run as its own stream in a separate checkout. The ge
 and the release / docs files are serialised as in plan.md § *Parallel builders*.
 **Failing first**: every case marked "fails today" must be seen failing before the change.
 
-- [ ] T135 [P] **Failing integration test first**
+- [x] T135 [P] **Failing integration test first**
   `BT/integration/quick_order/admin-quick-order-visibility.test.ts`. A restricted administrator holds
   `orders:write`; the build targets an in-scope customer (`assertOnBehalfOfInScope`,
   `quick_order/backend/routes.admin.ts:69`). Cases:
@@ -1972,7 +1972,17 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
       the buyer may see is recognised as today. No category narrows it (US5-18).
   - *Acceptance*: FR-104, US5-14 (basket), US5-15 (quote), US5-17, US5-18, FR-037 / FR-039 / FR-041
     pointers, FR-023, FR-073, FR-097.
-- [ ] T135a `quick_order`: the build check.
+  - *Build note (2026-12-07)*: written, typechecked and linted; **not run here** (no Docker), so its
+    failing-first is for the fork CI to show. The fingerprint compares the customer's baskets with
+    their lines and the quote requests (count and business ids). Extra cases: an existing basket
+    line survives a refused cart build; a missing variant id of a visible product is refused too;
+    TM-3 (4) on both routes (scope read failing ⇒ 5xx, nothing written). The rule-excluded case is
+    pinned on the unrestricted administrator's cart build (the line is reported
+    `product_not_found`, no admission): for a restricted one the fixture's product is outside the
+    category and the visibility refusal comes first. The buyer's paths assert that the port's line
+    refusal and filter are not asked (not that the port is never touched). The failing-first of the
+    build check was observed at unit level (`quick-order-build-service.test.ts`, below).
+- [x] T135a `quick_order`: the build check.
   - A module-local shell `quick_order/backend/services/admin-product-visibility.ts` over
     `createDegradingAdminProductVisibility` with the presence probe, copied in shape from
     `orders/backend/services/admin-product-visibility.ts`.
@@ -1989,7 +1999,18 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
     `backend/test/fixtures/error-code-routing/reference-ledgers.ts`. This is text only: the owner
     module is unchanged (C6).
   - *Acceptance*: T135; FR-104.
-- [ ] T136 [P] **Failing test first**, then `quick_order`: the import narrowing.
+  - *Build note (2026-12-07)*: `QuickOrderProductVisibility` (`assertLinesInCategory`,
+    `filterVisible`, both through `lineCheckScope`) in
+    `quick_order/backend/services/admin-product-visibility.ts`, with its own unit test.
+    `QuickOrderBuildOptions` is a union: `actor: 'operator'` requires `lineCheck`; a call without it
+    throws before anything is asked, and an `admin` check on a service composed without the shell
+    throws rather than passing. The check sits after the presence check and the item bounds and
+    before both targets. The route takes the administrator from the platform's
+    `adminContextResolver` (401 with none), never from the body. Failing first: 7 new unit cases in
+    `quick-order-build-service.test.ts` failed before the change (both targets refused, both
+    "all visible" builds, both "no lineCheck" programming errors, the "not composed" case); the
+    existing operator cases now name `{ kind: 'system' }`. Ledger reason text updated.
+- [x] T136 [P] **Failing test first**, then `quick_order`: the import narrowing.
   - Test: extend `quick_order/backend/services/import-pipeline.test.ts` with a stub visibility, and
     add a case to T135's integration file. **Fails today**: a restricted administrator's paste of a
     hidden product's SKU, a hidden variant's SKU, and a SKU whose attribute columns resolve to a
@@ -2005,12 +2026,26 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
     `recognizedCount` of 0.
   - Unrestricted administrator, module absent or off: unchanged.
   - *Acceptance*: FR-104, US5-16, US5-17, FR-088 row, FR-005, FR-023, FR-073.
-- [ ] T137 `quick_order` manifest: a `degrades-without` entry on `product_visibility_rules`
+  - *Build note (2026-12-07)*: deviation in *where*, for the same answer: the filter runs once, right
+    after the three lookups (product ids, by-SKU variant ids, by-parent variant ids), and drops the
+    hidden products and by-SKU variants **before** any row is judged; a variant resolved through
+    attribute columns is checked once resolved (resolution runs against all the product's variants,
+    so which variant the columns name never depends on visibility). Filtering after the loop would
+    have left three tells: hidden rows at the end of `rejected` instead of in place, and
+    `product_archived` / `variant_ambiguous` / `variant_not_resolved` for a hidden product. Pinned
+    by comparing whole responses with the same file where the hidden SKUs do not exist. Failing
+    first: 7 new cases in `import-pipeline.test.ts` failed before the change; the "no filter"
+    case is a regression pin.
+- [x] T137 `quick_order` manifest: a `degrades-without` entry on `product_visibility_rules`
   (`adminProductVisibilityPort`), with `whenAbsent` "every administrator's quick-order build and
   import behave as before: nothing is narrowed or refused" and a reason citing FR-037 / FR-041.
   Regenerate with `manifests:generate` / `composer:generate`, and run `pnpm install --lockfile-only`.
   - *Acceptance*: `check:port-dependencies`, `check:port-catches`, `manifests:check`.
-- [ ] T138 Documentation and release for 9c.
+  - *Build note (2026-12-07)*: `nonBindingDependencies` entry; composition probes
+    `effectiveState.isPresent('product_visibility_rules')` in front of `lazyPort`. Generated module
+    reference regenerated (en; the pl row written by hand and pinned). `manifests:generate` also
+    added the optional `lucide-react` peer (T138a's icon); lockfile updated.
+- [x] T138 Documentation and release for 9c.
   - FR-088 table (PVR module page, en + pl): rows for the quick-order import (narrowed) and build
     (refused per line).
   - `quick_order` module page: the operator's screen under limited product visibility.
@@ -2018,7 +2053,18 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
     new manifest edge (FR-101).
   - Changeset (minor, `@endora-commerce/mod-quick-order`).
   - *Acceptance*: `module-documentation.md`, `release-intent.md`, `check:language`.
-- [ ] T138a [UI] **Failing component test first**
+  - *Build note (2026-12-07)*: **`0.114.0` was released on master** (`chore: version packages`), and
+    master already holds `0.115.0.md`, created by an ordinary change. So the note is a new
+    `docs/docs/upgrading-an-instance/0.115.0.md` (+ pl, pinned) with master's front matter, intro
+    and only this section; it will meet master's page as an add/add conflict at the next master
+    merge. The older product-visibility sections in this branch's `0.114.0.md` were not moved: they
+    have to move to the next version's page at that merge too. Module pages (package + pl): the
+    `quick_order` page gains *Under limited product visibility*; the PVR page gains the two FR-088
+    rows (the D18 row was there), the quick order in *Order and quote lines*, and the screen in *A
+    refused line on the screens*. Sibling pages are named, not linked (`check:module-docs`
+    `foreign-module-link`). Changeset `product-visibility-rules-quick-order-on-behalf.md`, minor for
+    `mod-quick-order` and `mod-product-visibility-rules`.
+- [x] T138a [UI] **Failing component test first**
   `admin/test/modules/quick_order/QuickOrderOnBehalfPage.visibility-refusal.test.tsx`.
   - Then `quick_order/admin/pages/QuickOrderOnBehalfPage.tsx` (build at `:130`) shows the translated
     refusal once and marks the line rows from `details[].path` `items.<i>`, as `OrderCreatePage.tsx`
@@ -2026,6 +2072,15 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
   - An import row narrowed by T136 reads exactly as an unknown SKU's row: no new state.
   - *Acceptance*: FR-104, US5-14, US5-15 (the refusal on the screen); `ux-laws`
     (`.claude/skills/ux-laws/SKILL.md`); en + pl; designer review at checkpoint 3e.
+  - *Build note (2026-12-07)*: the refusal is read with admin-kit's `productVisibilityLineRefusalOf`
+    and `refusedLineKeys` over the sent rows' file lines; the server sentence shows once, alone, in
+    the page's existing alert (other failures keep today's `ApiError.message`). Marked rows carry
+    an `EyeOff` icon and `onBehalf.visibility.line.outside`. The page has no `StickyFormActions` and
+    no way to edit a row, so the row text points at the file, and both build buttons are disabled
+    while a marked row is on the preview, with `onBehalf.visibility.refused.hint` visible beside
+    them and linked by `aria-describedby`; a new preview (or the next build) clears it. Failing
+    first: all 12 cases (en + pl) failed before the change; the "other failure" and "narrowed row"
+    cases are regression pins that failed only because the new keys were missing.
 
 **Verification (9c)**:
 - `pnpm --filter backend exec vitest run test/integration/quick_order/admin-quick-order-visibility.test.ts`
