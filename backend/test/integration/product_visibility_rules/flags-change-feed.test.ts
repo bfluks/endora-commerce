@@ -30,10 +30,25 @@ describe('catalogue-price flags — the change feed (spec 193, T029)', () => {
         [productId],
       )
     )[0]?.has_positive ?? null;
-  /** Emit as anyone could — the bus does not check who emits (TM-12) — and let the handler run. */
+  /**
+   * Emit as anyone could — the bus does not check who emits (TM-12) — and wait until the module's
+   * handler has **finished**. The bus awaits a dispatch's handlers one after another, in the order
+   * they subscribed, so a listener subscribed here, after the server composed, runs only once the
+   * module's handler has returned for **this** payload — an announcement a fixture write made is
+   * still being dispatched to the same listeners, so only the payload emitted here counts. A fixed
+   * 300 ms sleep stood here; the assertions after it then read whatever the handler had done by
+   * that time.
+   */
   const emit = async (payload: unknown) => {
+    const handled = new Promise<void>((resolve) => {
+      const off = h.eventBus.on(CATALOGUE_PRICES_CHANGED_EVENT as never, (dispatched: unknown) => {
+        if (dispatched !== payload) return;
+        off();
+        resolve();
+      });
+    });
     h.eventBus.emit(CATALOGUE_PRICES_CHANGED_EVENT as never, payload as never);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await handled;
   };
 
   beforeAll(async () => {
