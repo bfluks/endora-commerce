@@ -137,6 +137,20 @@ export interface QuickOrderCatalogLookup {
   ): Promise<ReadonlyMap<string, number | null>>;
 }
 
+/**
+ * Spec `product-visibility-rules` FR-104 (D19, US5-16; research R-26 decision 2; threat TM-21) —
+ * the narrowing of the operator's import for the administrator who makes the request: the ids among
+ * those given that this administrator may see. The admin route supplies it through this module's
+ * shell over `adminProductVisibilityPort.filterVisible`; the buyer's import never does. A failure is
+ * not caught: an import whose scope cannot be read answers 5xx, never unfiltered (TM-3 (4)).
+ */
+export interface QuickOrderImportVisibility {
+  filterVisible(ids: {
+    productIds: readonly string[];
+    variantIds: readonly string[];
+  }): Promise<{ productIds: ReadonlySet<string>; variantIds: ReadonlySet<string> }>;
+}
+
 interface Candidate {
   line: number;
   raw: string;
@@ -181,6 +195,12 @@ export class QuickOrderImportPipeline {
       audience: QuickOrderImportAudience;
       /** Feature 163 — the channel the buyer's route resolved (see `findProductsBySku`). */
       salesChannelId?: string;
+      /**
+       * Spec `product-visibility-rules` FR-104 — the operator's narrowing ({@link
+       * QuickOrderImportVisibility}). Absent: nothing is narrowed (the buyer, and the operator
+       * while the admin route supplies none).
+       */
+      visibility?: QuickOrderImportVisibility;
     },
   ): Promise<QuickOrderImportResponse> {
     const rejected: RejectedQuickOrderItem[] = [];
@@ -211,22 +231,39 @@ export class QuickOrderImportPipeline {
     if (candidates.length === 0) return this.finalize([], rejected, 0, truncated, noWarnings);
 
     const skus = Array.from(new Set(candidates.map((c) => c.sku)));
-    const [products, variantsBySku] = await Promise.all([
+    const [foundProducts, foundVariantsBySku] = await Promise.all([
       this.lookup.findProductsBySku(skus, opts.audience, opts.salesChannelId),
       this.lookup.findVariantsBySku(skus, opts.audience, opts.salesChannelId),
     ]);
-    const productBySku = new Map(products.map((p) => [p.sku, p]));
-    const variantBySku = new Map(variantsBySku.map((v) => [v.sku, v]));
 
     // Variants of every parent product referenced by SKU (for attribute resolution).
-    const parentIds = products.map((p) => p.id);
+    const parentIds = foundProducts.map((p) => p.id);
+    const parentVariants = parentIds.length > 0 ? await this.lookup.findVariantsByParent(parentIds) : [];
+
+    // Spec `product-visibility-rules` FR-104 (D19, US5-16) — for a restricted administrator, a
+    // product or variant they may not see is dropped here, before any row is judged, so its row
+    // falls through to the unknown-SKU answer below at its own place in `rejected`, and nothing
+    // after it — archived, ambiguous or unresolved, the merge, the minimums, the counts — can tell
+    // it from a SKU nobody sells. A variant resolved through attribute columns is judged on its
+    // own (FR-005) once it is resolved: the variants are resolved against the whole product, so
+    // which variant the columns name does not depend on what the administrator may see.
+    const visible = opts.visibility
+      ? await opts.visibility.filterVisible({
+          productIds: [...new Set(foundProducts.map((p) => p.id))],
+          variantIds: [...new Set([...foundVariantsBySku.map((v) => v.id), ...parentVariants.map((v) => v.id)])],
+        })
+      : null;
+    const products = visible ? foundProducts.filter((p) => visible.productIds.has(p.id)) : foundProducts;
+    const variantsBySku = visible ? foundVariantsBySku.filter((v) => visible.variantIds.has(v.id)) : foundVariantsBySku;
+    const isVisibleVariant = (variantId: string): boolean => visible === null || visible.variantIds.has(variantId);
+
+    const productBySku = new Map(products.map((p) => [p.sku, p]));
+    const variantBySku = new Map(variantsBySku.map((v) => [v.sku, v]));
     const variantsByParent = new Map<string, Array<VariantLike & { parentProductId: string }>>();
-    if (parentIds.length > 0) {
-      for (const v of await this.lookup.findVariantsByParent(parentIds)) {
-        const list = variantsByParent.get(v.parentProductId) ?? [];
-        list.push(v);
-        variantsByParent.set(v.parentProductId, list);
-      }
+    for (const v of parentVariants) {
+      const list = variantsByParent.get(v.parentProductId) ?? [];
+      list.push(v);
+      variantsByParent.set(v.parentProductId, list);
     }
     // Parent products of variants referenced directly by their own SKU, for the
     // purchasable check.
@@ -253,6 +290,11 @@ export class QuickOrderImportPipeline {
             quantity: c.quantity,
           });
         } else if (resolution.kind === 'resolved') {
+          // FR-104 — a hidden variant reads as an unknown SKU.
+          if (!isVisibleVariant(resolution.variantId)) {
+            rejected.push({ line: c.line, raw: c.raw, reason: 'product_not_found' });
+            continue;
+          }
           resolvedLines.push({
             line: c.line,
             raw: c.raw,
