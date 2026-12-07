@@ -2129,6 +2129,10 @@ Independent QA and code review run in parallel. `endora-commerce-designer` revie
 `endora-commerce-product-owner` accepts FR-104, US5-14 – US5-18 and D19 as built, and confirms the
 FR-104 product-owner clarification (a missing product is refused like a hidden one).
 
+*Acceptance (product owner, 2026-12-07, tip `cd725d6bd8`)*: FR-104, US5-14 – US5-18, D19 (with its
+2026-12-04 clarification), T135 – T138a accepted with conditions; see `acceptance-checkpoint-9c.md`.
+The missing-product refusal is judged as built and awaits the owner's confirmation.
+
 ---
 
 ## Phase 10 — Documentation, release intent, final verification

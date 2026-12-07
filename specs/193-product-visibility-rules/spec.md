@@ -570,7 +570,10 @@ owner answered them on 2026-12-04.
     combination no variant has; it never makes a row ambiguous, and a product whose variants are
     all hidden answers `variant_not_resolved` for every row. The earlier wording, "product not
     found" for a row resolved to a hidden variant through attribute columns, would have shown that a
-    hidden variant exists.
+    hidden variant exists. Answering every row of a product whose variants are all hidden as
+    `variant_not_resolved`, while a product with no variants is accepted as a simple product, shows
+    a restricted user that the visible product has variants they cannot see. This is accepted: the
+    product itself is visible to them, and no hidden variant's identity or count is revealed.
   → FR-037, FR-039, FR-041, FR-088, FR-101, FR-104, US5-14 – US5-18.
 - **D20** (item 7) — Operator quote create flags a line whose product the website rule excludes
   with the advisory warning `PRODUCT_UNAVAILABLE_IN_SCOPE`, although FR-090 keeps such a line
