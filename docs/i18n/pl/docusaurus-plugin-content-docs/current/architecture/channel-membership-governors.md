@@ -51,7 +51,7 @@ pominięto. Wywołujący, który nie przekazuje żadnego z nich, nie widzi róż
 
 - `addToChannel`, `removeFromChannel` — jedna para, rozstrzygana jak w tabeli.
 - `addManyToChannel`, `removeManyFromChannel` — wiele encji jednego typu w jednym kanale, zapisanych
-  zbiorczo (spec 202 R-11: podpięcie reguły przenosi dziesiątki tysięcy). Kanał jest rozstrzygany
+  zbiorczo (`specs/202-product-visibility-rules/` R-11: podpięcie reguły przenosi dziesiątki tysięcy). Kanał jest rozstrzygany
   raz, jak w tabeli; dla każdej encji wynik, wpis audytu i zdarzenie są takie jak przy pojedynczym
   wywołaniu. `removeManyFromChannel` sprawdza regułę co najmniej jednego kanału dla każdej encji,
   zanim cokolwiek usunie, więc odrzucona partia niczego nie zapisuje. Partia zapisuje się w całości

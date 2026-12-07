@@ -275,7 +275,7 @@ wyszukiwania, indeks wyszukiwania sklepu przestaje nadążać za katalogiem.
   kilku sekund.
 - **Duża zmiana** (reguła witryny dopuszczająca dziesiątki tysięcy produktów, zmiana nazwy kategorii
   z dużym poddrzewem): opróżnianie przechodzi przez zbiór partia po partii. Wyniki pomiaru dla
-  specyfikacji 202 przy 34 289 produktach i czterech kanałach: zob. *Zmierzone nadrabianie* poniżej.
+  specyfikacji `specs/202-product-visibility-rules/` przy 34 289 produktach i czterech kanałach: zob. *Zmierzone nadrabianie* poniżej.
 - **Produkt opuszczający kanał nigdy nie jest w tym czasie pokazywany.** Każde trafienie
   wyszukiwania i podpowiedzi jest sprawdzane z bieżącą przynależnością do kanału, zanim zostanie
   zwrócone, więc produkt, który opuścił kanał, nie pojawia się w wyszukiwaniu ani w podpowiedziach
@@ -295,7 +295,7 @@ procesie roboczym, więc odbiorca w tym procesie — usuwanie pamięci podręczn
 
 ### Zmierzone nadrabianie {#measured-catch-up}
 
-Pomiar dla specyfikacji 202 (2026-12-01, jedna maszyna deweloperska z 20 rdzeniami, Meilisearch
+Pomiar dla specyfikacji `specs/202-product-visibility-rules/` (2026-12-01, jedna maszyna deweloperska z 20 rdzeniami, Meilisearch
 1.11): reguła witryny dopuszczająca 34 289 z 50 003 produktów we wdrożeniu z czterema kanałami
 sprzedaży, jedno opróżnianie kolejki.
 
