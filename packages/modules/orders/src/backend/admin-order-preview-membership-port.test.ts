@@ -41,7 +41,7 @@ describe('POST /api/v1/admin/orders/preview — the membership port is required'
     const deps = {
       emFactory: () => em,
       requireCustomer: async () => {},
-      // As the real guard: the request carries the administrator it admitted (spec 193 — the
+      // As the real guard: the request carries the administrator it admitted (spec 202 — the
       // route's line check needs one, and fails rather than read none as the system).
       requireAdmin: () => async (req: unknown) => {
         (req as { actor?: unknown }).actor = { kind: 'admin', adminUserId: '00000000-0000-4000-8000-0000000000a9' };
@@ -61,7 +61,7 @@ describe('POST /api/v1/admin/orders/preview — the membership port is required'
       orderService: {
         assertMethodsAllowedForOrganization: touchedAfterGuard.assertMethodsAllowedForOrganization,
       },
-      // Spec 193 — the line check passes every line here; it is not what this file is about.
+      // Spec 202 — the line check passes every line here; it is not what this file is about.
       productVisibility: { assertLinesInCategory: async () => {} },
       // Deliberately absent: salesChannelMembership.
     } as unknown as OrdersDeps;
@@ -150,7 +150,7 @@ describe('POST /api/v1/admin/orders/preview — the Organization\'s channels', (
     const deps = {
       emFactory: () => em,
       requireCustomer: async () => {},
-      // As the real guard: the request carries the administrator it admitted (spec 193 — the
+      // As the real guard: the request carries the administrator it admitted (spec 202 — the
       // route's line check needs one, and fails rather than read none as the system).
       requireAdmin: () => async (req: unknown) => {
         (req as { actor?: unknown }).actor = { kind: 'admin', adminUserId: '00000000-0000-4000-8000-0000000000a9' };
@@ -168,7 +168,7 @@ describe('POST /api/v1/admin/orders/preview — the Organization\'s channels', (
         assertMethodsAllowedForOrganization: touchedAfterGuard.assertMethodsAllowedForOrganization,
       },
       salesChannelMembership: { listChannelsForEntity },
-      // Spec 193 — the line check passes every line here; it is not what this file is about.
+      // Spec 202 — the line check passes every line here; it is not what this file is about.
       productVisibility: { assertLinesInCategory: async () => {} },
     } as unknown as OrdersDeps;
     app = Fastify();

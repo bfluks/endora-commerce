@@ -4,7 +4,7 @@ import { BookPricing } from './book-pricing.js';
 import { PRECEDENCE_PRESETS } from './precedence.js';
 
 /**
- * Spec 193 (`specs/193-product-visibility-rules/` research R-4, T009) — the catalogue
+ * Spec 202 (`specs/202-product-visibility-rules/` research R-4, T009) — the catalogue
  * reference price: the engine's own resolver over a fixed profile `[base book,
  * designated book]`, quantity 1, no buyer. The designated book stands where it has a
  * row; the base book where it is silent (OQ-1 b). Sale books, buyer books and other

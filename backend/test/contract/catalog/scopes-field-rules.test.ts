@@ -22,7 +22,7 @@ import { scopedValuesFixture, type ScopedValuesFixture } from '../../helpers/sco
  * FR-124) — `product.scopes.update`, the Availability section's per-channel
  * write (`PATCH …/products/:id/scopes`; per product, the bulk scoped-status edit
  * runs the same write as `product.bulk_update.scoped_status` since
- * `specs/193-product-visibility-rules/` amended D-300.36), is a scoped writer of
+ * `specs/202-product-visibility-rules/` amended D-300.36), is a scoped writer of
  * the product field set's `status`, on a real database: a tightened status is held at Channel and at
  * Channel × language, and a refusal rolls the whole write back — no scope row,
  * no audit entry. A `writePermission` on status is asked of a write that
@@ -79,7 +79,7 @@ describe('193 T112 — the scopes write holds a channel status to the field rule
    * The bulk edit as `catalog` composes it (`CatalogBulkUpdateService`), every Command of it on the
    * one rule-checked bus: each product's `product.bulk_update.item`, then its channel memberships,
    * then its scoped status through `product.bulk_update.scoped_status` (the scopes write under the
-   * bulk edit's own action, `specs/193-product-visibility-rules/` amended D-300.36) — three writes,
+   * bulk edit's own action, `specs/202-product-visibility-rules/` amended D-300.36) — three writes,
    * each its own transaction.
    */
   function bulkUnder(overrides: readonly FieldOverride[]): CatalogBulkUpdateService {
@@ -185,7 +185,7 @@ describe('193 T112 — the scopes write holds a channel status to the field rule
 
     const runBulk = (overrides: readonly FieldOverride[], productIds: string[], fields: Record<string, unknown>) =>
       withSystemScopeActingFor(TEST_ADMIN_ID, '2114 bulk scoped status under a field rule', () =>
-        // Spec 193 (`193-product-visibility-rules`) — the operator's product read scope: unnarrowed here.
+        // Spec 202 (`202-product-visibility-rules`) — the operator's product read scope: unnarrowed here.
         bulkUnder(overrides).bulkUpdate(SYSTEM_PRODUCT_SCOPE, { productIds, fields } as never),
       );
 

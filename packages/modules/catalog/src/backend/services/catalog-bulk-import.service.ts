@@ -270,7 +270,7 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
         // re-import still counts its rows (`contracts/import-profiles-and-csv.md` §2.3).
         if (cells.length - result.refused.length - takenUrlKeys > 0 || extras !== undefined) imported += 1;
       } catch (error) {
-        // Spec 193 T070 — a closed `productRuleGovernancePort` gate (resolved while present) is
+        // Spec 202 T070 — a closed `productRuleGovernancePort` gate (resolved while present) is
         // the run's failure, never one row's error.
         rethrowIfModuleDisabled(error);
         if (!(error instanceof HttpError)) throw error;

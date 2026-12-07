@@ -83,7 +83,7 @@ describe('ProductRuleGovernance (FR-055)', () => {
 });
 
 /**
- * Spec 193 T091 (owner N1, H2 A; ports.md §2) — the stored-channel-status reader the module
+ * Spec 202 T091 (owner N1, H2 A; ports.md §2) — the stored-channel-status reader the module
  * composes: `catalogProductReadPort.listChannelStatuses`, the channel cell (scope level `channel`)
  * only. The stub offers no other read, so a per-language status cannot be consulted.
  */

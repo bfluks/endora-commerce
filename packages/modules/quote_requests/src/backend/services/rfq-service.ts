@@ -315,7 +315,7 @@ export class RfqService {
      */
     salesChannelId: string | undefined,
     /**
-     * `specs/193-product-visibility-rules/` FR-091 — passed by the create path only, from
+     * `specs/202-product-visibility-rules/` FR-091 — passed by the create path only, from
      * `CreateForCustomerOptions.admitRuleExcluded` (the operator's clone of an order); the buyer's
      * draft edit and resubmit never pass it.
      */

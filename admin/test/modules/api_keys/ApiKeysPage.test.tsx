@@ -36,7 +36,7 @@ import { adminSession, withSession } from '../../helpers/render-with-session';
  * and, once the key exists, the one-time token. Revoking is in the row's
  * overflow menu, confirmed.
  *
- * **Both screens read the session since `specs/193-product-visibility-rules/` T130** — a restricted
+ * **Both screens read the session since `specs/202-product-visibility-rules/` T130** — a restricted
  * administrator is not offered the create (`ApiKeysPage.product-visibility.test.tsx`) — so they
  * mount under the real `AuthProvider`, over an unrestricted session holding the module's gate.
  */

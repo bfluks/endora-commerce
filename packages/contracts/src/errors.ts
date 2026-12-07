@@ -804,7 +804,7 @@ export const ERROR_CODES = {
   SALES_CHANNEL_HAS_ATTRIBUTIONS: 'SALES_CHANNEL_HAS_ATTRIBUTIONS',
   ENTITY_WOULD_HAVE_ZERO_CHANNELS: 'ENTITY_WOULD_HAVE_ZERO_CHANNELS',
   /**
-   * Spec 193 (FR-054, R-10) — a manual membership write on a channel whose membership a governor
+   * Spec 202 (FR-054, R-10) — a manual membership write on a channel whose membership a governor
    * (the website rule) decides; `details[].issue` is the channel id, the message names the rule.
    */
   CHANNEL_MEMBERSHIP_GOVERNED: 'CHANNEL_MEMBERSHIP_GOVERNED',
@@ -1118,7 +1118,7 @@ export const ERROR_CODES = {
   // Catalog (feature 022 — Products Bulk Edit)
   BULK_TOO_LARGE: 'BULK_TOO_LARGE',
   /**
-   * Spec 193 (`specs/193-product-visibility-rules/` FR-059, FR-092) — one product of a bulk edit
+   * Spec 202 (`specs/202-product-visibility-rules/` FR-059, FR-092) — one product of a bulk edit
    * refused (a per-product `failed`, reason `governed_reactivation`): the edit would switch it on
    * (global status inactive → active, or the channel status on a governed channel) while it is on
    * a sales channel a website rule governs. `details` carry `channelId` and the rule label as
@@ -1625,7 +1625,7 @@ export const ERROR_CODES = {
   /** The relay could not be reached in time, refused the message, or redirected. */
   ADMIN_FEEDBACK_DELIVERY_FAILED: 'ADMIN_FEEDBACK_DELIVERY_FAILED',
 
-  // Product visibility rules (`specs/193-product-visibility-rules/`, events-and-errors.md §2) —
+  // Product visibility rules (`specs/202-product-visibility-rules/`, events-and-errors.md §2) —
   // the spellings of `PRODUCT_VISIBILITY_ERROR_CODES`, each declared by the
   // `product_visibility_rules` manifest and joining this block with its first raise site.
   /** Deleting a visibility category a role is mapped to; `details[].issue` names each role id (FR-013). */
@@ -1778,7 +1778,7 @@ export function defineModuleErrorCodes<const Codes extends readonly string[]>(
 export const errorDetailSchema = z.object({
   path: z.string().describe('dot-path to the offending field inside the request body or query'),
   /**
-   * Absent when the place is the whole answer: spec 193's line refusal names only `items.<i>`
+   * Absent when the place is the whole answer: spec 202's line refusal names only `items.<i>`
    * (TM-15), so a second channel for what the line is never travels.
    */
   issue: z.string().describe('human-readable explanation of what failed').optional(),

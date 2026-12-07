@@ -278,7 +278,7 @@ export async function registerCustomersAdminRoutes(
     }
   };
   /**
-   * `specs/193-product-visibility-rules/` (FR-099, FR-100, P2; research R-25 decision 4, D15) —
+   * `specs/202-product-visibility-rules/` (FR-099, FR-100, P2; research R-25 decision 4, D15) —
    * an administrator whose product visibility is restricted cannot start an
    * impersonation. `admin_users` owns the refusal; it is asked here, after the
    * permission and **before** the customer id's shape and existence, so a

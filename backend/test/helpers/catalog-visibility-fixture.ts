@@ -14,7 +14,7 @@ import {
 } from '../integration/product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 Phase 5 — one catalogue and three callers, shared by the catalog visibility tests
+ * Spec 202 Phase 5 — one catalogue and three callers, shared by the catalog visibility tests
  * (`test/contract/catalog/visibility-*`, `test/integration/catalog/visibility-*`).
  *
  * Products (all active, from the feature-160 pricing fixture plus one of its own):
@@ -111,7 +111,7 @@ export async function setupCatalogVisibilityFixture(h: BackendServerHandle): Pro
 }
 
 /**
- * Spec 193 FR-088 — a product the rules hide (no price anywhere), soft-deleted as
+ * Spec 202 FR-088 — a product the rules hide (no price anywhere), soft-deleted as
  * `DELETE …/products/:id` does: a configurable product and its one variant, `deleted_at` set on
  * both. Several handlers act on a deleted row, so it must stay hidden from a restricted caller.
  */

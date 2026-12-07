@@ -10,7 +10,7 @@ import {
 } from '../../integration/product_visibility_rules/website-rule-fixtures.js';
 
 /**
- * Spec 193 T065 — the `sales_channels` part of the FR-082 sweep (N8): no error answer of the
+ * Spec 202 T065 — the `sales_channels` part of the FR-082 sweep (N8): no error answer of the
  * channel-side membership routes, or of a channel delete, names a product other than the one the
  * request addressed — a product the caller's visibility scope may hide.
  *
@@ -24,7 +24,7 @@ import {
  */
 const COOKIE = { cookie: 'b2b_session=stub-admin-session' };
 
-describe('sales_channels refusals name no product but the addressed one (spec 193, T065, FR-082)', () => {
+describe('sales_channels refusals name no product but the addressed one (spec 202, T065, FR-082)', () => {
   let h: BackendServerHandle;
   let channel: string;
   let code: string;

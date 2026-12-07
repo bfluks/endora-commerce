@@ -18,7 +18,7 @@ export type Uuid = z.infer<typeof uuidSchema>;
 /**
  * A UUID a write names, canonicalised at ingress: the database reads a UUID in either case, so the
  * request carries it lower-case and an audit entry, a hook payload, a stored selection or an undo
- * record names the row one way (spec 193). Still refuses any form other than hyphenated
+ * record names the row one way (spec 202). Still refuses any form other than hyphenated
  * 8-4-4-4-12.
  */
 export const canonicalUuidSchema = uuidSchema.toLowerCase();

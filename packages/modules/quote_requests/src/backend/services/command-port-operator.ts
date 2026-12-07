@@ -4,7 +4,7 @@ import { HttpError } from '@endora-commerce/platform/http';
 import type { QuoteRequestOperator } from '../commands/quote-request-admin-commands.js';
 
 /**
- * Issue #1824 and spec 193 (security review 3a, WARN 3; block 9a-3, FR-095, D2, D3, P3) — who is
+ * Issue #1824 and spec 202 (security review 3a, WARN 3; block 9a-3, FR-095, D2, D3, P3) — who is
  * calling `quoteRequestCommandPort`, from the ambient Command actor. Every method of the port asks
  * this first, before it parses its input:
  *

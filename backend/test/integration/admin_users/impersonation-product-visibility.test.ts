@@ -15,7 +15,7 @@ const DETAILS = { reason: 'product_visibility_restricted', code: 'product_visibi
 type Answer = { status: number; raw: string; body: any; setCookie: string }; // eslint-disable-line @typescript-eslint/no-explicit-any -- the envelope as the route answers it
 
 /**
- * Spec 193 T124 (FR-099, FR-100, P2, D8, D13; US5-3, US5-4, US5-5, US5-13; TM-18) — an administrator
+ * Spec 202 T124 (FR-099, FR-100, P2, D8, D13; US5-3, US5-4, US5-5, US5-13; TM-18) — an administrator
  * whose role is mapped to a product visibility category, or fail-closed, cannot start an
  * impersonation on either route: on the buyer routes the session would act as the customer, with no
  * administrator line check.
@@ -27,7 +27,7 @@ type Answer = { status: number; raw: string; body: any; setCookie: string }; // 
  * untouched. Unrestricted administrators, and everybody while the module is off, start as today. A
  * session started before the role was mapped runs on (D8); a new one is refused.
  */
-describe('impersonation start — refused for a restricted administrator (spec 193, T124)', () => {
+describe('impersonation start — refused for a restricted administrator (spec 202, T124)', () => {
   let h: BackendServerHandle;
   let categoryId: string;
   let categoryName: string;
@@ -47,7 +47,7 @@ describe('impersonation start — refused for a restricted administrator (spec 1
         method: 'POST',
         url: `/api/v1/admin/customers/${customerId}/impersonate`,
         cookies: role.cookies,
-        payload: { reason: 'spec 193 T124' },
+        payload: { reason: 'spec 202 T124' },
       }),
     );
   const viaOrganization = async (role: { cookies: Record<string, string> }, organizationId: string, customerAccountId: string) =>
@@ -56,7 +56,7 @@ describe('impersonation start — refused for a restricted administrator (spec 1
         method: 'POST',
         url: `/api/v1/admin/organizations/${organizationId}/impersonate`,
         cookies: role.cookies,
-        payload: { customerAccountId, reason: 'spec 193 T124' },
+        payload: { customerAccountId, reason: 'spec 202 T124' },
       }),
     );
   /** The answer without its per-request id, which every envelope carries. */

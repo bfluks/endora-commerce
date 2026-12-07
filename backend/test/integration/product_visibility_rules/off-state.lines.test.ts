@@ -19,7 +19,7 @@ const AXES = ['deactivated', 'platform-unavailable'] as const;
 const PORT_METHODS = ['resolveScope', 'checkLines', 'assertLinesInCategory', 'noFixedPrice', 'filterVisible'] as const;
 
 /**
- * Spec 193 T088 (FR-073, SC-003; Constitution XVII) — with `product_visibility_rules` off, on
+ * Spec 202 T088 (FR-073, SC-003; Constitution XVII) — with `product_visibility_rules` off, on
  * either axis, the order paths (admin create, preview, reorder, clone-to-quote) and the operator
  * quote create and modify refuse nothing a restricted administrator sends, and no answer carries a
  * `noFixedPrice` field. The `orders` and `quote_requests` shells decide the owner's absence in front
@@ -31,7 +31,7 @@ const PORT_METHODS = ['resolveScope', 'checkLines', 'assertLinesInCategory', 'no
  * while the module is on; off, on either axis, none of those answers carries `noFixedPrice` and the
  * catalog and `quote_requests` shells ask the port nothing.
  */
-describe('off state — order and quote lines are not checked with the module off (spec 193, T088)', () => {
+describe('off state — order and quote lines are not checked with the module off (spec 202, T088)', () => {
   let h: BackendServerHandle;
   let fx: VisibilityLinesFixture;
   let orderId: string;

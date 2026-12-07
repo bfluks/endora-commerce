@@ -8,7 +8,7 @@ import { setMobileViewport } from '../../setup';
 import { MODULE_ADMIN_CONTRIBUTIONS } from '../../../src/modules.generated.js';
 
 /**
- * `specs/193-product-visibility-rules/` T078, threat model TM-14 — a second administrator who
+ * `specs/202-product-visibility-rules/` T078, threat model TM-14 — a second administrator who
  * signs in on the same tab sees no list rows cached from the first. A restricted role's list must
  * never show what an unrestricted predecessor loaded.
  *

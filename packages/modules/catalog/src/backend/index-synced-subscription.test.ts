@@ -4,7 +4,7 @@ import type { ModuleContext } from '@endora-commerce/platform/kernel';
 import { registerModule } from './index.js';
 
 /**
- * Spec 193 (T113, review checkpoint 5) — `catalog` subscribes to `search.index.products_synced`
+ * Spec 202 (T113, review checkpoint 5) — `catalog` subscribes to `search.index.products_synced`
  * and hands the announced channel ids to its product-page revalidation.
  *
  * The module is composed **as `registerModule` composes it**, against a recording context: every

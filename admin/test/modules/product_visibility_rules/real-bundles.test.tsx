@@ -9,7 +9,7 @@ import { adminSession, withSession } from '../../helpers/render-with-session';
 import { setMobileViewport } from '../../setup';
 
 /**
- * `specs/193-product-visibility-rules/` Phase 8, QA pass (FR-074, TM-2) — the two screens, with
+ * `specs/202-product-visibility-rules/` Phase 8, QA pass (FR-074, TM-2) — the two screens, with
  * their dialogs open, rendered against the module's **real** `en.json` and `pl.json` instead of
  * the key-echo bundle the component tests use. Two things only a real bundle can show:
  *

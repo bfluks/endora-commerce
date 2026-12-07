@@ -195,7 +195,7 @@ interface ProductsResponse {
   counts: ProductListCounts;
   /** Issue #1624 — whether a `stock` filter would be applied (false while inventory is off). */
   stockFilterAvailable?: boolean;
-  /** Spec 193 — present only when the caller's role narrows the list (FR-023). */
+  /** Spec 202 — present only when the caller's role narrows the list (FR-023). */
   visibility?: AdminProductListVisibility;
 }
 
@@ -650,7 +650,7 @@ export function ProductsList(): ReactNode {
   );
 
   const emptyList = listVisibility?.reason === 'no_category' ? (
-    // Spec 193 FR-023 — the role sees no products; inviting a first product would mislead.
+    // Spec 202 FR-023 — the role sees no products; inviting a first product would mislead.
     <EmptyState icon={<Package size={20} />} title={t('productsList.visibility.noCategoryEmpty')} />
   ) : filtersActive ? (
     <EmptyState
@@ -680,7 +680,7 @@ export function ProductsList(): ReactNode {
       title={statusFilter === 'active' ? t('productsList.empty.activeTitle') : t('productsList.empty.inactiveTitle')}
     />
   ) : listVisibility ? (
-    // Spec 193 — the role's category shows nothing: the catalogue is not empty, so no first-product invite.
+    // Spec 202 — the role's category shows nothing: the catalogue is not empty, so no first-product invite.
     <EmptyState icon={<Package size={20} />} title={t('productsList.visibility.noneVisibleEmpty')} />
   ) : (
     <EmptyState

@@ -6,7 +6,7 @@ import { systemDefaultSalesChannelId } from './sales-channel-fixtures.js';
 import { attachRuleBySql, clearWebsiteRules } from '../integration/product_visibility_rules/website-rule-fixtures.js';
 
 /**
- * `specs/193-product-visibility-rules/` Phase 9b (FR-090, FR-091) — products absent from the
+ * `specs/202-product-visibility-rules/` Phase 9b (FR-090, FR-091) — products absent from the
  * system-default channel (the stub buyer's, and the channel an operator names for that buyer)
  * **only** because a website rule leaves them out, and products absent for another reason too.
  *

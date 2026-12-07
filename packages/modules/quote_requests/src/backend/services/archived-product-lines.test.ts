@@ -93,7 +93,7 @@ describe('163 P-3 — a quote request refuses an archived product', () => {
       partyCandidates: { resolve: async (id: string) => ({ branch: { id } as never, rootId: id, candidates: [{ organizationId: id, kind: 'self' as const }], preset: id }), contactFacts: async () => ({ eligibility: 'eligible' as const, relation: 'branch' as const }) },
       catalogProducts: { findByIds },
       rfqService: { generateBusinessId },
-      // Spec 193 — the visibility line check passes every line; it is not what this file is about.
+      // Spec 202 — the visibility line check passes every line; it is not what this file is about.
       productVisibility: { assertLinesInCategory: async () => {} },
     } as never);
 
@@ -127,7 +127,7 @@ describe('163 P-3 — a quote request refuses an archived product', () => {
       partyCandidates: { resolve: async (id: string) => ({ branch: { id } as never, rootId: id, candidates: [{ organizationId: id, kind: 'self' as const }], preset: id }), contactFacts: async () => ({ eligibility: 'eligible' as const, relation: 'branch' as const }) },
       catalogProducts: { findByIds: async () => [] },
       rfqService: { generateBusinessId },
-      // Spec 193 — the visibility line check passes every line; it is not what this file is about.
+      // Spec 202 — the visibility line check passes every line; it is not what this file is about.
       productVisibility: { assertLinesInCategory: async () => {} },
     } as never);
     const refusal = await refusalOf(
@@ -155,7 +155,7 @@ describe('163 P-3 — a quote request refuses an archived product', () => {
       partyCandidates: { resolve: async (id: string) => ({ branch: { id } as never, rootId: id, candidates: [{ organizationId: id, kind: 'self' as const }], preset: id }), contactFacts: async () => ({ eligibility: 'eligible' as const, relation: 'branch' as const }) },
       catalogProducts: { findByIds },
       rfqService: { generateBusinessId },
-      // Spec 193 — the visibility line check passes every line; it is not what this file is about.
+      // Spec 202 — the visibility line check passes every line; it is not what this file is about.
       productVisibility: { assertLinesInCategory: async () => {} },
     } as never);
     await expect(

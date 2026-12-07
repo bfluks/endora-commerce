@@ -112,7 +112,7 @@ interface LineRow {
   agreedUnitPrice: string;
   priceSource: 'resolved' | 'manual' | 'none';
   /**
-   * `specs/193-product-visibility-rules/` (FR-043) — the product came with `noFixedPrice`: the
+   * `specs/202-product-visibility-rules/` (FR-043) — the product came with `noFixedPrice`: the
    * line shows the "no fixed price" marker while it has no agreed price above 0 (Q3).
    */
   noFixedPrice: boolean;
@@ -215,7 +215,7 @@ function productLine(item: ProductBrowserItem, groupKey: string | null, key: str
 }
 
 /**
- * `specs/193-product-visibility-rules/` Q3 — a marked line shows the marker only while it has no
+ * `specs/202-product-visibility-rules/` Q3 — a marked line shows the marker only while it has no
  * agreed price above 0: none yet, 0, or a value that is not a price. Never anything else: the
  * marker decides no action (the share is `allPriced`'s alone).
  */
@@ -512,7 +512,7 @@ export function RfqCreatePage(): ReactNode {
   const started = useRef(false);
   const [error, setError] = useState<string | null>(null);
   /**
-   * `specs/193-product-visibility-rules/` (FR-041) — the lines the last create was refused for
+   * `specs/202-product-visibility-rules/` (FR-041) — the lines the last create was refused for
    * (`PRODUCT_NOT_IN_VISIBILITY_CATEGORY`), by key. The sentence is `error`'s; these mark the
    * rows, and while one is still on the form the request is not offered again.
    */
@@ -1158,7 +1158,7 @@ export function RfqCreatePage(): ReactNode {
                   // No price yet is allowed on an unshared quote (FR-013): said, not flagged as an error.
                   const priceMissing = price === null && !priceInvalid && !isResolving;
                   const priceNoteShown = priceMissing || priceInvalid;
-                  // `specs/193-product-visibility-rules/` (FR-041) — refused: said in words with an
+                  // `specs/202-product-visibility-rules/` (FR-041) — refused: said in words with an
                   // icon, never by colour alone, and tied to the line's first field.
                   const refused = refusedKeys.has(row.key);
                   const qtyDescribedBy = [quantity === null ? `${rowId}-qty-reason` : null, refused ? `${rowId}-refused` : null]

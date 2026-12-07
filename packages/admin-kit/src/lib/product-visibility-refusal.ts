@@ -2,7 +2,7 @@ import { ERROR_CODES } from '@endora-commerce/contracts';
 import { ApiError } from './api-client.js';
 
 /**
- * `specs/193-product-visibility-rules/` (FR-037, FR-039, FR-041) — what a screen needs from the
+ * `specs/202-product-visibility-rules/` (FR-037, FR-039, FR-041) — what a screen needs from the
  * order and quote line refusal, `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`.
  *
  * - `message` is the envelope's sentence, already in the operator's language. The screen shows

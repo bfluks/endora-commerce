@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { CHANGE_FEED_ID_CAP, handleCataloguePricesChanged } from './catalogue-price-change-feed.js';
 
 /**
- * `specs/193-product-visibility-rules/` (research R-6, threat model TM-12) — what one
+ * `specs/202-product-visibility-rules/` (research R-6, threat model TM-12) — what one
  * `price_lists.catalogue_prices_changed` announcement asks of the flags, without a database: the
  * announcement is a hint, so the only outcomes are marks, rebuild requests and the watermark —
  * never a value taken from the payload. The integration file

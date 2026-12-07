@@ -19,7 +19,7 @@ function serviceWithStore(): { service: ApiKeyService; persisted: unknown[] } {
     },
     flush: async () => undefined,
   } as unknown as EntityManager;
-  // Spec 193 — an unrestricted issuer: the scope ceiling is what this file measures.
+  // Spec 202 — an unrestricted issuer: the scope ceiling is what this file measures.
   const service = new ApiKeyService(
     () => em,
     {} as ApiKeyBindingPorts,

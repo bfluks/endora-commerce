@@ -19,7 +19,7 @@ export interface ImportExportRoutesDeps {
   requireAdmin: RequireAdminFactory;
   requireAdminAny: RequireAdminAnyFactory;
   /**
-   * Spec 193 (FR-085) — whether the caller's admin product visibility is narrowed (restricted or
+   * Spec 202 (FR-085) — whether the caller's admin product visibility is narrowed (restricted or
    * no category), resolved per request; `false` while `product_visibility_rules` is absent.
    */
   productScopeNarrowed(request: FastifyRequest): Promise<boolean>;
@@ -40,7 +40,7 @@ export async function registerImportExportRoutes(
   deps: ImportExportRoutesDeps,
 ): Promise<void> {
   const { service, profiles, requireAdmin, requireAdminAny } = deps;
-  /** Spec 193 (FR-085) — a whole-catalogue product-keyed file (products, stock) is not for a narrowed administrator. */
+  /** Spec 202 (FR-085) — a whole-catalogue product-keyed file (products, stock) is not for a narrowed administrator. */
   const refuseNarrowed = async (entity: string, request: FastifyRequest): Promise<void> => {
     if (service.refusedToNarrowedProductScopes(entity) && (await deps.productScopeNarrowed(request))) {
       throw new HttpError(403, ERROR_CODES.FORBIDDEN, 'Your role does not see every product, so it cannot export or import this data.');

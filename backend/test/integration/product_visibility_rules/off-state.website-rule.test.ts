@@ -17,7 +17,7 @@ import {
 } from './website-rule-fixtures.js';
 
 /**
- * `product_visibility_rules` off-state — the website rule (spec 193 T061; FR-073, R-15). While
+ * `product_visibility_rules` off-state — the website rule (spec 202 T061; FR-073, R-15). While
  * the module is off, on either axis:
  *
  *  * every rule and website-rule route answers `MODULE_DISABLED` (`ctx.routes`);
@@ -32,7 +32,7 @@ import {
  */
 const UNKNOWN = '00000000-0000-4000-8000-000000000193';
 
-describe('product_visibility_rules off-state — website rule (spec 193, T061)', () => {
+describe('product_visibility_rules off-state — website rule (spec 202, T061)', () => {
   let h: BackendServerHandle;
   let channel: string;
   let ruleId: string;

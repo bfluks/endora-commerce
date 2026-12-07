@@ -7,7 +7,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { renderWithI18n } from '../../helpers/render-with-i18n';
 
 /**
- * Spec 193 (FR-059) — a queued bulk edit's per-product reason is said in words, in the admin's
+ * Spec 202 (FR-059) — a queued bulk edit's per-product reason is said in words, in the admin's
  * language, as the bulk edit dialog says it: never the raw reason value or the error code. A
  * product refused on a governed sales channel tells the operator to use the product editor.
  */
@@ -87,7 +87,7 @@ function renderPage(language: 'en' | 'pl'): void {
   );
 }
 
-describe('bulk operation detail — the reason of a failed product (spec 193)', () => {
+describe('bulk operation detail — the reason of a failed product (spec 202)', () => {
   it.each([
     ['en', /make this change in the product editor/i],
     ['pl', /wprowadź tę zmianę w edytorze produktu/i],

@@ -545,7 +545,7 @@ export async function composeTestServer(
       redis,
       redisSubscriber,
       auditLogService,
-      // Spec 193 (R-10) — a governor of a switched-off module governs nothing (FR-073).
+      // Spec 202 (R-10) — a governor of a switched-off module governs nothing (FR-073).
       isModulePresent: (moduleId) => effectiveState.isPresent(moduleId),
     });
     const settings = composeSettingsKernel({
@@ -781,7 +781,7 @@ export async function composeTestServer(
     // production composition root runs it (D-45). A boot hook may therefore
     // resolve anything. It is also what closes the contribution window.
     await composed.runBootHooks();
-    // Spec 193 (TM-10) — membership governors register from boot hooks only.
+    // Spec 202 (TM-10) — membership governors register from boot hooks only.
     salesChannels.membershipGovernors.seal();
 
     const app = await buildServer({

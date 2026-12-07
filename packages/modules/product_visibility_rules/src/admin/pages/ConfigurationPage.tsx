@@ -21,7 +21,7 @@ import { useOverview, useSalesChannels } from '../lib/use-overview.js';
 export const WEBSITE_RULES_ROUTE = '/product-visibility/website-rules';
 
 /**
- * The configuration screen of `product_visibility_rules` (`specs/193-product-visibility-rules/`
+ * The configuration screen of `product_visibility_rules` (`specs/202-product-visibility-rules/`
  * US2), at `/product-visibility`: the visibility categories, the book designated for each
  * currency's catalogue price, and each admin role's mapping — in the order an administrator sets
  * them up (a category before a role can be mapped to it; Goal-Gradient).

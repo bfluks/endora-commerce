@@ -4,7 +4,7 @@ import { QuoteRequest } from '../entities/quote-request.entity.js';
 import { RfqAdminService } from './rfq-admin-service.js';
 
 /**
- * `specs/193-product-visibility-rules/` T085b (FR-043, M7, OQ-12, SC-003) — every admin answer of
+ * `specs/202-product-visibility-rules/` T085b (FR-043, M7, OQ-12, SC-003) — every admin answer of
  * the full quote runs its lines through the visibility shell for the requesting administrator: a
  * line the shell marks gains `noFixedPrice: true`, the others are left as they are, and an answer
  * with nothing marked is the serializer's own object, untouched. Measured against the database in
@@ -42,7 +42,7 @@ function service(marked: readonly boolean[] | Error) {
   return { svc, dto, noFixedPriceLines, log };
 }
 
-describe('RfqAdminService — the no-fixed-price marker on an admin quote line (spec 193 T085b)', () => {
+describe('RfqAdminService — the no-fixed-price marker on an admin quote line (spec 202 T085b)', () => {
   it('marks only the lines the shell marks, whatever their agreed price, for the requesting administrator', async () => {
     const { svc, noFixedPriceLines } = service([false, true]);
     const answer = await svc.cancel(ADMIN, QUOTE_ID, null, undefined);

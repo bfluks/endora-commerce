@@ -4,14 +4,14 @@ import { setupCatalogVisibilityFixture, type CatalogVisibilityFixture } from '..
 import { ADMIN, call, roleWith, type TestRole } from '../product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 (FR-094, FR-033, SC-009) QA addition — does a restricted administrator learn how many rows a
+ * Spec 202 (FR-094, FR-033, SC-009) QA addition — does a restricted administrator learn how many rows a
  * price book holds for products they cannot see? The row export counts only visible rows
  * (`meta.totalCount`, covered by `book-export-visibility.test.ts`); this checks the two other places the
  * same number is published: the book header (`GET /price-books/:id` -> `rowCount`) and the list summary
  * (`GET /price-books` -> `rowCount`). Both are computed by `count(*)` over `price_list_matrix_entries`
  * with no visibility predicate (price-book-reads.ts).
  */
-describe('price book header and list row count for a restricted administrator (spec 193, FR-094)', () => {
+describe('price book header and list row count for a restricted administrator (spec 202, FR-094)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let editor: TestRole;

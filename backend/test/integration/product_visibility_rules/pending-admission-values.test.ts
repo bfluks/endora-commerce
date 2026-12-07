@@ -6,14 +6,14 @@ import { createImportProfile } from '../../helpers/import-profile.js';
 import { attachRuleBySql, clearWebsiteRules, isMember, websiteRules } from './website-rule-fixtures.js';
 
 /**
- * Spec 193 T070 — FR-093 (I-4, N6, R-11): values written for a **governed** channel the product
+ * Spec 202 T070 — FR-093 (I-4, N6, R-11): values written for a **governed** channel the product
  * is not on yet — because the rule has not admitted it — are stored by every writer (connector
  * `applyScopedValues`, the products CSV import, the admin save, copy to channels, the scopes update and
  * the URL-key write) and never put the product on the channel. An unrestricted admin reads them at
  * that scope; on admission the product appears on the channel with those values. A channel that is
  * neither a member nor governed is still `SCOPE_INVALID`, as today.
  */
-describe('values pending admission on a governed channel (spec 193, T070, FR-093)', () => {
+describe('values pending admission on a governed channel (spec 202, T070, FR-093)', () => {
   let h: BackendServerHandle;
   let fx: ScopedValuesFixture;
   let home: string;

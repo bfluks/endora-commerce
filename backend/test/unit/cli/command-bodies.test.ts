@@ -64,7 +64,7 @@ afterEach(() => {
 
 /**
  * `searchIndexSync` — `search`'s own registration (`index.ts`), which every composition that
- * registers the module provides. Spec 193 (re-review W3/W4): the CLI's full reindex runs under its
+ * registers the module provides. Spec 202 (re-review W3/W4): the CLI's full reindex runs under its
  * index-sync lease, so the stub records what ran under it and hands the work a lease guard.
  */
 function indexSyncStub(leases: string[]): { exclusive: (reason: string, work: (guard: { isLeaseLost(): boolean }) => Promise<unknown>) => Promise<unknown> } {
@@ -99,7 +99,7 @@ describe('search reindex reaches the composition own indexer', () => {
     // The EntityManager the composition supplies reaches the indexer — not a
     // fork this command took for itself.
     expect(seen).toEqual([em]);
-    // Under the index-sync lease, as every full reindex is (spec 193).
+    // Under the index-sync lease, as every full reindex is (spec 202).
     expect(leases).toEqual(['search: full reindex (CLI)']);
     expect(out.join('\n')).toContain('products_default');
     expect(out.join('\n')).toContain('12 documents');

@@ -46,7 +46,7 @@ export interface ScopedProductState {
   categoryIds: string[];
   members: MemberChannel[];
   /**
-   * Spec 193 T070 (FR-093) — governed channels the product is not a member of yet: a scope there
+   * Spec 202 T070 (FR-093) — governed channels the product is not a member of yet: a scope there
    * resolves (values pending admission), but it is **not** membership — the completeness gate,
    * the snapshot and `validScopes` read `members` only. `[]` while `product_visibility_rules` is off.
    */
@@ -180,7 +180,7 @@ export async function loadScopedState(
   };
 }
 
-/** `resolveRequestScope`'s `governedPending` option for a loaded state (spec 193 T070, FR-093). */
+/** `resolveRequestScope`'s `governedPending` option for a loaded state (spec 202 T070, FR-093). */
 export function pendingScopeOptions(state: Pick<ScopedProductState, 'pendingChannels'>): {
   governedPending: ReadonlyMap<string, readonly string[]>;
 } {
@@ -203,7 +203,7 @@ export function resolveRequestScope(
    * accepted as named, so the overview's orphan deletion keeps working. A value there is still
    * `SCOPE_INVALID`.
    *
-   * Spec 193 T070 (FR-093, I-4) — `governedPending`: the governed channels the product is not a
+   * Spec 202 T070 (FR-093, I-4) — `governedPending`: the governed channels the product is not a
    * member of yet (channel id → the channel's own languages), built by the caller from
    * `productRuleGovernancePort` (`governed-pending.ts`). Such a channel resolves as if it were a
    * member — the value is stored pending admission, the write adds no membership. Absent or empty

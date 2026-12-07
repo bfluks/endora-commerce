@@ -168,7 +168,7 @@ describe('search — the catalog and organizations reads go through ports', () =
       channelMembership: notReached('salesChannelMembershipPort'),
       availability: notReached('catalogProductAvailabilityPort'),
     });
-    // Spec 193 (R-22): the upsert is `syncProducts` of one id, which reads the
+    // Spec 202 (R-22): the upsert is `syncProducts` of one id, which reads the
     // product in its batched form and reconciles every channel index. The one
     // `SalesChannel` read is the kernel's table; it answers no channel, so the
     // method returns before it reaches Meilisearch — the reach this case needs,

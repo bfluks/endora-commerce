@@ -29,7 +29,7 @@ export interface ProductRuleGovernanceDeps {
 }
 
 /**
- * Spec 193 T091 (owner N1, H2 A) — the stored channel status reader, over catalog's read port: the
+ * Spec 202 T091 (owner N1, H2 A) — the stored channel status reader, over catalog's read port: the
  * channel cell only (`listChannelStatuses`), never a per-language status. A cell that inherits, and
  * a product with no cell, read `null` — not inactive.
  */

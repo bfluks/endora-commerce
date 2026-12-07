@@ -50,7 +50,7 @@ export class GroupedService {
     return w.result;
   }
 
-  /** Spec 193 (FR-080) — a child hidden from the caller (`hidden`) is left out. */
+  /** Spec 202 (FR-080) — a child hidden from the caller (`hidden`) is left out. */
   async list(parentProductId: string, hidden: HiddenProducts): Promise<GroupedItemRow[]> {
     const em = this.emFactory();
     await this.assertGroupedParent(em, parentProductId);
@@ -63,7 +63,7 @@ export class GroupedService {
     return rows.filter((r) => !hiddenChildren.has(r.childProductId)).map((r) => this.toRow(r));
   }
 
-  /** Spec 193 (FR-080) — a child hidden from the caller (`hidden`) is a child not found. */
+  /** Spec 202 (FR-080) — a child hidden from the caller (`hidden`) is a child not found. */
   async addItem(
     parentProductId: string,
     input: { childProductId: string; quantity: number; position?: number | undefined },
@@ -154,7 +154,7 @@ export class GroupedService {
     parentProductId: string,
     itemId: string,
     input: { quantity?: number | undefined; position?: number | undefined },
-    /** Spec 193 (FR-080) — an item whose child is hidden from the caller is an item not found. */
+    /** Spec 202 (FR-080) — an item whose child is hidden from the caller is an item not found. */
     hidden: HiddenProducts,
   ): Promise<GroupedItemRow> {
     const row = await this.#audited('grouped_item.update', itemId, async (em) => {
@@ -187,7 +187,7 @@ export class GroupedService {
     return this.toRow(row);
   }
 
-  /** Spec 193 (FR-080) — an item whose child is hidden from the caller is an item not found. */
+  /** Spec 202 (FR-080) — an item whose child is hidden from the caller is an item not found. */
   async removeItem(parentProductId: string, itemId: string, hidden: HiddenProducts): Promise<void> {
     await this.#audited('grouped_item.delete', itemId, async (em) => {
       await this.assertGroupedParent(em, parentProductId);

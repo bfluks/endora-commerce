@@ -57,12 +57,12 @@ export interface InventoryModuleOptions {
   catalogCategoryCommands: CatalogCategoryCommandPort;
   customerAccounts: CustomerAccountReadPort;
   /**
-   * Spec 193 (T052, FR-083) — `product_visibility_rules`' scope for the admin
+   * Spec 202 (T052, FR-083) — `product_visibility_rules`' scope for the admin
    * stock lists, presence-decided by the wiring (`degrades-without`). Absent
    * (fixtures), the lists are not narrowed.
    */
   productVisibility?: InventoryProductVisibility;
-  /** Spec 193 — the acting administrator of an admin request, for {@link productVisibility}. */
+  /** Spec 202 — the acting administrator of an admin request, for {@link productVisibility}. */
   resolveAdminUserId?: (req: FastifyRequest) => string;
   /**
    * `catalogProductAvailabilityPort`, owned by `catalog` (feature 163) — the

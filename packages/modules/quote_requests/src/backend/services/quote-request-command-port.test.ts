@@ -56,11 +56,11 @@ describe('quoteRequestCommandPort — sharing (192)', () => {
 });
 
 /**
- * Spec 193 FR-095 (D3, P3; T118, research R-25 decision 1) — the caller is decided before anything
+ * Spec 202 FR-095 (D3, P3; T118, research R-25 decision 1) — the caller is decided before anything
  * else. A customer context is refused even when its input is invalid: no `VALIDATION_FAILED`, no
  * `source` 422 first, and neither the admin service nor the document service is reached.
  */
-describe('quoteRequestCommandPort — the caller is decided first (spec 193, FR-095)', () => {
+describe('quoteRequestCommandPort — the caller is decided first (spec 202, FR-095)', () => {
   const ID = '00000000-0000-4000-8000-000000000195';
   const refused = () => new HttpError(403, ERROR_CODES.FORBIDDEN, 'refused');
   const BAD_SOURCE = { source: 'NOT A SOURCE' } as const;

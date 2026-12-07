@@ -33,7 +33,7 @@ interface Answer {
 }
 
 /**
- * `specs/193-product-visibility-rules/` T085 (FR-043, M7, OQ-12, SC-003; research R-23 decision 4) —
+ * `specs/202-product-visibility-rules/` T085 (FR-043, M7, OQ-12, SC-003; research R-23 decision 4) —
  * the "no fixed price" marker as the admin API answers it.
  *
  * The catalogue is `visibility-lines-fixture.ts`'s, with a second category, **EUR ≥ 0**, mapped to
@@ -49,7 +49,7 @@ interface Answer {
  * read live. The marker never reaches an unrestricted caller — the platform administrator, or a role
  * left unmapped without `rfqs:handle` — nor a customer, nor anyone while the module is off.
  */
-describe('noFixedPrice on admin catalog products and admin quote lines (spec 193, T085)', () => {
+describe('noFixedPrice on admin catalog products and admin quote lines (spec 202, T085)', () => {
   let h: BackendServerHandle;
   let fx: VisibilityLinesFixture;
   /** Mapped to "EUR ≥ 0"; holds `rfqs:handle` and `catalog:read`. */

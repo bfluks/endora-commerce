@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LOG_VALUE_MAX_DEPTH, LOG_VALUE_MAX_STRING, boundedLogValue } from './bounded-log-value.js';
 
 /**
- * Spec 193 (review checkpoint 5) — a value logged as it arrived (an announcement that did not
+ * Spec 202 (review checkpoint 5) — a value logged as it arrived (an announcement that did not
  * parse) is kept, but bounded: secrets redacted, a long string cut with a marker, a deep structure
  * ended with a marker, and the whole value cut with a marker past 8 KB. Nothing is dropped
  * without saying so.

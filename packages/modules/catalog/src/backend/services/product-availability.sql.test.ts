@@ -92,7 +92,7 @@ describe('audienceCaseSql', () => {
 });
 
 /**
- * Spec 193 T091a (FR-090, FR-091; owner H2 A, N1) — the condition a product the website rule leaves
+ * Spec 202 T091a (FR-090, FR-091; owner H2 A, N1) — the condition a product the website rule leaves
  * out is re-judged by: no membership clause, the channel cell's status over the global one, and no
  * channel × language row. Its meaning against Postgres is
  * `availability-admit-rule-excluded.contract.test.ts` [PG].

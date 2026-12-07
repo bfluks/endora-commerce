@@ -15,7 +15,7 @@ import {
 } from './services/admin-product-visibility.js';
 
 /**
- * Spec 193 (FR-030, FR-035, FR-088, R-7; threat model TM-1, TM-5) — **a hidden product answers
+ * Spec 202 (FR-030, FR-035, FR-088, R-7; threat model TM-1, TM-5) — **a hidden product answers
  * exactly as a product that does not exist**, on every catalog admin route that names one by id.
  *
  * ## Placement is the oracle question
@@ -189,12 +189,12 @@ export interface CatalogRequestVisibility {
    * product.
    */
   isProductHidden(request: FastifyRequest, productId: string): Promise<boolean>;
-  /** Spec 193 (FR-080, FR-082) — which named products are hidden from this request's caller. */
+  /** Spec 202 (FR-080, FR-082) — which named products are hidden from this request's caller. */
   hiddenFor(request: FastifyRequest): HiddenProducts;
   /** {@link isProductHidden}, answered with `404 PRODUCT_NOT_FOUND` "Product not found." */
   refuseHiddenProduct(request: FastifyRequest, productId: string): Promise<void>;
   /**
-   * Spec 193 T085a (FR-043) — the admin product rows with the "no fixed price" marker for this
+   * Spec 202 T085a (FR-043) — the admin product rows with the "no fixed price" marker for this
    * request's caller (`withNoFixedPrice`): one read per page, the rows as they are for a caller
    * that narrows nothing.
    */

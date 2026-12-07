@@ -3,7 +3,7 @@ import { describeSearchError, searchErrorFields } from './search-error-detail.js
 import { SearchIndexBatchFailed, SearchIndexTaskFailed } from './search-indexer.js';
 
 /**
- * The whole of an error, for a log line (spec 193, research R-22 item 7): every own property kept,
+ * The whole of an error, for a log line (spec 202, research R-22 item 7): every own property kept,
  * only real secrets redacted, absurd sizes capped with a marker that says so.
  */
 

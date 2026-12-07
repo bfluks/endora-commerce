@@ -548,7 +548,7 @@ export async function registerCartRoutes(app: FastifyInstance, deps: CartsDeps):
         basketScopeLanguage(actor.salesChannelId, actor.languageTag),
       ),
     );
-    // Spec 193 FR-090 (D21) — a line an accepted quote keeps, whose product only the channel's
+    // Spec 202 FR-090 (D21) — a line an accepted quote keeps, whose product only the channel's
     // website rule leaves out, reads available and is judged on its minimums; it is not in
     // `products`, so `productMeta` above gives it no link (FR-051).
     const quoteLineProducts = await quoteLineRecords(deps.catalogAvailability, records, products, items, cart.sourceQuoteRequestId, {

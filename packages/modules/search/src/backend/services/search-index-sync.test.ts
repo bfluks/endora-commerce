@@ -23,7 +23,7 @@ import {
 } from './search-indexer.js';
 
 /**
- * The queued index updates (spec 193, research R-22 items 1 – 9) over an in-memory store and a
+ * The queued index updates (spec 202, research R-22 items 1 – 9) over an in-memory store and a
  * test clock. The Redis store's own semantics (`ZADD … LT`, `ZPOPMIN`, the lease scripts) are
  * proved against a real Redis in `backend/test/integration/search/index-sync-queue.test.ts`; this
  * store mirrors them so the pass can be driven without one.

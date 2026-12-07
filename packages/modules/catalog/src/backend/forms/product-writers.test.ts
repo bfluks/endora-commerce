@@ -52,7 +52,7 @@ const AUDITED_WRITE_HELPERS = ['#auditedWrite'] as const;
 const COMMAND_WRAPPERS: Readonly<Record<string, string>> = {
   withCallerOptions: 'commands/caller-options.ts — the port adds the caller’s source and extensions to a Command a route also runs',
   withProductStatusHookData:
-    'commands/product-status-hook-data.ts — spec 193 T049: adds the status hook data (and a run that reads it ' +
+    'commands/product-status-hook-data.ts — spec 202 T049: adds the status hook data (and a run that reads it ' +
     'before and after) to a catalog status writer whose action is collected where that Command is built',
 };
 /** Calls that record an audit row without a bus run. */
@@ -564,7 +564,7 @@ describe('ProductUpdateHookData.changedAttributeKeys (T113)', () => {
     const em = {
       findOne: async () => row,
       execute: async (sql: string) => (sql.startsWith('update products set scope_version') ? [{ v: '2' }] : []),
-      // Spec 193 (`193-product-visibility-rules`, T049) — `product.update` is hookable for the website
+      // Spec 202 (`202-product-visibility-rules`, T049) — `product.update` is hookable for the website
       // rule, so its Command flushes before it reads the status it moved (no rows here).
       flush: async () => undefined,
     } as unknown as EntityManager;

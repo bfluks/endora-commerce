@@ -82,7 +82,7 @@ function toTarget(row: VisibilityRoleMapping): ProductVisibilityMappingTarget {
 }
 
 /**
- * The configuration of `product_visibility_rules` (`specs/193-product-visibility-rules/` US2;
+ * The configuration of `product_visibility_rules` (`specs/202-product-visibility-rules/` US2;
  * FR-010 – FR-014, FR-020 – FR-026, FR-086, RQ-1 A). Validates against the modules that own
  * what a write names — currencies, roles, price books — then runs one audited Command per write
  * (FR-070). Nothing is cached: a change applies to the next request (FR-060).

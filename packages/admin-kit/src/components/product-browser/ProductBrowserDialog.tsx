@@ -82,7 +82,7 @@ export interface ProductBrowserDialogProps {
   /** Message for a failed confirm, instead of the generic `productBrowser.state.confirmError`. */
   confirmErrorMessage?: ((error: unknown) => string) | undefined;
   /**
-   * `specs/193-product-visibility-rules/` (FR-043) — show the "no fixed price" marker in the
+   * `specs/202-product-visibility-rules/` (FR-043) — show the "no fixed price" marker in the
    * product cell of a row the list answered with `noFixedPrice: true`. Only the quote screens
    * ask for it (RQ-2: never order create). It refuses nothing.
    */

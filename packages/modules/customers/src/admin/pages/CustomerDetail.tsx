@@ -710,7 +710,7 @@ function CustomerDetailScreen({ id }: { id: string }): ReactNode {
                 </RowActionMenuItem>
               ) : null}
               {/* Issue #1328 — asks for a reason first; no second start while this one is open.
-                  `specs/193-product-visibility-rules/` FR-102 — the server refuses a restricted
+                  `specs/202-product-visibility-rules/` FR-102 — the server refuses a restricted
                   administrator the start (FR-099), so the entry says why instead, in a short
                   reason, and stays reachable with the arrow keys. `disabled` keeps its one meaning
                   here: this screen's own session is already running. */}

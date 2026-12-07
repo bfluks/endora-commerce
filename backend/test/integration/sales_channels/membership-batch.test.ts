@@ -9,7 +9,7 @@ import { SalesChannelMembershipService } from '../../../src/kernel/sales-channel
 import { Product } from '../../helpers/package-entities.js';
 
 /**
- * Spec 193 R-11 [real DB] — the kernel's set-based membership writes (`addManyToChannel`,
+ * Spec 202 R-11 [real DB] — the kernel's set-based membership writes (`addManyToChannel`,
  * `removeManyFromChannel`) against Postgres, where the floor's grouped count, the rebind and the
  * audit rows run as real statements: one audit row and one event per changed product, the
  * at-least-one-channel floor (FR-008) refused before anything is deleted, and the fallback
@@ -22,7 +22,7 @@ import { Product } from '../../helpers/package-entities.js';
  * set-based statement (1 000 rows) answers exactly what one call per product answers — the bridge
  * rows, the audit rows, the events and the counts — on two equivalent fixtures.
  */
-describe('membership batch writes against Postgres (spec 193 R-11)', () => {
+describe('membership batch writes against Postgres (spec 202 R-11)', () => {
   let db: TestDb;
 
   beforeAll(async () => {

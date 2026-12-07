@@ -2,7 +2,7 @@ import type { CataloguePricesChangedEvent } from '@endora-commerce/contracts';
 import type { SurfaceChange } from './surface-change.js';
 
 /**
- * Spec 193 (`specs/193-product-visibility-rules/` contracts/events-and-errors.md §1, R-6) —
+ * Spec 202 (`specs/202-product-visibility-rules/` contracts/events-and-errors.md §1, R-6) —
  * the names-only form of a pricing-generation bump's `SurfaceChange`, as
  * `price_lists.catalogue_prices_changed` carries it. `null` for a change that moves nothing
  * a price is read from (`{ kind: 'none' }`): that bump is not announced.

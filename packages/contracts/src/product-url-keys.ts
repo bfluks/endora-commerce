@@ -172,7 +172,7 @@ export const urlKeyTakenDetailsSchema = z.object({
     z.object({
       ...keyAddressSchema,
       key: z.string(),
-      /** Spec 193 (FR-082, TM-2) — absent when the holder is hidden from the caller: key and channel only. */
+      /** Spec 202 (FR-082, TM-2) — absent when the holder is hidden from the caller: key and channel only. */
       heldByProductId: uuidSchema.optional(),
       heldByProductName: z.string().optional(),
     }),
@@ -186,7 +186,7 @@ export const urlKeyRedirectTakeoverRequiredDetailsSchema = z.object({
     z.object({
       ...keyAddressSchema,
       key: z.string(),
-      /** Spec 193 (FR-082, TM-2) — absent when the product is hidden from the caller. */
+      /** Spec 202 (FR-082, TM-2) — absent when the product is hidden from the caller. */
       losingProductId: uuidSchema.optional(),
       losingProductName: z.string().optional(),
     }),

@@ -194,7 +194,7 @@ interface HarnessProps {
   onConfirm?: (items: Item[]) => void | Promise<void>;
   onCancel?: () => void;
   confirmErrorMessage?: (error: unknown) => string;
-  /** `specs/193-product-visibility-rules/` — the quote screens ask for the marker. */
+  /** `specs/202-product-visibility-rules/` — the quote screens ask for the marker. */
   showNoFixedPriceMarker?: boolean;
 }
 
@@ -971,7 +971,7 @@ describe('empty states (issue #1448, DS-15)', () => {
 });
 
 /**
- * `specs/193-product-visibility-rules/` T086 (FR-043, US3-3, OQ-12) — the "no fixed price"
+ * `specs/202-product-visibility-rules/` T086 (FR-043, US3-3, OQ-12) — the "no fixed price"
  * marker in the browser. The list answers `noFixedPrice: true` only to a restricted
  * administrator, and the browser shows it only when the host asks (the quote screens). It is
  * a neutral badge in the product cell, worded, never a colour alone.

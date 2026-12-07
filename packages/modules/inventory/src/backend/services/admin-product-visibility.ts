@@ -9,7 +9,7 @@ import {
 } from '@endora-commerce/contracts';
 
 /**
- * Spec 193 (T052, FR-083, FR-081) — what the inventory admin lists and the set-stock assistant
+ * Spec 202 (T052, FR-083, FR-081) — what the inventory admin lists and the set-stock assistant
  * tool ask of `product_visibility_rules`: the shared `degrades-without` shell
  * (`createDegradingAdminProductVisibility`, contracts — absent, every scope is the system's and
  * nothing is narrowed; present, a failing call is not caught, TM-3 (4)) and this module's extras.

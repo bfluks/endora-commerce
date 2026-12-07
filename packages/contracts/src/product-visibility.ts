@@ -3,7 +3,7 @@ import { isoDateTimeSchema, uuidSchema } from './common.js';
 import { designationStatusSchema } from './price-lists.js';
 
 /**
- * Product visibility rules — `specs/193-product-visibility-rules/` (contracts/ports.md,
+ * Product visibility rules — `specs/202-product-visibility-rules/` (contracts/ports.md,
  * admin-api.md, events-and-errors.md, data-model.md). Source of truth per Principle II.
  *
  * The module `product_visibility_rules` owns visibility categories (a product qualifies
@@ -129,7 +129,7 @@ export type VisibilityPredicate =
 
 /**
  * Container name: `adminProductVisibilityPort`. Owner: `product_visibility_rules`. A
- * capability read port (spec 193 research R-7, R-8).
+ * capability read port (spec 202 research R-7, R-8).
  *
  * **Owner off:** consumers probe `effectiveState.isPresent('product_visibility_rules')`
  * before resolving and treat absent as unrestricted (`degrades-without`: admin product
@@ -157,7 +157,7 @@ export interface AdminProductVisibilityPort {
     lines: ReadonlyArray<{ productId: string; variantId?: string | null }>,
   ): Promise<ReadonlyArray<{ visible: boolean; noFixedPrice: boolean }>>;
   /**
-   * Spec 193 Phase 9a (research R-23 decision 1) — the one raise site of the order and quote line
+   * Spec 202 Phase 9a (research R-23 decision 1) — the one raise site of the order and quote line
    * refusal. Resolves when every line is visible; otherwise throws `422
    * PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with `details = [{ path }]`, one entry per offending line
    * in input order, the caller's `path` verbatim (`items.<i>`). The details name no category,
@@ -169,7 +169,7 @@ export interface AdminProductVisibilityPort {
     lines: ReadonlyArray<{ productId: string; variantId?: string | null; path: string }>,
   ): Promise<void>;
   /**
-   * Spec 193 Phase 9a (research R-23 decision 4) — the ids among `productIds` that carry the
+   * Spec 202 Phase 9a (research R-23 decision 4) — the ids among `productIds` that carry the
    * FR-043 marker for this scope, from the flags tables (the generation the list is narrowed by).
    * Empty for every scope but `restricted` (OQ-12).
    */
@@ -189,7 +189,7 @@ export function narrowsAdminProducts(scope: AdminProductVisibilityScope): boolea
 }
 
 /**
- * Spec 193 Phase 9a (security review 3a) — whom an order or quote line check is made for. The
+ * Spec 202 Phase 9a (security review 3a) — whom an order or quote line check is made for. The
  * system is named, never inferred from a missing administrator id, so an id lost on the way cannot
  * pass as the system scope; a consumer resolves `admin` with `scopeFor(adminUserId)`.
  */
@@ -214,7 +214,7 @@ export async function lineCheckScope(
 }
 
 /**
- * Spec 193 block 9a-3 (FR-098 – FR-100, research R-25 decision 5) — the stable reason a refusal of a
+ * Spec 202 block 9a-3 (FR-098 – FR-100, research R-25 decision 5) — the stable reason a refusal of a
  * restricted administrator carries beside `FORBIDDEN` (`details.reason`), so a client and an operator
  * can tell it from a missing permission. The raise sites write their `details.code` token as a
  * literal: the translation check reads literals.
@@ -222,7 +222,7 @@ export async function lineCheckScope(
 export const PRODUCT_VISIBILITY_RESTRICTED_REASON = 'product_visibility_restricted';
 
 /**
- * Spec 193 block 9a-3 (FR-098 – FR-100, FR-102, research R-25 decision 2) — whether an administrator
+ * Spec 202 block 9a-3 (FR-098 – FR-100, FR-102, research R-25 decision 2) — whether an administrator
  * is restricted (their role is mapped to a category, or fail-closed): the same predicate that decides
  * whether their lists are narrowed. Read through the degrading shell, so with
  * `product_visibility_rules` absent, disabled or switched off the answer is the system's — `false` —
@@ -243,7 +243,7 @@ const NO_PREDICATE: VisibilityPredicate = Object.freeze({ kind: 'none' }) as Vis
 /**
  * What a consumer module asks of {@link AdminProductVisibilityPort}, with the owner's absence decided
  * in front of the port (`degrades-without`, D-44) — the one shell `catalog`, `price_lists`,
- * `inventory`, and since Phase 9a `orders` and `quote_requests` wrap (spec 193, checkpoint 1):
+ * `inventory`, and since Phase 9a `orders` and `quote_requests` wrap (spec 202, checkpoint 1):
  *
  * - **absent** ⇒ every scope is `system`, and the port is never resolved;
  * - a scope that **narrows nothing** (`system`, `unrestricted`) ⇒ predicates are `none`,
@@ -267,7 +267,7 @@ export interface DegradingAdminProductVisibility {
     lines: ReadonlyArray<{ productId: string; variantId?: string | null }>,
   ): Promise<ReadonlyArray<{ visible: boolean; noFixedPrice: boolean }>>;
   /**
-   * Spec 193 Phase 9a — the order and quote line refusal (`AdminProductVisibilityPort.assertLinesInCategory`).
+   * Spec 202 Phase 9a — the order and quote line refusal (`AdminProductVisibilityPort.assertLinesInCategory`).
    * A scope that narrows nothing ⇒ resolves without asking the port.
    */
   assertLinesInCategory(
@@ -331,7 +331,7 @@ export function visibilityPredicateClause(predicate: VisibilityPredicate): SqlFr
 }
 
 /**
- * Spec 193 (FR-023, US1-6, US1-11; contracts/admin-api.md §2) — beside a catalog admin product
+ * Spec 202 (FR-023, US1-6, US1-11; contracts/admin-api.md §2) — beside a catalog admin product
  * list answered to a restricted caller. **Absent** for an unrestricted caller (SC-003).
  */
 export const adminProductListVisibilitySchema = z.object({
@@ -344,7 +344,7 @@ export const adminProductListVisibilitySchema = z.object({
 export type AdminProductListVisibility = z.infer<typeof adminProductListVisibilitySchema>;
 
 /**
- * Spec 193 (FR-043, OQ-12; contracts/admin-api.md §3) — the "no fixed price" marker on a catalog
+ * Spec 202 (FR-043, OQ-12; contracts/admin-api.md §3) — the "no fixed price" marker on a catalog
  * admin product, merged into each row of `GET /api/v1/admin/catalog/products` and into
  * `GET /api/v1/admin/catalog/products/:id`. `true` only for a restricted caller who sees the product
  * solely through a "≥ 0" condition at price 0, read from the catalogue-price flags the list is
@@ -430,7 +430,7 @@ export type ProductRuleDefinition = z.infer<typeof ProductRuleDefinitionSchema>;
 
 /**
  * Container name: `productRuleGovernancePort`. Owner: `product_visibility_rules`. A capability
- * read port (FR-055), registered since the website rule landed (spec 193 Phase 6); `catalog`
+ * read port (FR-055), registered since the website rule landed (spec 202 Phase 6); `catalog`
  * resolves it behind its presence probe (`degrades-without`).
  *
  * **Owner off:** the port gate answers 503 `MODULE_DISABLED`; a connector that probes

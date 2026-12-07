@@ -5,7 +5,7 @@ import { AuthProvider, apiClient, useAuth, type AdminMe } from '@endora-commerce
 import { adminSession } from '../helpers/render-with-session';
 
 /**
- * `specs/193-product-visibility-rules/` T128 (FR-102, research R-25 decision 6) — `useAuth()`
+ * `specs/202-product-visibility-rules/` T128 (FR-102, research R-25 decision 6) — `useAuth()`
  * exposes `productVisibilityRestricted` from `GET /api/v1/admin/me`.
  *
  * The server sends `productVisibilityRestricted: true` only for an administrator whose role is

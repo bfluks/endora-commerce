@@ -1203,7 +1203,7 @@ export interface CartWritePort {
       language?: string;
       languageTag?: string;
       /**
-       * `specs/193-product-visibility-rules/` FR-091 — accept a line whose product (or variant) is
+       * `specs/202-product-visibility-rules/` FR-091 — accept a line whose product (or variant) is
        * absent from the basket's channel only because the channel's website rule leaves it out,
        * judged as if it were on the channel (`ProductAvailabilityScope.admitRuleExcluded`): its
        * publication window, its audience and its channel status still apply. Set by `orders`'

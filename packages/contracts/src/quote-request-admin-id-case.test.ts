@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { adminCreateQuoteRequestSchema, adminPatchQuoteRequestSchema } from './quote-requests.js';
 
 /**
- * Spec 193 (QA 3a, security NIT) — the operator's quote bodies name products, variants and stored
+ * Spec 202 (QA 3a, security NIT) — the operator's quote bodies name products, variants and stored
  * lines by UUID in either case; the write keys everything by the stored lower-case id, so the ids
  * are lower-cased at parse (`canonicalUuidSchema`, as the catalog's write requests since
- * `193-canonical-product-ids`). An upper-case id used to answer 500 on create and modify.
+ * `202-canonical-product-ids`). An upper-case id used to answer 500 on create and modify.
  */
 const PRODUCT = '0A1B2C3D-4E5F-4A7B-8C9D-0E1F2A3B4C5D';
 const VARIANT = 'ABCDEF01-2345-4789-ABCD-EF0123456789';

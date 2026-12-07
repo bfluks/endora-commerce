@@ -61,7 +61,7 @@ export const divergence: DeploymentDivergenceDeclaration = {
   // to roll back. It acts only on a slice of its own, or on an edit of the
   // fulfilment strategy, so it never meets the others' marked names.
   //
-  // `product_visibility_rules` (`specs/193-product-visibility-rules/`) hooks
+  // `product_visibility_rules` (`specs/202-product-visibility-rules/`) hooks
   // `product.update` too, depending on no fixture. The fixture runs first: it
   // can refuse the edit when its slice asks it to, while the visibility rules
   // only write (a product switched back on leaves its governed channels in the

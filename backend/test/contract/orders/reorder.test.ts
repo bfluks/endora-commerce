@@ -119,7 +119,7 @@ describe('Order reorder', () => {
       resolveReorderEnabled,
       mailer,
       undefined,
-      // Spec 193 — the operator's line check; every line passes here, it is not this file's subject.
+      // Spec 202 — the operator's line check; every line passes here, it is not this file's subject.
       { assertLinesInCategory: async () => undefined },
     );
   }
@@ -146,7 +146,7 @@ describe('Order reorder', () => {
     const acct = await h.em().findOne(CustomerAccount, { id: TEST_CUSTOMER_ID });
     const mailer = new InMemoryMailer();
     const svc = reorderService(async () => true, mailer);
-    // Spec 193 (review 3a) — an operator's reorder names the administrator its lines are checked for.
+    // Spec 202 (review 3a) — an operator's reorder names the administrator its lines are checked for.
     await svc.reorder(orderId, ctx, { notifyCustomer: true, lineCheck: { kind: 'admin', adminUserId: TEST_ADMIN_ID } });
     if (acct?.email) {
       expect(mailer.sent).toHaveLength(1);

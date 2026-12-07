@@ -8,13 +8,13 @@ import {
 import { setupPricingFixture, type PricingFixture } from '../../helpers/pricing-fixture.js';
 
 /**
- * Spec 193 (`specs/193-product-visibility-rules/` contracts/ports.md §3, RQ-1 A, T011) —
+ * Spec 202 (`specs/202-product-visibility-rules/` contracts/ports.md §3, RQ-1 A, T011) —
  * whether a designated book prices its currency now, and why not. Every reason of
  * `DesignationStatus`, including a book that was deleted, unbound, re-audienced or left its
  * window after it was designated; `designationStatuses` answers in input order; and
  * `designatableBooks` lists the regular everyone books of the currency in any status.
  */
-describe('catalogue designation status (spec 193, RQ-1 A)', () => {
+describe('catalogue designation status (spec 202, RQ-1 A)', () => {
   let h: BackendServerHandle;
   let f: PricingFixture;
   const port = () => (h.container as unknown as { resolve<T>(n: string): T }).resolve<CatalogueReferencePricePort>('catalogueReferencePricePort');

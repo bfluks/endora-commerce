@@ -438,7 +438,7 @@ export const manifest = defineModuleManifest({
       kind: 'degrades-without',
       whenAbsent: 'quote lines are not checked against a visibility category',
       reason:
-        'Spec 193 (T084, FR-041, FR-042; research R-23 decision 2). The operator create and modify ' +
+        'Spec 202 (T084, FR-041, FR-042; research R-23 decision 2). The operator create and modify ' +
         'Commands ask the port whether the administrator may quote each new or variant-changed line, ' +
         'and the port raises the refusal. `product_visibility_rules` is deactivatable and off by ' +
         'default: presence is probed in front of the port (`index.ts`), absent reads as the system ' +

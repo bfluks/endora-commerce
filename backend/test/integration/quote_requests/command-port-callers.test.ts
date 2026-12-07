@@ -21,7 +21,7 @@ interface Quote {
 }
 
 /**
- * Spec 193 T119 (FR-095, FR-096 port half; US5-7, US5-8, US5-9; D2, D3, P3; TM-19) — who may call
+ * Spec 202 T119 (FR-095, FR-096 port half; US5-7, US5-8, US5-9; D2, D3, P3; TM-19) — who may call
  * `quoteRequestCommandPort`, resolved from the container and run inside a real `TenantContext`:
  *
  *  - a customer acting for themselves (not an impersonation) is refused `403 FORBIDDEN` with no
@@ -32,7 +32,7 @@ interface Quote {
  *    is refused an out-of-category line, an unrestricted one is not (regression pin, 9a-1);
  *  - the system and an API key act with the system scope: nothing is refused (regression pin, D2).
  */
-describe('quoteRequestCommandPort callers (spec 193, T119)', () => {
+describe('quoteRequestCommandPort callers (spec 202, T119)', () => {
   let h: BackendServerHandle;
   let fx: VisibilityLinesFixture;
   let port: QuoteRequestCommandPort;
@@ -98,7 +98,7 @@ describe('quoteRequestCommandPort callers (spec 193, T119)', () => {
     ['setCustomFieldValues', () => port.setCustomFieldValues(quote.id, async (current) => current)],
     ['assign', () => port.assign(quote.id, { adminUserId: TEST_ADMIN_ID })],
     ['approve', () => port.approve(quote.id, {})],
-    ['cancel', () => port.cancel(quote.id, { reason: 'spec 193 T119' })],
+    ['cancel', () => port.cancel(quote.id, { reason: 'spec 202 T119' })],
     ['sendDocument', () => port.sendDocument(quote.id, { recipients: ['buyer@example.test'] })],
   ];
 
@@ -204,7 +204,7 @@ describe('quoteRequestCommandPort callers (spec 193, T119)', () => {
 
   describe('the system and an API key act with the system scope (US5-9 port half, D2, regression pin)', () => {
     it('a worker under withSystemScope creates with an out-of-category product', async () => {
-      const created = await withSystemScope('spec 193 T119: a worker', () =>
+      const created = await withSystemScope('spec 202 T119: a worker', () =>
         port.create(createBody([{ productId: SEED_PRODUCT_102_ID, quantity: 1 }])),
       );
       expect(created.id).toBeTruthy();

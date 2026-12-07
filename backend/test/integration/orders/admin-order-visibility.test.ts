@@ -16,7 +16,7 @@ const CUSTOMER = { b2b_session: 'stub-customer-session' };
 const CODE = 'PRODUCT_NOT_IN_VISIBILITY_CATEGORY';
 
 /**
- * Spec 193 T080 (FR-037, FR-039, US1-9, US1-13, US1-14, US1-20, RQ-2 C, TM-15; research R-23
+ * Spec 202 T080 (FR-037, FR-039, US1-9, US1-13, US1-14, US1-20, RQ-2 C, TM-15; research R-23
  * decision 3) — an administrator restricted to a visibility category cannot put a product or
  * variant outside it on an order: admin create, preview, reorder and clone-to-quote answer
  * `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` with `details = [{ path: 'items.<i>' }]` and nothing
@@ -27,7 +27,7 @@ const CODE = 'PRODUCT_NOT_IN_VISIBILITY_CATEGORY';
  * orderable: `101`, `103` and the configurable product's red variant carry an EUR base price,
  * `102` and the blue variant none.
  */
-describe('admin order lines — refused outside the caller’s visibility category (spec 193, T080)', () => {
+describe('admin order lines — refused outside the caller’s visibility category (spec 202, T080)', () => {
   let h: BackendServerHandle;
   let fx: VisibilityLinesFixture;
   let channelId: string;

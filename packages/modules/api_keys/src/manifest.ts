@@ -107,7 +107,7 @@ export const manifest = defineModuleManifest({
   i18n: { bundlesDir: 'i18n' },
   docs: { dir: 'docs' },
   /**
-   * `specs/193-product-visibility-rules/` (FR-098, FR-100; research R-25 decision 3;
+   * `specs/202-product-visibility-rules/` (FR-098, FR-100; research R-25 decision 3;
    * contracts/ports.md §7) — an administrator whose product visibility is
    * restricted may not create an API key. Non-binding: `product_visibility_rules`
    * is deactivatable and off by default, and `api_keys` must not become
@@ -120,7 +120,7 @@ export const manifest = defineModuleManifest({
       kind: 'degrades-without',
       whenAbsent: 'API keys are created as today; no administrator is refused for their product visibility',
       reason:
-        'Spec 193 (FR-098): a key acts with the system scope, which the order and quote line checks ' +
+        'Spec 202 (FR-098): a key acts with the system scope, which the order and quote line checks ' +
         'do not narrow, so `ApiKeyService.create` refuses an issuer whose role is mapped to a visibility ' +
         'category or fail-closed. Presence is probed in front of the port (`index.ts`, the shared ' +
         '`createDegradingAdminProductVisibility` shell); absent reads as the system scope, so nobody is ' +

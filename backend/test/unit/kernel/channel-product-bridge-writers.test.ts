@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Spec 193 (T064; threat model TM-10) — every writer of the channel-product bridge.
+ * Spec 202 (T064; threat model TM-10) — every writer of the channel-product bridge.
  *
  * The website rule's governor (research R-10) sits inside `SalesChannelMembershipService`, the
  * single mutator of the bridges (Principle XII). A statement that writes `sales_channel_products`
@@ -27,7 +27,7 @@ const WRITERS: Readonly<Record<string, string>> = {
     'The single mutator; the membership governor is applied here (R-10).',
   'packages/modules/sales_channels/src/backend/services/sales-channels.service.ts':
     'Channel delete rebinds orphans to the default only after the membership port confirms the ' +
-    'default is not governed for `product` (spec 193 T100); non-product bridges are never governed.',
+    'default is not governed for `product` (spec 202 T100); non-product bridges are never governed.',
   'packages/demo-composition/src/composition.ts':
     'The demo seed bridges its own demo products to the demo channels at seed time; a seed, not a ' +
     'runtime writer, and it runs on a demo instance only.',
@@ -61,7 +61,7 @@ function sources(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-describe('channel-product bridge writers (spec 193, T064, TM-10)', () => {
+describe('channel-product bridge writers (spec 202, T064, TM-10)', () => {
   const found = ROOTS.flatMap((root) => sources(root))
     .filter((path) => WRITE.test(readFileSync(path, 'utf8')))
     .map((path) => relative(REPO, path).split('\\').join('/'))

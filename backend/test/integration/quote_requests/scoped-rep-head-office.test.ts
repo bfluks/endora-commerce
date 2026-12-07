@@ -34,7 +34,7 @@ describe('A representative scoped to the branch, and a head-office contact (199 
   /**
    * The representative's role holds `rfqs:handle` and no product visibility mapping, so with
    * `product_visibility_rules` on — the test server switches every composed module on, though the
-   * module ships off — it is fail-closed (`specs/193-product-visibility-rules/` FR-023) and its
+   * module ships off — it is fail-closed (`specs/202-product-visibility-rules/` FR-023) and its
    * create answers 422 `PRODUCT_NOT_IN_VISIBILITY_CATEGORY`. This file is about parties, not
    * visibility: the representative acts with the module off, as on an installation that never
    * switched it on (FR-073, FR-076).

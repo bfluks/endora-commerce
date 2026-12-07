@@ -51,7 +51,7 @@ skipped. A caller that passes none of them sees no difference on an ungoverned c
 
 - `addToChannel`, `removeFromChannel` — one pair, decided as in the table.
 - `addManyToChannel`, `removeManyFromChannel` — many entities of one type on one channel, written
-  set-based (spec 193 R-11: a rule attach moves tens of thousands). The channel is decided once,
+  set-based (spec 202 R-11: a rule attach moves tens of thousands). The channel is decided once,
   as in the table; per entity the outcome, the audit row and the event are the single call's.
   `removeManyFromChannel` decides the at-least-one-channel floor for every entity before it deletes
   anything, so a refused batch writes nothing. A batch is all or nothing: with an `em` in an open

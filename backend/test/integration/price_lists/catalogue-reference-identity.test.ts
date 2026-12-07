@@ -12,7 +12,7 @@ import {
 } from '../../../../packages/modules/price_lists/src/backend/services/precedence.js';
 
 /**
- * Spec 193 (`specs/193-product-visibility-rules/` research R-4, T010) — the catalogue
+ * Spec 202 (`specs/202-product-visibility-rules/` research R-4, T010) — the catalogue
  * reference price owes the identity test every resolution path owes (`pricing.md`): for a
  * channel whose only everyone book is the designated one, `catalogueReferencePricePort.resolve`
  * equals `resolveLinePrices` for a guest on that channel, at quantity 1, line by line —
@@ -21,7 +21,7 @@ import {
  */
 const PRESETS: PresetName[] = ['AF', 'SF', 'HY', 'AF-N'];
 
-describe('catalogue reference price ≡ the guest line price (spec 193, R-4)', () => {
+describe('catalogue reference price ≡ the guest line price (spec 202, R-4)', () => {
   let h: BackendServerHandle;
   let f: PricingFixture;
   let designatedId: string;

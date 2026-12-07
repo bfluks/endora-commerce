@@ -22,7 +22,7 @@ export const REVALIDATION_MAX_PENDING = 500;
 
 /**
  * The most channel ids one batch keeps to ask about. Past it the batch counts as naming every
- * channel: the listing reads are dropped when any channel is governed (spec 193, R-22 item 8 —
+ * channel: the listing reads are dropped when any channel is governed (spec 202, R-22 item 8 —
  * `search.index.products_synced` is a hint, and over-invalidating is harmless).
  */
 export const REVALIDATION_MAX_CHANNELS = 200;
@@ -33,7 +33,7 @@ export interface ProductPageRevalidationDeps {
   /** Every key a product page may have been asked by besides the id: slug, URL keys, former keys. */
   keysOf: (productIds: readonly string[]) => Promise<string[]>;
   /**
-   * Spec 193 (FR-059, FR-061) — the sales channels a website rule governs, read once per batch
+   * Spec 202 (FR-059, FR-061) — the sales channels a website rule governs, read once per batch
    * that carries a membership change or a search index catch-up (`indexSynced`). Absent ⇒ none
    * is governed. See {@link governedChannelIdsSource}.
    */
@@ -86,7 +86,7 @@ export function productPageChangeHandler(
 }
 
 /**
- * Spec 193 (FR-073) — the governed channel ids behind `catalog`'s presence probe of
+ * Spec 202 (FR-073) — the governed channel ids behind `catalog`'s presence probe of
  * `product_visibility_rules` (`productRuleGovernancePort`, `degrades-without`): off or absent,
  * nothing is governed and the port is not asked.
  */
@@ -101,7 +101,7 @@ export function governedChannelIdsSource(deps: {
 }
 
 /**
- * Spec 193 (research R-21 as amended, R-22 item 8) — the subscriber for
+ * Spec 202 (research R-21 as amended, R-22 item 8) — the subscriber for
  * `search.index.products_synced`. The event is a hint: only its channel ids are read. A payload
  * that does not parse is logged (the payload and every issue, bounded and redacted by
  * {@link boundedLogValue}) and counts as naming every channel, so a governed channel's listings
@@ -172,7 +172,7 @@ export class ProductPageRevalidation {
   /**
    * A product joined or left `channelId` (`sales_channels.membership_changed`). Its pages are
    * dropped as for {@link productChanged}; when a website rule governs the channel, the batch also
-   * drops every listing and search read once (spec 193, owner ruling 2026-11-30): the storefront
+   * drops every listing and search read once (spec 202, owner ruling 2026-11-30): the storefront
    * then shows the rule's set from the next request, not after an idle key's stale first answer.
    * A channel no rule governs keeps the listings' 60 s window (spec 163).
    */
@@ -185,7 +185,7 @@ export class ProductPageRevalidation {
 
   /**
    * `search`'s index caught up on the membership changes of `channelIds`
-   * (`search.index.products_synced`; spec 193, R-21 as amended, R-22 item 8). With the index
+   * (`search.index.products_synced`; spec 202, R-21 as amended, R-22 item 8). With the index
    * updates queued, the drop at the membership commit lands before the index holds the admitted
    * products, so a Meilisearch-backed listing or search read re-cached in between would keep the
    * pre-catch-up answer: when a named channel is governed, the batch drops the listing and search

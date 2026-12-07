@@ -296,7 +296,7 @@ If no process runs a search worker, the storefront search index stops following 
 - **One product** (an edit, a channel change): a mark wakes the drain after about 1 s; a 10 s
   scheduler tick is the backstop when a wake is lost. Indexed within a few seconds.
 - **A large change** (a website rule admitting tens of thousands of products, a category rename
-  over a big subtree): the drain works through the set batch by batch. Measured for spec 193 at
+  over a big subtree): the drain works through the set batch by batch. Measured for spec 202 at
   34 289 products and four channels: see *Measured catch-up* below.
 - **A product leaving a channel is never shown meanwhile.** Every search and type-ahead hit is
   checked against the live channel membership before it is returned, so a product that left the
@@ -316,7 +316,7 @@ consumer there — `catalog`'s storefront cache drop — needs the storefront re
 
 ### Measured catch-up {#measured-catch-up}
 
-Measured for spec 193 (2026-12-01, one development machine with 20 cores, Meilisearch 1.11): a
+Measured for spec 202 (2026-12-01, one development machine with 20 cores, Meilisearch 1.11): a
 website rule admitting 34 289 of 50 003 products on a deployment with four sales channels, one
 drain.
 

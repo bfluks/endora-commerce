@@ -374,7 +374,7 @@ export interface ProductAvailabilityScope {
   /** Default: the time of the call. */
   now?: Date;
   /**
-   * `specs/193-product-visibility-rules/` FR-090, FR-091 — a sales-team path: also answer a product
+   * `specs/202-product-visibility-rules/` FR-090, FR-091 — a sales-team path: also answer a product
    * that is absent from the channel **only** because the channel's website rule leaves it out
    * (`ProductRuleGovernancePort.excludedOnlyByRule`), judged as if it were on that channel: not
    * deleted or archived, effective **channel** status active (the channel cell, else the global

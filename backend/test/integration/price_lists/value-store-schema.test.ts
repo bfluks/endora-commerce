@@ -428,7 +428,7 @@ describe('price_lists — price-change history store (#470, Stage 1)', () => {
 
     // The migrations recorded after this one are rolled back first, newest first, and
     // re-applied after it, so its down/up runs from the point a rollback reaches it — and the
-    // later ones' own down/up runs on top (spec 193's catalogue change watermark among them).
+    // later ones' own down/up runs on top (spec 202's catalogue change watermark among them).
     it('down drops both tables and up recreates them, with every later migration rolled back first', async () => {
       const position = migrations.indexOf(migration!);
       expect(position, 'the value-changes migration is registered').toBeGreaterThanOrEqual(0);

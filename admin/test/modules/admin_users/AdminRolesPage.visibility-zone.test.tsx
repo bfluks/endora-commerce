@@ -9,7 +9,7 @@ import { MODULE_ADMIN_CONTRIBUTIONS } from '../../../src/modules.generated.js';
 import AdminRolesPage from '../../../../packages/modules/admin_users/src/admin/pages/AdminRolesPage';
 
 /**
- * `specs/193-product-visibility-rules/` T075 (FR-024, research R-14) — the role list and the role
+ * `specs/202-product-visibility-rules/` T075 (FR-024, research R-14) — the role list and the role
  * editor show each role's product visibility, through two read-only zones `admin_users` hosts
  * (`admin_users.roles.list.columns`, `admin_users.roles.editor.aside`) and
  * `product_visibility_rules` contributes. The mapping itself is edited only on the module's own

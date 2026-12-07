@@ -37,7 +37,7 @@ import type { ScopeWriteOptions } from './product-scopes.service.js';
  *    its own audit entry, none when it changed nothing. None of them is hookable (FR-113): the
  *    run is reversible, so no module hook may act on it.
  *  - Never switches on a product that is on a governed sales channel
- *    (`specs/193-product-visibility-rules/` FR-059, owner 2026-11-30): its write is not hookable,
+ *    (`specs/202-product-visibility-rules/` FR-059, owner 2026-11-30): its write is not hookable,
  *    so the website rule could not take the product off the channel until it re-admits it — a
  *    global status to active, a Restore of an active product, or a channel status to active on
  *    that channel. Such a product fails as `governed_reactivation`; the operator changes it in the
@@ -195,7 +195,7 @@ export class CatalogBulkUpdateService {
       );
     }
 
-    // Spec 193 T067 — a channel a website rule governs is refused before any write. The queued
+    // Spec 202 T067 — a channel a website rule governs is refused before any write. The queued
     // worker skips it: a channel governed since the enqueue fails per product (`onGoverned`).
     if (!opts?.skipBatchLimit) await this.assertNoGovernedChannel(req.fields);
 
@@ -285,7 +285,7 @@ export class CatalogBulkUpdateService {
     if (!product) {
       return { productId, status: 'skipped', reason: 'product_not_found' };
     }
-    // Spec 193 (FR-033, TM-3 (2)) — re-checked per product at its write, for the caller (or, in
+    // Spec 202 (FR-033, TM-3 (2)) — re-checked per product at its write, for the caller (or, in
     // the worker, the requester) as of now: a product hidden from them is a product not found.
     if (await this.catalogAdmin.isProductHidden(scope, productId)) {
       return { productId, status: 'skipped', reason: 'product_not_found' };
@@ -296,9 +296,9 @@ export class CatalogBulkUpdateService {
     // product runs its own Command — never `updateProduct` — so it gets its own
     // `product.archive` / `product.bulk_update.restore` entry and its own events. A
     // product already in the requested state is `succeeded` with no change, no
-    // entry and no event (O-6). Spec 193 (FR-059, FR-113) — the restore is not hookable, so
-    // it refuses, inside its Command, a restore that would switch on a product on a governed
-    // channel.
+    // entry and no event (O-6). Spec 202 (FR-059) and `specs/193-admin-form-extensions/`
+    // (FR-113) — the restore is not hookable, so it refuses, inside its Command, a restore that
+    // would switch on a product on a governed channel.
     if (req.fields.archived !== undefined) {
       try {
         const { changed } = req.fields.archived
@@ -312,7 +312,7 @@ export class CatalogBulkUpdateService {
       }
     }
 
-    // Spec 193 (FR-059, OQ-F) — a channel status to active on a governed channel the product is on,
+    // Spec 202 (FR-059, OQ-F) — a channel status to active on a governed channel the product is on,
     // refused before anything of this product is written (the item Command below included). The
     // scope Command asks again on its own transaction, after its row lock (`applyScopedStatus`).
     const fields = req.fields;
@@ -425,7 +425,7 @@ export class CatalogBulkUpdateService {
           {
             completeness,
             warnings,
-            // Spec 193 (FR-059) — asked inside the item Command when it switches the product on.
+            // Spec 202 (FR-059) — asked inside the item Command when it switches the product on.
             beforeReactivation: (txEm) => this.refuseGovernedReactivation(txEm, productId),
           },
         );
@@ -506,7 +506,7 @@ export class CatalogBulkUpdateService {
     try {
       const written = await this.scopes.writeStatusForBulkEdit(productId, scopedStatusPatch(field), {
         ...(completeness ? { completeness } : {}),
-        // Spec 193 (FR-059) — the scope write is not hookable (FR-113): the refusal runs inside it.
+        // Spec 202 (FR-059) — the scope write is not hookable (FR-113): the refusal runs inside it.
         beforeWrite: async (txEm) => {
           const product = await txEm.findOne(Product, { id: productId });
           const governed = product ? await this.governedScopedReactivation(txEm, product, field, { inTransaction: true }) : null;
@@ -614,7 +614,7 @@ export class CatalogBulkUpdateService {
   }
 
   /**
-   * Spec 193 T067 (FR-055, R-10) — the enqueue-time refusal: a request whose sales-channel edit
+   * Spec 202 T067 (FR-055, R-10) — the enqueue-time refusal: a request whose sales-channel edit
    * names a channel a membership governor governs is `409 CHANNEL_MEMBERSHIP_GOVERNED` before
    * anything is applied or queued. Details carry the channel and the rule's label, never a product
    * (FR-082). The kernel answers "not governed" while the governing module is off (FR-073).
@@ -634,7 +634,7 @@ export class CatalogBulkUpdateService {
   }
 
   /**
-   * Spec 193 (FR-059, owner 2026-11-30) — the governed sales channel `productId` is on, if any:
+   * Spec 202 (FR-059, owner 2026-11-30) — the governed sales channel `productId` is on, if any:
    * a channel the product belongs to whose membership a governor (the website rule) decides. `null`
    * without a membership port, and on every channel while the governing module is off (FR-073).
    */

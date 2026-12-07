@@ -14,7 +14,7 @@ import { setupRuleExcludedFixture, type RuleExcludedFixture } from '../../helper
 import { ADMIN, settleFlags } from '../product_visibility_rules/fixtures.js';
 
 /**
- * `specs/193-product-visibility-rules/` T090 — FR-091 (Q3, 9b-C1, 9b-C2, US4-12, US4-13): the
+ * `specs/202-product-visibility-rules/` T090 — FR-091 (Q3, 9b-C1, 9b-C2, US4-12, US4-13): the
  * administrator's order paths accept a product absent from the order's channel **only** because
  * its website rule leaves it out, and nothing else.
  *
@@ -42,7 +42,7 @@ interface Reply {
   body: any;
 }
 
-describe('admin order paths accept a product only the website rule leaves out (spec 193, T090)', () => {
+describe('admin order paths accept a product only the website rule leaves out (spec 202, T090)', () => {
   let h: BackendServerHandle;
   let lines: VisibilityLinesFixture;
   let fx: RuleExcludedFixture;

@@ -62,13 +62,13 @@ import { presetName, type PrecedenceConfig } from './services/precedence.js';
 
 export interface PriceBookRoutesDeps {
   /**
-   * Spec 193 (T044) — the caller's admin product visibility scope, per request (the system scope
+   * Spec 202 (T044) — the caller's admin product visibility scope, per request (the system scope
    * when `product_visibility_rules` is absent).
    */
   productScopeOf(request: FastifyRequest): Promise<AdminProductVisibilityScope>;
-  /** Spec 193 (T053) — the caller's product predicate over `column`, per request. */
+  /** Spec 202 (T053) — the caller's product predicate over `column`, per request. */
   productPredicateOf(request: FastifyRequest, column: string): Promise<VisibilityPredicate>;
-  /** Spec 193 (T053) — whether the scope does not let the product through (a missing one included). */
+  /** Spec 202 (T053) — whether the scope does not let the product through (a missing one included). */
   productHiddenFrom(scope: AdminProductVisibilityScope, productId: string): Promise<boolean>;
   priceBookService: PriceBookService;
   reads: PriceBookReads;
@@ -571,7 +571,7 @@ export async function registerPriceBookRoutes(app: FastifyInstance, deps: PriceB
         throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product not found.');
       }
       const query = parseOr400(priceBookHistoryQuerySchema, request.query);
-      // Spec 193 (T053, FR-084) — a product hidden from the caller has, to them, no history: the
+      // Spec 202 (T053, FR-084) — a product hidden from the caller has, to them, no history: the
       // answer a product with none gets, after the book is read through its scope.
       if (await deps.productHiddenFrom(await deps.productScopeOf(request), request.params.productId)) {
         await deps.reads.header(request.params.id, scope);

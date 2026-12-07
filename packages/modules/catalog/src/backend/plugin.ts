@@ -125,7 +125,7 @@ export interface CatalogModuleOptions {
   /** Audit-log writer; if provided, mutations land an AuditLogEntry. */
   auditLogService?: AuditPort;
   /**
-   * Spec 193 — the acting administrator's id, for the visibility scope; refuses (401) a caller
+   * Spec 202 — the acting administrator's id, for the visibility scope; refuses (401) a caller
    * that is not an administrator. Optional with {@link CatalogModuleOptions.adminProductVisibility}.
    */
   resolveAdminUserId?: (req: FastifyRequest) => string;
@@ -256,13 +256,13 @@ export interface CatalogModuleOptions {
    */
   stockFilter?: CatalogStockFilterSource;
   /**
-   * Spec 193 (R-7, TM-3, TM-5) — `product_visibility_rules`' admin scope, the owner's absence
+   * Spec 202 (R-7, TM-3, TM-5) — `product_visibility_rules`' admin scope, the owner's absence
    * decided in front of its port. Optional so fixtures keep composing the module: without it
    * every admin read is the system scope, and a narrowed scope reaching a service refuses.
    */
   adminProductVisibility?: CatalogAdminProductVisibility;
   /**
-   * Spec 193 T070 (FR-093) — the governed channels a scoped write may name for a product not on
+   * Spec 202 T070 (FR-093) — the governed channels a scoped write may name for a product not on
    * them yet (values stored pending admission). Presence-probed by the wiring; absent = none.
    */
   governedChannels?: GovernedChannelsSource;
@@ -721,7 +721,7 @@ export function catalogModule(options: CatalogModuleOptions) {
         ? new ProductContentService(options.emFactory, options.commandBus, attributeReadService, options.assets)
         : undefined;
 
-    // Spec 193 (R-7, TM-5) — the hidden-product guard, on this plugin's own scope: after schema
+    // Spec 202 (R-7, TM-5) — the hidden-product guard, on this plugin's own scope: after schema
     // validation, before any route-level preHandler and the API interceptor dispatcher.
     const requestVisibility = createCatalogRequestVisibility({
       visibility: options.adminProductVisibility,

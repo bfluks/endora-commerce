@@ -505,7 +505,7 @@ describe('the tree itself', () => {
     // this ratchet, two of them (`blog`, `cms`) only after their mixed hook was
     // split, which is why the split is what this list is measuring.
     //
-    // A second marker names the site where a module has two (spec 193: `search`'s
+    // A second marker names the site where a module has two (spec 202: `search`'s
     // reindex sweep and its index-sync lease heartbeat), so each is proved alone.
     for (const [moduleId, ...siteMarkers] of [
       ['price_lists'],

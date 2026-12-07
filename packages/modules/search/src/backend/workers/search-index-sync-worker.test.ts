@@ -15,7 +15,7 @@ import type { SearchIndexer } from '../services/search-indexer.js';
 import { createSearchIndexSyncQueue, startSearchIndexSyncWorker } from './search-index-sync-worker.js';
 
 /**
- * The clock of the queued index updates (spec 193, research R-22 item 2) — the command outbox
+ * The clock of the queued index updates (spec 202, research R-22 item 2) — the command outbox
  * drain's shape: BullMQ stood in for, so what is held is what the module hands it, and no
  * connection is opened. The pass itself is `../services/search-index-sync.test.ts`.
  */
@@ -220,7 +220,7 @@ describe('searchReindexPort', () => {
       },
     });
     expect(await port.reindexAll()).toEqual({ documentCount: 7 });
-    // Spec 193 (review checkpoint 4, W3): under the index-sync lease, waiting up to 5 minutes.
+    // Spec 202 (review checkpoint 4, W3): under the index-sync lease, waiting up to 5 minutes.
     expect(leases).toEqual([{ reason: 'search: full reindex (searchReindexPort)', waitMs: SEARCH_REINDEX_PORT_WAIT_MS, reindexedInside: true }]);
     expect(SEARCH_REINDEX_PORT_WAIT_MS).toBe(300_000);
   });

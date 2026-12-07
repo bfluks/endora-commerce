@@ -25,7 +25,7 @@ import type { AuditPort, PlatformLogger } from '@endora-commerce/platform/kernel
  *   Validates the distributor binding rules B1–B5
  *   (specs/062-distributor-api/contracts/api-key-binding.md §2).
  *   Refuses, before any of that, an issuer whose product visibility is
- *   restricted (spec 193 FR-098).
+ *   restricted (spec 202 FR-098).
  * - revoke: marks status='revoked', sets revokedAt.
  * - authenticate: hashes the supplied bearer, looks up by hash, validates
  *   status + expiry. Returns the resolved identity (incl. binding) or null.
@@ -74,7 +74,7 @@ export interface ApiKeyBindingPorts {
 }
 
 /**
- * `specs/193-product-visibility-rules/` (FR-098, FR-100; research R-25 decisions 2, 3) — whether an
+ * `specs/202-product-visibility-rules/` (FR-098, FR-100; research R-25 decisions 2, 3) — whether an
  * administrator's product visibility is restricted: their role is mapped to a
  * category, or fail-closed. A key acts with the system scope, which the order
  * and quote line checks do not narrow, so such an administrator may not issue
@@ -96,7 +96,7 @@ export class ApiKeyService {
     private readonly bindingPorts: ApiKeyBindingPorts,
     /**
      * Required: a composition without it refuses to construct rather than
-     * issue keys nobody checked (spec 193, contracts/ports.md §7).
+     * issue keys nobody checked (spec 202, contracts/ports.md §7).
      */
     private readonly issuerRestriction: ApiKeyIssuerRestriction,
     /** The module's logger — a refused issuer is reported on it. */
@@ -116,7 +116,7 @@ export class ApiKeyService {
     binding?: ApiKeyBinding;
     expiresAt?: Date;
     /**
-     * The issuing administrator. Required since `specs/193-product-visibility-rules/` (FR-098): the
+     * The issuing administrator. Required since `specs/202-product-visibility-rules/` (FR-098): the
      * issuer's product visibility is judged before anything else, and a key
      * with no named issuer could not be judged — the system is never inferred
      * from a missing id.
@@ -131,7 +131,7 @@ export class ApiKeyService {
      */
     grantorPermissions: () => Promise<readonly string[]>;
   }): Promise<CreateApiKeyResult> {
-    // Spec 193 (FR-098, FR-100, P2) — first: after the route's permission and
+    // Spec 202 (FR-098, FR-100, P2) — first: after the route's permission and
     // body schema, before the issuer's permissions are read, before the scope
     // ceiling and before the binding is looked up, so a refused issuer gets the
     // same answer whatever scopes and binding they sent. The answer names no

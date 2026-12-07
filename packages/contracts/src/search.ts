@@ -360,7 +360,7 @@ export interface SearchReindexPort {
   reindexAll(): Promise<{ documentCount: number }>;
   /**
    * Queue these products for the next index pass (`specs/192-organization-merge/` FR-055, R-17;
-   * `specs/193-product-visibility-rules/` R-22): what `catalog` calls after a write that announces
+   * `specs/202-product-visibility-rules/` R-22): what `catalog` calls after a write that announces
    * no event — an Organization merge's audience batch (R-13: re-parenting publishes no per-record
    * event). The call returns once the products are marked, not once they are indexed: `search`'s
    * own drain re-reads them and writes every channel index that should hold them, within seconds.
@@ -372,7 +372,7 @@ export interface SearchReindexPort {
 }
 
 // ---------------------------------------------------------------------------
-// (5) Event `search.index.products_synced` — spec 193, research R-22 item 8
+// (5) Event `search.index.products_synced` — spec 202, research R-22 item 8
 // ---------------------------------------------------------------------------
 
 /** EventBus name of {@link SearchIndexProductsSyncedEventSchema}. */
@@ -382,7 +382,7 @@ export const SEARCH_INDEX_PRODUCTS_SYNCED_EVENT = 'search.index.products_synced'
  * Emitted by `search`'s `search.index_sync` drain at most once per 30 s while the pending set
  * drains, and once when it becomes empty — never per product, and only when a product
  * `sales_channels.membership_changed` was among what it indexed
- * (`specs/193-product-visibility-rules/` contracts/events-and-errors.md §1a). Ids and a count only.
+ * (`specs/202-product-visibility-rules/` contracts/events-and-errors.md §1a). Ids and a count only.
  * **A hint only**: a consumer reads the channel ids, never a document value, and over-invalidating
  * is harmless. Not emitted where the composition has no queue connection (the index is then
  * written before the membership change returns).

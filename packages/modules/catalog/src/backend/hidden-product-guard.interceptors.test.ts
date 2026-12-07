@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { BY_ID_ROUTES } from './hidden-product-guard.js';
 
 /**
- * Spec 193 T041 (TM-1, checkpoint 1) — the guard answers a hidden product before the API
+ * Spec 202 T041 (TM-1, checkpoint 1) — the guard answers a hidden product before the API
  * pre-interceptor dispatcher runs, **except** on the `'in-handler'` routes: there the guard abstains
  * and the handler asks at its own lookup, which runs after the dispatcher. A pre-interceptor on one
  * of those routes would see a hidden product's id. This architecture test holds that no
@@ -17,7 +17,7 @@ import { BY_ID_ROUTES } from './hidden-product-guard.js';
  * boot against the route table), so equality is the right comparison. A registration whose
  * `target` is not a string literal (or an array of them) cannot be checked here and fails the test:
  * write the target out. What this cannot see — a module outside this repository — is the residual
- * risk recorded in `specs/193-product-visibility-rules/research.md`.
+ * risk recorded in `specs/202-product-visibility-rules/research.md`.
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..', '..', '..', '..');
@@ -70,7 +70,7 @@ function preRegistrations(): Array<{ at: string; targets: string[] | null }> {
   return found;
 }
 
-describe('no API pre-interceptor targets an in-handler catalog route (spec 193, T041)', () => {
+describe('no API pre-interceptor targets an in-handler catalog route (spec 202, T041)', () => {
   const inHandler = Object.entries(BY_ID_ROUTES)
     .filter(([, answer]) => answer === 'in-handler')
     .map(([route]) => route);

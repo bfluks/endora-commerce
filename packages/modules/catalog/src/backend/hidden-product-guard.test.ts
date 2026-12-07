@@ -6,7 +6,7 @@ import { createCatalogRequestVisibility, installHiddenProductGuard, productParam
 import type { CatalogAdminProductVisibility } from './services/admin-product-visibility.js';
 
 /**
- * Spec 193 FR-088 — the guard is default-closed: every catalog admin route that names a product
+ * Spec 202 FR-088 — the guard is default-closed: every catalog admin route that names a product
  * by id declares how the guard answers it (`'in-handler'`, or the deleted rows its handler reads),
  * and a route without a declaration refuses to mount. Asked without visibility wiring too: the
  * declaration is code, not configuration.
@@ -23,7 +23,7 @@ function appWith(route: { method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; u
   return app;
 }
 
-describe('hidden-product guard — every by-id route is declared (spec 193, FR-088)', () => {
+describe('hidden-product guard — every by-id route is declared (spec 202, FR-088)', () => {
   it('a by-id catalog route with no declaration refuses to mount', () => {
     expect(() => appWith({ method: 'POST', url: '/api/v1/admin/catalog/products/:id/not-declared' })).toThrow(
       /POST \/api\/v1\/admin\/catalog\/products\/:id\/not-declared .* not on BY_ID_ROUTES.*LIVE.*ANY.*'in-handler'/,
@@ -52,7 +52,7 @@ describe('hidden-product guard — every by-id route is declared (spec 193, FR-0
   });
 });
 
-describe('request visibility — a narrowing caller is never widened (spec 193, TM-3)', () => {
+describe('request visibility — a narrowing caller is never widened (spec 202, TM-3)', () => {
   it('visibility wired without the caller\'s identity refuses to resolve a scope', async () => {
     const visibility = { scopeFor: async () => ({ kind: 'system' }) } as unknown as CatalogAdminProductVisibility;
     const rv = createCatalogRequestVisibility({ visibility, resolveAdminUserId: undefined, emFactory: () => ({}) as EntityManager });

@@ -5,7 +5,7 @@ import { expectModuleAbsent, withModuleOff } from '../../helpers/off-state.js';
 import { ADMIN, BASE, clearConfiguration, clearFlags, flagsOf, settleFlags } from './fixtures.js';
 
 /**
- * `product_visibility_rules` off-state — the flags and the admin scope (spec 193 T031, analyze M3;
+ * `product_visibility_rules` off-state — the flags and the admin scope (spec 202 T031, analyze M3;
  * FR-073). While the module is off, on either axis:
  *
  *  * the change-feed subscriber does not run (`ctx.subscribe`): an announcement marks nothing;
@@ -15,7 +15,7 @@ import { ADMIN, BASE, clearConfiguration, clearFlags, flagsOf, settleFlags } fro
  *    waits — the platform's worker gate, held by its own tests; the shared harness runs no worker;
  *  * the flag tables are kept; once back, the next tick builds what is missing.
  */
-describe('product_visibility_rules off-state — flags and scope (spec 193, T031)', () => {
+describe('product_visibility_rules off-state — flags and scope (spec 202, T031)', () => {
   let h: BackendServerHandle;
   const sql = <T>(s: string) => h.em().getConnection().execute<T[]>(s);
   const count = async (table: string) => (await sql<{ n: number }>(`select count(*)::int as n from "${table}"`))[0]!.n;

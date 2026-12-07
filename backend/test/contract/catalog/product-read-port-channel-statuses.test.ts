@@ -5,12 +5,12 @@ import { setupBackendServer, teardownBackendServer, type BackendServerHandle } f
 import { ADMIN, scopedValuesFixture, type ScopedValuesFixture } from '../../helpers/scoped-values-fixture.js';
 
 /**
- * `specs/193-product-visibility-rules/` R-11 — `CatalogProductReadPort.listChannelStatuses`
+ * `specs/202-product-visibility-rules/` R-11 — `CatalogProductReadPort.listChannelStatuses`
  * against Postgres: the stored channel cell (scope level `channel`) per product, `null` where it
  * inherits; per-language statuses and other channels never answer; with `options.em` the read
  * runs on the caller's transaction and sees its uncommitted write.
  */
-describe('CatalogProductReadPort.listChannelStatuses (spec 193 R-11)', () => {
+describe('CatalogProductReadPort.listChannelStatuses (spec 202 R-11)', () => {
   let h: BackendServerHandle;
   let fx: ScopedValuesFixture;
   let channel: string;

@@ -104,7 +104,7 @@ export class AttributeSetService {
 
   // -- READ ------------------------------------------------------------------
 
-  /** Spec 193 (FR-031) — `visible` (over `"p"."id"`) narrows each set's `productCount`. */
+  /** Spec 202 (FR-031) — `visible` (over `"p"."id"`) narrows each set's `productCount`. */
   async listSets(visible: ProductVisibilityClause): Promise<AttributeSetDto[]> {
     const em = this.emFactory();
     const rows = (await em.execute(
@@ -328,7 +328,7 @@ export class AttributeSetService {
   }
 
   /**
-   * Spec 193 (FR-031) — refused while any product uses the set, hidden ones included. A caller whose
+   * Spec 202 (FR-031) — refused while any product uses the set, hidden ones included. A caller whose
    * product scope is narrowed (`visible` not `null`) gets the refusal without a count — in neither
    * the message nor the details — since the number would disclose hidden products; everyone else
    * gets the count as before.

@@ -7,7 +7,7 @@ import { withModuleOff } from '../../helpers/off-state.js';
 import { attachRuleBySql, clearWebsiteRules } from '../../integration/product_visibility_rules/website-rule-fixtures.js';
 
 /**
- * `specs/193-product-visibility-rules/` T091a — `ProductAvailabilityScope.admitRuleExcluded`
+ * `specs/202-product-visibility-rules/` T091a — `ProductAvailabilityScope.admitRuleExcluded`
  * (contracts/ports.md §6; FR-090, FR-091; owner N1, H2 A, 9b-C1).
  *
  * With the flag, `catalogProductAvailabilityPort.filterAvailable` also answers a product that is
@@ -22,7 +22,7 @@ import { attachRuleBySql, clearWebsiteRules } from '../../integration/product_vi
  * membership is what the fixture writes, so "absent only because of the rule" is exactly
  * "a live non-member of the governed channel".
  */
-describe('catalogProductAvailabilityPort — admitRuleExcluded (spec 193, T091a)', () => {
+describe('catalogProductAvailabilityPort — admitRuleExcluded (spec 202, T091a)', () => {
   let h: BackendServerHandle;
   let fx: ScopedValuesFixture;
   const PL = 'pl-PL';

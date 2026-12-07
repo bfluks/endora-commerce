@@ -24,7 +24,7 @@ const BASE = '/api/v1/admin/product-visibility';
 const ifMatch = (version: number): RequestInit => ({ headers: { 'If-Match': `"${version}"` } });
 const seg = (value: string): string => encodeURIComponent(value);
 
-/** The module's admin API (`specs/193-product-visibility-rules/contracts/admin-api.md` §1). */
+/** The module's admin API (`specs/202-product-visibility-rules/contracts/admin-api.md` §1). */
 export const productVisibilityClient = {
   async overview(): Promise<ProductVisibilityOverviewResponse> {
     return (await apiClient.get<{ data: ProductVisibilityOverviewResponse }>(`${BASE}/overview`)).data;

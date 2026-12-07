@@ -13,7 +13,7 @@ import {
 } from './website-rule-fixtures.js';
 
 /**
- * `product_visibility_rules` off-state — kernel governance (spec 193 T069; FR-073, R-15, TM-10).
+ * `product_visibility_rules` off-state — kernel governance (spec 202 T069; FR-073, R-15, TM-10).
  * While the module is off, on either axis, its governor governs nothing although its attachment
  * rows are kept: no membership write is refused or skipped, an automatic create on a governed
  * default lands there as before, and a channel delete rebinds product orphans onto a default with
@@ -25,7 +25,7 @@ import {
  */
 const COOKIE = { cookie: 'b2b_session=stub-admin-session' };
 
-describe('product_visibility_rules off-state — governance (spec 193, T069)', () => {
+describe('product_visibility_rules off-state — governance (spec 202, T069)', () => {
   let h: BackendServerHandle;
   let governed: string;
   let defaultId: string;

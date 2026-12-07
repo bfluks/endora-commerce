@@ -4,7 +4,7 @@ import type { SearchIndexSync } from './search-index-sync.js';
 
 /**
  * How long the admin "Reindex products" button waits for the index-sync drain to finish its pass
- * before answering that the index is busy (spec 193, review checkpoint 4, W3).
+ * before answering that the index is busy (spec 202, review checkpoint 4, W3).
  */
 export const SEARCH_REINDEX_ADMIN_WAIT_MS = 30_000;
 
@@ -24,7 +24,7 @@ export interface SearchReindexWorkerDeps {
   emFactory: () => EntityManager;
   indexer: SearchIndexer;
   /**
-   * Spec 193 (review checkpoint 4, W3) — the reindex runs under the index-sync drain's lease, so
+   * Spec 202 (review checkpoint 4, W3) — the reindex runs under the index-sync drain's lease, so
    * no drain pass writes beside it and what changes meanwhile drains after it.
    */
   exclusive: SearchIndexSync['exclusive'];

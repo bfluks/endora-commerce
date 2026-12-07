@@ -171,12 +171,12 @@ export interface PriceListsCradle {
   readonly priceListsTableMaintenance: TableMaintenanceProducer;
   readonly pricingService: PricingServiceContract;
   readonly priceListService: ReturnType<typeof priceListsModule>['handle']['priceListService'];
-  /** Spec 193 (R-6) — `price_lists.catalogue_prices_changed` is announced on it. */
+  /** Spec 202 (R-6) — `price_lists.catalogue_prices_changed` is announced on it. */
   readonly eventBus: EventBus;
 }
 
 export function registerModule(ctx: ModuleContext): void {
-  // Spec 193 (T044) — resolved per call, never captured: its owner is deactivatable.
+  // Spec 202 (T044) — resolved per call, never captured: its owner is deactivatable.
   const productVisibilityPort = lazyPort<AdminProductVisibilityPort>(ctx, 'adminProductVisibilityPort');
   ctx.di.register({
     // Contribution point, defaulted to the module's own constant (T143a). A
@@ -218,7 +218,7 @@ export function registerModule(ctx: ModuleContext): void {
               await priceListsSurfaceProducer.enqueue();
             },
             requestTableMaintenance: () => priceListsTableMaintenance.request(),
-            // Spec 193 (R-6, TM-7 (5)) — once per bump, by the writer, after commit: move
+            // Spec 202 (R-6, TM-7 (5)) — once per bump, by the writer, after commit: move
             // the change watermark, then announce what moved, names only. A bump that moved
             // nothing a price is read from is not announced.
             announceCataloguePricesChanged: async (change) => {
@@ -241,7 +241,7 @@ export function registerModule(ctx: ModuleContext): void {
               ctx.cradle<PriceListsCradle>().requireAdmin(permission)(req, reply),
             resolveAdminAuditContext: (req: FastifyRequest) =>
               ctx.cradle<PriceListsCradle>().priceListsAdminAuditContext(req),
-            // Spec 193 (T044) — `product_visibility_rules` is `degrades-without`: presence is
+            // Spec 202 (T044) — `product_visibility_rules` is `degrades-without`: presence is
             // decided here, in front of the port; absent, the grid reads with the system scope.
             productVisibility: createPriceBookProductVisibility({
               isPresent: () => effectiveState.isPresent('product_visibility_rules'),
@@ -377,8 +377,8 @@ export function registerModule(ctx: ModuleContext): void {
   );
 
   /**
-   * Container name: `catalogueReferencePricePort`. Owner: `price_lists`. Spec 193
-   * (`specs/193-product-visibility-rules/` contracts/ports.md §3, research R-4) — the
+   * Container name: `catalogueReferencePricePort`. Owner: `price_lists`. Spec 202
+   * (`specs/202-product-visibility-rules/` contracts/ports.md §3, research R-4) — the
    * catalogue price of a product in one currency over the fixed profile `[base book,
    * designated book]`, a designation's in-force state, the books a currency may designate
    * and the change watermark. A capability read port beside `pricingService`: it reads the

@@ -296,7 +296,7 @@ export interface ImpersonationPort {
   start(input: ImpersonationStartInput): Promise<ImpersonationStartResult>;
   end(input: ImpersonationEndInput): Promise<ImpersonationEndResult>;
   /**
-   * Spec 193 block 9a-3 (FR-099, FR-100, P2; research R-25 decisions 3, 4) — whether this
+   * Spec 202 block 9a-3 (FR-099, FR-100, P2; research R-25 decisions 3, 4) — whether this
    * administrator may start an impersonation at all, asked before any target is looked up.
    *
    * Resolves for an unrestricted administrator, and while `product_visibility_rules` is absent,

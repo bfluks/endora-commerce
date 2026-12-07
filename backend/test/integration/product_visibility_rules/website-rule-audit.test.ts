@@ -4,12 +4,12 @@ import { call } from './fixtures.js';
 import { clearWebsiteRules, createChannel, createProduct, websiteRules } from './website-rule-fixtures.js';
 
 /**
- * Spec 193 FR-070 QA addition — "every create, change and delete of ... a product rule and a rule's
+ * Spec 202 FR-070 QA addition — "every create, change and delete of ... a product rule and a rule's
  * attachment to a channel MUST be audited with actor, before and after". `configuration-audit.test.ts`
  * holds categories, role mappings and designations; no test held the website-rule half (the six
  * `product_visibility.product_rule.*` / `product_visibility.website_rule.*` Commands).
  */
-describe('website rule audit (spec 193, FR-070)', () => {
+describe('website rule audit (spec 202, FR-070)', () => {
   let h: BackendServerHandle;
   const BLUE = { match: 'all', conditions: [{ kind: 'attribute_choice', attributeKey: 'color', optionKeys: ['blue'] }] };
   const RED = { match: 'all', conditions: [{ kind: 'attribute_choice', attributeKey: 'color', optionKeys: ['red'] }] };

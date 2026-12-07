@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Spec 193 T043 — `CatalogAdminNamePageQuery.scope` is optional on the published port (absent =
+ * Spec 202 T043 — `CatalogAdminNamePageQuery.scope` is optional on the published port (absent =
  * the system scope, so the change is compatible), which makes it every caller's job to never leave
  * it out: every `pageProductsByAdminName({ … })` call **anywhere in `packages/`** names `scope`
  * explicitly (checkpoint 1: the guard covers all callers, not only this module's). A call whose
@@ -25,7 +25,7 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-describe('every caller in packages/ passes the admin product scope to pageProductsByAdminName (spec 193 T043)', () => {
+describe('every caller in packages/ passes the admin product scope to pageProductsByAdminName (spec 202 T043)', () => {
   it('every call names `scope`', () => {
     const findings: string[] = [];
     let calls = 0;

@@ -10,7 +10,7 @@ import { adminSession, modulePresence, withSession } from '../../helpers/render-
 import { organizationSalesChannelsAnswer } from '../../helpers/organization-sales-channels';
 
 /**
- * `specs/193-product-visibility-rules/` T086 (FR-040, FR-043, Q3, US3-3, OQ-12) — the
+ * `specs/202-product-visibility-rules/` T086 (FR-040, FR-043, Q3, US3-3, OQ-12) — the
  * "no fixed price" marker on **Create quote request**.
  *
  * A restricted administrator's catalogue answers `noFixedPrice: true` on a product they see

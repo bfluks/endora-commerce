@@ -529,7 +529,7 @@ describe('ProductPicker — preselected value under StrictMode', () => {
 });
 
 /**
- * `specs/193-product-visibility-rules/` T086 (FR-043, US3-3, OQ-12) — the "no fixed price"
+ * `specs/202-product-visibility-rules/` T086 (FR-043, US3-3, OQ-12) — the "no fixed price"
  * marker. The admin list answers `noFixedPrice: true` only to a restricted administrator; the
  * picker shows it only when its host asks (`showNoFixedPriceMarker`, the quote screens), so a
  * screen that must not show it (order create, RQ-2) renders exactly as before. The texts are the
@@ -608,7 +608,7 @@ describe('ProductPicker — the "no fixed price" marker', () => {
 });
 
 /**
- * `specs/193-product-visibility-rules/` T087a — a host that marks the line a picker belongs to
+ * `specs/202-product-visibility-rules/` T087a — a host that marks the line a picker belongs to
  * (a refused quote line) ties the mark to the picker's field: `invalid` is `aria-invalid`,
  * `ariaDescribedBy` names the mark, and the gate's own hint is kept beside it.
  */

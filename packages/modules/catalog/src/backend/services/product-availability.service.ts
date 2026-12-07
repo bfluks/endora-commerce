@@ -212,7 +212,7 @@ const SCOPED_PRODUCT_FIELDS = [
 ] as const;
 
 /**
- * Spec 193 FR-090, FR-091 (`ProductAvailabilityScope.admitRuleExcluded`, contracts/ports.md §6) —
+ * Spec 202 FR-090, FR-091 (`ProductAvailabilityScope.admitRuleExcluded`, contracts/ports.md §6) —
  * the ids among `productIds` that are absent from `channelId` **only** because its website rule
  * leaves them out: `product_visibility_rules`' `productRuleGovernancePort.excludedOnlyByRule`. The
  * wiring (`index.ts`) probes the module's presence in front of the port: absent ⇒ none, which is
@@ -252,7 +252,7 @@ export class ProductAvailabilityService implements CatalogProductAvailabilityPor
     };
     const available = await this.#idsMeeting(ids, availabilityCondition(sqlScope, this.membership));
     if (scope.admitRuleExcluded !== true || this.ruleExcluded === undefined) return available;
-    // Spec 193 FR-090, FR-091 — a sales-team path: the ids today's answer dropped are asked once
+    // Spec 202 FR-090, FR-091 — a sales-team path: the ids today's answer dropped are asked once
     // whether only the website rule left them out, and those are re-judged as if they were on the
     // channel (`ruleExcludedAvailabilityCondition`). Every other id keeps today's answer.
     const dropped = ids.filter((id) => !available.has(id));

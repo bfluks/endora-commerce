@@ -13,14 +13,14 @@ import {
 } from './fixtures.js';
 
 /**
- * Spec 193 Phase 3 (T017) — the configuration backend (US2; FR-010 – FR-014, FR-020 – FR-026,
+ * Spec 202 Phase 3 (T017) — the configuration backend (US2; FR-010 – FR-014, FR-020 – FR-026,
  * FR-060, FR-086; RQ-1 A, I-2, OQ-G 1): categories, role mappings and catalogue-price
  * designations through `/api/v1/admin/product-visibility`, as the platform administrator.
  * TM-4 c (a write refused to a caller who is not unrestricted) is unreachable end to end —
  * every holder of `product_visibility:manage` is unrestricted (FR-026) — and is held by the
  * routes' unit test with a stubbed scope.
  */
-describe('product visibility configuration (spec 193, US2)', () => {
+describe('product visibility configuration (spec 202, US2)', () => {
   let h: BackendServerHandle;
   let f: PricingFixture;
   const PLN = [{ currencyCode: 'PLN', threshold: 'gt_zero' }];

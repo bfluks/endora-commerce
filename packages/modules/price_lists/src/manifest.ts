@@ -112,7 +112,7 @@ export const manifest = defineModuleManifest({
         'the price book grid is not narrowed by role: every administrator sees every product and ' +
         'variant line, exactly as before the feature',
       reason:
-        'Spec 193 (T044). The grid\'s product page is cut by `catalog` with the caller\'s scope and ' +
+        'Spec 202 (T044). The grid\'s product page is cut by `catalog` with the caller\'s scope and ' +
         'its variant lines are filtered through this port. `product_visibility_rules` depends on ' +
         'this module (its catalogue price), so a `dependencies` edge back would close a cycle, and ' +
         'it is deactivatable and off by default: presence is probed in front of the port ' +

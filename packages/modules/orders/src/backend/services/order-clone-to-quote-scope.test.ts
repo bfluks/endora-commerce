@@ -43,7 +43,7 @@ describe('163 — order clone to a quote request', () => {
     expect(createForCustomer.mock.calls[0]?.[2]).toEqual({ language: 'pl', languageTag: 'de-DE', salesChannelId: B2C });
   });
 
-  // Spec 193 T093c (FR-091) — and admits a product the website rule alone leaves out, explicitly.
+  // Spec 202 T093c (FR-091) — and admits a product the website rule alone leaves out, explicitly.
   it('keeps the operator’s clone at minimums warn, with no tag', async () => {
     const assertLinesInCategory = vi.fn(async () => {});
     const { service, createForCustomer } = rig({ assertLinesInCategory });
@@ -53,7 +53,7 @@ describe('163 — order clone to a quote request', () => {
   });
 });
 
-describe('spec 193 (review 3a) — who the clone’s lines are checked for is always said', () => {
+describe('spec 202 (review 3a) — who the clone’s lines are checked for is always said', () => {
   it('the buyer’s clone asks nothing', async () => {
     const assertLinesInCategory = vi.fn(async () => {});
     const { service } = rig({ assertLinesInCategory });

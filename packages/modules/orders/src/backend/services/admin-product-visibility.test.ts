@@ -3,7 +3,7 @@ import type { AdminProductVisibilityPort, AdminProductVisibilityScope } from '@e
 import { assertOrderLinesInCategory, createOrderLineVisibility, orderLineRefs } from './admin-product-visibility.js';
 
 /**
- * Spec 193 T081 (research R-23 decision 3) — the `orders` shell over `adminProductVisibilityPort`:
+ * Spec 202 T081 (research R-23 decision 3) — the `orders` shell over `adminProductVisibilityPort`:
  * the owner's absence and the system scope never reach the port, a restricted scope is refused by
  * the port's one raise site, and a service composed without the shell refuses an administrator.
  */
@@ -22,7 +22,7 @@ const untouchable = (): AdminProductVisibilityPort => {
   throw new Error('the port was resolved');
 };
 
-describe('orders — the admin product visibility shell (spec 193 T081)', () => {
+describe('orders — the admin product visibility shell (spec 202 T081)', () => {
   it('module absent: never resolves the port', async () => {
     const shell = createOrderLineVisibility({ isPresent: () => false, port: untouchable });
     await expect(shell.assertLinesInCategory(ADMIN, orderLineRefs([{ productId: P }]))).resolves.toBeUndefined();

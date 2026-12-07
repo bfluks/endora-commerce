@@ -15,7 +15,7 @@ import {
 } from './website-rule-fixtures.js';
 
 /**
- * Spec 193 T059 [real DB] — the website rule's steady state (R-11; US4-2, US4-6, US4-11,
+ * Spec 202 T059 [real DB] — the website rule's steady state (R-11; US4-2, US4-6, US4-11,
  * SC-005, Q2 A, LOW 12): products marked by catalogue events and by flag refreshes that changed
  * their row are re-evaluated on every governed channel; a designation rebuild moves nothing (the
  * rule reads the served generation until the swap, and the swap marks only products whose flags
@@ -23,7 +23,7 @@ import {
  *
  * The shared harness runs no worker: each case runs the job the worker would.
  */
-describe('website rule steady state (spec 193, T059)', () => {
+describe('website rule steady state (spec 202, T059)', () => {
   let h: BackendServerHandle;
   const sql = <T = Record<string, unknown>>(s: string, params: unknown[] = []) => h.orm.em.fork().getConnection().execute<T[]>(s, params);
 

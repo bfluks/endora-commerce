@@ -136,7 +136,7 @@ describe('OrderCreationAdminService.create — an archived product (issue #829)'
     expect(writes.addItems).toHaveBeenCalledOnce();
   });
 
-  it('spec 193 (FR-088) — a line outside the administrator\'s category is refused before the archived check reads the catalogue', async () => {
+  it('spec 202 (FR-088) — a line outside the administrator\'s category is refused before the archived check reads the catalogue', async () => {
     const hidden = new HttpError(422, 'PRODUCT_NOT_IN_VISIBILITY_CATEGORY' as never, 'refused', [{ path: 'items.1' }]);
     const assertLinesInCategory = vi.fn(async () => {
       throw hidden;

@@ -118,7 +118,7 @@ describe('OrderCreationAdminService — inline-address cleanup', () => {
       undefined,
       undefined,
       undefined,
-      // Spec 193 — the operator may order every line.
+      // Spec 202 — the operator may order every line.
       { assertLinesInCategory: async () => undefined },
     );
 

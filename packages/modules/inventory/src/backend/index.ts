@@ -122,7 +122,7 @@ export interface InventoryCradle {
       kind: 'paymentMethodIds' | 'deliveryMethodIds' | 'warehouseIds',
     ): Promise<string[] | null>;
   };
-  /** Spec 193 (T052) — the acting administrator of an admin request. */
+  /** Spec 202 (T052) — the acting administrator of an admin request. */
   readonly adminContextResolver: (request: FastifyRequest) => { adminUserId: string };
   readonly inventory: ReturnType<typeof inventoryModule>;
   /**
@@ -158,7 +158,7 @@ export interface InventoryCradle {
 }
 
 export function registerModule(ctx: ModuleContext): void {
-  // Spec 193 (T052) — `product_visibility_rules` is `degrades-without`: presence is decided here,
+  // Spec 202 (T052) — `product_visibility_rules` is `degrades-without`: presence is decided here,
   // in front of the port; absent, the stock lists and the set-stock tool read with the system scope.
   const productVisibilityPort = lazyPort<AdminProductVisibilityPort>(ctx, 'adminProductVisibilityPort');
   const productVisibility = createInventoryProductVisibility({

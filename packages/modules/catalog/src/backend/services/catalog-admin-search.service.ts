@@ -31,12 +31,12 @@ export class CatalogAdminSearchService {
   constructor(
     private readonly emFactory: () => EntityManager,
     private readonly attributeRead: Pick<CatalogAttributeReadPort, 'listByFlag'>,
-    /** Spec 193 — `product_visibility_rules`' predicates; without it a narrowed scope refuses. */
+    /** Spec 202 — `product_visibility_rules`' predicates; without it a narrowed scope refuses. */
     private readonly visibility?: CatalogAdminProductVisibility,
   ) {}
 
   /**
-   * Spec 193 (FR-034) — a narrowed `scope` puts the visibility predicate inside the statement, so
+   * Spec 202 (FR-034) — a narrowed `scope` puts the visibility predicate inside the statement, so
    * the `limit + 1` probe behind `hasMore` counts visible rows only.
    */
   async searchProducts(

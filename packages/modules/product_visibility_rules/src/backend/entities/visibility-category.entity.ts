@@ -4,7 +4,7 @@ import { randomUUID } from 'crypto';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
 
 /**
- * A visibility category (`specs/193-product-visibility-rules/` data-model §1, FR-010). A
+ * A visibility category (`specs/202-product-visibility-rules/` data-model §1, FR-010). A
  * product qualifies when any of its conditions is met (FR-011).
  *
  * Platform-global: instance configuration, not tenant data (Principle XI, FR-075).

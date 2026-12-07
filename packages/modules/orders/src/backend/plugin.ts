@@ -105,7 +105,7 @@ export interface OrdersModuleOptions {
   /** Feature 055 — validates + persists Order custom-field values on the admin edit path. */
   customFieldValues?: CustomFieldValuePort;
   /**
-   * Spec 193 (T081, research R-23 decision 3) — the admin create, preview, reorder and
+   * Spec 202 (T081, research R-23 decision 3) — the admin create, preview, reorder and
    * clone-to-quote line check against the administrator's visibility category. Required: the
    * module's presence is decided inside it (`degrades-without`), never by leaving it out.
    */

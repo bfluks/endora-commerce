@@ -146,13 +146,13 @@ describe('163 — a buyer’s quote line is asked about at the request’s scope
 });
 
 /**
- * `specs/193-product-visibility-rules/` T093c (FR-091; contracts/ports.md §6) — the operator's
+ * `specs/202-product-visibility-rules/` T093c (FR-091; contracts/ports.md §6) — the operator's
  * clone of an order to a quote request admits a product the website rule alone leaves out of the
  * channel. That is the explicit option `CreateForCustomerOptions.admitRuleExcluded`, reaching only
  * the create path's availability read; it is **never** derived from `minimums: 'warn'`, which the
  * admin quick-order build also passes and which must keep today's answer.
  */
-describe('193 — admitRuleExcluded on createForCustomer is explicit', () => {
+describe('202 — admitRuleExcluded on createForCustomer is explicit', () => {
   const asked = (filterAvailable: ReturnType<typeof vi.fn>) => filterAvailable.mock.calls[0]?.[1] as Record<string, unknown>;
 
   it("minimums 'warn' alone does not admit a rule-excluded product", async () => {

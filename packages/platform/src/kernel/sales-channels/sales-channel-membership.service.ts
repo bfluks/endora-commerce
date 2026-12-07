@@ -62,7 +62,7 @@ import type {
  * no-ops (adding an existing membership / removing a missing one) are
  * NOT audited because they did not change state.
  *
- * **Governed channels** (`specs/193-product-visibility-rules/` research R-10): a module may
+ * **Governed channels** (`specs/202-product-visibility-rules/` research R-10): a module may
  * contribute a membership governor (`./membership-governors.ts`). Before a (channel, entity) pair
  * changes, the governor of that channel is asked on the mutation's own manager. A governed pair is
  * skipped by default and listed in `skippedGovernedChannelIds`, refused with
@@ -446,7 +446,7 @@ export class SalesChannelMembershipService {
 
   /**
    * {@link addToChannel} for many entities of one type on one channel, set-based
-   * (`specs/193-product-visibility-rules/` R-11: a rule attach admits tens of thousands).
+   * (`specs/202-product-visibility-rules/` R-11: a rule attach admits tens of thousands).
    *
    * Per entity the outcome is the single call's: the channel's governor is asked once (the
    * decision is the channel's, the same for every entity), a skip writes nothing and names the
@@ -596,7 +596,7 @@ export class SalesChannelMembershipService {
   }
 
   /**
-   * The transaction of a batch mutation (spec 193 R-11). `work` writes the bridge rows and the
+   * The transaction of a batch mutation (spec 202 R-11). `work` writes the bridge rows and the
    * audit rows on the manager it is given, with options that enlist on it; the access-cache drop
    * and the event of every changed entity follow here, in order, once `work` has resolved.
    *

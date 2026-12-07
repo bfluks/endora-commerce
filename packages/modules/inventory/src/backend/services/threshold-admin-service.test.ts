@@ -89,10 +89,10 @@ describe('ThresholdAdminService.patch (#1973)', () => {
 });
 
 /**
- * Spec 193 (FR-083) — the per-product thresholds a restricted administrator reads are those of the
+ * Spec 202 (FR-083) — the per-product thresholds a restricted administrator reads are those of the
  * products they may see; the global and per-category ones are no product's.
  */
-describe('ThresholdAdminService.read — per-product thresholds of visible products only (spec 193)', () => {
+describe('ThresholdAdminService.read — per-product thresholds of visible products only (spec 202)', () => {
   const SHOWN = '00000000-0000-4000-8000-000000193401';
   const HIDDEN = '00000000-0000-4000-8000-000000193402';
 

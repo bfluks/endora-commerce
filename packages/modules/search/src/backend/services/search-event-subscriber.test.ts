@@ -5,7 +5,7 @@ import { SearchIndexBusy } from './search-index-sync.js';
 import { SearchIndexTaskFailed, type SearchIndexer } from './search-indexer.js';
 
 /**
- * The per-product handlers **mark** (spec 193, research R-22 item 1; owner decision Q-S2: every
+ * The per-product handlers **mark** (spec 202, research R-22 item 1; owner decision Q-S2: every
  * per-product index update is queued, one writer to the index).
  *
  * A product create, edit, archive and delete, a product membership change (issue #240: the
@@ -142,7 +142,7 @@ describe('SearchEventSubscriber — every per-product handler marks', () => {
   });
 });
 
-describe('SearchEventSubscriber — attribute.updated.v1 (spec 193, review checkpoint 4, W3)', () => {
+describe('SearchEventSubscriber — attribute.updated.v1 (spec 202, review checkpoint 4, W3)', () => {
   it('rewrites the index settings under the index-sync lease, waiting up to 2 minutes', async () => {
     const refreshAttributeSettings = vi.fn(async () => ['a']);
     const leases: Array<{ reason: string; waitMs: number | undefined }> = [];

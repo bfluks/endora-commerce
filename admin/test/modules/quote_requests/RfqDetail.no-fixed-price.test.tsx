@@ -9,7 +9,7 @@ import { renderWithI18n } from '../../helpers/render-with-i18n';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
 
 /**
- * `specs/193-product-visibility-rules/` T086 (FR-043, Q3, US3-3, OQ-12) — the "no fixed price"
+ * `specs/202-product-visibility-rules/` T086 (FR-043, Q3, US3-3, OQ-12) — the "no fixed price"
  * marker on the quote detail screen.
  *
  * The admin quote line carries `noFixedPrice: true` for a restricted administrator whatever its

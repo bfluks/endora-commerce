@@ -10,7 +10,7 @@ export function resolveAdminUserId(req: FastifyRequest): string | null {
 }
 
 /**
- * Spec 193 (security review 3a, WARN 3) — the administrator an admin order route acts as, for the
+ * Spec 202 (security review 3a, WARN 3) — the administrator an admin order route acts as, for the
  * line check of its create, preview, reorder and clone-to-quote. `requireAdmin` admits no request
  * without one; should one arrive anyway, the route fails (500) rather than letting the missing id
  * read as the system scope and the lines go unchecked.

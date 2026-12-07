@@ -3,7 +3,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import { ProductAvailabilityService, type RuleExcludedSource } from './product-availability.service.js';
 
 /**
- * Spec 193 T091a (FR-090, FR-091; contracts/ports.md §6) — `filterAvailable`'s second pass, without
+ * Spec 202 T091a (FR-090, FR-091; contracts/ports.md §6) — `filterAvailable`'s second pass, without
  * a database: the governance source is asked only with the flag, only about the ids today's answer
  * dropped, and only those it names are re-judged by the rule-excluded condition. What the two
  * conditions mean against Postgres is `availability-admit-rule-excluded.contract.test.ts` [PG].
@@ -33,7 +33,7 @@ function rig(ruleExcluded?: RuleExcludedSource) {
   return { service, statements };
 }
 
-describe('filterAvailable — admitRuleExcluded (spec 193, T091a)', () => {
+describe('filterAvailable — admitRuleExcluded (spec 202, T091a)', () => {
   it('without the flag the source is never asked and the answer is today’s', async () => {
     const source = vi.fn<RuleExcludedSource>(async (_c, ids) => new Set(ids));
     const { service, statements } = rig(source);

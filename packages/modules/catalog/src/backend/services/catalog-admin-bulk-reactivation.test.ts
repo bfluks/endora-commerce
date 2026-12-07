@@ -5,7 +5,7 @@ import { Product } from '../entities/product.entity.js';
 import { CatalogAdminService, type CatalogEventBus } from './catalog-admin.service.js';
 
 /**
- * Spec 193 (FR-059, owner 2026-11-30) — `product.bulk_update.item` is not hookable
+ * Spec 202 (FR-059, owner 2026-11-30) — `product.bulk_update.item` is not hookable
  * (`specs/193-admin-form-extensions/` D-300.8, FR-113), so the website rule cannot act when a bulk
  * edit switches a product on. The bulk edit passes `beforeReactivation` in its gate instead, and
  * `updateProductForBulkEdit` asks it on the Command's em, inside the write, exactly when the write
@@ -56,7 +56,7 @@ function rig(stored: { status: 'active' | 'inactive'; archivedAt?: Date | null }
   return { service, product, em, asked, gate, actions };
 }
 
-describe('CatalogAdminService.updateProductForBulkEdit — beforeReactivation (spec 193 FR-059)', () => {
+describe('CatalogAdminService.updateProductForBulkEdit — beforeReactivation (spec 202 FR-059)', () => {
   it('asks on the Command em when the write switches an inactive product on', async () => {
     const { service, em, asked, gate } = rig({ status: 'inactive' });
     await service.updateProductForBulkEdit(ID, { status: 'active' }, gate);
@@ -97,7 +97,7 @@ describe('CatalogAdminService.updateProductForBulkEdit — beforeReactivation (s
  * asks `beforeReactivation` on the Command's em when the restore switches the product on — archived,
  * global status active — before `archivedAt` is cleared.
  */
-describe('CatalogAdminService.restoreProductForBulkEdit — its own action, and beforeReactivation (spec 193 FR-059)', () => {
+describe('CatalogAdminService.restoreProductForBulkEdit — its own action, and beforeReactivation (spec 202 FR-059)', () => {
   it('runs product.bulk_update.restore and asks on the Command em when an active product is restored', async () => {
     const { service, em, asked, gate, actions, product } = rig({ status: 'active', archivedAt: new Date() });
     const { changed } = await service.restoreProductForBulkEdit(ID, gate);

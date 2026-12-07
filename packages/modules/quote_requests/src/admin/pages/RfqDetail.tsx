@@ -163,7 +163,7 @@ interface AdminRfqItem {
   /** Feature 159 — order within the line's section. */
   position?: number;
   /**
-   * `specs/193-product-visibility-rules/` (FR-043) — admin replies only, for an administrator
+   * `specs/202-product-visibility-rules/` (FR-043) — admin replies only, for an administrator
    * restricted to a visibility category: the line's product (or variant) is visible to them only
    * through a "≥ 0" condition met at price 0. The product fact, whatever the agreed price; the
    * screen shows the marker only while the line has no agreed price above 0 (Q3).
@@ -176,7 +176,7 @@ function sendsLine(l: { productId: string; quantity: string }): boolean {
   return l.productId.trim().length > 0 && Number(l.quantity) > 0;
 }
 
-/** `specs/193-product-visibility-rules/` Q3 — a marked line with no agreed price above 0. */
+/** `specs/202-product-visibility-rules/` Q3 — a marked line with no agreed price above 0. */
 function showsNoFixedPrice(marked: boolean, agreed: number | null): boolean {
   return marked && !(agreed !== null && agreed > 0);
 }
@@ -1527,7 +1527,7 @@ interface ModifyLineDraft {
    */
   currentPrice?: ReferenceAmount | null | undefined;
   /**
-   * `specs/193-product-visibility-rules/` (FR-043) — the marker of a product picked on this
+   * `specs/202-product-visibility-rules/` (FR-043) — the marker of a product picked on this
    * line (an added or switched line), as the picker's row carried it. A kept or split line reads
    * the stored line's instead.
    */
@@ -1579,7 +1579,7 @@ function ModifyCard({
   // not in the page-top alert the operator has scrolled away from.
   const [saveError, setSaveError] = useState<string | null>(null);
   /**
-   * `specs/193-product-visibility-rules/` (FR-041) — the lines the last save was refused for
+   * `specs/202-product-visibility-rules/` (FR-041) — the lines the last save was refused for
    * (`PRODUCT_NOT_IN_VISIBILITY_CATEGORY`), by key; the sentence is `saveError`'s. A line
    * switched to another product or removed is no longer marked, and while a marked one stays
    * the save is not offered again.
@@ -2084,7 +2084,7 @@ function ModifyCard({
             renderLine={(l, slots): ReactNode => {
               const i = lines.indexOf(l);
               const { orig, desired, reference, qtyNum, typedAgreed, lineTotal } = modifyLineView(l);
-              // `specs/193-product-visibility-rules/` — a kept or split line is marked as its
+              // `specs/202-product-visibility-rules/` — a kept or split line is marked as its
               // stored line is (same product only), a picked one as the picker's row was (FR-043);
               // shown while the field holds no price above 0 (Q3). Refused: words and an icon,
               // tied to the product field (FR-041).

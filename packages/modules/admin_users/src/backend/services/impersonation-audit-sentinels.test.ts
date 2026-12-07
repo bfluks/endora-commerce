@@ -76,7 +76,7 @@ function harness(options: { failAudit?: boolean } = {}) {
     { createSession } as unknown as AuthSessionPort,
     accounts,
     audit,
-    // Spec 193 — an unrestricted administrator: the audit state is what this file measures.
+    // Spec 202 — an unrestricted administrator: the audit state is what this file measures.
     { isRestricted: async () => false },
     { warn: () => undefined },
   );

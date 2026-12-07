@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { channelStatusWriteOutcome } from './website-rule.service.js';
 
 /**
- * Spec 193 FR-092, FR-093 (Q1 A), research R-11 — what one channel-status write on a governed
+ * Spec 202 FR-092, FR-093 (Q1 A), research R-11 — what one channel-status write on a governed
  * channel means: the first write after admission is exempt only while it starts from the
  * effective status admission recorded; otherwise a move to active is a reactivation.
  */

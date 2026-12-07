@@ -809,7 +809,7 @@ export function OrderCreatePage(): ReactNode {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   /**
-   * `specs/193-product-visibility-rules/` (FR-037, FR-039) — the lines the preview or the create
+   * `specs/202-product-visibility-rules/` (FR-037, FR-039) — the lines the preview or the create
    * was refused for (`PRODUCT_NOT_IN_VISIBILITY_CATEGORY`), by key, with the server's sentence.
    * One state, so the sentence is said once: beside the summary for a preview, in the actions'
    * bar for a create. The next preview answer replaces it.
@@ -1405,7 +1405,7 @@ export function OrderCreatePage(): ReactNode {
                   const quantity = parsePositiveInt(row.quantityInput);
                   const line = previewLineOf(row, quantity);
                   const rowId = `${itemsId}-${row.key}`;
-                  // `specs/193-product-visibility-rules/` (FR-037, FR-039) — in words with an icon,
+                  // `specs/202-product-visibility-rules/` (FR-037, FR-039) — in words with an icon,
                   // never by colour alone, and tied to the quantity field.
                   const refused = visibilityRefusal?.keys.has(row.key) === true;
                   const reason =

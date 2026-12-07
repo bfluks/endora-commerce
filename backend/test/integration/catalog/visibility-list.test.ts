@@ -10,7 +10,7 @@ import {
 import { ADMIN, flagsOf, roleWith, settleFlags, type TestRole } from '../product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 T037 — the catalog admin list reads for a restricted administrator (US1-4, US1-6,
+ * Spec 202 T037 — the catalog admin list reads for a restricted administrator (US1-4, US1-6,
  * US1-11, US1-12; FR-030 – FR-034, FR-036; SC-002, SC-003; threat model TM-6, TM-14).
  *
  * Thirty products share a stamp; twelve carry a PLN base price and so meet the restricted role's
@@ -21,7 +21,7 @@ import { ADMIN, flagsOf, roleWith, settleFlags, type TestRole } from '../product
  */
 const LIST = '/api/v1/admin/catalog/products';
 
-describe('catalog admin lists — narrowed by the visibility category (spec 193, T037)', () => {
+describe('catalog admin lists — narrowed by the visibility category (spec 202, T037)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let unrestricted: TestRole;

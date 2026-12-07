@@ -373,7 +373,7 @@ export class BookPricing {
     // K3.2 — a currency the channel does not offer prices nothing (the lines
     // still carry the viewer's display mode). A channel that does not exist
     // offers nothing either.
-    // Spec 193 — a catalogue reference profile is the currency's base book plus the
+    // Spec 202 — a catalogue reference profile is the currency's base book plus the
     // designated book, chosen by the caller: no channel's offer decides it (the base
     // book is channel-independent; a designation is validated where it is saved).
     const offered = mode.kind === 'reference' ? true : await channelOffers(em, viewer.salesChannelId, currencyCode);
@@ -656,7 +656,7 @@ export class BookPricing {
   }
 
   /**
-   * Spec 193 (`specs/193-product-visibility-rules/` research R-4) — the catalogue price
+   * Spec 202 (`specs/202-product-visibility-rules/` research R-4) — the catalogue price
    * of each product in one currency: this engine's resolver over a **fixed profile**
    * whose books are the currency's base book and, when one is designated, the
    * designated book for everyone — so the catalogue tier can only be that book and the
@@ -817,7 +817,7 @@ export class BookPricing {
   }
 
   /**
-   * Spec 193 (`specs/193-product-visibility-rules/` contracts/ports.md §3, RQ-1 A) — whether
+   * Spec 202 (`specs/202-product-visibility-rules/` contracts/ports.md §3, RQ-1 A) — whether
    * each designated book prices its currency's catalogue price now, and why not, in input
    * order. The checks of {@link namedBookPublishability} plus the regular-type check, ordered
    * so the reasons that refuse a designation (`not_found`, `currency_mismatch`, `not_regular`,

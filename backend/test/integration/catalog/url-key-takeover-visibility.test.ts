@@ -6,13 +6,13 @@ import { setupCatalogVisibilityFixture, type CatalogVisibilityFixture } from '..
 import { ADMIN, call, roleWith, type TestRole } from '../product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 (FR-082, owner ruling 2026-11-26) — a URL key held by a **hidden** product's redirect is,
+ * Spec 202 (FR-082, owner ruling 2026-11-26) — a URL key held by a **hidden** product's redirect is,
  * to a restricted administrator, simply taken: `409 URL_KEY_TAKEN` by key and channel, exactly as a
  * key a hidden product holds as its current key. No takeover is offered, and a `confirmTakeover`
  * naming the key is refused the same way (the hidden product's redirect stays). The unrestricted
  * administrator keeps the takeover.
  */
-describe('URL-key takeover from a hidden holder (spec 193, FR-082)', () => {
+describe('URL-key takeover from a hidden holder (spec 202, FR-082)', () => {
   const P = '/api/v1/admin/catalog/products';
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;

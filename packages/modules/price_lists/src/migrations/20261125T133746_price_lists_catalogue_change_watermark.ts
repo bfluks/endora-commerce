@@ -1,7 +1,7 @@
 import { Migration } from '@mikro-orm/migrations';
 
 /**
- * Spec 193 (`specs/193-product-visibility-rules/` T012, threat model TM-7 (5)) — the
+ * Spec 202 (`specs/202-product-visibility-rules/` T012, threat model TM-7 (5)) — the
  * catalogue change watermark: a sequence the writer moves once per pricing-generation bump,
  * after commit, beside the `price_lists.catalogue_prices_changed` announcement.
  * `catalogueReferencePricePort.changeWatermark()` reads it, so a consumer that missed an

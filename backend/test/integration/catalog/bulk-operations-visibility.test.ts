@@ -21,7 +21,7 @@ import {
 import { ADMIN, scopePort } from '../product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 T042 — bulk operations for a restricted administrator (FR-033; threat model TM-1,
+ * Spec 202 T042 — bulk operations for a restricted administrator (FR-033; threat model TM-1,
  * TM-3 (2)).
  *
  *  - A bulk update names a hidden product exactly as it names a missing one: neither is written
@@ -36,7 +36,7 @@ import { ADMIN, scopePort } from '../product_visibility_rules/fixtures.js';
 const BULK = '/api/v1/admin/catalog/products/bulk-update';
 const OPS = '/api/v1/admin/catalog/bulk-operations';
 
-describe('catalog bulk operations — narrowed by the visibility category (spec 193, T042)', () => {
+describe('catalog bulk operations — narrowed by the visibility category (spec 202, T042)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let opWithHidden: string;

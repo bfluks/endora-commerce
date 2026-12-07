@@ -44,7 +44,7 @@ export const manifest = defineModuleManifest({
       kind: 'degrades-without',
       whenAbsent: 'every administrator who may export or import products does so, as before the feature',
       reason:
-        'Spec 193 (FR-085). A products file is the whole catalogue, so an administrator whose product visibility is narrowed is refused it. The module is deactivatable and off by default: presence is probed in front of the port, and a call made while present is never caught.',
+        'Spec 202 (FR-085). A products file is the whole catalogue, so an administrator whose product visibility is narrowed is refused it. The module is deactivatable and off by default: presence is probed in front of the port, and a call made while present is never caught.',
     },
     {
       moduleId: 'catalog',

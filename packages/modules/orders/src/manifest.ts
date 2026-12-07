@@ -598,7 +598,7 @@ export const manifest = defineModuleManifest({
       kind: 'degrades-without',
       whenAbsent: 'order lines are not checked against a visibility category',
       reason:
-        'Spec 193 (T081, FR-037, FR-039; research R-23 decision 3). Admin create, preview, reorder ' +
+        'Spec 202 (T081, FR-037, FR-039; research R-23 decision 3). Admin create, preview, reorder ' +
         'and clone-to-quote ask the port whether the administrator may order each line, and the port ' +
         'raises the refusal. `product_visibility_rules` is deactivatable and off by default: presence ' +
         'is probed in front of the port (`index.ts`), absent reads as the system scope, and a call ' +

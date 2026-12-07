@@ -709,7 +709,7 @@ export function registerModule(ctx: ModuleContext): void {
               ctx,
               'salesChannelMembershipPort',
             ),
-            // Spec 193 (T081) — `product_visibility_rules` is `degrades-without`: presence is
+            // Spec 202 (T081) — `product_visibility_rules` is `degrades-without`: presence is
             // decided here, in front of the port; absent, no order line is checked.
             productVisibility: createOrderLineVisibility({
               isPresent: () => effectiveState.isPresent('product_visibility_rules'),

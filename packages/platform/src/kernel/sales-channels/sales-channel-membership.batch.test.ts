@@ -8,7 +8,7 @@ import { ChannelMembershipGovernorRegistry, type GovernorWriteToken } from './me
 import { SalesChannelMembershipService, type MembershipMutationOptions } from './sales-channel-membership.service.js';
 
 /**
- * Spec 193 R-11 — `addManyToChannel` / `removeManyFromChannel`: the set-based form of
+ * Spec 202 R-11 — `addManyToChannel` / `removeManyFromChannel`: the set-based form of
  * `addToChannel` / `removeFromChannel` that a rule attach uses. Per entity the outcome is the
  * single call's — the same bridge rows, the same audit row (with the token's `source`), the same
  * event, in the order given — so every case runs both forms on the same starting rows and compares
@@ -185,7 +185,7 @@ async function both(
   return { single, batch, result, changed, fallback };
 }
 
-describe('SalesChannelMembershipService batch writes (spec 193 R-11)', () => {
+describe('SalesChannelMembershipService batch writes (spec 202 R-11)', () => {
   it('addManyToChannel: the rows, audit rows and events of one addToChannel per entity', async () => {
     const { single, batch, result, changed } = await both({ p1: [A], p2: [B], p3: [] }, 'add', A, ['p1', 'p2', 'p3', 'p2', 'p4']);
     expect(result).toEqual({ changedIds: ['p2', 'p3', 'p4'] });

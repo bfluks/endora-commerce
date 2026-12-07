@@ -68,7 +68,7 @@ import type { ProductBrowserItem } from '../product-browser/types.js';
  * no session at all — which is why the gate is a separate component rather than a
  * conditional hook.
  *
- * **`specs/193-product-visibility-rules/` adds three more, all additive.** With
+ * **`specs/202-product-visibility-rules/` adds three more, all additive.** With
  * `showNoFixedPriceMarker` an option whose row the list answered with `noFixedPrice: true`
  * carries the kit's "no fixed price" marker under its SKU — only the quote screens ask for it
  * (FR-043, RQ-2: never order create), and without the prop the options render as before.

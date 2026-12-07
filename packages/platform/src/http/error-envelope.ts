@@ -23,7 +23,7 @@ export class HttpError extends Error {
    */
   readonly code: ErrorCode | ModuleErrorCode;
   // The legacy shape (an array of {path, issue}) is preserved for Zod-style
-  // validation failures; `issue` is optional since spec 193, whose line refusal
+  // validation failures; `issue` is optional since spec 202, whose line refusal
   // names only the path (TM-15). Feature 022 introduced bulk-operation errors that
   // need a free-form object (e.g. `{ maxBatchSize: 200, attribute: "brand" }`).
   // Both shapes are propagated verbatim into the response envelope.

@@ -3,7 +3,7 @@ import { QuoteRequest } from '../entities/quote-request.entity.js';
 import { quoteRequestsModule } from '../plugin.js';
 
 /**
- * `specs/193-product-visibility-rules/` (FR-043) — a write whose Command committed answers unmarked
+ * `specs/202-product-visibility-rules/` (FR-043) — a write whose Command committed answers unmarked
  * when the "no fixed price" read fails, so the log is the only trace of that failure. Composed by
  * `quoteRequestsModule` **without** a `log`, the service still writes it — to the console — with
  * the whole error object.

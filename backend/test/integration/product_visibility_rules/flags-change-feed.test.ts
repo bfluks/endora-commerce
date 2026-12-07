@@ -6,13 +6,13 @@ import { setupPricingFixture, type PricingFixture } from '../../helpers/pricing-
 import { clearConfiguration, clearFlags, flagsOf, settleFlags, waitForMark } from './fixtures.js';
 
 /**
- * Spec 193 Phase 4 (T029) — `price_lists.catalogue_prices_changed` drives the flags (research R-6;
+ * Spec 202 Phase 4 (T029) — `price_lists.catalogue_prices_changed` drives the flags (research R-6;
  * threat model TM-12, TM-7 (5)). A targeted price change marks its products and is reflected
  * after one pass (FR-062: ≤ 60 s); a catalogue-wide change asks for a whole rebuild; a book that is
  * neither the base book nor a designated one moves nothing; and an announcement that is malformed,
  * oversized or spoofed only ever asks for a rebuild — no flag value is taken from it.
  */
-describe('catalogue-price flags — the change feed (spec 193, T029)', () => {
+describe('catalogue-price flags — the change feed (spec 202, T029)', () => {
   let h: BackendServerHandle;
   let f: PricingFixture;
   const sql = <T>(s: string, p: unknown[] = []) => h.em().getConnection().execute<T[]>(s, p);

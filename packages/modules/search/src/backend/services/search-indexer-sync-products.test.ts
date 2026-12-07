@@ -11,7 +11,7 @@ import type {
 import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 
 /**
- * `syncProducts` — the batched index write behind the queued index updates (spec 193, research
+ * `syncProducts` — the batched index write behind the queued index updates (spec 202, research
  * R-22 item 5).
  *
  * One call reconciles every channel index against a batch of products, read in batches: one

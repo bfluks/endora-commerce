@@ -1798,7 +1798,7 @@ editor's Channel and Channel × language `status` (`product-scopes.service.ts`) 
 not hookable, because the bulk edit's queued path is reversible (D-300.8). It becomes a
 rule-check-only scoped writer in WP-P3, where `status` widens. The table now has a row of its own.
 
-**Amended (2026-12-02, with spec `193-product-visibility-rules`; supersedes the "not hookable"
+**Amended (2026-12-02, with spec `202-product-visibility-rules`; supersedes the "not hookable"
 decision above).** The bulk path was the only reason for "not hookable". On the merged tree the bulk
 edit's channel status runs as its own action, `product.bulk_update.scoped_status`
 (`catalog-bulk-update.service.ts` into `product-scopes.service.ts` `writeStatusForBulkEdit`),
@@ -1806,7 +1806,7 @@ registered as a scoped rule-check-only writer of `status` (`product-field-set.ts
 `catalog`'s `ruleCheckActions` (manifest). That is FR-113 and the seal's own fix hint ("run the write
 under an action of its own"), the same pattern as `product.bulk_update.item` against `product.update`.
 `product.scopes.update` (PATCH scopes) is now a hookable scoped writer of `status`, `audience` and
-`window`, because `193-product-visibility-rules` T049 attaches a `beforeCommit` reactivation hook to
+`window`, because `202-product-visibility-rules` T049 attaches a `beforeCommit` reactivation hook to
 it. Hook data is `ProductStatusHookData & ProductScopedValuesHookData`. Hookable writers are still
 rule-checked (`platform/kernel/forms` `types.ts`, `seal.ts`), so no field rule is bypassable through
 PATCH scopes, and the original intent (rules enforced on the bulk channel status inside the undoable

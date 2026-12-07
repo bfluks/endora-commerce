@@ -58,7 +58,7 @@ export interface ScopedValuesReadDeps {
   membership: Pick<SalesChannelMembershipPort, 'listChannelsForEntity'>;
   listAttributes: () => Promise<CatalogAttributeView[]>;
   /**
-   * Spec 193 T070 (FR-093) — the governed channels, presence-probed by the wiring; absent = none
+   * Spec 202 T070 (FR-093) — the governed channels, presence-probed by the wiring; absent = none
    * (a non-member channel is `SCOPE_INVALID`, as before).
    */
   governedChannels?: GovernedChannelsSource;
@@ -335,7 +335,7 @@ export class ScopedValuesReadService {
   /** The read body for an already-loaded state — the save answers with it, re-read at the same scope. */
   async project(state: ScopedProductState, scope: ScopeRef): Promise<ScopedValuesData> {
     const { product } = state;
-    // Spec 193 T070 (FR-093, R-11) — a governed channel the product is not on yet: its pending
+    // Spec 202 T070 (FR-093, R-11) — a governed channel the product is not on yet: its pending
     // values are read as if it were a member, for this projection only. `validScopes` and the SEO
     // block stay with the real memberships.
     const pending = scope.level === 'global' ? undefined : state.pendingChannels.find((channel) => channel.id === scope.channelId);

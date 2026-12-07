@@ -1,7 +1,7 @@
 import { Migration } from '@mikro-orm/migrations';
 
 /**
- * `specs/193-product-visibility-rules/` data-model §2, §3 — derived, worker-written tables.
+ * `specs/202-product-visibility-rules/` data-model §2, §3 — derived, worker-written tables.
  * Not audited: every row is recomputed from the pricing engine and the catalogue.
  *
  * - Catalogue-price flags (R-5): `product_catalogue_prices` / `variant_catalogue_prices`

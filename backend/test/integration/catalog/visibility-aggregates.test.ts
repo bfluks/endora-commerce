@@ -10,7 +10,7 @@ import { ADMIN, flagsOf, settleFlags } from '../product_visibility_rules/fixture
 import { withModuleOff } from '../../helpers/off-state.js';
 
 /**
- * Spec 193 T047 — FR-031, threat model TM-6: no catalog admin answer counts a product hidden from
+ * Spec 202 T047 — FR-031, threat model TM-6: no catalog admin answer counts a product hidden from
  * a restricted caller. An attribute set's `productCount` (list and detail), an attribute's usage
  * and its scope-change preview are counted over visible products only; the platform
  * administrator's counts are unchanged; so is an attachment type's `usageCount` (list and update
@@ -22,7 +22,7 @@ import { withModuleOff } from '../../helpers/off-state.js';
  */
 const C = '/api/v1/admin/catalog';
 
-describe('catalog admin aggregates — counted over visible products (spec 193, T047)', () => {
+describe('catalog admin aggregates — counted over visible products (spec 202, T047)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let setId: string;

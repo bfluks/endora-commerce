@@ -4,7 +4,7 @@ import type { Command, CommandContext } from '@endora-commerce/platform/commands
 import { readProductStatusFacts, withProductStatusHookData } from './product-status-hook-data.js';
 
 /**
- * Spec 193 T049 after merging `specs/193-admin-form-extensions/` — `product.update` and the two
+ * Spec 202 T049 after merging `specs/193-admin-form-extensions/` — `product.update` and the two
  * scoped writes are hooked by both specs, and an action has one `hookData`. The wrapper keeps the
  * Command's own data and adds `products` beside it.
  */

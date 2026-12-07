@@ -252,14 +252,14 @@ const PUBLISHED_KERNEL_SURFACE: Readonly<Record<string, readonly string[]>> = {
   'sales-channels/sales-channel-resolver.service.js': ['parseHostMap', 'ResolverError'],
   /** Row 52. */
   'sales-channels/no-system-default-channel.error.js': ['NoSystemDefaultChannel'],
-  /** Row 15 is **O**; these are `SalesChannelMembershipPort`'s own shapes (the batch one: spec 193 R-11). */
+  /** Row 15 is **O**; these are `SalesChannelMembershipPort`'s own shapes (the batch one: spec 202 R-11). */
   'sales-channels/sales-channel-membership.service.js': [
     'MembershipBatchResult',
     'MembershipMutationOptions',
     'MembershipMutationResult',
   ],
   /**
-   * Spec 193 (R-10, TM-10) — the governor contribution, types only: the registry class is the
+   * Spec 202 (R-10, TM-10) — the governor contribution, types only: the registry class is the
    * host's and the write token is opaque, so nothing published constructs one.
    */
   'sales-channels/membership-governors.js': [

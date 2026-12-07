@@ -21,7 +21,7 @@ the four-place unit-price ruling: §1.2's consumers paragraph; and on
 cursors): §1.3's paragraph on the walk; and on
 `fix/492-retire-ispublic` on 2026-10-28 for issue #492 (the sales channel's `isPublic` retired into
 the display-mode chain): §1.2's display-mode paragraphs; and on `feat/193-product-visibility-rules` (from
-`c3e8a8755`) on 2026-11-25 for spec 193's catalogue reference price: §1.2's consumers paragraph. The old model — the Application rule, the per-list
+`c3e8a8755`) on 2026-11-25 for spec 202's catalogue reference price: §1.2's consumers paragraph. The old model — the Application rule, the per-list
 product roster and brackets, the `Default` list, the product *default price* and the variant price
 override — is gone from the code and, after the conversion migration, from the database. How it
 worked is recorded in this file's history (`git log -- specs/pricing/current-model.md`); the
@@ -181,7 +181,7 @@ its window, bound to the channel, audience everyone; `namedListPublishability` s
 every one through the batched entry
 points; `backend/test/integration/price_lists/pricing-surfaces-agree.test.ts` holds them to the same
 amount, currency and source. **One consumer reads a catalogue reference price instead of a
-viewer's**: `product_visibility_rules` (`specs/193-product-visibility-rules/`) through
+viewer's**: `product_visibility_rules` (`specs/202-product-visibility-rules/`) through
 `catalogueReferencePricePort` (`PL/backend/services/catalogue-reference-price.ts` over
 `BookPricing.catalogueReference`): the resolver over the fixed profile `[base book, designated
 book]` — quantity 1, no buyer, now, no sale or other everyone book, uncached, no display mode —

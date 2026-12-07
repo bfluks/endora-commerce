@@ -226,7 +226,7 @@ function afterRun<T>(command: Command<T>, scopes: readonly ProductScopedValuesHo
     ...command,
     hookData: (result: T): ProductScopedValuesHookData => {
       const real = original(result) as ProductScopedValuesHookData;
-      // `products` is `specs/193-product-visibility-rules/` T049's status data, beside this ref's keys,
+      // `products` is `specs/202-product-visibility-rules/` T049's status data, beside this ref's keys,
       // on the writers that can write a status; the copy to channels copies no status, so has none.
       expect(real).toEqual({ productId: P1, scopes: [], ...(statusData ? { products: [] } : {}) });
       return { ...real, scopes };
@@ -256,7 +256,7 @@ describe('the writers catalog registers (T053, I-5, D-300.8)', () => {
       ['product.scoped_values.copy_to_channels', 'update', true, true],
       ['product.url_keys.update', 'update', true, true],
       // WP-P3 (T112): the per-channel scope write, a scoped update — hookable for
-      // `specs/193-product-visibility-rules/` T049; the bulk edit's channel status under its own
+      // `specs/202-product-visibility-rules/` T049; the bulk edit's channel status under its own
       // unhookable action is the rule-check-only one (FR-113).
       ['product.scopes.update', 'update', true, false],
       ['product.bulk_update.scoped_status', 'update', true, true],
@@ -558,7 +558,7 @@ describe('the writer WP-P3 registers (T112, D-300.35, D-300.36, R-27.2)', () => 
     ]);
   });
 
-  it('is the hookable product.scopes.update (spec 193 T049), not a rule-check-only writer', () => {
+  it('is the hookable product.scopes.update (spec 202 T049), not a rule-check-only writer', () => {
     expect(writer.on).toBe(CATALOG_HOOKABLE_ACTIONS.productScopesUpdate);
     expect(writer.ruleCheckOnly).toBeUndefined();
     expect((manifest.hookableActions ?? []).map((declaration) => declaration.action)).toContain('product.scopes.update');

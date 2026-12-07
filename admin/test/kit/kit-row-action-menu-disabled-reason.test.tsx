@@ -7,7 +7,7 @@ import { shippedCoreBundle } from '../helpers/core-bundle';
 import { expectNoAxeViolations } from '../helpers/axe';
 
 /**
- * `specs/193-product-visibility-rules/` FR-102 — a menu entry that is unavailable **and says
+ * `specs/202-product-visibility-rules/` FR-102 — a menu entry that is unavailable **and says
  * why**: `RowActionMenuItem`'s `disabledReason`.
  *
  * A Radix `disabled` item is skipped by the arrow keys and takes no pointer, so a reason attached

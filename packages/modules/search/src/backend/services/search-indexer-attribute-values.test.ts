@@ -20,7 +20,7 @@ import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kerne
  * `[]` on the Meilisearch backend while Postgres answered the product.
  *
  * The document is read off the one `addDocuments` call `upsertProduct` makes —
- * the client is replaced, nothing else of the indexer is. (Spec 193: `upsertProduct`
+ * the client is replaced, nothing else of the indexer is. (Spec 202: `upsertProduct`
  * is `syncProducts` of one id, so the fakes answer its batched reads.)
  */
 

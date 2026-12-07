@@ -6,7 +6,7 @@ import { ADMIN, BASE, call, clearConfiguration, forgetTestRoles, overview, roleW
 
 /**
  * `product_visibility_rules` off-state, configuration surface — Constitution XVII item 6,
- * `module-activation.md` (spec 193 T024; FR-073, FR-076, FR-077; threat model TM-4 d, TM-13).
+ * `module-activation.md` (spec 202 T024; FR-073, FR-076, FR-077; threat model TM-4 d, TM-13).
  *
  *  * **API rejection** — every configuration route answers `MODULE_DISABLED` while off, on both
  *    axes, including the deactivated-while-platform-available case (FR-077: nothing can be
@@ -24,7 +24,7 @@ import { ADMIN, BASE, call, clearConfiguration, forgetTestRoles, overview, roleW
  */
 const UNKNOWN = '00000000-0000-4000-8000-000000000193';
 
-describe('product_visibility_rules off-state — configuration (spec 193, T024)', () => {
+describe('product_visibility_rules off-state — configuration (spec 202, T024)', () => {
   let h: BackendServerHandle;
   let categoryId: string;
   let roleId: string;

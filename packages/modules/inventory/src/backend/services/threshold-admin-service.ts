@@ -70,7 +70,7 @@ export class ThresholdAdminService {
   ) {}
 
   /**
-   * Spec 193 (FR-083) — `perProduct` lists the products `visible` lets through only (a predicate
+   * Spec 202 (FR-083) — `perProduct` lists the products `visible` lets through only (a predicate
    * over `"t"."scope_id"`; `none` for a caller that narrows nothing, `deny` for none at all). The
    * global and per-category thresholds are no product's.
    */

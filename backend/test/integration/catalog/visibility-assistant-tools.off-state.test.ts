@@ -6,13 +6,13 @@ import { withModuleOff } from '../../helpers/off-state.js';
 import { setupCatalogVisibilityFixture, type CatalogVisibilityFixture } from '../../helpers/catalog-visibility-fixture.js';
 
 /**
- * Spec 193 FR-073 / FR-081 QA addition — the catalog assistant tools with `product_visibility_rules`
+ * Spec 202 FR-073 / FR-081 QA addition — the catalog assistant tools with `product_visibility_rules`
  * off. `visibility-assistant-tools.test.ts` has no off case (and `visibility-off-state.test.ts` probes
  * HTTP routes only), so nothing held "the module off => the assistant tools answer as never installed".
  * A restricted administrator's search finds the product the module would hide, and its preview is
  * not refused as a missing product; on again, both narrow.
  */
-describe('catalog assistant tools — off state (spec 193, FR-073, FR-081)', () => {
+describe('catalog assistant tools — off state (spec 202, FR-073, FR-081)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   const tool = (id: string): PromptActionTool => {

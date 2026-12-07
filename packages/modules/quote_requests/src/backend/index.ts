@@ -496,7 +496,7 @@ export function registerModule(ctx: ModuleContext): void {
             ctx,
             'customFieldValueService',
           ),
-          // Spec 193 (T084) — `product_visibility_rules` is `degrades-without`: presence is
+          // Spec 202 (T084) — `product_visibility_rules` is `degrades-without`: presence is
           // decided here, in front of the port; absent, no operator line is checked.
           productVisibility: createQuoteLineVisibility({
             isPresent: () => effectiveState.isPresent('product_visibility_rules'),
@@ -743,7 +743,7 @@ export function registerModule(ctx: ModuleContext): void {
         return new QuoteRequestCommandService({
           admin: () => quoteRequests.handle().adminService,
           documents: () => ctx.cradle<QuoteRequestsCradle>().quoteRequestDocumentService,
-          // Spec 193 (security review 3a) — an administrator's context without an id throws here
+          // Spec 202 (security review 3a) — an administrator's context without an id throws here
           // rather than writing as the system, whose line check refuses nothing.
           operator: () =>
             commandPortOperator(resolveCommandActor(), async (adminUserId) => (await rfqAdminContextFor(admins, roles, adminUserId)).roleLabel),

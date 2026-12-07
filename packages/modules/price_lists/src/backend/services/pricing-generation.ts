@@ -32,7 +32,7 @@ export interface PricingGenerationSubscriber extends HandshakeAwareSubscriber {
  * What a writer says about one bump beyond the change itself.
  *
  * `announceCataloguePrices: false` — the writer's after-commit step leaves the catalogue price
- * announcement (`price_lists.catalogue_prices_changed`, spec 193 R-6) and its change watermark
+ * announcement (`price_lists.catalogue_prices_changed`, spec 202 R-6) and its change watermark
  * alone. For a write that publishes no event by contract and moves no catalogue price: an
  * Organization merge step (`specs/192-organization-merge/` R-13) changes only book audiences,
  * which the catalogue reference never reads. The cache clear, the surface marking and the

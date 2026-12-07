@@ -235,7 +235,7 @@ describe('product page change subscriptions', () => {
 });
 
 /**
- * Spec 193 (quickstart walk P10, owner ruling 2026-11-30; FR-059, FR-061) — a membership change
+ * Spec 202 (quickstart walk P10, owner ruling 2026-11-30; FR-059, FR-061) — a membership change
  * on a channel a website rule governs also drops the storefront's listing and search reads
  * (`catalog:products`), once per batch: an idle search key would otherwise show the old set to
  * its first visitor. A channel no rule governs keeps spec 163's 60 s window.
@@ -353,7 +353,7 @@ describe('listing reads after a governed channel membership change', () => {
 });
 
 /**
- * Spec 193 (research R-21 as amended, R-22 item 8; T112) — `search` queues its index updates, so
+ * Spec 202 (research R-21 as amended, R-22 item 8; T112) — `search` queues its index updates, so
  * the listing drop at a governed membership commit lands before the index holds the admitted
  * products. `search.index.products_synced` names the channels whose membership changes the index
  * has caught up on; on a governed one the listing and search reads (`catalog:products`) are
@@ -550,7 +550,7 @@ describe('listing reads after the search index caught up (search.index.products_
     expect(tags).toHaveLength(products.length + 1);
   });
 
-  /** QA (spec 193, review checkpoint 5) — edge cases of the announcement. */
+  /** QA (spec 202, review checkpoint 5) — edge cases of the announcement. */
   describe('edge cases', () => {
     it('an empty channel list on the direct call schedules and drops nothing', async () => {
       const { revalidation, revalidate } = syncedRig(async () => new Set([GOVERNED]));

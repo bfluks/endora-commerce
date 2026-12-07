@@ -7,13 +7,13 @@ import { AvailabilityNotification, Product } from '../../helpers/package-entitie
 import { ADMIN, call, flagsOf, roleWith, settleFlags, snapshotInventory, type TestRole } from './fixtures.js';
 
 /**
- * Spec 193 T051 — the SC-009 sweep: for a restricted administrator every surface of FR-080 –
+ * Spec 202 T051 — the SC-009 sweep: for a restricted administrator every surface of FR-080 –
  * FR-085 (and the price-book row export of FR-094) returns or acts on zero hidden products, and no
  * error answer names a hidden product other than the one the caller addressed (FR-082). The
  * component tests (T045, T046, T048, T052 – T054, T102) hold each surface's behaviour; this one
  * sweeps them together over one fixture.
  */
-describe('SC-009 — no surface of FR-080 – FR-085 gives a restricted administrator a hidden product (spec 193, T051)', () => {
+describe('SC-009 — no surface of FR-080 – FR-085 gives a restricted administrator a hidden product (spec 202, T051)', () => {
   const P = '/api/v1/admin/catalog/products';
   const INV = '/api/v1/admin/inventory';
   const BOOKS = '/api/v1/admin/price-books';

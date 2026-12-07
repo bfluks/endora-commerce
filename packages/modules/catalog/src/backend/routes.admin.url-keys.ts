@@ -21,7 +21,7 @@ import type { CatalogRequestVisibility } from './hidden-product-guard.js';
 export interface CatalogUrlKeyAdminDeps {
   urlKeyService: UrlKeyService;
   requireAdmin: RequireAdminFactory;
-  /** Spec 193 — the PUT parses its own body, so it asks about a hidden product at its lookup. */
+  /** Spec 202 — the PUT parses its own body, so it asks about a hidden product at its lookup. */
   requestVisibility: CatalogRequestVisibility;
 }
 

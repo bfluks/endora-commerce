@@ -8,7 +8,7 @@ import {
 import { ADMIN, call, roleWith, type TestRole } from '../product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 T043 / T044 — the price book grid for a restricted administrator (FR-030 "the price
+ * Spec 202 T043 / T044 — the price book grid for a restricted administrator (FR-030 "the price
  * book grid", FR-038, US1-10, US1-12).
  *
  * The grid's product lines are cut by `catalog`'s `pageProductsByAdminName` with the caller's
@@ -16,7 +16,7 @@ import { ADMIN, call, roleWith, type TestRole } from '../product_visibility_rule
  * lines keep only its qualifying variants. Row **edits** stay unrestricted (FR-038). With the
  * module off the grid's pages and counts are the platform administrator's (analyze M3).
  */
-describe('price book lines — narrowed by the visibility category (spec 193, T043, T044)', () => {
+describe('price book lines — narrowed by the visibility category (spec 202, T043, T044)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let grid: TestRole;

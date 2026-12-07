@@ -209,7 +209,7 @@ export class ProductLinkService {
     return w.result;
   }
 
-  /** Spec 193 (FR-080) — a target hidden from the caller (`hidden`) is left out. */
+  /** Spec 202 (FR-080) — a target hidden from the caller (`hidden`) is left out. */
   async listForAdmin(
     sourceProductId: string,
     kind: ProductLinkKind | undefined,
@@ -233,7 +233,7 @@ export class ProductLinkService {
     }));
   }
 
-  /** Spec 193 (FR-080) — a target hidden from the caller (`hidden`) is a target not found. */
+  /** Spec 202 (FR-080) — a target hidden from the caller (`hidden`) is a target not found. */
   async bulkCreate(
     sourceProductId: string,
     inputs: CreateLinkInput[],
@@ -339,7 +339,7 @@ export class ProductLinkService {
     }));
   }
 
-  /** Spec 193 (FR-080) — a link to a target hidden from the caller (`hidden`) is a link not found. */
+  /** Spec 202 (FR-080) — a link to a target hidden from the caller (`hidden`) is a link not found. */
   async removeLink(sourceProductId: string, linkId: string, hidden: HiddenProducts): Promise<void> {
     await this.#audited('product_link.delete', linkId, async (em) => {
       if (!isUuidShape(linkId) || !isUuidShape(sourceProductId)) {
@@ -487,7 +487,7 @@ export class ProductLinkService {
     sourceProductId: string,
     kind: ProductLinkKind,
     linkIds: string[],
-    /** Spec 193 (FR-080) — a link to a target hidden from the caller is not part of the set. */
+    /** Spec 202 (FR-080) — a link to a target hidden from the caller is not part of the set. */
     hidden: HiddenProducts,
   ): Promise<void> {
     await this.#audited('product_link.reorder', sourceProductId, async (em) => {

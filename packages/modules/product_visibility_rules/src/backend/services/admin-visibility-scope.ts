@@ -44,7 +44,7 @@ function assertColumn(column: string): void {
 }
 
 /**
- * `adminProductVisibilityPort` (`specs/193-product-visibility-rules/` contracts/ports.md §1,
+ * `adminProductVisibilityPort` (`specs/202-product-visibility-rules/` contracts/ports.md §1,
  * research R-7, R-8, R-13; threat model TM-3, TM-7 (4), TM-8).
  *
  * The scope is resolved per call and never cached (FR-060). It never catches: a role refusal
@@ -241,7 +241,7 @@ export class AdminVisibilityScopeService implements AdminProductVisibilityPort {
   }
 
   /**
-   * Spec 193 Phase 9a (research R-23 decision 1, contracts/ports.md §1) — the one raise site of
+   * Spec 202 Phase 9a (research R-23 decision 1, contracts/ports.md §1) — the one raise site of
    * the order and quote line refusal, for `orders`' admin create, preview, reorder and
    * clone-to-quote and `quote_requests`' two operator Commands. Each line is judged by
    * `checkLines` on its own variant (FR-005); ids are read in lower case, as the database
@@ -272,7 +272,7 @@ export class AdminVisibilityScopeService implements AdminProductVisibilityPort {
   }
 
   /**
-   * Spec 193 Phase 9a (research R-23 decision 4; FR-043, OQ-12) — the ids among `productIds` that
+   * Spec 202 Phase 9a (research R-23 decision 4; FR-043, OQ-12) — the ids among `productIds` that
    * carry the "no fixed price" marker for this scope, in one read of the **flags tables** at the
    * served generations the scope carries (in-force designations only), so the marker comes from
    * the same state the list is narrowed by: visible through a `gte_zero` condition, and no

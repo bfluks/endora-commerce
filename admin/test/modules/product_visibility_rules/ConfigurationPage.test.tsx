@@ -9,7 +9,7 @@ import { adminSession, withSession } from '../../helpers/render-with-session';
 import { setMobileViewport } from '../../setup';
 
 /**
- * `specs/193-product-visibility-rules/` T071 (US2, FR-020 – FR-026, FR-073, FR-086; TM-4 c) — the
+ * `specs/202-product-visibility-rules/` T071 (US2, FR-020 – FR-026, FR-073, FR-086; TM-4 c) — the
  * configuration screen at `/product-visibility`: visibility categories, the catalogue price book
  * designated per currency, and each admin role's mapping.
  *

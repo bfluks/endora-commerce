@@ -8,13 +8,13 @@ import { AvailabilityNotification } from '../../helpers/package-entities.js';
 import { ADMIN, call, roleWith, snapshotInventory, type TestRole } from './fixtures.js';
 
 /**
- * Spec 193 T051 — analyze M3 for Phase 5c: with `product_visibility_rules` off (deactivated, or
+ * Spec 202 T051 — analyze M3 for Phase 5c: with `product_visibility_rules` off (deactivated, or
  * unavailable on the platform) every surface it narrows or refuses here — the inventory admin
  * lists, the per-product thresholds and the set-stock tool (FR-083, FR-081), price history (FR-084), the products export
  * and import (FR-085) and the price-book row export (FR-094) — answers a restricted role exactly
  * as it answers with the module never installed: no narrowing, no `403`.
  */
-describe('off state — the other admin reads with the module off are as never installed (spec 193, T051)', () => {
+describe('off state — the other admin reads with the module off are as never installed (spec 202, T051)', () => {
   const INV = '/api/v1/admin/inventory';
   const BOOKS = '/api/v1/admin/price-books';
   const AXES = ['deactivated', 'platform-unavailable'] as const;

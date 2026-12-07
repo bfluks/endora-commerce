@@ -8,7 +8,7 @@ import { adminSession, modulePresence, withSession } from '../../helpers/render-
 import { shippedCoreBundle, shippedModuleBundle } from '../../helpers/core-bundle';
 
 /**
- * `specs/193-product-visibility-rules/` T129 (FR-102, US5-11, D9, D12) — the customer detail's
+ * `specs/202-product-visibility-rules/` T129 (FR-102, US5-11, D9, D12) — the customer detail's
  * "Impersonate" (pl "Zaloguj jako klient") for an administrator whose product visibility is
  * restricted.
  *
@@ -76,7 +76,7 @@ const START_PATH = `/api/v1/admin/customers/${CUSTOMER_ID}/impersonate`;
 
 const CUSTOMER = {
   id: CUSTOMER_ID,
-  email: 'buyer193@test.com',
+  email: 'buyer202@test.com',
   firstName: 'Ewa',
   lastName: 'Support',
   organizationId: null,

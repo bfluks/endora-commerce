@@ -5,12 +5,12 @@ import { TEST_ADMIN_ID } from '../../helpers/test-actors.js';
 import { call, clearConfiguration, forgetTestRoles, overview, roleWith } from './fixtures.js';
 
 /**
- * Spec 193 Phase 3 (T018) — every configuration write is one Command and one audit entry
+ * Spec 202 Phase 3 (T018) — every configuration write is one Command and one audit entry
  * naming the actor, with before and after (FR-070, `specs/conventions/audit-state.md`; the rows
  * are platform-global configuration, so values may be recorded). A holder of
  * `product_visibility:read` sees the configuration and cannot change it (US2-4).
  */
-describe('product visibility configuration — audit and permissions (spec 193, FR-070, US2-4)', () => {
+describe('product visibility configuration — audit and permissions (spec 202, FR-070, US2-4)', () => {
   let h: BackendServerHandle;
   let f: PricingFixture;
 

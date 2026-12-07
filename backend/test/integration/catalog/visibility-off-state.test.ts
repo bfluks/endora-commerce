@@ -9,7 +9,7 @@ import {
 import { ADMIN, scopePort } from '../product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 T050 — the catalog's narrowing off-state (Principle XVII, analyze M3; threat model
+ * Spec 202 T050 — the catalog's narrowing off-state (Principle XVII, analyze M3; threat model
  * TM-3 (4)). With `product_visibility_rules` off, on either axis, every catalog read and write a
  * restricted administrator makes answers what the platform administrator's answers — the module
  * behaves as never installed; switched back on, the narrowing is back; and present but failing,
@@ -17,7 +17,7 @@ import { ADMIN, scopePort } from '../product_visibility_rules/fixtures.js';
  */
 const C = '/api/v1/admin/catalog';
 
-describe('catalog visibility narrowing — off state (spec 193, T050)', () => {
+describe('catalog visibility narrowing — off state (spec 202, T050)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
 

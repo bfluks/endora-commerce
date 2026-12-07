@@ -4,7 +4,7 @@ import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { Alert, AlertDescription } from '@endora-commerce/admin-kit/ui';
 
 /**
- * Spec 193 (FR-023, US1-6, US1-11; `specs/193-product-visibility-rules/contracts/admin-api.md` §2)
+ * Spec 202 (FR-023, US1-6, US1-11; `specs/202-product-visibility-rules/contracts/admin-api.md` §2)
  * — the product list says when the operator's role narrows it. Driven only by the list answer's
  * `visibility` field, which is absent for an unrestricted caller and whenever product visibility
  * rules are off, so this renders nothing then and the list names no other module. It never says

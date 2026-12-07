@@ -9,7 +9,7 @@ import { adminSession, withSession } from '../../helpers/render-with-session';
 import { shippedCoreBundle } from '../../helpers/core-bundle';
 
 /**
- * `specs/193-product-visibility-rules/` T129 (FR-102, US5-11, D9, D11) — "New API key" for an
+ * `specs/202-product-visibility-rules/` T129 (FR-102, US5-11, D9, D11) — "New API key" for an
  * administrator whose product visibility is restricted.
  *
  * The server refuses such an administrator the create (FR-098), so the screen does not offer it:

@@ -5,7 +5,7 @@ import { PRODUCT_VISIBILITY_SETTING_CODES } from '@endora-commerce/contracts';
 import { REGISTERED_MANIFESTS } from '../../../src/lifecycle/registered-manifests.js';
 
 /**
- * `specs/193-product-visibility-rules/` T077 — what the activation control on
+ * `specs/202-product-visibility-rules/` T077 — what the activation control on
  * `/platform/modules` says about this module, in both shipped languages. The screen shows the
  * module's description (translated from its bundle, issue #1809) beside the switch, so that is
  * where an operator reads the consequence of the flip before making it:

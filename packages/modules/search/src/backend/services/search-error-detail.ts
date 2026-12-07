@@ -1,5 +1,5 @@
 /**
- * The whole of an error, as a log line can carry it (spec 193, research R-22 item 7).
+ * The whole of an error, as a log line can carry it (spec 202, research R-22 item 7).
  *
  * `JSON.stringify(error)` answers `{}`, and `error.message` alone drops what an operator needs:
  * Meilisearch's own `error` object of a failed task (`message`, `code`, `type`, `link`), the index

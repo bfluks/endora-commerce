@@ -1,7 +1,7 @@
 import { zoneComponent, type AdminContributions } from '@endora-commerce/admin-kit/contributions';
 
 /**
- * `product_visibility_rules`' admin layer (`specs/193-product-visibility-rules/`).
+ * `product_visibility_rules`' admin layer (`specs/202-product-visibility-rules/`).
  *
  * The configuration screen — categories, catalogue price books, role mappings (US2) — is the
  * module's landing route and its sidebar entry under *Access*, behind `product_visibility:read`,

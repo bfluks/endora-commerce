@@ -7,13 +7,13 @@ import { scopedValuesFixture, type ScopedValuesFixture } from '../../helpers/sco
 import { attachRuleBySql, clearWebsiteRules } from './website-rule-fixtures.js';
 
 /**
- * Spec 193 T070 (FR-093, R-11) QA addition — a RESTRICTED caller reading a value pending admission on
+ * Spec 202 T070 (FR-093, R-11) QA addition — a RESTRICTED caller reading a value pending admission on
  * a governed channel. The builders' suite (`pending-admission-values.test.ts`) only reads as the
  * platform administrator. Decided read side: an unrestricted caller sees the pending value; for a
  * restricted caller the product is first subject to FR-033 (a hidden product answers as a product
  * that does not exist), and a visible one reads like any other.
  */
-describe('values pending admission read by a restricted caller (spec 193, T070, FR-033, FR-082)', () => {
+describe('values pending admission read by a restricted caller (spec 202, T070, FR-033, FR-082)', () => {
   let h: BackendServerHandle;
   let cv: CatalogVisibilityFixture;
   let sv: ScopedValuesFixture;

@@ -37,7 +37,7 @@ export interface InventoryPromptToolsDeps {
   eventBus?: EventBus;
   auditLogService?: AuditPort;
   /**
-   * Spec 193 (T052, FR-081) — the invoking administrator's product visibility,
+   * Spec 202 (T052, FR-081) — the invoking administrator's product visibility,
    * resolved per call: a hidden product is answered as a missing one and never
    * written. Absent (fixtures), nothing is narrowed.
    */
@@ -116,7 +116,7 @@ export function inventoryPromptTools(deps: InventoryPromptToolsDeps): PromptActi
       };
     },
     execute: async (params, ctx: ToolContext) => {
-      // Spec 193 (FR-081, TM-3 (2)) — checked again at execution, for the invoking admin.
+      // Spec 202 (FR-081, TM-3 (2)) — checked again at execution, for the invoking admin.
       if (await hiddenFrom(ctx.adminUserId, params.productId)) throw productNotFound();
       const result = await stockLevelService.setOnHand(
         {

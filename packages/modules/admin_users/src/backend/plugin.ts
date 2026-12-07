@@ -83,7 +83,7 @@ export interface AdminModuleOptions {
   /** The kernel's settings reader — the idle-logout policy on `GET /admin/me`. */
   settingsReadPort: SettingsReadPort;
   /**
-   * `specs/193-product-visibility-rules/` (FR-099, FR-102) — whether an administrator's product
+   * `specs/202-product-visibility-rules/` (FR-099, FR-102) — whether an administrator's product
    * visibility is restricted: such an administrator cannot start an
    * impersonation, and `GET /admin/me` says so. Required.
    */

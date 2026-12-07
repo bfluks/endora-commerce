@@ -11,10 +11,10 @@ import { withModuleOff } from '../../helpers/off-state.js';
 import { ADMIN, call, roleWith, snapshotInventory, type TestRole } from './fixtures.js';
 
 /**
- * Spec 193 T051 — the other admin product reads (FR-083 – FR-085, SC-009), one block per narrowed
+ * Spec 202 T051 — the other admin product reads (FR-083 – FR-085, SC-009), one block per narrowed
  * or refused row of the signed-off table (OQ-H).
  */
-describe('other admin product reads — narrowed by the visibility category (spec 193, T051)', () => {
+describe('other admin product reads — narrowed by the visibility category (spec 202, T051)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let reader: TestRole;

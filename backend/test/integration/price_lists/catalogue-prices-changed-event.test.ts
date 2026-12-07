@@ -13,7 +13,7 @@ import {
 import { setupPricingFixture, type PricingFixture } from '../../helpers/pricing-fixture.js';
 
 /**
- * Spec 193 (`specs/193-product-visibility-rules/` contracts/events-and-errors.md §1, R-6,
+ * Spec 202 (`specs/202-product-visibility-rules/` contracts/events-and-errors.md §1, R-6,
  * T014) — `price_lists.catalogue_prices_changed`: emitted once per pricing-generation bump
  * by the writing process, after commit, carrying the bump's `SurfaceChange` in names-only
  * form; a change that moves nothing the surface stores (`{ kind: 'none' }`) is not emitted.
@@ -26,7 +26,7 @@ import { setupPricingFixture, type PricingFixture } from '../../helpers/pricing-
  * promise resolves (`announceCataloguePricesChanged` is awaited after commit), so what the spy saw
  * when the write returns is exactly what that write emitted.
  */
-describe('price_lists.catalogue_prices_changed (spec 193, R-6)', () => {
+describe('price_lists.catalogue_prices_changed (spec 202, R-6)', () => {
   let h: BackendServerHandle;
   let f: PricingFixture;
   let events: CataloguePricesChangedEvent[] = [];

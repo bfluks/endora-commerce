@@ -55,7 +55,7 @@ export interface PriceBookReadsDeps {
   catalogCategoryRead: Pick<CatalogCategoryReadPort, 'listAll'>;
   catalogAttributeRead: Pick<CatalogAttributeReadPort, 'listAll'>;
   /**
-   * Spec 193 (T044) — `product_visibility_rules`' scope for the grid's variant lines, presence-
+   * Spec 202 (T044) — `product_visibility_rules`' scope for the grid's variant lines, presence-
    * decided by the wiring. Without it a narrowed scope refuses, never widens.
    */
   productVisibility?: PriceBookProductVisibility;
@@ -193,7 +193,7 @@ export class PriceBookReads {
   }
 
   /**
-   * One book as the admin API answers it. `productScope` (spec 193, owner ruling 2026-11-26,
+   * One book as the admin API answers it. `productScope` (spec 202, owner ruling 2026-11-26,
    * FR-094): for a narrowed caller `rowCount` and `tierStarts` are of the rows `rows()` lists to
    * them; a system caller passes `{ kind: 'system' }`.
    */
@@ -205,7 +205,7 @@ export class PriceBookReads {
   }
 
   /**
-   * Spec 193 (owner ruling 2026-11-26, FR-094) — the headers' `row_count` and `tier_starts`
+   * Spec 202 (owner ruling 2026-11-26, FR-094) — the headers' `row_count` and `tier_starts`
    * recounted over the rows the caller's product scope lets through, with the predicate `rows()`
    * applies through `hiddenRowIds` (a row naming a hidden product or a non-qualifying variant is
    * left out; a row naming neither is kept), in one statement for the whole page. A scope that
@@ -237,7 +237,7 @@ export class PriceBookReads {
   async list(
     query: PriceBookListQuery,
     scope: PriceBookScope,
-    /** Spec 193 (owner ruling 2026-11-26) — as {@link get}: the summaries' counts are of visible rows. */
+    /** Spec 202 (owner ruling 2026-11-26) — as {@link get}: the summaries' counts are of visible rows. */
     productScope: AdminProductVisibilityScope,
   ): Promise<{ data: PriceBookSummary[]; meta: { page: number; pageSize: number; totalCount: number; creatableAudienceKinds: PriceBook['audience']['kind'][] } }> {
     const em = this.deps.emFactory();
@@ -437,7 +437,7 @@ export class PriceBookReads {
     scope: PriceBookScope,
     language: string | null,
     /**
-     * Spec 193 (T102, FR-094) — the caller's admin product visibility: rows of hidden products and
+     * Spec 202 (T102, FR-094) — the caller's admin product visibility: rows of hidden products and
      * non-qualifying variants are left out before labels, search and count, so the export names
      * none of them and its count is of what it lists. Required; a system caller passes
      * `{ kind: 'system' }`.
@@ -522,7 +522,7 @@ export class PriceBookReads {
     scope: PriceBookScope,
     language: string | null,
     /**
-     * Spec 193 (T044, FR-030) — the caller's admin product visibility: product lines are cut by
+     * Spec 202 (T044, FR-030) — the caller's admin product visibility: product lines are cut by
      * it in `catalog`'s statement, and a visible product's variant lines keep its qualifying
      * variants only. Required; a system caller passes `{ kind: 'system' }`.
      */
@@ -620,7 +620,7 @@ export class PriceBookReads {
             [pgArray(productPage.ids), bookId, bookId, pgArray(smallKeys)],
           )) as MatrixRecord[]).map(storedOf);
     const productSelections = productPage.ids.map((id) => selectionRow(null, id, null, null, null));
-    // Spec 193 (RQ-3 A, US1-12) — a visible product's non-qualifying variant lines are left out.
+    // Spec 202 (RQ-3 A, US1-12) — a visible product's non-qualifying variant lines are left out.
     const variantIdsOnPage = [...new Set(pageRows.map((r) => r.variantId).filter((id): id is string => id !== null))];
     const visibleVariants = narrowed
       ? await this.deps.productVisibility!.visibleVariants(productScope, variantIdsOnPage)
@@ -928,7 +928,7 @@ function bookOf(row: BookHeaderRow, channels: Array<{ channelId: string; dormant
 
 /**
  * A row-level visibility clause over one nullable id column: a row naming nothing there is kept,
- * `deny` keeps only those, a fragment narrows (spec 193, FR-094 — the `hiddenRowIds` rule in SQL).
+ * `deny` keeps only those, a fragment narrows (spec 202, FR-094 — the `hiddenRowIds` rule in SQL).
  */
 function visibilityClause(predicate: VisibilityPredicate, column: string): { sql: string; params: unknown[] } {
   switch (predicate.kind) {

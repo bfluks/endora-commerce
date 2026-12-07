@@ -68,7 +68,7 @@ export interface UrlKeyCheckOptions {
   mode: 'interactive' | 'integration';
   confirmTakeover?: readonly string[];
   /**
-   * Spec 193 (FR-082, TM-2) — for `interactive`: the products hidden from the operator. A refusal
+   * Spec 202 (FR-082, TM-2) — for `interactive`: the products hidden from the operator. A refusal
    * names such a holder by key and channel only, never by id or name. `integration` callers hold
    * no admin scope and omit it.
    */
@@ -217,7 +217,7 @@ export class UrlKeyService {
     private readonly commandBus?: CommandBus,
     /** Whether `seo` is effectively present: it decides whether redirects are listed (Q-C). Writes never ask. */
     private readonly seoPresent: () => boolean = () => effectiveState.isPresent('seo'),
-    /** Spec 193 T070 (FR-093) — the governed channels, presence-probed by the wiring; absent = none. */
+    /** Spec 202 T070 (FR-093) — the governed channels, presence-probed by the wiring; absent = none. */
     private readonly governedChannels?: GovernedChannelsSource,
   ) {}
 
@@ -241,7 +241,7 @@ export class UrlKeyService {
       em.find(ProductUrlKey, { productId }),
       em.find(ProductUrlRedirect, { productId }),
     ]);
-    // Spec 193 T070 (FR-093) — a governed channel the product is not on yet takes a key too
+    // Spec 202 T070 (FR-093) — a governed channel the product is not on yet takes a key too
     // (stored pending admission; the write adds no membership).
     const pending = await pendingChannelsFor(this.governedChannels, members);
     const channels = new Map<string, ScopeChannel>([
@@ -340,7 +340,7 @@ export class UrlKeyService {
       const retried = await this.lockAndCheck(em, productId, kept, options);
       return { ...retried, issues: [...issues, ...retried.issues] };
     }
-    // Spec 193 (FR-082, owner ruling 2026-11-26) — to an operator who cannot see it, a key a hidden
+    // Spec 202 (FR-082, owner ruling 2026-11-26) — to an operator who cannot see it, a key a hidden
     // product's redirect holds is simply taken: answered with the current holders, never offered
     // (or, confirmed, given) as a takeover, and named by key and channel only.
     const redirectHolders = [...new Set(conflicts.filter((conflict) => conflict.kind === 'redirect').map((conflict) => conflict.holderId))];
@@ -586,7 +586,7 @@ export class UrlKeyService {
   async update(
     productId: string,
     request: PutProductUrlKeysRequest,
-    /** Spec 193 (FR-082) — the products hidden from the operator, left unnamed in a refusal. */
+    /** Spec 202 (FR-082) — the products hidden from the operator, left unnamed in a refusal. */
     hidden: HiddenProducts,
   ): Promise<ProductUrlKeysResponse['data']> {
     if (!isUuidShape(productId)) throw new HttpError(404, ERROR_CODES.PRODUCT_NOT_FOUND, 'Product not found.');

@@ -64,7 +64,7 @@ export interface ProductListCounts {
   archived: number;
 }
 
-/** Spec 193 — the badges of a scope that sees no product (`deny`, FR-023). */
+/** Spec 202 — the badges of a scope that sees no product (`deny`, FR-023). */
 const NO_PRODUCTS: Readonly<ProductListCounts> = Object.freeze({ all: 0, active: 0, inactive: 0, archived: 0 });
 
 /**
@@ -310,7 +310,7 @@ export interface ProductUpdateGate {
    */
   apiKeyId?: string | null | undefined;
   /**
-   * Spec 193 (`specs/193-product-visibility-rules/` FR-059, owner 2026-11-30) — asked on the
+   * Spec 202 (`specs/202-product-visibility-rules/` FR-059, owner 2026-11-30) — asked on the
    * write's own em, inside its transaction, when the write switches the product on (global status
    * inactive → active on a product neither archived nor deleted); it throws to refuse the write,
    * which then changes nothing. Only the bulk edit passes it: `product.bulk_update.item` and
@@ -399,7 +399,7 @@ export class CatalogAdminService {
      */
     private readonly stockFilter?: CatalogStockFilterSource,
     /**
-     * Spec 193 (R-7, TM-3) — `product_visibility_rules`' predicates for a narrowed admin scope.
+     * Spec 202 (R-7, TM-3) — `product_visibility_rules`' predicates for a narrowed admin scope.
      * Optional so fixtures keep constructing the service; a narrowed scope reaching an instance
      * built without it refuses ({@link requireVisibility}), never widens.
      */
@@ -749,7 +749,7 @@ export class CatalogAdminService {
     // Feature 172 (FR-014) — before the transaction, as on create.
     await this.#refuseContentAttributeValues(req.attributeValues as Record<string, unknown> | undefined);
     if (!this.commandBus) return this.updateProduct(id, req, gate);
-    // Spec 193 T049 — hookable (`CATALOG_HOOKABLE_ACTIONS.productUpdate`).
+    // Spec 202 T049 — hookable (`CATALOG_HOOKABLE_ACTIONS.productUpdate`).
     const command = withProductStatusHookData(this.#updateProductCommand(id, req, gate), [id]);
     return this.commandBus.run(caller ? withCallerOptions(command, caller) : command);
   }
@@ -787,7 +787,7 @@ export class CatalogAdminService {
     if (!this.commandBus) {
       throw new Error('CatalogAdminService: setAttributeValues needs the Command Bus.');
     }
-    // Spec 193 T049 — the same hookable `product.update` as the `PATCH`, so it carries the same data.
+    // Spec 202 T049 — the same hookable `product.update` as the `PATCH`, so it carries the same data.
     const command = withProductStatusHookData(
       this.#updateProductCommand(id, version === undefined ? {} : { version }, undefined, merge),
       [id],
@@ -965,7 +965,7 @@ export class CatalogAdminService {
     // write never sets or clears `archivedAt` — `inactive` is plain off and
     // `active` does not restore. Archiving is the Archive / Restore action.
     if (req.status !== undefined && req.status !== product.status) {
-      // Spec 193 (FR-059) — the bulk edit's refusal, before the gate and before the row changes.
+      // Spec 202 (FR-059) — the bulk edit's refusal, before the gate and before the row changes.
       if (req.status === 'active' && !product.archivedAt && !product.deletedAt && gate?.beforeReactivation) {
         await gate.beforeReactivation(em);
       }
@@ -1737,7 +1737,7 @@ export class CatalogAdminService {
   }
 
   /**
-   * Spec 193 (FR-059) and `specs/193-admin-form-extensions/` FR-113 — one product's Restore of a
+   * Spec 202 (FR-059) and `specs/193-admin-form-extensions/` FR-113 — one product's Restore of a
    * bulk edit (inline and queued): the {@link restoreProduct} write under its own action,
    * `product.bulk_update.restore`, which is not hookable — the bulk run is reversible, so no module
    * hook may act on it. `beforeReactivation` is asked on the Command's em, after the row lock,
@@ -1767,7 +1767,7 @@ export class CatalogAdminService {
     // when its own scope ends, after commit. `product.archived.v1` is emitted
     // after that, into the scope opened here, so it is dispatched second.
     return this.events.run(async () => {
-      // Spec 193 T049 — `product.restore` is hookable; an archive carries the same data. The bulk
+      // Spec 202 T049 — `product.restore` is hookable; an archive carries the same data. The bulk
       // edit's restore carries none: its action is not hookable (FR-113).
       const product = bulk
         ? await this.#runCommand(this.#bulkRestoreCommand(id, outcome, bulk), caller)
@@ -1813,7 +1813,7 @@ export class CatalogAdminService {
           outcome.changed = false;
           return { result: product, skipAudit: true };
         }
-        // Spec 193 (FR-059) — the bulk edit's refusal: a restore that switches the product on (it is
+        // Spec 202 (FR-059) — the bulk edit's refusal: a restore that switches the product on (it is
         // not deleted, and its global status is active), before the row changes.
         if (!archive && product.status === 'active' && gate?.beforeReactivation) {
           await gate.beforeReactivation(em);
@@ -2027,7 +2027,7 @@ export class CatalogAdminService {
   // --- Read methods (admin lists / detail) --------------------------------
 
   /**
-   * Spec 193 (FR-030, FR-031, R-7) — a narrowed `scope` puts `product_visibility_rules`'
+   * Spec 202 (FR-030, FR-031, R-7) — a narrowed `scope` puts `product_visibility_rules`'
    * predicate inside both statements (the page and its `total`) and the tab badges, so paging
    * and counts see visible rows only; `system` and `unrestricted` take the unchanged path.
    */
@@ -2064,7 +2064,7 @@ export class CatalogAdminService {
       if (!filters) {
         return { items: [], page, pageSize, total: 0, counts: await this.#productListCounts(em, visible) };
       }
-      // Spec 193 (R-16) — narrowed by visibility alone (no search, category, channel, stock or
+      // Spec 202 (R-16) — narrowed by visibility alone (no search, category, channel, stock or
       // type), the total is a sum of the badge rows, which carry the same clause: the predicate is
       // then evaluated twice per request (badges, page) instead of three times.
       const visibilityOnly =
@@ -2124,7 +2124,7 @@ export class CatalogAdminService {
   }
 
   /**
-   * Spec 193 (FR-033, TM-1) — a selection as a narrowed caller may name it: the ids that exist and
+   * Spec 202 (FR-033, TM-1) — a selection as a narrowed caller may name it: the ids that exist and
    * are visible, in their order. A hidden id goes the way a missing one does; a scope that narrows
    * nothing keeps every id (SC-003). Every id comes back canonical — lower-case, as the database
    * reads it — and once, so a selection naming one product in two spellings writes it once.
@@ -2142,18 +2142,18 @@ export class CatalogAdminService {
     return canonical.filter((id) => kept.has(id));
   }
 
-  /** Spec 193 (FR-080) — which of `productIds` exist and are hidden from `scope`. */
+  /** Spec 202 (FR-080) — which of `productIds` exist and are hidden from `scope`. */
   async hiddenProductIds(scope: AdminProductReadScope, productIds: readonly string[]): Promise<ReadonlySet<string>> {
     return hiddenProductIds(this.emFactory(), this.visibility, scope, productIds);
   }
 
-  /** Spec 193 — the product exists and `scope` does not let it through (a write's per-product re-check). */
+  /** Spec 202 — the product exists and `scope` does not let it through (a write's per-product re-check). */
   async isProductHidden(scope: AdminProductReadScope, productId: string): Promise<boolean> {
     return isProductHidden(this.emFactory(), this.visibility, scope, productId);
   }
 
   /**
-   * Spec 193 (FR-031) — the visibility clause over `column` (`"alias"."column"`) for a scope, for a
+   * Spec 202 (FR-031) — the visibility clause over `column` (`"alias"."column"`) for a scope, for a
    * statement of another service of this module that counts products.
    */
   productClause(scope: AdminProductReadScope, column: string): ProductVisibilityClause {
@@ -2161,7 +2161,7 @@ export class CatalogAdminService {
   }
 
   /**
-   * Spec 193 — the visibility clause over `column` for a scope: `null` adds nothing (system,
+   * Spec 202 — the visibility clause over `column` for a scope: `null` adds nothing (system,
    * unrestricted), `false` matches nothing (`deny`), otherwise a parenthesised fragment.
    */
   #visibleProductsClause(scope: AdminProductReadScope, column: string): SqlFragment | null | false {
@@ -2263,7 +2263,7 @@ export class CatalogAdminService {
       where.push('(LOWER("sku") LIKE ? or LOWER("slug") LIKE ? or LOWER("name"::text) LIKE ?)');
       params.push(needle, needle, needle);
     }
-    // Spec 193 — inside the statement, so the page is cut after visibility narrows it (FR-031).
+    // Spec 202 — inside the statement, so the page is cut after visibility narrows it (FR-031).
     if (visible) {
       where.push(visible.sql);
       params.push(...visible.params);
@@ -2288,7 +2288,7 @@ export class CatalogAdminService {
 
   /** The badge statement's rows: products per (status, archived), non-deleted. */
   async #productListCountRows(em: EntityManager, visible: SqlFragment | null): Promise<ProductListCountRow[]> {
-    // Spec 193 (FR-031) — a narrowed scope's badges count visible products only.
+    // Spec 202 (FR-031) — a narrowed scope's badges count visible products only.
     return (await em.execute(
       `select status, (archived_at is not null) as archived, count(*) as count
          from products where deleted_at is null${visible ? ` and ${visible.sql}` : ''}
@@ -2408,7 +2408,7 @@ export class CatalogAdminService {
     const page = Math.max(0, input.page ?? 0);
     const pageSize = Math.min(Math.max(1, input.pageSize ?? 50), 500);
     let uniqueIds = Array.from(new Set(input.ids));
-    // Spec 193 (FR-030) — a hidden id is dropped before paging, as an unknown id is.
+    // Spec 202 (FR-030) — a hidden id is dropped before paging, as an unknown id is.
     const visible = this.#visibleProductsClause(scope, '"products"."id"');
     if (visible === false) uniqueIds = [];
     else if (visible && uniqueIds.length > 0) {
@@ -2567,7 +2567,7 @@ export class CatalogAdminService {
   }
 
   /**
-   * Feature 012 / US4 — remove one option. Refused while products carry it (FR-025). Spec 193
+   * Feature 012 / US4 — remove one option. Refused while products carry it (FR-025). Spec 202
    * (FR-031) — the refusal still counts every product, and gives a caller with a narrowed `scope`
    * no count.
    */
@@ -2634,7 +2634,7 @@ export class CatalogAdminService {
    */
   async getAttributeUsage(scope: AdminProductReadScope, idOrKey: string): Promise<AdminAttributeUsage> {
     const attr = await this.getAttributeByIdOrKey(idOrKey);
-    // Spec 193 (FR-031) — the dialog's counts are the caller's visible products; the delete
+    // Spec 202 (FR-031) — the dialog's counts are the caller's visible products; the delete
     // Command's guard still counts every product, so a delete stays refused while any uses it.
     return readAttributeUsage(
       this.emFactory(),
@@ -2648,7 +2648,7 @@ export class CatalogAdminService {
    * product still references it (FR-006). The structured error names the
    * dependent rows so the admin UI can guide the operator. Deletes the
    * extension AND the backing definition (+ options cascade) in one
-   * transaction (feature 061). Spec 193 (FR-031) — the refusal still counts every product, and
+   * transaction (feature 061). Spec 202 (FR-031) — the refusal still counts every product, and
    * gives a caller with a narrowed `scope` no count.
    */
   async deleteAttribute(scope: AdminProductReadScope, idOrKey: string, caller?: CallerOptions): Promise<void> {
@@ -2680,7 +2680,7 @@ export class CatalogAdminService {
     const product = await this.getProductById(parentProductId);
     const em = this.emFactory();
     const variants = await em.find(ProductVariant, { parentProductId: product.id }, { orderBy: { sku: 'asc' } });
-    // Spec 193 (RQ-3 A, TM-6) — a restricted caller sees the qualifying variants only.
+    // Spec 202 (RQ-3 A, TM-6) — a restricted caller sees the qualifying variants only.
     const visibility = requireVisibility(this.visibility, scope);
     if (!visibility || variants.length === 0) return variants;
     const clause = predicateClause(visibility.variantPredicate(scope, { variantId: '"product_variants"."id"' }));

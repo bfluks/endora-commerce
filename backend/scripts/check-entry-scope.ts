@@ -55,7 +55,7 @@ export const NO_SCOPE_NEEDED: Readonly<Record<string, string>> = {
     'every few seconds for the life of every lease.',
 
   'packages/modules/search/src/backend/services/search-index-sync.ts:defaultHeartbeat:setInterval':
-    'The index-sync drain lease heartbeat (spec 193, R-22 item 3): one Redis EVAL ' +
+    'The index-sync drain lease heartbeat (spec 202, R-22 item 3): one Redis EVAL ' +
     '(compare-and-PEXPIRE) every 15 s while a pass runs, no EntityManager — the ' +
     'lifecycle lock refresh above in a module. The pass it keeps alive opens the ' +
     'system scope itself, so a scope here would only add an escape-hatch audit ' +

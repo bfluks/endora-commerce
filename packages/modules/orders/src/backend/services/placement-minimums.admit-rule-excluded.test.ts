@@ -3,7 +3,7 @@ import type { CatalogProductRecord } from '@endora-commerce/contracts';
 import { availableOnly, quoteBoundProductIds } from './placement-minimums.js';
 
 /**
- * `specs/193-product-visibility-rules/` T093 (FR-090, FR-091; contracts/ports.md §6) — placement's
+ * `specs/202-product-visibility-rules/` T093 (FR-090, FR-091; contracts/ports.md §6) — placement's
  * availability read admits a product only the website rule leaves out when it is the product of a
  * line bound to the **vouched** source quote, or, for admin order create, of any basket line. A
  * refused vouch (`null`) admits nothing, and a line whose `quoteRequestId` is `null` is never
@@ -27,7 +27,7 @@ function availability(admitted: ReadonlySet<string>) {
   return { filterAvailable, effectiveOrderRules };
 }
 
-describe('quoteBoundProductIds (spec 193, T093)', () => {
+describe('quoteBoundProductIds (spec 202, T093)', () => {
   const items = [
     { productId: MEMBER, quoteRequestId: QUOTE },
     { productId: QUOTED, quoteRequestId: QUOTE },
@@ -44,7 +44,7 @@ describe('quoteBoundProductIds (spec 193, T093)', () => {
   });
 });
 
-describe('availableOnly — admitRuleExcludedIds (spec 193, T093)', () => {
+describe('availableOnly — admitRuleExcludedIds (spec 202, T093)', () => {
   const scope = { channelId: CHANNEL, languageCode: null, organizationId: ORG };
 
   it('without admitted ids it asks once, as today', async () => {

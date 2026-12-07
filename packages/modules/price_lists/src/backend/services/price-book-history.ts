@@ -137,7 +137,7 @@ function priceOf(type: string | null, amount: string | null, percent: string | n
   return null;
 }
 
-/** Spec 193 — a line naming no product is always kept; one naming a product, only when visible. */
+/** Spec 202 — a line naming no product is always kept; one naming a product, only when visible. */
 function lineVisibility(visible: VisibilityPredicate): { sql: string; params: unknown[] } {
   switch (visible.kind) {
     case 'none':
@@ -210,7 +210,7 @@ export class PriceBookHistory {
     query: PriceBookHistoryQuery,
     scope: PriceBookScope,
     /**
-     * Spec 193 (owner ruling 2026-11-26, FR-084) — the caller's predicate over `"l"."product_id"`,
+     * Spec 202 (owner ruling 2026-11-26, FR-084) — the caller's predicate over `"l"."product_id"`,
      * as {@link lines} takes it: a narrowed caller's `lineCount` is the count of the lines `lines`
      * lists to them. `none` reads the stored count (SC-003).
      */
@@ -266,7 +266,7 @@ export class PriceBookHistory {
     query: PriceBookHistoryQuery,
     scope: PriceBookScope,
     /**
-     * Spec 193 (T053, FR-084) — the caller's admin product visibility over `"l"."product_id"`: a
+     * Spec 202 (T053, FR-084) — the caller's admin product visibility over `"l"."product_id"`: a
      * line naming a product hidden from them is left out, in the statement that pages; a line
      * naming no product (category, attribute, all) is kept.
      */

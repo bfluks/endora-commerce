@@ -15,7 +15,7 @@ export const SEARCH_REINDEX_PORT_WAIT_MS = 5 * 60_000;
 /**
  * `searchReindexPort` over the module's one indexer and subscriber (T143a): a full reindex runs
  * at once, as the `search:reindex` CLI and the admin "Reindex products" button run it; a list of
- * products is **marked** for the index-sync drain like any per-product update (spec 193, research
+ * products is **marked** for the index-sync drain like any per-product update (spec 202, research
  * R-22 item 1 — one writer to the index), and is written at once only where the composition has no
  * queue connection.
  */
@@ -23,7 +23,7 @@ export function createSearchReindexPort(deps: {
   readonly emFactory: () => EntityManager;
   readonly indexer: Pick<SearchIndexer, 'reindexAllChannels'>;
   readonly subscriber: Pick<SearchEventSubscriber, 'markProducts'>;
-  /** The index-sync lease the full reindex runs under (spec 193, review checkpoint 4, W3). */
+  /** The index-sync lease the full reindex runs under (spec 202, review checkpoint 4, W3). */
   readonly exclusive: SearchIndexSync['exclusive'];
 }): SearchReindexPort {
   return {

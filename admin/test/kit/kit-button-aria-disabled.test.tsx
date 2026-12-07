@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { Button } from '@endora-commerce/admin-kit/ui';
 
 /**
- * `specs/193-product-visibility-rules/` FR-102 — an `aria-disabled` button looks unavailable
+ * `specs/202-product-visibility-rules/` FR-102 — an `aria-disabled` button looks unavailable
  * from the kit's own variants, so a page does not repeat the classes, and it stays focusable.
  * `disabled` is unchanged.
  */

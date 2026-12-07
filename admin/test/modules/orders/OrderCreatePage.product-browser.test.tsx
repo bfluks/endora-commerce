@@ -667,7 +667,7 @@ describe('OrderCreatePage — Browse products and the quick search (US1)', () =>
 });
 
 /**
- * `specs/193-product-visibility-rules/` T086 (FR-037, US1-14, RQ-2 C) — the "no fixed price"
+ * `specs/202-product-visibility-rules/` T086 (FR-037, US1-14, RQ-2 C) — the "no fixed price"
  * marker belongs to the quote screens only. Order create does not ask the kit for it, so a
  * restricted administrator's list answer carrying `noFixedPrice: true` shows nothing here: not
  * in the browser, not in the quick search, not on the line.

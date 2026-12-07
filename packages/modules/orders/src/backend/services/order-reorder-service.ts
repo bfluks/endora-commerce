@@ -66,7 +66,7 @@ export class OrderReorderService {
     private readonly resolveReorderEnabled?: (salesChannelId: string) => Promise<boolean>,
     private readonly mailer?: EmailMailerPort,
     private readonly getTransactionalEmailSender?: () => TransactionalEmailSender | undefined,
-    /** Spec 193 (T081a, FR-039) — the operator's line check; absent, an operator's reorder is refused. */
+    /** Spec 202 (T081a, FR-039) — the operator's line check; absent, an operator's reorder is refused. */
     private readonly productVisibility?: OrderLineVisibility,
   ) {
     this.#access = new OrderAccessService(organizationPermissions);
@@ -78,7 +78,7 @@ export class OrderReorderService {
     opts: {
       notifyCustomer?: boolean;
       /**
-       * Spec 193 (FR-039, review 3a) — whom the order's lines are checked against a visibility
+       * Spec 202 (FR-039, review 3a) — whom the order's lines are checked against a visibility
        * category for: the administrator the admin route names, or `{ kind: 'buyer' }` for the
        * buyer's reorder. Required; `notifyCustomer` has no say in it.
        */
@@ -108,7 +108,7 @@ export class OrderReorderService {
 
     // Feature 159 — the lines in the order's display order.
     const items = (await loadArrangedOrderLines(em, orderId)).lines;
-    // Spec 193 (FR-039, research R-23 decision 3) — an operator's reorder is refused for a line
+    // Spec 202 (FR-039, research R-23 decision 3) — an operator's reorder is refused for a line
     // outside their visibility category, `items.<i>` being the line's index in this display
     // order (every line, before any is set aside as discontinued), and nothing is seeded.
     await assertOrderLinesFor(this.productVisibility, opts.lineCheck, orderLineRefs(items));

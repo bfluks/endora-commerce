@@ -218,7 +218,7 @@ export class CartApprovalService {
           }),
         };
         const available = await availableRecords(this.availability, products, scope);
-        // Spec 193 FR-090 — a line an accepted quote keeps is judged as the cart view judges it.
+        // Spec 202 FR-090 — a line an accepted quote keeps is judged as the cart view judges it.
         const quoteLines = await quoteLineRecords(
           this.availability,
           products,

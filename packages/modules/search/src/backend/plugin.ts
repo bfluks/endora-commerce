@@ -50,7 +50,7 @@ import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
  */
 const warnedSearchConditions = new Set<string>();
 
-/** A full reindex that lost the index-sync lease part-way (spec 193, re-review W4). */
+/** A full reindex that lost the index-sync lease part-way (spec 202, re-review W4). */
 const isLeaseLost = (err: unknown): boolean => err instanceof Error && err.name === 'SearchIndexLeaseLost';
 
 function warnOnceForSearch(condition: string, message: string): void {
@@ -170,7 +170,7 @@ export interface SearchModuleOptions {
    */
   enableReindexScheduler: boolean;
   /**
-   * Spec 193 (research R-22) — where every per-product index update goes: the
+   * Spec 202 (research R-22) — where every per-product index update goes: the
    * `searchIndexSync` registration, queued where the composition offers a queue
    * connection and inline where it states it has none. Required: a subscriber
    * built without it would write the index inline beside the drain, which is
@@ -489,7 +489,7 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
               if (!querySettingsChecked) {
                 querySettingsChecked = true;
                 try {
-                  // Spec 193 (review checkpoint 4, W3): it may reindex a channel, so it writes
+                  // Spec 202 (review checkpoint 4, W3): it may reindex a channel, so it writes
                   // under the index-sync lease; a drain pass holding it means "next poll".
                   const channels = await options.indexSync.exclusive(
                     'search: index settings check',
@@ -524,7 +524,7 @@ export function searchModule(options: SearchModuleOptions): SearchModuleResult {
               // Disabled — poll on, so a re-enable takes effect live.
               if (!isSweepDue(minutes)) return DISABLED_POLL_MS;
               try {
-                // Spec 193 (review checkpoint 4, W3): under the index-sync lease, without waiting.
+                // Spec 202 (review checkpoint 4, W3): under the index-sync lease, without waiting.
                 // A drain pass holding it is skip-and-retry: this timer polls again in 60 s
                 // (`DISABLED_POLL_MS`), the cadence it already keeps after a failed sweep.
                 const result = await reindexWorker.reindex({ waitMs: 0 });

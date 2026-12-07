@@ -81,7 +81,7 @@ export interface SalesChannelMembershipPort {
 
   /**
    * `addToChannel` for many entities of one type on one channel, set-based; per entity the
-   * single call's outcome, audit row and event (spec 193 R-11). Additive: the single-entity
+   * single call's outcome, audit row and event (spec 202 R-11). Additive: the single-entity
    * methods are unchanged. Ids are compared case-insensitively: lower-cased and deduplicated,
    * so `changedIds` holds each changed entity once, in lower case.
    *

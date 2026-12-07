@@ -3,7 +3,7 @@ import type { AdminProductVisibilityPort, AdminProductVisibilityScope } from '@e
 import { createCatalogAdminProductVisibility, SYSTEM_PRODUCT_SCOPE, withNoFixedPrice } from './admin-product-visibility.js';
 
 /**
- * Spec 193 (T037, FR-036, Principle XVII) — `product_visibility_rules` absent from the composition:
+ * Spec 202 (T037, FR-036, Principle XVII) — `product_visibility_rules` absent from the composition:
  * the catalog's wiring never resolves its port. Every scope is the system's and no predicate is
  * asked for, so the lists answer exactly what a composition without the module answers (the
  * `Cache-Control: private, no-store` header is set by the routes whatever this says).
@@ -32,7 +32,7 @@ describe('catalog admin product visibility — owner absent from the composition
 });
 
 /**
- * Spec 193 T085a (FR-043, OQ-12, SC-003) — the "no fixed price" marker on the admin product list
+ * Spec 202 T085a (FR-043, OQ-12, SC-003) — the "no fixed price" marker on the admin product list
  * page and detail: one port read per page, for a restricted caller only; every other caller gets
  * the very rows it would have got, with no key added.
  */

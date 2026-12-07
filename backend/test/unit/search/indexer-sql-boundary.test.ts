@@ -13,7 +13,7 @@ import { SearchIndexer } from '../../../../packages/modules/search/src/backend/s
 
 /**
  * A Meilisearch that answers every write with a succeeded task. The membership read is per
- * channel (spec 193, R-22 item 5: `syncProducts` reads one channel's members of the whole batch at
+ * channel (spec 202, R-22 item 5: `syncProducts` reads one channel's members of the whole batch at
  * once), so the case that proves it needs a channel, and a channel means an index to write to —
  * this keeps that write off the network. What it was asked is not what these cases are about.
  */
@@ -185,7 +185,7 @@ describe('search indexer — the raw-SQL reaches cross no module boundary', () =
     const touched = await indexer.upsertProduct(boundaryRefusingEm([channel]), 'p1');
 
     expect(touched).toEqual(['web']);
-    // Spec 193 (R-22 item 5): one batched read per channel through the membership port — the
+    // Spec 202 (R-22 item 5): one batched read per channel through the membership port — the
     // accessor Principle XII sanctions for `sales_channel_products` — and no raw statement (the
     // EntityManager above throws on one).
     expect(seen.channelMembershipsFor).toEqual([{ channelId: 'ch-1', entityType: 'product', ids: ['p1'] }]);

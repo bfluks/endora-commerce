@@ -6,7 +6,7 @@ const B = '11111111-1111-4111-8111-111111111111';
 const P = '22222222-2222-4222-8222-222222222222';
 const C = '33333333-3333-4333-8333-333333333333';
 
-/** Spec 193 (R-6, T014) — the names-only form of a bump, as the event carries it. */
+/** Spec 202 (R-6, T014) — the names-only form of a bump, as the event carries it. */
 describe('cataloguePricesChangeOf', () => {
   const valid = (change: ReturnType<typeof cataloguePricesChangeOf>) =>
     CataloguePricesChangedEventSchema.parse({ eventId: 'e', occurredAt: new Date().toISOString(), change }).change;

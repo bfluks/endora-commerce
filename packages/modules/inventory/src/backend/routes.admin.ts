@@ -72,7 +72,7 @@ export interface InventoryAdminDeps {
   csvStockImporter: CsvStockImporter;
   requireAdmin: RequireAdminFactory;
   /**
-   * Spec 193 (T052, FR-083) — the admin stock lists, their counts and pages are
+   * Spec 202 (T052, FR-083) — the admin stock lists, their counts and pages are
    * of the products the acting administrator may see. Both or neither; absent,
    * nothing is narrowed. Writes by product id are not narrowed (FR-038).
    */
@@ -129,7 +129,7 @@ export async function registerInventoryAdminRoutes(
     requireAdmin,
   } = deps;
 
-  /** Spec 193 — the caller's product predicate over `column`; `none` without the wiring. */
+  /** Spec 202 — the caller's product predicate over `column`; `none` without the wiring. */
   const visibleOf = async (request: FastifyRequest, column: string): Promise<VisibilityPredicate> => {
     if (!deps.productVisibility || !deps.resolveAdminUserId) return NO_PRODUCT_PREDICATE;
     const scope = await deps.productVisibility.scopeFor(deps.resolveAdminUserId(request));
@@ -231,7 +231,7 @@ export async function registerInventoryAdminRoutes(
         ...(q['pageSize'] ? { pageSize: Number.parseInt(q['pageSize'], 10) } : {}),
         activeOnly: q['activeOnly'] === 'true',
         withTotals: q['withTotals'] !== 'false',
-        // Spec 193 (FR-083) — the totals sum the levels of products the caller can see.
+        // Spec 202 (FR-083) — the totals sum the levels of products the caller can see.
         ...(q['withTotals'] !== 'false' ? { visible: await visibleOf(request, '"stock_levels"."product_id"') } : {}),
       });
       return data;
@@ -343,7 +343,7 @@ export async function registerInventoryAdminRoutes(
     '/api/v1/admin/inventory/thresholds',
     { preHandler: requireAdmin('inventory:read') },
     async (request) => {
-      // Spec 193 (FR-083) — the per-product thresholds of visible products only.
+      // Spec 202 (FR-083) — the per-product thresholds of visible products only.
       const data = await thresholdAdminService.read(await visibleOf(request, '"t"."scope_id"'));
       return { data };
     },
@@ -611,7 +611,7 @@ export async function registerInventoryAdminRoutes(
       if (q['productId']) where['productId'] = q['productId'];
       const limit = Math.min(Math.max(Number.parseInt(q['limit'] ?? '200', 10), 1), 500);
       const em = emFactory();
-      // Spec 193 (T052, FR-083) — the caller's product predicate over `"s"."product_id"`.
+      // Spec 202 (T052, FR-083) — the caller's product predicate over `"s"."product_id"`.
       const visible = productClause(await visibleOf(request, '"s"."product_id"'));
       if (visible === false) return { data: [] };
       const narrowed = async (clause: { sql: string; params: unknown[] }) => {

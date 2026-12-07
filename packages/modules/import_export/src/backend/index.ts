@@ -113,7 +113,7 @@ export function registerModule(ctx: ModuleContext): void {
       profiles: importProfileService,
       requireAdmin,
       requireAdminAny,
-      // Spec 193 (FR-085) — `degrades-without`: presence decided here, in front of the port; a
+      // Spec 202 (FR-085) — `degrades-without`: presence decided here, in front of the port; a
       // call made while present is not caught.
       productScopeNarrowed: async (request) => {
         if (!effectiveState.isPresent('product_visibility_rules')) return false;

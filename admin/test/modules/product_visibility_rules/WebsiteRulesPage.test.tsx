@@ -7,7 +7,7 @@ import { adminSession, withSession } from '../../helpers/render-with-session';
 import { setMobileViewport } from '../../setup';
 
 /**
- * `specs/193-product-visibility-rules/` T073 (US4, FR-050 – FR-053, FR-058; TM-11) — the website
+ * `specs/202-product-visibility-rules/` T073 (US4, FR-050 – FR-053, FR-058; TM-11) — the website
  * rules screen at `/product-visibility/website-rules`: product rules, the editor whose attribute
  * picker offers only what the server lists (global boolean and choice attributes), attaching a
  * rule to a channel through a mandatory preview → confirm, the stale / expired / capped answers,

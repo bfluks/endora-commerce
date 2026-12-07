@@ -81,7 +81,7 @@ describe('search reindex scheduler is gated on effective presence', () => {
   });
 
   /**
-   * Spec 193 (review checkpoint 4, W3) — the sweep writes under the index-sync lease without
+   * Spec 202 (review checkpoint 4, W3) — the sweep writes under the index-sync lease without
    * waiting; a drain pass holding it is skip-and-retry at the 60 s poll, not a failure.
    */
   it('skips the sweep while the index-sync drain holds the lease and polls again in 60 s', async () => {

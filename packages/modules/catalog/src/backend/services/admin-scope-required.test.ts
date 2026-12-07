@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Spec 193 T039 — threat model TM-3 (1): **the admin product scope is a required parameter**.
+ * Spec 202 T039 — threat model TM-3 (1): **the admin product scope is a required parameter**.
  *
  * Every read the catalog admin routes, the assistant tools and the price book grid use to answer
  * "which products" takes an {@link AdminProductReadScope} as its **first** parameter, never
@@ -54,7 +54,7 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-describe('the admin product scope is required (spec 193 T039, TM-3 (1))', () => {
+describe('the admin product scope is required (spec 202 T039, TM-3 (1))', () => {
   it('each scoped method takes the scope first: named type, not optional, no default', () => {
     const findings: string[] = [];
     for (const [file, methods] of Object.entries(SCOPED_METHODS)) {

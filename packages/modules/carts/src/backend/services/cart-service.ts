@@ -614,7 +614,7 @@ export class CartService {
       keepRepeatedLines?: boolean;
       language?: string;
       /**
-       * `specs/193-product-visibility-rules/` FR-091 — accept a line whose product only the
+       * `specs/202-product-visibility-rules/` FR-091 — accept a line whose product only the
        * channel's website rule leaves out (`ProductAvailabilityScope.admitRuleExcluded`). Reaches
        * the one availability read of the batch, {@link #resolveLine}. `orders`' admin order create
        * only.
@@ -1024,7 +1024,7 @@ export class CartService {
   async #resolveLine(
     actor: CartActor,
     input: CartLineInput,
-    /** Spec 193 FR-091 — `addItems`' `admitRuleExcluded`; never set by the single add. */
+    /** Spec 202 FR-091 — `addItems`' `admitRuleExcluded`; never set by the single add. */
     judge: { admitRuleExcluded?: true } = {},
   ): Promise<ResolvedCartLine> {
     // Issue #86 — a refusal of its own, not `VALIDATION_FAILED`: the envelope

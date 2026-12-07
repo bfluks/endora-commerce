@@ -26,7 +26,7 @@ const CUSTOMER_ID = '00000000-0000-4000-8000-0000000019b1';
 const CHANNEL_ID = '00000000-0000-4000-8000-0000000019c1';
 const SAVED_ADDRESS_ID = '00000000-0000-4000-8000-0000000019d1';
 const ONE_TIME_ADDRESS_ID = '00000000-0000-4000-8000-0000000019d2';
-/** Spec 193 (`193-product-visibility-rules`) — the administrator creating the order is required. */
+/** Spec 202 (`202-product-visibility-rules`) — the administrator creating the order is required. */
 const OPERATOR_ID = '00000000-0000-4000-8000-0000000019e1';
 
 const refusal = new HttpError(
@@ -70,7 +70,7 @@ function build(options: {
     undefined,
     undefined,
     undefined,
-    // Spec 193 (`193-product-visibility-rules`) — the operator may order every line.
+    // Spec 202 (`202-product-visibility-rules`) — the operator may order every line.
     { assertLinesInCategory: async () => undefined },
     log,
   );

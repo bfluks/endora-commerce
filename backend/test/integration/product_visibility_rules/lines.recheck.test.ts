@@ -16,14 +16,14 @@ const CODE = 'PRODUCT_NOT_IN_VISIBILITY_CATEGORY';
 const QR = '/api/v1/admin/quote-requests';
 
 /**
- * Spec 193 checkpoint 3a QA re-check — probes of the fix round that `lines.edge` does not pin:
+ * Spec 202 checkpoint 3a QA re-check — probes of the fix round that `lines.edge` does not pin:
  * malformed ids on a quote modify answer 4xx alike for any operator, a missing variant answers a
  * restricted operator as a hidden one does (quote create and modify, order create), the platform
  * administrator keeps 404/409 on order create, a paired hidden line whose product is archived keeps
  * the catalogue's 409 (FR-042), and the admin reorder and clone answer a hidden archived product
  * with the visibility refusal.
  */
-describe('order and quote line checks — fix-round probes (spec 193, QA 3a re-check)', () => {
+describe('order and quote line checks — fix-round probes (spec 202, QA 3a re-check)', () => {
   let h: BackendServerHandle;
   let fx: VisibilityLinesFixture;
 

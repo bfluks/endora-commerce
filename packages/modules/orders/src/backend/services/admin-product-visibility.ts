@@ -13,7 +13,7 @@ export interface OrderLineRef {
 }
 
 /**
- * Spec 193 Phase 9a (T081, research R-23 decision 3; FR-037, FR-039) — what `orders` asks of
+ * Spec 202 Phase 9a (T081, research R-23 decision 3; FR-037, FR-039) — what `orders` asks of
  * `product_visibility_rules`: whether an administrator may put these lines on an order. The shared
  * `degrades-without` shell (`createDegradingAdminProductVisibility`, contracts) decides the owner's
  * absence in front of the port — absent, every scope is the system's and nothing is refused — and a
@@ -70,7 +70,7 @@ export async function assertOrderLinesInCategory(
 }
 
 /**
- * Spec 193 (review 3a) — whom a reorder's or a clone-to-quote's lines are checked for, said by
+ * Spec 202 (review 3a) — whom a reorder's or a clone-to-quote's lines are checked for, said by
  * every caller: an administrator (or the named system) through {@link AdminLineCheckOperator}, or
  * `{ kind: 'buyer' }` for the storefront's own action, whose lines no category narrows. Required, so
  * a new caller cannot reach an unchecked write by leaving something out; no other option decides it.

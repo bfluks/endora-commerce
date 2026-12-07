@@ -484,7 +484,7 @@ export function registerModule(ctx: ModuleContext): void {
    * would let "select all matching" reach the whole catalogue.
    */
   /**
-   * Spec 193 (T038, R-7, TM-3 (4)) — `product_visibility_rules`' admin scope. `catalog` declares
+   * Spec 202 (T038, R-7, TM-3 (4)) — `product_visibility_rules`' admin scope. `catalog` declares
    * `adminProductVisibilityPort` `degrades-without`: presence is decided here, in front of the
    * resolution — absent, every admin read is the system scope and no predicate is asked for;
    * present, a failing call is not caught, so a request whose scope cannot be read answers 5xx,
@@ -497,7 +497,7 @@ export function registerModule(ctx: ModuleContext): void {
   });
 
   /**
-   * Spec 193 T070 (FR-093, I-4, N6) — the governed channels a write may name for a product the
+   * Spec 202 T070 (FR-093, I-4, N6) — the governed channels a write may name for a product the
    * rule has not admitted yet (values stored pending admission, no membership added). `catalog`
    * declares `productRuleGovernancePort` `degrades-without`: presence is decided here, in front of
    * the resolution — absent, nothing is governed and a non-member channel is `SCOPE_INVALID` as
@@ -516,7 +516,7 @@ export function registerModule(ctx: ModuleContext): void {
   };
 
   /**
-   * Spec 193 FR-090, FR-091 (`ProductAvailabilityScope.admitRuleExcluded`, research R-24) — the
+   * Spec 202 FR-090, FR-091 (`ProductAvailabilityScope.admitRuleExcluded`, research R-24) — the
    * products a governed channel's website rule alone leaves out, for `filterAvailable`'s sales-team
    * paths. The same presence probe as above: absent, nothing is governed, so nothing is admitted
    * and the answer is today's (FR-073); present, a failing call is not caught, so the caller's read
@@ -768,7 +768,7 @@ export function registerModule(ctx: ModuleContext): void {
               ]);
               return [...products.map((p) => p.slug), ...keys.map((k) => k.key), ...redirects.map((r) => r.key)];
             },
-            // Spec 193 (FR-059, FR-061) — a membership change on a governed channel also drops the
+            // Spec 202 (FR-059, FR-061) — a membership change on a governed channel also drops the
             // listing and search reads; with `product_visibility_rules` off nothing is governed (FR-073).
             governedChannelIds: governedChannelIdsSource({
               isPresent: () => effectiveState.isPresent('product_visibility_rules'),
@@ -978,7 +978,7 @@ export function registerModule(ctx: ModuleContext): void {
   ctx.di.providePort<CatalogProductReadPort>(
     'catalogProductReadPort',
     ctx
-      // Spec 193 (T043) — the admin-name page narrows by the scope its caller passes.
+      // Spec 202 (T043) — the admin-name page narrows by the scope its caller passes.
       .asFunction(
         ({ emFactory }: CatalogCradle) =>
           new CatalogProductReadService(emFactory, { extensionReads: extensionReads(), visibility: adminProductVisibility }),
@@ -1038,7 +1038,7 @@ export function registerModule(ctx: ModuleContext): void {
             membership,
             listAttributes: () => attributes.listAll(),
             urlKeys: () => urlKeys,
-            // Spec 193 (T070) — a governed channel's cells stay pending, as on the save.
+            // Spec 202 (T070) — a governed channel's cells stay pending, as on the save.
             governedChannels,
           }),
         });
@@ -1313,7 +1313,7 @@ export function registerModule(ctx: ModuleContext): void {
           commandBus,
           lazyPort<CatalogAttributeReadService>(ctx, 'catalogAttributeReadPort'),
         );
-        // Spec 193 (FR-031) — the published port answers as the system: every product counts.
+        // Spec 202 (FR-031) — the published port answers as the system: every product counts.
         return {
           listSets: () => sets.listSets(null),
           getSetDetail: (id) => sets.getSetDetail(id, null),
@@ -1366,7 +1366,7 @@ export function registerModule(ctx: ModuleContext): void {
           lazyPort<SalesChannelMembershipPort>(ctx, 'salesChannelMembershipPort'),
           lazyPort<OrganizationDetailsPort>(ctx, 'organizationDetailsPort'),
         );
-        // Spec 193 (FR-080) — the published port answers as the system: no administrator's
+        // Spec 202 (FR-080) — the published port answers as the system: no administrator's
         // visibility narrows a caller that holds no admin scope. The admin routes pass theirs.
         return {
           listForAdmin: (sourceProductId, kind) => links.listForAdmin(sourceProductId, kind, NO_PRODUCT_HIDDEN),
@@ -1382,7 +1382,7 @@ export function registerModule(ctx: ModuleContext): void {
     ctx
       .asFunction(({ emFactory, commandBus }: CatalogCradle): CatalogGroupedPort => {
         const grouped = new GroupedService(emFactory, commandBus);
-        // Spec 193 (FR-080) — the published port answers as the system (see `productLinkService`).
+        // Spec 202 (FR-080) — the published port answers as the system (see `productLinkService`).
         return {
           list: (parentProductId) => grouped.list(parentProductId, NO_PRODUCT_HIDDEN),
           addItem: (parentProductId, input) => grouped.addItem(parentProductId, input, NO_PRODUCT_HIDDEN),
@@ -1398,7 +1398,7 @@ export function registerModule(ctx: ModuleContext): void {
     ctx
       .asFunction(({ emFactory, commandBus }: CatalogCradle): CatalogBundlePort => {
         const bundles = new BundleService(emFactory, commandBus);
-        // Spec 193 (FR-080) — the published port answers as the system (see `productLinkService`).
+        // Spec 202 (FR-080) — the published port answers as the system (see `productLinkService`).
         return {
           listSlots: (parentProductId) => bundles.listSlots(parentProductId, NO_PRODUCT_HIDDEN),
           createSlot: (parentProductId, input) => bundles.createSlot(parentProductId, input),
@@ -1490,7 +1490,7 @@ export function registerModule(ctx: ModuleContext): void {
       // audited through. Read only when registered: a composition without a bus (the
       // absent-owner harness) still boots, and no mutation tool is offered.
       ...('commandBus' in cradle() ? { commandBus: cradle().commandBus } : {}),
-      // Spec 193 (FR-081, TM-3 (2)) — each tool resolves the invoking admin's scope at execution.
+      // Spec 202 (FR-081, TM-3 (2)) — each tool resolves the invoking admin's scope at execution.
       adminProductVisibility,
     };
     const registry = cradle().promptActionToolRegistry;
@@ -1519,7 +1519,7 @@ export function registerModule(ctx: ModuleContext): void {
     const registry = lazyPort<AdminSearchProviderRegistryPort>(ctx, 'adminSearchProviderRegistry');
     registry.register(
       createProductAdminSearchProvider({
-        // Spec 193 (T040, FR-034) — the searching admin's scope, per search.
+        // Spec 202 (T040, FR-034) — the searching admin's scope, per search.
         search: async (query) => service.searchProducts(await adminProductVisibility.scopeFor(query.adminUserId), query),
         translate: (key, language) => i18n.translate('catalog', key, language),
       }),
@@ -1562,7 +1562,7 @@ export function registerModule(ctx: ModuleContext): void {
    * product switched off went on showing. Coalesced and best-effort
    * (`ProductPageRevalidation`); `ctx.subscribe` stops it with the module.
    *
-   * Spec 193 (owner ruling 2026-11-30, FR-059, FR-061) — a membership change on a
+   * Spec 202 (owner ruling 2026-11-30, FR-059, FR-061) — a membership change on a
    * channel a website rule governs also drops the listing and search reads
    * (`catalog:products`) once per batch; any other channel keeps their 60 s window.
    *
@@ -1592,7 +1592,7 @@ export function registerModule(ctx: ModuleContext): void {
     }
   });
   /**
-   * Spec 193 (research R-21 as amended, R-22 item 8) — `search` queues its index updates, so the
+   * Spec 202 (research R-21 as amended, R-22 item 8) — `search` queues its index updates, so the
    * drop above lands before the index holds a governed channel's admitted products. Once the
    * drain has caught up on the channels a membership change named, it announces
    * `search.index.products_synced`, and a governed one among them drops the listing and search

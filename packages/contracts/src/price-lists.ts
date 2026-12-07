@@ -945,10 +945,10 @@ export interface OrganizationPriceBookRecord {
   depth: number | null;
 }
 
-// --- Catalogue reference price (spec 193, contracts/ports.md §3) -------------
+// --- Catalogue reference price (spec 202, contracts/ports.md §3) -------------
 
 /**
- * The book a currency's catalogue price is read from (`specs/193-product-visibility-rules/`
+ * The book a currency's catalogue price is read from (`specs/202-product-visibility-rules/`
  * FR-001, RQ-1 A): a regular, everyone book of the currency, bound to the named channel.
  * No designation ⇒ the currency's base book.
  */
@@ -998,7 +998,7 @@ export interface CatalogueReferenceLine {
 
 /**
  * Container name: `catalogueReferencePricePort`. Owner: `price_lists`. A capability
- * port beside `pricingService` (`specs/193-product-visibility-rules/` research R-4).
+ * port beside `pricingService` (`specs/202-product-visibility-rules/` research R-4).
  *
  * The catalogue price of a product in one currency: the pricing engine's own resolver run
  * over a **fixed profile** `[base book, designated book]` — quantity 1, no buyer, now. The
@@ -1043,7 +1043,7 @@ export const CATALOGUE_PRICES_CHANGED_EVENT = 'price_lists.catalogue_prices_chan
 
 /**
  * Emitted once per pricing-generation bump by the writing process, after commit
- * (`specs/193-product-visibility-rules/` contracts/events-and-errors.md §1). Names only — no
+ * (`specs/202-product-visibility-rules/` contracts/events-and-errors.md §1). Names only — no
  * amounts. **A hint only** (TM-12): a consumer validates it, never copies a value from it, and
  * re-reads prices through {@link CatalogueReferencePricePort}.
  */

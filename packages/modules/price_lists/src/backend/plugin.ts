@@ -115,7 +115,7 @@ export interface PriceListsModuleOptions {
   /** Feature 054 — audits `patch` co-transactionally when provided. */
   commandBus?: CommandBus;
   /**
-   * Spec 193 (T044) — `product_visibility_rules`' admin scope for the price book grid, presence-
+   * Spec 202 (T044) — `product_visibility_rules`' admin scope for the price book grid, presence-
    * decided by the wiring, and the acting administrator's id. Both or neither: without them the
    * grid reads with the system scope (fixtures).
    */
@@ -182,7 +182,7 @@ export interface PriceListsModuleOptions {
   /** Issue #409 — ask for `VACUUM (ANALYZE)` of the row tables after a bulk row write (best effort). */
   requestTableMaintenance?: () => Promise<unknown>;
   /**
-   * Spec 193 (R-6) — what the writer does once per bump, after commit and after the price
+   * Spec 202 (R-6) — what the writer does once per bump, after commit and after the price
    * surface's marking: announce `price_lists.catalogue_prices_changed` and move the change
    * watermark. Best effort, like the bump.
    */
@@ -244,7 +244,7 @@ export function priceListsModule(options: PriceListsModuleOptions): {
       try {
         await pricingEngine?.priceSurface.markChanged(change);
       } finally {
-        // Spec 193 (R-6) — and announces it, names only, whatever the marking did — unless
+        // Spec 202 (R-6) — and announces it, names only, whatever the marking did — unless
         // the writer said the bump publishes nothing (an Organization merge step, spec 192 R-13).
         if (bumpOptions.announceCataloguePrices) await options.announceCataloguePricesChanged?.(change);
       }
@@ -336,7 +336,7 @@ export function priceListsModule(options: PriceListsModuleOptions): {
     },
     plugin: async (app: FastifyInstance) => {
       await registerPricingRoutes(app, { priceListService, requireAdmin: options.requireAdmin });
-      // Spec 193 — the caller's admin product visibility, per request (system without the wiring).
+      // Spec 202 — the caller's admin product visibility, per request (system without the wiring).
       const productScopeOf = async (request: FastifyRequest): Promise<AdminProductVisibilityScope> =>
         options.productVisibility && options.resolveAdminUserId
           ? options.productVisibility.scopeFor(options.resolveAdminUserId(request))

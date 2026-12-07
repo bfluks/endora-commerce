@@ -85,7 +85,7 @@ export class BundleService {
     return w.result;
   }
 
-  /** Spec 193 (FR-080) — an option hidden from the caller (`hidden`) is left out. */
+  /** Spec 202 (FR-080) — an option hidden from the caller (`hidden`) is left out. */
   async listSlots(parentProductId: string, hidden: HiddenProducts): Promise<BundleSlotRow[]> {
     const em = this.emFactory();
     await this.assertBundleParent(em, parentProductId);
@@ -258,7 +258,7 @@ export class BundleService {
     });
   }
 
-  /** Spec 193 (FR-080) — an option hidden from the caller (`hidden`) is an option not found. */
+  /** Spec 202 (FR-080) — an option hidden from the caller (`hidden`) is an option not found. */
   async addOption(
     parentProductId: string,
     slotId: string,
@@ -349,7 +349,7 @@ export class BundleService {
     parentProductId: string,
     slotId: string,
     optionId: string,
-    /** Spec 193 (FR-080) — an option hidden from the caller is an option not found. */
+    /** Spec 202 (FR-080) — an option hidden from the caller is an option not found. */
     hidden: HiddenProducts,
   ): Promise<void> {
     await this.#audited('bundle_option.remove', optionId, async (em) => {

@@ -77,7 +77,7 @@ export interface CatalogPromptToolsDeps {
    */
   commandBus?: CommandBus;
   /**
-   * Spec 193 (FR-081, TM-3 (2)) — `product_visibility_rules`' admin scope, presence-decided by
+   * Spec 202 (FR-081, TM-3 (2)) — `product_visibility_rules`' admin scope, presence-decided by
    * the wiring. Each tool resolves the **invoking** administrator's scope at execution (and again
    * on a later confirm), never from an ambient request. Without it every tool reads as the system.
    */
@@ -176,7 +176,7 @@ interface BulkServices {
   bulkOperationService: BulkOperationService;
   bulkUpdateService: CatalogBulkUpdateService;
   adminService: CatalogAdminService;
-  /** Spec 193 — the invoking admin's scope, resolved at execution. */
+  /** Spec 202 — the invoking admin's scope, resolved at execution. */
   scopeFor(adminUserId: string): Promise<AdminProductReadScope>;
 }
 
@@ -226,7 +226,7 @@ async function runBulkFieldsUpdate(
   productIds: string[],
   ctx: ToolContext,
 ): Promise<unknown> {
-  // Spec 193 (FR-081, TM-3 (2)) — the invoking admin's scope at execution: a hidden id goes the
+  // Spec 202 (FR-081, TM-3 (2)) — the invoking admin's scope at execution: a hidden id goes the
   // way a missing one does, before the threshold and the queue.
   const scope = await services.scopeFor(ctx.adminUserId);
   const visibleIds = await services.adminService.narrowProductIds(scope, productIds);
@@ -263,7 +263,7 @@ async function previewProducts(
   em: EntityManager,
   productIds: string[],
   headline: string,
-  /** Spec 193 (FR-081) — the products hidden from the invoking admin: previewed as missing. */
+  /** Spec 202 (FR-081) — the products hidden from the invoking admin: previewed as missing. */
   hidden: ReadonlySet<string>,
 ): Promise<{ headline: string; affectedCount: number; sample: Array<{ id: string; label: string }> }> {
   const products = (await em.find(Product, { id: { $in: productIds } }, { fields: ['id', 'name', 'sku'] })).filter(
@@ -281,7 +281,7 @@ async function previewProducts(
 
 export function catalogPromptMutationTools(deps: CatalogPromptToolsDeps): PromptActionTool[] {
   const services = buildBulkServices(deps);
-  /** Spec 193 (FR-081) — the named products hidden from the invoking admin, at preview time. */
+  /** Spec 202 (FR-081) — the named products hidden from the invoking admin, at preview time. */
   const hiddenFor = async (ctx: ToolContext, productIds: readonly string[]): Promise<ReadonlySet<string>> =>
     services.adminService.hiddenProductIds(await services.scopeFor(ctx.adminUserId), productIds);
   const { bulkOperationService, bulkUpdateService, adminService } = services;
@@ -305,7 +305,7 @@ export function catalogPromptMutationTools(deps: CatalogPromptToolsDeps): Prompt
       if (!category) throw new HttpError(404, 'NOT_FOUND', 'Category not found.');
       // The preview runs the same membership query execution will use: the
       // ids are validated to exist so the affected count is honest (FR-004).
-      // Spec 193 (FR-081) — a product hidden from the invoking admin previews as a missing one.
+      // Spec 202 (FR-081) — a product hidden from the invoking admin previews as a missing one.
       const hidden = await services.adminService.hiddenProductIds(await services.scopeFor(ctx.adminUserId), params.productIds);
       const products = (
         await em.find(Product, { id: { $in: params.productIds } }, { fields: ['id', 'name', 'sku'] })
@@ -324,7 +324,7 @@ export function catalogPromptMutationTools(deps: CatalogPromptToolsDeps): Prompt
       };
     },
     execute: async (params, ctx: ToolContext) => {
-      // Spec 193 (FR-081, TM-3 (2)) — narrowed for the invoking admin at execution.
+      // Spec 202 (FR-081, TM-3 (2)) — narrowed for the invoking admin at execution.
       const scope = await services.scopeFor(ctx.adminUserId);
       const productIds = await adminService.narrowProductIds(scope, params.productIds);
       const request = {
@@ -379,7 +379,7 @@ export function catalogPromptMutationTools(deps: CatalogPromptToolsDeps): Prompt
       if (!isUuidShape(params.categoryId)) throw new HttpError(404, 'NOT_FOUND', 'Category not found.');
       const category = await em.findOne(Category, { id: params.categoryId, deletedAt: null });
       if (!category) throw new HttpError(404, 'NOT_FOUND', 'Category not found.');
-      // Spec 193 (FR-081) — a product hidden from the invoking admin previews as a missing one.
+      // Spec 202 (FR-081) — a product hidden from the invoking admin previews as a missing one.
       const hidden = await services.adminService.hiddenProductIds(await services.scopeFor(ctx.adminUserId), params.productIds);
       const products = (
         await em.find(Product, { id: { $in: params.productIds } }, { fields: ['id', 'name', 'sku'] })
@@ -514,7 +514,7 @@ function archiveRestoreTools(
     undefined,
     deps.adminProductVisibility,
   );
-  /** Spec 193 (FR-081, TM-3 (2)) — the invoking admin's scope, resolved now (preview or confirm). */
+  /** Spec 202 (FR-081, TM-3 (2)) — the invoking admin's scope, resolved now (preview or confirm). */
   const hiddenFor = async (ctx: ToolContext, productIds: readonly string[]): Promise<ReadonlySet<string>> =>
     adminService.hiddenProductIds(await toolScope(deps, ctx.adminUserId), productIds);
 

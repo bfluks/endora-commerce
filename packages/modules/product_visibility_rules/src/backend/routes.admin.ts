@@ -90,7 +90,7 @@ function withEtag(reply: FastifyReply, category: ProductVisibilityCategory): { d
 }
 
 /**
- * The configuration API of `product_visibility_rules` (`specs/193-product-visibility-rules/`
+ * The configuration API of `product_visibility_rules` (`specs/202-product-visibility-rules/`
  * contracts/admin-api.md §1, the configuration rows). Mounted through `ctx.routes`, so the
  * module's effective presence gates every route (FR-073, FR-077: nothing answers while off).
  * Reads need `product_visibility:read`; writes need `product_visibility:manage` **and** an

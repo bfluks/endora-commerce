@@ -1,7 +1,7 @@
 import { Migration } from '@mikro-orm/migrations';
 
 /**
- * `specs/193-product-visibility-rules/` data-model §1 — the configuration, every row of it
+ * `specs/202-product-visibility-rules/` data-model §1 — the configuration, every row of it
  * written by an audited Command (FR-070).
  *
  * - `visibility_categories` / `visibility_category_conditions`: a category qualifies a

@@ -1639,7 +1639,7 @@ export class OrderService {
     // Feature 155 (FR-008, FR-036, FR-037; research R19) — the lines placement
     // will refuse, judged by the same rule with the quote source assessed by the
     // lock-free twin of placement's vouch. Advisory: placement binds.
-    // `specs/193-product-visibility-rules/` FR-090 — assessed before the
+    // `specs/202-product-visibility-rules/` FR-090 — assessed before the
     // catalogue read, as placement vouches it: the lines bound to the quote it
     // accepts keep a product only the website rule leaves out.
     const quoteSource = await this.#previewedQuoteRequestSource(
@@ -1793,7 +1793,7 @@ export class OrderService {
    * under `read committed`, both stamp, and both keep the exemption.
    *
    * **Lock order (feature 155, plan I7).** Called right after the basket is
-   * read and before its products are (`specs/193-product-visibility-rules/`
+   * read and before its products are (`specs/202-product-visibility-rules/`
    * FR-090: the vouched quote decides which lines that read admits) — before
    * the minimum check, the value gate, the business id, any stock reservation
    * and the credit reservation — so the
@@ -1961,7 +1961,7 @@ export class OrderService {
        */
       atChannelDefaultLanguage?: boolean | undefined;
       /**
-       * `specs/193-product-visibility-rules/` FR-091 (Q3 a) — admit every basket line whose
+       * `specs/202-product-visibility-rules/` FR-091 (Q3 a) — admit every basket line whose
        * product only the channel's website rule leaves out, judged as if it were on the channel
        * (`ProductAvailabilityScope.admitRuleExcluded`). This module's own admin create path only.
        * **Never** a field of `OrderPlaceOptions` / `OrderPlacementPort`, never forwarded by
@@ -2201,7 +2201,7 @@ export class OrderService {
         //
         // The quote source, vouched under its lock (lock order: see
         // `#vouchedQuoteRequestSource`), whose answer is the exemption decision
-        // here, the stamp below and (spec 193) which lines a rule-excluded
+        // here, the stamp below and (spec 202) which lines a rule-excluded
         // product is kept on; then one read of the basket's products (and their
         // packaging units), reused below for the totals and the line snapshots;
         // then the evaluation. A line whose product record is gone refuses the
@@ -2223,7 +2223,7 @@ export class OrderService {
           options?.languageTag ?? (options?.atChannelDefaultLanguage ? undefined : options?.language),
         );
         //
-        // `specs/193-product-visibility-rules/` FR-090 — the quote source is vouched **before** the
+        // `specs/202-product-visibility-rules/` FR-090 — the quote source is vouched **before** the
         // catalogue read, because the vouched quote decides which lines that read admits: a product
         // only the channel's website rule leaves out is kept on a line bound to the vouched quote
         // (`quoteBoundProductIds`), and on every line of an admin create (FR-091). The vouch needs

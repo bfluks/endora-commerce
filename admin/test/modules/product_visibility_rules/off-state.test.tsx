@@ -8,7 +8,7 @@ import { adminSession, modulePresence, withSession } from '../../helpers/render-
 import { MODULE_ADMIN_CONTRIBUTIONS } from '../../../src/modules.generated.js';
 
 /**
- * `specs/193-product-visibility-rules/` T078 (FR-073, FR-077; Principle XVII item 5) — the admin
+ * `specs/202-product-visibility-rules/` T078 (FR-073, FR-077; Principle XVII item 5) — the admin
  * surface of `product_visibility_rules` switched off, and on again: no sidebar entry, no screen
  * (deep links answer not-found), and no contribution to the role screens' zones while off; all
  * back when on. The product list banner is driven by a response field the backend omits while

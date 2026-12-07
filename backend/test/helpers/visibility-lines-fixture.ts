@@ -17,7 +17,7 @@ import {
 } from '../integration/product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 Phase 9a-1 — the order and quote line checks (T080, T083, T088): one restricted
+ * Spec 202 Phase 9a-1 — the order and quote line checks (T080, T083, T088): one restricted
  * administrator and a catalogue where a product outside the category is still orderable.
  *
  * The category is "EUR > 0" while orders and quotes are priced in PLN:
@@ -57,7 +57,7 @@ export async function setupVisibilityLinesFixture(h: BackendServerHandle): Promi
       };
     }>('priceLists').handle.priceBookService;
   const setBase = async (productId: string, currency: string, prices: BasePricesForCurrency) => {
-    await withSystemScope('spec 193 9a-1 line fixture: base prices', () => books().setBasePrices(productId, { byCurrency: { [currency]: prices } }));
+    await withSystemScope('spec 202 9a-1 line fixture: base prices', () => books().setBasePrices(productId, { byCurrency: { [currency]: prices } }));
   };
 
   const channelId = await systemDefaultSalesChannelId(em);
@@ -76,7 +76,7 @@ export async function setupVisibilityLinesFixture(h: BackendServerHandle): Promi
     type: 'configurable',
     status: 'active',
     name: `Visibility configurable ${stamp}`,
-    description: 'Spec 193 9a-1',
+    description: 'Spec 202 9a-1',
     visibility: 'public',
     attributeValues: {},
   });

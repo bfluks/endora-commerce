@@ -91,7 +91,7 @@ export interface AdminMe {
    */
   preferences?: AdminPreferences | null;
   /**
-   * `specs/193-product-visibility-rules/` FR-102 — present, and only ever `true`, when the
+   * `specs/202-product-visibility-rules/` FR-102 — present, and only ever `true`, when the
    * administrator's role is mapped to a visibility category or fail-closed while
    * `product_visibility_rules` is present. Absent otherwise, and from a backend that predates it.
    * Read it through `useAuth().productVisibilityRestricted`.
@@ -150,7 +150,7 @@ interface AuthContextValue extends AuthState {
    */
   hasAnyPermission(codes: readonly string[]): boolean;
   /**
-   * `specs/193-product-visibility-rules/` FR-102 — whether the server refuses this administrator
+   * `specs/202-product-visibility-rules/` FR-102 — whether the server refuses this administrator
    * the actions a restricted product visibility rules out (creating an API key, starting an
    * impersonation). `false` while signed out, for an unrestricted role, and whenever
    * `product_visibility_rules` is absent or off — so a screen gates on this alone, never on the

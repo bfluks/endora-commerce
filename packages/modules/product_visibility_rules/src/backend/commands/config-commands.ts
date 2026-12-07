@@ -14,7 +14,7 @@ import { VisibilityCategory } from '../entities/visibility-category.entity.js';
 import { VisibilityRoleMapping } from '../entities/visibility-role-mapping.entity.js';
 
 /**
- * The configuration Commands of `product_visibility_rules` (`specs/193-product-visibility-rules/`
+ * The configuration Commands of `product_visibility_rules` (`specs/202-product-visibility-rules/`
  * FR-070, contracts/events-and-errors.md §3). Each is one `CommandBus.run`: one transaction,
  * one audit entry naming the actor, before and after. Every row here is platform-global
  * configuration (Principle XI, FR-075), so the audit state may carry its values

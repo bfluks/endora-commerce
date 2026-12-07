@@ -246,12 +246,12 @@ export interface RfqAdminServiceDeps {
    */
   assigneeEligibility: AssigneeEligibility;
   /**
-   * Spec 193 (T084, research R-23 decision 2) — the operator's lines against their visibility
+   * Spec 202 (T084, research R-23 decision 2) — the operator's lines against their visibility
    * category, asked by the create and modify Commands (`commandDeps`).
    */
   productVisibility: QuoteLineVisibility;
   /**
-   * Spec 193 — where a failed "no fixed price" read after a committed write is logged, in full.
+   * Spec 202 — where a failed "no fixed price" read after a committed write is logged, in full.
    * Required: the write answers unmarked, so the log is the only trace of the failure.
    * `quoteRequestsModule` falls back to the console when its own `log` is absent.
    */
@@ -783,7 +783,7 @@ export class RfqAdminService {
 
   /**
    * The full quote as an admin answer (`serializeFull` with the admin's keys) — the detail, and the
-   * answer of every write that returns the quote. `specs/193-product-visibility-rules/` T085b
+   * answer of every write that returns the quote. `specs/202-product-visibility-rules/` T085b
    * (FR-043, M7, OQ-12): each line the shell marks for the requesting administrator gains
    * `noFixedPrice: true`, read live whatever the line's agreed price; with nothing marked — an
    * unrestricted administrator, `product_visibility_rules` off — the answer is the serializer's

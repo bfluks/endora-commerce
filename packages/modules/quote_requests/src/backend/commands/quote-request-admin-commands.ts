@@ -79,7 +79,7 @@ import type { QuoteLineVisibility } from '../services/admin-product-visibility.j
  * `withSystemScope`) and the label the history shows beside the entry. The
  * audit entry's actor is the Command Bus's, from the ambient tenant context.
  *
- * Spec 193 (security review 3a) — `kind` names the system: the operator's line
+ * Spec 202 (security review 3a) — `kind` names the system: the operator's line
  * check reads the system scope only for `kind: 'system'`, never for an
  * administrator id that went missing on the way.
  */
@@ -117,7 +117,7 @@ export interface QuoteRequestAdminCommandDeps {
    */
   readonly assigneeEligibility: AssigneeEligibility;
   /**
-   * Spec 193 (T084, research R-23 decision 2) — `product_visibility_rules`' line check, behind its
+   * Spec 202 (T084, research R-23 decision 2) — `product_visibility_rules`' line check, behind its
    * presence probe: create checks every line, modify the new and variant-changed ones. Required —
    * the module's absence is decided inside it, never by leaving it out.
    */
@@ -169,7 +169,7 @@ export interface PlannedModifiedLine<R> {
   /** The variant it is stored with: the body's key, else the row's, else none. */
   readonly variantId: string | null;
   /**
-   * Spec 193 (FR-041, FR-042; owner answers 2026-12-02 Q2, Q4) — whether the line is judged
+   * Spec 202 (FR-041, FR-042; owner answers 2026-12-02 Q2, Q4) — whether the line is judged
    * against the operator's visibility category: a new line (unpaired — a split-off line or a
    * changed product included) or a paired line whose variant changes. A paired line keeping its
    * variant is not: its quantity and price stay editable and it can be removed.
@@ -178,7 +178,7 @@ export interface PlannedModifiedLine<R> {
 }
 
 /**
- * Feature 159 (research N-33) and spec 193 (research R-23 decision 2) — each body line of a
+ * Feature 159 (research N-33) and spec 202 (research R-23 decision 2) — each body line of a
  * `modify` against the pairing: the row it carries over from (a paired line's own, or for a line
  * split off a stored line of the same product, that line), the variant it will be stored with,
  * and whether it is checked. `productIds[i]` is the product the line is stored with.
@@ -563,7 +563,7 @@ export function makeModifyQuoteRequestCommand(
           })),
           'admin',
         );
-        // Spec 193 (FR-041, FR-042, FR-088; Q2, Q4; research R-23 decision 2) — after the
+        // Spec 202 (FR-041, FR-042, FR-088; Q2, Q4; research R-23 decision 2) — after the
         // pairing, before the catalogue is read and before anything is removed: a new line, or a
         // paired line whose variant changes, is refused when the variant it will be stored with is
         // outside the operator's visibility category. Before the catalogue, so a missing or archived
@@ -845,7 +845,7 @@ export function makeCreateOnBehalfCommand(
       // says of itself. One exception, by owner decisions P-3 = A and P-3b = A
       // (feature 163): an archived product is refused, with `409 PRODUCT_ARCHIVED`.
       //
-      // Spec 193 (FR-041, FR-088; research R-23 decision 2) — the exception to the paragraph
+      // Spec 202 (FR-041, FR-088; research R-23 decision 2) — the exception to the paragraph
       // above: an operator restricted to a visibility category may not quote a product or variant
       // outside it. Every line is new, so every line is checked, before anything is numbered or
       // written — and before the catalogue is read, so a missing or archived product the operator

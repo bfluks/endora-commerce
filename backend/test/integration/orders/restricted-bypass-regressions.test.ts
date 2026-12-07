@@ -20,7 +20,7 @@ interface Line {
 }
 
 /**
- * Spec 193 T127 (FR-096, FR-097; US5-9 intake half, US5-10; D2, D4, D8) — the paths that stay
+ * Spec 202 T127 (FR-096, FR-097; US5-9 intake half, US5-10; D2, D4, D8) — the paths that stay
  * unchecked by the admin product visibility rules, pinned against a later change. Every case passes
  * before block 9a-3.
  *
@@ -32,7 +32,7 @@ interface Line {
  *    port (D4) — for an unrestricted administrator, and for one whose role was mapped after the
  *    session started (the D8 window). A restricted administrator cannot start a session (FR-099).
  */
-describe('paths that stay unchecked by the visibility categories (spec 193, T127)', () => {
+describe('paths that stay unchecked by the visibility categories (spec 202, T127)', () => {
   let h: BackendServerHandle;
   let fx: VisibilityLinesFixture;
   let orderId: string;
@@ -59,7 +59,7 @@ describe('paths that stay unchecked by the visibility categories (spec 193, T127
       method: 'POST',
       url: `/api/v1/admin/customers/${TEST_CUSTOMER_ID}/impersonate`,
       cookies,
-      payload: { reason: 'spec 193 T127' },
+      payload: { reason: 'spec 202 T127' },
     });
     expect(res.statusCode, res.body).toBe(200);
     const raw = [res.headers['set-cookie'] ?? []].flat().join('\n');

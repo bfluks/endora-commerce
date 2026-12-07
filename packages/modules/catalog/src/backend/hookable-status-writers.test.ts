@@ -6,7 +6,7 @@ import { CATALOG_HOOKABLE_ACTIONS, toHookableActionDeclaration } from '@endora-c
 import { manifest } from '../manifest.js';
 
 /**
- * Spec 193 T049 (research R-11, H1) — every catalog Command that can move a product's status (its
+ * Spec 202 T049 (research R-11, H1) — every catalog Command that can move a product's status (its
  * global status, its archive flag, or a channel-scoped status cell) is declared hookable, so the
  * website rule's admission can act in the same transaction; and each of them supplies its hook
  * data through `withProductStatusHookData`. The one exception is a status writer that must never
@@ -25,7 +25,7 @@ const SRC = fileURLToPath(new URL('..', import.meta.url));
 const HOOKED = new Set(Object.values(CATALOG_HOOKABLE_ACTIONS).map((ref) => ref.action));
 
 /**
- * Status writers that are deliberately not hookable, and what binds them instead. Spec 193 FR-059
+ * Status writers that are deliberately not hookable, and what binds them instead. Spec 202 FR-059
  * forbids any window in which a reactivated product sits on a governed channel unadmitted, so
  * such a writer must refuse the reactivation itself.
  */
@@ -33,16 +33,16 @@ const UNHOOKED_STATUS_WRITERS: Record<string, string> = {
   'product.bulk_update.item':
     'each product write of a bulk edit, inline and queued (D-300.8, FR-113: never hookable, so the website ' +
     'rule cannot act on it). Covered by the refusal: a write switching on a product that is on a governed ' +
-    'channel fails that product as PRODUCT_REACTIVATION_GOVERNED (spec 193 FR-059, owner 2026-11-30)',
+    'channel fails that product as PRODUCT_REACTIVATION_GOVERNED (spec 202 FR-059, owner 2026-11-30)',
   'product.bulk_update.restore':
     'each product Restore of a bulk edit, inline and queued (FR-113: the run is reversible, its undo archives ' +
     'again, so never hookable). Covered by the refusal inside its Command: a restore switching on a product ' +
-    'that is on a governed channel fails that product as PRODUCT_REACTIVATION_GOVERNED (spec 193 FR-059)',
+    'that is on a governed channel fails that product as PRODUCT_REACTIVATION_GOVERNED (spec 202 FR-059)',
   'product.bulk_update.scoped_status':
     'each product channel / channel × language status of a bulk edit, inline and queued (FR-113: the run is ' +
     'reversible, its undo restores the stored cell, so never hookable). Covered by the refusal before and ' +
     'inside its Command: a channel status switching the product on at a governed channel it is on fails that ' +
-    'product as PRODUCT_REACTIVATION_GOVERNED (spec 193 FR-059)',
+    'product as PRODUCT_REACTIVATION_GOVERNED (spec 202 FR-059)',
 };
 
 /** Actions that write no global status, archive flag or channel-scoped status cell — and why. */
@@ -136,7 +136,7 @@ function literalActions(): Map<string, string[]> {
   return out;
 }
 
-describe('catalog status writers are hookable (spec 193, T049)', () => {
+describe('catalog status writers are hookable (spec 202, T049)', () => {
   it('the manifest declares every ref of CATALOG_HOOKABLE_ACTIONS', () => {
     const declared = (manifest.hookableActions ?? []).map((d) => JSON.stringify(d));
     for (const ref of Object.values(CATALOG_HOOKABLE_ACTIONS)) {

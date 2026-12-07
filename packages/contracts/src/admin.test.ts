@@ -116,7 +116,7 @@ describe('adminMeResponseSchema — preferences', () => {
     expect(adminMeResponseSchema.safeParse(me).success).toBe(false);
   });
 
-  /** Spec 193 T121 (FR-102, research R-25 decision 6) — present only as `true`; absent otherwise. */
+  /** Spec 202 T121 (FR-102, research R-25 decision 6) — present only as `true`; absent otherwise. */
   it('carries productVisibilityRestricted only as true', () => {
     const base = { ...me, preferences: null };
     expect(adminMeResponseSchema.parse({ ...base, productVisibilityRestricted: true }).productVisibilityRestricted).toBe(true);

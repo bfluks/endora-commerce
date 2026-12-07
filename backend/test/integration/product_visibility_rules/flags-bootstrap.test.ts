@@ -4,11 +4,11 @@ import { clearConfiguration, clearFlags, call, flagsOf, roleWith, forgetTestRole
 import { runFlagsJob, FLAGS_DRIFT_POLL_JOB } from '../../../../packages/modules/product_visibility_rules/src/backend/workers/catalogue-price-flags-worker.js';
 
 /**
- * Spec 193 Phase 4 (T031) — first enable / re-enable. Every active currency gets its flag generation
+ * Spec 202 Phase 4 (T031) — first enable / re-enable. Every active currency gets its flag generation
  * from the bootstrap (the boot hook, and the drift poll's tick within two minutes of a re-enable);
  * until a currency's first build swaps in, its conditions are not met (fail-closed).
  */
-describe('catalogue-price flags — bootstrap (spec 193, T031)', () => {
+describe('catalogue-price flags — bootstrap (spec 202, T031)', () => {
   let h: BackendServerHandle;
   const log = { info: () => undefined, warn: () => undefined, error: () => undefined, debug: () => undefined } as never;
 

@@ -17,13 +17,13 @@ const CODE = 'PRODUCT_NOT_IN_VISIBILITY_CATEGORY';
 const QR = '/api/v1/admin/quote-requests';
 
 /**
- * Spec 193 checkpoint 3a QA — edge cases around the order and quote line checks that the
+ * Spec 202 checkpoint 3a QA — edge cases around the order and quote line checks that the
  * authors' files (`admin-order-visibility`, `visibility-lines`, `off-state.lines`) do not pin:
  * every refused line listed in order, a line naming no product at all, a modify that only
  * re-orders, mixed-case ids, an operator whose category matches nothing, the module going off and
  * back on between two edits of one quote, the answer's body shape and its Polish sentence.
  */
-describe('order and quote line checks — edge cases (spec 193, QA 3a)', () => {
+describe('order and quote line checks — edge cases (spec 202, QA 3a)', () => {
   let h: BackendServerHandle;
   let fx: VisibilityLinesFixture;
   let emptyCategoryOperator: TestRole;

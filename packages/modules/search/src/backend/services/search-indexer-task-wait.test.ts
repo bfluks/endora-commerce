@@ -89,7 +89,7 @@ describe('awaitIndexTask', () => {
     expect(failure.message).toContain('already exists');
   });
 
-  it('keeps the whole Meilisearch error object and the index uid on the failure (spec 193, R-22 item 7)', async () => {
+  it('keeps the whole Meilisearch error object and the index uid on the failure (spec 202, R-22 item 7)', async () => {
     // An operator, and the index-sync drain deciding whether to bisect, need the error's `type`
     // and `link` as well as its code and message: nothing Meilisearch said is dropped.
     const error = {

@@ -14,18 +14,18 @@ import { Product } from '../../helpers/package-entities.js';
 import { withSystemScope } from '../../../src/tenancy/escape-hatch.js';
 
 /**
- * Spec 193 T049 — the hook data of `catalog`'s hookable status writers, on a real Command Bus whose
+ * Spec 202 T049 — the hook data of `catalog`'s hookable status writers, on a real Command Bus whose
  * registry carries a recording `beforeCommit` hook: what a hook (the website rule's admission,
  * T068) sees is the addressed product's global status and archive flag before and after, and every
  * channel-scoped status cell the write moved — read on the write's own transaction.
  */
-describe('catalog status writers — hook data (spec 193, T049)', () => {
+describe('catalog status writers — hook data (spec 202, T049)', () => {
   let h: BackendServerHandle;
   let service: CatalogAdminService;
   let bus: CommandBus;
   const recorder = recordingCommandHooks();
   const sql = <T>(s: string, p: unknown[] = []) => h.em().getConnection().execute<T[]>(s, p);
-  const system = <T>(fn: () => Promise<T>) => withSystemScope('spec 193 T049 test', fn);
+  const system = <T>(fn: () => Promise<T>) => withSystemScope('spec 202 T049 test', fn);
   const last = () => recorder.calls.at(-1)!.data as ProductStatusHookData;
 
   beforeAll(async () => {

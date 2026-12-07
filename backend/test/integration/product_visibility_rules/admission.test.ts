@@ -14,7 +14,7 @@ import { createImportProfile } from '../../helpers/import-profile.js';
 import { attachRuleBySql, clearWebsiteRules, isMember, membershipPort, websiteRules } from './website-rule-fixtures.js';
 
 /**
- * Spec 193 T068 — the reactivation `beforeCommit` hooks on every catalog Command T049 declares
+ * Spec 202 T068 — the reactivation `beforeCommit` hooks on every catalog Command T049 declares
  * (FR-092, FR-093, FR-059, FR-079; US4-3, US4-6, SC-005; owner H2 A, Q1 A, N2, N3, N5).
  *
  * - A global transition to active, or an un-archive, of a product on a governed channel removes
@@ -35,7 +35,7 @@ import { attachRuleBySql, clearWebsiteRules, isMember, membershipPort, websiteRu
  * Every catalog write also marks the product through `product.updated.v1` (T059), so "not marked"
  * is not asserted; a removal is.
  */
-describe('website-rule admission and reactivation (spec 193, T068)', () => {
+describe('website-rule admission and reactivation (spec 202, T068)', () => {
   let h: BackendServerHandle;
   let fx: ScopedValuesFixture;
   let colour: string;
@@ -108,7 +108,7 @@ describe('website-rule admission and reactivation (spec 193, T068)', () => {
     const scopes = new ProductScopesService(em, membership, commandBus);
     const bulk = new CatalogBulkUpdateService(em, catalogAdmin, membership, audit, scopes);
     const ops = new BulkOperationService(em, bulk, { events: h.eventBus as unknown as CatalogEventBus }, commandBus);
-    return { ops, run: (fn) => withSystemScope('spec 193 admission — bulk worker', fn) };
+    return { ops, run: (fn) => withSystemScope('spec 202 admission — bulk worker', fn) };
   }
 
   const audits = async (action: string, id: string): Promise<number> =>

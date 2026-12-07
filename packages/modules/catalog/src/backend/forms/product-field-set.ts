@@ -53,7 +53,7 @@ import {
  *   `audience` and `window`: one entry per scope it changes — the Global
  *   window, each Channel, each Channel × language status. D-300.36 made it
  *   rule-check-only because the bulk edit ran it, and that run is reversible
- *   (D-300.8). `specs/193-product-visibility-rules/` T049 declares
+ *   (D-300.8). `specs/202-product-visibility-rules/` T049 declares
  *   `product.scopes.update` hookable (`CATALOG_HOOKABLE_ACTIONS.productScopesUpdate`,
  *   the website rule's reactivation hook), so it is registered on that ref, and
  *   the bulk edit's per-product channel status runs under its own unhookable
@@ -328,7 +328,7 @@ export const PRODUCT_SCOPED_VALUES_COPY_RULE_CHECK = hookableAction<ProductScope
 export const PRODUCT_URL_KEYS_UPDATE_RULE_CHECK = hookableAction<ProductUrlKeysHookData>('product.url_keys.update', 'product', ['beforeCommit']);
 /**
  * WP-P3 (T112, D-300.36): the bulk edit's per-product channel status, module-local likewise
- * (`specs/193-product-visibility-rules/` FR-113 — the scopes Command under an unhookable action).
+ * (`specs/202-product-visibility-rules/` FR-113 — the scopes Command under an unhookable action).
  */
 export const PRODUCT_BULK_UPDATE_SCOPED_STATUS_RULE_CHECK = hookableAction<ProductScopedValuesHookData>(
   PRODUCT_BULK_UPDATE_SCOPED_STATUS_ACTION,

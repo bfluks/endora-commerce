@@ -25,7 +25,7 @@ import { describeSearchError } from './search-error-detail.js';
  * Meilisearch documents on every product write.
  *
  * The events `backend.ts` maps onto these methods. **Every per-product one
- * marks** the product for `search`'s index-sync drain (spec 193, research
+ * marks** the product for `search`'s index-sync drain (spec 202, research
  * R-22; owner decision Q-S2) — one writer to the index, so the last state read
  * is the last state written — and returns; with no queue connection the mark
  * is the write itself (`search-index-sync.ts`, inline mode):
@@ -93,7 +93,7 @@ export interface SearchEventSubscriberDeps {
   indexer: SearchIndexer;
   /**
    * Where a per-product update goes: marked for the drain, or written at once
-   * where the composition has no queue connection (spec 193, R-22). The module
+   * where the composition has no queue connection (spec 202, R-22). The module
    * always passes the registration `searchIndexSync`. Absent — a test wiring
    * a subscriber of its own over its own indexer — it is the inline mode over
    * `indexer`, the behaviour before R-22.
@@ -242,7 +242,7 @@ export class SearchEventSubscriber {
   }
 
   /**
-   * `attribute.updated.v1` — the index settings rewritten under the index-sync lease (spec 193,
+   * `attribute.updated.v1` — the index settings rewritten under the index-sync lease (spec 202,
    * review checkpoint 4, W3), as a full reindex is.
    */
   async onAttributeUpdated(): Promise<void> {
@@ -334,7 +334,7 @@ export class SearchEventSubscriber {
 }
 
 /**
- * The whole error, not `err.message` alone (spec 193, R-22 item 7): name,
+ * The whole error, not `err.message` alone (spec 202, R-22 item 7): name,
  * message, stack, Meilisearch's task error with the index and the task, the
  * HTTP response and the cause — see `search-error-detail.ts`.
  *

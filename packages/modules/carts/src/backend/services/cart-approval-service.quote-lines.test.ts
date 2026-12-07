@@ -3,7 +3,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import type { CartAuditService } from './cart-audit-service.js';
 
 /**
- * `specs/193-product-visibility-rules/` FR-090 — submit-for-approval judges a line an accepted quote
+ * `specs/202-product-visibility-rules/` FR-090 — submit-for-approval judges a line an accepted quote
  * keeps as the cart view does: the product of a line bound to the basket's **own** source quote,
  * which only the channel's website rule leaves out, reaches the minimums check as available. A line
  * naming another quote, or a basket with no source quote, keeps today's answer (unavailable).
@@ -66,7 +66,7 @@ async function submit(h: ReturnType<typeof harness>): Promise<void> {
   ).rejects.toBe(STOP);
 }
 
-describe('submit-for-approval keeps a line of the basket’s source quote (spec 193, FR-090)', () => {
+describe('submit-for-approval keeps a line of the basket’s source quote (spec 202, FR-090)', () => {
   beforeEach(() => {
     seen.available = null;
   });

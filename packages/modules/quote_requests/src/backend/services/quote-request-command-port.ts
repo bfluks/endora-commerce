@@ -56,7 +56,7 @@ import type { RfqAdminService } from './rfq-admin-service.js';
  * tenant context, with the label the admin routes show, else the system
  * (`'System'`, as the order-completion reactor and the carry receiver write).
  *
- * Spec 193 (FR-095, research R-25 decision 1) — every method resolves that
+ * Spec 202 (FR-095, research R-25 decision 1) — every method resolves that
  * operator as its **first** statement, before it parses its input: a customer
  * context is refused `403 FORBIDDEN` there (`command-port-operator.ts`), so it
  * learns nothing — not even whether its input was well formed.
@@ -190,7 +190,7 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
   /**
    * The options as the Commands take them, with the operator the method
    * resolved first. An invalid `source` is refused before anything is read or
-   * written — but after the caller is decided (spec 193 FR-095).
+   * written — but after the caller is decided (spec 202 FR-095).
    */
   #options(
     operator: QuoteRequestOperator,

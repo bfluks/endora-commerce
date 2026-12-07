@@ -56,7 +56,7 @@ export interface ScopedImportDeps {
   membership: Pick<SalesChannelMembershipPort, 'listChannelsForEntity'>;
   listAttributes: () => Promise<CatalogAttributeView[]>;
   /**
-   * Spec 193 T070 (FR-093) — the governed channels, presence-probed by the wiring; absent = none
+   * Spec 202 T070 (FR-093) — the governed channels, presence-probed by the wiring; absent = none
    * (a non-member channel is `SCOPE_INVALID`, as before).
    */
   governedChannels?: GovernedChannelsSource;
@@ -422,7 +422,7 @@ export async function runScopedImport(
     outboxData: ({ changedFields }) => productOutbox(productId, changedFields),
   };
   try {
-    // Spec 193 T049 — hookable (`CATALOG_HOOKABLE_ACTIONS.productScopedValuesImport`).
+    // Spec 202 T049 — hookable (`CATALOG_HOOKABLE_ACTIONS.productScopedValuesImport`).
     return await commandBus.run(withProductStatusHookData(command, [productId]));
   } catch (error) {
     if (error instanceof NothingApplied) return error.result;

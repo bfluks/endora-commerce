@@ -17,12 +17,12 @@ import {
 } from '../../integration/product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 T025 — the configuration API answers the shapes `@endora-commerce/contracts` publishes
+ * Spec 202 T025 — the configuration API answers the shapes `@endora-commerce/contracts` publishes
  * (`contracts/admin-api.md` §1): every success under `data`, the mapping target union
  * (category / unrestricted / null), every role effect the overview can report, and the module's
  * refusals in the platform's error envelope.
  */
-describe('product visibility configuration API — contract (spec 193)', () => {
+describe('product visibility configuration API — contract (spec 202)', () => {
   let h: BackendServerHandle;
 
   beforeAll(async () => {

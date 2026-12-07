@@ -9,7 +9,7 @@ import type { BookPricing } from './book-pricing.js';
 import type { PricedProductRef } from './pricing-service.interface.js';
 
 /**
- * The sequence a pricing-generation bump moves after commit (spec 193, TM-7 (5)): a
+ * The sequence a pricing-generation bump moves after commit (spec 202, TM-7 (5)): a
  * durable, monotonic watermark of "a price may have moved", read by a consumer that polls
  * for an announcement it may have missed. `price_lists`' own schema object.
  */
@@ -28,7 +28,7 @@ export interface CatalogueReferencePriceDeps {
 }
 
 /**
- * `catalogueReferencePricePort` — spec 193 (`specs/193-product-visibility-rules/`
+ * `catalogueReferencePricePort` — spec 202 (`specs/202-product-visibility-rules/`
  * contracts/ports.md §3, research R-4). The catalogue price of a product in one currency,
  * from {@link BookPricing.catalogueReference} (the engine's own resolver: no second one,
  * FR-006); the designation's in-force state from {@link BookPricing.designationStatuses};

@@ -1,4 +1,4 @@
-// `catalog`'s hookable actions — spec 193 (`specs/193-product-visibility-rules/` T049, research
+// `catalog`'s hookable actions — spec 202 (`specs/202-product-visibility-rules/` T049, research
 // R-11), on the mechanism of `specs/176-command-hooks-outbox/`.
 //
 // The catalog writes that can move a product's status: its global status, its archive flag, or a
@@ -14,7 +14,7 @@
 // `product.bulk_update.undo`, is declared). `product.restore` and `product.scopes.update` below
 // are the product editor's and the API's single writes. `catalog` therefore refuses, per product,
 // a bulk edit that would switch on a product on a governed sales channel
-// (`PRODUCT_REACTIVATION_GOVERNED`, spec 193 FR-059).
+// (`PRODUCT_REACTIVATION_GOVERNED`, spec 202 FR-059).
 // `product.bulk_update` is an audit summary row, not a Command. `product.scoped_values.copy_to_channels`
 // copies text fields only and never a status, so it is not declared.
 //

@@ -22,7 +22,7 @@ import { scopedValuesFixture, type ScopedValuesFixture } from '../../helpers/sco
 
 /**
  * `specs/193-admin-form-extensions/` FR-113, T112 (D-300.36), on the branch of
- * `specs/193-product-visibility-rules/` — after the merge of master the bulk edit's per-product
+ * `specs/202-product-visibility-rules/` — after the merge of master the bulk edit's per-product
  * channel status runs under its own unhookable action, `product.bulk_update.scoped_status`
  * (`writeStatusForBulkEdit`), registered as a scoped rule-check-only writer of the product field set's `status` and listed in the catalog
  * manifest's `ruleCheckActions`. The field-rule check is dispatched on the action name, so this

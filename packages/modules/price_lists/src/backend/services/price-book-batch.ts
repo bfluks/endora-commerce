@@ -191,7 +191,7 @@ export function planBatch(input: {
    */
   keepIds?: ReadonlySet<string>;
   /**
-   * Spec 193 (T102, FR-094, FR-082) — stored rows of products or variants hidden from a restricted
+   * Spec 202 (T102, FR-094, FR-082) — stored rows of products or variants hidden from a restricted
    * caller. A `replace` keeps them when the file leaves them out (the file a restricted user
    * exported never holds them), and an overlap with one is refused without naming it.
    */
@@ -289,7 +289,7 @@ export function planBatch(input: {
     const second = final[b]!;
     // The error sits on an incoming row (the one being written), naming the other.
     const [mine, other] = indexOf.has(second.id) ? [second, first] : [first, second];
-    // A row hidden from the caller is never named (spec 193, FR-082).
+    // A row hidden from the caller is never named (spec 202, FR-082).
     const named = !hidden.has(other.id);
     errors.push({
       ...(indexOf.has(mine.id) ? { index: indexOf.get(mine.id)! } : {}),

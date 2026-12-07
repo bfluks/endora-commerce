@@ -46,7 +46,7 @@ export async function availableRecords<T extends { id: string }>(
     channelId: string | null | undefined;
     languageCode: string | null;
     audience: ProductAudience;
-    /** Spec 193 FR-090 — {@link quoteLineRecords}' ask only. */
+    /** Spec 202 FR-090 — {@link quoteLineRecords}' ask only. */
     admitRuleExcluded?: true;
   },
 ): Promise<T[]> {
@@ -64,7 +64,7 @@ export async function availableRecords<T extends { id: string }>(
 }
 
 /**
- * `specs/193-product-visibility-rules/` FR-090 (D21) — the records, among those
+ * `specs/202-product-visibility-rules/` FR-090 (D21) — the records, among those
  * {@link availableRecords} left out, of a product an accepted quote's line keeps: the product of a
  * line whose `quoteRequestId` is the basket's own `sourceQuoteRequestId` (only the accepted-quote
  * seeding writes both, `replaceItemsForCustomer`), asked again with

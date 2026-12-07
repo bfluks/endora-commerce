@@ -18,7 +18,7 @@ const ME = '/api/v1/admin/me';
 const MODULE = 'product_visibility_rules';
 
 /**
- * Spec 193 T126 (FR-102 server half; research R-25 decision 6) — `GET /api/v1/admin/me` says whether
+ * Spec 202 T126 (FR-102 server half; research R-25 decision 6) — `GET /api/v1/admin/me` says whether
  * the signed-in administrator's product visibility is restricted, so the Admin UI can disable the
  * actions the server refuses them (creating an API key, starting an impersonation).
  *
@@ -28,7 +28,7 @@ const MODULE = 'product_visibility_rules';
  * `ModuleDisabledError` included: the field is omitted and the error logged in full, on the module
  * logger, which names the request (`reqId`).
  */
-describe('GET /admin/me — productVisibilityRestricted (spec 193, T126)', () => {
+describe('GET /admin/me — productVisibilityRestricted (spec 202, T126)', () => {
   let h: BackendServerHandle;
   let categoryId: string;
   let categoryName: string;
@@ -116,7 +116,7 @@ describe('GET /admin/me — productVisibilityRestricted (spec 193, T126)', () =>
   );
 
   it.each([
-    ['a failing scope read', () => new Error('visibility scope unreadable (spec 193 T126)')],
+    ['a failing scope read', () => new Error('visibility scope unreadable (spec 202 T126)')],
     ['a ModuleDisabledError', () => new ModuleDisabledError(MODULE)],
   ])('%s omits the field, answers 200 and is logged in full', async (_name, makeFailure) => {
     const failure = makeFailure();

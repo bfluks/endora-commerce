@@ -91,7 +91,7 @@ export class AttributeScopePreviewService {
     private readonly attributeRead: Pick<CatalogAttributeReadService, 'getByIdOrKey'>,
   ) {}
 
-  /** Spec 193 (FR-031) — `visible` (over `"p"."id"`) counts the caller's visible products' overrides only. */
+  /** Spec 202 (FR-031) — `visible` (over `"p"."id"`) counts the caller's visible products' overrides only. */
   async preview(idOrKey: string, query: Record<string, unknown>, visible: ProductVisibilityClause): Promise<AttributeScopeChangePreview> {
     // System attributes (`name`, `description`) are not rows: their scope is pinned and
     // has no preview, so they answer as an unknown attribute does.

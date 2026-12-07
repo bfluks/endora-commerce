@@ -139,7 +139,7 @@ function harness() {
       findByIds: async (ids: string[]) => ids.map((id) => ({ id, name: 'Product', slug: 'product', archivedAt: null })),
     },
     rfqService: { generateBusinessId: vi.fn(async () => 'QR-000192'), lineNames: async () => new Map<string, string>() },
-    // Spec 193 — the line check passes every line unless a case says otherwise.
+    // Spec 202 — the line check passes every line unless a case says otherwise.
     productVisibility: { assertLinesInCategory: vi.fn(async () => {}) },
     revisionService: {
       byNumber: vi.fn(async () => null),
@@ -602,7 +602,7 @@ describe('quote_request.modify — validity and the revised notification (192)',
   });
 });
 
-describe('spec 193 — the operator’s lines against the visibility category (T084, R-23 decision 2)', () => {
+describe('spec 202 — the operator’s lines against the visibility category (T084, R-23 decision 2)', () => {
   const V1 = '0e8a3b2c-1111-4222-8333-abcdefabcd01';
   const V2 = '0e8a3b2c-1111-4222-8333-abcdefabcd02';
   const P = '0e8a3b2c-1111-4222-8333-abcdefabcd0a';

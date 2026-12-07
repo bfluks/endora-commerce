@@ -33,7 +33,7 @@ export async function readAttributeUsage(
   /** A Command's EntityManager (the delete guard), or a fresh one (the usage read). */
   em: EntityManager,
   target: AttributeUsageTarget,
-  /** Spec 193 (FR-031) — over `"p"."id"`: the caller's visible products only; `null` counts every one. */
+  /** Spec 202 (FR-031) — over `"p"."id"`: the caller's visible products only; `null` counts every one. */
   visible: ProductVisibilityClause,
 ): Promise<AdminAttributeUsage> {
   if (visible === false) {

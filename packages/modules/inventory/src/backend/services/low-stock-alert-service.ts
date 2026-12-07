@@ -68,7 +68,7 @@ export class LowStockAlertService {
   ) {}
 
   /**
-   * Spec 193 (T052, FR-083) — `visible` is the caller's product predicate over
+   * Spec 202 (T052, FR-083) — `visible` is the caller's product predicate over
    * `"sl"."product_id"`: the report lists the products it lets through.
    */
   async listLowStock(visible: VisibilityPredicate = NO_PRODUCT_PREDICATE): Promise<LowStockSummaryRow[]> {

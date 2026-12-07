@@ -107,7 +107,7 @@ export function availabilityCondition(
 }
 
 /**
- * Spec 193 FR-090, FR-091 (`ProductAvailabilityScope.admitRuleExcluded`, research R-24) — the
+ * Spec 202 FR-090, FR-091 (`ProductAvailabilityScope.admitRuleExcluded`, research R-24) — the
  * condition a product the channel's website rule leaves out is re-judged by, **as if it were on
  * that channel**: {@link availabilityCondition} without the membership clause, and with the
  * effective **channel** status `coalesce(channel cell, global)` — a channel × language status is

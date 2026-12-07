@@ -110,7 +110,7 @@ export class StockLevelService {
   ) {}
 
   /**
-   * Spec 193 (T052, FR-083) — `visible` is the caller's product predicate over
+   * Spec 202 (T052, FR-083) — `visible` is the caller's product predicate over
    * `"sl"."product_id"`: every count and total is of the products it lets through.
    */
   async listLandingKpis(visible: VisibilityPredicate = NO_PRODUCT_PREDICATE): Promise<InventoryLandingKpis> {
@@ -189,7 +189,7 @@ export class StockLevelService {
      *  aren't considered out). */
     outOnly?: boolean;
     /**
-     * Spec 193 (T052, FR-083) — the caller's product predicate over `"p"."id"`: the roster,
+     * Spec 202 (T052, FR-083) — the caller's product predicate over `"p"."id"`: the roster,
      * its total and its pages are of the products it lets through.
      */
     visible?: VisibilityPredicate;

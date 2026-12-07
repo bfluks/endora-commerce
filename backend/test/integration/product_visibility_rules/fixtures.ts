@@ -12,7 +12,7 @@ import { ensureAdminWithRole } from '../../helpers/admin-search-fixtures.js';
 import { ADMIN_COOKIES } from '../../helpers/test-actors.js';
 
 /**
- * Spec 193 — shared helpers of the `product_visibility_rules` integration tests: the
+ * Spec 202 — shared helpers of the `product_visibility_rules` integration tests: the
  * platform administrator's stub session, roles with chosen permissions (and an admin
  * holding each), and the configuration API.
  */
@@ -167,7 +167,7 @@ export async function waitForMark(h: BackendServerHandle, productId: string): Pr
 }
 
 /**
- * Spec 193 T051 — the inventory rows a test writes for shared fixture products, put back after
+ * Spec 202 T051 — the inventory rows a test writes for shared fixture products, put back after
  * it: every `stock_levels` row of `productIds` as it was, and every back-in-stock request of them
  * the test added (those created after the snapshot) removed.
  */

@@ -14,14 +14,14 @@ import {
 } from './website-rule-fixtures.js';
 
 /**
- * Spec 193 T066 [real DB] — the website rule's membership governor, composed: `governs` reads
+ * Spec 202 T066 [real DB] — the website rule's membership governor, composed: `governs` reads
  * `website_rule_attachments` on the mutation's own manager, and since #1926 a writer handed a
  * manager with an open transaction **enlists** in it (audit via `recordWithin`, cache drop after
  * the scope, events buffered by the scope). A governed refusal or skip therefore has to leave
  * nothing behind in the caller's transaction: no bridge row, no audit row, no event — and an
  * ungoverned write beside it follows the transaction's own outcome.
  */
-describe('website rule membership governor (spec 193, T066)', () => {
+describe('website rule membership governor (spec 202, T066)', () => {
   let h: BackendServerHandle;
   let governed: string;
   let free: string;

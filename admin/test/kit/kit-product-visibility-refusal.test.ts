@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError, productVisibilityLineRefusalOf } from '@endora-commerce/admin-kit/lib';
 
 /**
- * `specs/193-product-visibility-rules/` T087a (FR-037, FR-041) — the one reader of the order
+ * `specs/202-product-visibility-rules/` T087a (FR-037, FR-041) — the one reader of the order
  * and quote line refusal, shared by the order create, quote create and quote detail screens.
  * `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` names each offending line as `{ path: 'items.<i>' }`,
  * the index of the line in the `items` the screen sent; it names no product (TM-15). The

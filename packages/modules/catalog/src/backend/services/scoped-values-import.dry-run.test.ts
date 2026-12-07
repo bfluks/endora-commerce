@@ -51,7 +51,7 @@ function productState(): ScopedProductState {
     version: '1',
     categoryIds: [],
     members: [{ id: CHANNEL, code: 'web', name: 'Web', languages: ['pl-PL'], defaultLanguage: 'pl-PL' }],
-    // Spec 193 (`193-product-visibility-rules`, T070) — no governed channel pending admission.
+    // Spec 202 (`202-product-visibility-rules`, T070) — no governed channel pending admission.
     pendingChannels: [],
     channelRows: [],
     languageRows: [],
@@ -88,7 +88,7 @@ const set = (field: ProductScopedWriteCell['field'], scope: ScopeRef, value: unk
 /**
  * The hook data the real run's Command hands `beforeCommit`, through a bus that runs it to there.
  *
- * Spec 193 (`193-product-visibility-rules`, T049) — the real run's Command is also hookable for
+ * Spec 202 (`202-product-visibility-rules`, T049) — the real run's Command is also hookable for
  * the website rule, so its hook data carries `products` (the status moves `withProductStatusHookData`
  * reads on the transaction; the stand-in `em` answers them with no rows) beside the field set's
  * keys. That key is the website rule's admission, another module's hook, which the dry run says it

@@ -1038,7 +1038,7 @@ export const bulkUpdateProductResultSchema = z.object({
       // completeness gate in `refuse` mode (FR-061).
       'scope_invalid',
       'completeness_gate',
-      // Spec 193 (FR-059) — a bulk edit never switches on a product on a governed sales channel
+      // Spec 202 (FR-059) — a bulk edit never switches on a product on a governed sales channel
       // (`PRODUCT_REACTIVATION_GOVERNED`); the product editor does.
       'governed_reactivation',
     ])
@@ -2799,7 +2799,7 @@ export interface CatalogProductReadPort {
    *
    * `options.em` (a MikroORM `EntityManager`, typed `unknown` here because contracts take no ORM
    * dependency) runs the read on the caller's transaction, so a writer records the value its own
-   * transaction sees. Added by `specs/193-product-visibility-rules/` R-11 (the admission records the
+   * transaction sees. Added by `specs/202-product-visibility-rules/` R-11 (the admission records the
    * effective channel status); `productRuleGovernancePort.excludedOnlyByRule` (gated, Phase 9b) can
    * read the same cell through it.
    */
@@ -2861,7 +2861,7 @@ export interface CatalogProductMembership {
 export interface CatalogAdminNamePageQuery {
   readonly membership: CatalogProductMembership;
   /**
-   * Spec 193 (T043, TM-3) — whose products the page may name: the caller's admin visibility
+   * Spec 202 (T043, TM-3) — whose products the page may name: the caller's admin visibility
    * scope, applied inside the statement (page and total). Optional so the port stays compatible:
    * absent reads as the system scope (nothing narrowed). An admin caller always passes it —
    * `price_lists` holds that with a test.

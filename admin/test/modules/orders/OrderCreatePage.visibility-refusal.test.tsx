@@ -11,7 +11,7 @@ import { adminSession, modulePresence, withSession } from '../../helpers/render-
 import { orgSalesChannels } from './org-sales-channels';
 
 /**
- * `specs/193-product-visibility-rules/` T087a (FR-037, FR-039, US1-13, RQ-2 C) — **Create order**
+ * `specs/202-product-visibility-rules/` T087a (FR-037, FR-039, US1-13, RQ-2 C) — **Create order**
  * when a line's product is outside the administrator's visibility category.
  *
  * Both the live preview and the create answer `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`, naming

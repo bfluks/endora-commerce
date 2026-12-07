@@ -105,7 +105,7 @@ describe('catalog lists its hookable actions in its manifest (FR-114)', () => {
       { action: 'product.update', objectType: 'product', phases: ['beforeCommit', 'afterCommit'] },
       { action: 'product.scoped_values.save', objectType: 'product', phases: ['beforeCommit', 'afterCommit'] },
       { action: 'product.scoped_values.import', objectType: 'product', phases: ['beforeCommit', 'afterCommit'] },
-      // `specs/193-product-visibility-rules/` T049 — the other status writers, `beforeCommit` only.
+      // `specs/202-product-visibility-rules/` T049 — the other status writers, `beforeCommit` only.
       { action: 'product.restore', objectType: 'product', phases: ['beforeCommit'] },
       { action: 'product.bulk_update.undo', objectType: 'bulk_operation', phases: ['beforeCommit'] },
       { action: 'product.scopes.update', objectType: 'product', phases: ['beforeCommit'] },
@@ -238,7 +238,7 @@ describe('product.scoped_values.import (FR-112)', () => {
     });
     expect(command!.extensions).toEqual({ [HOOK_MODULE]: { a: 1 } });
     expect(command!.outboxData!(answer)).toEqual({ productId: P1, changedFields: ['name'] });
-    // `products` is `specs/193-product-visibility-rules/` T049's status data, beside this ref's keys.
+    // `products` is `specs/202-product-visibility-rules/` T049's status data, beside this ref's keys.
     expect(command!.hookData!(answer)).toEqual({ productId: P1, scopes: [], products: [] });
   });
 });

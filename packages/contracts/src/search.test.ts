@@ -5,7 +5,7 @@ import {
 } from './search.js';
 
 /**
- * `search.index.products_synced` (`specs/193-product-visibility-rules/` contracts/events-and-errors.md
+ * `search.index.products_synced` (`specs/202-product-visibility-rules/` contracts/events-and-errors.md
  * §1a, research R-22 item 8) — the drain's announcement that the index caught up on the channels a
  * product membership change named. Ids and a count only: a consumer reads the channel ids as a hint.
  */

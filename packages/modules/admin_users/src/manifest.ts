@@ -129,7 +129,7 @@ export const manifest = defineModuleManifest({
       kind: 'degrades-without',
       whenAbsent: 'every administrator may start an impersonation as today, and /admin/me carries no restriction',
       reason:
-        'Spec 193 (FR-099, FR-102; research R-25 decision 3): on the buyer routes an impersonation ' +
+        'Spec 202 (FR-099, FR-102; research R-25 decision 3): on the buyer routes an impersonation ' +
         'acts as the customer, with no administrator line check, so `ImpersonationService` refuses ' +
         'to start one for an administrator whose role is mapped to a visibility category or ' +
         'fail-closed, and `GET /admin/me` flags such an administrator for the Admin UI. ' +

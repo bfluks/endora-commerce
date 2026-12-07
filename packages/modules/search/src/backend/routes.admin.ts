@@ -60,7 +60,7 @@ export async function registerSearchAdminRoutes(
         // or the refusal. Every error the Meilisearch client raises derives
         // from this one class; anything else (the database, a defect here)
         // is not this condition and stays a 500.
-        // Spec 193 (review checkpoint 4, W3): the index-sync drain held the index lease for the
+        // Spec 202 (review checkpoint 4, W3): the index-sync drain held the index lease for the
         // whole wait. Nothing was written; the same "try again" a buyer's search gets.
         if (err instanceof SearchIndexBusy) {
           throw new HttpError(

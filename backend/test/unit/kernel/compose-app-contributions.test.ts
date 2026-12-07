@@ -176,7 +176,7 @@ const PLATFORM_CONTRIBUTIONS: readonly string[] = [
   'salesChannelAccessCache',
   'salesChannelAccessPort',
   'salesChannelBridgeRegistry',
-  // Spec 193 (R-10) — the membership-governor contribution point, a sub-kernel object like the
+  // Spec 202 (R-10) — the membership-governor contribution point, a sub-kernel object like the
   // bridge registry above.
   'salesChannelMembershipGovernors',
   'salesChannelCodeIdPort',
@@ -379,7 +379,7 @@ describe('T118 — the contribution wiring is the platform’s and the values ar
     // so the whole of the change falls on `PLATFORM_CONTRIBUTIONS`' side, as
     // feature 120's registry did.
     //
-    // **45 -> 46, measured on this tree by `specs/193-product-visibility-rules/` T063.**
+    // **45 -> 46, measured on this tree by `specs/202-product-visibility-rules/` T063.**
     // `salesChannelMembershipGovernors` arrived, composed off `composeSalesChannelsKernel` and
     // contributed by the platform, so the change falls on `PLATFORM_CONTRIBUTIONS`' side.
     expect(deployment.size + PLATFORM_CONTRIBUTIONS.length).toBe(46);

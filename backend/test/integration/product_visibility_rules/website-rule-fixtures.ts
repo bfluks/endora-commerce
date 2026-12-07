@@ -5,7 +5,7 @@ import type { BackendServerHandle } from '../../helpers/test-server.js';
 import { Product } from '../../helpers/package-entities.js';
 
 /**
- * Spec 193, stream B — helpers of the website-rule integration tests (Phases 6 – 7): channels,
+ * Spec 202, stream B — helpers of the website-rule integration tests (Phases 6 – 7): channels,
  * rules attached by SQL where a test is about the kernel rather than the attach flow, and reads
  * of the bridge, the membership audit rows and the work tables on a connection of their own
  * (which sees only what has committed).
@@ -149,7 +149,7 @@ export async function createProduct(
     type: 'simple',
     status: state.status ?? 'active',
     name: `Product ${sku}`,
-    description: 'Spec 193 website-rule fixture.',
+    description: 'Spec 202 website-rule fixture.',
     visibility: 'public',
     attributeValues,
   } as never);

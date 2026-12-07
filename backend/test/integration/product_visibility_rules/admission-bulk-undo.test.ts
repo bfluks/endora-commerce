@@ -11,7 +11,7 @@ import { scopedValuesFixture, type ScopedValuesFixture } from '../../helpers/sco
 import { attachRuleBySql, clearWebsiteRules, isMember, websiteRules } from './website-rule-fixtures.js';
 
 /**
- * Spec 193 T068 QA addition — the `product.bulk_update.undo` reactivation hook
+ * Spec 202 T068 QA addition — the `product.bulk_update.undo` reactivation hook
  * (`reactivation-bulk-update-undo`, product_visibility_rules/src/backend/index.ts). `admission.test.ts`
  * covers six of the seven hooked Commands but never drives the undo: a bulk edit to inactive, undone,
  * restores the product to active — a reactivation on a governed channel (FR-092) — so the governed
@@ -20,7 +20,7 @@ import { attachRuleBySql, clearWebsiteRules, isMember, websiteRules } from './we
  * The services are built over the harness's own command bus and entity manager, so the module's
  * hooks run exactly as in production.
  */
-describe('website-rule reactivation through the bulk-edit undo (spec 193, T068, FR-092)', () => {
+describe('website-rule reactivation through the bulk-edit undo (spec 202, T068, FR-092)', () => {
   let h: BackendServerHandle;
   let fx: ScopedValuesFixture;
   let bulkOps: BulkOperationService;

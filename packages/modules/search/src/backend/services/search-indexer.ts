@@ -57,7 +57,7 @@ const MEMBERSHIP_PAGE_SIZE = 500;
 
 /**
  * How many products one {@link SearchIndexer.syncProducts} call carries when a caller walks a
- * longer list itself — the index-sync drain's batch (spec 193, research R-22 item 3).
+ * longer list itself — the index-sync drain's batch (spec 202, research R-22 item 3).
  */
 export const SYNC_BATCH_SIZE = 500;
 
@@ -237,7 +237,7 @@ export class SearchIndexTaskFailed extends Error {
   readonly meilisearchCode: string | undefined;
   /**
    * Meilisearch's **whole** `error` object for the task — `message`, `code`, `type`, `link` and
-   * anything a later engine adds (spec 193, research R-22 item 7). Kept as it came: an operator
+   * anything a later engine adds (spec 202, research R-22 item 7). Kept as it came: an operator
    * reads it in the log, and the index-sync drain reads its `type` to tell a refused document
    * (`invalid_request`) from an engine fault (`internal`, `system`, `auth`).
    */
@@ -314,7 +314,7 @@ export class SearchIndexTaskStillRunning extends Error {
 
 /**
  * Building one product's document threw — the product's own data is what the code could not
- * project (spec 193, review checkpoint 4). Deterministic for that product: the index-sync drain
+ * project (spec 202, review checkpoint 4). Deterministic for that product: the index-sync drain
  * bisects a batch that throws it and quarantines the product, as it does a document Meilisearch
  * refused, rather than holding the whole batch back. The thrown error is the `cause`.
  */
@@ -336,7 +336,7 @@ export class SearchDocumentBuildFailed extends Error {
 
 /**
  * The index-sync drain's lease was lost while this batch was being written, so the write stopped
- * before its next enqueue (spec 193, review checkpoint 4): another pass may hold the lease now and
+ * before its next enqueue (spec 202, review checkpoint 4): another pass may hold the lease now and
  * be writing newer state for the same products. Not a failure of the engine or of a document.
  */
 export class SearchIndexLeaseLost extends Error {
@@ -545,7 +545,7 @@ export class SearchIndexer {
     // exactly mirrors Postgres for this channel". Event-driven incremental
     // reindex is a separate code path that can upsert without wiping.
     // In place, not an index swap: the wipe and the push land on the live index, so once the
-    // index-sync lease is lost (spec 193, re-review W4) nothing more may be written.
+    // index-sync lease is lost (spec 202, re-review W4) nothing more may be written.
     assertLeaseHeld(guard);
     const wipeTask = await index.deleteAllDocuments();
     // O(the corpus being dropped). A wait that expires here is the worst of the
@@ -597,7 +597,7 @@ export class SearchIndexer {
   }
 
   /**
-   * Reconcile every channel index against a batch of products (spec 193, research R-22 item 5) —
+   * Reconcile every channel index against a batch of products (spec 202, research R-22 item 5) —
    * the one write path of the queued index updates, and what {@link upsertProduct} and
    * {@link deleteProduct} are for one id.
    *
@@ -719,7 +719,7 @@ export class SearchIndexer {
    * Feature 068 — the products assigned to a category or any of its descendants: a renamed or
    * deactivated category changes the `categorySlugs` projection of each, and a stale projection
    * keeps a hidden category working as a PLP filter. `search` marks them for the index-sync drain
-   * on `category.updated.v1` (spec 193, R-22). The subtree walk and the de-duplication belong to
+   * on `category.updated.v1` (spec 202, R-22). The subtree walk and the de-duplication belong to
    * `catalog`, which owns `categories` and `product_categories`.
    */
   async categorySubtreeProductIds(categoryId: string): Promise<string[]> {

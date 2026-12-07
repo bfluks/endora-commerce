@@ -14,14 +14,14 @@ import {
 } from '../../integration/product_visibility_rules/website-rule-fixtures.js';
 
 /**
- * Spec 193 T065 (FR-054, FR-074; US4-3) — the channel-side membership routes are manual writes:
+ * Spec 202 T065 (FR-054, FR-074; US4-3) — the channel-side membership routes are manual writes:
  * on a channel a website rule governs, `PUT` and `DELETE …/sales-channels/:code/product/:id`
  * answer `409 CHANNEL_MEMBERSHIP_GOVERNED` in the administrator's language, naming the rule, and
  * change nothing. On an ungoverned channel, and for any other entity type, they behave as before.
  */
 const COOKIE = { cookie: 'b2b_session=stub-admin-session' };
 
-describe('channel-side membership routes on a governed channel (spec 193, T065)', () => {
+describe('channel-side membership routes on a governed channel (spec 202, T065)', () => {
   let h: BackendServerHandle;
   let governed: string;
   let governedCode: string;

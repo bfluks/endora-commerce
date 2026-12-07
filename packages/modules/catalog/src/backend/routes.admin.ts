@@ -124,7 +124,7 @@ import { isNarrowed, type HiddenProducts, type ProductVisibilityClause } from '.
 import { adminProductListVisibility } from '@endora-commerce/contracts';
 
 /**
- * Spec 193 (FR-036, TM-14) — the admin product list answers are never stored by a browser or a
+ * Spec 202 (FR-036, TM-14) — the admin product list answers are never stored by a browser or a
  * proxy: one administrator's answer is not another's. Sent whatever the visibility module's state.
  */
 const ADMIN_PRODUCT_LIST_CACHE_CONTROL = 'private, no-store';
@@ -258,7 +258,7 @@ export interface CatalogAdminDeps {
    */
   requireAdmin: RequireAdminFactory;
   /**
-   * Spec 193 (R-7) — the caller's product visibility scope, once per request, and the
+   * Spec 202 (R-7) — the caller's product visibility scope, once per request, and the
    * in-handler hidden check for the routes the guard abstains on (`hidden-product-guard.ts`).
    */
   requestVisibility: CatalogRequestVisibility;
@@ -301,10 +301,10 @@ export async function registerCatalogAdminRoutes(
   deps: CatalogAdminDeps,
 ): Promise<void> {
   const { adminService, requireAdmin, requestVisibility } = deps;
-  /** Spec 193 (FR-031) — the caller's visibility over `"p"."id"`, for a statement counting products. */
+  /** Spec 202 (FR-031) — the caller's visibility over `"p"."id"`, for a statement counting products. */
   const productClauseOf = async (request: FastifyRequest): Promise<ProductVisibilityClause> =>
     adminService.productClause(await requestVisibility.scopeOf(request), '"p"."id"');
-  /** Spec 193 (FR-080) — which named products are hidden from this request's caller. */
+  /** Spec 202 (FR-080) — which named products are hidden from this request's caller. */
   const hiddenFor = (request: FastifyRequest): HiddenProducts => requestVisibility.hiddenFor(request);
 
   /**
@@ -515,14 +515,14 @@ export async function registerCatalogAdminRoutes(
       },
       async (request, reply) => {
         const parsed = bulkUpdateProductsRequestSchema.parse(request.body);
-        // Spec 193 (FR-033, TM-1) — a restricted caller's selection is narrowed before it is
+        // Spec 202 (FR-033, TM-1) — a restricted caller's selection is narrowed before it is
         // applied or queued: a hidden id goes the way a missing one does, and is never stored.
         const scope = await requestVisibility.scopeOf(request);
         const body = { ...parsed, productIds: await adminService.narrowProductIds(scope, parsed.productIds) };
         const auditCtx = deps.resolveAdminAuditContext?.(request);
 
         if (bulkOperationService && body.productIds.length > BULK_ASYNC_THRESHOLD) {
-          // Spec 193 T067 — a governed sales channel is refused before anything is queued.
+          // Spec 202 T067 — a governed sales channel is refused before anything is queued.
           await bulkUpdateService.assertNoGovernedChannel(body.fields);
           // Final security review S-L3 — the queued run acts for, and is re-checked
           // against, the admin recorded here; a request no admin is resolved for is not
@@ -686,7 +686,7 @@ export async function registerCatalogAdminRoutes(
 
   app.get(
     '/api/v1/admin/catalog/products',
-    // Spec 193 (FR-036, TM-14) — never cached, whatever the visibility module's state.
+    // Spec 202 (FR-036, TM-14) — never cached, whatever the visibility module's state.
     { onRequest: noStore, preHandler: requireAdmin('catalog:read') },
     async (request) => {
       const q = (request.query ?? {}) as Record<string, string | undefined>;
@@ -759,7 +759,7 @@ export async function registerCatalogAdminRoutes(
         ...(q['pageSize'] ? { pageSize: Number.parseInt(q['pageSize'], 10) } : {}),
       });
       return {
-        // Spec 193 T085a (FR-043) — `noFixedPrice: true` on a row only for a restricted caller (SC-003).
+        // Spec 202 T085a (FR-043) — `noFixedPrice: true` on a row only for a restricted caller (SC-003).
         data: await requestVisibility.withNoFixedPrice(request, result.items.map(serializeAdminProduct)),
         pagination: {
           page: result.page,
@@ -774,7 +774,7 @@ export async function registerCatalogAdminRoutes(
         // Issue #1624 — `false` while `inventory` is off: a `stock` filter would
         // then be refused, so the admin does not offer it.
         stockFilterAvailable: adminService.stockFilterAvailable(),
-        // Spec 193 (FR-023) — only for a restricted caller; absent otherwise (SC-003).
+        // Spec 202 (FR-023) — only for a restricted caller; absent otherwise (SC-003).
         ...(listVisibility ? { visibility: listVisibility } : {}),
       };
     },
@@ -816,7 +816,7 @@ export async function registerCatalogAdminRoutes(
     };
   }>(
     '/api/v1/admin/catalog/products/:id',
-    // Spec 193 (FR-043) — the detail carries a per-administrator `noFixedPrice`: never cached, as
+    // Spec 202 (FR-043) — the detail carries a per-administrator `noFixedPrice`: never cached, as
     // the list. The hidden-product guard (an app-level `preHandler`) answers before this handler.
     { onRequest: noStore, preHandler: requireAdmin('catalog:read') },
     async (request) => {
@@ -825,7 +825,7 @@ export async function registerCatalogAdminRoutes(
       const { extensions: requested } = ExtensionsQuerySchema.parse({ extensions: request.query.extensions });
       const product = await adminService.getProductById(request.params.id);
       const categoryIds = await adminService.getProductCategoryIds(request.params.id);
-      // Spec 193 T085a (FR-043) — `noFixedPrice: true` only for a restricted caller (SC-003).
+      // Spec 202 T085a (FR-043) — `noFixedPrice: true` only for a restricted caller (SC-003).
       const detail = { ...serializeAdminProduct(product), categoryIds };
       const [marked = detail] = await requestVisibility.withNoFixedPrice(request, [detail]);
       const base = await withExtensions(marked, requestedExtensions(requested));
@@ -930,7 +930,7 @@ export async function registerCatalogAdminRoutes(
           throw parsed.error;
         }
         const body = parsed.data;
-        // Spec 193 — checked at the lookup, after the body: a hidden product answers as a missing one.
+        // Spec 202 — checked at the lookup, after the body: a hidden product answers as a missing one.
         await requestVisibility.refuseHiddenProduct(request, request.params.id);
         return {
           data: await contentService.replace(request.params.id, request.params.attributeKey, body.content),
@@ -1617,7 +1617,7 @@ export async function registerCatalogAdminRoutes(
   // ===== Feature 002 — Attachments admin CRUD (US3) ==========================
   if (deps.attachmentService) {
     const att = deps.attachmentService;
-    /** Spec 193 (FR-031) — a type's `usageCount` counts the caller's visible products' attachments only. */
+    /** Spec 202 (FR-031) — a type's `usageCount` counts the caller's visible products' attachments only. */
     const attachmentClauseOf = async (request: FastifyRequest): Promise<ProductVisibilityClause> =>
       adminService.productClause(await requestVisibility.scopeOf(request), '"pa"."product_id"');
 
@@ -1893,7 +1893,7 @@ export async function registerCatalogAdminRoutes(
         const kind = request.query.kind
           ? productLinkKindSchema.parse(request.query.kind)
           : undefined;
-        // Spec 193 — a missing product lists no links; a hidden one answers the same.
+        // Spec 202 — a missing product lists no links; a hidden one answers the same.
         if (await requestVisibility.isProductHidden(request, request.params.id)) return { data: [] };
         const rows = await links.listForAdmin(request.params.id, kind, hiddenFor(request));
         return { data: rows };
@@ -1949,7 +1949,7 @@ export async function registerCatalogAdminRoutes(
       async (request) => {
         const kind = productLinkKindSchema.parse(request.params.kind);
         const body = reorderLinksRequestSchema.parse(request.body);
-        // Spec 193 — a missing product holds no link, so its first id is refused; a hidden one alike.
+        // Spec 202 — a missing product holds no link, so its first id is refused; a hidden one alike.
         if (await requestVisibility.isProductHidden(request, request.params.id)) {
           throw new HttpError(
             400,

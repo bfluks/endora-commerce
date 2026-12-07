@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { refusedLineKeys } from '@endora-commerce/admin-kit/lib';
 
 /**
- * `specs/193-product-visibility-rules/` (FR-037, FR-041) — `refusedLineKeys` maps the `items.<i>`
+ * `specs/202-product-visibility-rules/` (FR-037, FR-041) — `refusedLineKeys` maps the `items.<i>`
  * indexes of a line refusal back to the keys of the lines the screen sent, in the order it sent them.
  */
 describe('refusedLineKeys', () => {

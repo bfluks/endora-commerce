@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { quoteLineRecords } from './cart-availability.js';
 
 /**
- * `specs/193-product-visibility-rules/` T092 (FR-090, D21) — the cart view and submit-for-approval
+ * `specs/202-product-visibility-rules/` T092 (FR-090, D21) — the cart view and submit-for-approval
  * keep a line an accepted quote seeded: the records of products on lines carrying `quoteRequestId`
  * that today's answer left out are asked again with `admitRuleExcluded`, and only those. A line
  * with no quote, and a product today's answer already kept, are never asked about.
@@ -12,7 +12,7 @@ const AUDIENCE = { organizationId: '00000000-0000-4000-8000-0000000000b1', authe
 const scope = { channelId: CHANNEL, languageCode: null, audience: AUDIENCE };
 const rec = (id: string) => ({ id });
 
-describe('quoteLineRecords (spec 193, T092)', () => {
+describe('quoteLineRecords (spec 202, T092)', () => {
   it('asks with the flag about the quote-bound products today’s answer left out, and nothing else', async () => {
     const filterAvailable = vi.fn(async (ids: readonly string[]) => new Set(ids.filter((id) => id === 'quoted')));
     const records = [rec('member'), rec('quoted'), rec('quotedGone'), rec('loose')];

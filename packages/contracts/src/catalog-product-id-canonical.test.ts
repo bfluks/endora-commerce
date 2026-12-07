@@ -15,7 +15,7 @@ import {
 } from './prompt-actions.js';
 
 /**
- * Spec 193 — a product id a write names is canonicalised at ingress: the database reads a UUID in
+ * Spec 202 — a product id a write names is canonicalised at ingress: the database reads a UUID in
  * either case, so the request carries it lower-case and every audit entry, hook payload, stored
  * selection and undo record downstream names the product one way.
  */

@@ -11,7 +11,7 @@ import {
 } from '../product_visibility_rules/website-rule-fixtures.js';
 
 /**
- * Spec 193 T100 [real DB] — FR-059 / TM-10: deleting a channel with `fallbackToDefault=true`
+ * Spec 202 T100 [real DB] — FR-059 / TM-10: deleting a channel with `fallbackToDefault=true`
  * rebinds its orphans to the system default straight in the bridge tables. When the default is
  * governed for products by a website rule, that rebind would admit products the rule never
  * admitted, so it is no fallback (R-10): the delete is refused with
@@ -21,7 +21,7 @@ import {
  */
 const ADMIN = { b2b_session: 'stub-admin-session' };
 
-describe('channel delete onto a governed default (spec 193, T100)', () => {
+describe('channel delete onto a governed default (spec 202, T100)', () => {
   let h: BackendServerHandle;
   let defaultId: string;
   const sql = <T = Record<string, unknown>>(s: string, params: unknown[] = []) =>

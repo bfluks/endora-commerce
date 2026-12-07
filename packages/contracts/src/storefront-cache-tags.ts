@@ -57,7 +57,7 @@ export const CATALOG_PRODUCT_STOREFRONT_CACHE_TAGS = {
   productKey: (key: string): string => `catalog:product:${key}`,
   /**
    * Every product listing and search read (catalogue, category, search, home). Left to its 60 s
-   * window, except after a membership change on a sales channel a website rule governs (spec 193,
+   * window, except after a membership change on a sales channel a website rule governs (spec 202,
    * FR-059, FR-061), when `catalog` drops it once per batch.
    */
   listings: 'catalog:products',

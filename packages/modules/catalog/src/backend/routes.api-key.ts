@@ -91,7 +91,7 @@ export async function registerCatalogApiKeyRoutes(
       '/api/v1/catalog/attribute-sets',
       { preHandler: requireApiKey('catalog:read') },
       async () => {
-        // Spec 193 — a connector holds no admin scope: every product counts.
+        // Spec 202 — a connector holds no admin scope: every product counts.
         const sets = await attrSetService.listSets(null);
         return { data: sets };
       },

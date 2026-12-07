@@ -20,7 +20,7 @@ import {
 } from './website-rule-fixtures.js';
 
 /**
- * Spec 193 T056 [real DB] — the website rule: named rules (FR-050, FR-056), attach and change only
+ * Spec 202 T056 [real DB] — the website rule: named rules (FR-050, FR-056), attach and change only
  * through a preview whose snapshot the apply job writes exactly (FR-053, SC-004), one rule per
  * channel (FR-051, US4-7), detach (FR-058), no rule ⇒ nothing moves (US4-1, FR-052), attribution
  * (FR-072), live products only (FR-079), and the preview's abuse bounds (TM-11).
@@ -31,7 +31,7 @@ import {
 const BLUE = { match: 'all', conditions: [{ kind: 'attribute_choice', attributeKey: 'color', optionKeys: ['blue'] }] };
 const RED = { match: 'all', conditions: [{ kind: 'attribute_choice', attributeKey: 'color', optionKeys: ['red'] }] };
 
-describe('website rule (spec 193, T056)', () => {
+describe('website rule (spec 202, T056)', () => {
   let h: BackendServerHandle;
   let manager: TestRole;
   let stamp = 0;

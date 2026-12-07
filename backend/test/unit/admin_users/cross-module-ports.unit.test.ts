@@ -141,7 +141,7 @@ function rolePort(known: readonly AdminRoleRecord[]): {
   return { port, lookups: () => lookups };
 }
 
-/** Spec 193 — an unrestricted administrator: the target lookup is what these cases measure. */
+/** Spec 202 — an unrestricted administrator: the target lookup is what these cases measure. */
 const UNRESTRICTED = { isRestricted: async () => false };
 const SILENT = { warn: () => undefined };
 

@@ -11,13 +11,13 @@ import {
 import { call } from '../product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 T048 — FR-081 (OQ-E A), US1-17, threat model TM-3 (2): the assistant tools `catalog`
+ * Spec 202 T048 — FR-081 (OQ-E A), US1-17, threat model TM-3 (2): the assistant tools `catalog`
  * contributes resolve the **invoking** administrator's scope at execution — and again when a plan
  * is confirmed later — never from an ambient request. A hidden product asked through a tool is
  * not found and not written — a soft-deleted one the rules hide too (FR-088): the previews read
  * rows by id whether deleted or not.
  */
-describe('catalog assistant tools — the invoking admin\'s visibility (spec 193, T048)', () => {
+describe('catalog assistant tools — the invoking admin\'s visibility (spec 202, T048)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let deletedHidden: { id: string; variantId: string; sku: string };

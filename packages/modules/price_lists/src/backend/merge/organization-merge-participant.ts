@@ -37,7 +37,7 @@ export interface PriceListMergeParticipantDeps {
  * audience changed: every cached price, keyed by either Organization's profile,
  * is dropped (R-17). The bump announces nothing on the event bus: a merge step
  * publishes no event (R-13), and an audience moves no catalogue price — the
- * catalogue reference reads a book as `everyone` (spec 193 R-6), so neither
+ * catalogue reference reads a book as `everyone` (spec 202 R-6), so neither
  * `price_lists.catalogue_prices_changed` nor its change watermark has anything
  * to say. It checks no permission and no presence
  * (`contracts/merge-participant.md` §2).

@@ -8,7 +8,7 @@ import { Product } from '../../helpers/package-entities.js';
 import { ADMIN, call, flagsOf, roleWith, settleFlags, type TestRole } from './fixtures.js';
 
 /**
- * Spec 193 (FR-073, QA G3 of checkpoint 1) — with `product_visibility_rules` off (deactivated, or
+ * Spec 202 (FR-073, QA G3 of checkpoint 1) — with `product_visibility_rules` off (deactivated, or
  * unavailable on the platform) a restricted role is answered as with the module never installed on
  * the catalog's cross-references and refusals: a grouped product's items and a bundle's options list
  * the hidden product (FR-080), a URL key a hidden product holds names its holder (FR-082), a key a
@@ -16,7 +16,7 @@ import { ADMIN, call, flagsOf, roleWith, settleFlags, type TestRole } from './fi
  * book's header counts every row (FR-094). Each case first shows the narrowing with the module on,
  * so the off answer is not vacuous.
  */
-describe('off state — catalog cross-references and refusals are as never installed (spec 193, FR-073)', () => {
+describe('off state — catalog cross-references and refusals are as never installed (spec 202, FR-073)', () => {
   const P = '/api/v1/admin/catalog/products';
   const AXES = ['deactivated', 'platform-unavailable'] as const;
   let h: BackendServerHandle;

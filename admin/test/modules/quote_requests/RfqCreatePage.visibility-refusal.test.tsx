@@ -11,7 +11,7 @@ import { adminSession, modulePresence, withSession } from '../../helpers/render-
 import { organizationSalesChannelsAnswer } from '../../helpers/organization-sales-channels';
 
 /**
- * `specs/193-product-visibility-rules/` T087a (FR-041, US3-1) — **Create quote request** refused
+ * `specs/202-product-visibility-rules/` T087a (FR-041, US3-1) — **Create quote request** refused
  * with `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`. The refusal names each offending line as
  * `{ path: 'items.<i>' }`, the index in the `items` the page sent, and no product (TM-15). The
  * screen says the server's sentence once, beside the actions; marks each named line in words

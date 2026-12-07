@@ -2,7 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import type { ChannelMemberEntityType } from '@endora-commerce/contracts';
 
 /**
- * Channel-membership governors — `specs/193-product-visibility-rules/` (research R-10,
+ * Channel-membership governors — `specs/202-product-visibility-rules/` (research R-10,
  * contracts/ports.md §5, threat model TM-10).
  *
  * A module that decides which entities belong to a channel — the website rule of

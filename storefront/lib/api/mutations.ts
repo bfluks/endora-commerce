@@ -36,7 +36,7 @@ import { activeChannelHeaders } from './channel-headers';
 
 /**
  * The first three detail entries as a hint after a refusal's message. An entry may name its
- * `path` alone (`issue` is optional — spec 193's line refusal names only `items.<i>`).
+ * `path` alone (`issue` is optional — spec 202's line refusal names only `items.<i>`).
  */
 export function errorDetailsHint(details: ReadonlyArray<{ path: string; issue?: string }>): string {
   return details

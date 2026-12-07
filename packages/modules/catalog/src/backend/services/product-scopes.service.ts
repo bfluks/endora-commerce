@@ -67,7 +67,7 @@ export interface ProductScopeWriteState {
   channelRows: readonly ProductChannelScopeRecord[];
   languageRows: readonly ProductChannelLanguageScopeRecord[];
   /**
-   * The product's member channels → their current content languages; with spec 193 T070
+   * The product's member channels → their current content languages; with spec 202 T070
    * (FR-093) also the governed channels it is not on yet (values stored pending admission).
    */
   memberChannels: ReadonlyMap<string, readonly string[]>;
@@ -754,7 +754,7 @@ export class ProductScopesService {
      * connector is never gated (A-6), whatever it passes.
      */
     private readonly gate?: ScopeCompletenessGate,
-    /** Spec 193 T070 (FR-093) — the governed channels, presence-probed by the wiring; absent = none. */
+    /** Spec 202 T070 (FR-093) — the governed channels, presence-probed by the wiring; absent = none. */
     private readonly governedChannels?: GovernedChannelsSource,
   ) {}
 
@@ -865,7 +865,7 @@ export class ProductScopesService {
     request: PatchProductScopesRequest,
     options: ScopeWriteOptions = {},
   ): Promise<{ changedFields: ScopeChangedField[]; warnings: ScopeWarning[] }> {
-    // Spec 193 T049 — hookable (`CATALOG_HOOKABLE_ACTIONS.productScopesUpdate`).
+    // Spec 202 T049 — hookable (`CATALOG_HOOKABLE_ACTIONS.productScopesUpdate`).
     return this.#runScopeCommand(
       withProductStatusHookData(this.#command(productId, request, options.completeness), [productId]),
     );
@@ -883,7 +883,7 @@ export class ProductScopesService {
   }
 
   /**
-   * Spec 193 (FR-059) and `specs/193-admin-form-extensions/` FR-113 — the bulk scoped-status edit's
+   * Spec 202 (FR-059) and `specs/193-admin-form-extensions/` FR-113 — the bulk scoped-status edit's
    * write of one product, inline and queued: the {@link writeStatus} Command under its own action,
    * `product.bulk_update.scoped_status`, which is not hookable (the bulk run is reversible, so no
    * module hook may act on it) and carries no status hook data. `beforeWrite` is asked on the

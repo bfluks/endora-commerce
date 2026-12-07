@@ -215,7 +215,7 @@ describe('bulk status in one channel (US5)', () => {
     expect(rows[2]?.textContent).toMatch(/saved with values missing/i);
   });
 
-  it('a product refused on a governed channel names the translated reason, never the code (spec 193 FR-059)', async () => {
+  it('a product refused on a governed channel names the translated reason, never the code (spec 202 FR-059)', async () => {
     const user = userEvent.setup();
     const message = 'This product is on a sales channel whose products follow the rule "R", so a bulk edit cannot switch it on.';
     postSpy.mockResolvedValue({

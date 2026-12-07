@@ -8,7 +8,7 @@ import {
 } from '@endora-commerce/contracts';
 
 /**
- * Spec 193 (T044) — what the price book grid asks of `product_visibility_rules`: the shared
+ * Spec 202 (T044) — what the price book grid asks of `product_visibility_rules`: the shared
  * `degrades-without` shell (`createDegradingAdminProductVisibility`, contracts — absent, every scope
  * is the system's and nothing is filtered; present, a failing call is not caught, TM-3 (4)) and
  * this module's row and variant questions over it.
@@ -17,7 +17,7 @@ export interface PriceBookProductVisibility {
   /** Per request, for the acting administrator. Never cached. */
   scopeFor(adminUserId: string): Promise<AdminProductVisibilityScope>;
   /**
-   * Spec 193 (T053) — the scope's product predicate over `column` (`"alias"."column"`); `none` for a
+   * Spec 202 (T053) — the scope's product predicate over `column` (`"alias"."column"`); `none` for a
    * scope that narrows nothing, without asking the port.
    */
   productPredicate(scope: AdminProductVisibilityScope, column: string): VisibilityPredicate;
@@ -31,7 +31,7 @@ export interface PriceBookProductVisibility {
   /** Which of `variantIds` the scope lets through (all of them for a scope that narrows nothing). */
   visibleVariants(scope: AdminProductVisibilityScope, variantIds: readonly string[]): Promise<ReadonlySet<string>>;
   /**
-   * Spec 193 (T102, FR-094) — the ids of the stored rows the scope does not let through: a row
+   * Spec 202 (T102, FR-094) — the ids of the stored rows the scope does not let through: a row
    * naming a hidden product, or a variant that does not qualify. A row naming no product is
    * visible. One port call for the whole set, none for a scope that narrows nothing.
    */

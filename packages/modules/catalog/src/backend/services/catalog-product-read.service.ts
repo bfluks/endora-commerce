@@ -71,7 +71,7 @@ export class CatalogProductReadService implements CatalogProductReadPort {
       /** The kernel's `entityExtensionReads`; absent in a hand-built service, which has no loader to offer. */
       extensionReads?: EntityExtensionReads;
       /**
-       * Spec 193 (T043) — `product_visibility_rules`' predicates for a narrowed scope on the
+       * Spec 202 (T043) — `product_visibility_rules`' predicates for a narrowed scope on the
        * admin-name page. Without it a narrowed scope refuses, never widens.
        */
       visibility?: CatalogAdminProductVisibility;
@@ -184,7 +184,7 @@ export class CatalogProductReadService implements CatalogProductReadPort {
   }
 
   /**
-   * Spec 193 R-11 — the stored channel cell (scope level `channel`) per product; `null` = inherit.
+   * Spec 202 R-11 — the stored channel cell (scope level `channel`) per product; `null` = inherit.
    * One statement, on the caller's entity manager when given so a writer reads its own transaction.
    */
   async listChannelStatuses(
@@ -349,7 +349,7 @@ export class CatalogProductReadService implements CatalogProductReadPort {
     const limit = Math.max(0, Math.floor(query.limit));
     const em = this.emFactory();
     const term = query.search?.trim() ?? '';
-    // Spec 193 (T043, FR-030) — the caller's visibility, inside every statement: page and total.
+    // Spec 202 (T043, FR-030) — the caller's visibility, inside every statement: page and total.
     const scope = query.scope ?? SYSTEM_PRODUCT_SCOPE;
     const narrowing = requireVisibility(this.#visibility, scope);
     const visible = narrowing ? predicateClause(narrowing.productPredicate(scope, { productId: '"p"."id"' })) : null;

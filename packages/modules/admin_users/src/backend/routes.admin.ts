@@ -68,7 +68,7 @@ export interface AdminUsersAdminDeps {
    */
   adminPreferenceService: AdminPreferenceService;
   /**
-   * `specs/193-product-visibility-rules/` (FR-102) — whether the admin's product visibility is
+   * `specs/202-product-visibility-rules/` (FR-102) — whether the admin's product visibility is
    * restricted; `GET /admin/me` says so, so the Admin UI can disable what the
    * server refuses them.
    */
@@ -147,7 +147,7 @@ export async function registerAdminUsersAdminRoutes(
         );
         preferences = null;
       }
-      // `specs/193-product-visibility-rules/` (FR-102; research R-25 decision 6) — a courtesy
+      // `specs/202-product-visibility-rules/` (FR-102; research R-25 decision 6) — a courtesy
       // flag for the Admin UI, present only when the admin is restricted, so
       // an unrestricted answer is the one it was before. Sign-in never depends
       // on `product_visibility_rules`, an optional module that is off by

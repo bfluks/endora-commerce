@@ -9,7 +9,7 @@ export interface NoFixedPriceMarkerProps {
 }
 
 /**
- * `specs/193-product-visibility-rules/` (FR-043) — the "no fixed price" marker: a product a
+ * `specs/202-product-visibility-rules/` (FR-043) — the "no fixed price" marker: a product a
  * restricted administrator sees only because a "≥ 0" condition of their visibility category is
  * met at price 0. One component for every place it is shown — the product picker, the product
  * browser and a quote line — so it reads and looks the same everywhere (Law of Similarity).

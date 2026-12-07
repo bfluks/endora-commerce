@@ -3,7 +3,7 @@ import type { AdminProductVisibilityPort, AdminProductVisibilityScope } from '@e
 import { createInventoryProductVisibility } from './admin-product-visibility.js';
 
 /**
- * Spec 193 — the port answers with the database's (lower-case) ids; the database reads a UUID in
+ * Spec 202 — the port answers with the database's (lower-case) ids; the database reads a UUID in
  * either case, so a product named in upper case is the same product and is not read as hidden.
  */
 const VISIBLE = '0e8a3b2c-1111-4222-8333-abcdefabcdef';

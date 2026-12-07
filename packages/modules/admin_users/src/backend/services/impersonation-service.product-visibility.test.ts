@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ImpersonationService } from './impersonation-service.js';
 
 /**
- * `specs/193-product-visibility-rules/` (T124; FR-099, FR-100, P2; TM-18) — an administrator whose role is mapped to a
+ * `specs/202-product-visibility-rules/` (T124; FR-099, FR-100, P2; TM-18) — an administrator whose role is mapped to a
  * product visibility category, or fail-closed, cannot start an impersonation: on the buyer routes
  * the session acts as the customer, with no administrator line check.
  *
@@ -72,7 +72,7 @@ function build(restricted: boolean | Error) {
   return { service, start, findById, findInOrganization, createSession, recordWithin, create, isRestricted, log, order };
 }
 
-describe('ImpersonationService — a restricted administrator cannot start (spec 193, FR-099)', () => {
+describe('ImpersonationService — a restricted administrator cannot start (spec 202, FR-099)', () => {
   it.each([
     ['the organisations route', ORG_ID],
     ['the customers route', null],

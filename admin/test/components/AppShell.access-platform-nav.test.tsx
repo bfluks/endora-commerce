@@ -44,7 +44,7 @@ const { AppShell } = await import('../../../packages/admin-shell/src/components/
 
 /**
  * Who may sign in and what they may do — identities, their rights, what a role may see (the
- * product-visibility contributions, weight 250/251, spec 193), machine secrets, the record.
+ * product-visibility contributions, weight 250/251, spec 202), machine secrets, the record.
  */
 const ACCESS = [
   '/admin-users',

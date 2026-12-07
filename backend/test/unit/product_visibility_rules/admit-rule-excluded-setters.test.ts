@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
- * `specs/193-product-visibility-rules/` FR-090, FR-091 (contracts/ports.md §6) — who may set
+ * `specs/202-product-visibility-rules/` FR-090, FR-091 (contracts/ports.md §6) — who may set
  * `admitRuleExcluded`.
  *
  * The flag is an optional field of published contracts (`ProductAvailabilityScope`,
@@ -69,7 +69,7 @@ function namingTheFlag(): string[] {
   return found.sort();
 }
 
-describe('admitRuleExcluded is named only by its implementations and its intended setters (spec 193)', () => {
+describe('admitRuleExcluded is named only by its implementations and its intended setters (spec 202)', () => {
   const found = namingTheFlag();
 
   it('no other module source names the flag', () => {

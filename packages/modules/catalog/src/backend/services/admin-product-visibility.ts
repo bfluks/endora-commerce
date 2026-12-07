@@ -14,7 +14,7 @@ import {
 } from '@endora-commerce/contracts';
 
 /**
- * Spec 193 (R-7, TM-3) — whose products an admin read or write of this module may touch.
+ * Spec 202 (R-7, TM-3) — whose products an admin read or write of this module may touch.
  *
  * **A required parameter** of every read and write the catalog admin routes use: never optional,
  * never defaulted. Storefront, connector and system callers pass {@link SYSTEM_PRODUCT_SCOPE}
@@ -72,7 +72,7 @@ export function requireVisibility(
 }
 
 /**
- * Spec 193 T085a (FR-043, OQ-12; research R-23 decision 4) — the admin product list page or the
+ * Spec 202 T085a (FR-043, OQ-12; research R-23 decision 4) — the admin product list page or the
  * detail with the "no fixed price" marker: a row the caller sees only through a "≥ 0" condition at
  * price 0 gains `noFixedPrice: true`, in one port read for the whole page (from the flags tables,
  * the generation the list is narrowed by). A scope that narrows nothing gets `rows` back as they
@@ -93,7 +93,7 @@ export async function withNoFixedPrice<T extends { readonly id: string }>(
 }
 
 /**
- * Spec 193 (FR-080) — which of the named products are hidden from the caller, for a service that
+ * Spec 202 (FR-080) — which of the named products are hidden from the caller, for a service that
  * answers about other products (a link's target, a grouped child, a bundle option). Bound to the
  * caller's scope by the route; {@link NO_PRODUCT_HIDDEN} for a caller that narrows nothing.
  */
@@ -118,7 +118,7 @@ export async function isProductHidden(
 
 /**
  * Which of `productIds` have a row (deleted or not) and are hidden from `scope`; empty for a scope
- * that narrows nothing. Spec 193 FR-088 — a deleted row counts: a caller that reads rows by id
+ * that narrows nothing. Spec 202 FR-088 — a deleted row counts: a caller that reads rows by id
  * without the deleted filter (an assistant tool's preview, a bulk write's re-check) must not reach
  * one the rules hide.
  *
@@ -148,7 +148,7 @@ export async function hiddenProductIds(
 }
 
 /**
- * Spec 193 FR-088 — one product row as a by-id route sees it, **deleted or not**: `null` when no
+ * Spec 202 FR-088 — one product row as a by-id route sees it, **deleted or not**: `null` when no
  * row has the id; otherwise whether it is soft-deleted and whether `scope` hides it. Several
  * handlers read a deleted row, so a deleted row the rules hide is hidden too. One primary-key
  * lookup; `hidden` is `false` for a scope that narrows nothing.

@@ -331,7 +331,7 @@ describe('CatalogBulkUpdateService — fails closed without a Command Bus (issue
   });
 });
 
-describe('CatalogBulkUpdateService — a product hidden from the scope is re-checked at its write (spec 193, TM-3 (2))', () => {
+describe('CatalogBulkUpdateService — a product hidden from the scope is re-checked at its write (spec 202, TM-3 (2))', () => {
   it('skips a hidden product as not found and writes only the visible one', async () => {
     const em = { findOne: async (_entity: unknown, where: { id: string }) => ({ id: where.id, attributeSetId: 'set' }) };
     const written: string[] = [];
@@ -359,7 +359,7 @@ describe('CatalogBulkUpdateService — a product hidden from the scope is re-che
   });
 });
 
-describe('CatalogBulkUpdateService — never switches on a product on a governed channel (spec 193 FR-059, owner 2026-11-30)', () => {
+describe('CatalogBulkUpdateService — never switches on a product on a governed channel (spec 202 FR-059, owner 2026-11-30)', () => {
   const G = '41111111-2222-4333-8444-555555555555';
   const F = '51111111-2222-4333-8444-555555555555';
   const RULE = 'Website rule';

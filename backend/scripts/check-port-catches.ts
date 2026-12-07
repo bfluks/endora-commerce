@@ -590,7 +590,7 @@ export const PORT_CATCHES_TO_DRAIN: Readonly<Record<string, string>> = {
     "this `catch`. It cannot arrive (`presenceAwareRecorder` answers absence first), and " +
     'FR-093 requires the job not to fail here. Retires with the `notifyExhausted` entry.',
   'packages/modules/search/src/backend/plugin.ts:pollOnce#promise':
-    'THE TOP OF A TIMER, and presence is decided before it (issue #126; spec 193, review ' +
+    'THE TOP OF A TIMER, and presence is decided before it (issue #126; spec 202, review ' +
     "checkpoint 4). The periodic reindex tick asks `effectiveState.isPresent('search')` first " +
     'and outside this `.catch`; what can still arrive here is `catalog` — the binding dependency ' +
     'whose ports the sweep reads — switched off while a sweep is under way. Both the index ' +
@@ -601,7 +601,7 @@ export const PORT_CATCHES_TO_DRAIN: Readonly<Record<string, string>> = {
     'again. Logged with the error. Retires if the sweep moves to a BullMQ job, whose work gate ' +
     'answers the question for it.',
   'packages/modules/catalog/src/backend/services/product-page-revalidation.ts:governedChannelIds':
-    'AFTER THE FACT, and the presence answer is decided before the port is asked (spec 193, ' +
+    'AFTER THE FACT, and the presence answer is decided before the port is asked (spec 202, ' +
     'FR-059/FR-061/FR-073). `governedChannelIds` is the closure `governedChannelIdsSource` ' +
     "returns, and it asks `effectiveState.isPresent('product_visibility_rules')` before it " +
     'reaches `productRuleGovernancePort` (`catalog` declares it `degrades-without`) — a probe ' +

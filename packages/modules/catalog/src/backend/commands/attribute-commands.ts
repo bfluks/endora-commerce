@@ -470,7 +470,7 @@ export function deleteAttributeCommand(
     key: string;
     legacyValueType: string;
     /**
-     * Spec 193 (FR-031) — whether the "products still use it" refusal may say how many. `false` for
+     * Spec 202 (FR-031) — whether the "products still use it" refusal may say how many. `false` for
      * a caller whose product scope is narrowed: the guard counts every product, hidden ones
      * included, so the number would disclose them; the refusal is then given without it.
      */
@@ -777,7 +777,7 @@ export function deleteAttributeOptionCommand(
   attr: AttributeOptionCommandTarget,
   optionId: string,
   /**
-   * Spec 193 (FR-031) — whether the "products still carry it" refusal may say how many. `false` for
+   * Spec 202 (FR-031) — whether the "products still carry it" refusal may say how many. `false` for
    * a caller whose product scope is narrowed: the guard counts every product, hidden ones included,
    * so the number would disclose them; the refusal is then the token-less, count-free one.
    */

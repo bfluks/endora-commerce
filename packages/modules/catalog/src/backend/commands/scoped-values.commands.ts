@@ -68,7 +68,7 @@ export interface ScopedValuesCommandDeps {
   membership: Pick<SalesChannelMembershipPort, 'listChannelsForEntity'>;
   listAttributes: () => Promise<CatalogAttributeView[]>;
   /**
-   * Spec 193 T070 (FR-093) — the governed channels, presence-probed by the wiring; absent = none
+   * Spec 202 T070 (FR-093) — the governed channels, presence-probed by the wiring; absent = none
    * (a non-member channel is `SCOPE_INVALID`, as before).
    */
   governedChannels?: GovernedChannelsSource;
@@ -84,7 +84,7 @@ export interface ScopedValuesCommandDeps {
       scope: ScopeRef;
       cell: PlannedCell;
       confirmTakeover: readonly string[];
-      /** Spec 193 (FR-082) — the products hidden from the operator. */
+      /** Spec 202 (FR-082) — the products hidden from the operator. */
       hidden: HiddenProducts;
     },
   ) => Promise<{ before: Record<string, unknown>; after: Record<string, unknown> }>;
@@ -137,7 +137,7 @@ export function scopedValuesSaveCommand(
 ): Command<ScopedValuesSaveResult> {
   // `specs/193-admin-form-extensions/` FR-112 — the one scope this save wrote, for the hook data.
   let hookScopes: ProductScopedValuesHookScope[] = [];
-  // Spec 193 T049 — hookable (`CATALOG_HOOKABLE_ACTIONS.productScopedValuesSave`).
+  // Spec 202 T049 — hookable (`CATALOG_HOOKABLE_ACTIONS.productScopedValuesSave`).
   return withProductStatusHookData({
     action: 'product.scoped_values.save',
     objectType: 'product',

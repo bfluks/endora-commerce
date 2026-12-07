@@ -94,7 +94,7 @@ describe('OrderReorderService — archived is archivedAt (spec 163)', () => {
   });
 });
 
-describe('OrderReorderService — the operator’s reorder (spec 193, security review 3a)', () => {
+describe('OrderReorderService — the operator’s reorder (spec 202, security review 3a)', () => {
   const rig = () => {
     const replaceItemsForCustomer = vi.fn(async () => ({ cart: { id: 'cart-1' }, items: [], unorderable: [] }));
     const assertLinesInCategory = vi.fn(async () => {});

@@ -1,7 +1,7 @@
 import { Migration } from '@mikro-orm/migrations';
 
 /**
- * `specs/193-product-visibility-rules/` R-11, data-model §3 — the admissions ledger records the
+ * `specs/202-product-visibility-rules/` R-11, data-model §3 — the admissions ledger records the
  * product's **effective** channel status on the channel at admission (`'active'` / `'inactive'`):
  * the first channel-status write after admission is exempt from the reactivation hook (FR-093,
  * Q1 A) only while that status is still what admission recorded, so a write nobody hooked in

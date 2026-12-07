@@ -71,7 +71,7 @@ interface CreateKeyInput {
  * second, and each kind offers only the scopes it may hold, so the rules the
  * form used to explain in three paragraphs and three errors are what it offers.
  *
- * **Opened by URL by a restricted administrator** (`specs/193-product-visibility-rules/` FR-102):
+ * **Opened by URL by a restricted administrator** (`specs/202-product-visibility-rules/` FR-102):
  * the reason (a short hint; FR-100's full sentence is the server refusal's) stands above the form,
  * the fields are a disabled `<fieldset>` so nobody fills what cannot be sent, and the submit is
  * `aria-disabled`, still focusable, and described by the reason; the form sends nothing. A screen opened before the role was mapped still submits, and the server's refusal is
@@ -175,7 +175,7 @@ function CreateKeyForm(props: {
   onSubmit: (input: CreateKeyInput) => Promise<void>;
   /**
    * The id of the reason the server would refuse this administrator the create
-   * (`specs/193-product-visibility-rules/` FR-102). Set, the submit is `aria-disabled` and
+   * (`specs/202-product-visibility-rules/` FR-102). Set, the submit is `aria-disabled` and
    * described by it, the fields are disabled, and nothing is sent.
    */
   refusedReasonId?: string;

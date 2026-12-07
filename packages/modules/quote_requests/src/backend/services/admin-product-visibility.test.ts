@@ -3,7 +3,7 @@ import type { AdminProductVisibilityPort, AdminProductVisibilityScope } from '@e
 import { createQuoteLineVisibility } from './admin-product-visibility.js';
 
 /**
- * Spec 193 T084 (research R-23 decision 2) — the `quote_requests` shell over
+ * Spec 202 T084 (research R-23 decision 2) — the `quote_requests` shell over
  * `adminProductVisibilityPort`: the owner's absence and the system scope (no administrator) never
  * reach the port; a restricted operator's lines go to the port's one raise site.
  */
@@ -21,7 +21,7 @@ const untouchable = (): AdminProductVisibilityPort => {
   throw new Error('the port was resolved');
 };
 
-describe('quote_requests — the admin product visibility shell (spec 193 T084)', () => {
+describe('quote_requests — the admin product visibility shell (spec 202 T084)', () => {
   it('module absent: never resolves the port', async () => {
     const shell = createQuoteLineVisibility({ isPresent: () => false, port: untouchable });
     await expect(shell.assertLinesInCategory(ADMIN, LINES)).resolves.toBeUndefined();
@@ -55,10 +55,10 @@ describe('quote_requests — the admin product visibility shell (spec 193 T084)'
 });
 
 /**
- * Spec 193 T085b (FR-043, M7, OQ-12) — the admin quote line marker through the same shell: the
+ * Spec 202 T085b (FR-043, M7, OQ-12) — the admin quote line marker through the same shell: the
  * live `checkLines` for a restricted operator, nothing asked of the port otherwise.
  */
-describe('quote_requests — the no-fixed-price marker of an admin quote line (spec 193 T085b)', () => {
+describe('quote_requests — the no-fixed-price marker of an admin quote line (spec 202 T085b)', () => {
   const LINE_REFS = [
     { productId: P, variantId: null },
     { productId: P, variantId: '0e8a3b2c-4444-4222-8333-abcdefabcdef' },

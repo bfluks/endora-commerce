@@ -280,7 +280,7 @@ export default function AdminRolesPage(): ReactNode {
                       >
                         <span className="font-medium">{translateRoleName(t, r)}</span>
                         <span className="font-mono text-xs text-muted-foreground">{r.code}</span>
-                        {/* Spec 193 R-14 — read-only facts other modules add to the row (text only:
+                        {/* Spec 202 R-14 — read-only facts other modules add to the row (text only:
                             this is inside the row's button). */}
                         <AdminZone name="admin_users.roles.list.columns" props={{ roleId: r.id }} />
                       </button>
@@ -296,7 +296,7 @@ export default function AdminRolesPage(): ReactNode {
 
           {editing ? (
             <div className="space-y-4">
-            {/* Spec 193 R-14 — read-only panels about the open, saved role that other modules own.
+            {/* Spec 202 R-14 — read-only panels about the open, saved role that other modules own.
                 Above the editor, not under it: below a long permission tree and its Save nobody
                 scrolls to them (walk-through follow-up); the page has no side column to hold them. */}
             {editingCode !== NEW_ROLE_KEY && editing.id ? (

@@ -3,7 +3,7 @@ import { HttpError } from '@endora-commerce/platform/http';
 import { commandPortOperator } from './command-port-operator.js';
 
 /**
- * Spec 193 (security review 3a, WARN 3) — the operator `quoteRequestCommandPort` writes as. The
+ * Spec 202 (security review 3a, WARN 3) — the operator `quoteRequestCommandPort` writes as. The
  * system is named only for a context that has no administrator by its kind (a worker under
  * `withSystemScope`, an API key); an administrator's context with no id fails, so the operator's
  * line check never reads a lost id as the system scope.
@@ -44,7 +44,7 @@ describe('quoteRequestCommandPort — the operator', () => {
   });
 
   /**
-   * Spec 193 FR-095 (D3, P3; T118) — a customer acting for themselves is not the system. The
+   * Spec 202 FR-095 (D3, P3; T118) — a customer acting for themselves is not the system. The
    * port refuses them with the platform's `403 FORBIDDEN`: no `details`, no refusal token (it is
    * the port's own authorisation, not a visibility rule), and no role label is read.
    */

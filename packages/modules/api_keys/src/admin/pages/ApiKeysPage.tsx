@@ -32,7 +32,7 @@ import { API_KEYS_NEW_PATH } from '../paths.js';
  * of its own rather than a card above a list. *Revoke* is in the row's overflow
  * menu and confirmed (Fitts: destructive actions get distance).
  *
- * **A restricted administrator** (`specs/193-product-visibility-rules/` FR-102, D9): the server
+ * **A restricted administrator** (`specs/202-product-visibility-rules/` FR-102, D9): the server
  * refuses them the create (FR-098), so *New API key* is not a link for them but an
  * `aria-disabled` button — still in the tab order, doing nothing — described by a short reason
  * (≤ 80 characters, owner decision 2026-12-04) shown under it, so it reaches the keyboard, the

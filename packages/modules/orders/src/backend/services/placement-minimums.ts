@@ -157,7 +157,7 @@ export async function availableOnly(
     languageCode: string | null;
     organizationId: string;
     /**
-     * `specs/193-product-visibility-rules/` FR-090, FR-091 — the products today's answer drops
+     * `specs/202-product-visibility-rules/` FR-090, FR-091 — the products today's answer drops
      * that are asked a second time with `admitRuleExcluded`: absent from the channel only because
      * its website rule leaves them out, judged as if they were on it. Placement passes
      * {@link quoteBoundProductIds} of the vouched quote; admin order create every basket product.
@@ -191,7 +191,7 @@ export async function availableOnly(
 }
 
 /**
- * `specs/193-product-visibility-rules/` FR-090 — the products of the basket lines bound to the
+ * `specs/202-product-visibility-rules/` FR-090 — the products of the basket lines bound to the
  * **vouched** source quote (`QuoteRequestSourceAssessment.sourceQuoteRequestId`, issue #167): a
  * line whose `quoteRequestId` is that quote's. A refused vouch (`null`) names none, and a line with
  * no quote is never matched by it.

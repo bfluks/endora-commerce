@@ -108,7 +108,7 @@ export interface OrdersDeps {
   orderCloneToQuoteService: OrderCloneToQuoteService;
   /** Feature 038 US3 — create an order on behalf of a customer. */
   orderCreationAdminService: OrderCreationAdminService;
-  /** Spec 193 (FR-039) — the preview's line check against the administrator's visibility category. */
+  /** Spec 202 (FR-039) — the preview's line check against the administrator's visibility category. */
   productVisibility: OrderLineVisibility;
   /**
    * Feature 085 (US3) — the buyer cancelling an order they placed, and the
@@ -888,7 +888,7 @@ export async function registerOrderRoutes(
       // negotiated terms and persists nothing, which makes it the cheapest read
       // of a price list the caller may not read.
       await assertCustomerInScope(request, body.customerAccountId);
-      // Spec 193 (FR-039, research R-23 decision 3) — the refusal create answers, not a per-line
+      // Spec 202 (FR-039, research R-23 decision 3) — the refusal create answers, not a per-line
       // message, before any price or membership is read.
       await deps.productVisibility.assertLinesInCategory(
         { kind: 'admin', adminUserId: operatorAdminUserIdOf(request) },
@@ -1018,7 +1018,7 @@ export async function registerOrderRoutes(
               audience: customerAudience(organizationId),
             })
           : new Set<string>();
-      // Spec 193 FR-091 (Q3 a) — a product absent from the channel only because its website rule
+      // Spec 202 FR-091 (Q3 a) — a product absent from the channel only because its website rule
       // leaves it out is offered here, as admin order create accepts it: judged as if it were a
       // member (window, audience and channel status still apply). Every other non-member is
       // reported as not offered, as today.
@@ -1505,7 +1505,7 @@ export async function registerOrderRoutes(
           // The basket of the storefront the buyer reorders on.
           salesChannelId: getResolvedChannel(request).id,
         },
-        // Spec 193 — the buyer's own lines: no visibility category narrows them.
+        // Spec 202 — the buyer's own lines: no visibility category narrows them.
         { lineCheck: { kind: 'buyer' } },
       );
       return { data: result };
@@ -1529,7 +1529,7 @@ export async function registerOrderRoutes(
           // customer the e-mail invites back will find it.
           salesChannelId: order.salesChannelId,
         },
-        // Spec 193 (FR-039) — the operator's lines are checked against their visibility category.
+        // Spec 202 (FR-039) — the operator's lines are checked against their visibility category.
         { notifyCustomer: true, lineCheck: { kind: 'admin', adminUserId: operatorAdminUserIdOf(request) } },
       );
       return { data: { cartId: result.cartId, unavailableItems: result.unavailableItems } };
@@ -1577,7 +1577,7 @@ export async function registerOrderRoutes(
         request.params.id,
         { customerAccountId: ctx.customerAccountId, organizationId: ctx.organizationId },
         {
-          // Spec 193 — the buyer's own lines: no visibility category narrows them.
+          // Spec 202 — the buyer's own lines: no visibility category narrows them.
           lineCheck: { kind: 'buyer' },
           language: await request.responseLanguage(),
           ...(languageTag ? { languageTag } : {}),

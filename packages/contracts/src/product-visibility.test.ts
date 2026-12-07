@@ -296,7 +296,7 @@ describe('scope and predicate types (TM-3)', () => {
   });
 });
 
-describe('the degrading shell — line checks (spec 193 T080a, R-23 decision 1)', () => {
+describe('the degrading shell — line checks (spec 202 T080a, R-23 decision 1)', () => {
   const RESTRICTED: AdminProductVisibilityScope = {
     kind: 'restricted',
     roleId: UUID,
@@ -391,7 +391,7 @@ describe('vocabularies', () => {
   });
 });
 
-describe('lineCheckScope — the operator of an order or quote line check (spec 193, security review 3a)', () => {
+describe('lineCheckScope — the operator of an order or quote line check (spec 202, security review 3a)', () => {
   const never = {
     scopeFor: async (): Promise<AdminProductVisibilityScope> => {
       throw new Error('scopeFor was asked');
@@ -418,12 +418,12 @@ describe('lineCheckScope — the operator of an order or quote line check (spec 
 });
 
 /**
- * Spec 193 T121 (FR-098 – FR-100, research R-25 decision 2) — the one restriction predicate the
+ * Spec 202 T121 (FR-098 – FR-100, research R-25 decision 2) — the one restriction predicate the
  * API-key and impersonation refusals and `/admin/me` read, through the degrading shell: absent ⇒ the
  * system ⇒ not restricted, without resolving the port; `restricted` and `no_category` (fail-closed)
  * are restricted; a failing port while present is not caught.
  */
-describe('isRestrictedAdmin (spec 193 T121)', () => {
+describe('isRestrictedAdmin (spec 202 T121)', () => {
   const ADMIN_ID = UUID_2;
   const shellAnswering = (scope: AdminProductVisibilityScope | Error) =>
     createDegradingAdminProductVisibility({

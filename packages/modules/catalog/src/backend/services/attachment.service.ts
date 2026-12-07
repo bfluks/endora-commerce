@@ -93,7 +93,7 @@ export class AttachmentService {
   }
 
   /**
-   * The admin list. Spec 193 (FR-031) — `usageCount` counts the attachments of the caller's visible
+   * The admin list. Spec 202 (FR-031) — `usageCount` counts the attachments of the caller's visible
    * products only (`visible`, a clause over `"pa"."product_id"`; `null` = every product, `false` =
    * none).
    */
@@ -159,7 +159,7 @@ export class AttachmentService {
     };
   }
 
-  /** Spec 193 (FR-031) — the answer's `usageCount` is counted as {@link listTypesCounting} counts it. */
+  /** Spec 202 (FR-031) — the answer's `usageCount` is counted as {@link listTypesCounting} counts it. */
   async updateType(
     id: string,
     req: UpdateAttachmentTypeRequest,
@@ -212,7 +212,7 @@ export class AttachmentService {
   }
 
   /**
-   * Refused while any attachment uses the type, hidden products' included. Spec 193 (FR-031) — a
+   * Refused while any attachment uses the type, hidden products' included. Spec 202 (FR-031) — a
    * caller whose product scope is narrowed (`discloseUsageCount` `false`) gets the refusal without a
    * count, in neither the message nor the details: the number would disclose hidden products.
    */

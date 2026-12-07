@@ -36,7 +36,7 @@ export interface WebsiteRulesPageProps {
 }
 
 /**
- * The website rules of `product_visibility_rules` (`specs/193-product-visibility-rules/` US4), at
+ * The website rules of `product_visibility_rules` (`specs/202-product-visibility-rules/` US4), at
  * `/product-visibility/website-rules`: which sales channels a product rule governs, and the
  * product rules themselves. Governed channels come first — they are what the storefront shows
  * (Serial Position). Attaching goes through a preview the administrator confirms (FR-053);

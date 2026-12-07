@@ -9,7 +9,7 @@ vi.mock('@endora-commerce/platform/tenancy', async (importOriginal) => ({
 const { OrderCommandService } = await import('./order-command-port.js');
 
 /**
- * `specs/193-product-visibility-rules/` T093 (FR-090, FR-091; contracts/ports.md §6; checkpoint
+ * `specs/202-product-visibility-rules/` T093 (FR-090, FR-091; contracts/ports.md §6; checkpoint
  * 3c) — `admitRuleExcluded` is an option of `OrderService.placeOrder`'s **internal** options only.
  * `orderCommandPort.place` never hands it on, whatever the options it is given and whoever acts:
  * a quote-bound basket placed through the port is admitted by the vouched quote inside
@@ -45,7 +45,7 @@ const ACTORS = [
   ['the system', { kind: 'system' }],
 ] as const;
 
-describe('orderCommandPort.place never hands placeOrder admitRuleExcluded (spec 193, T093)', () => {
+describe('orderCommandPort.place never hands placeOrder admitRuleExcluded (spec 202, T093)', () => {
   it.each(ACTORS)('under %s, whatever the options', async (_label, actor) => {
     const { service, placeOrder } = rig();
     ambient.actor = actor;

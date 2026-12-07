@@ -5,7 +5,7 @@ import { withModuleOff } from '../../helpers/off-state.js';
 import { call, roleWith, type TestRole } from '../product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 (FR-085, owner ruling 2026-11-26) — the stock CSV (`stock` entity: product SKU,
+ * Spec 202 (FR-085, owner ruling 2026-11-26) — the stock CSV (`stock` entity: product SKU,
  * variant, on hand) is a whole-catalogue file of product-keyed rows, so its export and import are
  * refused `403` to an administrator whose product visibility is narrowed (restricted or no
  * category), exactly like the products CSV. Every role here holds `inventory:read` and
@@ -13,7 +13,7 @@ import { call, roleWith, type TestRole } from '../product_visibility_rules/fixtu
  * unrestricted control holds the same codes and is answered `200`). With the module off nobody is
  * refused.
  */
-describe('stock CSV export and import for a narrowed administrator (spec 193, FR-085)', () => {
+describe('stock CSV export and import for a narrowed administrator (spec 202, FR-085)', () => {
   const STOCK_CODES = ['rfqs:handle', 'catalog:read', 'inventory:read', 'inventory:write'] as const;
   const HEADER_ONLY = 'product_sku,variant_id,on_hand\n';
   let h: BackendServerHandle;

@@ -116,7 +116,7 @@ export const quoteRequestItemSchema = z.object({
   /** Feature 159 — 0-based order within the line's section (its group, or the ungrouped lines). */
   position: z.number().int().nonnegative().default(0),
   /**
-   * `specs/193-product-visibility-rules/` (FR-043, OQ-12) — **admin replies only**, and only to an
+   * `specs/202-product-visibility-rules/` (FR-043, OQ-12) — **admin replies only**, and only to an
    * administrator restricted to a visibility category: `true` when the line's product (or its
    * variant) is visible to them only through a "≥ 0" condition at price 0, read live. It is the
    * product fact whatever the line's agreed price; the screen shows the marker only while the line
@@ -995,7 +995,7 @@ export type ResubmitQuoteRequest = z.infer<typeof resubmitQuoteRequestSchema>;
 // ---------------------------------------------------------------------------
 
 /**
- * Spec 193 — the operator's line ids are lower-cased at parse (`canonicalUuidSchema`): the write
+ * Spec 202 — the operator's line ids are lower-cased at parse (`canonicalUuidSchema`): the write
  * reads its products and stored lines by the database's lower-case id, and an id named in upper
  * case answered 500.
  */
@@ -1228,7 +1228,7 @@ export const RFQ_CREATED_BY_ADMIN_EVENT = 'rfq.created_by_admin.v1';
  * when `quoteRequestCommandPort.create` ran with no administrator present (a
  * worker under `withSystemScope`, or an API key). Under an impersonation it is
  * the real administrator; a customer context is refused before anything is
- * created (spec 193 FR-095).
+ * created (spec 202 FR-095).
  */
 export interface RfqCreatedByAdminEventPayload {
   rfqId: string;
@@ -1237,7 +1237,7 @@ export interface RfqCreatedByAdminEventPayload {
   origin: OriginReference | null;
 }
 
-/** Spec 193 — every id lower-cased at parse, as on {@link adminCreateQuoteRequestLineSchema}. */
+/** Spec 202 — every id lower-cased at parse, as on {@link adminCreateQuoteRequestLineSchema}. */
 export const adminPatchQuoteRequestLineSchema = z.object({
   id: canonicalUuidSchema.optional(),
   productId: canonicalUuidSchema,
@@ -1642,7 +1642,7 @@ export interface QuoteRequestReadPort {
  * an operator shares the quote in the Admin UI, and only then is the customer
  * notified.
  *
- * **Who may call it** (spec 193 FR-095, FR-096; D2, D3, P3). The caller is
+ * **Who may call it** (spec 202 FR-095, FR-096; D2, D3, P3). The caller is
  * decided from the ambient actor as the **first** step of every method, before
  * its input is parsed:
  *
@@ -1700,7 +1700,7 @@ export interface QuoteRequestCommandPort {
    * names the channel. Emits `rfq.created_by_admin.v1`, whose `adminUserId` is
    * `null` when no administrator was present.
    *
-   * Spec 193 — its lines are checked against the caller's product visibility
+   * Spec 202 — its lines are checked against the caller's product visibility
    * category as the table above says: an administrator's (an impersonating
    * one's real) scope, none for the system; a customer context is refused
    * before anything else.
@@ -1865,7 +1865,7 @@ export interface CreateForCustomerOptions {
    */
   salesChannelId?: string;
   /**
-   * `specs/193-product-visibility-rules/` FR-091 — the operator's clone of an order to a quote
+   * `specs/202-product-visibility-rules/` FR-091 — the operator's clone of an order to a quote
    * request (`orders`' `OrderCloneToQuoteService`): a line whose product is absent from the
    * channel only because the channel's website rule leaves it out is accepted, judged as if it were
    * on the channel (`ProductAvailabilityScope.admitRuleExcluded`). Reaches the create's

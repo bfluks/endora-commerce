@@ -3,8 +3,8 @@ import { toHookableActionDeclaration } from './command-hooks.js';
 import { CATALOG_HOOKABLE_ACTIONS, productStatusChanges, type ProductStatusFacts } from './catalog-hooks.js';
 import { PRODUCT_HOOKABLE_ACTIONS } from './product-hooks.js';
 
-/** Spec 193 T049 — the catalog writes that can move a product's status, declared hookable. */
-describe('CATALOG_HOOKABLE_ACTIONS (spec 193, T049)', () => {
+/** Spec 202 T049 — the catalog writes that can move a product's status, declared hookable. */
+describe('CATALOG_HOOKABLE_ACTIONS (spec 202, T049)', () => {
   it('declares the six status writers for beforeCommit; the three PRODUCT_HOOKABLE_ACTIONS share also offer afterCommit', () => {
     expect(Object.values(CATALOG_HOOKABLE_ACTIONS).map(toHookableActionDeclaration)).toEqual([
       { action: 'product.update', objectType: 'product', phases: ['beforeCommit', 'afterCommit'] },

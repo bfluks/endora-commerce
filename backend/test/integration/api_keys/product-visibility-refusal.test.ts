@@ -17,7 +17,7 @@ const SENTENCE = {
 const DETAILS = { reason: 'product_visibility_restricted', code: 'product_visibility_restricted_api_key_create' } as const;
 
 /**
- * Spec 193 T122 (FR-098, FR-100, P2, D7; US5-1, US5-2, US5-4, US5-5, US5-6; TM-17) — an
+ * Spec 202 T122 (FR-098, FR-100, P2, D7; US5-1, US5-2, US5-4, US5-5, US5-6; TM-17) — an
  * administrator whose role is mapped to a product visibility category, or fail-closed, cannot create
  * an API key: a key acts with the system scope and would carry them past the order and quote line
  * checks. The answer is `403 FORBIDDEN` with exactly `{ reason, code }` in `details` and the FR-100
@@ -25,7 +25,7 @@ const DETAILS = { reason: 'product_visibility_restricted', code: 'product_visibi
  * names. Unrestricted administrators, and every administrator while the module is off, create keys
  * as today. Keys already issued keep working; listing and revoking are unchanged.
  */
-describe('API key create — refused for a restricted administrator (spec 193, T122)', () => {
+describe('API key create — refused for a restricted administrator (spec 202, T122)', () => {
   let h: BackendServerHandle;
   let channelId: string;
   let categoryId: string;

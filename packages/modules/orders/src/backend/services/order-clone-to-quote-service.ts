@@ -23,7 +23,7 @@ import { assertOrderLinesFor, orderLineRefs, type OrderLineCheck, type OrderLine
 export interface CloneOptions {
   actor?: 'operator';
   /**
-   * Spec 193 (FR-039, review 3a) — whom the order's lines are checked against a visibility
+   * Spec 202 (FR-039, review 3a) — whom the order's lines are checked against a visibility
    * category for, before the request is created: the administrator the admin route names, or
    * `{ kind: 'buyer' }` for the buyer's clone. Required; `actor` decides the minimums only, and
    * `actor: 'operator'` with the buyer's line check is refused.
@@ -53,7 +53,7 @@ export class OrderCloneToQuoteService {
     private readonly emFactory: () => EntityManager,
     private readonly getRfqService: () => RfqCustomerPort | null,
     organizationPermissions: OrganizationPermissionPort,
-    /** Spec 193 (T082, FR-039) — the operator's line check; absent, an operator's clone is refused. */
+    /** Spec 202 (T082, FR-039) — the operator's line check; absent, an operator's clone is refused. */
     private readonly productVisibility?: OrderLineVisibility,
   ) {
     this.#access = new OrderAccessService(organizationPermissions);
@@ -97,7 +97,7 @@ export class OrderCloneToQuoteService {
       );
     }
 
-    // Spec 193 (FR-039, C1; research R-23 decision 3) — refused for a line outside the operator's
+    // Spec 202 (FR-039, C1; research R-23 decision 3) — refused for a line outside the operator's
     // visibility category, `items.<i>` by this display order, before the request is created. This
     // path does not reach `quote_request.create_on_behalf`, which checks its own lines.
     if (options.actor === 'operator' && options.lineCheck.kind === 'buyer') {
@@ -120,7 +120,7 @@ export class OrderCloneToQuoteService {
       },
       input,
       options.actor === 'operator'
-        ? // Spec 193 FR-091 (T093c) — the operator's clone accepts a product the website rule
+        ? // Spec 202 FR-091 (T093c) — the operator's clone accepts a product the website rule
           // alone leaves out of the channel; explicit, never read from `minimums`.
           { minimums: 'warn', admitRuleExcluded: true }
         : {

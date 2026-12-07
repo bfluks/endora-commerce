@@ -43,7 +43,7 @@ import {
 } from '../../../../packages/modules/search/src/backend/workers/search-index-sync-worker.js';
 
 /**
- * Spec 193, research R-22 (T106) — `search`'s queued index updates against Postgres, Redis and a
+ * Spec 202, research R-22 (T106) — `search`'s queued index updates against Postgres, Redis and a
  * live Meilisearch.
  *
  * The shared harness composes with no queue connection, so `search` writes the index inline
@@ -74,7 +74,7 @@ interface LogLine {
   msg: string;
 }
 
-describe('search — queued index updates (spec 193, R-22) [PG]', () => {
+describe('search — queued index updates (spec 202, R-22) [PG]', () => {
   let h: BackendServerHandle;
   let redis: Redis;
   let store: SearchIndexSyncStore;

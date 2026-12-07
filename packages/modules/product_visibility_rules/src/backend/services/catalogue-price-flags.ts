@@ -2,7 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import type { CatalogueDesignation, CatalogueReferenceLine, CatalogueReferencePricePort } from '@endora-commerce/contracts';
 
 /**
- * The catalogue-price flags (`specs/193-product-visibility-rules/` data-model §2,
+ * The catalogue-price flags (`specs/202-product-visibility-rules/` data-model §2,
  * research R-5, R-17; threat model TM-7, TM-12).
  *
  * Per currency, `product_catalogue_prices` / `variant_catalogue_prices` hold a row for every

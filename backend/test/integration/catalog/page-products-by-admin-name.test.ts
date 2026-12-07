@@ -6,7 +6,7 @@ import { CatalogProductReadService } from '../../../../packages/modules/catalog/
 import { seedBulkProductsSql } from '../../helpers/price-book-bulk.js';
 import type { AdminProductVisibilityScope } from '@endora-commerce/contracts';
 
-/** Spec 193 (T043) — these reads are the system's: the scope narrows nothing. */
+/** Spec 202 (T043) — these reads are the system's: the scope narrows nothing. */
 const SYSTEM: AdminProductVisibilityScope = { kind: 'system' };
 
 /**

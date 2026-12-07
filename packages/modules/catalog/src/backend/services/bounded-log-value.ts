@@ -1,6 +1,6 @@
 /**
  * A value logged as it arrived — an announcement that did not parse — kept whole where it is
- * small and bounded where it is not (spec 193, review checkpoint 5).
+ * small and bounded where it is not (spec 202, review checkpoint 5).
  *
  * User rule: never reduce logged detail except redacting real secrets and capping absurd sizes
  * with an explicit marker. So nothing here drops a field in silence:

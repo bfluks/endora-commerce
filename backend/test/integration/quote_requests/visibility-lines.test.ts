@@ -26,7 +26,7 @@ interface Quote {
 }
 
 /**
- * Spec 193 T083 (FR-041, FR-042, US3-1, US3-2, US3-5; owner answers 2026-12-02 Q1, Q2, Q4; FR-087;
+ * Spec 202 T083 (FR-041, FR-042, US3-1, US3-2, US3-5; owner answers 2026-12-02 Q1, Q2, Q4; FR-087;
  * research R-23 decision 2) — an operator restricted to a visibility category, through the admin
  * route and through `quoteRequestCommandPort`:
  *
@@ -39,7 +39,7 @@ interface Quote {
  *
  * The catalogue is `visibility-lines-fixture.ts`'s: `102` and the blue variant are outside "EUR > 0".
  */
-describe('quote request lines — refused outside the operator’s visibility category (spec 193, T083)', () => {
+describe('quote request lines — refused outside the operator’s visibility category (spec 202, T083)', () => {
   let h: BackendServerHandle;
   let fx: VisibilityLinesFixture;
   let port: QuoteRequestCommandPort;
@@ -92,7 +92,7 @@ describe('quote request lines — refused outside the operator’s visibility ca
     expect(res.body.error.details).toEqual(paths.map((path) => ({ path })));
     expect(res.raw).not.toContain(fx.categoryName);
   };
-  const asRestricted = <T>(work: () => Promise<T>) => withSystemScopeActingFor(fx.restricted.adminUserId, 'spec 193 T083: a restricted operator', work);
+  const asRestricted = <T>(work: () => Promise<T>) => withSystemScopeActingFor(fx.restricted.adminUserId, 'spec 202 T083: a restricted operator', work);
   const refusalOf = async (work: Promise<unknown>) => {
     try {
       await work;
@@ -152,7 +152,7 @@ describe('quote request lines — refused outside the operator’s visibility ca
       const refusal = await refusalOf(asRestricted(() => port.create(body)));
       expect(refusal).toMatchObject({ statusCode: 422, code: CODE, details: [{ path: 'items.0' }] });
       expect(await quoteCount()).toBe(before);
-      const system = await withSystemScope('spec 193 T083: a worker', () => port.create(body));
+      const system = await withSystemScope('spec 202 T083: a worker', () => port.create(body));
       expect(system.id).toBeTruthy();
     });
 
@@ -271,7 +271,7 @@ describe('quote request lines — refused outside the operator’s visibility ca
       };
       const refusal = await refusalOf(asRestricted(() => port.update(quote.id, patch)));
       expect(refusal).toMatchObject({ statusCode: 422, code: CODE, details: [{ path: 'items.1' }] });
-      const system = await withSystemScope('spec 193 T083: a worker', () => port.update(quote.id, patch));
+      const system = await withSystemScope('spec 202 T083: a worker', () => port.update(quote.id, patch));
       expect(system.id).toBe(quote.id);
     });
 

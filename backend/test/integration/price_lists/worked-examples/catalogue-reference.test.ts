@@ -8,13 +8,13 @@ import {
 import { setupPricingFixture, type PricingFixture } from '../../../helpers/pricing-fixture.js';
 
 /**
- * Spec 193 — the catalogue reference price of a designated book
+ * Spec 202 — the catalogue reference price of a designated book
  * (`specs/pricing/worked-examples.md` §10.21, vectors CR1–CR6; OQ-1 of
- * `specs/193-product-visibility-rules/`). The fixed profile `[base book, designated book]`:
+ * `specs/202-product-visibility-rules/`). The fixed profile `[base book, designated book]`:
  * the designated row wins, the base stands where it is silent, a book out of its window is
  * "not in force" at read time, variants answer one line each, and no sale book is read.
  */
-describe('worked examples — catalogue reference price CR1–CR6 (spec 193)', () => {
+describe('worked examples — catalogue reference price CR1–CR6 (spec 202)', () => {
   let h: BackendServerHandle;
   let f: PricingFixture;
   const port = () => (h.container as unknown as { resolve<T>(n: string): T }).resolve<CatalogueReferencePricePort>('catalogueReferencePricePort');

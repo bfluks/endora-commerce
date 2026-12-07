@@ -46,7 +46,7 @@ interface SearchReindexCradle {
 }
 
 /**
- * How long the CLI waits for a running index-sync pass (spec 193, review checkpoint 4, W3): an
+ * How long the CLI waits for a running index-sync pass (spec 202, review checkpoint 4, W3): an
  * operator's command, so it waits rather than refusing at once; past it, it exits non-zero.
  */
 const CLI_WAIT_MS = 10 * 60_000;
@@ -70,7 +70,7 @@ export async function reindex({
   // per-channel breakdown below is what an operator runs this for, and the port
   // returns one total. Both run over the same indexer.
   //
-  // Spec 193 (review checkpoint 4, W3) — under the index-sync drain's lease, as every full
+  // Spec 202 (review checkpoint 4, W3) — under the index-sync drain's lease, as every full
   // reindex is, so no drain pass writes beside it; `searchIndexSync` is this module's own name.
   const cradle = ctx.cradle<SearchReindexCradle>();
   let results: Awaited<ReturnType<SearchModuleHandle['indexer']['reindexAllChannels']>>;

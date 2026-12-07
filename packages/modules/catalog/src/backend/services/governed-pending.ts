@@ -1,7 +1,7 @@
 import type { MemberChannel } from './scoped-values-state.js';
 
 /**
- * Spec 193 T070 — FR-093 (I-4, N6, R-11). Every sales channel a website rule governs, with the
+ * Spec 202 T070 — FR-093 (I-4, N6, R-11). Every sales channel a website rule governs, with the
  * channel's own languages, code and name, read through `product_visibility_rules`'
  * `productRuleGovernancePort`. The wiring (`index.ts`) probes the module's presence in front of the
  * port: absent ⇒ `[]` ⇒ nothing is pending and every non-member channel is `SCOPE_INVALID`, as

@@ -39,7 +39,7 @@ import {
 } from '../../../../packages/modules/search/src/backend/services/search-index-sync.js';
 
 /**
- * Spec 193 T035 (research R-5, R-16; SC-007, SC-008) — the catalogue-price flags at scale.
+ * Spec 202 T035 (research R-5, R-16; SC-007, SC-008) — the catalogue-price flags at scale.
  *
  * Measures, on `PERF_PRODUCTS` products (default 50 000) of which every third is configurable
  * with `PERF_VARIANTS_PER` variants (default 9: 150 000 variants), base-priced in PLN, EUR and
@@ -90,14 +90,14 @@ function p95(samples: number[]): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)]!;
 }
 
-describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale (spec 193, T035)', () => {
+describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale (spec 202, T035)', () => {
   let h: BackendServerHandle;
   let productIds: string[];
   const sql = <T>(s: string, p: unknown[] = []) => h.em().getConnection().execute<T[]>(s, p);
   const results: Record<string, number> = {};
   /** What is not a number: the per-index breakdown, whether the storefront revalidator was on. */
   const notes: Record<string, unknown> = {};
-  // Spec 193 R-22 (T114) — `search`'s queued index path, built on the harness's Redis under a
+  // Spec 202 R-22 (T114) — `search`'s queued index path, built on the harness's Redis under a
   // per-run key prefix; this file drives the drain itself (`runSearchIndexSyncPass`).
   const KEY_PREFIX = `search:index_sync:bench:${randomUUID().slice(0, 8)}:`;
   let store: SearchIndexSyncStore | undefined;
@@ -470,7 +470,7 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
    * A rule attach on a channel that starts empty: the preview evaluates every product, the apply
    * admits the members one governor-token write each (with the admission's channel-status read,
    * R-11). Evaluated and admitted products per second are reported apart: only the second
-   * carries the per-product writes. Spec 193 R-22 (T114): `search` is on its queued path, so the
+   * carries the per-product writes. Spec 202 R-22 (T114): `search` is on its queued path, so the
    * apply's dispatch marks each product in Redis instead of waiting for Meilisearch; every
    * admitted product is left pending (proof the queued path ran), and the apply is asserted
    * under FR-061's 5 minutes.
@@ -505,7 +505,7 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
   }, 60 * 60_000);
 
   /**
-   * Spec 193 R-22 (T114) — FR-061 / SC-005 end to end with a live Meilisearch: the rule confirm,
+   * Spec 202 R-22 (T114) — FR-061 / SC-005 end to end with a live Meilisearch: the rule confirm,
    * the apply (memberships committed, products marked), then the index catch-up — the drain's
    * passes until the pending set is empty, every task succeeded. Four channels, so every batch
    * reconciles four indexes (R-22 item 4). Asserted: confirm → set empty ≤ 300 s; the commit and

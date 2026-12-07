@@ -107,7 +107,7 @@ export interface ImportExportAdapter {
    */
   requiresProfile?: boolean;
   /**
-   * Spec 193 (FR-085) — the entity is a whole-catalogue product read or write (products; stock,
+   * Spec 202 (FR-085) — the entity is a whole-catalogue product read or write (products; stock,
    * keyed by product SKU): refused `403` to an administrator whose product visibility is narrowed
    * (a restricted or no-category role).
    */

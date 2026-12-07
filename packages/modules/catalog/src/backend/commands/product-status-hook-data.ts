@@ -9,7 +9,7 @@ import {
 import type { Command } from '@endora-commerce/platform/commands';
 
 /**
- * Spec 193 T049 — the hook data of `catalog`'s hookable status writers
+ * Spec 202 T049 — the hook data of `catalog`'s hookable status writers
  * (`CATALOG_HOOKABLE_ACTIONS`): each addressed product's global status, archive and deletion
  * flags, and its stored channel-scoped status cells, read on the Command's own transaction before
  * its run and after it, then reduced to what moved (`productStatusChanges`). Two statements per

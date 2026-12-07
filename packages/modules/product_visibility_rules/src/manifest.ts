@@ -7,7 +7,7 @@ import {
 } from '@endora-commerce/contracts';
 
 /**
- * Product visibility rules (`specs/193-product-visibility-rules/`).
+ * Product visibility rules (`specs/202-product-visibility-rules/`).
  *
  * Narrows which products an administrator sees by the role's visibility category — a
  * product qualifies by its catalogue price in one or more currencies — and lets a sales

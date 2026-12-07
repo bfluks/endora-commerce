@@ -372,7 +372,7 @@ describe('a batch row never replaces a kept stored row by its natural key (issue
   });
 });
 
-describe('rows hidden from a restricted caller (spec 193, T102, FR-094, FR-082)', () => {
+describe('rows hidden from a restricted caller (spec 202, T102, FR-094, FR-082)', () => {
   const H = '00000000-0000-4000-8000-00000000ab01';
   const VIS = '00000000-0000-4000-8000-00000000ab02';
   const run = (mode: 'merge' | 'replace', upsert: unknown[], hiddenIds?: ReadonlySet<string>) => {

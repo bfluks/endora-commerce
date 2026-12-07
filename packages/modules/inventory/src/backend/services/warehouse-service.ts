@@ -88,7 +88,7 @@ export class WarehouseService {
     activeOnly?: boolean;
     withTotals?: boolean;
     /**
-     * Spec 193 (FR-083, checkpoint 1) — the caller's product predicate over
+     * Spec 202 (FR-083, checkpoint 1) — the caller's product predicate over
      * `"stock_levels"."product_id"`: the totals sum only the levels it lets through.
      */
     visible?: VisibilityPredicate;

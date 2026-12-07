@@ -49,7 +49,7 @@ export class ScopedValuesService {
     const product = await em.findOne(Product, { id: productId, deletedAt: null }, { fields: ['id'] });
     if (!product) throw new HttpError(404, ERROR_CODES.PRODUCT_NOT_FOUND, 'Product not found.');
     const members = (await this.deps.membership.listChannelsForEntity('product', productId)).map((channel) => toScopeChannel(channel));
-    // Spec 193 T070 (FR-093) — a governed channel the product is not on yet resolves too.
+    // Spec 202 T070 (FR-093) — a governed channel the product is not on yet resolves too.
     const pending = await pendingChannelsFor(this.deps.governedChannels, members);
     return resolveRequestScope(members, request, { governedPending: governedPendingOf(pending) });
   }
@@ -62,7 +62,7 @@ export class ScopedValuesService {
     return this.#read.read(productId, request);
   }
 
-  /** `hidden` (spec 193, FR-082): the products hidden from the operator, left unnamed in a URL-key refusal. */
+  /** `hidden` (spec 202, FR-082): the products hidden from the operator, left unnamed in a URL-key refusal. */
   async save(productId: string, body: SaveScopedValuesRequest, hidden: HiddenProducts): Promise<SaveScopedValuesResponse> {
     const touchesStatus = body.changes.status !== undefined;
     const completeness = touchesStatus ? await this.deps.gate?.mode() : undefined;

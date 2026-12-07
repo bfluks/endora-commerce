@@ -12,7 +12,7 @@ import {
 } from '../product_visibility_rules/website-rule-fixtures.js';
 
 /**
- * Spec 193 T067 (FR-055, FR-059, R-10, TM-10) — the bulk product update's sales-channel edit never
+ * Spec 202 T067 (FR-055, FR-059, R-10, TM-10) — the bulk product update's sales-channel edit never
  * writes a membership a website rule governs: a request naming a governed channel is refused
  * before anything is applied or queued (`409 CHANNEL_MEMBERSHIP_GOVERNED`, the rule named, no
  * product named — FR-082), and each membership write passes `onGoverned: 'refuse'`, so a replace
@@ -23,7 +23,7 @@ import {
  * (`product.bulk_update.item`, `.restore`, `.scoped_status`) are not hookable (FR-113), so the
  * website rule could not act on them.
  */
-describe('bulk update × governed sales channel (spec 193, T067)', () => {
+describe('bulk update × governed sales channel (spec 202, T067)', () => {
   let h: BackendServerHandle;
   let governed: string;
   let free: string;

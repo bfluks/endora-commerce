@@ -10,7 +10,7 @@ import { renderWithI18n } from '../../helpers/render-with-i18n';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
 
 /**
- * `specs/193-product-visibility-rules/` T087a (FR-041, FR-042, Q2, US3-2) — *Save revision*
+ * `specs/202-product-visibility-rules/` T087a (FR-041, FR-042, Q2, US3-2) — *Save revision*
  * refused with `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY`. `items.<i>` is the index in the
  * `items` the card **sent**: each group's lines first, then the ungrouped ones, without the
  * lines it leaves out (no product, quantity not above 0) — not the order the card holds them in.

@@ -14,7 +14,7 @@ import {
 import { searchErrorFields } from '../services/search-error-detail.js';
 
 /**
- * The clock of `search`'s queued index updates (spec 193, research R-22 item 2; Principle X) — the
+ * The clock of `search`'s queued index updates (spec 202, research R-22 item 2; Principle X) — the
  * command outbox drain's shape (`platform/src/commands/outbox/drain-worker.ts`).
  *
  * **BullMQ is the clock and nothing more.** One job scheduler ticks every ten seconds, and a mark

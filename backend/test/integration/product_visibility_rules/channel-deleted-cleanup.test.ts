@@ -7,7 +7,7 @@ import { attachRuleBySql, clearWebsiteRules, createChannel, createProduct, websi
 const SWEEP = 'product_visibility.website_rule.sweep_deleted_channels';
 
 /**
- * Spec 193 T101 [real DB] — a sales channel deleted while a website rule governs it leaves its
+ * Spec 202 T101 [real DB] — a sales channel deleted while a website rule governs it leaves its
  * `website_rule_attachments` and `website_rule_admissions` rows behind (no foreign key leaves the
  * module, data-model §0). `product_visibility_rules` sweeps them: on every
  * `sales_channels.lifecycle_changed` (which a delete emits; there is no dedicated delete event)
@@ -22,7 +22,7 @@ const SWEEP = 'product_visibility.website_rule.sweep_deleted_channels';
  */
 const ADMIN = { b2b_session: 'stub-admin-session' };
 
-describe('website rule rows of a deleted channel are swept (spec 193, T101)', () => {
+describe('website rule rows of a deleted channel are swept (spec 202, T101)', () => {
   let h: BackendServerHandle;
   let keptChannel: string;
   let ruleId: string;

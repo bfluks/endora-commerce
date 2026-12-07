@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { errorDetailSchema, errorEnvelopeSchema } from './errors.js';
 
 /**
- * Spec 193 (TM-15) — a refusal may name only the place of an offending line: a path-only detail
+ * Spec 202 (TM-15) — a refusal may name only the place of an offending line: a path-only detail
  * (`{ path: 'items.<i>' }`) is a valid entry of the envelope's array arm, so the raise site needs
  * no cast to leave a second channel (`issue`) out.
  */

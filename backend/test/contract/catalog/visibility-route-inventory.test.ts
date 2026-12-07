@@ -22,7 +22,7 @@ import { ADMIN } from '../../integration/product_visibility_rules/fixtures.js';
 import { productParamOf } from '../../../../packages/modules/catalog/dist/backend/hidden-product-guard.js';
 
 /**
- * Spec 193 T036 (TM-1, TM-5; research R-7) — **a hidden product answers exactly as a product
+ * Spec 202 T036 (TM-1, TM-5; research R-7) — **a hidden product answers exactly as a product
  * that does not exist**, on every `/api/v1/admin/catalog/**` route, asked of the running server.
  *
  * The route table is the one Fastify built (the OpenAPI document), so a route added later is
@@ -199,7 +199,7 @@ function envelope(res: { statusCode: number; body: string; headers: Record<strin
   return { status: res.statusCode, body, headers };
 }
 
-describe('catalog admin routes — a hidden product answers as a non-existent one (spec 193, T036)', () => {
+describe('catalog admin routes — a hidden product answers as a non-existent one (spec 202, T036)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let deletedHidden: { id: string; variantId: string };

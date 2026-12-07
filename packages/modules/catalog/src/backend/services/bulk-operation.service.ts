@@ -225,7 +225,7 @@ export class BulkOperationService {
        */
       permissionChecker?: AdminPermissionChecker;
       /**
-       * Spec 193 (FR-033, TM-1, TM-3 (2)) — `product_visibility_rules`' admin scope, presence-decided
+       * Spec 202 (FR-033, TM-1, TM-3 (2)) — `product_visibility_rules`' admin scope, presence-decided
        * by the wiring. A restricted caller sees, and may undo, only operations whose selection holds
        * no product hidden from them; a queued run resolves its requester's scope at execution.
        * Without it every scope is the system's.
@@ -324,7 +324,7 @@ export class BulkOperationService {
     const offset = Math.max(input.offset ?? 0, 0);
     const clean = this.#selectionWithoutHidden(scope, '"o"');
     if (clean) {
-      // Spec 193 (TM-1) — filtered in the statement that pages, so `total` counts what is shown.
+      // Spec 202 (TM-1) — filtered in the statement that pages, so `total` counts what is shown.
       const statuses = input.status && input.status.length > 0 ? input.status : null;
       const filter = `${clean.sql}${statuses ? ' and "o"."status" = any(?::text[])' : ''}`;
       const params = [...clean.params, ...(statuses ? [`{${statuses.join(',')}}`] : [])];
@@ -359,7 +359,7 @@ export class BulkOperationService {
   }
 
   /**
-   * Spec 193 (TM-1) — a clause over the operation alias that holds when its selection names no
+   * Spec 202 (TM-1) — a clause over the operation alias that holds when its selection names no
    * product hidden from `scope`; `null` for a scope that narrows nothing. A missing id in the
    * selection hides nothing; for a `deny` scope every existing product is hidden. A deleted row the
    * rules hide is hidden too (FR-088): the undo writes a product row whether deleted or not. A
@@ -481,7 +481,7 @@ export class BulkOperationService {
       // server-side at `create()`. A run with no known requester never gets here: the
       // re-check below fails it (S-L3).
       await this.#assertRequesterMayWrite(op.requestedByAdminUserId);
-      // Spec 193 (TM-3 (2)) — the requester's scope as of now, never the one they had when queuing;
+      // Spec 202 (TM-3 (2)) — the requester's scope as of now, never the one they had when queuing;
       // the bulk update re-checks each product against it at its write.
       const scope = this.deps.visibility ? await this.deps.visibility.scopeFor(op.requestedByAdminUserId) : SYSTEM_PRODUCT_SCOPE;
       const result = await withSystemScopeActingFor(op.requestedByAdminUserId, `catalog bulk operation ${id} for its requester`, () => this.bulkUpdateService.bulkUpdate(
@@ -744,7 +744,7 @@ export class BulkOperationService {
     if (!isUuidShape(operationId)) return { ok: false, code: 'NOT_FOUND' };
     const op = await em.findOne(BulkOperation, { id: operationId });
     if (!op) return { ok: false, code: 'NOT_FOUND' };
-    // Spec 193 (FR-033, TM-1) — an operation that affected a product hidden from the caller is,
+    // Spec 202 (FR-033, TM-1) — an operation that affected a product hidden from the caller is,
     // to them, an operation that does not exist.
     if (await this.#touchesHidden(scope, operationId)) return { ok: false, code: 'NOT_FOUND' };
     // Issue #501 — an operation still in flight is its own refusal, not "cannot be undone":
@@ -762,7 +762,7 @@ export class BulkOperationService {
     }));
     const restored: RestoredProduct[] = [];
     const outcome = await this.commandBus.run(
-      // Spec 193 T049 — hookable (`CATALOG_HOOKABLE_ACTIONS.productBulkUpdateUndo`).
+      // Spec 202 T049 — hookable (`CATALOG_HOOKABLE_ACTIONS.productBulkUpdateUndo`).
       withProductStatusHookData(
         this.#undoCommand(operationId, records, restored, statusScopeOf(op.payload)),
         records.map((r) => r.recordId),

@@ -360,17 +360,17 @@ The reasoning and the rejected alternatives are in R-27.
   field set. `hookable-writers.md` §3.1 is corrected: it is not hookable, and it is a
   rule-check-only writer from WP-P3 (R-27.2). **Superseded in part by the amendment below
   (2026-12-02): the "not hookable" half no longer holds.**
-- **D-300.36 amended** *(2026-12-02, with spec `193-product-visibility-rules`; owner approved the
+- **D-300.36 amended** *(2026-12-02, with spec `202-product-visibility-rules`; owner approved the
   amendment going in with that branch; architect ruling verified in code)*: The only reason
   `product.scopes.update` was "not hookable" was that the bulk edit ran it inside a reversible run
-  (D-300.8, FR-113). After master was merged into `193-product-visibility-rules`, the bulk edit's
+  (D-300.8, FR-113). After master was merged into `202-product-visibility-rules`, the bulk edit's
   channel status runs as its own action, `product.bulk_update.scoped_status` (the same pattern as
   `product.bulk_update.item` against `product.update`). That action is never declared hookable and is a
   rule-check-only writer of `status` (scoped), listed in `catalog`'s `ruleCheckActions`. So:
   - `product.scopes.update` (the PATCH scopes route's Command) is a **hookable scoped writer** of
     `status`, `audience` and `window`, and is no longer in `ruleCheckActions`. Its hook data is
     `ProductStatusHookData & ProductScopedValuesHookData`. It is declared hookable
-    (`beforeCommit`) by `193-product-visibility-rules` T049, which attaches that feature's
+    (`beforeCommit`) by `202-product-visibility-rules` T049, which attaches that feature's
     reactivation hook to it. A hookable writer is still rule-checked (the platform forms kernel
     checks every registered writer), so no field rule is bypassable through PATCH scopes.
   - `product.bulk_update.scoped_status` is the rule-check-only writer for the bulk edit's
@@ -1645,7 +1645,7 @@ they are, with the same props. The four PIM modules render their protection togg
   `opportunity-hooks.ts`.
 - **FR-112**: `catalog` MUST publish `PRODUCT_HOOKABLE_ACTIONS` (`create`, `update`,
   `scopedValuesSave`, `scopedValuesImport`) in `product-hooks.ts`. *(D-300.36 amended, 2026-12-02:
-  `product.scopes.update` is also declared hookable, by `193-product-visibility-rules` T049.)* The scoped-value hook data carries
+  `product.scopes.update` is also declared hookable, by `202-product-visibility-rules` T049.)* The scoped-value hook data carries
   `{ productId, scope, after, changedFields }` per saved scope.
 - **FR-113**: A write that a stored-revert undo reverses MUST NOT run under a hookable action
   (176 §6). This includes a per-record Command that a reversible parent operation composes, not

@@ -6,7 +6,7 @@ import { SYNC_BATCH_SIZE, SearchIndexLeaseLost, type SearchIndexWriteGuard } fro
 import { describeSearchError, searchErrorFields } from './search-error-detail.js';
 
 /**
- * The queued index updates of `search` (spec 193, research R-22; owner decision 2026-11-30
+ * The queued index updates of `search` (spec 202, research R-22; owner decision 2026-11-30
  * "Queue index updates").
  *
  * **Every per-product index update marks, and one drain writes.** A product create, edit,

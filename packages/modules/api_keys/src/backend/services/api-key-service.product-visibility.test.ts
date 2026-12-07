@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiKeyService, type ApiKeyBindingPorts } from './api-key-service.js';
 
 /**
- * `specs/193-product-visibility-rules/` (T122; FR-098, FR-100, P2; TM-17) — an administrator whose role is mapped to
+ * `specs/202-product-visibility-rules/` (T122; FR-098, FR-100, P2; TM-17) — an administrator whose role is mapped to
  * a product visibility category, or fail-closed, cannot create an API key: a key acts with the
  * system scope, so it would carry them past the order and quote line checks.
  *
@@ -57,7 +57,7 @@ const REFUSAL = {
   details: { reason: 'product_visibility_restricted', code: 'product_visibility_restricted_api_key_create' },
 };
 
-describe('ApiKeyService.create — a restricted administrator is refused (spec 193, FR-098)', () => {
+describe('ApiKeyService.create — a restricted administrator is refused (spec 202, FR-098)', () => {
   it('refuses with FORBIDDEN and exactly the reason and the sentence token, writing nothing', async () => {
     const { service, persisted, emFactory, record, log } = build(true);
 

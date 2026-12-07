@@ -82,7 +82,7 @@ export function registerModule(ctx: ModuleContext): void {
   );
 
   const permissions = lazyPort<PermissionReadPort>(ctx, 'permissionService');
-  // `specs/193-product-visibility-rules/` (FR-098; research R-25 decision 3) — the issuer's
+  // `specs/202-product-visibility-rules/` (FR-098; research R-25 decision 3) — the issuer's
   // product visibility, through the `degrades-without` shell the manifest
   // declares: the presence probe answers first, so with
   // `product_visibility_rules` absent, disabled or switched off nobody is

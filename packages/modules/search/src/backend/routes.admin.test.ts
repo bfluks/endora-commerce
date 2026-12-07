@@ -70,7 +70,7 @@ describe('POST /api/v1/admin/search/reindex — an unusable search backend [unit
     expect(res.json().message).toContain('The provided API key is invalid.');
   });
 
-  it('answers 503 when the index-sync drain held the index lease for the whole wait, saying nothing was reindexed (spec 193)', async () => {
+  it('answers 503 when the index-sync drain held the index lease for the whole wait, saying nothing was reindexed (spec 202)', async () => {
     app = await appWith(async () => {
       throw new SearchIndexBusy('search: full reindex', 30_000);
     });

@@ -7,14 +7,14 @@ import {
 import { ADMIN } from '../product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 T046 — FR-082, threat model TM-2, US1-18: a refusal that names another product names
+ * Spec 202 T046 — FR-082, threat model TM-2, US1-18: a refusal that names another product names
  * it only when the caller may see it. `URL_KEY_TAKEN` for a key a hidden product holds says the
  * key and where it is taken, never the holder's id or name; the platform administrator's refusal
  * still names the holder.
  */
 const C = '/api/v1/admin/catalog/products';
 
-describe('catalog error details — a hidden holder is not named (spec 193, T046)', () => {
+describe('catalog error details — a hidden holder is not named (spec 202, T046)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let hiddenSlug: string;

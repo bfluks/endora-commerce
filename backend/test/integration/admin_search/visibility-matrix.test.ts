@@ -110,7 +110,7 @@ describe('admin global search — visibility matrix (spec 150, SC-003)', () => {
   /**
    * Every role here but the platform administrator's is unmapped in `product_visibility_rules`,
    * and those holding `rfqs:handle` are fail-closed while it is on
-   * (`specs/193-product-visibility-rules/` FR-023): no product would match for them. The test
+   * (`specs/202-product-visibility-rules/` FR-023): no product would match for them. The test
    * server switches every composed module on, though that one ships off; this matrix is about
    * permissions and organization reach, so it reads with the module off, as an installation that
    * never switched it on does (FR-073, FR-076). The module's own narrowing of this search is held

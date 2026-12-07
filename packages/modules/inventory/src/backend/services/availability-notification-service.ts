@@ -57,7 +57,7 @@ export interface AdminListFilter {
   status?: 'queued' | 'notified' | 'cancelled';
   page?: number;
   pageSize?: number;
-  /** Spec 193 (T052, FR-083) — the caller's product predicate over `"n"."product_id"`. */
+  /** Spec 202 (T052, FR-083) — the caller's product predicate over `"n"."product_id"`. */
   visible?: VisibilityPredicate;
 }
 
@@ -381,7 +381,7 @@ export class AvailabilityNotificationService {
     if (filter.productId) where['productId'] = filter.productId;
     if (filter.status) where['status'] = filter.status;
 
-    // Spec 193 (T052, FR-083) — the caller's product predicate over `"n"."product_id"`: the
+    // Spec 202 (T052, FR-083) — the caller's product predicate over `"n"."product_id"`: the
     // queue, its total and its pages are of the products it lets through.
     const visible = productClause(filter.visible ?? NO_PRODUCT_PREDICATE);
     if (visible === false) return { items: [], page, pageSize, total: 0 };

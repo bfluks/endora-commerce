@@ -10,14 +10,14 @@ import {
 import { ADMIN, flagsOf, settleFlags } from '../product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 T045 — FR-080 (OQ-D A), US1-16: a visible product's links, grouped items and bundle
+ * Spec 202 T045 — FR-080 (OQ-D A), US1-16: a visible product's links, grouped items and bundle
  * options leave out targets hidden from a restricted caller, and naming a hidden target in a new
  * link, grouped item or bundle option answers exactly as naming a product that does not exist —
  * and writes nothing.
  */
 const P = '/api/v1/admin/catalog/products';
 
-describe('catalog cross-references — hidden targets left out (spec 193, T045)', () => {
+describe('catalog cross-references — hidden targets left out (spec 202, T045)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let grouped: string;

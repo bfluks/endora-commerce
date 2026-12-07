@@ -115,7 +115,7 @@ export interface QuoteRequestsModuleOptions {
   /** Feature 055 — validates + reads RFQ custom-field values on the admin edit path. */
   customFieldValues?: CustomFieldValuePort;
   /**
-   * Spec 193 (T084, research R-23 decision 2) — the operator create and modify line check against
+   * Spec 202 (T084, research R-23 decision 2) — the operator create and modify line check against
    * the administrator's visibility category. Required: the module's presence is decided inside it
    * (`degrades-without`), never by leaving it out.
    */

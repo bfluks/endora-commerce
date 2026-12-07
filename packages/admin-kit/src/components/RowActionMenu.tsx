@@ -168,7 +168,7 @@ export interface RowActionMenuActionItemProps extends RowActionMenuItemBase {
 
 /**
  * An entry that is unavailable **for this reason**, said to the operator
- * (`specs/193-product-visibility-rules/` FR-102). Unlike `disabled`, which Radix skips on the arrow
+ * (`specs/202-product-visibility-rules/` FR-102). Unlike `disabled`, which Radix skips on the arrow
  * keys and which takes no pointer, the entry stays in the menu's keyboard order, is announced
  * unavailable (`aria-disabled`), shows the reason as a second line and carries it as its
  * description, and does nothing when chosen — the menu stays open on it. Its accessible name is

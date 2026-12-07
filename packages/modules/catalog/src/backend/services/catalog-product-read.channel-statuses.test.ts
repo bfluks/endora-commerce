@@ -8,7 +8,7 @@ const C = '00000000-0000-4000-8000-00000000000c';
 const CHANNEL = '00000000-0000-4000-8000-0000000000c1';
 
 /**
- * Spec 193 R-11 — `listChannelStatuses` answers the stored channel cell (scope level `channel`)
+ * Spec 202 R-11 — `listChannelStatuses` answers the stored channel cell (scope level `channel`)
  * per product: one statement over `product_channel_scopes`, every id asked for a key, `null`
  * where the cell inherits; on the caller's entity manager when one is given.
  */

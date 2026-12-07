@@ -32,7 +32,7 @@ import { impersonationStartAuditState } from './impersonation-audit-state.js';
  * reason or the Organization. The reason goes to `admin_impersonation_reasons`
  * in the same transaction as the entry, so neither row lands without the other.
  *
- * `specs/193-product-visibility-rules/` (FR-099, FR-100, P2) — an administrator whose product
+ * `specs/202-product-visibility-rules/` (FR-099, FR-100, P2) — an administrator whose product
  * visibility is restricted cannot start one: on the buyer routes the session
  * acts as the customer, with no administrator line check. `start` refuses
  * after its own checks of the caller and before the target is looked up;
@@ -41,7 +41,7 @@ import { impersonationStartAuditState } from './impersonation-audit-state.js';
  */
 
 /**
- * `specs/193-product-visibility-rules/` (FR-099, FR-100, FR-102; research R-25 decisions 2, 3) —
+ * `specs/202-product-visibility-rules/` (FR-099, FR-100, FR-102; research R-25 decisions 2, 3) —
  * whether an administrator's product visibility is restricted (their role is
  * mapped to a category, or fail-closed). The composition answers it from
  * `product_visibility_rules` through the `degrades-without` shell: with that
@@ -80,7 +80,7 @@ export class ImpersonationService {
   ) {}
 
   /**
-   * Spec 193 (FR-099, FR-100) — refuses an administrator whose product
+   * Spec 202 (FR-099, FR-100) — refuses an administrator whose product
    * visibility is restricted with `403 FORBIDDEN` and `details = { reason,
    * code }`, naming no category; resolves otherwise. Reads no customer,
    * organisation or session. One `warn` line per refusal; nothing is audited
@@ -125,7 +125,7 @@ export class ImpersonationService {
     if (!admin) {
       throw new HttpError(401, ERROR_CODES.UNAUTHORIZED, 'Admin session required.');
     }
-    // Spec 193 (FR-099, P2) — after the checks of the caller, before the
+    // Spec 202 (FR-099, P2) — after the checks of the caller, before the
     // target: a refused administrator learns nothing about the customer.
     await this.assertMayStart(admin.id);
     // `findInOrganization` is the two-argument form of the same lookup: the

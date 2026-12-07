@@ -18,7 +18,7 @@ import { setupRuleExcludedFixture, type RuleExcludedFixture } from '../../helper
 import { makeOrganization } from '../related_payers/fixtures.js';
 
 /**
- * `specs/193-product-visibility-rules/` T089 — FR-090 (US4-10, US4-12, US4-13; owner N1, H2 A,
+ * `specs/202-product-visibility-rules/` T089 — FR-090 (US4-10, US4-12, US4-13; owner N1, H2 A,
  * 9b-C1, 9b-C3, D18, D21): an accepted quote's line whose product the channel's website rule alone
  * leaves out is **kept** from the conversion to the placed order, and nothing else is.
  *
@@ -66,7 +66,7 @@ interface Reply {
   body: any;
 }
 
-describe('accepted-quote lines a website rule alone leaves out are kept (spec 193, T089)', () => {
+describe('accepted-quote lines a website rule alone leaves out are kept (spec 202, T089)', () => {
   let h: BackendServerHandle;
   let fx: RuleExcludedFixture;
   let apiToken = '';

@@ -8,7 +8,7 @@ import {
 import { ADMIN, call, roleWith, type TestRole } from '../product_visibility_rules/fixtures.js';
 
 /**
- * Spec 193 T102 (FR-094, owner ruling 2026-11-26) — a price book's row export and its `replace`
+ * Spec 202 T102 (FR-094, owner ruling 2026-11-26) — a price book's row export and its `replace`
  * write for a restricted administrator.
  *
  * The export (`GET …/rows`) lists only rows of visible products and, of a visible configurable
@@ -18,7 +18,7 @@ import { ADMIN, call, roleWith, type TestRole } from '../product_visibility_rule
  * `delete` stay unrestricted (FR-038); an error never names a hidden row (FR-082). Unrestricted
  * users, and everyone while the module is off, behave as before.
  */
-describe('price book row export and replace — narrowed by the visibility category (spec 193, T102)', () => {
+describe('price book row export and replace — narrowed by the visibility category (spec 202, T102)', () => {
   let h: BackendServerHandle;
   let fx: CatalogVisibilityFixture;
   let editor: TestRole;

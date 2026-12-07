@@ -114,7 +114,7 @@ export interface PriceBookServiceDeps {
    */
   requestTableMaintenance?: () => Promise<unknown>;
   /**
-   * Spec 193 (T102, FR-094) — `product_visibility_rules`' scope for the admin row batch,
+   * Spec 202 (T102, FR-094) — `product_visibility_rules`' scope for the admin row batch,
    * presence-decided by the wiring. Without it a narrowed scope refuses, never widens.
    */
   productVisibility?: PriceBookProductVisibility;
@@ -816,7 +816,7 @@ export class PriceBookService {
       scope?: PriceBookScope;
       language?: string | null;
       /**
-       * Spec 193 (T102, FR-094) — the acting administrator's product visibility; absent for an
+       * Spec 202 (T102, FR-094) — the acting administrator's product visibility; absent for an
        * internal caller (the system's). For a restricted caller a `replace` keeps the rows of
        * hidden products, and no error names one (FR-082). Merge, upsert and `delete` are not
        * narrowed (FR-038).
@@ -906,7 +906,7 @@ export class PriceBookService {
             ]),
             storedRowCount: book.isSystem ? 0 : await em.count(PriceListMatrixEntry, { priceListId: bookId }),
           };
-    // Spec 193 (T102) — one port call for every stored row the batch is planned against.
+    // Spec 202 (T102) — one port call for every stored row the batch is planned against.
     const hiddenIds = options.productScope ? await this.deps.productVisibility!.hiddenRowIds(options.productScope, stored) : null;
     const plan = planBatch({
       isBaseBook: book.isSystem,

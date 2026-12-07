@@ -29,7 +29,7 @@ function service() {
     commandBus: { run },
     notificationKick,
     rfqService: { serializeFull: vi.fn(async () => ({ id: quote.id, items: [] })) },
-    // Spec 193 — the no-fixed-price marker of the answer; not what this file is about.
+    // Spec 202 — the no-fixed-price marker of the answer; not what this file is about.
     productVisibility: { noFixedPriceLines: async () => [] },
   } as never);
   return { svc, run, notificationKick, order };

@@ -21,7 +21,7 @@ import {
 } from './fixtures.js';
 
 /**
- * Spec 193 Phase 4 (T026) — the catalogue-price flags behind the admin scope, from real price books
+ * Spec 202 Phase 4 (T026) — the catalogue-price flags behind the admin scope, from real price books
  * (FR-002 – FR-007, SC-001 at the port; research R-5; threat model TM-7; owner answer Q2 A).
  *
  * A = PLN, B = EUR. Five simple products in five price states, and a configurable product with
@@ -29,7 +29,7 @@ import {
  * offers — `filterVisible`, the product and variant predicates embedded in a statement, and the
  * live line check — answers exactly the expected set.
  */
-describe('catalogue-price flags and the admin scope (spec 193, T026)', () => {
+describe('catalogue-price flags and the admin scope (spec 202, T026)', () => {
   let h: BackendServerHandle;
   let f: PricingFixture;
   let P6: { id: string; attributeValues: Record<string, unknown> };

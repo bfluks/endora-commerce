@@ -5,7 +5,7 @@ import { renderWithI18n } from '../../helpers/render-with-i18n';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
 
 /**
- * `specs/193-product-visibility-rules/` T076 (FR-023, US1-6, US1-11; contracts/admin-api.md §2) —
+ * `specs/202-product-visibility-rules/` T076 (FR-023, US1-6, US1-11; contracts/admin-api.md §2) —
  * the product list says when the operator's role narrows what it shows. The list answer's
  * `visibility` field drives it, and nothing else: absent (an unrestricted caller, or the module
  * off) ⇒ no banner; `no_category` ⇒ the role sees no products and the list says why instead of

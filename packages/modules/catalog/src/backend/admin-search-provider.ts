@@ -35,7 +35,7 @@ export interface CatalogAdminSearchQuery {
   readonly isUuid: boolean;
   readonly fields: readonly string[];
   readonly limit: number;
-  /** Spec 193 (FR-034) — the calling admin, whose visibility scope narrows the product search. */
+  /** Spec 202 (FR-034) — the calling admin, whose visibility scope narrows the product search. */
   readonly adminUserId: string;
 }
 

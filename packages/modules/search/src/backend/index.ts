@@ -86,7 +86,7 @@ export interface SearchCradle {
   readonly moduleQueueRedis: Redis | undefined;
   readonly eventBus: EventBus;
   /**
-   * Spec 193 (research R-22) — where every per-product index update goes:
+   * Spec 202 (research R-22) — where every per-product index update goes:
    * marked for the `search.index_sync` drain where `moduleQueueRedis` is
    * there, written at once where it is not. A test opts into the queued path
    * by substituting this name (`moduleOverrides: { searchIndexSync: … }`).
@@ -187,7 +187,7 @@ export function registerModule(ctx: ModuleContext): void {
           // ...and, now, the same organisation read the popup already used, so
           // both halves of the search box quote one figure to one buyer.
           organizations: lazyPort<OrganizationDetailsPort>(ctx, 'organizationDetailsPort'),
-          // Spec 193 (R-22) — read per mark, so a substituted registration is
+          // Spec 202 (R-22) — read per mark, so a substituted registration is
           // the one that answers, and the inline mode's indexer (this module's
           // own) is not resolved while this one is being built.
           indexSync: {
@@ -242,7 +242,7 @@ export function registerModule(ctx: ModuleContext): void {
    * It runs over `search.handle.indexer` — the instance `searchModule` already
    * built — so a composition holds exactly one indexer and one Meilisearch
    * client, whichever entry point triggers the reindex. `reindexProducts`
-   * marks the products for the index-sync drain (spec 193, R-22).
+   * marks the products for the index-sync drain (spec 202, R-22).
    */
   ctx.di.providePort<SearchReindexPort>(
     'searchReindexPort',
@@ -292,7 +292,7 @@ export function registerModule(ctx: ModuleContext): void {
   });
   // Issue #240 — a product's channels decide which indexes hold it, and the
   // binding of a new product to the default channel happens after
-  // `product.created.v1`, so this is what indexes a created product. Spec 193
+  // `product.created.v1`, so this is what indexes a created product. Spec 202
   // (R-22) — like every per-product handler here it marks and returns: a rule
   // admitting 34 288 products no longer waits on Meilisearch per event.
   ctx.subscribe('sales_channels.membership_changed', async (payload) => {
@@ -325,7 +325,7 @@ export function registerModule(ctx: ModuleContext): void {
   });
 
   /**
-   * Spec 193 (research R-22) — the `search.index_sync` drain, built where this
+   * Spec 202 (research R-22) — the `search.index_sync` drain, built where this
    * process runs `search`'s workers and the composition offers a queue
    * connection, and attached with `ctx.worker` so it stops with the module
    * (Principle XVII): while `search` is off nothing is marked (the
@@ -340,7 +340,7 @@ export function registerModule(ctx: ModuleContext): void {
       runWorkers: cradle.searchRunWorkers,
       moduleQueueRedis: cradle.moduleQueueRedis,
       sync: syncProducts,
-      // Spec 193 (re-review W5) — an attribute's settings rewrite deferred while the lease was busy.
+      // Spec 202 (re-review W5) — an attribute's settings rewrite deferred while the lease was busy.
       refreshSettings: (guard) => cradle.search.handle.indexer.refreshAttributeSettings(cradle.emFactory(), guard),
       emit: (event) => cradle.eventBus.emit(SEARCH_INDEX_PRODUCTS_SYNCED_EVENT, event),
       log: ctx.log,

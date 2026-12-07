@@ -33,7 +33,7 @@ import { opValue, type ScopedSavePlan } from '../services/scoped-values-save.ser
 export const PRODUCT_BULK_UPDATE_ITEM_ACTION = 'product.bulk_update.item';
 
 /**
- * Spec 193 (FR-059) and `specs/193-admin-form-extensions/` FR-113 — the bulk edit's Restore of one
+ * Spec 202 (FR-059) and `specs/193-admin-form-extensions/` FR-113 — the bulk edit's Restore of one
  * product, inline and queued: the `product.restore` write under an action of its own, which is
  * **never** declared hookable. The bulk run is reversible (its undo archives the product again),
  * so no module hook may act on it; `catalog` refuses, per product, a restore that would switch on
