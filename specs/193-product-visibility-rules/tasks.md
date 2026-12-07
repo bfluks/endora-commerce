@@ -1907,6 +1907,8 @@ merged tree's. Before starting, `git log` these files against `origin/master` fo
 
 ### ✅ Review checkpoint 3c — sales-team allowance
 
+*Accepted with conditions 2026-12-07 at `2c90010425`: see `acceptance-checkpoint-9b.md`.*
+
 An independent security review, on a model other than the author's, re-checks:
 - no buyer-initiated path sets the flag;
 - the quote origin is vouched before placement admits a line. The vouch now runs before the
