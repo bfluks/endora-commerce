@@ -22,8 +22,10 @@ import {
   closedSets,
   compareContractSurface,
   compareVersions,
+  deriveZoneSurface,
   materialiseContractBase,
   parseDeprecation,
+  readContractTree,
   resolveContractBase,
   type ContractSurfaceInput,
   type ContractSurfaceRefusal,
@@ -37,8 +39,40 @@ const SCRIPT = fileURLToPath(new URL('../../../scripts/check-release-intent.ts',
 const BACKEND = fileURLToPath(new URL('../../../', import.meta.url));
 const BASE_TAG = 'v0.1.0';
 
-/** The five 186-owned kinds, at their smallest. Every fixture starts here. */
+/**
+ * The five 186-owned kinds and the 197-owned admin zone kinds (WP-15), at their
+ * smallest. Every fixture starts here.
+ */
 const BASELINE: Readonly<Record<string, string>> = {
+  'packages/contracts/src/admin-contributions.ts': [
+    "import { z } from 'zod';",
+    'export const AdminZoneNameSchema = z.enum([',
+    '  /** Below the widget detail. */',
+    "  'widget.detail.after',",
+    '  /** The widget record tab strip. */',
+    "  'widget.detail.tabs',",
+    ']);',
+    'export type AdminZoneName = z.infer<typeof AdminZoneNameSchema>;',
+    'export interface WidgetDetailZoneProps {',
+    '  readonly widgetId: string;',
+    '  readonly canEdit: boolean;',
+    '}',
+    'export interface WidgetTabsZoneProps {',
+    '  readonly widgetId: string;',
+    '}',
+    'export interface AdminZonePropsMap extends Record<AdminZoneName, object> {',
+    "  'widget.detail.after': WidgetDetailZoneProps;",
+    "  'widget.detail.tabs': WidgetTabsZoneProps;",
+    '}',
+    'export const RECORD_TAB_HOSTS = {',
+    "  'widget.detail.tabs': {",
+    "    hostModule: 'widgets',",
+    "    reservedIds: ['overview', 'history'],",
+    "    defaultTab: 'overview',",
+    '  },',
+    '} as const;',
+    '',
+  ].join('\n'),
   'packages/contracts/src/widgets.ts': [
     '/**',
     ' * The widget write port.',
@@ -110,6 +144,7 @@ const WIDGETS = 'packages/contracts/src/widgets.ts';
 const HOOKS = 'packages/contracts/src/widget-hooks.ts';
 const MODULES = 'packages/contracts/src/modules.ts';
 const HOSTS = 'packages/contracts/src/custom-fields.ts';
+const ZONES = 'packages/contracts/src/admin-contributions.ts';
 
 const replace = (from: string, to: string) => (text: string): string => {
   if (!text.includes(from)) throw new Error(`fixture edit does not apply: ${from}`);
@@ -171,8 +206,9 @@ describe('contract-surface comparison — findings (T034)', () => {
     const result = verdict();
     expect(result.findings).toEqual([]);
     expect(result.headEntries).toBe(result.baseEntries);
-    // 2 ports, their 2 interface sets and 4 methods, 4 hookable entries, 1 manifest field, 1 host.
-    expect(result.baseEntries).toBe(14);
+    // 2 ports, their 2 interface sets and 4 methods, 4 hookable entries, 1 manifest field, 1 host;
+    // 2 zones and their 2 props, 2 reserved tab ids and 1 default tab (WP-15).
+    expect(result.baseEntries).toBe(21);
     expect(result.assertions).toBeGreaterThan(0);
   });
 
@@ -322,6 +358,34 @@ describe('contract-surface comparison — findings (T034)', () => {
     expect(kinds(narrowed)).toEqual(['contract-changed-without-deprecation manifest:hookableActions']);
   });
 
+  // The per-action listings an overlay or a third-party module writes in its own
+  // manifest and the platform reads as composition input (issue #2243).
+  it.each(['erasureActions', 'ruleCheckActions', 'buyerSelfServiceActions', 'buyerSelfServiceCalls'])(
+    'holds the per-action manifest field `%s` on the surface: removed or narrowed is reported',
+    { timeout: TIMEOUT },
+    (field) => {
+      const withField = replace('});\n', `  ${field}: z.array(z.string()).readonly().optional(),\n});\n`);
+      const base = { [MODULES]: withField };
+
+      const same = verdict({ base, head: base });
+      expect(same.findings).toEqual([]);
+      // The 21 of the identical-trees fixture, plus the listed field.
+      expect(same.baseEntries).toBe(22);
+
+      const removed = verdict({ base });
+      expect(kinds(removed)).toEqual([`contract-removed-without-deprecation manifest:${field}`]);
+
+      const narrowed = verdict({
+        base,
+        head: { [MODULES]: replace('});\n', `  ${field}: z.array(z.literal('widget.create')).readonly().optional(),\n});\n`) },
+      });
+      expect(kinds(narrowed)).toEqual([`contract-changed-without-deprecation manifest:${field}`]);
+
+      const added = verdict({ head: base });
+      expect(added.findings).toEqual([]);
+    },
+  );
+
   it('refuses a marker outside the grammar', { timeout: TIMEOUT }, () => {
     const result = verdict({
       head: { [WIDGETS]: replace('  archive(id: string)', '  /** @deprecated Since issue #12; use rename. */\n  archive(id: string)') },
@@ -368,6 +432,7 @@ describe('contract-surface comparison — refusals (T035)', () => {
       [WIDGETS]: (text) => text.split('widget').join('gizmo').split('Widget').join('Gizmo'),
       [HOOKS]: replace("'widget.create'", "'gizmo.create'"),
       [MODULES]: replace('hookableActions', 'schemaExtensions'),
+      [ZONES]: (text) => text.split('widget.detail').join('gizmo.detail'),
     };
     const result = compare({ head: rename });
     expect('reason' in result && result.reason).toMatch(/compiled no assertion/);
@@ -646,6 +711,389 @@ describe('contract-surface comparison — extensible closed sets (ruling D-302)'
       },
     });
     expect(kinds(result)).toEqual(['stale-contract-break port:statusPort#read']);
+  });
+});
+
+describe('contract-surface comparison — admin zones and record-tab hosts (197 WP-15, OQ-7 = A)', () => {
+  const deprecated = (zone: string): string =>
+    `  /** @deprecated since 0.1.0; use {@link AdminZoneNameSchema} instead. */\n  '${zone}',`;
+
+  it('holds a zone name stable: a rename is a removal without deprecation', { timeout: TIMEOUT }, () => {
+    const renamed = verdict({
+      head: { [ZONES]: (text) => text.split("'widget.detail.after'").join("'widget.detail.below'") },
+    });
+    expect(kinds(renamed)).toEqual(['contract-removed-without-deprecation zone:widget.detail.after']);
+    expect(renamed.removed).toEqual(['zone:widget.detail.after', 'zone:widget.detail.after#props']);
+  });
+
+  it('accepts a zone removed after a release that shipped it deprecated, its props following it', { timeout: TIMEOUT }, () => {
+    const result = verdict({
+      base: { [ZONES]: replace("  'widget.detail.after',", deprecated('widget.detail.after')) },
+      head: {
+        [ZONES]: (text) =>
+          text
+            .replace("  /** Below the widget detail. */\n  'widget.detail.after',\n", '')
+            .replace("  'widget.detail.after': WidgetDetailZoneProps;\n", ''),
+      },
+    });
+    expect(result.findings).toEqual([]);
+    expect(result.removed).toEqual(['zone:widget.detail.after', 'zone:widget.detail.after#props']);
+    expect(result.deprecatedAtBase).toBe(1);
+  });
+
+  it('accepts a new zone', { timeout: TIMEOUT }, () => {
+    const result = verdict({
+      head: {
+        [ZONES]: (text) =>
+          text
+            .replace("  'widget.detail.tabs',\n", "  'widget.detail.tabs',\n  'widget.list.actions',\n")
+            .replace("  'widget.detail.tabs': WidgetTabsZoneProps;\n", "  'widget.detail.tabs': WidgetTabsZoneProps;\n  'widget.list.actions': {};\n"),
+      },
+    });
+    expect(result.findings).toEqual([]);
+    expect(result.headEntries).toBe(result.baseEntries + 2);
+  });
+
+  it('refuses a zone marker outside the deprecation grammar', { timeout: TIMEOUT }, () => {
+    const result = verdict({
+      head: { [ZONES]: replace('  /** Below the widget detail. */', '  /** @deprecated Use the tabs. */') },
+    });
+    expect(kinds(result)).toEqual(['deprecation-unparseable zone:widget.detail.after']);
+  });
+
+  it('holds zone props additive-only in the read direction', { timeout: TIMEOUT }, () => {
+    const grown = verdict({
+      head: { [ZONES]: replace('  readonly canEdit: boolean;\n', '  readonly canEdit: boolean;\n  readonly locale: string;\n') },
+    });
+    expect(grown.findings).toEqual([]);
+
+    const removedProp = verdict({ head: { [ZONES]: replace('  readonly canEdit: boolean;\n', '') } });
+    expect(kinds(removedProp)).toEqual(['additive-contract-narrowed zone:widget.detail.after#props']);
+
+    const retyped = verdict({ head: { [ZONES]: replace('readonly canEdit: boolean;', 'readonly canEdit: boolean | null;') } });
+    expect(kinds(retyped)).toEqual(['additive-contract-narrowed zone:widget.detail.after#props']);
+  });
+
+  it('holds a reserved tab id stable: removed only after a deprecation release', { timeout: TIMEOUT }, () => {
+    const red = verdict({ head: { [ZONES]: replace("['overview', 'history']", "['overview']") } });
+    expect(kinds(red)).toEqual(['contract-removed-without-deprecation zone:widget.detail.tabs#reserved:history']);
+
+    const green = verdict({
+      base: {
+        [ZONES]: replace(
+          "['overview', 'history']",
+          "[\n      'overview',\n      /** @deprecated since 0.1.0; no replacement: the history tab moved to the audit screen. */\n      'history',\n    ]",
+        ),
+      },
+      head: { [ZONES]: replace("['overview', 'history']", "['overview']") },
+    });
+    expect(green.findings).toEqual([]);
+    expect(green.removed).toEqual(['zone:widget.detail.tabs#reserved:history']);
+    expect(green.deprecatedAtBase).toBe(1);
+
+    const added = verdict({ head: { [ZONES]: replace("['overview', 'history']", "['overview', 'history', 'notes']") } });
+    expect(added.findings).toEqual([]);
+  });
+
+  it('holds the default tab stable', { timeout: TIMEOUT }, () => {
+    const result = verdict({ head: { [ZONES]: replace("defaultTab: 'overview'", "defaultTab: 'history'") } });
+    expect(kinds(result)).toEqual(['contract-changed-without-deprecation zone:widget.detail.tabs#defaultTab']);
+  });
+
+  it('accepts a host declaration new at HEAD, and a record-tab zone removed whole after its deprecation', { timeout: TIMEOUT }, () => {
+    const declaration = /export const RECORD_TAB_HOSTS = \{[\s\S]*?\} as const;\n/;
+    const fresh = verdict({ base: { [ZONES]: (text) => text.replace(declaration, '') } });
+    expect(fresh.findings).toEqual([]);
+    expect(fresh.headEntries).toBe(fresh.baseEntries + 3);
+
+    const gone = verdict({
+      base: { [ZONES]: replace("  'widget.detail.tabs',", deprecated('widget.detail.tabs')) },
+      head: {
+        [ZONES]: (text) =>
+          text
+            .replace("  /** The widget record tab strip. */\n  'widget.detail.tabs',\n", '')
+            .replace("  'widget.detail.tabs': WidgetTabsZoneProps;\n", '')
+            .replace(declaration, ''),
+      },
+    });
+    expect(gone.findings).toEqual([]);
+    expect(gone.removed).toEqual([
+      'zone:widget.detail.tabs',
+      'zone:widget.detail.tabs#defaultTab',
+      'zone:widget.detail.tabs#props',
+      'zone:widget.detail.tabs#reserved:history',
+      'zone:widget.detail.tabs#reserved:overview',
+    ]);
+  });
+
+  it('refuses an empty zone population and a host declaration it cannot read', { timeout: TIMEOUT }, () => {
+    const noZones = compare({ head: { [ZONES]: (text) => text.replace('AdminZoneNameSchema = z.enum', 'AdminZoneSchema = z.enum') } });
+    expect('reason' in noZones && noZones.reason).toMatch(/HEAD population of `admin-zone` entries is empty/);
+
+    const computed = compare({ head: { [ZONES]: replace("reservedIds: ['overview', 'history']", 'reservedIds: OWN_TABS') } });
+    expect('reason' in computed && computed.reason).toMatch(/RECORD_TAB_HOSTS.*widget\.detail\.tabs/);
+
+    const computedZone = compare({ head: { [ZONES]: replace("  'widget.detail.after',", '  `widget.${"detail"}.after`,') } });
+    expect('reason' in computedZone && computedZone.reason).toMatch(/AdminZoneNameSchema/);
+  });
+});
+
+describe('contract-surface comparison — record-tab host `saveSession` and `scopeLevels` (issue #2317)', () => {
+  const HOST_ROW = "    defaultTab: 'overview',\n";
+  const host = (fields: string) => replace(HOST_ROW, `${HOST_ROW}${fields}`);
+  const session = (value: string) => host(`    saveSession: ${value},\n`);
+  const levels = (list: string) => host(`    scopeLevels: ${list},\n`);
+  const both = host("    saveSession: true,\n    scopeLevels: ['global', 'channel'],\n");
+
+  it('derives one `#saveSession` row and one `#scope:<level>` row per level, children of the zone', { timeout: TIMEOUT }, () => {
+    const result = verdict({ base: { [ZONES]: both }, head: { [ZONES]: both } });
+    expect(result.findings).toEqual([]);
+    // The 21 of the identical-trees fixture, plus `#saveSession` and two scope levels.
+    expect(result.baseEntries).toBe(24);
+
+    const { entries, unreadable } = deriveZoneSurface(tree('/contract-surface-fixture/head', { [ZONES]: both }));
+    expect(unreadable).toEqual([]);
+    const rows = entries
+      .filter((entry) => entry.id.includes('#saveSession') || entry.id.includes('#scope:'))
+      .map((entry) => `${entry.id} ${entry.kind} ${entry.tier} ${entry.direction} ${entry.parent ?? '-'}`);
+    expect(rows).toEqual([
+      'zone:widget.detail.tabs#saveSession record-tab-save-session stable identity zone:widget.detail.tabs',
+      'zone:widget.detail.tabs#scope:global record-tab-scope-level stable identity zone:widget.detail.tabs',
+      'zone:widget.detail.tabs#scope:channel record-tab-scope-level stable identity zone:widget.detail.tabs',
+    ]);
+  });
+
+  it('derives no `#saveSession` row for a host whose `saveSession` is `false` or absent', () => {
+    for (const edit of [{}, { [ZONES]: session('false') }]) {
+      const { entries, unreadable } = deriveZoneSurface(tree('/contract-surface-fixture/head', edit));
+      expect(unreadable).toEqual([]);
+      expect(entries.filter((entry) => entry.id.endsWith('#saveSession'))).toEqual([]);
+    }
+  });
+
+  it('holds `saveSession: true` stable: `false` or absent is a break, unless the base shipped it deprecated', { timeout: TIMEOUT }, () => {
+    const base = { [ZONES]: session('true') };
+    expect(kinds(verdict({ base, head: { [ZONES]: session('false') } }))).toEqual([
+      'contract-removed-without-deprecation zone:widget.detail.tabs#saveSession',
+    ]);
+    const absent = verdict({ base });
+    expect(kinds(absent)).toEqual(['contract-removed-without-deprecation zone:widget.detail.tabs#saveSession']);
+    expect(absent.removed).toEqual(['zone:widget.detail.tabs#saveSession']);
+
+    const deprecated = verdict({
+      base: {
+        [ZONES]: host(
+          '    /** @deprecated since 0.1.0; no replacement: the widget editor drops its one Save. */\n    saveSession: true,\n',
+        ),
+      },
+    });
+    expect(deprecated.findings).toEqual([]);
+    expect(deprecated.deprecatedAtBase).toBe(1);
+  });
+
+  it('accepts `saveSession` going from absent, or `false`, to `true`', { timeout: TIMEOUT }, () => {
+    const fromAbsent = verdict({ head: { [ZONES]: session('true') } });
+    expect(fromAbsent.findings).toEqual([]);
+    expect(fromAbsent.headEntries).toBe(fromAbsent.baseEntries + 1);
+
+    const fromFalse = verdict({ base: { [ZONES]: session('false') }, head: { [ZONES]: session('true') } });
+    expect(fromFalse.findings).toEqual([]);
+  });
+
+  it('holds each scope level stable: a level removed is a break, a level added is not', { timeout: TIMEOUT }, () => {
+    const base = { [ZONES]: levels("['global', 'channel', 'channel_language']") };
+    const removed = verdict({ base, head: { [ZONES]: levels("['global', 'channel']") } });
+    expect(kinds(removed)).toEqual(['contract-removed-without-deprecation zone:widget.detail.tabs#scope:channel_language']);
+
+    const whole = verdict({ base });
+    expect(kinds(whole)).toEqual([
+      'contract-removed-without-deprecation zone:widget.detail.tabs#scope:channel',
+      'contract-removed-without-deprecation zone:widget.detail.tabs#scope:channel_language',
+      'contract-removed-without-deprecation zone:widget.detail.tabs#scope:global',
+    ]);
+
+    const deprecated = verdict({
+      base: {
+        [ZONES]: levels(
+          "[\n      'global',\n      'channel',\n      /** @deprecated since 0.1.0; no replacement: widgets are no longer translated. */\n      'channel_language',\n    ]",
+        ),
+      },
+      head: { [ZONES]: levels("['global', 'channel']") },
+    });
+    expect(deprecated.findings).toEqual([]);
+    expect(deprecated.removed).toEqual(['zone:widget.detail.tabs#scope:channel_language']);
+
+    const added = verdict({ base: { [ZONES]: levels("['global']") }, head: base });
+    expect(added.findings).toEqual([]);
+    expect(added.headEntries).toBe(added.baseEntries + 2);
+
+    const fresh = verdict({ head: base });
+    expect(fresh.findings).toEqual([]);
+  });
+
+  it('lets `#saveSession` and the scope levels follow a record-tab zone removed after its deprecation', { timeout: TIMEOUT }, () => {
+    const declaration = /export const RECORD_TAB_HOSTS = \{[\s\S]*?\} as const;\n/;
+    const result = verdict({
+      base: {
+        [ZONES]: (text) =>
+          both(text).replace(
+            "  'widget.detail.tabs',",
+            "  /** @deprecated since 0.1.0; use {@link AdminZoneNameSchema} instead. */\n  'widget.detail.tabs',",
+          ),
+      },
+      head: {
+        [ZONES]: (text) =>
+          text
+            .replace("  /** The widget record tab strip. */\n  'widget.detail.tabs',\n", '')
+            .replace("  'widget.detail.tabs': WidgetTabsZoneProps;\n", '')
+            .replace(declaration, ''),
+      },
+    });
+    expect(result.findings).toEqual([]);
+    expect(result.removed).toEqual(
+      expect.arrayContaining([
+        'zone:widget.detail.tabs#saveSession',
+        'zone:widget.detail.tabs#scope:channel',
+        'zone:widget.detail.tabs#scope:global',
+      ]),
+    );
+  });
+
+  it('refuses a `saveSession` or `scopeLevels` it cannot read as literals', { timeout: TIMEOUT }, () => {
+    for (const [edit, pattern] of [
+      [session('SAVES'), /widget\.detail\.tabs.*`saveSession` is not `true` or `false`/],
+      [session("'true'"), /widget\.detail\.tabs.*`saveSession` is not `true` or `false`/],
+      [levels('LEVELS'), /widget\.detail\.tabs.*`scopeLevels` is not an array of string literals/],
+      [levels("['global', ...MORE]"), /widget\.detail\.tabs.*`scopeLevels` is not an array of string literals/],
+    ] as const) {
+      const head = compare({ head: { [ZONES]: edit } });
+      expect('reason' in head && head.reason).toMatch(pattern);
+      const base = compare({ base: { [ZONES]: edit } });
+      expect('reason' in base && base.reason).toMatch(/base tree .* cannot read as literals/);
+    }
+  });
+
+  it('derives the rows of the current tree', () => {
+    const { entries, unreadable } = deriveZoneSurface(readContractTree(REPO_ROOT));
+    expect(unreadable).toEqual([]);
+    const rows = entries
+      .filter((entry) => entry.kind === 'record-tab-save-session' || entry.kind === 'record-tab-scope-level')
+      .map((entry) => entry.id)
+      .sort();
+    expect(rows).toEqual([
+      'zone:customer.detail.tabs#saveSession',
+      'zone:organization.detail.tabs#saveSession',
+      'zone:product.editor.tabs#saveSession',
+      'zone:product.editor.tabs#scope:channel',
+      'zone:product.editor.tabs#scope:channel_language',
+      'zone:product.editor.tabs#scope:global',
+    ]);
+  });
+});
+
+describe('contract-surface comparison — a nominal brand both trees declare', () => {
+  // Both trees are one program, so a `unique symbol` brand the base and HEAD each
+  // declare is two symbols, and a branded type was assignable to neither copy of
+  // itself. That reported `CustomerAccountCommandPort.create` and
+  // `createStandalone` changed against `v0.114.0` with an empty source diff: their
+  // `options.buyerSelfService` is the branded `BuyerSelfServiceCallGrant`.
+  const GRANTS = 'packages/contracts/src/grants.ts';
+  const INDEX = 'packages/contracts/src/index.ts';
+  const GADGETS = 'packages/modules/gadgets/src/ports/index.ts';
+  const grants = [
+    '/** Nominal brand: a grant is never written by hand. */',
+    'declare const CALL_GRANT: unique symbol;',
+    'export interface CallGrant {',
+    '  readonly action: string;',
+    '  readonly [CALL_GRANT]: true;',
+    '}',
+    'export declare const TOKEN_BRAND: unique symbol;',
+    'export type Token = string & { readonly [TOKEN_BRAND]: true };',
+    '',
+  ].join('\n');
+  const branded: Edit = {
+    [GRANTS]: grants,
+    [INDEX]: "export * from './grants.js';\n",
+    [WIDGETS]: (text) =>
+      `import type { CallGrant, Token } from './grants.js';\n${text.replace(
+        '  archive(id: string): Promise<void>;',
+        '  archive(id: string, options?: { readonly grant?: CallGrant }): Promise<Token>;',
+      )}`,
+    [GADGETS]: [
+      "import type { CallGrant } from '@endora-commerce/contracts';",
+      '/** Container name: `gadgetPort`. */',
+      'export interface GadgetPort {',
+      '  claim(grant: CallGrant): Promise<void>;',
+      '}',
+      '',
+    ].join('\n'),
+  };
+  const withGrants = (change: (text: string) => string): Edit => ({ ...branded, [GRANTS]: change(grants) });
+
+  it('reads identical branded signatures as unchanged, through a relative import and a package import', { timeout: TIMEOUT }, () => {
+    const result = verdict({ base: branded, head: branded });
+    expect(result.findings).toEqual([]);
+    expect(result.changed).toEqual([]);
+    expect(result.baseEntries).toBe(result.headEntries);
+    // The module port is in the population, so its assertion was made, not skipped.
+    expect(result.baseEntries).toBe(24);
+  });
+
+  it('still refuses a real narrowing of the branded type', { timeout: TIMEOUT }, () => {
+    const result = verdict({
+      base: branded,
+      head: withGrants(replace('  readonly action: string;', "  readonly action: 'widget.archive';")),
+    });
+    expect(kinds(result)).toEqual([
+      'contract-changed-without-deprecation port:gadgetPort#claim',
+      'contract-changed-without-deprecation port:widgetPort#archive',
+    ]);
+  });
+
+  it('still refuses a widened branded return', { timeout: TIMEOUT }, () => {
+    const result = verdict({
+      base: branded,
+      head: withGrants(replace('export type Token = string &', 'export type Token = (string | number) &')),
+    });
+    expect(kinds(result)).toEqual(['contract-changed-without-deprecation port:widgetPort#archive']);
+  });
+
+  it('holds a brand to its declaration: one HEAD renamed is another brand', { timeout: TIMEOUT }, () => {
+    const result = verdict({
+      base: branded,
+      head: withGrants((text) => text.split('CALL_GRANT').join('CALLER_GRANT')),
+    });
+    expect(kinds(result)).toEqual([
+      'contract-changed-without-deprecation port:gadgetPort#claim',
+      'contract-changed-without-deprecation port:widgetPort#archive',
+    ]);
+  });
+
+  it('holds a brand to its file: one HEAD moved to another file is another brand', { timeout: TIMEOUT }, () => {
+    const result = verdict({
+      base: branded,
+      head: {
+        ...withGrants(
+          replace(
+            'declare const CALL_GRANT: unique symbol;',
+            "import { CALL_GRANT } from './brands.js';",
+          ),
+        ),
+        'packages/contracts/src/brands.ts': 'export declare const CALL_GRANT: unique symbol;\n',
+      },
+    });
+    expect(kinds(result)).toEqual([
+      'contract-changed-without-deprecation port:gadgetPort#claim',
+      'contract-changed-without-deprecation port:widgetPort#archive',
+    ]);
+  });
+
+  it('keeps a brand when only the lines around it move', { timeout: TIMEOUT }, () => {
+    const result = verdict({
+      base: branded,
+      head: withGrants((text) => `/** A preamble that moves the declaration down. */\n\n${text}`),
+    });
+    expect(result.findings).toEqual([]);
   });
 });
 

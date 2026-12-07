@@ -1,6 +1,6 @@
 {
   "name": "@endora-commerce/mod-admin-search",
-  "version": "0.113.0",
+  "version": "0.114.0",
   "type": "module",
   "sideEffects": false,
   "description": "Admin global search: find organizations, customers, orders, quote requests, sales opportunities, products and categories from the command palette, with configurable searchable fields.",
@@ -45,7 +45,7 @@
     "!dist/**/*.map"
   ],
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=22.22.2"
   },
   "scripts": {
     "build": "node ../../../scripts/clean-package-dist.mjs --src src --out dist && tsc -p tsconfig.build.json && tsc -p tsconfig.ui.build.json",

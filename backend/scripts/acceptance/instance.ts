@@ -98,7 +98,7 @@
 /* eslint-disable no-console -- CLI: stdout is the interface. */
 
 import { createHash } from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import {
   appendFileSync,
   existsSync,
@@ -129,9 +129,12 @@ import {
 
 import { resolveDatabaseTarget } from './assertions.js';
 import { measureActorScope } from './instance-actor-scope.js';
+import { startInstanceProcess } from './instance-boot.js';
+import { stopProcessGroup } from './process-teardown.js';
 import {
   compareToExpectation,
   completeResults,
+  computedOrderFromProbe,
   describeRegistrySupply,
   endoraClosure,
   evaluateA1,
@@ -274,7 +277,7 @@ function run(
   command: string,
   args: readonly string[],
   options: { cwd: string; env?: NodeJS.ProcessEnv; timeout?: number },
-): { code: number; output: string } {
+): { code: number; output: string; stdout: string } {
   const result = spawnSync(command, [...args], {
     cwd: options.cwd,
     env: { ...process.env, ...options.env },
@@ -283,7 +286,11 @@ function run(
     ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
   });
   if (result.error) refuse(`${command} could not be run: ${result.error.message}`);
-  return { code: result.status ?? -1, output: `${result.stdout ?? ''}${result.stderr ?? ''}` };
+  return {
+    code: result.status ?? -1,
+    output: `${result.stdout ?? ''}${result.stderr ?? ''}`,
+    stdout: result.stdout ?? '',
+  };
 }
 
 /**
@@ -905,14 +912,7 @@ function computedMigrationOrder(
     { cwd: backendDir, env: environment },
   );
   if (result.code !== 0) return null;
-  const line = result.output.trim().split('\n').pop();
-  if (line === undefined) return null;
-  try {
-    const parsed: unknown = JSON.parse(line);
-    return Array.isArray(parsed) ? (parsed as string[]) : null;
-  } catch {
-    return null;
-  }
+  return computedOrderFromProbe(result.stdout);
 }
 
 /**
@@ -1040,12 +1040,10 @@ async function bootOnce(
    */
   actorScopeDsn: string | null = null,
 ): Promise<BootObservation> {
-  const port = 3400 + Math.floor(Math.random() * 300);
-  const child = spawn('pnpm', ['run', 'start'], {
-    cwd: target,
-    env: { ...process.env, ...environment, PORT: String(port) },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  // A port nothing listens on, and a process group of its own that the
+  // `finally` below empties: a later boot is answered by its own tree, never
+  // by a server this one left behind (`instance-boot.ts`).
+  const { child, port } = await startInstanceProcess(target, environment);
   let output = '';
   child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')));
   child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')));
@@ -1173,7 +1171,7 @@ async function bootOnce(
       };
     }
   } finally {
-    child.kill('SIGTERM');
+    await stopProcessGroup(child, { signal: 'SIGTERM' });
   }
 }
 

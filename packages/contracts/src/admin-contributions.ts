@@ -313,6 +313,33 @@ export const AdminZoneNameSchema = z.enum([
    */
   'product.editor.seo',
   /**
+   * The tabs other modules add to the product editor's tab strip — a
+   * **record-tab zone** ({@link RECORD_TAB_ZONE_NAMES};
+   * `specs/197-universal-record-tabs/contracts/record-tab-hosts.md` RT7 – RT14).
+   *
+   * Each contribution is a whole tab — a button with a label and an optional
+   * count, plus one panel — declared with `recordTabComponent` and carrying
+   * {@link RecordTabDeclarationSchema} data in `tab`. `catalog` draws the
+   * strip, splices the contributed run after its last tab (`seo`), and owns
+   * `?tab=`, which it reads beside `?scope=`; the contributions order
+   * themselves by weight, then module id. The editor's own tabs and the
+   * aliases it still redirects (`attachments`, `scopes`) are reserved by the
+   * zone's {@link RECORD_TAB_HOSTS} declaration. The create form offers no
+   * contributed tab.
+   *
+   * Mounted **once** per product editor. Props:
+   * {@link ProductEditorTabZoneProps} — the product's id, its type as a
+   * matchable string (a tab for configurable products only declares
+   * `match: { productType: 'configurable' }`), the editor scope and the
+   * editor's save session. A panel that calls `useSaveParticipant` with it
+   * joins the editor's one Save (layer 2a,
+   * `specs/197-universal-record-tabs/contracts/record-tab-participation.md`
+   * P2); one that does not is layer 1 and saves its own data, immediately,
+   * through its own module's route and Command. `catalog` names no
+   * contributor and gains no edge.
+   */
+  'product.editor.tabs',
+  /**
    * Below the sales-channel editor's identity form.
    *
    * Mounted **once** per channel, and only for a channel that already exists —
@@ -372,6 +399,31 @@ export const AdminZoneNameSchema = z.enum([
    */
   'organization.detail.sales',
   /**
+   * The tabs other modules add to the organization detail's tab strip — a
+   * **record-tab zone** ({@link RECORD_TAB_ZONE_NAMES};
+   * `specs/197-universal-record-tabs/contracts/record-tab-hosts.md` RT7 – RT14).
+   *
+   * Each contribution is a whole tab — a button with a label and an optional
+   * count, plus one panel — declared with `recordTabComponent` and carrying
+   * {@link RecordTabDeclarationSchema} data in `tab`. `organizations` draws the
+   * strip, splices the contributed run after its last tab (Sales, or Tax when
+   * Sales is not offered), and owns `?tab=`, where Overview is the bare
+   * address; the contributions order themselves by weight, then module id. The
+   * screen's five own tabs are reserved by the zone's {@link RECORD_TAB_HOSTS}
+   * declaration. Not to be confused with `organization.detail.sales`, which
+   * fills the body of the host's own Sales tab (OQ-5 = A).
+   *
+   * Mounted **once** per organization. Props:
+   * {@link OrganizationDetailZoneProps} — the organization's id and the page's
+   * save session. A panel that calls `useSaveParticipant` with it joins the
+   * page's one Save (layer 2a,
+   * `specs/197-universal-record-tabs/contracts/record-tab-participation.md`
+   * P2); one that does not is layer 1 and saves its own data, immediately,
+   * through its own module's route and Command. `organizations` names no
+   * contributor and gains no edge.
+   */
+  'organization.detail.tabs',
+  /**
    * The stack of panels a customer's detail screen ends with.
    *
    * Mounted **once** per customer, on `organization.detail.after`'s terms and
@@ -383,6 +435,29 @@ export const AdminZoneNameSchema = z.enum([
    * whose shard this member deletes.
    */
   'customer.detail.after',
+  /**
+   * The tabs other modules add to the customer detail's tab strip — a
+   * **record-tab zone** ({@link RECORD_TAB_ZONE_NAMES};
+   * `specs/197-universal-record-tabs/contracts/record-tab-hosts.md` RT7 – RT14).
+   *
+   * Each contribution is a whole tab — a button with a label and an optional
+   * count, plus one panel — declared with `recordTabComponent` and carrying
+   * {@link RecordTabDeclarationSchema} data in `tab`. `customers` draws the
+   * strip, splices the contributed run between its Profile and Activity tabs
+   * (Activity, the customer's history, stays last), and owns `?tab=`, Profile
+   * being the bare address; the contributions order themselves by weight,
+   * then module id. The screen's own tabs are reserved by the zone's
+   * {@link RECORD_TAB_HOSTS} declaration.
+   *
+   * Mounted **once** per customer. Props: {@link CustomerDetailZoneProps} —
+   * the customer's id and the page's save session. A panel that calls
+   * `useSaveParticipant` with it joins the page's one Save (layer 2a,
+   * `specs/197-universal-record-tabs/contracts/record-tab-participation.md`
+   * P2); one that does not is layer 1 and saves its own data, immediately,
+   * through its own module's route and Command. `customers` names no
+   * contributor and gains no edge.
+   */
+  'customer.detail.tabs',
   /**
    * The **body** of the order detail's Payment tab.
    *
@@ -433,6 +508,27 @@ export const AdminZoneNameSchema = z.enum([
    */
   'order.detail.sidebar',
   /**
+   * The tabs other modules add to the order detail's tab strip — a
+   * **record-tab zone** ({@link RECORD_TAB_ZONE_NAMES};
+   * `specs/197-universal-record-tabs/contracts/record-tab-hosts.md` RT7 – RT14).
+   *
+   * Each contribution is a whole tab — a button with a label and an optional
+   * count, plus one panel — declared with `recordTabComponent` and carrying
+   * {@link RecordTabDeclarationSchema} data in `tab`. `orders` draws the strip,
+   * splices the contributed run after Comments, its last tab, and owns
+   * `?tab=`, where Overview is the bare address; the contributions order
+   * themselves by weight, then module id. The screen's four own tabs are
+   * reserved by the zone's {@link RECORD_TAB_HOSTS} declaration. Not to be
+   * confused with `order.detail.payment`, which fills the body of the host's
+   * own Payment tab (OQ-5 = A).
+   *
+   * Mounted **once** per order. Props: {@link OrderDetailZoneProps} — the
+   * order's id and nothing else. The order detail has no Save: a panel here is
+   * layer 1 and writes immediately, through its own module's route and
+   * Command. `orders` names no contributor and gains no edge.
+   */
+  'order.detail.tabs',
+  /**
    * The stack of panels a quote request's detail screen ends with.
    *
    * Mounted **once** per quote request, below the card that holds its tabs, so
@@ -463,6 +559,28 @@ export const AdminZoneNameSchema = z.enum([
    * contributor and gains no edge.
    */
   'quote_request.detail.sidebar',
+  /**
+   * The tabs other modules add to the quote request detail's tab strip — a
+   * **record-tab zone** ({@link RECORD_TAB_ZONE_NAMES};
+   * `specs/197-universal-record-tabs/contracts/record-tab-hosts.md` RT7 – RT14).
+   *
+   * Each contribution is a whole tab — a button with a label and an optional
+   * count, plus one panel — declared with `recordTabComponent` and carrying
+   * {@link RecordTabDeclarationSchema} data in `tab`. `quote_requests` draws
+   * the strip, splices the contributed run between its own `modify` and
+   * `history` tabs (after `overview` on a closed request, which has no
+   * Modify), and owns `?tab=`; the contributions order themselves by weight,
+   * then module id. The screen's own tabs are reserved by the zone's
+   * {@link RECORD_TAB_HOSTS} declaration.
+   *
+   * Mounted **once** per quote request. Props:
+   * {@link QuoteRequestDetailZoneProps}, the request's id and nothing else
+   * (Z3). A panel here is layer 1: it saves its own data through its own
+   * module's route and Command, immediately; the Modify draft and its guard
+   * do not count it, and the draft survives a switch to it.
+   * `quote_requests` names no contributor and gains no edge.
+   */
+  'quote_request.detail.tabs',
   /**
    * The stack of panels an Opportunity's detail screen ends with.
    *
@@ -711,6 +829,25 @@ export const AdminZoneNameSchema = z.enum([
    */
   'task.detail.after',
   /**
+   * The tabs other modules add to the Task detail's tab strip — a
+   * **record-tab zone** ({@link RECORD_TAB_ZONE_NAMES};
+   * `specs/197-universal-record-tabs/contracts/record-tab-hosts.md` RT7 – RT14).
+   *
+   * Each contribution is a whole tab — a button with a label and an optional
+   * count, plus one panel — declared with `recordTabComponent` and carrying
+   * {@link RecordTabDeclarationSchema} data in `tab`. `tasks` draws the strip,
+   * splices the contributed run between `attachments` and its last tab,
+   * `history` (the audit trail), and owns `?tab=`; the contributions order
+   * themselves by weight, then module id. The screen's own tabs are reserved
+   * by the zone's {@link RECORD_TAB_HOSTS} declaration.
+   *
+   * Mounted **once** per Task. Props: {@link TaskDetailZoneProps}, the Task's
+   * id and nothing else (Z3). A panel here is layer 1: it saves its own data
+   * through its own module's route and Command, immediately, as the screen's
+   * own inline edits do. `tasks` names no contributor and gains no edge.
+   */
+  'task.detail.tabs',
+  /**
    * The stack of panels a Project's detail screen ends with (issue #1905).
    *
    * Mounted **once** per Project, after the card that holds its tabs, on
@@ -721,12 +858,15 @@ export const AdminZoneNameSchema = z.enum([
    * id and nothing else (Z3).
    *
    * Content about the record that needs the page's width; a short fact list
-   * belongs in `project.detail.sidebar`. No contributor yet; `projects` names
-   * none and gains no edge.
+   * belongs in `project.detail.sidebar`, and a whole view of its own — a
+   * button in the tab strip and one panel — is a tab of `project.detail.tabs`.
+   * No contributor yet; `projects` names none and gains no edge.
    *
-   * There is **no** `project.detail.tabs`: the Project's tab strip adopts no
-   * contributed tab (`specs/183-record-tab-contributions/research.md`), and a
-   * record-tab zone for it is an open owner question, not this member.
+   * The owner question this comment used to record — whether the Project's
+   * tab strip takes contributed tabs at all
+   * (`specs/183-record-tab-contributions/research.md` said it did not) — is
+   * answered by `specs/197-universal-record-tabs/` (FR-022, WP-8): it does,
+   * through `project.detail.tabs`, not through this member.
    */
   'project.detail.after',
   /**
@@ -743,6 +883,26 @@ export const AdminZoneNameSchema = z.enum([
    * No contributor yet; `projects` names none and gains no edge.
    */
   'project.detail.sidebar',
+  /**
+   * The tabs other modules add to the Project detail's tab strip — a
+   * **record-tab zone** ({@link RECORD_TAB_ZONE_NAMES};
+   * `specs/197-universal-record-tabs/contracts/record-tab-hosts.md` RT7 – RT14).
+   *
+   * Each contribution is a whole tab — a button with a label and an optional
+   * count, plus one panel — declared with `recordTabComponent` and carrying
+   * {@link RecordTabDeclarationSchema} data in `tab`. `projects` draws the
+   * strip, splices the contributed run before its last tab, `history` (the
+   * audit trail), and owns `?tab=`; the contributions order themselves by
+   * weight, then module id. The screen's own tabs are reserved by the zone's
+   * {@link RECORD_TAB_HOSTS} declaration.
+   *
+   * Mounted **once** per Project. Props: {@link ProjectDetailZoneProps}, the
+   * Project's id and nothing else (Z3). A panel here is layer 1: it saves its
+   * own data through its own module's route and Command, immediately, as the
+   * screen's own inline edits do. `projects` names no contributor and gains no
+   * edge.
+   */
+  'project.detail.tabs',
   /**
    * The **body** of the signed-in admin's Profile *Security* tab
    * (`/profile/security`) — issue #1519 (UX audit SHELL-11, DEC-02): personal
@@ -795,10 +955,23 @@ export type AdminZoneName = z.infer<typeof AdminZoneNameSchema>;
  * Closed and exported, so the contribution schema (tab data required here and
  * forbidden elsewhere) and the kit's helper types (`zoneComponent` refuses
  * these, `recordTabComponent` takes nothing else) tell the two kinds apart
- * from one list rather than from a second registry. One member per host,
- * named `<host>.detail.tabs` (Z13, Z14).
+ * from one list rather than from a second registry. One member per host
+ * screen, named `<host>.<screen>.tabs` from the host's own word for the
+ * screen: `.detail.tabs` for a detail screen, `product.editor.tabs` for the
+ * product editor (`specs/197-universal-record-tabs/contracts/record-tab-hosts.md`
+ * RT8, replacing 183's RT1 naming; Z13, Z14). Every member has a
+ * {@link RECORD_TAB_HOSTS} declaration, added in the same merge request.
  */
-export const RECORD_TAB_ZONE_NAMES = ['opportunity.detail.tabs'] as const satisfies readonly AdminZoneName[];
+export const RECORD_TAB_ZONE_NAMES = [
+  'opportunity.detail.tabs',
+  'product.editor.tabs',
+  'organization.detail.tabs',
+  'customer.detail.tabs',
+  'order.detail.tabs',
+  'quote_request.detail.tabs',
+  'project.detail.tabs',
+  'task.detail.tabs',
+] as const satisfies readonly AdminZoneName[];
 
 /** A zone whose contributions are whole tabs of the host's record tab strip. */
 export type RecordTabZoneName = (typeof RECORD_TAB_ZONE_NAMES)[number];
@@ -807,6 +980,146 @@ export type RecordTabZoneName = (typeof RECORD_TAB_ZONE_NAMES)[number];
 export function isRecordTabZoneName(zone: string): zone is RecordTabZoneName {
   return (RECORD_TAB_ZONE_NAMES as readonly string[]).includes(zone);
 }
+
+/**
+ * What a host publishes about its record tab strip
+ * (`specs/197-universal-record-tabs/contracts/record-tab-hosts.md` RT7,
+ * data-model §1, FR-002). It is data, so the kit reads the reserved ids from
+ * it without the host passing them, and `check:admin-zones` can see a
+ * contribution that collides with a host tab before anything runs.
+ */
+export interface RecordTabHostDeclaration {
+  /** The module that renders the strip — informational, and for the checks. */
+  readonly hostModule: string;
+  /**
+   * The host's own tab ids and every retired alias it still redirects. Never a
+   * contributed id: a contribution claiming one is not drawn. Each is a plain
+   * tab id (`^[a-z][a-z0-9-]{0,31}$`). A host that adds a tab of its own, or
+   * retires one into an alias, adds the id here in the same merge request
+   * (FR-024).
+   */
+  readonly reservedIds: readonly string[];
+  /** Where an unknown or hidden `?tab=` lands. A member of `reservedIds`. */
+  readonly defaultTab: string;
+  /**
+   * Layer 2a (`specs/197-universal-record-tabs/contracts/record-tab-participation.md`
+   * P1, FR-030): `true` when the host runs one Save and its zone props carry
+   * `saveSession: EditorSaveSessionHandle`, so a contributed panel may join
+   * that Save through `useSaveParticipant`. Absent or `false` on a host with no
+   * session; a contributed panel there writes immediately (RT13). A type test
+   * holds this flag equal to the props carrying the handle.
+   */
+  readonly saveSession?: boolean;
+  /**
+   * Layer 2b (`specs/197-universal-record-tabs/contracts/record-tab-participation.md`
+   * P1, P4, FR-050): the declared forms whose slot fields a contributor may
+   * anchor to its own tab here, `{ tab, position }`. A host lists a form only
+   * when it renders `renderPanel(id)` inside that form's `DeclaredFormProvider`,
+   * so the kit's `ContributedTabFields` finds it, and the slot values ride in
+   * the host's one request. Absent: no slot field may anchor to a tab here.
+   */
+  readonly slotForms?: readonly string[];
+  /**
+   * Layer 2b (`specs/197-universal-record-tabs/contracts/record-tab-participation.md`
+   * P1, P3, FR-040): the editor scope levels the host edits at, `global`
+   * included. Absent, the host is not scoped and a contribution to its zone
+   * declares no `scopes`. Present, a contribution may declare `tab.scopes`, a
+   * subset of these that includes `global`, and the host shows its global-only
+   * notice instead of the panel at a level outside it.
+   */
+  readonly scopeLevels?: readonly ScopeRef['level'][];
+}
+
+/**
+ * One {@link RecordTabHostDeclaration} per member of
+ * {@link RECORD_TAB_ZONE_NAMES}: a member without a declaration, or a
+ * declaration without a member, does not type-check.
+ *
+ * Each host also holds a unit test asserting that its own tab constants equal
+ * its declaration's `reservedIds` and `defaultTab`.
+ */
+export const RECORD_TAB_HOSTS = {
+  // `customers`' `CUSTOMER_TAB_IDS` and `DEFAULT_TAB_ID`
+  // (`packages/modules/customers/src/admin/lib/customer-detail-tabs.ts`).
+  'customer.detail.tabs': {
+    hostModule: 'customers',
+    reservedIds: ['profile', 'activity'],
+    defaultTab: 'profile',
+    saveSession: true,
+    slotForms: ['customer_account.edit'],
+  },
+  'opportunity.detail.tabs': {
+    hostModule: 'crm',
+    reservedIds: ['overview', 'links', 'events', 'notes', 'messages', 'attachments', 'history'],
+    defaultTab: 'overview',
+  },
+  // `catalog`'s `TAB_IDS`, then the retired aliases of its `REMOVED_TABS`
+  // (issue #1510: `attachments` lands on Media, `scopes` opens the Scope map).
+  'product.editor.tabs': {
+    hostModule: 'catalog',
+    reservedIds: [
+      'details',
+      'attributes',
+      'pricing',
+      'variants',
+      'composite',
+      'media',
+      'inventory',
+      'links',
+      'channels',
+      'seo',
+      'attachments',
+      'scopes',
+    ],
+    defaultTab: 'details',
+    saveSession: true,
+    // The editor's scope switcher: Global, a channel, a channel and a language (feature 174).
+    scopeLevels: ['global', 'channel', 'channel_language'],
+    slotForms: ['product.edit'],
+  },
+  // `organizations`' `ORGANIZATION_TAB_IDS`; Overview is the bare address.
+  'organization.detail.tabs': {
+    hostModule: 'organizations',
+    reservedIds: ['overview', 'members', 'commerce', 'tax', 'sales'],
+    defaultTab: 'overview',
+    saveSession: true,
+    slotForms: ['organization.edit'],
+  },
+  // `orders`' `ORDER_TAB_IDS`; Overview is the bare address.
+  'order.detail.tabs': {
+    hostModule: 'orders',
+    reservedIds: ['overview', 'payment', 'delivery', 'comments'],
+    defaultTab: 'overview',
+  },
+  // `quote_requests`' `RFQ_TAB_IDS`; the screen redirects no retired alias.
+  'quote_request.detail.tabs': {
+    hostModule: 'quote_requests',
+    reservedIds: ['overview', 'modify', 'history'],
+    defaultTab: 'overview',
+  },
+  // `projects`' `PROJECT_TABS` ids, in their order; the screen redirects no retired alias.
+  'project.detail.tabs': {
+    hostModule: 'projects',
+    reservedIds: [
+      'overview',
+      'stages',
+      'tasks',
+      'links',
+      'stage-history',
+      'notes',
+      'messages',
+      'attachments',
+      'history',
+    ],
+    defaultTab: 'overview',
+  },
+  // `tasks`' `TASK_TABS`, in their order; the screen redirects no retired alias.
+  'task.detail.tabs': {
+    hostModule: 'tasks',
+    reservedIds: ['comments', 'attachments', 'history'],
+    defaultTab: 'comments',
+  },
+} as const satisfies Record<RecordTabZoneName, RecordTabHostDeclaration>;
 
 // ---------------------------------------------------------------------------
 // Zone props
@@ -836,6 +1149,37 @@ export interface EditorSaveSessionHandle {
 export interface ProductEditorZoneProps {
   readonly productId: string;
   /** Feature 180 — the product editor's one Save (FR-002). */
+  readonly saveSession: EditorSaveSessionHandle;
+}
+
+/**
+ * The product editor's record-tab zone, `product.editor.tabs`
+ * (`specs/197-universal-record-tabs/` data-model §3, FR-007).
+ *
+ * The product's id, and what a contributed tab may narrow on or needs to
+ * render: the product's type, as a string so `match` can compare it, the
+ * scope the editor is at, and the editor's save session. A panel reads
+ * everything else through routes of its own module; the host hands over none
+ * of its data.
+ */
+export interface ProductEditorTabZoneProps {
+  readonly productId: string;
+  /**
+   * `simple`, `configurable`, `grouped`, `bundle`, … — the product's type, for
+   * `match: { productType: … }`. Empty until the editor has read the product,
+   * so a contribution narrowed to a type is drawn only once it is known.
+   */
+  readonly productType: string;
+  /**
+   * The editor scope (Global, a channel, or a channel and a language). A tab
+   * that is the same at every scope may ignore it; one that is not decides
+   * what it shows here.
+   */
+  readonly scope: ScopeRef;
+  /**
+   * The editor's one Save (spec 197 layer 2a, FR-030): a panel that passes it to
+   * `useSaveParticipant` takes part in it; the session belongs to the editor scope.
+   */
   readonly saveSession: EditorSaveSessionHandle;
 }
 
@@ -984,6 +1328,10 @@ export interface SalesChannelEditorZoneProps {
  * initial state from a route of its own rather than taking the boolean the
  * host used to pass (§10.5). A prop only one contributor wants is a prop the
  * other three would have to be given a reason for (Z3).
+ *
+ * Also the props of `organization.detail.tabs`, the tabs other modules add to
+ * that screen's strip (`specs/197-universal-record-tabs/` data-model §3, layer
+ * 2a): a contributed panel may join the same one Save.
  */
 /** A role-screen zone: the role it is about (`admin_users.roles.*`, spec 193 R-14). */
 export interface AdminRoleZoneProps {
@@ -1014,6 +1362,10 @@ export interface OrganizationDetailSalesZoneProps {
  * aliased to {@link OrganizationDetailZoneProps} and not merged with it: the
  * prop is named for the entity the mount carries, and the two members are two
  * places (Z13).
+ *
+ * Also the props of `customer.detail.tabs`, the tabs other modules add to that
+ * screen's strip (`specs/197-universal-record-tabs/` data-model §3, layer 2a):
+ * a contributed panel may join the same one Save.
  */
 export interface CustomerDetailZoneProps {
   readonly customerId: string;
@@ -1027,13 +1379,19 @@ export interface CustomerDetailZoneProps {
  * The order's own id and nothing else, which is what the one contribution
  * reads: the panel fetches the order's payments and its invoices from two
  * routes that take an order id, and it owns both requests.
+ *
+ * Also the props of `order.detail.tabs`, the tabs other modules add to that
+ * screen's strip (`specs/197-universal-record-tabs/` data-model §3): the screen
+ * has no Save, so a contributed panel carries no save session.
  */
 export interface OrderDetailZoneProps {
   readonly orderId: string;
 }
 
 /**
- * A zone mounted once per quote request, at the end of its detail screen.
+ * A zone mounted once per quote request on its detail screen: at its end
+ * (`quote_request.detail.after`), in its sidebar card, or as a tab of its
+ * strip (`quote_request.detail.tabs`).
  *
  * The request's own id and nothing else: a contribution reads what it shows
  * through routes of its own, and the host hands over none of its data.
@@ -1053,7 +1411,9 @@ export interface OpportunityDetailZoneProps {
 }
 
 /**
- * A zone mounted once per Task, last in its detail screen's sidebar.
+ * A zone mounted once per Task, last in its detail screen's sidebar
+ * (`task.detail.after`), or as a tab of its strip (`task.detail.tabs`,
+ * `specs/197-universal-record-tabs/` WP-9).
  *
  * The Task's own id and nothing else: a contribution reads what it shows
  * through routes of its own, and the host hands over none of its data.
@@ -1064,7 +1424,8 @@ export interface TaskDetailZoneProps {
 
 /**
  * A zone mounted once per Project — after its tabs, or in its sidebar (issue
- * #1905).
+ * #1905), or as a tab of its strip (`project.detail.tabs`,
+ * `specs/197-universal-record-tabs/` WP-8).
  *
  * The Project's own id and nothing else: a contribution reads what it shows
  * through routes or ports of its own, and the host hands over none of its
@@ -1232,17 +1593,22 @@ export interface AdminZonePropsMap extends Record<AdminZoneName, object> {
   'product.editor.pricing.after': ProductEditorZoneProps;
   'product.editor.channels': ProductEditorZoneProps;
   'product.editor.seo': ProductEditorSeoZoneProps;
+  'product.editor.tabs': ProductEditorTabZoneProps;
   'sales_channel.editor.after': SalesChannelEditorZoneProps;
   'organization.detail.after': OrganizationDetailZoneProps;
   'admin_users.roles.list.columns': AdminRoleZoneProps;
   'admin_users.roles.editor.aside': AdminRoleZoneProps;
   'organization.detail.sales': OrganizationDetailSalesZoneProps;
+  'organization.detail.tabs': OrganizationDetailZoneProps;
   'customer.detail.after': CustomerDetailZoneProps;
+  'customer.detail.tabs': CustomerDetailZoneProps;
   'order.detail.payment': OrderDetailZoneProps;
   'order.detail.after': OrderDetailZoneProps;
   'order.detail.sidebar': OrderDetailZoneProps;
+  'order.detail.tabs': OrderDetailZoneProps;
   'quote_request.detail.after': QuoteRequestDetailZoneProps;
   'quote_request.detail.sidebar': QuoteRequestDetailZoneProps;
+  'quote_request.detail.tabs': QuoteRequestDetailZoneProps;
   'opportunity.detail.after': OpportunityDetailZoneProps;
   'opportunity.detail.sidebar': OpportunityDetailZoneProps;
   'opportunity.detail.tabs': OpportunityDetailZoneProps;
@@ -1254,8 +1620,10 @@ export interface AdminZonePropsMap extends Record<AdminZoneName, object> {
   'product.content.editor': ProductContentEditorZoneProps;
   'settings.setting.after': SettingsSettingAfterZoneProps;
   'task.detail.after': TaskDetailZoneProps;
+  'task.detail.tabs': TaskDetailZoneProps;
   'project.detail.after': ProjectDetailZoneProps;
   'project.detail.sidebar': ProjectDetailZoneProps;
+  'project.detail.tabs': ProjectDetailZoneProps;
   'profile.security': ProfileSecurityZoneProps;
 }
 
@@ -1315,10 +1683,30 @@ export const AdminNavDeclarationSchema = z.object({
 });
 
 /**
- * A tab id: lowercase, URL-safe, short — it is part of the host's `?tab=`, so
- * renaming one breaks every link somebody saved.
+ * A contributed tab id: lowercase, URL-safe, short — it is part of the host's
+ * `?tab=`, so renaming one breaks every link somebody saved.
+ *
+ * Two shapes are accepted (`specs/197-universal-record-tabs/contracts/record-tab-hosts.md`
+ * RT7a, OQ-6 = C): the recommended `<moduleId>.<localId>`, where `<moduleId>`
+ * is the contributing module's registry key and `<localId>` a plain id
+ * (`quote_requests.notes`), and 183's plain id (`tasks`), which stays valid.
+ * Every character is RFC 3986 unreserved, so `URLSearchParams` writes the id
+ * unencoded; `:` was rejected because it does not. The schema checks the
+ * shape only — whose prefix it is, `check:admin-zones` judges.
  */
-const recordTabIdRe = /^[a-z][a-z0-9-]{0,31}$/;
+const recordTabIdRe = /^(_?[a-z][a-z0-9_]*\.)?[a-z][a-z0-9-]{0,31}$/;
+
+/** A dotted id's module part is unbounded by the pattern; the whole id is not. */
+const RECORD_TAB_ID_MAX = 96;
+
+/** The editor scope levels a tab may declare — `ScopeRef['level']`, as data. */
+const recordTabScopeLevelSchema = z.enum(['global', 'channel', 'channel_language']);
+// `tsc` keeps the enum and `ScopeRef['level']` equal in both directions.
+type RecordTabScopeLevel = z.infer<typeof recordTabScopeLevelSchema>;
+const scopeLevelsAgree: [RecordTabScopeLevel, ScopeRef['level']] extends [ScopeRef['level'], RecordTabScopeLevel]
+  ? true
+  : never = true;
+void scopeLevelsAgree;
 
 /**
  * The tab a contribution to a record-tab zone adds to the host's strip
@@ -1331,7 +1719,13 @@ const recordTabIdRe = /^[a-z][a-z0-9-]{0,31}$/;
  * kit names a counted tab "<label>, items: <n>".
  */
 export const RecordTabDeclarationSchema = z.object({
-  id: z.string().regex(recordTabIdRe, 'Tab id must be a lowercase URL token of at most 32 characters'),
+  id: z
+    .string()
+    .max(RECORD_TAB_ID_MAX)
+    .regex(
+      recordTabIdRe,
+      'Tab id must be a lowercase URL token of at most 32 characters, optionally prefixed with the module id and a dot',
+    ),
   labelKey: z
     .string()
     .min(1)
@@ -1342,6 +1736,20 @@ export const RecordTabDeclarationSchema = z.object({
     .min(1)
     .max(255)
     .regex(translationKeyRe, 'Translation key must be dot-separated camelCase namespaces')
+    .optional(),
+  /**
+   * Layer 2b (`specs/197-universal-record-tabs/contracts/record-tab-participation.md`
+   * P3, FR-040, FR-041): the editor scope levels the tab's panel supports.
+   * Allowed only on a zone whose host declares `scopeLevels`, as a subset of
+   * them, and always with `global`, because the host's notice outside them
+   * offers *Edit at Global*. Absent, the tab renders at every scope, receives
+   * the scope in its props and decides what it shows there.
+   */
+  scopes: z
+    .array(recordTabScopeLevelSchema)
+    .readonly()
+    .refine((levels) => levels.includes('global'), "A tab's scopes must include 'global'")
+    .refine((levels) => new Set(levels).size === levels.length, "A tab's scopes must not repeat a level")
     .optional(),
 });
 
@@ -1401,6 +1809,28 @@ export const AdminZoneContributionSchema = z.object({
       path: ['tab'],
       message: `'${contribution.zone}' is not a record-tab zone; a tab declared there renders nowhere`,
     });
+  }
+  // Layer 2b (FR-041): `scopes` is the host's to allow, level by level.
+  const scopes = contribution.tab?.scopes;
+  if (isRecordTabZoneName(contribution.zone) && scopes !== undefined) {
+    const host: RecordTabHostDeclaration = RECORD_TAB_HOSTS[contribution.zone];
+    const levels: readonly string[] | undefined = host.scopeLevels;
+    if (levels === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['tab', 'scopes'],
+        message: `The host of '${contribution.zone}' declares no scope levels; a tab there declares no scopes`,
+      });
+    } else {
+      const undeclared = scopes.filter((level) => !levels.includes(level));
+      if (undeclared.length > 0) {
+        context.addIssue({
+          code: 'custom',
+          path: ['tab', 'scopes'],
+          message: `The host of '${contribution.zone}' does not edit at ${undeclared.map((level) => `'${level}'`).join(', ')}`,
+        });
+      }
+    }
   }
 });
 

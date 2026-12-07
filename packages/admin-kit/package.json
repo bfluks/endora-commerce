@@ -1,6 +1,6 @@
 {
   "name": "@endora-commerce/admin-kit",
-  "version": "0.113.0",
+  "version": "0.114.0",
   "type": "module",
   "sideEffects": [
     "*.css"
@@ -58,7 +58,7 @@
     "!dist/**/*.map"
   ],
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=22.22.2"
   },
   "scripts": {
     "build": "node ../../scripts/clean-package-dist.mjs --src src --out dist && tsc -p tsconfig.build.json",
@@ -105,6 +105,6 @@
     "react-router-dom": "^7.18.7",
     "tailwind-merge": "^3.7.1",
     "typescript": "^5.9.3",
-    "vite": "^8.3.8"
+    "vite": "^8.4.0"
   }
 }

@@ -58,6 +58,10 @@ import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { RequireAdminAnyFactory, RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { SalesChannelMembershipPort, SalesChannelResolutionPort } from '@endora-commerce/platform/kernel';
 import { ModuleDisabledError } from '@endora-commerce/platform/kernel';
+import { withSystemScope } from '@endora-commerce/platform/tenancy';
+import type { AddressReadPort, LinkedPayer } from '@endora-commerce/contracts';
+import { PartyCandidatesService } from './services/party-candidates-service.js';
+import { PartiesFillService } from './services/parties-fill-service.js';
 
 /**
  * Conditions the storefront flag handler has already reported (D-43). Per
@@ -140,6 +144,19 @@ export interface QuoteRequestsModuleOptions {
   organizations: OrganizationDetailsPort;
   adminUsers: AdminUserReadPort;
   orders: OrderReadPort;
+  /**
+   * `specs/199-quote-request-parties/` (FR-006) — the payer's billing address on the quote.
+   */
+  addresses: Pick<AddressReadPort, 'findByIds' | 'findDefault'>;
+  /**
+   * `specs/199-quote-request-parties/` research R-02 — the branch's usable payer links,
+   * `relatedPayerLinkReadPort` asked only while `related_payers` is present; `[]` otherwise
+   * (FR-014). Absent = no linked payers.
+   */
+  linkedPayers?: (
+    buyerOrganizationId: string,
+    opts: { salesChannelId: string | null; at: Date },
+  ) => Promise<readonly LinkedPayer[]>;
   /**
    * How the completion reactor looks again for an order whose commit was still
    * in flight when `order.created.v1` reached it
@@ -242,6 +259,12 @@ export interface QuoteRequestsModuleOptions {
     storefrontUrl: (salesChannelId: string) => Promise<string | null>;
     isPresent: (moduleId: string) => boolean;
   };
+  /**
+   * `specs/199-quote-request-parties/` checkpoint A, decision D1 — a channel's own
+   * `sales_channels.storefront_url`, without the `STOREFRONT_BASE_URL` rung (`null` = not set): the
+   * only address a cross-channel conversion may send a buyer to.
+   */
+  channelStorefrontUrl: (salesChannelId: string) => Promise<string | null>;
 }
 
 export interface QuoteRequestsModuleHandle {
@@ -253,6 +276,10 @@ export interface QuoteRequestsModuleHandle {
   rfqService: RfqService;
   adminService: RfqAdminService;
   salesRepAssignment: SalesRepAssignmentPort;
+  /** `specs/199-quote-request-parties/` T035 — the quote PDF reads the parties here. */
+  partyCandidates: PartyCandidatesService;
+  /** `specs/199-quote-request-parties/` T041 — the `parties-fill` operator command's pass. */
+  partiesFill: PartiesFillService;
 }
 
 /**
@@ -275,9 +302,23 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
   // One rule, two callers (research R-3): who sees every quote request of an
   // Organization is who is told about each of them.
   const orgWideViewers = (organizationId: string) => orgWideViewerRoleIds(options.organizationRoles(), organizationId);
+  // `specs/199-quote-request-parties/` T020, T022 — the parties a quote may have, read by
+  // every create path, the share, the first response and the party-candidates route,
+  // and (T030) the notification recipients' head-office contact.
+  const partyCandidates = new PartyCandidatesService({
+    organizations: options.organizations,
+    linkedPayers: options.linkedPayers ?? (async () => []),
+    addresses: options.addresses,
+    customerAccounts: options.customerAccounts,
+    systemScope: withSystemScope,
+    now: () => new Date(),
+  });
+
+  const rootOf = (organizationId: string) => partyCandidates.rootOf(organizationId);
   const notificationService = new RfqNotificationService(
     createRecipientResolver({
       orgWideViewerRoleIds: orgWideViewers,
+      rootOf,
       customerAccounts: options.customerAccounts,
       salesRepAssignment: options.salesRepAssignment,
       adminUsers: options.adminUsers,
@@ -333,6 +374,23 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     // Issue #1906 — the buyer's create is a Command, hookable.
     commandBus: options.commandBus,
     assigneeEligibility,
+    partyCandidates,
+    // `specs/199-quote-request-parties/` T037 — the quote channel's storefront.
+    // D1 — the channel's own address only, and `http:` only outside production.
+    conversionChannels: {
+      getById: (id) => options.delivery.salesChannels.getById(id),
+      storefrontUrl: options.channelStorefrontUrl,
+      allowHttp: process.env['NODE_ENV'] !== 'production',
+    },
+  });
+
+  const partiesFill = new PartiesFillService({
+    emFactory: options.emFactory,
+    commandBus: options.commandBus,
+    systemScope: withSystemScope,
+    eventService,
+    revisionService,
+    partyCandidates,
   });
 
   const adminService = new RfqAdminService({
@@ -360,6 +418,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     productVisibility: options.productVisibility,
     // Never absent: a failed marker read after a committed write is swallowed, so it must be said.
     log: options.log ?? consoleLogger,
+    partyCandidates,
   });
 
   const expiryWorker = new RfqExpiryWorker({
@@ -382,6 +441,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
       customerAccounts: options.customerAccounts,
       orgWideViewerRoleIds: orgWideViewers,
       organizations: options.organizations,
+      rootOf,
       bell: options.delivery.bell,
       centre: options.delivery.centre,
       push: options.delivery.push,
@@ -498,6 +558,8 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
       rfqService,
       adminService,
       salesRepAssignment,
+      partyCandidates,
+      partiesFill,
     }),
   };
 }

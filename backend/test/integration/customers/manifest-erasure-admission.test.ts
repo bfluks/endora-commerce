@@ -209,10 +209,20 @@ describe('manifest-declared erasures under a catch-all admit (#2189, D-296.13)',
       [channelId, JSON.stringify({ name: 'Guest Erasure Subject' })],
     );
     cases.push(row!.id);
-    const guest = h.container.resolve('returnsGuestDataErasure') as { sweep(now: Date): Promise<number> };
+    // The composed sweep on its own deps — its grant, retention and entity
+    // manager — with a bus that runs this test's case alone: the walk still
+    // reads every due case in the database, and another file's case is passed
+    // over as not there, so it neither counts nor fails this file (#2256).
+    type Sweep = { sweep(now: Date): Promise<number> };
+    const composed = h.container.resolve('returnsGuestDataErasure') as Sweep & { readonly deps: Record<string, unknown> };
+    const bus = composed.deps.commandBus as Pick<CommandBus, 'run'>;
+    const Service = composed.constructor as new (deps: Record<string, unknown>) => Sweep;
+    const guest = new Service({
+      ...composed.deps,
+      commandBus: { run: (command: { objectId?: unknown }) => (command.objectId === row!.id ? bus.run(command as never) : Promise.resolve(null)) },
+    });
 
-    // The sweep reads the whole database's due cases; another file's case failing is not this file's failure.
-    await refusingAll(() => guest.sweep(new Date())).catch(() => undefined);
+    await expect(refusingAll(() => guest.sweep(new Date()))).resolves.toBe(1);
 
     const [erased] = await sql<Array<{ at: Date | null }>>(`select "personal_data_erased_at" as "at" from "return_cases" where "id" = ?`, [row!.id]);
     expect(erased!.at).not.toBeNull();
@@ -236,6 +246,44 @@ describe('manifest-declared erasures under a catch-all admit (#2189, D-296.13)',
     const [erased] = await sql<Array<{ note: string | null }>>(`select "note" from "organization_join_requests" where "id" = ?`, [row!.id]);
     expect(erased!.note).toBeNull();
     expect(await auditCount('organization.join_request.erase_texts', row!.id)).toBe(1);
+  }, 60_000);
+
+  it("organization.join_request.erase_texts: the daily reconciliation catches up on a run the subscriber never made, past a '*' admit (#2242)", async () => {
+    const anonymised = await anonymisedAccount('join-request-reconcile');
+    const live = await anonymisedAccount('join-request-live');
+    const request = async (accountId: string): Promise<string> => {
+      const [row] = await sql<Array<{ id: string }>>(
+        `insert into "organization_join_requests" ("id", "organization_id", "customer_account_id", "state", "origin", "routing", "requested_tax_id",
+           "language", "note", "expires_at", "created_at", "updated_at", "decided_at", "decided_by_kind")
+         values (gen_random_uuid(), ?, ?, 'withdrawn', 'port', 'organization_administrators', 'PL0000000000', 'en', 'Erasure subject note', now(), now(), now(), now(), 'system')
+         returning "id"`,
+        [organizationId, accountId],
+      );
+      joinRequests.push(row!.id);
+      return row!.id;
+    };
+    const missed = await request(anonymised);
+    const kept = await request(live);
+    // The composed service on its own deps, with an account port that reports
+    // only `anonymised` as anonymised: the walk covers the whole table, and
+    // erases this test's request alone (`live` stands for a live account).
+    const composed = h.container.resolve('organizationJoinRequestPort') as { readonly deps: Record<string, unknown>; constructor: unknown };
+    const Service = composed.constructor as new (deps: Record<string, unknown>) => { reconcileErasuresInScope(): Promise<number> };
+    const scoped = new Service({
+      ...composed.deps,
+      accounts: () => ({
+        findByIds: async (ids: readonly string[]) => ids.map((id) => ({ id, anonymizedAt: id === anonymised ? new Date() : null })),
+      }),
+    });
+
+    await expect(refusingAll(() => scoped.reconcileErasuresInScope())).resolves.toBe(1);
+
+    const notes = await sql<Array<{ id: string; note: string | null }>>(
+      `select "id", "note" from "organization_join_requests" where "id" = any(?::uuid[])`,
+      [`{${missed},${kept}}`],
+    );
+    expect(Object.fromEntries(notes.map((row) => [row.id, row.note]))).toEqual({ [missed]: null, [kept]: 'Erasure subject note' });
+    expect(await auditCount('organization.join_request.erase_texts', missed)).toBe(1);
   }, 60_000);
 
   describe.each(SUBJECTS.map((subject) => [subject.action, subject] as const))('%s', (_action, subject) => {

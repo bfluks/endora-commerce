@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -58,7 +58,7 @@ import {
   type LineGroup,
 } from '@endora-commerce/contracts';
 import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
-import { AdminZone, useAdminZone } from '@endora-commerce/admin-kit/zones';
+import { AdminZone, useAdminZone, useRecordTabZone } from '@endora-commerce/admin-kit/zones';
 import {
   deadlineForDays,
   isValidityDaysInvalid,
@@ -88,6 +88,7 @@ import {
   type ReferenceView,
 } from '../reference-view.js';
 import { RfqHistory } from './RfqHistory.js';
+import { PartiesCard } from '../components/PartiesCard.js';
 import { rfqPageNotice, shareRefusalFromArrival, type ShownShareRefusal } from './rfq-page-notice.js';
 import {
   SectionSummary,
@@ -98,6 +99,7 @@ import {
 } from '../line-groups.js';
 import { quoteTotals } from '../quote-totals.js';
 import { rfqStatusLabels } from '../lib/labels.js';
+import { activeRfqTab } from '../lib/rfq-detail-tabs.js';
 import { QuoteRequestPdfDialog, type QuoteRequestPdfMode } from '../components/QuoteRequestPdfDialog.js';
 import { shareConfirmMessage, shareCustomerName } from '../share-confirm.js';
 import { translatePlural } from '../plural.js';
@@ -109,6 +111,11 @@ import { translatePlural } from '../plural.js';
  * actions, organization, customer, line items), Modify (negotiation), and
  * History — omitting the Order-only payment/delivery/comments tabs that do not
  * apply to a Quote Request.
+ *
+ * The open tab is the address's `?tab=<id>`, and other modules add whole tabs
+ * between Modify and History through the `quote_request.detail.tabs`
+ * record-tab zone (`specs/197-universal-record-tabs/`, WP-7): the screen's own
+ * tabs are `../lib/rfq-detail-tabs.ts`, and the screen names no contributor.
  */
 
 type RfqStatus =
@@ -118,8 +125,6 @@ type RfqStatus =
   | 'Approved'
   | 'Completed'
   | 'Expired';
-
-type RfqTab = 'overview' | 'modify' | 'history';
 
 /** The note that says why Approve, Convert and the PDF wait for the Modify draft (issue #1469). */
 const DRAFT_NOTE_ID = 'rfq-modify-unsaved-note';
@@ -264,6 +269,10 @@ interface AdminRfqDetail {
   shareValidityDays?: QuoteRequest['shareValidityDays'];
   /** Flat VAT rate (fraction) applied to this quote's net prices. */
   taxRate?: number;
+  /** `specs/199-quote-request-parties/` (FR-020) — the document currency; absent on older replies. */
+  currency?: QuoteRequest['currency'];
+  /** `specs/199-quote-request-parties/` — payer, branch and contact; absent on older replies. */
+  parties?: QuoteRequest['parties'];
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -298,7 +307,7 @@ export function RfqDetail(): ReactNode {
   const { confirm, confirmDialog } = useConfirmDialog();
   const format = useRfqNumberFormat();
   const { id } = useParams<{ id: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const returnTo = readReturnTo(searchParams);
   const location = useLocation();
   const navigate = useNavigate();
@@ -333,22 +342,54 @@ export function RfqDetail(): ReactNode {
    * so a second click before the dialog renders asks nothing twice.
    */
   const shareStarted = useRef(false);
-  const [tab, setTabState] = useState<RfqTab>('overview');
   /**
-   * Issue #1469 — the Modify card mounts the first time its tab is opened (not
-   * with the page: it asks for the customer's prices on open) and then stays
-   * mounted, hidden, so its draft survives a switch to another tab.
+   * `specs/197-universal-record-tabs/` WP-7 (RT12, FR-013) — the tab the
+   * address asks for. Which tab that opens is decided once the request is read
+   * (`activeRfqTab`): Modify only while the request can be modified, a
+   * contributed tab only while it is drawn, anything else Overview, with the
+   * address left as it is.
    */
-  const [modifyOpened, setModifyOpened] = useState(false);
-  const setTab = useCallback((next: RfqTab): void => {
-    setTabState(next);
-    if (next === 'modify') setModifyOpened(true);
-  }, []);
+  const requestedTab = searchParams.get('tab');
+  /**
+   * Issue #1469 — the Modify card mounts the first time its tab is asked for (not
+   * with the page: it asks for the customer's prices on open) and then stays
+   * mounted, hidden, so its draft survives a switch to another tab — one of the
+   * screen's own or a contributed one. Set while rendering, so `?tab=modify`
+   * mounts it on first paint.
+   */
+  const [modifyOpened, setModifyOpened] = useState(requestedTab === 'modify');
+  if (requestedTab === 'modify' && !modifyOpened) setModifyOpened(true);
+  // Selecting a tab replaces the history entry and keeps every other query
+  // parameter (`returnTo`) and the navigation state (RT12).
+  const setTab = useCallback(
+    (next: string): void => {
+      setSearchParams(
+        (prev) => {
+          const sp = new URLSearchParams(prev);
+          sp.set('tab', next);
+          return sp;
+        },
+        { replace: true, state: location.state },
+      );
+    },
+    [setSearchParams, location.state],
+  );
   // Feature 153 — the quote PDF dialog (download or send) and its outcome line.
   const tPdf = useTranslation('quote_requests');
   // Issue #1452 (UX audit DS-20) — the sidebar column is drawn only while something fills
   // it: with every contributor off, or refused, the screen is the single column it was.
   const sidebarShown = useAdminZone('quote_request.detail.sidebar', { quoteRequestId: id ?? '' }).length > 0 && id !== undefined;
+  // `specs/197-universal-record-tabs/` WP-7 (RT10 – RT12): the tabs other modules add, between
+  // Modify and History. The kit has already applied both presence axes and the permission, and
+  // reserves the screen's own ids from the zone's declaration.
+  const tabZoneProps = useMemo(() => ({ quoteRequestId: id ?? '' }), [id]);
+  const contributed = useRecordTabZone('quote_request.detail.tabs', tabZoneProps, {
+    fallback: (
+      <p role="status" className="text-sm text-muted-foreground">
+        {t('common.state.loading')}
+      </p>
+    ),
+  });
   // Feature 159 — the Overview's section headings and summaries.
   const summaryText = useSectionSummaryText();
   const { isPresent } = useModulePresence();
@@ -603,7 +644,9 @@ export function RfqDetail(): ReactNode {
 
   const displayId = rfq.businessId ?? rfq.id.slice(0, 8);
   const isTerminal = TERMINAL.includes(rfq.status);
-  const currency = rfq.items[0]?.lineCurrency ?? 'PLN';
+  // `specs/199-quote-request-parties/` (FR-020) — the quote's own currency; a reply that
+  // predates it falls back to the first line's, as before.
+  const currency = rfq.currency ?? rfq.items[0]?.lineCurrency ?? 'PLN';
   // Quote prices are net; surface VAT + gross so the total matches the order
   // it converts into. `rfq.taxRate` is the flat rate resolved server-side.
   // Exact decimal arithmetic (issue #417): the VAT on the net total, half-up.
@@ -622,6 +665,10 @@ export function RfqDetail(): ReactNode {
   // longer be moved at all, and the banner says so instead of pointing at a
   // tab that is not rendered.
   const validityReDatable = rfq.status === 'Pending' || rfq.status === 'Created from admin';
+  // An own tab the screen draws, or a contributed one drawn now; anything else opens Overview
+  // and the address is left alone (RT12, FR-014).
+  const tab = activeRfqTab(requestedTab, { terminal: isTerminal, contributed: contributed.tabs.map((item) => item.id) });
+  const ownTabBody = tab === 'overview' || tab === 'history';
   // `specs/192-quote-request-draft-share/` — strictly `false`: a reply without the
   // key (one that predates the feature) is a quote the customer already sees.
   const unshared = rfq.sharedWithCustomer === false;
@@ -689,7 +736,14 @@ export function RfqDetail(): ReactNode {
       </Button>
     );
   }
-  if (rfq.status === 'Approved') {
+  // Follow-up to #2291 — a basket belongs to a member of the quote's branch
+  // (`specs/199-quote-request-parties/` FR-009b): for a head-office contact, or
+  // one who left the tree, the backend can only answer 409
+  // `head_office_contact_basket`. As on the storefront, the step is not offered;
+  // the parties card is where the contact is handed over to a branch account.
+  // An older reply without parties keeps the step.
+  const contactTakesBasket = rfq.parties === undefined || rfq.parties.contact.role === 'branch';
+  if (rfq.status === 'Approved' && contactTakesBasket) {
     primaryAction = (
       <Button
         onClick={(): void => void convert()}
@@ -949,6 +1003,15 @@ export function RfqDetail(): ReactNode {
                   },
                 ]
               : []),
+            // The contributed run goes between Modify and History, which stays last (RT11), each
+            // with its own label, count and module, which the kit draws as `data-module` (FR-006b).
+            ...contributed.tabs.map((item) => ({
+              value: item.id,
+              label: item.label,
+              module: item.module,
+              count: item.count ?? 0,
+              ...(item.countLabel === undefined ? {} : { countLabel: item.countLabel }),
+            })),
             { value: 'history', label: t('rfq.detail.tabs.history'), icon: <History /> },
           ]}
           value={tab}
@@ -957,57 +1020,83 @@ export function RfqDetail(): ReactNode {
           aria-label={tPdf('detail.tabs.label')}
           panelProps={resource.busyProps}
         >
-          {tab !== 'modify' ? (
+          {ownTabBody ? (
           <div className="divide-y divide-border [&>*]:py-6 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
             {tab === 'overview' ? (
               <>
-                <div className="grid gap-6 md:grid-cols-2">
-                  <Section title={t('rfq.detail.sections.organization')}>
-                    {rfq.organization ? (
-                      <div className="space-y-1 text-sm">
-                        <p className="font-medium">{rfq.organization.name}</p>
-                        {rfq.organization.legalName &&
-                        rfq.organization.legalName !== rfq.organization.name ? (
-                          <p className="text-muted-foreground">{rfq.organization.legalName}</p>
-                        ) : null}
-                        {rfq.organization.isPersonal ? (
-                          <p className="text-muted-foreground">{t('rfq.detail.org.individualCustomer')}</p>
-                        ) : rfq.organization.taxId ? (
+                {rfq.parties ? (
+                  // `specs/199-quote-request-parties/` T045 — payer, branch and contact (FR-002, FR-005).
+                  <PartiesCard
+                    quote={{
+                      id: rfq.id,
+                      version: rfq.version,
+                      status: rfq.status,
+                      salesChannelId: rfq.salesChannelId,
+                      sharedWithCustomer: rfq.sharedWithCustomer,
+                      parties: rfq.parties,
+                      legalName: rfq.organization?.legalName ?? null,
+                      isPersonal: rfq.organization?.isPersonal ?? false,
+                      vatLine: rfq.organization ? (
+                        <p className="text-muted-foreground">
+                          {t('rfq.detail.org.vat')}: {t(`rfq.detail.vatStatus.${rfq.organization.vatStatus}`)}
+                        </p>
+                      ) : null,
+                    }}
+                    onChanged={async (): Promise<void> => {
+                      setHistoryNonce((n) => n + 1);
+                      await refresh();
+                    }}
+                    onSavedMessage={(message): void => actionStatus.show(message)}
+                  />
+                ) : (
+                  <div className="grid gap-6 md:grid-cols-2">
+                    <Section title={t('rfq.detail.sections.organization')}>
+                      {rfq.organization ? (
+                        <div className="space-y-1 text-sm">
+                          <p className="font-medium">{rfq.organization.name}</p>
+                          {rfq.organization.legalName &&
+                          rfq.organization.legalName !== rfq.organization.name ? (
+                            <p className="text-muted-foreground">{rfq.organization.legalName}</p>
+                          ) : null}
+                          {rfq.organization.isPersonal ? (
+                            <p className="text-muted-foreground">{t('rfq.detail.org.individualCustomer')}</p>
+                          ) : rfq.organization.taxId ? (
+                            <p className="text-muted-foreground">
+                              {t('rfq.detail.org.taxId')}: <strong>{rfq.organization.taxId}</strong>
+                            </p>
+                          ) : null}
                           <p className="text-muted-foreground">
-                            {t('rfq.detail.org.taxId')}: <strong>{rfq.organization.taxId}</strong>
+                            {t('rfq.detail.org.vat')}:{' '}
+                            {t(`rfq.detail.vatStatus.${rfq.organization.vatStatus}`)}
                           </p>
-                        ) : null}
-                        <p className="text-muted-foreground">
-                          {t('rfq.detail.org.vat')}:{' '}
-                          {t(`rfq.detail.vatStatus.${rfq.organization.vatStatus}`)}
+                        </div>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          <code className="font-mono text-xs">{rfq.organizationId}</code>
                         </p>
-                      </div>
-                    ) : (
-                      <p className="text-sm text-muted-foreground">
-                        <code className="font-mono text-xs">{rfq.organizationId}</code>
-                      </p>
-                    )}
-                  </Section>
-                  <Section title={t('rfq.detail.sections.customer')}>
-                    {rfq.customer ? (
-                      <div className="space-y-1 text-sm">
-                        <p className="font-medium">
-                          {`${rfq.customer.firstName ?? ''} ${rfq.customer.lastName ?? ''}`.trim() ||
-                            rfq.customer.email}
+                      )}
+                    </Section>
+                    <Section title={t('rfq.detail.sections.customer')}>
+                      {rfq.customer ? (
+                        <div className="space-y-1 text-sm">
+                          <p className="font-medium">
+                            {`${rfq.customer.firstName ?? ''} ${rfq.customer.lastName ?? ''}`.trim() ||
+                              rfq.customer.email}
+                          </p>
+                          <p className="text-muted-foreground">
+                            <a className="underline underline-offset-2" href={`mailto:${rfq.customer.email}`}>
+                              {rfq.customer.email}
+                            </a>
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          <code className="font-mono text-xs">{rfq.customerAccountId}</code>
                         </p>
-                        <p className="text-muted-foreground">
-                          <a className="underline underline-offset-2" href={`mailto:${rfq.customer.email}`}>
-                            {rfq.customer.email}
-                          </a>
-                        </p>
-                      </div>
-                    ) : (
-                      <p className="text-sm text-muted-foreground">
-                        <code className="font-mono text-xs">{rfq.customerAccountId}</code>
-                      </p>
-                    )}
-                  </Section>
-                </div>
+                      )}
+                    </Section>
+                  </div>
+                )}
 
                 {rfq.headerNote ? (
                   <Section title={t('rfq.detail.sections.buyerNote')}>
@@ -1015,7 +1104,13 @@ export function RfqDetail(): ReactNode {
                   </Section>
                 ) : null}
 
-                <Section title={t('rfq.detail.sections.items')}>
+                <Section
+                  title={t('rfq.detail.sections.items')}
+                  action={
+                    // `specs/199-quote-request-parties/` (FR-020) — the document currency, beside the totals' section.
+                    <Badge variant="outline">{tPdf('parties.currencyValue', { currency })}</Badge>
+                  }
+                >
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -1172,6 +1267,10 @@ export function RfqDetail(): ReactNode {
             ) : null}
           </div>
           ) : null}
+
+          {/* A contributed tab (spec 197 RT10 item 5): its panel, in the zone's error boundary.
+              It saves its own data; the Modify draft below stays mounted, hidden. */}
+          {!ownTabBody && tab !== 'modify' ? contributed.renderPanel(tab) : null}
 
           {/* Issue #1469 — mounted while the request can be modified and only
               hidden on the other tabs, so a tab switch keeps the draft. It sits
@@ -1769,7 +1868,7 @@ function ModifyCard({
   // customer's proposal from the line it is, not from whichever line happens
   // to share its product.
   const originalById = new Map(rfq.items.map((it) => [it.id, it]));
-  const currency = rfq.items[0]?.lineCurrency ?? 'PLN';
+  const currency = rfq.currency ?? rfq.items[0]?.lineCurrency ?? 'PLN';
 
   /** A line's name: its stored product name, else its position (review fix N7). */
   const lineName = (l: ModifyLineDraft): string => {

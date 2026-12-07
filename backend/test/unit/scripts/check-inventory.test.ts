@@ -3565,6 +3565,41 @@ function adminZoneFixture(overrides: Partial<AdminZoneFixture> = {}): AdminZoneF
 }
 
 /**
+ * `check:admin-zones`' record-tab fixture (spec 197 RT15): the real
+ * `opportunity.detail.tabs`, rendered by `crm` with `useRecordTabZone`, plus
+ * whatever contributions a proof adds. The reserved ids are the built
+ * contracts' `RECORD_TAB_HOSTS`, the fixture driver's default.
+ */
+function recordTabZoneFixture(...files: AdminZoneFixture['files']): AdminZoneFixture {
+  const zone = 'product.editor.details.before';
+  const tabs = 'opportunity.detail.tabs';
+  return adminZoneFixture({
+    declarations: zoneDeclarationSource([zone, tabs]),
+    files: [
+      ...adminZoneFixture().files,
+      {
+        path: 'packages/modules/crm/src/admin/pages/OpportunityDetail.tsx',
+        source: `const contributed = useRecordTabZone('${tabs}', zoneProps);`,
+        roles: ['host'],
+        owner: 'crm',
+      },
+      ...files,
+    ],
+    registered: ['catalog', 'crm', 'tasks', 'projects'],
+  });
+}
+
+/** One `recordTabComponent` to `opportunity.detail.tabs`, `tab` spelled by the caller. */
+function recordTabContribution(owner: string, tab: string, file = 'index.ts'): AdminZoneFixture['files'][number] {
+  return {
+    path: `packages/modules/${owner}/src/admin/${file}`,
+    source: `recordTabComponent('opportunity.detail.tabs', () => import('./T.js'), { tab: ${tab}, weight: 100 });`,
+    roles: ['host'],
+    owner,
+  };
+}
+
+/**
  * `check-off-state-coverage`'s standing population: two modules with an
  * operator axis and one locked. Small on purpose — the check's risk is the
  * resolver, not the arithmetic over the set.
@@ -4603,6 +4638,64 @@ const CHECKS: readonly CheckEntry[] = [
           ledger: { [key]: 'one site recorded, two walked' },
         }).findings.length;
       }),
+      // Spec 197 RT15 — the record-tab zones, one proof per shape, each over
+      // source text and the built contracts' real host declaration.
+      'record-tab-zone-wrong-renderer': top(() =>
+        adminZoneFindingCount(
+          recordTabZoneFixture({
+            path: 'packages/modules/crm/src/admin/pages/OpportunitySidebar.tsx',
+            source: '<AdminZone name="opportunity.detail.tabs" props={zoneProps} />;',
+            roles: ['host'],
+            owner: 'crm',
+          }),
+          'record-tab-zone-wrong-renderer',
+        ),
+      ),
+      'record-tab-id-reserved': top(() =>
+        adminZoneFindingCount(
+          recordTabZoneFixture(recordTabContribution('tasks', "{ id: 'notes', labelKey: 'a.b' }")),
+          'record-tab-id-reserved',
+        ),
+      ),
+      'record-tab-id-duplicate': top(() =>
+        adminZoneFindingCount(
+          recordTabZoneFixture(
+            recordTabContribution('tasks', "{ id: 'tasks.board', labelKey: 'a.b' }"),
+            recordTabContribution('tasks', "{ id: 'tasks.board', labelKey: 'a.c' }", 'more.ts'),
+          ),
+          'record-tab-id-duplicate',
+        ),
+      ),
+      'record-tab-id-foreign-prefix': top(() =>
+        adminZoneFindingCount(
+          recordTabZoneFixture(recordTabContribution('projects', "{ id: 'tasks.board', labelKey: 'a.b' }")),
+          'record-tab-id-foreign-prefix',
+        ),
+      ),
+      'computed-tab-id': top(() =>
+        adminZoneFindingCount(
+          recordTabZoneFixture(recordTabContribution('tasks', "{ id: TAB_ID, labelKey: 'a.b' }")),
+          'computed-tab-id',
+        ),
+      ),
+      // Spec 197 layer 2b (FR-041): `scopes` on a zone whose host declares no
+      // scope levels. The companion test proves the other shapes.
+      'record-tab-scopes-unscoped': top(() =>
+        adminZoneFindingCount(
+          recordTabZoneFixture(
+            recordTabContribution('tasks', "{ id: 'tasks.board', labelKey: 'a.b', scopes: ['global'] }"),
+          ),
+          'record-tab-scopes-unscoped',
+        ),
+      ),
+      // A warning, and a shape the check claims to report: proven red here,
+      // and that it leaves the exit status at 0 in the companion test.
+      'record-tab-id-not-namespaced': top(() =>
+        adminZoneFindingCount(
+          recordTabZoneFixture(recordTabContribution('tasks', "{ id: 'tasks', labelKey: 'a.b' }")),
+          'record-tab-id-not-namespaced',
+        ),
+      ),
     },
   },
   {
@@ -5206,7 +5299,7 @@ const CHECKS: readonly CheckEntry[] = [
     // `endora generate`.
     //
     // It lands at **zero declarations** — no module declares a field set until
-    // the first adopter — so this entry carries the weight: fifteen finding
+    // the first adopter — so this entry carries the weight: sixteen finding
     // codes, one proof each, each entering as source text; the unreadable
     // declaration, which is a refusal rather than a skip (issue #113); and the
     // five exit-2 reasons, one per input whose absence would make a predicate
@@ -5238,6 +5331,17 @@ const CHECKS: readonly CheckEntry[] = [
       'unknown-anchor': top(() =>
         adminFormsFindingCount('unknown-anchor', {
           layers: { acme_erp: adminFormsLayer([adminFormsSlot({ anchor: "{ field: 'vatId', position: 'after' }" })]) },
+        }),
+      ),
+      // `specs/197-universal-record-tabs/` WP-14 (FR-053): a slot anchored to a
+      // tab its module contributes to no record-tab zone whose host lists the form.
+      'unknown-anchor-tab': top(() =>
+        adminFormsFindingCount('unknown-anchor-tab', {
+          layers: {
+            acme_erp: adminFormsLayer([
+              adminFormsSlot({ anchor: "{ tab: 'acme_erp.credit', position: 'start' }", forms: "['organization.edit']" }),
+            ]),
+          },
         }),
       ),
       'foreign-slot-anchor': top(() =>
@@ -12556,7 +12660,9 @@ describe('every red proof enters at the top of the analysis', () => {
       // widened to a module's own sources — the module-owned spelling of the
       // coupling, and one proof over the whole finding would let four of the five
       // go blind behind the first's red. Plus both stale directions of its ledger.
-      'backend/scripts/check-admin-zones.ts': 12,
+      // Plus spec 197 RT15's six record-tab shapes, the warning among them, and
+      // layer 2b's `record-tab-scopes-unscoped` (FR-041).
+      'backend/scripts/check-admin-zones.ts': 19,
       // Eight findings and both vacuous-pass proofs. The discriminations —
       // a Puck field descriptor, a comment, a joining category declaration, a
       // tree-copy helper and a non-`node.type` switch — live in the companion
@@ -12573,10 +12679,11 @@ describe('every red proof enters at the top of the analysis', () => {
       // it still tells a vocabulary name from a utility.
       'backend/scripts/check-class-vocabulary.ts': 7,
       'backend/scripts/check-bundle-pairing.ts': 5,
-      // Fifteen finding codes (three of them warnings; `required-not-fillable`
-      // is D-300.12's, `deprecated-slot-permission` #2099's), the unreadable
-      // declaration and the five exit-2 reasons (193 T033).
-      'backend/scripts/check-admin-forms.ts': 21,
+      // Sixteen finding codes (three of them warnings; `required-not-fillable`
+      // is D-300.12's, `deprecated-slot-permission` #2099's, `unknown-anchor-tab`
+      // spec 197 WP-14's), the unreadable declaration and the five exit-2
+      // reasons (193 T033).
+      'backend/scripts/check-admin-forms.ts': 22,
       // Four findings, the help popover's own 280 edge, and three
       // discriminations: a setting description at 120, a help popover at 280,
       // and a palette description outside the grammar.

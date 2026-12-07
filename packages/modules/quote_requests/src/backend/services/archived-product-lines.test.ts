@@ -89,6 +89,8 @@ describe('163 P-3 — a quote request refuses an archived product', () => {
       emFactory: () => ({ create, persist: vi.fn(() => ({ flush: async () => undefined })) }),
       commandBus: inlineCommandBus({ create, persist: vi.fn(() => ({ flush: async () => undefined })) }),
       customerAccounts: { findById: async () => ({ id: CUSTOMER_ID, organizationId: ORG_ID }) },
+      // `specs/199-quote-request-parties/` — a branch that is its own root, no payer links.
+      partyCandidates: { resolve: async (id: string) => ({ branch: { id } as never, rootId: id, candidates: [{ organizationId: id, kind: 'self' as const }], preset: id }), contactFacts: async () => ({ eligibility: 'eligible' as const, relation: 'branch' as const }) },
       catalogProducts: { findByIds },
       rfqService: { generateBusinessId },
       // Spec 193 — the visibility line check passes every line; it is not what this file is about.
@@ -121,6 +123,8 @@ describe('163 P-3 — a quote request refuses an archived product', () => {
       emFactory: () => ({}),
       commandBus: inlineCommandBus({}),
       customerAccounts: { findById: async () => ({ id: CUSTOMER_ID, organizationId: ORG_ID }) },
+      // `specs/199-quote-request-parties/` — a branch that is its own root, no payer links.
+      partyCandidates: { resolve: async (id: string) => ({ branch: { id } as never, rootId: id, candidates: [{ organizationId: id, kind: 'self' as const }], preset: id }), contactFacts: async () => ({ eligibility: 'eligible' as const, relation: 'branch' as const }) },
       catalogProducts: { findByIds: async () => [] },
       rfqService: { generateBusinessId },
       // Spec 193 — the visibility line check passes every line; it is not what this file is about.
@@ -147,6 +151,8 @@ describe('163 P-3 — a quote request refuses an archived product', () => {
       emFactory: () => ({}),
       commandBus: inlineCommandBus({}),
       customerAccounts: { findById: async () => ({ id: CUSTOMER_ID, organizationId: ORG_ID }) },
+      // `specs/199-quote-request-parties/` — a branch that is its own root, no payer links.
+      partyCandidates: { resolve: async (id: string) => ({ branch: { id } as never, rootId: id, candidates: [{ organizationId: id, kind: 'self' as const }], preset: id }), contactFacts: async () => ({ eligibility: 'eligible' as const, relation: 'branch' as const }) },
       catalogProducts: { findByIds },
       rfqService: { generateBusinessId },
       // Spec 193 — the visibility line check passes every line; it is not what this file is about.

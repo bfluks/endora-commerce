@@ -1,6 +1,6 @@
 {
   "name": "@endora-commerce/mod-comparisons",
-  "version": "0.113.0",
+  "version": "0.114.0",
   "type": "module",
   "sideEffects": false,
   "description": "Customer-facing product comparison feature with shareable links and PDF export.",
@@ -45,7 +45,7 @@
     "!dist/**/*.map"
   ],
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=22.22.2"
   },
   "scripts": {
     "build": "node ../../../scripts/clean-package-dist.mjs --src src --out dist && tsc -p tsconfig.build.json && tsc -p tsconfig.ui.build.json",
@@ -105,7 +105,7 @@
     "@mikro-orm/postgresql": "^7.2.13",
     "@puckeditor/core": "^0.23.0",
     "@types/node": "^22.9.0",
-    "@types/pdfmake": "^0.3.2",
+    "@types/pdfmake": "^0.3.5",
     "@types/react": "^19.3.3",
     "fastify": "^5.12.8",
     "lucide-react": "^1.82.0",

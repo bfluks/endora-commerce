@@ -1,6 +1,6 @@
 {
   "name": "@endora-commerce/cms-components",
-  "version": "0.113.0",
+  "version": "0.114.0",
   "type": "module",
   "sideEffects": [
     "*.css"
@@ -41,7 +41,7 @@
     "!dist/**/*.map"
   ],
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=22.22.2"
   },
   "scripts": {
     "build": "node ../../scripts/clean-package-dist.mjs --src src --out dist && tsc -p tsconfig.build.json && tailwindcss -i styles/cms-components.css -o dist/cms-components.css --minify",
@@ -72,7 +72,7 @@
   "devDependencies": {
     "@endora-commerce/page-builder-core": "workspace:^",
     "@tailwindcss/cli": "4",
-    "@types/leaflet": "^1.9.22",
+    "@types/leaflet": "^1.9.23",
     "@types/node": "^22.9.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

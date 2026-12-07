@@ -110,6 +110,14 @@ audytu przy Organizacji:
 Po zatwierdzeniu zmiany roli ogłaszane jest też zdarzenie
 `customer_account.organization_role_changed.v1`.
 
+Gdy rola jest usuwana, `organizations` pyta
+`customerAccountRoleCommandPort.holdersOfWithin(em, organizationId, roleId)`
+o każde konto, które ją ma — łącznie z zablokowanymi i usuniętymi — na własnej
+transakcji usuwania, i przenosi każde z nich poleceniem `change_role`, które
+zwraca `changeRole(input)`, uruchomionym jako polecenie podrzędne.
+`holdersOf(organizationId, roleId)`, ten sam odczyt na osobnym połączeniu, jest
+przestarzałe od 0.115.0; użyj `holdersOfWithin`.
+
 ### Tworzenie konta z innego modułu
 
 `customer_account.create` ma jedną implementację, udostępnioną na dwa sposoby:
@@ -163,7 +171,13 @@ nigdy jego wartości:
   identyfikator i to, czy adres został potwierdzony. `customer_account.create`
   jest poleceniem: pierwszego użytkownika rejestrującej się firmy tworzy ono
   w transakcji rejestracji, więc jego wpis powstaje razem z wpisem
-  `organization.register` i ma ten sam identyfikator żądania;
+  `organization.register` i ma ten sam identyfikator żądania. Własne
+  `customer_account.create` lub `.register_standalone` kupującego, zgłoszone
+  przez inny moduł z jego uprawnieniem wywołującego (samoobsługa kupującego),
+  zapisuje też identyfikator tego modułu jako `buyerSelfServiceCaller` —
+  `customers` przy rejestracji w sklepie, `organizations` przy przyjęciu
+  zaproszenia. Utworzenie konta przez operatora oraz utworzenie uruchomione jako
+  polecenie podrzędne innego polecenia nie mają tego klucza;
 - przeniesienie między Organizacjami (`customer_account.organization_assigned`,
   `.organization_unassigned`, `.attach_organization`) jest zapisywane jako
   `changedFields: ['organizationId', 'organizationRoleId']`, z identyfikatorami
@@ -222,9 +236,10 @@ CUSTOMER_NOT_FOUND` w metodach blokady, usunięcia, przywrócenia i grupy, a `40
 w pozostałych, tak jak odpowiadają ich endpointy, oraz własne kody każdej operacji (`409
 EMAIL_ALREADY_REGISTERED`, `409 CUSTOMER_ALREADY_DELETED`, `409 CUSTOMER_NOT_DELETED`, `409
 CUSTOMER_RESTORE_WINDOW_ELAPSED`, `409 CANNOT_DEMOTE_LAST_ADMIN`, `409
-CANNOT_REMOVE_LAST_ADMIN`). Blokada, usunięcie, zmiana roli i usunięcie członka odpowiadają
-`409 VERSION_CONFLICT`, gdy inny zapis zmienił organizację lub rolę konta w czasie, gdy
-operacja czekała na blokadę konta.
+CANNOT_REMOVE_LAST_ADMIN`). Blokada, usunięcie, zmiana roli, awans na *Administratora* i
+usunięcie członka odpowiadają `409 VERSION_CONFLICT`, gdy inny zapis zmienił organizację lub
+rolę konta w czasie, gdy operacja czekała na blokadę konta. Zmiana roli i awans odpowiadają
+`404 NOT_FOUND`, gdy nadawana rola została usunięta w czasie oczekiwania.
 
 **Blokowanie i usuwanie.** Obie operacje odmawiają z `409 ORG_OWNER_DEPLETION`, gdy organizacja
 firmowa zostałaby bez aktywnego, niezablokowanego *Administratora*; posiadacze roli są blokowani
@@ -379,9 +394,13 @@ zdarzenie `customer_account.organization_changed.v1`:
   *Członek*, podobnie jak członek osobistej organizacji bez zapisanego właściciela.
   Rola innej organizacji daje odpowiedź `404`. Przeniesienie ostatniego aktywnego
   Administratora z firmy daje odpowiedź `409 ORG_OWNER_DEPLETION`. Prywatna organizacja
-  źródłowa nigdy nie jest powodem odmowy. Przeniesienie lub odłączenie daje odpowiedź `409
+  źródłowa nigdy nie jest powodem odmowy. Przeniesienie konta do organizacji, do której już
+  należy, z inną rolą jest zmianą roli: odebranie w ten sposób roli *Administrator* ostatniemu
+  aktywnemu Administratorowi także daje odpowiedź `409 ORG_OWNER_DEPLETION`, niezależnie od tego,
+  czy organizacja jest firmowa, czy osobista. Przeniesienie lub odłączenie daje odpowiedź `409
   VERSION_CONFLICT`, gdy inny zapis przeniósł konto lub zmienił jego rolę w czasie, gdy czekało
-  ono na blokadę konta. Przeniesienie konta do organizacji prywatnej innego
+  ono na blokadę konta. Przeniesienie daje odpowiedź `404`, gdy nadawana rola została usunięta
+  w czasie oczekiwania. Przeniesienie konta do organizacji prywatnej innego
   klienta daje odpowiedź `422 ORGANIZATION_PERSONAL`, token `assign_member`, niezależnie od
   `source`; właściciela zawsze można przenieść z powrotem do jego własnej. Reguła jest odczytywana
   w transakcji samego Commanda, więc z dwóch równoczesnych przeniesień do starszej osobistej
@@ -421,5 +440,7 @@ organizacji, która zostaje, jedną audytowaną zmianą członkostwa na konto
 (`customer_account.organization.change` w trybie `merge`). Role są dopasowywane po nazwie, a
 rola niestandardowa, której organizacja, która zostaje, nie ma, jest najpierw kopiowana.
 Członkowie pozostają zalogowani i od następnego żądania działają w imieniu organizacji, która
-zostaje. Dwa konta jednej osoby pozostają dwoma kontami. Zobacz *Scalanie zduplikowanych
+zostaje. Dwa konta jednej osoby pozostają dwoma kontami. Członek, który już należy do
+organizacji, która zostaje, zachowuje swoją rolę w niej: scalanie nigdy jej nie zmienia, więc nie
+może odebrać tej organizacji jej ostatniego administratora. Zobacz *Scalanie zduplikowanych
 organizacji* w dokumentacji modułu Organizacje.

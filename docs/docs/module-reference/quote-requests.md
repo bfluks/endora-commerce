@@ -30,6 +30,7 @@ An operator switches this module on and off on **/platform/modules**. The choice
 | Module | Binding | What it means |
 | --- | --- | --- |
 | `_i18n` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
+| `addresses` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
 | `admin_roles` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
 | `admin_users` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
 | `auth` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
@@ -51,6 +52,7 @@ An operator switches this module on and off on **/platform/modules**. The choice
 | `document_templates` | no | contributes-to `documentTypeRegistry` |
 | `product_visibility_rules` | no | degrades-without `adminProductVisibilityPort` — quote lines are not checked against a visibility category |
 | `pwa` | no | degrades-without `customerPushPort` — Buyers get no push notification about their quote requests on their devices; each delivery record closes as skipped (module off). |
+| `related_payers` | no | degrades-without `relatedPayerLinkReadPort` — A quote request has no linked payer: its payer candidates are the root of the branch tree and the branch itself. |
 | `webhooks` | no | contributes-to `webhookEventRegistry` |
 
 ## Permissions
@@ -83,4 +85,8 @@ Bundles at `i18n` inside the module, one file per shipped language.
 
 ## Operator commands
 
-_None._
+Run these in the root of an instance. In a checkout of the Endora Commerce repository the same commands are `pnpm --filter backend run cli -- quote_requests <command>`.
+
+| Command | What it does |
+| --- | --- |
+| `pnpm run cli quote_requests parties-fill` | List quotes with an empty payer and the payer each would get; with --apply, fill them (once, no notification). |

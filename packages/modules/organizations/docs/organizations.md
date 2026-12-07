@@ -1806,6 +1806,11 @@ the Sales tab's are `organization.detail.sales`, which hands a contribution `{ o
 and no save session — the Sales tab is not part of the screen's one Save. Contributions to
 `organization.detail.after` keep working unchanged.
 
+Other modules may also add whole tabs to this screen, after **Sales**, through the record-tab
+zone `organization.detail.tabs`, which hands a contribution `{ organizationId, saveSession }`: a
+contributed tab either saves its own data at once or joins the screen's one Save. This module
+names no contributor. The *Admin record tabs* guide, in the Architecture section of this documentation, explains how.
+
 Switching tabs keeps every unsaved change. A tab that holds unsaved changes shows a dot, and a
 screen reader hears "unsaved changes" with the tab's name.
 
@@ -1941,9 +1946,14 @@ releases it in the same write, and the loser's latest VAT validation result come
 
 ### While a merge runs, and after {#merge-during-and-after}
 
-- From the start until completion the loser is **frozen**: a write naming it — from an
-  operator, a buyer, an API key or another module — is refused with
-  `409 RECORD_MERGE_IN_PROGRESS`. Writes to the survivor continue.
+- From the start until completion the loser is **frozen**: a write naming it, or moving a record
+  out of it — from an operator, a buyer, an API key or another module — is refused with
+  `409 RECORD_MERGE_IN_PROGRESS`. Moving a member, an address, a quote or a webhook from the loser
+  to the survivor or to any other organization waits for the merge, which moves them itself; retry
+  once it has completed. The same holds for moving a child organization of the loser to another
+  parent (`POST /api/v1/admin/organizations/:id/parent`): the merge moves the loser's children
+  under the survivor itself. Deleting a record of the loser is not refused. Writes to the survivor
+  continue.
 - The merge runs as a background job in phases (structure, configuration, addresses, members,
   records, finalize). A failed step is retried; when the retries are exhausted the merge stops
   in *needs attention* and can be resumed. A field rule deployed while the merge runs is a new
@@ -1963,7 +1973,10 @@ releases it in the same write, and the loser's latest VAT validation result come
   SQL or a native ORM call (`nativeUpdate`, `nativeInsert`, `upsert`) is not seen there: declare
   the participation `freeze: 'guarded'` and call `assertMergeWritable(host, ids)` from
   `@endora-commerce/platform/tenancy` before it. `check:merge-participation` finds every such
-  site.
+  site. An ORM update that changes such a reference **off** a frozen record is refused too, read
+  from the value it replaces; a SQL or native site that changes one should also call
+  `assertMergeWritable(host, currentIds)` on the value it replaces, read `for update` in the same
+  transaction — the check does not find a site that omits this.
 - For module authors: `check:merge-participation` and the completeness check at merge start find
   a reference by its property name only — `organizationId`, `organizationIds` and
   `*OrganizationId(s)` (`projectId` and `*ProjectId` for a project). An Organization reference

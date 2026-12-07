@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Briefcase, Building2, Receipt, ShoppingCart, Users } from 'lucide-react';
 import {
   ORGANIZATION_FIELD_SET,
@@ -15,6 +15,7 @@ import {
   SaveSessionProvider,
   apiClient,
   formatDateTime,
+  refusedFieldPath,
   useAuth,
   useDetailResource,
   useSaveSession,
@@ -57,7 +58,7 @@ import {
   useDeclaredForm,
   type FulfilmentStrategyValue,
 } from '@endora-commerce/admin-kit/components';
-import { AdminZone, useAdminZone } from '@endora-commerce/admin-kit/zones';
+import { AdminZone, useAdminZone, useRecordTabZone } from '@endora-commerce/admin-kit/zones';
 import {
   Alert,
   AlertDescription,
@@ -73,26 +74,18 @@ import {
   useInlineStatus,
 } from '@endora-commerce/admin-kit/ui';
 import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
+import { DEFAULT_ORGANIZATION_TAB, organizationTabOf, type OrganizationTab } from '../lib/organization-detail-tabs.js';
 
 /** The VAT validation panel's heading — where the moderation notice's link lands. */
 const VAT_VALIDATION_HEADING_ID = 'organization-vat-validation';
 
 /**
- * Issue #1515 (UX audit SALES-02) — the screen's tabs, kept in `?tab=` so a link can open one.
- * **Overview**: status, address, hierarchy, custom fields. **Members & roles**. **Commerce**:
- * channels, ordering rules, price lists and the `organization.detail.after` panels. **Tax**:
- * the tax identity, its corrections and the VAT validation. **Sales**: the sales
- * representatives, offered only to an operator who may assign them.
+ * Issue #1515 (UX audit SALES-02) — the screen's tabs, kept in `?tab=` so a link can open one;
+ * they are `../lib/organization-detail-tabs.ts`, re-exported here for the spelling this module's
+ * code has always used. Other modules add whole tabs after them through the
+ * `organization.detail.tabs` record-tab zone (`specs/197-universal-record-tabs/`).
  */
-export type OrganizationTab = 'overview' | 'members' | 'commerce' | 'tax' | 'sales';
-
-const TABS: readonly OrganizationTab[] = ['overview', 'members', 'commerce', 'tax', 'sales'];
-
-/** The tab `?tab=` names; Overview for anything else, and for Sales when it is not offered. */
-export function organizationTabOf(value: string | null, salesShown: boolean): OrganizationTab {
-  const tab = TABS.find((candidate) => candidate === value) ?? 'overview';
-  return tab === 'sales' && !salesShown ? 'overview' : tab;
-}
+export { organizationTabOf, type OrganizationTab };
 
 /** `GET /api/v1/admin/organizations/:id` (`adminOrganizationDetailSchema`, issue #599). */
 type OrgDetail = AdminOrganizationDetail;
@@ -247,21 +240,68 @@ function OrganizationDetailScreen({ id }: { id: string }): ReactNode {
   const canSeeSalesReps = isVisible({ module: 'organizations', requiredPermission: 'organizations:assign-sales-rep' });
   const salesContributions = useAdminZone('organization.detail.sales', { organizationId: id });
   const salesTabShown = canSeeSalesReps || salesContributions.length > 0;
+  // `specs/197-universal-record-tabs/` WP-5 (RT10 – RT12): the tabs other modules add, after the
+  // screen's own. The kit has already applied both presence axes, the permission and `match`, and
+  // reserves the screen's own ids from the zone's declaration. WP-12 (layer 2a, FR-030): the props
+  // carry the page's save session, so a panel may join the one Save; one that does not saves on its
+  // own and the Save never counts it (FR-012). `panelKey` is the reload key below, so a version
+  // conflict's discard remounts the open panel and it reads its values again (FR-034).
+  const session = useSaveSession();
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  // A new value remounts what holds a read of its own (the zones' panels, the custom-field
+  // panel) and re-reads the restrictions — after a version conflict discarded every change.
+  const [reloadKey, setReloadKey] = useState(0);
+  const tabZoneProps = useMemo(() => ({ organizationId: id, saveSession: session.handle }), [id, session.handle]);
+  const contributed = useRecordTabZone('organization.detail.tabs', tabZoneProps, {
+    panelKey: reloadKey,
+    fallback: (
+      <p role="status" className="text-sm text-muted-foreground">
+        {t('common.state.loading')}
+      </p>
+    ),
+  });
+  const contributedIds = useMemo(() => contributed.tabs.map((item) => item.id), [contributed.tabs]);
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = organizationTabOf(searchParams.get('tab'), salesTabShown);
+  // One of the screen's own tabs or a contributed one the reader can see now; anything else — a
+  // hidden or unknown id — opens Overview and the address is left as it is (RT12, FR-014).
+  const tab = organizationTabOf(searchParams.get('tab'), salesTabShown, contributedIds);
+  const navigationState: unknown = useLocation().state;
+  // Selecting a tab replaces the history entry and keeps every other parameter and the
+  // navigation state; Overview is the bare address.
   const selectTab = useCallback(
-    (next: OrganizationTab): void => {
+    (next: string): void => {
       setSearchParams(
         (params) => {
           const updated = new URLSearchParams(params);
-          if (next === 'overview') updated.delete('tab');
+          if (next === DEFAULT_ORGANIZATION_TAB) updated.delete('tab');
           else updated.set('tab', next);
           return updated;
         },
-        { replace: true },
+        { replace: true, state: navigationState },
       );
     },
-    [setSearchParams],
+    [setSearchParams, navigationState],
+  );
+  /**
+   * Opens a contributed tab and focuses its first marked field once its panel has mounted — the
+   * panel and its fields load lazily, so the field is looked for a few times before the panel
+   * itself takes focus (spec 197 P2, FR-052).
+   */
+  const showContributedTab = useCallback(
+    (next: string): void => {
+      selectTab(next);
+      let tries = 0;
+      const focusFirstMarked = (): void => {
+        const panel = document.querySelector<HTMLElement>('[data-org-contributed-tab]');
+        const marked = panel?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        if (marked) marked.focus();
+        else if ((tries += 1) < 20) setTimeout(focusFirstMarked, 50);
+        else panel?.focus();
+      };
+      setTimeout(focusFirstMarked, 0);
+    },
+    [selectTab],
   );
   // Feature 173 — the newest registration-time lookup's differing fields, as
   // the VAT validation panel loaded them, for the moderation notice.
@@ -359,18 +399,12 @@ function OrganizationDetailScreen({ id }: { id: string }): ReactNode {
   }, []);
 
   // --- The one Save (feature 180, WP-7) -------------------------------------------------
-  const session = useSaveSession();
-  const sessionRef = useRef(session);
-  sessionRef.current = session;
   // The host part's writes need `customers:manage`; without it the screen's own sections are
   // read-only, so nothing is staged that the Save would never write (FR-035).
   const canManage = hasPermission('customers:manage');
   const [edits, setEdits] = useState<HostEdits>({});
   // The stored allow-lists, as the restrictions panel last read them.
   const [restrictionsStored, setRestrictionsStored] = useState<RestrictionsSelection | null>(null);
-  // A new value remounts what holds a read of its own (the zone's panels, the custom-field
-  // panel) and re-reads the restrictions — after a version conflict discarded every change.
-  const [reloadKey, setReloadKey] = useState(0);
   const [restrictionsReloadKey, setRestrictionsReloadKey] = useState(0);
   const [customFieldErrors, setCustomFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -532,8 +566,11 @@ function OrganizationDetailScreen({ id }: { id: string }): ReactNode {
           conflictRef.current = true;
         } else {
           setCustomFieldErrors(customFieldErrorsOf(err) ?? {});
-          // A field rule or a slot's refusal, said at the field it names (FR-044).
+          // A field rule or a slot's refusal, said at the field it names (FR-044). A slot on a
+          // contributed tab says it there: its tab opens (spec 197 FR-052).
           declaredRef.current.applyError(err);
+          const refusedTab = declaredRef.current.tabOfKey(refusedFieldPath(err) ?? '');
+          if (refusedTab !== null) showContributedTab(refusedTab);
           if (patched) {
             // The organization's fields are saved; what is left staged is the allow-lists.
             setEdits((latest) => (latest.restrictions === undefined ? {} : { restrictions: latest.restrictions }));
@@ -545,7 +582,7 @@ function OrganizationDetailScreen({ id }: { id: string }): ReactNode {
       setEdits({});
       await refresh();
     },
-    [id, refresh],
+    [id, refresh, showContributedTab],
   );
 
   /**
@@ -598,10 +635,21 @@ function OrganizationDetailScreen({ id }: { id: string }): ReactNode {
 
   /**
    * The summary's "Show": the part's first marked field, else its first control — on whichever
-   * tab holds it, which is opened first (a hidden control cannot take focus).
+   * tab holds it, which is opened first (a hidden control cannot take focus). A participant of a
+   * contributed tab names its tab itself (spec 197 P2): that tab is selected, which mounts its
+   * panel, and then its first marked field takes focus.
    */
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const showPart = (partId: string): void => {
+    // A host-part refusal of a slot field on a contributed tab names that tab through the key
+    // (spec 197 FR-052), as a participant names its own (P2).
+    const firstRefused = Object.keys(declared.errors)[0];
+    const contributedTab =
+      partId === 'host' ? (firstRefused === undefined ? null : declared.tabOfKey(firstRefused)) : session.tabOf(partId);
+    if (contributedTab !== null) {
+      showContributedTab(contributedTab);
+      return;
+    }
     const root: ParentNode | null = partId === 'host' ? document : zoneRef.current;
     const target =
       root?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
@@ -677,10 +725,15 @@ function OrganizationDetailScreen({ id }: { id: string }): ReactNode {
   }
 
   // Zeigarnik: a tab says it holds what the page Save has not written yet. The custom fields are
-  // Overview's; every other host change and every zone panel is Commerce's.
+  // Overview's; every other host change and every stack-zone panel is Commerce's. A participant of
+  // a contributed tab is that tab's, which the kit marks itself (spec 197 P2, FR-032).
   const customFieldCount = canManage ? changedCustomFields(edits.customFieldValues, org.customFieldValues ?? {}) : 0;
   const overviewUnsaved = customFieldCount > 0;
-  const commerceUnsaved = hostCount - customFieldCount + session.dirtyCount > 0;
+  const commercePanelCount = session
+    .dirtyParticipants()
+    .filter((part) => session.tabOf(part.id) === null)
+    .reduce((sum, part) => sum + (part.count ?? 1), 0);
+  const commerceUnsaved = hostCount - customFieldCount + commercePanelCount > 0;
   const unsavedLabel = own('detail.tabs.unsaved');
   const tabItems = [
     { value: 'overview' as const, label: own('detail.tabs.overview'), icon: <Building2 />, unsaved: overviewUnsaved ? unsavedLabel : undefined },
@@ -688,6 +741,17 @@ function OrganizationDetailScreen({ id }: { id: string }): ReactNode {
     { value: 'commerce' as const, label: own('detail.tabs.commerce'), icon: <ShoppingCart />, unsaved: commerceUnsaved ? unsavedLabel : undefined },
     { value: 'tax' as const, label: own('detail.tabs.tax'), icon: <Receipt /> },
     ...(salesTabShown ? [{ value: 'sales' as const, label: own('detail.tabs.sales'), icon: <Briefcase /> }] : []),
+    // The contributed run goes after the screen's last tab (RT11), each with its own label, count
+    // and module, which the kit draws as `data-module` (FR-006b).
+    ...contributed.tabs.map((item) => ({
+      value: item.id,
+      label: item.label,
+      module: item.module,
+      count: item.count ?? 0,
+      ...(item.countLabel === undefined ? {} : { countLabel: item.countLabel }),
+      // Layer 2a: the kit's words while a participant of this tab holds a change (FR-032).
+      unsaved: item.unsaved,
+    })),
   ];
 
   return (
@@ -972,6 +1036,14 @@ function OrganizationDetailScreen({ id }: { id: string }): ReactNode {
                   nothing at all. */}
               <AdminZone name="organization.detail.sales" props={{ organizationId: org.id }} chrome="section" />
             </div>
+          ) : null}
+
+          {/* A contributed tab (spec 197 RT10 item 5): its panel, in the zone's error boundary,
+              mounted only while it is open; `renderPanel` answers nothing for one of the screen's
+              own tabs. It saves its own data, or joins the page's one Save through the session in
+              its props (layer 2a), its draft kept by the session while the panel is unmounted. */}
+          {contributed.tabs.some((item) => item.id === tab) ? (
+            <div data-org-contributed-tab={tab}>{contributed.renderPanel(tab)}</div>
           ) : null}
         </RecordTabs>
       </DeclaredFormProvider>

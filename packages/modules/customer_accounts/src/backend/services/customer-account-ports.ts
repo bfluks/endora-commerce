@@ -421,9 +421,13 @@ export class CustomerAccountMemberWriteService implements CustomerAccountMemberW
     private readonly twoFactorEnrolments: TwoFactorEnrolmentReader,
     /**
      * Issue #2146 — `organizations`' rule on who may join a personal
-     * Organization (#1407), asked on the transaction of the direct write below.
+     * Organization (#1407), asked on the transaction of the direct write below;
+     * issue #2234 — the target's share lock and its role, on that transaction.
      */
-    private readonly personalMembership: Pick<PersonalOrganizationProvisionApi, 'assertMembershipAllowedWithin'>,
+    private readonly personalMembership: Pick<
+      PersonalOrganizationProvisionApi,
+      'assertMembershipAllowedWithin' | 'organizationWithin' | 'findRoleWithin'
+    >,
     private readonly auditLog?: AuditPort,
   ) {}
 
@@ -453,6 +457,14 @@ export class CustomerAccountMemberWriteService implements CustomerAccountMemberW
       // its owner may be bound into one.
       if (row.organizationId !== organizationId) {
         await this.personalMembership.assertMembershipAllowedWithin(em, organizationId, row.id);
+      }
+      // Issue #2234 — Phase 1 of the lock order on `lockSubjectAndAdministrators`
+      // (`customer-account-role-rules.ts`): the target `for share` before the
+      // write locks the account, then its role read again — `404` when a role
+      // deletion committed meanwhile, rather than a foreign-key failure.
+      await this.personalMembership.organizationWithin(em, organizationId, 'for_share');
+      if ((await this.personalMembership.findRoleWithin(em, organizationId, organizationRoleId)) === null) {
+        throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Organization role not found.');
       }
       const before = {
         organizationId: row.organizationId ?? null,
@@ -600,24 +612,31 @@ export function createCustomerAccountRoleCommandPort(deps: {
   emFactory: () => EntityManager;
   /** The role Command's reads, on the `EntityManager` it runs on — a parent's, as a child (issue #1966). */
   organizationFacts: OrganizationFactsOn;
-}): CustomerAccountRoleCommandPort {
+}): CustomerAccountRoleCommandPort<EntityManager> {
   const commandDeps: CustomerAccountRoleCommandDeps = {
     organizationFacts: deps.organizationFacts,
     store: entityManagerAccountRoleStore,
   };
   return {
     changeRole: (input) => makeChangeCustomerAccountRoleCommand(commandDeps, input),
-    async holdersOf(organizationId, roleId) {
-      // Every holder — removed and blocked ones included: the foreign key
-      // counts them all. A plain read, so the ids come back without loading
-      // the entities into anybody's unit of work.
-      const rows = (await deps.emFactory().execute(
-        `select "id" from "customer_accounts"
-          where "organization_id" = ? and "organization_role_id" = ?
-          order by "id"`,
-        [organizationId, roleId],
-      )) as Array<{ id: string }>;
-      return rows.map((row) => row.id);
-    },
+    holdersOf: (organizationId, roleId) => roleHolders(deps.emFactory(), organizationId, roleId),
+    // Issue #2241 — on the caller's transaction: `organization_role.delete`
+    // asks it while it holds the Organization `for update`.
+    holdersOfWithin: (em, organizationId, roleId) => roleHolders(em, organizationId, roleId),
   };
+}
+
+/**
+ * Every holder of a role — removed and blocked ones included: the foreign key
+ * counts them all. A plain read, so the ids come back without loading the
+ * entities into anybody's unit of work, and without a lock.
+ */
+async function roleHolders(em: EntityManager, organizationId: string, roleId: string): Promise<string[]> {
+  const rows = (await em.execute(
+    `select "id" from "customer_accounts"
+      where "organization_id" = ? and "organization_role_id" = ?
+      order by "id"`,
+    [organizationId, roleId],
+  )) as Array<{ id: string }>;
+  return rows.map((row) => row.id);
 }

@@ -254,7 +254,8 @@ sources of truth for one fact.
 ## R7 — Layer 2b: scope on the product editor *(OQ-4 for what is shown outside a tab's scopes)*
 
 **Decision.** A contribution to a scoped zone may declare `scopes` (a subset of the host
-declaration's levels that includes `global`; default `['global']`). The product editor's zone props
+declaration's levels that includes `global`). A tab that declares no `scopes` renders at every
+level the host declares, with the level in its props (contract P3, FR-040). The product editor's zone props
 carry `scope: ScopeRef`. `useRecordTabZone` takes the host's current level as an option and returns,
 per tab, `availableAtScope`. The host renders its own global-only notice for a tab that is not
 available at the current level.
@@ -336,7 +337,7 @@ panel that read its data on mount keeps showing the old values. Remounting is th
 
 **Decision.** The order, quote request and task screens have no one Save, and this feature does not
 give them one. Their record-tab zones carry no `saveSession` prop; a contributed panel there writes
-immediately (FR-026) and shows `ImmediateBadge`. The opportunity and project screens edit inline;
+immediately (FR-012) and shows `ImmediateBadge`. The opportunity and project screens edit inline;
 their record-tab zones carry no session either, and path S there uses 193's inline mode.
 
 **Rationale.** 180 § *Zone hosts that do not change*: a host whose panels write nothing staged needs
@@ -408,7 +409,7 @@ The member ↔ declaration pairing is held by `tsc` (R2), so it needs no finding
 **Decision.** Both screens move from local state to `?tab=`, replacing the history entry, with the
 bare address meaning the default tab.
 
-**Rationale.** FR-041 (a saved link to a contributed tab) needs an address. Every other record
+**Rationale.** FR-013 (a saved link to a contributed tab) needs an address. Every other record
 screen already has one. The behaviour of an address without `?tab=` is unchanged.
 
 ## R15 — Tab-body zones *(OQ-5 = A, owner 2026-12-04)*
@@ -438,14 +439,14 @@ Collisions are refused by the check in the tree (R13) and resolved deterministic
 
 **Recommendation: A, R1 to R8**, in separate work packages so that R6 to R8 can move to the next
 release without holding the rest. The inventory in `spec.md` gives the per-screen reasons. R9 to
-R11 are configuration records or builders with no request for extension; FR-054 makes a later
+R11 are configuration records or builders with no request for extension; FR-023 makes a later
 adoption mandatory only for new strips.
 
 ## R18 — Proof without a production contributor
 
 **Decision.** No production module gains a tab in this feature. Each host's adoption ships a test
-with a test-only contributor (FR-063), on 180 SC-006's precedent. The product editor's off-state
-integration test (193 P-6) gains the contributed tab.
+with a test-only contributor (FR-027), on 180 SC-006's precedent. The product editor's off-state
+integration test (193 P-6) passes unedited (T024); the host test carries both presence axes.
 
 **Rationale.** YAGNI (Principle IV): the issue asks for the mechanism. A demo contribution in core
 would be core naming a use case no customer asked for.

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { Render, type Config } from '@puckeditor/core';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { defaultPageBuilderConfig, withCmsPageRoot } from '../index.js';
 import { CatalogPreviewProvider } from '../components/catalog-preview-context.js';
 import { blockDataKey, blogPostsDataRequest } from '../utils/block-data.js';
@@ -88,24 +88,48 @@ const ORIGIN = {
 
 // ── Harness ──────────────────────────────────────────────────────────
 
-/** The built stylesheet with its `@layer` blocks unwrapped ahead of the unlayered rules. */
-function flattenLayers(css: string): string {
+/**
+ * The built stylesheet with its `@layer` blocks unwrapped ahead of the unlayered rules, and
+ * without its `@media` blocks.
+ *
+ * The expected values below are the **base (narrowest) tier**: they were recorded on a jsdom
+ * that did not evaluate `@media`, and the per-breakpoint tiers are read from the built
+ * stylesheet's text instead. jsdom 31 evaluates `@media` against its fixed 1024 px window, which
+ * would put the `md` and `lg` tiers in front of every read, so the media blocks are left out and
+ * the computed styles stay the base tier's.
+ *
+ * `keepMedia` lets the desktop-tier pass (at the end of this file) keep the media blocks whose
+ * condition, as {@link mediaCondition} writes it, it names; the base pass keeps none.
+ */
+function flattenLayers(css: string, keepMedia: (condition: string) => boolean = () => false): string {
   const probe = document.createElement('style');
   probe.textContent = css;
   document.head.appendChild(probe);
   const layered: string[] = [];
   const unlayered: string[] = [];
+  const kept = (rule: CSSRule): boolean =>
+    rule.constructor.name !== 'CSSMediaRule' || keepMedia(mediaCondition(rule as CSSMediaRule));
   for (const rule of Array.from(probe.sheet!.cssRules)) {
     const kind = rule.constructor.name;
-    if (kind === 'CSSLayerStatementRule') continue;
+    if (kind === 'CSSLayerStatementRule' || !kept(rule)) continue;
     if (kind === 'CSSLayerBlockRule') {
-      for (const inner of Array.from((rule as CSSGroupingRule).cssRules)) layered.push(inner.cssText);
+      for (const inner of Array.from((rule as CSSGroupingRule).cssRules)) {
+        if (kept(inner)) layered.push(inner.cssText);
+      }
       continue;
     }
     unlayered.push(rule.cssText);
   }
   probe.remove();
   return [...layered, ...unlayered].join('\n');
+}
+
+/**
+ * A media rule's condition as the minified stylesheet writes it: jsdom serialises
+ * `(min-width:1024px)` as `(min-width: 1024px)`, and this undoes that.
+ */
+function mediaCondition(rule: CSSMediaRule): string {
+  return rule.media.mediaText.replace(/\s*:\s*/g, ':').replace(/\s+/g, ' ').trim();
 }
 
 /** The index of the parenthesis closing the one opened just before `from`. */
@@ -167,6 +191,58 @@ function rgb(value: string): string {
   const probe = document.createElement('i');
   probe.style.color = value;
   return probe.style.color || value;
+}
+
+/**
+ * `literal` as jsdom computes `property` for an element in `element`'s place: a sibling at its
+ * font size, so `em`, unitless line heights and percentages resolve against what `element`'s
+ * would.
+ *
+ * jsdom 31 serialises a computed value resolved (`1.12` → `53.76px` on a 48 px heading,
+ * `1.15rem` → `18.4px`, `#e2e8f0` → `rgb(226, 232, 240)`, `minmax(0, 1fr)` → `minmax(0px, 1fr)`,
+ * an unquoted family name); jsdom 29 returned most of them as written. The expected values here
+ * are recorded as written, so each one is put through the same computation as the rendered
+ * value and the assertion stays an equality of the two, whichever form jsdom gives it. A literal
+ * the CSSOM refuses throws, rather than comparing against an inherited value.
+ */
+function computedAs(element: Element, property: string, literal: string): string {
+  const probe = document.createElement('div');
+  if (property !== 'font-size') {
+    probe.style.setProperty('font-size', getComputedStyle(element).getPropertyValue('font-size'));
+  }
+  probe.style.setProperty(property, literal);
+  if (probe.style.getPropertyValue(property) === '') {
+    throw new Error(`${property}: ${literal} is not a value the CSSOM parses`);
+  }
+  (element.parentElement ?? document.body).appendChild(probe);
+  const value = getComputedStyle(probe).getPropertyValue(property).trim();
+  probe.remove();
+  return value;
+}
+
+/** What `element` computes for `transition` when it has none: unset, or `none`, in jsdom's form. */
+function noTransition(element: Element): string[] {
+  return ['', ...['all 0s ease 0s', 'none'].map((value) => computedAs(element, 'transition', value))];
+}
+
+/**
+ * Whether `element` declares no `font-family` of its own, and so keeps the one it inherits.
+ *
+ * jsdom 29 answered `''` (or `inherit`) for such an element; jsdom 31 computes the inherited
+ * family. So the parent is given a family nothing else uses for the length of the read: an
+ * element with no declaration of its own computes exactly that, and one with a declaration
+ * keeps its own.
+ */
+function inheritsFontFamily(element: HTMLElement): boolean {
+  const parent = element.parentElement!;
+  const before = parent.style.getPropertyValue('font-family');
+  parent.style.setProperty('font-family', 'inherited-family-probe');
+  try {
+    return ['', 'inherit', 'inherited-family-probe'].includes(style(element, 'font-family'));
+  } finally {
+    if (before === '') parent.style.removeProperty('font-family');
+    else parent.style.setProperty('font-family', before);
+  }
 }
 
 function fontStack(value: string): string {
@@ -240,7 +316,7 @@ describe('fallback parity with no brand tokens (standing rule 9)', () => {
       expect(primary.classList).toContain('cmsc-btn--primary-solid');
       expect(buttonBorder(primary)).toBe(ORIGIN.primary);
       expect(rgb(style(primary, 'color'))).toBe(ORIGIN.white);
-      expect(fontStack(style(primary, 'font-family'))).toBe(ORIGIN.themeSans);
+      expect(fontStack(style(primary, 'font-family'))).toBe(fontStack(computedAs(primary, 'font-family', ORIGIN.themeSans)));
       expect(style(primary, 'font-size')).toBe('14px');
       expect(style(primary, 'font-weight')).toBe('700');
       expect(style(primary, 'min-height')).toBe('40px');
@@ -291,7 +367,7 @@ describe('fallback parity with no brand tokens (standing rule 9)', () => {
         expect(rgb(style(heading, 'color')), `${shape} ${level}`).toBe(ORIGIN.headingText);
         expect(fontStack(style(heading, 'font-family')), `${shape} ${level}`).toBe(ORIGIN.inlineSans);
         expect(style(heading, 'font-weight'), `${shape} ${level}`).toBe('700');
-        expect(style(heading, 'line-height'), `${shape} ${level}`).toBe('1.12');
+        expect(style(heading, 'line-height'), `${shape} ${level}`).toBe(computedAs(heading, 'line-height', '1.12'));
       }
     }
   });
@@ -301,8 +377,8 @@ describe('fallback parity with no brand tokens (standing rule 9)', () => {
     expect(heading.classList).toContain('cmsc-t--h2');
     expect(style(heading, 'font-size')).toBe(ORIGIN.headingSizes.h2);
     expect(style(heading, 'font-weight')).toBe('700');
-    expect(style(heading, 'line-height')).toBe('1.12');
-    expect(style(heading, 'letter-spacing')).toBe('0em');
+    expect(style(heading, 'line-height')).toBe(computedAs(heading, 'line-height', '1.12'));
+    expect(style(heading, 'letter-spacing')).toBe(computedAs(heading, 'letter-spacing', '0em'));
     expect(rgb(style(heading, 'color'))).toBe(ORIGIN.headingText);
     expect(fontStack(style(heading, 'font-family'))).toBe(ORIGIN.inlineSans);
     expect(style(heading, 'margin-top')).toBe('0px');
@@ -352,7 +428,7 @@ describe('fallback parity with no brand tokens (standing rule 9)', () => {
     expect(style(subtitle, 'margin-bottom')).toBe('20px');
     const overlay = query(host, '.cmsc-pb-hero__overlay');
     // The minified rule reads `rgb(15 23 42/var(--cmsc-hero-overlay,.4))`: today's slate at 45 %.
-    expect(style(overlay, 'background-color').replace(/\s*\/\s*/, ' / ')).toBe('rgb(15 23 42 / 0.45)');
+    expect(style(overlay, 'background-color')).toBe(computedAs(overlay, 'background-color', 'rgb(15 23 42 / 0.45)'));
     const content = query(host, '.cmsc-pb-hero__content');
     expect(style(content, 'text-align')).toBe('left');
     const cta = query(host, 'a');
@@ -377,7 +453,7 @@ describe('fallback parity with no brand tokens (standing rule 9)', () => {
     const title = query(host, 'h1');
     expect(style(title, 'font-size')).toBe(ORIGIN.headingSizes.h1);
     expect(style(title, 'font-weight')).toBe('700');
-    expect(style(title, 'line-height')).toBe('1.12');
+    expect(style(title, 'line-height')).toBe(computedAs(title, 'line-height', '1.12'));
     expect(fontStack(style(title, 'font-family'))).toBe(ORIGIN.inlineSans);
     expect(rgb(style(title, 'color'))).toBe(ORIGIN.headingText);
     expect(style(query(host, '.cmsc-pb-hero__content'), 'text-align')).toBe('left');
@@ -409,16 +485,16 @@ describe('fallback parity with no brand tokens (standing rule 9)', () => {
       const host = render('cms.FeatureList', props);
       const grid = query(host, 'ul.cmsc-pb-feature-list');
       expect(style(grid, 'display'), shape).toBe('grid');
-      expect(style(grid, 'grid-template-columns'), shape).toBe('repeat(3, minmax(0, 1fr))');
+      expect(style(grid, 'grid-template-columns'), shape).toBe(computedAs(grid, 'grid-template-columns', 'repeat(3, minmax(0, 1fr))'));
       expect(style(grid, 'gap'), shape).toBe(ORIGIN.gap);
       expect(style(grid, 'text-align'), shape).toBe('left');
       const title = query(host, 'h3.cmsc-pb-feature-list__title');
-      expect(style(title, 'font-size'), shape).toBe('1.05rem');
+      expect(style(title, 'font-size'), shape).toBe(computedAs(title, 'font-size', '1.05rem'));
       expect(style(title, 'font-weight'), shape).toBe('600');
       expect(rgb(style(title, 'color')), shape).toBe(ORIGIN.headingText);
       const desc = query(host, '.cmsc-pb-feature-list__desc');
-      expect(style(desc, 'font-size'), shape).toBe('0.9rem');
-      expect(style(desc, 'line-height'), shape).toBe('1.45');
+      expect(style(desc, 'font-size'), shape).toBe(computedAs(desc, 'font-size', '0.9rem'));
+      expect(style(desc, 'line-height'), shape).toBe(computedAs(desc, 'line-height', '1.45'));
       expect(rgb(style(desc, 'color')), shape).toBe('rgb(71, 85, 105)');
       const icon = query(host, '.cmsc-pb-feature-list__icon');
       expect(rgb(style(icon, 'color') || resolveVars(icon, icon.style.color)), shape).toBe('rgb(15, 118, 110)');
@@ -436,15 +512,15 @@ describe('fallback parity with no brand tokens (standing rule 9)', () => {
     ] as const) {
       const host = render('cms.Stats', props);
       const grid = query(host, 'ul.cmsc-pb-stats');
-      expect(style(grid, 'grid-template-columns'), shape).toBe('repeat(4, minmax(0, 1fr))');
+      expect(style(grid, 'grid-template-columns'), shape).toBe(computedAs(grid, 'grid-template-columns', 'repeat(4, minmax(0, 1fr))'));
       expect(style(grid, 'gap'), shape).toBe(ORIGIN.gap);
       expect(style(grid, 'text-align'), shape).toBe('center');
       const value = query(host, '.cmsc-pb-stats__value');
       expect(style(value, 'font-weight'), shape).toBe('700');
-      expect(style(value, 'line-height'), shape).toBe('1.1');
+      expect(style(value, 'line-height'), shape).toBe(computedAs(value, 'line-height', '1.1'));
       expect(rgb(resolveVars(value, value.style.color)), shape).toBe('rgb(15, 118, 110)');
       const label = query(host, '.cmsc-pb-stats__label');
-      expect(style(label, 'font-size'), shape).toBe('0.9rem');
+      expect(style(label, 'font-size'), shape).toBe(computedAs(label, 'font-size', '0.9rem'));
       expect(rgb(style(label, 'color')), shape).toBe('rgb(100, 116, 139)');
     }
     // jsdom's CSSOM drops a `clamp()` value, so the value's size is read from the rule itself.
@@ -462,14 +538,14 @@ describe('fallback parity with no brand tokens (standing rule 9)', () => {
       const host = render('cms.Testimonial', props);
       expect(query(host, '.cmsc-pb-testimonial').outerHTML, shape).toContain('#f8fafc');
       const quote = query(host, 'blockquote.cmsc-pb-testimonial__quote');
-      expect(style(quote, 'font-size'), shape).toBe('1.15rem');
-      expect(style(quote, 'line-height'), shape).toBe('1.55');
+      expect(style(quote, 'font-size'), shape).toBe(computedAs(quote, 'font-size', '1.15rem'));
+      expect(style(quote, 'line-height'), shape).toBe(computedAs(quote, 'line-height', '1.55'));
       expect(rgb(style(quote, 'color')), shape).toBe(ORIGIN.headingText);
       expect(style(quote, 'margin-bottom'), shape).toBe('16px');
       const author = query(host, '.cmsc-pb-testimonial__author');
       expect(style(author, 'font-weight'), shape).toBe('600');
       const role = query(host, '.cmsc-pb-testimonial__role');
-      expect(style(role, 'font-size'), shape).toBe('0.875rem');
+      expect(style(role, 'font-size'), shape).toBe(computedAs(role, 'font-size', '0.875rem'));
       expect(rgb(style(role, 'color')), shape).toBe('rgb(100, 116, 139)');
       // A rich quote's paragraph sits flush, as today's bare text did.
       const paragraph = quote.querySelector('p');
@@ -644,7 +720,7 @@ describe('scheme, fonts and overflow of the new blocks (T120–T123)', () => {
     const p = query(host, 'p');
     expect(rgb(style(p, 'color'))).toBe(ORIGIN.bodyText);
     expect(style(p, 'font-size')).toBe('16px');
-    expect(style(p, 'line-height')).toBe('1.65');
+    expect(style(p, 'line-height')).toBe(computedAs(p, 'line-height', '1.65'));
     expect(rgb(style(query(host, 'h2'), 'color'))).toBe(ORIGIN.headingText);
     expect(rgb(style(query(host, 'a'), 'color'))).toBe('rgb(37, 99, 235)'); // #2563eb
     expect(rgb(style(query(host, 'blockquote'), 'color'))).toBe('rgb(71, 85, 105)'); // #475569
@@ -664,7 +740,8 @@ describe('scheme, fonts and overflow of the new blocks (T120–T123)', () => {
       '--cmsb-font-heading': '"Brand Heading", serif',
     });
     expect(style(query(host, 'p'), 'font-size')).toBe('18px');
-    expect(fontStack(style(query(host, 'h2'), 'font-family'))).toBe('"Brand Heading", serif');
+    const h2 = query(host, 'h2');
+    expect(fontStack(style(h2, 'font-family'))).toBe(fontStack(computedAs(h2, 'font-family', '"Brand Heading", serif')));
   });
 
   const BODY_BLOCKS: ReadonlyArray<[string, Record<string, unknown>, string]> = [
@@ -680,7 +757,7 @@ describe('scheme, fonts and overflow of the new blocks (T120–T123)', () => {
 
   it.each(BODY_BLOCKS)('T122 %s: with no tokens the body keeps the page\'s font, as today', (type, props, selector) => {
     const body = query(render(type, props), selector);
-    expect(['', 'inherit']).toContain(style(body, 'font-family'));
+    expect(inheritsFontFamily(body), style(body, 'font-family')).toBe(true);
   });
 
   it.each(BODY_BLOCKS)('T122 %s: the body takes the brand body font, a heading in it the brand heading font', (type, props, selector) => {
@@ -698,18 +775,21 @@ describe('scheme, fonts and overflow of the new blocks (T120–T123)', () => {
       '--cmsb-font-heading': '"Brand Heading", serif',
     });
     const body = query(host, selector);
-    expect(fontStack(style(body, 'font-family'))).toBe('"Brand Body", sans-serif');
-    expect(fontStack(style(query(body, 'h4'), 'font-family'))).toBe('"Brand Heading", serif');
+    expect(fontStack(style(body, 'font-family'))).toBe(fontStack(computedAs(body, 'font-family', '"Brand Body", sans-serif')));
+    const h4 = query(body, 'h4');
+    expect(fontStack(style(h4, 'font-family'))).toBe(fontStack(computedAs(h4, 'font-family', '"Brand Heading", serif')));
   });
 
   it('T122 cms.FeatureList title takes the brand heading font, and keeps the page\'s font with no tokens', () => {
     const props = { items: [{ title: 'Fast', body: doc(para('Feature body')) }] };
-    expect(['', 'inherit']).toContain(style(query(render('cms.FeatureList', props), '.cmsc-pb-feature-list__title'), 'font-family'));
+    const unbranded = query(render('cms.FeatureList', props), '.cmsc-pb-feature-list__title');
+    expect(inheritsFontFamily(unbranded), style(unbranded, 'font-family')).toBe(true);
     const host = renderTree(
       [{ type: 'cms.FeatureList', props: { id: 'fl-h', ...((defaultPageBuilderConfig as Config).components['cms.FeatureList']?.defaultProps ?? {}), ...props } }],
       { '--cmsb-font-heading': '"Brand Heading", serif' },
     );
-    expect(fontStack(style(query(host, '.cmsc-pb-feature-list__title'), 'font-family'))).toBe('"Brand Heading", serif');
+    const title = query(host, '.cmsc-pb-feature-list__title');
+    expect(fontStack(style(title, 'font-family'))).toBe(fontStack(computedAs(title, 'font-family', '"Brand Heading", serif')));
   });
 
   it.each(BODY_BLOCKS)('T121 %s: an image in the body never overflows its column', (type, props, selector) => {
@@ -793,7 +873,7 @@ describe('the R5 extensions keep today\'s look with no new option chosen (T133�
 
   it('T134 cms.Text with a measure, centred: held to it and centred in its column', () => {
     const text = query(render('cms.Text', { textMaxWidth: 'medium', textAlign: 'center' }), 'p');
-    expect(style(text, 'max-width')).toBe('48rem');
+    expect(style(text, 'max-width')).toBe(computedAs(text, 'max-width', '48rem'));
     expect(style(text, 'margin-left')).toBe('auto');
     expect(style(text, 'margin-right')).toBe('auto');
   });
@@ -869,7 +949,7 @@ describe('carousel controls, grid, filter and scrim; the tab bar (T129–T132)',
     const host = carousel({ layout: 'grid', columns: { base: 1, tablet: 2, desktop: 4 } });
     const list = query(host, '.cmsc-pb-carousel--grid .cmsc-pb-carousel__slides');
     expect(style(list, 'display')).toBe('grid');
-    expect(style(list, 'grid-template-columns')).toBe('repeat(1, minmax(0, 1fr))');
+    expect(style(list, 'grid-template-columns')).toBe(computedAs(list, 'grid-template-columns', 'repeat(1, minmax(0, 1fr))'));
     const item = query(host, '.cmsc-pb-carousel__slide');
     expect(style(item, 'max-width')).toBe('none');
     item.hidden = true;
@@ -1057,7 +1137,8 @@ describe('R6: rows in a content frame, body text in a scheme, media frames (T138
     const large = query(renderTree([block('cms.LinkTile', 'lt-3', { mediaCornerRadius: 'large' })]), '.cmsc-pb-link-tile__media');
     expect(style(large, 'border-radius')).toBe('16px');
     const dark = renderTree([section('s-1', { scheme: 'dark' }, [block('cms.LinkTile', 'lt-4')])]);
-    expect(paint(query(dark, '.cmsc-pb-link-tile__media'))).toBe('transparent');
+    const darkMedia = query(dark, '.cmsc-pb-link-tile__media');
+    expect(paint(darkMedia)).toBe(rgb(computedAs(darkMedia, 'background', 'transparent')));
     expect(style(query(dark, '.cmsc-pb-link-tile__placeholder'), 'background')).toMatch(DARK_TINT);
   });
 
@@ -1069,7 +1150,8 @@ describe('R6: rows in a content frame, body text in a scheme, media frames (T138
     const square = query(renderTree([block('cms.CarouselImage', 'ci-2', { mediaCornerRadius: 'none' })]), '.cmsc-pb-carousel-image');
     expect(style(square, 'border-radius')).toBe('0px');
     const dark = renderTree([section('s-1', { scheme: 'dark' }, [block('cms.CarouselImage', 'ci-3')])]);
-    expect(paint(query(dark, '.cmsc-pb-carousel-image'))).toBe('transparent');
+    const darkImage = query(dark, '.cmsc-pb-carousel-image');
+    expect(paint(darkImage)).toBe(rgb(computedAs(darkImage, 'background', 'transparent')));
     expect(style(query(dark, '.cmsc-pb-carousel-image__placeholder'), 'background')).toMatch(DARK_TINT);
   });
 
@@ -1126,7 +1208,8 @@ describe('cms.Section overlap and empty collapse keep today\'s look when unused 
     const [first, second] = sections(
       renderTree([section('s-1', { scheme: 'dark' }, [text('t-1')]), section('s-2', { overlap: 'l' }, [text('t-2')])]),
     ) as [HTMLElement, HTMLElement];
-    expect(style(frame(second), 'margin-top').replace(/\s+/g, '')).toBe('calc(-1*40px)');
+    const pulled = frame(second);
+    expect(style(pulled, 'margin-top').replace(/\s+/g, '')).toBe(computedAs(pulled, 'margin-top', 'calc(-1 * 40px)').replace(/\s+/g, ''));
     expect(style(second, 'z-index')).toBe('1');
     expect(style(second, 'padding-top')).toBe('40px'); // its own spacing is unchanged
     expect(style(second, 'display')).toBe('flow-root');
@@ -1226,7 +1309,7 @@ describe('R7: filter style, item typography, controls alignment (T143, T144, T14
 
   it('T144 a carousel caption keeps today\'s 14 px semibold; a type token or a font role sizes its text', () => {
     const plain = query(render('cms.CarouselImage', { image, caption, captionPlacement: 'bottom-left' }), '.cmsc-pb-carousel-image__caption');
-    expect(style(plain, 'font-size')).toBe('0.875rem');
+    expect(style(plain, 'font-size')).toBe(computedAs(plain, 'font-size', '0.875rem'));
     expect(style(plain, 'font-weight')).toBe('600');
     const sized = query(
       render('cms.CarouselImage', { image, caption, captionPlacement: 'bottom-left', captionSize: 'lead', captionFont: 'heading' }),
@@ -1241,7 +1324,7 @@ describe('R7: filter style, item typography, controls alignment (T143, T144, T14
   it('T144 a link tile keeps today\'s 18 px semibold title and a link-coloured label; a button label is a primary button', () => {
     const plain = render('cms.LinkTile', { title, linkLabel: 'More' });
     const heading = query(plain, '.cmsc-pb-link-tile__title');
-    expect(style(heading, 'font-size')).toBe('1.125rem');
+    expect(style(heading, 'font-size')).toBe(computedAs(heading, 'font-size', '1.125rem'));
     expect(style(heading, 'font-weight')).toBe('600');
     expect(rgb(style(query(plain, '.cmsc-pb-link-tile__label'), 'color'))).toBe(ORIGIN.primary);
     const sized = query(render('cms.LinkTile', { title, linkLabel: 'More', titleSize: 'h4' }), '.cmsc-pb-link-tile__title-text');
@@ -1329,14 +1412,17 @@ describe('R8: brand body font on carousels and cards, text weight, heading measu
 
   it('T150 the carousel (its filter bar and controls) keeps the page\'s font with no tokens and takes the brand body font', () => {
     const filter = { show: true, allLabel: 'All', tags: [{ tag: 'a', label: 'Alpha' }] };
-    expect(['', 'inherit']).toContain(style(query(page('cms.ContentSlider', { filter }), '.cmsc-pb-carousel'), 'font-family'));
+    const carouselRoot = query(page('cms.ContentSlider', { filter }), '.cmsc-pb-carousel');
+    expect(inheritsFontFamily(carouselRoot), style(carouselRoot, 'font-family')).toBe(true);
     const branded = query(page('cms.ContentSlider', { filter }, BRAND), '.cmsc-pb-carousel');
-    expect(fontStack(style(branded, 'font-family'))).toBe('"Brand Body", sans-serif');
+    expect(fontStack(style(branded, 'font-family'))).toBe(fontStack(computedAs(branded, 'font-family', '"Brand Body", sans-serif')));
   });
 
   it('T150 the product card keeps the page\'s font with no tokens and takes the brand body font', async () => {
-    expect(['', 'inherit']).toContain(style(query(await card(), '.cmsc-pb-product-card'), 'font-family'));
-    expect(fontStack(style(query(await card(BRAND), '.cmsc-pb-product-card'), 'font-family'))).toBe('"Brand Body", sans-serif');
+    const cardRoot = query(await card(), '.cmsc-pb-product-card');
+    expect(inheritsFontFamily(cardRoot), style(cardRoot, 'font-family')).toBe(true);
+    const brandedCard = query(await card(BRAND), '.cmsc-pb-product-card');
+    expect(fontStack(style(brandedCard, 'font-family'))).toBe(fontStack(computedAs(brandedCard, 'font-family', '"Brand Body", sans-serif')));
   });
 
   it('T151 a chosen weight overrides the text\'s own; nothing chosen keeps today\'s', async () => {
@@ -1364,7 +1450,9 @@ describe('R8: brand body font on carousels and cards, text weight, heading measu
       page('cms.ContentSlider', { bleed: 'end', slidesPerView: 1.25, controlsPlacement: 'below', controlsAlignTo: 'slide' }),
       '.cmsc-pb-carousel__controls--below',
     );
-    expect(style(toSlide, 'width').replace(/\s+/g, '')).toBe('calc((100%-(1.25-1)*16px)/1.25)');
+    expect(style(toSlide, 'width').replace(/\s+/g, '')).toBe(
+      computedAs(toSlide, 'width', 'calc((100% - (1.25 - 1) * 16px) / 1.25)').replace(/\s+/g, ''),
+    );
     expect(style(toSlide, 'max-width')).toBe('100%');
   });
 });
@@ -1395,7 +1483,7 @@ describe('R8: a scrolling tab bar, a Column\'s distribution and a block\'s order
     const host = render('cms.Tabs', { barOverflow: 'scroll' });
     const list = query(host, '.cmsc-pb-tabs__list');
     expect(style(list, 'border-bottom-style')).toBe('none');
-    expect(style(list, 'box-shadow').replace(/\s+/g, ' ')).toBe('inset 0 -1px 0 #e2e8f0');
+    expect(style(list, 'box-shadow').replace(/\s+/g, ' ')).toBe(computedAs(list, 'box-shadow', 'inset 0 -1px 0 #e2e8f0').replace(/\s+/g, ' '));
     expect(style(query(host, '.cmsc-pb-tabs__tab--active'), 'margin-bottom')).toMatch(/^0(px)?$/);
   });
 
@@ -1475,7 +1563,7 @@ describe('R9: a Column\'s order, item titles, the scrolling filter bar, a mobile
     expect([style(bar, 'overflow-x'), style(bar, 'overflow')]).toContain('auto hidden');
     expect(style(bar, 'max-width')).toBe('100%');
     expect(style(bar, 'border-bottom-style')).toBe('none');
-    expect(style(bar, 'box-shadow').replace(/\s+/g, ' ')).toBe('inset 0 -1px 0 #d9e0e7');
+    expect(style(bar, 'box-shadow').replace(/\s+/g, ' ')).toBe(computedAs(bar, 'box-shadow', 'inset 0 -1px 0 #d9e0e7').replace(/\s+/g, ' '));
     const button = query(host, '.cmsc-pb-carousel__filter-button');
     expect(style(button, 'flex-shrink')).toBe('0');
     expect(style(button, 'white-space')).toBe('nowrap');
@@ -1509,8 +1597,8 @@ describe('R9: the tab size per breakpoint, the arrow icon, an inline icon, rich-
     expect(style(plain, 'font-size')).toBe('20px');
     const drawn = render('cms.ContentSlider', { slides: items, controlsPlacement: 'below', controls: { arrows: true, dots: false, arrowIcon: 'arrow' } });
     const icon = query(drawn, '.cmsc-pb-carousel__arrow svg.cmsc-pb-carousel__arrow-icon');
-    expect(style(icon, 'width')).toBe('0.8em');
-    expect(style(icon, 'height')).toBe('0.8em');
+    expect(style(icon, 'width')).toBe(computedAs(icon, 'width', '0.8em'));
+    expect(style(icon, 'height')).toBe(computedAs(icon, 'height', '0.8em'));
   });
 
   it('T163 an inline icon sits on the text line in the text\'s colour; nothing else changes', () => {
@@ -1518,7 +1606,7 @@ describe('R9: the tab size per breakpoint, the arrow icon, an inline icon, rich-
       render('cms.Heading', { text: { type: 'doc', content: [{ type: 'paragraph', content }] } });
     const icon = query(heading([{ type: 'text', text: 'New ' }, { type: 'inlineIcon', attrs: { name: 'sparkles' } }]), 'svg.cmsc-inline-icon');
     expect(style(icon, 'display')).toBe('inline-block');
-    expect(style(icon, 'vertical-align')).toBe('-0.125em');
+    expect(style(icon, 'vertical-align')).toBe(computedAs(icon, 'vertical-align', '-0.125em'));
     expect(icon.getAttribute('stroke')).toBe('currentColor');
     // In a gradient phrase (transparent text) it takes the accent colour, today's #1261a6 with no brand.
     const gradient = query(
@@ -1569,7 +1657,8 @@ describe('R10: the card image box and divider, a chevron read-more, full-width b
   it('T168 unset, the cards keep today\'s borders; a line divider draws one under the card, in the chosen colour or the neutral border', async () => {
     // Today's rules, untouched: the bordered card and the borderless showcase.
     expect(builtCss).toContain('.cmsc-pb-product-card{border:1px solid var(--cmsb-n-200,#e2e8f0);');
-    expect(builtCss).toContain('.cmsc-pb-product-card--showcase{background:0 0;border:0}');
+    // Since #2279 the showcase card has no corner of its own either, so the line's ends stay square.
+    expect(builtCss).toContain('.cmsc-pb-product-card--showcase{background:0 0;border:0;border-radius:0}');
     expect(['0', '0px', '']).toContain(style(query(await card({ variant: 'showcase' }), '.cmsc-pb-product-card'), 'padding-bottom'));
     // The line: a rule of its own, read only with the class (no `var()` expansion in jsdom's border shorthand).
     expect(builtCss).toContain(
@@ -1628,14 +1717,14 @@ describe('R10: an inline icon\'s size and offset, a background\'s size, repeat a
   it('T166 an inline icon with no size or offset is today\'s 1 em on the line; a sized one takes its own', () => {
     const plain = query(heading([{ type: 'text', text: 'New ' }, { type: 'inlineIcon', attrs: { name: 'sparkles' } }]), 'svg.cmsc-inline-icon');
     expect(plain.getAttribute('width')).toBe('1em');
-    expect(style(plain, 'vertical-align')).toBe('-0.125em');
+    expect(style(plain, 'vertical-align')).toBe(computedAs(plain, 'vertical-align', '-0.125em'));
     const sized = query(
       heading([{ type: 'text', text: 'New ' }, { type: 'inlineIcon', attrs: { name: 'sparkles', size: '0.5em', offset: 0.4 } }]),
       'svg.cmsc-inline-icon',
     );
     expect(sized.getAttribute('width')).toBe('0.5em');
     expect(sized.getAttribute('height')).toBe('0.5em');
-    expect(style(sized, 'vertical-align')).toBe('0.4em');
+    expect(style(sized, 'vertical-align')).toBe(computedAs(sized, 'vertical-align', '0.4em'));
     expect(style(sized, 'display')).toBe('inline-block');
   });
 
@@ -1657,8 +1746,10 @@ describe('R10: an inline icon\'s size and offset, a background\'s size, repeat a
     });
     const tile = query(host, '.cmsc-section__media > .cmsc-section__tile');
     expect(style(tile, 'position')).toBe('absolute');
-    expect(style(tile, 'background-image').replace(/["']/g, '')).toBe('url(/media/dots.svg)');
-    expect(style(tile, 'background-size')).toBe('240px');
+    expect(style(tile, 'background-image').replace(/["']/g, '')).toBe(
+      computedAs(tile, 'background-image', 'url(/media/dots.svg)').replace(/["']/g, ''),
+    );
+    expect(style(tile, 'background-size')).toBe(computedAs(tile, 'background-size', '240px'));
     expect(style(tile, 'background-repeat')).toBe('repeat');
   });
 });
@@ -1667,12 +1758,12 @@ describe('R11: the tabs\' hover look and panel change keep today\'s look when un
   it('T174 tabs with no hover colour: no transition and today\'s colours; a set hover colour adds only a short transition', () => {
     const plain = render('cms.Tabs', { variant: 'pills' });
     const other = query(plain, '.cmsc-pb-tabs__tab:not(.cmsc-pb-tabs__tab--active)');
-    expect(['', 'all 0s ease 0s', 'none']).toContain(style(other, 'transition'));
+    expect(noTransition(other)).toContain(style(other, 'transition'));
     expect(rgb(style(other, 'color'))).toBe('rgb(100, 116, 139)'); // #64748b
     const hover = render('cms.Tabs', { variant: 'pills', tabStyle: { hoverBackground: '#1d4ed8', hoverColor: '#ffffff' } });
     const tab = query(hover, '.cmsc-pb-tabs__tab:not(.cmsc-pb-tabs__tab--active)');
     // The built sheet is minified: 200 ms is written `.2s`.
-    expect(style(tab, 'transition')).toMatch(/background-color (\.2s|200ms)/);
+    expect(style(tab, 'transition')).toMatch(/background-color (\.2s|200ms|0\.2s)/);
     // At rest (no pointer over it) the tab keeps its own colour.
     expect(rgb(style(tab, 'color'))).toBe('rgb(100, 116, 139)');
   });
@@ -1733,7 +1824,7 @@ describe('R11: carousel ends and item hover colours keep today\'s look when unus
   it('T172 a caption and a tile with no hover colour: no transition, today\'s colours; a set one adds only a short transition', () => {
     const IMAGE = { image: { imageSource: 'url', src: 'https://example.com/a.jpg', alt: 'A' }, caption: doc('Machines') };
     const plain = query(render('cms.CarouselImage', IMAGE), '.cmsc-pb-carousel-image__caption');
-    expect(['', 'all 0s ease 0s', 'none']).toContain(style(plain, 'transition'));
+    expect(noTransition(plain)).toContain(style(plain, 'transition'));
     expect(rgb(style(plain, 'color'))).toBe(ORIGIN.white);
     const hover = query(render('cms.CarouselImage', { ...IMAGE, captionHoverColor: '#1d4ed8' }), '.cmsc-pb-carousel-image__caption');
     expect(style(hover, 'transition')).toMatch(/color (\.2s|200ms|0\.2s)/);
@@ -1741,7 +1832,7 @@ describe('R11: carousel ends and item hover colours keep today\'s look when unus
 
     const TILE = { title: doc('Machines'), linkLabel: 'See more', link: { kind: 'page', slug: 'machines' } };
     const title = query(render('cms.LinkTile', TILE), '.cmsc-pb-link-tile__title');
-    expect(['', 'all 0s ease 0s', 'none']).toContain(style(title, 'transition'));
+    expect(noTransition(title)).toContain(style(title, 'transition'));
     expect(rgb(style(title, 'color'))).toBe(ORIGIN.headingText);
     const tile = render('cms.LinkTile', { ...TILE, titleHoverColor: '#1d4ed8', labelHoverColor: '#1d4ed8' });
     expect(style(query(tile, '.cmsc-pb-link-tile__title'), 'transition')).toMatch(/color (\.2s|200ms|0\.2s)/);
@@ -2035,5 +2126,267 @@ describe('R15: the post card\'s look keeps today\'s card when unused (T189)', ()
     expect(zero(style(card, 'border-radius'))).toBe(true);
     expect(style(card, 'padding-top')).toBe('12px');
     expect(style(query(set, '.cmsc-pb-post-card__body'), 'padding-left')).toBe('24px');
+  });
+});
+
+/**
+ * The desktop tier (#2346): the values jsdom's fixed 1024 px window computes.
+ *
+ * Every case above reads the base (narrowest) tier, because the shared sheet leaves the media
+ * blocks out (see {@link flattenLayers}). This pass swaps that sheet for one that keeps the
+ * media blocks of the width conditions that hold at 1024 px — the desktop tier
+ * `(min-width:1024px)` and the tablet tier `(min-width:768px)` it cascades over — and asserts
+ * what those cases render there. A value the desktop tier does not set reads through to the
+ * tablet tier, as it does in a browser at that width.
+ *
+ * jsdom's window is fixed at 1024 px, so this is the only tier other than the base one that can
+ * be read; the tablet-only range and the phone-only conditions stay out of reach. The tier is
+ * named, not inferred: the first case fails if the window, the stylesheet's width conditions, or
+ * which of them hold at 1024 px change, so a moved breakpoint is a red test here rather than a
+ * pass that silently reads another tier. Conditions other than width (hover, motion, forced
+ * colours) are left out, so only the viewport's width separates this pass from the base one.
+ *
+ * Each expected value is a literal recorded from this tier (2026-12-06, jsdom 31) and put through
+ * {@link computedAs}, so it is compared in jsdom's normalised form.
+ */
+describe('the desktop tier at jsdom\'s 1024 px window (#2346)', () => {
+  /** The media query this pass treats as the tier holding jsdom's 1024 px window. */
+  const DESKTOP_TIER = '(min-width:1024px)';
+  /** Every width condition the built stylesheet writes, and whether it holds at 1024 px. */
+  const WIDTH_CONDITIONS_AT_1024: Readonly<Record<string, boolean>> = {
+    '(max-width:767px)': false,
+    '(max-width:767.98px)': false,
+    '(max-width:1023px)': false,
+    '(min-width:768px) and (max-width:1023px)': false,
+    '(min-width:768px) and (max-width:1023.98px)': false,
+    '(min-width:768px)': true,
+    [DESKTOP_TIER]: true,
+  };
+
+  /** Every media condition in `css`, at any depth (inside a layer, a media or a supports block). */
+  function mediaConditions(css: string): string[] {
+    const probe = document.createElement('style');
+    probe.textContent = css;
+    document.head.appendChild(probe);
+    const found = new Set<string>();
+    const walk = (rules: CSSRuleList): void => {
+      for (const rule of Array.from(rules)) {
+        if (rule.constructor.name === 'CSSMediaRule') found.add(mediaCondition(rule as CSSMediaRule));
+        if ('cssRules' in rule) walk((rule as CSSGroupingRule).cssRules);
+      }
+    };
+    walk(probe.sheet!.cssRules);
+    probe.remove();
+    return [...found];
+  }
+
+  /** Whether jsdom applies a rule under `condition` in its current window. */
+  function holds(condition: string): boolean {
+    const sheet = document.createElement('style');
+    sheet.textContent = `@media ${condition}{#desktop-tier-probe{order:7}}`;
+    const element = document.createElement('div');
+    element.id = 'desktop-tier-probe';
+    document.head.appendChild(sheet);
+    document.body.appendChild(element);
+    try {
+      return getComputedStyle(element).getPropertyValue('order') === '7';
+    } finally {
+      element.remove();
+      sheet.remove();
+    }
+  }
+
+  /** `element`'s `property` equals `literal` as jsdom computes it there; colours through {@link rgb}. */
+  function expectComputed(element: HTMLElement, property: string, literal: string, label = ''): void {
+    const message = `${label} ${property}: ${literal}`.trim();
+    const expected = computedAs(element, property, literal);
+    if (property === 'color' || property.endsWith('-color')) expect(rgb(style(element, property)), message).toBe(rgb(expected));
+    else expect(style(element, property).replace(/\s+/g, ''), message).toBe(expected.replace(/\s+/g, ''));
+  }
+
+  const doc = (text: string): unknown => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+  const blockDefaults = (type: string): Record<string, unknown> =>
+    ((defaultPageBuilderConfig as Config).components[type]?.defaultProps ?? {}) as Record<string, unknown>;
+  const block = (type: string, id: string, props: Record<string, unknown> = {}): unknown => ({
+    type,
+    props: { ...blockDefaults(type), id, ...props },
+  });
+  function renderTree(content: unknown[], wrap: (tree: unknown) => unknown = (tree) => tree): HTMLElement {
+    const host = document.createElement('div');
+    const tree = createElement(Render as never, { config: defaultPageBuilderConfig as never, data: { root: { props: {} }, content, zones: {} } as never });
+    host.innerHTML = renderToString(wrap(tree) as never);
+    document.body.appendChild(host);
+    return host;
+  }
+  const accordion = (props: Record<string, unknown> = {}): HTMLElement =>
+    render('cms.Accordion', { items: [{ title: 'One', panel: [] }, { title: 'Two', panel: [] }], defaultOpen: 0, ...props });
+
+  let parked: HTMLStyleElement[] = [];
+  let desktopSheet: HTMLStyleElement | null = null;
+
+  beforeAll(() => {
+    parked = Array.from(document.head.querySelectorAll('style'));
+    for (const sheet of parked) sheet.remove();
+    desktopSheet = document.createElement('style');
+    desktopSheet.textContent = flattenLayers(builtCss, (condition) => WIDTH_CONDITIONS_AT_1024[condition] === true);
+    document.head.appendChild(desktopSheet);
+  });
+
+  afterAll(() => {
+    desktopSheet?.remove();
+    for (const sheet of parked) document.head.appendChild(sheet);
+  });
+
+  it(`the desktop tier is ${DESKTOP_TIER}, and it and the tablet tier are the width conditions holding at 1024 px`, () => {
+    expect(window.innerWidth).toBe(1024);
+    const widths = mediaConditions(builtCss).filter((condition) => /width/.test(condition));
+    expect(widths.sort()).toEqual(Object.keys(WIDTH_CONDITIONS_AT_1024).sort());
+    for (const condition of widths) expect(holds(condition), condition).toBe(WIDTH_CONDITIONS_AT_1024[condition]);
+    expect(holds('(min-width:1025px)'), 'the window is no wider than the tier\'s lower bound').toBe(false);
+  });
+
+  it('T148 a Section\'s default `l` spacing is 64 px, and an `l` overlap pulls its frame up by it', () => {
+    const text = (id: string): unknown => block('cms.Text', id, { text: 'Body' });
+    const news = (id: string): unknown => block('blog.LatestPosts', id);
+    const section = (id: string, props: Record<string, unknown>, content: unknown[]): unknown =>
+      block('cms.Section', id, { ...props, content });
+    const sections = (host: HTMLElement): HTMLElement[] => Array.from(host.querySelectorAll<HTMLElement>('section.cmsc-section'));
+    const frame = (element: HTMLElement): HTMLElement => element.querySelector<HTMLElement>(':scope > .cmsc-section__frame')!;
+
+    const [, untouched] = sections(renderTree([section('s-1', {}, [text('t-1')]), section('s-2', {}, [text('t-2')])]));
+    expectComputed(untouched!, 'padding-top', '64px', 'untouched');
+    const [, overlapping] = sections(renderTree([section('s-1', { scheme: 'dark' }, [text('t-1')]), section('s-2', { overlap: 'l' }, [text('t-2')])]));
+    expectComputed(frame(overlapping!), 'margin-top', 'calc(-1 * 64px)', 'overlap');
+    expectComputed(overlapping!, 'padding-top', '64px', 'overlap');
+    const [full, imaged] = sections(
+      renderTree([
+        section('s-2', {}, [news('lp-2'), text('t-1')]),
+        section('s-3', { background: { kind: 'image', imageSource: 'url', imageUrl: 'https://cdn.example.com/a.jpg' } }, [news('lp-3')]),
+      ]),
+    );
+    expectComputed(full!, 'padding-top', '64px', 'with content');
+    expectComputed(full!, 'padding-bottom', '64px', 'with content');
+    expectComputed(imaged!, 'padding-top', '64px', 'with an image');
+  });
+
+  it('T130 a carousel grid lays its items out in the desktop count of columns', () => {
+    const host = render('cms.ContentSlider', { layout: 'grid', columns: { base: 1, tablet: 2, desktop: 4 } });
+    expectComputed(query(host, '.cmsc-pb-carousel--grid .cmsc-pb-carousel__slides'), 'grid-template-columns', 'repeat(4, minmax(0, 1fr))');
+  });
+
+  it('T153 controls aligned to the first slide span one slide at the desktop gap', () => {
+    const host = render('cms.ContentSlider', { bleed: 'end', slidesPerView: 1.25, controlsPlacement: 'below', controlsAlignTo: 'slide' });
+    expectComputed(query(host, '.cmsc-pb-carousel__controls--below'), 'width', 'calc((100% - (1.25 - 1) * 24px) / 1.25)');
+  });
+
+  it('T142, T162 cms.MediaText: a video pair, or one video with its own mobile poster, shows the desktop video', () => {
+    // The one value here the desktop tier does not set itself: the swap is the tablet tier's
+    // `(min-width:768px)` rule, which is what a 1024 px window renders.
+    for (const [shape, media] of [
+      ['pair', { kind: 'video', videoSource: 'url', videoUrl: 'https://cdn.example.com/w.mp4', mobileVideoUrl: 'https://cdn.example.com/m.mp4' }],
+      ['poster', { kind: 'video', videoSource: 'url', videoUrl: 'https://cdn.example.com/w.mp4', mobilePosterUrl: 'https://cdn.example.com/tall.jpg' }],
+    ] as const) {
+      const host = render('cms.MediaText', { media });
+      expectComputed(query(host, 'video[data-bp="mobile"]'), 'display', 'none', shape);
+      expectComputed(query(host, 'video[data-bp="desktop"]'), 'display', 'block', shape);
+    }
+  });
+
+  it('T144 a carousel caption\'s `lead` size is 20 px', () => {
+    const host = render('cms.CarouselImage', {
+      image: { imageSource: 'url', src: 'https://cdn.example.com/a.jpg', alt: '' },
+      caption: doc('Lake'),
+      captionPlacement: 'bottom-left',
+      captionSize: 'lead',
+      captionFont: 'heading',
+    });
+    expectComputed(query(host, '.cmsc-pb-carousel-image__caption-text'), 'font-size', '20px');
+  });
+
+  it('T145 cms.Hero: the `m` gaps are 40 px, and an `xl` space after the subheading is 96 px', () => {
+    const host = render('cms.Hero', { subheading: doc('Sub'), gaps: 'm', spaceAfter: [{ element: 'subheading', space: 'xl' }] });
+    const subheading = query(host, '.cmsc-pb-hero__subheading');
+    expectComputed(subheading, 'margin-top', '40px');
+    expectComputed(subheading, 'margin-bottom', '96px');
+  });
+
+  it('T146 cms.Tabs: an `l` gap below the bar is 64 px', () => {
+    expectComputed(query(render('cms.Tabs', { panelGap: 'l' }), '.cmsc-pb-tabs__list'), 'margin-bottom', '64px');
+  });
+
+  it('T159 cms.Column: a column ordered last on the phone and `auto` on desktop keeps the grid\'s order', () => {
+    const host = render('cms.Row', {
+      content: [
+        { type: 'cms.Column', props: { id: 'col-1', span: 6, content: [{ type: 'cms.Text', props: { id: 't-1', text: 'One' } }], stackOrder: { base: 'last', desktop: 'auto' } } },
+        { type: 'cms.Column', props: { id: 'col-2', span: 6, content: [{ type: 'cms.Text', props: { id: 't-2', text: 'Two' } }] } },
+      ],
+    });
+    expectComputed(query(host, '.cmsc-pb-row-col'), 'order', '0');
+  });
+
+  it('T163 cms.Tabs: a desktop `m` size is today\'s 14 px tab over a phone `s`', () => {
+    const tab = query(render('cms.Tabs', { variant: 'pills', tabSize: { base: 's', desktop: 'm' } }), '.cmsc-pb-tabs__tab');
+    expectComputed(tab, 'font-size', '14px');
+    expectComputed(tab, 'padding', '10px 14px');
+  });
+
+  it('T181 cms.LinkTile: a desktop title and label colour paint them', () => {
+    const tile = { title: doc('Machines'), linkLabel: 'See more', link: { kind: 'page', slug: 'machines' } };
+    const desktopOnly = render('cms.LinkTile', { ...tile, titleColor: { desktop: '#334155' }, labelColor: { desktop: '#334155' } });
+    expectComputed(query(desktopOnly, '.cmsc-pb-link-tile__title'), 'color', '#334155', 'desktop only');
+    expectComputed(query(desktopOnly, '.cmsc-pb-link-tile__label'), 'color', '#334155', 'desktop only');
+    const perTier = render('cms.LinkTile', { ...tile, titleColor: { base: '#ffffff', desktop: '#334155' } });
+    expectComputed(query(perTier, '.cmsc-pb-link-tile__title'), 'color', '#334155', 'per tier');
+  });
+
+  it('T182, T185, T186 cms.Accordion: a desktop gap, title weight and space after an open panel apply', () => {
+    const underTitle = query(accordion({ dividerPosition: 'title', panelGap: { desktop: 'l' } }), '.cmsc-pb-accordion__panel');
+    expectComputed(underTitle, 'padding-top', '64px', 'T182');
+    const desktopWeight = query(accordion({ titleWeight: { desktop: 700 } }), '.cmsc-pb-accordion__title');
+    expectComputed(desktopWeight, 'font-weight', '700', 'T185 desktop only');
+    const perTierWeight = query(accordion({ titleWeight: { base: 500, desktop: 700 } }), '.cmsc-pb-accordion__title');
+    expectComputed(perTierWeight, 'font-weight', '700', 'T185 per tier');
+    const desktopPadding = query(accordion({ panelPaddingBottom: { desktop: 'custom' }, panelPaddingBottomPx: { desktop: 4 } }), '.cmsc-pb-accordion__panel');
+    expectComputed(desktopPadding, 'padding-bottom', '4px', 'T186');
+  });
+
+  it('T188 cms.LinkTile: a desktop title and label weight apply, over a base one and over a sized title\'s', () => {
+    const tile = { title: doc('Guide'), linkLabel: 'Read more', link: { kind: 'page', slug: 'guide' } };
+    /** The weight in effect: a variable left `initial` is invalid at computed-value time, so the span inherits. */
+    const weightCarrier = (element: HTMLElement): HTMLElement => {
+      const value = style(element, 'font-weight');
+      return value === '' || value === 'initial' ? weightCarrier(element.parentElement!) : element;
+    };
+    const desktopOnly = render('cms.LinkTile', { ...tile, titleWeight: { desktop: 500 }, labelWeight: { desktop: 400 } });
+    expectComputed(weightCarrier(query(desktopOnly, '.cmsc-pb-link-tile__title-text')), 'font-weight', '500', 'title, desktop only');
+    expectComputed(weightCarrier(query(desktopOnly, '.cmsc-pb-link-tile__label-text')), 'font-weight', '400', 'label, desktop only');
+    const perTier = render('cms.LinkTile', { ...tile, titleWeight: { base: 400, desktop: 500 } });
+    expectComputed(weightCarrier(query(perTier, '.cmsc-pb-link-tile__title-text')), 'font-weight', '500', 'title, per tier');
+    const sized = render('cms.LinkTile', { ...tile, titleSize: 'h6', titleWeight: { desktop: 500 } });
+    expectComputed(weightCarrier(query(sized, '.cmsc-pb-link-tile__title-text')), 'font-weight', '500', 'sized title');
+  });
+
+  it('T189 blog.LatestPosts: a desktop card padding and text padding apply', () => {
+    const post = {
+      id: 'p-1', slug: 'first', name: 'First post', publishedAt: null, excerpt: null,
+      mainImageUrl: 'https://cdn.example.com/first.jpg', primaryCategorySlug: 'news', primaryCategoryName: 'News', url: '/blog/first',
+    };
+    const props: Record<string, unknown> = {
+      ...blockDefaults('blog.LatestPosts'),
+      id: 'news-desktop',
+      layout: 'grid',
+      header: { lead: 'Lead' },
+      cardPadding: { desktop: 'custom' },
+      cardPaddingPx: { desktop: 20 },
+      cardTextPadding: { desktop: 'l' },
+    };
+    const request = blogPostsDataRequest({ limit: props['limit'] as number | undefined, categorySlug: props['categorySlug'] as string | undefined });
+    const host = renderTree([{ type: 'blog.LatestPosts', props }], (tree) =>
+      createElement(CatalogPreviewProvider as never, { data: { [blockDataKey(request)]: [post] } } as never, tree as never),
+    );
+    expectComputed(query(host, '.cmsc-pb-post-card'), 'padding-top', '20px', 'card');
+    const body = query(host, '.cmsc-pb-post-card__body');
+    expectComputed(body, 'padding-top', '64px', 'text');
+    expectComputed(body, 'padding-left', '64px', 'text');
   });
 });

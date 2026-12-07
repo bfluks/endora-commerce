@@ -25,6 +25,7 @@ import {
   entityManagerAccountRoleStore,
   lockOrganizations,
   lockSubjectAndAdministrators,
+  rereadRole,
   type OrganizationLock,
   type OrganizationFactsOn,
 } from './customer-account-role-rules.js';
@@ -39,7 +40,9 @@ import {
  *    when the account is the target's recorded personal owner, issue #2147).
  *    The last active administrator of a
  *    **company** may not leave it (`409 ORG_OWNER_DEPLETION`), under the
- *    holder lock of `refuseLosingLastAdministrator`; and no account may move
+ *    holder lock; nor may the last active administrator of any Organization
+ *    be moved into it with another role (issue #2226), which is a demotion
+ *    guarded as `change_role` guards one; and no account may move
  *    into a personal Organization that is not its own (issue #1407,
  *    `422 ORGANIZATION_PERSONAL`, `organizations`' rule asked on this
  *    Command's own transaction through
@@ -58,7 +61,8 @@ import {
  *    role the merge's role map names, which must be the target's. It skips
  *    the last-administrator refusal — the source is archived, not depleted —
  *    and moves a removed (soft-deleted) account too, so no row is left naming
- *    the archived loser.
+ *    the archived loser. An account already in the survivor is not written,
+ *    whatever its role (issue #2239): the Command answers its no-op.
  *
  * One audit entry per account (191 FR-005): `organizationMoveAuditState` plus
  * `mode`, `source` and, for a merge, `mergeId` — ids and codes only (D-288).
@@ -77,7 +81,8 @@ export interface ChangeOrganizationCommandDeps {
   readonly organizationFacts: OrganizationFactsOn;
   /**
    * Issue #1407 — `organizations`' rule on who may join a personal
-   * Organization: only the person it was made for. Asked in the mode `move`,
+   * Organization: only the person it was made for. Asked in the mode `move`
+   * when the Organization changes,
    * on this Command's own transaction (#2188): a legacy personal Organization
    * with no recorded owner is row-locked before its members are counted, so
    * two concurrent moves into it are serialised and the second is refused.
@@ -130,12 +135,16 @@ export function makeChangeOrganizationCommand(
       // `customer-account-role-rules.ts`: Phase 0 reads (steps 1–5), Phase 1
       // the Organization rows in id order (6), Phase 2 the account with the
       // source's administrators in one statement and Phase 3 its reload (7),
-      // Phase 4 the writes (8). The mode `merge` locks the account first, as
-      // its merge holds the Organizations.
+      // Phase 4 the writes (8). The mode `merge` takes its survivor first (0)
+      // and then locks the account.
       // 1. The account: unlocked until Phase 2, except in a merge.
       if (!isUuidShape(request.customerAccountId)) {
         throw new HttpError(404, ERROR_CODES.CUSTOMER_NOT_FOUND, 'Customer not found.');
       }
+      // 0. The mode `merge`'s Phase 1 (issue #2234): the survivor, whose role
+      //    it writes, `for share` before the account. It runs as its own
+      //    Command, so its merge holds no Organization row for it.
+      const survivor = mode === 'merge' ? await facts.organization(input!.organizationId, 'for_share') : null;
       const account = await em.findOne(
         CustomerAccount,
         { id: request.customerAccountId },
@@ -165,6 +174,29 @@ export function makeChangeOrganizationCommand(
         }
         if (input.organizationRoleId === undefined) {
           throw new HttpError(422, ERROR_CODES.VALIDATION_FAILED, 'A merge moves an account with the role its role map names.');
+        }
+        // Issue #2239 (membership-merge-mode §2 point 8) — an account already
+        // in the survivor is done, whatever its role: its role there is the
+        // merge's own earlier write (a re-run) or a later write the unfrozen
+        // survivor allowed, never the stale one the batch read mapped. Decided
+        // on the locked row, so it writes, audits and emits nothing — and so
+        // never demotes the survivor's last Administrator.
+        if (fromOrganizationId === input.organizationId) {
+          return {
+            result: {
+              fromOrganizationId,
+              toOrganizationId: fromOrganizationId,
+              organizationRoleId: account.organizationRoleId,
+              mode,
+              fromOrganizationIsPersonal: survivor?.isPersonal === true,
+              toOrganizationIsPersonal: survivor?.isPersonal === true,
+              source: request.source,
+              mergeId,
+              customerAccount: await deps.toRecord(account),
+              changed: false,
+            },
+            skipAudit: true,
+          };
         }
       }
 
@@ -235,9 +267,16 @@ export function makeChangeOrganizationCommand(
       //    are counted, so two moves into it are serialised. A detach goes to
       //    the account's own personal Organization, and a merge never targets
       //    one — the merge's own rules refuse a personal Organization first.
+      //    Issue #2234 — a move writes a role of its target, so it also holds
+      //    the target `for share` (after the rule, inside the target's one
+      //    lock step), and then reads the role again: `404` when a role
+      //    deletion committed while it waited.
       let source: Awaited<ReturnType<typeof facts.organization>> = null;
       const sourceRead = async (lock: 'for_share' | 'none') => {
         source = await facts.organization(fromOrganizationId, lock);
+      };
+      const shareTarget = async (to: string) => {
+        await facts.organization(to, 'for_share');
       };
       if (mode === 'merge') {
         if (fromOrganizationId !== toOrganizationId) await sourceRead('none');
@@ -247,27 +286,54 @@ export function makeChangeOrganizationCommand(
           const to = toOrganizationId!;
           locks.push({
             organizationId: to,
-            take: () => deps.personalMembership().assertMembershipAllowedWithin(em, to, account.id),
+            take: async () => {
+              await deps.personalMembership().assertMembershipAllowedWithin(em, to, account.id);
+              await shareTarget(to);
+            },
           });
         }
         await lockOrganizations(locks);
+      } else if (mode === 'move') {
+        const to = toOrganizationId!;
+        await lockOrganizations([{ organizationId: to, take: () => shareTarget(to) }]);
       }
+      if (mode === 'move') await rereadRole(facts, toOrganizationId!, roleId!);
       const from = source as Awaited<ReturnType<typeof facts.organization>>;
 
       // 7. Phases 2 and 3 — the account, with the source's administrators
       //    when it is one of a company it leaves, then its reload (`409
       //    VERSION_CONFLICT` if it moved on). The last administrator of a
       //    company stays — except in a merge, whose source is archived.
+      //    Issue #2226 — a move into the account's own Organization with
+      //    another role is a role change in place, guarded as `change_role`
+      //    guards one: when it takes the account off *Administrator*, the
+      //    Organization's administrators are locked with it and counted,
+      //    whether the Organization is a company or personal (it is not left,
+      //    so there is no personal exemption), with no Organization lock.
       if (mode !== 'merge') {
-        const administratorRoleId =
-          from !== null && !from.isPersonal ? await facts.predefinedRoleId(fromOrganizationId, 'administrator') : null;
+        const stays = toOrganizationId === fromOrganizationId;
+        const checked = stays || (from !== null && !from.isPersonal);
+        const administrator = checked ? await facts.predefinedRoleId(fromOrganizationId, 'administrator') : null;
+        const administratorRoleId = stays && roleId === administrator ? null : administrator;
         const guarded = administratorRoleId !== null && account.organizationRoleId === administratorRoleId;
-        const others = await lockSubjectAndAdministrators(
+        const { others, satisfied } = await lockSubjectAndAdministrators(
           entityManagerAccountRoleStore(em),
           account,
           guarded ? { organizationId: fromOrganizationId, roleId: administratorRoleId } : null,
+          mode === 'move' ? { organizationId: toOrganizationId!, roleId: roleId! } : null,
         );
         if (account.deletedAt) throw new HttpError(404, ERROR_CODES.CUSTOMER_NOT_FOUND, 'Customer not found.');
+        // Issue #2234 — a concurrent identical move committed first: as step 5.
+        if (satisfied) {
+          return {
+            result: {
+              ...base(toOrganizationIsPersonal, toOrganizationId!, roleId!),
+              customerAccount: await deps.toRecord(account),
+              changed: false,
+            },
+            skipAudit: true,
+          };
+        }
         if (guarded && others.length === 0) {
           throw new HttpError(409, ERROR_CODES.ORG_OWNER_DEPLETION, 'The organization would be left without an administrator.');
         }

@@ -468,6 +468,8 @@ export interface CustomerAccountMemberWritePort {
    * account into it is refused `422 ORGANIZATION_PERSONAL`, token
    * `assign_member`, with `details.organizationId` and `organizationName`,
    * before anything is written, on the write's own transaction (issue #2146).
+   * A role the Organization no longer has — deleted while the write waited on
+   * the Organization — is refused `404 NOT_FOUND` (issue #2234).
    *
    * Its replacement provisions and binds in one recorded Command
    * (`specs/191-membership-join-requests/` `contracts/membership-port.md` §5).
@@ -855,7 +857,8 @@ export interface CustomerAccountRoleChangeCommand {
  * deletes a held role by running one `changeRole` Command per holder as a
  * **child** of `organization_role.delete`, through `ctx.run` — on the parent's
  * transaction, each with its own audit entry, all committing or none. No
- * `EntityManager` crosses: the child runs on the one the bus hands it.
+ * `EntityManager` crosses into a write: the child runs on the one the bus hands
+ * it.
  *
  * `changeRole` refuses `404 NOT_FOUND` for an account that is not a live member
  * of the Organization or a role the Organization does not have, and `409
@@ -864,17 +867,34 @@ export interface CustomerAccountRoleChangeCommand {
  * (research R-29) — and `409 VERSION_CONFLICT` when another write changed the
  * account's Organization or role while it waited for that lock (issue #2211).
  *
- * `holdersOf` lists every account holding the role — blocked and soft-deleted
- * ones included, because the foreign key does not distinguish them.
+ * `holdersOfWithin` lists every account holding the role — blocked and
+ * soft-deleted ones included, because the foreign key does not distinguish
+ * them — read on the **caller's** `EntityManager` and transaction (issue
+ * #2241). It writes nothing, loads nothing into the caller's unit of work and
+ * takes no lock: `organization_role.delete` asks it once it holds the
+ * Organization `for update`, so the read neither holds a second pooled
+ * connection while that lock is held nor misses a holder the caller's own
+ * transaction wrote. `holdersOf` is the same read on a connection of its own.
+ *
+ * `EM` is the caller's MikroORM `EntityManager`; it is a type parameter because
+ * this package holds no `@mikro-orm` import (`AdminNotificationRecordPort` is the
+ * precedent). A consumer writes `CustomerAccountRoleCommandPort<EntityManager>`.
  *
  * **Owner off:** the seam fails closed — resolving this port throws
  * `ModuleDisabledError` and the call answers 503 `MODULE_DISABLED`. Whether
  * `customer_accounts` has an off state at all is its manifest's `activation` to
  * say, not this line's: a module declaring `nonDeactivatable` never enters one.
  */
-export interface CustomerAccountRoleCommandPort {
+export interface CustomerAccountRoleCommandPort<EM = unknown> {
   changeRole(input: CustomerAccountRoleChangeInput): CustomerAccountRoleChangeCommand;
+  /**
+   * Every account holding the role, on a connection of its own.
+   *
+   * @deprecated since 0.115.0; use {@link CustomerAccountRoleCommandPort.holdersOfWithin} instead.
+   */
   holdersOf(organizationId: string, roleId: string): Promise<string[]>;
+  /** Every account holding the role, read on the caller's `em` and transaction (issue #2241). */
+  holdersOfWithin(em: EM, organizationId: string, roleId: string): Promise<string[]>;
 }
 
 /**
@@ -1385,7 +1405,9 @@ export interface CustomerAccountCommandPort {
   /**
    * `customer_account.promote_organization_admin`, recorded against the
    * Organization — the break-glass path, with no last-administrator guard.
-   * Idempotent. Refusals: `404 NOT_FOUND`.
+   * Idempotent. Refusals: `404 NOT_FOUND`, `409 VERSION_CONFLICT` (issue #2234:
+   * another write changed the account's Organization or role while this one
+   * waited for its lock).
    */
   promoteToOrganizationAdmin(id: string, options?: AggregateCommandOptions): Promise<CustomerAccountRecord>;
   /**
@@ -1401,7 +1423,8 @@ export interface CustomerAccountCommandPort {
    * `customer_account.change_role`, recorded against the Organization — a role
    * of the account's own Organization; holding it already records nothing.
    * Refusals: `404 NOT_FOUND` (the member, or a role the Organization does not
-   * have), `409 CANNOT_DEMOTE_LAST_ADMIN`, `409 VERSION_CONFLICT`.
+   * have — also one deleted while the change waited, issue #2234), `409
+   * CANNOT_DEMOTE_LAST_ADMIN`, `409 VERSION_CONFLICT`.
    */
   changeRole(
     id: string,
