@@ -359,7 +359,7 @@ istnieje** — ten sam status, ten sam kod błędu — nigdy jako „zabronione�
 | Scalenie organizacji: lista odbiorców ukrytego produktu (`allowed_organization_ids`, globalna i w kanałach) przepisana ze scalanej organizacji na pozostającą | **Akceptowane** | systemowy skutek scalenia, nie odczyt produktu |
 | Nowy wiersz zamówienia lub oferty: tworzenie zamówienia w panelu i jego podgląd, ponowienie zamówienia i klonowanie do zapytania ofertowego przez operatora, tworzenie zapytania ofertowego przez operatora oraz nowy wiersz lub zmieniony wariant przy zmianie oferty | **Odrzucany** kodem `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` ze wskazaniem wierszy; nic nie jest zapisywane (zob. [Wiersze zamówień i ofert](#line-checks)) | użytkownik dodałby produkt, którego nie widzi |
 | Wiersz, który już jest w ofercie | **Akceptowany**: zostaje, jego ilość i cenę można zmienić, można go usunąć | użytkownik już ma ten wiersz |
-| Szybkie zamówienie w imieniu klienta, jego import `POST /api/v1/admin/quick-order/import` | **Zawężany**: SKU, którego produktu lub wariantu użytkownik nie widzi — własny SKU, SKU wariantu albo kolumny atrybutów — dostaje odpowiedź jak nieznany SKU (`product_not_found`, liczony jak nieznany) | zwraca identyfikatory produktów i wariantów dla wklejonych SKU |
+| Szybkie zamówienie w imieniu klienta, jego import `POST /api/v1/admin/quick-order/import` | **Zawężany**: SKU, którego produktu lub wariantu użytkownik nie widzi — własny SKU albo SKU wariantu — dostaje odpowiedź jak nieznany SKU (`product_not_found`, liczony jak nieznany); kolumny atrybutów wskazujące ukryty wariant dostają odpowiedź jak kombinacja, której nie ma żaden wariant (`variant_not_resolved`) | zwraca identyfikatory produktów i wariantów dla wklejonych SKU |
 | Szybkie zamówienie w imieniu klienta, jego budowanie `POST /api/v1/admin/quick-order/build`, do koszyka klienta lub nowego zapytania ofertowego | **Odrzucane** według wierszy kodem `422 PRODUCT_NOT_IN_VISIBILITY_CATEGORY` ze wskazaniem wierszy; wiersz wskazujący brakujący produkt jest odrzucany tak samo; nic nie jest zapisywane (zob. [Wiersze zamówień i ofert](#line-checks)) | użytkownik dodałby do koszyka lub oferty produkt, którego nie widzi |
 | Wewnętrzny port składania zamówienia `orderCommandPort.place` | **Oceniany według tego, kto działa; bramką jest wywołujący**: klient działa jako kupujący; administrator podszywający się pod klienta działa jako ten klient; klucz API, proces w tle lub system działa w zakresie systemowym; administrator bez podszywania się **nie jest sprawdzany** przez ten moduł | port składa wiersze, które koszyk już zawiera; żadna dostarczona trasa panelu nie składa przez niego zamówień, a każde wejście administratora, które wybiera wiersze koszyka, jest sprawdzane |
 | Produkt, który tylko reguła witryny trzyma poza kanałem zamówienia: tworzenie zamówienia w panelu i jego podgląd, ponowienie zamówienia i klonowanie do zapytania ofertowego przez operatora | **Akceptowany** dla administratora, który może widzieć produkt (zob. [Ścieżki zakupu zespołu sprzedaży](#sales-team-paths)) | zespół sprzedaży sprzedaje to, czego sklep nie pokazuje |
@@ -445,11 +445,12 @@ zawsze mówi, dlaczego.
   (co pomija wiersz w rewizji) zdejmuje oznaczenie.
 
 Na ekranie **Szybkie zamówienie w imieniu klienta** oznaczane są zamiast tego wiersze podglądu:
-„Poza Twoją kategorią widoczności. Usuń ten wiersz z pliku i ponów podgląd.” Wiersze można zmienić
-tylko w pliku, więc przyciski **Zbuduj koszyk** i **Zbuduj zapytanie ofertowe** pozostają nieaktywne,
-z tekstem „Usuń oznaczone wiersze z pliku i ponów podgląd, aby zbudować.” obok nich, dopóki nowy
-podgląd nie zastąpi wierszy. Po odrzuconym budowaniu fokus przechodzi do pierwszego oznaczonego
-wiersza.
+„Poza Twoją kategorią widoczności. Usuń ten wiersz z pliku lub wklejonego CSV i ponów podgląd.”
+Wiersze można zmienić tylko w pliku lub wklejonym CSV, więc przyciski **Zbuduj koszyk** i **Zbuduj
+zapytanie ofertowe** pozostają nieaktywne, z tekstem „Popraw oznaczone wiersze i ponów podgląd, aby
+zbudować.” obok nich, dopóki nowy podgląd nie zastąpi wierszy. Po odrzuconym budowaniu fokus
+przechodzi do pierwszego oznaczonego wiersza, a czytnik ekranu odczytuje z oznaczeniem jego numer
+wiersza i SKU.
 
 Po odrzuconym utworzeniu lub zapisie fokus przechodzi do pierwszego oznaczonego wiersza, przewiniętego
 tak, by nie zasłaniał go pasek akcji u dołu ekranu.

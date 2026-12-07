@@ -112,10 +112,13 @@ dlatego nie widzi produktów, dostaje na obu trasach panelu odpowiedź według t
 administrator, który wysyła żądanie; nic nie jest wnioskowane z rodzaju wywołania.
 
 - **Import** (`/api/v1/admin/quick-order/import`) odpowiada na wiersz, którego produktu lub wariantu
-  administrator nie widzi — wskazany jego SKU, SKU wariantu albo rozpoznany jako wariant przez
-  kolumny atrybutów — dokładnie tak jak na wiersz z nieznanym SKU: odrzuca go jako
-  `product_not_found`, w jego miejscu, i liczy jak nieznany SKU. Nic w odpowiedzi nie odróżnia
-  ukrytego SKU od nieznanego. Administrator, który nie widzi żadnych produktów, dostaje każdy wiersz
+  administrator nie widzi — wskazany jego SKU albo SKU wariantu — dokładnie tak jak na wiersz z
+  nieznanym SKU: odrzuca go jako `product_not_found`, w jego miejscu, i liczy jak nieznany SKU. Nic
+  w odpowiedzi nie odróżnia ukrytego SKU od nieznanego. Kolumny atrybutów są dopasowywane tylko do
+  wariantów, które administrator widzi: kolumny wskazujące ukryty wariant widocznego produktu dają
+  `variant_not_resolved`, jak kombinacja, której nie ma żaden wariant, a ukryty wariant nigdy nie
+  czyni wiersza `variant_ambiguous`. Produkt, którego wszystkie warianty są ukryte, daje
+  `variant_not_resolved`. Administrator, który nie widzi żadnych produktów, dostaje każdy wiersz
   z SKU jako nieznany.
 - **Budowanie** (`/api/v1/admin/quick-order/build`) sprawdza każdą pozycję, dla obu celów, po limicie
   200 pozycji i zanim zapyta koszyk lub zapytanie ofertowe. Gdy którakolwiek pozycja jest poza
@@ -126,8 +129,9 @@ administrator, który wysyła żądanie; nic nie jest wnioskowane z rodzaju wywo
   samo, więc odpowiedź nigdy nie odróżnia produktu ukrytego od brakującego. Odmowa nie wymienia
   kategorii, ceny ani produktu.
 - **Ekran „Szybkie zamówienie w imieniu klienta”** pokazuje zdanie serwera raz, oznacza każdy
-  odrzucony wiersz podglądu tekstem „Poza Twoją kategorią widoczności. Usuń ten wiersz z pliku i
-  ponów podgląd.” z ikoną i trzyma przyciski **Zbuduj koszyk** i **Zbuduj zapytanie ofertowe**
+  odrzucony wiersz podglądu tekstem „Poza Twoją kategorią widoczności. Usuń ten wiersz z pliku lub
+  wklejonego CSV i ponów podgląd.” z ikoną, przenosi fokus do pierwszego oznaczonego wiersza i trzyma
+  przyciski **Zbuduj koszyk** i **Zbuduj zapytanie ofertowe**
   nieaktywne — z powodem widocznym obok nich — dopóki nowy podgląd nie zastąpi wierszy. Wiersz,
   na który import odpowiedział jak na nieznany SKU, wygląda jak każdy wiersz z nieznanym SKU.
 

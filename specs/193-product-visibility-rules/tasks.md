@@ -2036,6 +2036,18 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
     by comparing whole responses with the same file where the hidden SKUs do not exist. Failing
     first: 7 new cases in `import-pipeline.test.ts` failed before the change; the "no filter"
     case is a regression pin.
+  - *Fix round (checkpoint 3e, security B1)*: the attribute-column path was an existence oracle
+    (a hidden variant answered `product_not_found`, a non-matching value `variant_not_resolved`,
+    and hidden variants counted toward `variant_ambiguous`). Now the by-parent variants are
+    filtered through the visible variant ids **before** the columns are matched, so a hidden variant
+    of a visible product answers exactly as a combination no variant has (`variant_not_resolved`)
+    and never makes a row ambiguous (D1, FR-005, FR-033); a product with variants but none visible
+    answers `variant_not_resolved`, never a simple product. Failing first: 3 cases (hidden match
+    reads as a non-matching value, 2 visible + 1 hidden resolves to the visible one, all hidden →
+    `variant_not_resolved`); the integration file's hidden-attribute row and a new ambiguity case
+    were rewritten to match. spec.md's FR-104 import bullet and US5-16 still say "resolved to a
+    variant through attribute columns … exactly as a row whose SKU is unknown": left to the product
+    owner.
 - [x] T137 `quick_order` manifest: a `degrades-without` entry on `product_visibility_rules`
   (`adminProductVisibilityPort`), with `whenAbsent` "every administrator's quick-order build and
   import behave as before: nothing is narrowed or refused" and a reason citing FR-037 / FR-041.
@@ -2083,6 +2095,14 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
     (`tabIndex={-1}`). Failing
     first: all 12 cases (en + pl) failed before the change; the "other failure" and "narrowed row"
     cases are regression pins that failed only because the new keys were missing.
+  - *Fix round (checkpoint 3e, designer)*: the focused note starts with an `sr-only`
+    `onBehalf.visibility.line.context` ("Line {line}, SKU {sku}: ") inside the focused element; the
+    refusal's sentence is announced once, by a `role="status"` region mounted empty from the first
+    render with the banner inside at `live="off"` (other failures stay assertive alerts); the focus
+    moves through a one-shot flag set by the refusal; `focus:` ring; `flex-wrap` on the buttons and
+    `min-w-48` on a SKU cell that holds a note; copy now names "the file or the pasted CSV", and the
+    hint reads "Fix the marked rows and preview again to build." Failing first: the 4 marking cases
+    (en + pl) failed on the region and the row context.
 
 **Verification (9c)**:
 - `pnpm --filter backend exec vitest run test/integration/quick_order/admin-quick-order-visibility.test.ts`

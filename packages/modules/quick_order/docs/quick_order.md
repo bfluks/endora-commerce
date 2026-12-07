@@ -125,11 +125,15 @@ answered for that category on the two admin routes. The administrator is the
 one who makes the request; nothing is inferred from the kind of call.
 
 - The **import** (`/api/v1/admin/quick-order/import`) answers a row whose
-  product or variant the administrator cannot see — named by its SKU, by a
-  variant SKU, or resolved to a variant through attribute columns — exactly as
-  a row whose SKU is unknown: rejected as `product_not_found`, in its place,
-  counted as an unknown SKU is. Nothing in the answer tells a hidden SKU from an
-  unknown one. An administrator who sees no products gets every row with a SKU
+  product or variant the administrator cannot see — named by its SKU or by a
+  variant SKU — exactly as a row whose SKU is unknown: rejected as
+  `product_not_found`, in its place, counted as an unknown SKU is. Nothing in
+  the answer tells a hidden SKU from an unknown one. Attribute columns are
+  matched against the variants the administrator can see only: columns that
+  name a hidden variant of a visible product answer `variant_not_resolved`, as
+  a combination no variant has, and a hidden variant never makes a row
+  `variant_ambiguous`. A product whose variants are all hidden answers
+  `variant_not_resolved`. An administrator who sees no products gets every row with a SKU
   back as unknown.
 - The **build** (`/api/v1/admin/quick-order/build`) checks every line, for both
   targets, after the 200-item bound and before the basket or the quote request
@@ -142,7 +146,8 @@ one who makes the request; nothing is inferred from the kind of call.
   names no category, price or product.
 - The **"Quick order on behalf" screen** shows the server's sentence once,
   marks each refused preview row "Outside your visibility category. Remove this
-  row from the file and preview again.", with an icon, and keeps **Build cart**
+  row from the file or the pasted CSV and preview again.", with an icon, moves
+  the focus to the first marked row, and keeps **Build cart**
   and **Build quote request** disabled — with the reason shown beside them —
   until a new preview replaces the rows. A row the import answered as unknown
   reads like any unknown SKU's row.
