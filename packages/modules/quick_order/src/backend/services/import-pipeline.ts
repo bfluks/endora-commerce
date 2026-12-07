@@ -244,9 +244,11 @@ export class QuickOrderImportPipeline {
     // product or variant they may not see is dropped here, before any row is judged, so its row
     // falls through to the unknown-SKU answer below at its own place in `rejected`, and nothing
     // after it — archived, ambiguous or unresolved, the merge, the minimums, the counts — can tell
-    // it from a SKU nobody sells. A variant resolved through attribute columns is judged on its
-    // own (FR-005) once it is resolved: the variants are resolved against the whole product, so
-    // which variant the columns name does not depend on what the administrator may see.
+    // it from a SKU nobody sells. Through attribute columns (D1, FR-005, FR-033) a hidden variant
+    // of a visible product is dropped before the columns are matched, so it answers exactly as a
+    // combination no variant has (`variant_not_resolved`) and never makes a row ambiguous. A
+    // product that has variants but none the administrator may see is never taken for a simple
+    // product: its rows answer `variant_not_resolved`.
     const visible = opts.visibility
       ? await opts.visibility.filterVisible({
           productIds: [...new Set(foundProducts.map((p) => p.id))],
@@ -255,12 +257,13 @@ export class QuickOrderImportPipeline {
       : null;
     const products = visible ? foundProducts.filter((p) => visible.productIds.has(p.id)) : foundProducts;
     const variantsBySku = visible ? foundVariantsBySku.filter((v) => visible.variantIds.has(v.id)) : foundVariantsBySku;
-    const isVisibleVariant = (variantId: string): boolean => visible === null || visible.variantIds.has(variantId);
+    const hasVariants = new Set(parentVariants.map((v) => v.parentProductId));
+    const visibleParentVariants = visible ? parentVariants.filter((v) => visible.variantIds.has(v.id)) : parentVariants;
 
     const productBySku = new Map(products.map((p) => [p.sku, p]));
     const variantBySku = new Map(variantsBySku.map((v) => [v.sku, v]));
     const variantsByParent = new Map<string, Array<VariantLike & { parentProductId: string }>>();
-    for (const v of parentVariants) {
+    for (const v of visibleParentVariants) {
       const list = variantsByParent.get(v.parentProductId) ?? [];
       list.push(v);
       variantsByParent.set(v.parentProductId, list);
@@ -279,7 +282,10 @@ export class QuickOrderImportPipeline {
         }
         const variants = variantsByParent.get(product.id) ?? [];
         const resolution = resolveVariant(variants, c.attributes);
-        if (resolution.kind === 'no_variants') {
+        if (resolution.kind === 'no_variants' && hasVariants.has(product.id)) {
+          // Every variant it has is hidden from this administrator.
+          rejected.push({ line: c.line, raw: c.raw, reason: 'variant_not_resolved' });
+        } else if (resolution.kind === 'no_variants') {
           resolvedLines.push({
             line: c.line,
             raw: c.raw,
@@ -290,11 +296,6 @@ export class QuickOrderImportPipeline {
             quantity: c.quantity,
           });
         } else if (resolution.kind === 'resolved') {
-          // FR-104 — a hidden variant reads as an unknown SKU.
-          if (!isVisibleVariant(resolution.variantId)) {
-            rejected.push({ line: c.line, raw: c.raw, reason: 'product_not_found' });
-            continue;
-          }
           resolvedLines.push({
             line: c.line,
             raw: c.raw,

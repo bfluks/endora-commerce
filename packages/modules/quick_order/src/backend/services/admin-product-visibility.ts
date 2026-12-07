@@ -21,8 +21,9 @@ export interface QuickOrderLineRef {
  * every id is kept — and a call made while it is present is not caught (TM-3 (4)): a scope that
  * cannot be read answers 5xx, never an unchecked build or an unfiltered import.
  *
- * Copied in shape from `orders`' and `quote_requests`' shells; each module owns its own, as the
- * presence probe belongs to the module that declares the edge.
+ * Built on the shared `createDegradingAdminProductVisibility` and `lineCheckScope` (contracts), as
+ * `orders`' and `quote_requests`' shells are; each module composes its own, as the presence probe
+ * belongs to the module that declares the edge.
  */
 export interface QuickOrderProductVisibility {
   /**

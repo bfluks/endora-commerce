@@ -331,13 +331,15 @@ describe('QuickOrderImportPipeline', () => {
 });
 
 /**
- * Spec `product-visibility-rules` FR-104 (D19, US5-16, US5-17; research R-26 decision 2; threat
- * TM-21) — the operator's import narrowed for a restricted administrator: a row whose product or
- * variant is hidden — named by its SKU, by a variant SKU, or resolved through attribute columns — is
- * answered exactly as a row whose SKU is unknown: `product_not_found`, the same `line` and `raw`, at
- * the same place in `rejected`, and counted as an unknown SKU is. No other reason (archived,
- * ambiguous, unresolved) may tell a hidden SKU from an unknown one. Without a filter (the buyer's
- * import, an unrestricted administrator, the module absent) nothing changes.
+ * Spec `product-visibility-rules` FR-104 (D19, US5-16, US5-17; D1, FR-005, FR-033; research R-26
+ * decision 2; threat TM-21) — the operator's import narrowed for a restricted administrator: a row
+ * whose product or variant is hidden — named by its SKU or by a variant SKU — is answered exactly as
+ * a row whose SKU is unknown: `product_not_found`, the same `line` and `raw`, at the same place in
+ * `rejected`, and counted as an unknown SKU is. No other reason (archived, ambiguous, unresolved) may
+ * tell a hidden SKU from an unknown one. Through attribute columns a hidden variant of a visible
+ * product is answered exactly as a combination no variant has (`variant_not_resolved`): it is never
+ * matched and never makes a row ambiguous. Without a filter (the buyer's import, an unrestricted
+ * administrator, the module absent) nothing changes.
  */
 describe('QuickOrderImportPipeline — the visibility filter (FR-104)', () => {
   const OPERATOR = 'unrestricted' as const;
@@ -355,28 +357,44 @@ describe('QuickOrderImportPipeline — the visibility filter (FR-104)', () => {
     { id: 'vH2', sku: 'HCFG-S2', parentProductId: 'pHC', variantAttributeValues: { size: 'S' } },
   ];
   const ARCHIVED_VISIBLE: ProductLike = { id: 'pAV', sku: 'ARCH', status: 'active', deletedAt: null, archivedAt: new Date() };
+  /** Visible, with two visible variants and one hidden variant. */
+  const MIXED = ACTIVE('pM', 'MIX');
+  const MIXED_VARIANTS = [
+    { id: 'vMS', sku: 'MIX-RED-S', parentProductId: 'pM', variantAttributeValues: { color: 'Red', size: 'S' } },
+    { id: 'vML', sku: 'MIX-RED-L', parentProductId: 'pM', variantAttributeValues: { color: 'Red', size: 'L' } },
+    { id: 'vMH', sku: 'MIX-BLUE-S', parentProductId: 'pM', variantAttributeValues: { color: 'Blue', size: 'S' } },
+  ];
+  /** Visible, and every variant it has is hidden. */
+  const ALL_HIDDEN = ACTIVE('pAH', 'AHV');
+  const ALL_HIDDEN_VARIANTS = [
+    { id: 'vAH1', sku: 'AHV-S', parentProductId: 'pAH', variantAttributeValues: { size: 'S' } },
+    { id: 'vAH2', sku: 'AHV-L', parentProductId: 'pAH', variantAttributeValues: { size: 'L' } },
+  ];
 
   /** Everything the catalogue holds, hidden products included: the lookup is not the filter. */
   const fullCatalog = () =>
     lookupOf({
-      products: [VISIBLE, HIDDEN, HIDDEN_ARCHIVED, CONFIG, HIDDEN_CONFIG, ARCHIVED_VISIBLE],
+      products: [VISIBLE, HIDDEN, HIDDEN_ARCHIVED, CONFIG, HIDDEN_CONFIG, ARCHIVED_VISIBLE, MIXED, ALL_HIDDEN],
       variantsBySku: [
         { id: 'vBlue', sku: 'CFG-BLUE', parentProductId: 'pC' },
         { id: 'vRed', sku: 'CFG-RED', parentProductId: 'pC' },
       ],
-      variantsByParent: [...CONFIG_VARIANTS, ...HIDDEN_CONFIG_VARIANTS],
+      variantsByParent: [...CONFIG_VARIANTS, ...HIDDEN_CONFIG_VARIANTS, ...MIXED_VARIANTS, ...ALL_HIDDEN_VARIANTS],
     });
   /** The same catalogue with the hidden things removed, as if they did not exist. */
   const withoutHidden = () =>
     lookupOf({
-      products: [VISIBLE, CONFIG, ARCHIVED_VISIBLE],
+      products: [VISIBLE, CONFIG, ARCHIVED_VISIBLE, MIXED],
       variantsBySku: [{ id: 'vRed', sku: 'CFG-RED', parentProductId: 'pC' }],
-      variantsByParent: CONFIG_VARIANTS,
+      variantsByParent: [CONFIG_VARIANTS[0]!, MIXED_VARIANTS[0]!, MIXED_VARIANTS[1]!],
     });
-  /** A restricted administrator who sees `pV`, `pC` and its red variant, and nothing else. */
+  /**
+   * A restricted administrator who sees `pV`, `pC` and its red variant, `pM` and its two red
+   * variants, `pAH` without any of its variants, and nothing else.
+   */
   const restricted = (): QuickOrderImportVisibility & { filterVisible: ReturnType<typeof vi.fn> } => {
-    const products = new Set(['pV', 'pC', 'pAV']);
-    const variants = new Set(['vRed']);
+    const products = new Set(['pV', 'pC', 'pAV', 'pM', 'pAH']);
+    const variants = new Set(['vRed', 'vMS', 'vML']);
     return {
       filterVisible: vi.fn(async (ids: { productIds?: readonly string[]; variantIds?: readonly string[] }) => ({
         productIds: new Set((ids.productIds ?? []).filter((id) => products.has(id))),
@@ -415,19 +433,54 @@ describe('QuickOrderImportPipeline — the visibility filter (FR-104)', () => {
     expect(narrowed.summary).toEqual({ recognizedCount: 2, rejectedCount: 6, mergedCount: 0, truncated: false, warningCount: 0 });
   });
 
-  it('answers a row whose attribute columns resolve to a hidden variant as product_not_found, in place', async () => {
+  it('answers attribute columns naming a hidden variant exactly as a combination no variant has (D1, FR-005)', async () => {
     const csv = ['sku,quantity,color', 'CFG,1,Blue', 'CFG,2,Red', 'CFG,1,Green'].join('\n');
+    const narrowed = await new QuickOrderImportPipeline(fullCatalog()).run(parseCsvRows(csv), {
+      maxRows: 100,
+      audience: OPERATOR,
+      visibility: restricted(),
+    });
+    const absent = await new QuickOrderImportPipeline(withoutHidden()).run(parseCsvRows(csv), { maxRows: 100, audience: OPERATOR });
+    expect(narrowed).toEqual(absent);
+    expect(narrowed.rejected).toEqual([
+      { line: 2, raw: 'CFG,1,Blue', reason: 'variant_not_resolved' },
+      { line: 4, raw: 'CFG,1,Green', reason: 'variant_not_resolved' },
+    ]);
+    expect(narrowed.recognized.map((r) => [r.line, r.variantId])).toEqual([[3, 'vRed']]);
+    expect(narrowed.summary).toMatchObject({ recognizedCount: 1, rejectedCount: 2 });
+  });
+
+  it('never counts a hidden variant toward ambiguity: columns matching one visible and one hidden variant resolve to the visible one', async () => {
+    const csv = ['sku,quantity,size,color', 'MIX,1,S,', 'MIX,1,,Red', 'MIX,1,S,Blue'].join('\n');
+    const narrowed = await new QuickOrderImportPipeline(fullCatalog()).run(parseCsvRows(csv), {
+      maxRows: 100,
+      audience: OPERATOR,
+      visibility: restricted(),
+    });
+    const absent = await new QuickOrderImportPipeline(withoutHidden()).run(parseCsvRows(csv), { maxRows: 100, audience: OPERATOR });
+    expect(narrowed).toEqual(absent);
+    // `size=S` matches the visible red S and the hidden blue S: the visible one, not ambiguous.
+    expect(narrowed.recognized.map((r) => [r.line, r.variantId])).toEqual([[2, 'vMS']]);
+    // Two visible red variants are still ambiguous; the hidden blue S is a combination nobody has.
+    expect(narrowed.rejected).toEqual([
+      { line: 3, raw: 'MIX,1,,Red', reason: 'variant_ambiguous' },
+      { line: 4, raw: 'MIX,1,S,Blue', reason: 'variant_not_resolved' },
+    ]);
+  });
+
+  it('a visible product whose variants are all hidden is never accepted as a simple product: variant_not_resolved', async () => {
+    const csv = ['sku,quantity,size', 'AHV,1,', 'AHV,1,S', 'AHV,1,XL'].join('\n');
     const result = await new QuickOrderImportPipeline(fullCatalog()).run(parseCsvRows(csv), {
       maxRows: 100,
       audience: OPERATOR,
       visibility: restricted(),
     });
+    expect(result.recognized).toEqual([]);
     expect(result.rejected).toEqual([
-      { line: 2, raw: 'CFG,1,Blue', reason: 'product_not_found' },
-      { line: 4, raw: 'CFG,1,Green', reason: 'variant_not_resolved' },
+      { line: 2, raw: 'AHV,1,', reason: 'variant_not_resolved' },
+      { line: 3, raw: 'AHV,1,S', reason: 'variant_not_resolved' },
+      { line: 4, raw: 'AHV,1,XL', reason: 'variant_not_resolved' },
     ]);
-    expect(result.recognized.map((r) => [r.line, r.variantId])).toEqual([[3, 'vRed']]);
-    expect(result.summary).toMatchObject({ recognizedCount: 1, rejectedCount: 2 });
   });
 
   it('never answers a hidden product as ambiguous or unresolved: its rows are unknown SKUs', async () => {

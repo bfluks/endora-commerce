@@ -42,8 +42,10 @@ interface Reply {
  *   and nothing is written — the customer's basket is unchanged and no quote request is created. A
  *   fail-closed administrator is refused every line; a line naming a product that does not exist
  *   is refused like a hidden one.
- * - **Import**: a hidden product's SKU, a hidden variant's SKU, and a SKU whose attribute columns
- *   resolve to a hidden variant are answered exactly as an unknown SKU.
+ * - **Import**: a hidden product's SKU and a hidden variant's SKU are answered exactly as an unknown
+ *   SKU; attribute columns naming a hidden variant of a visible product are answered exactly as a
+ *   combination no variant has (D1, FR-005, FR-033), and a hidden variant never makes a row
+ *   ambiguous.
  * - Unchanged: an unrestricted administrator, the module off on either axis, every line visible,
  *   a rule-excluded line, the buyer's own build and import (also by an impersonating administrator).
  *
@@ -109,9 +111,9 @@ describe('admin quick order on behalf — the visibility category (spec product-
   /** The pasted rows of US5-16: a hidden product's SKU, a hidden variant's SKU, and attribute columns naming one. */
   const hiddenCsv = () =>
     ['sku,quantity,color', `${SEED_PRODUCT_101_SKU},1,`, `${SEED_PRODUCT_102_SKU},2,`, `${blueSku},3,`, `${cfgSku},4,blue`, `${redSku},5,`].join('\n');
-  /** The same rows, the hidden SKUs replaced by SKUs nobody sells. */
+  /** The same rows, the hidden SKUs replaced by SKUs nobody sells and the hidden colour by one no variant has. */
   const unknownCsv = (run: string) =>
-    ['sku,quantity,color', `${SEED_PRODUCT_101_SKU},1,`, `NOPE-A-${run},2,`, `NOPE-B-${run},3,`, `NOPE-C-${run},4,blue`, `${redSku},5,`].join('\n');
+    ['sku,quantity,color', `${SEED_PRODUCT_101_SKU},1,`, `NOPE-A-${run},2,`, `NOPE-B-${run},3,`, `${cfgSku},4,green`, `${redSku},5,`].join('\n');
 
   beforeAll(async () => {
     h = await setupBackendServer();
@@ -267,7 +269,7 @@ describe('admin quick order on behalf — the visibility category (spec product-
   });
 
   describe('import (T136, US5-16)', () => {
-    it('a hidden product’s SKU, a hidden variant’s SKU and attribute columns naming one read exactly as unknown SKUs', async () => {
+    it('a hidden product’s SKU and a hidden variant’s SKU read as unknown SKUs; attribute columns naming a hidden variant read as a colour no variant has', async () => {
       const run = randomUUID().slice(0, 8);
       const hidden = await importCsv(fx.restricted.cookies, hiddenCsv());
       const unknown = await importCsv(fx.restricted.cookies, unknownCsv(run));
@@ -279,13 +281,28 @@ describe('admin quick order on behalf — the visibility category (spec product-
       expect(hidden.body.data.rejected).toEqual([
         { line: 3, raw: `${SEED_PRODUCT_102_SKU},2,`, reason: 'product_not_found' },
         { line: 4, raw: `${blueSku},3,`, reason: 'product_not_found' },
-        { line: 5, raw: `${cfgSku},4,blue`, reason: 'product_not_found' },
+        { line: 5, raw: `${cfgSku},4,blue`, reason: 'variant_not_resolved' },
       ]);
       expect(hidden.body.data.recognized).toEqual(unknown.body.data.recognized);
       expect(hidden.body.data.summary).toEqual(unknown.body.data.summary);
       expect(hidden.body.data.summary).toMatchObject({ recognizedCount: 2, rejectedCount: 3 });
       expect(hidden.raw).not.toContain(SEED_PRODUCT_102_ID);
       expect(hidden.raw).not.toContain(fx.cfg.blue);
+    });
+
+    it('a hidden variant never makes a row ambiguous: the configurable product’s SKU alone resolves to its visible variant', async () => {
+      const csv = ['sku,quantity', `${cfgSku},2`].join('\n');
+      const restricted = await importCsv(fx.restricted.cookies, csv);
+      expect(restricted.status, restricted.raw).toBe(200);
+      expect(restricted.body.data.rejected).toEqual([]);
+      expect((restricted.body.data.recognized as Array<{ productId: string; variantId: string | null }>).map((r) => [r.productId, r.variantId])).toEqual([
+        [fx.cfg.id, fx.cfg.red],
+      ]);
+      expect(restricted.raw).not.toContain(fx.cfg.blue);
+      // Regression pin: unrestricted, both variants match, so the row is ambiguous as today.
+      const unrestricted = await importCsv(ADMIN, csv);
+      expect(unrestricted.status, unrestricted.raw).toBe(200);
+      expect(unrestricted.body.data.rejected).toEqual([{ line: 2, raw: `${cfgSku},2`, reason: 'variant_ambiguous' }]);
     });
 
     it('a merged row that holds a hidden product is rejected under each line it was reported on', async () => {
