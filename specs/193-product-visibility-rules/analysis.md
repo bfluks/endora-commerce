@@ -246,3 +246,14 @@ one; it is not one of the owner's four answers.
 
 Not verified (out of scope for analyze): the code line citations of R-26, T089 – T093c and
 T135 – T138a were not re-measured; the architect measured them at `f584b49da2`.
+
+### Round 7 follow-up — 2026-12-04 (checkpoint 3e security review; consistency fix only)
+
+The FR-104 import bullet and US5-16 said a row resolved to a hidden variant through attribute
+columns answers "product not found". Beside D1, FR-033 and FR-005 that reveals a hidden variant,
+because a combination no variant has answers `variant_not_resolved`. Spec (FR-104, US5-16, the D19
+clarification) and tasks (T136, T138a) now say: a hidden product or variant SKU answers
+`product_not_found`; attribute columns match visible variants only, so a hidden variant answers
+`variant_not_resolved`, never makes a row ambiguous, and a product whose variants are all hidden
+answers `variant_not_resolved` for every row. A clarification of D19, not a new owner decision. No
+other analysis was run.

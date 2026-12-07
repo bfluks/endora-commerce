@@ -562,6 +562,15 @@ owner answered them on 2026-12-04.
   - The administrator is named explicitly by the request, never inferred.
   - With `product_visibility_rules` absent or off, both behave as today; `quick_order` declares that
     it degrades without the module.
+  - *Clarification of D19 (product-owner, 2026-12-04, from the checkpoint 3e security review; not a
+    new owner decision)*: "exactly as an unknown SKU" is read together with D1 and FR-033, so that
+    no part of the answer tells hidden from unknown. A hidden product SKU or hidden variant SKU
+    answers `product_not_found`, as an unknown SKU does. Attribute columns are matched against the
+    visible variants only, so a hidden variant answers `variant_not_resolved`, exactly as a
+    combination no variant has; it never makes a row ambiguous, and a product whose variants are
+    all hidden answers `variant_not_resolved` for every row. The earlier wording, "product not
+    found" for a row resolved to a hidden variant through attribute columns, would have shown that a
+    hidden variant exists.
   → FR-037, FR-039, FR-041, FR-088, FR-101, FR-104, US5-14 – US5-18.
 - **D20** (item 7) — Operator quote create flags a line whose product the website rule excludes
   with the advisory warning `PRODUCT_UNAVAILABLE_IN_SCOPE`, although FR-090 keeps such a line
@@ -914,10 +923,13 @@ on behalf, then build to the customer's basket and to a quote request with the h
 15. **Given** the same user, **When** they build the same lines to a quote request for the customer,
     **Then** the server gives the same answer and no quote request is created (D19, FR-104).
 16. **Given** a domestic or fail-closed user, **When** they import pasted rows into the quick order
-    on behalf whose SKU names a hidden product, a hidden variant, or a product whose attribute
-    columns resolve to a hidden variant, **Then** each such row is answered exactly as a row whose
-    SKU is unknown (rejected as product not found, with the same fields), and the import's summary
-    counts it as an unknown SKU would be counted (D19, FR-104).
+    on behalf whose SKU names a hidden product or a hidden variant, **Then** each such row is
+    answered exactly as a row whose SKU is unknown (rejected as product not found, with the same
+    fields), and the import's summary counts it as an unknown SKU would be counted; **When** a row's
+    attribute columns fit only a hidden variant, **Then** it is answered exactly as a combination no
+    variant has (rejected as variant not resolved, with the same fields), a hidden variant never
+    makes a row ambiguous, and a product whose variants are all hidden answers every row as variant
+    not resolved (D19, FR-104).
 17. **Given** an unrestricted user, or `product_visibility_rules` absent or switched off, **When**
     they import or build a quick order on behalf, **Then** the behaviour is today's (FR-073); **Given**
     a domestic user whose lines are all visible, **When** they build, **Then** the build answers as
@@ -1580,10 +1592,14 @@ on behalf, then build to the customer's basket and to a quote request with the h
     created or numbered. A line naming a product or variant that does not exist is outside the
     category too and is refused the same way, so the answer never tells a hidden product from a
     missing one (product-owner clarification, consistent with D1's order of answers and FR-033);
-  - **import**: answer a row whose product or variant is hidden from the user — named by its SKU,
-    by a variant SKU, or resolved to a variant through attribute columns — exactly as a row whose
-    SKU is unknown: rejected as product not found, with the same fields, and counted in the summary
-    as an unknown SKU is. No part of the answer tells a hidden SKU from an unknown one;
+  - **import**: answer a row whose SKU names a hidden product, or a hidden variant, exactly as a row
+    whose SKU is unknown: rejected as product not found, with the same fields, and counted in the
+    summary as an unknown SKU is. Attribute columns are matched against the variants visible to the
+    user only: a row whose attribute columns fit only a hidden variant is answered exactly as a row
+    whose combination no variant has (rejected as variant not resolved, with the same fields), a
+    hidden variant never makes a row ambiguous, and a product whose variants are all hidden answers
+    every row as variant not resolved. No part of the answer tells a hidden product or variant from
+    an unknown one (clarification of D19, 2026-12-04, from the checkpoint 3e security review);
   - judge the administrator who makes the request, named explicitly; the check is never inferred
     from the kind of call, and never falls back to the system scope.
 

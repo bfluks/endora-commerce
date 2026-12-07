@@ -2013,10 +2013,14 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
 - [x] T136 [P] **Failing test first**, then `quick_order`: the import narrowing.
   - Test: extend `quick_order/backend/services/import-pipeline.test.ts` with a stub visibility, and
     add a case to T135's integration file. **Fails today**: a restricted administrator's paste of a
-    hidden product's SKU, a hidden variant's SKU, and a SKU whose attribute columns resolve to a
-    hidden variant each come back under `rejected` with `product_not_found`. The rejected entry and
-    the summary are byte-identical to an unknown SKU's: same `line`, `raw` and `reason`, and the
-    counts exclude it. A merged row that holds a hidden product is rejected under its reported line.
+    hidden product's SKU and a hidden variant's SKU each come back under `rejected` with
+    `product_not_found`, and a row whose attribute columns fit only a hidden variant comes back with
+    `variant_not_resolved`. Each rejected entry and the summary are byte-identical to the answer for
+    an unknown SKU, or for a combination no variant has: same `line`, `raw` and `reason`, and the
+    counts exclude it. Attribute columns are matched against visible variants only: a hidden variant
+    never makes a row ambiguous, and a product whose variants are all hidden answers
+    `variant_not_resolved` for every row. A merged row that holds a hidden product is rejected under
+    its reported line.
   - Code: `QuickOrderImportPipeline.run` gains an optional visibility filter, applied after
     resolution and before merging and the minimums warning. The admin route
     (`routes.admin.ts:80-93`) supplies it for the request's administrator through T135a's shell
@@ -2081,7 +2085,8 @@ and the release / docs files are serialised as in plan.md § *Parallel builders*
   - Then `quick_order/admin/pages/QuickOrderOnBehalfPage.tsx` (build at `:130`) shows the translated
     refusal once and marks the line rows from `details[].path` `items.<i>`, as `OrderCreatePage.tsx`
     does (9a-2 pattern). The form stays usable.
-  - An import row narrowed by T136 reads exactly as an unknown SKU's row: no new state.
+  - An import row narrowed by T136 reads exactly as an unknown SKU's row (or, through attribute
+    columns, as a combination no variant has): no new state.
   - *Acceptance*: FR-104, US5-14, US5-15 (the refusal on the screen); `ux-laws`
     (`.claude/skills/ux-laws/SKILL.md`); en + pl; designer review at checkpoint 3e.
   - *Build note (2026-12-07)*: the refusal is read with admin-kit's `productVisibilityLineRefusalOf`
