@@ -8,7 +8,7 @@ each of them ran or read, and the CI runs they cite.
 
 **Verdict: ACCEPTED WITH CONDITIONS.** No blocking drift between spec, code, tests and docs at any checkpoint, and every
 decision the checkpoints left open for the owner is now confirmed. The conditions are the human browser checks, the open
-items outside this spec, and the pre-PR steps below. None of them reopens a requirement.
+items outside this spec, and the pre-PR steps still pending below. None of them reopens a requirement.
 
 ## Evidence files
 | Checkpoint | File | Scope |
@@ -69,6 +69,8 @@ committed write answers without the marker and logs the full error. Earlier ruli
 4. Accepted tells, recorded and not defects: all-variants-hidden product answers `variant_not_resolved` on quick-order import
    (D19 clarification); submit-for-approval has no end-to-end DB case; search and type-ahead have no "storefront unchanged"
    test for rule-excluded products (checkpoint 3c conditions 1 and 2).
+5. Price-book wizard focus: the step focus moves in an animation frame, which raced a test on master. The test is fixed
+   (`2882bde66a`); moving the focus in an effect is a price_lists follow-up, not a requirement of this spec.
 
 ## Remaining human checks (browser; accepted on tests until done)
 From 3b (`acceptance-checkpoint-9a-2.md`):
@@ -85,20 +87,31 @@ From 3d (`acceptance-checkpoint-9a-3.md`):
 The same four checks also apply to the quick-order screen of 3e (sentence once, marked rows, disabled builds, focus to the
 first marked row); the designer fixed two WARNs there and no browser pass is on record. Add it to the pass.
 
-## Pre-PR steps that remain (before the upstream pull request)
-1. **Merge `origin/master`.** Move this spec's sections out of the released `docs/docs/upgrading-an-instance/0.114.0.md`
-   (and its Polish copy) into the next version's page, as 0.114.0 is released upstream; resolve the add/add conflict on
-   `0.115.0.md` (the branch's page was created for the quick-order block, master has its own). Keep both pages' content;
-   regenerate the generated artefacts after the merge; re-check that the changesets are all `minor`.
-2. **Renumber the spec to a free number.** `193` is taken upstream by `193-admin-form-extensions`. Rename the directory,
-   the branch name for the PR, and every reference (spec, plan, tasks, research, checkpoints, docs, code comments and test
-   names that cite the path); the public text must carry no bare spec number. Check `origin/master` and open PRs for the
-   number before choosing it. The upgrade-note path references to `specs/193-product-visibility-rules/` change with it.
-3. **DCO on the real repository's CI.** The fork's `dco` job fails on every push (no `origin/master` in its checkout); the local
-   `dco-signoff.ts origin/master HEAD` run was clean at the last report. Confirm on the real CI after the merge and rename,
-   and keep every new commit signed off.
-4. After the merge, re-run on the real CI the OpenAPI baseline contract test and the Postgres-backed suites named in the
-   checkpoints (they need services; none ran in this session).
+## Pre-PR steps (status 2026-12-07, verified by the coordinator; I did not rerun them)
+1. **Merge `origin/master`: done.** `67a5c86643` merged master `555d2bb655`. The only conflict was the `_i18n` en/pl error
+   keys; both sides were kept. The earlier merge `7886b0d21a` had already moved this spec's sections from `0.114.0` into
+   `0.115.0.md` (EN and PL). The changesets are all `minor`: `check-release-intent --since origin/master` gives
+   violations=0 and the release gate passes 32/32. The fork's `quality` job re-checks the generated artefacts.
+2. **Renumber to 202: done, except the PR branch name.** `e8753a4403` renamed the spec to 202 and every reference to it; the
+   references to `specs/193-admin-form-extensions` were left alone. `e40aa59dcf` made the public pages cite the spec by path,
+   not by a bare number. `847a3c7e1a` re-pinned the three Polish pages to their English bodies. **Pending:** the branch for
+   the PR, `feat/202-product-visibility-rules`, is to be built from the final tree.
+3. **DCO: local pass, real CI pending.** Local `dco-signoff.ts origin/master HEAD` reports findings=0. Confirmation on the
+   real repository's CI is still pending: the fork's `dco` and `release:changeset` jobs measure against the fork's stale
+   master (6197 commits behind), which is infrastructure, not a finding. Keep every new commit signed off.
+4. **Postgres-backed suites: passed on the fork's CI, upstream re-run pending.** 82 files (634 tests) ran with 0 failures:
+   the OpenAPI baseline, every file the renumber touched, master's new mfa and customer_accounts tests, and the quote-request
+   parties tests. The same run happens again on the upstream CI with the pull request.
+
+## New since this acceptance
+- A post-acceptance code and security review of `5797ab9f1a..HEAD` found no BLOCKER and no WARN. Two NITs: the
+  flags-change-feed wait does not fail on a swallowed handler error; `withModulesDeactivated` is process-wide, so the files
+  that use it must stay non-concurrent.
+- Three more master tests now run their unmapped `rfqs:handle` creates with the module off (FR-023, by design):
+  `61403afeb0`.
+- A timing race between a test and the price-book wizard's focus already existed on master. It is fixed in the test only
+  (`2882bde66a`). The product-side fix (move focus in an effect, not in an animation frame) is a price_lists follow-up outside
+  this spec (open item 5 above).
 
 ## What I read and ran for this file
 - Read: `spec.md` (header, D18 – D21, FR-043, FR-104), `tasks.md` (checkpoints 1, 3a, walk-through follow-ups, open items),
