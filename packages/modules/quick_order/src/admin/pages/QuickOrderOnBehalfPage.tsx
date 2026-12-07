@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react';
-import { ApiError } from '@endora-commerce/admin-kit/lib';
+import { useId, useState, type ReactNode } from 'react';
+import { EyeOff } from 'lucide-react';
+import { ApiError, productVisibilityLineRefusalOf, refusedLineKeys } from '@endora-commerce/admin-kit/lib';
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Card, CardContent, CardHeader, CardTitle, Label, Textarea, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, PageHeader } from '@endora-commerce/admin-kit/ui';
 import { CustomerPicker, OrganizationPicker, FileDropzone } from '@endora-commerce/admin-kit/components';
 import { RouteTabsZone } from '@endora-commerce/admin-kit/zones';
@@ -96,10 +97,20 @@ export function QuickOrderOnBehalfPage(): ReactNode {
   const [builtSkus, setBuiltSkus] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * Spec `product-visibility-rules` FR-104 (US5-14, US5-15) — the preview rows a build was refused
+   * for (`PRODUCT_NOT_IN_VISIBILITY_CATEGORY`), by their file line: the refusal's `items.<i>` is the
+   * index in the rows the build sent. The server's sentence is said once, in the page's alert
+   * (`error`). The rows can be changed only in the file, so the builds wait for a new preview.
+   */
+  const [refusedLines, setRefusedLines] = useState<ReadonlySet<string> | null>(null);
+  const refusedHintId = useId();
 
   // Counted off the rows rather than read from `summary.warningCount`, which is
   // optional: the note then cannot disagree with the badges below it.
   const warnedCount = preview?.recognized.filter((r) => r.warning).length ?? 0;
+  // FR-104 — a marked row still on the preview holds both builds back: the same lines would be refused again.
+  const heldBack = refusedLines !== null && (preview?.recognized.some((r) => refusedLines.has(String(r.line))) ?? false);
 
   async function runImport(input: {
     csv?: string;
@@ -108,6 +119,7 @@ export function QuickOrderOnBehalfPage(): ReactNode {
     setBusy(true);
     setError(null);
     setResult(null);
+    setRefusedLines(null);
     try {
       setPreview(await adminQuickOrderImport(input));
     } catch (err) {
@@ -125,6 +137,7 @@ export function QuickOrderOnBehalfPage(): ReactNode {
     }
     setBusy(true);
     setError(null);
+    setRefusedLines(null);
     const sent = preview.recognized;
     try {
       const res = await adminQuickOrderBuild({
@@ -142,7 +155,14 @@ export function QuickOrderOnBehalfPage(): ReactNode {
       setBuiltSkus(sent.map((r) => r.sku));
       setResult(res);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : t('onBehalf.error.build'));
+      const refusal = productVisibilityLineRefusalOf(err);
+      if (refusal !== null) {
+        // The server's sentence as it is, once: it names no product, category or price (TM-15).
+        setRefusedLines(refusedLineKeys(refusal, sent.map((r) => String(r.line))));
+        setError(refusal.message);
+      } else {
+        setError(err instanceof ApiError ? err.message : t('onBehalf.error.build'));
+      }
     } finally {
       setBusy(false);
     }
@@ -281,7 +301,19 @@ export function QuickOrderOnBehalfPage(): ReactNode {
                   {preview.recognized.map((r) => (
                     <TableRow key={r.line}>
                       <TableCell>{r.line}</TableCell>
-                      <TableCell>{r.sku}</TableCell>
+                      <TableCell>
+                        <div>{r.sku}</div>
+                        {/* FR-104 — in words with an icon, never by colour alone. */}
+                        {refusedLines?.has(String(r.line)) ? (
+                          <p
+                            data-visibility-refused=""
+                            className="mt-1 flex items-start gap-1 text-xs font-medium text-destructive"
+                          >
+                            <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                            <span>{t('onBehalf.visibility.line.outside')}</span>
+                          </p>
+                        ) : null}
+                      </TableCell>
                       <TableCell>{r.resolvedVariantSku ?? '—'}</TableCell>
                       <TableCell>
                         <div className="tabular-nums">{r.quantity}</div>
@@ -330,13 +362,31 @@ export function QuickOrderOnBehalfPage(): ReactNode {
             ) : null}
 
             {preview.recognized.length > 0 ? (
-              <div className="flex gap-2">
-                <Button disabled={busy} onClick={() => void build('cart')}>
-                  {t('onBehalf.action.buildCart')}
-                </Button>
-                <Button variant="outline" disabled={busy} onClick={() => void build('quote_request')}>
-                  {t('onBehalf.action.buildQuoteRequest')}
-                </Button>
+              <div className="space-y-2">
+                <div className="flex gap-2">
+                  <Button
+                    disabled={busy || heldBack}
+                    aria-describedby={heldBack ? refusedHintId : undefined}
+                    onClick={() => void build('cart')}
+                  >
+                    {t('onBehalf.action.buildCart')}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={busy || heldBack}
+                    aria-describedby={heldBack ? refusedHintId : undefined}
+                    onClick={() => void build('quote_request')}
+                  >
+                    {t('onBehalf.action.buildQuoteRequest')}
+                  </Button>
+                </div>
+                {/* FR-104 — while marked rows are on the preview, why the builds wait: always
+                    visible beside them, and describing them. */}
+                {heldBack ? (
+                  <p id={refusedHintId} className="text-sm text-muted-foreground">
+                    {t('onBehalf.visibility.refused.hint')}
+                  </p>
+                ) : null}
               </div>
             ) : null}
           </CardContent>
