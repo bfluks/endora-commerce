@@ -64,6 +64,7 @@ describe('RfqAdminService — the no-fixed-price marker on an admin quote line (
   it.each([
     ['approve', (svc: RfqAdminService) => svc.approve(ADMIN, QUOTE_ID, null, undefined)],
     ['assign', (svc: RfqAdminService) => svc.assign(ADMIN, QUOTE_ID, ADMIN_ID)],
+    ['changeParties', (svc: RfqAdminService) => svc.changeParties(ADMIN, QUOTE_ID, null, {} as never)],
     ['modify', (svc: RfqAdminService) => svc.modify(ADMIN, QUOTE_ID, null, {} as never)],
     ['createOnBehalf', (svc: RfqAdminService) => svc.createOnBehalf(ADMIN, {} as never)],
   ])('%s answers through the marker too', async (_name, write) => {
@@ -86,6 +87,7 @@ describe('RfqAdminService — the no-fixed-price marker on an admin quote line (
       ['cancel', (svc: RfqAdminService) => svc.cancel(ADMIN, QUOTE_ID, null, undefined)],
       ['approve', (svc: RfqAdminService) => svc.approve(ADMIN, QUOTE_ID, null, undefined)],
       ['assign', (svc: RfqAdminService) => svc.assign(ADMIN, QUOTE_ID, ADMIN_ID)],
+      ['changeParties', (svc: RfqAdminService) => svc.changeParties(ADMIN, QUOTE_ID, null, {} as never)],
       ['modify', (svc: RfqAdminService) => svc.modify(ADMIN, QUOTE_ID, null, {} as never)],
       // The share reads the quote back as a platform-wide administrator may.
       ['share', (svc: RfqAdminService) => withSystemScope('test: a platform-wide administrator', () => svc.share(ADMIN, QUOTE_ID, null))],

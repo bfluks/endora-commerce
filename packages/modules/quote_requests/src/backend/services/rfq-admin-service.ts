@@ -807,7 +807,7 @@ export class RfqAdminService {
     ctx: AdminContext,
     em: EntityManager,
     rfq: QuoteRequest,
-    operation: 'createOnBehalf' | 'modify' | 'share' | 'approve' | 'cancel' | 'assign',
+    operation: 'createOnBehalf' | 'modify' | 'share' | 'approve' | 'cancel' | 'assign' | 'changeParties',
   ): Promise<RfqDto> {
     const dto = await this.deps.rfqService.serializeFull(em, rfq, /* includeFullActorIdentity */ true);
     try {
@@ -1010,7 +1010,7 @@ export class RfqAdminService {
       }),
       { notifies: true },
     );
-    return this.deps.rfqService.serializeFull(this.deps.emFactory(), rfq, true);
+    return this.#adminViewAfterWrite(ctx, this.deps.emFactory(), rfq, 'changeParties');
   }
 
   // -------------------------------------------------------------------------
