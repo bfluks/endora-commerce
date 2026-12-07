@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ApiError } from '@endora-commerce/admin-kit/lib';
 import { renderWithI18n } from '../../helpers/render-with-i18n';
+import { branchSearchAnswer, partyCandidatesAnswer, waitForContact } from '../../helpers/party-candidates';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
 import { organizationSalesChannelsAnswer } from '../../helpers/organization-sales-channels';
 
@@ -67,7 +68,7 @@ const quote = (key: string): string => {
 const SENTENCE = 'Some lines name a product outside your visibility category. Remove the marked lines and try again.';
 const CREATE = '/api/v1/admin/quote-requests';
 const CUSTOMER = {
-  id: 'cust-1',
+  id: '00000000-0000-4000-8000-0000000c0001',
   email: 'jan@acme.test',
   firstName: 'Jan',
   lastName: 'Kowalski',
@@ -101,7 +102,9 @@ beforeEach(() => {
     if (path === '/api/v1/admin/quote-requests/create-defaults') return Promise.resolve({ data: { validityDays: 30 } });
     const channels = organizationSalesChannelsAnswer(path);
     if (channels) return channels;
-    if (path === '/api/v1/admin/customers/cust-1') return Promise.resolve({ data: CUSTOMER });
+    const parties = partyCandidatesAnswer(path, [CUSTOMER]) ?? branchSearchAnswer(path, [CUSTOMER]);
+    if (parties) return parties;
+    if (path === '/api/v1/admin/customers/00000000-0000-4000-8000-0000000c0001') return Promise.resolve({ data: CUSTOMER });
     if (path.startsWith('/api/v1/admin/customers')) return Promise.resolve({ data: [CUSTOMER] });
     if (path.startsWith('/api/v1/admin/catalog/products')) {
       const q = (new URLSearchParams(path.split('?')[1]).get('q') ?? '').toLowerCase();
@@ -126,7 +129,7 @@ beforeEach(() => {
 function renderPage(): void {
   renderWithI18n(
     withSession(
-      <MemoryRouter initialEntries={['/quote-requests/new?customerAccountId=cust-1']}>
+      <MemoryRouter initialEntries={['/quote-requests/new?customerAccountId=00000000-0000-4000-8000-0000000c0001']}>
         <RfqCreatePage />
       </MemoryRouter>,
       { session: adminSession({ permissions: ['*'] }), presence: modulePresence({ present: ['quote_requests'] }) },
@@ -169,7 +172,7 @@ async function addToGroup(user: User, group: string, name: string, addProduct: s
 
 async function readyWithThreeLines(user: User): Promise<void> {
   renderPage();
-  await waitFor(() => expect(screen.getByRole('combobox', { name: core('rfqCreate.field.customer') })).toHaveValue('Jan Kowalski'));
+  await waitForContact(CUSTOMER.id);
   for (const product of PRODUCTS) await addLine(user, product.name);
   await waitFor(() => expect(saveButton()).toBeEnabled());
 }
@@ -240,7 +243,7 @@ describe('RfqCreatePage — the refusal around the line (review fixes)', () => {
     createAnswer = refusal([{ path: 'items.0' }]);
     const user = userEvent.setup();
     renderPage();
-    await waitFor(() => expect(screen.getByRole('combobox', { name: core('rfqCreate.field.customer') })).toHaveValue('Jan Kowalski'));
+    await waitForContact(CUSTOMER.id);
     await addLine(user, 'Alpha widget');
     await user.click(screen.getByRole('button', { name: quote('lineGroups.addGroup') }));
     await user.type(screen.getByRole('textbox', { name: quote('lineGroups.groupName') }), 'Hall A');

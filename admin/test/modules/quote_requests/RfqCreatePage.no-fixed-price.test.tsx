@@ -5,6 +5,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { renderWithI18n } from '../../helpers/render-with-i18n';
+import { branchSearchAnswer, partyCandidatesAnswer, waitForContact } from '../../helpers/party-candidates';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
 import { organizationSalesChannelsAnswer } from '../../helpers/organization-sales-channels';
 
@@ -73,7 +74,7 @@ const MARKER = { en: 'no fixed price', pl: 'brak ustalonej ceny' } as const;
 
 const ORGANIZATION_ID = '00000000-0000-4000-8000-0000000000a1';
 const CUSTOMER = {
-  id: 'cust-1',
+  id: '00000000-0000-4000-8000-0000000c0001',
   email: 'jan@acme.test',
   firstName: 'Jan',
   lastName: 'Kowalski',
@@ -99,7 +100,9 @@ beforeEach(() => {
     if (path === '/api/v1/admin/quote-requests/create-defaults') return Promise.resolve({ data: { validityDays: 30 } });
     const channels = organizationSalesChannelsAnswer(path);
     if (channels) return channels;
-    if (path === '/api/v1/admin/customers/cust-1') return Promise.resolve({ data: CUSTOMER });
+    const parties = partyCandidatesAnswer(path, [CUSTOMER]) ?? branchSearchAnswer(path, [CUSTOMER]);
+    if (parties) return parties;
+    if (path === '/api/v1/admin/customers/00000000-0000-4000-8000-0000000c0001') return Promise.resolve({ data: CUSTOMER });
     if (path.startsWith('/api/v1/admin/customers')) return Promise.resolve({ data: [CUSTOMER] });
     if (path.startsWith(`${LIST_PATH}?`)) {
       const q = (new URLSearchParams(path.split('?')[1]).get('q') ?? '').toLowerCase();
@@ -126,7 +129,7 @@ beforeEach(() => {
 function renderPage(language: Language = 'en'): void {
   renderWithI18n(
     withSession(
-      <MemoryRouter initialEntries={['/quote-requests/new?customerAccountId=cust-1']}>
+      <MemoryRouter initialEntries={['/quote-requests/new?customerAccountId=00000000-0000-4000-8000-0000000c0001']}>
         <RfqCreatePage />
       </MemoryRouter>,
       { session: adminSession({ permissions: ['*'] }), presence: modulePresence({ present: ['quote_requests'] }) },
@@ -151,7 +154,7 @@ const saveButton = (): HTMLElement => screen.getByRole('button', { name: core('r
 /** Adds `name` through the quick search; returns the option it showed before the pick. */
 async function addByQuickSearch(user: User, name: string, language: Language = 'en'): Promise<HTMLElement> {
   const quick = await screen.findByRole('combobox', { name: core('rfqCreate.items.quickSearch', language) });
-  await waitFor(() => expect(screen.getByRole('combobox', { name: core('rfqCreate.field.customer', language) })).toHaveValue('Jan Kowalski'));
+  await waitForContact(CUSTOMER.id);
   await user.clear(quick);
   await user.type(quick, name.split(' ')[0]!);
   const option = await screen.findByRole('option', { name: new RegExp(name) });
