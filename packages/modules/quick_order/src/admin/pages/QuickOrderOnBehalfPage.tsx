@@ -107,12 +107,16 @@ export function QuickOrderOnBehalfPage(): ReactNode {
   const refusedHintId = useId();
   /**
    * The clicked build button is disabled by the refusal, so the keyboard focus would fall to the
-   * page: it moves to the first marked row's note instead, which says what to do.
+   * page: it moves to the first marked row's note instead, which says what to do. A one-shot flag
+   * set by the refusal, so nothing else ever pulls the focus back to it.
    */
   const firstRefusedRef = useRef<HTMLParagraphElement | null>(null);
+  const [focusRefused, setFocusRefused] = useState(false);
   useEffect(() => {
-    if (refusedLines !== null && !busy) firstRefusedRef.current?.focus();
-  }, [refusedLines, busy]);
+    if (!focusRefused || busy) return;
+    firstRefusedRef.current?.focus();
+    setFocusRefused(false);
+  }, [focusRefused, busy]);
 
   // Counted off the rows rather than read from `summary.warningCount`, which is
   // optional: the note then cannot disagree with the badges below it.
@@ -168,6 +172,7 @@ export function QuickOrderOnBehalfPage(): ReactNode {
         // The server's sentence as it is, once: it names no product, category or price (TM-15).
         setRefusedLines(refusedLineKeys(refusal, sent.map((r) => String(r.line))));
         setError(refusal.message);
+        setFocusRefused(true);
       } else {
         setError(err instanceof ApiError ? err.message : t('onBehalf.error.build'));
       }
@@ -184,11 +189,21 @@ export function QuickOrderOnBehalfPage(): ReactNode {
 
       <RouteTabsZone name="order.entry.tabs" props={{}} className="mb-4" />
 
-      {error ? (
+      {error && refusedLines === null ? (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
+      {/* The visibility refusal moves the focus to the first marked row, whose note is read then:
+          its sentence is announced politely, once, by a region mounted empty from the first render
+          (WCAG 4.1.3); the banner inside it is not a live region of its own. */}
+      <div role="status" data-visibility-refusal-message="">
+        {error && refusedLines !== null ? (
+          <Alert variant="destructive" live="off">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        ) : null}
+      </div>
 
       {/* Feature 194 — a cart build that added nothing is not a success to
           announce: only the list of lines not added below is shown. */}
@@ -309,7 +324,7 @@ export function QuickOrderOnBehalfPage(): ReactNode {
                   {preview.recognized.map((r, index) => (
                     <TableRow key={r.line}>
                       <TableCell>{r.line}</TableCell>
-                      <TableCell>
+                      <TableCell className={refusedLines?.has(String(r.line)) ? 'min-w-48' : undefined}>
                         <div>{r.sku}</div>
                         {/* FR-104 — in words with an icon, never by colour alone. */}
                         {refusedLines?.has(String(r.line)) ? (
@@ -321,10 +336,16 @@ export function QuickOrderOnBehalfPage(): ReactNode {
                                 : undefined
                             }
                             tabIndex={-1}
-                            className="mt-1 flex items-start gap-1 text-xs font-medium text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="mt-1 flex items-start gap-1 text-xs font-medium text-destructive focus:outline-none focus:ring-2 focus:ring-ring"
                           >
                             <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                            <span>{t('onBehalf.visibility.line.outside')}</span>
+                            <span>
+                              {/* The row's context, read with the note when the focus lands on it. */}
+                              <span className="sr-only">
+                                {t('onBehalf.visibility.line.context', { line: r.line, sku: r.sku })}
+                              </span>
+                              {t('onBehalf.visibility.line.outside')}
+                            </span>
                           </p>
                         ) : null}
                       </TableCell>
@@ -377,7 +398,7 @@ export function QuickOrderOnBehalfPage(): ReactNode {
 
             {preview.recognized.length > 0 ? (
               <div className="space-y-2">
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button
                     disabled={busy || heldBack}
                     aria-describedby={heldBack ? refusedHintId : undefined}

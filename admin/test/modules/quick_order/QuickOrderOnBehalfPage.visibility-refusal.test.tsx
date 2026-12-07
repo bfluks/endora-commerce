@@ -15,8 +15,11 @@ import { adminSession, modulePresence, withSession } from '../../helpers/render-
  * names each offending line as `{ path: 'items.<i>' }`, the index in the `items` the page sent (the
  * preview's recognised rows, in order), and no product (TM-15). The screen:
  *
- *  - says the server's sentence once, in the page's alert, and adds no product, category or price;
- *  - marks each named row in words with an icon, never by colour alone;
+ *  - says the server's sentence once, in a polite status region mounted empty from the first render
+ *    (the banner inside it is not a live region of its own), and adds no product, category or price;
+ *    any other failure stays an assertive alert;
+ *  - marks each named row in words with an icon, never by colour alone, and moves the focus to the
+ *    first mark, whose text names its line and SKU for a screen reader;
  *  - holds both builds back while the marked rows are on the preview, with a reason beside them that
  *    describes them, and lets them go once a new preview replaces the rows;
  *  - stays usable: the import and the customer fields are untouched.
@@ -158,12 +161,17 @@ describe.each<Language>(['en', 'pl'])('Quick order on behalf — a build refused
     '%s: marks the rows the refusal names, says the sentence once, and adds nothing to it',
     async (target) => {
       renderPage();
+      // The polite region is on the page, empty, before anything is refused.
+      const region = document.querySelector('[data-visibility-refusal-message]') as HTMLElement;
+      expect(region).not.toBeNull();
+      expect(region).toHaveAttribute('role', 'status');
+      expect(region.textContent).toBe('');
       await previewAndBuild(target);
 
       await waitFor(() => expect(screen.getAllByText(SENTENCE)).toHaveLength(1));
-      const alert = screen.getByText(SENTENCE).closest('[role="alert"]') as HTMLElement;
-      expect(alert).not.toBeNull();
-      expect(alert.textContent).toBe(SENTENCE);
+      // Announced once: by the region, not by an assertive alert of its own.
+      expect(region.textContent).toBe(SENTENCE);
+      expect(screen.getByText(SENTENCE).closest('[role="alert"]')).toBeNull();
 
       // `items.0` and `items.2` are the first and third recognised rows the page sent.
       expect(within(rowOf('ALPHA')).getByText(note())).toBeInTheDocument();
@@ -173,8 +181,16 @@ describe.each<Language>(['en', 'pl'])('Quick order on behalf — a build refused
       const mark = within(rowOf('ALPHA')).getByText(note()).closest('[data-visibility-refused]') as HTMLElement;
       expect(mark).not.toBeNull();
       expect(mark.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-      // The clicked button is disabled, so the focus moves to the first marked row's note.
+      // The clicked button is disabled, so the focus moves to the first marked row's note, which
+      // names its row for a screen reader inside the focused element (not an `aria-label`).
       await waitFor(() => expect(mark).toHaveFocus());
+      const context = tr(language, 'onBehalf.visibility.line.context', { line: 2, sku: 'ALPHA' });
+      expect(context).toContain('ALPHA');
+      const hidden = mark.querySelector('.sr-only') as HTMLElement;
+      expect(hidden).not.toBeNull();
+      expect(hidden.textContent).toBe(context);
+      expect(mark.textContent).toBe(`${context}${note()}`);
+      expect(mark).not.toHaveAttribute('aria-label');
     },
   );
 
@@ -217,7 +233,8 @@ describe.each<Language>(['en', 'pl'])('Quick order on behalf — a build refused
     renderPage();
     await previewAndBuild('buildCart');
     // Today's text for any other failure (`ApiError.message`: the code, then the sentence).
-    await screen.findByText('NOT_FOUND: Customer account not found.');
+    const message = await screen.findByText('NOT_FOUND: Customer account not found.');
+    expect(message.closest('[role="alert"]')).not.toBeNull();
     expect(screen.queryByText(note())).toBeNull();
     for (const button of buildButtons()) expect(button).toBeEnabled();
   });
