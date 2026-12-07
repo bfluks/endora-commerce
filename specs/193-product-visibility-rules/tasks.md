@@ -2151,6 +2151,12 @@ The missing-product refusal is judged as built and awaits the owner's confirmati
   (`#after-0-114-0-product-visibility-rules`; moved there from the hub page by the 2026-12-01 merge) + pl. The gated
   parts (line refusal code, the order / quote line row of the timing table) are not documented as shipped:
   the page says order and quote lines are not checked in this release; add them with Phase 9a.
+  *Build note (2026-12-07, merge of `origin/master` at `ee895d87eb`)*: `0.114.0` was released on
+  master, so the sections this spec had added to `0.114.0.md` (+ pl) — this release note and
+  *Storefront search index updates are queued* — moved to `docs/docs/upgrading-an-instance/0.115.0.md`
+  (+ pl), anchors `#after-0-115-0-product-visibility-rules*` and `#after-0-115-0-search-index-queue`,
+  beside the quick-order section; the in-place edit of the 0.114.0 catalog bullet became a 0.115.0
+  authors bullet (`product.scopes.update` is now hookable). `0.114.0.md` is master's again.
 - [x] T095 [P] `docs/docs/architecture/` note on the membership governor (kernel) en + pl.
   *Done*: `docs/docs/architecture/channel-membership-governors.md` + pl, in the Architecture sidebar.
 - [x] T096 Changesets for every touched package (`release-intent.md`); contract-surface entries for the
