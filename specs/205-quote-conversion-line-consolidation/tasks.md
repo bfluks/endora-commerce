@@ -341,7 +341,7 @@ scope:
 
 ## Phase 7 — US4 docs, generated artefacts, release intent (≈ 2 h)
 
-- [ ] T022 [P] [US4] `QR/docs/quote_requests.md` (FR-040, FR-002):
+- [x] T022 [P] [US4] `QR/docs/quote_requests.md` (FR-040, FR-002):
   - a row for `quote_requests.consolidate_lines_on_conversion` in the `## Settings` table
     (boolean, `false`);
   - under `## Conversion to order`, a section `### Consolidating lines of one product {#consolidating-lines}`
@@ -365,27 +365,37 @@ scope:
       it is converted on.
   - In `## Line groups`, the sentence "the order placed from it keeps the groups" gains a pointer
     to the new section.
-- [ ] T023 [US4] Polish mirror
+- [x] T023 [US4] Polish mirror
   `docs/i18n/pl/docusaurus-plugin-content-docs/current/modules/quote_requests.md`, including the two
   checkpoint A items of T022 (summed-quantity commitment; legacy quote's channel). The new heading
   keeps the English id (`{#consolidating-lines}`). Then run
   `pnpm --filter backend run docs:translations:pin packages/modules/quote_requests/docs/quote_requests.md`,
   which updates `docs/translation-cache/pl/packages--modules--quote_requests--docs--quote_requests.md.json`
   (`docs/docs/contributing/documentation-i18n.md`).
-- [ ] T024 [US4] Run `pnpm --filter backend run composer:generate`. It regenerates
+- [x] T024 [US4] Run `pnpm --filter backend run composer:generate`. It regenerates
   `docs/docs/module-reference/quote-requests.md` (settings row). Update the Polish
   materialisation
   `docs/i18n/pl/docusaurus-plugin-content-docs/current/module-reference/quote-requests.md` and
   re-pin `generated:module-reference/quote-requests`. Run `pnpm --filter backend run manifests:generate`,
   plus `pnpm install --lockfile-only` if it changed anything. Commit every generated artefact.
-- [ ] T025 [P] `.changeset/205-quote-requests-line-consolidation.md`: `minor` for
+- [x] T025 [P] `.changeset/205-quote-requests-line-consolidation.md`: `minor` for
   `@endora-commerce/mod-quote-requests`. Written for the consumer: the new setting, default off,
   what it does at conversion, the two audit keys, and that `itemCount` is unchanged
   (`specs/conventions/release-intent.md`; disclosure per `specs/conventions/commercial-data.md`).
   There is no upgrade-notes page: the release pull request owns those.
-- [ ] T026 Final static checks. Fix any finding in this change's own files only.
+- [x] T026 Final static checks. Fix any finding in this change's own files only.
 - [ ] T027 Walk `quickstart.md` § *Manual walk* 1–7 on a local stack, and record the result in the
   merge request description together with the list of test files run.
+  - Scripted part (2026-12-08, against the integration stack, not `pnpm run dev`): steps 2–5 and 7
+    are exercised end to end by `conversion-consolidation.test.ts` (off → two lines, on → one
+    X × 8, audit `itemCount`/`quoteLineCount`/`consolidateLines`) and
+    `place-order-consolidated-groups.test.ts` (order X × 8 under the first section, the emptied
+    section absent, quote `Completed`); step 6's quote views at the API (buyer, operator and the
+    read port still see two lines, FR-021) by `conversion-consolidation.test.ts`; the PDF is not
+    asserted by a test. All green.
+  - Still for a human on `pnpm run dev`: step 1 (the Settings row visible and off, en and pl
+    labels on language switch), step 6 by eye (admin and customer screens, and the PDF still printing two lines), the admin
+    *Prepare customer basket* merged-lines message, and recording the walk in the merge request.
 
 **Verification**: `pnpm --filter backend run check:docs-translations`;
 `pnpm --filter backend run check:module-docs`; `pnpm --filter backend run check:text-budget`;
