@@ -66,7 +66,7 @@ only the setting's en/pl copy (T005, at checkpoint B).
 
 ## Phase 1 — Setup (≈ 0.5 h)
 
-- [ ] T001 Run the drift check above. Run `bash scripts/setup-worktree.sh` if `node_modules` is
+- [x] T001 Run the drift check above. Run `bash scripts/setup-worktree.sh` if `node_modules` is
   missing, then `pnpm run build:packages`. Confirm the two regression files are green on the
   untouched branch:
   `pnpm --filter backend exec vitest run test/integration/orders/place-order-quote-groups.test.ts test/integration/quote_requests/same-product-lines.test.ts`.
@@ -74,11 +74,13 @@ only the setting's en/pl copy (T005, at checkpoint B).
 
 **Verification**: the two files above pass on the untouched branch.
 
+**Baseline recorded** (2026-12-08, `2445282412`, drift check empty): 2 files, 13 tests passed.
+
 ---
 
 ## Phase 2 — Foundation: the setting, the pure merge, the audit states (≈ 3 h, unit only, no behaviour change)
 
-- [ ] T002 [P] [US1] **Test first**: new `QR/src/backend/services/conversion-consolidation.test.ts`
+- [x] T002 [P] [US1] **Test first**: new `QR/src/backend/services/conversion-consolidation.test.ts`
   for `consolidateSeedLines` (`contracts/consolidation.md` §2; data-model §3, I-1 – I-5). Cases:
   - off returns the same array reference;
   - `X×5@10 + X×3@10` → `X×8@10` (US1-1);
@@ -93,7 +95,7 @@ only the setting's en/pl copy (T005, at checkpoint B).
     another key still merges (research R-5);
   - Σ quantity per key preserved (I-3);
   - the input array is not mutated.
-- [ ] T003 [US1] Implement `QR/src/backend/services/conversion-consolidation.ts`:
+- [x] T003 [US1] Implement `QR/src/backend/services/conversion-consolidation.ts`:
   `ConversionSeedLine`, `consolidateSeedLines(lines, { consolidate })`. The key is
   product | variant ?? '' | `Number(unitPrice)` | currency (research R-3), and `LINE_QUANTITY_MAX`
   comes from `@endora-commerce/contracts`. Pure; no import outside contracts. The doc comment
