@@ -247,15 +247,15 @@ than the builder. Their scope:
 **Goal**: prove FR-015 – FR-017 and FR-019 against unchanged `orders` / `carts` code (research R-8).
 Every test here is expected **green on first run**. Red means stop and report.
 
-- [ ] T014 [P] [US1] In `packages/modules/orders/src/backend/domain/quote-request-source.test.ts`,
+- [x] T014 [P] [US1] In `packages/modules/orders/src/backend/domain/quote-request-source.test.ts`,
   add: a basket with one line `X×8@'10.0000'` against quote lines `X×5@'10'`, `X×3@'10'` is
   accepted (FR-015).
-- [ ] T015 [P] [US1] In `packages/modules/orders/src/backend/domain/quote-commitment.test.ts`,
+- [x] T015 [P] [US1] In `packages/modules/orders/src/backend/domain/quote-commitment.test.ts`,
   add (FR-017):
   - a merged line `quantity 8`, `quoteSeededQuantity 8` is relied on;
   - at `quantity 7` it is not;
   - a lapsed quote refuses with `'lapsed'` for the merged line exactly as for an unmerged one.
-- [ ] T016 [US1] New `IT/orders/place-order-consolidated-quote.test.ts`. The setting is on and
+- [x] T016 [US1] New `IT/orders/place-order-consolidated-quote.test.ts`. The setting is on and
   reset in `afterAll`. Cases:
   - placed unchanged, the order has one line `X×8@10`, `source_quote_request_id` set, and the
     quote is `Completed` (US1-3, FR-015, SC-001);
@@ -268,7 +268,7 @@ Every test here is expected **green on first run**. Red means stop and report.
     order has one line `X×2` whose net is `0.01`, no adjustment line, no refusal. The same quote
     with the setting off gives two lines netting `0.02`. Assert on the order's line nets and
     subtotal, not the gross total.
-- [ ] T017 [P] [US1] New `IT/carts/quote-seeded-exemption-consolidated.test.ts` (FR-016
+- [x] T017 [P] [US1] New `IT/carts/quote-seeded-exemption-consolidated.test.ts` (FR-016
   minimums; fixtures of `IT/carts/quote-seeded-exemption.test.ts`):
   - product X has a catalogue minimum/step that 8 meets only through the quote's exemption;
   - `X×5 + X×3` merge to `X×8`;
