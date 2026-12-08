@@ -8,8 +8,6 @@
 - `contracts/consolidation.md` (§1–§6);
 - `quickstart.md`.
 
-Hub: TM-215.
-
 **Measured against**: the branch base `6b6ca49826` (every file the design cites was read there);
 `origin/master` was `e1520f8937` at plan time with no change on the paths below. Before Phase 1, run:
 

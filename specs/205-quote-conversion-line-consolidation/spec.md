@@ -99,7 +99,10 @@ Measured on `origin/master` `6b6ca49826` (2026-12-08). Module paths are relative
 - Q: Q-1 — Which setting value governs a conversion, given settings resolve per sales channel?
   → A: The value resolved for the sales channel the basket is filled on: the channel the customer
   converts on, or the quote's own channel for the administrator's *Prepare customer basket*
-  (FR-003).
+  (FR-003). *Analyze 2026-12-08:* the operative part of the answer is "the channel the basket is
+  filled on". Since `specs/199-quote-request-parties/` T037 the customer's conversion fills the
+  basket of the quote's own channel (`rfq.salesChannelId ?? salesChannelId`), not the channel
+  converted on, so the gloss is corrected in FR-003; the answer itself is unchanged.
 - Q: Q-2 — When are two packaging units "the same" for the merge key? → A: Packaging unit is
   dropped from the merge key, amending D2. The owner's condition — only if single pieces are
   readable — holds: a quote line's quantity is in base pieces, a basket line stores pieces, and
@@ -261,6 +264,10 @@ it, convert a quote.
   quote-priced line.
 - **Re-conversion** — converting the same accepted quote again replaces the basket as today; the
   setting value at the moment of that conversion decides.
+- **Setting cannot be read** — a setting that is not registered or out of scope for the channel
+  reads as off. Any other failure to read it fails the conversion with a server error before the
+  basket is cleared, so the customer's basket is untouched and the full error is logged; the
+  conversion is not silently seeded unmerged.
 - **Module off** — with the quote requests module deactivated there is no conversion and the
   setting has no effect (Principle XVII); the setting keeps its value and applies again when the
   module is switched back on.
@@ -294,8 +301,10 @@ it, convert a quote.
     koszyka"; pl description: "Przy przenoszeniu oferty do koszyka pozycje z tym samym produktem,
     wariantem, ceną i walutą stają się jedną pozycją."
 - **FR-003**: The setting value that governs a conversion MUST be the one resolved for the sales
-  channel the basket is seeded on: the channel the customer converts on for the customer's
-  conversion, the quote's own channel for the administrator's *Prepare customer basket* (Q-1).
+  channel the basket is seeded on (Q-1). For both conversions that is the quote's own channel;
+  for a quote that records no channel (raised before quotes did), it is the channel of the
+  request that converts it — the channel converted on for the customer, the system default for
+  the administrator's *Prepare customer basket*.
 
 **Consolidation (setting on)**
 
@@ -345,7 +354,8 @@ it, convert a quote.
   `quote_request.prepare_customer_basket` audit entries, in the admin action's response and in
   the admin success message MUST mean the number of **basket** lines seeded (today's meaning).
   Both audit entries MUST also record the number of quote lines converted and whether
-  consolidation was on (Q-3).
+  consolidation was on (Q-3), under the audit keys `quoteLineCount` (a count) and
+  `consolidateLines` (a boolean).
 
 **Documentation and tests**
 

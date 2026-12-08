@@ -2,7 +2,7 @@
 
 **Branch**: `feat/205-quote-conversion-line-consolidation` | **Date**: 2026-12-08 | **Spec**: [spec.md](./spec.md)
 **Input**: `specs/205-quote-conversion-line-consolidation/spec.md` (clarification exhausted; owner
-decisions D1–D6 and answers Q-1 – Q-4 of 2026-12-08). Hub: TM-215.
+decisions D1–D6 and answers Q-1 – Q-4 of 2026-12-08).
 **Measured against**: the branch base `6b6ca49826` (the spec's measurement); every file cited
 was read there. `origin/master` was `e1520f8937` at plan time, and
 `git log 90ef266868..origin/master -- packages/modules/quote_requests packages/modules/carts/src/backend/services/cart-read-port.ts packages/modules/orders/src/backend/domain packages/contracts/src/settings.ts`
