@@ -84,8 +84,8 @@ order the database returns them.
   existing one with *Split line* (research N-31 … N-34).
   - *Amended 2026-12-08 by `specs/205-quote-conversion-line-consolidation/`*: with that
     feature's opt-in setting on, the conversion to a basket merges lines of one product, variant,
-    agreed price, currency and packaging unit into one line, placed in the first merged line's
-    group; with it off, D6 holds unchanged. The quote itself never merges.
+    agreed price and currency (in any packaging unit, quantities in base pieces) into one line,
+    placed in the first merged line's group; with it off, D6 holds unchanged. The quote itself never merges.
 
 ### Owner answers, 2026-10-20
 

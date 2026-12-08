@@ -2,14 +2,15 @@
 
 **Feature Branch**: `feat/205-quote-conversion-line-consolidation`
 **Created**: 2026-12-08
-**Status**: Draft — owner decisions of 2026-12-08 carried below (*Clarifications*); three open
-questions await the owner (*Open Questions*, Q-1 – Q-3) before planning
+**Status**: Draft — owner decisions of 2026-12-08 carried below (*Clarifications*); owner
+clarify answers Q-1 – Q-3 recorded (session 2026-12-08); one new question, Q-4 (line-value
+rounding), awaits the owner (*Open Questions*)
 **Input**: When an accepted quote becomes a basket, every quote line becomes its own basket line,
 so a product the seller quoted on two lines at one price reaches the order — and the ERP the
 order is handed to — as two lines. An ERP that takes one line per product cannot accept that
 order. This feature adds an opt-in setting of the quote requests module: when it is on, quote
-lines of the same product, variant, agreed unit price, currency and packaging unit become **one**
-basket line carrying the summed quantity. Off by default; the quote itself never consolidates.
+lines of the same product, variant, agreed unit price and currency become **one** basket line
+carrying the summed quantity in base pieces. Off by default; the quote itself never consolidates.
 It narrows `specs/159-quote-request-item-groups/` D6 at the conversion step when the setting is
 on (*Amendment of 159* below).
 
@@ -44,15 +45,24 @@ Measured on `origin/master` `6b6ca49826` (2026-12-08). Module paths are relative
 - **Sections are carried onto the order by matching.** `carryQuoteGrouping`
   (`orders/src/backend/domain/quote-line-groups.ts`) lets each order line claim a quote line in
   passes: product + variant + quantity + price, then product + variant + price, then looser ones.
-  A merged line normally fails the first pass and claims the **first** unclaimed quote line of its
-  product and price in display order — which is the section rule D4 wants. Packaging unit takes
-  no part in that matching, though, so a merged line whose summed quantity equals another
-  same-price line's quantity can claim that other line in the first pass (*Edge Cases*; US2
-  scenario 3).
+  A merged line of two or more quote lines fails the first pass (its sum exceeds each part, and
+  every other quote line of its product, variant and price merged into it) and claims, in the
+  second, the **first** unclaimed quote line of its product, variant and price in display order —
+  which is the section rule D4 wants. With the merge key of Q-2 (no packaging unit), no unmerged
+  quote line shares a merged line's product, variant and price, so the coincidence the first draft
+  of this spec described cannot arise; FR-014 and US2 scenario 3 hold the rule by test.
 - **Packaging unit on quote lines.** A quote line snapshots `packagingUnitName` /
   `packagingUnitBaseQuantity` (feature 043) and `packagingUnitId` (feature 155, FR-026). Its
-  `quantity` counts base pieces. The seed lines passed to the basket carry no packaging unit
-  today.
+  `quantity` counts base pieces ("Always per base piece (the line's quantity unit)",
+  `quote_requests/src/backend/entities/quote-request-item.entity.ts`), and the agreed unit price
+  is per piece (the basket line's value is agreed unit price × pieces). A basket line stores
+  pieces too (`carts/src/backend/services/cart-service.ts`, `baseQuantity × quantity`, issue
+  #351). The seed lines passed to the basket carry no packaging unit today.
+- **Line value rounding.** A unit price is stored at four decimal places; the line value, unit
+  price × quantity, is rounded to two (`quote_requests/src/backend/services/agreed-price.ts`). A
+  merged line is rounded once where its parts were rounded separately; the order subtotal is the
+  sum of the line nets, each `unitPrice × quantity` at two places
+  (`orders/src/backend/services/order-money.ts`) (Q-4).
 - **Line notes** are not carried from quote lines to basket lines today, so merging loses none.
 - **Audit and count.** The customer conversion audits `quote_request.convert_to_order` and the
   admin action audits `quote_request.prepare_customer_basket`, both with `itemCount` =
@@ -69,12 +79,12 @@ Measured on `origin/master` `6b6ca49826` (2026-12-08). Module paths are relative
 
 - **D1 — Opt-in setting, default off.** A setting of the quote requests module switches
   consolidation on. Off, conversion behaves exactly as today. An instance switches it on.
-- **D2 — Merge key.** Lines merge only when product, variant, agreed unit price (compared as a
-  decimal value, not as text), currency **and** packaging unit are all the same. A line that
-  differs in any part goes to the basket as its own line. Nothing is blocked; no weighted average
-  price is ever computed.
-- **D3 — Quantity.** The merged line's quantity is the sum of the merged lines' quantities, and
-  its agreed quantity is that same sum.
+- **D2 — Merge key** (as amended by Q-2, session 2026-12-08). Lines merge only when product,
+  variant, agreed unit price (compared as a decimal value, not as text) and currency are all the
+  same; packaging unit is not part of the key. A line that differs in any part goes to the basket
+  as its own line. Nothing is blocked; no weighted average price is ever computed.
+- **D3 — Quantity.** The merged line's quantity is the sum of the merged lines' quantities in
+  base pieces, and its agreed quantity is that same sum.
 - **D4 — Sections (option A).** One product in different sections of the quote (e.g. "floor 1",
   "floor 2") merges; the merged line belongs to the section of the **first** merged line in the
   quote's display order. A section left with no line does not appear on the order.
@@ -84,11 +94,20 @@ Measured on `origin/master` `6b6ca49826` (2026-12-08). Module paths are relative
   seeding used by reorder and admin order creation keeps its "never merged" rule. Placement:
   `seedBasketFromApproved` in `quote_requests`, not `replaceItemsForCustomer` in `carts`.
 
-### Open for the owner
+### Session 2026-12-08
 
-Q-1 (which setting value governs), Q-2 (packaging-unit identity) and Q-3 (audit content) are
-listed with recommendations under *Open Questions*; each is marked as needing clarification in the
-requirement it decides (FR-003, FR-010, FR-030).
+- Q: Q-1 — Which setting value governs a conversion, given settings resolve per sales channel?
+  → A: The value resolved for the sales channel the basket is filled on: the channel the customer
+  converts on, or the quote's own channel for the administrator's *Prepare customer basket*
+  (FR-003).
+- Q: Q-2 — When are two packaging units "the same" for the merge key? → A: Packaging unit is
+  dropped from the merge key, amending D2. The owner's condition — only if single pieces are
+  readable — holds: a quote line's quantity is in base pieces, a basket line stores pieces, and
+  the seeded basket lines carry no packaging unit. Key: product + variant + agreed unit price
+  (numeric) + currency; quantity = sum of base pieces (FR-010, FR-011).
+- Q: Q-3 — What do the conversion audits record? → A: `itemCount` keeps meaning basket lines; both
+  audit entries add the number of quote lines converted and a flag saying whether consolidation
+  was on (FR-030).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -108,7 +127,7 @@ lines, convert it, and inspect the basket and the placed order.
 **Acceptance Scenarios**:
 
 1. **Given** the setting is on and an accepted quote has X × 5 and X × 3 at 10.00 PLN, same
-   variant and packaging unit, **When** the customer converts it, **Then** the basket holds one
+   variant, **When** the customer converts it, **Then** the basket holds one
    line X × 8 at 10.00 PLN whose agreed quantity is 8.
 2. **Given** the same quote and the setting on, **When** an administrator uses *Prepare customer
    basket*, **Then** the customer's basket holds the same single line X × 8.
@@ -129,6 +148,9 @@ lines, convert it, and inspect the basket and the placed order.
    converted, **Then** the two lines merge.
 8. **Given** the setting is on and three lines X × 2, X × 3, X × 4 share one key, **When** the
    quote is converted, **Then** the basket holds one line X × 9.
+9. **Given** the setting is on and the quote has X × 5 pieces and X × 8 pieces added as 2 boxes
+   of 4, both at 10.00 PLN per piece, **When** it is converted, **Then** the basket holds one line
+   X × 13 pieces at 10.00 PLN, with no packaging unit (as every seeded line today).
 
 ---
 
@@ -151,12 +173,11 @@ the order's sections.
    section.
 2. **Given** the setting is on and section "floor 2" also holds Z × 1, **When** the order is
    placed, **Then** "floor 2" appears with Z × 1 only.
-3. **Given** the setting is on and the quote has, all at one price and in this display order,
-   X × 5 (no packaging unit, section A), X × 3 (no packaging unit, section B), X × 8 in a box
-   (section C) and X × 2 in a box (section D), **When** the converted basket (X × 8 without unit,
-   X × 10 in boxes) is ordered, **Then** the order shows X × 8 under section A and X × 10 under
-   section C, and no section B or D. (Today's section matching would put X × 8 under C — it
-   matches the box line's quantity — and X × 10 under A.)
+3. **Given** the setting is on and the quote has, in this display order, X × 5 at 10.00
+   (section A), X × 3 at 10.00 in boxes (section B) and X × 8 at 9.50 (section C), **When** the
+   converted basket (X × 8 at 10.00, X × 8 at 9.50) is ordered, **Then** the order shows X × 8 at
+   10.00 under section A and X × 8 at 9.50 under section C, and no section B — the merged line's
+   quantity equals the 9.50 line's, and the price still tells them apart.
 4. **Given** the setting is on, **When** the basket is seeded, **Then** its lines are in the
    quote's display order, each merged line at the place of the first line it merged.
 
@@ -211,12 +232,14 @@ it, convert a quote.
 
 - **Same product, different variant** — not merged; a line without a variant never merges with
   one that has a variant.
-- **Same product, different packaging unit** (or one with a unit and one without) — not merged,
-  even at one price (US2 scenario 3).
-- **Section carry coincidence** — a merged line whose summed quantity equals the quantity of
-  another quote line of the same product and price (one that did not merge into it, e.g. because
-  its packaging unit differs) must still land in the section of the first line it merged
-  (US2 scenario 3, FR-014); today's matching alone would give it the other line's section.
+- **Same product, different packaging unit** (or one with a unit and one without) — merged at one
+  price; the quantities are base pieces and add up (US1 scenario 9). The basket line shows
+  pieces, as every quote-seeded line does today.
+- **Section carry with equal quantities** — a merged line whose summed quantity equals the
+  quantity of another line of the same product at another price still lands in the section of
+  the first line it merged (US2 scenario 3, FR-014).
+- **Line value rounding** — a merged line's value is rounded once; the sum of its parts' rounded
+  values may differ by a cent or so (Q-4, SC-003).
 - **Mixed outcome** — a quote may yield merged and unmerged lines of one product side by side
   (two lines at 10.00 merge, a third at 9.50 stays separate).
 - **Conversion refusals unchanged** — an unpriced line, an unavailable or archived product, a
@@ -245,29 +268,29 @@ it, convert a quote.
 - **FR-002**: The setting MUST have a name and a description in English and Polish, the English
   description within the settings-description budget of `specs/conventions/module-i18n.md` (120
   characters), with the full explanation in the module documentation (FR-040). The documentation
-  MUST say that merged lines carry the summed quantity, that lines differing in price, variant,
-  currency or packaging unit stay separate, that the quote itself is never changed, and that the
+  MUST say that merged lines carry the summed quantity in base pieces, that lines in different
+  packaging units merge, that lines differing in price, variant or currency stay separate, that
+  the quote itself is never changed, how a merged line's value is rounded (Q-4), and that the
   setting applies to conversions made after it is switched. Proposed copy (final wording is the
   designer's, in the module's existing terminology — "oferta" for the quote, "pozycja" for a
   line):
   - en name: "Consolidate lines of one product at one price when a quote converts to a basket";
-    en description: "On conversion to a basket, quote lines with equal product, variant, price, currency and unit become one line."
+    en description: "On conversion to a basket, quote lines with equal product, variant, price and currency become one line."
   - pl name: "Łącz pozycje tego samego produktu w tej samej cenie przy przenoszeniu oferty do
     koszyka"; pl description: "Przy przenoszeniu oferty do koszyka pozycje z tym samym produktem,
-    wariantem, ceną, walutą i jednostką stają się jedną pozycją."
+    wariantem, ceną i walutą stają się jedną pozycją."
 - **FR-003**: The setting value that governs a conversion MUST be the one resolved for the sales
-  channel the basket is seeded on [NEEDS CLARIFICATION: Q-1 — per channel of the seeded basket,
-  or one platform-wide value?].
+  channel the basket is seeded on: the channel the customer converts on for the customer's
+  conversion, the quote's own channel for the administrator's *Prepare customer basket* (Q-1).
 
 **Consolidation (setting on)**
 
 - **FR-010**: When the setting is on, the customer's conversion and the administrator's *Prepare
   customer basket* MUST seed the basket with one line per distinct merge key among the quote's
   lines. The merge key is: product; variant (or its absence); agreed unit price compared as a
-  decimal value; currency; packaging unit
-  [NEEDS CLARIFICATION: Q-2 — what makes two packaging units "the same"].
+  decimal value; currency. Packaging unit is not part of the key (Q-2).
 - **FR-011**: A merged basket line's quantity MUST be the sum of the merged quote lines'
-  quantities, its agreed quantity MUST equal that sum, and its unit price and agreed unit price
+  quantities in base pieces, its agreed quantity MUST equal that sum, and its unit price and agreed unit price
   MUST be the common agreed unit price. No averaged or recomputed price is ever produced.
 - **FR-012**: Lines whose merge keys differ MUST be seeded as separate basket lines; a difference
   MUST NOT refuse or block the conversion.
@@ -276,8 +299,8 @@ it, convert a quote.
 - **FR-014**: When an order is placed from a consolidated basket, each merged line MUST belong to
   the section of the first quote line it merged (quote display order), and a section none of
   whose lines remain MUST NOT appear on the order. This MUST hold even when the merged quantity
-  equals the quantity of another quote line of the same product and price that it did not merge
-  (US2 scenario 3).
+  equals the quantity of another quote line of the same product at another price (US2
+  scenario 3).
 - **FR-015**: An order placed from a consolidated basket without changing quantities MUST be
   recognised as the order of its quote, and the quote MUST reach *Completed* as it does today.
 - **FR-016**: A merged line MUST keep the agreed price while, and only while, its quantity equals
@@ -305,7 +328,7 @@ it, convert a quote.
   `quote_request.prepare_customer_basket` audit entries, in the admin action's response and in
   the admin success message MUST mean the number of **basket** lines seeded (today's meaning).
   Both audit entries MUST also record the number of quote lines converted and whether
-  consolidation was on [NEEDS CLARIFICATION: Q-3 — confirm the audit content].
+  consolidation was on (Q-3).
 
 **Documentation and tests**
 
@@ -314,8 +337,8 @@ it, convert a quote.
   key, the section rule, the default, and that the quote never changes; its Polish twin under
   `docs/i18n/pl/` MUST be updated in the same change (`specs/conventions/module-documentation.md`).
 - **FR-041**: Tests MUST cover: the merge for the customer conversion and for the admin action;
-  no merge across each differing key part (price, variant, currency, packaging unit); decimal
-  price equality; three-way merge; agreed price and minimums exemption at the summed quantity;
+  no merge across each differing key part (price, variant, currency); merge across packaging
+  units in base pieces; decimal price equality; three-way merge; agreed price and minimums exemption at the summed quantity;
   order provenance and *Completed*; placement-time commitment; section carry including the
   coincidence case; the off-state regression (the two existing tests named in US3, unchanged);
   reorder and admin order creation still never merging; the audit content.
@@ -324,8 +347,8 @@ it, convert a quote.
 
 - **Consolidation setting** — a boolean setting of the quote requests module, default off,
   resolved per FR-003.
-- **Merge key** — product, variant, agreed unit price (decimal value), currency and packaging
-  unit of a quote line.
+- **Merge key** — product, variant, agreed unit price (decimal value) and currency of a quote
+  line.
 - **Merged basket line** — a quote-seeded basket line standing for one or more quote lines of one
   merge key; its quantity and agreed quantity are their sum; it carries the quote's agreement like
   any quote-seeded line.
@@ -339,13 +362,14 @@ it, convert a quote.
 - **SC-002**: With the setting off, every existing conversion and section-carry test passes
   without modification.
 - **SC-003**: The order total of a consolidated conversion equals the order total of the same
-  quote converted with the setting off, to the smallest currency unit.
+  quote converted with the setting off, except for the per-line rounding difference Q-4 decides.
 - **SC-004**: An administrator finds and switches the setting from the settings screen using only
   its own name and description, in either supported language.
 
 ## Assumptions
 
-- Quote line quantities count base pieces, so summing lines of one packaging unit is meaningful.
+- Quote line quantities count base pieces and agreed unit prices are per piece, so summing lines
+  of any packaging units is meaningful (Q-2).
 - Lines of one quote share one currency in practice; currency stays in the merge key as a
   safeguard.
 - The customer is not told that lines were combined: the basket simply shows the merged line,
@@ -368,29 +392,23 @@ back to this amendment.
 - Consolidating the quote or its revisions, or a "merge lines" action on the quote.
 - Consolidating baskets from reorder, admin order creation, quick order or ordinary add-to-basket.
 - Weighted-average or otherwise recomputed prices; merging lines that differ in price.
-- Carrying line notes or packaging units from quote lines to basket lines.
+- Carrying line notes or packaging units from quote lines to basket lines; showing a merged line
+  in packaging units.
 - Any ERP-specific export format.
 
 ## Open Questions
 
-- **Q-1 — Which setting value governs?** (FR-003.) Settings resolve per sales channel. The
-  customer's conversion seeds the basket on the channel they convert on; the administrator's
-  action seeds the basket of the quote's own channel. **Recommendation:** the value resolved for
-  the channel the basket is seeded on — the system that receives the order belongs to that store
-  — with the platform-wide value as the usual way to set it. Alternative: one platform-wide value
-  with no per-channel override.
-- **Q-2 — When are two packaging units "the same"?** (FR-010.) A quote line records a packaging
-  unit id (feature 155) and a name / base-quantity snapshot (feature 043); older lines may have
-  only the snapshot; many lines have none. **Recommendation:** two lines with no unit match; two
-  lines with a unit id match when the ids are equal; when either line has no id, they match when
-  snapshot name and base quantity are both equal; a line with a unit never matches one without.
-  Note for the owner: basket lines carry no packaging unit (*Assumptions*), so two lines that
-  differ only in packaging unit reach the basket and the order as two lines of one product at one
-  price that look alike — the ERP case this feature serves may still refuse them. If that matters,
-  the alternative is to leave packaging unit out of the key (quantities are in base pieces, so the
-  sum stays correct), which would change owner decision D2.
-- **Q-3 — Audit content and the admin message.** (FR-030.) **Recommendation:** keep `itemCount`
-  as the number of basket lines (today's meaning, and what the admin message "{count} line(s)"
-  reports), and add the number of quote lines and a flag saying whether consolidation was on to
-  both audit entries. Alternative: make `itemCount` count quote lines — rejected because the
-  admin message would then over-count the basket.
+Q-1 – Q-3 were answered by the owner on 2026-12-08 (*Clarifications*, session 2026-12-08).
+
+- **Q-4 — Line value rounding of a merged line.** (SC-003; new, found while recording Q-2.) A
+  line's value, agreed unit price × quantity, is rounded to two decimal places per line, and unit
+  prices carry four. A merged line is rounded once where its parts were rounded one by one, so
+  the order total can differ from the quote's total: e.g. two lines of 1 × 0.0050 are 0.01 + 0.01
+  = 0.02 on the quote, and one merged line 2 × 0.0050 = 0.01 on the order. The difference is at
+  most half a cent per merged-away line, and only with unit prices that use the third or fourth
+  decimal place. **Recommendation:** accept it — the order is priced from its own lines, as every
+  order is; the merged line's value is the correct value for the quantity ordered, and the
+  difference cannot arise with prices of two decimal places. State it in the module
+  documentation. Alternative: refuse to merge lines whose rounded values would not add up
+  (contradicts D2's "nothing is blocked"), or keep the quote's rounded total on the order
+  (needs a rounding adjustment line, which an ERP that takes one line per product may refuse).
