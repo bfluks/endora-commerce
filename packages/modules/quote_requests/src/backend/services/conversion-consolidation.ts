@@ -30,7 +30,9 @@ export interface ConversionSeedLine {
  *   are one price), and currency (D2, D3). The packaging unit is not part of it (Q-2), nor the
  *   line's section, note or position. A merged line carries the summed quantity and the first
  *   member's price text, at the first member's position (FR-011, FR-013). Lines that differ in any
- *   part of the key stay apart and nothing is refused (FR-012).
+ *   part of the key stay apart and nothing is refused (FR-012). A line that merges with nothing is
+ *   passed through as it is, and a merged line is its first member with the summed quantity, so a
+ *   field added to the seed line later reaches the basket either way.
  * - A key whose summed quantity would pass {@link LINE_QUANTITY_MAX} is emitted unmerged, each line
  *   at its own position, because no basket line may hold that much (research R-5).
  *
@@ -40,38 +42,35 @@ export interface ConversionSeedLine {
 export function consolidateSeedLines<L extends ConversionSeedLine>(
   lines: readonly L[],
   options: { readonly consolidate: boolean },
-): readonly ConversionSeedLine[] {
+): readonly L[] {
   if (!options.consolidate) return lines;
 
   const keyOf = (line: ConversionSeedLine): string =>
     `${line.productId}|${line.variantId ?? ''}|${Number(line.unitPrice)}|${line.currency}`;
 
-  // First pass: every key's total, so the cap is known before the first member is emitted.
+  // First pass: every key's total and member count, so the cap is known before the first member
+  // is emitted.
   const totals = new Map<string, number>();
+  const members = new Map<string, number>();
   for (const line of lines) {
     const key = keyOf(line);
     totals.set(key, (totals.get(key) ?? 0) + line.quantity);
+    members.set(key, (members.get(key) ?? 0) + 1);
   }
 
   // Second pass: each mergeable key once, at its first member's position.
   const emitted = new Set<string>();
-  const out: ConversionSeedLine[] = [];
+  const out: L[] = [];
   for (const line of lines) {
     const key = keyOf(line);
     const total = totals.get(key) ?? line.quantity;
-    if (total > LINE_QUANTITY_MAX) {
+    if ((members.get(key) ?? 1) === 1 || total > LINE_QUANTITY_MAX) {
       out.push(line);
       continue;
     }
     if (emitted.has(key)) continue;
     emitted.add(key);
-    out.push({
-      productId: line.productId,
-      ...(line.variantId ? { variantId: line.variantId } : {}),
-      quantity: total,
-      unitPrice: line.unitPrice,
-      currency: line.currency,
-    });
+    out.push({ ...line, quantity: total });
   }
   return out;
 }

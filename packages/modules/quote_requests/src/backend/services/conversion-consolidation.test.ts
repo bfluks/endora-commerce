@@ -101,6 +101,19 @@ describe('consolidateSeedLines', () => {
     expect(input).toEqual(snapshot);
   });
 
+  it('passes a line that merges with nothing through as the very same object', () => {
+    const lone = line(Y, 2, '4');
+    const [, kept] = consolidateSeedLines([line(X, 5), lone, line(X, 3)], on);
+    expect(kept).toBe(lone);
+  });
+
+  it('keeps every other field of the first member on a merged line', () => {
+    type Tagged = ConversionSeedLine & { readonly tag: string };
+    const first: Tagged = { ...line(X, 5), tag: 'first' };
+    const second: Tagged = { ...line(X, 3), tag: 'second' };
+    expect(consolidateSeedLines([first, second], on)).toEqual([{ ...line(X, 8), tag: 'first' }]);
+  });
+
   it('carries no variantId key on a merged line that had none', () => {
     const [merged] = consolidateSeedLines([line(X, 5), line(X, 3)], on);
     expect(merged).toBeDefined();
