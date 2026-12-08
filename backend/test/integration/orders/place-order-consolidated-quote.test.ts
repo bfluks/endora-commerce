@@ -128,8 +128,11 @@ describe('205 — an order placed from consolidated quote lines', () => {
 
   afterAll(async () => {
     if (!h) return;
-    await resetConsolidation(h);
-    await teardownBackendServer(h);
+    try {
+      await resetConsolidation(h);
+    } finally {
+      await teardownBackendServer(h);
+    }
   });
 
   it('placed unchanged: one line X×8 at 10, the order names the quote, and the quote completes (US1-3, FR-015, SC-001)', async () => {
@@ -166,7 +169,16 @@ describe('205 — an order placed from consolidated quote lines', () => {
 
   it('a lapsed validity after seeding refuses the merged line as it refuses unmerged ones (FR-017, #167)', async () => {
     const refusalAfterLapse = async (consolidate: boolean) => {
-      const { quoteId } = await seeded(xFiveAndThree, consolidate);
+      const { quoteId, cartId } = await seeded(xFiveAndThree, consolidate);
+      // The merged case really is merged (and the control is not), before the quote lapses.
+      expect((await basketLines(h, cartId)).map((l) => [l.quantity, l.agreedQuantity])).toEqual(
+        consolidate
+          ? [[8, 8]]
+          : [
+              [5, 5],
+              [3, 3],
+            ],
+      );
       await h
         .em()
         .getConnection()
@@ -198,20 +210,25 @@ describe('205 — an order placed from consolidated quote lines', () => {
       { productId: X, quantity: 1, agreedUnitPrice: 0.005 },
       { productId: Y, quantity: 1, agreedUnitPrice: 40 },
     ];
-    const subtotalAndNets = async (orderId: string) => {
-      const lines = await orderLines(orderId);
+    // `order_items` stores no per-line net, only `lineTotal`: the line's own gross,
+    // `round(net × (1 + rate))`, rounded once per line (`order-money.ts`). Read as stored, it shows
+    // one rounding for the merged line against one per line off; the subtotal is the nets' sum.
+    // The test channel carries no tax rate, so the stored gross equals the rounded net here.
+    const subtotalAndLines = async (orderId: string) => {
+      const em = h.em();
+      em.clear();
+      const items = await em.find(OrderItem, { orderId, productId: X }, { filters: false, orderBy: { position: 'asc', createdAt: 'asc' } });
       return {
         subtotal: Number((await orderRow(orderId)).subtotal),
-        // The order's own rule: a line's net is `unitPrice × quantity`, half-up to two places, once.
-        xNets: lines.filter((l) => l.productId === X).map((l) => Math.round(l.unitPrice * l.quantity * 100 + 1e-9) / 100),
-        xLines: lines.filter((l) => l.productId === X).map((l) => [l.quantity, l.unitPrice]),
+        xLineTotals: items.map((item) => Number(item.lineTotal)),
+        xLines: items.map((item) => [item.quantity, Number(item.unitPrice)]),
       };
     };
 
     await seeded(items, true);
-    const on = await subtotalAndNets(await placeOk());
+    const on = await subtotalAndLines(await placeOk());
     expect(on.xLines).toEqual([[2, 0.005]]);
-    expect(on.xNets).toEqual([0.01]);
+    expect(on.xLineTotals).toEqual([0.01]);
     expect(on.subtotal).toBe(40.01);
 
     await h
@@ -221,12 +238,12 @@ describe('205 — an order placed from consolidated quote lines', () => {
         TEST_CUSTOMER_ID,
       ]);
     await seeded(items, false);
-    const off = await subtotalAndNets(await placeOk());
+    const off = await subtotalAndLines(await placeOk());
     expect(off.xLines).toEqual([
       [1, 0.005],
       [1, 0.005],
     ]);
-    expect(off.xNets).toEqual([0.01, 0.01]);
+    expect(off.xLineTotals).toEqual([0.01, 0.01]);
     expect(off.subtotal).toBe(40.02);
   });
 });

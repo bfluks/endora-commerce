@@ -397,6 +397,9 @@ describe('205 — a merged basket line', () => {
   });
 
   it('coincidence: X×8@10 merged from A and B, and C’s own X×8@9.5, keep A and C; B is gone (US2-3, FR-014)', () => {
+    // In the spec B's line is quoted in boxes. The carry sees no packaging unit (its line types carry
+    // none): B's quantity is already base pieces, 3, which is all it matches on — the integration
+    // test (`place-order-consolidated-groups.test.ts`) quotes it in boxes end to end.
     const quote = [
       quoteLine(P1, '10', SEC_A, 0, null, 5),
       quoteLine(P1, '10', SEC_B, 0, null, 3),

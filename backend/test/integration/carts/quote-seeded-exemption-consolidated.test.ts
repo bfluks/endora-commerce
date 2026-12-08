@@ -67,9 +67,15 @@ describe('205 — a consolidated quote line keeps the minimum exemption while un
 
   afterAll(async () => {
     if (!h) return;
-    await resetConsolidation(h);
-    await setProductMinimum(h.em(), A, previousMinimumOfA);
-    await teardownBackendServer(h);
+    try {
+      await resetConsolidation(h);
+    } finally {
+      try {
+        await setProductMinimum(h.em(), A, previousMinimumOfA);
+      } finally {
+        await teardownBackendServer(h);
+      }
+    }
   });
 
   it('A×5 + A×3 merge to A×8 (min 10): no minimum violation, and the order is placed (US1-5)', async () => {

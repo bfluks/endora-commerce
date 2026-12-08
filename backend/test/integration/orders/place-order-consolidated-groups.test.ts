@@ -4,6 +4,12 @@ import { StockLevel } from '../../helpers/package-entities.js';
 import { SEED_PRODUCT_101_ID, SEED_PRODUCT_102_ID, SEED_PRODUCT_103_ID } from '../../helpers/seed-catalog.js';
 import { TEST_CUSTOMER_ID } from '../../helpers/test-actors.js';
 import { topUpStock } from '../../helpers/seed-commerce.js';
+import {
+  buyerChannelIds,
+  createMinimumPackagingUnit,
+  createMinimumProduct,
+  minimumFixtureRun,
+} from '../../helpers/order-minimum-fixture.js';
 import { checkOutBasket, convertQuoteRequestToCart, whenOrderCreatedSettled } from '../../helpers/quote-conversion.js';
 import {
   acceptedMultiLineQuote,
@@ -38,6 +44,9 @@ interface OrderReply {
  */
 describe('205 — sections of an order placed from consolidated quote lines', () => {
   let h: BackendServerHandle;
+  const RUN = minimumFixtureRun();
+  /** A product of its own with a box of 3, for the coincidence case's line "in boxes" (US2-3, Q-2). */
+  let boxed = { productId: '', boxId: '' };
 
   const orderAs = async (orderId: string, cookies: Record<string, string>, admin = false): Promise<OrderReply> => {
     const res = await h.app.inject({
@@ -87,8 +96,19 @@ describe('205 — sections of an order placed from consolidated quote lines', ()
         em.create(StockLevel, { productId, warehouseId: '00000000-0000-4000-8000-00000000d017', onHand: 100, reserved: 0 });
       }
     }
+    const product = await createMinimumProduct(em, {
+      sku: `S205-GRP-BOX-${RUN}`,
+      nameEn: `Boxed ${RUN}`,
+      namePl: `Pudełkowy ${RUN}`,
+      channelIds: await buyerChannelIds(em),
+    });
+    boxed = {
+      productId: product.id,
+      boxId: await createMinimumPackagingUnit(em, { productId: product.id, name: `Box of 3 ${RUN}`, baseQuantity: 3 }),
+    };
+    em.create(StockLevel, { productId: product.id, warehouseId: '00000000-0000-4000-8000-00000000d017', onHand: 100, reserved: 0 });
     await em.flush();
-    await topUpStock(em, [X, Y, Z]);
+    await topUpStock(em, [X, Y, Z, product.id]);
     await setConsolidation(h, true);
   }, 120_000);
 
@@ -103,8 +123,11 @@ describe('205 — sections of an order placed from consolidated quote lines', ()
 
   afterAll(async () => {
     if (!h) return;
-    await resetConsolidation(h);
-    await teardownBackendServer(h);
+    try {
+      await resetConsolidation(h);
+    } finally {
+      await teardownBackendServer(h);
+    }
   });
 
   it('X×8 merged from floor 1’s X×5 and floor 2’s X×3 sits in floor 1 beside Y; floor 2 is gone (US2-1)', async () => {
@@ -159,7 +182,8 @@ describe('205 — sections of an order placed from consolidated quote lines', ()
     ]);
   });
 
-  it('coincidence: X×8@10 merged from A and B, and C’s own X×8@9.50, keep A and C; B is gone (US2-3, FR-014)', async () => {
+  it('coincidence: W×8@10 merged from A’s W×5 and B’s box line of 3, and C’s own W×8@9.50, keep A and C; B is gone (US2-3, FR-014)', async () => {
+    const W = boxed.productId;
     const { mine } = await placedFrom(
       {
         groups: [
@@ -168,20 +192,21 @@ describe('205 — sections of an order placed from consolidated quote lines', ()
           { key: 'c', name: 'C' },
         ],
         items: [
-          { productId: X, quantity: 5, agreedUnitPrice: 10, groupKey: 'a' },
-          { productId: X, quantity: 3, agreedUnitPrice: 10, groupKey: 'b' },
-          { productId: X, quantity: 8, agreedUnitPrice: 9.5, groupKey: 'c' },
+          { productId: W, quantity: 5, agreedUnitPrice: 10, groupKey: 'a' },
+          // One box of 3, in base pieces — it merges with A's pieces (Q-2).
+          { productId: W, quantity: 3, agreedUnitPrice: 10, groupKey: 'b', packagingUnitId: boxed.boxId },
+          { productId: W, quantity: 8, agreedUnitPrice: 9.5, groupKey: 'c' },
         ],
       },
       [
-        [X, 8, 10],
-        [X, 8, 9.5],
+        [W, 8, 10],
+        [W, 8, 9.5],
       ],
     );
     expect(mine.itemGroups.map((g) => g.name)).toEqual(['A', 'C']);
     expect(shapeOf(mine)).toEqual([
-      ['A', X, 8, 10],
-      ['C', X, 8, 9.5],
+      ['A', W, 8, 10],
+      ['C', W, 8, 9.5],
     ]);
   });
 

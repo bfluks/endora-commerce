@@ -61,8 +61,11 @@ describe('205 — reorder and admin order creation never merge, even with consol
 
   afterAll(async () => {
     if (!h) return;
-    await resetConsolidation(h);
-    await teardownBackendServer(h);
+    try {
+      await resetConsolidation(h);
+    } finally {
+      await teardownBackendServer(h);
+    }
   });
 
   it('a reorder of an order with X on two lines at one price seeds two basket lines', async () => {
