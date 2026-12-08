@@ -3,8 +3,8 @@
 **Feature Branch**: `feat/205-quote-conversion-line-consolidation`
 **Created**: 2026-12-08
 **Status**: Draft — owner decisions of 2026-12-08 carried below (*Clarifications*); owner
-clarify answers Q-1 – Q-3 recorded (session 2026-12-08); one new question, Q-4 (line-value
-rounding), awaits the owner (*Open Questions*)
+clarify answers Q-1 – Q-4 recorded (session 2026-12-08); clarification exhausted, ready for
+plan
 **Input**: When an accepted quote becomes a basket, every quote line becomes its own basket line,
 so a product the seller quoted on two lines at one price reaches the order — and the ERP the
 order is handed to — as two lines. An ERP that takes one line per product cannot accept that
@@ -108,6 +108,15 @@ Measured on `origin/master` `6b6ca49826` (2026-12-08). Module paths are relative
 - Q: Q-3 — What do the conversion audits record? → A: `itemCount` keeps meaning basket lines; both
   audit entries add the number of quote lines converted and a flag saying whether consolidation
   was on (FR-030).
+- Q: Q-4 — A merged line's net is rounded once where its parts were rounded one by one; accept
+  the sub-cent difference from the quote, refuse such merges, or add a rounding adjustment line?
+  → A: Accept it (option a). The platform has one rounding rule — quote and order totals both
+  round each line once, half-up, and sum the rounded lines; a merged line is rounded once for
+  the quantity ordered, which is the amount an ERP computes for its single line, so the platform
+  order and the ERP order agree. The difference from the quote stays at most about half a cent
+  per merged-away line and arises only with unit prices of three or four decimal places. No
+  rounding adjustment line, no refusal. Changing rounding platform-wide is out of scope
+  (FR-002, FR-019, SC-003).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -238,8 +247,10 @@ it, convert a quote.
 - **Section carry with equal quantities** — a merged line whose summed quantity equals the
   quantity of another line of the same product at another price still lands in the section of
   the first line it merged (US2 scenario 3, FR-014).
-- **Line value rounding** — a merged line's value is rounded once; the sum of its parts' rounded
-  values may differ by a cent or so (Q-4, SC-003).
+- **Line value rounding** — a merged line's net is rounded once, for the quantity ordered; with
+  unit prices of three or four decimal places the order subtotal may differ from the quote's by
+  at most about half a cent per merged-away line (two quote lines 1 × 0.0050 = 0.01 + 0.01; one
+  order line 2 × 0.0050 = 0.01). Accepted, not adjusted, not refused (Q-4, FR-019, SC-003).
 - **Mixed outcome** — a quote may yield merged and unmerged lines of one product side by side
   (two lines at 10.00 merge, a third at 9.50 stays separate).
 - **Conversion refusals unchanged** — an unpriced line, an unavailable or archived product, a
@@ -270,8 +281,11 @@ it, convert a quote.
   characters), with the full explanation in the module documentation (FR-040). The documentation
   MUST say that merged lines carry the summed quantity in base pieces, that lines in different
   packaging units merge, that lines differing in price, variant or currency stay separate, that
-  the quote itself is never changed, how a merged line's value is rounded (Q-4), and that the
-  setting applies to conversions made after it is switched. Proposed copy (final wording is the
+  the quote itself is never changed, and that the setting applies to conversions made after it is
+  switched. It MUST also say how a merged line is rounded: once, half-up, for the quantity
+  ordered, as every line is — so the order's total equals the quote's exactly when no lines merge
+  or when the merged lines' unit prices have at most two decimal places, and otherwise differs
+  from it only by that per-line rounding (Q-4). Proposed copy (final wording is the
   designer's, in the module's existing terminology — "oferta" for the quote, "pozycja" for a
   line):
   - en name: "Consolidate lines of one product at one price when a quote converts to a basket";
@@ -311,6 +325,9 @@ it, convert a quote.
 - **FR-018**: Every existing conversion refusal (unpriced line, unavailable or archived product,
   lapsed validity, empty quote, status and party checks) MUST be decided before consolidation and
   behave unchanged; a refused conversion leaves the basket untouched as today.
+- **FR-019**: A merged line's net MUST be rounded like any other line — once, half-up, from its
+  unit price and summed quantity. No rounding adjustment line is added and no merge is refused
+  because the rounded values of its parts would sum differently (Q-4).
 
 **Unchanged behaviour**
 
@@ -341,7 +358,10 @@ it, convert a quote.
   units in base pieces; decimal price equality; three-way merge; agreed price and minimums exemption at the summed quantity;
   order provenance and *Completed*; placement-time commitment; section carry including the
   coincidence case; the off-state regression (the two existing tests named in US3, unchanged);
-  reorder and admin order creation still never merging; the audit content.
+  reorder and admin order creation still never merging; the audit content; and the rounding
+  example of Q-4 — two quote lines X × 1 at 0.0050 convert, with the setting on, to one line
+  X × 2 whose net is 0.01 (the quote's lines sum to 0.02), with no adjustment line and no
+  refusal, while the same quote with the setting off yields two lines netting 0.02.
 
 ### Key Entities
 
@@ -361,8 +381,10 @@ it, convert a quote.
   line per merge key, in every tested scenario.
 - **SC-002**: With the setting off, every existing conversion and section-carry test passes
   without modification.
-- **SC-003**: The order total of a consolidated conversion equals the order total of the same
-  quote converted with the setting off, except for the per-line rounding difference Q-4 decides.
+- **SC-003**: An order placed unchanged from a quote has exactly the quote's total when no lines
+  merged or when every merged line's unit price has at most two decimal places; otherwise it
+  differs from the quote's total only by per-line rounding — at most about half a cent per
+  merged-away line (Q-4).
 - **SC-004**: An administrator finds and switches the setting from the settings screen using only
   its own name and description, in either supported language.
 
@@ -375,6 +397,11 @@ it, convert a quote.
 - The customer is not told that lines were combined: the basket simply shows the merged line,
   and the quote remains available to compare against.
 - No new permission: the setting is edited with the existing settings permission.
+- A merged quantity above the platform's per-line maximum (`LINE_QUANTITY_MAX`, 1,000,000
+  pieces, `packages/contracts/src/line-bounds.ts`) is not expected in practice. Default, in
+  keeping with D2's "nothing is blocked": the lines of that key are seeded unmerged rather than
+  the conversion being refused. Judged not worth an owner question at clarify; the owner may
+  override it at analyze.
 - The basket line does not gain a packaging unit or a line note from this feature; seeding is
   unchanged apart from the merge.
 
@@ -395,20 +422,8 @@ back to this amendment.
 - Carrying line notes or packaging units from quote lines to basket lines; showing a merged line
   in packaging units.
 - Any ERP-specific export format.
+- Changing how line values or totals are rounded, platform-wide or for merged lines (Q-4).
 
 ## Open Questions
 
-Q-1 – Q-3 were answered by the owner on 2026-12-08 (*Clarifications*, session 2026-12-08).
-
-- **Q-4 — Line value rounding of a merged line.** (SC-003; new, found while recording Q-2.) A
-  line's value, agreed unit price × quantity, is rounded to two decimal places per line, and unit
-  prices carry four. A merged line is rounded once where its parts were rounded one by one, so
-  the order total can differ from the quote's total: e.g. two lines of 1 × 0.0050 are 0.01 + 0.01
-  = 0.02 on the quote, and one merged line 2 × 0.0050 = 0.01 on the order. The difference is at
-  most half a cent per merged-away line, and only with unit prices that use the third or fourth
-  decimal place. **Recommendation:** accept it — the order is priced from its own lines, as every
-  order is; the merged line's value is the correct value for the quantity ordered, and the
-  difference cannot arise with prices of two decimal places. State it in the module
-  documentation. Alternative: refuse to merge lines whose rounded values would not add up
-  (contradicts D2's "nothing is blocked"), or keep the quote's rounded total on the order
-  (needs a rounding adjustment line, which an ERP that takes one line per product may refuse).
+None. Q-1 – Q-4 were answered by the owner on 2026-12-08 (*Clarifications*, session 2026-12-08).

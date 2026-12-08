@@ -13,8 +13,7 @@
 
 ## Requirement Completeness
 
-- [x] No [NEEDS CLARIFICATION] markers remain — Q-1 – Q-3 answered by the owner 2026-12-08;
-      Q-4 (line-value rounding, SC-003) raised in the clarify pass, open for the owner
+- [x] No [NEEDS CLARIFICATION] markers remain — Q-1 – Q-4 answered by the owner 2026-12-08
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -37,5 +36,6 @@
   decided where the merge happens. Functional requirements themselves state behaviour only;
   FR-030 names the audit action codes and `itemCount` because they are the published audit
   record the requirement constrains.
-- Clarify pass 2026-12-08: Q-1 – Q-3 recorded (session 2026-12-08). Not exhausted: Q-4 is new.
+- Clarify 2026-12-08: Q-1 – Q-4 recorded (session 2026-12-08). Exhausted: a further coverage
+  pass finds every category Clear or not worth asking. Ready for `/speckit.plan`.
 - Items marked incomplete require spec updates before `/speckit.clarify` or `/speckit.plan`.
