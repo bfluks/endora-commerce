@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/204-instance-translation-overrides`
 **Created**: 2026-12-08
-**Status**: Draft — clarify rounds 1 – 2 answered by the owner (2026-12-08); round 3 found nothing material — clarify exhausted
+**Status**: Draft — clarify rounds 1 – 2 answered by the owner (2026-12-08); round 3 found nothing material — clarify exhausted; analyze (2026-12-08) amended H-1, H-2, H-4 – H-7 and raised Q-8
 **Input**: Owner decision of 2026-12-08 (variant A): a deployment can override the translation
 strings of any module, core included, without patching packages. A per-deployment overlay module
 (feature 057) ships override files; at load and reload they take precedence over the target
@@ -214,11 +214,11 @@ output and the coverage diagnostic.
 2. **Given** an override file for a target module id the deployment does not resolve, **When** the
    backend boots or reloads, **Then** boot and reload complete and a warning names the overlay
    module and the unknown target.
-4. **Given** the same stale key or unknown target, **When** the deployment's build-time check runs,
-   **Then** it fails and names the overlay module, the target, the language and the key (FR-019).
 3. **Given** a release note says a key was removed, **When** a deployment that overrode it
    upgrades, **Then** the stale-override report names that key, so the note's "move it to the new
    key" can be acted on from what the instance shows.
+4. **Given** the same stale key or unknown target, **When** the deployment's build-time check runs,
+   **Then** it fails and names the overlay module, the target, the language and the key (FR-019).
 
 ---
 
@@ -240,7 +240,9 @@ language, key count), and a deployment with no overrides lists none.
    module), owned by the target module, with the languages and key counts, and
    `check:divergence` requires a reason for each in the deployment's `divergence.ts`.
 2. **Given** bare core or a deployment with no override files, **When** the report is generated,
-   **Then** it has no translation-override entry and is byte-identical to before this feature.
+   **Then** it has no translation-override entry and is identical to before this feature, except
+   that the report's list of recorded divergence kinds names the new kind once (amended at
+   analyze, H-5).
 
 ---
 
@@ -340,7 +342,9 @@ language, key count), and a deployment with no overrides lists none.
   MUST be reported with the module that ships them.
 - **FR-013**: A malformed override file or entry (edge cases) MUST be skipped without affecting
   any other file or any module's own strings, and reported with the file and the reason.
-- **FR-014**: The findings of FR-004, FR-011 – FR-013, FR-021 and FR-022 MUST appear in three places: a
+- **FR-014** *(amended at analyze, H-6: on the **Reload translations** screen the output is one
+  warning line saying how many overrides have findings and pointing to the coverage diagnostic;
+  the findings themselves are listed only in the reload response and the diagnostic)*: The findings of FR-004, FR-011 – FR-013, FR-021 and FR-022 MUST appear in three places: a
   warning in the boot log, the output of `i18n reload` and of **Reload translations**, and the
   coverage diagnostic (`GET /api/v1/admin/i18n/coverage`), which MUST also say, per target module
   and language, how many keys are overridden and by which overlay module.
@@ -356,11 +360,14 @@ language, key count), and a deployment with no overrides lists none.
 
 **Precedence and validity**
 
-- **FR-020**: For an English reader, a module's name, description and lock reason, a
+- **FR-020** *(amended at analyze, H-4: an empty English override on these surfaces answers the
+  declared text, as an empty Polish entry already does there today — a list row is never blank)*:
+  For an English reader, a module's name, description and lock reason, a
   transactional e-mail's name and description, and a seeded CMS hook still holding its seeded
   text MUST answer an English override of their key when one applies, and the manifest's or seed's
   English otherwise — exactly as today when there is no override.
-- **FR-021**: When two overlay modules override the same key of the same target in the same
+- **FR-021** *(amended at analyze, H-1, H-2: generalised from two suppliers to any number; see
+  the paragraph after the list)*: When two overlay modules override the same key of the same target in the same
   language, the module whose manifest `dependencies` name the other, directly or transitively,
   MUST win. When neither depends on the other, the build MUST fail (FR-019) and at run time the
   key MUST answer the target's shipped text and be reported as a conflict naming both modules.
@@ -454,6 +461,45 @@ reversed in round 2.
 - Switching an overlay module on or off does not by itself reload strings; the change shows at
   the next boot or reload (FR-024), as the owner's answer to Q-5 states.
 
+## Amendments at analyze (2026-12-08)
+
+Recorded by the product owner from the architect's holes H-1 – H-7 (`research.md`), using decisions
+already taken; none changes what the owner answered.
+
+- **H-1 — any number of suppliers (FR-021).** When several overlay modules override one key of one
+  target in one language, the winner is the supplier whose manifest `dependencies` reach every
+  other supplier, directly or transitively. If no supplier reaches all the others, every pair the
+  dependency graph does not order is a conflict: the build fails, and at run time the key answers
+  the target's shipped text and the conflict is reported naming the suppliers.
+- **H-2 — switched-off suppliers (FR-021, FR-024).** At load, an overlay module that is switched
+  off is removed before precedence is decided, so it neither wins nor causes a conflict. The build
+  cannot see activation and judges every supplier in the tree.
+- **H-3** — open, Q-8 below.
+- **H-4 — empty English override on the FR-020 surfaces.** Answers the declared English (module
+  name, description, lock reason; e-mail name, description, reason; seeded CMS hook). Everywhere
+  else an empty override is applied as `""` (Q-7).
+- **H-5 — divergence report off-state (US-4 scenario 2).** Amended in place: the list of recorded
+  kinds gains the new kind's name once in every report; nothing else changes.
+- **H-6 — Reload translations screen (FR-014).** Amended in place. Whether the screen change ships
+  in this feature is a scope question the coordinator has put to the owner separately.
+- **H-7** — US-3 scenarios renumbered in order.
+- **Unreadable installed package at build.** When the instance's build cannot read an installed
+  package's bundle, an override of that package is reported as a build **warning** naming the
+  reason, not as an unknown target: the target exists, and the load re-judges it (FR-019 is about
+  targets the deployment does not have).
+
 ## Open Questions
 
-None. Q-1 – Q-7 are answered (*Clarifications*); clarify is exhausted.
+Q-1 – Q-7 are answered (*Clarifications*). Analyze raised one:
+
+- **Q-8 — Principle XV wording for "applied at load" (H-3).** XV's bullet "Deterministic,
+  build-time resolution" says overrides resolve at build/composition time, "not at runtime". This
+  design decides and fails closed at build, and applies the override files when strings load and
+  reload, re-deriving the same answer. Options:
+  (a) keep that bullet unedited and state the rule only in the new translation-override paragraph
+  (the plan's R-15 text);
+  (b) also add one sentence to that bullet: translation overrides are decided and checked at build
+  and applied from the built files at load and reload — so the principle no longer reads as
+  forbidding what this feature does;
+  (c) resolve fully at build (the build emits the merged texts and the load only copies them),
+  which costs more and still needs a load step.
