@@ -172,6 +172,18 @@ describe('quote_requests off-state, from a package (Constitution XVII)', () => {
         settingWrite: { code, value: true, cookies: admin },
       });
 
+      // `expectModuleAbsent`'s positive control writes the value again once the module is back, so
+      // the survival is proved by a flip that writes nothing.
+      await withModuleOff('quote_requests', 'deactivated', async () => {
+        const refused = await h.app.inject({
+          method: 'POST',
+          url: `/api/v1/quote-requests/${id}/convert-to-order`,
+          cookies: customer,
+          payload: {},
+        });
+        expect((refused.json() as { error?: { code?: string } }).error?.code).toBe('MODULE_DISABLED');
+      });
+
       const stored = await h.app.inject({ method: 'GET', url: `/api/v1/admin/settings/${encodeURIComponent(code)}`, cookies: admin });
       expect(stored.statusCode, stored.body).toBe(200);
       expect((stored.json() as { globalValue?: unknown }).globalValue).toBe(true);
