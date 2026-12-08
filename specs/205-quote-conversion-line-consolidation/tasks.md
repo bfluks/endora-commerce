@@ -308,7 +308,7 @@ Every test here is expected **green on first run**. Red means stop and report.
 
 ## Phase 6 — US3: what must never merge (≈ 1.5 h, tests only)
 
-- [ ] T020 [US3] New `IT/orders/seed-never-merges-with-consolidation.test.ts` (FR-022). The
+- [x] T020 [US3] New `IT/orders/seed-never-merges-with-consolidation.test.ts` (FR-022). The
   setting is **on** for all channels and reset in `afterAll`. Cases:
   - a **reorder** of a placed order holding product X on two lines at one price
     (`POST /api/v1/orders/:id/reorder`, `orders/src/backend/routes.ts`; fixtures of
@@ -317,12 +317,14 @@ Every test here is expected **green on first run**. Red means stop and report.
     holds today; the test pins it with the setting on;
   - an **admin order creation** (`POST /api/v1/admin/orders`, fixtures of
     `IT/orders/admin-create-origin.test.ts`) with X twice at one price places two order lines.
-- [ ] T021 [US3] Regression, no edits:
+- [x] T021 [US3] Regression, no edits:
   `IT/carts/seed-bookkeeping.test.ts` (never-merge seed order), the two untouched files, and
   `IT/orders/place-order-from-quote-request.test.ts`.
 
 **Verification**: `pnpm --filter backend run typecheck && pnpm --filter backend run lint`;
 `pnpm --filter backend exec vitest run test/integration/orders/seed-never-merges-with-consolidation.test.ts test/integration/carts/seed-bookkeeping.test.ts test/integration/orders/place-order-from-quote-request.test.ts test/integration/orders/place-order-quote-groups.test.ts test/integration/quote_requests/same-product-lines.test.ts`.
+
+**Phases 4–6 run recorded** (2026-12-08): every test was green on its first run against unchanged `orders` / `carts` code (one T016 assertion was corrected to ignore the response's `requestId`). Integration: 8 files, 44 tests passed (the four new files, `seed-bookkeeping`, `place-order-from-quote-request` and the two untouched files). `orders` domain units: 3 files, 67 tests passed.
 
 ### ✋ Checkpoint B — downstream and regression review
 
