@@ -72,8 +72,9 @@ The rest of the feature:
   of keys). That is not perceptible (spec assumption).
 - The snapshot merge is one extra query per language, on a cache miss only.
 - The freshness probe takes `MAX(version)` over two tables instead of one.
-- The FR-020 English lookup adds one in-memory snapshot read per field. The snapshot is shared with
-  `translate()`.
+- The FR-020 English lookup adds **one** freshness probe per response: `overridesFor('en')` is
+  called once and returns an in-memory lookup from the snapshot shared with `translate()`. A
+  per-field port would have added about 210 probes to an English modules list (research R-9).
 
 **Constraints**:
 - FR-016 / SC-004: byte-identical bundles and payloads with no override files.
@@ -101,7 +102,7 @@ unjustified violation.*
 | XIII Command Bus (NN) | Holds. Reconcile writes are system-invariant repairs, marked `command-coverage-ignore` as `removeBundlesForModule` is. There is no operator-initiated write. |
 | XV Overlay | **Amended** (FR-018, T050): "declared translation overrides" join the bounded surface. Build-time fail-closed (FR-019), deterministic precedence (FR-021), divergence report entry (FR-023), and trust by origin (FR-004) are each designed in, not deferred. Hole H-3 asks the owner to confirm the "applied at load, decided at build" wording. |
 | XVI Palette | Not touched. No new admin surface. |
-| XVII Activation (NN) | Holds. A switched-off overlay module's overrides stop applying (FR-024, R-4). Reads go through `effectiveState.isPresent`, the conjunction. A switched-off target keeps its strings, as today. The new port fails closed with `_i18n`. |
+| XVII Activation (NN) | Holds. A switched-off overlay module's overrides stop applying (FR-024, R-4). Reads go through `effectiveState.presenceOf`, the conjunction of both axes; a degraded presence writes no override rows (R-4). A switched-off target keeps its strings, as today. The new port fails closed with `_i18n`. |
 
 ## Project Structure
 
@@ -133,7 +134,7 @@ packages/modules/_i18n/
   src/migrations/<ts>_i18n_translation_overrides.ts      NEW (scaffolded) + migrations/index.ts
   src/backend/services/override-sources.ts (+ .test.ts)  NEW  filesystem reader for one module's overrides/
   src/backend/services/bundle-reconciler.ts              resolve + write overrides after bundles
-  src/backend/services/i18n-service.ts                   read-time merge, overriddenText, coverage additions
+  src/backend/services/i18n-service.ts                   read-time merge, overridesFor, coverage additions
   src/backend/index.ts                                   runReconcile inputs, adminI18nOverrides port, entities
   src/backend/routes.admin.ts                            reload / coverage responses
   src/backend/cli/{reload,coverage}.ts                   output
@@ -187,7 +188,7 @@ a spec change:
 
 **Parallelism**: after Phase 2 (contracts) is committed:
 - B3 (stream PB) runs beside B1/B2 (stream PA) on disjoint files;
-- B4 (stream PC) can start once T011 (the reload schema) is in.
+- B4 (stream PC) can start once T006 (the reload schema) is in.
 
 tasks.md lists file ownership.
 

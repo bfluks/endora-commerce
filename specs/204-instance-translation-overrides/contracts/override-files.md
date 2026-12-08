@@ -43,7 +43,9 @@ The caller also passes:
   module whose own bundle fails to load is passed as a target with no entries, so its overrides are
   reported as stale and never applied over a broken bundle.
 - `dependsOn`: transitive reachability over manifest `dependencies`.
-- `isPresent`: run time only.
+- `presenceOf(id) → boolean | undefined`: run time only, from `effectiveState.presenceOf`. When
+  `effectiveState.isDegraded()` is true, the caller does not write override rows at all (research
+  R-4). It still runs the resolver for the findings.
 
 ## 3. Resolution algorithm (pure, deterministic: FR-015)
 
@@ -57,9 +59,10 @@ The caller also passes:
 4. **Target.** If `<t>` is not a key of `targets`, the finding is `unknown-target`, once per
    `(module, t)`, and every file for that target is skipped.
 5. **Presence (run time only).**
-   - An overlay module for which `isPresent` answers false is dropped silently (FR-024). This is not
-     a finding.
-   - A target for which `isPresent` answers false gives `target-switched-off`, once per
+   - An overlay module for which `presenceOf` answers `false` is dropped silently (FR-024). This is
+     not a finding.
+   - `undefined` (unknown to the presence cache) counts as present.
+   - A target for which `presenceOf` answers `false` gives `target-switched-off`, once per
      `(module, t)`, and its overrides **still apply**.
 6. **Stale (FR-011).** For each key not an own property of `targets[t].en`, the finding is
    `stale-key`, and the key is not applied.

@@ -21,7 +21,8 @@ and derived (research R-1, R-10).
 - **Tenancy**: `@GlobalEntity()`, like `TranslationBundle`. Wording is per deployment, not per
   organization (Principle XI: platform-global reference data).
 - **Writes**: only the full reconcile (boot, `i18n reload`, **Reload translations**). It upserts
-  every `(target, language)` in the resolution and deletes every row not in it. It runs as one
+  every `(target, language)` in the resolution and deletes every row not in it. It writes **nothing**
+  when presence is degraded (research R-4). It runs as one
   `em.transactional` after the bundle upserts. This is a system-invariant repair, not an operator
   Command: mark it `command-coverage-ignore` as `removeBundlesForModule` does (Principle XIII
   exemption).
@@ -60,7 +61,7 @@ overridden keys. This is the "fills the gap" edge case.
 | --- | --- |
 | `TranslationOverrideSource` | `moduleId` (the module whose tree holds the file), `origin` (`core` \| `package` \| `overlay`), `file` (module-relative, `/`-separated, e.g. `i18n/overrides/crm/en.json`), `content` (`string`, or `{ readError: string }`) |
 | `TranslationOverrideTargets` | `ReadonlyMap<moduleId, Partial<Record<SupportedLanguage, TranslationBundleEntries>>>`: the **shipped** bundles of every module the deployment resolves |
-| `TranslationOverrideInput` | `sources`, `targets`, `dependsOn(dependent, dependency) → boolean` (transitive), `isPresent?(moduleId) → boolean` (absent = build mode) |
+| `TranslationOverrideInput` | `sources`, `targets`, `dependsOn(dependent, dependency) → boolean` (transitive), `presenceOf?(moduleId) → boolean \| undefined` (absent = build mode; `undefined` = present, research R-4) |
 | `AppliedOverride` | `text`, `source` (overlay module id) |
 | `TranslationOverrideResolution` | `applied: Map<target, Map<language, Map<key, AppliedOverride>>>` (iteration order sorted), `findings: TranslationOverrideFinding[]` (sorted, contract §4) |
 | `TranslationOverrideFinding` | See `contracts/override-files.md` §4. |

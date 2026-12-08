@@ -112,12 +112,19 @@ walk counts as `skipped`. An overlay module may ship only overrides.
 
 ## R-4 Which overlay modules are on (FR-024), and which targets are switched off (FR-012)
 
-**Decision**: boot and reload ask `effectiveState.isPresent(id)`
-(`@endora-commerce/platform/kernel`) for each overlay module that ships overrides and for each
-target.
-- An overlay module that is not present is **left out before** conflict detection. A module that is
-  off does not take part (hole H-2).
-- A target that is not present still receives its overrides, and gets a `target-switched-off`
+**Decision**: boot and reload ask `effectiveState.presenceOf(id)`
+(`@endora-commerce/platform/kernel`; tri-state) for each overlay module that ships overrides and for
+each target. They also ask `effectiveState.isDegraded()` once per pass.
+- An overlay module whose presence is **known to be off** (`presenceOf(id) === false`) is **left out
+  before** conflict detection. A module that is off does not take part (hole H-2).
+- `undefined` (the module is unknown to the presence cache, e.g. a first boot before its registry
+  row converges) counts as **present**. Wording is not a gate, and dropping it would wipe its rows at
+  the next full replace.
+- **Degraded presence**: when `isDegraded()` is true, the pass writes **no** override rows (the
+  table keeps what the last healthy pass wrote) and logs one warning. The bundle reconcile proceeds
+  as today. A full replace computed from a presence the platform itself calls unreliable could
+  silently delete every override (`isPresent` fails closed on a cold or degraded cache).
+- A target that is known to be off still receives its overrides, and gets a `target-switched-off`
   finding.
 
 **Rationale**:
@@ -129,7 +136,10 @@ target.
 
 **Alternatives rejected**:
 - *Read `presence(id)?.operatorActivated`.* That is one axis. Principle XVII is the conjunction,
-  which is what `isPresent` returns.
+  which is what `presenceOf` returns when it knows the module.
+- *`isPresent(id)`.* It collapses "off", "unknown" and "cold cache" into `false`, so a degraded
+  boot would delete every override row. Fail-closed is right for a gate, and wrong for a projection
+  that a full replace rewrites.
 
 ---
 
@@ -217,10 +227,17 @@ is spec hole H-4 for the product owner.
 ## R-9 English shortcuts (FR-020) through a new read port
 
 **Decision**: `_i18n` provides a second port, `adminI18nOverrides`
-(`AdminI18nOverrideReadPort.overriddenText(moduleId, key, language): Promise<string | null>`). It
-returns the applied override text, or `null` when the key has none. For an English reader, each of
-the three sites asks this port first. It answers the override when it is non-empty, and the
-manifest's or seed's English otherwise.
+(`AdminI18nOverrideReadPort.overridesFor(language): Promise<TranslationOverrideLookup>`). It returns
+the applied override texts of one language as a lookup, `(moduleId, key) → string | null`, taken
+from the same snapshot `translate()` reads. Each of the three sites calls it **once per response**
+for an English reader, then answers each field with the non-empty override, or else the manifest's
+or seed's English.
+
+**Why a lookup and not a per-key method**: `getMergedBundleForLanguage` runs a `MAX(version)`
+freshness probe on **every** call, and after R-1 it probes two tables. A per-key method on an
+English modules list (about 70 modules × 3 fields) would add about 210 probes to a response that
+runs none today. One call per response costs one probe. A port shape is additive-only once
+published, so the batch shape is chosen now.
 
 **Rationale**:
 - The port does not call `MissingKeyLogger`. Routing English through `translate()` would log a miss
@@ -285,12 +302,21 @@ and under `endora generate` in an instance (`packages/cli/src/generate/divergenc
   - `translation-placeholder-mismatch` is a warning.
 - **New optional `DivergenceInput.translationOverrides`**
   `{ sources, targets, dependencies }`. Each host supplies it:
-  - **This repository** (`backend/scripts/generate-divergence.ts` `buildEnvironment`): targets are
-    every `DISCOVERED_MANIFESTS` entry, `join(dirname(manifestPath), manifest.i18n.bundlesDir)`,
-    plus the repository-resident packages and the deployment's own overlay modules
-    (`<module>/i18n`).
-  - **An instance** (`endora generate`): targets are `installedModulePackages(...)` `dir/i18n`, plus
-    the overlay modules.
+  - **This repository** (`backend/scripts/generate-divergence.ts` `buildEnvironment`): the targets
+    must be the set the run time resolves (core, the deployment's overlay modules, installed
+    packages, A-1). They are:
+    - every `DISCOVERED_MANIFESTS` entry, at `join(dirname(manifestPath), manifest.i18n.bundlesDir)`;
+    - the repository-resident packages (`repositoryResidentPackageRoots`, `<dir>/i18n`);
+    - the installed packages the same run already scans for the owner map
+      (`loadPackageDeclarations`, `<dir>/i18n`);
+    - the deployment's own overlay modules (`<module>/i18n`).
+  - **An instance** (`endora generate`): targets are `scanInstalledModulePackages(...)`'s readable
+    packages (`<dir>/i18n`), plus the overlay modules.
+  - **A package the scan skipped** (`SkippedInstalledPackage`, unreadable `package.json`) is passed
+    as an `unreadableTargets` id. An override of it is reported as `unknown-translation-target`
+    with **`severity: 'warning'`** and the skip reason. Otherwise a client's build would fail over a
+    broken third-party package rather than over its own override. The run time skips that package
+    too, so the override is inert there, and reported.
   - Absent input means the host could not read targets. That produces one `hostNotRecorded` line,
     not silence.
 
@@ -312,7 +338,14 @@ scope).
 Adding `'translation-override'` there changes every generated report, bare core included, by one
 word in one list. Making it conditional would break the house rule. This conflicts with US-4
 scenario 2 ("byte-identical"), which is spec hole H-5. The plan regenerates the artefacts once
-(T046) and reads US-4.2 as "no entry, no finding".
+(T039) and reads US-4.2 as "no entry, no finding".
+
+**Check-estate obligations** (`specs/conventions/check-estate.md`): this widens an existing check
+and adds no script, so it needs no inventory row and no estate verdict. If `check:divergence`'s
+`read:` line or recorded read size moves because it now opens JSON files, follow that document:
+- leave drift inside the band alone;
+- re-measure, never compute from a delta;
+- re-record only an entry the band refuses.
 
 **Alternatives rejected**:
 - *A separate `check:translation-overrides` script.* That is a second instrument over the same
@@ -333,8 +366,9 @@ scenario 2 ("byte-identical"), which is spec hole H-5. The plan regenerates the 
 
 **Decision**: before it mirrors, `endora build overlays` deletes each module's emitted
 `i18n/overrides/` subtree. The asset set is then exactly the current sources. In this repository,
-overlay modules load from source under `tsx`, so the defect does not arise. T047 confirms that the
-backend's own build does not carry a stale copy.
+overlay modules load from source under `tsx`, so the defect should not arise. T038 confirms that
+`backend/scripts/copy-runtime-assets.ts` does not carry a stale override copy into `backend/dist`,
+and applies the same prune there if it does.
 
 **Alternatives rejected**:
 - *Extend `overlay-freshness` to JSON assets.* That reports the problem but does not fix it, and it
@@ -350,7 +384,7 @@ With no override file anywhere:
 - the snapshot merge is a no-op, so the served JSON is byte-identical;
 - no new log line is written, and the reload and coverage responses omit the new fields.
 
-The migration adds an empty table. T030 proves the off-state over the served bundles in both
+The migration adds an empty table. T011 proves the off-state over the served bundles in both
 languages and over the coverage payload.
 
 ---
@@ -360,7 +394,7 @@ languages and over the coverage payload.
 | Surface | Risk | Control |
 | --- | --- | --- |
 | Who may override (FR-004) | A third-party package rewrites another module's sentences, for example an error envelope telling a buyer to pay elsewhere | Origin comes from discovery (`RegisteredManifestEntry.origin`), never from a declaration. Files of a non-overlay origin are ignored and reported. This is the main control. |
-| Override text in HTML sinks | `<script>` in an override | No admin or storefront sink renders translations as HTML (grep for `dangerouslySetInnerHTML`: none). React escapes text. The error envelope is JSON. Backend-composed prose reaches e-mails and push. **Review item**: confirm that the transactional e-mail renderer escapes the variable sample values (`transactional-email.service.ts:617`). |
+| Override text in HTML sinks | `<script>` in an override | No admin or storefront sink rendering translations as HTML was found (a same-line grep for `dangerouslySetInnerHTML` beside `t(`, a message or a label found none). **The security review confirms this.** React escapes text. The error envelope is JSON. Backend-composed prose reaches e-mails and push. **Review item**: confirm that the transactional e-mail renderer escapes the variable sample values (`transactional-email.service.ts:617`). |
 | Trust level | — | An overlay module already runs arbitrary server code in the deployment, so an override file grants nothing new. Override text has the same trust as shipped bundles. |
 | Placeholders | A param value injected into a new position | Params are the caller's, as today. An unknown placeholder renders literally (FR-022). No new interpolation syntax. |
 | Paths | Traversal through a target directory name | The target id is only compared with registry ids. Paths are built under the module root from `readdir` output. Reported `file` values are module-relative, so the coverage endpoint (`settings:read`) does not disclose host paths. |
@@ -402,8 +436,14 @@ The draft for T050 follows the 4.9.0 report's shape (`.specify/memory/constituti
   `test/unit/_i18n`. This feature touches no `crm` file and no `crm` bundle. Test fixtures must
   **not** target `crm` keys, because a 203 rename would turn them red. They use synthetic modules in
   temporary directories.
-- The only textual overlap is the `AGENTS.md` appendix written by `update-agent-context.sh`.
-  Resolve it at rebase.
+- **The `AGENTS.md` appendix is not updated by this plan.** On the branch name
+  `feat/204-instance-translation-overrides`, `.specify/scripts/bash/setup-plan.sh` and
+  `update-agent-context.sh` resolve `specs/201-carousel-scroll-end/` rather than this directory.
+  They match on the numeric prefix, so a stray template copy was written there and deleted. The
+  appendix is generated and must not be hand-edited (AGENTS.md, *Do not touch*), and this feature
+  declares no dependency. The appendix's only other content, the recent-slug list, is left for
+  the next correct run of the script. If 203 also lands a change there, that is the only textual
+  overlap with spec 203.
 - **Drift command** (T001):
   ```bash
   git log --oneline 524eaa0139..origin/master -- packages/modules/_i18n packages/cli/src/lib/divergence.ts packages/contracts/src/admin-i18n.ts packages/contracts/src/modules.ts .specify/memory/constitution.md

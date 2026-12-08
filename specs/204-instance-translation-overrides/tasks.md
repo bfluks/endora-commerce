@@ -89,7 +89,8 @@ before PB starts.
   8. `""` applied, no finding;
   9. a Polish key the target lacks in Polish, applied;
   10. determinism: shuffled input gives deep-equal output;
-  11. build mode (no `isPresent`) gives no presence findings.
+  11. build mode (no `presenceOf`) gives no presence findings;
+  12. `presenceOf` answering `undefined` for an overlay module counts it as present.
 - [ ] T004 [PA] Implement `CT/translation-overrides.ts`:
   - `TranslationOverrideFindingSchema`;
   - the types from data-model §3;
@@ -151,7 +152,17 @@ before PB starts.
     new fields;
   - extend `BT/integration/_i18n/translate-end-to-end.integration.test.ts` with one
     `errors.<CODE>` override reaching the envelope `message` with `error.code` unchanged (US-1
-    scenario 3), and one empty override giving `message: ""`.
+    scenario 3), and one empty override giving `message: ""`;
+  - **wiring**, `BT/integration/_i18n/translation-overrides-boot.integration.test.ts` (new). Compose
+    through `packages/test-kit/src/server/compose-test-server.ts`, passing a caller
+    `resolvedModuleRegistry` (a caller's entry of that name wins) that holds:
+    - an `origin: 'overlay'` entry shipping one override;
+    - an `origin: 'package'` entry shipping files at `i18n/overrides/`.
+
+    After boot, the overlay's override answers through `translate()` and the package's is ignored
+    with a `not-overlay-origin` warning (FR-004, from discovery and not from a fabricated reconcile
+    input). Then switch the overlay module off and reload: the shipped text answers (FR-024, through
+    `effectiveState`). This proves T017's wiring, which T011 cannot see.
 - [ ] T013 [PA] Migration and entity:
   - `pnpm --filter backend run migration:new -- --module _i18n --name translation_overrides`, filled
     per data-model §1;
@@ -163,21 +174,25 @@ before PB starts.
   `bundle-loader.ts`.
 - [ ] T015 [PA] Change `I18N/src/backend/services/bundle-reconciler.ts`:
   - `reconcileBundles` takes an optional `overrides` context:
-    `{ registry: RegisteredManifestEntry-shaped list, isPresent }`;
+    `{ registry: RegisteredManifestEntry-shaped list, presenceOf, degraded }`;
   - after the bundle loop, it builds the resolver input (targets read with `loadModuleBundles`), runs
     `resolveTranslationOverrides`, and writes `translation_overrides` in one transaction (upsert
     present, delete absent);
   - it logs per `override-files.md` §6;
   - it extends `I18nReconcileResult` with `overrides` and `overrideFindings`;
-  - with no sources and no rows, it writes nothing and logs nothing.
+  - with no sources and no rows, it writes nothing and logs nothing;
+  - when `degraded` is true, it writes no override rows and logs one warning, but still returns
+    the findings (research R-4).
 - [ ] T016 [PA] Change `I18N/src/backend/services/i18n-service.ts`:
   - the snapshot merge and two-table freshness (data-model §2);
-  - `overriddenText` (no `MissingKeyLogger`);
+  - `overridesFor(language)` returning a synchronous lookup over the snapshot, with no
+    `MissingKeyLogger` (`contracts/i18n-api.md` §5);
   - `getCoverageSnapshot` scans merged entries, adds `overrides` counts, and accepts a findings
     supplier for `overrideFindings`;
   - keep `exposedBundleNamespace` the only `_i18n` → `core` statement.
 - [ ] T017 [PA] Change `I18N/src/backend/index.ts`:
-  - `runReconcile` reads `resolvedModuleRegistry` and `effectiveState.isPresent` (R-3, R-4) without
+  - `runReconcile` reads `resolvedModuleRegistry`, `effectiveState.presenceOf` and
+    `effectiveState.isDegraded()` (R-3, R-4) without
     moving it out of plugin attach;
   - `ctx.di.providePort('adminI18nOverrides', …)` over the `adminI18nService` instance, resolved per
     call as the reconciler is (D-38b);
@@ -190,7 +205,7 @@ before PB starts.
 **Verification**:
 - `pnpm --filter @endora-commerce/mod-i18n exec vitest run src/backend/services/override-sources.test.ts src/backend/services/core-bundle-alias.test.ts`
 - `pnpm --filter backend exec vitest run --config vitest.unit.config.ts test/unit/_i18n/reload-output.test.ts test/unit/_i18n/admin-routes-overrides.test.ts test/unit/_i18n/reconcile-timing.test.ts test/unit/_i18n/registered-bundles-shape.test.ts`
-- locally, one at a time: `pnpm --filter backend exec vitest run test/integration/_i18n/translation-overrides.integration.test.ts`, `test/integration/_i18n/translate-end-to-end.integration.test.ts`, `test/integration/_i18n/install-uninstall-bundles.integration.test.ts`, `test/integration/_i18n/platform-error-sentences.test.ts`
+- locally, one at a time: `pnpm --filter backend exec vitest run test/integration/_i18n/translation-overrides.integration.test.ts`, `test/integration/_i18n/translation-overrides-boot.integration.test.ts`, `test/integration/_i18n/translate-end-to-end.integration.test.ts`, `test/integration/_i18n/install-uninstall-bundles.integration.test.ts`, `test/integration/_i18n/platform-error-sentences.test.ts`
 - `pnpm --filter @endora-commerce/mod-i18n run typecheck && pnpm --filter @endora-commerce/mod-i18n run lint`
 
 ---
@@ -203,20 +218,24 @@ before PB starts.
   - the manifest text when there is no override, when the override is `""`, or when the port
     throws.
 
-  A non-English reader is unchanged.
+  A non-English reader is unchanged. For a list of N items, `overridesFor` is called **once**
+  (spy).
 - [ ] T021 [P] [PA] **Failing test**,
   `packages/modules/transactional_emails/src/backend/services/declared-email-text.test.ts`: the
-  same rule for `transactionalEmails.<code>.{name,description,reason}`.
+  same rule for `transactionalEmails.<code>.{name,description,reason}`, with one `overridesFor` call
+  per response.
 - [ ] T022 [P] [PA] **Failing test**,
   `packages/modules/cms/src/backend/services/seed-hooks-localize.test.ts`: the same rule. An
   operator-edited hook stays as stored.
-- [ ] T023 [PA] Implement `PLAT/lifecycle/module-text.ts` (an optional `overriddenText` argument),
-  and bind it in `PLAT/lifecycle/backend.ts` with
-  `lazyPort<AdminI18nOverrideReadPort>(ctx, 'adminI18nOverrides')`.
-- [ ] T024 [PA] Implement the `transactional_emails` `declaredText` English branch. Bind the port in
+- [ ] T023 [PA] Implement `PLAT/lifecycle/module-text.ts` (an optional
+  `overrides?: TranslationOverrideLookup` argument). In `PLAT/lifecycle/backend.ts`, fetch the
+  lookup **once per modules-list response** through
+  `lazyPort<AdminI18nOverrideReadPort>(ctx, 'adminI18nOverrides')`, for English readers only.
+- [ ] T024 [PA] Implement the `transactional_emails` `declaredText` English branch, with the lookup
+  fetched once per response. Bind the port in
   `packages/modules/transactional_emails/src/backend/index.ts`.
-- [ ] T025 [PA] Implement the `cms` `localizeSeededHook` English branch, and bind the port where
-  `CmsBundleTranslate` is bound.
+- [ ] T025 [PA] Implement the `cms` `localizeSeededHook` English branch, with the lookup fetched
+  once per hook list, and bind the port where `CmsBundleTranslate` is bound.
 - [ ] T026 [PA] Run `pnpm run build:packages`, then:
   - `pnpm --filter backend run check:port-dependencies`
   - `pnpm --filter backend run check:module-boundary`
@@ -243,7 +262,9 @@ before PB starts.
   - empty sources give no entry;
   - determinism;
   - SC-005: one tree with a stale key, an unknown target, an unordered conflict and a malformed file
-    gives exactly four errors.
+    gives exactly four errors;
+  - an override of an id in `unreadableTargets` gives a **warning** carrying the skip reason, so
+    `divergenceExitCode` is 0 (`contracts/divergence.md` §2).
 - [ ] T031 [P] [PB] **Failing tests**, `CLI/src/lib/translation-overrides.test.ts`:
   `translationOverrideSourcesUnder` and `translationTargetsFrom` over a temp tree.
 - [ ] T032 [P] [PB] **Failing tests**, `CLI/src/build-overlays/build.test.ts`:
@@ -257,18 +278,30 @@ before PB starts.
   - the boundary loop;
   - `hostNotRecorded`;
   - `describeEntry`;
-  - `dependsOn` built from the `overlay-boundary.ts` reachability.
+  - `dependsOn` built from the `overlay-boundary.ts` reachability;
+  - the `unreadableTargets` downgrade.
+
+  This widens an existing check and adds no script, so it needs no inventory row or estate verdict.
+  Read `specs/conventions/check-estate.md` before T039 anyway: if `check:divergence`'s `read:` line
+  or recorded read size moves because the run now opens JSON files, follow that document. Leave
+  drift inside the band alone, re-measure rather than compute, and re-record only what the band
+  refuses.
 - [ ] T035 [PB] Change `CLI/src/lib/divergence-artefacts.ts`: the kind label and Markdown section,
   JSON and TS serialisation, and `renderDivergenceArtefacts` passing the input through.
 - [ ] T036 [PB] Repository host: `BS/generate-divergence.ts` `buildEnvironment` and the
-  per-deployment render supply `translationOverrides` (§4 row 1). Extend
+  per-deployment render supply `translationOverrides` (§4 row 1). Its targets must equal the run
+  time's set: `DISCOVERED_MANIFESTS`, resident packages, the installed packages from the run's own
+  `loadPackageDeclarations` scan, and the overlay modules. Extend
   `BT/unit/scripts/check-overlay-determinism.test.ts` or `BT/helpers/divergence-fixture.ts` so a
   fixture deployment with overrides renders an entry.
-- [ ] T037 [PB] Instance host, `CLI/src/generate/divergence.ts` (§4 row 2), with its test beside
-  the existing `generate` divergence tests in `CLI/test/`.
+- [ ] T037 [PB] Instance host, `CLI/src/generate/divergence.ts` (§4 row 2): targets come from
+  `scanInstalledModulePackages(...)`'s readable packages, and its `skipped` ones go into
+  `unreadableTargets`. Test it beside the existing `generate` divergence tests in `CLI/test/`.
 - [ ] T038 [PB] Change `CLI/src/build-overlays/index.ts`: before `copyRuntimeAssets`, remove each
   module's emitted `i18n/overrides/` under `backend/dist/apps`. Both paths (one-shot and `--watch`)
-  go through `mirrorAssets`.
+  go through `mirrorAssets`. Then read `BS/copy-runtime-assets.ts`: if this repository's backend
+  build copies `src/apps/**/i18n` into `backend/dist`, it gets the same prune and a test beside
+  `BT/unit/scripts/runtime-assets.test.ts`. If it does not, record that in research R-12 (R-12).
 - [ ] T039 [PB] Regenerate and commit the artefacts:
   - `pnpm --filter backend run overlay:divergence` for bare core and every deployment on disk,
     which changes the boundary list only (H-5);
@@ -277,7 +310,7 @@ before PB starts.
 
 **Verification**:
 - `pnpm --filter @endora-commerce/cli exec vitest run test/divergence-translation-override.test.ts test/divergence.test.ts test/divergence-form-override.test.ts src/lib/translation-overrides.test.ts src/build-overlays/build.test.ts`
-- `pnpm --filter backend exec vitest run --config vitest.unit.config.ts test/unit/scripts/check-overlay-determinism.test.ts`
+- `pnpm --filter backend exec vitest run --config vitest.unit.config.ts test/unit/scripts/check-overlay-determinism.test.ts test/unit/scripts/check-inventory.test.ts`
 - the two checks of T039
 - `pnpm --filter @endora-commerce/cli run typecheck && pnpm --filter @endora-commerce/cli run lint`
 
@@ -357,8 +390,10 @@ Fix findings before Phase 6 merges.
     `mod-settings`, `admin-kit` and `cli`;
   - each body stating what an instance gains and that the build now fails on stale overrides.
 
-  Then run `pnpm --filter backend run check:release-intent -- --since origin/master`. Check the
-  bodies against `specs/conventions/commercial-data.md`.
+  Then run `pnpm --filter backend run check:release-intent -- --since origin/master`. That run also
+  derives the contract surface (`BS/lib/contract-surface.ts`), which must list the new
+  `adminI18nOverrides` port and its interface as additions and nothing as a break. Check the bodies
+  against `specs/conventions/commercial-data.md`.
 - [ ] T055 [PA] Confirm the wording of the existing changelog and upgrade notes is now accurate
   (FR-017): `I18N/CHANGELOG.md`, `docs/docs/upgrading-an-instance/0.114.0.md`, and the `cms` and
   `quote_requests` changelogs. Do not edit released entries. Record the check in the PR description.
@@ -398,7 +433,7 @@ description.
 |---|---|
 | FR-001, FR-002, FR-005 | T003, T010, T011 → T004, T014, T015 |
 | FR-003 | T003 (`core` unknown), T011 (US-1 scenario 5) → T004, T016 |
-| FR-004 | T003, T010 → T004, T014, T017 |
+| FR-004 | T003, T010, T012 (boot wiring) → T004, T014, T017 |
 | FR-006 | T011 (US-2 scenarios 1 – 2) → T013, T015, T016 |
 | FR-007 | T011, T012 (envelope) → T016 |
 | FR-008 | T011 (version advance) → T016 |
@@ -415,5 +450,5 @@ description.
 | FR-021 | T003, T011, T030 → T004, T034 |
 | FR-022 | T003, T030 → T004 |
 | FR-023 | T030 → T007, T034 – T036, T039 |
-| FR-024 | T003, T011 → T004, T017 |
+| FR-024 | T003, T011, T012 (boot wiring) → T004, T017 |
 | SC-001 – SC-003 | T011 |

@@ -49,6 +49,8 @@ DivergenceFindingKind +=
   | 'translation-placeholder-mismatch' // severity: 'warning'
 ```
 
+- An `unknown-translation-target` whose target is in `unreadableTargets` has `severity: 'warning'`,
+  and its `detail` carries the skip reason.
 - `where` is the repository-relative override file (`backend/src/apps/<d>/modules/<m>/i18n/overrides/<t>/<l>.json`).
   An instance uses its own spelling (`apps/<d>/…`).
 - `detail` names the overlay module, the target, the language and the key, as the spec's acceptance
@@ -70,20 +72,22 @@ DivergenceInput += {
     readonly sources: readonly TranslationOverrideSource[];   // the deployment's overlay modules, origin 'overlay'
     readonly targets: TranslationOverrideTargets;              // every module this deployment resolves
     readonly dependencies: ReadonlyMap<string, readonly string[] | null>; // overlay manifests, read statically
+    /** Installed packages the host's scan skipped as unreadable: an override of one is a warning, not an error. */
+    readonly unreadableTargets?: ReadonlyMap<string, string>;  // module id → skip reason
   };
 }
 ```
 
 `deriveDivergence` turns `dependencies` into the transitive `dependsOn` predicate, using the
 reachability walk `overlay-boundary.ts` already has. It then calls `resolveTranslationOverrides`
-without `isPresent`.
+without `presenceOf`.
 
 ## 4. Hosts
 
 | Host | Sources | Targets |
 | --- | --- | --- |
-| This repository (`generate-divergence.ts`, behind `check:divergence` / `overlay:check` / `overlay:divergence`) | `translationOverrideSourcesUnder(overlayRoot, overlayModules)` (new, `packages/cli/src/lib/translation-overrides.ts`) | `DISCOVERED_MANIFESTS` (`join(dirname(manifestPath), manifest.i18n.bundlesDir)`), the `repositoryResidentPackageRoots` (`<dir>/i18n`), and the deployment's overlay modules (`<module>/i18n`); read by `translationTargetsFrom(dirs)` (new, same file) |
-| An instance (`endora generate`) | the same reader over `apps/<deployment>/modules` | `installedModulePackages(...)` → `<dir>/i18n`, plus the overlay modules |
+| This repository (`generate-divergence.ts`, behind `check:divergence` / `overlay:check` / `overlay:divergence`) | `translationOverrideSourcesUnder(overlayRoot, overlayModules)` (new, `packages/cli/src/lib/translation-overrides.ts`) | `DISCOVERED_MANIFESTS` (`join(dirname(manifestPath), manifest.i18n.bundlesDir)`), the `repositoryResidentPackageRoots`, the installed packages the run's `loadPackageDeclarations` scan found (`<dir>/i18n`), and the deployment's overlay modules (`<module>/i18n`); read by `translationTargetsFrom(dirs)` (new, same file). The set must equal what the run time resolves (A-1). |
+| An instance (`endora generate`) | the same reader over `apps/<deployment>/modules` | `scanInstalledModulePackages(...)`'s readable packages → `<dir>/i18n`, plus the overlay modules. Its skipped packages go into `unreadableTargets`. |
 
 **Bare core** (`DEPLOYMENT` unset) passes empty `sources`, so it has no entry and no finding.
 
