@@ -355,11 +355,17 @@ scope:
     - that it applies to conversions after the switch;
     - the rounding sentence of FR-002 (once, half-up, for the quantity ordered);
     - that reorder and admin order creation never merge;
-    - the audit keys `quoteLineCount` and `consolidateLines`.
+    - the audit keys `quoteLineCount` and `consolidateLines`;
+    - (checkpoint A) that after consolidation the agreed price holds at the summed quantity only:
+      the buyer cannot take part of a merged line at the agreed price, and two lines at the same
+      unit price are treated as one commitment;
+    - (checkpoint A) that a legacy quote with no stored channel follows the setting of the channel
+      it is converted on.
   - In `## Line groups`, the sentence "the order placed from it keeps the groups" gains a pointer
     to the new section.
 - [ ] T023 [US4] Polish mirror
-  `docs/i18n/pl/docusaurus-plugin-content-docs/current/modules/quote_requests.md`. The new heading
+  `docs/i18n/pl/docusaurus-plugin-content-docs/current/modules/quote_requests.md`, including the two
+  checkpoint A items of T022 (summed-quantity commitment; legacy quote's channel). The new heading
   keeps the English id (`{#consolidating-lines}`). Then run
   `pnpm --filter backend run docs:translations:pin packages/modules/quote_requests/docs/quote_requests.md`,
   which updates `docs/translation-cache/pl/packages--modules--quote_requests--docs--quote_requests.md.json`
