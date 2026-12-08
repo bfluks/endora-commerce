@@ -1,13 +1,17 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { registerValues } from '@endora-commerce/platform/composition';
+import { SettingNotRegistered, SettingOutOfScopeForChannel } from '../../../src/kernel/index.js';
 import { seedProbeChannelAssortment, type ChannelAssortment } from '../../helpers/channel-assortment-fixture.js';
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import {
+  CONSOLIDATE_LINES_SETTING,
   acceptedMultiLineQuote,
   basketLines,
   resetConsolidation,
   setConsolidation,
 } from '../../helpers/quote-consolidation.js';
+import { TEST_CUSTOMER_ID } from '../../helpers/test-actors.js';
 
 const BUYER = { b2b_session: 'stub-customer-session' };
 const ADMIN = { b2b_session: 'stub-admin-session' };
@@ -182,5 +186,79 @@ describe('205 — line consolidation follows the basket’s sales channel', () =
     await onFor(channelB.code);
     expect(await quantities(await prepare(await quoteOn('A')))).toEqual([5, 3]);
     expect(await quantities(await prepare(await quoteOn('B')))).toEqual([8]);
+  });
+
+  /**
+   * Research R-6 and `index.ts`' `settingFor` — the composed read degrades to off for the two
+   * failures it may absorb, and any other failure fails the conversion with the basket untouched.
+   * The setting is on for every channel, so a read that reached the stored value would merge.
+   */
+  describe('when the setting cannot be read', () => {
+    /** The settings port, failing for the consolidation setting only, for the length of `run`. */
+    async function withFailingRead<T>(error: Error, run: () => Promise<T>): Promise<T> {
+      const original = h.container.cradle['settingsReadPort'] as Record<string | symbol, unknown> & {
+        get: (...args: unknown[]) => Promise<unknown>;
+      };
+      const get = async (...args: unknown[]) => {
+        if (args[0] === CONSOLIDATE_LINES_SETTING) throw error;
+        return original.get(...args);
+      };
+      // Every other method answers from the real port, bound to it.
+      const failing = new Proxy(original, {
+        get: (target, property) => {
+          if (property === 'get') return get;
+          const value = Reflect.get(target, property, target);
+          return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+      registerValues(h.container, { settingsReadPort: failing });
+      try {
+        return await run();
+      } finally {
+        registerValues(h.container, { settingsReadPort: original });
+      }
+    }
+
+    it('the positive control: readable and on for every channel, the lines merge', async () => {
+      await setConsolidation(h, true);
+      expect(await quantities(await convertOn(await quoteOn('B'), 'B'))).toEqual([8]);
+    });
+
+    it('a setting not registered yet reads as off', async () => {
+      await setConsolidation(h, true);
+      const id = await quoteOn('B');
+      const cartId = await withFailingRead(new SettingNotRegistered(CONSOLIDATE_LINES_SETTING), () => convertOn(id, 'B'));
+      expect(await quantities(cartId)).toEqual([5, 3]);
+    });
+
+    it('a setting out of scope for the channel reads as off', async () => {
+      await setConsolidation(h, true);
+      const id = await quoteOn('B');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const cartId = await withFailingRead(new SettingOutOfScopeForChannel(CONSOLIDATE_LINES_SETTING, channelB.id), () =>
+          convertOn(id, 'B'),
+        );
+        expect(await quantities(cartId)).toEqual([5, 3]);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('any other failure fails the conversion and leaves the basket as it was (fail closed)', async () => {
+      await setConsolidation(h, true);
+      // A basket holding one line before the failed conversion.
+      await convertOn(
+        await acceptedMultiLineQuote(h, { items: [{ productId: SEED_PRODUCT_101_ID, quantity: 1, agreedUnitPrice: 10 }] }),
+        'B',
+      );
+      const before = await basketLines(h, { customerAccountId: TEST_CUSTOMER_ID });
+      const id = await quoteOn('B');
+      const res = await withFailingRead(new Error('settings store unavailable'), () =>
+        h.app.inject({ method: 'POST', url: `/api/v1/quote-requests/${id}/convert-to-order`, cookies: BUYER, payload: {} }),
+      );
+      expect(res.statusCode, res.body).toBe(500);
+      expect(await basketLines(h, { customerAccountId: TEST_CUSTOMER_ID })).toEqual(before);
+    });
   });
 });
