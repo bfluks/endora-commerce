@@ -1,0 +1,40 @@
+# Specification Quality Checklist: Quote conversion line consolidation
+
+**Purpose**: Validate specification completeness and quality before proceeding to planning
+**Created**: 2026-12-08
+**Feature**: [spec.md](../spec.md)
+
+## Content Quality
+
+- [x] No implementation details (languages, frameworks, APIs)
+- [x] Focused on user value and business needs
+- [x] Written for non-technical stakeholders
+- [x] All mandatory sections completed
+
+## Requirement Completeness
+
+- [ ] No [NEEDS CLARIFICATION] markers remain — three remain (FR-003 / Q-1, FR-010 / Q-2,
+      FR-030 / Q-3), for the owner
+- [x] Requirements are testable and unambiguous
+- [x] Success criteria are measurable
+- [x] Success criteria are technology-agnostic (no implementation details)
+- [x] All acceptance scenarios are defined
+- [x] Edge cases are identified
+- [x] Scope is clearly bounded
+- [x] Dependencies and assumptions identified
+
+## Feature Readiness
+
+- [x] All functional requirements have clear acceptance criteria
+- [x] User scenarios cover primary flows
+- [x] Feature meets measurable outcomes defined in Success Criteria
+- [x] No implementation details leak into specification
+
+## Notes
+
+- The *Context* section and decision D6 name code locations on purpose: this repository's specs
+  record the measured starting point (as `specs/199-quote-request-parties/` does), and the owner
+  decided where the merge happens. Functional requirements themselves state behaviour only;
+  FR-030 names the audit action codes and `itemCount` because they are the published audit
+  record the requirement constrains.
+- Items marked incomplete require spec updates before `/speckit.clarify` or `/speckit.plan`.
