@@ -100,14 +100,14 @@ only the setting's en/pl copy (T005, at checkpoint B).
   product | variant ?? '' | `Number(unitPrice)` | currency (research R-3), and `LINE_QUANTITY_MAX`
   comes from `@endora-commerce/contracts`. Pure; no import outside contracts. The doc comment
   cites D2, D3, D6, Q-2 and why packaging unit is absent.
-- [ ] T004 [P] [US4] **Test first**: new `QR/src/backend/consolidation-setting.test.ts`. It
+- [x] T004 [P] [US4] **Test first**: new `QR/src/backend/consolidation-setting.test.ts`. It
   reads the module's settings manifest and both bundles off disk and asserts:
   - the setting `quote_requests.consolidate_lines_on_conversion` is declared;
   - it is in group `quote_requests`, `valueType: 'boolean'`, `defaultValue: false`, not `hidden`,
     with no `readPermission` / `writePermission`;
   - `settingLabels.<code>.name` and `.description` exist in `QR/i18n/en.json` and `QR/i18n/pl.json`;
   - the en description is ≤ 120 characters (FR-001, FR-002).
-- [ ] T005 [US4] Declare it in `QR/src/manifest.ts`:
+- [x] T005 [US4] Declare it in `QR/src/manifest.ts`:
   - add `QUOTE_REQUESTS_SETTING_CODES.CONSOLIDATE_LINES_ON_CONVERSION`;
   - add the entry after `DEFAULT_VALIDITY_DAYS` with the FR-001 name and a full English
     description (what merges, the key, base pieces, the quote never changes, applies to later

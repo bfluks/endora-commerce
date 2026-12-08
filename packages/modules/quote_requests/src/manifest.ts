@@ -18,6 +18,7 @@ import type { ModuleContext } from '@endora-commerce/platform/kernel';
  *   - quote_requests.business_id.prefix   (string, default '')
  *   - quote_requests.business_id.suffix   (string, default '')
  *   - quote_requests.default_validity_days (number, default 0, 0…3650)
+ *   - quote_requests.consolidate_lines_on_conversion (boolean, default false, per sales channel)
  */
 
 export const QUOTE_REQUESTS_SETTING_CODES = {
@@ -27,6 +28,7 @@ export const QUOTE_REQUESTS_SETTING_CODES = {
   BUSINESS_ID_PREFIX: 'quote_requests.business_id.prefix',
   BUSINESS_ID_SUFFIX: 'quote_requests.business_id.suffix',
   DEFAULT_VALIDITY_DAYS: 'quote_requests.default_validity_days',
+  CONSOLIDATE_LINES_ON_CONVERSION: 'quote_requests.consolidate_lines_on_conversion',
 } as const;
 
 export const DEFAULT_QUOTE_REQUESTS_EXPIRY_DAYS = 0;
@@ -102,6 +104,17 @@ const settings = defineModuleSettingsManifest({
       groupCode: 'quote_requests',
       valueType: 'number',
       defaultValue: 0,
+    },
+    {
+      // `specs/205-quote-conversion-line-consolidation/` (FR-001 – FR-003). Read for the
+      // basket's sales channel at every conversion (`RfqService.seedBasketFromApproved`).
+      code: QUOTE_REQUESTS_SETTING_CODES.CONSOLIDATE_LINES_ON_CONVERSION,
+      name: 'Consolidate lines of one product at one price when a quote converts to a basket',
+      description:
+        'When an accepted quote is turned into a basket, by the customer or by an operator preparing the basket, quote lines with the same product, variant, agreed unit price and currency become one basket line whose quantity is the sum of their quantities in base pieces, so lines quoted in different packaging units merge too. Lines that differ in any of these stay separate, and nothing is refused. The quote itself, its revisions and its PDF never change. The value of the basket\'s sales channel applies, and only to conversions made after it is switched.',
+      groupCode: 'quote_requests',
+      valueType: 'boolean',
+      defaultValue: false,
     },
   ],
 });
