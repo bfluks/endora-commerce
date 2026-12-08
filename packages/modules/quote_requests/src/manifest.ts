@@ -109,9 +109,9 @@ const settings = defineModuleSettingsManifest({
       // `specs/205-quote-conversion-line-consolidation/` (FR-001 – FR-003). Read for the
       // basket's sales channel at every conversion (`RfqService.seedBasketFromApproved`).
       code: QUOTE_REQUESTS_SETTING_CODES.CONSOLIDATE_LINES_ON_CONVERSION,
-      name: 'Consolidate lines of one product at one price when a quote converts to a basket',
+      name: 'Consolidate matching lines when a quote converts to a basket',
       description:
-        'When an accepted quote is turned into a basket, by the customer or by an operator preparing the basket, quote lines with the same product, variant, agreed unit price and currency become one basket line whose quantity is the sum of their quantities in base pieces, so lines quoted in different packaging units merge too. Lines that differ in any of these stay separate, and nothing is refused. The quote itself, its revisions and its PDF never change. The value of the basket\'s sales channel applies, and only to conversions made after it is switched.',
+        'Quote lines with the same product, variant, unit price and currency become one basket line with summed quantity.',
       groupCode: 'quote_requests',
       valueType: 'boolean',
       defaultValue: false,

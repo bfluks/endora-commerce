@@ -21,8 +21,16 @@ describe('quote_requests — the line consolidation setting', () => {
   it('is a boolean of the module’s own group, off by default', () => {
     expect(declared).toBeDefined();
     expect(declared).toMatchObject({ groupCode: 'quote_requests', valueType: 'boolean', defaultValue: false });
-    expect(declared?.name).toBe('Consolidate lines of one product at one price when a quote converts to a basket');
-    expect(declared?.description).toBeTruthy();
+    expect(declared?.name).toBe('Consolidate matching lines when a quote converts to a basket');
+    expect(declared?.description).toBe(
+      'Quote lines with the same product, variant, unit price and currency become one basket line with summed quantity.',
+    );
+  });
+
+  it('declares the same name and description as the English bundle', () => {
+    const labels = en as Record<string, string>;
+    expect(declared?.name).toBe(labels[`settingLabels.${code}.name`]);
+    expect(declared?.description).toBe(labels[`settingLabels.${code}.description`]);
   });
 
   it('is visible and guarded by the ordinary settings permissions only', () => {
