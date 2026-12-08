@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/204-instance-translation-overrides`
 **Created**: 2026-12-08
-**Status**: Draft — specify complete; clarify round 1 pending (Q-1 – Q-6 below)
+**Status**: Draft — clarify round 1 answered by the owner (2026-12-08); round 2 raised Q-7
 **Input**: Owner decision of 2026-12-08 (variant A): a deployment can override the translation
 strings of any module, core included, without patching packages. A per-deployment overlay module
 (feature 057) ships override files; at load and reload they take precedence over the target
@@ -81,11 +81,31 @@ override that changes what that lookup answers reaches all of them:
   without consulting the bundle: module name, description and lock reason
   (`module-text.ts:52`), transactional e-mail names and descriptions
   (`transactional-email.service.ts:327`) and seeded CMS hooks (`cms/.../seed-hooks.ts:77`). An
-  English override of those keys is inert there today; see Q-6.
+  English override of those keys is inert there today; this feature changes that (Q-6, FR-020).
 
 ## Clarifications
 
-None yet. Q-1 – Q-6 are open (*Open Questions*).
+### Session 2026-12-08 (owner, clarify round 1)
+
+- **Constitution** — the owner signs off a MINOR amendment of Principle XV adding "declared
+  translation overrides" to the bounded overridable surface (FR-018).
+- **Q-1** Build check vs boot? → The deployment's build-time check **fails** on a stale key or an
+  unknown target; boot, reload and install only **warn** (FR-011, FR-012, FR-019).
+- **Q-2** Two overlay modules override one key? → The **dependent** overlay module wins (its
+  manifest `dependencies` name the other, transitively); a pair that nothing orders **fails the
+  build**, and at run time the key keeps the target's **shipped** text and is reported (FR-021).
+- **Q-3** Placeholder mismatch? → An override that uses a placeholder the shipped string lacks is
+  **refused** (the shipped text stays); one that only **drops** a placeholder is **applied**; both
+  are reported (FR-022).
+- **Q-4** Declaration and audit? → **Fixed path** only, no manifest declaration; every override
+  is recorded in the deployment's divergence report under a **new divergence kind** (FR-002,
+  FR-023).
+- **Q-5** Carrying overlay module switched off? → Its overrides **stop applying** at the next load
+  or reload, and apply again at the next load or reload after it is switched on (FR-024).
+- **Q-6** English shortcuts? → **In scope**: English overrides reach module names, descriptions
+  and lock reasons, transactional e-mail names and descriptions, and seeded CMS hooks (FR-020).
+- **Assumptions A-1 – A-3 stand**: installed packages may be targets; the chrome bundle is
+  targeted as `_i18n`; an empty override value is refused.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -173,8 +193,9 @@ output and the coverage diagnostic.
    the coverage diagnostic lists it as a stale override.
 2. **Given** an override file for a target module id the deployment does not resolve, **When** the
    backend boots or reloads, **Then** boot and reload complete and a warning names the overlay
-   module and the unknown target. [NEEDS CLARIFICATION: whether the deployment's build check
-   errors or warns on the same finding — Q-1]
+   module and the unknown target.
+4. **Given** the same stale key or unknown target, **When** the deployment's build-time check runs,
+   **Then** it fails and names the overlay module, the target, the language and the key (FR-019).
 3. **Given** a release note says a key was removed, **When** a deployment that overrode it
    upgrades, **Then** the stale-override report names that key, so the note's "move it to the new
    key" can be acted on from what the instance shows.
@@ -194,10 +215,12 @@ language, key count), and a deployment with no overrides lists none.
 
 **Acceptance Scenarios**:
 
-1. **Given** a deployment with overrides for `crm` and `projects`, **When** its divergence is
-   reported, **Then** each target appears with the overlay module that overrides it.
-   [NEEDS CLARIFICATION: whether this is a recorded divergence kind in the committed divergence
-   report, or only the coverage diagnostic — Q-4]
+1. **Given** a deployment with overrides for `crm` and `projects`, **When** its divergence report
+   is generated, **Then** it carries one translation-override entry per (overlay module, target
+   module), owned by the target module, with the languages and key counts, and
+   `check:divergence` requires a reason for each in the deployment's `divergence.ts`.
+2. **Given** bare core or a deployment with no override files, **When** the report is generated,
+   **Then** it has no translation-override entry and is byte-identical to before this feature.
 
 ---
 
@@ -209,15 +232,17 @@ language, key count), and a deployment with no overrides lists none.
 - **Target module switched off** — its strings are still served today, so its overrides keep
   applying; switching it back on needs no reload. The override is not stale; it is reported as
   targeting a switched-off module (FR-012), as the owner decision requires.
-- **Overlay module carrying the overrides is switched off** — [NEEDS CLARIFICATION: Q-5].
+- **Overlay module carrying the overrides is switched off** — its overrides stop applying at the
+  next load or reload; the target's shipped text answers (FR-024).
 - **Two overlay modules override the same key of the same target in the same language** —
-  never resolved by silent last-wins (Principle XV). [NEEDS CLARIFICATION: Q-2]. Whatever the
-  answer, boot never fails on it, the outcome is the same on every boot, and it is reported.
+  never resolved by silent last-wins (Principle XV). The dependent module wins; an unordered pair
+  fails the build and, at run time, keeps the shipped text and is reported (FR-021).
 - **Placeholder mismatch** — an override that uses a `{name}` the shipped string does not have
   would render `{name}` literally, because nothing supplies it; an override that drops a
-  placeholder the shipped string has silently loses that value. [NEEDS CLARIFICATION: Q-3 — which
-  of these are applied, refused or only reported]. Either way the finding is reported with the
-  key and the placeholder names.
+  placeholder the shipped string has silently loses that value. The first is refused, the second
+  applied; both are reported with the key and the placeholder names (FR-022). The comparison is
+  with the shipped string **of the same language**, or the English one where the target has none
+  in that language.
 - **Malformed override file** — not valid JSON, not a flat map of non-empty keys to strings, or
   a file for a language outside `en`/`pl`: the file is skipped as a whole, the target keeps its
   shipped strings, a warning names the file and the reason, and boot and reload complete. Other
@@ -225,7 +250,7 @@ language, key count), and a deployment with no overrides lists none.
 - **Empty override value** (`""`) — refused like a malformed entry for that key (the shipped
   text stays) and reported (assumption A-3).
 - **Override of an error-envelope sentence** — applies (US-1 scenario 3). `error.code` and the
-  HTTP status never change. An override text that a placeholder check would refuse (Q-3) leaves
+  HTTP status never change. An override text the placeholder check refuses (FR-022) leaves
   the shipped sentence, never the placeholder `moduleId.key`.
 - **Override of a key that is missing from the target's Polish strings** — a Polish override of a
   key that exists in the target's English strings is applied: it fills the gap, and the coverage
@@ -234,8 +259,10 @@ language, key count), and a deployment with no overrides lists none.
   `core` is reported as an unknown target, so there is one name for one bundle (assumption A-2).
 - **An installed package as the target** — allowed (assumption A-1).
 - **English shortcuts** — an English override of a module's name, description or lock reason,
-  a transactional e-mail's name or description, or a seeded CMS hook is inert on the screens
-  listed in *Context*. [NEEDS CLARIFICATION: Q-6]
+  a transactional e-mail's name or description, or a seeded CMS hook reaches the English reader
+  (FR-020). A seeded CMS hook an operator has edited is operator content and stays as written.
+- **Upgrade that makes an override stale** — the instance's next build fails until the override
+  is moved or deleted (FR-019); an instance running the old build keeps booting and warns.
 - **No overrides** — off-state, FR-016.
 
 ## Requirements *(mandatory)*
@@ -251,8 +278,8 @@ language, key count), and a deployment with no overrides lists none.
   module.
 - **FR-002**: Override files MUST sit at a fixed path inside the overlay module, proposed as
   `i18n/overrides/<targetModuleId>/<lang>.json`, each a flat map of the target's keys to the
-  replacement text in that language, in the same shape as a module's own bundle.
-  [NEEDS CLARIFICATION: Q-4 — whether the manifest must also declare the targets]
+  replacement text in that language, in the same shape as a module's own bundle. The path is the
+  whole declaration: the manifest names no targets (Q-4).
 - **FR-003**: An override MUST name its target by the target's module id. The chrome bundle is
   named `_i18n`; readers that know it as `core` see the override under `core`.
 - **FR-004**: Only a module the platform discovered in the deployment's overlay MAY override
@@ -289,16 +316,42 @@ language, key count), and a deployment with no overrides lists none.
   module that is switched off, MUST NOT fail boot, reload or install and MUST be reported with the
   overlay module, the target id and which of the two it is. Override files ignored under FR-004
   MUST be reported with the module that ships them.
-  [NEEDS CLARIFICATION: whether the deployment's build-time check fails on FR-011/FR-012 findings —
-  Q-1]
 - **FR-013**: A malformed override file or entry (edge cases) MUST be skipped without affecting
   any other file or any module's own strings, and reported with the file and the reason.
-- **FR-014**: The findings of FR-004 and FR-011 – FR-013, and of Q-2/Q-3, MUST appear in three places: a
+- **FR-014**: The findings of FR-004, FR-011 – FR-013, FR-021 and FR-022 MUST appear in three places: a
   warning in the boot log, the output of `i18n reload` and of **Reload translations**, and the
   coverage diagnostic (`GET /api/v1/admin/i18n/coverage`), which MUST also say, per target module
   and language, how many keys are overridden and by which overlay module.
 - **FR-015**: The order in which overrides apply MUST be deterministic: identical modules and
   override files produce identical strings and identical findings on every boot and reload.
+
+- **FR-019**: The deployment's build-time check (`check:divergence` / `overlay:check` in this
+  repository, `endora generate` in an instance) MUST fail on a stale override (FR-011), an
+  override of a target id the deployment does not resolve (FR-012), and an unordered conflict
+  (FR-021), naming each. A target that is only switched off is a run-time fact and is not a build
+  finding. [NEEDS CLARIFICATION: whether malformed files and unknown placeholders also fail the
+  build — Q-7]
+
+**Precedence and validity**
+
+- **FR-020**: For an English reader, a module's name, description and lock reason, a
+  transactional e-mail's name and description, and a seeded CMS hook still holding its seeded
+  text MUST answer an English override of their key when one applies, and the manifest's or seed's
+  English otherwise — exactly as today when there is no override.
+- **FR-021**: When two overlay modules override the same key of the same target in the same
+  language, the module whose manifest `dependencies` name the other, directly or transitively,
+  MUST win. When neither depends on the other, the build MUST fail (FR-019) and at run time the
+  key MUST answer the target's shipped text and be reported as a conflict naming both modules.
+- **FR-022**: An override whose text uses a `{name}` placeholder that the shipped string (same
+  language, else English) does not have MUST be refused for that key — the shipped text stays —
+  and reported. An override that only omits placeholders the shipped string has MUST be applied
+  and reported. Both reports name the key and the placeholders.
+- **FR-023**: Every applied override MUST be recorded in the deployment's divergence report
+  (feature 107) as an entry of a new divergence kind, one per (overlay module, target module),
+  owned by the target module, carrying its languages and key counts and a reason in the
+  deployment's `divergence.ts`, reconciled both ways by `check:divergence` like every other kind.
+- **FR-024**: Overrides of an overlay module that is switched off MUST stop applying at the next
+  load or reload, and MUST apply again at the next load or reload after it is switched on.
 
 **Off-state**
 
@@ -312,6 +365,17 @@ language, key count), and a deployment with no overrides lists none.
   strings (path, shape, languages, precedence, findings), and `specs/conventions/overlay-modules.md`
   MUST list the override path in its fixed-names table. The existing changelog and upgrade-note
   wording ("a deployment that overrides translations") MUST then be accurate as written.
+
+**Governance**
+
+- **FR-018**: The merge request delivering this feature MUST amend
+  `.specify/memory/constitution.md` Principle XV by its amendment procedure (*Governance*): add
+  "declared translation overrides" to the "Bounded overridable surface" list, with one paragraph
+  stating their bounds — only the deployment's overlay overrides (origin, not declaration); a
+  stale key or unknown target fails the build and only warns at load; conflicts resolve by the
+  dependency graph and an unordered pair fails the build; every override is in the divergence
+  report — plus a Sync Impact Report, a dependent-template review, and the version 4.9.0 → 4.10.0
+  (MINOR, owner sign-off 2026-12-08). Nothing that complied with 4.9.0 stops complying.
 
 ### Key Entities
 
@@ -334,6 +398,8 @@ language, key count), and a deployment with no overrides lists none.
   the boot log, the reload output and the coverage diagnostic, and boot succeeds.
 - **SC-004**: With no override files the served strings for both languages are byte-identical to
   those served before the feature (off-state proof).
+- **SC-005**: A test deployment with a stale key, an unknown target and an unordered conflict
+  fails its build-time check with one finding for each.
 
 ## Out of Scope
 
@@ -349,7 +415,7 @@ language, key count), and a deployment with no overrides lists none.
 
 ## Assumptions
 
-Defaults chosen by the specify pass; each may be vetoed in clarify.
+Defaults chosen by the specify pass; A-1 – A-3 confirmed by the owner on 2026-12-08.
 
 - **A-1** — an installed package's module may be a target: the owner's "any module" is read
   plainly, and the deployment owns its wording whatever ships the string. The restriction of
@@ -362,32 +428,15 @@ Defaults chosen by the specify pass; each may be vetoed in clarify.
 - Override files are small (hundreds of keys); loading them adds no perceptible boot time.
 - Overriding is wording, not access control: no permission code is added, and the existing
   `settings:read` / `settings:write` gates of coverage and reload are unchanged.
-- **Principle XV's bounded overridable surface does not list translation strings today.** If the
-  owner confirms this feature, the plan carries a MINOR constitution amendment adding
-  "declared translation overrides" to that list, as feature 189 did for policy participants.
-  That amendment is the owner's (Q-1).
+- Switching an overlay module on or off does not by itself reload strings; the change shows at
+  the next boot or reload (FR-024), as the owner's answer to Q-5 states.
 
 ## Open Questions
 
-Raised by the specify pass, for clarify round 1. Recommendations are in the hand-off, not here.
+Q-1 – Q-6 are answered (*Clarifications*). Clarify round 2 (2026-12-08) raised one:
 
-- **Q-1 — build-time strictness vs "never a boot failure".** Principle XV says a stale or
-  unknown override target MUST fail the build. The owner's decision says a stale override is
-  reported, never a boot failure. XV also says overrides resolve at build/composition time,
-  while these apply when strings are loaded and reloaded. Does the deployment's build-time check (`overlay:check` /
-  `endora generate`) error, warn, or not look at translation overrides? And does the owner
-  approve the XV amendment?
-- **Q-2 — two overlay modules, one key.** Which one applies: decided by the dependency graph
-  (the dependent wins), by an order declared in the deployment's `divergence.ts`, or refused
-  (the build fails and at run time the shipped text stays)?
-- **Q-3 — placeholder mismatch.** For an override that uses a placeholder the shipped string
-  lacks, and one that drops a placeholder the shipped string has: apply and report, refuse (keep
-  the shipped text) and report, or a different rule per direction?
-- **Q-4 — declaration and audit.** Fixed path only, or must the overlay manifest also list the
-  target modules? Is an override a recorded kind in the committed divergence report, or only in
-  the coverage diagnostic?
-- **Q-5 — overlay module switched off.** Do its overrides keep applying (as a switched-off
-  module's own strings do today), or stop at the next reload?
-- **Q-6 — English shortcuts.** Should this feature make English overrides reach module names,
-  descriptions and lock reasons, transactional e-mail names and descriptions, and seeded CMS
-  hooks (by consulting the bundle for English too), or record them as a known limit?
+- **Q-7 — which other findings fail the build.** FR-019 makes stale keys, unknown targets and
+  unordered conflicts build failures. A malformed override file or entry, an empty value, and an
+  unknown placeholder are equally visible to the build, and each is refused at load. Options:
+  (a) all of them fail the build too, while a dropped placeholder only warns; (b) only the three
+  of FR-019 fail, the rest warn; (c) malformed files fail, placeholder findings warn.
