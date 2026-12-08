@@ -215,7 +215,7 @@ only the setting's en/pl copy (T005, at checkpoint B).
     absent and the setting is not editable), switch it back on, check the stored value is still
     `true`, and check a conversion merges (spec edge case *Module off*,
     `specs/conventions/module-activation.md` rule 6).
-- [ ] T013 [US3] Regression run, no edits:
+- [x] T013 [US3] Regression run, no edits:
   - the two untouched files;
   - `IT/quote_requests/conversion.test.ts`, `admin-prepare-customer-basket.test.ts`,
     `cross-channel-conversion.test.ts`, `settings-channel.test.ts`, `archived-product.test.ts`;
@@ -226,6 +226,8 @@ only the setting's en/pl copy (T005, at checkpoint B).
 `pnpm --filter backend run typecheck && pnpm --filter backend run lint` (new `backend/test/` files);
 `pnpm --filter $MOD exec vitest run src/backend/services/conversion-consolidation.test.ts src/backend/services/quote-request-audit-sentinels.test.ts src/backend/services/archived-product-lines.test.ts src/backend/services/rfq-customer-channel-name.test.ts src/backend/services/rfq-scope-language.test.ts src/backend/services/rfq-scope-visibility.test.ts`;
 `pnpm --filter backend exec vitest run test/integration/quote_requests/conversion-consolidation.test.ts test/integration/quote_requests/conversion-consolidation-channel.test.ts test/integration/quote_requests/off-state.test.ts test/integration/quote_requests/conversion.test.ts test/integration/quote_requests/admin-prepare-customer-basket.test.ts test/integration/quote_requests/cross-channel-conversion.test.ts test/integration/quote_requests/settings-channel.test.ts test/integration/quote_requests/archived-product.test.ts test/integration/quote_requests/same-product-lines.test.ts test/integration/orders/place-order-quote-groups.test.ts`.
+
+**Phase 3 run recorded** (2026-12-08): the ten integration files above, 10 files, 91 tests passed; the seven module unit files, 46 tests passed.
 
 ### ✋ Checkpoint A — backend core review
 
