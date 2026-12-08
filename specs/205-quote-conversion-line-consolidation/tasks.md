@@ -390,7 +390,7 @@ scope:
     are exercised end to end by `conversion-consolidation.test.ts` (off → two lines, on → one
     X × 8, audit `itemCount`/`quoteLineCount`/`consolidateLines`) and
     `place-order-consolidated-groups.test.ts` (order X × 8 under the first section, the emptied
-    section absent, quote `Completed`); step 6's quote views at the API (buyer, operator and the
+    section absent) and `place-order-consolidated-quote.test.ts` (order X × 8, quote `Completed`); step 6's quote views at the API (buyer, operator and the
     read port still see two lines, FR-021) by `conversion-consolidation.test.ts`; the PDF is not
     asserted by a test. All green.
   - Still for a human on `pnpm run dev`: step 1 (the Settings row visible and off, en and pl

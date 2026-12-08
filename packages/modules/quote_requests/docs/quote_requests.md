@@ -1775,8 +1775,8 @@ Off (the default), every quote line is its own basket line, as before.
 - **Rounding.** A merged line is rounded once, half-up, for the quantity ordered, as every line
   is. The order's total equals the quote's exactly when no lines merge or when the merged lines'
   unit prices have at most two decimal places. With prices of three or four decimal places it
-  can differ only by that per-line rounding — two lines of 1 × 0.0050 total 0.02 apart, and one
-  line of 2 × 0.0050 totals 0.01.
+  can differ only by that per-line rounding — two lines of 1 × 0.0050 total 0.02 together, and
+  one merged line of 2 × 0.0050 totals 0.01.
 - **The agreement holds at the summed quantity.** After a merge, the basket line carries the
   agreed price for the summed quantity only. The order keeps the quote's prices while that line
   stays at that quantity; the buyer cannot take part of a merged line at the agreed price, and
