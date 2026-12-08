@@ -116,7 +116,7 @@ only the setting's en/pl copy (T005, at checkpoint B).
 
   Add the two `settingLabels.*` keys to `QR/i18n/en.json` and `QR/i18n/pl.json` with the
   FR-002 proposed copy (the en description is 103 characters).
-- [ ] T006 [P] [US1] **Test first**: extend `QR/src/backend/services/quote-request-audit-sentinels.test.ts`:
+- [x] T006 [P] [US1] **Test first**: extend `QR/src/backend/services/quote-request-audit-sentinels.test.ts`:
   - `convertToOrderAuditState({ cartId, itemCount: 1, quoteLineCount: 2, consolidateLines: true })`
     records exactly those four keys;
   - `prepareBasketAuditState({ cartId, customerAccountId, itemCount: 1, quoteLineCount: 2, consolidateLines: true })`
@@ -124,7 +124,7 @@ only the setting's en/pl copy (T005, at checkpoint B).
   - both states pass the `QUOTE_REQUEST_AUDIT_KEYS` sentinel.
 
   Update the existing `prepare_customer_basket` expectation (line ~274) to the widened state.
-- [ ] T007 [US1] In `QR/src/backend/services/quote-request-audit-state.ts`:
+- [x] T007 [US1] In `QR/src/backend/services/quote-request-audit-state.ts`:
   - add `quoteLineCount` and `consolidateLines` to `QUOTE_REQUEST_AUDIT_KEYS` under the "basket"
     comment, classified as a count and a boolean (`specs/conventions/audit-state.md` list 1);
   - add `convertToOrderAuditState`;
@@ -178,7 +178,7 @@ only the setting's en/pl copy (T005, at checkpoint B).
     second conversion with it off replaces the basket with two lines.
   - **the quote never consolidates** (FR-021, D5): after an on-conversion, `GET` the quote as
     customer and as admin. Both list two lines, and `quoteRequestReadPort.listItems` answers two.
-- [ ] T010 [US1] Wire it (plan § *Design* 1, 3; research R-1, R-2, R-6):
+- [x] T010 [US1] Wire it (plan § *Design* 1, 3; research R-1, R-2, R-6):
   - `QR/src/backend/plugin.ts`: add the optional `resolveConsolidateLinesOnConversion?: (salesChannelId: string) => Promise<boolean>`
     to `QuoteRequestsModuleOptions` beside `resolveDefaultValidityDays?`, and pass it into
     `new RfqService({…})` only when present.
