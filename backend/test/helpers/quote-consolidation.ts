@@ -1,3 +1,6 @@
+import { vi } from 'vitest';
+import { z } from 'zod';
+import type { SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { QUOTE_REQUESTS_SETTING_CODES } from '../../../packages/modules/quote_requests/src/manifest.js';
 import type { BackendServerHandle } from './test-server.js';
 
@@ -17,8 +20,46 @@ const ACTOR = { actorAdminUserId: null };
 
 export const CONSOLIDATE_LINES_SETTING = QUOTE_REQUESTS_SETTING_CODES.CONSOLIDATE_LINES_ON_CONVERSION;
 
-/** Long enough for the settings cache invalidation to reach the read port (as `settings-channel.test.ts`). */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60));
+/**
+ * Wait until the settings read port — the one the conversion reads through — answers `value` for
+ * every channel in `channelIds`. A write invalidates the read-through cache asynchronously, so a
+ * fixed sleep would be a race; this polls, and fails with the last answer after a bounded time.
+ */
+async function untilEffective(h: BackendServerHandle, value: boolean, channelIds: readonly string[]): Promise<void> {
+  const port = h.container.resolve('settingsReadPort') as SettingsReadPort;
+  await vi.waitFor(
+    async () => {
+      for (const channelId of channelIds) {
+        const read = await port.get(CONSOLIDATE_LINES_SETTING, channelId, z.boolean());
+        if (read !== value) throw new Error(`${CONSOLIDATE_LINES_SETTING} reads ${read} on ${channelId}, waiting for ${value}`);
+      }
+    },
+    { timeout: 5_000, interval: 20 },
+  );
+}
+
+const sql = <T extends object>(h: BackendServerHandle, query: string, params: unknown[]) =>
+  h.em().getConnection().execute<T[]>(query, params);
+
+/** The ids of the channels named by `codes`. */
+async function channelIdsOf(h: BackendServerHandle, codes: readonly string[]): Promise<string[]> {
+  const rows = await sql<{ id: string }>(h, `select "id" from "sales_channels" where "code" in (?)`, [codes]);
+  if (rows.length !== codes.length) throw new Error(`channelIdsOf: not every code names a channel: ${codes.join(', ')}`);
+  return rows.map((row) => row.id);
+}
+
+/** The channels holding no value of their own for the setting: the ones a platform-wide write reaches. */
+async function channelsInheriting(h: BackendServerHandle): Promise<string[]> {
+  const rows = await sql<{ id: string }>(
+    h,
+    `select sc."id" from "sales_channels" sc
+      where not exists (
+        select 1 from "setting_values" sv join "settings" s on s."id" = sv."setting_id"
+         where s."code" = ? and sv."sales_channel_id" = sc."id")`,
+    [CONSOLIDATE_LINES_SETTING],
+  );
+  return rows.map((row) => row.id);
+}
 
 /**
  * Switch line consolidation for every channel, or — with `channelCodes` — for those channels only
@@ -27,10 +68,11 @@ const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve,
 export async function setConsolidation(h: BackendServerHandle, value: boolean, channelCodes?: string[]): Promise<void> {
   if (channelCodes && channelCodes.length > 0) {
     await h.settings.adminService.setValueForSubset(CONSOLIDATE_LINES_SETTING, channelCodes, value, null, ACTOR);
+    await untilEffective(h, value, await channelIdsOf(h, channelCodes));
   } else {
     await h.settings.adminService.setValueForAllChannels(CONSOLIDATE_LINES_SETTING, value, null, ACTOR);
+    await untilEffective(h, value, await channelsInheriting(h));
   }
-  await settle();
 }
 
 /**
@@ -43,7 +85,7 @@ export async function resetConsolidation(h: BackendServerHandle, channelCodes: s
     await h.settings.adminService.resetValuesForSubset(CONSOLIDATE_LINES_SETTING, channelCodes, ACTOR);
   }
   await h.settings.adminService.setValueForAllChannels(CONSOLIDATE_LINES_SETTING, false, null, ACTOR);
-  await settle();
+  await untilEffective(h, false, await channelsInheriting(h));
 }
 
 export interface MultiLineQuoteItem {
