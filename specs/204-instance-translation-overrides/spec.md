@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/204-instance-translation-overrides`
 **Created**: 2026-12-08
-**Status**: Draft — clarify round 1 answered by the owner (2026-12-08); round 2 raised Q-7
+**Status**: Draft — clarify rounds 1 – 2 answered by the owner (2026-12-08); round 3 found nothing material — clarify exhausted
 **Input**: Owner decision of 2026-12-08 (variant A): a deployment can override the translation
 strings of any module, core included, without patching packages. A per-deployment overlay module
 (feature 057) ships override files; at load and reload they take precedence over the target
@@ -96,7 +96,7 @@ override that changes what that lookup answers reaches all of them:
   build**, and at run time the key keeps the target's **shipped** text and is reported (FR-021).
 - **Q-3** Placeholder mismatch? → An override that uses a placeholder the shipped string lacks is
   **refused** (the shipped text stays); one that only **drops** a placeholder is **applied**; both
-  are reported (FR-022).
+  are reported. *Superseded by Q-7 (round 2): both are applied and reported (FR-022).*
 - **Q-4** Declaration and audit? → **Fixed path** only, no manifest declaration; every override
   is recorded in the deployment's divergence report under a **new divergence kind** (FR-002,
   FR-023).
@@ -105,7 +105,27 @@ override that changes what that lookup answers reaches all of them:
 - **Q-6** English shortcuts? → **In scope**: English overrides reach module names, descriptions
   and lock reasons, transactional e-mail names and descriptions, and seeded CMS hooks (FR-020).
 - **Assumptions A-1 – A-3 stand**: installed packages may be targets; the chrome bundle is
-  targeted as `_i18n`; an empty override value is refused.
+  targeted as `_i18n`; an empty override value is refused. *A-3 reversed by Q-7 (round 2).*
+
+### Session 2026-12-08 (owner, clarify round 2)
+
+- **Q-7** Which other findings fail the build? Owner, in gist: *"block only what completely breaks
+  the build; an empty value is not necessarily an error; an unknown placeholder doesn't really
+  bother us."* **Recorded as the coordinator read it — the owner may correct this reading:**
+  - a **malformed override file** (not parseable, or not a flat map of non-empty keys to strings,
+    or a language outside `en`/`pl`) **fails the build check**, and at load is skipped and
+    reported (FR-013, FR-019);
+  - an **empty override value** is **allowed** and applied as an empty string; it is not a finding
+    (reverses A-3);
+  - an **unknown placeholder** is a **warning only and the override is applied**; a dropped
+    placeholder likewise. Both are reported in the boot and reload output and the coverage
+    diagnostic (FR-022; softens Q-3);
+  - **Q-1 is kept as answered**: the owner chose explicitly that stale keys, unknown targets and
+    unordered conflicts fail the build check and only warn at boot, reload and install.
+
+### Session 2026-12-08 (clarify round 3)
+
+No material ambiguity remains in the coverage taxonomy; clarify is exhausted.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -239,19 +259,21 @@ language, key count), and a deployment with no overrides lists none.
   fails the build and, at run time, keeps the shipped text and is reported (FR-021).
 - **Placeholder mismatch** — an override that uses a `{name}` the shipped string does not have
   would render `{name}` literally, because nothing supplies it; an override that drops a
-  placeholder the shipped string has silently loses that value. The first is refused, the second
-  applied; both are reported with the key and the placeholder names (FR-022). The comparison is
+  placeholder the shipped string has silently loses that value. Both are applied and reported
+  with the key and the placeholder names (FR-022); neither fails the build. The comparison is
   with the shipped string **of the same language**, or the English one where the target has none
   in that language.
 - **Malformed override file** — not valid JSON, not a flat map of non-empty keys to strings, or
   a file for a language outside `en`/`pl`: the file is skipped as a whole, the target keeps its
   shipped strings, a warning names the file and the reason, and boot and reload complete. Other
-  override files, and every module's own strings, load as usual.
-- **Empty override value** (`""`) — refused like a malformed entry for that key (the shipped
-  text stays) and reported (assumption A-3).
+  override files, and every module's own strings, load as usual. The build check fails on it
+  (FR-019).
+- **Empty override value** (`""`) — allowed: applied as an empty string, not a finding
+  (Q-7; a deployment may blank a label on purpose).
 - **Override of an error-envelope sentence** — applies (US-1 scenario 3). `error.code` and the
-  HTTP status never change. An override text the placeholder check refuses (FR-022) leaves
-  the shipped sentence, never the placeholder `moduleId.key`.
+  HTTP status never change. An override with an unknown placeholder is applied (FR-022), so the
+  sentence shows that placeholder literally; the finding says so. An empty override yields an
+  empty `message`, never the placeholder `moduleId.key`.
 - **Override of a key that is missing from the target's Polish strings** — a Polish override of a
   key that exists in the target's English strings is applied: it fills the gap, and the coverage
   diagnostic stops counting it as missing for Polish.
@@ -328,9 +350,9 @@ language, key count), and a deployment with no overrides lists none.
 - **FR-019**: The deployment's build-time check (`check:divergence` / `overlay:check` in this
   repository, `endora generate` in an instance) MUST fail on a stale override (FR-011), an
   override of a target id the deployment does not resolve (FR-012), and an unordered conflict
-  (FR-021), naming each. A target that is only switched off is a run-time fact and is not a build
-  finding. [NEEDS CLARIFICATION: whether malformed files and unknown placeholders also fail the
-  build — Q-7]
+  (FR-021), and on a malformed override file (FR-013), naming each. A target that is only
+  switched off is a run-time fact and is not a build finding. Placeholder findings (FR-022) and
+  empty values never fail the build.
 
 **Precedence and validity**
 
@@ -342,10 +364,10 @@ language, key count), and a deployment with no overrides lists none.
   language, the module whose manifest `dependencies` name the other, directly or transitively,
   MUST win. When neither depends on the other, the build MUST fail (FR-019) and at run time the
   key MUST answer the target's shipped text and be reported as a conflict naming both modules.
-- **FR-022**: An override whose text uses a `{name}` placeholder that the shipped string (same
-  language, else English) does not have MUST be refused for that key — the shipped text stays —
-  and reported. An override that only omits placeholders the shipped string has MUST be applied
-  and reported. Both reports name the key and the placeholders.
+- **FR-022**: An override whose `{name}` placeholders differ from the shipped string's (same
+  language, else English) — using one the shipped string lacks, or omitting one it has — MUST be
+  applied and reported as a warning naming the key and the placeholders. An empty override value
+  MUST be applied and is not a finding.
 - **FR-023**: Every applied override MUST be recorded in the deployment's divergence report
   (feature 107) as an entry of a new divergence kind, one per (overlay module, target module),
   owned by the target module, carrying its languages and key counts and a reason in the
@@ -398,7 +420,8 @@ language, key count), and a deployment with no overrides lists none.
   the boot log, the reload output and the coverage diagnostic, and boot succeeds.
 - **SC-004**: With no override files the served strings for both languages are byte-identical to
   those served before the feature (off-state proof).
-- **SC-005**: A test deployment with a stale key, an unknown target and an unordered conflict
+- **SC-005**: A test deployment with a stale key, an unknown target, an unordered conflict and a
+  malformed override file
   fails its build-time check with one finding for each.
 
 ## Out of Scope
@@ -415,14 +438,14 @@ language, key count), and a deployment with no overrides lists none.
 
 ## Assumptions
 
-Defaults chosen by the specify pass; A-1 – A-3 confirmed by the owner on 2026-12-08.
+Defaults chosen by the specify pass; A-1 and A-2 confirmed by the owner on 2026-12-08, A-3
+reversed in round 2.
 
 - **A-1** — an installed package's module may be a target: the owner's "any module" is read
   plainly, and the deployment owns its wording whatever ships the string. The restriction of
   FR-004 is on who overrides, not on what is overridden.
 - **A-2** — the chrome bundle is targeted only as `_i18n`; `core` is an unknown target.
-- **A-3** — an empty override value is refused for that key; a blank label is never the intended
-  rename.
+- **A-3** — *reversed by the owner (Q-7)*: an empty override value is applied, not refused.
 - The deployment's integrator writes override files in the repository of the instance and
   deploys them with a build; the operator's part is at most pressing **Reload translations**.
 - Override files are small (hundreds of keys); loading them adds no perceptible boot time.
@@ -433,10 +456,4 @@ Defaults chosen by the specify pass; A-1 – A-3 confirmed by the owner on 2026-
 
 ## Open Questions
 
-Q-1 – Q-6 are answered (*Clarifications*). Clarify round 2 (2026-12-08) raised one:
-
-- **Q-7 — which other findings fail the build.** FR-019 makes stale keys, unknown targets and
-  unordered conflicts build failures. A malformed override file or entry, an empty value, and an
-  unknown placeholder are equally visible to the build, and each is refused at load. Options:
-  (a) all of them fail the build too, while a dropped placeholder only warns; (b) only the three
-  of FR-019 fail, the rest warn; (c) malformed files fail, placeholder findings warn.
+None. Q-1 – Q-7 are answered (*Clarifications*); clarify is exhausted.
