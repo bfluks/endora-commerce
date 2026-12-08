@@ -11,8 +11,9 @@ QUOTE_REQUESTS_SETTING_CODES.CONSOLIDATE_LINES_ON_CONVERSION = 'quote_requests.c
 
 {
   code: QUOTE_REQUESTS_SETTING_CODES.CONSOLIDATE_LINES_ON_CONVERSION,
-  name: 'Consolidate lines of one product at one price when a quote converts to a basket',
-  description: /* full English sentence(s); see docs */,
+  name: 'Consolidate matching lines when a quote converts to a basket',
+  description:
+    'Quote lines with the same product, variant, unit price and currency become one basket line with summed quantity.',
   groupCode: 'quote_requests',
   valueType: 'boolean',
   defaultValue: false,

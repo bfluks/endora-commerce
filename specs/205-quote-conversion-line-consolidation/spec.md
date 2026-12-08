@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/205-quote-conversion-line-consolidation`
 **Created**: 2026-12-08
-**Status**: Draft — owner decisions of 2026-12-08 carried below (*Clarifications*); owner
+**Status**: Accepted with conditions (product owner, 2026-12-08; *Acceptance* below) — was: Draft — owner decisions of 2026-12-08 carried below (*Clarifications*); owner
 clarify answers Q-1 – Q-4 recorded (session 2026-12-08); clarification exhausted, ready for
 plan
 **Input**: When an accepted quote becomes a basket, every quote line becomes its own basket line,
@@ -120,6 +120,20 @@ Measured on `origin/master` `6b6ca49826` (2026-12-08). Module paths are relative
   per merged-away line and arises only with unit prices of three or four decimal places. No
   rounding adjustment line, no refusal. Changing rounding platform-wide is out of scope
   (FR-002, FR-019, SC-003).
+
+### Checkpoint B and acceptance, 2026-12-08
+
+- **Setting copy** — the designer replaced the proposed copy at checkpoint B; FR-001 and FR-002
+  carry the shipped en/pl text.
+- **Accepted addition beyond Q-3: the merged message.** The admin's *Prepare customer basket*
+  says that matching quote lines were merged when the basket has fewer lines than the quote
+  (`rfq.detail.convert.successMerged`, FR-030). Q-3 kept the existing message only; the product
+  owner accepts the addition: `itemCount` keeps its meaning, and the operator is told why the
+  count is lower than the quote's lines.
+- **Security W1 (owner, accepted 2026-12-08).** After consolidation the agreed price holds only at
+  the summed quantity: the buyer cannot take part of a merged line at the agreed price, and two
+  quote lines at one price count as one commitment. This is FR-016 as written; the module
+  documentation states it.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -281,8 +295,7 @@ it, convert a quote.
 **Setting**
 
 - **FR-001**: The quote requests module MUST offer a boolean setting in its own settings group,
-  named "Consolidate lines of one product at one price when a quote converts to a basket",
-  default **off**.
+  named "Consolidate matching lines when a quote converts to a basket", default **off**.
 - **FR-002**: The setting MUST have a name and a description in English and Polish, the English
   description within the settings-description budget of `specs/conventions/module-i18n.md` (120
   characters), with the full explanation in the module documentation (FR-040). The documentation
@@ -292,14 +305,14 @@ it, convert a quote.
   switched. It MUST also say how a merged line is rounded: once, half-up, for the quantity
   ordered, as every line is — so the order's total equals the quote's exactly when no lines merge
   or when the merged lines' unit prices have at most two decimal places, and otherwise differs
-  from it only by that per-line rounding (Q-4). Proposed copy (final wording is the
-  designer's, in the module's existing terminology — "oferta" for the quote, "pozycja" for a
-  line):
-  - en name: "Consolidate lines of one product at one price when a quote converts to a basket";
-    en description: "On conversion to a basket, quote lines with equal product, variant, price and currency become one line."
-  - pl name: "Łącz pozycje tego samego produktu w tej samej cenie przy przenoszeniu oferty do
-    koszyka"; pl description: "Przy przenoszeniu oferty do koszyka pozycje z tym samym produktem,
-    wariantem, ceną i walutą stają się jedną pozycją."
+  from it only by that per-line rounding (Q-4). Copy as shipped (designer, checkpoint B,
+  2026-12-08; module terminology "oferta" for the quote, "pozycja" for a line):
+  - en name: "Consolidate matching lines when a quote converts to a basket";
+    en description: "Quote lines with the same product, variant, unit price and currency become
+    one basket line with summed quantity."
+  - pl name: "Łączenie takich samych pozycji przy przenoszeniu oferty do koszyka";
+    pl description: "Pozycje oferty z tym samym produktem, wariantem, ceną jednostkową i walutą
+    trafiają do koszyka jako jedna pozycja o sumie ilości."
 - **FR-003**: The setting value that governs a conversion MUST be the one resolved for the sales
   channel the basket is seeded on (Q-1). For both conversions that is the quote's own channel;
   for a quote that records no channel (raised before quotes did), it is the channel of the
@@ -353,6 +366,12 @@ it, convert a quote.
 - **FR-030**: `itemCount` in the `quote_request.convert_to_order` and
   `quote_request.prepare_customer_basket` audit entries, in the admin action's response and in
   the admin success message MUST mean the number of **basket** lines seeded (today's meaning).
+  When the administrator's *Prepare customer basket* seeds fewer basket lines than the quote has
+  lines, the admin screen MUST show `rfq.detail.convert.successMerged` instead of
+  `rfq.detail.convert.success` — en "The customer's basket is ready; matching quote lines were
+  merged. Basket lines: {count}. The customer places the order at checkout.", pl "Koszyk klienta
+  jest gotowy, a takie same pozycje oferty zostały połączone. Liczba pozycji w koszyku: {count}.
+  Klient składa zamówienie w checkoucie." (checkpoint B addition, accepted 2026-12-08).
   Both audit entries MUST also record the number of quote lines converted and whether
   consolidation was on (Q-3), under the audit keys `quoteLineCount` (a count) and
   `consolidateLines` (a boolean).
@@ -437,3 +456,18 @@ back to this amendment.
 ## Open Questions
 
 None. Q-1 – Q-4 were answered by the owner on 2026-12-08 (*Clarifications*, session 2026-12-08).
+
+## Acceptance
+
+**Product-owner acceptance, 2026-12-08: accepted with conditions**, on `a7f3a8f022`
+(`origin/master...HEAD`, merge base `6b6ca49826`).
+
+- Every FR from FR-001 to FR-041 traces to a passing test or a check; SC-001 – SC-003 are proven
+  by tests; SC-004 is a usability outcome left to the manual walk.
+- The two regression files (`place-order-quote-groups.test.ts`, `same-product-lines.test.ts`)
+  and the `carts` / `orders` sources have no diff.
+- **C-1 (owner):** T027 — walk `quickstart.md` § *Manual walk* 1–7 on a local stack by a person:
+  the Settings row in en and pl, the basket, order and quote screens, the quote PDF still showing
+  every quote line (FR-021 has no automated PDF assertion), and the admin merged message. Record
+  the result in the pull request and tick T027.
+
