@@ -206,13 +206,22 @@ Listed for analyze (plan § *Risks* 3).
 **Decision.** No edit to `orders` or `carts` source. Each downstream FR is proven by a new test
 against the unchanged code (tasks.md Phases 3–4).
 
-**Rationale.**
+**Rationale.** Each file below was read at the branch base for this decision, and each vouches
+for a line by the **basket line's own** `agreedQuantity` or by product + variant + price, never
+by matching a quote line's quantity. That is what makes a merged line indistinguishable from any
+quote-seeded line.
 - *Basket line* (`cart-read-port.ts` `replaceItemsForCustomer`): `agreedQuantity: line.quantity`
   and `agreedUnitPrice: line.unitPrice` for a sourced seed. A merged seed line gets the sum and
   the common price (FR-011). Lines are created a millisecond apart in seed order, so the basket
   reads back in the order the merge emits (FR-013).
-- *Pricing and minimums* (`carts/src/backend/services/cart-line-pricing.ts`, `cart-minimums.ts`)
-  key on `quantity === agreedQuantity` (FR-016).
+- *Pricing and minimums*:
+  - `carts/src/backend/services/cart-line-pricing.ts` returns no agreement when
+    `agreed.quantity !== quantity`, where `agreed.quantity` is the item's `agreedQuantity`.
+  - `cart-minimums.ts` exempts on `quoteSeededQuantity` = the item's `agreedQuantity`.
+  - At placement, `orders/src/backend/domain/quote-source-exemption.ts`
+    (`quoteSourceHonoursExemptions`) honours the exemption when `judgeQuoteRequestSource` accepts
+    and validity has not lapsed. `OrderService` feeds it `quoteRequestReadPort.listItems`, and
+    that judge never compares quantities (FR-016).
 - *Provenance* (`judgeQuoteRequestSource`): it needs one basket line with a quote line's product,
   variant and `Number(price)`, and a merged line satisfies that (FR-015).
 - *Commitment* (`quotesReliedOn`, `quote-commitment.ts`): it compares `quantity` with
@@ -227,8 +236,10 @@ against the unchanged code (tasks.md Phases 3–4).
   - In pass 2 (product + variant + price), the first unclaimed quote line of its key in display
     order is claimed: the first merged line (D4).
   - Unclaimed groups are dropped by `assemble` (FR-014).
-- *Rounding* (`orders/src/backend/services/order-money.ts`): each line is rounded half-up once
-  from `unitPrice × quantity` (FR-019, Q-4).
+- *Rounding* (`orders/src/backend/services/order-money.ts` `orderTotalsMoney`): each line's net
+  is `lineAmountHalfUp(unitPrice, quantity)`, and the subtotal is the nets' sum (FR-019, Q-4).
+- *Reorder* (`orders/src/backend/services/order-reorder-service.ts`): order lines map one-to-one
+  onto `replaceItemsForCustomer` seed lines, so it keeps never merging (FR-022).
 
 **Alternatives rejected.**
 - *Teach `carryQuoteGrouping` about merged lines* (e.g. a `mergedFrom` list on the basket line).

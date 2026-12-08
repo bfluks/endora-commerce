@@ -10,9 +10,10 @@
 
 Hub: TM-215.
 
-**Measured against**: `origin/master` `e1520f8937`. Before Phase 1, run:
+**Measured against**: the branch base `6b6ca49826` (every file the design cites was read there);
+`origin/master` was `e1520f8937` at plan time with no change on the paths below. Before Phase 1, run:
 
-`git fetch origin && git log e1520f8937..origin/master --oneline -- packages/modules/quote_requests packages/modules/carts/src/backend/services/cart-read-port.ts packages/modules/orders/src/backend/domain packages/modules/orders/src/backend/services/order-money.ts packages/contracts/src/settings.ts`
+`git fetch origin && git log 6b6ca49826..origin/master --oneline -- packages/modules/quote_requests packages/modules/carts/src/backend/services/cart-read-port.ts packages/modules/carts/src/backend/services/cart-line-pricing.ts packages/modules/carts/src/backend/services/cart-minimums.ts packages/modules/orders/src/backend/domain packages/modules/orders/src/backend/services/order-money.ts packages/modules/orders/src/backend/services/order-service.ts packages/modules/orders/src/backend/services/order-reorder-service.ts packages/contracts/src/settings.ts packages/contracts/src/line-bounds.ts`
 
 Rebase if it prints anything.
 
@@ -222,6 +223,7 @@ only the setting's en/pl copy (T005, at checkpoint B).
     `rfq-customer-channel-name.test.ts`, `rfq-scope-language.test.ts`, `rfq-scope-visibility.test.ts`).
 
 **Verification**: `pnpm run build:packages`; `pnpm --filter $MOD run typecheck && pnpm --filter $MOD run lint`;
+`pnpm --filter backend run typecheck && pnpm --filter backend run lint` (new `backend/test/` files);
 `pnpm --filter $MOD exec vitest run src/backend/services/conversion-consolidation.test.ts src/backend/services/quote-request-audit-sentinels.test.ts src/backend/services/archived-product-lines.test.ts src/backend/services/rfq-customer-channel-name.test.ts src/backend/services/rfq-scope-language.test.ts src/backend/services/rfq-scope-visibility.test.ts`;
 `pnpm --filter backend exec vitest run test/integration/quote_requests/conversion-consolidation.test.ts test/integration/quote_requests/conversion-consolidation-channel.test.ts test/integration/quote_requests/off-state.test.ts test/integration/quote_requests/conversion.test.ts test/integration/quote_requests/admin-prepare-customer-basket.test.ts test/integration/quote_requests/cross-channel-conversion.test.ts test/integration/quote_requests/settings-channel.test.ts test/integration/quote_requests/archived-product.test.ts test/integration/quote_requests/same-product-lines.test.ts test/integration/orders/place-order-quote-groups.test.ts`.
 
@@ -272,6 +274,7 @@ Every test here is expected **green on first run**. Red means stop and report.
   - after the line is changed to 7, the minimum applies again.
 
 **Verification**: `pnpm run build:packages`;
+`pnpm --filter $ORD run typecheck && pnpm --filter $ORD run lint`; `pnpm --filter backend run typecheck && pnpm --filter backend run lint`;
 `pnpm --filter $ORD exec vitest run src/backend/domain/quote-request-source.test.ts src/backend/domain/quote-commitment.test.ts`;
 `pnpm --filter backend exec vitest run test/integration/orders/place-order-consolidated-quote.test.ts test/integration/carts/quote-seeded-exemption-consolidated.test.ts`.
 
@@ -295,6 +298,7 @@ Every test here is expected **green on first run**. Red means stop and report.
   as admin. Do **not** import from or edit `IT/orders/place-order-quote-groups.test.ts`.
 
 **Verification**: `pnpm run build:packages`;
+`pnpm --filter $ORD run typecheck && pnpm --filter $ORD run lint`; `pnpm --filter backend run typecheck && pnpm --filter backend run lint`;
 `pnpm --filter $ORD exec vitest run src/backend/domain/quote-line-groups.test.ts`;
 `pnpm --filter backend exec vitest run test/integration/orders/place-order-consolidated-groups.test.ts test/integration/orders/place-order-quote-groups.test.ts`.
 
@@ -305,15 +309,18 @@ Every test here is expected **green on first run**. Red means stop and report.
 - [ ] T020 [US3] New `IT/orders/seed-never-merges-with-consolidation.test.ts` (FR-022). The
   setting is **on** for all channels and reset in `afterAll`. Cases:
   - a **reorder** of a placed order holding product X on two lines at one price
-    (`POST /api/v1/orders/:id/reorder`, fixtures of `backend/test/contract/orders/reorder.test.ts`)
-    seeds two basket lines;
+    (`POST /api/v1/orders/:id/reorder`, `orders/src/backend/routes.ts`; fixtures of
+    `backend/test/contract/orders/reorder.test.ts`) seeds two basket lines.
+    `OrderReorderService` maps order lines one-to-one onto `replaceItemsForCustomer`, so this
+    holds today; the test pins it with the setting on;
   - an **admin order creation** (`POST /api/v1/admin/orders`, fixtures of
     `IT/orders/admin-create-origin.test.ts`) with X twice at one price places two order lines.
 - [ ] T021 [US3] Regression, no edits:
   `IT/carts/seed-bookkeeping.test.ts` (never-merge seed order), the two untouched files, and
   `IT/orders/place-order-from-quote-request.test.ts`.
 
-**Verification**: `pnpm --filter backend exec vitest run test/integration/orders/seed-never-merges-with-consolidation.test.ts test/integration/carts/seed-bookkeeping.test.ts test/integration/orders/place-order-from-quote-request.test.ts test/integration/orders/place-order-quote-groups.test.ts test/integration/quote_requests/same-product-lines.test.ts`.
+**Verification**: `pnpm --filter backend run typecheck && pnpm --filter backend run lint`;
+`pnpm --filter backend exec vitest run test/integration/orders/seed-never-merges-with-consolidation.test.ts test/integration/carts/seed-bookkeeping.test.ts test/integration/orders/place-order-from-quote-request.test.ts test/integration/orders/place-order-quote-groups.test.ts test/integration/quote_requests/same-product-lines.test.ts`.
 
 ### ✋ Checkpoint B — downstream and regression review
 

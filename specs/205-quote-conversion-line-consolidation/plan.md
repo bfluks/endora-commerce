@@ -3,10 +3,10 @@
 **Branch**: `feat/205-quote-conversion-line-consolidation` | **Date**: 2026-12-08 | **Spec**: [spec.md](./spec.md)
 **Input**: `specs/205-quote-conversion-line-consolidation/spec.md` (clarification exhausted; owner
 decisions D1–D6 and answers Q-1 – Q-4 of 2026-12-08). Hub: TM-215.
-**Measured against**: `origin/master` `e1520f8937` (branch base `6b6ca49826`, the spec's
-measurement). Upstream drift at plan time:
+**Measured against**: the branch base `6b6ca49826` (the spec's measurement); every file cited
+was read there. `origin/master` was `e1520f8937` at plan time, and
 `git log 90ef266868..origin/master -- packages/modules/quote_requests packages/modules/carts/src/backend/services/cart-read-port.ts packages/modules/orders/src/backend/domain packages/contracts/src/settings.ts`
-prints nothing. Re-run it before Phase 1 (tasks.md, header).
+printed nothing. tasks.md's header carries the wider drift check to re-run before Phase 1.
 
 ## Summary
 
@@ -45,7 +45,8 @@ boot from `quote_requests`' `defineModuleSettingsManifest`, as every setting is.
 admin code. The storefront is unchanged.
 **Project Type**: modular monorepo. One owning module (`quote_requests`); `orders` and `carts`
 get new tests only.
-**Performance Goals**: one extra settings read per conversion (cached by the settings service),
+**Performance Goals**: one extra settings read per conversion (read-through Redis + per-process LRU,
+`packages/platform/src/kernel/settings/settings.service.ts`),
 and one O(n) pass over the quote's lines. Negligible.
 **Constraints**:
 - FR-020: off-state behaviour is byte-identical.
