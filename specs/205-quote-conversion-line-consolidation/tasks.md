@@ -141,7 +141,7 @@ only the setting's en/pl copy (T005, at checkpoint B).
 **Goal**: with the setting on, both conversions seed one line per key. With it off, nothing changes.
 **Independent test**: `IT/quote_requests/conversion-consolidation.test.ts`.
 
-- [ ] T008 [P] Test helper, new `backend/test/helpers/quote-consolidation.ts`:
+- [x] T008 [P] Test helper, new `backend/test/helpers/quote-consolidation.ts`:
   - `setConsolidation(h, value, channelCodes?)`, which writes for all channels or with
     `setValueForSubset`;
   - `acceptedMultiLineQuote(h, { groups?, items: [{ productId, quantity, agreedUnitPrice, groupKey?, packagingUnitId? }] })`,
@@ -150,7 +150,7 @@ only the setting's en/pl copy (T005, at checkpoint B).
     `backend/test/helpers/quote-conversion.ts`;
   - `basketLines(h, customer)`, which reads the active basket's lines in order with `quantity`,
     `unitPrice`, `agreedQuantity` and `packagingUnit` (if any).
-- [ ] T009 [US1] **Test first**: new `IT/quote_requests/conversion-consolidation.test.ts`.
+- [x] T009 [US1] **Test first**: new `IT/quote_requests/conversion-consolidation.test.ts`.
   `afterEach` resets the setting to `false`. Cases:
   - **on, customer convert**: `X×5@10 + X×3@10` → one line `X×8@10`, `agreedQuantity 8` (US1-1,
     FR-010, FR-011).
@@ -196,7 +196,7 @@ only the setting's en/pl copy (T005, at checkpoint B).
   - `QR/src/backend/index.ts`: compose
     `resolveConsolidateLinesOnConversion: (channelId) => settingFor(QUOTE_REQUESTS_SETTING_CODES.CONSOLIDATE_LINES_ON_CONVERSION, z.boolean(), false, channelId)`.
     Use `settingFor`, **not** `setting()`.
-- [ ] T011 [P] [US1] **Test first**: new `IT/quote_requests/conversion-consolidation-channel.test.ts`
+- [x] T011 [P] [US1] **Test first**: new `IT/quote_requests/conversion-consolidation-channel.test.ts`
   (FR-003, Principle XII; harness of `IT/quote_requests/cross-channel-conversion.test.ts`).
   Cases:
   - the setting is on for channel A only (`setValueForSubset`) and off platform-wide. A quote on
@@ -207,7 +207,7 @@ only the setting's en/pl copy (T005, at checkpoint B).
   - the admin prepare follows the quote's channel.
 
   Reset all values in `afterEach` (`resetValuesForSubset` plus the platform-wide `false`).
-- [ ] T012 [US3] **Test first, then pass**: in `IT/quote_requests/off-state.test.ts`, inside the
+- [x] T012 [US3] **Test first, then pass**: in `IT/quote_requests/off-state.test.ts`, inside the
   existing `describe`:
   - add the new code as a second `settingWrite` probe, the default-validity case's pattern (line
     ~119); or add a sibling `it` if `expectModuleAbsent` takes one `settingWrite`;
