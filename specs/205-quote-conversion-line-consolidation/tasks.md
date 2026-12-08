@@ -286,7 +286,7 @@ Every test here is expected **green on first run**. Red means stop and report.
 
 **Goal**: FR-013 and FR-014 (D4). **Independent test**: `IT/orders/place-order-consolidated-groups.test.ts`.
 
-- [ ] T018 [P] [US2] In `packages/modules/orders/src/backend/domain/quote-line-groups.test.ts`,
+- [x] T018 [P] [US2] In `packages/modules/orders/src/backend/domain/quote-line-groups.test.ts`,
   add a `describe('205 — a merged basket line')` with pure `carryQuoteGrouping` cases:
   - quote `[floor 1: X×5@10, Y×2; floor 2: X×3@10]`, order `[X×8@10, Y×2]` → "floor 1" holds
     `X×8, Y×2` and "floor 2" is absent (US2-1);
@@ -294,7 +294,7 @@ Every test here is expected **green on first run**. Red means stop and report.
   - **coincidence**: quote `[A: X×5@10, B: X×3@10, C: X×8@9.5]`, order `[X×8@10, X×8@9.5]` →
     `X×8@10` in A, `X×8@9.5` in C, no B (US2-3, FR-014);
   - the same with the basket order reversed gives the same layout.
-- [ ] T019 [US2] New `IT/orders/place-order-consolidated-groups.test.ts`. The setting is on and
+- [x] T019 [US2] New `IT/orders/place-order-consolidated-groups.test.ts`. The setting is on and
   reset in `afterAll`. It walks US2-1 – US2-4 end to end with `acceptedMultiLineQuote` (T008):
   convert, check the basket order, place, then read the order's groups and lines as customer and
   as admin. Do **not** import from or edit `IT/orders/place-order-quote-groups.test.ts`.
