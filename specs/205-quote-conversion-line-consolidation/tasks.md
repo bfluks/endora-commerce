@@ -384,7 +384,7 @@ scope:
   (`specs/conventions/release-intent.md`; disclosure per `specs/conventions/commercial-data.md`).
   There is no upgrade-notes page: the release pull request owns those.
 - [x] T026 Final static checks. Fix any finding in this change's own files only.
-- [ ] T027 Walk `quickstart.md` § *Manual walk* 1–7 on a local stack, and record the result in the
+- [x] T027 Walk `quickstart.md` § *Manual walk* 1–7 on a local stack, and record the result in the
   merge request description together with the list of test files run.
   - Scripted part (2026-12-08, against the integration stack, not `pnpm run dev`): steps 2–5 and 7
     are exercised end to end by `conversion-consolidation.test.ts` (off → two lines, on → one
