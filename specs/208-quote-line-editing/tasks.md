@@ -192,7 +192,7 @@ Baseline (2026-12-10, `feat/208-a-quote-lines-backend` at `dab853ba18`): 3 files
 
 ### Phase 6 — Description writes (US1)
 
-- [ ] T010 [PG] [US1] Failing tests `IT/quote_requests/line-description.test.ts`:
+- [x] T010 [PG] [US1] Failing tests `IT/quote_requests/line-description.test.ts`:
   - `create_on_behalf` and `modify` store a trimmed description; `''` stores `null`; a missing key on a
     paired line keeps the stored value;
   - `splitFromId` copies it;
@@ -209,7 +209,7 @@ Baseline (2026-12-10, `feat/208-a-quote-lines-backend` at `dab853ba18`): 3 files
   - basket seed lines are built by **explicit pick** of fields, not by spreading the stored line: assert
     the seed line's key set equals today's exact list (S4; watch the spreads at
     `conversion-consolidation.ts` L73 and `quote-request-buyer-commands.ts` L267).
-- [ ] T011 [US1] Implement in `QR/src/backend/commands/quote-request-admin-commands.ts` (`modify` ~L478–577
+- [x] T011 [US1] Implement in `QR/src/backend/commands/quote-request-admin-commands.ts` (`modify` ~L478–577
   incl. the split branch ~L539, `create_on_behalf`) and in `QR/src/backend/services/rfq-service.ts`
   (`patchDraft` ~L877: carry from the paired row). `resubmit` is unchanged; T010 proves it.
 
@@ -217,7 +217,7 @@ Baseline (2026-12-10, `feat/208-a-quote-lines-backend` at `dab853ba18`): 3 files
 
 ### Phase 7 — Separator writes (US5)
 
-- [ ] T012 [PG] [US5] Failing tests `IT/quote_requests/separators.test.ts`:
+- [x] T012 [PG] [US5] Failing tests `IT/quote_requests/separators.test.ts`:
   - insert, rename, move within and between groups, and remove through `modify`; insert through
     `create_on_behalf`; the reply's `separators` are in order;
   - the validation errors of `contracts/quote-line-api.md` §1.2 and the max of 100;
@@ -236,38 +236,38 @@ Baseline (2026-12-10, `feat/208-a-quote-lines-backend` at `dab853ba18`): 3 files
   - a group deleted by a `modify` body without `separators` moves its separators to the ungrouped end,
     inside the same row lock (F2);
   - a revision recorded with no separators stores `separators_snapshot = []`, not `null` (F12).
-- [ ] T013 [US5] Implement the separator writes inside the `modify` and `create_on_behalf` row lock,
+- [x] T013 [US5] Implement the separator writes inside the `modify` and `create_on_behalf` row lock,
   calling `planSeparators` after `planLineGrouping` and writing `QuoteRequestSeparator` rows. Use the
   unit of work (`em.persist`), never `nativeUpdate`.
-- [ ] T014 [PG] [US5] Failing tests `IT/quote_requests/separators-customer-edit.test.ts`. The customer
+- [x] T014 [PG] [US5] Failing tests `IT/quote_requests/separators-customer-edit.test.ts`. The customer
   edits a *Pending* request with separators:
   - removes the line after a separator → the separator now precedes the next line;
   - adds a line → it lands after the last separator of its section;
   - changes quantities only → separators unchanged;
   - an API `modify` body without `separators` keeps them all;
   - a customer `patchDraft` body carrying `separators` → 400 (strict schema), nothing stored (S4).
-- [ ] T015 [US5] Implement re-anchoring in `RfqService.patchDraft` (`rfq-service.ts` ~L739–957) and in the
+- [x] T015 [US5] Implement re-anchoring in `RfqService.patchDraft` (`rfq-service.ts` ~L739–957) and in the
   `modify` "key absent" path through `planSeparators`.
 
 **Verification**: T012, T014; and the never-edit files of T001 [PG].
 
 ### Phase 8 — Replies, revisions, history (US1, US5)
 
-- [ ] T016 [P] [US1] [US5] Failing unit tests:
+- [x] T016 [P] [US1] [US5] Failing unit tests:
   - `QR/src/backend/services/customer-projection.test.ts`: `lineDescription` reaches the customer item;
     `separators` are kept on the customer reply, with those of line-less groups dropped (FR-023 as amended);
   - `QR/src/backend/services/history/history-diff.test.ts` (create it if absent, beside `history-diff.ts`):
     `line_description` old → new, distinct from `line_note`; `separator_added`, `separator_removed`,
     `separator_renamed`, `separator_group`; an in-section separator move yields `line_order` once;
     a snapshot with `separatorsSnapshot = null` yields no separator change.
-- [ ] T017 [US1] [US5] Implement:
+- [x] T017 [US1] [US5] Implement:
   - `serializeFull` (`rfq-service.ts` ~L1582–1689): item `lineDescription`, top-level `separators`
     from `QuoteRequestSeparator` ordered by `(groupId, lineIndex, ordinal)`;
   - `CUSTOMER_ITEM_KEYS` + the separator projection in `customer-projection.ts`;
   - `RfqRevisionService.record`/`toSnapshotLine` (`rfq-revision-service.ts` L70, L262): write
     `lineDescription` and `separators_snapshot`;
   - the five kinds in `history/history-diff.ts`.
-- [ ] T018 [PG] [US1] [US5] Extend `IT/quote_requests/history.test.ts`:
+- [x] T018 [PG] [US1] [US5] Extend `IT/quote_requests/history.test.ts`:
   - a description-only `modify` on a shared quote creates a revision, records the customer *revised*
     notification as any revision, and its history lists `line_description` old → new (FR-003);
   - the same on an unshared draft records no customer notification;
@@ -277,11 +277,11 @@ Baseline (2026-12-10, `feat/208-a-quote-lines-backend` at `dab853ba18`): 3 files
 
 ### Phase 9 — Audit state (X)
 
-- [ ] T019 [X] Failing sentinel cases in `QR/src/backend/services/quote-request-audit-sentinels.test.ts`:
+- [x] T019 [X] Failing sentinel cases in `QR/src/backend/services/quote-request-audit-sentinels.test.ts`:
   - `modify` and `create_on_behalf` with a description `'S470-DESC'` and a separator title `'S470-TITLE'`
     → `expectNoAuditValues` passes, and `separatorCount` / `lineDescriptionCount` are present;
   - the `QUOTE_REQUEST_AUDIT_KEYS` subset assertion covers the new keys.
-- [ ] T020 [X] Add `separatorCount` and `lineDescriptionCount` to `QR/src/backend/services/quote-request-audit-state.ts`
+- [x] T020 [X] Add `separatorCount` and `lineDescriptionCount` to `QR/src/backend/services/quote-request-audit-state.ts`
   and to the two commands' `before`/`after` (`data-model.md` §1.6).
 
 **Verification**: T019; `pnpm --filter @endora-commerce/mod-quote-requests exec vitest run src/backend/services/quote-request-audit-sentinels.test.ts`.
