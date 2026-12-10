@@ -96,15 +96,16 @@ Three files are touched by more than one block, and each is sequenced:
 
 ### Phase 1 — Setup
 
-- [ ] T001 [X] Run the drift check above. Run `bash scripts/setup-worktree.sh` if `node_modules` is missing,
+- [x] T001 [X] Run the drift check above. Run `bash scripts/setup-worktree.sh` if `node_modules` is missing,
   then `pnpm run build:packages`. Record the baseline of the never-edit files:
   `pnpm --filter backend exec vitest run test/integration/orders/place-order-quote-groups.test.ts test/integration/quote_requests/same-product-lines.test.ts test/integration/quote_requests/conversion.test.ts` [PG].
 
 **Verification**: the three files pass on the untouched branch; write the counts under this line.
+Baseline (2026-12-10, `feat/208-a-quote-lines-backend` at `dab853ba18`): 3 files, 19 tests passed.
 
 ### Phase 2 — Contracts
 
-- [ ] T002 [P] [US1] [US5] Failing tests in `CT/quote-requests.test.ts`. Cover:
+- [x] T002 [P] [US1] [US5] Failing tests in `CT/quote-requests.test.ts`. Cover:
   - `lineDescription` (≤ 2000, nullable, optional) on `adminCreateQuoteRequestLineSchema` and `adminPatchQuoteRequestLineSchema`;
   - `separators` on both admin wrappers: strict entry, title trimmed 1–120, `lineIndex` ≥ 0, max 100,
     a `groupKey` naming no body group refused at `['separators', i, 'groupKey']`;
@@ -113,13 +114,13 @@ Three files are touched by more than one block, and each is sequenced:
   - the five new `quoteRequestHistoryChangeSchema` arms;
   - `quoteLineCatalogSchema` and the suggestion schemas (`contracts/quote-line-api.md` §3–4);
   - `quoteRequestDocumentDataSchema`: line `lineDescription`, document `separators` defaulting to `[]`.
-- [ ] T003 [P] [US5] Failing tests in `CT/line-groups.test.ts` for `QUOTE_SEPARATORS_MAX`,
+- [x] T003 [P] [US5] Failing tests in `CT/line-groups.test.ts` for `QUOTE_SEPARATORS_MAX`,
   `separatorInputSchema` and `interleaveSeparators(sections, separators)`. Cover:
   - before line 0, between lines, after the last, several at one slot by `ordinal`;
   - ungrouped section; an unknown group read as ungrouped;
   - `lineIndex > k` clamps to the end;
   - an option `omitEmptyGroups` drops the separators of a group with no line (FR-023 as amended).
-- [ ] T004 [US1] [US5] Implement T002–T003 in `CT/quote-requests.ts` and `CT/line-groups.ts` exactly as
+- [x] T004 [US1] [US5] Implement T002–T003 in `CT/quote-requests.ts` and `CT/line-groups.ts` exactly as
   `contracts/quote-line-api.md` §1–4 and `contracts/document.md` §1. Export from `CT/index.ts` if the
   file barrels exports.
 
@@ -128,7 +129,7 @@ Three files are touched by more than one block, and each is sequenced:
 
 ### Phase 3 — Quote schema
 
-- [ ] T005 [PG] [US1] [US5] Failing test `IT/quote_requests/line-description-separators-migration.test.ts`.
+- [x] T005 [PG] [US1] [US5] Failing test `IT/quote_requests/line-description-separators-migration.test.ts`.
   Follow the shape of `IT/quote_requests/quote-request-sharing-migration.test.ts`. After `up()`:
   - the column, table, indexes and the four checks exist;
   - a 2001-character description is refused by the database;
@@ -137,7 +138,7 @@ Three files are touched by more than one block, and each is sequenced:
   - deleting a quote cascades.
 
   After `down()` every object is gone.
-- [ ] T006 [US1] [US5] Scaffold `migration:new -- --module quote_requests --name quote_line_description_and_separators`
+- [x] T006 [US1] [US5] Scaffold `migration:new -- --module quote_requests --name quote_line_description_and_separators`
   with the SQL of `data-model.md` §1.4. Then:
   - add `QR/src/backend/entities/quote-request-separator.entity.ts` (§1.2) and register it where the
     module lists its entities;
@@ -155,7 +156,7 @@ Three files are touched by more than one block, and each is sequenced:
 
 ### Phase 4 — Separator placement planner (pure)
 
-- [ ] T007 [US5] Failing table tests in `QR/src/backend/services/separator-placement.test.ts` for
+- [x] T007 [US5] Failing table tests in `QR/src/backend/services/separator-placement.test.ts` for
   `planSeparators`. Cover:
   - (a) explicit body: ids kept, new created, omitted deleted, `lineIndex` validated against the body's
     section sizes (error path names `['separators', i, 'lineIndex']`), ordinals renumbered per slot in
@@ -168,7 +169,7 @@ Three files are touched by more than one block, and each is sequenced:
     deleted, like any omitted separator (F2);
   - (c) idempotence: the same body twice gives the same plan;
   - (d) I-S4: no line position changes.
-- [ ] T008 [US5] Implement `QR/src/backend/services/separator-placement.ts`. Input: stored separators,
+- [x] T008 [US5] Implement `QR/src/backend/services/separator-placement.ts`. Input: stored separators,
   stored arranged lines, the `pairLines` result, the `planLineGrouping` result, and the optional body
   separators. Output: `{ keep: [...], create: [...], remove: ids }`, each entry with its final
   `groupId`, `lineIndex` and `ordinal`. No I/O.
@@ -177,7 +178,7 @@ Three files are touched by more than one block, and each is sequenced:
 
 ### Phase 5 — Line attribute values, extracted (US2; moved from Block D, A-12)
 
-- [ ] T009 [US2] Extract the product+variant attribute merge and the option-label resolution from
+- [x] T009 [US2] Extract the product+variant attribute merge and the option-label resolution from
   `QR/src/backend/document/data-builder.ts` (L234–245) into `QR/src/backend/services/line-attribute-values.ts`,
   with its own unit test `line-attribute-values.test.ts`. `data-builder.test.ts` passes unmodified. Phase
   17 (line catalogue) and phase 22 (PDF) both build on it; it lands here so that the MVP slice does not
