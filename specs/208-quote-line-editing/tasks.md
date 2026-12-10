@@ -727,7 +727,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
 
 ### Phase 23 — Offer and draft view (US1, US5; FR-002, FR-023; US2-8, US6-6)
 
-- [ ] T055 [US1] [US5] Failing tests `ST/account/quote-offer-lines.test.tsx`:
+- [x] T055 [US1] [US5] Failing tests `ST/account/quote-offer-lines.test.tsx`:
   - the description shows under its line, with its label, after the customer note;
   - separators render at their positions in grouped and flat offers;
   - a separator in a group with no product line is hidden with that group (FR-023 as amended);
@@ -741,12 +741,12 @@ standing in for the picker. R2 follows on the same branch (N-01).
   - the separator band uses the storefront tokens of `contracts/admin-ui.md` §4
     (`bg-surface-alt text-fg … border-line`) and `break-words`, so a 120-character title wraps at 360 px (U3);
   - a description and a separator title holding `<script>` and `{{customerName}}` render as text (S9).
-- [ ] T056 [US1] [US5] Implement:
+- [x] T056 [US1] [US5] Implement:
   - `storefront/lib/api/rfq.ts` types;
   - `storefront/components/line-groups/GroupedLineRows.tsx` (optional `separators`, `interleaveSeparators`);
   - `storefront/app/(account)/quote-requests/[id]/page.tsx` (L258–280);
   - `storefront/lib/i18n/messages/account.ts` (`lineDescriptionLabel`, en and pl).
-- [ ] T057 [US1] [US5] Test-first `ST/account/quote-draft-view-lines.test.tsx`:
+- [x] T057 [US1] [US5] Test-first `ST/account/quote-draft-view-lines.test.tsx`:
   - separators and the description are shown read-only;
   - separators of a line-less group are hidden;
   - the separator row and the description label use no raw colour class (A-16);
