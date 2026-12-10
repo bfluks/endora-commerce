@@ -654,8 +654,8 @@ standing in for the picker. R2 follows on the same branch (N-01).
 
 ### Phase 20 — Generic dividers (`document_templates`, FR-023)
 
-- [ ] T047 [P] [US5] Failing tests in `CT/document-templates.test.ts` for `documentItemDividerSchema`.
-- [ ] T048 [P] [US5] Failing tests in `DT/src/backend/rendering/items-table.test.ts`:
+- [x] T047 [P] [US5] Failing tests in `CT/document-templates.test.ts` for `documentItemDividerSchema`.
+- [x] T048 [P] [US5] Failing tests in `DT/src/backend/rendering/items-table.test.ts`:
   - sections mode: a divider before an item, one at a section's end (before the section totals), and
     one in the ungrouped section;
   - flat mode: global order, including a trailing divider;
@@ -664,7 +664,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
   - a registration without `dividers` renders exactly as today;
   - a divider label `'{{customerName}} <script>x</script>'` is printed literally: it never passes
     through merge-field `interpolate` (S9).
-- [ ] T049 [US5] Implement:
+- [x] T049 [US5] Implement:
   - the optional `dividers` / `sampleDividers` on the collection registration
     (`DT/src/backend/registry/document-type-registry.ts`);
   - the rows in `DT/src/backend/rendering/items-table.ts`;
@@ -676,7 +676,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
 
 ### Phase 21 — Existing templates (FR-002 as amended, Q-8, R-12)
 
-- [ ] T050 [PG] [US1] Failing test `IT/document_templates/quote-line-description-detail-migration.test.ts`
+- [x] T050 [PG] [US1] Failing test `IT/document_templates/quote-line-description-detail-migration.test.ts`
   covering every case in `contracts/document.md` §3. Two of those cases are the amended FR-002 rule:
   - a template with `detailRow.enabled = false` is left unchanged;
   - a template with no `detailRow` is left unchanged and gets no row.
@@ -689,7 +689,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
     registry, which T053 adds. Phases 21 and 22 ship in the same PR (plan § Delivery, PR 1), and the
     validation assertion is switched on once T053 has landed, so no merge carries the migration without
     the field.
-- [ ] T051 [US1] Scaffold `migration:new -- --module document_templates --name quote_line_description_detail`,
+- [x] T051 [US1] Scaffold `migration:new -- --module document_templates --name quote_line_description_detail`,
   modelled on `DT/src/migrations/20261107T110328_document_templates_invoice_seeded_labels.ts`. The header
   states ownership, the frozen literals and the no-op `down()`. Register it and run `composer:generate`.
   The release note (A-04) is written in T076 and T077. The header explains the label choice: the
@@ -700,7 +700,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
 
 ### Phase 22 — Quote PDF (US1, US5). Needs Block A (T009 included).
 
-- [ ] T052 [US1] [US5] Failing tests:
+- [x] T052 [US1] [US5] Failing tests:
   - `QR/src/backend/document/quote-lines.test.ts`: the field list (L246–252) gains `lineDescription`
     after `lineNote`; the item value; blank → `null`;
   - `QR/src/backend/document/data-builder.test.ts`: `lineDescription` and `separators` in the data;
@@ -711,10 +711,10 @@ standing in for the picker. R2 follows on the same branch (N-01).
     - sample dividers exist;
     - a description and a separator title holding `<script>` and `{{customerName}}` reach the PDF as
       literal text (S9).
-- [ ] T053 [US1] [US5] Implement in `QR/src/backend/document/{quote-lines,data-builder,built-in-layout,texts,sample}.ts`
+- [x] T053 [US1] [US5] Implement in `QR/src/backend/document/{quote-lines,data-builder,built-in-layout,texts,sample}.ts`
   and `quote-request-document-type.ts` (register `dividers`). `document-service.ts` loads separators
   beside `loadArrangedQuoteLines`.
-- [ ] T054 [PG] [US1] [US5] Extend `CTT/quote_requests/pdf-export.test.ts`: a quote with a description and
+- [x] T054 [PG] [US1] [US5] Extend `CTT/quote_requests/pdf-export.test.ts`: a quote with a description and
   two separators renders (200, PDF bytes). The document data the renderer received holds both. Assert
   through the module's data-capture seam if the test already has one; otherwise add a data-builder
   integration case to `IT/quote_requests/document-template-column.test.ts`.
