@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   quoteRequestHistoryEntrySchema,
   type AdminUserRecord,
+  type QuoteRequestDelivery,
   type CatalogProductVariantRecord,
   type CustomerAccountRecord,
 } from '@endora-commerce/contracts';
@@ -10,6 +11,7 @@ import { AUTOMATIC_ADMIN_CREATION_NOTE } from './constants.js';
 import {
   adminActorDirectory,
   customerActorDirectory,
+  partyIdsOf,
   predecessorsToRead,
   projectHistory,
   variantLabelDirectory,
@@ -95,6 +97,8 @@ function adminRecord(id: string, extra: Partial<AdminUserRecord> = {}): AdminUse
     twoFactorEnabled: true,
     lastLoginAt: new Date(),
     preferredLanguage: null,
+    avatarAssetId: null,
+    bio: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     deletedAt: null,
@@ -109,7 +113,7 @@ function customerRecord(id: string, firstName: string, lastName: string, email: 
     email,
     firstName,
     lastName,
-    role: 'admin',
+    organizationRoleId: '00000000-0000-4000-8000-0000000170b2',
     emailVerifiedAt: null,
     twoFactorEnabled: true,
     lastLoginAt: new Date(),
@@ -126,6 +130,7 @@ function customerRecord(id: string, firstName: string, lastName: string, email: 
     blockedByCustomerAccountId: null,
     deletionRequestedByAdminUserId: null,
     anonymizedAt: null,
+    preferredLanguage: null,
   } as CustomerAccountRecord;
 }
 
@@ -334,6 +339,24 @@ describe('projectHistory — modifications (FR-012, FR-013, R7)', () => {
     expect(entries[0]?.changes).toEqual([]);
   });
 
+  // `specs/192-quote-request-draft-share/` (R-10, FR-008) — the days of an
+  // unshared quote, recorded on its `modified` event.
+  it('lists the validity days an unshared quote will carry once shared', () => {
+    const entries = project(
+      [event('modified', { admin: ADMIN }, { diff: [], validityDays: { before: null, after: 30 } }, REV2)],
+      [revision(REV1, 1, [line()]), revision(REV2, 2, [line()], REV1)],
+    );
+    expect(entries[0]?.changes).toEqual([{ kind: 'validity_days', before: null, after: 30 }]);
+  });
+
+  it('a malformed validity-days payload is ignored rather than passed through', () => {
+    const entries = project(
+      [event('modified', { admin: ADMIN }, { diff: [], validityDays: { before: 'x', after: -1 } }, REV2)],
+      [revision(REV1, 1, [line()]), revision(REV2, 2, [line()], REV1)],
+    );
+    expect(entries[0]?.changes).toEqual([]);
+  });
+
   it('non-modification entries carry `changes: null`', () => {
     expect(project([event('expired', { role: 'System' })])[0]?.changes).toBeNull();
   });
@@ -436,5 +459,176 @@ describe('feature 153 — the quote PDF sent by e-mail (owner answer Q4)', () =>
       directory(),
     );
     expect(entry!.delivery).toEqual({ recipients: ['ok@example.com'], templateName: null, language: null, message: null });
+  });
+});
+
+describe('feature 162 — values a Sales Opportunity could not carry', () => {
+  const OPPORTUNITY = 'f0000000-0000-4000-8000-0000000000bb';
+
+  it('a custom-field-carry-skipped event is one system entry naming its source and every skipped key', () => {
+    const entries = projectHistory(
+      [
+        event('note-added', { admin: ADMIN }, { note: 'call back' }),
+        event('custom-field-carry-skipped', { role: 'System' }, {
+          source: { entityType: 'opportunity', recordId: OPPORTUNITY, reference: 'OPP-000007' },
+          skipped: [{ key: 'order_source', reason: 'value_invalid' }],
+        }),
+      ],
+      [],
+      directory(),
+    );
+    expect(entries.map((e) => e.kind)).toEqual(['note_added', 'custom_field_carry_skipped']);
+    expect(entries[0]!.customFieldCarry).toBeNull();
+    expect(entries[1]).toMatchObject({
+      kind: 'custom_field_carry_skipped',
+      actor: { kind: 'system' },
+      customFieldCarry: {
+        source: { entityType: 'opportunity', recordId: OPPORTUNITY, reference: 'OPP-000007' },
+        skipped: [{ key: 'order_source', reason: 'value_invalid' }],
+      },
+    });
+    expect(quoteRequestHistoryEntrySchema.safeParse(entries[1]).success).toBe(true);
+  });
+
+  it('a hostile payload keeps only well-formed skips, and a source that is not one reads as none', () => {
+    const [entry] = projectHistory(
+      [
+        event('custom-field-carry-skipped', { role: 'System' }, {
+          source: { entityType: 'order', recordId: 7 },
+          skipped: [{ key: 'ok', reason: 'audience_mismatch' }, { key: 3, reason: 'value_invalid' }, { key: 'x', reason: 'other' }],
+        }),
+      ],
+      [],
+      directory(),
+    );
+    expect(entry!.customFieldCarry).toBeNull();
+  });
+
+  it('passes each skip’s label snapshot through, and a skip stored without one stays without (owner ruling 2026-10-21, V3)', () => {
+    const label = { labelDefault: 'Order source', labels: { pl: 'Źródło zamówienia' } };
+    const [entry] = projectHistory(
+      [
+        event('custom-field-carry-skipped', { role: 'System' }, {
+          source: { entityType: 'opportunity', recordId: OPPORTUNITY, reference: 'OPP-000008' },
+          skipped: [
+            { key: 'order_source', reason: 'target_missing', label },
+            { key: 'fair', reason: 'value_invalid' },
+          ],
+        }),
+      ],
+      [],
+      directory(),
+    );
+    expect(entry!.customFieldCarry?.skipped).toEqual([
+      { key: 'order_source', reason: 'target_missing', label },
+      { key: 'fair', reason: 'value_invalid' },
+    ]);
+    expect(quoteRequestHistoryEntrySchema.safeParse(entry).success).toBe(true);
+  });
+});
+
+
+describe('projectHistory — deliveries (`specs/179-rfq-and-customer-notifications/` FR-070)', () => {
+  function delivery(id: string, displayName: string): QuoteRequestDelivery {
+    return {
+      id,
+      channel: 'customer_email',
+      recipient: { kind: 'customer', id: A, displayName },
+      status: 'sent',
+      attempts: 1,
+      lastError: null,
+      closedAt: '2026-11-12T10:00:00.000Z',
+    };
+  }
+
+  it('attaches the deliveries of every event of an entry, by `eventIds`', () => {
+    const created = event('created', { customer: A }, {}, REV1);
+    const submitted = event('submitted', { customer: A }, { itemCount: 1 }, REV1);
+    const first = delivery('d0000000-0000-4000-8000-000000000001', 'Alice Asker');
+    const entries = projectHistory([created, submitted], [revision(REV1, 1, [line()])], directory(), new Map([[submitted.id, [first]]]));
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.id).toBe(created.id);
+    expect(entries[0]!.deliveries).toEqual([first]);
+    expect(quoteRequestHistoryEntrySchema.safeParse(entries[0]).success).toBe(true);
+  });
+
+  it('an entry that notified nobody carries no `deliveries` key, and none without the map', () => {
+    const canceled = event('canceled', { admin: ADMIN }, { reason: 'x' });
+    const expired = event('expired', { role: 'System' });
+    const entries = projectHistory([canceled, expired], [], directory(), new Map([[expired.id, [delivery('d0000000-0000-4000-8000-000000000002', 'Alice Asker')]]]));
+    expect(entries[0]).not.toHaveProperty('deliveries');
+    expect(entries[1]!.deliveries).toHaveLength(1);
+    expect(projectHistory([canceled], [], directory())[0]).not.toHaveProperty('deliveries');
+  });
+});
+
+/**
+ * `specs/199-quote-request-parties/` T036 — the admin history shows every party a
+ * `parties-changed` or `parties-filled` entry changed, before and after, by name where it is
+ * known (an Organization by its display name, a contact by its full name), `null` = none. Other
+ * entries carry no `parties` key.
+ */
+describe('projectHistory — party changes (199 T036)', () => {
+  const BRANCH_A = '20000000-0000-4000-8000-00000000000a';
+  const BRANCH_B = '20000000-0000-4000-8000-00000000000b';
+  const PAYER = '20000000-0000-4000-8000-0000000000f1';
+  const withNames = (): HistoryDirectory => ({
+    ...directory(),
+    parties: new Map([
+      [BRANCH_A, 'Branch A'],
+      [BRANCH_B, 'Branch B'],
+      [PAYER, 'Payer SA'],
+      [A, 'Alice Asker'],
+    ]),
+  });
+
+  it('a parties-changed entry lists contact, branch and payer, before and after, named', () => {
+    const changed = event('parties-changed', { admin: ADMIN }, {
+      contact: { before: A, after: B },
+      branch: { before: BRANCH_A, after: BRANCH_B },
+      payer: { before: null, after: PAYER },
+    });
+    const [entry] = projectHistory([changed], [], withNames());
+    expect(entry!.kind).toBe('parties_changed');
+    expect(entry!.parties).toEqual([
+      { party: 'contact', before: { id: A, name: 'Alice Asker' }, after: { id: B, name: null } },
+      { party: 'branch', before: { id: BRANCH_A, name: 'Branch A' }, after: { id: BRANCH_B, name: 'Branch B' } },
+      { party: 'payer', before: null, after: { id: PAYER, name: 'Payer SA' } },
+    ]);
+    expect(quoteRequestHistoryEntrySchema.safeParse(entry).success).toBe(true);
+  });
+
+  it('a fill lists the payer only; a malformed payload lists nothing; other kinds carry no key', () => {
+    const filled = event('parties-filled', { admin: ADMIN }, { payer: { before: null, after: PAYER } });
+    const odd = event('parties-changed', { admin: ADMIN }, { contact: 'nonsense', branch: { before: 1, after: 'x' } });
+    const canceled = event('canceled', { admin: ADMIN }, { reason: 'x' });
+    const [fill, bad, other] = projectHistory([filled, odd, canceled], [], withNames());
+    expect(fill!.parties).toEqual([{ party: 'payer', before: null, after: { id: PAYER, name: 'Payer SA' } }]);
+    expect(bad!.parties).toEqual([]);
+    expect(other).not.toHaveProperty('parties');
+  });
+});
+
+/**
+ * Checkpoint A, security warn 1 — the ids to name are split by party: a payer is named under the
+ * system scope (PQ-3 = A), a branch only when the operator reaches it, so the caller needs the
+ * branch ids apart from the payer ids.
+ */
+describe('partyIdsOf — ids split by party (199 security warn 1)', () => {
+  const BRANCH_X = '20000000-0000-4000-8000-0000000000a1';
+  const BRANCH_Y = '20000000-0000-4000-8000-0000000000a2';
+  const PAYER = '20000000-0000-4000-8000-0000000000f1';
+
+  it('returns payers, branches and contacts apart, de-duplicated, skipping malformed ids', () => {
+    const ids = partyIdsOf([
+      event('parties-changed', { admin: ADMIN }, {
+        contact: { before: A, after: B },
+        branch: { before: BRANCH_X, after: BRANCH_Y },
+        payer: { before: null, after: PAYER },
+      }),
+      event('parties-filled', { admin: ADMIN }, { payer: { before: null, after: PAYER }, branch: { before: 'nonsense', after: BRANCH_Y } }),
+      event('modified', { admin: ADMIN }, { branch: { before: BRANCH_X, after: PAYER } }),
+    ]);
+    expect(ids).toEqual({ payers: [PAYER], branches: [BRANCH_X, BRANCH_Y], contacts: [A, B] });
   });
 });

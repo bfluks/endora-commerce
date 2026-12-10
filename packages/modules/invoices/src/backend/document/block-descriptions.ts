@@ -118,10 +118,12 @@ const FIELDS: Record<string, Record<string, InvoiceComponentField>> = {
     amountInWordsItalics: radio('Amount in words italics'),
     showPaid: radio('Show paid'),
     showAmountDue: radio('Show amount due'),
+    showOverpayment: radio('Show overpayment'),
     showGross: radio('Show gross'),
     showAmountInWords: radio('Show amount in words'),
     labelPaid: { type: 'text', label: 'Paid label' },
     labelAmountDue: { type: 'text', label: 'Amount due label' },
+    labelOverpayment: { type: 'text', label: 'Overpayment label' },
     labelGross: { type: 'text', label: 'Gross label' },
     labelInWords: { type: 'text', label: 'In words label' },
     ...SHARED_MARGIN,
@@ -171,16 +173,8 @@ const FIELDS: Record<string, Record<string, InvoiceComponentField>> = {
     },
     marginY: { type: 'number', label: 'Vertical margin (px)' },
   },
+  // An assets-library image only: a document fetches nothing from the network.
   'invoices.InvoiceLogo': {
-    imageSource: {
-      type: 'select',
-      label: 'Image source',
-      options: [
-        { label: 'URL', value: 'url' },
-        { label: 'Asset library', value: 'library' },
-      ],
-    },
-    src: { type: 'text', label: 'Image URL' },
     assetId: { type: 'text', label: 'Image' },
     width: { type: 'number', label: 'Width (px)' },
     maxHeight: { type: 'number', label: 'Max height (px)' },

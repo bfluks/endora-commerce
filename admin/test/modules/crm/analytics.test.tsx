@@ -125,6 +125,9 @@ const AVERAGE: OpportunityAverageValueRow[] = [
   { currency: 'PLN', average: '1675.00', count: 4 },
 ];
 
+/** The zone the server says it counted in (issue #475); a test may move it. */
+let reportingZone = 'UTC';
+
 type Figure = 'handling-time' | 'time-in-status' | 'rep-effectiveness' | 'top-opportunities' | 'average-value';
 let answers: Record<Figure, () => Promise<unknown>>;
 
@@ -144,12 +147,13 @@ beforeEach(() => {
   getSpy.mockReset();
   // The middle of a month, so "this month" and "last month" are whole months.
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-03-15T12:00:00.000Z') });
+  reportingZone = 'UTC';
   answers = {
-    'handling-time': () => Promise.resolve({ data: HANDLING }),
-    'time-in-status': () => Promise.resolve({ data: STAYS }),
-    'rep-effectiveness': () => Promise.resolve({ data: REPS }),
-    'top-opportunities': () => Promise.resolve({ data: TOP }),
-    'average-value': () => Promise.resolve({ data: AVERAGE }),
+    'handling-time': () => Promise.resolve({ data: HANDLING, timeZone: reportingZone }),
+    'time-in-status': () => Promise.resolve({ data: STAYS, timeZone: reportingZone }),
+    'rep-effectiveness': () => Promise.resolve({ data: REPS, timeZone: reportingZone }),
+    'top-opportunities': () => Promise.resolve({ data: TOP, timeZone: reportingZone }),
+    'average-value': () => Promise.resolve({ data: AVERAGE, timeZone: reportingZone }),
   };
   getSpy.mockImplementation((path: string) => {
     const lookup = crmLookupResponse(path);
@@ -444,5 +448,69 @@ describe('the CRM analytics screen', () => {
       await userEvent.click(within(reps).getByRole('button', { name: core('common.action.retry') }));
       expect(await within(reps).findByRole('table', { name: en('analytics.reps.rankingCaption') })).toBeInTheDocument();
     });
+  });
+
+  describe('the reporting time zone (#474, #475)', () => {
+    const FIGURES = [
+      'handling-time',
+      'time-in-status',
+      'rep-effectiveness',
+      'top-opportunities',
+      'average-value',
+    ] as const;
+
+    it('names the zone the figures are counted in', async () => {
+      reportingZone = 'Europe/Warsaw';
+      open();
+      await within(card('analytics.handling.title')).findByText(/23[.,]5 days/);
+      expect(await screen.findByText(en('analytics.timeZone', { zone: 'Europe/Warsaw' }))).toBeInTheDocument();
+    });
+
+    it('takes a preset’s days from that zone, not from the computer', async () => {
+      // 12:00 UTC on 31 March is already 1 April in Kiritimati (UTC+14) — on no computer this runs on.
+      vi.setSystemTime(new Date('2026-03-31T12:00:00.000Z'));
+      reportingZone = 'Pacific/Kiritimati';
+      open();
+      await waitFor(() => {
+        for (const figure of FIGURES) {
+          expect(last(figure).get('from'), figure).toBe('2026-04-01');
+          expect(last(figure).get('to'), figure).toBe('2026-04-30');
+        }
+      });
+      await userEvent.selectOptions(
+        screen.getByLabelText(en('analytics.filter.range')),
+        en('analytics.filter.range.lastMonth'),
+      );
+      await waitFor(() => expect(last('average-value').get('from')).toBe('2026-03-01'));
+      expect(last('average-value').get('to')).toBe('2026-03-31');
+    });
+  });
+});
+
+/** `specs/203-quote-led-crm/` T069, T069a — a quote's Opportunity in the top list. */
+describe('AnalyticsPage — a quote’s Opportunity in the top list', () => {
+  const QUOTE_ID = '00000000-0000-4000-8000-0000000009dd';
+  const quoted = (): OpportunitySummary[] => [
+    summary({ ...TOP[1]!, quoteRequest: { id: QUOTE_ID, businessId: 'Q-2026-0042' } }),
+  ];
+
+  it('reads the quote number and opens the quote for a reader who may', async () => {
+    answers['top-opportunities'] = () => Promise.resolve({ data: quoted(), timeZone: reportingZone });
+    renderCrm(<AnalyticsPage />, {
+      path: '/crm/analytics',
+      pattern: '/crm/analytics',
+      permissions: [...ANALYST, 'rfqs:handle'],
+    });
+    const top = card('analytics.top.title');
+    const link = await within(top).findByRole('link', { name: 'Q-2026-0042' });
+    expect(link.getAttribute('href')).toBe(`/quote-requests/${QUOTE_ID}`);
+  });
+
+  it('shows the quote number as plain text to one who may not (A-4)', async () => {
+    answers['top-opportunities'] = () => Promise.resolve({ data: quoted(), timeZone: reportingZone });
+    open();
+    const top = card('analytics.top.title');
+    expect(await within(top).findByText('Q-2026-0042')).toBeInTheDocument();
+    expect(within(top).queryByRole('link', { name: 'Q-2026-0042' })).not.toBeInTheDocument();
   });
 });

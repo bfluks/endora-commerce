@@ -108,7 +108,7 @@ specifier rather than a slightly stale one. A stale `dist` also means the type-c
 test run are reading different files — `tsc` stays on source through `tsconfig.base.json`'s
 `paths`. Edit a package, build that package, restart the loop.
 
-Node ≥ 22.18 and pnpm 9.15.0 are required; the versions are declared in the root `package.json`,
+Node ≥ 22.22.2 and pnpm 9.15.0 are required; the versions are declared in the root `package.json`,
 and any pnpm ≥ 9.7 switches to the pinned one by itself. Never commit a `packageManager`,
 `pnpm-workspace.yaml` or `pnpm-lock.yaml` change that a different pnpm made — the README says how
 to undo one.
@@ -234,6 +234,10 @@ narrowness above exists so that a rule about *comments* is not used to reject a 
   unsigned commit.
 - Branch from `origin/master` — never from a local `master`, which goes stale — and deliver
   through a pull request. Nothing is committed to `master` directly.
+- **Fork, unless you have write access.** An external contributor forks the repository and
+  opens the pull request from the fork; leave *Allow edits by maintainers* on, so a maintainer
+  can push a fix-up to your branch. Maintainers and contributors with write access push the
+  branch to this repository instead, which lets several people work on it.
 
 ## Sign your commits
 

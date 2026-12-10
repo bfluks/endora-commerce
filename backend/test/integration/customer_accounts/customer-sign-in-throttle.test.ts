@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import {
   CUSTOMER_KNOWN_DEVICE_COOKIE_NAME,
   CUSTOMER_KNOWN_DEVICE_MAX_AGE_SECONDS,
-  type CustomerAccountMemberWritePort,
+  type CustomerAccountCommandPort,
 } from '@endora-commerce/contracts';
 import { AuditLogEntry } from '@endora-commerce/platform/kernel';
 import {
@@ -12,6 +12,7 @@ import {
 } from '../../helpers/test-server.js';
 import { PasswordResetToken } from '../../helpers/package-entities.js';
 import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { predefinedRoleIdOf } from '../../helpers/seed-organization-roles.js';
 
 /**
  * Repeated wrong customer passwords and repeated password-reset requests are
@@ -67,16 +68,16 @@ describe('customer authentication throttle', () => {
     const email = `throttle-buyer-${sequence}-${process.pid}@example.test`;
     const members = (
       h.container.cradle as unknown as {
-        customerAccountMemberWritePort: CustomerAccountMemberWritePort;
+        customerAccountCommandPort: CustomerAccountCommandPort;
       }
-    ).customerAccountMemberWritePort;
+    ).customerAccountCommandPort;
     const created = await members.create({
       organizationId: TEST_ORGANIZATION_ID,
       email,
       password: PASSWORD,
       firstName: 'Throttle',
       lastName: `Buyer ${sequence}`,
-      role: 'regular_user',
+      organizationRoleId: await predefinedRoleIdOf(h.em(), TEST_ORGANIZATION_ID, 'member'),
     });
     await h.em().flush();
     return { id: created.id, email };

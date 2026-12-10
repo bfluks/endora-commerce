@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { formatOpportunityReferenceToken } from '@endora-commerce/contracts';
-import { Migration20261007T180600CrmOpportunityReferenceAdminUser } from '@endora-commerce/mod-crm/migrations';
+import {
+  Migration20261007T180600CrmOpportunityReferenceAdminUser,
+  Migration20261027T020030CrmOpportunityReferenceDocuments,
+  Migration20261208T130308CrmQuoteLedMode,
+} from '@endora-commerce/mod-crm/migrations';
+import {
+  LAST_ERROR_EXPIRED_WHERE,
+  RECONCILE_NEVER_WHERE,
+  RECONCILE_STALE_WHERE,
+} from '../../../../packages/modules/crm/src/backend/services/quote-led-sweep-probe.js';
 import {
   setupBackendServer,
   teardownBackendServer,
@@ -20,10 +29,16 @@ import {
   CrmOpportunityStatusHistory,
   CrmOpportunityStatusTransition,
   CrmOpportunityTag,
+  CrmOpportunityValueChange,
   CrmOrderStatusMapping,
   CrmStatusPropagation,
   CrmTag,
   CrmValueCountingStatus,
+  CrmOpportunityListSavedView,
+  CrmQuoteOpportunity,
+  CrmQuoteTriggerMapping,
+  CrmQuoteTriggerOutcome,
+  CrmSeedMark,
 } from '../../helpers/package-entities.js';
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 import { createCrmOpportunity } from '../../helpers/seed-crm.js';
@@ -47,13 +62,19 @@ const TABLES = [
   'crm_opportunity_comments',
   'crm_opportunity_events',
   'crm_opportunity_links',
+  'crm_opportunity_list_saved_views',
   'crm_opportunity_message_reads',
   'crm_opportunity_references',
   'crm_opportunity_status_history',
   'crm_opportunity_status_transitions',
   'crm_opportunity_statuses',
   'crm_opportunity_tags',
+  'crm_opportunity_value_changes',
   'crm_order_status_mappings',
+  'crm_quote_opportunities',
+  'crm_quote_trigger_mappings',
+  'crm_quote_trigger_outcomes',
+  'crm_seed_marks',
   'crm_status_propagations',
   'crm_tags',
   'crm_value_counting_statuses',
@@ -83,7 +104,7 @@ describe('crm init migration', () => {
     return found.map((row) => row.indexdef.replace(/\s+/g, ' '));
   }
 
-  it('creates the sixteen tables of the data model and no seventeenth', async () => {
+  it('creates the twenty-two tables of the data model and no twenty-third', async () => {
     const found = await rows<{ table_name: string }>(
       `select table_name from information_schema.tables
         where table_schema = current_schema() and table_name like 'crm\\_%' order by table_name`,
@@ -98,13 +119,16 @@ describe('crm init migration', () => {
           and column_name = 'custom_field_values'`,
     );
     expect(found).toEqual([{ data_type: 'jsonb', is_nullable: 'NO', column_default: `'{}'::jsonb` }]);
-    // The bag is the host row's own column: no other CRM table gained one.
-    const elsewhere = await rows<{ table_name: string }>(
-      `select table_name from information_schema.columns
+    // The bag is each host row's own column: besides the opportunity, only a note
+    // (`opportunity_note`, issue #2005) gained one — on its own table, with the same shape.
+    const elsewhere = await rows<{ table_name: string; data_type: string; is_nullable: string; column_default: string | null }>(
+      `select table_name, data_type, is_nullable, column_default from information_schema.columns
         where table_schema = current_schema() and table_name like 'crm\\_%'
           and column_name = 'custom_field_values' and table_name <> 'crm_opportunities'`,
     );
-    expect(elsewhere).toEqual([]);
+    expect(elsewhere).toEqual([
+      { table_name: 'crm_opportunity_comments', data_type: 'jsonb', is_nullable: 'NO', column_default: `'{}'::jsonb` },
+    ]);
   });
 
   it('creates the opportunity number sequence', async () => {
@@ -173,6 +197,7 @@ describe('crm init migration', () => {
     // `r` is RESTRICT in `pg_constraint.confdeltype`.
     expect(found).toEqual([
       { referenced: 'organizations', column_name: 'organization_id', on_delete: 'r' },
+      { referenced: 'organizations', column_name: 'payer_organization_id', on_delete: 'r' },
       { referenced: 'sales_channels', column_name: 'sales_channel_id', on_delete: 'r' },
     ]);
   });
@@ -195,9 +220,38 @@ describe('crm init migration', () => {
         'crm_opportunity_references',
         'crm_opportunity_status_history',
         'crm_opportunity_tags',
+        'crm_opportunity_value_changes',
+        // `specs/203-quote-led-crm/` — the pairing outlives its Opportunity (`set null`); the outcomes do not.
+        'crm_quote_opportunities',
+        'crm_quote_trigger_outcomes',
         'crm_status_propagations',
-      ].map((child) => ({ child, on_delete: 'c' })),
+      ].map((child) => ({ child, on_delete: child === 'crm_quote_opportunities' ? 'n' : 'c' })),
     );
+  });
+
+  describe('crm_opportunity_value_changes (issue #470)', () => {
+    it('holds the values an audit entry names — both sides nullable jsonb, keyed by its Opportunity', async () => {
+      const columns = await rows<{ column_name: string; data_type: string; is_nullable: string }>(
+        `select column_name, data_type, is_nullable from information_schema.columns
+          where table_schema = current_schema() and table_name = 'crm_opportunity_value_changes'
+          order by ordinal_position`,
+      );
+      expect(columns).toEqual([
+        { column_name: 'id', data_type: 'uuid', is_nullable: 'NO' },
+        { column_name: 'opportunity_id', data_type: 'uuid', is_nullable: 'NO' },
+        { column_name: 'before', data_type: 'jsonb', is_nullable: 'YES' },
+        { column_name: 'after', data_type: 'jsonb', is_nullable: 'YES' },
+        { column_name: 'at', data_type: 'timestamp with time zone', is_nullable: 'NO' },
+      ]);
+      const definitions = await indexDefinitions('crm_opportunity_value_changes');
+      expect(definitions.some((definition) => /\(opportunity_id\)$/.test(definition))).toBe(true);
+      // No tenant column of its own and no other module's table: the one foreign key is to the Opportunity.
+      const keys = await rows<{ referenced: string }>(
+        `select c.confrelid::regclass::text as referenced from pg_constraint c
+          where c.contype = 'f' and c.conrelid = 'crm_opportunity_value_changes'::regclass`,
+      );
+      expect(keys).toEqual([{ referenced: 'crm_opportunities' }]);
+    });
   });
 
   describe('the unread-message tables', () => {
@@ -357,10 +411,16 @@ describe('crm init migration', () => {
       CrmOpportunityStatusHistory,
       CrmOpportunityStatusTransition,
       CrmOpportunityTag,
+      CrmOpportunityValueChange,
       CrmOrderStatusMapping,
       CrmStatusPropagation,
       CrmTag,
       CrmValueCountingStatus,
+      CrmOpportunityListSavedView,
+      CrmQuoteOpportunity,
+      CrmQuoteTriggerMapping,
+      CrmQuoteTriggerOutcome,
+      CrmSeedMark,
     ];
     expect(classes).toHaveLength(TABLES.length);
     const em = h.em();
@@ -440,6 +500,12 @@ describe('crm init migration', () => {
  * runs. It is run here from the migration class's own statements, **inside a
  * transaction that is rolled back**, so the database every other file of the
  * run shares never holds the narrower constraint.
+ *
+ * The newer `20261027T020030_crm_opportunity_reference_documents` widens the
+ * same constraint and is applied on top of this one, so its `down` runs first
+ * here, in the same transaction, as a rollback of the whole tree would: a
+ * `quote_request` or `task` reference another file left in this worker's
+ * database would otherwise make this `down` fail on rows it does not own.
  */
 describe('crm migration — a person as a reference target, up and down', () => {
   let h: BackendServerHandle;
@@ -465,6 +531,12 @@ describe('crm migration — a person as a reference target, up and down', () => 
       em.getConnection().execute(sql, params, 'all', em.getTransactionContext()) as Promise<T[]>;
     const migrate = async (direction: 'up' | 'down'): Promise<void> => {
       const migration = new Migration20261007T180600CrmOpportunityReferenceAdminUser(em.getDriver(), em.config);
+      await migration[direction]();
+      for (const query of migration.getQueries()) await run(query as string);
+    };
+    /** The newer migration on the same constraint — undone before this one, redone after it. */
+    const migrateNewer = async (direction: 'up' | 'down'): Promise<void> => {
+      const migration = new Migration20261027T020030CrmOpportunityReferenceDocuments(em.getDriver(), em.config);
       await migration[direction]();
       for (const query of migration.getQueries()) await run(query as string);
     };
@@ -505,6 +577,7 @@ describe('crm migration — a person as a reference target, up and down', () => 
       expect(await constraint()).toContain(`'admin_user'`);
       expect(await acceptsAMention()).toBe(true);
 
+      await migrateNewer('down');
       await migrate('down');
       expect(await targets()).toEqual(['product']);
       expect(await constraint()).not.toContain('admin_user');
@@ -514,6 +587,9 @@ describe('crm migration — a person as a reference target, up and down', () => 
 
       await migrate('up');
       expect(await constraint()).toContain(`'admin_user'`);
+      expect(await acceptsAMention()).toBe(true);
+      await migrateNewer('up');
+      expect(await constraint()).toContain(`'quote_request'`);
       expect(await acceptsAMention()).toBe(true);
       // The text kept its token all along: the row is derived and comes back with the next save.
       expect(
@@ -531,5 +607,342 @@ describe('crm migration — a person as a reference target, up and down', () => 
         created.id,
       ])) as Array<{ target_type: string }>;
     expect(after.map((row) => row.target_type)).toEqual(['admin_user', 'product']);
+  });
+});
+
+/**
+ * `20261027T020030_crm_opportunity_reference_documents` — a Quote Request and
+ * a Task as reference targets (`specs/163-projects-and-tasks/` FR-044,
+ * research R-14), both ways, in a transaction that is rolled back as the case
+ * above is.
+ */
+describe('crm migration — a Quote Request and a Task as reference targets, up and down', () => {
+  let h: BackendServerHandle;
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+  });
+
+  afterAll(async () => {
+    await teardownBackendServer(h);
+  });
+
+  it('down removes the two new types and refuses them; the earlier three stay; up takes them again', async () => {
+    const quoteRequest = randomUUID();
+    const task = randomUUID();
+    const person = randomUUID();
+    // Saved with no text: its rows are written inside the transaction below.
+    const { id: opportunityId } = await createCrmOpportunity(h, { assignedAdminUserId: null });
+
+    const em = h.em().fork();
+    await em.begin();
+    const run = <T>(sql: string, params: unknown[] = []): Promise<T[]> =>
+      em.getConnection().execute(sql, params, 'all', em.getTransactionContext()) as Promise<T[]>;
+    const migrate = async (direction: 'up' | 'down'): Promise<void> => {
+      const migration = new Migration20261027T020030CrmOpportunityReferenceDocuments(em.getDriver(), em.config);
+      await migration[direction]();
+      for (const query of migration.getQueries()) await run(query as string);
+    };
+    const targets = async (): Promise<string[]> =>
+      (
+        await run<{ target_type: string }>(
+          `select "target_type" from "crm_opportunity_references" where "opportunity_id" = ? order by "target_type"`,
+          [opportunityId],
+        )
+      ).map((row) => row.target_type);
+    const constraint = async (): Promise<string> =>
+      (
+        await run<{ definition: string }>(
+          `select pg_get_constraintdef(oid) as definition from pg_constraint
+            where conname = 'crm_opportunity_references_target_type_check'`,
+        )
+      )[0]?.definition ?? '';
+    /** Whether a row of `type` is accepted — under a savepoint, so a refusal does not end the transaction. */
+    const accepts = async (type: string): Promise<boolean> => {
+      await run('savepoint "type_probe"');
+      try {
+        await run(
+          `insert into "crm_opportunity_references" ("id", "opportunity_id", "source_kind", "target_type", "target_id")
+           values (?, ?, 'description', ?, ?)`,
+          [randomUUID(), opportunityId, type, randomUUID()],
+        );
+        return true;
+      } catch {
+        return false;
+      } finally {
+        await run('rollback to savepoint "type_probe"');
+      }
+    };
+
+    try {
+      // Written inside the transaction, so nothing of it is left for a later file.
+      for (const [type, id] of [
+        ['quote_request', quoteRequest],
+        ['task', task],
+        ['admin_user', person],
+        ['product', SEED_PRODUCT_101_ID],
+      ] as const) {
+        await run(
+          `insert into "crm_opportunity_references" ("id", "opportunity_id", "source_kind", "target_type", "target_id")
+           values (?, ?, 'description', ?, ?)`,
+          [randomUUID(), opportunityId, type, id],
+        );
+      }
+      const before = await targets();
+      expect(before).toEqual(expect.arrayContaining(['admin_user', 'product', 'quote_request', 'task']));
+      for (const type of ['product', 'order', 'admin_user', 'quote_request', 'task']) {
+        expect(await constraint()).toContain(`'${type}'`);
+        expect(await accepts(type)).toBe(true);
+      }
+
+      await migrate('down');
+      expect(await targets()).not.toContain('quote_request');
+      expect(await targets()).not.toContain('task');
+      expect(await targets()).toEqual(
+        before.filter((type) => type !== 'quote_request' && type !== 'task'),
+      );
+      expect(await constraint()).not.toContain('quote_request');
+      expect(await constraint()).not.toMatch(/'task'/);
+      for (const type of ['product', 'order', 'admin_user']) expect(await accepts(type)).toBe(true);
+      expect(await accepts('quote_request')).toBe(false);
+      expect(await accepts('task')).toBe(false);
+
+      await migrate('up');
+      expect(await accepts('quote_request')).toBe(true);
+      expect(await accepts('task')).toBe(true);
+    } finally {
+      await em.rollback();
+    }
+  });
+});
+
+/**
+ * `20261208T130308_crm_quote_led_mode` and `…_validate` (`specs/203-quote-led-crm/`
+ * data-model.md §4, T015), in a transaction that is rolled back as the cases above are. The
+ * migrator runs every pending migration in one transaction, so the two run in one here too.
+ */
+describe('crm migration — quote-led mode, up and down', () => {
+  let h: BackendServerHandle;
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+  });
+
+  afterAll(async () => {
+    await teardownBackendServer(h);
+  });
+
+  const CHECKS = [
+    'crm_opportunities_closed_kind_check',
+    'crm_opportunity_statuses_kind_check',
+    'crm_opportunity_status_history_cause_check',
+    'crm_opportunity_status_history_trigger_check',
+  ] as const;
+
+  async function inTransaction(body: (tx: {
+    run: <T>(sql: string, params?: unknown[]) => Promise<T[]>;
+    migrate: (direction: 'up' | 'down') => Promise<void>;
+    refused: (sql: string, params?: unknown[]) => Promise<string | null>;
+    validated: () => Promise<Record<string, boolean>>;
+  }) => Promise<void>): Promise<void> {
+    const em = h.em().fork();
+    await em.begin();
+    const run = <T>(sql: string, params: unknown[] = []): Promise<T[]> =>
+      em.getConnection().execute(sql, params, 'all', em.getTransactionContext()) as Promise<T[]>;
+    const migrate = async (direction: 'up' | 'down'): Promise<void> => {
+      const migration = new Migration20261208T130308CrmQuoteLedMode(em.getDriver(), em.config);
+      migration.setTransactionContext(em.getTransactionContext());
+      await migration[direction]();
+      for (const query of migration.getQueries()) await run(query as string);
+    };
+    /** The refusal's message, or null when the row was accepted — under a savepoint either way. */
+    const refused = async (sql: string, params: unknown[] = []): Promise<string | null> => {
+      await run('savepoint "quote_led_probe"');
+      try {
+        await run(sql, params);
+        return null;
+      } catch (error) {
+        return (error as Error).message;
+      } finally {
+        await run('rollback to savepoint "quote_led_probe"');
+      }
+    };
+    const validated = async (): Promise<Record<string, boolean>> =>
+      Object.fromEntries(
+        (
+          await run<{ conname: string; convalidated: boolean }>(
+            `select conname, convalidated from pg_constraint where conname in (${CHECKS.map(() => '?').join(', ')})`,
+            [...CHECKS],
+          )
+        ).map((row) => [row.conname, row.convalidated]),
+      );
+    try {
+      await body({ run, migrate, refused, validated });
+    } finally {
+      await em.rollback();
+    }
+  }
+
+  it('as migrated: the four widened checks are validated', async () => {
+    await inTransaction(async ({ validated }) => {
+      expect(await validated()).toEqual(Object.fromEntries(CHECKS.map((name) => [name, true])));
+    });
+  });
+
+  it('as migrated: each row source the sweep asks every tick is an index condition on its partial index', async () => {
+    await inTransaction(async ({ run }) => {
+      const [purge] = await run<{ indexdef: string }>(
+        `select indexdef from pg_indexes where indexname = 'crm_quote_opportunities_last_error_updated_at_index'`,
+      );
+      expect(purge?.indexdef).toMatch(/\(updated_at\) WHERE .*'skipped'.*'abandoned'.*last_error IS NOT NULL/);
+      // The empty table would be read whole otherwise; what is asserted is that the predicate
+      // implies the index's and lands as its condition, not a filter over every row.
+      await run('set local enable_seqscan = off');
+      for (const [where, index] of [
+        [LAST_ERROR_EXPIRED_WHERE, 'crm_quote_opportunities_last_error_updated_at_index'],
+        [RECONCILE_NEVER_WHERE, 'crm_quote_opportunities_reconciled_at_index'],
+        [RECONCILE_STALE_WHERE, 'crm_quote_opportunities_reconciled_at_index'],
+      ] as const) {
+        const plan = (await run<{ 'QUERY PLAN': string }>(`explain select 1 from "crm_quote_opportunities" where ${where}`))
+          .map((row) => row['QUERY PLAN'])
+          .join('\n');
+        expect(plan, where).toContain(index);
+        expect(plan, where).toMatch(/Index Cond: .*(updated_at|reconciled_at)/);
+      }
+    });
+  });
+
+  it('keeps the rows down and up; the one migration leaves the four checks validated, none `not valid`', async () => {
+    const created = await createCrmOpportunity(h, { assignedAdminUserId: null });
+    await inTransaction(async ({ run, migrate, validated }) => {
+      const count = async (): Promise<number> =>
+        Number((await run<{ n: number }>(`select count(*)::int as n from "crm_opportunities"`))[0]?.n);
+      const before = await count();
+      await migrate('down');
+      expect(await count()).toBe(before);
+      const left = await run<{ table_name: string }>(
+        `select table_name from information_schema.tables where table_schema = current_schema()
+          and table_name in ('crm_quote_opportunities', 'crm_quote_trigger_mappings', 'crm_quote_trigger_outcomes', 'crm_seed_marks')`,
+      );
+      expect(left).toEqual([]);
+
+      await migrate('up');
+      expect(await validated()).toEqual(Object.fromEntries(CHECKS.map((name) => [name, true])));
+
+      expect(await count()).toBe(before);
+      expect(
+        await run(`select "payer_organization_id" from "crm_opportunities" where "id" = ?`, [created.id]),
+      ).toEqual([{ payer_organization_id: null }]);
+    });
+  });
+
+  it('down refuses, naming the counts and changing nothing, while a closed stage or a pairing exists', async () => {
+    const created = await createCrmOpportunity(h, { assignedAdminUserId: null });
+    await inTransaction(async ({ run, migrate }) => {
+      const organizationId = (
+        await run<{ organization_id: string }>(`select "organization_id" from "crm_opportunities" where "id" = ?`, [created.id])
+      )[0]!.organization_id;
+      await run(
+        `insert into "crm_opportunity_statuses" ("id", "code", "name", "default_name", "kind", "is_initial", "created_at", "updated_at")
+         values (gen_random_uuid(), 'quote_led_closed', '{}', 'Closed', 'closed', false, now(), now())`,
+      );
+      await run(
+        `insert into "crm_quote_opportunities" ("id", "quote_request_id", "quote_business_id", "organization_id", "state", "skip_reason", "created_at", "updated_at")
+         values (gen_random_uuid(), gen_random_uuid(), 'Q-1', ?, 'skipped', 'mode_off', now(), now())`,
+        [organizationId],
+      );
+      await expect(migrate('down')).rejects.toThrow(/closedStages: 1.*pairings: 1/);
+      // Nothing was changed: the table and the column are still there.
+      expect(await run(`select count(*)::int as n from "crm_quote_opportunities"`)).toEqual([{ n: 1 }]);
+      expect(
+        await run(`select "payer_organization_id" from "crm_opportunities" where "id" = ?`, [created.id]),
+      ).toEqual([{ payer_organization_id: null }]);
+    });
+  });
+
+  it('every new check refuses a bad row', async () => {
+    const created = await createCrmOpportunity(h, { assignedAdminUserId: null });
+    await inTransaction(async ({ run, refused }) => {
+      const organizationId = (
+        await run<{ organization_id: string }>(`select "organization_id" from "crm_opportunities" where "id" = ?`, [created.id])
+      )[0]!.organization_id;
+      const pairing = (state: string, skipReason: string | null, nextAttempt: string | null, opportunityId: string | null = null) =>
+        refused(
+          `insert into "crm_quote_opportunities" ("id", "quote_request_id", "quote_business_id", "organization_id", "opportunity_id",
+             "state", "skip_reason", "next_attempt_at", "created_at", "updated_at")
+           values (gen_random_uuid(), gen_random_uuid(), 'Q-2', ?, ?, ?, ?, ?::timestamptz, now(), now())`,
+          [organizationId, opportunityId, state, skipReason, nextAttempt],
+        );
+      expect(await pairing('bogus', null, null)).toMatch(/crm_quote_opportunities_state_check/);
+      expect(await pairing('pending', null, null)).toMatch(/crm_quote_opportunities_next_attempt_check/);
+      expect(await pairing('failed', null, null)).toMatch(/crm_quote_opportunities_next_attempt_check/);
+      expect(await pairing('skipped', null, null)).toMatch(/crm_quote_opportunities_skip_reason_state_check/);
+      expect(await pairing('pending', 'mode_off', new Date().toISOString())).toMatch(
+        /crm_quote_opportunities_skip_reason_state_check/,
+      );
+      expect(await pairing('skipped', 'bogus', null)).toMatch(/crm_quote_opportunities_skip_reason_check/);
+      expect(await pairing('created', null, null)).toMatch(/crm_quote_opportunities_created_check/);
+      expect(await pairing('created', null, null, created.id)).toBeNull();
+      expect(await pairing('pending', null, new Date().toISOString())).toBeNull();
+
+      const outcome = (value: string, detail: string | null) =>
+        refused(
+          `insert into "crm_quote_trigger_outcomes" ("id", "opportunity_id", "quote_request_id", "trigger_code", "outcome", "detail", "occurred_at")
+           values (gen_random_uuid(), ?, gen_random_uuid(), 'shared', ?, ?, now())`,
+          [created.id, value, detail],
+        );
+      expect(await outcome('bogus', null)).toMatch(/crm_quote_trigger_outcomes_outcome_check/);
+      expect(await outcome('skipped', null)).toMatch(/crm_quote_trigger_outcomes_detail_check/);
+      expect(await outcome('applied', 'mode_off')).toMatch(/crm_quote_trigger_outcomes_detail_check/);
+      expect(await outcome('applied', null)).toBeNull();
+
+      expect(
+        await refused(
+          `insert into "crm_quote_trigger_mappings" ("id", "trigger_code", "opportunity_status_code", "created_at", "updated_at")
+           values (gen_random_uuid(), 'Bad-Code', 'new', now(), now())`,
+        ),
+      ).toMatch(/crm_quote_trigger_mappings_trigger_code_check/);
+      expect(
+        await refused(
+          `insert into "crm_quote_trigger_mappings" ("id", "trigger_code", "opportunity_status_code", "created_at", "updated_at")
+           values (gen_random_uuid(), 'shared', 'no_such_stage', now(), now())`,
+        ),
+      ).toMatch(/crm_quote_trigger_mappings_status_fk/);
+
+      // The history row names its trigger exactly when a trigger caused it.
+      expect(
+        await refused(`update "crm_opportunity_status_history" set "cause" = 'quote_trigger' where "opportunity_id" = ?`, [created.id]),
+      ).toMatch(/crm_opportunity_status_history_trigger_check/);
+      expect(
+        await refused(`update "crm_opportunity_status_history" set "cause_trigger" = 'shared' where "opportunity_id" = ?`, [created.id]),
+      ).toMatch(/crm_opportunity_status_history_trigger_check/);
+      expect(
+        await refused(
+          `update "crm_opportunity_status_history" set "cause" = 'quote_trigger', "cause_trigger" = 'shared' where "opportunity_id" = ?`,
+          [created.id],
+        ),
+      ).toBeNull();
+      // The widened sets take the new values and still refuse an unknown one.
+      expect(await refused(`update "crm_opportunities" set "closed_kind" = 'closed', "closed_at" = now() where "id" = ?`, [created.id])).toBeNull();
+      expect(await refused(`update "crm_opportunities" set "closed_kind" = 'bogus' where "id" = ?`, [created.id])).toMatch(
+        /crm_opportunities_closed_kind_check/,
+      );
+      expect(await refused(`update "crm_opportunity_statuses" set "kind" = 'bogus' where "code" = 'won'`)).toMatch(
+        /crm_opportunity_statuses_kind_check/,
+      );
+      expect(
+        await refused(`update "crm_opportunity_status_history" set "cause" = 'bogus' where "opportunity_id" = ?`, [created.id]),
+      ).toMatch(/crm_opportunity_status_history_cause_check/);
+    });
+  });
+
+  it('adds the checks under a short lock timeout, so a busy table fails fast instead of queueing', async () => {
+    const migration = new Migration20261208T130308CrmQuoteLedMode(h.em().getDriver(), h.em().config);
+    await migration.up();
+    const queries = migration.getQueries().map(String);
+    const first = queries.findIndex((query) => /add constraint "crm_opportunities_closed_kind_check"/.test(query));
+    expect(queries[0]).toMatch(/set local lock_timeout = '3s'/);
+    expect(first).toBeGreaterThan(0);
+    expect(queries.join('\n')).not.toMatch(/not valid/);
   });
 });

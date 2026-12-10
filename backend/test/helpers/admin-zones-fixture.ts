@@ -14,9 +14,12 @@
  * Shared by `test/unit/scripts/check-admin-zones.test.ts` and the inventory,
  * because two similar drivers are two answers waiting to disagree.
  */
+import { RECORD_TAB_HOSTS } from '@endora-commerce/contracts';
+
 import {
   checkAdminZones,
   ownedModuleIdSites,
+  surfaceConditionSites,
   translationScopeSites,
   zoneContributionSites,
   zoneRenderSites,
@@ -25,6 +28,8 @@ import {
   type AdminZoneFindingKind,
   type AdminZonesResult,
   type ModuleIdSite,
+  type RecordTabHosts,
+  type SurfaceConditionSite,
 } from '../../scripts/check-admin-zones.js';
 import type { ForeignModuleIdLedger } from '../../scripts/ledgers/foreign-module-ids.js';
 
@@ -59,6 +64,18 @@ export interface AdminZoneFixture {
   /** Module ids the generated manifest index registers. */
   readonly registered: readonly string[];
   readonly ledger?: ForeignModuleIdLedger;
+  /**
+   * The record-tab host declarations the run judges contributions against.
+   * Defaults to the built contracts' `RECORD_TAB_HOSTS`, which is what `main()`
+   * reads, so a proof over a real zone is judged against its real reserved ids.
+   */
+  readonly recordTabHosts?: RecordTabHosts;
+  /**
+   * `specs/203-quote-led-crm/` R-11 — the setting codes the manifests declare as surface flags,
+   * and the conditions a manifest's palette actions carry. None by default.
+   */
+  readonly surfaceFlags?: readonly string[];
+  readonly manifestConditions?: readonly SurfaceConditionSite[];
 }
 
 /** A minimal but real declaration source — a `z.enum` and the props interface. */
@@ -86,6 +103,7 @@ export function runAdminZones(fixture: AdminZoneFixture): AdminZonesResult {
   const renders = [];
   const contributions = [];
   const moduleIds: ModuleIdSite[] = [];
+  const surfaceConditions: SurfaceConditionSite[] = [...(fixture.manifestConditions ?? [])];
 
   for (const file of fixture.files) {
     const roles = file.roles ?? ['host'];
@@ -99,6 +117,7 @@ export function runAdminZones(fixture: AdminZoneFixture): AdminZonesResult {
       renders.push(...zoneRenderSites(file.source, file.path));
       contributions.push(...zoneContributionSites(file.source, file.path, file.owner ?? null));
     }
+    if (!roles.includes('kit')) surfaceConditions.push(...surfaceConditionSites(file.source, file.path));
     if (roles.includes('kit')) {
       for (const site of translationScopeSites(file.source, file.path)) {
         if (site.named !== null && !registered.has(site.named)) continue;
@@ -146,7 +165,16 @@ export function runAdminZones(fixture: AdminZoneFixture): AdminZonesResult {
   }
 
   return checkAdminZones(
-    { zoneNames, propsMapKeys, renders, contributions, moduleIds },
+    {
+      zoneNames,
+      propsMapKeys,
+      renders,
+      contributions,
+      moduleIds,
+      recordTabHosts: fixture.recordTabHosts ?? RECORD_TAB_HOSTS,
+      surfaceConditions,
+      declaredSurfaceFlags: new Set(fixture.surfaceFlags ?? []),
+    },
     fixture.ledger ?? {},
   );
 }

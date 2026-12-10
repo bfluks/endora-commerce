@@ -16,7 +16,7 @@ Strona wygenerowana z manifestu modułu, bez żadnych ręcznych zmian. Co moduł
 | | |
 | --- | --- |
 | Identyfikator modułu | `quote_requests` |
-| Nazwa | Quote Requests |
+| Nazwa | Quote requests |
 | Wersja | `1.0.0` |
 | Pakiet | `@endora-commerce/mod-quote-requests` |
 | Licencja | `MIT` |
@@ -30,6 +30,7 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 | Moduł | Wiążąca | Co to oznacza |
 | --- | --- | --- |
 | `_i18n` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
+| `addresses` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `admin_roles` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `admin_users` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `auth` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
@@ -44,9 +45,13 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 | `transactional_emails` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `carts` | tylko bramkowanie | rozwiązuje `cartWritePort`; pominięty w `dependencies`, bo kolejność instalacji nie może nieść tej krawędzi |
 | `orders` | tylko bramkowanie | rozwiązuje `orderReadPort`; pominięty w `dependencies`, bo kolejność instalacji nie może nieść tej krawędzi |
+| `admin_notifications` | nie | degrades-without `adminNotificationRecordPort` — operatorzy nie dostają wpisów w dzwonku o zapytaniach ofertowych; każdy rekord dostarczenia zamyka się jako pominięty (moduł wyłączony). |
 | `admin_search` | nie | contributes-to `adminSearchProviderRegistry` |
+| `customer_notifications` | nie | degrades-without `customerNotificationRecordPort` — kupujący nie dostają wpisów o swoich zapytaniach ofertowych w centrum powiadomień sklepu; każdy rekord dostarczenia zamyka się jako pominięty (moduł wyłączony). |
 | `document_templates` | nie | refuses-without `documentRenderPort` — zapytań ofertowych nie można eksportować do PDF ani wybrać dla nich szablonu PDF |
 | `document_templates` | nie | contributes-to `documentTypeRegistry` |
+| `pwa` | nie | degrades-without `customerPushPort` — kupujący nie dostają powiadomień push o swoich zapytaniach ofertowych na swoje urządzenia; każdy rekord dostarczenia zamyka się jako pominięty (moduł wyłączony). |
+| `related_payers` | nie | degrades-without `relatedPayerLinkReadPort` — zapytanie ofertowe nie ma powiązanego płatnika: kandydatami na płatnika są korzeń drzewa oddziału i sam oddział. |
 | `webhooks` | nie | contributes-to `webhookEventRegistry` |
 
 ## Uprawnienia
@@ -68,6 +73,7 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 | --- | --- | --- |
 | `quote_requests.business_id.prefix` | Business Quote Request ID prefix | `string` |
 | `quote_requests.business_id.suffix` | Business Quote Request ID suffix | `string` |
+| `quote_requests.default_validity_days` | Default validity of operator quotes (days) | `number` |
 | `quote_requests.enabled` | Quote requests enabled | `boolean` |
 | `quote_requests.expiry_days` | Auto-expire pending after (days) | `number` |
 | `quote_requests.show_add_to_quote_on_card` | Show "Add to quote" on product card | `boolean` |
@@ -79,4 +85,9 @@ Pakiety tłumaczeń w katalogu `i18n` modułu, po jednym pliku na każdy obsług
 
 ## Polecenia operatora
 
-_Brak._
+Uruchamiaj je w katalogu głównym instancji. W klonie repozytorium Endora Commerce te same
+polecenia mają postać `pnpm --filter backend run cli -- quote_requests <command>`.
+
+| Polecenie | Działanie |
+| --- | --- |
+| `pnpm run cli quote_requests parties-fill` | Wypisuje oferty z pustym płatnikiem i płatnika, którego dostałaby każda z nich; z opcją --apply wypełnia je (raz, bez powiadomień). |

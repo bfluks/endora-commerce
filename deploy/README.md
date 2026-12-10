@@ -41,7 +41,18 @@ The Docker stack binds the three apps to `127.0.0.1` only, so they are reachable
 
 Apps run built output: `node dist/index.js` (backend, feature 080 D-165) / Next standalone
 (storefront) / nginx (admin).
+The storefront's standalone server runs under a supervising parent
+(`storefront/scripts/supervise.mjs`, issue #152) that kills a server which stops answering
+HTTP and exits non-zero, so `restart: unless-stopped` brings it back — Docker itself never
+restarts a container that is only `unhealthy`. Its `STOREFRONT_SUPERVISOR_*` variables are in
+`docs/docs/deployment/storefront-supervisor.md`; the defaults need none.
 The backend runs API **and** BullMQ workers in one process (`BACKEND_ROLE=all`).
+The backend's compiled API runs under the same supervisor (`backend/scripts/supervise.mjs`,
+issue #596), probing `/api/v1/_health` — any HTTP status counts as an answer — with `init: true`
+and `stop_grace_period: 30s` on the service so `SIGTERM` leaves the workers 25 s to drain. Its
+`BACKEND_SUPERVISOR_*` variables are in `docs/docs/deployment/backend-supervisor.md`. The
+`backend-migrate` / `backend-install` one-shots and a separate `node dist/worker.js` tier are not
+supervised.
 
 ---
 
@@ -153,9 +164,18 @@ host nginx** serves them straight off disk from a static document root.
 
 ### What CI does — and where its share ends
 
-On the default branch, `build:docs` builds the site and `verify:docs-build` judges the emitted
-tree; `publish:docs` then consumes **that artefact** — it never rebuilds — and does three
-things over SSH:
+**The live site is the latest release, not `master`.** `.github/workflows/publish-docs.yml`
+runs on the push of a release tag `vX.Y.Z` — the tag that also cuts the GitHub release — and on
+a manual dispatch started from such a tag. Between two releases the site lags `master`
+deliberately, so the version the navbar shows and the pages under it describe the same tree.
+The run refuses a tag whose commit `origin/master` does not contain, and its deploy job waits for
+the owner's approval in the `docs` environment, whose deployment rule admits tags matching `v*`
+only. The pull-request check `build-docs.yml` still builds every documentation change before it
+merges.
+
+`publish:docs:build` builds the site and `verify:docs-build` judges the emitted tree;
+`publish:docs` then consumes **that artefact** — it never rebuilds — and does three things over
+SSH:
 
 ```bash
 ssh "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DOCS_DEPLOY_PATH/releases'"
@@ -249,6 +269,13 @@ D-274 retired, and `publish:docs` is now the one job that reads them. `SSH_PRIVA
 variables cannot hold the newlines an SSH key and a `known_hosts` contain — and the key needs
 its **trailing newline** or `ssh-add` rejects it.
 
+**On GitHub, which publishes the site since the move**, the same five values are secrets of the
+`docs` environment, and the environment carries the rest of the gate: the owner as required
+reviewer, and a deployment rule of **Ref type: Tag, pattern `v*`** (Settings → Environments →
+docs → Deployment branches and tags). A branch rule such as `master` admits no run of
+`publish-docs.yml` any longer. The header of `.github/workflows/publish-docs.yml` is the
+checklist.
+
 **`DOCS_DEPLOY_PATH` is not `DEPLOY_PATH`.** `DEPLOY_PATH` is the application stack's directory
 (`/opt/b2b`: `compose.prod.yml` and `.env`). The publication rsyncs with `--delete` into
 `$DOCS_DEPLOY_PATH/releases/<sha>/`, and `publish-docs.sh` refuses to start when
@@ -275,8 +302,15 @@ same way, for the same reason.
 
 The five most recent releases are kept, and the live one is never pruned even when it falls
 outside that window — so a release you have rolled back onto stays there until you roll forward.
-The next publication from the default branch flips `current` onto the new build as usual; a
-rollback holds only until then.
+The next release's publication flips `current` onto the new build as usual; a rollback holds
+only until then.
+
+**A rollback is this swap, never a re-run of an older tag's workflow.** A dispatch from an older
+tag rebuilds that release and uploads it, and then `publish-docs.sh` declines to flip, because
+`.published` holds a later commit's timestamp — correctly, since that guard is what stops a slow
+run of an old release overwriting a newer one. A dispatch from the **latest** tag is the way to
+re-publish after a lost host or a failed transfer: same commit, same timestamp, and the guard
+lets it through.
 
 ---
 
@@ -334,8 +368,10 @@ docker compose --env-file .env -f compose.prod.yml run --rm backend \
 
 ### Notes & caveats
 
-- **RAM**: building happens in CI, but the running stack (2 Node processes +
-  Postgres + Redis + Meilisearch) wants **≥ 4 GB** (8 GB comfortable).
+- **RAM**: building happens in CI, so the VPS sizes for the running stack (2 Node
+  processes + Postgres + Redis + Meilisearch) only — the tiers and the measured footprint are in
+  the root `README.md`, *Hardware & system requirements* (4 GB minimum, 8 GB for the target
+  workload).
 - **Backups**: Postgres data lives in the `postgres-data` volume. Add a cron job
   running the `pg_dump` above off-box (e.g. to object storage) — a stray
   `docker compose down -v` wipes the volume.

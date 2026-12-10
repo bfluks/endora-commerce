@@ -8,10 +8,11 @@
  * deletes its entry in the same merge request. Delete this file when the last entry goes;
  * an empty shard is refused, because a done signal that says nothing is not one.
  *
- * Every entry here is **scheduled**, not retained: the file is `organizations`'s and the
- * only thing between it and its package is the batch that moves it. A retained entry — a
- * plain string — is the other claim, that the file is right to stay under
- * `backend/test`, and there is none in this shard.
+ * Every entry but two is **scheduled**: the file is `organizations`'s and the only thing
+ * between it and its package is the batch that moves it. A retained entry — a plain
+ * string — is the other claim, that the file is right to stay under `backend/test`; the
+ * two below are `specs/187-side-table-extensions/` T037's and `specs/193-admin-form-extensions/`
+ * T088's.
  */
 import type { TestOwnershipLedgerEntry } from '../../check-test-ownership.js';
 
@@ -47,4 +48,22 @@ export const entries: Readonly<Record<string, TestOwnershipLedgerEntry>> = {
   'backend/test/unit/organizations/error-code-sentences.test.ts': SCHEDULED,
   'backend/test/unit/organizations/org-registration-notifier-presence.test.ts': SCHEDULED,
   'backend/test/unit/organizations/organization-read-port-shape.test.ts': SCHEDULED,
+  // Retained: it boots no server, but `openAcmeLinksInstance` clones the run's migrated
+  // template and opens it with this host's generated entity index, migration registry and
+  // `ENTITY_OWNERS` — `setupMigratorTestDb`'s reason for being a host composer — and the
+  // side-table fixture it migrates is `backend/test/fixtures/`'. Neither exists in the package.
+  'backend/test/contract/organizations/organization-details-port-extensions.test.ts':
+    'Composes the host: `openAcmeLinksInstance` opens a clone of the migrated template with the ' +
+    'generated entity index, migration registry and ENTITY_OWNERS of this repository, and migrates ' +
+    'the `mod-acme-links` fixture onto it (`specs/187-side-table-extensions/` T037). The package ' +
+    'has neither the template nor the registries.',
+  // Retained: its subject is the composition — `organizations`' writer registration sealed into
+  // the platform's form registry beside a deployment override, consulted by the command-hook
+  // registry on the real bus — under an operator's and the anonymous storefront's tenant context.
+  'backend/test/unit/organizations/organization-field-rules-buyer-self-service.test.ts':
+    'Composes the host: it seals `FormRegistry` and `CommandHookRegistry` from ' +
+    '`@endora-commerce/platform/composition`, a host-internal subpath contract §3 refuses a package ' +
+    'test, and runs Commands under admin and anonymous contexts through `runWithTenantContext`, ' +
+    'which no module-facing barrel publishes (`specs/193-admin-form-extensions/` T088, D-300.10). ' +
+    'The package can name neither.',
 };

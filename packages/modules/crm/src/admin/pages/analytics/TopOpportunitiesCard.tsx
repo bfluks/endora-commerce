@@ -1,6 +1,6 @@
 import { useId, useMemo, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 import type { OpportunitySummary } from '@endora-commerce/contracts';
+import { FigureCard, useFigure } from '@endora-commerce/admin-kit/components';
 import { statusBadgeStyle } from '@endora-commerce/admin-kit/lib';
 import {
   Badge,
@@ -14,11 +14,11 @@ import {
   TableRow,
 } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
-import { crmAnalyticsApi, type AnalyticsFilters, type TopOpportunitiesBasis } from '../../analytics-api.js';
+import { crmAnalyticsApi, type AnalyticsAnswer, type AnalyticsFilters, type TopOpportunitiesBasis } from '../../analytics-api.js';
 import { AssigneeName } from '../../components/AssigneeName.js';
 import { moneyLabel } from '../../lib/labels.js';
-import { useFigure } from '../../lib/use-figure.js';
-import { FigureCard } from './FigureCard.js';
+import { OpportunityLink } from '../../components/OpportunityLink.js';
+import { useReportedTimeZone } from '../../lib/reporting-time-zone.js';
 
 /** How many Opportunities are listed per currency. */
 const PER_CURRENCY = 10;
@@ -42,14 +42,15 @@ export function TopOpportunitiesCard({ filters }: { filters: AnalyticsFilters | 
   const load = useMemo(
     () =>
       filters
-        ? (): Promise<OpportunitySummary[]> => crmAnalyticsApi.topOpportunities(filters, basis, PER_CURRENCY)
+        ? (): Promise<AnalyticsAnswer<OpportunitySummary[]>> => crmAnalyticsApi.topOpportunities(filters, basis, PER_CURRENCY)
         : null,
     [filters, basis],
   );
-  const figure = useFigure(load);
+  const figure = useFigure(useReportedTimeZone(load));
 
   return (
     <FigureCard
+      errorFallback={t('analytics.error.load')}
       title={t('analytics.top.title')}
       description={t('analytics.top.description', { count: PER_CURRENCY })}
       figure={figure}
@@ -91,12 +92,7 @@ export function TopOpportunitiesCard({ filters }: { filters: AnalyticsFilters | 
                     {rows.map((row) => (
                       <TableRow key={row.id}>
                         <TableCell>
-                          <Link
-                            to={`/crm/opportunities/${row.id}`}
-                            className="font-medium text-primary underline-offset-4 hover:underline"
-                          >
-                            {row.number}
-                          </Link>
+                          <OpportunityLink opportunity={row} label={row.number} />
                           <span className="block text-muted-foreground">{row.title}</span>
                         </TableCell>
                         <TableCell>{row.organization.name}</TableCell>

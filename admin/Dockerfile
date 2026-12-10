@@ -8,7 +8,7 @@
 # VITE_API_BASE_URL is inlined into the bundle at BUILD time (host only, no
 # /api/v1 suffix — the api-client appends the path).
 
-FROM node:22.18-slim AS base
+FROM node:22.22.2-slim AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
@@ -52,6 +52,13 @@ RUN pnpm --filter "admin^..." run build
 
 ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+# The deployment whose overlay admin layers the bundle holds
+# (`specs/190-overlay-full-modules/` FR-081): `vite.config.ts` selects
+# `src/deployments/<DEPLOYMENT>.generated.ts`, and unset is bare core's `none`.
+# The layers live under `backend/src/apps/`, so that directory is copied too.
+ARG DEPLOYMENT
+ENV DEPLOYMENT=$DEPLOYMENT
+COPY backend/src/apps/ backend/src/apps/
 RUN pnpm --filter admin run build
 
 # --- Runtime: static files behind nginx ---

@@ -3,23 +3,40 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import type { EventBus } from '@endora-commerce/platform/events';
 import type { AuditPort, PlatformLogger } from '@endora-commerce/platform/kernel';
 import type {
+  AdminNotificationRecordPort,
+  AdminTenantScopePort,
   AdminUserReadPort,
   BuyerLinePricePort,
   CartWritePort,
+  CatalogProductAvailabilityPort,
   CatalogProductReadPort,
   CustomerAccountReadPort,
+  CustomerNotificationRecordPort,
+  CustomerPushPort,
+  SupportedLanguage,
+  CustomFieldListFilterPort,
   CustomFieldValuePort,
   OrderReadPort,
   OrganizationDetailsPort,
+  OrganizationPermissionPort,
+  OrganizationRoleReadPort,
+  PermissionReadPort,
   SalesRepAssignmentPort,
+  TransactionalEmailSender,
 } from '@endora-commerce/contracts';
 import { RfqService, type RfqEventBus, type RfqServiceDeps } from './services/rfq-service.js';
 import { createQuoteRequestBusinessIdGenerator } from './services/quote-request-business-id-generator.js';
 import { RfqAdminService } from './services/rfq-admin-service.js';
+import { quoteRequestStatusName } from './services/quote-request-status-name.js';
 import { RfqEventService } from './services/rfq-event-service.js';
 import { RfqRevisionService } from './services/rfq-revision-service.js';
 import { RfqNotificationService } from './services/rfq-notification-service.js';
+import type { NotificationKick } from './services/notifications/kick.js';
+import { createRecipientResolver, orgWideViewerRoleIds } from './services/notifications/recipients.js';
+import { createAssigneeEligibility } from './services/assignee-eligibility.js';
 import { RfqExpiryWorker, type RfqExpiryRule } from './services/rfq-expiry-worker.js';
+import { RfqNotificationDeliveryService } from './services/notifications/delivery-service.js';
+import { createChannelAdapters } from './services/notifications/channel-adapters.js';
 import { QuoteRequestListViewService } from './services/quote-request-list-view-service.js';
 import { createOrderCompletionReactor } from './services/order-completion-reactor.js';
 import {
@@ -38,8 +55,12 @@ import { registerQuoteRequestsNegotiationRoutes } from './routes.negotiation.js'
 import type { NegotiationPolicyService } from './services/negotiation-policy-service.js';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { RequireAdminAnyFactory, RequireAdminFactory } from '@endora-commerce/platform/kernel';
-import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
+import type { SalesChannelMembershipPort, SalesChannelResolutionPort } from '@endora-commerce/platform/kernel';
 import { ModuleDisabledError } from '@endora-commerce/platform/kernel';
+import { withSystemScope } from '@endora-commerce/platform/tenancy';
+import type { AddressReadPort, LinkedPayer } from '@endora-commerce/contracts';
+import { PartyCandidatesService } from './services/party-candidates-service.js';
+import { PartiesFillService } from './services/parties-fill-service.js';
 
 /**
  * Conditions the storefront flag handler has already reported (D-43). Per
@@ -58,6 +79,11 @@ export interface QuoteRequestsModuleOptions {
   resolveAdminContext: AdminContextResolver;
   /** Reads `quote_requests.expiry_days` for every sales channel (issue #239). */
   resolveExpiryRule: () => Promise<RfqExpiryRule>;
+  /**
+   * `specs/192-quote-request-draft-share/` (R-12) — reads
+   * `quote_requests.default_validity_days`, one global value; `0` = no deadline.
+   */
+  resolveDefaultValidityDays?: () => Promise<number>;
   /** Reads the storefront-visibility flags from settings. */
   resolveBoolSetting: (key: 'show_add_to_quote_on_card' | 'show_add_to_quote_on_pdp') => Promise<boolean>;
   /**
@@ -87,6 +113,8 @@ export interface QuoteRequestsModuleOptions {
   auditLog?: AuditPort;
   /** Feature 055 — validates + reads RFQ custom-field values on the admin edit path. */
   customFieldValues?: CustomFieldValuePort;
+  /** Feature 157 — the admin list's custom-field filters. */
+  customFieldListFilter?: CustomFieldListFilterPort;
   /**
    * Feature 075, Phase C — the five owners this module reads, and the one it
    * writes. Each replaces an `em.find` against another module's table, which
@@ -100,10 +128,28 @@ export interface QuoteRequestsModuleOptions {
    * six module edges above.
    */
   channelMembership: SalesChannelMembershipPort;
+  /** Feature 163 — `catalog`'s availability answer for every quote-line seam. */
+  catalogAvailability: Pick<
+    CatalogProductAvailabilityPort,
+    'filterAvailable' | 'effectiveTexts' | 'effectivePackagingUnitNames' | 'effectiveOrderRules'
+  >;
   customerAccounts: CustomerAccountReadPort;
   organizations: OrganizationDetailsPort;
   adminUsers: AdminUserReadPort;
   orders: OrderReadPort;
+  /**
+   * `specs/199-quote-request-parties/` (FR-006) — the payer's billing address on the quote.
+   */
+  addresses: Pick<AddressReadPort, 'findByIds' | 'findDefault'>;
+  /**
+   * `specs/199-quote-request-parties/` research R-02 — the branch's usable payer links,
+   * `relatedPayerLinkReadPort` asked only while `related_payers` is present; `[]` otherwise
+   * (FR-014). Absent = no linked payers.
+   */
+  linkedPayers?: (
+    buyerOrganizationId: string,
+    opts: { salesChannelId: string | null; at: Date },
+  ) => Promise<readonly LinkedPayer[]>;
   /**
    * How the completion reactor looks again for an order whose commit was still
    * in flight when `order.created.v1` reached it
@@ -156,15 +202,77 @@ export interface QuoteRequestsModuleOptions {
    * through it (`specs/147-saved-views/` research R-18, S-11).
    */
   log?: PlatformLogger;
+  /**
+   * `organizations`' permission port, resolved per call
+   * (`specs/170-organization-roles/`): the customer routes' guards (FR-040)
+   * and the *Administrator*-only Organization-wide visibility (R-30).
+   */
+  organizationPermissions: () => OrganizationPermissionPort;
+  /**
+   * `organizations`' role read, resolved per call: the Organization's
+   * predefined *Administrator* role, which `orgWideViewerRoleIds` answers until
+   * P3 — the storefront's Organization-wide visibility and the customer-side
+   * notification recipients (`specs/179-rfq-and-customer-notifications/`
+   * research R-3).
+   */
+  organizationRoles: () => Pick<OrganizationRoleReadPort, 'predefinedRoleId'>;
+  /**
+   * `admin_roles`' effective permissions of one administrator: the operator-side
+   * recipients are kept only while they hold `rfqs:handle` (research R-5).
+   */
+  permissions: Pick<PermissionReadPort, 'listPermissions'>;
+  /**
+   * Issue #1906 — `organizations`' reach of one administrator, for the assignee
+   * a command hook on the buyer's create names: it must reach the request's
+   * Organization (`services/assignee-eligibility.ts`).
+   */
+  adminTenantScope: Pick<AdminTenantScopePort, 'resolveForAdmin'>;
+  /**
+   * Wakes the notification delivery worker after a transition that recorded
+   * deliveries has committed (`specs/179-rfq-and-customer-notifications/`
+   * research R-8). Never throws. Absent: nothing is kicked.
+   */
+  notificationKick?: NotificationKick;
+  /**
+   * What the notification delivery worker delivers through
+   * (`specs/179-rfq-and-customer-notifications/` WP-05, WP-08, WP-10):
+   * `admin_notifications`' record port for the bell, `customer_notifications`'
+   * record port for the buyer's centre, `pwa`'s push port and this module's
+   * bundle the push is rendered from, `transactional_emails`' late-bound
+   * sender, the request's sales channel and its storefront address, and the
+   * presence question asked in front of each channel's owner (FR-012).
+   */
+  delivery: {
+    bell: AdminNotificationRecordPort<EntityManager>;
+    centre: CustomerNotificationRecordPort<EntityManager>;
+    push: CustomerPushPort;
+    translate: (key: string, language: SupportedLanguage, params?: Record<string, string | number>) => Promise<string>;
+    sender: () => TransactionalEmailSender | undefined;
+    salesChannels: Pick<SalesChannelResolutionPort, 'getById' | 'getSystemDefault'>;
+    storefrontUrl: (salesChannelId: string) => Promise<string | null>;
+    isPresent: (moduleId: string) => boolean;
+  };
+  /**
+   * `specs/199-quote-request-parties/` checkpoint A, decision D1 — a channel's own
+   * `sales_channels.storefront_url`, without the `STOREFRONT_BASE_URL` rung (`null` = not set): the
+   * only address a cross-channel conversion may send a buyer to.
+   */
+  channelStorefrontUrl: (salesChannelId: string) => Promise<string | null>;
 }
 
 export interface QuoteRequestsModuleHandle {
   /** US5 reactor; `backend.ts` owns its subscription. */
   orderCompletionReactor: ReturnType<typeof createOrderCompletionReactor>;
   expiryWorker: RfqExpiryWorker;
+  /** The notification delivery pass the worker runs (WP-05). */
+  deliveryService: RfqNotificationDeliveryService;
   rfqService: RfqService;
   adminService: RfqAdminService;
   salesRepAssignment: SalesRepAssignmentPort;
+  /** `specs/199-quote-request-parties/` T035 — the quote PDF reads the parties here. */
+  partyCandidates: PartyCandidatesService;
+  /** `specs/199-quote-request-parties/` T041 — the `parties-fill` operator command's pass. */
+  partiesFill: PartiesFillService;
 }
 
 export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
@@ -173,7 +281,32 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
 } {
   const eventService = new RfqEventService(options.emFactory);
   const revisionService = new RfqRevisionService(options.emFactory);
-  const notificationService = new RfqNotificationService(options.emFactory);
+  // One rule, two callers (research R-3): who sees every quote request of an
+  // Organization is who is told about each of them.
+  const orgWideViewers = (organizationId: string) => orgWideViewerRoleIds(options.organizationRoles(), organizationId);
+  // `specs/199-quote-request-parties/` T020, T022 — the parties a quote may have, read by
+  // every create path, the share, the first response and the party-candidates route,
+  // and (T030) the notification recipients' head-office contact.
+  const partyCandidates = new PartyCandidatesService({
+    organizations: options.organizations,
+    linkedPayers: options.linkedPayers ?? (async () => []),
+    addresses: options.addresses,
+    customerAccounts: options.customerAccounts,
+    systemScope: withSystemScope,
+    now: () => new Date(),
+  });
+
+  const rootOf = (organizationId: string) => partyCandidates.rootOf(organizationId);
+  const notificationService = new RfqNotificationService(
+    createRecipientResolver({
+      orgWideViewerRoleIds: orgWideViewers,
+      rootOf,
+      customerAccounts: options.customerAccounts,
+      salesRepAssignment: options.salesRepAssignment,
+      adminUsers: options.adminUsers,
+      permissions: options.permissions,
+    }),
+  );
   // `specs/147-saved-views/` (US3) — the Quote Request list's saved views.
   const listViewService = new QuoteRequestListViewService(options.emFactory, options.log);
   const salesRepAssignment = options.salesRepAssignment;
@@ -190,15 +323,25 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
       : undefined,
   );
 
+  // Issue #1906 — one assignee rule for the hooks, the assign route and port, and the picker.
+  const assigneeEligibility = createAssigneeEligibility({
+    adminUsers: options.adminUsers,
+    permissions: options.permissions,
+    adminTenantScope: options.adminTenantScope,
+    salesRepAssignment,
+  });
+
   const rfqService = new RfqService({
     emFactory: options.emFactory,
     events: options.eventBus as RfqEventBus,
     eventService,
     revisionService,
     notificationService,
+    ...(options.notificationKick ? { notificationKick: options.notificationKick } : {}),
     salesRepAssignment,
     catalogProducts: options.catalogProducts,
     channelMembership: options.channelMembership,
+    catalogAvailability: options.catalogAvailability,
     customerAccounts: options.customerAccounts,
     adminUsers: options.adminUsers,
     carts: options.carts,
@@ -206,24 +349,55 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     negotiationPolicy: options.negotiationPolicy,
     businessId: businessIdGenerator,
     resolveTaxRate: options.resolveTaxRate,
+    orgWideViewerRoleIds: orgWideViewers,
     ...(options.auditLog ? { auditLog: options.auditLog } : {}),
     ...(options.customFieldValues ? { customFieldValues: options.customFieldValues } : {}),
+    ...(options.log ? { log: options.log } : {}),
+    // Issue #1906 — the buyer's create is a Command, hookable.
+    commandBus: options.commandBus,
+    assigneeEligibility,
+    partyCandidates,
+    // `specs/199-quote-request-parties/` T037 — the quote channel's storefront.
+    // D1 — the channel's own address only, and `http:` only outside production.
+    conversionChannels: {
+      getById: (id) => options.delivery.salesChannels.getById(id),
+      storefrontUrl: options.channelStorefrontUrl,
+      allowHttp: process.env['NODE_ENV'] !== 'production',
+    },
+  });
+
+  const partiesFill = new PartiesFillService({
+    emFactory: options.emFactory,
+    commandBus: options.commandBus,
+    systemScope: withSystemScope,
+    eventService,
+    revisionService,
+    partyCandidates,
   });
 
   const adminService = new RfqAdminService({
     emFactory: options.emFactory,
+    ...(options.resolveDefaultValidityDays ? { resolveDefaultValidityDays: options.resolveDefaultValidityDays } : {}),
+    // Issue #1824 — the operator's writes are Commands on the bus.
+    commandBus: options.commandBus,
+    channelMembership: options.channelMembership,
     events: options.eventBus as RfqEventBus,
     rfqService,
     eventService,
     revisionService,
     notificationService,
+    ...(options.notificationKick ? { notificationKick: options.notificationKick } : {}),
     salesRepAssignment,
     catalogProducts: options.catalogProducts,
+    catalogAvailability: options.catalogAvailability,
     customerAccounts: options.customerAccounts,
     organizations: options.organizations,
     adminUsers: options.adminUsers,
     ...(options.auditLog ? { auditLog: options.auditLog } : {}),
     ...(options.customFieldValues ? { customFieldValues: options.customFieldValues } : {}),
+    ...(options.customFieldListFilter ? { customFieldListFilter: options.customFieldListFilter } : {}),
+    assigneeEligibility,
+    partyCandidates,
   });
 
   const expiryWorker = new RfqExpiryWorker({
@@ -231,9 +405,32 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     events: options.eventBus as RfqEventBus,
     eventService,
     notificationService,
-    salesRepAssignment,
-    adminUsers: options.adminUsers,
+    ...(options.notificationKick ? { notificationKick: options.notificationKick } : {}),
     resolveExpiryRule: options.resolveExpiryRule,
+  });
+
+  // `specs/179-rfq-and-customer-notifications/` WP-05, WP-08, WP-10 — delivery
+  // of the records the writers above commit: the bell, the two e-mails, the
+  // customer centre and the push to the buyer's devices.
+  const deliveryService = new RfqNotificationDeliveryService({
+    emFactory: options.emFactory,
+    adapters: createChannelAdapters({
+      adminUsers: options.adminUsers,
+      permissions: options.permissions,
+      customerAccounts: options.customerAccounts,
+      orgWideViewerRoleIds: orgWideViewers,
+      organizations: options.organizations,
+      rootOf,
+      bell: options.delivery.bell,
+      centre: options.delivery.centre,
+      push: options.delivery.push,
+      translate: options.delivery.translate,
+      sender: options.delivery.sender,
+      channels: options.delivery.salesChannels,
+      storefrontUrl: options.delivery.storefrontUrl,
+    }),
+    isPresent: options.delivery.isPresent,
+    ...(options.log ? { log: (message: string, context: Record<string, unknown>) => options.log!.warn(context, message) } : {}),
   });
 
   // US5 — the `order.created.v1` reactor. `backend.ts` registers it through
@@ -242,7 +439,6 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     emFactory: options.emFactory,
     orders: options.orders,
     eventService,
-    notificationService,
     defer: options.deferAfterCommit,
     stillPresent: options.isStillPresent,
   });
@@ -253,6 +449,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
         rfqService,
         requireCustomer: options.requireCustomer,
         resolveCustomerContext: options.resolveCustomerContext,
+        organizationPermissions: options.organizationPermissions,
         ...(options.assertOrganizationCanTransact
           ? { assertOrganizationCanTransact: options.assertOrganizationCanTransact }
           : {}),
@@ -262,6 +459,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
         requireAdmin: options.requireAdmin,
         resolveAdminContext: options.resolveAdminContext,
         listViewService,
+        statusName: (status, language) => quoteRequestStatusName(options.delivery.translate, status, language),
       });
       // D-166 — this module's one endpoint of the sales-rep pair, in this
       // module's own file. It used to `import()` `organizations`' route file
@@ -335,9 +533,12 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     handle: (): QuoteRequestsModuleHandle => ({
       orderCompletionReactor,
       expiryWorker,
+      deliveryService,
       rfqService,
       adminService,
       salesRepAssignment,
+      partyCandidates,
+      partiesFill,
     }),
   };
 }

@@ -43,8 +43,42 @@
  * **0** with it.
  */
 import './request-actor.js';
+// The `salesChannelAccess` route option (feature 154), carried the same way.
+import './sales-channel-access-option.js';
+// The same for `request.responseLanguage()` (feature 155, D3/D4).
+import './response-language.js';
 
 export { HttpError } from './error-envelope.js';
-export { productAudienceOf, markPersonalisedPricing } from './product-audience.js';
+export {
+  productAudienceOf,
+  markPersonalisedPricing,
+  pricedAudienceOf,
+  providePricingSubjectResolver,
+  type PricingSubjectResolver,
+} from './product-audience.js';
 export { StorefrontRevalidator } from './storefront-revalidator.js';
 export { encodeCursor, decodeCursor } from './cursor.js';
+export {
+  OUTBOUND_ALLOW_LIST_ENV,
+  OUTBOUND_LIMITS,
+  classifyOutboundAddress,
+  isOutboundAddressAllowed,
+  parseOutboundAllowList,
+  outboundAllowListFromEnv,
+  validateOutboundUrl,
+  refuseForbiddenOutboundAddresses,
+  checkOutboundDestination,
+  resolveOutboundHost,
+  outboundFetch,
+  OutboundDestinationRefusedError,
+  OutboundTransferError,
+  type OutboundAddressClass,
+  type OutboundAllowList,
+  type OutboundRefusalReason,
+  type OutboundUrlVerdict,
+  type OutboundResolver,
+  type OutboundResolvedAddress,
+  type OutboundGuardOptions,
+  type OutboundRequestInit,
+  type OutboundFetchOptions,
+} from './outbound-destination.js';

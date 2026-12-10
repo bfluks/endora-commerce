@@ -1,5 +1,6 @@
-import type { AdminNotificationMessage, AdminNotificationRecordPort } from '@endora-commerce/contracts';
+import type { AdminNotificationMessage, AdminNotificationRecordPort, OpportunityDocumentKind } from '@endora-commerce/contracts';
 import { effectiveState, rethrowIfModuleDisabled } from '@endora-commerce/platform/kernel';
+import type { OpportunityLinkTargetOf, OpportunityQuoteTarget } from './opportunity-link-target.js';
 
 /** `not-present` is the operator's choice — the bell is switched off — never a failure. */
 export type CrmNotificationOutcome = 'recorded' | 'not-present';
@@ -8,7 +9,13 @@ export type CrmNotificationKind =
   | 'crm.opportunity.assigned'
   | 'crm.opportunity.message'
   | 'crm.opportunity.mention'
-  | 'crm.opportunity.event_reminder';
+  | 'crm.opportunity.event_reminder'
+  /**
+   * `specs/193-admin-form-extensions/` D-300.60 — a field rule refused the
+   * Opportunity a placed document was owed. About the document: it carries no
+   * Opportunity.
+   */
+  | 'opportunity_auto_create_refused';
 
 /**
  * What a bell entry says, twice over: the finished English sentence, and the
@@ -23,11 +30,14 @@ export type CrmNotificationKind =
 export interface CrmNotificationText {
   title: string;
   titleMessage: AdminNotificationMessage;
+  /** A second sentence, for an entry that has one (the refused automatic creation). */
+  body?: string;
+  bodyMessage?: AdminNotificationMessage;
 }
 
-const message = (key: string, params: Record<string, string>): AdminNotificationMessage => ({
+const message = (key: string, params: Record<string, string>, part: 'title' | 'body' = 'title'): AdminNotificationMessage => ({
   scope: 'crm',
-  key: `notifications.${key}.title`,
+  key: `notifications.${key}.${part}`,
   params,
 });
 
@@ -72,6 +82,18 @@ export const crmNotificationText = {
           title: `${authorName} mentioned you in opportunity ${number}`,
           titleMessage: message('mentionByAuthor', { author: authorName, number }),
         },
+  /**
+   * D-300.60 — a field rule refused the Opportunity a placed document was
+   * owed. **The one sentence that names a document's number rather than an
+   * Opportunity's**, and nothing else: there is no Opportunity to name, and a
+   * number is still never a name or a text.
+   */
+  opportunityAutoCreateRefused: (documentNumber: string): CrmNotificationText => ({
+    title: `No opportunity was created for ${documentNumber}`,
+    titleMessage: message('opportunityAutoCreateRefused', { documentNumber }),
+    body: `A field rule refused the opportunity created automatically for ${documentNumber}. Create it by hand once the rule allows it.`,
+    bodyMessage: message('opportunityAutoCreateRefused', { documentNumber }, 'body'),
+  }),
   eventReminder: (event: { name: string; when: string; number: string; allDay: boolean }): CrmNotificationText => {
     const { name, when, number } = event;
     return event.allDay
@@ -86,14 +108,39 @@ export const crmNotificationText = {
   },
 };
 
-export interface CrmNotification extends CrmNotificationText {
-  kind: CrmNotificationKind;
+/** A bell entry about an Opportunity. */
+export interface CrmOpportunityNotification extends CrmNotificationText {
+  kind: Exclude<CrmNotificationKind, 'opportunity_auto_create_refused'>;
   /** The administrator the bell entry is for. */
   targetAdminUserId: string;
   opportunityId: string;
   /** The Event the entry is about: the link then opens the Opportunity on its Events tab, with that Event marked. */
   eventId?: string;
 }
+
+/**
+ * D-300.60 — the bell entry about a placed document a field rule left without
+ * its Opportunity. It links to the document while the document's module is
+ * present.
+ */
+export interface CrmDocumentNotification extends CrmNotificationText {
+  kind: 'opportunity_auto_create_refused';
+  targetAdminUserId: string;
+  documentKind: OpportunityDocumentKind;
+  documentId: string;
+  documentNumber: string;
+  organizationId: string;
+  /** There is no Opportunity: the document has none (stated, so a reader of either kind may ask). */
+  opportunityId?: never;
+}
+
+export type CrmNotification = CrmOpportunityNotification | CrmDocumentNotification;
+
+/** Where a document's admin page is, and the module it belongs to. */
+const DOCUMENT_PAGES: Readonly<Record<OpportunityDocumentKind, { readonly module: string; readonly path: (id: string) => string }>> = {
+  order: { module: 'orders', path: (id) => `/orders/${id}` },
+  quote_request: { module: 'quote_requests', path: (id) => `/quote-requests/${id}` },
+};
 
 export interface CrmNotifier {
   notify(notification: CrmNotification): Promise<CrmNotificationOutcome>;
@@ -103,8 +150,22 @@ export interface CrmNotifier {
  * Where a bell entry about an Opportunity leads: its detail screen in the
  * Admin UI — on the Events tab with one Event marked, when the entry is about
  * an Event. A tab id is part of an address (`src/admin/pages/opportunity-detail/tabs.ts`).
+ *
+ * `specs/203-quote-led-crm/` research R-13 — an active quote's Opportunity
+ * (`quote`, resolved by `opportunity-link-target.ts`) is shown on its quote's
+ * page, on the quote's CRM events tab for an Event; for a reader who may not
+ * open quotes there is no link at all (`null`, A-4). Pure: the caller resolves.
  */
-export function opportunityLinkPath(opportunityId: string, about: { eventId?: string } = {}): string {
+export function opportunityLinkPath(
+  opportunityId: string,
+  about: { eventId?: string } = {},
+  quote: OpportunityQuoteTarget | null = null,
+): string | null {
+  if (quote) {
+    if (!quote.mayOpen) return null;
+    const page = `/quote-requests/${quote.quoteRequestId}`;
+    return about.eventId ? `${page}?tab=crm.events&event=${about.eventId}` : page;
+  }
   const path = `/crm/opportunities/${opportunityId}`;
   return about.eventId ? `${path}?tab=events&event=${about.eventId}` : path;
 }
@@ -142,21 +203,46 @@ export function bellTitle(sentence: string): string {
  * `catalog`'s recorder is and for its reason: `check:port-catches` follows the
  * port through the value.
  */
-export function createCrmNotifier(adminNotifications: AdminNotificationRecordPort): CrmNotifier {
+export function createCrmNotifier(
+  adminNotifications: AdminNotificationRecordPort,
+  /** Whether a module is present — the platform's effective state; a test's own. */
+  isPresent: (moduleId: string) => boolean = (moduleId) => effectiveState.isPresent(moduleId),
+  /** `specs/203-quote-led-crm/` R-13 — where a link leads for the entry's recipient; absent, the CRM's page. */
+  linkTarget: OpportunityLinkTargetOf = async () => null,
+): CrmNotifier {
   return {
     async notify(notification: CrmNotification): Promise<CrmNotificationOutcome> {
-      if (!effectiveState.isPresent('admin_notifications')) return 'not-present';
+      if (!isPresent('admin_notifications')) return 'not-present';
+      const text = {
+        title: bellTitle(notification.title),
+        titleMessage: notification.titleMessage,
+        ...(notification.body === undefined ? {} : { body: notification.body }),
+        ...(notification.bodyMessage === undefined ? {} : { bodyMessage: notification.bodyMessage }),
+      };
+      if (notification.kind === 'opportunity_auto_create_refused') {
+        const page = DOCUMENT_PAGES[notification.documentKind];
+        await adminNotifications.record({
+          audience: 'admin_user',
+          targetAdminUserId: notification.targetAdminUserId,
+          kind: notification.kind,
+          subjectType: notification.documentKind,
+          subjectId: notification.documentId,
+          ...text,
+          linkPath: isPresent(page.module) ? page.path(notification.documentId) : null,
+        });
+        return 'recorded';
+      }
       await adminNotifications.record({
         audience: 'admin_user',
         targetAdminUserId: notification.targetAdminUserId,
         kind: notification.kind,
         subjectType: 'crm_opportunity',
         subjectId: notification.opportunityId,
-        title: bellTitle(notification.title),
-        titleMessage: notification.titleMessage,
+        ...text,
         linkPath: opportunityLinkPath(
           notification.opportunityId,
           notification.eventId ? { eventId: notification.eventId } : {},
+          await linkTarget(notification.opportunityId, notification.targetAdminUserId),
         ),
       });
       return 'recorded';

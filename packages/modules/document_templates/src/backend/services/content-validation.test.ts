@@ -57,3 +57,57 @@ describe('validateTree — the Line items table (153)', () => {
     expect(error.details).toMatchObject({ path: 'content.0', blockName: TABLE });
   });
 });
+
+describe('validateTree — the table’s Grouping setting (159 FR-041, FR-045)', () => {
+  it.each<[string, unknown]>([
+    ['never configured (null)', null],
+    ['the document’s groups', { by: 'sections', otherItemsLabel: 'Rest', showItemCount: false }],
+    ['no grouping', { by: 'none' }],
+    ['153 by field, saved before the feature', { field: 'attributes.brand', emptyLabel: '', subtotalField: null, subtotalLabel: '' }],
+    ['by field', { by: 'field', field: 'attributes.brand' }],
+  ])('accepts %s', (_label, grouping) => {
+    expect(() => validateTree(tree([table({ grouping })]), facts())).not.toThrow();
+  });
+
+  it('accepts a table saved before the feature with no grouping key at all', () => {
+    expect(() => validateTree(tree([table({})]), facts())).not.toThrow();
+  });
+
+  it('refuses an Other items heading over the limit, naming the setting', () => {
+    const error = refusal(() =>
+      validateTree(tree([table({ grouping: { by: 'sections', otherItemsLabel: 'x'.repeat(101) } })]), facts()),
+    );
+    expect(error.code).toBe('DOCUMENT_TEMPLATE_INVALID');
+    expect(error.details).toMatchObject({ path: 'content.0.props.grouping.otherItemsLabel', blockName: TABLE });
+  });
+
+  it('refuses an unknown grouping mode at the setting', () => {
+    const error = refusal(() => validateTree(tree([table({ grouping: { by: 'brand' } })]), facts()));
+    expect(error.details).toMatchObject({ path: 'content.0.props.grouping', blockName: TABLE });
+  });
+});
+
+describe('validateTree — images come from the assets library', () => {
+  const LOGO = 'invoices.InvoiceLogo';
+  const logoFacts = facts({ palette: new Set([LOGO, 'document_templates.Text']) });
+  const logo = (props: Record<string, unknown>) => ({ type: LOGO, props: { id: 'l', ...props } });
+
+  it('refuses an image given as a web address, naming the block and the field', () => {
+    for (const src of ['https://cdn.example.com/logo.png', 'http://169.254.169.254/latest/meta-data/', ' HTTP://intranet/logo.png']) {
+      const error = refusal(() => validateTree(tree([{ type: 'document_templates.Text', props: {} }, logo({ imageSource: 'url', src })]), logoFacts));
+      expect(error.code, src).toBe('DOCUMENT_TEMPLATE_INVALID');
+      expect(error.details, src).toMatchObject({ code: 'image_not_from_library', path: 'content.1.props.src', blockName: LOGO });
+    }
+  });
+
+  it('accepts a library image, whose src is the library file address the editor previews', () => {
+    const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    expect(() =>
+      validateTree(tree([logo({ imageSource: 'library', assetId: id, src: `http://localhost:3001/assets/file/${id}` })]), logoFacts),
+    ).not.toThrow();
+  });
+
+  it('accepts an empty image and an inline data image', () => {
+    expect(() => validateTree(tree([logo({ src: '' }), logo({ src: 'data:image/png;base64,iVBORw0KGgo=' })]), logoFacts)).not.toThrow();
+  });
+});

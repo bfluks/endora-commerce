@@ -33,6 +33,19 @@ export interface RfqDetailActionsProps {
   rejectAction: (formData: FormData) => Promise<void>;
   convertAction: (formData: FormData) => Promise<void>;
   resubmitAction: (formData: FormData) => Promise<void>;
+  /**
+   * `specs/170-organization-roles/` (FR-030, FR-057) — "place order" fills the basket, so it is
+   * offered only when the member's role holds `carts.create`. Defaults to `true`.
+   */
+  canConvert?: boolean;
+  /** FR-040 — resubmitting raises a new quote request: `quote_requests.create`. Defaults to `true`. */
+  canResubmit?: boolean;
+  /**
+   * `specs/199-quote-request-parties/` checkpoint B D-8 — why the server would refuse "place order"
+   * for this viewer: `head_office_contact` when the viewer belongs to another Organization than the
+   * quote's. The sentence then stands in place of the button.
+   */
+  convertRefusal?: 'head_office_contact' | null;
 }
 
 const NOTICE_ID = 'rfq-validity-notice';
@@ -48,6 +61,9 @@ export function RfqDetailActions({
   rejectAction,
   convertAction,
   resubmitAction,
+  canConvert = true,
+  canResubmit = true,
+  convertRefusal = null,
 }: RfqDetailActionsProps): ReactNode {
   const t = tForLocale(locale);
   /**
@@ -76,7 +92,7 @@ export function RfqDetailActions({
                 disabled={gate.acceptBlocked}
                 aria-describedby={gate.acceptBlocked ? NOTICE_ID : undefined}
               >
-                Akceptuj wersję
+                {t('quoteRequests.actions.acceptRevision')}
               </button>
             </form>
             {/*
@@ -91,7 +107,7 @@ export function RfqDetailActions({
               <input
                 type="text"
                 name="reason"
-                placeholder="Powód odrzucenia (opcjonalny)"
+                placeholder={t('quoteRequests.actions.rejectReasonPlaceholder')}
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: 'var(--r-sm)',
@@ -100,13 +116,18 @@ export function RfqDetailActions({
                 }}
               />
               <button type="submit" className="btn btn--outline">
-                Odrzuć
+                {t('quoteRequests.actions.reject')}
               </button>
             </form>
           </>
         ) : null}
 
-        {status === 'Approved' ? (
+        {status === 'Approved' && canConvert && convertRefusal !== null ? (
+          <p className="muted" style={{ fontSize: 13, margin: 0, alignSelf: 'center' }}>
+            {t(`account.quoteRequest.error.RFQ_PARTY_CHANGE_NOT_ALLOWED.${convertRefusal}`)}
+          </p>
+        ) : null}
+        {status === 'Approved' && canConvert && convertRefusal === null ? (
           <form action={convertAction}>
             <input type="hidden" name="rfqId" value={rfqId} />
             <button
@@ -115,17 +136,19 @@ export function RfqDetailActions({
               disabled={gate.convertBlocked}
               aria-describedby={gate.convertBlocked ? NOTICE_ID : undefined}
             >
-              Złóż zamówienie z tej oferty
+              {t('quoteRequests.actions.placeOrder')}
             </button>
           </form>
         ) : null}
 
-        <form action={resubmitAction}>
-          <input type="hidden" name="rfqId" value={rfqId} />
-          <button type="submit" className={anythingBlocked ? 'btn btn--dark' : 'btn btn--outline'}>
-            {t('quoteRequests.resubmit')}
-          </button>
-        </form>
+        {canResubmit ? (
+          <form action={resubmitAction}>
+            <input type="hidden" name="rfqId" value={rfqId} />
+            <button type="submit" className={anythingBlocked ? 'btn btn--dark' : 'btn btn--outline'}>
+              {t('quoteRequests.resubmit')}
+            </button>
+          </form>
+        ) : null}
       </div>
     </>
   );

@@ -10,6 +10,8 @@ export interface AuditFromContextInput {
   readonly objectId: string;
   readonly stateBefore?: Record<string, unknown> | null;
   readonly stateAfter?: Record<string, unknown> | null;
+  /** The address the request came from, when the caller records one. */
+  readonly ipAddress?: string | undefined;
 }
 
 /**
@@ -17,7 +19,7 @@ export interface AuditFromContextInput {
  * ambient {@link getTenantContext} (feature 050) — never from a request body.
  *
  * This is the lightweight companion to {@link CommandBus.run}: where a write
- * already runs inside its own `em.persistAndFlush(...)` (and therefore cannot be
+ * already runs inside its own `em.persist(...).flush()` (and therefore cannot be
  * wrapped in the bus's own transaction without restructuring), a service calls
  * this immediately before its flush so the audit row commits with the write. The
  * actor is best-effort: with no ambient context (e.g. a system/worker path that
@@ -37,7 +39,9 @@ export function recordAuditFromContext(
     objectId: input.objectId,
     actorAdminUserId: actor?.actorAdminUserId ?? null,
     impersonatedCustomerAccountId: actor?.impersonatedCustomerAccountId ?? null,
+    actorCustomerAccountId: actor?.actorCustomerAccountId ?? null,
     stateBefore: input.stateBefore ?? null,
     stateAfter: input.stateAfter ?? null,
+    ...(input.ipAddress !== undefined ? { ipAddress: input.ipAddress } : {}),
   });
 }

@@ -1,5 +1,6 @@
 import { apiGetAuthed, apiMutate } from './mutations';
 import type { RequestContext } from './client';
+import type { QuickOrderBuildResponse } from '@endora-commerce/contracts';
 
 /**
  * Quick-order bindings (feature 039). All endpoints require an authenticated
@@ -15,7 +16,9 @@ export type QuickOrderRejectionReason =
   | 'malformed_row'
   | 'variant_not_resolved'
   | 'variant_ambiguous'
-  | 'row_limit_exceeded';
+  | 'row_limit_exceeded'
+  /** Feature 155 — the product's total across the file is below its pieces minimum. */
+  | 'below_minimum';
 
 export interface RecognizedQuickOrderItem {
   line: number;
@@ -31,6 +34,10 @@ export interface RejectedQuickOrderItem {
   line: number;
   raw: string;
   reason: QuickOrderRejectionReason;
+  /** Feature 155 — on `below_minimum`: the product's pieces minimum. */
+  minimum?: number;
+  /** Feature 155 — on `below_minimum`: the file total the verdict used. */
+  productTotal?: number;
 }
 
 export interface QuickOrderImportSummary {
@@ -48,20 +55,19 @@ export interface QuickOrderImportResponse {
 
 export type QuickOrderTarget = 'cart' | 'quote_request';
 
-export interface QuickOrderBuildResponse {
-  target: QuickOrderTarget;
-  cartId?: string;
-  checkoutUrl?: string;
-  quoteRequestId?: string;
-  quoteRequestBusinessId?: string;
-}
+/**
+ * The build's response and one line of its report, from `@endora-commerce/contracts`
+ * (feature 194). Target `cart`: `addedCount` and `rejected` are always present, and every line not
+ * added is in `rejected`, keyed by its request `index`, with a `reason` to switch on.
+ */
+export type { QuickOrderBuildResponse, QuickOrderBuildReportLine } from '@endora-commerce/contracts';
 
 export interface QuickOrderSearchResult {
   productId: string;
   sku: string;
   name: string;
   slug: string;
-  status: 'draft' | 'active' | 'inactive';
+  status: 'active' | 'inactive';
   matchedOn?: Array<'sku' | 'name' | 'attribute'>;
 }
 
@@ -178,7 +184,14 @@ export async function upsertQuickOrderPreference(
 
 export interface QuickOrderOneClickEligibility {
   enabled: boolean;
-  reason?: 'setting_disabled' | 'missing_defaults' | 'ineligible_default' | null;
+  /** `@endora-commerce/contracts`' `quickOrderOneClickEligibilitySchema` — the member's role first. */
+  reason?:
+    | 'permission_required'
+    | 'cart_approval_required'
+    | 'setting_disabled'
+    | 'missing_defaults'
+    | 'ineligible_default'
+    | null;
 }
 
 export interface QuickOrderNextAction {

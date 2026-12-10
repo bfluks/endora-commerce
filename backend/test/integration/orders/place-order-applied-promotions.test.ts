@@ -1,4 +1,5 @@
 import { Cart } from '../../helpers/package-entities.js';
+import { decimalSum, percentOfHalfUp } from '@endora-commerce/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
@@ -24,7 +25,7 @@ import { builtInPaymentAdapters } from '../../../../packages/modules/payments/sr
 import { promotionServiceFor } from '../../helpers/promotion-service.js';
 
 
-import { orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
+import { orderPlacementCommandBus, orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
 import { OrderAppliedPromotion } from '../../helpers/package-entities.js';
 
 
@@ -50,7 +51,7 @@ describe('placeOrder — automatic promotion carried to order (feature 045)', ()
     // cart is placed in the default channel here.
     const cart = await em.findOne(Cart, { customerAccountId: TEST_CUSTOMER_ID, status: 'active' });
     cart!.salesChannelId = (await h.salesChannels.resolver.getSystemDefault()).id;
-    await em.persistAndFlush(cart!);
+    await em.persist(cart!).flush();
 
     const promotionService = promotionServiceFor(h);
     const promo = await promotionService.upsert({
@@ -69,6 +70,7 @@ describe('placeOrder — automatic promotion carried to order (feature 045)', ()
     const registry = new PaymentAdapterRegistry();
     for (const a of builtInPaymentAdapters()) registry.register(a, 'payments');
     const service = new OrderService(h.em, new EventBus() as OrderEventBus, undefined, undefined, undefined, {
+      commandBus: orderPlacementCommandBus(h),
       neighbours: orderServiceNeighbours(h.em),
       // Issue #124 — a rig states its own tax authority. `OrderService` has no
       // fallback rate, so an order it cannot price is refused rather than taxed
@@ -89,8 +91,11 @@ describe('placeOrder — automatic promotion carried to order (feature 045)', ()
       },
     );
 
-    const subtotal = Number(order.subtotal);
-    const expectedDiscount = Math.round(subtotal * 0.1 * 100) / 100;
+    // Issue #1350 — 10 % of what the buyer pays for the goods: the gross,
+    // net plus the VAT per rate on the nets, not 10 % of the net.
+    const goodsGross = decimalSum(order.subtotal, order.taxTotal);
+    expect(Number(order.taxTotal)).toBeGreaterThan(0);
+    const expectedDiscount = Number(percentOfHalfUp(goodsGross, 10));
     expect(expectedDiscount).toBeGreaterThan(0);
     expect(Number(order.discountTotal)).toBeCloseTo(expectedDiscount, 2);
 

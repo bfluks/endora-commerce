@@ -1,14 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ERROR_CODES } from '@endora-commerce/contracts';
+import { AuditLogEntry } from '@endora-commerce/platform/kernel';
 import {
   setupBackendServer,
   teardownBackendServer,
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
+import { Organization } from '../../helpers/package-entities.js';
 
 /**
  * T095 — Email-verification round-trip: register creates a pending
- * verification; hitting the verify endpoint with the token flips Organization
- * status to active and CustomerAccount.emailVerifiedAt to a timestamp.
+ * verification; hitting the verify endpoint with the token stamps
+ * CustomerAccount.emailVerifiedAt and leaves the Organization status to
+ * moderation (issue #1893).
  */
 
 describe('email verification flow', () => {
@@ -68,5 +72,31 @@ describe('email verification flow', () => {
       data: { organizationId: string; customerAccountId: string; verifiedAt: string };
     };
     expect(body.data.verifiedAt).toMatch(/T.*Z/);
+
+    // Issue #1893 — under the default `manual` moderation the verified address does not
+    // activate the Organization: it waits for the operator's approval.
+    const organization = await h.em().findOneOrFail(Organization, { id: body.data.organizationId });
+    expect(organization.status).toBe('pending_verification');
+
+    // Issue #2128 — the same link followed again is refused, and the one
+    // verification recorded one entry of its own and one of the account's stamp,
+    // committed together by one Command.
+    const again = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/email-verification/verify',
+      payload: { token },
+    });
+    expect(again.statusCode).toBe(400);
+    expect((again.json() as { error: { code: string } }).error.code).toBe(ERROR_CODES.TOKEN_INVALID_OR_EXPIRED);
+    const entries = await h.em().fork().find(AuditLogEntry, {
+      $or: [
+        { action: 'organization.email_verified', objectId: body.data.organizationId },
+        { action: 'customer_account.email_verified', objectId: body.data.customerAccountId },
+      ],
+    });
+    expect(entries.map((entry) => entry.action).sort()).toEqual(['customer_account.email_verified', 'organization.email_verified']);
+    expect(entries.find((entry) => entry.action === 'organization.email_verified')?.stateAfter).toEqual({
+      customerAccountId: body.data.customerAccountId,
+    });
   });
 });

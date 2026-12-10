@@ -38,7 +38,7 @@
 # build failed 40 lines deep in a migration with `Property 'addSql' does not exist`. The
 # `manifests` stage below derives the set instead; see its own comment.
 
-FROM node:22.18-slim AS base
+FROM node:22.22.2-slim AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH="$PNPM_HOME:$PATH"
 # argon2 ships a native addon; these cover the case where no prebuilt binary
@@ -144,11 +144,26 @@ ENV DEPLOYMENT=$DEPLOYMENT
 ENV NODE_ENV=production
 ENV PORT=3001
 WORKDIR /app/backend
+
+# The process runs as `node`, the unprivileged user the base image ships, and owns nothing it
+# was built from. What it writes at run time is the local-filesystem assets adapter's
+# `var/`, which `deploy/compose.prod.yml` mounts the `backend-assets` volume over: created
+# here and owned by that user, a new volume takes its owner from it. A volume created by an
+# earlier image is root's and needs one `chown` — the 0.115.0 upgrade notes say how.
+RUN mkdir -p /app/backend/var && chown node:node /app/backend/var
+USER node
 EXPOSE 3001
 
-# Default process: HTTP API + co-located workers, from the built tree (D-165). Compose
-# overrides `command` for the one-shot migrate job, which names `dist/db/migrate.js` for
-# the same reason. `scripts/boot-gate.sh` refuses an image whose command is anything else:
-# one that still ran the interpreter would pass every other assertion that gate makes while
-# being precisely the thing this ruling exists to stop.
-CMD ["node", "dist/index.js"]
+# Default process: HTTP API + co-located workers, from the built tree (D-165), run as the
+# child of a supervising parent (issue #596). Docker restarts a container whose process
+# EXITED and does nothing for one that is only `unhealthy`, so `scripts/supervise.mjs`
+# probes `/api/v1/_health` and, after a run of unanswered probes, kills the API and exits
+# non-zero for the restart policy to act on; it forwards SIGTERM and the child's exit code
+# otherwise. It is the second copy of `storefront/scripts/supervise.mjs`, held identical by
+# `test/unit/ci/backend-supervisor.test.ts`, and it arrives through `COPY backend/` above.
+# Compose overrides `command` for the one-shot migrate and install jobs, which run their own
+# commands unsupervised, and a worker service names `node dist/worker.js`, which never
+# listens. `scripts/boot-gate.sh` refuses an image whose command does not name
+# `dist/index.js`: one that still ran the interpreter would pass every other assertion that
+# gate makes while being precisely the thing D-165 exists to stop.
+CMD ["node", "scripts/supervise.mjs", "dist/index.js"]

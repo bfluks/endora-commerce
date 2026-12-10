@@ -4,7 +4,7 @@
   "private": true,
   "description": "B2B platform documentation site — Docusaurus. Authored for both developers and Product Owners per the constitution's Documentation Requirements.",
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=22.22.2"
   },
   "scripts": {
     "dev": "pnpm --filter backend run docs:collect && node --env-file-if-exists=.env node_modules/@docusaurus/core/bin/docusaurus.mjs start",
@@ -21,8 +21,8 @@
     "@mdx-js/react": "^3.1.1",
     "clsx": "^2.1.1",
     "prism-react-renderer": "^2.4.1",
-    "react": "^19.2.5",
-    "react-dom": "^19.2.5"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@docusaurus/module-type-aliases": "^3.10.2",
