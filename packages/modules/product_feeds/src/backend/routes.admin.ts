@@ -32,6 +32,7 @@ import {
 import { toFeedDto, toRunDto } from './services/feed-dto.js';
 import { artefactFilename } from './services/artefact-filename.js';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
+import type { RefuseRestrictedProductFeedAction } from './product-visibility-refusal.js';
 
 /**
  * Admin HTTP surface for the Product Feed module — feature 067
@@ -68,6 +69,11 @@ import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 
 export interface ProductFeedsAdminRoutesDeps {
   requireAdmin: RequireAdminFactory;
+  /**
+   * Spec 202 (FR-087, TM-22) — refuses a restricted administrator create, duplicate, token rotate
+   * and both downloads. Placed second, after `requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION)`.
+   */
+  refuseRestricted: RefuseRestrictedProductFeedAction;
   emFactory: () => EntityManager;
   feeds: ProductFeedService;
   selection: ProductSelectionService;
@@ -224,22 +230,33 @@ export async function registerProductFeedsAdminRoutes(
     });
   });
 
-  app.post('/api/v1/admin/product-feeds', write, async (request, reply) => {
-    const body = parse(createProductFeedRequestSchema, request.body ?? {});
-    const created = await deps.feeds.create(body);
-    const row = await deps.feeds.row(created.feed.id);
-    return reply.status(201).send({
-      data: {
-        feed: toFeedDto(row, deps.feeds),
-        issuedToken: {
-          token: created.token.token,
-          url: deps.feeds.publicUrlFor(created.feed, created.token.token),
-          prefix: created.token.prefix,
-          rotatedAt: created.token.rotatedAt.toISOString(),
+  // Spec 202 (FR-087, P2, TM-22) — the write permission first (the marked admin guard), then
+  // the restricted-visibility refusal, both before the params, the body and the feed are read.
+  app.post(
+    '/api/v1/admin/product-feeds',
+    {
+      preHandler: [
+        deps.requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION),
+        deps.refuseRestricted('product_visibility_restricted_product_feed_create'),
+      ],
+    },
+    async (request, reply) => {
+      const body = parse(createProductFeedRequestSchema, request.body ?? {});
+      const created = await deps.feeds.create(body);
+      const row = await deps.feeds.row(created.feed.id);
+      return reply.status(201).send({
+        data: {
+          feed: toFeedDto(row, deps.feeds),
+          issuedToken: {
+            token: created.token.token,
+            url: deps.feeds.publicUrlFor(created.feed, created.token.token),
+            prefix: created.token.prefix,
+            rotatedAt: created.token.rotatedAt.toISOString(),
+          },
         },
-      },
-    });
-  });
+      });
+    },
+  );
 
   app.get('/api/v1/admin/product-feeds/:id', read, async (request, reply) => {
     const { id } = parse(idParamsSchema, request.params);
@@ -267,23 +284,34 @@ export async function registerProductFeedsAdminRoutes(
     return reply.send({ data: toFeedDto(row, deps.feeds) });
   });
 
-  app.post('/api/v1/admin/product-feeds/:id/duplicate', write, async (request, reply) => {
-    const { id } = parse(idParamsSchema, request.params);
-    const body = parse(duplicateFeedBodySchema, request.body ?? {});
-    const created = await deps.feeds.duplicate(id, body);
-    const row = await deps.feeds.row(created.feed.id);
-    return reply.status(201).send({
-      data: {
-        feed: toFeedDto(row, deps.feeds),
-        issuedToken: {
-          token: created.token.token,
-          url: deps.feeds.publicUrlFor(created.feed, created.token.token),
-          prefix: created.token.prefix,
-          rotatedAt: created.token.rotatedAt.toISOString(),
+  // Spec 202 (FR-087, P2, TM-22) — the write permission first (the marked admin guard), then
+  // the restricted-visibility refusal, both before the params, the body and the feed are read.
+  app.post(
+    '/api/v1/admin/product-feeds/:id/duplicate',
+    {
+      preHandler: [
+        deps.requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION),
+        deps.refuseRestricted('product_visibility_restricted_product_feed_duplicate'),
+      ],
+    },
+    async (request, reply) => {
+      const { id } = parse(idParamsSchema, request.params);
+      const body = parse(duplicateFeedBodySchema, request.body ?? {});
+      const created = await deps.feeds.duplicate(id, body);
+      const row = await deps.feeds.row(created.feed.id);
+      return reply.status(201).send({
+        data: {
+          feed: toFeedDto(row, deps.feeds),
+          issuedToken: {
+            token: created.token.token,
+            url: deps.feeds.publicUrlFor(created.feed, created.token.token),
+            prefix: created.token.prefix,
+            rotatedAt: created.token.rotatedAt.toISOString(),
+          },
         },
-      },
-    });
-  });
+      });
+    },
+  );
 
   app.delete('/api/v1/admin/product-feeds/:id', write, async (request, reply) => {
     const { id } = parse(idParamsSchema, request.params);
@@ -301,19 +329,30 @@ export async function registerProductFeedsAdminRoutes(
     return reply.status(202).send({ data: { runId: run.id, status: 'queued' } });
   });
 
-  app.post('/api/v1/admin/product-feeds/:id/token/rotate', write, async (request, reply) => {
-    const { id } = parse(idParamsSchema, request.params);
-    const rotated = await deps.feeds.rotateToken(id);
-    if (rotated.previousTokenHash) await deps.tokenCache.drop(rotated.previousTokenHash);
-    return reply.send({
-      data: {
-        token: rotated.token,
-        url: deps.feeds.publicUrlFor(rotated.feed, rotated.token),
-        prefix: rotated.prefix,
-        rotatedAt: rotated.rotatedAt.toISOString(),
-      },
-    });
-  });
+  // Spec 202 (FR-087, P2, TM-22) — the write permission first (the marked admin guard), then
+  // the restricted-visibility refusal, both before the params, the body and the feed are read.
+  app.post(
+    '/api/v1/admin/product-feeds/:id/token/rotate',
+    {
+      preHandler: [
+        deps.requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION),
+        deps.refuseRestricted('product_visibility_restricted_product_feed_token_rotate'),
+      ],
+    },
+    async (request, reply) => {
+      const { id } = parse(idParamsSchema, request.params);
+      const rotated = await deps.feeds.rotateToken(id);
+      if (rotated.previousTokenHash) await deps.tokenCache.drop(rotated.previousTokenHash);
+      return reply.send({
+        data: {
+          token: rotated.token,
+          url: deps.feeds.publicUrlFor(rotated.feed, rotated.token),
+          prefix: rotated.prefix,
+          rotatedAt: rotated.rotatedAt.toISOString(),
+        },
+      });
+    },
+  );
 
   app.post('/api/v1/admin/product-feeds/:id/token/revoke', write, async (request, reply) => {
     const { id } = parse(idParamsSchema, request.params);
@@ -416,34 +455,56 @@ export async function registerProductFeedsAdminRoutes(
   // Artefact downloads (FR-051) — `:write`, because a feed file carries prices
   // ---------------------------------------------------------------------------
 
-  app.get('/api/v1/admin/product-feeds/:id/runs/:runId/artefact', write, async (request, reply) => {
-    const { id, runId } = parse(runParamsSchema, request.params);
-    const em = deps.emFactory();
-    const feed = await deps.feeds.getOrFail(id);
-    const run = await requireRun(em, id, runId);
-    const artefact = run.artefactId
-      ? await em.findOne(FeedArtefact, { id: run.artefactId, productFeedId: id })
-      : null;
-    if (!artefact) {
-      // A skipped, failed or purged run has no file. A plain not-found beats
-      // silently streaming the currently published one, which would tell the
-      // operator this run produced something it did not.
-      throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'This run produced no file.');
-    }
-    return sendArtefact(reply, feed.slug, artefact);
-  });
+  // Spec 202 (FR-087, P2, TM-22) — the write permission first (the marked admin guard), then
+  // the restricted-visibility refusal, both before the params, the body and the feed are read.
+  app.get(
+    '/api/v1/admin/product-feeds/:id/runs/:runId/artefact',
+    {
+      preHandler: [
+        deps.requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION),
+        deps.refuseRestricted('product_visibility_restricted_product_feed_download'),
+      ],
+    },
+    async (request, reply) => {
+      const { id, runId } = parse(runParamsSchema, request.params);
+      const em = deps.emFactory();
+      const feed = await deps.feeds.getOrFail(id);
+      const run = await requireRun(em, id, runId);
+      const artefact = run.artefactId
+        ? await em.findOne(FeedArtefact, { id: run.artefactId, productFeedId: id })
+        : null;
+      if (!artefact) {
+        // A skipped, failed or purged run has no file. A plain not-found beats
+        // silently streaming the currently published one, which would tell the
+        // operator this run produced something it did not.
+        throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'This run produced no file.');
+      }
+      return sendArtefact(reply, feed.slug, artefact);
+    },
+  );
 
-  app.get('/api/v1/admin/product-feeds/:id/artefact', write, async (request, reply) => {
-    const { id } = parse(idParamsSchema, request.params);
-    const feed = await deps.feeds.getOrFail(id);
-    const artefact = feed.publishedArtefactId
-      ? await deps.emFactory().findOne(FeedArtefact, { id: feed.publishedArtefactId })
-      : null;
-    if (!artefact) {
-      throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'This feed has no published file yet.');
-    }
-    return sendArtefact(reply, feed.slug, artefact);
-  });
+  // Spec 202 (FR-087, P2, TM-22) — the write permission first (the marked admin guard), then
+  // the restricted-visibility refusal, both before the params, the body and the feed are read.
+  app.get(
+    '/api/v1/admin/product-feeds/:id/artefact',
+    {
+      preHandler: [
+        deps.requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION),
+        deps.refuseRestricted('product_visibility_restricted_product_feed_download'),
+      ],
+    },
+    async (request, reply) => {
+      const { id } = parse(idParamsSchema, request.params);
+      const feed = await deps.feeds.getOrFail(id);
+      const artefact = feed.publishedArtefactId
+        ? await deps.emFactory().findOne(FeedArtefact, { id: feed.publishedArtefactId })
+        : null;
+      if (!artefact) {
+        throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'This feed has no published file yet.');
+      }
+      return sendArtefact(reply, feed.slug, artefact);
+    },
+  );
 
   /** Shared by both download routes so their headers cannot drift apart. */
   async function sendArtefact(

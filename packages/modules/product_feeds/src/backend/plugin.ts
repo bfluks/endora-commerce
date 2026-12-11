@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Worker } from 'bullmq';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { Redis } from 'ioredis';
@@ -23,8 +23,12 @@ import {
 } from '@endora-commerce/contracts';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import { rethrowIfModuleDisabled, SalesChannel } from '@endora-commerce/platform/kernel';
-import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
+import type { PlatformLogger, SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import { ArtefactStore, type ArtefactStorePort } from './services/artefact-store.js';
+import {
+  createProductFeedRefusal,
+  type ProductFeedActorRestriction,
+} from './product-visibility-refusal.js';
 import {
   NoopFeedTokenCache,
   RedisFeedTokenCache,
@@ -331,6 +335,18 @@ export interface FeedPricingPort extends NamedListPricePort {
 export interface ProductFeedsModuleOptions {
   emFactory: () => EntityManager;
   requireAdmin: RequireAdminFactory;
+  /**
+   * `specs/202-product-visibility-rules/` D27 (FR-087, TM-22) — whether the acting administrator's
+   * product visibility is restricted. A restricted administrator is refused feed create, duplicate,
+   * token rotate, both file downloads and the delivery target update. Required: a composition
+   * without it fails to compile rather than serve feed files nobody checked. The module's own
+   * composition answers it from `adminProductVisibilityPort` through the `degrades-without` shell.
+   */
+  feedActorRestriction: ProductFeedActorRestriction;
+  /** The acting administrator of a request that passed `requireAdmin` (spec 202, FR-087). */
+  resolveAdminUserId: (request: FastifyRequest) => string;
+  /** The module's logger — each refusal of FR-087 is reported on it. */
+  log: Pick<PlatformLogger, 'warn'>;
   commandBus: CommandBus;
   eventBus: ProductFeedsEventBus;
   /**
@@ -1062,12 +1078,20 @@ export function productFeedsModule(
     },
   };
 
+  // Spec 202 (FR-087) — built once, shared by the admin and the delivery routes.
+  const refuseRestricted = createProductFeedRefusal({
+    restriction: options.feedActorRestriction,
+    resolveAdminUserId: options.resolveAdminUserId,
+    log: options.log,
+  });
+
   // Encapsulated, not gated — `backend.ts` mounts this through `ctx.routes`,
   // which already applies `defineModuleRoutes('product_feeds', …)` (feature 072).
   const plugin = async (outer: FastifyInstance): Promise<void> => {
     await outer.register(async (app: FastifyInstance) => {
     await registerProductFeedsAdminRoutes(app, {
       requireAdmin: options.requireAdmin,
+      refuseRestricted,
       emFactory: options.emFactory,
       feeds,
       selection,
@@ -1081,6 +1105,7 @@ export function productFeedsModule(
     if (deliveryConfig && deliveryService) {
       await registerProductFeedsDeliveryRoutes(app, {
         requireAdmin: options.requireAdmin,
+        refuseRestricted,
         config: deliveryConfig,
         delivery: deliveryService,
       });

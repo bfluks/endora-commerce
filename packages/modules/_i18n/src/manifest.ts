@@ -237,6 +237,13 @@ export const manifest = defineModuleManifest({
       'product_visibility_restricted_api_key_create',
       // … and refused the start of an impersonation (FR-099).
       'product_visibility_restricted_impersonation_start',
+      // … and refused five product feed actions (spec 202 D27, FR-087): create, duplicate, token
+      // rotate, both file downloads and the delivery target update.
+      'product_visibility_restricted_product_feed_create',
+      'product_visibility_restricted_product_feed_duplicate',
+      'product_visibility_restricted_product_feed_token_rotate',
+      'product_visibility_restricted_product_feed_download',
+      'product_visibility_restricted_product_feed_delivery_update',
     ] },
     { code: 'INTERNAL', tokens: ['customer_account_organization_missing'] },
     { code: 'NOT_FOUND' },
