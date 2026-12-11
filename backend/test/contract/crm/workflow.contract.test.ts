@@ -14,8 +14,10 @@ import {
   seedCrmAdmin,
   seedCrmOrder,
   setCrmCountingStatuses,
+  setCrmSetting,
   transitionCrmOpportunity,
 } from '../../helpers/seed-crm.js';
+import { CRM_SETTING_CODES } from '../../../../packages/modules/crm/src/manifest.js';
 
 /**
  * The workflow configuration endpoints
@@ -63,6 +65,7 @@ describe('crm workflow configuration (contract)', () => {
       ['PUT', '/transitions', { add: [{ fromStatusCode: 'new', toStatusCode: 'proposal' }] }],
       ['PUT', '/order-status-mappings', { mappings: [] }],
       ['PUT', '/value-counting-statuses', { order: ['paid'], quoteRequest: ['Approved'] }],
+      ['PUT', '/statuses/order', { orderedCodes: ['qualified', 'new', 'proposal', 'negotiation', 'won', 'lost'] }],
     ] as const)('%s %s answers 403 to a holder of crm:read only', async (method, path, payload) => {
       const response = await call(method, path, payload, viewer.cookies);
       expect(response.statusCode, response.body).toBe(403);
@@ -79,6 +82,53 @@ describe('crm workflow configuration (contract)', () => {
       expect(current.statuses.find((status) => status.code === 'qualified')?.defaultName).toBe('Qualified');
       expect(current.transitions).not.toContainEqual({ fromStatusCode: 'new', toStatusCode: 'proposal' });
       expect(current.valueCountingStatuses).toEqual({ order: [], quoteRequest: [] });
+      expect(current.statuses.map((status) => status.code).slice(0, 2)).toEqual(['new', 'qualified']);
+    });
+  });
+
+  // Issue #1560 — the whole list in its new order, one Command.
+  describe('PUT /statuses/order', () => {
+    const DEFAULT_ORDER = ['new', 'qualified', 'proposal', 'negotiation', 'won', 'lost'];
+    const codes = async () => (await workflow()).statuses.map((status) => status.code);
+
+    it('re-orders every status in one Command and answers 200 with the workflow', async () => {
+      const reordered = ['new', 'negotiation', 'qualified', 'proposal', 'lost', 'won'];
+      const response = await call('PUT', '/statuses/order', { orderedCodes: reordered });
+      expect(response.statusCode, response.body).toBe(200);
+      const body = OpportunityWorkflowResponseSchema.parse(response.json()).data;
+      expect(body.statuses.map((status) => status.code)).toEqual(reordered);
+      expect(await codes()).toEqual(reordered);
+
+      const entries = await h.auditLogService.query({ action: 'crm.status.reorder' });
+      const latest = entries.find(
+        (entry) => JSON.stringify(entry.stateAfter) === JSON.stringify({ order: reordered }),
+      );
+      expect(latest, JSON.stringify(entries.map((entry) => entry.stateAfter))).toBeDefined();
+      expect(latest?.objectType).toBe('crm_opportunity_status');
+      expect(latest?.stateBefore).toEqual({ order: DEFAULT_ORDER });
+
+      const restored = await call('PUT', '/statuses/order', { orderedCodes: DEFAULT_ORDER });
+      expect(restored.statusCode, restored.body).toBe(200);
+      expect(await codes()).toEqual(DEFAULT_ORDER);
+    });
+
+    it.each([
+      ['a status left out', ['new', 'qualified', 'proposal', 'negotiation', 'won']],
+      ['a status named twice', ['new', 'qualified', 'proposal', 'negotiation', 'won', 'lost', 'new']],
+      ['a code that is not configured', ['nowhere', 'new', 'qualified', 'proposal', 'negotiation', 'won', 'lost']],
+      ['a code in place of a configured one', ['nowhere', 'qualified', 'proposal', 'negotiation', 'won', 'lost']],
+    ])('refuses %s — 409 ORDER_STALE, and moves nothing', async (_case, orderedCodes) => {
+      const response = await call('PUT', '/statuses/order', { orderedCodes });
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json().error.code).toBe('ORDER_STALE');
+      expect(await codes()).toEqual(DEFAULT_ORDER);
+    });
+
+
+    it('refuses a body the schema does not accept', async () => {
+      const response = await call('PUT', '/statuses/order', { orderedCodes: [] });
+      expect(response.statusCode, response.body).toBe(400);
+      expect(response.json().error.code).toBe('VALIDATION_FAILED');
     });
   });
 
@@ -180,6 +230,18 @@ describe('crm workflow configuration (contract)', () => {
       });
       expect((await workflow()).statuses.map((status) => status.code)).not.toContain('closed_start');
     });
+
+    // `specs/209-quote-led-crm/` FR-056 — the `closed` kind is offered only in quote-led mode,
+    // which is off here, so creating such a stage writes nothing.
+    it('refuses a stage of kind closed while quote-led mode is off — 422 closed_kind_not_offered', async () => {
+      const response = await call('POST', '/statuses', { code: 'parked', defaultName: 'Parked', kind: 'closed' });
+      expect(response.statusCode, response.body).toBe(422);
+      expect(response.json().error).toMatchObject({
+        code: 'CRM_WORKFLOW_INVALID',
+        details: { rule: 'closed_kind_not_offered', code: 'closed_kind_not_offered' },
+      });
+      expect((await workflow()).statuses.map((status) => status.code)).not.toContain('parked');
+    });
   });
 
   describe('PATCH /statuses/:code', () => {
@@ -232,6 +294,16 @@ describe('crm workflow configuration (contract)', () => {
         details: { rule: 'won_status_required' },
       });
       expect((await workflow()).statuses.find((status) => status.code === 'won')?.kind).toBe('won');
+    });
+
+    it('refuses to change a kind to closed while quote-led mode is off — 422 closed_kind_not_offered', async () => {
+      const response = await call('PATCH', '/statuses/in_delivery', { kind: 'closed' });
+      expect(response.statusCode, response.body).toBe(422);
+      expect(response.json().error).toMatchObject({
+        code: 'CRM_WORKFLOW_INVALID',
+        details: { rule: 'closed_kind_not_offered' },
+      });
+      expect((await workflow()).statuses.find((status) => status.code === 'in_delivery')?.kind).toBe('open');
     });
   });
 
@@ -512,6 +584,47 @@ describe('crm workflow configuration (contract)', () => {
     it('answers 404 for a status that does not exist', async () => {
       const response = await call('DELETE', '/statuses/no_such_status');
       expect(response.statusCode, response.body).toBe(404);
+    });
+  });
+  // `specs/209-quote-led-crm/` T045, FR-056 — in quote-led mode a stage may close an Opportunity
+  // neither won nor lost; moving into it stamps `closedKind: 'closed'`. With the mode off again the
+  // existing stage keeps working, while a new one is refused. Last in the file: switching the mode on
+  // seeds the quote-led stages and trigger mappings, which `afterAll` clears.
+  describe('the closed kind in quote-led mode', () => {
+    it('is offered in the mode, closes as closed, and keeps working once the mode is off', async () => {
+      const opportunity = await createCrmOpportunity(h);
+      await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, true);
+      try {
+        const created = await call('POST', '/statuses', { code: 'parked', defaultName: 'Parked', kind: 'closed' });
+        expect(created.statusCode, created.body).toBe(201);
+        const changed = await call('POST', '/statuses', { code: 'shelved', defaultName: 'Shelved', kind: 'open' });
+        expect(changed.statusCode, changed.body).toBe(201);
+        const patched = await call('PATCH', '/statuses/shelved', { kind: 'closed' });
+        expect(patched.statusCode, patched.body).toBe(200);
+        const edge = await call('PUT', '/transitions', { add: [{ fromStatusCode: 'new', toStatusCode: 'parked' }] });
+        expect(edge.statusCode, edge.body).toBe(200);
+      } finally {
+        await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, false);
+      }
+
+      const moved = await transitionCrmOpportunity(h, opportunity.id, 'parked');
+      expect(moved.statusCode, moved.body).toBe(200);
+      const [row] = (await h
+        .em()
+        .fork()
+        .getConnection()
+        .execute(`select "closed_kind", "closed_at" from "crm_opportunities" where "id" = ?`, [opportunity.id])) as Array<{
+        closed_kind: string | null;
+        closed_at: Date | null;
+      }>;
+      expect(row?.closed_kind).toBe('closed');
+      expect(row?.closed_at).not.toBeNull();
+
+      const renamed = await call('PATCH', '/statuses/parked', { defaultName: 'Parked for later', kind: 'closed' });
+      expect(renamed.statusCode, renamed.body).toBe(200);
+      const refused = await call('POST', '/statuses', { code: 'set_aside', defaultName: 'Set aside', kind: 'closed' });
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(refused.json().error).toMatchObject({ details: { rule: 'closed_kind_not_offered' } });
     });
   });
 });

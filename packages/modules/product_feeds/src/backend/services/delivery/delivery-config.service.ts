@@ -8,9 +8,10 @@ import {
   type CredentialsPort,
   type FeedDeliveryHeader,
   type UpsertFeedDeliveryRequest,
+  isUuidShape,
 } from '@endora-commerce/contracts';
 import type { CommandBus } from '@endora-commerce/platform/commands';
-import { HttpError } from '@endora-commerce/platform/http';
+import { HttpError, assertOutboundDestination, assertOutboundHost } from '@endora-commerce/platform/http';
 import { rethrowIfModuleDisabled } from '@endora-commerce/platform/kernel';
 import { FeedDelivery } from '../../entities/feed-delivery.entity.js';
 import { ProductFeed } from '../../entities/product-feed.entity.js';
@@ -65,6 +66,7 @@ export class DeliveryConfigService {
   // -------------------------------------------------------------------------
 
   async find(productFeedId: string): Promise<FeedDelivery | null> {
+    if (!isUuidShape(productFeedId)) return null;
     return this.deps.emFactory().findOne(FeedDelivery, { productFeedId });
   }
 
@@ -243,6 +245,7 @@ export class DeliveryConfigService {
   // -------------------------------------------------------------------------
 
   private async requireFeed(productFeedId: string): Promise<ProductFeed> {
+    if (!isUuidShape(productFeedId)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
     const feed = await this.deps.emFactory().findOne(ProductFeed, { id: productFeedId });
     if (!feed) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
     return feed;
@@ -269,6 +272,9 @@ export class DeliveryConfigService {
           reason: PRODUCT_FEED_ERROR_CODES.DELIVERY_TARGET_REFUSED,
         });
       }
+      // The host is resolved too: a name that answers an internal address is
+      // refused now, with the field named, rather than at the first delivery.
+      await assertOutboundDestination(verdict.url.toString(), { field: 'requestUrl', schemes: ['https:'] });
       const submitted = input.headers ?? [];
       assertNoDuplicateHeaders(submitted);
       const plainHeaders: Record<string, string> = {};
@@ -300,6 +306,8 @@ export class DeliveryConfigService {
         { field: 'passiveMode' },
       );
     }
+
+    await assertOutboundHost(input.host, { field: 'host' });
 
     return {
       ...base,

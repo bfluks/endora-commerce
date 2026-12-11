@@ -2,8 +2,10 @@ import type { FastifyRequest } from 'fastify';
 import {
   LANGUAGE_FALLBACK,
   SUPPORTED_LANGUAGES,
+  parseAcceptLanguage,
+  translationLanguageOf,
   type Actor,
-  type SupportedLanguage,
+  type TranslationLanguage,
 } from '@endora-commerce/contracts';
 import { currentSalesChannel } from '../sales-channels/sales-channel-resolver.middleware.js';
 
@@ -22,7 +24,7 @@ import { currentSalesChannel } from '../sales-channels/sales-channel-resolver.mi
  *
  * otherwise (anonymous | customer | api_key)
  *   0. [reserved] a stored per-customer preference — see below
- *   1. Accept-Language, q-sorted, first tag that normalises
+ *   1. Accept-Language, q-sorted (`parseAcceptLanguage`, contracts), first tag that normalises
  *   2. the resolved sales channel's `defaultLanguage`
  *   3. LANGUAGE_FALLBACK
  * ```
@@ -42,11 +44,6 @@ import { currentSalesChannel } from '../sales-channels/sales-channel-resolver.mi
  * one kernel file now: the roots keep one line each, the admin lookup, which is
  * the only rung that reads a module's table.
  */
-
-/** Bound on the header read — the parse half of the security bound (D-139 § 8.1). */
-const MAX_HEADER_LENGTH = 512;
-/** Bound on how many tags are considered, applied **after** q-sorting. */
-const MAX_TAGS = 10;
 
 export interface RequestLanguageDeps {
   /**
@@ -83,66 +80,59 @@ export interface RequestLanguageDeps {
 }
 
 /**
- * A tag reduced to a language the platform ships a bundle for, or `null`.
+ * The enabled translation languages, as `_i18n` knows them (spec 206, FR-014):
+ * `{ en, pl } ∪ { primary subtag of every active language }`. `_i18n`
+ * registers the provider at composition; with none registered — a composition
+ * without `_i18n`, a CLI — the bound is the shipped set.
+ */
+export type TranslationLanguageProvider = () => ReadonlySet<string>;
+
+let translationLanguageProvider: TranslationLanguageProvider | null = null;
+
+/**
+ * Register the provider `normalise` reads on every call. Returns the
+ * unregister function; a second registration replaces the first, and
+ * unregistering a replaced provider is a no-op (`inProcessCaches.register`'s
+ * precedent).
+ */
+export function registerTranslationLanguageProvider(provider: TranslationLanguageProvider): () => void {
+  translationLanguageProvider = provider;
+  return () => {
+    if (translationLanguageProvider === provider) translationLanguageProvider = null;
+  };
+}
+
+/**
+ * A tag reduced to an enabled translation language, or `null`.
  *
- * The candidate set is `SUPPORTED_LANGUAGES` and nothing else — **not** the
- * channel's `languages[]` (D-135). That column is a market's content offer, is
- * empty on most rows that exist, and bounding by it would need an "empty means
+ * The candidate set is the shipped languages (`SUPPORTED_LANGUAGES`, always)
+ * plus whatever the registered provider answers — **not** the channel's
+ * `languages[]` (D-135). That column is a market's content offer, is empty on
+ * most rows that exist, and bounding by it would need an "empty means
  * unbounded" carve-out: an absent value silently becoming a permissive one.
  *
  * A tag that does not normalise is not an error and is not echoed anywhere. It
  * falls to the next rung; it never becomes one.
  */
-export function normalise(tag: string | null | undefined): SupportedLanguage | null {
+export function normalise(tag: string | null | undefined): TranslationLanguage | null {
   if (!tag) return null;
   const primary = tag.split('-', 1)[0]?.trim().toLowerCase() ?? '';
-  return (SUPPORTED_LANGUAGES as readonly string[]).includes(primary)
-    ? (primary as SupportedLanguage)
-    : null;
+  // The form first (`translationLanguageOf` also splits on `_`, which this
+  // ladder has never accepted): `de.json` or `deutsch` is not a language.
+  if (translationLanguageOf(primary) !== primary) return null;
+  if ((SUPPORTED_LANGUAGES as readonly string[]).includes(primary)) return primary;
+  return translationLanguageProvider?.().has(primary) ? primary : null;
 }
 
 /**
- * `Accept-Language` as an ordered list of tags, heaviest `q` first.
- *
- * RFC 9110 makes the header a q-weighted list, and three sites in the tree read
- * it as `split(',')[0]` — so `en;q=0.2,pl;q=0.9` is read as English by every
- * one of them. Exported for their conversion (T024); nothing else in this
- * feature reads it.
- *
- * Bounded twice, because the header is attacker-controlled on every request:
- * to {@link MAX_HEADER_LENGTH} characters and, after weighting, to
- * {@link MAX_TAGS} tags. Exceeding either is not an error — the remainder is
- * simply not read. A malformed `q` drops its tag rather than guessing a weight.
- * `*` is returned as an ordinary tag and never normalises.
+ * Whether a route may answer in `code` (spec 206): a lower-case primary subtag
+ * of an enabled translation language — the rule the bundle route applies to its
+ * `?language=`. Unlike {@link normalise} it reduces nothing: a query value is a
+ * language code the client chose from the enabled list, not a header to read a
+ * language out of, so `de-AT` and `DE` are refused rather than answered as `de`.
  */
-export function parseAcceptLanguage(header: string | string[] | undefined): string[] {
-  const raw = Array.isArray(header) ? header[0] : header;
-  if (!raw) return [];
-  const weighted: Array<{ tag: string; weight: number; order: number }> = [];
-  for (const part of raw.slice(0, MAX_HEADER_LENGTH).split(',')) {
-    const [tagPart, ...parameters] = part.split(';');
-    const tag = tagPart?.trim() ?? '';
-    if (tag.length === 0) continue;
-    const weight = readWeight(parameters);
-    if (weight === null) continue;
-    weighted.push({ tag, weight, order: weighted.length });
-  }
-  weighted.sort((a, b) => b.weight - a.weight || a.order - b.order);
-  return weighted.slice(0, MAX_TAGS).map((entry) => entry.tag);
-}
-
-/** The `q` parameter of one list element: its weight, `1` by default, or `null` if malformed. */
-function readWeight(parameters: string[]): number | null {
-  for (const parameter of parameters) {
-    const separator = parameter.indexOf('=');
-    if (separator < 0) continue;
-    if (parameter.slice(0, separator).trim().toLowerCase() !== 'q') continue;
-    const value = parameter.slice(separator + 1).trim();
-    const parsed = Number(value);
-    if (value.length === 0 || !Number.isFinite(parsed)) return null;
-    return parsed;
-  }
-  return 1;
+export function isEnabledTranslationLanguage(code: string): boolean {
+  return normalise(code) === code;
 }
 
 /**
@@ -163,8 +153,8 @@ function readWeight(parameters: string[]): number | null {
  */
 export function createRequestLanguageResolver(
   deps: RequestLanguageDeps,
-): (request: FastifyRequest) => Promise<SupportedLanguage> {
-  return async (request: FastifyRequest): Promise<SupportedLanguage> => {
+): (request: FastifyRequest) => Promise<TranslationLanguage> {
+  return async (request: FastifyRequest): Promise<TranslationLanguage> => {
     // `Actor | undefined` rather than `Actor`, and the widening is this site's
     // rather than the declaration's (T118b). `request.actor` is decorated by
     // `auth`'s `onRequest` hook, and this resolver runs while an error is being
@@ -190,10 +180,12 @@ export function createRequestLanguageResolver(
       return normalise(await deps.adminPreferredLanguage(actor.adminUserId)) ?? LANGUAGE_FALLBACK;
     }
 
-    // Rung 0 — a stored per-customer preference goes here when one exists, and
-    // the storefront's language switcher must write it for a logged-in buyer
-    // (D-133). Deliberately a comment and not a branch: there is no column, no
-    // contract field and no screen, and #234 does not need one.
+    // A customer account's stored `preferredLanguage` (issue #652, D-292) is
+    // deliberately not a rung. It governs messages composed **outside** a
+    // request — the e-mails a sender writes to that account, resolved against
+    // the rendering channel. **Inside** a request the header wins: the buyer is
+    // looking at a storefront page in the language they chose there, and the
+    // answer is written in it (D-131).
 
     for (const tag of parseAcceptLanguage(request.headers['accept-language'])) {
       const language = normalise(tag);

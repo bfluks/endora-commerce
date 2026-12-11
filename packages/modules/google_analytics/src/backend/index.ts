@@ -1,7 +1,12 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { FastifyRequest } from 'fastify';
+import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
-import type { CmsBlockSeedPort } from '@endora-commerce/contracts';
+import {
+  GOOGLE_ANALYTICS_SETTING_CODES,
+  type CmsBlockSeedPort,
+  type SettingWriteValidatorRegistryPort,
+} from '@endora-commerce/contracts';
 import type {
   AuditPort,
   ModuleContext,
@@ -9,7 +14,7 @@ import type {
   SettingsReadPort,
 } from '@endora-commerce/platform/kernel';
 import { lazyPort } from '@endora-commerce/platform/kernel';
-import { StorefrontRevalidator } from '@endora-commerce/platform/http';
+import { StorefrontRevalidator, outboundDestinationSettingValidator } from '@endora-commerce/platform/http';
 import { GaConfigService } from './services/ga-config.service.js';
 import {
   GaCustomEventsService,
@@ -19,7 +24,9 @@ import {
 import {
   createGaDeliveryQueue,
   createGaDeliveryWorker,
+  type GaDeliveryJobData,
 } from './services/ss-delivery-queue.js';
+import { startGaDeliverySweep } from './services/ss-delivery-sweep.js';
 import { makeEnqueuer, makeProcessor } from './services/ss-delivery.service.js';
 import { Ga4MpClient } from './services/ga4-mp-client.js';
 import { ensureCookieConsentBlock } from './services/cookie-consent-block-seeder.js';
@@ -65,6 +72,8 @@ interface GaServices {
   readonly configService: GaConfigService;
   readonly invalidateConfig: () => void;
   readonly enqueueCollect: ReturnType<typeof makeEnqueuer> | undefined;
+  /** The producer's queue, for the finished-job sweep (issue #1248); absent without Redis. */
+  readonly deliveryQueue: Queue<GaDeliveryJobData> | undefined;
 }
 
 export interface GoogleAnalyticsCradle {
@@ -82,6 +91,16 @@ export interface GoogleAnalyticsCradle {
 }
 
 export function registerModule(ctx: ModuleContext): void {
+  // The server-side address is where events are sent: a save is refused unless
+  // it points at a public (or allow-listed) address.
+  ctx.onBoot(() => {
+    lazyPort<SettingWriteValidatorRegistryPort>(ctx, 'settingWriteValidatorRegistry').register(
+      outboundDestinationSettingValidator({
+        contributorModuleId: 'google_analytics',
+        codes: [GOOGLE_ANALYTICS_SETTING_CODES.SERVER_SIDE_ENDPOINT],
+      }),
+    );
+  });
   ctx.di.register({
     googleAnalyticsServices: ctx
       .asFunction(
@@ -118,6 +137,7 @@ export function registerModule(ctx: ModuleContext): void {
             customEvents,
             configService,
             invalidateConfig,
+            deliveryQueue,
             enqueueCollect: deliveryQueue
               ? makeEnqueuer(deliveryQueue, (salesChannelId) =>
                   configService.isServerSideOn(salesChannelId),
@@ -171,6 +191,22 @@ export function registerModule(ctx: ModuleContext): void {
         ),
         { logger: app.log },
       );
+    }
+
+    // Issue #1248 — the hourly sweep of finished delivery jobs, which carry
+    // the visitor's data, attached and gated exactly as the delivery consumer:
+    // through `ctx.worker`, so no tick runs while this module is off, and only
+    // where this process runs the consumer.
+    if (process.env['BACKEND_ROLE'] !== 'api' && moduleQueueRedis && googleAnalyticsServices.deliveryQueue) {
+      await startGaDeliverySweep({
+        redis: moduleQueueRedis,
+        deliveryQueue: googleAnalyticsServices.deliveryQueue,
+        log: ctx.log,
+        attach: (worker) => ctx.worker(worker, { logger: app.log }),
+        onClose: (close) => {
+          app.addHook('onClose', close);
+        },
+      });
     }
 
     await registerGoogleAnalyticsStorefrontRoutes(app, {

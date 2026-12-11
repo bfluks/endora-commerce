@@ -11,7 +11,7 @@ import {
 } from './tenant-context.js';
 import { orgFilterCond, customerFilterCond } from './filters.js';
 import { withSystemScope, withOrgScope, setEscapeHatchAuditSink } from './escape-hatch.js';
-import { orgConstraintFor, ruleVisibleForScope } from './derived-scope.js';
+import { orgConstraintFor, ruleInScope } from './derived-scope.js';
 
 describe('resolveTenantContext', () => {
   it('customer → single-org confined to their organization + account', () => {
@@ -138,7 +138,7 @@ describe('ambient context store', () => {
    * try/finally around a callback that may be `async`. Node 24 made
    * `AsyncContextFrame` the default and the same call became frame-scoped, so
    * the defect is invisible on a developer's Node 24+ and live on the Node
-   * 22.17 floor this repository supports and CI runs (`engines.node`). Two
+   * 22.22.2 floor this repository supports and CI runs (`engines.node`). Two
    * tests were red in CI and green on every machine for exactly that reason —
    * `test/unit/seeds/seed-scope.test.ts` and
    * `packages/platform/src/kernel/lifecycle/registry-cache-scope.test.ts`, both of which strip the
@@ -293,7 +293,7 @@ describe('rule-scoped visibility', () => {
   it('platform admin sees every rule', async () => {
     const ctx = resolveTenantContext({ kind: 'admin', adminUserId: 'a' }, { allowAll: true });
     await runWithTenantContext(ctx, async () => {
-      expect(ruleVisibleForScope(['org-B'])).toBe(true);
+      expect(await ruleInScope(['org-B'])).toBe(true);
     });
   });
 
@@ -303,9 +303,9 @@ describe('rule-scoped visibility', () => {
       { allowAll: false, allowedOrganizationIds: ['org-A'] },
     );
     await runWithTenantContext(ctx, async () => {
-      expect(ruleVisibleForScope(['org-B'])).toBe(false);
-      expect(ruleVisibleForScope(['org-A', 'org-B'])).toBe(true);
-      expect(ruleVisibleForScope([])).toBe(true);
+      expect(await ruleInScope(['org-B'])).toBe(false);
+      expect(await ruleInScope(['org-A', 'org-B'])).toBe(true);
+      expect(await ruleInScope([])).toBe(true);
     });
   });
 });

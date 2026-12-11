@@ -1,73 +1,71 @@
-import { useCallback, useState, type ReactNode } from 'react';
-import { Alert, AlertDescription, Button, Card, CardContent, CardHeader, CardTitle } from '@endora-commerce/admin-kit/ui';
+import { useId, type ReactNode } from 'react';
+import { EditorSection, HelpTip } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import {
   FulfilmentStrategyPicker,
   type FulfilmentStrategyValue,
   type FulfilmentWarehouseOption,
 } from '@endora-commerce/admin-kit/components';
+import { DeclaredFieldError, describedBy } from '../components/declared-field-notes.js';
 
 /**
  * Organization-level fulfilment-strategy override (precedence: Product →
- * Organization → Sales Channel → platform default). Self-contained draft +
- * Save; persistence is delegated to `onSave` so the parent owns the PATCH and
- * its optimistic-lock token. Remount (via `key`) to reset the draft after a
- * successful refresh.
+ * Organization → Sales Channel → platform default).
+ *
+ * **A section of the organization detail's one Save** (feature 180, WP-7;
+ * `specs/180-one-save-zone-editors/contracts/other-editors-save-ui.md` §2). It
+ * has no Save of its own any more: the value is the host's draft, and the
+ * page's Save writes it in the host part's one `PATCH …/organizations/:id`,
+ * under the organization's `expectedUpdatedAt`.
  */
 export interface FulfilmentStrategyPanelProps {
-  initial: FulfilmentStrategyValue;
+  value: FulfilmentStrategyValue;
+  onChange: (value: FulfilmentStrategyValue) => void;
   warehouses: FulfilmentWarehouseOption[];
-  onSave: (value: FulfilmentStrategyValue) => Promise<void>;
+  /** While the page's Save runs. */
+  disabled?: boolean;
+  /**
+   * `specs/193-admin-form-extensions/` WP-E1 — the declared field's effective
+   * label and help (`fulfilmentStrategy` on `organization.edit`): the section's
+   * title, and a `HelpTip` beside it, as every other field shows an override's
+   * help. Absent, the section's own title and no tip.
+   */
+  title?: ReactNode;
+  help?: ReactNode;
+  /** A refused save's or a client rule's message for the strategy, tied to its select. */
+  error?: string | undefined;
 }
 
 export function FulfilmentStrategyPanel({
-  initial,
+  value,
+  onChange,
   warehouses,
-  onSave,
+  disabled = false,
+  title,
+  help,
+  error,
 }: FulfilmentStrategyPanelProps): ReactNode {
   const t = useTranslation('core');
-  const [value, setValue] = useState<FulfilmentStrategyValue>(initial);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleSave = useCallback(async (): Promise<void> => {
-    setBusy(true);
-    setError(null);
-    try {
-      await onSave({
-        strategy: value.strategy,
-        warehouseOrder: value.strategy === 'defined_order' ? value.warehouseOrder : [],
-      });
-    } catch {
-      setError(t('fulfilment.saveError'));
-    } finally {
-      setBusy(false);
-    }
-  }, [onSave, value, t]);
-
+  // `EditorSection` names its heading `<id>-title`; the tip names that subject.
+  const sectionId = useId();
   return (
-    <Card className="mb-4">
-      <CardHeader>
-        <CardTitle>{t('fulfilment.orgTitle')}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <FulfilmentStrategyPicker
-          value={value}
-          onChange={setValue}
-          warehouses={warehouses}
-          allowInherit
-          disabled={busy}
-          idPrefix="org-fulfilment"
-        />
-        {error ? (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
-        <Button size="sm" disabled={busy} onClick={(): void => void handleSave()}>
-          {busy ? t('fulfilment.saving') : t('fulfilment.save')}
-        </Button>
-      </CardContent>
-    </Card>
+    // Issue #1515 — a section of the Commerce tab's card, not a card of its own.
+    <EditorSection
+      id={sectionId}
+      title={title ?? t('fulfilment.orgTitle')}
+      {...(help === undefined ? {} : { action: <HelpTip subjectId={`${sectionId}-title`}>{help}</HelpTip> })}
+    >
+      <FulfilmentStrategyPicker
+        value={value}
+        onChange={onChange}
+        warehouses={warehouses}
+        allowInherit
+        disabled={disabled}
+        idPrefix="org-fulfilment"
+        describedBy={describedBy('org-fulfilment', error)}
+        invalid={error !== undefined}
+      />
+      <DeclaredFieldError id="org-fulfilment" error={error} />
+    </EditorSection>
   );
 }

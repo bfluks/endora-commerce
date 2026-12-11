@@ -29,6 +29,18 @@ export const SESSION_COOKIE_NAME = 'b2b_session';
 export const ADMIN_SESSION_COOKIE_NAME = 'b2b_admin_session';
 
 /**
+ * The admin session cookie's `SameSite` attribute, for every module that sets
+ * it (sign-in, the second step, the federated sign-in callback, the end of an
+ * impersonation). `strict`: the Admin UI calls the API from a page on the same
+ * site, so the cookie never has to travel on a navigation that began on another
+ * site. A federated sign-in still completes — a browser stores a `Strict` cookie
+ * set by the provider's top-level redirect back, and the Admin UI's calls after
+ * it are same-site. What changes is a link to an API page from another site
+ * (a chat message, an e-mail): it opens without the admin session.
+ */
+export const ADMIN_SESSION_COOKIE_SAME_SITE = 'strict' as const;
+
+/**
  * The storefront's pending second-step cookie: the opaque challenge id between
  * the first factor and the code screen (`/login/mfa`). Two writers, one reader:
  * the storefront's password sign-in sets it, and so does the backend when a
@@ -37,6 +49,16 @@ export const ADMIN_SESSION_COOKIE_NAME = 'b2b_admin_session';
  * minutes, never in a URL.
  */
 export const MFA_CHALLENGE_COOKIE_NAME = 'b2b_mfa_challenge';
+
+/**
+ * The storefront's one-render "your basket was carried over" notice: `adopted`
+ * or `merged`, read and cleared by the next page render. Two writers, one
+ * reader, as {@link MFA_CHALLENGE_COOKIE_NAME}: the storefront's sign-in
+ * actions set it, and so does `mfa`'s federated callback, which signs the
+ * customer in with no storefront action in between (issue #1188). `httpOnly`,
+ * path `/`, thirty seconds.
+ */
+export const CART_MERGE_FLASH_COOKIE_NAME = 'b2b_cart_merge_flash';
 
 /**
  * The cookie a completed administrator sign-in leaves on the device, so that

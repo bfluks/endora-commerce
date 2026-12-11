@@ -54,7 +54,8 @@ const settings = defineModuleSettingsManifest({
     },
     {
       // Minutes of inactivity after which an admin is signed out of the Admin
-      // UI. Enforced client-side by an idle timer in the admin app.
+      // UI. Enforced by an idle timer in the admin app, and on the server by
+      // `auth`, which ends an administrator session idle for this long.
       code: 'admin.idle_logout_minutes',
       name: 'Admin idle logout (minutes)',
       description:
@@ -129,6 +130,34 @@ const settings = defineModuleSettingsManifest({
       groupCode: 'shop',
       valueType: 'string',
       defaultValue: '',
+    },
+    {
+      // Feature 163 (FR-035) — `Organization.logo` in the storefront's
+      // structured data. The `_asset_id` suffix gives the generic Settings
+      // screen its asset picker.
+      code: 'shop.logo_asset_id',
+      name: 'Shop logo',
+      description:
+        'The logo search engines show for your organisation, published in the ' +
+        'storefront\'s structured data. Choose a public image from the Assets ' +
+        'Library. Leave empty to publish no logo.',
+      groupCode: 'shop',
+      valueType: 'string',
+      defaultValue: '',
+    },
+    {
+      // Feature 163 (FR-035) — `Organization.sameAs`. Each entry must be an
+      // https:// address; the module's own write validator refuses anything else.
+      code: 'shop.social_profiles',
+      name: 'Social profiles',
+      description:
+        'Addresses of your organisation\'s profiles on social networks and ' +
+        'other sites, one per entry, each a full https:// address. Published ' +
+        'in the storefront\'s structured data so search engines can link them ' +
+        'to your shop.',
+      groupCode: 'shop',
+      valueType: 'string_list',
+      defaultValue: [],
     },
     {
       // Speculation Rules (prerender/prefetch) hint emitted by the storefront
@@ -214,7 +243,12 @@ export const manifest = defineModuleManifest({
   // both of which `auth` owns. It closes no cycle (`auth` → `admin_roles` → ∅)
   // and shifts no migration order, because T018 moved this module's tables into
   // the kernel and it ships no migrations of its own.
-  dependencies: ['auth'],
+  //
+  // Feature 163 (FR-035) — `assets_library` is declared because shop info
+  // resolves `shop.logo_asset_id` through its `assetsLibraryPort`. It closes no
+  // cycle (`assets_library` → `auth`, `admin_users` → ∅ of this module), and
+  // both modules are `nonDeactivatable`, so no operator switch is affected.
+  dependencies: ['auth', 'assets_library'],
   settings,
   // Feature 074 (Constitution XVII), test C2 — functional base, and named by
   // ruling 1. The control that used to be here was one of the nineteen that
@@ -377,8 +411,36 @@ export const manifest = defineModuleManifest({
       // `requireAdmin('settings:read')` — so the palette offered the screen to
       // every role and every role without the code collected a 403 on arrival.
       requiredPermission: 'settings:read',
-      keywords: ['settings', 'preferences', 'config', 'ustawienia'],
+      keywords: ['settings', 'preferences', 'config'],
+      keywordsKey: 'actions.openSettings.keywords',
       weight: 250,
+    },
+    // Issue #516 (Principle XVI): the two other sidebar screens. Each declares
+    // the code its route enforces — `settings:read` for the group list,
+    // `settings:write` for the cache flush, whose only purpose is a write.
+    {
+      id: 'open-setting-groups',
+      labelKey: 'actions.openSettingGroups.label',
+      descriptionKey: 'actions.openSettingGroups.description',
+      icon: 'Settings',
+      targetRoute: '/settings/groups',
+      requiredPermission: 'settings:read',
+      keywords: ['settings', 'groups', 'sections'],
+      keywordsKey: 'actions.openSettingGroups.keywords',
+      weight: 251,
+    },
+    {
+      id: 'clear-cache',
+      labelKey: 'actions.clearCache.label',
+      descriptionKey: 'actions.clearCache.description',
+      icon: 'Eraser',
+      targetRoute: '/settings/cache',
+      requiredPermission: 'settings:write',
+      // The screen also rebuilds the search index and reloads translations
+      // (issue #1550), so the palette finds it by those words too.
+      keywords: ['cache', 'clear', 'flush', 'purge', 'reindex', 'search index', 'translations'],
+      keywordsKey: 'actions.clearCache.keywords',
+      weight: 252,
     },
   ],
 });
@@ -387,15 +449,41 @@ export const manifest = defineModuleManifest({
 export const settingsManifest = settings;
 
 /**
- * The operator command this module declares — feature 080, T042b / D-160.9.
+ * The operator commands this module declares — feature 080, T042b / D-160.9.
  *
- * It was `scripts/cache-clear.ts`, which opened its own Redis connection and
- * built its own `CacheAdminService`. It flushes through the composition's now.
+ * `cache-clear` was `scripts/cache-clear.ts`, which opened its own Redis
+ * connection and built its own `CacheAdminService`. It flushes through the
+ * composition's now.
+ *
+ * `reencrypt-secrets` moves every stored `secret` setting value onto the
+ * current `SETTINGS_SECRET_ENCRYPTION_KEY` after a key change. The values sit
+ * in the kernel's tables; this module declares the command because it owns the
+ * settings administration.
  */
 export const cliCommands: ReadonlyArray<ModuleCliCommand<ModuleContext>> = [
   {
     name: 'cache-clear',
     summary: 'Flush selected (or all) Redis cache namespaces.',
     run: async (context) => (await import('./backend/cli/cache-clear.js')).cacheClear(context),
+  },
+  {
+    name: 'reencrypt-secrets',
+    summary: 'Re-encrypt stored secret setting values into the current format under the current key.',
+    help: `usage: settings reencrypt-secrets [--dry-run] [--batch-size=<n>]
+
+Re-encrypts every stored secret setting value under the current SETTINGS_SECRET_ENCRYPTION_KEY,
+reading values written under a key listed in SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS, and
+writes each in the current format, bound to where it is stored. A value in an earlier format is
+re-encrypted even under the current key. Idempotent: a value already in the current format
+under the current key is left alone.
+
+  --dry-run         count what would be re-encrypted and write nothing
+  --batch-size=<n>  rows per batch (default 500)
+
+Prints how many values were re-encrypted, already current and unreadable, and
+exits 1 when any is unreadable: add the key it names to SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS before
+removing anything.`,
+    run: async (context) =>
+      (await import('./backend/cli/reencrypt-secrets.js')).reencryptSecrets(context),
   },
 ];

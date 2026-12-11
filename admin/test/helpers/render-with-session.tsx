@@ -11,14 +11,15 @@ import { MODULE_ADMIN_CONTRIBUTIONS } from '../../src/modules.generated.js';
 import type { AdminContributions } from '@endora-commerce/admin-kit/contributions';
 import type {
   AdminBlockContribution,
+  AdminFieldContribution,
   AdminModulePresenceResponse,
   AdminZoneContribution,
   ModulePresence,
 } from '@endora-commerce/contracts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { TranslationProvider } from '../../../packages/admin-shell/src/i18n/TranslationProvider';
-import type { Bundle } from '../../../packages/admin-shell/src/i18n/types';
+import { TranslationProvider } from '@endora-commerce/admin-kit/i18n';
+import type { Bundle } from '@endora-commerce/admin-kit/i18n';
 
 /**
  * Mount a subject under the **real** session and module-presence providers,
@@ -123,13 +124,23 @@ export function modulePresence(options: {
   readonly present?: readonly string[];
   readonly absent?: readonly string[];
   readonly degraded?: boolean;
+  /**
+   * `specs/209-quote-led-crm/` R-11 — the surface flags the payload carries. Omitted, the
+   * projection carries none, as a server whose modules declare none answers: every surface
+   * conditioned on a flag is then hidden.
+   */
+  readonly surfaceFlags?: Readonly<Record<string, boolean>>;
 }): AdminModulePresenceResponse {
   const absent = new Set(options.absent ?? []);
   const rows = [
     ...(options.present ?? []).filter((id) => !absent.has(id)).map((id) => presenceRow(id, true)),
     ...[...absent].map((id) => presenceRow(id, false)),
   ];
-  return { modules: rows, degraded: options.degraded ?? false };
+  return {
+    modules: rows,
+    degraded: options.degraded ?? false,
+    ...(options.surfaceFlags === undefined ? {} : { surfaceFlags: { ...options.surfaceFlags } }),
+  };
 }
 
 /**
@@ -231,6 +242,8 @@ export interface SessionWrapperOptions {
     readonly contributions: {
       readonly zones?: readonly AdminZoneContribution[];
       readonly blocks?: readonly AdminBlockContribution[];
+      /** Feature 193: a declared form's slot fields, read through `useAdminFormContributions`. */
+      readonly fields?: readonly AdminFieldContribution[];
     };
   }[];
   /**

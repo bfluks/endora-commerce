@@ -35,6 +35,12 @@ export interface LookupPickerProps {
   clearable?: boolean;
   /** The label of `value` when it was chosen elsewhere (a preselection, a stored value). */
   selectedLabel?: string;
+  /** Ids of the hint and error describing the field — what `FormField` hands its control (#1564). */
+  ariaDescribedBy?: string | undefined;
+  /** The field is failing validation (`aria-invalid`). */
+  invalid?: boolean;
+  /** `aria-required` on the combobox — a `FormField`'s `required`, which the field hands its control. */
+  ariaRequired?: boolean;
 }
 
 interface RemoteOptions {
@@ -134,6 +140,9 @@ function RemotePicker(props: LookupPickerProps & { remote: RemoteOptions }): Rea
       <Combobox<string>
         id={props.id ?? ''}
         ariaLabel={props.ariaLabel}
+        ariaDescribedBy={props.ariaDescribedBy}
+        invalid={props.invalid ?? false}
+        ariaRequired={props.ariaRequired ?? false}
         options={remote.options}
         value={props.value}
         onChange={props.onChange}
@@ -272,6 +281,9 @@ export function SalesChannelSelect(
       <Combobox<string>
         id={props.id ?? ''}
         ariaLabel={props.ariaLabel}
+        ariaDescribedBy={props.ariaDescribedBy}
+        invalid={props.invalid ?? false}
+        ariaRequired={props.ariaRequired ?? false}
         options={options}
         value={props.value}
         onChange={props.onChange}

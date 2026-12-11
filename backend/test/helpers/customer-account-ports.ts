@@ -1,14 +1,19 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
+  AuthSessionPort,
   CustomerAccountAdminSearchPort,
-  CustomerAccountLifecycleWritePort,
+  CustomerAccountAnonymizedEventV1,
+  CustomerAccountCommandPort,
   CustomerAccountMemberWritePort,
   CustomerAccountReadPort,
 } from '@endora-commerce/contracts';
 import type { AuditLogService } from '@endora-commerce/platform/composition';
-import type { CommandBus } from '../../src/commands/index.js';
+import { EventBus } from '@endora-commerce/platform/events';
+import { getTenantContext, withSystemScope, withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
+import type { Command, CommandBus } from '../../src/commands/index.js';
 import type { PersonalOrganizationProvisionApi } from '@endora-commerce/mod-organizations/ports';
 import { PersonalOrganizationService } from '../../../packages/modules/organizations/src/backend/services/personal-organization-service.js';
+import { personalOrganizationProvisionApi } from '../../../packages/modules/organizations/src/backend/services/personal-organization-provision-api.js';
 // **`dist`, not `src`** (feature 146): these value-import `customer_accounts`'
 // `CustomerAccount` entity, and `QuoteRequestAccountPolicy` is
 // `@TransitivelyScoped('CustomerAccount', …)`. A second, source-evaluated class
@@ -19,15 +24,21 @@ import {
   CustomerAccountMemberWriteService,
   CustomerAccountReadService,
 } from '../../../packages/modules/customer_accounts/dist/backend/services/customer-account-ports.js';
+import { CustomerAccountAdminSearchService } from '../../../packages/modules/customer_accounts/dist/backend/services/customer-account-lifecycle-ports.js';
+import { CustomerAccountCommandService } from '../../../packages/modules/customer_accounts/dist/backend/services/customer-account-command-port.js';
+import { organizationFactsOver } from '../../../packages/modules/customer_accounts/dist/backend/commands/customer-account-role-rules.js';
 import {
-  CustomerAccountAdminSearchService,
-  CustomerAccountLifecycleWriteService,
-} from '../../../packages/modules/customer_accounts/dist/backend/services/customer-account-lifecycle-ports.js';
+  TEST_BUYER_SELF_SERVICE_CALL_GRANTS,
+  TEST_BUYER_SELF_SERVICE_GRANTS,
+  transactionBoundCommandBus,
+} from './sales-channels-service.js';
 import { twoFactorEnrolmentsFor } from './two-factor-enrolments.js';
 
 /**
  * The two `customer_accounts` ports a hand-built `organizations` service needs
- * (feature 075, Phase C).
+ * (feature 075, Phase C): the read port and what is left of the member write
+ * port, `attachToOrganization` (its other writes were removed in 0.114.0 and
+ * are {@link customerAccountCommandsFor}'s).
  *
  * The **real** implementations rather than stubs: they are the same classes
  * the container registers, so a test that builds a service by hand exercises
@@ -39,62 +50,118 @@ export function customerAccountPortsFor(emFactory: () => EntityManager): {
   read: CustomerAccountReadPort;
   write: CustomerAccountMemberWritePort;
 } {
+  const read = new CustomerAccountReadService(emFactory, twoFactorEnrolmentsFor(emFactory, 'customer'));
   return {
-    read: new CustomerAccountReadService(emFactory, twoFactorEnrolmentsFor(emFactory, 'customer')),
+    read,
     write: new CustomerAccountMemberWriteService(
       emFactory,
       twoFactorEnrolmentsFor(emFactory, 'customer'),
+      // Issue #2146 — the real single-owner rule, asked on the write's transaction.
+      personalOrganizationProvisionFor(emFactory, read),
     ),
   };
 }
 
-/**
- * The account lifecycle port `customers`' hand-built services need
- * (feature 075, Phase C) — again the real implementation, for the reason
- * above: it is where the audit row for a block, a delete or a scrub is
- * written, so a stub here would make every one of those assertions vacuous.
- */
-export function customerAccountLifecycleWriteFor(
-  emFactory: () => EntityManager,
-  auditLog: AuditLogService,
-  commandBus?: CommandBus,
-  personalOrganizations: PersonalOrganizationProvisionApi = personalOrganizationProvisionFor(
-    emFactory,
-  ),
-): CustomerAccountLifecycleWritePort {
-  return new CustomerAccountLifecycleWriteService(
-    emFactory,
-    auditLog,
-    twoFactorEnrolmentsFor(emFactory, 'customer'),
-    personalOrganizations,
-    commandBus,
-  );
+export interface CustomerAccountCommandsForOptions {
+  /**
+   * The bus to run on; by default the real bus over the test's own transaction
+   * ({@link transactionBoundCommandBus}). Pass `events` with it, so the work a
+   * Command defers to its commit is deferred on the bus that commits it.
+   */
+  readonly commandBus?: CommandBus;
+  readonly events?: EventBus;
+  /**
+   * Who the writes are attributed to when the call has no ambient scope: that
+   * administrator, or — absent — the `system` actor of a worker.
+   */
+  readonly actingFor?: string;
+  /** `auth`'s sessions, which a block and a deletion end; nothing is ended by default. */
+  readonly sessions?: Pick<AuthSessionPort, 'destroyAllForCustomer'>;
+  /**
+   * A stand-in for the provisioning; the single-owner rule of a personal
+   * Organization (issue #2146) stays the real one.
+   */
+  readonly personalOrganizations?: Pick<PersonalOrganizationProvisionApi, 'provisionFor'>;
+  readonly announceAnonymized?: (payload: CustomerAccountAnonymizedEventV1) => Promise<void>;
 }
 
 /**
- * D-178 — `organizations`' co-transactional provisioning seam, the real
- * implementation, for the same reason the two ports above are real: it is what
- * makes `createStandalone` write the account **and** its personal organisation
- * in one transaction, and a stub here would make every assertion about that
- * atomicity vacuous.
+ * `customerAccountCommandPort` for a hand-built service
+ * (`specs/186-aggregate-ports/`, issue #1822) — the real implementation, on
+ * the real bus over the test's own transaction, so the entry each Command
+ * records lands in the rows a `setupTestDb` suite reads and rolls back.
  *
- * It needs neither of `customer_accounts`' ports — `provisionFor` reads and
- * writes only `organizations`' own table — so the `PersonalOrganizationService`
- * built here is handed a pair that throws if anything ever reaches for one.
+ * A hand-built service is called with no request around it, and the bus
+ * refuses to run without a TenantContext; a call outside one is opened in a
+ * system scope — acting for `actingFor` when it is given — which is what the
+ * admin route's request or the sweep's worker would have supplied.
+ */
+export function customerAccountCommandsFor(
+  emFactory: () => EntityManager,
+  auditLog: AuditLogService,
+  options: CustomerAccountCommandsForOptions = {},
+): CustomerAccountCommandPort {
+  const events = options.events ?? new EventBus();
+  const bus = options.commandBus ?? transactionBoundCommandBus(emFactory, auditLog, events);
+  const reason = 'test: a hand-built customer_accounts write';
+  const scoped: Pick<CommandBus, 'run'> = {
+    run: <T>(command: Command<T>): Promise<T> => {
+      const run = () => bus.run(command);
+      if (getTenantContext()) return run();
+      return options.actingFor ? withSystemScopeActingFor(options.actingFor, reason, run) : withSystemScope(reason, run);
+    },
+  };
+  const seam = personalOrganizationProvisionFor(emFactory);
+  return new CustomerAccountCommandService({
+    commandBus: scoped,
+    emFactory,
+    twoFactorEnrolments: twoFactorEnrolmentsFor(emFactory, 'customer'),
+    // Issue #1966 — the real facts over the real seam, on each Command's own em.
+    organizationFacts: organizationFactsOver(() => seam),
+    personalOrganizations: { ...seam, ...options.personalOrganizations },
+    sessions: options.sessions ?? { destroyAllForCustomer: async () => undefined },
+    afterCommit: (fn) => events.afterScope(fn),
+    ...(options.announceAnonymized ? { announceAnonymized: options.announceAnonymized } : {}),
+    // `specs/189-command-middleware/` D-296.14 — the grants `registerModule`
+    // receives, minted by the registry the helper bus binds against.
+    buyerSelfServiceGrants: {
+      create: TEST_BUYER_SELF_SERVICE_GRANTS.grant('customer_accounts', 'customer_account.create'),
+      registerStandalone: TEST_BUYER_SELF_SERVICE_GRANTS.grant('customer_accounts', 'customer_account.register_standalone'),
+    },
+    // 189 D-296.15 — the checks of the callers' grants, from the same composition's call grants.
+    buyerSelfServiceCallChecks: {
+      create: TEST_BUYER_SELF_SERVICE_CALL_GRANTS.check('customer_accounts', 'customer_account.create'),
+      registerStandalone: TEST_BUYER_SELF_SERVICE_CALL_GRANTS.check('customer_accounts', 'customer_account.register_standalone'),
+    },
+  });
+}
+
+/**
+ * D-178 — `organizations`' co-transactional seam, the real implementation, for
+ * the same reason the ports above are real: it is what makes `createStandalone`
+ * write the account **and** its personal organisation in one transaction, and a
+ * stub here would make every assertion about that atomicity vacuous. Issue
+ * #2146 — its single-owner rule is the real one too, asked on the caller's `em`.
+ *
+ * `provisionFor` reads and writes only `organizations`' own table; the rule's
+ * legacy arm counts members through `read`. Nothing reaches for a write port,
+ * so the one built here throws if anything ever does.
  */
 export function personalOrganizationProvisionFor(
   emFactory: () => EntityManager,
+  read: CustomerAccountReadPort = new CustomerAccountReadService(emFactory, twoFactorEnrolmentsFor(emFactory, 'customer')),
 ): PersonalOrganizationProvisionApi {
   const unreachable = (): never => {
-    throw new Error('provisionFor touches no customer_accounts port');
+    throw new Error('the personal-organization seam writes through no customer_accounts port');
   };
   const service = new PersonalOrganizationService(emFactory, {
-    read: new Proxy({} as CustomerAccountReadPort, { get: unreachable }),
+    read,
     write: new Proxy({} as CustomerAccountMemberWritePort, { get: unreachable }),
   });
-  return {
-    provisionFor: async (em, input) => ({ id: (await service.provisionFor(em, input)).id }),
-  };
+  // The module's own adapter over the service: the provisioning as the
+  // caller's child Command (D-300.31), the single-owner rule (#2146) and the
+  // Organization and role reads (#1966), all on the caller's `em`.
+  return personalOrganizationProvisionApi(service);
 }
 
 export function customerAccountAdminSearchFor(

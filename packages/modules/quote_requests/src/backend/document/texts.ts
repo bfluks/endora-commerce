@@ -25,6 +25,7 @@ export interface QuoteDocumentTexts {
     readonly revision: string;
   };
   readonly parties: {
+    readonly payer: string;
     readonly buyer: string;
     readonly taxId: string;
     readonly customer: string;
@@ -44,6 +45,9 @@ export interface QuoteDocumentTexts {
     readonly siteValue: string;
     readonly packaging: string;
     readonly lineNote: string;
+    /** Feature 159 — the sample's two line groups. */
+    readonly groupFasteners: string;
+    readonly groupMounting: string;
   };
 }
 
@@ -69,6 +73,7 @@ export const QUOTE_DOCUMENT_TEXTS: Readonly<Record<QuoteDocumentLanguage, QuoteD
       lineVat: 'VAT',
       lineGross: 'Gross value',
       lineNote: 'Line note',
+      productUrl: 'Product page URL',
     },
     groups: { line: 'Line', pricing: 'Pricing', product: 'Product attributes' },
     totals: {
@@ -94,7 +99,7 @@ export const QUOTE_DOCUMENT_TEXTS: Readonly<Record<QuoteDocumentLanguage, QuoteD
       validUntil: 'Valid until:',
       revision: 'Revision:',
     },
-    parties: { buyer: 'Buyer', taxId: 'Tax ID:', customer: 'Contact', salesRep: 'Your sales representative' },
+    parties: { payer: 'Payer', buyer: 'Buyer', taxId: 'Tax ID:', customer: 'Contact', salesRep: 'Your sales representative' },
     notes: 'Notes',
     details: 'Details',
     emptyLines: 'This quote has no lines.',
@@ -108,6 +113,8 @@ export const QUOTE_DOCUMENT_TEXTS: Readonly<Record<QuoteDocumentLanguage, QuoteD
       siteValue: 'Main warehouse',
       packaging: 'Box of 100',
       lineNote: 'Cut to 0.5 m',
+      groupFasteners: 'Fasteners',
+      groupMounting: 'Mounting',
     },
   },
   'pl-PL': {
@@ -131,6 +138,7 @@ export const QUOTE_DOCUMENT_TEXTS: Readonly<Record<QuoteDocumentLanguage, QuoteD
       lineVat: 'VAT',
       lineGross: 'Wartość brutto',
       lineNote: 'Uwagi do pozycji',
+      productUrl: 'Adres strony produktu',
     },
     groups: { line: 'Pozycja', pricing: 'Ceny', product: 'Atrybuty produktu' },
     totals: {
@@ -156,7 +164,7 @@ export const QUOTE_DOCUMENT_TEXTS: Readonly<Record<QuoteDocumentLanguage, QuoteD
       validUntil: 'Ważna do:',
       revision: 'Wersja:',
     },
-    parties: { buyer: 'Nabywca', taxId: 'NIP:', customer: 'Osoba kontaktowa', salesRep: 'Twój opiekun handlowy' },
+    parties: { payer: 'Płatnik', buyer: 'Nabywca', taxId: 'NIP:', customer: 'Osoba kontaktowa', salesRep: 'Twój opiekun handlowy' },
     notes: 'Uwagi',
     details: 'Szczegóły',
     emptyLines: 'Ta oferta nie ma pozycji.',
@@ -170,6 +178,8 @@ export const QUOTE_DOCUMENT_TEXTS: Readonly<Record<QuoteDocumentLanguage, QuoteD
       siteValue: 'Magazyn główny',
       packaging: 'Karton 100 szt.',
       lineNote: 'Cięte na 0,5 m',
+      groupFasteners: 'Elementy złączne',
+      groupMounting: 'Montaż',
     },
   },
 };

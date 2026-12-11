@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ERROR_CODES } from '@endora-commerce/contracts';
+import { ERROR_CODES, isUuidShape } from '@endora-commerce/contracts';
 import type { Command } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
 import { FeedRun } from '../entities/feed-run.entity.js';
@@ -86,16 +86,19 @@ export function makeCreateFeedCommand(
     objectType: 'product_feed',
     objectId: 'pending',
     run: async ({ em }) => {
+      // The id is chosen here so the stored token can be sealed for this feed.
+      const id = randomUUID();
       const feed = em.create(ProductFeed, {
+        id,
         ...values,
         tokenHash: issued.tokenHash,
         tokenPrefix: issued.prefix,
         tokenRotatedAt: rotatedAt,
         // Null when the deployment has no encryption key: the feed still works,
         // its link is just shown once and masked afterwards, exactly as before.
-        tokenSecret: encryptFeedToken(issued.token, encryptionKey),
+        tokenSecret: encryptFeedToken(issued.token, { feedId: id }, encryptionKey),
       });
-      await em.persistAndFlush(feed);
+      await em.persist(feed).flush();
       return {
         result: { feed, token: { token: issued.token, prefix: issued.prefix, rotatedAt } },
         after: auditState(feed),
@@ -121,11 +124,12 @@ export function makeUpdateFeedCommand(
       return feed ? auditState(feed) : null;
     },
     run: async ({ em }) => {
+      if (!isUuidShape(feedId)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
       const feed = await em.findOne(ProductFeed, { id: feedId });
       if (!feed) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
       Object.assign(feed, patch);
       feed.version += 1;
-      await em.persistAndFlush(feed);
+      await em.persist(feed).flush();
       return { result: feed, after: auditState(feed) };
     },
     event: (result) => ({
@@ -145,6 +149,7 @@ export function makeDeleteFeedCommand(feedId: string): Command<{ tokenHash: stri
       return feed ? auditState(feed) : null;
     },
     run: async ({ em }) => {
+      if (!isUuidShape(feedId)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
       const feed = await em.findOne(ProductFeed, { id: feedId });
       if (!feed) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
       const tokenHash = feed.tokenHash ?? null;
@@ -154,8 +159,8 @@ export function makeDeleteFeedCommand(feedId: string): Command<{ tokenHash: stri
       feed.publishedArtefactId = null;
       feed.currentRunId = null;
       feed.lastRunId = null;
-      await em.persistAndFlush(feed);
-      await em.removeAndFlush(feed);
+      await em.persist(feed).flush();
+      await em.remove(feed).flush();
       return { result: { tokenHash }, after: null };
     },
     event: () => ({
@@ -177,9 +182,12 @@ export function makeDuplicateFeedCommand(
     objectType: 'product_feed',
     objectId: sourceId,
     run: async ({ em }) => {
+      if (!isUuidShape(sourceId)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
       const source = await em.findOne(ProductFeed, { id: sourceId });
       if (!source) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
+      const id = randomUUID();
       const copy = em.create(ProductFeed, {
+        id,
         name: values.name,
         slug: values.slug,
         feedTemplateId: source.feedTemplateId,
@@ -194,13 +202,14 @@ export function makeDuplicateFeedCommand(
         scheduleTimezone: source.scheduleTimezone ?? null,
         enabled: source.enabled,
         // A copy gets its OWN token (FR-022): sharing one would make revoking
-        // the original silently break the copy.
+        // the original silently break the copy. It is sealed for the copy, so
+        // the source's stored token is never carried over.
         tokenHash: issued.tokenHash,
         tokenPrefix: issued.prefix,
         tokenRotatedAt: rotatedAt,
-        tokenSecret: encryptFeedToken(issued.token, encryptionKey),
+        tokenSecret: encryptFeedToken(issued.token, { feedId: id }, encryptionKey),
       });
-      await em.persistAndFlush(copy);
+      await em.persist(copy).flush();
       return {
         result: { feed: copy, token: { token: issued.token, prefix: issued.prefix, rotatedAt } },
         after: auditState(copy),
@@ -239,6 +248,7 @@ export function makeRotateTokenCommand(
         : null;
     },
     run: async ({ em }) => {
+      if (!isUuidShape(feedId)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
       const feed = await em.findOne(ProductFeed, { id: feedId });
       if (!feed) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
       const previousTokenHash = feed.tokenHash ?? null;
@@ -247,8 +257,8 @@ export function makeRotateTokenCommand(
       feed.tokenPrefix = issued.prefix;
       feed.tokenRotatedAt = rotatedAt;
       feed.tokenRevokedAt = null;
-      feed.tokenSecret = encryptFeedToken(issued.token, encryptionKey);
-      await em.persistAndFlush(feed);
+      feed.tokenSecret = encryptFeedToken(issued.token, { feedId: feed.id }, encryptionKey);
+      await em.persist(feed).flush();
       return {
         result: { feed, token: issued.token, prefix: issued.prefix, rotatedAt, previousTokenHash },
         after: { id: feed.id, tokenPrefix: issued.prefix, tokenRotatedAt: rotatedAt.toISOString() },
@@ -273,6 +283,7 @@ export function makeRevokeTokenCommand(
       return feed ? { id: feed.id, tokenPrefix: feed.tokenPrefix ?? null } : null;
     },
     run: async ({ em }) => {
+      if (!isUuidShape(feedId)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
       const feed = await em.findOne(ProductFeed, { id: feedId });
       if (!feed) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Product feed not found.');
       const previousTokenHash = feed.tokenHash ?? null;
@@ -284,7 +295,7 @@ export function makeRevokeTokenCommand(
       // The recoverable copy goes with the hash. Revoking must not leave a
       // readable credential behind on a feed that can no longer serve.
       feed.tokenSecret = null;
-      await em.persistAndFlush(feed);
+      await em.persist(feed).flush();
       return {
         result: { feed, previousTokenHash },
         after: { id: feed.id, tokenPrefix: feed.tokenPrefix ?? null, tokenRevokedAt: revokedAt.toISOString() },
@@ -313,7 +324,7 @@ export function makeStartRunCommand(feedId: string): Command<FeedRun> {
         triggeredByAdminUserId: actor.actorAdminUserId,
         status: 'queued',
       });
-      await em.persistAndFlush(run);
+      await em.persist(run).flush();
       return { result: run, after: { runId: run.id, productFeedId: feedId, trigger: 'manual' } };
     },
   };

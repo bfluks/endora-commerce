@@ -1,136 +1,81 @@
-import { createHash, randomUUID } from 'crypto';
+import { createHash } from 'crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
-import {
-  ERROR_CODES,
-  type CustomerAccountMemberWritePort,
-  type CustomerAccountReadPort,
-} from '@endora-commerce/contracts';
-import { HttpError } from '@endora-commerce/platform/http';
+import type { CustomerAccountMemberCommandPort, CustomerAccountReadPort } from '@endora-commerce/contracts';
+import type { Command } from '@endora-commerce/platform/commands';
 import { Organization } from '../entities/organization.entity.js';
 import { EmailVerificationToken } from '../entities/email-verification-token.entity.js';
-import type { OrganizationEventBus } from './registration-service.js';
-import { recordAuditFromContext } from '@endora-commerce/platform/commands';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import {
+  makeVerifyEmailCommand,
+  verificationTokenRefused,
+  type EmailVerificationJoinRequests,
+  type EmailVerifiedOutcome,
+} from '../commands/verify-email.command.js';
+
+export type { EmailVerificationJoinRequests } from '../commands/verify-email.command.js';
 
 /**
  * Email verification flow (T118).
  *
- * Consumes a raw token, looks up the matching EmailVerificationToken row by
- * sha256 hash, marks it consumed (one-shot), sets CustomerAccount.emailVerifiedAt,
- * and transitions the Organization to `active`. Emits organization.verified.v1.
+ * Redeems a raw token: looks up the matching EmailVerificationToken row by
+ * sha256 hash and runs `organization.email_verified` (issue #2128), the one
+ * Command that consumes the token under a row lock, stamps
+ * CustomerAccount.emailVerifiedAt and submits the registrant's join request,
+ * and on commit emits organization.verified.v1. It does not touch the
+ * Organization status — moderation is that status's one writer (issue #1893).
  */
 export interface EmailVerificationAccountPorts {
   /**
-   * `customer_accounts`' published read and write (feature 075, Phase C).
-   * Verifying an address stamps a column on *that* module's row; this service
-   * used to load the entity and assign to it.
-   *
-   * With `customer_accounts` off the verification fails closed, which is the
-   * only coherent answer for a flow whose whole subject is an account.
+   * `customer_accounts`' published read (feature 075, Phase C). With
+   * `customer_accounts` off the verification fails closed, which is the only
+   * coherent answer for a flow whose whole subject is an account.
    */
-  read: CustomerAccountReadPort;
-  write: CustomerAccountMemberWritePort;
+  read: Pick<CustomerAccountReadPort, 'findById'>;
+  /** The verification stamp as a child Command (`customerAccountMemberCommandPort.markEmailVerifiedCommand`). */
+  commands: Pick<CustomerAccountMemberCommandPort, 'markEmailVerifiedCommand'>;
+}
+
+export interface EmailVerificationServiceDeps {
+  readonly emFactory: () => EntityManager;
+  readonly commandBus: { run<T>(command: Command<T>): Promise<T> };
+  readonly accounts: EmailVerificationAccountPorts;
+  /** Absent, confirming an address submits nothing. */
+  readonly joinRequests?: EmailVerificationJoinRequests;
 }
 
 export class EmailVerificationService {
-  constructor(
-    private readonly emFactory: () => EntityManager,
-    private readonly events: OrganizationEventBus,
-    private readonly accounts: EmailVerificationAccountPorts,
-    private readonly auditLog?: AuditPort,
-  ) {}
+  constructor(private readonly deps: EmailVerificationServiceDeps) {}
 
-  async verify(rawToken: string): Promise<{
-    organizationId: string;
-    customerAccountId: string;
-    verifiedAt: Date;
-  }> {
-    const em = this.emFactory();
+  async verify(rawToken: string): Promise<EmailVerifiedOutcome> {
+    const em = this.deps.emFactory();
     const tokenHash = sha256Hex(rawToken);
+    // Read outside the transaction: the Organization the entry is recorded
+    // against must be known before the Command is built, and a link that is
+    // plainly spent is refused without opening one. The Command reads the
+    // token again under its lock, which is what a concurrent click meets.
     const token = await em.findOne(EmailVerificationToken, { tokenHash });
-    if (!token) {
-      throw new HttpError(
-        400,
-        ERROR_CODES.TOKEN_INVALID_OR_EXPIRED,
-        'Verification token is invalid or expired.',
-      );
-    }
-    if (token.consumedAt) {
-      throw new HttpError(
-        400,
-        ERROR_CODES.TOKEN_INVALID_OR_EXPIRED,
-        'Verification token has already been consumed.',
-      );
-    }
-    if (token.expiresAt.getTime() <= Date.now()) {
-      throw new HttpError(
-        400,
-        ERROR_CODES.TOKEN_INVALID_OR_EXPIRED,
-        'Verification token has expired.',
-      );
-    }
+    if (!token) throw verificationTokenRefused('Verification token is invalid or expired.');
+    if (token.consumedAt) throw verificationTokenRefused('Verification token has already been consumed.');
+    if (token.expiresAt.getTime() <= Date.now()) throw verificationTokenRefused('Verification token has expired.');
 
-    const customer = await this.accounts.read.findById(token.customerAccountId);
-    if (!customer) {
-      throw new HttpError(
-        400,
-        ERROR_CODES.TOKEN_INVALID_OR_EXPIRED,
-        'Associated account was removed.',
-      );
-    }
+    const customer = await this.deps.accounts.read.findById(token.customerAccountId);
+    if (!customer) throw verificationTokenRefused('Associated account was removed.');
     // Feature 026 US2 — Customer may have no Organization (post-026 schema).
     // Verification through this flow always carries an org today
     // (RegistrationService.registerOrganization always creates the pair),
     // but guard defensively in case a no-org Customer ever lands here.
-    if (!customer.organizationId) {
-      throw new HttpError(
-        400,
-        ERROR_CODES.TOKEN_INVALID_OR_EXPIRED,
-        'Verification flow requires an Organization.',
-      );
-    }
+    if (!customer.organizationId) throw verificationTokenRefused('Verification flow requires an Organization.');
     const organization = await em.findOne(Organization, { id: customer.organizationId });
-    if (!organization) {
-      throw new HttpError(
-        400,
-        ERROR_CODES.TOKEN_INVALID_OR_EXPIRED,
-        'Associated organization was removed.',
-      );
-    }
+    if (!organization) throw verificationTokenRefused('Associated organization was removed.');
 
-    const now = new Date();
-    // Two units of work rather than one since the boundary cut: the account
-    // column belongs to `customer_accounts`, the Organization status and the
-    // token to this module. The account is stamped **first** because that half
-    // is the recoverable one — the token is still unconsumed if the second
-    // flush fails, so a retried verification re-runs the whole flow, and
-    // `markEmailVerified` keeps the first timestamp rather than moving it.
-    await this.accounts.write.markEmailVerified(customer.id, now);
-    organization.status = 'active';
-    token.consumedAt = now;
-    if (this.auditLog) {
-      recordAuditFromContext(this.auditLog, em, {
-        action: 'organization.email_verified',
-        objectType: 'organization',
-        objectId: organization.id,
-        stateBefore: { status: 'pending' },
-        stateAfter: { status: 'active', customerAccountId: customer.id },
-      });
-    }
-    await em.flush();
-
-    this.events.emit('organization.verified.v1', {
-      eventId: randomUUID(),
-      occurredAt: now.toISOString(),
-      organizationId: organization.id,
-      customerAccountId: customer.id,
-    });
-
-    return {
-      organizationId: organization.id,
-      customerAccountId: customer.id,
-      verifiedAt: now,
-    };
+    return this.deps.commandBus.run(
+      makeVerifyEmailCommand(
+        {
+          stamp: this.deps.accounts.commands,
+          ...(this.deps.joinRequests ? { joinRequests: this.deps.joinRequests } : {}),
+        },
+        { tokenId: token.id, customerAccountId: customer.id, organizationId: organization.id, now: new Date() },
+      ),
+    );
   }
 
   /**
@@ -142,7 +87,7 @@ export class EmailVerificationService {
    * check so the probe is never exposed outside of tests.
    */
   async latestUnconsumedTokenId(): Promise<string | null> {
-    const em = this.emFactory();
+    const em = this.deps.emFactory();
     const row = await em.findOne(
       EmailVerificationToken,
       { consumedAt: null },

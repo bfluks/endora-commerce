@@ -6,6 +6,7 @@ import {
   type AdminUserReadPort,
   type AdminUserRecord,
   type OpportunityAssignedEvent,
+  type OpportunityDocumentKind,
   type SalesRepAssignmentPort,
 } from '@endora-commerce/contracts';
 import type { CommandBus } from '@endora-commerce/platform/commands';
@@ -15,9 +16,13 @@ import { randomUUID } from 'crypto';
 import { pickDefaultAssignee } from '../domain/default-assignee.js';
 import type { AdminReach } from './admin-reach.js';
 import { crmNotificationText, tellAfterCommit, type CrmNotifier } from './crm-notifier.js';
+import { withCallerOptions, type CallerOptions } from '../commands/caller-options.js';
+import type { QuoteLedGuard } from './quote-led-guard.js';
 import { loadOpportunity } from './opportunity-access.js';
 
 export interface OpportunityAssignmentServiceDeps {
+  /** `specs/209-quote-led-crm/` research R-10 — a quote's owner follows the quote. */
+  quoteLed?: Pick<QuoteLedGuard, 'refuseForQuote'>;
   emFactory: () => EntityManager;
   commandBus: CommandBus;
   /** Ports of other modules — lazy, resolved per call, never captured. */
@@ -81,6 +86,12 @@ export class OpportunityAssignmentService {
     });
   }
 
+  /** {@link assertAssignable} as an answer, for a caller that falls back rather than refuses. */
+  async isAssignable(adminUserId: string, organizationId: string): Promise<boolean> {
+    const admin = await this.deps.adminUsers.findById(adminUserId);
+    return isActiveAdministrator(admin) && (await this.deps.canReach(adminUserId, organizationId));
+  }
+
   /**
    * 422 `CRM_ASSIGNEE_INVALID` unless `adminUserId` names an active
    * administrator who may reach `organizationId` — an Opportunity is not given
@@ -100,19 +111,21 @@ export class OpportunityAssignmentService {
   /**
    * Assign, reassign or (with `null`) unassign. One Command, announced once
    * with the previous assignee; naming the assignee the Opportunity already has
-   * writes nothing. The new assignee is told afterwards.
+   * writes nothing. The new assignee is told afterwards. `caller` is
+   * `opportunityCommandPort`'s `source` and `extensions`, absent on the route.
    */
-  async assign(opportunityId: string, adminUserId: string | null): Promise<void> {
+  async assign(opportunityId: string, adminUserId: string | null, caller: CallerOptions = {}): Promise<void> {
     // The parent first: an Opportunity the caller cannot see is a 404 before
     // the assignee is looked at.
     const visible = await loadOpportunity(this.deps.emFactory(), opportunityId);
     if (adminUserId !== null) await this.assertAssignable(adminUserId, visible.organizationId);
 
-    const change = await this.deps.commandBus.run({
+    const change = await this.deps.commandBus.run(withCallerOptions({
       action: 'crm.opportunity.assign',
       objectType: 'crm_opportunity',
       objectId: opportunityId,
       run: async ({ em }) => {
+        await this.deps.quoteLed?.refuseForQuote(em, opportunityId, 'owner');
         const opportunity = await loadOpportunity(em, opportunityId, {
           lockMode: LockMode.PESSIMISTIC_WRITE,
         });
@@ -134,7 +147,7 @@ export class OpportunityAssignmentService {
         };
       },
       event: (result) => (result ? assignedEvent(result) : undefined),
-    });
+    }, caller));
     if (change) await this.notifyAssigned(change);
   }
 
@@ -145,6 +158,39 @@ export class OpportunityAssignmentService {
    * Organization. The entry names the Opportunity by its number alone: a bell
    * is read outside the tenant scope.
    */
+  /**
+   * `specs/193-admin-form-extensions/` D-300.60 — tell the Organization's
+   * default Sales Rep that a placed document has no Opportunity because a
+   * field rule refused it. Through the assignment notice's channel, after the
+   * refusal: nothing was written, so a notice that cannot be written is
+   * tolerated as one about a committed change is. Nobody to tell (no Sales
+   * Rep, or one who cannot reach the Organization) tells nobody.
+   */
+  async notifyAutomaticCreationRefused(refusal: {
+    organizationId: string;
+    assignedAdminUserId: string | null;
+    document: { kind: OpportunityDocumentKind; id: string; number?: string };
+  }): Promise<void> {
+    const rep = refusal.assignedAdminUserId;
+    // No default Sales Rep: nobody is told, and the warn log is the record.
+    if (rep === null) return;
+    const { document } = refusal;
+    await tellAfterCommit(document.id, async () => {
+      if (!(await this.deps.canReach(rep, refusal.organizationId))) return;
+      // With the bell off the notifier answers `not-present`, and the warn log is again the record.
+      const documentNumber = document.number ?? document.id;
+      await this.deps.notifier.notify({
+        kind: 'opportunity_auto_create_refused',
+        targetAdminUserId: rep,
+        documentKind: document.kind,
+        documentId: document.id,
+        documentNumber,
+        organizationId: refusal.organizationId,
+        ...crmNotificationText.opportunityAutoCreateRefused(documentNumber),
+      });
+    });
+  }
+
   async notifyAssigned(assignment: {
     opportunityId: string;
     organizationId: string;

@@ -10,8 +10,13 @@ import {
   type DictionaryValidator,
   type PatchBlogCategoryRequest,
   type PutBlogCategoryDescriptionRequest,
+  isUuidShape,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
+import { assertCategoryLanguagesComplete } from './blog-language-completeness.js';
+import { forgetEntityUrls, redirectFormerSlug } from './blog-url-keys.js';
+import { assertLinkableAsset, assertLinkableContentAssets, type LinkableAssetReader } from './linkable-asset.js';
+import { assertContentBlockCss } from './block-css-guard.js';
 import { assertSlugAvailable } from './blog-slug-collision.js';
 import type { BlogCacheService } from './blog-cache.js';
 
@@ -58,6 +63,8 @@ export class BlogCategoryService {
     private readonly emFactory: () => EntityManager,
     private readonly cache?: BlogCacheService,
     private readonly dictionaryValidator?: DictionaryValidator,
+    /** Feature 166 (FR-006) — `assets_library`'s read port, asked before a main image is linked. */
+    private readonly assets?: LinkableAssetReader,
   ) {}
 
   // ────────────────────────────────────────────────────────────────────
@@ -113,6 +120,8 @@ export class BlogCategoryService {
     const em = this.emFactory();
     const id = randomUUID();
     const now = new Date();
+    // Feature 166 (FR-006) — a main image the caller may not see answers as a missing one.
+    if (input.mainImageAssetId) await assertLinkableAsset(this.assets, input.mainImageAssetId);
 
     const created = await em.transactional(async (tx) => {
       // Slug-collision guard runs first so we don't pollute the row.
@@ -175,6 +184,8 @@ export class BlogCategoryService {
         );
       }
 
+      // Feature 171 — a category is named in every language it is in.
+      await assertCategoryLanguagesComplete(tx, id);
       return this.getByIdInTx(tx, id);
     });
     // A first-level category is in the storefront index from the moment it
@@ -200,6 +211,8 @@ export class BlogCategoryService {
         );
       }
       this.assertVersion(existing.version, input.version);
+      // Feature 166 (FR-006) — a main image the caller may not see answers as a missing one.
+      if (input.mainImageAssetId) await assertLinkableAsset(this.assets, input.mainImageAssetId);
 
       // Slug-collision guard whenever slug or channel scope changes.
       const slugChange = input.slug !== undefined && input.slug !== existing.slug;
@@ -271,6 +284,8 @@ export class BlogCategoryService {
           `update blog_category_sales_channels set slug = ? where blog_category_id = ?`,
           [input.slug, id],
         );
+        // Feature 171 (OR-8) — the former slug keeps answering, as a redirect.
+        await redirectFormerSlug(tx, { kind: 'category', id }, existing.slug);
       }
       if (channelChange) {
         await this.replaceChannels(tx, id, input.salesChannelIds!, input.slug ?? existing.slug);
@@ -281,6 +296,7 @@ export class BlogCategoryService {
         await this.replaceLanguages(tx, id, input.languages);
       }
 
+      await assertCategoryLanguagesComplete(tx, id);
       const detail = await this.getByIdInTx(tx, id);
       await this.invalidateCache(existing.slug, detail.slug);
       return detail;
@@ -302,6 +318,10 @@ export class BlogCategoryService {
         );
       }
       this.assertVersion(existing.version, input.version);
+      // Issue #544 — an asset the description newly embeds must be one the caller may see.
+      await assertLinkableContentAssets(this.assets, input.description, existing.description);
+      // Feature 195 (R-05) — every block's custom CSS parses and loads nothing.
+      assertContentBlockCss(input.description);
       await tx.execute(
         `update blog_categories
             set description = ?::jsonb,
@@ -411,6 +431,8 @@ export class BlogCategoryService {
         `update blog_categories set deleted_at = now(), updated_at = now() where id = ?`,
         [id],
       );
+      // Feature 171 — the category's keys and redirects go with it.
+      await forgetEntityUrls(tx, { kind: 'category', id });
       await tx.execute(
         `update blog_category_sales_channels set deleted_at = now() where blog_category_id = ?`,
         [id],
@@ -424,6 +446,7 @@ export class BlogCategoryService {
   // ────────────────────────────────────────────────────────────────────
 
   private async findRow(em: EntityManager, id: string): Promise<CategoryRow | null> {
+    if (!isUuidShape(id)) return null;
     const rows = (await em.execute(
       `select * from blog_categories where id = ? and deleted_at is null limit 1`,
       [id],

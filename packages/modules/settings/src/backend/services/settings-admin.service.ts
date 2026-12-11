@@ -5,6 +5,7 @@ import {
   type SettingValueType,
   type SettingWriteChannelProjection,
   type SettingWriteValidatorRegistryPort,
+  type SettingsValueChangedPayload,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 import type { EventBus } from '@endora-commerce/platform/events';
@@ -14,7 +15,13 @@ import { Setting } from '@endora-commerce/platform/kernel';
 import { SettingValue } from '@endora-commerce/platform/kernel';
 import { SalesChannel } from '@endora-commerce/platform/kernel';
 import type { SettingsCacheInvalidation } from '@endora-commerce/platform/kernel';
-import { SecretKeyMissing, SecretKeyInvalid, encryptSecretValue } from '@endora-commerce/platform/kernel';
+import {
+  SecretKeyMissing,
+  SecretKeyInvalid,
+  createSecretValueSealer,
+  type SecretValueLocation,
+  type SecretValueSealer,
+} from '@endora-commerce/platform/kernel';
 
 /**
  * SettingsAdminService — feature 004 / US2 (T034).
@@ -59,6 +66,12 @@ import { SecretKeyMissing, SecretKeyInvalid, encryptSecretValue } from '@endora-
 export interface AdminAuditContext {
   actorAdminUserId: string | null;
   requestId?: string | null;
+  /**
+   * Issue #349, E-349-1 — the session the write was made from. Not audited;
+   * carried on `settings.value_changed` so a subscriber that ends sessions can
+   * spare it.
+   */
+  actorSessionId?: string | null;
 }
 
 /**
@@ -240,6 +253,16 @@ export class SettingsAdminService {
     return { groups: out };
   }
 
+  /**
+   * Whether a setting exists and whether it is `hidden` — what the generic
+   * routes need to know before they serve a code, and nothing else, so the
+   * check costs one row. `null` when no setting has the code.
+   */
+  async findSettingVisibility(code: string): Promise<{ hidden: boolean } | null> {
+    const setting = await this.emFactory().findOne(Setting, { code });
+    return setting ? { hidden: setting.hidden } : null;
+  }
+
   async getSettingByCode(code: string): Promise<{
     setting: Setting;
     values: SettingValue[];
@@ -410,13 +433,14 @@ export class SettingsAdminService {
     // Secret settings (feature 043, FR-021): persist a ciphertext envelope,
     // never the plaintext. An empty string clears the value (stored as '' so
     // the redacted DTO reports isSet=false). No silent plaintext fallback —
-    // a missing key is a hard configuration error.
+    // a missing key is a hard configuration error, raised here before anything
+    // is written. Each location gets its own envelope, bound to that location:
+    // the global value, or one channel's row.
     const isSecret = setting.valueType === 'secret';
-    let storedValue: unknown = parsed.data;
-    if (isSecret) {
-      const plaintext = parsed.data as string;
+    let seal: SecretValueSealer | null = null;
+    if (isSecret && parsed.data !== '') {
       try {
-        storedValue = plaintext === '' ? '' : encryptSecretValue(plaintext, this.secretEncryptionKey);
+        seal = createSecretValueSealer(this.secretEncryptionKey);
       } catch (err) {
         if (err instanceof SecretKeyMissing || err instanceof SecretKeyInvalid) {
           throw new HttpError(500, ERROR_CODES.SETTING_SECRET_KEY_MISSING, err.message);
@@ -424,6 +448,10 @@ export class SettingsAdminService {
         throw err;
       }
     }
+    const storedFor = (location: SecretValueLocation): unknown => {
+      if (!isSecret) return parsed.data;
+      return seal ? seal(parsed.data as string, location) : '';
+    };
 
     const existingValues = await em.find(
       SettingValue,
@@ -445,7 +473,7 @@ export class SettingsAdminService {
       // (their override wins over global). Channels without an explicit
       // override now inherit this new global value via the resolver.
       globalValueBefore = storedGlobalValue(setting);
-      setting.globalValue = storedValue;
+      setting.globalValue = storedFor({ tier: 'global', settingCode: setting.code });
       globalValueUpdated = true;
     } else {
       // Per-channel overrides. Validate the requested codes are real channels
@@ -492,6 +520,11 @@ export class SettingsAdminService {
           channel.id,
           existing ? { stored: true, value: existing.value } : NOTHING_STORED,
         );
+        const storedValue = storedFor({
+          tier: 'channel',
+          settingCode: setting.code,
+          salesChannelId: channel.id,
+        });
         if (existing) {
           existing.value = storedValue;
         } else {
@@ -577,7 +610,9 @@ export class SettingsAdminService {
       salesChannelIds: affectedChannelIds,
       globalValueUpdated,
       valueType: setting.valueType,
-    } as never);
+      actorAdminUserId: actor.actorAdminUserId,
+      actorSessionId: actor.actorSessionId ?? null,
+    } satisfies SettingsValueChangedPayload as never);
 
     return { setting, affectedChannelIds, newVersion };
   }
@@ -646,10 +681,33 @@ export class SettingsAdminService {
         code: setting.code,
         ownerModuleId: setting.ownerModule,
         proposedValue: proposed,
+        currentValues: [setting.globalValue ?? setting.defaultValue, ...currentValues.map((value) => value.value)],
         projection,
         targetedChannelIds,
       });
     }
+  }
+
+  /**
+   * The published per-channel reset (`SettingsAdminPort`, issue #1588).
+   * `resetValues` reads an empty or absent subset as "clear the platform-wide
+   * value"; a module asking to make a channel inherit again must never reach
+   * that branch by passing a subset that resolved to nothing.
+   */
+  async resetValuesForSubset(
+    code: string,
+    channelCodes: string[],
+    actor: AdminAuditContext,
+  ): Promise<{ resetChannelIds: string[]; newVersion: string }> {
+    if (channelCodes.length === 0) {
+      throw new HttpError(
+        400,
+        ERROR_CODES.SETTING_EMPTY_SUBSET,
+        'A subset reset must target at least one sales channel.',
+      );
+    }
+    const { resetChannelIds, newVersion } = await this.resetValues(code, channelCodes, actor);
+    return { resetChannelIds, newVersion };
   }
 
   async resetValues(
@@ -770,7 +828,9 @@ export class SettingsAdminService {
         salesChannelIds: resetChannelIds,
         globalValueUpdated: globalValueCleared,
         valueType: setting.valueType,
-      } as never);
+        actorAdminUserId: actor.actorAdminUserId,
+        actorSessionId: actor.actorSessionId ?? null,
+      } satisfies SettingsValueChangedPayload as never);
     }
 
     return { setting, resetChannelIds, globalValueCleared, newVersion };
@@ -805,7 +865,7 @@ export class SettingsAdminService {
       });
       for (const c of channels) group.salesChannels.add(c);
     }
-    await em.persistAndFlush(group);
+    await em.persist(group).flush();
 
     if (this.auditLogService) {
       await this.auditLogService.record({

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { PUBLIC_API_BASE_URL_VAR, absoluteHttpUrlProblem, environmentRefusal } from './lib/env.mjs';
+import { ENFORCED_CONTENT_POLICY, reportOnlyContentPolicy } from './lib/content-policy.mjs';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -196,8 +197,30 @@ const nextConfig = {
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'X-Frame-Options', value: 'DENY' },
+          // `lib/content-policy.mjs` says why one policy is enforced and the full one only reported.
+          { key: 'Content-Security-Policy', value: ENFORCED_CONTENT_POLICY },
+          {
+            key: 'Content-Security-Policy-Report-Only',
+            value: reportOnlyContentPolicy({
+              apiBaseUrls: [process.env[PUBLIC_API_BASE_URL_VAR], process.env.NEXT_PUBLIC_BACKEND_BASE_URL],
+              development: process.env.NODE_ENV === 'development',
+            }),
+          },
         ],
       },
+      // `specs/181-guest-complaints/` research R-5, design review F-5: the guest's tracking
+      // page and the verification page carry a bearer token in their address. No referrer
+      // leaves them and no crawler indexes them. After the catch-all, so these win; with and
+      // without the channel's language prefix.
+      ...['/returns/track/:path*', '/:lang/returns/track/:path*', '/returns/guest/verify', '/:lang/returns/guest/verify'].map(
+        (source) => ({
+          source,
+          headers: [
+            { key: 'Referrer-Policy', value: 'no-referrer' },
+            { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+          ],
+        }),
+      ),
     ];
   },
 };

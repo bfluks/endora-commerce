@@ -1,14 +1,20 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
   CatalogCategoryReadPort,
+  CatalogProductAvailabilityPort,
+  CatalogProductUrlKeyReadPort,
   CatalogProductReadPort,
-  ListingPricePort,
+  ListingPriceDetailPort,
   OrganizationDetailsPort,
   SearchQueryPort,
   SearchReindexPort,
 } from '@endora-commerce/contracts';
+import { categoryDeletedEventSchema } from '@endora-commerce/contracts';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { lazyPort } from '@endora-commerce/platform/kernel';
+import {
+  lazyPort,
+  deferRequireAdmin,
+} from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import { createSearchQueryPort } from './services/search-query-port.js';
@@ -80,7 +86,7 @@ export interface SearchCradle {
    * it on the bulk operation — so the port hands back that rather than the
    * per-channel summaries, and no consumer has to know an index uid exists.
    */
-  readonly searchReindexPort: { reindexAll(): Promise<{ documentCount: number }> };
+  readonly searchReindexPort: SearchReindexPort;
 }
 
 export function registerModule(ctx: ModuleContext): void {
@@ -105,6 +111,14 @@ export function registerModule(ctx: ModuleContext): void {
           // reserves for the membership accessor. A statement names no import
           // specifier, so neither was visible to Phase C.
           catalogCategories: lazyPort<CatalogCategoryReadPort>(ctx, 'catalogCategoryReadPort'),
+          // Feature 163 — documents carry availability per channel language,
+          // and hydration asks `catalog` again for every hit.
+          catalogAvailability: lazyPort<CatalogProductAvailabilityPort>(
+            ctx,
+            'catalogProductAvailabilityPort',
+          ),
+          // Feature 163 (T113a, R28) — a result card links to the effective key.
+          catalogUrlKeys: lazyPort<CatalogProductUrlKeyReadPort>(ctx, 'catalogProductUrlKeyReadPort'),
           salesChannelMembership: lazyPort<SalesChannelMembershipPort>(
             ctx,
             'salesChannelMembershipPort',
@@ -118,8 +132,7 @@ export function registerModule(ctx: ModuleContext): void {
             'settingsAdminService',
           ),
           credentials: lazyPort<SearchModuleOptions['credentials']>(ctx, 'credentialsService'),
-          requireAdmin: (permission) => async (req, reply) =>
-            ctx.cradle<SearchCradle>().requireAdmin(permission)(req, reply),
+          requireAdmin: deferRequireAdmin(() => ctx.cradle<SearchCradle>().requireAdmin),
           resolveAdminAuditContext: (req) =>
             ctx.cradle<SearchCradle>().adminAuditActorResolver(req),
           // Built here rather than in a root: the enricher is this module's own
@@ -131,7 +144,7 @@ export function registerModule(ctx: ModuleContext): void {
           }),
           // Issue #132 — the result list prices through the same port the
           // popup already used.
-          listingPrices: lazyPort<ListingPricePort>(ctx, 'pricingService'),
+          listingPrices: lazyPort<ListingPriceDetailPort>(ctx, 'pricingService'),
           // ...and, now, the same organisation read the popup already used, so
           // both halves of the search box quote one figure to one buyer.
           organizations: lazyPort<OrganizationDetailsPort>(ctx, 'organizationDetailsPort'),
@@ -191,6 +204,11 @@ export function registerModule(ctx: ModuleContext): void {
           const results = await search.handle.indexer.reindexAllChannels(emFactory());
           return { documentCount: results.reduce((sum, r) => sum + r.documentCount, 0) };
         },
+        async reindexProducts(productIds: readonly string[]): Promise<void> {
+          for (const productId of productIds) {
+            await search.handle.subscriber.onProductUpserted(productId, 'organization.merge');
+          }
+        },
       }))
       .singleton(),
   );
@@ -238,6 +256,12 @@ export function registerModule(ctx: ModuleContext): void {
   ctx.subscribe('category.updated.v1', async (payload) => {
     const { categoryId } = payload as { categoryId: string };
     await subscriber().onCategoryUpdated(categoryId);
+  });
+  // Issue #1971 — a deleted category's slug leaves its products' documents.
+  ctx.subscribe('category.deleted.v1', async (payload) => {
+    const parsed = categoryDeletedEventSchema.safeParse(payload);
+    if (!parsed.success) return;
+    await subscriber().onCategoryDeleted(parsed.data.categoryId);
   });
   ctx.subscribe('attribute.updated.v1', async () => {
     await subscriber().onAttributeUpdated();

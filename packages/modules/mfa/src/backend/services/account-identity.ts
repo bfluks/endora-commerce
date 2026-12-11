@@ -5,6 +5,7 @@ import type {
   AdminUserReadPort,
   CustomerAccountReadPort,
   CustomerPasswordVerificationPort,
+  OrganizationPermissionPort,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 
@@ -44,19 +45,29 @@ import { HttpError } from '@endora-commerce/platform/http';
  * `customerActorResolver`'s answer, which the platform contributes and eight
  * other modules already read, and asking it a second time here is the duplicate
  * spelling this drain removes.
+ *
+ * Setting the Organization's MFA policy is a **reserved administrator
+ * capability** (`specs/170-organization-roles/` WP-03, FR-011): the account
+ * must hold its Organization's *Administrator* role, asked of
+ * `organizationPermissionPort.isAdministrator` by role kind — never a
+ * permission code, so a custom role holding every code is still refused — and
+ * never the legacy `role` column.
  */
 export function createOrganizationAdminResolver(
   accounts: Pick<CustomerAccountReadPort, 'findById'>,
+  permissions: Pick<OrganizationPermissionPort, 'isAdministrator'>,
 ): (customerAccountId: string) => Promise<{ organizationId: string; actor: string }> {
+  const refusal = (): HttpError =>
+    new HttpError(403, ERROR_CODES.FORBIDDEN, 'Organization administrator role required.');
   return async (customerAccountId) => {
     const account = await accounts.findById(customerAccountId);
-    if (!account || account.role !== 'organization_admin' || !account.organizationId) {
-      throw new HttpError(
-        403,
-        ERROR_CODES.FORBIDDEN,
-        'Organization administrator role required.',
-      );
-    }
+    if (!account || !account.organizationId) throw refusal();
+    const administrator = await permissions.isAdministrator({
+      customerAccountId: account.id,
+      organizationId: account.organizationId,
+      organizationRoleId: account.organizationRoleId,
+    });
+    if (!administrator) throw refusal();
     return { organizationId: account.organizationId, actor: account.id };
   };
 }
@@ -67,6 +78,25 @@ export function createOrganizationCustomerIdsResolver(
 ): (organizationId: string) => Promise<string[]> {
   return async (organizationId) =>
     (await accounts.listByOrganization(organizationId)).map((account) => account.id);
+}
+
+/**
+ * The Organization of a buyer an administrator addressed by id, or `null` when
+ * the account does not resolve — a second-factor reset asks it before it
+ * removes anything.
+ *
+ * `findById` reads `customer_accounts` under the request's tenant context, so
+ * an account outside the administrator's reach does not resolve either; the
+ * route then checks the Organization against that reach as well, and answers
+ * both with the same 404.
+ */
+export function createCustomerOrganizationResolver(
+  accounts: Pick<CustomerAccountReadPort, 'findById'>,
+): (customerAccountId: string) => Promise<{ organizationId: string | null } | null> {
+  return async (customerAccountId) => {
+    const account = await accounts.findById(customerAccountId);
+    return account ? { organizationId: account.organizationId } : null;
+  };
 }
 
 /**
@@ -113,10 +143,15 @@ export function createAccountPasswordVerifier(
   password: string,
   context?: AdminAuthenticationOrigin,
 ) => Promise<boolean> {
-  // `context` reaches the administrator port only: it counts the attempt in
-  // the account's authentication throttle, which also counts per address.
+  // Both ports count the attempt in the account's sign-in attempt limit. The
+  // customer one keeps no address counter (the storefront's server is every
+  // shopper's address), so only the verified known device travels to it.
   return async (subjectType, subjectId, password, context) =>
     subjectType === 'admin'
       ? admins.verifyPassword(subjectId, password, context)
-      : customers.verifyPassword(subjectId, password);
+      : customers.verifyPassword(
+          subjectId,
+          password,
+          context?.knownDevice !== undefined ? { knownDevice: context.knownDevice } : undefined,
+        );
 }

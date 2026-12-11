@@ -35,7 +35,7 @@ describe('payments receive route', () => {
       statusOnSuccess: 'confirmed',
       statusOnFailure: 'cancelled',
     });
-    await em.persistAndFlush(method);
+    await em.persist(method).flush();
     const order = em.create(Order, {
       organizationId: randomUUID(),
       placedByCustomerAccountId: randomUUID(),
@@ -53,14 +53,14 @@ describe('payments receive route', () => {
       currency: 'PLN',
       placedAt: new Date(),
     });
-    await em.persistAndFlush(order);
+    await em.persist(order).flush();
     const payment = em.create(Payment, {
       orderId: order.id,
       paymentMethodId: method.id,
       amount: '12.30',
       currency: 'PLN',
     });
-    await em.persistAndFlush(payment);
+    await em.persist(payment).flush();
     return { orderId: order.id, paymentId: payment.id };
   }
 
@@ -85,6 +85,33 @@ describe('payments receive route', () => {
     const payments = (list.json() as { data: Array<{ status: string }> }).data;
     expect(payments).toHaveLength(1);
     expect(payments[0]!.status).toBe('paid');
+  });
+
+  it('answers 200 for a settlement whose amount differs, leaves it pending, and lists the difference', async () => {
+    const { orderId, paymentId } = await seed();
+
+    const receive = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/payments/receive',
+      ...admin,
+      payload: { paymentId, outcome: 'success', externalReference: 'tx-diff', amount: 12.29, currency: 'PLN' },
+    });
+    expect(receive.statusCode).toBe(200);
+    expect((receive.json() as { data: unknown }).data).toMatchObject({
+      status: 'awaiting_payment',
+      settlementMismatch: { amountDiffers: true, expectedAmount: '12.30', notifiedAmount: '12.29' },
+    });
+
+    const list = await h.app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/orders/${orderId}/payments`,
+      ...admin,
+    });
+    const payments = (list.json() as { data: Array<Record<string, unknown>> }).data;
+    expect(payments[0]).toMatchObject({
+      status: 'awaiting_payment',
+      settlementMismatch: { notifiedAmount: '12.29', notifiedCurrency: 'PLN', externalReference: 'tx-diff' },
+    });
   });
 
   /**

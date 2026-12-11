@@ -10,9 +10,11 @@ import type {} from '@fastify/cookie';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   ADMIN_SESSION_COOKIE_NAME,
+  ADMIN_SESSION_COOKIE_SAME_SITE,
   ERROR_CODES,
   SESSION_COOKIE_NAME,
   impersonationRequestSchema,
+  type OrganizationRoleReadPort,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 import type { ImpersonationService } from './services/impersonation-service.js';
@@ -52,6 +54,12 @@ export interface ImpersonationDeps {
    * the production actor and throws 401 for a non-admin.
    */
   resolveAdminUserId: (request: FastifyRequest) => string;
+  /**
+   * `organizations`' role read, for the role the impersonation acts under
+   * (`specs/170-organization-roles/` FR-062): the answer names it as
+   * `organizationRole`, which replaced the legacy `role`.
+   */
+  organizationRoles: Pick<OrganizationRoleReadPort, 'roleRef'>;
 }
 
 export async function registerImpersonationRoutes(
@@ -92,6 +100,18 @@ export async function registerImpersonationRoutes(
         requestId: request.id,
       });
 
+      const target = result.impersonatedCustomerAccount;
+      const organizationRole = await deps.organizationRoles.roleRef(
+        target.organizationId,
+        target.organizationRoleId,
+        await request.responseLanguage(),
+      );
+      if (!organizationRole) {
+        // The composite foreign key makes this unreachable; refuse rather than
+        // answer a session whose role nobody can name.
+        throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Organization role not found.');
+      }
+
       setSessionCookie(reply, result.impersonationCookieValue, result.impersonationExpiresAt);
       reply.setCookie(ADMIN_SHADOW_COOKIE, result.adminShadowSessionCookieValue, {
         path: '/',
@@ -110,14 +130,16 @@ export async function registerImpersonationRoutes(
             email: result.impersonatedCustomerAccount.email,
             firstName: result.impersonatedCustomerAccount.firstName,
             lastName: result.impersonatedCustomerAccount.lastName,
-            role: result.impersonatedCustomerAccount.role,
+            organizationRole,
           },
         },
       };
     },
   );
 
-  app.post('/api/v1/admin/impersonation/end', async (request, reply) => {
+  // No admin guard, declared: the request arrives as the impersonated customer,
+  // and the handler authenticates it from the two cookies it reads.
+  app.post('/api/v1/admin/impersonation/end', { config: { adminGuard: 'none' } }, async (request, reply) => {
     const cookies = (request as { cookies?: Record<string, string | undefined> }).cookies;
     const impersonationCookie = cookies?.[SESSION_COOKIE_NAME];
     const shadow = cookies?.[ADMIN_SHADOW_COOKIE];
@@ -151,14 +173,20 @@ function setSessionCookie(reply: FastifyReply, value: string, expiresAt: Date): 
 
 /** Set the admin session in the dedicated admin cookie. */
 function setAdminSessionCookie(reply: FastifyReply, value: string, expiresAt: Date): void {
-  setCookie(reply, ADMIN_SESSION_COOKIE_NAME, value, expiresAt);
+  setCookie(reply, ADMIN_SESSION_COOKIE_NAME, value, expiresAt, ADMIN_SESSION_COOKIE_SAME_SITE);
 }
 
-function setCookie(reply: FastifyReply, name: string, value: string, expiresAt: Date): void {
+function setCookie(
+  reply: FastifyReply,
+  name: string,
+  value: string,
+  expiresAt: Date,
+  sameSite: 'lax' | 'strict' = 'lax',
+): void {
   reply.setCookie(name, value, {
     path: '/',
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite,
     secure: process.env['NODE_ENV'] === 'production',
     expires: expiresAt,
     signed: false,

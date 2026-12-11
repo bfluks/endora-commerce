@@ -34,6 +34,8 @@ import {
   transitionCrmOpportunity,
   whenCrmEventSettled,
 } from '../../helpers/seed-crm.js';
+import { topUpStock } from '../../helpers/seed-commerce.js';
+import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 
 /**
  * User Story 16 — other systems are told when an Opportunity changes status
@@ -246,7 +248,7 @@ describe('crm outbound webhooks (US16)', () => {
       }),
     );
     await setCrmSetting(h, CRM_SETTING_CODES.AUTO_CREATE_FROM_ORDERS, true);
-    await h.em().execute(`update "stock_levels" set "on_hand" = 10000`);
+    await topUpStock(h.em(), [SEED_PRODUCT_101_ID], 10_000);
     try {
       // By hand, with and without a value; moved, reopened, won, lost; and
       // created by the system for a placed Order.
@@ -270,6 +272,9 @@ describe('crm outbound webhooks (US16)', () => {
     expect(byType(CRM_EVENTS.CREATED).length).toBeGreaterThanOrEqual(4);
     expect(byType(CRM_EVENTS.STATUS_CHANGED).length).toBeGreaterThanOrEqual(6);
     expect(byType(CRM_EVENTS.CLOSED).length).toBeGreaterThanOrEqual(3);
+    // `specs/209-quote-led-crm/` T046 — v2 beside v1, for every transition and every closing.
+    expect(byType(CRM_EVENTS.STATUS_CHANGED_V2).length).toBe(byType(CRM_EVENTS.STATUS_CHANGED).length);
+    expect(byType(CRM_EVENTS.CLOSED_V2).length).toBe(byType(CRM_EVENTS.CLOSED).length);
     for (const { eventType, payload } of real) {
       const schema = CRM_WEBHOOK_EVENT_SCHEMAS[eventType as keyof typeof CRM_WEBHOOK_EVENT_SCHEMAS];
       const parsed = schema.safeParse(payload);

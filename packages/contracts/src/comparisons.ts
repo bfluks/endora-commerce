@@ -43,7 +43,8 @@ export type ComparisonRowClass = z.infer<typeof comparisonRowClassSchema>;
 export const comparisonProductSummarySchema = z.object({
   id: uuidSchema,
   sku: z.string(),
-  name: multilingualStringSchema,
+  /** Feature 174 (`contracts/readers.md` §2) — the name effective at the comparison's (channel, language). */
+  name: z.string(),
   slug: z.string(),
   type: z.enum(['simple', 'configurable', 'grouped', 'bundle', 'virtual']),
   /**
@@ -52,6 +53,13 @@ export const comparisonProductSummarySchema = z.object({
    * resolved. The PDF renderer renders a placeholder when null.
    */
   primaryAssetUrl: z.string().url().nullable(),
+  /**
+   * The assets-library id of the base image behind `primaryAssetUrl`; null
+   * with it. The PDF reads the image's bytes by this id through the assets
+   * library, never over the network. Optional so a view built without it
+   * still parses.
+   */
+  primaryAssetId: uuidSchema.nullable().optional(),
   /**
    * Price in the viewer's sales-channel currency. Null when the product
    * has no resolvable price for the channel (e.g. shared-link recipient
@@ -65,6 +73,8 @@ export const comparisonProductSummarySchema = z.object({
    */
   available: z.boolean(),
   addedAt: z.string().datetime(),
+  /** Feature 155 — the product's pieces minimum; `null` = none (simple / configurable only). */
+  minOrderQuantity: z.number().int().positive().nullable().optional(),
 });
 export type ComparisonProductSummary = z.infer<typeof comparisonProductSummarySchema>;
 

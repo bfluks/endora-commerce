@@ -163,10 +163,19 @@ wywołujący dostaje odpowiedź 503 `MODULE_DISABLED`, a nie operację wykonaną
 ```ts
 ctx.di.providePort(
   'organizationRestrictionPort',
-  ctx.asFunction(({ emFactory, auditLogService }: Cradle) =>
-    new OrganizationRestrictionService(emFactory, auditLogService)).singleton(),
+  ctx.asFunction(({ emFactory, commandBus }: Cradle) =>
+    new OrganizationRestrictionService(emFactory, commandBus)).singleton(),
 );
 ```
+
+**Port zapisu jest portem swojego agregatu.** Gdy inny kod musi zapisywać
+agregat, którego jesteś właścicielem, rozszerz `<aggregate>CommandPort` tego
+agregatu, zamiast publikować port skrojony pod jedno żądanie: każda metoda
+uruchamia tę samą audytowaną komendę co twoja trasa panelu administracyjnego
+dla tej operacji, z aktorem z bieżącego kontekstu, i nie sprawdza uprawnień.
+Metody opublikowanego portu należą do
+[powierzchni kontraktu](./contract-surface.md): wycofaj metodę na jedno wydanie,
+zanim ją usuniesz albo zmienisz.
 
 ### `ctx.di.register({...})` — własne usługi i punkty wpięcia
 
@@ -197,7 +206,10 @@ odtąd legalnie go dekorować: reguła dekoracji była zamkiem w drzwiach fronto
 drzwiami bocznymi. Celowo nie ma tu wyjątku dla nakładki. Wdrożenie zmienia to, co otrzymuje się
 pod nazwą dostarczaną przez composition root, przez `ctx.di.decorate` w swoim module nakładkowym,
 dzięki czemu rdzeń nadal deleguje przez opakowanie; przejęcie nazwy wprost odcięłoby to od razu
-wszystkim konsumentom, a zastąpienie musi być czynnością *bardziej* jawną.
+wszystkim konsumentom, a zastąpienie musi być czynnością *bardziej* jawną. Czterech nazw
+dostarczanych przez composition root także nie da się dekorować: to punkty zabezpieczeń
+`commandBus`, `auditLogService`, `eventBus` i `emFactory`, przestarzałe w 0.113.0 i odrzucane od
+0.114.0 — zobacz [drabinę dostosowań](./customisation-ladder.md#4a--decoration).
 
 ### `lazyPort<T>(ctx, 'name')` — odczyt cudzego portu
 
@@ -252,6 +264,27 @@ Dwie kolejne reguły, które łatwo przeoczyć:
   `manifest.dependencies`. Ta deklaracja sprawia, że krawędź istnieje dla cyklu życia, dla
   kolejności migracji i dla operatora, który wyłącza `X`. Bez niej kontrola portów przerywa build.
 
+### Co wnosi moduł nakładkowy wdrożenia {#what-an-overlay-module-contributes}
+
+Moduł nakładkowy w `apps/<deployment>/modules/<id>/` jest składany przez tę samą funkcję
+`registerModule(ctx)` i te same trzy punkty rozszerzenia. Różni się tym, skąd odczytuje się część
+jego wkładu, bo nie jest pakietem i nie ma mapy `exports`:
+
+| Wkład | Pakiet modułu | Moduł nakładkowy |
+| --- | --- | --- |
+| Usługi, porty, trasy, workery, subskrypcje, hooki, middleware poleceń | `registerModule` w `./backend` | `registerModule` w `backend.ts` — te same wywołania |
+| Encje | `entities` z `./backend` | `entities` z `backend.ts` |
+| Migracje | tablica `./migrations` | jego katalog `migrations/`, czytany plik po pliku |
+| Zadeklarowane kolumny rozszerzeń | `schemaExtensions` z `./backend` | `schemaExtensions` z `backend.ts` |
+| Typy portów dla innych modułów | ścieżka `./ports` zawierająca wyłącznie typy | `ports.ts`, importowany przez `import type` przez sąsiedni moduł nakładkowy tego samego wdrożenia, który od niego zależy |
+| Ekrany panelu administracyjnego i akcje palety poleceń | warstwa `./admin` | `admin/index.tsx`, wyłącznie w buildzie panelu własnego wdrożenia |
+
+Moduł nakładkowy może **publikować** port dla sąsiednich modułów i **pobierać** dowolny opublikowany
+port, ale nie może zająć nazwy należącej do innego modułu — `ctx.di.providePort` i
+`ctx.di.register` nie dają mu żadnego wyjątku. Jego migracje przechodzą przez strażnika obcego
+schematu bez wyjątku, a jego poziom zaufania to pochodzenie `deployment`, nadawane przez loader na
+podstawie miejsca, w którym znalazł moduł.
+
 ## Dwa kształty krawędzi moduł↔moduł
 
 | Kształt | Kto pobiera | Blokowane? | Kiedy | Kiedy używać |
@@ -262,6 +295,16 @@ Dwie kolejne reguły, które łatwo przeoczyć:
 Większość krawędzi to pobrania. Kształt „push” służy rejestrom — domyślnym e-mailom
 transakcyjnym, rejestrom referencji, tabelom adapterów — w których moduł dodaje coś, co host
 później przegląda.
+
+**Jedna krawędź nie jest żadnym z nich: działanie wewnątrz zapisu innego modułu.** Moduł, który
+musi zareagować, gdy działa polecenie innego modułu — odrzucić je, zapisać obok własny wiersz albo
+dostać informację po zatwierdzeniu — rejestruje się przez `ctx.commandHooks([...])` na akcji, którą
+właściciel deklaruje w manifeście jako dostępną dla hooków. Nikt niczego nie pobiera: Command Bus
+uruchamia hook `beforeCommit` w transakcji właściciela, a dla odbiorcy `afterCommit` zapisuje
+wiersz w kolejce dostarczeń, i pomija każde z nich przy danym wywołaniu, dopóki moduł hooka jest wyłączony.
+Rejestracja jest zamykana razem z kompozycją, więc wykonuje się ją w `registerModule`, nigdy
+w hooku startowym. Punkt rozszerzenia, jego kolejność i odmowy opisuje
+[Command Bus](./command-bus.md#command-hooks-beforecommit).
 
 **Rejestr wkładów nigdy nie jest blokowanym portem.** Reguła:
 
@@ -366,6 +409,70 @@ pominął status, bez wcześniejszej zmiany zasady. To, co operator traci, wył�
 opisano tam, gdzie trzeba — każdy moduł zamyka swój katalog we własnym punkcie rozszerzenia, a
 `orders` deklaruje zdanie, które wyświetli okno potwierdzenia.
 
+## Punkty decyzyjne {#policy-points}
+
+**Punkt decyzyjny** (policy point) to decyzja, której właścicielem jest jeden moduł i w której
+biorą udział inne moduły (`specs/188-policy-points/`). Właściciel ją deklaruje; każdy *uczestnik*
+zwraca werdykt; właściciel łączy werdykty i stosuje decyzję własnym poleceniem. Uczestnik decyduje
+i nigdy niczego nie zapisuje. To
+[stopień 3b drabiny dostosowań](./customisation-ladder.md#3b--a-declared-policy-point).
+
+**Właściciel.** Opublikuj referencję punktu z `@endora-commerce/contracts` przez
+`definePolicyPoint({ id, combiner, input, verdict, decision?, combine?, budgetMs?,
+onParticipantFailure?, defaultReasonCodes })`. Identyfikator ma postać
+`<id twojego modułu>.<nazwaCamelCase>`. Wpisz go do manifestu jako
+`policyPoints: [toPolicyPointDeclaration(ref)]` i powiąż regułę domyślną w `registerModule`:
+
+```ts
+const moderation = ctx.policyPoint(ORGANIZATION_POLICY_POINTS.moderation, {
+  default: async (input) => ({ verdict: 'hold', reasonCode: 'mode_manual' }),
+  validate: (decision) => undefined, // your invariants; return a message to refuse
+});
+// later — from a subscriber, a route, a worker — under a tenant context:
+const { decision, trace } = await moderation.evaluate(input);
+```
+
+- **`chain`** uruchamia najpierw twoją regułę domyślną, potem każdego uczestnika z poprzednim
+  werdyktem; decyzją jest ostatni werdykt. **`commutative`** ocenia każdego uczestnika niezależnie i
+  przekazuje twojej funkcji `combine` ich wyniki posortowane po module i identyfikatorze uczestnika,
+  więc nie może ona zależeć od kolejności — udowodnij to przez `expectCommutativeCombine` z
+  `@endora-commerce/test-kit/policies`.
+- Każdy werdykt jest sprawdzany schematem werdyktu, a jego `reasonCode` — z kodami zadeklarowanymi
+  przez uczestnika. Uczestnik, który rzuci wyjątek, przekroczy limit czasu (domyślnie 500 ms, od 1
+  do 10 000 ms), zwróci nieprawidłowy werdykt albo wywoła `CommandBus.run` lub `EventBus.emit`, jest
+  nieudany. Z `onParticipantFailure` punkt podstawia za niego twój werdykt; bez tego działa
+  **bezpiecznie przy błędzie**: `evaluate` odrzuca z `PolicyEvaluationError`
+  (`POLICY_EVALUATION_FAILED`), gdy wszyscy uczestnicy się zakończą.
+- Ślad ma jeden wpis na uczestnika — zdecydował, pominięty, bo jego moduł jest wyłączony, albo
+  nieudany i w jaki sposób — z werdyktem, czasem trwania i pochodzeniem. Zapisz z niego to, czego
+  potrzebujesz; platforma niczego nie przechowuje.
+
+**Uczestnik.** Zadeklaruj każdy udział w `policyContributions` swojego manifestu — punkt,
+identyfikator, kody powodów, które może zwracać, `overrides: true`, jeśli uczestnik punktu `chain`
+zastępuje poprzedni werdykt zamiast go doprecyzowywać, oraz uzasadnienie — i zarejestruj go przez
+`ctx.policyParticipants`. Deklaracja i rejestracja muszą sobie odpowiadać jeden do jednego. Udział w
+punkcie, którego nie deklaruje żaden skomponowany moduł, jest odrzucany przy starcie, a
+`check:port-dependencies` zgłasza go (`unowned-policy-point`), gdy nie deklaruje go żaden manifest w
+drzewie. Przetłumacz każdy kod powodu pod kluczem `<id punktu>.reason.<kod>` we własnych pakietach
+tłumaczeń i dołącz testy `expectPolicyParticipantConformance`.
+
+**Zaufanie i kolejność.** Uczestnicy o pochodzeniu `core` i `deployment` są przyjmowani.
+Zainstalowany pakiet zewnętrzny jest przyjmowany tylko dla punktu, który wdrożenie przyzna mu w
+`divergence.ts` (`policyParticipantGrants`, dopasowanie po identyfikatorze modułu i nazwie
+zainstalowanego pakietu); bez tego kompozycja odmawia (`PackagePolicyParticipantNotGrantedError`), a
+wpis, który niczego nie opisuje, też zatrzymuje start (`InvalidPolicyParticipantGrantError`).
+Dopuszczenie nie zmienia pochodzenia: pakiet nadal nie może dekorować, a poza tym punktem nic go nie
+odczytuje. W punkcie `chain` uczestnicy działają warstwami pochodzenia — rdzeń, potem pakiety, potem
+wdrożenie — a w obrębie warstwy według grafu zależności, z `policyOrder` w `divergence.ts` jako
+rozstrzygnięciem remisu; dwaj uczestnicy, których nic nie porządkuje, zatrzymują kompozycję
+(`UnorderedPolicyParticipantsError`).
+
+**Jak to zobaczyć.** `GET /api/v1/admin/policy-points` i ekran *Punkty decyzyjne* (za uprawnieniem
+`platform.modules.read`, dostępny z palety poleceń) wymieniają każdy punkt i uczestnika z pozycją,
+pochodzeniem, dopuszczeniem, bieżącą obecnością i zaobserwowanym nadpisaniem; log startowy zawiera
+`kernel.policies`; `module:status <id>` wypisuje punkty, które moduł deklaruje i w których bierze
+udział.
+
 ## Rejestr skutków wyłączenia
 
 Odmowa w chwili przełączenia modułu w cyklu życia zmienia się w świadome potwierdzenie, więc
@@ -443,7 +550,7 @@ część **nie została jeszcze** dostarczona. Dziś jej jedynym wywołującym j
 `check-port-dependencies.ts`, w czasie budowania; okno potwierdzenia i odpowiedź 409
 `MODULE_DEACTIVATION_UNCONFIRMED` są jeszcze w przygotowaniu, a dzisiejsze okno to zwykłe
 `window.confirm`, które podaje nazwę modułu i nic więcej
-(`admin/src/modules/platform/ModuleActivationControl.tsx`). Ustalone z góry jest to, że będzie
+(`packages/admin-shell/src/modules/platform/ModuleActivationControl.tsx`). Ustalone z góry jest to, że będzie
 **jedna** funkcja wywoływana przez oba miejsca, aby po ich wprowadzeniu zbiór identyfikatorów w
 oknie i zbiór w `details.consequences` nie mogły się rozjechać: będą tym samym wyrażeniem
 obliczonym dwa razy, a nie dwiema listami, które ktoś utrzymuje w zgodności. Dwa niezależne
@@ -529,6 +636,18 @@ dane), **literał obiektu** (worek zależności to rekord — oznaczenie go spra
 `this.deps.<anything>()` było wywołaniem portu, 39 razy w jednym przebiegu) oraz **pole odczytane z
 portu**. Uruchom z `PORT_CATCH_WHY=1`, aby zobaczyć każdy alias wraz z miejscem, które go
 wprowadziło.
+
+**Obiekt zbudowany z worka zależności jest za to śledzony metoda po metodzie.** Skoro
+`new ProjectReadService({ access, organizations: lazyPort(…) })` nie może nieść blokady jako
+wartość, nie oznaczając każdej metody klasy, sprawdzenie śledzi go jako **obiekt przechowujący** —
+którą instancję klasy, domknięcie albo literał obiektu przechowuje dana deklaracja — i przypisuje
+blokadę dopiero tam, gdzie ten obiekt jest *wywoływany*: `read.list()` sięga tam, dokąd sięga
+`ProjectReadService#list`, a `read.getOrFail()`, odczyt wiersza, nie sięga nigdzie i nie jest
+miejscem do oceny. Klucz jest odczytywany z worka, który odbiorca faktycznie przechowuje, nigdy po
+samej pisowni w obrębie modułu. Wywołanie na takim obiekcie niesie to, co **wydostaje się** z
+metody: odpowiedź o obecności, którą własny `catch` metody celowo pochłania, jest oceniana przy tym
+`catch`, a nie ponownie u wywołującego. `PORT_CATCH_UNIT=<regex>` wypisuje, co wydostaje się z
+każdej pasującej metody lub domknięcia.
 
 **Alias jest widoczny tam, gdzie jest jego wiązanie, i nigdzie indziej.** `const` ma zasięg pliku,
 bo taki ma w kodzie. **Klucz obiektu zależności** ma zasięg modułu, bo klasa, która go otrzymuje,
@@ -1169,7 +1288,7 @@ pnpm run cli search reindex
 
 # W klonie repozytorium Endora Commerce:
 pnpm --filter backend run cli -- --list
-pnpm --filter backend run cli -- search reindex  # albo alias: pnpm search:reindex
+pnpm --filter backend run cli -- search reindex  # albo alias: pnpm --filter backend run search:reindex
 ```
 
 To samo przejście po drzewie i ta sama funkcja `detectHookExport`, które obsługują `installHook`,
