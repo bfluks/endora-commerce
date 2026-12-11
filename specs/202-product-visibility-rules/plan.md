@@ -783,8 +783,8 @@ stays reserved for T117 (a measured miss), when it goes back to the owner.
   | `import_export` products export / import (`import_export/.../adapters/products.adapter.ts`) | **Refused (403)** for a non-unrestricted scope | An export lists the whole catalogue; an import by SKU writes a hidden product and its result is an oracle; narrowing a file format is out of scope | T054 |
   | Audit log and admin notifications naming products | **Accepted**, documented; overview warns when a mapped role holds `audit_log:read` | Narrowing audit history needs its own spec; audit is an investigation surface | — |
   | Product feeds, CMS / blog / CRM / tasks product inputs | **Accepted** (FR-038, spec Out of Scope) | Already decided | — |
-  | *(2026-12-09, spec D27)* Product feed create, token rotate and file download | **Refused (403)** for a restricted user, `details.reason = product_visibility_restricted` (FR-087; threat model TM-22) | Maintainer ruling on PR #2388; not yet planned: for the architect | — |
-  | *(2026-12-11, spec D27, owner's answers to OP-27a – OP-27e)* Product feed duplicate (`POST …/product-feeds/:id/duplicate`) and delivery target update (`PUT …/product-feeds/:id/delivery`) | **Refused (403)** for a restricted user, codes `…_product_feed_duplicate` and `…_product_feed_delivery_update` (FR-087; TM-22); `POST …/:id/delivery/test`, edit and generate stay allowed | Owner, 2026-12-11; not yet planned: for the architect | — |
+  | *(2026-12-09, spec D27)* Product feed create, token rotate and file download | **Refused (403)** for a restricted user, `details.reason = product_visibility_restricted` (FR-087; threat model TM-22) | Maintainer ruling on PR #2388; planned in § *Review round 1 — PR #2388* | T139 – T144 |
+  | *(2026-12-11, spec D27, owner's answers to OP-27a – OP-27e)* Product feed duplicate (`POST …/product-feeds/:id/duplicate`) and delivery target update (`PUT …/product-feeds/:id/delivery`) | **Refused (403)** for a restricted user, codes `…_product_feed_duplicate` and `…_product_feed_delivery_update` (FR-087; TM-22); `POST …/:id/delivery/test`, edit and generate stay allowed | Owner, 2026-12-11; planned in § *Review round 1 — PR #2388* | T139 – T144 |
 | Admin quick order import (`POST /api/v1/admin/quick-order/import`, `quick_order/backend/routes.admin.ts:81`) | **Narrowed** (owner item 6 A, D19; FR-104): a hidden SKU is rejected as `product_not_found`, like an unknown SKU | It resolves SKUs with the `'unrestricted'` audience and no channel (`catalog-lookup.ts:61`, `:88`, `:102`) and returns `productId`, `variantId` and the resolved variant SKU: the same disclosure as the product list | T136 |
 | Admin quick order build (`POST /api/v1/admin/quick-order/build`, `routes.admin.ts:97`) | **Refused** per line (owner item 6 A, D19; FR-104), as admin reorder and operator quote create | It writes the lines into the customer's basket or creates a quote request for the customer with no line check (`quick-order-build-service.ts:182`, `:236`) | T135 |
 
@@ -797,3 +797,148 @@ stays reserved for T117 (a measured miss), when it goes back to the owner.
 | Admin filtering lags price/designation changes (accepted by the owner, OQ-A A) | List-scale filtering needs precomputed facts | Live evaluation is seconds per page |
 | `@endora-commerce/mod-search` gains peer dependencies `bullmq ^5`, `ioredis ^5` (R-22) — no new package in the lockfile | The index queue follows Principle X's BullMQ worker pattern; the module had no queue | An in-process timer (the reindex sweep's shape) is per process and has no wake, dedupe or cross-process single drainer; a hand-rolled Redis poller would rebuild what BullMQ and `ctx.worker`'s gates already give |
 | Storefront search becomes eventually consistent for **every** per-product change, not only rule-driven ones (R-22 item 1; owner answer Q-S2, 2026-11-30: accepted) | One writer per index is what makes last-write-wins hold; an inline path beside the queue can land a stale document that nothing re-marks | Queueing only `sales_channels.membership_changed` (R-22 rejected f) |
+
+## Review round 1 — PR #2388 (2026-12-11): D27 product feed refusals — design
+
+**Input**: spec.md D27 (*Session 2026-12-09*, open points closed by the owner 2026-12-11), FR-087,
+FR-088, FR-101, US5-19 – US5-28; threat-model.md TM-22. **Measured at** `c53e380215` (this branch);
+line numbers below are read there. Tasks: tasks.md § *Review round 1 — PR #2388 (2026-12-11)*,
+T139 – T149.
+
+### Where each refusal lives
+
+| Action | Route (`product_feeds/src/backend/…`) | Code |
+| --- | --- | --- |
+| Create | `POST /api/v1/admin/product-feeds` (`routes.admin.ts:226`) | `product_visibility_restricted_product_feed_create` |
+| Duplicate | `POST /api/v1/admin/product-feeds/:id/duplicate` (`routes.admin.ts:269`) | `product_visibility_restricted_product_feed_duplicate` |
+| Token rotate | `POST /api/v1/admin/product-feeds/:id/token/rotate` (`routes.admin.ts:303`) | `product_visibility_restricted_product_feed_token_rotate` |
+| Download, run file | `GET /api/v1/admin/product-feeds/:id/runs/:runId/artefact` (`routes.admin.ts:418`) | `product_visibility_restricted_product_feed_download` |
+| Download, published file | `GET /api/v1/admin/product-feeds/:id/artefact` (`routes.admin.ts:435`) | `product_visibility_restricted_product_feed_download` |
+| Delivery target update | `PUT /api/v1/admin/product-feeds/:id/delivery` (`routes.delivery.ts:65`) | `product_visibility_restricted_product_feed_delivery_update` |
+
+Every other route of the module is unchanged, named so the builder does not widen the guard: list,
+detail, edit (`PATCH`), delete, generate, token revoke, runs, run detail, run issues and their CSV
+export, the selection preview and match count, templates (including the **template** duplicate,
+`POST /api/v1/admin/feed-templates/:id/duplicate`, `routes.templates.ts:224`), taxonomies, the public route, and of delivery the read, the removal
+(`DELETE`), the attempts list and the connection test (`POST …/:id/delivery/test`, owner OP-27b).
+
+- **Decision — one route pre-handler, owned by `product_feeds`.** A new
+  `product_feeds/src/backend/product-visibility-refusal.ts` exports a factory that, given the
+  restriction reader, the acting-administrator resolver and the module logger, answers
+  `refuseRestricted(code)`: a Fastify pre-handler placed **second**, after
+  `requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION)`, on exactly the six routes above
+  (`{ preHandler: [requireAdmin(write), refuseRestricted('<code>')] }`). It raises
+  `new HttpError(403, ERROR_CODES.FORBIDDEN, '<English sentence of FR-087>', { reason:
+  PRODUCT_VISIBILITY_RESTRICTED_REASON, code })` and writes one `warn` line (administrator id,
+  action, reason; no feed id, no category), as T123 / T125.
+  - *Rationale*: FR-087 places the refusal after the route's permission check and before the feed
+    or run is looked up (P2, owner-confirmed). These handlers parse params and body **inside** the
+    handler (`parse(idParamsSchema, …)`, no Fastify schema), and the download handlers read the
+    entity manager directly with no service method, so the pre-handler is the one place that
+    precedes every lookup on all six routes. It is the shape of the customers precedent
+    (`customers/backend/routes.admin.ts:288`, `refuseRestrictedImpersonationStart` before
+    `requireCustomerId`). Fastify derives a `HEAD` route from every `GET` (`exposeHeadRoutes`, relied on in
+    `platform/src/http/health.test.ts:214`); T140 asserts it is refused too.
+  - *Consequence, recorded*: the refusal also precedes the **body** parse, so a restricted user with
+    a malformed create, duplicate or delivery body gets the refusal, not `400 VALIDATION_FAILED`.
+    The API-key precedent answers the body schema first (its schema is a Fastify route schema;
+    `BT/integration/api_keys/product-visibility-refusal-invalid-body.qa.test.ts`). Both orders are
+    within FR-087 / FR-100, which fix only "after the permission, before the lookup"; refusing first
+    discloses less. The changeset and the module page say so.
+  - *Rejected*: (a) a check inside `ProductFeedService.create` / `duplicate` / `rotateToken` and
+    `DeliveryConfigService.upsert`: those services carry no actor, `duplicate` / `rotateToken` look
+    the feed up first, and the downloads have no service method, so it would need actor threading
+    through four services plus a separate route check for the downloads. (b) A check inside each
+    handler after the params parse: six copies, easy to place after a lookup by mistake. (c) A
+    defence-in-depth second check in the services (as `ImpersonationService.start` asks again):
+    the six actions have no caller but these routes (checked repo-wide at `c53e380215`: outside these routes nothing calls `ProductFeedService.create`,
+    `duplicate`, `rotateToken` or `DeliveryConfigService.upsert`; the `productFeeds` handle that
+    exposes the service is resolved only inside `product_feeds`), so
+    there is no second entry to defend.
+- **Decision — restriction read through the shared degrading shell.** `product_feeds/src/backend/index.ts`
+  builds `createDegradingAdminProductVisibility({ isPresent: () =>
+  effectiveState.isPresent('product_visibility_rules'), port: () =>
+  lazyPort<AdminProductVisibilityPort>(ctx, 'adminProductVisibilityPort') })` and answers
+  `isRestricted` with `isRestrictedAdmin(shell, adminUserId)`, exactly as `api_keys/src/backend/index.ts:103-129`.
+  Absent, disabled or switched off ⇒ the `system` scope ⇒ nobody refused and the port never
+  resolved. A read failure while present is **not** caught (TM-22, TM-3 (4)): the request answers
+  5xx, never the file. Read per request, never cached (FR-060).
+- **Decision — `degrades-without` edge in the manifest.** `product_feeds/src/manifest.ts` gains its
+  first `nonBindingDependencies` entry: `{ moduleId: 'product_visibility_rules', name:
+  'adminProductVisibilityPort', kind: 'degrades-without', whenAbsent, reason }`, worded as
+  `api_keys/src/manifest.ts:117-129`. Not a binding dependency: `product_visibility_rules` is
+  deactivatable and off by default, and `product_feeds` must not become undeactivatable with it.
+- **Decision — the acting administrator.** `ProductFeedsCradle` gains `adminContextResolver` (the
+  composition's resolver, `platform/src/composition/compose-app.ts:1367`; `product_feeds` already
+  depends on `auth`). After `requireAdmin` the actor is always an administrator
+  (`auth/src/backend/require-admin.ts:65` admits only `kind: 'admin'`; an API key cannot reach these
+  routes), so the resolver's `401` branch is unreachable here and the off state is unchanged.
+- **Decision — required module options (composer-facing, breaking).** `ProductFeedsModuleOptions`
+  (`plugin.ts:331`) gains three **required** options, as `IntegrationsModuleOptions` did for FR-098:
+  `feedActorRestriction: ProductFeedActorRestriction` (`{ isRestricted(adminUserId): Promise<boolean> }`),
+  `resolveAdminUserId: (request: FastifyRequest) => string` and `log: Pick<PlatformLogger, 'warn'>`.
+  A composition without them fails to compile rather than serve feed files nobody checked. The
+  routes' deps (`ProductFeedsAdminRoutesDeps`, `ProductFeedsDeliveryRoutesDeps`) take the built
+  `refuseRestricted` factory, built once in `plugin.ts` and passed to both. The upgrade note lists
+  this under *Breaking* (FR-101: "any the build adds").
+  - *Rejected*: optional options defaulting to "nobody restricted" — a composition that forgets
+    them silently serves the whole catalogue to a restricted user while the module is on (TM-22).
+- **i18n**: five tokens on `_i18n`'s `FORBIDDEN` code (`_i18n/src/manifest.ts:177-187`), sentences in
+  `_i18n/i18n/{en,pl}.json` beside the two of FR-100 (`:923-924`), FR-087's texts verbatim. Same
+  owner as the precedent: `FORBIDDEN` is `_i18n`'s generic code and the token is its detail
+  (R-25 decision 5). The keys and sentences remain product-owner choices to be confirmed by the
+  maintainer (spec D27); a change there is a bundle edit only.
+- **Admin UI**: none (owner OP-27e: no disabled control, no overview warning). Known effect, accepted
+  under OP-27e: the screens download a file through a plain link (`product_feeds/src/admin/api.ts:382-388`,
+  `components/FeedLinkCard.tsx:145`, `pages/ProductFeedsListPage.tsx:267`), so a restricted user who clicks it sees the
+  `403` envelope as the browser renders JSON, not a toast. Create, duplicate, rotate and the delivery
+  save go through the module's API client; how each screen shows a `403` is its existing error
+  handling, not changed here and not verified for these codes.
+- **Webhooks**: unchanged and not touched by this round (maintainer, D27); only the docs say so.
+- **OpenAPI**: the baseline records only `responses.200.description` for these routes
+  (`backend/test/fixtures/openapi-baseline.json`), so it is expected **unchanged**; the baseline
+  contract test is run as a pin, and regenerated only if it fails.
+
+### Constitution check (review round 1)
+
+*Re-checked 2026-12-11 against `.specify/memory/constitution.md`, in the format of § Constitution
+Check above: passes, no new deviation.*
+
+| Principle | Verdict | How |
+| --- | --- | --- |
+| I Modular (NN) | Pass | The refusal is `product_feeds`' own pre-handler; `product_visibility_rules` is reached only through its published `adminProductVisibilityPort`, lazily, behind a declared `degrades-without` edge (`specs/conventions/module-composition.md`; `check:port-dependencies`). No new port published, no new module. |
+| II API-first | Pass | No contract change: `PRODUCT_VISIBILITY_RESTRICTED_REASON`, `isRestrictedAdmin` and `createDegradingAdminProductVisibility` already exist in `packages/contracts/src/product-visibility.ts`; the wire shape is FR-100's. |
+| III TDD (NN) | Pass | T139 – T141 fail first (unit, contract, database); T142 – T144 make them pass. |
+| IV YAGNI / deps | Pass | No dependency; no Admin UI change (OP-27e); no new permission. |
+| V / VI / VIII | Pass | Tokens `product_visibility_restricted_product_feed_*` in D11's underscore spelling; English code and comments. |
+| IX UI reuse | n/a | No screen changes. |
+| X Queue consumers | Pass | Workers untouched: scheduled runs and deliveries go on (OP-27d). |
+| XI Tenant isolation (NN) | Pass | The scope is read per request in the request's tenant context, as T123 / T125. |
+| XII Channel scoping (NN) | n/a | No channel read added. |
+| XIII Command-bus auditing (NN) | Pass | The refusal precedes every Command and writes nothing (no feed, token, delivery config or audit entry), as the routes' other refusals and T123 / T125. No new Command, so `BT/integration/product_feeds/command-coverage.test.ts` is unchanged and run as a pin. |
+| XV Untouched core | Pass | No overlay surface changes; a composition that builds `productFeedsModule` itself gets a compile error, listed as **Breaking** in the upgrade note (FR-101). |
+| XVI Command palette | n/a | No action added. |
+| XVII Toggleable modules (NN) | Pass | `product_visibility_rules` absent, disabled or switched off ⇒ nothing refused and the port never resolved; `withModuleOff(…, 'deactivated' \| 'platform-unavailable')` cases in T141. `product_feeds` off ⇒ its routes are not mounted, as today. No catch around the port (`check:port-catches`). |
+
+- **i18n** (`specs/conventions/module-i18n.md`): five tokens with en and pl sentences; the machine
+  token on the wire in `details.code` beside the stable `details.reason`; the envelope replaces the
+  server's English literal from the administrator's stored language. `check:error-translations`
+  and the `_i18n` `registered-bundles-shape` test hold it.
+- **Release intent** (`release-intent.md`, `contract-surface.md`): minor changeset for
+  `@endora-commerce/mod-product-feeds` (breaking options in `0.x`), `_i18n`'s changeset extended.
+- **Commercial data** (`commercial-data.md`): sentences, logs and docs name no category, customer
+  or price.
+
+**Verdict**: no deviation; nothing added to *Complexity Tracking*.
+
+### Sequencing
+
+A (T139 – T144, one builder, one stream) → review checkpoint 3f → B (T145 – T149, one tech writer)
+→ product-owner acceptance. B edits `0.115.0.md` and the module pages A's behaviour lands in, and
+documents A's option names, so it starts after A is green. Before A starts: the product owner runs
+`speckit.analyze` on this addendum and the tasks (clean), and the builder re-measures upstream drift:
+`origin/master` (`d7c13c65f3` on 2026-12-11) has since touched `product_feeds/src/backend/{index,plugin,routes.admin}.ts`
+(hunks near the module build at `index.ts:187` and in `ProductFeedsModuleOptions` at `plugin.ts:403`),
+`_i18n/src/manifest.ts` (line numbers shift), `_i18n/i18n/{en,pl}.json`,
+`docs/docs/upgrading-an-instance/0.115.0.md` (+852 lines: every line T146 cites moves) and the OpenAPI
+baseline. No hunk is on a route this round guards. Whether the PR merges `master` first is the human's call.
