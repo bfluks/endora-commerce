@@ -912,9 +912,16 @@ export const productFeedTokenSchema = z.object({
    * Carries the working link when {@link urlIsLive} is true. When it is false
    * the token predates recoverable storage (or this deployment has no
    * encryption key) and the URL is a masked, non-working display form.
+   *
+   * The masked form is also what an administrator whose product visibility is
+   * restricted gets while `product_visibility_rules` is on (spec 202 FR-105),
+   * whatever the token: the link itself keeps serving.
    */
   url: z.string().url().nullable(),
-  /** Whether `url` is the real link rather than the masked form. */
+  /**
+   * Whether `url` is the real link rather than the masked form. Always false for
+   * an administrator whose product visibility is restricted (spec 202 FR-105).
+   */
   urlIsLive: z.boolean(),
 });
 

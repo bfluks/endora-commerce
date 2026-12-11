@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ERROR_CODES, PRODUCT_VISIBILITY_RESTRICTED_REASON } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 import type { PlatformLogger } from '@endora-commerce/platform/kernel';
+import type { FeedLinkView } from './services/feed-dto.js';
 
 /**
  * `specs/202-product-visibility-rules/` D27 (FR-087, P2; threat model TM-22) — the product feed
@@ -63,6 +64,25 @@ const ACTIONS: Readonly<Record<ProductFeedRefusalCode, string>> = {
  */
 export interface ProductFeedActorRestriction {
   isRestricted(adminUserId: string): Promise<boolean>;
+  /**
+   * Spec 202 FR-106 / FR-107 (D29, D30) — what the administrator's product visibility lets through,
+   * bound to the scope resolved now: `null` when the scope narrows nothing (`system`, `unrestricted`;
+   * the module absent, disabled or off), so an unrestricted read is today's, byte for byte. Read per
+   * request, never cached (FR-060); a failure is not caught.
+   */
+  narrowerFor(adminUserId: string): Promise<ProductFeedVisibilityNarrower | null>;
+}
+
+/**
+ * The ids among those asked that the administrator may see, in the database's spelling of each id
+ * (`adminProductVisibilityPort.filterVisible`): compare through a catalog record's id, never through
+ * the spelling a request used.
+ */
+export interface ProductFeedVisibilityNarrower {
+  visible(ids: {
+    productIds?: readonly string[];
+    variantIds?: readonly string[];
+  }): Promise<{ productIds: ReadonlySet<string>; variantIds: ReadonlySet<string> }>;
 }
 
 /** A Fastify pre-handler refusing a restricted administrator one product feed action. */
@@ -87,7 +107,7 @@ export type RefuseRestrictedProductFeedAction = (code: ProductFeedRefusalCode) =
  *   never reads as unrestricted, which would hand out the file.
  */
 export function createProductFeedRefusal(deps: {
-  restriction: ProductFeedActorRestriction;
+  restriction: Pick<ProductFeedActorRestriction, 'isRestricted'>;
   resolveAdminUserId: (request: FastifyRequest) => string;
   log: Pick<PlatformLogger, 'warn'>;
 }): RefuseRestrictedProductFeedAction {
@@ -102,5 +122,39 @@ export function createProductFeedRefusal(deps: {
       reason: PRODUCT_VISIBILITY_RESTRICTED_REASON,
       code,
     });
+  };
+}
+
+/** The acting administrator's view of the product feed reads (spec 202 FR-105 – FR-107). */
+export interface ProductFeedViewer {
+  /** FR-105 — `'masked'` for a restricted administrator: no working link, nothing decrypted. */
+  linkViewFor(request: FastifyRequest): Promise<FeedLinkView>;
+  /** FR-106 / FR-107 — the narrower of the previews and the run issues; `null` narrows nothing. */
+  narrowerFor(request: FastifyRequest): Promise<ProductFeedVisibilityNarrower | null>;
+}
+
+/**
+ * Spec 202 D28 – D30 (FR-105 – FR-107, TM-22) — the per-request answers the feed reads need about the
+ * acting administrator, from the same restriction as the refusals (T142).
+ *
+ * - FR-105 — every token view asks `linkViewFor`: a restricted administrator (mapped to a category,
+ *   or fail-closed) gets the masked link; nothing is revoked, the link keeps serving.
+ * - FR-106 / FR-107 — both previews, the issue list and the issue export ask `narrowerFor`.
+ * - Each call asks the restriction once, for the administrator `requireAdmin` admitted, and caches
+ *   nothing between calls (FR-060). A route asks first in its handler, before any read or write.
+ * - TM-22, TM-3 (4) — a failure is **not caught**: it rejects the request (a 5xx), and never reads as
+ *   unrestricted, which would hand out the live link or the hidden products.
+ */
+export function createProductFeedViewer(deps: {
+  restriction: ProductFeedActorRestriction;
+  resolveAdminUserId: (request: FastifyRequest) => string;
+}): ProductFeedViewer {
+  return {
+    async linkViewFor(request) {
+      return (await deps.restriction.isRestricted(deps.resolveAdminUserId(request))) ? 'masked' : 'live';
+    },
+    async narrowerFor(request) {
+      return deps.restriction.narrowerFor(deps.resolveAdminUserId(request));
+    },
   };
 }

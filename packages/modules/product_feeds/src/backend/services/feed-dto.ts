@@ -25,6 +25,14 @@ import type { ProductFeedRow, ProductFeedService } from './product-feed.service.
  * create/rotate response.
  */
 
+/**
+ * Spec 202 FR-105 (D28, TM-22) — which link the caller may see. `'masked'` for an
+ * administrator whose product visibility is restricted: the token view then has
+ * the early-token shape and the token is never decrypted. Required at every call
+ * site, so a new one that forgets to ask about its caller does not compile.
+ */
+export type FeedLinkView = 'live' | 'masked';
+
 export interface FeedDtoTokenView {
   prefix: string | null;
   rotatedAt: string | null;
@@ -42,6 +50,7 @@ export interface FeedDtoTokenView {
 export function toFeedDto(
   row: ProductFeedRow,
   feeds: Pick<ProductFeedService, 'publicUrlFor' | 'revealTokenFor'>,
+  link: FeedLinkView,
 ): Record<string, unknown> {
   const feed = row.feed;
   return {
@@ -63,7 +72,7 @@ export function toFeedDto(
         ? { cron: feed.scheduleCron, timezone: feed.scheduleTimezone }
         : null,
     enabled: feed.enabled,
-    token: tokenView(feed, feeds),
+    token: tokenView(feed, feeds, link),
     lastRun: row.lastRun ? toRunSummary(row.lastRun) : null,
     nextRunAt: feed.nextRunAt ? feed.nextRunAt.toISOString() : null,
     publishedArtefactId: feed.publishedArtefactId ?? null,
@@ -81,6 +90,7 @@ export function toFeedDto(
 function tokenView(
   feed: ProductFeed,
   feeds: Pick<ProductFeedService, 'publicUrlFor' | 'revealTokenFor'>,
+  link: FeedLinkView,
 ): FeedDtoTokenView {
   const live = feed.tokenHash != null && feed.tokenRevokedAt == null;
   if (!live || !feed.tokenPrefix) {
@@ -89,6 +99,18 @@ function tokenView(
       rotatedAt: feed.tokenRotatedAt ? feed.tokenRotatedAt.toISOString() : null,
       revokedAt: feed.tokenRevokedAt ? feed.tokenRevokedAt.toISOString() : null,
       url: null,
+      urlIsLive: false,
+    };
+  }
+
+  // Spec 202 FR-105 — a restricted administrator gets the masked form, the same
+  // wire shape as an early token, and nothing is decrypted for them.
+  if (link === 'masked') {
+    return {
+      prefix: feed.tokenPrefix,
+      rotatedAt: feed.tokenRotatedAt ? feed.tokenRotatedAt.toISOString() : null,
+      revokedAt: feed.tokenRevokedAt ? feed.tokenRevokedAt.toISOString() : null,
+      url: feeds.publicUrlFor(feed, `${feed.tokenPrefix}…`),
       urlIsLive: false,
     };
   }

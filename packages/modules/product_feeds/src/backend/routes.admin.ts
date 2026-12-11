@@ -12,6 +12,7 @@ import {
   productSelectionPreviewRequestSchema,
   updateProductFeedRequestSchema,
   isUuidShape,
+  type CatalogProductReadPort,
   type FeedRunIssue as FeedRunIssueView,
   type FeedRunIssueListResponse,
 } from '@endora-commerce/contracts';
@@ -32,7 +33,8 @@ import {
 import { toFeedDto, toRunDto } from './services/feed-dto.js';
 import { artefactFilename } from './services/artefact-filename.js';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
-import type { RefuseRestrictedProductFeedAction } from './product-visibility-refusal.js';
+import type { ProductFeedViewer, RefuseRestrictedProductFeedAction } from './product-visibility-refusal.js';
+import { collectVisibleIssues, keepVisibleIssues, RUN_ISSUE_WALK_PAGE } from './services/run-issue-visibility.js';
 
 /**
  * Admin HTTP surface for the Product Feed module — feature 067
@@ -74,9 +76,17 @@ export interface ProductFeedsAdminRoutesDeps {
    * and both downloads. Placed second, after `requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION)`.
    */
   refuseRestricted: RefuseRestrictedProductFeedAction;
+  /**
+   * Spec 202 (FR-105 – FR-107, TM-22) — the acting administrator's view: the token view of every
+   * feed answer (masked for a restricted administrator), and the narrower of the selection preview,
+   * the issue list and the issue export. Asked first in the handler; a failure is not caught.
+   */
+  viewer: ProductFeedViewer;
   emFactory: () => EntityManager;
   feeds: ProductFeedService;
   selection: ProductSelectionService;
+  /** Spec 202 FR-107 — whether an issue's product and variant still exist; read only to narrow. */
+  catalogProducts: Pick<CatalogProductReadPort, 'findByIds' | 'listVariantsByProductIds'>;
   artefactStore: ArtefactStorePort;
   tokenCache: FeedTokenCache;
   /** Enqueues the generation job. A no-op producer still answers 202 (FR-032). */
@@ -169,6 +179,8 @@ export async function registerProductFeedsAdminRoutes(
     '/api/v1/admin/feed-previews/selection',
     { preHandler: [deps.requireAdmin(PRODUCT_FEEDS_READ_PERMISSION), deps.requireAdmin('catalog:read')] },
     async (request, reply) => {
+      // Spec 202 FR-106 — first, before the body and any read: a failure is a 5xx (TM-22).
+      const narrower = await deps.viewer.narrowerFor(request);
       const body = parse(productSelectionPreviewRequestSchema, request.body ?? {});
       const channel = await deps
         .emFactory()
@@ -187,8 +199,8 @@ export async function registerProductFeedsAdminRoutes(
       };
       try {
         const [matchedCount, sample] = await Promise.all([
-          deps.selection.countProductIds(scope),
-          deps.selection.sampleProducts(scope, PREVIEW_SAMPLE_SIZE),
+          deps.selection.countProductIds(scope, narrower),
+          deps.selection.sampleProducts(scope, PREVIEW_SAMPLE_SIZE, narrower),
         ]);
         return reply.send({
           data: {
@@ -221,11 +233,14 @@ export async function registerProductFeedsAdminRoutes(
   // Feeds
   // ---------------------------------------------------------------------------
 
+  // Spec 202 FR-105 — every token view asks the viewer first in the handler, once per request,
+  // before the params, the body and any read or write; a failure is a 5xx, never the live link.
   app.get('/api/v1/admin/product-feeds', read, async (request, reply) => {
+    const link = await deps.viewer.linkViewFor(request);
     const query = parse(listQuerySchema, request.query ?? {});
     const rows = await deps.feeds.listRows(query.limit);
     return reply.send({
-      data: rows.map((row) => toFeedDto(row, deps.feeds)),
+      data: rows.map((row) => toFeedDto(row, deps.feeds, link)),
       pagination: { cursor: null, hasMore: false, limit: query.limit },
     });
   });
@@ -241,12 +256,13 @@ export async function registerProductFeedsAdminRoutes(
       ],
     },
     async (request, reply) => {
+      const link = await deps.viewer.linkViewFor(request);
       const body = parse(createProductFeedRequestSchema, request.body ?? {});
       const created = await deps.feeds.create(body);
       const row = await deps.feeds.row(created.feed.id);
       return reply.status(201).send({
         data: {
-          feed: toFeedDto(row, deps.feeds),
+          feed: toFeedDto(row, deps.feeds, link),
           issuedToken: {
             token: created.token.token,
             url: deps.feeds.publicUrlFor(created.feed, created.token.token),
@@ -259,9 +275,10 @@ export async function registerProductFeedsAdminRoutes(
   );
 
   app.get('/api/v1/admin/product-feeds/:id', read, async (request, reply) => {
+    const link = await deps.viewer.linkViewFor(request);
     const { id } = parse(idParamsSchema, request.params);
     const row = await deps.feeds.row(id);
-    return reply.send({ data: toFeedDto(row, deps.feeds) });
+    return reply.send({ data: toFeedDto(row, deps.feeds, link) });
   });
 
   // Issue #414 — the books the settings tab offers to pin the feed to. They
@@ -277,11 +294,13 @@ export async function registerProductFeedsAdminRoutes(
   );
 
   app.patch('/api/v1/admin/product-feeds/:id', write, async (request, reply) => {
+    // Before the write: a read failure writes nothing.
+    const link = await deps.viewer.linkViewFor(request);
     const { id } = parse(idParamsSchema, request.params);
     const body = parse(updateProductFeedRequestSchema, request.body ?? {});
     await deps.feeds.update(id, body);
     const row = await deps.feeds.row(id);
-    return reply.send({ data: toFeedDto(row, deps.feeds) });
+    return reply.send({ data: toFeedDto(row, deps.feeds, link) });
   });
 
   // Spec 202 (FR-087, P2, TM-22) — the write permission first (the marked admin guard), then
@@ -295,13 +314,14 @@ export async function registerProductFeedsAdminRoutes(
       ],
     },
     async (request, reply) => {
+      const link = await deps.viewer.linkViewFor(request);
       const { id } = parse(idParamsSchema, request.params);
       const body = parse(duplicateFeedBodySchema, request.body ?? {});
       const created = await deps.feeds.duplicate(id, body);
       const row = await deps.feeds.row(created.feed.id);
       return reply.status(201).send({
         data: {
-          feed: toFeedDto(row, deps.feeds),
+          feed: toFeedDto(row, deps.feeds, link),
           issuedToken: {
             token: created.token.token,
             url: deps.feeds.publicUrlFor(created.feed, created.token.token),
@@ -355,11 +375,13 @@ export async function registerProductFeedsAdminRoutes(
   );
 
   app.post('/api/v1/admin/product-feeds/:id/token/revoke', write, async (request, reply) => {
+    // Before the write: a read failure revokes nothing.
+    const link = await deps.viewer.linkViewFor(request);
     const { id } = parse(idParamsSchema, request.params);
     const revoked = await deps.feeds.revokeToken(id);
     if (revoked.previousTokenHash) await deps.tokenCache.drop(revoked.previousTokenHash);
     const row = await deps.feeds.row(id);
-    return reply.send({ data: toFeedDto(row, deps.feeds) });
+    return reply.send({ data: toFeedDto(row, deps.feeds, link) });
   });
 
   // ---------------------------------------------------------------------------
@@ -407,22 +429,36 @@ export async function registerProductFeedsAdminRoutes(
   // were 61 products left out" without being handed the priced catalogue. The
   // export is `:write`, because a CSV of every SKU in the selection is the same
   // disclosure as the artefact by another route.
+  //
+  // Spec 202 FR-107 (D30) — both are narrowed for an administrator whose product
+  // visibility is restricted: the rows of products they cannot see, or that no
+  // longer exist, are left out; feed-level rows stay. The filters and the limit
+  // apply to what is left. The run's counts are not narrowed (accepted oracle).
   // ---------------------------------------------------------------------------
 
   app.get<{ Reply: FeedRunIssueListResponse }>('/api/v1/admin/product-feeds/:id/runs/:runId/issues', read, async (request, reply) => {
+    // First, before the params and any read: a failure is a 5xx (TM-22).
+    const narrower = await deps.viewer.narrowerFor(request);
     const { id, runId } = parse(runParamsSchema, request.params);
     const query = parse(issueQuerySchema, request.query ?? {});
     const em = deps.emFactory();
     await requireRun(em, id, runId);
-    const issues = await em.find(
-      FeedRunIssue,
-      {
-        feedRunId: runId,
-        ...(query.severity ? { severity: query.severity } : {}),
-        ...(query.reason ? { reason: query.reason } : {}),
-      },
-      { orderBy: { reason: 'asc', createdAt: 'asc', id: 'asc' }, limit: query.limit },
-    );
+    const where = {
+      feedRunId: runId,
+      ...(query.severity ? { severity: query.severity } : {}),
+      ...(query.reason ? { reason: query.reason } : {}),
+    };
+    const orderBy = { reason: 'asc', createdAt: 'asc', id: 'asc' } as const;
+    // Unnarrowed: today's single statement, byte for byte (SC-003).
+    const issues =
+      narrower === null
+        ? await em.find(FeedRunIssue, where, { orderBy, limit: query.limit })
+        : await collectVisibleIssues<FeedRunIssue>({
+            fetchPage: (offset, limit) => em.find(FeedRunIssue, where, { orderBy, limit, offset }),
+            keep: (page) => keepVisibleIssues(page, narrower, deps.catalogProducts),
+            limit: query.limit,
+            pageSize: RUN_ISSUE_WALK_PAGE,
+          });
     return reply.send({
       data: issues.map(toIssueDto),
       pagination: { cursor: null, hasMore: false, limit: query.limit },
@@ -433,10 +469,15 @@ export async function registerProductFeedsAdminRoutes(
     '/api/v1/admin/product-feeds/:id/runs/:runId/issues/export',
     write,
     async (request, reply) => {
+      // First, before the params, any read and every header: a failure is a 5xx
+      // envelope, never a half-written CSV (TM-22).
+      const narrower = await deps.viewer.narrowerFor(request);
       const { id, runId } = parse(runParamsSchema, request.params);
       const em = deps.emFactory();
       const feed = await deps.feeds.getOrFail(id);
       await requireRun(em, id, runId);
+      const narrow =
+        narrower === null ? null : (page: FeedRunIssue[]) => keepVisibleIssues(page, narrower, deps.catalogProducts);
       reply
         .header('Content-Type', 'text/csv; charset=utf-8')
         .header('Cache-Control', 'private, no-store')
@@ -447,7 +488,7 @@ export async function registerProductFeedsAdminRoutes(
       // Streamed, and read in keyset pages: the cap bounds what is *recorded*,
       // not what an export may be asked for, and a thousand-row string built in
       // memory here would be the one place this module buffers.
-      return reply.send(Readable.from(streamIssueCsv(em, runId)));
+      return reply.send(Readable.from(streamIssueCsv(em, runId, narrow)));
     },
   );
 
@@ -559,8 +600,16 @@ const ISSUE_EXPORT_PAGE = 500;
  * `em.clear()` per page for the same reason the generation pipeline does it:
  * without it MikroORM's identity map turns a streamed export into an in-memory
  * one at exactly the size where it matters.
+ *
+ * Spec 202 FR-107 — `narrow` (required; `null` narrows nothing) keeps the rows of
+ * each keyset page the acting administrator may see. The cursor and the end of
+ * the export follow the rows read, so a page it empties does not end the export.
  */
-export async function* streamIssueCsv(em: EntityManager, runId: string): AsyncGenerator<string> {
+export async function* streamIssueCsv(
+  em: EntityManager,
+  runId: string,
+  narrow: ((page: FeedRunIssue[]) => Promise<FeedRunIssue[]>) | null,
+): AsyncGenerator<string> {
   yield 'severity,reason,sku,productId,variantId,outputName,detail\n';
   let cursor: string | null = null;
   for (;;) {
@@ -570,7 +619,8 @@ export async function* streamIssueCsv(em: EntityManager, runId: string): AsyncGe
       { orderBy: { id: 'asc' }, limit: ISSUE_EXPORT_PAGE },
     );
     if (page.length === 0) return;
-    for (const issue of page) {
+    const rows = narrow === null ? page : await narrow(page);
+    for (const issue of rows) {
       yield [
         csvCell(issue.severity),
         csvCell(issue.reason),

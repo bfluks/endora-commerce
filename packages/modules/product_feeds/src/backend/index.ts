@@ -10,6 +10,7 @@ import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import {
   createDegradingAdminProductVisibility,
   isRestrictedAdmin,
+  narrowsAdminProducts,
   type AdminProductVisibilityPort,
 } from '@endora-commerce/contracts';
 import type {
@@ -217,6 +218,13 @@ export function registerModule(ctx: ModuleContext): void {
               ctx.cradle<ProductFeedsCradle>().adminContextResolver(request).adminUserId,
             feedActorRestriction: {
               isRestricted: (adminUserId) => isRestrictedAdmin(productVisibility, adminUserId),
+              // Spec 202 FR-106 / FR-107 — bound to the scope resolved now; `null` for a scope that
+              // narrows nothing, so the reads are today's. Not caught (TM-22).
+              narrowerFor: async (adminUserId) => {
+                const scope = await productVisibility.scopeFor(adminUserId);
+                if (!narrowsAdminProducts(scope)) return null;
+                return { visible: (ids) => productVisibility.filterVisible(scope, ids) };
+              },
             },
             log: ctx.log,
             salesChannelMembership: lazyPort<

@@ -27,6 +27,7 @@ import type { PlatformLogger, SalesChannelMembershipPort } from '@endora-commerc
 import { ArtefactStore, type ArtefactStorePort } from './services/artefact-store.js';
 import {
   createProductFeedRefusal,
+  createProductFeedViewer,
   type ProductFeedActorRestriction,
 } from './product-visibility-refusal.js';
 import {
@@ -338,7 +339,9 @@ export interface ProductFeedsModuleOptions {
   /**
    * `specs/202-product-visibility-rules/` D27 (FR-087, TM-22) — whether the acting administrator's
    * product visibility is restricted. A restricted administrator is refused feed create, duplicate,
-   * token rotate, both file downloads and the delivery target update. Required: a composition
+   * token rotate, both file downloads and the delivery target update; since D28 – D30 (FR-105 –
+   * FR-107) they also get the masked link on every feed answer, and both previews, the run issue
+   * list and its export are narrowed through `narrowerFor`. Required: a composition
    * without it fails to compile rather than serve feed files nobody checked. The module's own
    * composition answers it from `adminProductVisibilityPort` through the `degrades-without` shell.
    */
@@ -1084,6 +1087,12 @@ export function productFeedsModule(
     resolveAdminUserId: options.resolveAdminUserId,
     log: options.log,
   });
+  // Spec 202 (FR-105 – FR-107) — built once beside the refusal, from the same restriction: the
+  // token view and the narrower of the previews and the run issues, read per request.
+  const viewer = createProductFeedViewer({
+    restriction: options.feedActorRestriction,
+    resolveAdminUserId: options.resolveAdminUserId,
+  });
 
   // Encapsulated, not gated — `backend.ts` mounts this through `ctx.routes`,
   // which already applies `defineModuleRoutes('product_feeds', …)` (feature 072).
@@ -1092,9 +1101,11 @@ export function productFeedsModule(
     await registerProductFeedsAdminRoutes(app, {
       requireAdmin: options.requireAdmin,
       refuseRestricted,
+      viewer,
       emFactory: options.emFactory,
       feeds,
       selection,
+      catalogProducts: options.catalogProducts,
       artefactStore,
       tokenCache,
       enqueueRun: async ({ productFeedId, feedRunId }) => {
@@ -1112,6 +1123,7 @@ export function productFeedsModule(
     }
     await registerProductFeedsTemplateRoutes(app, {
       requireAdmin: options.requireAdmin,
+      viewer,
       templates,
       io: templateIo,
       preview: templatePreview,
