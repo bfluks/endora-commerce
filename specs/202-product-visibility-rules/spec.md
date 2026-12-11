@@ -736,7 +736,7 @@ or switched off (FR-073), keep today's behaviour.
 
 - **D28** (owner direction, 2026-12-11; review finding B1) — The feed's admin read model carries the
   working public link (`token.url` with `urlIsLive: true`), since the token is stored recoverably.
-  The list, the detail, `PATCH` and token revoke answer with it on `product_feeds:read` or `:write`,
+  The list, the detail and `PATCH` answer with it on `product_feeds:read` or `:write`,
   and the public route checks no administrator, so a restricted user could read any existing feed's
   link and fetch the full file: the create, rotate and download refusals of D27 were moot for
   existing feeds. OP-27d accepted only links the user obtained before the restriction, not obtaining
@@ -765,6 +765,11 @@ or switched off (FR-073), keep today's behaviour.
   for an unknown product id (same status, code and message), so it is no existence oracle; the
   selection preview's count and sample hold only products visible to the user. → FR-106, FR-038,
   FR-088, FR-101, US5-33 – US5-35.
+  - *Product-owner choices under D29, to be confirmed by the owner*: a hidden variant of a visible
+    product named by id answers as a variant id that does not exist (the preview's own not-found
+    for a variant; FR-005 answers such a variant on the catalog routes as an absent product); with
+    no variant named, a hidden variant is never picked; and a product with no visible variant
+    answers as a product that does not exist.
 - **D30** (owner direction, 2026-12-11; review finding W2) — A run's issue list
   (`GET /api/v1/admin/product-feeds/:id/runs/:runId/issues`, `product_feeds:read`) and its CSV export
   (`GET …/issues/export`, `product_feeds:write`) name the product id, variant id, SKU, output name
@@ -774,6 +779,11 @@ or switched off (FR-073), keep today's behaviour.
   left out, and whatever the response counts matches the rows it holds. Narrowing keeps the run's
   diagnostics usable and matches how other admin reads are narrowed (FR-031, FR-083). → FR-107,
   FR-038, FR-088, FR-101, US5-36 – US5-38.
+  - *Product-owner choices under D30, to be confirmed by the owner*: issues that name no product
+    (feed-level issues) are kept; an issue whose product or variant no longer exists is left out,
+    because its visibility cannot be shown (fail-closed, as FR-023); an issue naming a hidden
+    variant of a visible product is left out (FR-005); the severity and reason filters and the page
+    limit apply to the rows the user may see.
   - *Product-owner reading of the run counts*: a run's recorded counts (`consideredCount`,
     `emittedCount`, `skippedCount`, `warningCount`, `issueOverflow`) and a feed's
     `publishedItemCount` stay as the run recorded them, for every user. They are numbers about the
@@ -795,8 +805,9 @@ or switched off (FR-073), keep today's behaviour.
   execution rules, and threat model TM-1 [block] requires "the worker re-check must be per product
   at write time, not per request". → **FR-033 stands as written.** Relaxing it to "checked at most
   one chunk before the write" would change an owner-approved MUST and a block finding, which is the
-  owner's call, not the product owner's; and the cheaper way to meet it, the batched read kept plus
-  a per-write re-check inside the write's transaction, is a code fix that needs no product decision.
+  owner's call, not the product owner's; meeting it is a code fix that needs no product decision
+  (for example the batched read kept, plus a cheap per-product re-check at each write, inside its
+  transaction where the write has one).
   The code goes back to the developer. If the owner prefers to accept the chunk window instead, FR-033,
   TM-1 and the documentation of FR-088 must say so together. → FR-033 (unchanged), TM-1 (unchanged).
 - **Product-owner record — website-rule passes do not overlap** (code review of `0226c41509`,
@@ -1520,9 +1531,9 @@ repeat as an unrestricted user and with the feature off.
   whose selection holds no product hidden from the user (hidden ids never appear in what is shown);
   undoing an operation that affected a hidden product MUST answer as for an operation that does not
   exist and change nothing; and a queued operation MUST NOT write a product hidden from the user who
-  requested it at the moment of the write. (Re-affirmed 2026-12-11 against the batched bulk pre-check: a
-  visibility read made before the write's own transaction, such as one per chunk of products, does
-  not by itself satisfy this; threat model TM-1.)
+  requested it at the moment of the write. (Re-affirmed 2026-12-11 against the batched bulk pre-check:
+  the check is per product at write time, as threat model TM-1 requires; one visibility read shared
+  by a chunk of products read before their writes does not meet it.)
 - **FR-034**: The admin global search MUST return only products visible to the searching user, and
   its "more results" indication MUST not reveal hidden ones.
 - **FR-035**: An unrestricted user MUST see on every surface exactly what they see today.
@@ -1664,12 +1675,13 @@ repeat as an unrestricted user and with the feature off.
   decision 7's "next request" for price changes).
 - **FR-108** (2026-12-11, product-owner record of the build's pass exclusivity; consequence of
   FR-061): Two website-rule membership passes MUST NOT write a governed channel's membership at the
-  same time, across all worker processes of a deployment, however long a pass runs — also when a
+  same time, across all worker processes of a deployment, however long a pass runs, also when a
   pass runs longer than the database's idle-transaction timeout. A pass that cannot run because
-  another is running MUST NOT lose its work: the change it would apply is applied by a later pass
-  within FR-061's 5 minutes. An older pass's result MUST NOT overwrite a newer one's. The mechanism
-  is the architect's; the documentation for operators MUST name any database setting the guarantee
-  depends on.
+  another is running MUST NOT lose its work: a later pass applies it once the running pass has
+  ended. An older pass's result MUST NOT overwrite a newer one's. The mechanism is the architect's;
+  the documentation for operators MUST name any database setting the guarantee depends on. A pass
+  whose holder loses its database connection mid-pass is not covered by this requirement yet: that
+  gap is open for the architect (2026-12-11).
 
 **Configuration, audit and presence**
 

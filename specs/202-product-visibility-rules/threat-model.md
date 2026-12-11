@@ -435,8 +435,8 @@ direction; FR-105 – FR-107, US5-29 – US5-38).*
   run's file is pushed). The public route `GET /api/v1/public/product-feeds/:token` serves the file to anyone
   holding the token and checks no administrator, by design. From the review of the D27 build
   (2026-12-11): every admin answer carrying the feed's token view — `GET /api/v1/admin/product-feeds`,
-  `GET …/:id`, `PATCH …/:id`, `POST …/:id/token/revoke` (`product_feeds:read` or `:write`) — gave
-  the **working** link (`token.url`, `urlIsLive: true`), because the token is stored recoverably;
+  `GET …/:id`, `PATCH …/:id` (`product_feeds:read` or `:write`; token revoke answers `url: null`) —
+  gave the **working** link (`token.url`, `urlIsLive: true`), because the token is stored recoverably;
   `POST /api/v1/admin/feed-previews/template` rendered a full item for any product id and
   `POST /api/v1/admin/feed-previews/selection` counted and sampled the whole catalogue;
   `GET …/:id/runs/:runId/issues` and `…/issues/export` named every flagged product, hidden ones
