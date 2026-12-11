@@ -300,9 +300,13 @@ export async function startWebsiteRuleWorker(input: {
   readonly onClose: (close: () => Promise<void>) => void;
 }): Promise<boolean> {
   if (!input.processRunsWorkers || input.moduleQueueRedis === undefined) return false;
+  // The processor is an inline callback, not the call that builds it: `check:entry-scope` reads
+  // only a function or a bound identifier as the callback, and finds the system scope one hop
+  // down, in `runWebsiteRuleJob`.
   const worker = new Worker(
     WEBSITE_RULE_QUEUE,
-    websiteRuleProcessor((name, data) => runWebsiteRuleJob(name, data, input.work, input.log, input.epochs, input.lock)),
+    (job: Job<{ previewId?: string }>, token?: string) =>
+      websiteRuleProcessor((name, data) => runWebsiteRuleJob(name, data, input.work, input.log, input.epochs, input.lock))(job, token),
     { connection: input.moduleQueueRedis, concurrency: 1 },
   );
   worker.on('failed', (job, err) => {
