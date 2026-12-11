@@ -15,10 +15,12 @@ round 7 (2026-12-04) is clean for blocks 9b and 9c, with test and text fixes lis
 architect; D22 – D26 (*Session 2026-12-07*) are the owner's confirmations at the final acceptance.
 **Reopened 2026-12-09** (PR #2388): D27 (*Session 2026-12-09*), the upstream maintainer's ruling on
 product feeds, amends FR-087 (a restricted user is refused product feed create, token rotate and
-file download), FR-038, FR-088 and FR-101 and adds US5-19 – US5-23; plan, tasks and analyze have not
-taken it up yet. The owner closed D27's open points on 2026-12-11 (OP-27a – OP-27e): feed
-duplicate and the delivery target update are refused too (FR-087, US5-24 – US5-28); edit,
-generate, earlier links and the screens stay as they are.
+file download), FR-038, FR-088 and FR-101 and adds US5-19 – US5-23. The owner closed D27's open
+points on 2026-12-11 (OP-27a – OP-27e): feed duplicate and the delivery target update are refused
+too (FR-087, US5-24 – US5-28); edit, generate, earlier links and the screens stay as they are.
+Plan (§ *Review round 1 — PR #2388*), tasks (T139 – T149, checkpoint 3f) and the threat model
+(TM-22) took D27 up on 2026-12-11, and analyze round 8 (2026-12-11, after the `origin/master` merge)
+is clean for them; the build waits for the builder.
 **Acceptance**: `acceptance-final.md` (2026-12-07) — accepted with conditions; the branch is ready to be prepared for the upstream PR once the pre-PR steps listed there are done
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
 website rule), with the owner decisions of 2026-11-24.

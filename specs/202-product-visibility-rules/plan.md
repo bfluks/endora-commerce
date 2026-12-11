@@ -801,19 +801,19 @@ stays reserved for T117 (a measured miss), when it goes back to the owner.
 ## Review round 1 — PR #2388 (2026-12-11): D27 product feed refusals — design
 
 **Input**: spec.md D27 (*Session 2026-12-09*, open points closed by the owner 2026-12-11), FR-087,
-FR-088, FR-101, US5-19 – US5-28; threat-model.md TM-22. **Measured at** `c53e380215` (this branch);
-line numbers below are read there. Tasks: tasks.md § *Review round 1 — PR #2388 (2026-12-11)*,
+FR-088, FR-101, US5-19 – US5-28; threat-model.md TM-22. **Measured at** `c53e380215` (this branch) and re-measured at `6eb79f923d` (2026-12-11, after
+`origin/master` `d7c13c65f3` was merged as `e328e045ae`); the line numbers below are the re-measured ones. Tasks: tasks.md § *Review round 1 — PR #2388 (2026-12-11)*,
 T139 – T149.
 
 ### Where each refusal lives
 
 | Action | Route (`product_feeds/src/backend/…`) | Code |
 | --- | --- | --- |
-| Create | `POST /api/v1/admin/product-feeds` (`routes.admin.ts:226`) | `product_visibility_restricted_product_feed_create` |
-| Duplicate | `POST /api/v1/admin/product-feeds/:id/duplicate` (`routes.admin.ts:269`) | `product_visibility_restricted_product_feed_duplicate` |
-| Token rotate | `POST /api/v1/admin/product-feeds/:id/token/rotate` (`routes.admin.ts:303`) | `product_visibility_restricted_product_feed_token_rotate` |
-| Download, run file | `GET /api/v1/admin/product-feeds/:id/runs/:runId/artefact` (`routes.admin.ts:418`) | `product_visibility_restricted_product_feed_download` |
-| Download, published file | `GET /api/v1/admin/product-feeds/:id/artefact` (`routes.admin.ts:435`) | `product_visibility_restricted_product_feed_download` |
+| Create | `POST /api/v1/admin/product-feeds` (`routes.admin.ts:227`) | `product_visibility_restricted_product_feed_create` |
+| Duplicate | `POST /api/v1/admin/product-feeds/:id/duplicate` (`routes.admin.ts:270`) | `product_visibility_restricted_product_feed_duplicate` |
+| Token rotate | `POST /api/v1/admin/product-feeds/:id/token/rotate` (`routes.admin.ts:304`) | `product_visibility_restricted_product_feed_token_rotate` |
+| Download, run file | `GET /api/v1/admin/product-feeds/:id/runs/:runId/artefact` (`routes.admin.ts:419`) | `product_visibility_restricted_product_feed_download` |
+| Download, published file | `GET /api/v1/admin/product-feeds/:id/artefact` (`routes.admin.ts:436`) | `product_visibility_restricted_product_feed_download` |
 | Delivery target update | `PUT /api/v1/admin/product-feeds/:id/delivery` (`routes.delivery.ts:65`) | `product_visibility_restricted_product_feed_delivery_update` |
 
 Every other route of the module is unchanged, named so the builder does not widen the guard: list,
@@ -859,19 +859,19 @@ export, the selection preview and match count, templates (including the **templa
   builds `createDegradingAdminProductVisibility({ isPresent: () =>
   effectiveState.isPresent('product_visibility_rules'), port: () =>
   lazyPort<AdminProductVisibilityPort>(ctx, 'adminProductVisibilityPort') })` and answers
-  `isRestricted` with `isRestrictedAdmin(shell, adminUserId)`, exactly as `api_keys/src/backend/index.ts:103-129`.
+  `isRestricted` with `isRestrictedAdmin(shell, adminUserId)`, exactly as `api_keys/src/backend/index.ts:101-132`.
   Absent, disabled or switched off ⇒ the `system` scope ⇒ nobody refused and the port never
   resolved. A read failure while present is **not** caught (TM-22, TM-3 (4)): the request answers
   5xx, never the file. Read per request, never cached (FR-060).
 - **Decision — `degrades-without` edge in the manifest.** `product_feeds/src/manifest.ts` gains its
   first `nonBindingDependencies` entry: `{ moduleId: 'product_visibility_rules', name:
   'adminProductVisibilityPort', kind: 'degrades-without', whenAbsent, reason }`, worded as
-  `api_keys/src/manifest.ts:117-129`. Not a binding dependency: `product_visibility_rules` is
+  `api_keys/src/manifest.ts:109-129`. Not a binding dependency: `product_visibility_rules` is
   deactivatable and off by default, and `product_feeds` must not become undeactivatable with it.
 - **Decision — the acting administrator.** `ProductFeedsCradle` gains `adminContextResolver` (the
-  composition's resolver, `platform/src/composition/compose-app.ts:1367`; `product_feeds` already
+  composition's resolver, `platform/src/composition/compose-app.ts:1384`; `product_feeds` already
   depends on `auth`). After `requireAdmin` the actor is always an administrator
-  (`auth/src/backend/require-admin.ts:65` admits only `kind: 'admin'`; an API key cannot reach these
+  (`auth/src/backend/require-admin.ts:66` admits only `kind: 'admin'`; an API key cannot reach these
   routes), so the resolver's `401` branch is unreachable here and the off state is unchanged.
 - **Decision — required module options (composer-facing, breaking).** `ProductFeedsModuleOptions`
   (`plugin.ts:331`) gains three **required** options, as `IntegrationsModuleOptions` did for FR-098:
@@ -883,8 +883,8 @@ export, the selection preview and match count, templates (including the **templa
   this under *Breaking* (FR-101: "any the build adds").
   - *Rejected*: optional options defaulting to "nobody restricted" — a composition that forgets
     them silently serves the whole catalogue to a restricted user while the module is on (TM-22).
-- **i18n**: five tokens on `_i18n`'s `FORBIDDEN` code (`_i18n/src/manifest.ts:177-187`), sentences in
-  `_i18n/i18n/{en,pl}.json` beside the two of FR-100 (`:923-924`), FR-087's texts verbatim. Same
+- **i18n**: five tokens on `_i18n`'s `FORBIDDEN` code (`_i18n/src/manifest.ts:230-240`), sentences in
+  `_i18n/i18n/{en,pl}.json` beside the two of FR-100 (`:925-926`), FR-087's texts verbatim. Same
   owner as the precedent: `FORBIDDEN` is `_i18n`'s generic code and the token is its detail
   (R-25 decision 5). The keys and sentences remain product-owner choices to be confirmed by the
   maintainer (spec D27); a change there is a bundle edit only.
@@ -933,12 +933,25 @@ Check above: passes, no new deviation.*
 
 ### Sequencing
 
-A (T139 – T144, one builder, one stream) → review checkpoint 3f → B (T145 – T149, one tech writer)
+A (T139 – T144, one builder, one stream) → review checkpoint 3f → B (T145 – T148, one tech writer; T149 is the spec record, done in analyze round 8)
 → product-owner acceptance. B edits `0.115.0.md` and the module pages A's behaviour lands in, and
 documents A's option names, so it starts after A is green. Before A starts: the product owner runs
-`speckit.analyze` on this addendum and the tasks (clean), and the builder re-measures upstream drift:
-`origin/master` (`d7c13c65f3` on 2026-12-11) has since touched `product_feeds/src/backend/{index,plugin,routes.admin}.ts`
-(hunks near the module build at `index.ts:187` and in `ProductFeedsModuleOptions` at `plugin.ts:403`),
-`_i18n/src/manifest.ts` (line numbers shift), `_i18n/i18n/{en,pl}.json`,
-`docs/docs/upgrading-an-instance/0.115.0.md` (+852 lines: every line T146 cites moves) and the OpenAPI
-baseline. No hunk is on a route this round guards. Whether the PR merges `master` first is the human's call.
+`speckit.analyze` on this addendum and the tasks (clean: analysis.md, round 8), and the builder
+re-measures upstream drift. **Merged and re-measured (2026-12-11)**: `origin/master` `d7c13c65f3` is
+merged (`e328e045ae`), and every line number in this addendum and in tasks.md T139 – T149 is the
+one at `6eb79f923d`. What the merge changed that this design relies on: (1) `routes.admin.ts` gained
+one import line (every route line +1; `routes.delivery.ts` and `routes.templates.ts` unchanged);
+`plugin.ts` gained `previousTokenEncryptionKeys` (lines after `:403` +2 or +3); `index.ts` builds
+`requireAdmin` with `deferRequireAdmin(…)` and passes `previousTokenEncryptionKeys` (the build is still
+at `:180`); `manifest.ts` gained imports (`docs` is now at `:268`) and a `cliCommands` export after the
+manifest. (2) `buildServer` now refuses at boot an `/api/v1/admin/*` route with no marked admin guard
+(`28d99dcae1`): `requireAdmin(…)` is marked and stays **first** in each `preHandler` array, so the six
+routes keep their guard and `refuseRestricted` needs no `config.adminGuard`. (3) `PUT …/delivery` now
+resolves the destination and answers `422 OUTBOUND_DESTINATION_NOT_ALLOWED` for a loopback or
+private host (`ecb5878e16`): that check runs inside the handler, after the refusal, so the refusal
+still precedes it; the tests' target must be a public-looking host (T140, T141). (4) Stored feed
+tokens are bound to their feed and carry a key id (`2500184f13`, `2e6ccdaeb9`); `token_hash` and
+`token_prefix` are unchanged columns, so T141's rotate assertions stand. (5) The 0.115.0 note grew
+by 846 lines (`:648` *Product visibility rules ships off*, `:768` its *For module and overlay
+authors*); T146 cites the new lines. No hunk touches a refusal, a route's permission or the
+OpenAPI baseline entries for these routes.

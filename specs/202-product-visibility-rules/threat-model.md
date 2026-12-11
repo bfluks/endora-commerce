@@ -13,7 +13,7 @@ TM-15 (one more accepted oracle), TM-17 – TM-19 and the §3 mapping.
 
 **Amended 2026-12-09** (product owner, recording the maintainer's public ruling on PR #2388, spec
 D27): TM-9's acceptance of product feeds is superseded in part; TM-22 (product feeds) and its §3 row
-are added. Required items only; the plan and tasks have not taken it up yet.
+are added. Required items only. Plan and tasks took it up on 2026-12-11 (plan.md § *Review round 1*, T139 – T149; analyze round 8).
 
 **Amended 2026-12-11** (product owner, recording the owner's answers to spec D27's open points
 OP-27a – OP-27e): TM-22 adds feed duplicate and the delivery target update to the refused actions,
@@ -484,7 +484,7 @@ US5-19 – US5-23). Amended 2026-12-11 (owner's answers to OP-27a – OP-27e; US
 | TM-19 | T118, T119, T120 (current ids) |
 | TM-20 | T093 (the allowance unreachable through the port), T089 (the port keeps only vouched quote-bound lines), T093b (the D18 row); the follow-up is tasks.md § *Open items outside this spec* |
 | TM-21 | T135, T135a, T136, T137, T138, T138a (D19; gate met, `analysis.md` round 7) |
-| TM-22 | none yet: for the architect (D27, extended 2026-12-11: the five refusals including duplicate and the delivery target update, the en / pl keys, the tests for restricted, unrestricted and off and that the delivery connection test stays allowed, the docs tables) |
+| TM-22 | T139 – T144 (the five refusals on six routes, the en / pl keys, the tests for restricted, unrestricted and off and that the delivery connection test stays allowed, release intent), T145, T146 (docs tables, upgrade note); review checkpoint 3f |
 
 Re-review on the diff: Phase 4 (flags, scope), Phase 5a/5b (by-id inventory, bulk), Phase 7
 (governor), Phase 9 (lines) — against TM-1 - TM-14; block 9a-3 (checkpoints 3d-1, 3d-2) against

@@ -431,8 +431,8 @@ FR-088 docs table (T094).
 *(Superseded in part 2026-12-09 by spec D27, extended 2026-12-11 by the owner's answers to OP-27a –
 OP-27e: product feeds are no longer accepted as a whole. A restricted user's feed create, token
 rotate, file download, duplicate and delivery target update are refused (FR-087, US5-19 – US5-28,
-threat model TM-22); the other feed actions stay accepted. Those refusals have no task yet: for the
-architect.)*
+threat model TM-22); the other feed actions stay accepted. Those refusals are planned in § *Review
+round 1 — PR #2388* (T139 – T144; docs T145, T146).)*
 
 - [x] T051 [P] [A] Failing tests `BT/integration/product_visibility_rules/other-admin-reads.test.ts`,
   one block per narrowed / refused row: inventory admin lists with counts and paging (FR-083) and the
@@ -2522,6 +2522,7 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | SC-009 | T051 (`sc-009-surfaces.test.ts`) |
 | FR-087 product feeds (D27; US5-19 – US5-28) | T139 (guard unit), T140 (envelope, P2, which routes carry the guard), T141 (US5-19 – US5-28 against the database), T142, T143 |
 | FR-088, FR-101 (D27 docs and upgrade note) | T145, T146 |
+| Maintainer's review items 3 – 7 and nits (PR #2388) | T146 (items 3 – 7, filing, conditional, Recent Activity), T147 (url-keys page, two changesets), T148 (squashed hashes) |
 
 ## Threat-model finding → task map (`threat-model.md` at `868445291`)
 
@@ -2547,7 +2548,7 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | TM-17 restricted administrator mints an API key | T122, T123, T126, T129 – T131, T132 |
 | TM-18 restricted administrator impersonates a customer (D8 window accepted) | T124, T125, T126, T127, T129 – T131, T132 |
 | TM-19 customer context on the in-process port | T118, T119, T120 |
-| TM-22 restricted administrator takes product data out through a product feed (D27; OP-27a – OP-27e) | T139, T140, T141, T142, T143, T144; docs T145, T146 |
+| TM-22 restricted administrator takes product data out through a product feed (D27; OP-27a – OP-27e) | T139, T140, T141, T142, T143, T144; docs T145, T146; record T149 |
 | TM-12 (by analogy) `search.index.products_synced` is a hint | T112 (channel ids only; unparsable ⇒ drop), checkpoint 4 |
 
 ---
@@ -2557,17 +2558,18 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 **Input**: the upstream maintainer's review of PR #2388 and spec.md D27 (*Session 2026-12-09*; open
 points OP-27a – OP-27e closed by the owner 2026-12-11), FR-087, FR-088, FR-101, US5-19 – US5-28,
 threat-model.md TM-22. **Design**: plan.md § *Review round 1 — PR #2388 (2026-12-11): D27 product
-feed refusals — design*. **Measured at** `c53e380215`; line numbers below are read there.
+feed refusals — design*. **Measured at** `c53e380215`, **re-measured at `6eb79f923d`** (2026-12-11, after
+`origin/master` `d7c13c65f3` was merged as `e328e045ae`); the line numbers below are the re-measured ones.
 **Analyze gate**: `endora-commerce-product-owner` runs `speckit.analyze` on this section and the plan
-addendum before T139 starts; Part A starts only when that round is clean.
+addendum before T139 starts; Part A starts only when that round is clean. **Round 8 (analysis.md,
+2026-12-11) is clean** after the line and assumption fixes it lists.
 **Sequencing**: Part A (T139 – T144) is one builder in one stream; review checkpoint 3f; then Part B
-(T145 – T149) is one tech writer, because B documents A's option names and A's behaviour.
-**Drift**: before starting, `git log --oneline c53e380215..origin/master -- packages/modules/product_feeds packages/modules/_i18n docs/docs/upgrading-an-instance/0.115.0.md backend/test/fixtures/openapi-baseline.json`.
-At `d7c13c65f3` (2026-12-11) `master` has touched `product_feeds/src/backend/{index,plugin,routes.admin}.ts`
-(near the module build, `index.ts:187`, and in `ProductFeedsModuleOptions`, `plugin.ts:403`),
-`_i18n/src/manifest.ts`, `_i18n/i18n/{en,pl}.json`, the 0.115.0 note (+852 lines) and the baseline;
-no hunk is on a guarded route. Whether the PR merges `master` first is the human's call; if it does,
-re-read every line number below.
+(T145 – T148; T149, the spec record, was done in analyze round 8) is one tech writer, because B documents A's option names and A's behaviour.
+**Drift**: `origin/master` `d7c13c65f3` is merged (`e328e045ae`) and the line numbers below were
+re-read at `6eb79f923d`; what the merge changed (admin-route guard check, destination check on the
+delivery `PUT`, token binding, the 0.115.0 note's +846 lines) is in plan.md § *Sequencing*. Before
+starting, run `git log --oneline 6eb79f923d..origin/master -- packages/modules/product_feeds packages/modules/_i18n docs/docs/upgrading-an-instance/0.115.0.md backend/test/fixtures/openapi-baseline.json`
+and re-read every line number below if it prints anything.
 **Failing first**: as Phase 9a-3, every test task names the cases that fail today; cases marked
 **regression pin** pass today and must stay green.
 
@@ -2595,8 +2597,11 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
   `backend/test/integration/product_visibility_rules/fixtures.ts` `roleWith` / `call`), a domestic role
   and a fail-closed role, each holding `product_feeds:write` and `product_feeds:read`, every case run
   for both. The delivery routes mount only when `product_feeds` has its delivery config and service
-  (`plugin.ts:667-675`, `:1078`: only with `options.credentials`): the setup asserts the platform administrator's
-  `GET …/delivery` answers `200` first, so a `PUT` case cannot pass on a `404`.
+  (`plugin.ts:669-675`, `:1082`: only with `options.credentials`): the setup asserts the platform administrator's
+  `GET …/delivery` answers `200` first, so a `PUT` case cannot pass on a `404`. A `PUT` now resolves
+  its destination (`ecb5878e16`): an unrestricted user's `PUT` pin uses a host that passes it, as
+  `delivery-config.test.ts` does (`partner.example` names), or it answers `422
+  OUTBOUND_DESTINATION_NOT_ALLOWED`; the restricted user's refusal precedes that check.
   - **fails today**: each of the six routes (create, duplicate, token rotate, both downloads,
     delivery `PUT`) answers `403` with `error.code = 'FORBIDDEN'` and `error.details` exactly the
     pair; no `Content-Disposition`, no `Content-Type` other than JSON, no token or `url` anywhere in
@@ -2642,7 +2647,8 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
     second is refused.
   - **US5-22, US5-27, pins**: the platform administrator, a role holding a self-lifting permission,
     a role mapped to unrestricted, and an unmapped role that is not fail-closed → today's answers
-    (`201` create and duplicate, `200` rotate, file bytes on both downloads, `200` delivery `PUT`).
+    (`201` create and duplicate, `200` rotate, file bytes on both downloads, `200` delivery `PUT` to a
+    destination that passes the outbound check, as in T140).
   - **US5-22, US5-28, pins**: `withModuleOff('product_visibility_rules', 'deactivated' |
     'platform-unavailable')` → the domestic and fail-closed roles get today's answers on all six
     routes.
@@ -2659,33 +2665,38 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
     `createProductFeedRefusal({ restriction, resolveAdminUserId, log })` returning
     `refuseRestricted(code)`, a pre-handler that raises the `HttpError` of plan.md (reason from
     `PRODUCT_VISIBILITY_RESTRICTED_REASON`). Doc comment states FR-087, P2 and "not caught".
-  - `PF/backend/routes.admin.ts`: `ProductFeedsAdminRoutesDeps` (`:68`) gains `refuseRestricted`;
-    create (`:226`), duplicate (`:269`), token rotate (`:303`), run download (`:418`) and published
-    download (`:435`) take `{ preHandler: [deps.requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION),
+  - `PF/backend/routes.admin.ts`: `ProductFeedsAdminRoutesDeps` (`:69`) gains `refuseRestricted`;
+    create (`:227`), duplicate (`:270`), token rotate (`:304`), run download (`:419`) and published
+    download (`:436`) take `{ preHandler: [deps.requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION),
     deps.refuseRestricted('<code>')] }`. No other route changes.
   - `PF/backend/routes.delivery.ts`: `ProductFeedsDeliveryRoutesDeps` (`:38`) gains `refuseRestricted`;
     `PUT …/delivery` (`:65`) takes it with `…_delivery_update`. `POST …/delivery/test` (`:80`),
     `GET`, `DELETE` and attempts unchanged.
   - `PF/backend/plugin.ts`: `ProductFeedsModuleOptions` (`:331`) gains the required
     `feedActorRestriction`, `resolveAdminUserId` and `log` (plan.md); the factory is built once and
-    passed to both route registrations (`:1066-1090`).
+    passed to both route registrations (`:1069-1093`). `requireAdmin(…)` stays first in each array:
+    `buildServer` refuses at boot an admin route without a marked guard (`28d99dcae1`).
   - `PF/backend/index.ts`: `ProductFeedsCradle` (`:94`) gains `adminContextResolver`; the build
     (`:180`) passes `resolveAdminUserId: (request) => ctx.cradle<ProductFeedsCradle>().adminContextResolver(request).adminUserId`,
     `log: ctx.log`, and `feedActorRestriction` over `createDegradingAdminProductVisibility` +
-    `isRestrictedAdmin`, as `api_keys/src/backend/index.ts:96-129`, with the same comment.
-  - `PF/manifest.ts`: a `nonBindingDependencies` array after `docs` (`:265`) with the
+    `isRestrictedAdmin`, as `api_keys/src/backend/index.ts:101-132`, with the same comment (the build also keeps
+    `requireAdmin: deferRequireAdmin(…)`, `index.ts:193`).
+  - `PF/manifest.ts`: a `nonBindingDependencies` array after `docs` (`:268`) with the
     `degrades-without` entry on `adminProductVisibilityPort` (plan.md; worded as
-    `api_keys/src/manifest.ts:109-130`, `whenAbsent`: product feeds are created, duplicated,
+    `api_keys/src/manifest.ts:109-129`, `whenAbsent`: product feeds are created, duplicated,
     rotated, downloaded and delivered as today; no administrator is refused for their product
     visibility).
-  - `backend/test/unit/product_feeds/boot-reconcile-presence.test.ts`: pass the three new options
-    (the only other builder of `productFeedsModule` in the tree).
+  - `backend/test/unit/product_feeds/boot-reconcile-presence.test.ts`: **no change**, run as a pin.
+    It stubs `productFeedsModule` and composes `registerModule` with no `requireAdmin` and no
+    `adminContextResolver` registered, so `registerModule` must resolve neither, nor the
+    `adminProductVisibilityPort`, at build time (all three stay lazy). Nothing else in the tree
+    builds `productFeedsModule` (`grep -rn "productFeedsModule(" backend packages`: `index.ts` only).
   - *Acceptance* (with T143): T139 – T141 pass; the module's existing suites stay green
     (`BT/contract/product_feeds/*`, `BT/integration/product_feeds/{delivery,public-fetch,command-coverage,module-owned-surface-off-state,credentials-off-delivery}.test.ts`).
 - [ ] T143 **Translations** (`_i18n`; same commit as T142).
-  - `packages/modules/_i18n/src/manifest.ts` (`:177-187`): the five tokens on `FORBIDDEN`, after
+  - `packages/modules/_i18n/src/manifest.ts` (`:230-240`): the five tokens on `FORBIDDEN`, after
     `product_visibility_restricted_impersonation_start`, with a comment naming spec 202 D27 / FR-087.
-  - `packages/modules/_i18n/i18n/en.json`, `pl.json` (after `:924`):
+  - `packages/modules/_i18n/i18n/en.json`, `pl.json` (after `:926`):
     `errors.FORBIDDEN.product_visibility_restricted_product_feed_{create,token_rotate,download,duplicate,delivery_update}`,
     FR-087's en and pl sentences verbatim.
   - *Acceptance*: `check:error-translations` green; `_i18n` `registered-bundles-shape` unit test green;
@@ -2734,8 +2745,9 @@ Independent code, security and QA review in parallel, on a model other than the 
 
 ### Part B — Docs (one tech writer, after checkpoint 3f)
 
-The maintainer's review items, verbatim (file:line as the maintainer cited them; at `c53e380215`
-the `BY_ID_ROUTES` bullet is `0.115.0.md:487-489` and step 3's sentence `:206-208`):
+The maintainer's review items, verbatim (file:line as the maintainer cited them; at `6eb79f923d`,
+after the master merge grew the note by 846 lines, the `BY_ID_ROUTES` bullet is `0.115.0.md:687-689`
+and step 3's sentence `:281-285`; in the pl copy find them by their text):
 
 > - **3. `BY_ID_ROUTES` (`0.115.0.md:488`, step 3 at `:200`).** The note tells overlay authors to add their route to a constant internal to `catalog` (`hidden-product-guard.ts:108`). An overlay cannot edit core, and a by-id product route an overlay mounts in its own plugin scope is not guarded and raises no error. **Decision: reword**, e.g. "a by-id product route outside catalog is not guarded; call `adminProductVisibilityPort` yourself." No new API.
 > - **4. Missing under "For module and overlay authors"** (they apply whether the module is on or off):
@@ -2765,8 +2777,12 @@ by name: `pnpm --filter backend run docs:translations:pin <English paths>`, then
       **Accepted**, stating that they are unchanged: they carry ids and SKUs only, and the
       configuration overview's `integrations:manage` warning covers them (maintainer, D27); CMS,
       blog, CRM, projects and tasks product inputs keep their row.
-    - *Refusals for a restricted administrator* table (`:477`): five rows (action, route(s), code,
-      en sentence), the download row naming both routes.
+    - *Refusals for a restricted administrator* table (`:470`, rows at `:477-478`): five rows
+      (action, route(s), code, en sentence), the download row naming both routes; and the sentences
+      around it that say "Two actions would let a restricted administrator place a product on an
+      order or a quote", "Both answer" and "Listing and revoking API keys are unchanged" (`:472`,
+      `:480`, `:491`), which are no longer true of seven actions: the feed refusals are about product
+      data leaving through a file, not about an order line (pl copy: "Dwie akcje" at `:491`).
     - the existing D7 paragraph (keys created earlier keep working) gains the feed equivalent:
       existing feeds, tokens, public URLs, scheduled runs and delivery targets keep working, and a
       public URL a restricted user already holds stays readable (accepted, OP-27d); no Admin UI
@@ -2788,17 +2804,17 @@ by name: `pnpm --filter backend run docs:translations:pin <English paths>`, then
     unchanged; existing feeds and links keep working. *For module and overlay authors* →
     **Breaking**: `ProductFeedsModuleOptions` gains the required `feedActorRestriction`,
     `resolveAdminUserId` and `log` (before / now, as the `IntegrationsModuleOptions` bullet).
-  - **Item 3**: step 3 (`:206-208`) and the bullet at `:487-489` — reword: an overlay cannot add to
+  - **Item 3**: step 3 (`:276-285`, the sentence at `:281-285`) and the bullet at `:687-689` — reword: an overlay cannot add to
     `BY_ID_ROUTES` (internal to `catalog`, `hidden-product-guard.ts:108`); a by-id product route
     an overlay mounts outside the catalog's route scope is not guarded and raises no error, so the
     overlay calls `adminProductVisibilityPort` itself. No new API is named.
   - **Item 4**: two bullets under *For module and overlay authors* stating they apply whether the
-    module is on or off: `errorDetailSchema.issue` (`packages/contracts/src/errors.ts:1793`) and
+    module is on or off: `errorDetailSchema.issue` (`packages/contracts/src/errors.ts:1817`) and
     `HttpError.details[].issue` (`packages/platform/src/http/error-envelope.ts:30`) are optional; the
     url-key holder fields (`packages/contracts/src/product-url-keys.ts:176-177`, `heldByProductId`,
     `heldByProductName`) are optional.
   - **Item 5**: one sentence in the bullet "**`product.scopes.update` is now hookable.**" (the
-    D-300.36 rule-check bullet, `:622-631` at `c53e380215`): `product.bulk_update.scoped_status` is a new writer of
+    D-300.36 rule-check bullet, `:821-830`): `product.bulk_update.scoped_status` is a new writer of
     product `status`, so an overlay `fieldSlotHook` that projects `status` is refused at boot until
     it lists that action in `unprojected` (`packages/platform/src/kernel/forms/seal.ts:1432-1477`).
   - **Item 6**: a **Breaking** bullet: `SalesChannelMembershipPort` gains `addManyToChannel`,
@@ -2817,9 +2833,9 @@ by name: `pnpm --filter backend run docs:translations:pin <English paths>`, then
     `CatalogProductReadPort` (`packages/contracts/src/catalog.ts:2806`), so an implementation outside
     the repository breaks exactly as with `assertMayStart`: move it into the "New port methods"
     bullet and leave under *Additive* only the `excludedOnlyByRule` behaviour sentence.
-  - **Nit, conditional**: step 3 and the `commandHookOrder` bullet (`:479-487` at `c53e380215`) say they apply when
+  - **Nit, conditional**: step 3 and the `commandHookOrder` bullet (`:679-687`) say they apply when
     `product_visibility_rules` is in the deployment (on or off), not to every deployment.
-  - **Nit, Recent Activity**: in the same bullet (`:626-630`), after the bulk restore's audit action:
+  - **Nit, Recent Activity**: in the same bullet (`:825-829`), after the bulk restore's audit action:
     catalog's Recent Activity lists `product.bulk_update.restore` beside `product.restore`
     (`8a3a482b93`), so bulk restores appear on the dashboard card as before.
   - Re-pin `docs/docs/upgrading-an-instance/0.115.0.md` after the pl page matches.
@@ -2860,13 +2876,14 @@ by name: `pnpm --filter backend run docs:translations:pin <English paths>`, then
     hex token that `git cat-file` resolves must pass `merge-base --is-ancestor` against `HEAD` or
     `origin/master`): zero failures, except `04cf59e0ae` where § *Review round 1* quotes the
     maintainer and names it as the example (left verbatim).
-- [ ] T149 [P] **Spec record for D27** (consistency; content fixed here).
-  - `threat-model.md` §3, TM-22 row: replace "none yet: for the architect …" with "T139 – T144
-    (build), T145, T146 (docs); review checkpoint 3f".
-  - `contracts/events-and-errors.md` §2 and `contracts/admin-api.md` §4: add the five codes beside
-    the API key and impersonation ones, with their routes and `details`.
+- [x] T149 [P] **Spec record for D27** (consistency; done by the product owner in analyze round 8,
+  2026-12-11, `analysis.md`).
+  - `threat-model.md` §3, TM-22 row: names T139 – T146 and checkpoint 3f instead of "none yet".
+  - `contracts/events-and-errors.md` §2 and `contracts/admin-api.md` §4: the five codes beside the API
+    key and impersonation ones, with their six routes, `details` and the body-parse order; the "not yet
+    planned" markers point at T139 – T144.
   - *Acceptance*: `speckit.analyze` (product owner) finds no D27 gap between spec, plan, tasks,
-    contracts and threat model.
+    contracts and threat model: round 8. Re-run only if D27's text changes.
 
 **Verification (Part B)**:
 - `pnpm --filter backend run check:docs-translations` (after `docs:translations:pin` of every English

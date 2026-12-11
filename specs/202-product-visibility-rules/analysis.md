@@ -257,3 +257,44 @@ clarification) and tasks (T136, T138a) now say: a hidden product or variant SKU 
 `variant_not_resolved`, never makes a row ambiguous, and a product whose variants are all hidden
 answers `variant_not_resolved` for every row. A clarification of D19, not a new owner decision. No
 other analysis was run.
+
+## Round 8 — 2026-12-11 (review round 1, PR #2388: D27 product feed refusals; after the `origin/master` merge)
+
+Scope: spec D27 (closed 2026-12-11), FR-087, FR-088, FR-101, US5-19 – US5-28; threat-model.md TM-22;
+plan.md § *Review round 1*; tasks.md T139 – T149 and checkpoint 3f. Read-only against the code at
+`6eb79f923d` (`origin/master` `d7c13c65f3` merged as `e328e045ae`).
+
+**Coverage.** Each of FR-087's five refusals and six routes appears with the same five codes in
+spec, plan (route table), tasks (T139 – T143), contracts (admin-api.md §4, events-and-errors.md §2) and
+TM-22. US5-19 – US5-21, US5-24, US5-25 are asserted by T140 (wire, placement, HEAD) and T141 (database);
+US5-22, US5-27, US5-28 (unrestricted, module off) and US5-23 (earlier links) by T141 pins; US5-26 (the
+connection test stays allowed) by T140 and T141 pins; FR-088 and FR-101 by T145, T146; the review's
+items 3 – 7 and nits by T146, T147, T148. Placement ("after the permission check, before the feed
+lookup") is carried by one `preHandler` after `requireAdmin` (plan), asserted by T139, T140.
+Module off, absent or unrestricted: the degrading shell answers the system scope, T141 pins it. Nothing
+is planned that the spec does not ask for except the required module options (plan, justified by
+TM-22 and listed under FR-101's "any the build adds") and the body-parse order (recorded below).
+
+**Fixed (consistency only; no product decision).**
+1. Line numbers moved by the master merge, re-read at `6eb79f923d` in plan and tasks: `routes.admin.ts`
+   +1 on every line; `plugin.ts:669-675`, `:1082`, `:1069-1093`; `manifest.ts` `docs` at `:268`;
+   `_i18n/src/manifest.ts:230-240`; `_i18n/i18n/{en,pl}.json` after `:926`; `compose-app.ts:1384`;
+   `require-admin.ts:66`; `api_keys` `index.ts:101-132` and `manifest.ts:109-129`; `errors.ts:1817`.
+   `0.115.0.md` grew by 846 lines: step 3 `:276-285`, the `BY_ID_ROUTES` bullet `:687-689`, the
+   `commandHookOrder` bullet `:679-687`, the hookable bullet `:821-830`.
+2. T142 said `boot-reconcile-presence.test.ts` must "pass the three new options". It stubs
+   `productFeedsModule` and composes `registerModule`, so it takes no option; it is a pin that
+   `registerModule` resolves nothing new at build time. Nothing else builds `productFeedsModule`.
+3. The merge added an admin-route guard check at boot (`28d99dcae1`; `requireAdmin` stays first, so
+   the design holds) and a destination check on the delivery `PUT` (`ecb5878e16`; it runs after the
+   refusal; T140 and T141 pins use a host that passes it).
+4. T145 now also covers the sentences of the module page's refusals section that say "Two actions"
+   and "Both answer".
+5. Stale "not yet planned / none yet" markers (spec header, tasks.md's note above T051,
+   contracts, TM-22 row) now point at T139 – T146; T149 done; the six routes are in admin-api.md §4.
+
+**For the product owner / maintainer (not decided here).**
+- The refusal precedes the body parse on create, duplicate and the delivery `PUT` (a malformed body
+  answers the refusal, not `400`), unlike the API-key refusal. FR-087 fixes only "after the permission,
+  before the lookup", so this is within it; it is recorded in plan, admin-api.md, the changeset and the
+  module page. Say if the maintainer wants the API-key order instead.

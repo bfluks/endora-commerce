@@ -165,13 +165,22 @@ the audience still apply to an allowed line (9b-C1).
 | `GET` / `DELETE /api/v1/admin/api-keys[/:id]` | — | unchanged (FR-098) |
 | `POST /api/v1/admin/impersonation/end` | — | unchanged; a running session is not ended (D8) |
 
-*(2026-12-09, spec D27; not yet planned: for the architect)* Product feed create, token rotate and
-the two file downloads join this pattern with the keys `…_product_feed_create`,
-`…_product_feed_token_rotate` and `…_product_feed_download`; routes and what is not done are in
-spec FR-087. *(2026-12-11, owner's answers to D27's OP-27a and OP-27b; not yet planned)* Feed
-duplicate (`POST /api/v1/admin/product-feeds/:id/duplicate`, `…_product_feed_duplicate`) and the
-delivery target update (`PUT /api/v1/admin/product-feeds/:id/delivery`,
-`…_product_feed_delivery_update`) join it too; `POST …/:id/delivery/test` does not.
+*(2026-12-09, spec D27, extended 2026-12-11 by the owner's answers to OP-27a and OP-27b; planned in
+plan.md § *Review round 1 — PR #2388*, tasks T139 – T144)* Product feeds join this pattern, with the
+same `403 FORBIDDEN` and `details` and the guard placed after the route's `product_feeds:write`
+check. **Unlike the rows above, the refusal also precedes the request body's parse** (the six routes
+parse params and body inside the handler), so a malformed body answers the refusal, not
+`400 VALIDATION_FAILED`; and it precedes the feed and the run, so the answer is the same whether
+either exists (FR-087, P2):
+
+| Route | Refusal | What is not done |
+| --- | --- | --- |
+| `POST /api/v1/admin/product-feeds` | `…_product_feed_create` | no feed, no token, no public URL |
+| `POST /api/v1/admin/product-feeds/:id/duplicate` | `…_product_feed_duplicate` | no feed, no token, no public URL |
+| `POST /api/v1/admin/product-feeds/:id/token/rotate` | `…_product_feed_token_rotate` | the feed keeps its token and URL; no new token or URL |
+| `GET /api/v1/admin/product-feeds/:id/artefact`, `GET /api/v1/admin/product-feeds/:id/runs/:runId/artefact` (and the `HEAD` Fastify derives from each) | `…_product_feed_download` | no file content, whoever created the feed |
+| `PUT /api/v1/admin/product-feeds/:id/delivery` | `…_product_feed_delivery_update` | no delivery target created or changed; the stored target and its credentials stay |
+| every other route of the module, including `POST …/:id/delivery/test`, `PATCH`, `POST …/:id/generate`, `DELETE …/:id/delivery`, token revoke, the public route | — | unchanged (FR-087, OP-27b – OP-27d) |
 
 **`quoteRequestCommandPort` callers** (FR-095, FR-096; in-process, not HTTP): see ports.md §7.
 
