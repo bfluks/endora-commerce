@@ -347,7 +347,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
 
 ### Phase 11 — The `settings.setting.input` zone (US2, US6; FR-006, FR-026)
 
-- [ ] T024 [US2] [US6] Failing tests:
+- [x] T024 [US2] [US6] Failing tests:
   - `CT/admin-contributions.test.ts` (extend): `settings.setting.input` is an `AdminZoneName`, and
     `match: { referenceSource: 'x.y' }` validates;
   - `AT/modules/settings/setting-row-reference-input.test.tsx` (new; harness of `setting-row-zone.test.tsx`):
@@ -362,7 +362,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
     - with no contribution registered for the source (the `useAdminZone` probe is empty, as for an admin
       without `catalog:read`), the row shows the count ("2 attributes chosen", "None") and the reason,
       with no text input and no Reset.
-- [ ] T025 [US2] [US6] Implement:
+- [x] T025 [US2] [US6] Implement:
   - the zone name and `SettingsSettingInputZoneProps` in `CT/admin-contributions.ts` (documented like
     `settings.setting.after`, L783–800; `contracts/admin-ui.md` §1);
   - the branch in `packages/modules/settings/src/admin/components/SettingRowEditor.tsx` (L270–300): a
