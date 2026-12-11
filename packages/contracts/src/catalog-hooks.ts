@@ -23,7 +23,7 @@
 // changeset on `@endora-commerce/contracts`.
 
 import { hookableAction } from './command-hooks.js';
-import type { ProductOutbox, ProductScopedValuesHookData, ProductUpdateHookData } from './product-hooks.js';
+import { PRODUCT_HOOKABLE_ACTIONS, type ProductScopedValuesHookData } from './product-hooks.js';
 import type { ProductScopeStatus } from './product-scopes.js';
 
 /** A product's global state as a status hook sees it. */
@@ -106,32 +106,22 @@ export function productStatusChanges(
 /*
  * Three of these actions are also `PRODUCT_HOOKABLE_ACTIONS` (`specs/193-admin-form-extensions/`
  * FR-112): `product.update`, `product.scoped_values.save` and `product.scoped_values.import`. An
- * action has one declaration, so those three refs declare what that one offers — both phases, the
- * product outbox — and their hook data is both shapes at once: `products` beside the product
- * write's own keys, which never share a name. `product.scopes.update` carries both shapes too:
+ * action has one declaration, and the contract surface keys its entries by action id, so those
+ * three are not declared here: they are the `PRODUCT_HOOKABLE_ACTIONS` refs, whose hook data is
+ * both shapes at once — `products` beside the product write's own keys, which never share a
+ * name — with both phases and the product outbox. `product.scopes.update` carries both shapes too:
  * `catalog` registers it as a scoped writer of the product field set (`status`, `audience`,
  * `window`; `specs/193-admin-form-extensions/` D-300.36), whose field-rule check reads the scopes
  * it wrote. The bulk edit's reversible channel status runs as the unhookable
  * `product.bulk_update.scoped_status` instead (FR-113).
  */
 export const CATALOG_HOOKABLE_ACTIONS = {
-  productUpdate: hookableAction<ProductStatusHookData & ProductUpdateHookData, ProductOutbox>('product.update', 'product', [
-    'beforeCommit',
-    'afterCommit',
-  ]),
+  productUpdate: PRODUCT_HOOKABLE_ACTIONS.update,
   productRestore: hookableAction<ProductStatusHookData>('product.restore', 'product', ['beforeCommit']),
   productBulkUpdateUndo: hookableAction<ProductStatusHookData>('product.bulk_update.undo', 'bulk_operation', ['beforeCommit']),
   productScopesUpdate: hookableAction<ProductStatusHookData & ProductScopedValuesHookData>('product.scopes.update', 'product', [
     'beforeCommit',
   ]),
-  productScopedValuesSave: hookableAction<ProductStatusHookData & ProductScopedValuesHookData, ProductOutbox>(
-    'product.scoped_values.save',
-    'product',
-    ['beforeCommit', 'afterCommit'],
-  ),
-  productScopedValuesImport: hookableAction<ProductStatusHookData & ProductScopedValuesHookData, ProductOutbox>(
-    'product.scoped_values.import',
-    'product',
-    ['beforeCommit', 'afterCommit'],
-  ),
+  productScopedValuesSave: PRODUCT_HOOKABLE_ACTIONS.scopedValuesSave,
+  productScopedValuesImport: PRODUCT_HOOKABLE_ACTIONS.scopedValuesImport,
 } as const;
