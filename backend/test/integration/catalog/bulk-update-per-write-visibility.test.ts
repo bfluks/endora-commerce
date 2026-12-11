@@ -60,7 +60,7 @@ describe('bulk update — each product is re-checked inside its write (spec 202 
   /** A role that maps to nothing and holds no fail-closed code: unrestricted (`unmapped`). */
   let unrestrictedAdminUserId: string;
 
-  const sql = <T>(text: string, params: unknown[] = []) => h.orm.em.fork().getConnection().execute<T>(text, params);
+  const sql = <T extends object[]>(text: string, params: unknown[] = []) => h.orm.em.fork().getConnection().execute<T>(text, params);
   const auditCount = async (productId: string): Promise<number> => h.orm.em.fork().count(AuditLogEntry, { objectId: productId });
 
   /**

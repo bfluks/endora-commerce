@@ -182,7 +182,7 @@ describe('ProductUpdateGate.beforeWrite — asked inside each bulk product write
     // An unknown attribute set would answer 400 `unknown_attribute_set`; the refusal answers first.
     await expect(
       service.updateProductForBulkEdit(ID, { status: 'active', attributeSetId: '00000000-0000-4000-8000-00000000dead' }, refusing(order)),
-    ).rejects.toMatchObject({ status: 404, code: ERROR_CODES.PRODUCT_NOT_FOUND });
+    ).rejects.toMatchObject({ statusCode: 404, code: ERROR_CODES.PRODUCT_NOT_FOUND });
     expect(order).toEqual(['beforeWrite']);
     expect(product.status).toBe('inactive');
     // `bumpScopeVersion` and the attribute-set read are statements: none ran.

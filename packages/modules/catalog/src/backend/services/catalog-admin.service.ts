@@ -321,6 +321,15 @@ export interface ProductUpdateGate {
    */
   beforeReactivation?: ((em: EntityManager) => Promise<void>) | undefined;
   /**
+   * Spec 202 (`specs/202-product-visibility-rules/` FR-033, threat model TM-1) — asked on the
+   * write's own em, inside its transaction, right after the product row is read (and, where the
+   * write locks it, locked), before any other refusal and before anything of the row changes; it
+   * throws to refuse, and the write then changes nothing. The bulk edit passes it on every write it
+   * makes — the item Command, the archive, the restore — to re-check the requester's visibility of
+   * the product at the moment of the write.
+   */
+  beforeWrite?: ((em: EntityManager) => Promise<void>) | undefined;
+  /**
    * `specs/193-admin-form-extensions/` WP-P2 (FR-127) — handed the editor version
    * (`products.scope_version`) the write moved to, so the admin `PATCH` can answer it and
    * the editor's one Save can send its scoped write next under it. Called inside the
@@ -868,6 +877,9 @@ export class CatalogAdminService {
     if (!product) {
       throw new HttpError(404, ERROR_CODES.PRODUCT_NOT_FOUND, 'Product not found.');
     }
+    // Spec 202 (FR-033) — the bulk edit's per-write visibility check, first: a hidden product
+    // answers as a missing one, before any other refusal could tell them apart.
+    if (gate?.beforeWrite) await gate.beforeWrite(em);
     // Feature 155 (FR-001, D5) — refused before anything on the row changes.
     assertOrderMinimumAllowed(product.type, req.minOrderQuantity);
     // Feature 174 (C2/C3 code review 1) — the existence rules the scoped save holds for the same
@@ -1721,9 +1733,17 @@ export class CatalogAdminService {
    * no event, `changed: false`.
    *
    * 404 `PRODUCT_NOT_FOUND` for an unknown, soft-deleted or non-UUID id.
+   *
+   * Spec 202 (FR-033) — the bulk edit passes `gate.beforeWrite`, asked on the Command's em after
+   * the row lock and before the no-op check (a hidden, already archived product is not found). The
+   * action stays the hookable `product.archive`.
    */
-  async archiveProduct(id: string, caller?: CallerOptions): Promise<{ product: Product; changed: boolean }> {
-    return this.#setArchived(id, true, caller);
+  async archiveProduct(
+    id: string,
+    caller?: CallerOptions,
+    gate?: Pick<ProductUpdateGate, 'beforeWrite'>,
+  ): Promise<{ product: Product; changed: boolean }> {
+    return this.#setArchived(id, true, caller, undefined, gate);
   }
 
   /**
@@ -1743,10 +1763,11 @@ export class CatalogAdminService {
    * hook may act on it. `beforeReactivation` is asked on the Command's em, after the row lock,
    * when the restore switches the product on (archived → not archived, global status active); it
    * throws to refuse, and the Command then writes nothing. Same audit state and events otherwise.
+   * Spec 202 (FR-033) — `beforeWrite` is asked first, after the row lock and before the no-op check.
    */
   async restoreProductForBulkEdit(
     id: string,
-    gate: Pick<ProductUpdateGate, 'beforeReactivation'> = {},
+    gate: Pick<ProductUpdateGate, 'beforeReactivation' | 'beforeWrite'> = {},
   ): Promise<{ product: Product; changed: boolean }> {
     return this.#setArchived(id, false, undefined, gate);
   }
@@ -1756,7 +1777,9 @@ export class CatalogAdminService {
     archive: boolean,
     caller?: CallerOptions,
     /** Present = the bulk edit's restore: its own unhookable action, and this gate. */
-    bulk?: Pick<ProductUpdateGate, 'beforeReactivation'>,
+    bulk?: Pick<ProductUpdateGate, 'beforeReactivation' | 'beforeWrite'>,
+    /** The bulk edit's archive: the hookable `product.archive`, with its per-write check (FR-033). */
+    archiveGate?: Pick<ProductUpdateGate, 'beforeWrite'>,
   ): Promise<{ product: Product; changed: boolean }> {
     // A non-UUID id would reach PostgreSQL as an invalid `uuid` literal.
     if (!uuidSchema.safeParse(id).success) {
@@ -1771,7 +1794,7 @@ export class CatalogAdminService {
       // edit's restore carries none: its action is not hookable (FR-113).
       const product = bulk
         ? await this.#runCommand(this.#bulkRestoreCommand(id, outcome, bulk), caller)
-        : await this.#runCommand(withProductStatusHookData(this.#archiveCommand(id, archive, outcome), [id]), caller);
+        : await this.#runCommand(withProductStatusHookData(this.#archiveCommand(id, archive, outcome, archiveGate), [id]), caller);
       if (outcome.changed && archive) this.#emitArchived(product.id);
       return { product, changed: outcome.changed };
     });
@@ -1781,7 +1804,7 @@ export class CatalogAdminService {
   #bulkRestoreCommand(
     id: string,
     outcome: { changed: boolean },
-    gate: Pick<ProductUpdateGate, 'beforeReactivation'>,
+    gate: Pick<ProductUpdateGate, 'beforeReactivation' | 'beforeWrite'>,
   ): Command<Product> {
     const restore = this.#archiveCommand(id, false, outcome, gate);
     return { ...restore, action: PRODUCT_BULK_UPDATE_RESTORE_ACTION, run: (ctx) => restore.run(ctx) };
@@ -1791,7 +1814,7 @@ export class CatalogAdminService {
     id: string,
     archive: boolean,
     outcome: { changed: boolean },
-    gate?: Pick<ProductUpdateGate, 'beforeReactivation'>,
+    gate?: Pick<ProductUpdateGate, 'beforeReactivation' | 'beforeWrite'>,
   ): Command<Product> {
     return {
       action: archive ? 'product.archive' : 'product.restore',
@@ -1808,6 +1831,9 @@ export class CatalogAdminService {
         if (!product) {
           throw new HttpError(404, ERROR_CODES.PRODUCT_NOT_FOUND, 'Product not found.');
         }
+        // Spec 202 (FR-033) — the bulk edit's per-write visibility check, on the locked row and before
+        // the no-op check: a hidden product that is already in the requested state is not found.
+        if (gate?.beforeWrite) await gate.beforeWrite(em);
         const before = product.archivedAt ?? null;
         if ((before !== null) === archive) {
           outcome.changed = false;
@@ -2147,9 +2173,13 @@ export class CatalogAdminService {
     return hiddenProductIds(this.emFactory(), this.visibility, scope, productIds);
   }
 
-  /** Spec 202 — the product exists and `scope` does not let it through (a write's per-product re-check). */
-  async isProductHidden(scope: AdminProductReadScope, productId: string): Promise<boolean> {
-    return isProductHidden(this.emFactory(), this.visibility, scope, productId);
+  /**
+   * Spec 202 — the product exists and `scope` does not let it through (a write's per-product
+   * re-check). `em` is the write's own (FR-033: the check runs on the write's transaction); absent,
+   * a fresh one. A scope that narrows nothing issues no statement (SC-003).
+   */
+  async isProductHidden(scope: AdminProductReadScope, productId: string, em?: EntityManager): Promise<boolean> {
+    return isProductHidden(em ?? this.emFactory(), this.visibility, scope, productId);
   }
 
   /**
