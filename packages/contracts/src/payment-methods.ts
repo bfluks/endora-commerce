@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { uuidSchema } from './common.js';
 import { ModulePresenceSchema } from './modules.js';
 import { paymentMethodKindSchema, type PaymentMethodKind } from './payments.js';
+import { twoDecimalAmount } from './money-input.js';
 
 /**
  * Payment Method adapter framework (feature 034 — Metoda Płatności).
@@ -46,7 +47,7 @@ export const paymentMethodUpsertSchema = z.object({
   name: paymentMethodNameSchema,
   kind: paymentAdapterTypeSchema,
   adapter: z.string().min(1).max(64).optional(),
-  additionalPrice: z.number().finite().nonnegative().optional(),
+  additionalPrice: twoDecimalAmount(z.number().finite().nonnegative()).optional(),
   status: z.enum(['active', 'inactive']).optional(),
   statusOnPending: z.string().min(1).max(64).optional(),
   statusOnSuccess: z.string().min(1).max(64).optional(),
@@ -149,6 +150,25 @@ const receivePaymentBaseShape = {
   externalReference: z.string().max(255).nullish(),
   outcome: z.enum(['success', 'failure']),
   failureReason: z.string().max(2000).nullish(),
+  /**
+   * The amount the provider settled, in major units, as the provider reported
+   * it. On a `success` the handler compares it with the attempt's own amount,
+   * exactly and never rounded, and applies the settlement only when they are
+   * equal; a differing one leaves the payment pending and is recorded on it
+   * (`ReceivePaymentResult.settlementMismatch`). Absent: not compared.
+   *
+   * Omitting it on a `success` is deprecated since 0.115.0: `amount` and
+   * `currency` become required on a `success` in a later minor release. Until
+   * then a success without them is applied unchecked and the handler logs a
+   * warning naming what was missing.
+   */
+  amount: z.number().finite().nonnegative().optional(),
+  /**
+   * The ISO 4217 code of the settled amount, compared case-insensitively with
+   * the attempt's currency on a `success`. Absent: not compared; omitting it
+   * on a `success` is deprecated since 0.115.0, as for `amount`.
+   */
+  currency: z.string().length(3).optional(),
 };
 
 const RECEIVE_PAYMENT_IDENTIFIER_MESSAGE = 'paymentId or (orderId + externalReference) is required';

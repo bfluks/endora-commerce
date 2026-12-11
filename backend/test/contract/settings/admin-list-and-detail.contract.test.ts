@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   defineModuleSettingsManifest,
   ERROR_CODES,
+  SettingDetailResponseSchema,
   SettingDtoSchema,
   SettingsListResponseSchema,
 } from '@endora-commerce/contracts';
@@ -10,6 +11,7 @@ import {
   teardownBackendServer,
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
+import { deepStrict, disagreements } from '../../helpers/strict-schema.js';
 import { ManifestReconciler } from '../../../src/kernel/settings/manifest-reconciler.js';
 import { Setting } from '@endora-commerce/platform/kernel';
 
@@ -92,6 +94,8 @@ describe('admin settings list/detail (T029)', () => {
       cookies: adminCookie,
     });
     expect(r.statusCode).toBe(200);
+    // Issue #599 §6 — every group and setting the platform registers is the published shape.
+    expect(disagreements(deepStrict(SettingsListResponseSchema), r.json())).toEqual([]);
     const body = r.json() as { groups: Array<{ code: string; settings: Array<{ code: string }> }> };
     const group = body.groups.find((g) => g.code === 'us2_list_group');
     expect(group).toBeTruthy();
@@ -123,15 +127,21 @@ describe('admin settings list/detail (T029)', () => {
     expect(body.groups.some((g) => g.code === 'us2_allhidden_group')).toBe(false);
   });
 
-  it('still resolves a hidden setting by code (dedicated-surface access)', async () => {
-    const r = await h.app.inject({
-      method: 'GET',
-      url: '/api/v1/admin/settings/us2_mixed.hidden',
-      cookies: adminCookie,
-    });
-    expect(r.statusCode).toBe(200);
-    const body = r.json() as { code: string };
-    expect(body.code).toBe('us2_mixed.hidden');
+  it('answers 404 SETTING_NOT_REGISTERED for a hidden setting on GET, PUT and DELETE', async () => {
+    const requests = [
+      { method: 'GET' as const, url: '/api/v1/admin/settings/us2_mixed.hidden' },
+      {
+        method: 'PUT' as const,
+        url: '/api/v1/admin/settings/us2_mixed.hidden/value',
+        payload: { scope: 'all', value: 'x' },
+      },
+      { method: 'DELETE' as const, url: '/api/v1/admin/settings/us2_mixed.hidden/values' },
+    ];
+    for (const req of requests) {
+      const r = await h.app.inject({ ...req, cookies: adminCookie });
+      expect(r.statusCode, `${req.method} ${req.url}: ${r.body}`).toBe(404);
+      expect(JSON.stringify(r.json())).toContain('SETTING_NOT_REGISTERED');
+    }
   });
 
   it('returns the setting detail with an ETag header', async () => {
@@ -142,6 +152,7 @@ describe('admin settings list/detail (T029)', () => {
     });
     expect(r.statusCode).toBe(200);
     expect(r.headers.etag).toBeTruthy();
+    expect(disagreements(deepStrict(SettingDetailResponseSchema), r.json())).toEqual([]);
     const body = r.json() as { code: string; valueType: string; defaultValue: unknown };
     expect(body.code).toBe('us2_list.title');
     expect(body.valueType).toBe('string');
@@ -194,6 +205,7 @@ describe('admin settings list/detail (T029)', () => {
       payload: { scope: 'all', value: text },
     });
     expect(put.statusCode).toBe(200);
+    expect(disagreements(deepStrict(SettingDtoSchema), put.json())).toEqual([]);
     const body = SettingDtoSchema.parse(put.json());
     expect(body.globalValue).toBe(text);
     expect(body.multiline).toBe(true);

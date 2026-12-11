@@ -1,4 +1,9 @@
-import { defineModuleManifest, defineModuleSettingsManifest } from '@endora-commerce/contracts';
+import {
+  defineModuleManifest,
+  defineModuleSettingsManifest,
+  type ModuleCliCommand,
+} from '@endora-commerce/contracts';
+import type { ModuleContext } from '@endora-commerce/platform/kernel';
 
 /**
  * Credentials module — feature 058.
@@ -165,7 +170,8 @@ export const manifest = defineModuleManifest({
       icon: 'KeyRound',
       targetRoute: '/credentials',
       requiredPermission: CREDENTIALS_READ_PERMISSION,
-      keywords: ['credentials', 'secrets', 'api key', 'poświadczenia', 'sekrety', 'klucze'],
+      keywords: ['credentials', 'secrets', 'api key'],
+      keywordsKey: 'actions.openCredentials.keywords',
       weight: 250,
     },
     {
@@ -175,8 +181,35 @@ export const manifest = defineModuleManifest({
       icon: 'Plus',
       targetRoute: '/credentials/new',
       requiredPermission: CREDENTIALS_WRITE_PERMISSION,
-      keywords: ['credential', 'configuration', 'nowe poświadczenie', 'konfiguracja'],
+      keywords: ['credential', 'configuration'],
+      keywordsKey: 'actions.newCredential.keywords',
       weight: 251,
     },
   ],
 });
+
+/**
+ * The operator command this module declares: after `SETTINGS_SECRET_ENCRYPTION_KEY`
+ * changes, it moves every stored secret field of every configuration onto the
+ * current key.
+ */
+export const cliCommands: ReadonlyArray<ModuleCliCommand<ModuleContext>> = [
+  {
+    name: 'reencrypt-secrets',
+    summary: 'Re-encrypt every stored secret credential field under the current key.',
+    help: `usage: credentials reencrypt-secrets [--dry-run] [--batch-size=<n>]
+
+Re-encrypts every stored secret credential field under the current SETTINGS_SECRET_ENCRYPTION_KEY,
+reading values written under a key listed in SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS.
+Idempotent: a value already under the current key is left alone.
+
+  --dry-run         count what would be re-encrypted and write nothing
+  --batch-size=<n>  rows per batch (default 500)
+
+Prints how many values were re-encrypted, already current and unreadable, and
+exits 1 when any is unreadable: add the key it names to SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS before
+removing anything.`,
+    run: async (context) =>
+      (await import('./backend/cli/reencrypt-secrets.js')).reencryptSecrets(context),
+  },
+];

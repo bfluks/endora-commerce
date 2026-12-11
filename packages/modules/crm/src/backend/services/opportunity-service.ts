@@ -12,12 +12,18 @@ import {
   type AdminUserReadPort,
   type CreateOpportunityRequest,
   type CustomerAccountReadPort,
+  type CustomFieldFilters,
+  type CustomFieldListFilterField,
+  type CustomFieldListFilterPort,
+  type CustomFieldCarryPort,
+  type CustomFieldMerge,
   type CustomFieldValuePort,
   type OpportunityCreatedEvent,
   type OpportunityBoardCardField,
   type OpportunityDetail,
   type OpportunityDocumentKind,
   type OpportunityExcludedDocument,
+  type OpportunityHookData,
   type OpportunityLink,
   type OpportunityListQuery,
   type OpportunitySource,
@@ -31,9 +37,10 @@ import {
 import type { Command, CommandBus } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
 import { SalesChannel } from '@endora-commerce/platform/kernel';
-import { getTenantContext, isOrgInScope } from '@endora-commerce/platform/tenancy';
+import { getTenantContext, orgInScope } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 import { isDeepStrictEqual } from 'util';
+import { carryIntoOpportunityBestEffort, type OpportunityCarrySource } from './opportunity-custom-field-carry.js';
 import {
   OpportunityWorkflowConfigError,
   resolveOpportunityStatusName,
@@ -61,6 +68,9 @@ import { nextOpportunityNumber } from './opportunity-number.js';
 import { storedReferencesOf, type ReferenceService, type ReferenceSource } from './reference-service.js';
 import type { TagService } from './tag-service.js';
 import { mergeOpportunityCustomFields } from './opportunity-custom-fields.js';
+import { auditSnapshot, opportunityValues, recordValueChange } from './opportunity-audit-state.js';
+import { opportunityHookData, opportunityOutboxData } from './opportunity-hook-data.js';
+import { withCallerOptions, type CallerOptions } from '../commands/caller-options.js';
 import type { WorkflowReadService } from './workflow-read-service.js';
 
 export interface OpportunityServiceDeps {
@@ -81,6 +91,26 @@ export interface OpportunityServiceDeps {
   unresolvedPropagations: (opportunityId: string) => Promise<PropagationOutcome[]>;
   /** Operator-defined fields (US15): `custom_fields` validates, this service writes. */
   customFields: CustomFieldValuePort;
+  /**
+   * `custom_fields`' carry port (feature 162): the document's values an
+   * Opportunity created for it receives. Lazy, like every port here.
+   */
+  customFieldCarry: CustomFieldCarryPort;
+  /** A carry that failed is said to the operator's log; the Opportunity is created without it (#405). */
+  warn: (fields: Record<string, unknown>, message: string) => void;
+  /**
+   * The list's custom-field filters (`specs/157-custom-fields-list-filters/`):
+   * `custom_fields`' `customFieldListFilterPort`, which offers the fields and
+   * turns them into one condition.
+   *
+   * Required, unlike the Orders and Quote Request hosts' optional argument:
+   * this service is built in one place only, the module's composition, which
+   * always binds it — `custom_fields` is non-deactivatable and `customFields`
+   * above is already a required edge to it. Those two hosts' list services are
+   * also built by callers that never filter on custom fields (the Orders
+   * prompt tools), which is the only reason theirs may be absent.
+   */
+  customFieldListFilter: CustomFieldListFilterPort;
   /** Recalculates a computed Opportunity's value — asked when its mode becomes `computed`. */
   recalculateValue: (opportunityId: string) => Promise<unknown>;
   /**
@@ -124,8 +154,19 @@ export interface AutomaticOpportunityInput {
   currency: string;
   salesChannelId: string | null;
   source: Exclude<OpportunitySource, 'manual'>;
-  /** The document it is created for, linked in the same Command. */
-  document: { kind: OpportunityDocumentKind; id: string };
+  /**
+   * The document it is created for, linked in the same Command. `number` is
+   * what a notice names it by when a field rule refuses the creation
+   * (`specs/193-admin-form-extensions/` D-300.60); absent, the notice names
+   * its kind alone.
+   */
+  document: { kind: OpportunityDocumentKind; id: string; number?: string };
+  /**
+   * The document's custom-field values, carried into the new Opportunity
+   * (feature 162). Absent for a document created **from** an Opportunity: that
+   * carry goes the other way.
+   */
+  carry?: OpportunityCarrySource;
 }
 
 /** What the create Command writes beside the request's own fields. */
@@ -133,10 +174,53 @@ interface CreateOptions {
   source: OpportunitySource;
   /** A document linked to the Opportunity in the same transaction (`link_source = 'auto'`). */
   document?: { kind: OpportunityDocumentKind; id: string };
+  /** Feature 162 — what the custom-field carry adds to the audit entry (`customFieldCarry`). */
+  carryAfter?: Record<string, unknown>;
 }
 
 /** What an edit that changed the assignee hands on: the announcement, and whom to tell. */
 type ReassignedOpportunity = Parameters<typeof assignedEvent>[0] & { number: string };
+
+/** The unique index that keeps a document to one Opportunity (`crm_init` migration). */
+const DOCUMENT_LINK_UNIQUE = 'crm_opportunity_links_document_unique';
+
+/**
+ * Whether `error` is the document link's unique index refusing a second
+ * Opportunity for the same document — `createForDocument`'s `already-linked`.
+ * Named by constraint, not by exception class: `crm.opportunity.create` is
+ * hookable (`specs/193-admin-form-extensions/` FR-111), and a `beforeCommit`
+ * hook's own write may violate another unique constraint, which must fail the
+ * creation rather than cancel it as if it were a duplicate.
+ */
+function isDocumentAlreadyLinked(error: unknown): boolean {
+  if (!(error instanceof UniqueConstraintViolationException)) return false;
+  let cursor: unknown = error;
+  for (let depth = 0; cursor !== null && cursor !== undefined && depth < 5; depth += 1) {
+    const named = (cursor as { constraint?: unknown }).constraint;
+    if (typeof named === 'string') return named === DOCUMENT_LINK_UNIQUE;
+    const wrapped = cursor as { previous?: unknown; cause?: unknown };
+    cursor = wrapped.previous ?? wrapped.cause;
+  }
+  return false;
+}
+
+/**
+ * The edit Command's refusal when the locked Opportunity's custom-field bag is
+ * no longer the one the edit was validated against. Private to this service:
+ * `update` catches it, validates again against `current` and retries.
+ */
+class StaleCustomFieldValues extends Error {
+  constructor(readonly current: Record<string, unknown>) {
+    super('The opportunity custom-field values changed since they were validated.');
+    this.name = 'StaleCustomFieldValues';
+  }
+}
+
+/** What the edit Command answers: the reassignment to announce, and the hook data of the write. */
+interface UpdateOutcome {
+  reassigned: ReassignedOpportunity | null;
+  hook: OpportunityHookData;
+}
 
 const FALLBACK_LANGUAGE = 'en';
 /** How many times an edit validates its custom fields again before it answers a conflict. */
@@ -156,6 +240,11 @@ function startStatusGone(): HttpError {
   return new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'The workflow changed while this was being created.', {
     startStatusGone: true,
   });
+}
+
+/** A deployment's tightened field rule refused the write (`specs/193-admin-form-extensions/` FR-041). */
+function isFieldRuleViolation(error: unknown): error is HttpError {
+  return error instanceof HttpError && error.code === ERROR_CODES.FIELD_RULE_VIOLATION;
 }
 
 function isStartStatusGone(error: unknown): boolean {
@@ -189,28 +278,6 @@ function decodeCursor(cursor: string | undefined): number {
   throw new HttpError(400, ERROR_CODES.VALIDATION_FAILED, 'The cursor is not one this list issued.');
 }
 
-function auditSnapshot(opportunity: CrmOpportunity): Record<string, unknown> {
-  return {
-    number: opportunity.number,
-    title: opportunity.title,
-    description: opportunity.description ?? null,
-    organizationId: opportunity.organizationId,
-    customerAccountId: opportunity.customerAccountId ?? null,
-    salesChannelId: opportunity.salesChannelId ?? null,
-    statusCode: opportunity.statusCode,
-    assignedAdminUserId: opportunity.assignedAdminUserId ?? null,
-    valueMode: opportunity.valueMode,
-    manualValue: opportunity.manualValue ?? null,
-    currency: opportunity.currency,
-    expectedCloseDate: opportunity.expectedCloseDate ?? null,
-    // Only once there is something to say: an Opportunity with no custom
-    // values audits exactly as it did before the fields existed.
-    ...(Object.keys(opportunity.customFieldValues ?? {}).length > 0
-      ? { customFieldValues: { ...opportunity.customFieldValues } }
-      : {}),
-  };
-}
-
 /**
  * Opportunities — create, list, read, edit, delete
  * (`specs/143-crm-sales-opportunities/contracts/admin-api.md` §1).
@@ -233,14 +300,20 @@ function auditSnapshot(opportunity: CrmOpportunity): Record<string, unknown> {
 export class OpportunityService {
   constructor(private readonly deps: OpportunityServiceDeps) {}
 
-  async create(input: CreateOpportunityRequest): Promise<OpportunityDetail> {
+  /**
+   * `crm.opportunity.create` — `POST /opportunities` and
+   * `opportunityCommandPort.create`. Answers the new Opportunity's id; the
+   * caller reads what it shows. `caller` is the port's `source` and
+   * `extensions` (`commands/caller-options.ts`), absent on the route.
+   */
+  async create(input: CreateOpportunityRequest, caller: CallerOptions = {}): Promise<string> {
     const { organizations, customerAccounts, assignment } = this.deps;
 
     // The Organization exists *and* the caller may see it. `organizations` is
     // not tenant-filtered (it is the tenant), so reach is asked separately —
     // and the two answers are one refusal, so an out-of-scope id reads exactly
     // like one that does not exist.
-    const organization = isOrgInScope(input.organizationId)
+    const organization = (await orgInScope(input.organizationId))
       ? await organizations.findById(input.organizationId)
       : null;
     if (!organization) throw invalid('The organization does not exist.');
@@ -278,7 +351,7 @@ export class OpportunityService {
     );
 
     const created = await this.deps.commandBus.run(
-      this.#createCommand({ ...input, assignedAdminUserId, customFieldValues }, initial.code),
+      withCallerOptions(this.#createCommand({ ...input, assignedAdminUserId, customFieldValues }, initial.code), caller),
     );
     await assignment.notifyAssigned({
       opportunityId: created.id,
@@ -292,7 +365,7 @@ export class OpportunityService {
       number: created.number,
       adminUserIds: newlyMentioned(null, input.description),
     });
-    return this.get(created.id);
+    return created.id;
   }
 
   /**
@@ -303,9 +376,15 @@ export class OpportunityService {
    * belongs to at most one Opportunity by a unique constraint, so when the
    * same event is handled twice — delivered again, or two handlers racing —
    * the second Command's link is refused and its Opportunity is rolled back
-   * with it. That refusal is the answer `already-linked`, not an error; the
-   * Command reads no other module's port, so nothing else can be mistaken for
-   * it.
+   * with it. That refusal — the link's unique index, by name — is the answer
+   * `already-linked`, not an error. Any other unique violation, a
+   * `crm.opportunity.create` hook's own write among them, fails the creation.
+   *
+   * The Opportunity is created in `computed` value mode and its figure is
+   * recalculated after the commit, so a `crm.opportunity.create` hook sees
+   * `value` before that recalculation (the stored figure, `0.00` for a new
+   * row); an `afterCommit` handler that re-reads it through the read port may
+   * already see the recalculated one.
    *
    * Runs in the caller's scope — a subscriber's system scope — with the
    * Organization given explicitly. Nobody is the creator, so the default
@@ -315,13 +394,32 @@ export class OpportunityService {
    */
   async createForDocument(
     input: AutomaticOpportunityInput,
-  ): Promise<{ id: string; number: string } | 'already-linked'> {
+  ): Promise<{ id: string; number: string } | 'already-linked' | 'refused-by-field-rule'> {
     const assignedAdminUserId = await this.deps.assignment.resolveDefault(input.organizationId, null);
     const salesChannelId =
       input.salesChannelId !== null &&
       (await this.deps.emFactory().count(SalesChannel, { id: input.salesChannelId })) > 0
         ? input.salesChannelId
         : null;
+
+    // Feature 162 (US2; research R-9) — the document's carried custom-field
+    // values, planned before the Command: the Opportunity is new, so every
+    // carried field is empty. Not validated against the Opportunity's other
+    // fields — a required one must not stop the creation, and neither does a
+    // carry that fails (#405): the Opportunity is created without it.
+    const carry = input.carry
+      ? await carryIntoOpportunityBestEffort(this.deps.customFieldCarry, input.carry, {}, (error) =>
+          this.deps.warn(
+            {
+              organizationId: input.organizationId,
+              documentKind: input.document.kind,
+              documentId: input.document.id,
+              error,
+            },
+            'crm: the custom-field carry into an opportunity created for a document failed; the opportunity is created without it',
+          ),
+        )
+      : null;
 
     let created: { id: string; organizationId: string; number: string } | null = null;
     // The create Command refuses when the start status it was handed has gone
@@ -341,14 +439,23 @@ export class OpportunityService {
               salesChannelId,
               assignedAdminUserId,
               valueMode: 'computed',
+              ...(carry && carry.carried.length > 0 ? { customFieldValues: carry.values } : {}),
             },
             initial.code,
-            { source: input.source, document: input.document },
+            {
+              source: input.source,
+              document: { kind: input.document.kind, id: input.document.id },
+              ...(carry ? { carryAfter: carry.after } : {}),
+            },
           ),
         );
       } catch (error) {
-        if (error instanceof UniqueConstraintViolationException) return 'already-linked';
+        if (isDocumentAlreadyLinked(error)) return 'already-linked';
         if (attempt === 0 && isStartStatusGone(error)) continue;
+        if (isFieldRuleViolation(error)) {
+          await this.#refusedByFieldRule(input, assignedAdminUserId, error);
+          return 'refused-by-field-rule';
+        }
         throw error;
       }
     }
@@ -366,6 +473,38 @@ export class OpportunityService {
   }
 
   /**
+   * `specs/193-admin-form-extensions/` D-300.60 — a deployment's tightened
+   * field rule refused the Opportunity a placed document is owed (its derived
+   * title, most likely). The automatic creation is a bus write and is held,
+   * so nothing is created; the refusal is not lost either: it goes to the
+   * operator's log with the document and what the rule said, and the
+   * Organization's default Sales Rep is told, so an operator creates the
+   * Opportunity by hand once the rule or the data allows. The subscriber then
+   * completes, so nothing retries a refusal forever.
+   */
+  async #refusedByFieldRule(
+    input: AutomaticOpportunityInput,
+    assignedAdminUserId: string | null,
+    error: HttpError,
+  ): Promise<void> {
+    this.deps.warn(
+      {
+        outcome: 'refused-by-field-rule',
+        organizationId: input.organizationId,
+        documentKind: input.document.kind,
+        documentId: input.document.id,
+        details: error.details,
+      },
+      'crm: a field rule refused the opportunity for a placed document; the document has none, and the default sales rep is told',
+    );
+    await this.deps.assignment.notifyAutomaticCreationRefused({
+      organizationId: input.organizationId,
+      assignedAdminUserId,
+      document: input.document,
+    });
+  }
+
+  /**
    * The create Command. The id is fixed up front so the audit entry and the row
    * agree. `input.customFieldValues` is the bag to store — already validated by
    * the caller, outside the transaction — and absent means none.
@@ -374,7 +513,7 @@ export class OpportunityService {
     input: CreateOpportunityRequest,
     initialStatusCode: string,
     options: CreateOptions = { source: 'manual' },
-  ): Command<{ id: string; organizationId: string; number: string }> {
+  ): Command<{ id: string; organizationId: string; number: string; hook: OpportunityHookData }> {
     const id = randomUUID();
     return {
       action: 'crm.opportunity.create',
@@ -442,16 +581,27 @@ export class OpportunityService {
             linkedByAdminUserId: null,
           });
         }
+        // The values go to the Opportunity's own store; the entry names them (#470).
+        const values = recordValueChange(em, id, {
+          before: null,
+          after: opportunityValues(opportunity, tags.map((tag) => tag.name)),
+        });
         return {
-          result: { id, organizationId: opportunity.organizationId, number: opportunity.number },
+          result: {
+            id,
+            organizationId: opportunity.organizationId,
+            number: opportunity.number,
+            hook: opportunityHookData(opportunity, start.kind, null, values),
+          },
           before: null,
           after: {
             ...auditSnapshot(opportunity),
             source: options.source,
-            ...(tags.length > 0 ? { tags: tags.map((tag) => tag.name) } : {}),
             ...(options.document
               ? { linkedDocument: { documentKind: options.document.kind, documentId: options.document.id } }
               : {}),
+            ...(options.carryAfter ?? {}),
+            ...values,
           },
         };
       },
@@ -466,6 +616,9 @@ export class OpportunityService {
         };
         return { eventName: CRM_EVENTS.CREATED, payload };
       },
+      // Hookable (`specs/193-admin-form-extensions/` FR-111): the record and the names it was given.
+      hookData: (result) => result.hook,
+      outboxData: (result) => opportunityOutboxData(result.hook),
     };
   }
 
@@ -600,7 +753,28 @@ export class OpportunityService {
       end.setUTCDate(end.getUTCDate() + 1);
       conditions.push({ createdAt: { $lt: end } });
     }
-    if (cardFields) conditions.push(...boardFieldFilterConditions(cardFields, query.fieldFilters));
+    // `cardValues` (or a card handed in by the board) is a **mode switch, never
+    // a security boundary**: both modes narrow the same tenant-scoped,
+    // assignment-scoped statement, so choosing the board's rule only ever
+    // chooses its narrower set of filters, never a wider result.
+    if (card !== undefined || query.cardValues) {
+      // The board, and a board lane continued in the list: the card rule.
+      if (cardFields) conditions.push(...boardFieldFilterConditions(cardFields, query.fieldFilters));
+    } else if (query.fieldFilters) {
+      // The list (FR-011a): built-in references keep the card rule; a `custom:`
+      // reference follows the definition's list-filter option, all of them as
+      // one record through the port — refused when a field is not offered.
+      const builtin = (cardFields ?? []).filter((field) => field.source === 'builtin');
+      conditions.push(...boardFieldFilterConditions(builtin, query.fieldFilters));
+      const custom = Object.create(null) as CustomFieldFilters;
+      for (const [ref, filter] of Object.entries(query.fieldFilters)) {
+        if (ref.startsWith('custom:')) custom[ref.slice('custom:'.length)] = filter;
+      }
+      const condition = await this.deps.customFieldListFilter.condition('opportunity', custom);
+      if (condition !== null) {
+        conditions.push({ id: { $in: raw(`(${condition.sql})`, [...condition.params]) } });
+      }
+    }
 
     const direction = (query.order ?? 'desc') === 'asc' ? QueryOrder.ASC_NULLS_LAST : QueryOrder.DESC_NULLS_LAST;
     const sort = query.sort ?? 'createdAt';
@@ -641,6 +815,11 @@ export class OpportunityService {
     return this.#summaries(rows, await this.deps.workflowRead.loadGraph(this.deps.emFactory()));
   }
 
+  /** The Opportunity custom fields the list offers as filters (feature 157). */
+  async customFieldFilterFields(): Promise<CustomFieldListFilterField[]> {
+    return this.deps.customFieldListFilter.listFilterable('opportunity');
+  }
+
   async get(id: string): Promise<OpportunityDetail> {
     const em = this.deps.emFactory();
     const opportunity = await loadOpportunity(em, id);
@@ -648,11 +827,17 @@ export class OpportunityService {
     return this.#detail(opportunity, graph);
   }
 
+  /**
+   * `crm.opportunity.update` — `PATCH /opportunities/:id` and
+   * `opportunityCommandPort.update`. `ifMatch` is the route's `If-Match`, the
+   * port's `expectedVersion`.
+   */
   async update(
     id: string,
     patch: UpdateOpportunityRequest,
     ifMatch: number | null,
-  ): Promise<OpportunityDetail> {
+    caller: CallerOptions = {},
+  ): Promise<void> {
     // The parent first: an Opportunity the caller cannot see is a 404 before
     // any of the request's own values is looked at.
     const visible = await loadOpportunity(this.deps.emFactory(), id);
@@ -682,25 +867,31 @@ export class OpportunityService {
     const mentioned: { saved: SavedMentions | null } = { saved: null };
     let reassigned: ReassignedOpportunity | null = null;
     for (let attempt = 0; ; attempt += 1) {
-      const stale: { current: Record<string, unknown> | null } = { current: null };
-      reassigned = await this.#updateCommand(id, patch, ifMatch, {
-        customFieldValues,
-        validatedAgainst,
-        onStale: (bag) => {
-          stale.current = bag;
-        },
-        onBecameComputed: () => {
-          becameComputed = true;
-        },
-        onMentioned: (saved) => {
-          mentioned.saved = saved;
-        },
-      });
-      if (stale.current === null) break;
-      if (attempt + 1 >= MAX_CUSTOM_FIELD_REVALIDATIONS) {
-        throw new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'The opportunity was updated concurrently.');
+      try {
+        reassigned = await this.#updateCommand(
+          id,
+          patch,
+          ifMatch,
+          {
+            customFieldValues,
+            validatedAgainst,
+            onBecameComputed: () => {
+              becameComputed = true;
+            },
+            onMentioned: (saved) => {
+              mentioned.saved = saved;
+            },
+          },
+          caller,
+        );
+        break;
+      } catch (error) {
+        if (!(error instanceof StaleCustomFieldValues)) throw error;
+        if (attempt + 1 >= MAX_CUSTOM_FIELD_REVALIDATIONS) {
+          throw new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'The opportunity was updated concurrently.');
+        }
+        validatedAgainst = error.current;
       }
-      validatedAgainst = stale.current;
       customFieldValues = await mergeOpportunityCustomFields(
         this.deps.customFields,
         validatedAgainst,
@@ -712,29 +903,75 @@ export class OpportunityService {
     // The stored computed figure is not maintained while the mode is manual,
     // so it is brought up to date the moment it becomes the value.
     if (becameComputed) await this.deps.recalculateValue(id);
-    return this.get(id);
+  }
+
+  /**
+   * `opportunityCommandPort.setCustomFieldValues` — the `crm.opportunity.update`
+   * the route's `PATCH` records for a body of `customFieldValues` alone
+   * (`specs/186-aggregate-ports/` R-8). The caller's `merge` runs on a copy of
+   * the bag under the Opportunity's row lock, inside the Command, so the bag is
+   * read, validated (by the caller, inside `merge`) and written atomically; a
+   * refusal it throws propagates unchanged and writes nothing. Nothing else
+   * of the Opportunity changes, so nobody is told and nothing is recalculated.
+   *
+   * `ifMatch` is the port's `expectedVersion`, checked under the row lock as
+   * `update` checks the route's `If-Match` (`409 VERSION_CONFLICT`). A merge
+   * that answers the bag it was handed writes, bumps and records nothing, as
+   * `projectCommandPort.setCustomFieldValues` does (issue #1990).
+   */
+  async setCustomFieldValues(
+    id: string,
+    merge: CustomFieldMerge,
+    ifMatch: number | null,
+    caller: CallerOptions = {},
+  ): Promise<void> {
+    // The parent first, as an edit reads it: a 404 before the caller's merge runs.
+    await loadOpportunity(this.deps.emFactory(), id);
+    const ignored = (): void => undefined;
+    await this.#updateCommand(
+      id,
+      {},
+      ifMatch,
+      { customFieldValues: {}, validatedAgainst: {}, merge, onBecameComputed: ignored, onMentioned: ignored },
+      caller,
+    );
   }
 
   /**
    * The edit Command. `custom` carries the custom-field bag the caller merged
    * and validated outside the transaction, and the bag it was validated
-   * against: when the locked Opportunity holds another, nothing is written and
-   * `onStale` is handed the bag it holds now.
+   * against: when the locked Opportunity holds another, the Command throws
+   * {@link StaleCustomFieldValues} carrying the bag it holds now, so the bus
+   * rolls it back before any hook runs or any outbox row is written, and the
+   * caller validates again and retries. `custom.merge`, when given, is
+   * the port's values-only write instead: run over the locked bag, its answer
+   * stored.
+   *
+   * An edit that changes nothing — every field it names equal to the stored
+   * one in its stored form (a trimmed title, a two-place amount, the tag set
+   * in any order, the custom-field bag in any key order), or no field at all —
+   * writes, bumps and records nothing (`skipAudit`), whichever of the route's
+   * `PATCH`, `opportunityCommandPort.update` and `.setCustomFieldValues` runs
+   * it (issues #1990, #2223). `If-Match` is checked first, so a stale one is
+   * still `409`. A body carrying slot values (an `extensions` envelope with at
+   * least one key) is always an edit; an empty envelope counts as absent.
    */
-  #updateCommand(
+  async #updateCommand(
     id: string,
     patch: UpdateOpportunityRequest,
     ifMatch: number | null,
     custom: {
       customFieldValues: Record<string, unknown>;
       validatedAgainst: Record<string, unknown>;
-      onStale: (current: Record<string, unknown>) => void;
+      /** The port's read-modify-write of the bag; `patch.customFieldValues` is then absent. */
+      merge?: CustomFieldMerge;
       onBecameComputed: () => void;
       /** Handed the people the saved description mentions and the one it replaces did not. */
       onMentioned: (saved: SavedMentions) => void;
     },
+    caller: CallerOptions,
   ): Promise<ReassignedOpportunity | null> {
-    return this.deps.commandBus.run({
+    const outcome = await this.deps.commandBus.run(withCallerOptions<UpdateOutcome>({
       action: 'crm.opportunity.update',
       objectType: 'crm_opportunity',
       objectId: id,
@@ -745,6 +982,10 @@ export class OpportunityService {
         if (ifMatch !== null && ifMatch !== opportunity.version) {
           throw new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'The opportunity was updated concurrently.');
         }
+        // What the hook data calls the status — an edit never moves it. A status
+        // the workflow no longer holds closes nothing: `open`, as the read port says.
+        const statusKind =
+          (await em.findOne(CrmOpportunityStatus, { code: opportunity.statusCode }))?.kind ?? 'open';
         if (patch.salesChannelId && (await em.count(SalesChannel, { id: patch.salesChannelId })) === 0) {
           throw invalid('The sales channel does not exist.');
         }
@@ -752,15 +993,23 @@ export class OpportunityService {
           patch.customFieldValues !== undefined &&
           !isDeepStrictEqual(opportunity.customFieldValues ?? {}, custom.validatedAgainst)
         ) {
-          custom.onStale({ ...(opportunity.customFieldValues ?? {}) });
-          return { result: null, skipAudit: true };
+          // Thrown, not answered: an answered no-op would still run the hooks
+          // and write outbox rows for an edit that never happened.
+          throw new StaleCustomFieldValues({ ...(opportunity.customFieldValues ?? {}) });
         }
         const before = auditSnapshot(opportunity);
+        // Without the tags, which `tagChange` compares as a set.
+        const plainBefore = opportunityValues(opportunity);
+        const storedBag = { ...(opportunity.customFieldValues ?? {}) };
+        // The port's values-only write: a copy, so a merge that mutates its
+        // argument cannot rewrite the before-state.
+        const merged = custom.merge ? await custom.merge({ ...storedBag }) : null;
         // Absent means "leave the tags as they are"; present replaces the set.
         const tagChange =
           patch.tagIds === undefined ? null : await this.#replaceTags(em, opportunity.id, patch.tagIds);
+        const valuesBefore = opportunityValues(opportunity, tagChange ? tagChange.before : null);
         if (patch.title !== undefined) opportunity.title = patch.title;
-        if (patch.description !== undefined) {
+        if (patch.description !== undefined && patch.description !== (opportunity.description ?? null)) {
           // Who this edit adds, against the text it replaces — worked out from
           // the locked row, and told after the commit.
           custom.onMentioned({
@@ -785,37 +1034,67 @@ export class OpportunityService {
         if (patch.valueMode !== undefined) opportunity.valueMode = patch.valueMode;
         if (patch.manualValue !== undefined) opportunity.manualValue = normalizeAmount(patch.manualValue);
         if (patch.expectedCloseDate !== undefined) opportunity.expectedCloseDate = patch.expectedCloseDate;
-        if (patch.customFieldValues !== undefined) opportunity.customFieldValues = custom.customFieldValues;
+        // The route's merged bag, or the port's: assigned only when it differs,
+        // so an equal bag in another key order is not written either.
+        const bag = merged ?? (patch.customFieldValues !== undefined ? custom.customFieldValues : null);
+        if (bag && !isDeepStrictEqual(storedBag, bag)) opportunity.customFieldValues = bag;
+        // Every field compared in the form it is stored in, so an edit that
+        // sets what is already there writes, bumps and records nothing (issue
+        // #2223). A body carrying slot values is always an edit: a hook may
+        // write them after this returns, and the version must move for it
+        // (`field-slots.md` §4, D-300.59). An envelope with no key carries
+        // none and hands no hook a slice, so it counts as absent.
+        if (
+          Object.keys(caller.extensions ?? {}).length === 0 &&
+          !tagChange?.changed &&
+          isDeepStrictEqual(before, auditSnapshot(opportunity)) &&
+          isDeepStrictEqual(plainBefore, opportunityValues(opportunity))
+        ) {
+          return {
+            result: { reassigned: null, hook: opportunityHookData(opportunity, statusKind, before, {}) },
+            skipAudit: true,
+          };
+        }
         opportunity.version += 1;
         // An edit that changes the assignee is an assignment too: announced
         // with the previous one, and the new assignee is told.
+        // What changed among the values goes to the Opportunity's own store (#470).
+        const values = recordValueChange(em, opportunity.id, {
+          before: valuesBefore,
+          after: opportunityValues(opportunity, tagChange ? tagChange.after : null),
+        });
         const previousAdminUserId = (before.assignedAdminUserId as string | null) ?? null;
         const assignedAdminUserId = opportunity.assignedAdminUserId ?? null;
         if (before.valueMode !== 'computed' && opportunity.valueMode === 'computed') custom.onBecameComputed();
         return {
-          result:
-            previousAdminUserId === assignedAdminUserId
-              ? null
-              : {
-                  opportunityId: opportunity.id,
-                  organizationId: opportunity.organizationId,
-                  number: opportunity.number,
-                  title: opportunity.title,
-                  assignedAdminUserId,
-                  previousAdminUserId,
-                },
-          before: tagChange ? { ...before, tags: tagChange.before } : before,
-          after: tagChange
-            ? { ...auditSnapshot(opportunity), tags: tagChange.after }
-            : auditSnapshot(opportunity),
+          result: {
+            reassigned:
+              previousAdminUserId === assignedAdminUserId
+                ? null
+                : {
+                    opportunityId: opportunity.id,
+                    organizationId: opportunity.organizationId,
+                    number: opportunity.number,
+                    title: opportunity.title,
+                    assignedAdminUserId,
+                    previousAdminUserId,
+                  },
+            hook: opportunityHookData(opportunity, statusKind, before, values),
+          },
+          before,
+          after: { ...auditSnapshot(opportunity), ...values },
         };
       },
-      event: (result) => (result ? assignedEvent(result) : undefined),
-    });
+      event: (result) => (result.reassigned ? assignedEvent(result.reassigned) : undefined),
+      // Hookable (`specs/193-admin-form-extensions/` FR-111): the after-state and what changed.
+      hookData: (result) => result.hook,
+      outboxData: (result) => opportunityOutboxData(result.hook),
+    }, caller));
+    return outcome.reassigned;
   }
 
-  async delete(id: string): Promise<void> {
-    await this.deps.commandBus.run({
+  async delete(id: string, caller: CallerOptions = {}): Promise<void> {
+    await this.deps.commandBus.run(withCallerOptions({
       action: 'crm.opportunity.delete',
       objectType: 'crm_opportunity',
       objectId: id,
@@ -827,19 +1106,20 @@ export class OpportunityService {
         em.remove(opportunity);
         return { result: undefined, before, after: null };
       },
-    });
+    }, caller));
   }
 
   /**
    * Replace an Opportunity's whole tag set (`PUT …/tags`). One Command against
-   * the Opportunity, with the tag names before and after; setting the set it
-   * already has writes nothing.
+   * the Opportunity; the tag names before and after go to the Opportunity's
+   * value store and the entry names `tags` (#470). Setting the set it already
+   * has writes nothing.
    */
-  async setTags(id: string, tagIds: readonly string[]): Promise<OpportunityDetail> {
+  async setTags(id: string, tagIds: readonly string[], caller: CallerOptions = {}): Promise<void> {
     // The parent first: an Opportunity the caller cannot see is a 404 before
     // the tags are looked at.
     await loadOpportunity(this.deps.emFactory(), id);
-    await this.deps.commandBus.run({
+    await this.deps.commandBus.run(withCallerOptions({
       action: 'crm.opportunity.tag_set',
       objectType: 'crm_opportunity',
       objectId: id,
@@ -848,10 +1128,13 @@ export class OpportunityService {
         const change = await this.#replaceTags(em, opportunity.id, tagIds);
         if (!change.changed) return { result: undefined, skipAudit: true };
         opportunity.version += 1;
-        return { result: undefined, before: { tags: change.before }, after: { tags: change.after } };
+        const values = recordValueChange(em, opportunity.id, {
+          before: { tags: change.before },
+          after: { tags: change.after },
+        });
+        return { result: undefined, before: null, after: { ...values } };
       },
-    });
-    return this.get(id);
+    }, caller));
   }
 
   /**

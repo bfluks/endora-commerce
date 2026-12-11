@@ -11,7 +11,9 @@ import {
   quoteRequestItemSchema,
   quoteRequestNegotiationOverrideSchema,
   quoteRequestOrgNegotiationSchema,
+  quoteRequestAmountSchema,
   quoteRequestSchema,
+  quoteRequestSummarySchema,
   setQuoteRequestAccountNegotiationSchema,
   setQuoteRequestOrgNegotiationSchema,
   storefrontQuoteRequestNegotiationSchema,
@@ -31,7 +33,23 @@ import {
   quoteRequestPdfSendRequestSchema,
   quoteRequestPdfSendResultSchema,
   rfqEventTypeSchema,
+  rfqDiffEntrySchema,
+  rfqComparisonAgainstLastSeenSchema,
   setQuoteRequestDocumentTemplateSchema,
+  adminCreateQuoteRequestSchema,
+  adminPatchQuoteRequestSchema,
+  QUOTE_VALIDITY_DAYS_MAX,
+  quoteRequestDeliverySchema,
+  type QuoteRequestDelivery,
+  adminQuoteRequestCreateDefaultsSchema,
+  adminShareQuoteRequestSchema,
+  type QuoteRequestRecord,
+  adminChangeQuoteRequestPartiesSchema,
+  adminQuoteRequestPartyCandidatesQuerySchema,
+  adminQuoteRequestPartyCandidatesResponseSchema,
+  adminQuoteRequestBranchSearchQuerySchema,
+  adminQuoteRequestBranchSearchResponseSchema,
+  quoteRequestPartiesSchema,
 } from './quote-requests.js';
 import { ERROR_CODES } from './errors.js';
 
@@ -149,6 +167,12 @@ describe('quote request item — admin additions', () => {
     expect(quoteRequestSchema.parse({ ...QUOTE, salesChannelId: null }).salesChannelId).toBeNull();
     expect(quoteRequestSchema.parse({ ...QUOTE, salesChannelId: ID(13) }).salesChannelId).toBe(ID(13));
   });
+
+  it('carries salesChannelName, the quote store\'s name, as an optional, nullable key (199 FR-024)', () => {
+    expect(quoteRequestSchema.parse(QUOTE)).not.toHaveProperty('salesChannelName');
+    expect(quoteRequestSchema.parse({ ...QUOTE, salesChannelName: null }).salesChannelName).toBeNull();
+    expect(quoteRequestSchema.parse({ ...QUOTE, salesChannelName: 'EU store' }).salesChannelName).toBe('EU store');
+  });
 });
 
 describe('quote request history — changes', () => {
@@ -161,7 +185,26 @@ describe('quote request history — changes', () => {
     { kind: 'line_note', line: LINE_REF, before: null, after: 'Deliver on pallets' },
     { kind: 'header_note', before: 'old', after: null },
     { kind: 'validity', before: null, after: AT },
+    // `specs/192-quote-request-draft-share/` — the days of an unshared quote.
+    { kind: 'validity_days', before: null, after: 30 },
+    // Feature 159 — the grouping kinds.
+    { kind: 'group_added', group: { id: ID(40), name: 'Ground floor' } },
+    { kind: 'group_removed', group: { id: ID(40), name: 'Ground floor' } },
+    { kind: 'group_renamed', groupId: ID(40), before: 'First floor', after: 'Floor 1' },
+    { kind: 'line_group', line: LINE_REF, before: 'Ground floor', after: null },
+    { kind: 'line_order' },
   ];
+
+  it('a line reference may name its group — `null` = ungrouped — where one product sits on several lines (N-32)', () => {
+    for (const groupName of ['Hall A', null]) {
+      const change = { kind: 'line_quantity', line: { ...LINE_REF, groupName }, before: 5, after: 3 };
+      expect(quoteRequestHistoryChangeSchema.parse(change)).toEqual(change);
+    }
+    expect(quoteRequestHistoryChangeSchema.parse({ kind: 'line_removed', line: LINE_REF })).toEqual({
+      kind: 'line_removed',
+      line: LINE_REF,
+    });
+  });
 
   it.each(changes.map((c) => [c.kind, c]))('parses a %s change', (_kind, change) => {
     expect(quoteRequestHistoryChangeSchema.parse(change)).toEqual(change);
@@ -228,7 +271,8 @@ describe('quote request history — entries and response', () => {
     for (const kind of quoteRequestHistoryEntryKindSchema.options) {
       expect(quoteRequestHistoryEntrySchema.parse({ ...ENTRY, kind }).kind).toBe(kind);
     }
-    expect(quoteRequestHistoryEntryKindSchema.options).toHaveLength(13);
+    // 192 added `shared`; `specs/199-quote-request-parties/` added `parties_changed` and `parties_filled`.
+    expect(quoteRequestHistoryEntryKindSchema.options).toHaveLength(17);
   });
 
   it('refuses an unknown entry kind', () => {
@@ -352,9 +396,13 @@ describe('in-process ports (type level)', () => {
     };
     const port: QuoteRequestReadPort = {
       findById: async () => null,
+      statusName: async (status) => status,
       listOpenForOrganizations: async () => [],
       listItems: async () => [legacy],
       findByBusinessId: async () => null,
+      amountOf: async () => ({ amount: '0.00', currency: 'PLN', agreement: 'partial' }),
+      findByIds: async () => [],
+      amountsOf: async () => new Map(),
     };
     expect(await port.listItems(ID(10))).toEqual([legacy]);
   });
@@ -387,7 +435,7 @@ describe('in-process ports (type level)', () => {
       },
       listForCustomer: async (): Promise<QuoteRequestSummary[]> => [],
     };
-    const ctx: RfqCustomerContext = { customerAccountId: ID(12), organizationId: ID(11), isOrgAdmin: false };
+    const ctx: RfqCustomerContext = { customerAccountId: ID(12), organizationId: ID(11) };
     const input: CreateQuoteRequest = { items: [line(1), line(2)] };
 
     await port.createForCustomer(ctx, input);
@@ -461,7 +509,15 @@ describe('quote PDF — the remembered template and the choices (T020)', () => {
         },
       ],
     };
-    expect(quoteRequestDocumentDataSchema.parse(JSON.parse(JSON.stringify(data)))).toEqual(data);
+    // Feature 159 added `groups` and each line's `groupId`/`position`,
+    // issue #1904 each line's `productUrl`, and spec 199 (T035) `payer`,
+    // defaulted so data built before them still parses.
+    expect(quoteRequestDocumentDataSchema.parse(JSON.parse(JSON.stringify(data)))).toEqual({
+      ...data,
+      payer: null,
+      groups: [],
+      lines: data.lines.map((l) => ({ ...l, groupId: null, position: 0, productUrl: null })),
+    });
   });
 });
 
@@ -525,6 +581,797 @@ describe('quote PDF — sending (T055, owner answer Q4)', () => {
 
   it('declares the three error codes', () => {
     for (const code of ['QUOTE_REQUEST_PDF_TOO_LARGE', 'QUOTE_REQUEST_PDF_EMAIL_UNAVAILABLE', 'QUOTE_REQUEST_PDF_SEND_FAILED']) {
+      expect((ERROR_CODES as Record<string, string>)[code]).toBe(code);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Feature 159 — line groups (`specs/159-quote-request-item-groups/`)
+// ---------------------------------------------------------------------------
+
+describe('line groups — admin request bodies (T005)', () => {
+  const G = ID(50);
+  const patchLine = (n: number, groupKey?: string | null) => ({
+    productId: ID(100 + n),
+    quantity: 1,
+    ...(groupKey === undefined ? {} : { groupKey }),
+  });
+  const paths = (result: { error?: { issues: { path: PropertyKey[] }[] } }) =>
+    (result.error?.issues ?? []).map((issue) => issue.path.join('.'));
+
+  it('PATCH accepts groups with lines naming them, and ungrouped lines', () => {
+    const parsed = adminPatchQuoteRequestSchema.parse({
+      groups: [
+        { key: 'g1', id: G, name: ' Ground floor ' },
+        { key: 'n1', name: 'Options' },
+      ],
+      items: [patchLine(1, 'g1'), patchLine(2, 'n1'), patchLine(3, null), patchLine(4)],
+    });
+    expect(parsed.groups?.[0]).toEqual({ key: 'g1', id: G, name: 'Ground floor' });
+    expect(parsed.items?.map((item) => item.groupKey)).toEqual(['g1', 'n1', null, undefined]);
+  });
+
+  it('PATCH refuses groups without items at `groups`', () => {
+    const result = adminPatchQuoteRequestSchema.safeParse({ groups: [{ key: 'g1', name: 'A' }] });
+    expect(paths(result)).toEqual(['groups']);
+  });
+
+  it('PATCH refuses an unknown groupKey, duplicate keys and ids, an empty name and 51 groups', () => {
+    expect(
+      paths(adminPatchQuoteRequestSchema.safeParse({ items: [patchLine(1, 'nope')] })),
+    ).toEqual(['items.0.groupKey']);
+    expect(
+      paths(
+        adminPatchQuoteRequestSchema.safeParse({
+          groups: [
+            { key: 'a', name: 'A' },
+            { key: 'a', name: 'B' },
+          ],
+          items: [patchLine(1)],
+        }),
+      ),
+    ).toEqual(['groups.1.key']);
+    expect(
+      paths(
+        adminPatchQuoteRequestSchema.safeParse({
+          groups: [
+            { key: 'a', id: G, name: 'A' },
+            { key: 'b', id: G, name: 'B' },
+          ],
+          items: [patchLine(1)],
+        }),
+      ),
+    ).toEqual(['groups.1.id']);
+    expect(
+      paths(
+        adminPatchQuoteRequestSchema.safeParse({
+          groups: [{ key: 'a', name: '  ' }],
+          items: [patchLine(1)],
+        }),
+      ),
+    ).toEqual(['groups.0.name']);
+    const many = Array.from({ length: 51 }, (_, i) => ({ key: `k${i}`, name: `G${i}` }));
+    expect(
+      paths(adminPatchQuoteRequestSchema.safeParse({ groups: many, items: [patchLine(1)] })),
+    ).toContain('groups');
+  });
+
+  it('PATCH stays strict at the body level', () => {
+    expect(
+      adminPatchQuoteRequestSchema.safeParse({ items: [patchLine(1)], itemGroups: [] }).success,
+    ).toBe(false);
+  });
+
+  it('POST create accepts groups without ids and refuses an id', () => {
+    const base = { organizationId: ID(11), customerAccountId: ID(12) };
+    const item = (groupKey?: string) => ({
+      productId: ID(2),
+      quantity: 1,
+      agreedUnitPrice: 1,
+      ...(groupKey ? { groupKey } : {}),
+    });
+    const ok = adminCreateQuoteRequestSchema.safeParse({
+      ...base,
+      groups: [{ key: 'g', name: 'A' }],
+      items: [item('g'), item()],
+    });
+    expect(ok.success).toBe(true);
+    expect(
+      adminCreateQuoteRequestSchema.safeParse({
+        ...base,
+        groups: [{ key: 'g', id: ID(5), name: 'A' }],
+        items: [item('g')],
+      }).success,
+    ).toBe(false);
+    expect(paths(adminCreateQuoteRequestSchema.safeParse({ ...base, items: [item('x')] }))).toEqual(
+      ['items.0.groupKey'],
+    );
+  });
+
+  it('customer schemas carry no grouping key: create strips it, PATCH refuses `groups`', () => {
+    const created = createQuoteRequestSchema.parse({
+      items: [{ ...line(1), groupKey: 'g' }],
+      groups: [{ key: 'g', name: 'A' }],
+    });
+    expect(created).not.toHaveProperty('groups');
+    expect(created.items[0]).not.toHaveProperty('groupKey');
+    expect(
+      patchQuoteRequestSchema.safeParse({ items: [line(1)], groups: [{ key: 'g', name: 'A' }] })
+        .success,
+    ).toBe(false);
+    const patched = patchQuoteRequestSchema.parse({ items: [{ ...line(1), groupKey: 'g' }] });
+    expect(patched.items?.[0]).not.toHaveProperty('groupKey');
+  });
+});
+
+describe('line groups — replies (T005)', () => {
+  it('an item written before the feature parses with groupId null and position 0', () => {
+    const parsed = quoteRequestItemSchema.parse(ITEM);
+    expect(parsed.groupId).toBeNull();
+    expect(parsed.position).toBe(0);
+  });
+
+  it('an item carries its group and position', () => {
+    const parsed = quoteRequestItemSchema.parse({ ...ITEM, groupId: ID(50), position: 3 });
+    expect(parsed).toMatchObject({ groupId: ID(50), position: 3 });
+    expect(quoteRequestItemSchema.safeParse({ ...ITEM, position: -1 }).success).toBe(false);
+  });
+
+  it('a quote reply defaults itemGroups to [] and carries groups when given', () => {
+    expect(quoteRequestSchema.parse(QUOTE).itemGroups).toEqual([]);
+    const groups = [{ id: ID(50), name: 'Ground floor', position: 0 }];
+    expect(quoteRequestSchema.parse({ ...QUOTE, itemGroups: groups }).itemGroups).toEqual(groups);
+  });
+
+  it('the customer comparison may say the grouping changed, with no other key', () => {
+    expect(rfqDiffEntrySchema.parse({ kind: 'grouping' })).toEqual({ kind: 'grouping' });
+    const parsed = rfqComparisonAgainstLastSeenSchema.parse({
+      diff: [{ kind: 'grouping', groupName: 'leak' }],
+      lastSeenRevisionNumber: 1,
+      currentRevisionNumber: 2,
+    });
+    expect(parsed.diff[0]).toEqual({ kind: 'grouping' });
+  });
+
+  it('an admin PATCH line may name the stored line it was split off (N-33)', () => {
+    const body = {
+      items: [
+        { id: ID(60), productId: ID(2), quantity: 5 },
+        { productId: ID(2), quantity: 3, splitFromId: ID(60) },
+      ],
+    };
+    expect(adminPatchQuoteRequestSchema.parse(body).items?.[1]).toMatchObject({ splitFromId: ID(60) });
+    expect(() =>
+      adminPatchQuoteRequestSchema.parse({ items: [{ productId: ID(2), quantity: 3, splitFromId: 'nope' }] }),
+    ).toThrow();
+  });
+
+  it('a line entry of the comparison may name its group where one product sits on several lines (N-32)', () => {
+    const base = { kind: 'line_quantity', productId: ID(2), productName: 'Bolt', before: 5, after: 3 } as const;
+    expect(rfqDiffEntrySchema.parse(base)).toEqual(base);
+    expect(rfqDiffEntrySchema.parse({ ...base, groupName: 'Hall A' })).toEqual({ ...base, groupName: 'Hall A' });
+    expect(rfqDiffEntrySchema.parse({ ...base, groupName: null })).toEqual({ ...base, groupName: null });
+    for (const kind of ['line_added', 'line_removed', 'line_agreed_unit_price'] as const) {
+      const option = rfqDiffEntrySchema.options.find((o) => o.shape.kind.value === kind)!;
+      expect(Object.keys(option.shape)).toContain('groupName');
+    }
+  });
+
+  it("the document data carries non-empty groups and each line's group and position", () => {
+    const shape = quoteRequestDocumentDataSchema.shape;
+    expect(shape.groups.parse([{ id: ID(50), name: 'A', position: 0 }])).toHaveLength(1);
+    const lineShape = shape.lines.element;
+    expect(lineShape.shape.groupId.parse(ID(50))).toBe(ID(50));
+    expect(lineShape.shape.position.parse(undefined)).toBe(0);
+  });
+
+  it("issue #1904 — each line carries its product page's address, null where there is none", () => {
+    const lineShape = quoteRequestDocumentDataSchema.shape.lines.element;
+    expect(lineShape.shape.productUrl.parse(undefined)).toBeNull();
+    expect(lineShape.shape.productUrl.parse('https://shop.example.com/p/bolt')).toBe('https://shop.example.com/p/bolt');
+  });
+
+  it('a read-port line record without group or position still satisfies the port (additive)', () => {
+    const record: QuoteRequestLineRecord = {
+      id: ID(1),
+      quoteRequestId: ID(2),
+      productId: ID(3),
+      productName: 'Bolt',
+      variantId: null,
+      quantity: 1,
+      packagingUnitName: null,
+      packagingUnitBaseQuantity: null,
+      lineCurrency: 'PLN',
+      agreedUnitPrice: null,
+      desiredUnitPrice: null,
+    };
+    const grouped: QuoteRequestLineRecord = {
+      ...record,
+      position: 2,
+      group: { id: ID(50), name: 'A', position: 0 },
+    };
+    expect(grouped.group?.name).toBe('A');
+    expect(record.group).toBeUndefined();
+  });
+});
+
+describe('feature 162 — the custom-field-carry-skipped history event', () => {
+  it('is an event type', () => {
+    expect(rfqEventTypeSchema.parse('custom-field-carry-skipped')).toBe('custom-field-carry-skipped');
+  });
+
+  it('projects to a custom_field_carry_skipped entry naming its source and every skipped key', () => {
+    expect(quoteRequestHistoryEntryKindSchema.parse('custom_field_carry_skipped')).toBe('custom_field_carry_skipped');
+    const entry = quoteRequestHistoryEntrySchema.parse({
+      id: ID(40),
+      eventIds: [ID(40)],
+      kind: 'custom_field_carry_skipped',
+      occurredAt: AT,
+      actor: { kind: 'system' },
+      revisionNumber: null,
+      note: null,
+      reason: null,
+      changes: null,
+      relatedQuoteRequestId: null,
+      orderId: null,
+      customFieldCarry: {
+        source: { entityType: 'opportunity', recordId: ID(41), reference: 'OPP-7' },
+        skipped: [{ key: 'order_source', reason: 'audience_mismatch' }],
+      },
+    });
+    expect(entry.customFieldCarry?.skipped).toEqual([{ key: 'order_source', reason: 'audience_mismatch' }]);
+  });
+
+  it('refuses a carry entry that skipped nothing or names another source type', () => {
+    const base = {
+      id: ID(42),
+      eventIds: [ID(42)],
+      kind: 'custom_field_carry_skipped',
+      occurredAt: AT,
+      actor: { kind: 'system' },
+      revisionNumber: null,
+      note: null,
+      reason: null,
+      changes: null,
+      relatedQuoteRequestId: null,
+      orderId: null,
+    };
+    const source = { entityType: 'opportunity', recordId: ID(43), reference: 'OPP-8' };
+    expect(
+      quoteRequestHistoryEntrySchema.safeParse({ ...base, customFieldCarry: { source, skipped: [] } }).success,
+    ).toBe(false);
+    expect(
+      quoteRequestHistoryEntrySchema.safeParse({
+        ...base,
+        customFieldCarry: {
+          source: { ...source, entityType: 'order' },
+          skipped: [{ key: 'k', reason: 'value_invalid' }],
+        },
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('163 — the operator names the channel an on-behalf quote request is raised on (T155 §1.5c)', () => {
+  const base = {
+    organizationId: ID(1),
+    customerAccountId: ID(2),
+    items: [{ productId: ID(3), quantity: 1, agreedUnitPrice: 1 }],
+  };
+
+  it('carries an optional `salesChannelId`, kept as sent', () => {
+    expect(adminCreateQuoteRequestSchema.parse({ ...base, salesChannelId: ID(4) }).salesChannelId).toBe(ID(4));
+    expect(adminCreateQuoteRequestSchema.parse(base)).not.toHaveProperty('salesChannelId');
+  });
+
+  it('refuses a channel that is not an id', () => {
+    expect(adminCreateQuoteRequestSchema.safeParse({ ...base, salesChannelId: 'b2c' }).success).toBe(false);
+  });
+});
+
+describe('issue #456 — one rule for what a quote request is worth', () => {
+  it('the amount is a two-place string, with its currency and how far it is agreed', () => {
+    for (const agreement of ['agreed', 'partial', 'none'] as const) {
+      expect(quoteRequestAmountSchema.parse({ amount: '37.50', currency: 'PLN', agreement })).toEqual({
+        amount: '37.50',
+        currency: 'PLN',
+        agreement,
+      });
+    }
+  });
+
+  it('a quote without any price has no amount — not 0.00 (PO ruling of 2026-11-08)', () => {
+    expect(quoteRequestAmountSchema.parse({ amount: null, currency: null, agreement: 'none' }).amount).toBeNull();
+  });
+
+  it('refuses an amount that is not two places, an unknown agreement and the old boolean', () => {
+    for (const amount of ['37.5', '37', '37.505', '-1.00', 37.5]) {
+      expect(() => quoteRequestAmountSchema.parse({ amount, currency: 'PLN', agreement: 'agreed' })).toThrow();
+    }
+    expect(() => quoteRequestAmountSchema.parse({ amount: '1.00', currency: 'PLN', agreement: 'some' })).toThrow();
+    expect(() => quoteRequestAmountSchema.parse({ amount: '1.00', currency: 'PLN', partiallyAgreed: true })).toThrow();
+  });
+
+  it('the admin list row carries the amount and the agreement; the customer row may omit them', () => {
+    const row = {
+      id: ID(10),
+      businessId: 'QR-1',
+      organizationId: ID(1),
+      customerAccountId: ID(2),
+      status: 'Pending',
+      awaitingCustomerRevisionAcceptance: false,
+      lineCount: 2,
+      totalAtCustomerPrice: null,
+      totalAtAgreedPrice: null,
+      currency: 'PLN',
+      submittedAt: null,
+      expiresAt: null,
+      createdAt: '2026-11-08T10:00:00.000Z',
+      updatedAt: '2026-11-08T10:00:00.000Z',
+      version: 1,
+    };
+    expect(quoteRequestSummarySchema.parse({ ...row, amount: '12.34', agreement: 'partial' })).toMatchObject({
+      amount: '12.34',
+      agreement: 'partial',
+    });
+    expect(quoteRequestSummarySchema.parse({ ...row, amount: null, agreement: 'none' }).amount).toBeNull();
+    expect(quoteRequestSummarySchema.parse(row).amount).toBeUndefined();
+    expect(() => quoteRequestSummarySchema.parse({ ...row, amount: '12.3', agreement: 'partial' })).toThrow();
+  });
+});
+
+describe('179 — notification deliveries under an admin history entry (contracts/delivery-and-ports.md §4)', () => {
+  const ENTRY = {
+    id: ID(60),
+    eventIds: [ID(60)],
+    kind: 'submitted',
+    occurredAt: AT,
+    actor: { kind: 'system' },
+    revisionNumber: null,
+    note: null,
+    reason: null,
+    changes: null,
+    relatedQuoteRequestId: null,
+    orderId: null,
+  };
+  const DELIVERY: QuoteRequestDelivery = {
+    id: ID(61),
+    channel: 'admin_email',
+    recipient: { kind: 'admin', id: ID(62), displayName: 'Anna Nowak' },
+    status: 'sent',
+    attempts: 1,
+    lastError: null,
+    closedAt: AT,
+  };
+
+  it('parses a delivery of every channel and every status', () => {
+    const channels = ['admin_in_app', 'admin_email', 'customer_email', 'customer_in_app', 'customer_push'] as const;
+    const statuses = [
+      'pending',
+      'sent',
+      'skipped_stale',
+      'skipped_module_off',
+      'skipped_deactivated',
+      'skipped_no_transport',
+      'skipped_logged',
+      'skipped_no_recipient',
+      'skipped_preference',
+      'skipped_no_subscription',
+      'failed',
+    ] as const;
+    for (const channel of channels) {
+      const kind = channel.startsWith('admin') ? 'admin' : 'customer';
+      expect(
+        quoteRequestDeliverySchema.parse({ ...DELIVERY, channel, recipient: { ...DELIVERY.recipient, kind } }).channel,
+      ).toBe(channel);
+    }
+    for (const status of statuses) {
+      expect(quoteRequestDeliverySchema.parse({ ...DELIVERY, status }).status).toBe(status);
+    }
+    expect(quoteRequestDeliverySchema.shape.channel.options).toEqual(channels);
+    expect(quoteRequestDeliverySchema.shape.status.options).toEqual(statuses);
+  });
+
+  it('carries a pending delivery (not closed) and a failed one with its last error', () => {
+    const pending = { ...DELIVERY, status: 'pending', attempts: 0, closedAt: null };
+    expect(quoteRequestDeliverySchema.parse(pending)).toEqual(pending);
+    const failed = { ...DELIVERY, status: 'failed', attempts: 5, lastError: 'SMTP 421' };
+    expect(quoteRequestDeliverySchema.parse(failed).lastError).toBe('SMTP 421');
+  });
+
+  it("accepts '' as the display name of a person who is gone", () => {
+    expect(
+      quoteRequestDeliverySchema.parse({ ...DELIVERY, recipient: { ...DELIVERY.recipient, displayName: '' } }).recipient
+        .displayName,
+    ).toBe('');
+  });
+
+  it('is strict and refuses an unknown channel, status, recipient kind or a negative attempt count', () => {
+    expect(quoteRequestDeliverySchema.safeParse({ ...DELIVERY, address: 'a@example.com' }).success).toBe(false);
+    expect(quoteRequestDeliverySchema.safeParse({ ...DELIVERY, channel: 'sms' }).success).toBe(false);
+    expect(quoteRequestDeliverySchema.safeParse({ ...DELIVERY, status: 'queued' }).success).toBe(false);
+    expect(
+      quoteRequestDeliverySchema.safeParse({ ...DELIVERY, recipient: { ...DELIVERY.recipient, kind: 'guest' } })
+        .success,
+    ).toBe(false);
+    expect(
+      quoteRequestDeliverySchema.safeParse({
+        ...DELIVERY,
+        recipient: { ...DELIVERY.recipient, email: 'a@example.com' },
+      }).success,
+    ).toBe(false);
+    expect(quoteRequestDeliverySchema.safeParse({ ...DELIVERY, attempts: -1 }).success).toBe(false);
+    expect(quoteRequestDeliverySchema.safeParse({ ...DELIVERY, attempts: 1.5 }).success).toBe(false);
+    expect(quoteRequestDeliverySchema.safeParse({ ...DELIVERY, closedAt: 'never' }).success).toBe(false);
+  });
+
+  it('is optional on a history entry: an entry without deliveries parses unchanged', () => {
+    const parsed = quoteRequestHistoryEntrySchema.parse(ENTRY);
+    expect(parsed).not.toHaveProperty('deliveries');
+  });
+
+  it('keeps the deliveries of an entry that carries them, and refuses an invalid one', () => {
+    const parsed = quoteRequestHistoryEntrySchema.parse({ ...ENTRY, deliveries: [DELIVERY] });
+    expect(parsed.deliveries).toEqual([DELIVERY]);
+    expect(quoteRequestHistoryEntrySchema.parse({ ...ENTRY, deliveries: [] }).deliveries).toEqual([]);
+    expect(
+      quoteRequestHistoryEntrySchema.safeParse({ ...ENTRY, deliveries: [{ ...DELIVERY, status: 'queued' }] }).success,
+    ).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// `specs/192-quote-request-draft-share/` — operator quotes stay unshared until shared
+// ---------------------------------------------------------------------------
+
+describe('192 — sharing an operator quote with its customer (contracts/admin-api.md §2–§8)', () => {
+  const createBase = {
+    organizationId: ID(1),
+    customerAccountId: ID(2),
+    items: [{ productId: ID(3), quantity: 1, agreedUnitPrice: 1 }],
+  };
+
+  it('a reply written before the feature parses without the four sharing keys', () => {
+    const parsed = quoteRequestSchema.parse(QUOTE);
+    for (const key of ['sharedWithCustomer', 'sharedAt', 'sharedByAdminUserId', 'shareValidityDays']) {
+      expect(parsed).not.toHaveProperty(key);
+    }
+    expect(quoteRequestSummarySchema.shape.sharedWithCustomer.safeParse(undefined).success).toBe(true);
+  });
+
+  it('an admin reply carries the four sharing keys', () => {
+    const parsed = quoteRequestSchema.parse({
+      ...QUOTE,
+      sharedWithCustomer: true,
+      sharedAt: AT,
+      sharedByAdminUserId: ID(5),
+      shareValidityDays: 30,
+    });
+    expect(parsed).toMatchObject({ sharedWithCustomer: true, sharedAt: AT, sharedByAdminUserId: ID(5), shareValidityDays: 30 });
+    expect(quoteRequestSchema.parse({ ...QUOTE, sharedWithCustomer: false, sharedAt: null, sharedByAdminUserId: null, shareValidityDays: null }).sharedWithCustomer).toBe(false);
+    expect(quoteRequestSchema.safeParse({ ...QUOTE, shareValidityDays: -1 }).success).toBe(false);
+  });
+
+  it('validity days are bounded at QUOTE_VALIDITY_DAYS_MAX (3650) on the create and the edit', () => {
+    expect(QUOTE_VALIDITY_DAYS_MAX).toBe(3650);
+    for (const days of [0, 3650, null]) {
+      expect(adminCreateQuoteRequestSchema.safeParse({ ...createBase, expiresInDays: days }).success, String(days)).toBe(true);
+      expect(adminPatchQuoteRequestSchema.safeParse({ expiresInDays: days }).success, String(days)).toBe(true);
+    }
+    for (const days of [3651, -1, 1.5, 1e9]) {
+      expect(adminCreateQuoteRequestSchema.safeParse({ ...createBase, expiresInDays: days }).success, String(days)).toBe(false);
+      expect(adminPatchQuoteRequestSchema.safeParse({ expiresInDays: days }).success, String(days)).toBe(false);
+    }
+  });
+
+  it('a `shared` event and a `shared` history entry', () => {
+    expect(rfqEventTypeSchema.parse('shared')).toBe('shared');
+    expect(quoteRequestHistoryEntryKindSchema.parse('shared')).toBe('shared');
+  });
+
+  it('`expiresInDays: null` parses on the admin create and patch bodies', () => {
+    expect(adminCreateQuoteRequestSchema.parse({ ...createBase, expiresInDays: null }).expiresInDays).toBeNull();
+    expect(adminPatchQuoteRequestSchema.parse({ expiresInDays: null }).expiresInDays).toBeNull();
+    expect(adminCreateQuoteRequestSchema.safeParse({ ...createBase, expiresInDays: -1 }).success).toBe(false);
+  });
+
+  it('an admin create line may omit its agreed price, or send null (FR-013)', () => {
+    const withoutPrice = adminCreateQuoteRequestSchema.parse({
+      ...createBase,
+      items: [{ productId: ID(3), quantity: 1 }, { productId: ID(4), quantity: 2, agreedUnitPrice: null }],
+    });
+    expect(withoutPrice.items[0]).not.toHaveProperty('agreedUnitPrice');
+    expect(withoutPrice.items[1]!.agreedUnitPrice).toBeNull();
+  });
+
+  it('the customer create body is unchanged: no agreed price, no validity', () => {
+    const parsed = createQuoteRequestSchema.parse({
+      items: [{ productId: ID(3), quantity: 1, agreedUnitPrice: 5 }],
+      expiresInDays: 3,
+    });
+    expect(parsed.items[0]).not.toHaveProperty('agreedUnitPrice');
+    expect(parsed).not.toHaveProperty('expiresInDays');
+  });
+
+  it('create defaults answer a positive number of days or null', () => {
+    expect(adminQuoteRequestCreateDefaultsSchema.parse({ validityDays: 30 })).toEqual({ validityDays: 30 });
+    expect(adminQuoteRequestCreateDefaultsSchema.parse({ validityDays: null })).toEqual({ validityDays: null });
+    expect(adminQuoteRequestCreateDefaultsSchema.safeParse({ validityDays: 0 }).success).toBe(false);
+  });
+
+  it('the read-port record says whether the customer may see the quote (required)', () => {
+    const record = { sharedWithCustomer: false } satisfies Pick<QuoteRequestRecord, 'sharedWithCustomer'>;
+    expect(record.sharedWithCustomer).toBe(false);
+  });
+
+  it('the share body is empty: `{}` parses, any key is refused', () => {
+    expect(adminShareQuoteRequestSchema.parse({})).toEqual({});
+    expect(adminShareQuoteRequestSchema.safeParse({ notify: false }).success).toBe(false);
+  });
+
+  it('declares the three minted error codes', () => {
+    for (const code of ['RFQ_ALREADY_SHARED', 'RFQ_SHARE_CUSTOMER_UNAVAILABLE', 'RFQ_NOT_SHARED']) {
+      expect((ERROR_CODES as Record<string, string>)[code]).toBe(code);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// `specs/199-quote-request-parties/` — payer, branch, contact and the document currency
+// ---------------------------------------------------------------------------
+
+describe('199 — quote request parties (contracts/admin-api.md §1–§6, §10)', () => {
+  const createBase = {
+    organizationId: ID(1),
+    customerAccountId: ID(2),
+    items: [{ productId: ID(3), quantity: 1, agreedUnitPrice: 1 }],
+  };
+  const ADDRESS = { recipientName: 'Head office', street: 'Main 1', city: 'Lodz', postalCode: '90-001', country: 'PL' };
+  const PARTIES = {
+    branch: { organizationId: ID(11), name: 'Branch North', taxId: '1234567890', address: ADDRESS, deleted: false },
+    payer: { organizationId: ID(20), name: 'Head office', taxId: '1234567890', address: ADDRESS, kind: 'root', deleted: false },
+    contact: {
+      customerAccountId: ID(12),
+      name: 'Anna Nowak',
+      email: 'anna@example.com',
+      organizationId: ID(20),
+      role: 'head_office',
+      status: 'active',
+    },
+    payerFixedAt: null,
+    payerChangeable: 'open',
+  };
+
+  it('the admin create takes an optional payer', () => {
+    expect(adminCreateQuoteRequestSchema.parse(createBase)).not.toHaveProperty('payerOrganizationId');
+    expect(adminCreateQuoteRequestSchema.parse({ ...createBase, payerOrganizationId: ID(9) }).payerOrganizationId).toBe(ID(9));
+    expect(adminCreateQuoteRequestSchema.safeParse({ ...createBase, payerOrganizationId: 'acme' }).success).toBe(false);
+    expect(adminCreateQuoteRequestSchema.safeParse({ ...createBase, payerOrganizationId: null }).success).toBe(false);
+  });
+
+  it('change parties is strict and needs at least one key', () => {
+    expect(adminChangeQuoteRequestPartiesSchema.parse({ customerAccountId: ID(1) })).toEqual({ customerAccountId: ID(1) });
+    expect(
+      adminChangeQuoteRequestPartiesSchema.parse({ organizationId: ID(2), payerOrganizationId: ID(3), customerAccountId: ID(4) }),
+    ).toEqual({ organizationId: ID(2), payerOrganizationId: ID(3), customerAccountId: ID(4) });
+    expect(adminChangeQuoteRequestPartiesSchema.safeParse({}).success).toBe(false);
+    expect(adminChangeQuoteRequestPartiesSchema.safeParse({ customerAccountId: ID(1), headerNote: 'x' }).success).toBe(false);
+    expect(adminChangeQuoteRequestPartiesSchema.safeParse({ payerOrganizationId: null }).success).toBe(false);
+    expect(adminChangeQuoteRequestPartiesSchema.safeParse({ organizationId: 'acme' }).success).toBe(false);
+  });
+
+  it('the party-candidates query names the branch, and optionally the channel and the quote', () => {
+    expect(adminQuoteRequestPartyCandidatesQuerySchema.parse({ organizationId: ID(1) })).toEqual({ organizationId: ID(1) });
+    expect(
+      adminQuoteRequestPartyCandidatesQuerySchema.parse({ organizationId: ID(1), salesChannelId: ID(2), quoteRequestId: ID(3) }),
+    ).toEqual({ organizationId: ID(1), salesChannelId: ID(2), quoteRequestId: ID(3) });
+    expect(adminQuoteRequestPartyCandidatesQuerySchema.safeParse({}).success).toBe(false);
+    expect(adminQuoteRequestPartyCandidatesQuerySchema.safeParse({ organizationId: 'x' }).success).toBe(false);
+  });
+
+  it('the party-candidates response: branch, root, candidates, preset and contacts with eligibility', () => {
+    const response = {
+      branch: { organizationId: ID(11), name: 'Branch North', taxId: '1234567890', isRoot: false },
+      root: { organizationId: ID(20), name: 'Head office', taxId: '1234567890' },
+      candidates: [
+        { organizationId: ID(30), name: 'Payer Ltd', taxId: '5555555555', kind: 'linked', address: ADDRESS },
+        { organizationId: ID(20), name: 'Head office', taxId: '1234567890', kind: 'root', address: null },
+        { organizationId: ID(11), name: 'Branch North', taxId: null, kind: 'self', address: null },
+      ],
+      preset: ID(30),
+      storedPayerIsCandidate: true,
+      contacts: [
+        { customerAccountId: ID(12), name: 'Anna Nowak', email: 'a@example.com', organizationId: ID(11), role: 'branch', eligibility: 'eligible' },
+        { customerAccountId: ID(13), name: null, email: 'b@example.com', organizationId: ID(20), role: 'head_office', eligibility: 'no_rollup' },
+        { customerAccountId: ID(14), name: 'C', email: 'c@example.com', organizationId: ID(11), role: 'branch', eligibility: 'inactive' },
+        { customerAccountId: ID(15), name: 'D', email: 'd@example.com', organizationId: ID(11), role: 'branch', eligibility: 'blocked' },
+      ],
+    };
+    const parsed = adminQuoteRequestPartyCandidatesResponseSchema.safeParse(response);
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    // A root branch has no root; `storedPayerIsCandidate` is only for the change dialog.
+    const { storedPayerIsCandidate: _omitted, ...withoutStored } = response;
+    expect(adminQuoteRequestPartyCandidatesResponseSchema.safeParse({ ...withoutStored, root: null, preset: null }).success).toBe(true);
+    expect(
+      adminQuoteRequestPartyCandidatesResponseSchema.safeParse({
+        ...response,
+        candidates: [{ ...response.candidates[0], kind: 'region' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      adminQuoteRequestPartyCandidatesResponseSchema.safeParse({
+        ...response,
+        contacts: [{ ...response.contacts[0], eligibility: 'not_member' }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('the branch search reads q (2–200 characters) and a bounded limit, default 20', () => {
+    expect(adminQuoteRequestBranchSearchQuerySchema.parse({ q: ' acme ' })).toEqual({ q: 'acme', limit: 20 });
+    expect(adminQuoteRequestBranchSearchQuerySchema.parse({ q: 'ac', limit: '50' })).toEqual({ q: 'ac', limit: 50 });
+    expect(adminQuoteRequestBranchSearchQuerySchema.safeParse({ q: 'a' }).success).toBe(false);
+    expect(adminQuoteRequestBranchSearchQuerySchema.safeParse({ q: 'a'.repeat(201) }).success).toBe(false);
+    expect(adminQuoteRequestBranchSearchQuerySchema.safeParse({ q: 'acme', limit: '51' }).success).toBe(false);
+    expect(adminQuoteRequestBranchSearchQuerySchema.safeParse({ q: 'acme', limit: '0' }).success).toBe(false);
+    expect(adminQuoteRequestBranchSearchQuerySchema.safeParse({}).success).toBe(false);
+  });
+
+  it('the branch search answers each reachable Organization with its root', () => {
+    const parsed = adminQuoteRequestBranchSearchResponseSchema.safeParse({
+      items: [
+        {
+          organizationId: ID(11),
+          name: 'Branch North',
+          taxId: '1234567890',
+          depth: 1,
+          isRoot: false,
+          root: { organizationId: ID(20), name: 'Head office', taxId: '1234567890' },
+        },
+        {
+          organizationId: ID(20),
+          name: 'Head office',
+          taxId: null,
+          depth: 0,
+          isRoot: true,
+          root: { organizationId: ID(20), name: 'Head office', taxId: null },
+        },
+      ],
+    });
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+  });
+
+  it('a reply written before the feature parses without parties and currency', () => {
+    const parsed = quoteRequestSchema.parse(QUOTE);
+    expect(parsed).not.toHaveProperty('parties');
+    expect(parsed).not.toHaveProperty('currency');
+    const summary = quoteRequestSummarySchema.parse({
+      id: ID(10),
+      businessId: 'Q-1',
+      organizationId: ID(11),
+      customerAccountId: ID(12),
+      status: 'Pending',
+      awaitingCustomerRevisionAcceptance: false,
+      lineCount: 0,
+      totalAtCustomerPrice: null,
+      totalAtAgreedPrice: null,
+      currency: 'PLN',
+      submittedAt: null,
+      expiresAt: null,
+      createdAt: AT,
+      updatedAt: AT,
+      version: 1,
+    });
+    for (const key of ['payerOrganizationId', 'payerName', 'contactDisplayName']) {
+      expect(summary).not.toHaveProperty(key);
+    }
+  });
+
+  it('an admin reply carries parties and currency; a deleted Organization stays named', () => {
+    const parsed = quoteRequestSchema.safeParse({ ...QUOTE, currency: 'EUR', parties: PARTIES });
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    expect(parsed.data?.currency).toBe('EUR');
+    expect(
+      quoteRequestSchema.safeParse({
+        ...QUOTE,
+        parties: { ...PARTIES, payer: { ...PARTIES.payer, deleted: true }, payerFixedAt: AT, payerChangeable: 'none' },
+      }).success,
+    ).toBe(true);
+    expect(quoteRequestSchema.safeParse({ ...QUOTE, currency: 'eur' }).success).toBe(false);
+  });
+
+  it('parties: an empty payer, a payer the customer may not see yet, and every contact status', () => {
+    expect(quoteRequestPartiesSchema.parse({ ...PARTIES, payer: null, payerChangeable: 'fill' }).payer).toBeNull();
+    // A customer reply leaves the payer out until it is fixed (I-5), and never carries `payerChangeable`.
+    const { payer: _payer, payerChangeable: _changeable, ...customerParties } = PARTIES;
+    expect(quoteRequestPartiesSchema.safeParse(customerParties).success).toBe(true);
+    for (const status of ['active', 'inactive', 'blocked', 'left']) {
+      expect(quoteRequestPartiesSchema.safeParse({ ...PARTIES, contact: { ...PARTIES.contact, status } }).success, status).toBe(true);
+    }
+    expect(quoteRequestPartiesSchema.safeParse({ ...PARTIES, contact: { ...PARTIES.contact, status: 'gone' } }).success).toBe(false);
+    expect(quoteRequestPartiesSchema.safeParse({ ...PARTIES, contact: { ...PARTIES.contact, role: 'region' } }).success).toBe(false);
+    expect(quoteRequestPartiesSchema.safeParse({ ...PARTIES, payerChangeable: 'always' }).success).toBe(false);
+  });
+
+  it('parties: a stored payer that is no longer a candidate is of kind stored (T034)', () => {
+    for (const kind of ['linked', 'root', 'self', 'stored']) {
+      expect(quoteRequestPartiesSchema.safeParse({ ...PARTIES, payer: { ...PARTIES.payer, kind } }).success, kind).toBe(true);
+    }
+    expect(quoteRequestPartiesSchema.safeParse({ ...PARTIES, payer: { ...PARTIES.payer, kind: 'other' } }).success).toBe(false);
+  });
+
+  it('the History names the parties a change replaced and set (T036)', () => {
+    const entry = {
+      id: ID(30),
+      eventIds: [ID(30)],
+      kind: 'parties_changed',
+      occurredAt: '2026-12-02T10:00:00.000Z',
+      actor: { kind: 'system' },
+      revisionNumber: 1,
+      note: null,
+      reason: null,
+      changes: null,
+      relatedQuoteRequestId: null,
+      orderId: null,
+      parties: [
+        { party: 'contact', before: { id: ID(12), name: 'Anna Nowak' }, after: { id: ID(13), name: null } },
+        { party: 'payer', before: null, after: { id: ID(20), name: 'Head office' } },
+      ],
+    };
+    expect(quoteRequestHistoryEntrySchema.parse(entry).parties).toHaveLength(2);
+    const { parties: _parties, ...withoutParties } = entry;
+    expect(quoteRequestHistoryEntrySchema.parse(withoutParties)).not.toHaveProperty('parties');
+    expect(quoteRequestHistoryEntrySchema.safeParse({ ...entry, parties: [{ party: 'region', before: null, after: null }] }).success).toBe(false);
+  });
+
+  it('the admin list row names the payer and the contact', () => {
+    const row = quoteRequestSummarySchema.parse({
+      id: ID(10),
+      businessId: 'Q-1',
+      organizationId: ID(11),
+      customerAccountId: ID(12),
+      status: 'Pending',
+      awaitingCustomerRevisionAcceptance: false,
+      lineCount: 0,
+      totalAtCustomerPrice: null,
+      totalAtAgreedPrice: null,
+      currency: 'EUR',
+      submittedAt: null,
+      expiresAt: null,
+      createdAt: AT,
+      updatedAt: AT,
+      version: 1,
+      payerOrganizationId: null,
+      payerName: null,
+      contactDisplayName: 'Anna Nowak',
+    });
+    expect(row).toMatchObject({ payerOrganizationId: null, payerName: null, contactDisplayName: 'Anna Nowak' });
+  });
+
+  it('two events and two history entries: parties changed and parties filled', () => {
+    expect(rfqEventTypeSchema.parse('parties-changed')).toBe('parties-changed');
+    expect(rfqEventTypeSchema.parse('parties-filled')).toBe('parties-filled');
+    expect(quoteRequestHistoryEntryKindSchema.parse('parties_changed')).toBe('parties_changed');
+    expect(quoteRequestHistoryEntryKindSchema.parse('parties_filled')).toBe('parties_filled');
+  });
+
+  it('the read-port record carries the payer, when it was fixed, and the currency (required)', () => {
+    const record = {
+      payerOrganizationId: null,
+      payerFixedAt: null,
+      currency: 'PLN',
+    } satisfies Pick<QuoteRequestRecord, 'payerOrganizationId' | 'payerFixedAt' | 'currency'>;
+    expect(record.currency).toBe('PLN');
+  });
+
+  it('declares the five minted error codes', () => {
+    for (const code of [
+      'RFQ_PAYER_REQUIRED',
+      'RFQ_PAYER_NOT_CANDIDATE',
+      'RFQ_PARTY_CHANGE_NOT_ALLOWED',
+      'RFQ_CHANNEL_MISMATCH',
+      'ORDER_CURRENCY_MISMATCH',
+    ]) {
       expect((ERROR_CODES as Record<string, string>)[code]).toBe(code);
     }
   });

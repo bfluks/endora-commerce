@@ -5,6 +5,7 @@ import { CredentialConfiguration } from '../entities/credential-configuration.en
 import type { ConfigurationTypeRegistry } from '../services/configuration-type-registry.js';
 import { ConfigurationTypeUnknown } from '../services/configuration-type-registry.js';
 import {
+  assertEndpointDestinations,
   buildPersistableValues,
   providerVariantFor,
   redactSecretsForAudit,
@@ -69,6 +70,7 @@ export function makeCreateConfigurationCommand(input: {
           errors.map((e) => ({ path: e.field, issue: e.message })),
         );
       }
+      await assertEndpointDestinations({ fields: variant.fields, values, existing: {} });
 
       const entity = em.create(CredentialConfiguration, {
         code: data.code,
@@ -77,7 +79,7 @@ export function makeCreateConfigurationCommand(input: {
         providerCode: data.providerCode,
         values,
       });
-      await em.persistAndFlush(entity);
+      await em.persist(entity).flush();
 
       return {
         result: entity,

@@ -1,20 +1,34 @@
+import { LockMode } from '@mikro-orm/core';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   ERROR_CODES,
+  OPPORTUNITY_READ_PORT_NOTES_MAX,
   type AdminUserReadPort,
   type CreateOpportunityCommentRequest,
+  type CustomFieldValuePort,
   type OpportunityComment,
   type OpportunityCommentKind,
+  type OpportunityNotePage,
+  type OpportunityNoteQuery,
 } from '@endora-commerce/contracts';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
+import { orgConstraintFor, orgScopeSql, reachesNoOrganization } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
+import { isDeepStrictEqual } from 'util';
+import { NOTE_CURSOR_INSTANT_SQL, encodeNoteCursor, noteListBounds } from '../domain/note-page.js';
 import type { CrmOpportunity } from '../entities/crm-opportunity.entity.js';
 import { CrmOpportunityComment } from '../entities/crm-opportunity-comment.entity.js';
 import { CrmOpportunityReference } from '../entities/crm-opportunity-reference.entity.js';
 import type { AdminReach } from './admin-reach.js';
 import { crmNotificationText, tellAfterCommit, type CrmNotifier } from './crm-notifier.js';
 import { newlyMentioned, type MentionService, type SavedMentions } from './mention-service.js';
+import { withCallerOptions, type CallerOptions } from '../commands/caller-options.js';
+import {
+  changedCustomFieldKeys,
+  mergeOpportunityCustomFields,
+  refuseMessageCustomFields,
+} from './opportunity-custom-fields.js';
 import { isUuid, loadOpportunity } from './opportunity-access.js';
 import { actingAdminUserId } from './opportunity-assignment-service.js';
 import { storedReferencesOf, type ReferenceService, type ReferenceSource } from './reference-service.js';
@@ -31,6 +45,29 @@ export interface OpportunityCommentServiceDeps {
   canReach: AdminReach;
   /** Who a text mentions, and telling them (User Story 18). */
   mentions: MentionService;
+  /**
+   * `custom_fields`' validator for a note's values (`opportunity_note`, issue
+   * #2005) — lazy, resolved per call. It validates and merges; the note's own
+   * Command writes.
+   */
+  customFields: CustomFieldValuePort;
+}
+
+/** How many times an edit re-validates a note's values that changed under it. */
+const MAX_NOTE_CUSTOM_FIELD_REVALIDATIONS = 3;
+
+/** One row of the notes listing's statement. */
+interface NoteRow {
+  id: string;
+  opportunity_id: string;
+  organization_id: string;
+  author_admin_user_id: string;
+  body: string;
+  created_at: Date | string;
+  edited_at: Date | string | null;
+  custom_field_values: Record<string, unknown> | null;
+  /** `created_at` at full precision, as a cursor carries it. */
+  cursor_at: string;
 }
 
 function commentNotFound(): HttpError {
@@ -56,7 +93,9 @@ function commentNotFound(): HttpError {
  * a message that entry stands instead of the participant's, not beside it.
  *
  * **Both are internal.** There is no customer-visible flag, and nothing outside
- * this module's admin routes reads this table.
+ * this module's admin routes reads this table — except the notes listing of
+ * `opportunityReadPort` ({@link listNotes}, issue #1905), which another module
+ * reaches only under its caller's tenant scope and which never lists a message.
  *
  * A comment is a child of an Opportunity and carries no tenant column, so
  * every method loads the Opportunity through the scoped EntityManager first
@@ -83,6 +122,97 @@ export class OpportunityCommentService {
   }
 
   /**
+   * The notes of many Opportunities, one keyset page at a time, oldest first —
+   * `opportunityReadPort.listNotes` (issue #1905). No message, no deleted note.
+   *
+   * One statement over `crm_opportunity_comments c` joined to its Opportunity,
+   * which is the row that carries the tenant column: SQL the entity filter
+   * never sees, so the reach is written here from the constraint the ambient
+   * context implies (`orgConstraintFor`, which throws without a context), with
+   * the platform's predicate for it (`orgScopeSql`) — the rule
+   * `analytics-service.ts` and `tag-service.ts` read Opportunities by. A
+   * reader who reaches no Organization runs no statement. Checks no
+   * permission: the port's caller is the gate.
+   */
+  async listNotes(query: OpportunityNoteQuery): Promise<OpportunityNotePage> {
+    const bounds = noteListBounds(query, OPPORTUNITY_READ_PORT_NOTES_MAX);
+    if (bounds === null) {
+      throw new HttpError(
+        422,
+        ERROR_CODES.VALIDATION_FAILED,
+        'The notes query carries an invalid instant or a cursor this port did not issue.',
+      );
+    }
+    const empty: OpportunityNotePage = { items: [], nextCursor: null };
+    const constraint = orgConstraintFor();
+    if (bounds.limit === 0 || reachesNoOrganization(constraint)) return empty;
+    // A malformed id names nothing, as everywhere on this port.
+    if (query.organizationId !== undefined && !isUuid(query.organizationId)) return empty;
+    if (query.authorAdminUserId !== undefined && !isUuid(query.authorAdminUserId)) return empty;
+
+    const where = [`c."kind" = 'note'`, `c."deleted_at" is null`];
+    const params: unknown[] = [];
+    const reach = orgScopeSql('o."organization_id"', constraint);
+    where.push(reach.sql);
+    params.push(...reach.params);
+    if (query.organizationId !== undefined) {
+      where.push(`o."organization_id" = ?`);
+      params.push(query.organizationId);
+    }
+    if (query.authorAdminUserId !== undefined) {
+      where.push(`c."author_admin_user_id" = ?`);
+      params.push(query.authorAdminUserId);
+    }
+    if (bounds.createdFrom !== null) {
+      where.push(`c."created_at" >= ?`);
+      params.push(bounds.createdFrom);
+    }
+    if (bounds.createdBefore !== null) {
+      where.push(`c."created_at" < ?`);
+      params.push(bounds.createdBefore);
+    }
+    if (bounds.after !== null) {
+      where.push(`(c."created_at", c."id") > (?::timestamptz, ?::uuid)`);
+      params.push(bounds.after.createdAt, bounds.after.id);
+    }
+    // One row past the page says whether there is a next one.
+    params.push(bounds.limit + 1);
+    const rows = await this.deps
+      .emFactory()
+      .getConnection()
+      .execute<NoteRow[]>(
+        `select c."id", c."opportunity_id", o."organization_id", c."author_admin_user_id", c."body",
+                c."created_at", c."edited_at", c."custom_field_values", ${NOTE_CURSOR_INSTANT_SQL} as "cursor_at"
+           from "crm_opportunity_comments" c
+           join "crm_opportunities" o on o."id" = c."opportunity_id"
+          where ${where.join(' and ')}
+          order by c."created_at", c."id"
+          limit ?`,
+        params,
+        'all',
+      );
+    const page = rows.slice(0, bounds.limit);
+    const last = page.at(-1);
+    const names = await this.#authorNames(page.map((row) => row.author_admin_user_id));
+    return {
+      items: page.map((row) => ({
+        id: row.id,
+        opportunityId: row.opportunity_id,
+        organizationId: row.organization_id,
+        author: { id: row.author_admin_user_id, name: names.get(row.author_admin_user_id) ?? '' },
+        body: row.body,
+        createdAt: new Date(row.created_at),
+        editedAt: row.edited_at === null ? null : new Date(row.edited_at),
+        customFieldValues: { ...(row.custom_field_values ?? {}) },
+      })),
+      nextCursor:
+        rows.length > bounds.limit && last !== undefined
+          ? encodeNoteCursor({ createdAt: last.cursor_at, id: last.id })
+          : null,
+    };
+  }
+
+  /**
    * The notes `list` would answer, counted: no message and no deleted note.
    * For the detail read, which has loaded the Opportunity through the scoped
    * EntityManager already.
@@ -93,10 +223,19 @@ export class OpportunityCommentService {
 
   /**
    * The messages of an Opportunity the administrator asking has not read:
-   * written by somebody else, after the point they have read up to — their
-   * marker, or, having none, the instant unread messages started being counted
-   * on this installation (`CrmMessageReadBaseline`). A message one wrote
-   * oneself is never unread. `0` for a caller that is no administrator.
+   * the ones `list` answers (no row marked deleted), written by somebody else,
+   * after the point they have read up to — the later of their marker and the
+   * instant unread messages started being counted on this installation
+   * (`CrmMessageReadBaseline`). A marker older than that instant therefore
+   * un-reads nothing, and reading only ever lowers the number (#222);
+   * `greatest` skips a null, so having no marker counts from the baseline. A
+   * message one wrote oneself is never unread. `0` for a caller that is no
+   * administrator.
+   *
+   * Accepted limitation (#222): `created_at` is stamped before commit, so a
+   * message that commits after a later-stamped one was already read through
+   * is never counted unread for that reader. Closing it would need a
+   * commit-ordered sequence or per-message read rows.
    *
    * For the detail read, which has loaded the Opportunity through the scoped
    * EntityManager already. One statement, compared in the database: a marker
@@ -114,8 +253,9 @@ export class OpportunityCommentService {
            from "crm_opportunity_comments" c
           where c."opportunity_id" = ?
             and c."kind" = 'message'
+            and c."deleted_at" is null
             and c."author_admin_user_id" <> ?
-            and c."created_at" > coalesce(
+            and c."created_at" > greatest(
                   (select r."last_read_at" from "crm_opportunity_message_reads" r
                     where r."opportunity_id" = ? and r."admin_user_id" = ?),
                   (select b."unread_since" from "crm_message_read_baselines" b where b."id" = 1),
@@ -170,12 +310,35 @@ export class OpportunityCommentService {
     return { unreadMessageCount: await this.unreadMessageCount(opportunity.id) };
   }
 
-  async add(opportunityId: string, input: CreateOpportunityCommentRequest): Promise<OpportunityComment> {
+  /**
+   * `crm.opportunity.note_add` / `.message_add` — `POST …/comments` and
+   * `opportunityCommandPort.addComment`; `caller` is the port's `source` and
+   * `extensions`, absent on the route. The author is the ambient
+   * administrator, so with none it is refused 403 (research R-21.3).
+   *
+   * A note's custom-field values (`opportunity_note`, issue #2005) are
+   * validated here, before the Command — which reads no other module's port
+   * (research N-S1) — with the administrator's rules: a `required` definition
+   * is asked for on every note, also when none are sent. They are written by
+   * the Command that creates the note, and its audit entry names their keys,
+   * never the values. A message is no host: a non-empty bag is refused 422.
+   */
+  async add(
+    opportunityId: string,
+    input: CreateOpportunityCommentRequest,
+    caller: CallerOptions = {},
+  ): Promise<OpportunityComment> {
     const author = this.#author();
+    if (input.kind === 'message') refuseMessageCustomFields(input.customFieldValues);
     // The parent first: an Opportunity the caller cannot see is a 404.
     await loadOpportunity(this.deps.emFactory(), opportunityId);
+    const customFieldValues =
+      input.kind === 'note'
+        ? await mergeOpportunityCustomFields(this.deps.customFields, {}, input.customFieldValues ?? {}, 'opportunity_note')
+        : {};
+    const changedCustomFields = changedCustomFieldKeys({}, customFieldValues);
 
-    const written = await this.deps.commandBus.run({
+    const written = await this.deps.commandBus.run(withCallerOptions({
       action: input.kind === 'note' ? 'crm.opportunity.note_add' : 'crm.opportunity.message_add',
       objectType: 'crm_opportunity',
       objectId: opportunityId,
@@ -192,6 +355,7 @@ export class OpportunityCommentService {
           kind: input.kind,
           authorAdminUserId: author,
           body: input.body,
+          customFieldValues,
         });
         await this.#saveReferences(
           em,
@@ -208,10 +372,12 @@ export class OpportunityCommentService {
             kind: comment.kind,
             authorAdminUserId: author,
             length: comment.body.length,
+            // The keys a note was given values for — never the values (audit-state.md).
+            ...(changedCustomFields.length > 0 ? { changedCustomFields } : {}),
           },
         };
       },
-    });
+    }, caller));
 
     // After the commit: the message exists whatever becomes of the bell. The
     // entry says that there is a message and on which Opportunity, by number —
@@ -241,39 +407,100 @@ export class OpportunityCommentService {
     return rendered;
   }
 
-  /** Edit a note. Its author only; a message is refused whoever asks. */
-  async update(opportunityId: string, commentId: string, body: string): Promise<OpportunityComment> {
+  /**
+   * Edit a note — its text and, merged key by key into what it holds, its
+   * custom-field values (issue #2005; absent leaves them as they are). Its
+   * author only; a message is refused whoever asks.
+   *
+   * The values are validated before the Command, against the bag read here;
+   * the Command writes the result only if the note still holds that bag once
+   * it is loaded again, and otherwise this is done again — the rule an
+   * Opportunity's own edit follows (research N-S1).
+   */
+  async update(
+    opportunityId: string,
+    commentId: string,
+    body: string,
+    customFieldPatch?: Record<string, unknown>,
+  ): Promise<OpportunityComment> {
     const saved: { mentions: SavedMentions | null } = { mentions: null };
-    const comment = await this.deps.commandBus.run({
-      action: 'crm.opportunity.note_update',
-      objectType: 'crm_opportunity',
-      objectId: opportunityId,
-      run: async ({ em }) => {
-        const { note, opportunity } = await this.#loadOwnNote(em, opportunityId, commentId, 'edited');
-        const before = { commentId: note.id, length: note.body.length };
-        if (note.body === body) return { result: note, skipAudit: true };
-        // Who this edit adds, against the text it replaces — worked out here,
-        // from the row the Command holds, and told after the commit.
-        saved.mentions = {
-          opportunityId: opportunity.id,
-          organizationId: opportunity.organizationId,
-          number: opportunity.number,
-          adminUserIds: newlyMentioned(note.body, body),
-        };
-        note.body = body;
-        note.editedAt = new Date();
-        await this.#saveReferences(
-          em,
-          { opportunityId: note.opportunityId, kind: 'comment', sourceId: note.id },
-          body,
-        );
-        return { result: note, before, after: { commentId: note.id, length: note.body.length } };
-      },
-    });
-    if (saved.mentions) await this.#tellMentioned(saved.mentions);
-    const [rendered] = await this.#render([comment]);
-    if (!rendered) throw new Error('crm: an edited note produced no rendering.');
-    return rendered;
+    let validatedAgainst: Record<string, unknown> = {};
+    let customFieldValues: Record<string, unknown> | null = null;
+    if (customFieldPatch !== undefined) {
+      // The note as its author may change it — the refusals in their order — before any value is looked at.
+      const { note } = await this.#loadOwnNote(this.deps.emFactory(), opportunityId, commentId, 'edited');
+      validatedAgainst = { ...(note.customFieldValues ?? {}) };
+      customFieldValues = await mergeOpportunityCustomFields(
+        this.deps.customFields,
+        validatedAgainst,
+        customFieldPatch,
+        'opportunity_note',
+      );
+    }
+    for (let attempt = 0; ; attempt += 1) {
+      const stale: { current: Record<string, unknown> | null } = { current: null };
+      const comment = await this.deps.commandBus.run({
+        action: 'crm.opportunity.note_update',
+        objectType: 'crm_opportunity',
+        objectId: opportunityId,
+        run: async ({ em }) => {
+          const { note, opportunity } = await this.#loadOwnNote(em, opportunityId, commentId, 'edited', true);
+          const valuesBefore = { ...(note.customFieldValues ?? {}) };
+          if (customFieldValues !== null && !isDeepStrictEqual(valuesBefore, validatedAgainst)) {
+            stale.current = valuesBefore;
+            return { result: note, skipAudit: true };
+          }
+          const valuesAfter = customFieldValues ?? valuesBefore;
+          const changedCustomFields = changedCustomFieldKeys(valuesBefore, valuesAfter);
+          if (note.body === body && changedCustomFields.length === 0) return { result: note, skipAudit: true };
+          const before = { commentId: note.id, length: note.body.length };
+          if (note.body !== body) {
+            // Who this edit adds, against the text it replaces — worked out here,
+            // from the row the Command holds, and told after the commit.
+            saved.mentions = {
+              opportunityId: opportunity.id,
+              organizationId: opportunity.organizationId,
+              number: opportunity.number,
+              adminUserIds: newlyMentioned(note.body, body),
+            };
+            note.body = body;
+            await this.#saveReferences(
+              em,
+              { opportunityId: note.opportunityId, kind: 'comment', sourceId: note.id },
+              body,
+            );
+          }
+          if (changedCustomFields.length > 0) note.customFieldValues = valuesAfter;
+          note.editedAt = new Date();
+          return {
+            result: note,
+            before,
+            after: {
+              commentId: note.id,
+              length: note.body.length,
+              // The keys whose value changed — never the values (audit-state.md).
+              ...(changedCustomFields.length > 0 ? { changedCustomFields } : {}),
+            },
+          };
+        },
+      });
+      if (stale.current === null) {
+        if (saved.mentions) await this.#tellMentioned(saved.mentions);
+        const [rendered] = await this.#render([comment]);
+        if (!rendered) throw new Error('crm: an edited note produced no rendering.');
+        return rendered;
+      }
+      if (attempt + 1 >= MAX_NOTE_CUSTOM_FIELD_REVALIDATIONS) {
+        throw new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'The note was updated concurrently.');
+      }
+      validatedAgainst = stale.current;
+      customFieldValues = await mergeOpportunityCustomFields(
+        this.deps.customFields,
+        validatedAgainst,
+        customFieldPatch,
+        'opportunity_note',
+      );
+    }
   }
 
   /**
@@ -348,14 +575,17 @@ export class OpportunityCommentService {
     opportunityId: string,
     commentId: string,
     verb: 'edited' | 'deleted',
+    lock = false,
   ): Promise<{ note: CrmOpportunityComment; opportunity: CrmOpportunity }> {
     const opportunity = await loadOpportunity(em, opportunityId);
     if (!isUuid(commentId)) throw commentNotFound();
-    const comment = await em.findOne(CrmOpportunityComment, {
-      id: commentId,
-      opportunityId: opportunity.id,
-      deletedAt: null,
-    });
+    // Inside the Command the note row is locked, so the re-check of its stored values against the
+    // ones validated before the run cannot race a concurrent edit (as the Opportunity edit locks).
+    const comment = await em.findOne(
+      CrmOpportunityComment,
+      { id: commentId, opportunityId: opportunity.id, deletedAt: null },
+      lock ? { lockMode: LockMode.PESSIMISTIC_WRITE } : {},
+    );
     if (!comment) throw commentNotFound();
     if (comment.kind === 'message') {
       throw new HttpError(409, ERROR_CODES.CRM_MESSAGE_IMMUTABLE, `A message cannot be ${verb} once it is sent.`);
@@ -385,16 +615,20 @@ export class OpportunityCommentService {
     return [...recipients];
   }
 
+  /** Each author's name as the thread shows it, by administrator id — one port call. */
+  async #authorNames(adminUserIds: readonly string[]): Promise<Map<string, string>> {
+    if (adminUserIds.length === 0) return new Map();
+    const authors = await this.deps.adminUsers.findByIds([...new Set(adminUserIds)]);
+    return new Map(authors.map((admin) => [admin.id, `${admin.firstName} ${admin.lastName}`.trim() || admin.email]));
+  }
+
   async #render(rows: readonly CrmOpportunityComment[]): Promise<OpportunityComment[]> {
     if (rows.length === 0) return [];
-    const [authors, references] = await Promise.all([
-      this.deps.adminUsers.findByIds([...new Set(rows.map((row) => row.authorAdminUserId))]),
+    const [names, references] = await Promise.all([
+      this.#authorNames(rows.map((row) => row.authorAdminUserId)),
       // One resolution for the whole page: two port calls, however many comments.
       this.deps.references.resolveMany(rows.map((row) => row.body)),
     ]);
-    const names = new Map(
-      authors.map((admin) => [admin.id, `${admin.firstName} ${admin.lastName}`.trim() || admin.email]),
-    );
     return rows.map((row, index) => ({
       id: row.id,
       kind: row.kind,
@@ -404,6 +638,7 @@ export class OpportunityCommentService {
       references: references[index] ?? [],
       editedAt: row.editedAt ? row.editedAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
+      customFieldValues: { ...(row.customFieldValues ?? {}) },
     }));
   }
 }

@@ -108,7 +108,7 @@ specifier rather than a slightly stale one. A stale `dist` also means the type-c
 test run are reading different files — `tsc` stays on source through `tsconfig.base.json`'s
 `paths`. Edit a package, build that package, restart the loop.
 
-Node ≥ 22.18 and pnpm 9.15.0 are required; the versions are declared in the root `package.json`,
+Node ≥ 22.22.2 and pnpm 9.15.0 are required; the versions are declared in the root `package.json`,
 and any pnpm ≥ 9.7 switches to the pinned one by itself. Never commit a `packageManager`,
 `pnpm-workspace.yaml` or `pnpm-lock.yaml` change that a different pnpm made — the README says how
 to undo one.
@@ -234,6 +234,10 @@ narrowness above exists so that a rule about *comments* is not used to reject a 
   unsigned commit.
 - Branch from `origin/master` — never from a local `master`, which goes stale — and deliver
   through a pull request. Nothing is committed to `master` directly.
+- **Fork, unless you have write access.** An external contributor forks the repository and
+  opens the pull request from the fork; leave *Allow edits by maintainers* on, so a maintainer
+  can push a fix-up to your branch. Maintainers and contributors with write access push the
+  branch to this repository instead, which lets several people work on it.
 
 ## Sign your commits
 
@@ -304,6 +308,30 @@ Read that file before reporting — it is not finished, and it says exactly what
 **What is safe to start on right now:** a bug fix with a failing test, a documentation
 correction, a missing test for existing behaviour, or a small repair a check reported. Those are
 reviewable on their own terms.
+
+---
+
+## Claiming an issue
+
+Before you start on an issue, claim it, so that nobody else spends the same effort on it in
+parallel. Outside contributors cannot assign themselves on GitHub, so a bot does it for you:
+
+- **`/take`** — comment exactly `/take` on an open issue and you are assigned to it. The bot
+  replies once to confirm. It refuses, and says why, when the issue already has an assignee
+  (ask in the thread — they may be glad to hand it over), when you already hold **two** open
+  issues here (finish one or `/drop` it first), or when the issue carries a label meaning it is
+  not open for contributors yet: `needs owner decision`, `blocking instance`, `wontfix`,
+  `duplicate` or `invalid`.
+- **`/drop`** — comment exactly `/drop` to hand an issue back. No explanation needed.
+- **The 7-day rule** — a claim with no activity from you for **7 days** is released, with a
+  polite comment, so the issue is free for somebody else; you get a reminder two days before.
+  Activity is a comment of yours on the issue, or an open pull request of yours that references
+  it (`Fixes #123` in its description). Nothing is lost: comment `/take` again if you are still
+  on it.
+
+Opening a pull request for an issue somebody else has claimed is not blocked — the bot only
+leaves a note, so the two of you can coordinate. Maintainers assign issues directly; the bot
+never releases a maintainer's assignment.
 
 ---
 

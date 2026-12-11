@@ -284,8 +284,14 @@ describe('crm opportunities (contract)', () => {
       expect(response.headers['etag']).toBe(`"${data.version}"`);
       const entries = await h.auditLogService.query({ action: 'crm.opportunity.update', objectId: created.id });
       expect(entries).toHaveLength(1);
-      expect(entries[0]?.stateBefore).toMatchObject({ title: 'Before' });
-      expect(entries[0]?.stateAfter).toMatchObject({ title: 'After' });
+      // Names and structure only; the values are the Opportunity's own store's (#470).
+      expect(entries[0]?.stateBefore).not.toHaveProperty('title');
+      expect(entries[0]?.stateAfter).toMatchObject({
+        expectedCloseDate: '2027-01-15',
+        // The description was empty and stays empty: not a change.
+        changedFields: ['manualValue', 'title'],
+        valueChangeId: expect.any(String),
+      });
     });
 
     it('refuses a stale version — 409 VERSION_CONFLICT, nothing written', async () => {
@@ -303,6 +309,78 @@ describe('crm opportunities (contract)', () => {
       expect(second.json().error.code).toBe('VERSION_CONFLICT');
       const read = await call('GET', `/opportunities/${created.id}`);
       expect(read.json().data.title).toBe('First writer');
+    });
+
+    /**
+     * Issue #2223 — an edit whose every field equals the stored one writes,
+     * bumps and records nothing, as `opportunityCommandPort.setCustomFieldValues`
+     * answers a merge that changes nothing (#1990): the answer is the record as
+     * it is, under the same ETag, so the client keeps its `If-Match`.
+     */
+    it('answers an edit that changes nothing with the record as it is — no bump, no entry, no history', async () => {
+      const created = await create({
+        title: 'Unchanged',
+        description: 'Kept as it is',
+        manualValue: '120.50',
+        expectedCloseDate: '2027-02-01',
+        salesChannelId,
+      });
+      const historyBefore = (await call('GET', `/opportunities/${created.id}/history`)).json().data as unknown[];
+      for (const payload of [
+        {},
+        {
+          // Trimmed by the schema; `120.5` is stored as `120.50`.
+          title: '  Unchanged  ',
+          description: 'Kept as it is',
+          manualValue: '120.5',
+          expectedCloseDate: '2027-02-01',
+          salesChannelId,
+          customerAccountId: created.customerAccount?.id ?? null,
+          assignedAdminUserId: created.assignee?.id ?? null,
+          valueMode: created.valueMode,
+          tagIds: [],
+          customFieldValues: {},
+        },
+      ]) {
+        const response = await call('PATCH', `/opportunities/${created.id}`, {
+          headers: { 'if-match': `"${created.version}"` },
+          payload,
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        const { data } = OpportunityDetailResponseSchema.parse(response.json());
+        expect(data).toMatchObject({ title: 'Unchanged', value: '120.50', version: created.version });
+        expect(response.headers['etag']).toBe(`"${created.version}"`);
+      }
+      expect(await h.auditLogService.query({ action: 'crm.opportunity.update', objectId: created.id })).toHaveLength(0);
+      const historyAfter = (await call('GET', `/opportunities/${created.id}/history`)).json().data as unknown[];
+      expect(historyAfter).toEqual(historyBefore);
+      const [row] = (await h.em().getConnection().execute(
+        `select count(*)::int as "count" from "crm_opportunity_value_changes" where "opportunity_id" = ?`,
+        [created.id],
+      )) as Array<{ count: number }>;
+      // The create's own row only.
+      expect(row?.count).toBe(1);
+
+      // A real change still writes, against the version the no-op left.
+      const changed = await call('PATCH', `/opportunities/${created.id}`, {
+        headers: { 'if-match': `"${created.version}"` },
+        payload: { title: 'Unchanged', manualValue: '120.51' },
+      });
+      expect(changed.statusCode, changed.body).toBe(200);
+      expect(changed.json().data.version).toBe(created.version + 1);
+      expect(await h.auditLogService.query({ action: 'crm.opportunity.update', objectId: created.id })).toHaveLength(1);
+    });
+
+    it('refuses an edit that changes nothing under a stale If-Match — 409 VERSION_CONFLICT, as any edit', async () => {
+      const created = await create({ title: 'Stale no-op' });
+      const moved = await call('PATCH', `/opportunities/${created.id}`, { payload: { title: 'Moved on' } });
+      expect(moved.statusCode, moved.body).toBe(200);
+      const response = await call('PATCH', `/opportunities/${created.id}`, {
+        headers: { 'if-match': `"${created.version}"` },
+        payload: { title: 'Moved on' },
+      });
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json().error.code).toBe('VERSION_CONFLICT');
     });
 
     it('refuses to change the Organization or the currency — both are immutable', async () => {
@@ -338,7 +416,9 @@ describe('crm opportunities (contract)', () => {
       expect((await call('GET', `/opportunities/${created.id}`)).statusCode).toBe(404);
       const entries = await h.auditLogService.query({ action: 'crm.opportunity.delete', objectId: created.id });
       expect(entries).toHaveLength(1);
-      expect(entries[0]?.stateBefore).toMatchObject({ title: 'Doomed' });
+      // By its number: the title is a value, and the audit log holds none (#470).
+      expect(entries[0]?.stateBefore).toMatchObject({ number: created.number });
+      expect(entries[0]?.stateBefore).not.toHaveProperty('title');
     });
   });
 

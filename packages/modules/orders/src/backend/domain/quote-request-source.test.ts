@@ -53,6 +53,16 @@ describe('judgeQuoteRequestSource', () => {
     },
   );
 
+  // `specs/192-quote-request-draft-share/` — an operator's quote not shared yet
+  // stays `Created from admin` until the customer approves it after the share,
+  // so the status gate alone keeps it off an Order: a basket naming it, even one
+  // holding its agreed line at its agreed price, gets no source.
+  it('refuses an unshared operator quote (Created from admin) whose agreed line is on the basket', () => {
+    expect(
+      judgeQuoteRequestSource(claim({ quoteRequest: { organizationId: ORG, status: 'Created from admin' } })),
+    ).toEqual({ accepted: false, reason: 'not-convertible' });
+  });
+
   it('refuses a request an Order already names, though it still reads Approved', () => {
     expect(judgeQuoteRequestSource(claim({ alreadyOrdered: true }))).toEqual({
       accepted: false,
@@ -97,6 +107,23 @@ describe('judgeQuoteRequestSource', () => {
         claim({
           quoteRequestLines: [{ productId: PRODUCT, variantId: null, agreedUnitPrice: '0.0000' }],
           basketLines: [{ productId: PRODUCT, variantId: null, unitPrice: '0.00' }],
+        }),
+      ),
+    ).toEqual({ accepted: true });
+  });
+
+  // `specs/205-quote-conversion-line-consolidation/` FR-015 — a basket line merged from two quote
+  // lines of one product at one price still vouches for the quote: the judge matches product,
+  // variant and price, never quantity.
+  it('accepts one merged basket line X×8 against the quote lines X×5 and X×3 at one price (205)', () => {
+    expect(
+      judgeQuoteRequestSource(
+        claim({
+          quoteRequestLines: [
+            { productId: PRODUCT, variantId: null, agreedUnitPrice: '10' },
+            { productId: PRODUCT, variantId: null, agreedUnitPrice: '10' },
+          ],
+          basketLines: [{ productId: PRODUCT, variantId: null, unitPrice: '10.0000' }],
         }),
       ),
     ).toEqual({ accepted: true });

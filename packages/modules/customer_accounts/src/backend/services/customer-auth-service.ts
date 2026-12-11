@@ -8,10 +8,10 @@ import {
   type MfaLoginPort,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
-import { hashPassword, verifyPassword, verifyPasswordOrDummy } from '@endora-commerce/platform/kernel';
+import { hashPassword, rethrowIfModuleDisabled, verifyPassword, verifyPasswordOrDummy } from '@endora-commerce/platform/kernel';
 import { CustomerAccount } from '../entities/customer-account.entity.js';
 import { recordAuditFromContext } from '@endora-commerce/platform/commands';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import type { AuditPort, SalesChannelAccessPort } from '@endora-commerce/platform/kernel';
 import {
   ownCustomerSessionId,
   retireResetTokens,
@@ -27,9 +27,10 @@ import {
  *   the second step is completed by the MFA module's verify endpoint. When no
  *   port is present (or it returns `proceed`), login issues the session exactly
  *   as before (password-only fallback, FR-033).
- * - logout: destroy session.
- * - changePassword: argon2 verify of `currentPassword`; reject with
- *   401 CURRENT_PASSWORD_INVALID otherwise; rehash + persist, then end every
+ * - logoutByCookie: destroy the session the cookie proves.
+ * - changePassword: argon2 verify of `currentPassword`, inside the sign-in
+ *   attempt limit; reject with 401 CURRENT_PASSWORD_INVALID otherwise (429
+ *   while the limit's wait runs); rehash + persist, then end every
  *   other session of the account, retire its outstanding reset tokens and
  *   withdraw the logins it had begun.
  *
@@ -60,6 +61,17 @@ export type CustomerLoginOutcome =
   | { status: 'mfaRequired'; challengeId: string }
   | { status: 'mfaSetupRequired'; setupTicket: string };
 
+/**
+ * Issue #652 (D-292) — how a sign-in fills an account's unknown preferred
+ * language: `captureIfUnset` is `customerAccountPreferencePort`'s, and
+ * `onFailure` is told about a capture that threw. A capture never fails the
+ * sign-in it rides on.
+ */
+export interface SignInLanguageCapture {
+  captureIfUnset(customerAccountId: string, preferredLanguage: string): Promise<void>;
+  onFailure(err: unknown, customerAccountId: string): void;
+}
+
 export class CustomerAuthService {
   constructor(
     private readonly emFactory: () => EntityManager,
@@ -74,6 +86,19 @@ export class CustomerAuthService {
      * `CUSTOMER_AUTHENTICATION_THROTTLED` before anything is looked up.
      */
     private readonly throttle?: CustomerAuthenticationThrottlePort,
+    /**
+     * Feature 154 — the kernel's sales-channel access rule. The sign-in route
+     * is open to the access step (a visitor of a closed store has to be able
+     * to sign in), so the rule is decided here: after the password and the
+     * blocked check, before a second factor is started or a session issued.
+     * Optional so a unit composition without it keeps working.
+     */
+    private readonly channelAccess?: Pick<SalesChannelAccessPort, 'assertCustomerMayUse'>,
+    /**
+     * Issue #652 (D-292) — the preferred-language capture. Optional so a unit
+     * composition without it keeps working; absent, nothing is captured.
+     */
+    private readonly languageCapture?: SignInLanguageCapture,
   ) {}
 
   async login(input: {
@@ -83,6 +108,7 @@ export class CustomerAuthService {
     userAgent?: string;
     salesChannelId?: string | null;
     knownDevice?: string;
+    language?: string | null;
   }): Promise<CustomerLoginOutcome> {
     const em = this.emFactory();
     // Folded, because the row is. `=` on `text` is case-sensitive in Postgres,
@@ -131,6 +157,33 @@ export class CustomerAuthService {
       );
     }
 
+    // Feature 154 — the account may only sign in on a sales channel its
+    // Organization is assigned to. Decided after the password, so somebody
+    // without it learns nothing about assignments, and before anything is
+    // issued: a refused sign-in starts no second factor, creates no session and
+    // leaves `lastLoginAt` alone. No channel (a caller outside a request) is
+    // refused rather than waved through.
+    if (this.channelAccess) {
+      if (!input.salesChannelId) {
+        throw new HttpError(
+          403,
+          ERROR_CODES.SALES_CHANNEL_NOT_PERMITTED,
+          'This account does not have access to this store.',
+        );
+      }
+      await this.channelAccess.assertCustomerMayUse(
+        customer.organizationId ?? null,
+        input.salesChannelId,
+      );
+    }
+
+    // Issue #652 (D-292) — an account that has no preferred language yet takes
+    // the sign-in's. Here, after every refusal above and before the second
+    // factor, so a sign-in that goes on to a code captures too and a refused
+    // one captures nothing. A known language is never overwritten: only the
+    // owner's explicit choice does that.
+    await this.capturePreferredLanguage(customer, input.language);
+
     // Second factor (feature 042). No session is issued until it succeeds.
     const mfaPort = this.getMfaLoginPort?.();
     if (mfaPort) {
@@ -173,6 +226,23 @@ export class CustomerAuthService {
     };
   }
 
+  private async capturePreferredLanguage(
+    customer: CustomerAccount,
+    language: string | null | undefined,
+  ): Promise<void> {
+    const capture = this.languageCapture;
+    if (!capture || !language || customer.preferredLanguage != null) return;
+    try {
+      await capture.captureIfUnset(customer.id, language);
+    } catch (err) {
+      // The capture reads the account's two-factor enrolment through `mfa`'s
+      // gated port. Its reader decides presence first, so the gate cannot
+      // arrive here; were it to, it is not a capture failure to log and pass.
+      rethrowIfModuleDisabled(err);
+      capture.onFailure(err, customer.id);
+    }
+  }
+
   async changePassword(
     customerAccountId: string,
     currentPassword: string,
@@ -184,7 +254,24 @@ export class CustomerAuthService {
     if (!customer) {
       throw new HttpError(401, ERROR_CODES.UNAUTHORIZED, 'Customer session required.');
     }
-    const ok = await verifyPassword(customer.passwordHash, currentPassword);
+    // Counted under the account's e-mail address, the key sign-in uses: one
+    // budget for the password wherever it is asked for. While a wait runs this
+    // rejects with 429 before the password is looked at, and before anything
+    // below is written.
+    const check = async (): Promise<{ ok: boolean; customerAccountId: string }> => ({
+      ok: await verifyPassword(customer.passwordHash, currentPassword),
+      customerAccountId: customer.id,
+    });
+    const ok = this.throttle
+      ? await this.throttle.verify(
+          {
+            factor: 'password',
+            account: customer.email,
+            ...(context.knownDevice !== undefined ? { knownDevice: context.knownDevice } : {}),
+          },
+          check,
+        )
+      : (await check()).ok;
     if (!ok) {
       throw new HttpError(
         401,
@@ -224,5 +311,16 @@ export class CustomerAuthService {
 
   async logout(sessionId: string): Promise<void> {
     await this.sessionService.destroySession(sessionId);
+  }
+
+  /**
+   * Sign out the session `sessionCookieValue` proves. A value that resolves to
+   * no session — a token that does not match, an ended session, a bare id —
+   * ends nothing.
+   */
+  async logoutByCookie(sessionCookieValue: string): Promise<void> {
+    const resolved = await this.sessionService.loadSession(sessionCookieValue);
+    if (!resolved) return;
+    await this.sessionService.destroySession(resolved.session.id);
   }
 }

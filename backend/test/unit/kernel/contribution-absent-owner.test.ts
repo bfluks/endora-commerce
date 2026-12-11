@@ -22,6 +22,9 @@ vi.mock(
 );
 
 import { registryCache } from '../../../src/kernel/lifecycle/registry-cache.js';
+import { generatedListForms } from '../../helpers/generated-list-forms.js';
+import { generatedListCommandHooks } from '../../helpers/generated-list-command-hooks.js';
+import { generatedListPolicies } from '../../helpers/generated-list-policies.js';
 import { REGISTERED_MANIFESTS } from '../../../src/lifecycle/registered-manifests.js';
 import { registerModule as registerCatalog } from '../../../../packages/modules/catalog/src/backend/index.js';
 import { registerModule as registerInventory } from '../../../../packages/modules/inventory/src/backend/index.js';
@@ -47,6 +50,16 @@ import { registerModule as registerCreditLimits } from '@endora-commerce/mod-cre
 import { registerModule as registerOrganizations } from '@endora-commerce/mod-organizations/backend';
 import { registerModule as registerCustomers } from '@endora-commerce/mod-customers/backend';
 import { registerModule as registerComparisons } from '@endora-commerce/mod-comparisons/backend';
+// `projects` pushes its `project` Task context into `tasks`' registry
+// (`specs/163-projects-and-tasks/`, User Story 2), by its published specifier
+// like the rest.
+import { registerModule as registerProjects } from '@endora-commerce/mod-projects/backend';
+// `tasks` offers the Task record type to `admin_search`'s registry
+// (`specs/163-projects-and-tasks/`, User Story 11).
+import { registerModule as registerTasks } from '@endora-commerce/mod-tasks/backend';
+// `forms` offers `forms.entry.submitted.v1` to `webhooks`' registry
+// (`specs/170-forms-module/`), by its published specifier like the rest.
+import { registerModule as registerForms } from '@endora-commerce/mod-forms/backend';
 
 /**
  * **A contribution to a registry that was never registered is dropped**
@@ -167,12 +180,27 @@ function compose(
     // mechanism correctly leaves a registered name alone.
     ...(withOwner ? Object.fromEntries(ownerNames.map((name) => [name, sink])) : {}),
   });
+  // `specs/193-admin-form-extensions/` WP-E1, WP-P1 — `organizations` and `catalog` register their field sets' writers,
+  // which a root with no form registry refuses; sealed against the composed module's declarations.
+  const forms = generatedListForms([moduleId]);
+  // `specs/188-policy-points/` — `organizations` binds its two policy points: `organizations.moderation` (WP-B) and
+  // `organizations.registrationConflict` (`specs/191-membership-join-requests/`).
+  const policies = generatedListPolicies([moduleId]);
+  // `specs/191-membership-join-requests/` WP-4 — `organizations` registers the
+  // join requests' notices as `afterCommit` hooks on its own actions.
+  const hooks = generatedListCommandHooks();
   const composed = composeModules(
     [{ id: moduleId, version: '1.0.0', registerModule: registerModule as never }],
     {
       container,
       eventBus: new EventBus(),
       log: { info: () => {}, warn: () => {}, error: () => {} },
+      formRegistry: forms.registry,
+      forms: forms.data,
+      policyRegistry: policies.registry,
+      policies: policies.data,
+      commandHookRegistry: hooks.registry,
+      commandHooks: hooks.data,
     },
   );
   return { runBootHooks: () => composed.runBootHooks(), contributed: () => contributed };
@@ -204,6 +232,9 @@ const COMPOSERS: Readonly<
     compose('orders', registerOrders, ownerNames, withOwner, {
       emailDefaultsPort: { register: () => {} },
       salesChannelAttributionRegistry: { register: () => {} },
+      // Issue #428 — the minimum-order-value write validator, pushed into
+      // `settings`' registry, a module `orders` declares in `dependencies`.
+      settingWriteValidatorRegistry: { register: () => {} },
     }),
   // `crm` offers three of its events to `webhooks`' registry
   // (`specs/143-crm-sales-opportunities/`, User Story 16). Its four other boot
@@ -231,21 +262,60 @@ const COMPOSERS: Readonly<
       emailDefaultsPort: { register: () => {} },
     }),
   // `organizations` offers the Organization record type to `admin_search`'s
-  // registry. Its three other boot hooks push into registries of modules it
-  // declares in `dependencies` (or is the tenancy root for).
+  // registry. Its four other boot hooks push into registries of modules it
+  // declares in `dependencies` (or is the tenancy root for) — since
+  // `specs/191-membership-join-requests/` (A1), `settings`' validator registry
+  // (`organizations.join_requests.time_zone`).
   organizations: (withOwner, ownerNames) =>
     compose('organizations', registerOrganizations, ownerNames, withOwner, {
       salesChannelBridgeRegistry: { register: () => {} },
       emailDefaultsPort: { register: () => {} },
       countryReferenceRegistry: { register: () => {} },
+      settingWriteValidatorRegistry: { register: () => {} },
+      // Feature 170 — the role cache's cross-process drop listens on the
+      // composition's subscriber connection, which every instance has.
+      redisSubscriber: { subscribe: async () => 1, on: () => undefined },
     }),
-  // `customers` offers the Customer record type to the same registry, from its
-  // only boot hook.
-  customers: (withOwner, ownerNames) => compose('customers', registerCustomers, ownerNames, withOwner),
+  // `customers` offers the Customer record type to the same registry. Its other
+  // boot hook — issue #1295 — pushes the admin password-reset e-mail's defaults
+  // into `transactional_emails`', a module it declares in `dependencies`.
+  customers: (withOwner, ownerNames) =>
+    compose('customers', registerCustomers, ownerNames, withOwner, {
+      emailDefaultsPort: { register: () => {} },
+    }),
   // `comparisons` pushes the Product comparison document type into
   // `document_templates`' registry (`specs/152-compare-pdf-template/`), from its
   // only boot hook.
   comparisons: (withOwner, ownerNames) => compose('comparisons', registerComparisons, ownerNames, withOwner),
+  // `projects` contributes to `tasks`' context registry and — User Story 11 —
+  // `admin_search`'s; it pushes into `settings`' validator registry, — User
+  // Story 7 — the asset-reference and audit-reference registries, and — User
+  // Story 8 — the Stage deadline alert e-mail's defaults into
+  // `transactional_emails`', owners it declares in `dependencies`.
+  projects: (withOwner, ownerNames) =>
+    compose('projects', registerProjects, ownerNames, withOwner, {
+      settingWriteValidatorRegistry: { register: () => {} },
+      assetReferenceRegistry: { register: () => {} },
+      auditReferenceRegistry: { register: () => {} },
+      emailDefaultsPort: { register: () => {} },
+    }),
+  // `tasks` offers the Task record type to `admin_search`'s registry. Its other
+  // boot hooks push into `audit_logs`' reference registry and — since
+  // `specs/165-task-management/` User Story 1 — `assets_library`'s
+  // asset-reference registry, and — User Story 7 — `settings`' validator
+  // registry (`tasks.time_zone`) and `transactional_emails`' e-mail defaults,
+  // modules it declares in `dependencies`.
+  tasks: (withOwner, ownerNames) =>
+    compose('tasks', registerTasks, ownerNames, withOwner, {
+      auditReferenceRegistry: { register: () => {} },
+      assetReferenceRegistry: { register: () => {} },
+      settingWriteValidatorRegistry: { register: () => {} },
+      emailDefaultsPort: { register: () => {} },
+    }),
+  // `forms` offers `forms.entry.submitted.v1` to `webhooks`' registry
+  // (`specs/170-forms-module/` contracts/events-and-webhook.md §1). It has no
+  // other boot hook.
+  forms: (withOwner, ownerNames) => compose('forms', registerForms, ownerNames, withOwner),
   inventory: (withOwner, ownerNames) =>
     compose('inventory', registerInventory, ownerNames, withOwner, {
       countryReferenceRegistry: { register: () => {} },

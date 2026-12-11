@@ -222,12 +222,16 @@ const BACKEND_ENVIRONMENT: readonly string[] = [
   '  # catalogue change never reaches the rendered storefront.',
   '  REVALIDATE_SECRET: ${REVALIDATE_SECRET}',
   '  SESSION_COOKIE_SECRET: ${SESSION_COOKIE_SECRET}',
-  '  # Signs newsletter confirmation and unsubscribe links. Unset, the backend',
-  '  # signs them with the session key, and rotating that key invalidates every',
-  '  # link still waiting in an inbox.',
+  '  # Signs newsletter confirmation and unsubscribe links, with nothing else:',
+  '  # a production backend refuses to boot without it.',
   '  NEWSLETTER_TOKEN_SECRET: ${NEWSLETTER_TOKEN_SECRET}',
   '  SETTINGS_SECRET_ENCRYPTION_KEY: ${SETTINGS_SECRET_ENCRYPTION_KEY}',
   '  MFA_SECRET_ENCRYPTION_KEY: ${MFA_SECRET_ENCRYPTION_KEY}',
+  '  # The keys the two above held before they were changed, comma-separated.',
+  '  # Empty except while values are re-encrypted under the current key — see',
+  '  # "Rotating the encryption keys" in the 0.115.0 upgrade notes.',
+  '  SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS: ${SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS:-}',
+  '  MFA_SECRET_ENCRYPTION_KEY_PREVIOUS: ${MFA_SECRET_ENCRYPTION_KEY_PREVIOUS:-}',
   '  ASSETS_LIBRARY_HMAC_KEY: ${ASSETS_LIBRARY_HMAC_KEY}',
   '  # Which upstream proxy may be believed about the client address. Unset, the',
   '  # backend trusts none and every request looks like it came from your proxy.',
@@ -270,6 +274,15 @@ function backendEnvironment(declared: readonly EnvironmentInput[]): readonly str
   ];
 }
 
+/** The variable that moves the address the development services listen on. */
+export const DEV_BIND_ADDRESS_VARIABLE = 'DEV_SERVICES_BIND_ADDRESS';
+
+/** Where they listen when nothing sets it: this machine only. */
+export const DEV_BIND_ADDRESS_DEFAULT = '127.0.0.1';
+
+/** The host-address half of every development `ports:` entry. */
+const DEV_BIND_ADDRESS = `\${${DEV_BIND_ADDRESS_VARIABLE}:-${DEV_BIND_ADDRESS_DEFAULT}}`;
+
 /**
  * Every service the examples can hold, with the host it belongs to (R1.4), in
  * the rendering the caller asked for (FR-103).
@@ -304,6 +317,12 @@ function services(
    * workspace the same run wrote (FR-104), so the only way they reach these is
    * a published port. Each one is overridable, because two checkouts on one
    * machine is the ordinary case and a fixed 5432 makes the second one fail.
+   *
+   * Each is published on {@link DEV_BIND_ADDRESS_DEFAULT} unless
+   * {@link DEV_BIND_ADDRESS_VARIABLE} says otherwise: the processes reaching
+   * them run on the same machine, and a development database with a default
+   * password answers nobody else. Setting the variable to `0.0.0.0` in `.env`
+   * is how an operator publishes them on every interface, deliberately.
    */
   const published = (
     ports: readonly (readonly [variable: string, host: number, container: number])[],
@@ -314,7 +333,7 @@ function services(
           '    ports:',
           ...ports.map(
             ([variable, host, container]) =>
-              `      - '\${${variable}:-${String(host)}}:${String(container)}'`,
+              `      - '${DEV_BIND_ADDRESS}:\${${variable}:-${String(host)}}:${String(container)}'`,
           ),
         ];
   const all: ExampleService[] = [
@@ -474,7 +493,18 @@ function services(
       ],
       body: [
         IMAGE('backend'),
+        '    # `restart` acts on an exit, never on `unhealthy`. The image runs a',
+        '    # supervising parent (backend/scripts/supervise.mjs) that kills an API',
+        '    # which stops answering /api/v1/_health and exits non-zero, which is',
+        '    # what this policy restarts; `init: true` puts an init in front of it.',
+        '    # On `docker stop` it forwards SIGTERM and waits up to 25 s for the',
+        '    # queue consumers to drain, so the stop timeout is 30 s rather than',
+        '    # Docker\'s 10. Tuned with BACKEND_SUPERVISOR_*; the defaults need no',
+        '    # variable. A separate worker service runs `node dist/worker.js`, which',
+        '    # never listens, and is not supervised.',
         '    restart: unless-stopped',
+        '    init: true',
+        '    stop_grace_period: 30s',
         '    environment: *backend-env',
         '    # Published on loopback only — your own nginx proxies the public',
         '    # name here and terminates TLS. See nginx.example.conf.',
@@ -502,13 +532,21 @@ function services(
         '    # Built from the storefront repository `endora new storefront` wrote,',
         '    # which is its own tree and declares no module package (D-195).',
         IMAGE('storefront'),
+        '    # `restart` acts on an exit, never on `unhealthy`. The image runs a',
+        '    # supervising parent that kills a server which stops answering and',
+        '    # exits non-zero, which is what this policy restarts; `init: true`',
+        '    # puts an init in front of it to reap orphaned processes. Tuned with',
+        '    # STOREFRONT_SUPERVISOR_* (see scripts/supervise.mjs); the defaults',
+        '    # need no variable.',
         '    restart: unless-stopped',
+        '    init: true',
         '    environment:',
         '      NODE_ENV: production',
         "      PORT: '3000'",
         '      HOSTNAME: 0.0.0.0',
         ...storefrontBackendUrl(input.topology),
         ...revalidateSecret(input.topology),
+        ...STOREFRONT_COOKIE_KEY,
         '      #',
         '      # The public origin is NOT settable here. The origin this shop puts',
         '      # in every canonical link, in its sitemap and in its robots.txt is',
@@ -540,9 +578,10 @@ function services(
         IMAGE('admin'),
         '    restart: unless-stopped',
         '    ports:',
-        "      - '${ADMIN_HOST_PORT}:80'",
+        '    # 8080 inside the container: the image runs nginx as an unprivileged user.',
+        "      - '${ADMIN_HOST_PORT}:8080'",
         '    healthcheck:',
-        "      test: ['CMD', 'wget', '--quiet', '--spider', 'http://127.0.0.1:80/']",
+        "      test: ['CMD', 'wget', '--quiet', '--spider', 'http://127.0.0.1:8080/']",
         '      interval: 10s',
         '      timeout: 3s',
         '      retries: 6',
@@ -598,6 +637,18 @@ function revalidateSecret(topology: Topology): readonly string[] {
     '      REVALIDATE_SECRET: ${REVALIDATE_SECRET}',
   ];
 }
+
+/**
+ * The storefront's own key for its sealed second-factor enrolment cookies.
+ * Handed to the storefront service only: nothing else reads it, and unlike
+ * `REVALIDATE_SECRET` it is not the same value anywhere else.
+ */
+const STOREFRONT_COOKIE_KEY: readonly string[] = [
+  '      # The key the storefront seals its second-factor enrolment cookies',
+  '      # with. Its own, shared with nothing. Under NODE_ENV=production a',
+  '      # missing, placeholder or short value refuses to write those cookies.',
+  '      STOREFRONT_COOKIE_SECRET: ${STOREFRONT_COOKIE_SECRET}',
+];
 
 /** The named volumes a set of services needs, derived from what they mount. */
 function volumesFor(chosen: readonly ExampleService[]): readonly string[] {
@@ -694,6 +745,10 @@ const DEVELOPMENT_HEADER: readonly string[] = [
   '# EVERY value below carries an inline default, so this works in a tree whose',
   '# `.env` you have never opened. Set any of them in `.env` beside this file to',
   '# override one — two checkouts on one machine want different host ports.',
+  '#',
+  '# Every port below listens on 127.0.0.1, this machine only. To reach one from',
+  '# another machine on purpose, set DEV_SERVICES_BIND_ADDRESS=0.0.0.0 in `.env`',
+  '# (or the address of one interface) and change the default passwords first.',
   '#',
   '# IT IS NOT A DEPLOYMENT, and it is deliberately not at one of Compose\'s four',
   '# default filenames: a bare `docker compose up` in this tree finds nothing.',
@@ -811,7 +866,10 @@ export function developmentPublishedPorts(document: string): readonly PublishedP
       service = name[1]!;
       continue;
     }
-    const port = /^\s+-\s+['"]?\$\{([A-Z0-9_]+):-(\d+)\}:\d+['"]?\s*$/.exec(line);
+    // An optional host address first — `${DEV_SERVICES_BIND_ADDRESS:-127.0.0.1}:`
+    // or a literal one — and then the port this reads.
+    const port =
+      /^\s+-\s+['"]?(?:(?:\$\{[A-Z0-9_]+:-[^}]*\}|[0-9.]+|\[[0-9a-fA-F:]+\]):)?\$\{([A-Z0-9_]+):-(\d+)\}:\d+['"]?\s*$/.exec(line);
     if (port !== null) found.push({ variable: port[1]!, fallback: Number(port[2]), service });
   }
   return found;
@@ -1017,9 +1075,11 @@ const RUNTIME_INPUTS: readonly RuntimeInput[] = [
     name: 'NEWSLETTER_TOKEN_SECRET',
     meaning:
       'Signs newsletter confirmation and unsubscribe links. `openssl rand -base64 32`. ' +
-      'Empty, the backend signs them with the session key instead.',
-    // Empty rather than a placeholder: empty is a working state, and a
-    // placeholder is a signing key every copy of this file shares.
+      'Required in production: the backend refuses to boot without it, or on a value ' +
+      'under 32 bytes.',
+    // Empty rather than a placeholder: an empty key is refused by name at a
+    // production boot, and a placeholder is a signing key every copy of this
+    // file shares.
     example: '',
   },
   {
@@ -1043,6 +1103,22 @@ const RUNTIME_INPUTS: readonly RuntimeInput[] = [
     example: '',
   },
   {
+    name: 'SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS',
+    meaning:
+      'Keys SETTINGS_SECRET_ENCRYPTION_KEY held before it was changed, comma-separated. ' +
+      'Values written under one of them stay readable until they are re-encrypted.',
+    example: '',
+    whenEmpty: 'Leave it empty unless the key has just been changed.',
+  },
+  {
+    name: 'MFA_SECRET_ENCRYPTION_KEY_PREVIOUS',
+    meaning:
+      'Keys MFA_SECRET_ENCRYPTION_KEY held before it was changed, comma-separated. ' +
+      'Second-factor secrets stored under one of them keep working until they are re-encrypted.',
+    example: '',
+    whenEmpty: 'Leave it empty unless the key has just been changed.',
+  },
+  {
     name: 'ASSETS_LIBRARY_HMAC_KEY',
     meaning:
       'Signs the links to private assets. `openssl rand -hex 32`. Empty, the backend boots ' +
@@ -1060,6 +1136,18 @@ const RUNTIME_INPUTS: readonly RuntimeInput[] = [
       'revalidator is a silent no-op: a catalogue change does not appear until the fetch ' +
       'cache expires on its own.',
     example: 'change-me-generate-one',
+  },
+  {
+    name: 'STOREFRONT_COOKIE_SECRET',
+    meaning:
+      'The key the storefront seals its second-factor enrolment cookies with (the TOTP ' +
+      'secret, the setup ticket, new recovery codes). The storefront\'s alone, shared with ' +
+      'nothing. Required in production: a missing, placeholder or short value refuses to ' +
+      'write those cookies, so no second factor can be enrolled on the storefront.',
+    // Empty rather than a placeholder: a placeholder is a key every copy of
+    // this file shares, and an empty one is refused by name.
+    example: '',
+    whenEmpty: 'Generate one with `openssl rand -hex 32`, freshly per environment.',
   },
   {
     name: 'TRUSTED_PROXY_HOPS',
@@ -1200,6 +1288,49 @@ function wrapComment(text: string, prefix = '# '): readonly string[] {
 
 // ── the nginx example ──────────────────────────────────────────────────────
 
+/**
+ * The storefront's proxy buffer margin, line for line as
+ * `deploy/nginx.example.conf` carries it (#805, #817).
+ */
+const STOREFRONT_PROXY_BUFFERS: readonly string[] = [
+  '',
+  "        # Headroom for the storefront's response headers. Nothing the storefront",
+  '        # writes needs it: the quick-order preview, which rode in a cookie sized',
+  "        # to nginx's DEFAULTS (proxy_buffer_size 4k, a 502 past it;",
+  '        # large_client_header_buffers 4 8k, a 400 past it), is kept by the backend',
+  '        # since #809. These lines are a margin, so headers you add yourself (a CSP,',
+  '        # HSTS, more cookies) do not run into those defaults.',
+  '        proxy_buffer_size 16k;',
+  '        proxy_buffers 8 16k;',
+  '        proxy_busy_buffers_size 32k;',
+];
+
+/**
+ * Strict-Transport-Security, sent over HTTPS only. Both host examples start as
+ * plain :80 blocks that certbot later rewrites, so the value is derived from
+ * the connection: `$https` is "on" under TLS and empty otherwise, and nginx
+ * sends no header whose value is empty.
+ */
+const STRICT_TRANSPORT_MAP: readonly string[] = [
+  '# Strict-Transport-Security tells a browser to reach this name over HTTPS only,',
+  '# for max-age seconds (one year) from the last response that carried it. It is',
+  '# sent on HTTPS connections only: `$https` is "on" there and empty on :80, and',
+  '# nginx sends no header whose value is empty. So nothing is sent before certbot',
+  '# has added `listen 443 ssl`. Before you rely on it, make sure every name keeps',
+  '# a valid certificate: a browser that has seen the header refuses plain HTTP and',
+  '# certificate errors on that name until max-age runs out, and deleting the line',
+  '# does not undo that. To try it out first, lower max-age (300 is five minutes).',
+  '# includeSubDomains and preload are deliberately not set: they bind names this',
+  '# file does not serve.',
+  'map $https $strict_transport_security {',
+  '    on      "max-age=31536000";',
+  "    default \"\";",
+  '}',
+  '',
+];
+
+const STRICT_TRANSPORT_HEADER = '    add_header Strict-Transport-Security $strict_transport_security always;';
+
 /** One `server` block, per public origin this instance actually has. */
 function nginxBlock(
   title: string,
@@ -1207,6 +1338,7 @@ function nginxBlock(
   variable: string,
   port: string,
   extra: readonly string[],
+  locationExtra: readonly string[] = [],
 ): readonly string[] {
   return [
     `# --- ${title} ${'-'.repeat(Math.max(0, 60 - title.length))}`,
@@ -1214,6 +1346,8 @@ function nginxBlock(
     '    listen 80;',
     '    listen [::]:80;',
     `    server_name ${domain};${' '.repeat(Math.max(1, 28 - domain.length))}# <- ${variable}`,
+    '',
+    STRICT_TRANSPORT_HEADER,
     '',
     ...extra,
     '    location / {',
@@ -1227,6 +1361,7 @@ function nginxBlock(
     '        proxy_set_header Upgrade           $http_upgrade;',
     '        proxy_set_header Connection        $connection_upgrade;',
     '        proxy_read_timeout 120s;',
+    ...locationExtra,
     '    }',
     '}',
     '',
@@ -1261,11 +1396,19 @@ function nginxExample(input: DeployInput): string {
     "    ''      close;",
     '}',
     '',
-    ...nginxBlock('Storefront', 'example.com', 'STOREFRONT_DOMAIN', '127.0.0.1:3000', [
-      '    # Room for the SSR responses of a large catalogue page.',
-      '    client_max_body_size 25m;',
-      '',
-    ]),
+    ...STRICT_TRANSPORT_MAP,
+    ...nginxBlock(
+      'Storefront',
+      'example.com',
+      'STOREFRONT_DOMAIN',
+      '127.0.0.1:3000',
+      [
+        '    # Room for the SSR responses of a large catalogue page.',
+        '    client_max_body_size 25m;',
+        '',
+      ],
+      STOREFRONT_PROXY_BUFFERS,
+    ),
     ...(input.admin
       ? nginxBlock('Admin', 'admin.example.com', 'ADMIN_DOMAIN', '127.0.0.1:8080', [])
       : [
@@ -1340,10 +1483,13 @@ function nginxPathsExample(input: DeployInput): string {
     "    ''      close;",
     '}',
     '',
+    ...STRICT_TRANSPORT_MAP,
     'server {',
     '    listen 80;',
     '    listen [::]:80;',
     '    server_name example.com;',
+    '',
+    STRICT_TRANSPORT_HEADER,
     '',
     '    # Asset uploads and bulk imports go to the API through this name too.',
     '    client_max_body_size 100m;',
@@ -1385,6 +1531,7 @@ function nginxPathsExample(input: DeployInput): string {
     '    # Everything else is the storefront.',
     '    location / {',
     ...proxy('127.0.0.1:3000'),
+    ...STOREFRONT_PROXY_BUFFERS,
     '    }',
     '}',
   ].join('\n')}\n`;
@@ -1469,6 +1616,55 @@ export function argDeclarations(
   });
 }
 
+/** Where the build-context ignore file is written, relative to the instance root. */
+export const DOCKER_IGNORE_PATH = '.dockerignore';
+
+/**
+ * The root `.dockerignore` every image example builds against.
+ *
+ * Every Dockerfile here builds from the root of the instance, so the build
+ * context is the whole tree unless this file says otherwise — the `.env` the
+ * scaffold writes at the root with the secrets it generated, `deploy/.env`
+ * with the production ones, every member's installed `node_modules` and the
+ * assets the local adapter wrote. A pattern with no `**` matches the top level
+ * only, which is why every pattern that names a file kind is recursive.
+ *
+ * One rendering, whatever the member set: the admin's line keeps the one
+ * `.env.*` file its build reads and is inert in a tree with no admin. That is
+ * also what lets `endora upgrade` write it into an existing instance without
+ * asking which members it has.
+ */
+export function dockerIgnore(): string {
+  return `${[
+    '# What `docker build` leaves out of the context. Every Dockerfile under deploy/',
+    '# builds from this directory, so without this file the whole tree is sent —',
+    '# your .env files with it. A pattern with no `**/` matches the top level only.',
+    '',
+    '# Configuration: every .env at any depth, and every variant of it. The',
+    '# examples hold no value and stay.',
+    '**/.env',
+    '**/.env.*',
+    '!**/.env.example',
+    '# The admin bundle\'s base path is read from this committed file at build time.',
+    '# It holds no secret; see deploy/Dockerfile.admin.',
+    '!admin/.env.production',
+    'deploy/.env',
+    '',
+    '# Installed dependencies and build output: each image installs and builds its own.',
+    '**/node_modules',
+    '**/dist',
+    '**/*.tsbuildinfo',
+    'docs/build',
+    'docs/.docusaurus',
+    '',
+    '# Local data the backend writes while it runs (the local assets adapter).',
+    'backend/var',
+    '',
+    '# Version control.',
+    '.git',
+  ].join('\n')}\n`;
+}
+
 function backendDockerfile(input: DeployInput): string {
   return `${[
     '# syntax=docker/dockerfile:1.7',
@@ -1495,8 +1691,13 @@ function backendDockerfile(input: DeployInput): string {
     ...memberManifests(input),
     'RUN pnpm install --frozen-lockfile',
     '',
-    '# --- the application ---',
-    'COPY . .',
+    '# --- the application: what its build reads, and nothing else ---',
+    '# Named rather than `COPY . .`: the backend compiles `backend/src` and the',
+    '# overlay code under `apps/`, and a file outside those two has no reason to be',
+    '# in the image. `.dockerignore` at the root keeps every `.env`, the installed',
+    '# `node_modules` and `backend/var` out of both.',
+    'COPY apps/ apps/',
+    'COPY backend/ backend/',
     '# The layer\'s own build command, and not a second spelling of it. Change what',
     '# `build:backend` runs and this image follows with no edit here.',
     'RUN pnpm run build:backend',
@@ -1506,12 +1707,78 @@ function backendDockerfile(input: DeployInput): string {
     'ENV NODE_ENV=production',
     'ENV PORT=3001',
     'WORKDIR /app/backend',
+    '# The process runs as `node`, the unprivileged user the base image ships. The',
+    '# local-filesystem assets adapter writes under backend/var, which the compose',
+    '# example mounts a volume over: created here and owned by that user, a new',
+    '# volume takes its owner from it.',
+    'RUN mkdir -p /app/backend/var && chown node:node /app/backend/var',
+    'USER node',
     'EXPOSE 3001',
     '',
-    '# The compose example overrides this for the one-shot migrate and install jobs.',
-    'CMD ["node", "dist/index.js"]',
+    '# The command is a supervising parent, not the API: Docker restarts a',
+    '# container whose process exited and does nothing for one that is only',
+    '# `unhealthy`. `scripts/supervise.mjs` runs the API as its child, forwards',
+    '# signals and its exit code, probes /api/v1/_health over HTTP, and after a',
+    '# run of unanswered probes kills it and exits non-zero so the restart policy',
+    '# brings the container back. Run it with an init in front (`init: true`).',
+    '# The compose example overrides this for the one-shot migrate and install',
+    '# jobs, and a worker service runs `node dist/worker.js` unsupervised.',
+    'CMD ["node", "scripts/supervise.mjs", "dist/index.js"]',
   ].join('\n')}\n`;
 }
+
+/**
+ * The admin's own nginx server, written into the image by a heredoc so the
+ * example stays one file. Its response headers sit in the server block: a
+ * location with an `add_header` of its own would drop them all. No
+ * Strict-Transport-Security here — TLS ends at the host nginx, which sends it.
+ */
+const ADMIN_SERVER_CONF: readonly string[] = [
+  '# The admin\'s own nginx server. A single-page application needs every unknown',
+  '# path to reach index.html, or a reload of any screen but the first answers 404.',
+  '#',
+  '# The content policy: scripts from this origin only; inline styles, because the',
+  '# admin\'s components and charts set `style` attributes; images, media and frames',
+  '# from any HTTPS origin, because files come from your storage or CDN and a',
+  '# page-builder block can embed a video or a map. To admit another host — fonts',
+  '# you add to admin/index.html, a monitoring script — add it to the matching',
+  '# directive below. ADMIN_API_ORIGIN is filled in by the RUN line after it.',
+  "COPY <<'NGINX' /tmp/admin-nginx.conf.in",
+  'server {',
+  '    # 8080, not 80: nginx runs as an unprivileged user, which may not bind below 1024.',
+  '    listen 8080;',
+  '    root /usr/share/nginx/html;',
+  '',
+  '    add_header X-Frame-Options "DENY" always;',
+  '    add_header X-Content-Type-Options "nosniff" always;',
+  '    add_header Referrer-Policy "strict-origin-when-cross-origin" always;',
+  '    add_header Content-Security-Policy "' +
+    [
+      "default-src 'self'",
+      "script-src 'self'",
+      // The page builder's stylesheet (`@puckeditor/core/puck.css`) loads its font from rsms.me.
+      "style-src 'self' 'unsafe-inline' https://rsms.me",
+      "font-src 'self' data: https://rsms.me",
+      "img-src 'self' data: blob: https: ${ADMIN_API_ORIGIN}",
+      "media-src 'self' blob: https: ${ADMIN_API_ORIGIN}",
+      "connect-src 'self' ${ADMIN_API_ORIGIN}",
+      "frame-src 'self' blob: https: ${ADMIN_API_ORIGIN}",
+      "worker-src 'self'",
+      "manifest-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self' ${ADMIN_API_ORIGIN}",
+      "frame-ancestors 'none'",
+    ].join('; ') +
+    '" always;',
+  '',
+  '    location / { try_files $uri $uri/ /index.html; }',
+  '}',
+  'NGINX',
+  '# The API origin the bundle was just built against; unset, the bundle falls back',
+  '# to http://localhost:3001, and so does the policy.',
+  'RUN origin="${VITE_API_BASE_URL:-http://localhost:3001}" && sed "s|\\${ADMIN_API_ORIGIN}|${origin%/}|g" /tmp/admin-nginx.conf.in > /tmp/admin-nginx.conf',
+];
 
 function adminDockerfile(input: DeployInput): string {
   return `${[
@@ -1532,6 +1799,9 @@ function adminDockerfile(input: DeployInput): string {
     '# admin\'s own build runs `endora generate` first, which renders its screen',
     '# registry over the module packages THIS instance installed. That dependency',
     '# is what keeps one module list governing all three deployables.',
+    '#',
+    '# THE BUNDLE IS BOUND TO ONE DEPLOYMENT TOO. `DEPLOYMENT` below selects which',
+    '# apps/<deployment>/ overlay admin layers it holds, and it holds no other\'s.',
     '',
     `FROM ${nodeImage(input.enginesNode)} AS build`,
     'ENV PNPM_HOME=/pnpm',
@@ -1542,26 +1812,38 @@ function adminDockerfile(input: DeployInput): string {
     ...memberManifests(input),
     'RUN pnpm install --frozen-lockfile',
     '',
-    'COPY . .',
+    '# What the admin build reads, and nothing else: its own tree, and the',
+    '# deployment overlays under `apps/`, whose admin layers the bundle holds.',
+    '# Named rather than `COPY . .`, so the backend\'s sources and anything else',
+    '# beside them never enter this build.',
+    'COPY apps/ apps/',
+    'COPY admin/ admin/',
     '',
-    ...argDeclarations('admin'),
+    ...argDeclarations('admin', new Map([['DEPLOYMENT', input.deployment]])),
     '# The path the bundle is served under is fixed at build time too. It is `/`',
     '# unless the admin shares a host with the storefront (nginx.paths.example.conf):',
     '# then commit `admin/.env.production` holding the line `ADMIN_BASE_PATH=/admin/`.',
     '# Vite reads that file for a production build, it holds no secret, and it is in',
-    '# this build\'s context — where the git-ignored `admin/.env` is not guaranteed to be.',
+    '# this build\'s context — where the git-ignored `admin/.env` never is: the root',
+    '# `.dockerignore` leaves every other `.env` out.',
     '# The layer\'s own build command. It runs `endora generate` first, so the',
     '# registry the bundle is built from is this install\'s.',
     'RUN pnpm run build:admin',
     '',
+    ...ADMIN_SERVER_CONF,
+    '',
     '# --- runtime: static files, and nothing else ---',
     'FROM nginx:1.27-alpine AS run',
-    '# A single-page application needs every unknown path to reach index.html, or a',
-    '# reload of any screen but the first answers 404.',
-    "RUN printf 'server {\\n  listen 80;\\n  root /usr/share/nginx/html;\\n  location / { try_files $uri $uri/ /index.html; }\\n}\\n' \\",
-    '  > /etc/nginx/conf.d/default.conf',
+    '# nginx runs as the image\'s own unprivileged `nginx` user, not as root: the',
+    '# `user` directive goes, the pid file moves to /tmp, and the directory that',
+    '# holds nginx\'s temporary files becomes that user\'s. The server listens on',
+    '# 8080, because only root may bind a port below 1024.',
+    "RUN sed -i -e '/^user /d' -e 's|^pid .*|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \\",
+    '  && chown -R nginx:nginx /var/cache/nginx',
+    'COPY --from=build /tmp/admin-nginx.conf /etc/nginx/conf.d/default.conf',
     'COPY --from=build /app/admin/dist /usr/share/nginx/html',
-    'EXPOSE 80',
+    'USER nginx',
+    'EXPOSE 8080',
   ].join('\n')}\n`;
 }
 
@@ -1692,14 +1974,17 @@ function deployReadme(input: DeployInput, written: readonly string[]): string {
           '',
           '1. **The API allows a browser in by origin.** `CORS_ALLOWED_ORIGINS` in the backend',
           '   host\'s `.env` must contain the admin\'s and the storefront\'s public origins,',
-          '   exactly as a browser sends them: scheme, host, port, no trailing slash.',
+          '   exactly as a browser sends them: scheme, host, port, no trailing slash. The same',
+          '   list decides which pages may send the API a write that carries cookies; one from',
+          '   any other page is refused with `REQUEST_ORIGIN_NOT_ALLOWED`.',
           '2. **The API origin is bound at build time.** The admin bundle (`VITE_API_BASE_URL`)',
           '   and the storefront\'s browser values (`NEXT_PUBLIC_API_BASE_URL`) are inlined when',
           '   each is built, so a changed API origin is a rebuild of both, not a restart.',
           '3. **The three public origins must be same-site** — one registrable domain, as in',
           '   `api.example.com`, `admin.example.com` and `shop.example.com`. Both session',
-          '   cookies are host-only and `SameSite=Lax`, so a browser does not send them from a',
-          '   page on another site. Nothing checks this for you.',
+          '   cookies are host-only — the storefront\'s `SameSite=Lax`, the admin\'s',
+          '   `SameSite=Strict` — so a browser does not send them from a page on another site.',
+          '   Nothing checks this for you.',
           '4. **The admin shows the screens of the modules its own build installed.** An admin',
           '   image built from another tree must come from one that declares the module set the',
           '   API composes — the same release, and the same module list.',

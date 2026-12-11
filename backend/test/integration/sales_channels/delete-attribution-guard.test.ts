@@ -111,7 +111,7 @@ describe('sales channel delete — the attribution guard asks the owners', () =>
       currency: 'PLN',
       placedAt: new Date(),
     });
-    await em.persistAndFlush(order);
+    await em.persist(order).flush();
   }
 
   async function attributeQuoteRequestTo(salesChannelId: string): Promise<void> {
@@ -128,9 +128,10 @@ describe('sales channel delete — the attribution guard asks the owners', () =>
     const quote = em.create(QuoteRequest, {
       organizationId: randomUUID(),
       customerAccountId: randomUUID(),
+      currency: 'PLN',
       salesChannelId,
     });
-    await em.persistAndFlush(quote);
+    await em.persist(quote).flush();
   }
 
   it('has every owner registered by its own boot hook', () => {

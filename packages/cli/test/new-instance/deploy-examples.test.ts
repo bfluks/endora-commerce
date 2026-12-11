@@ -35,6 +35,7 @@
  * edge added across a boundary moves it, and a correctness edge crossing one
  * would move it too.
  */
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -407,6 +408,46 @@ describe('§3 R3.4 and R3.5 — a cross-host URL is a real origin, and the split
   });
 });
 
+/**
+ * The storefront seals its second-factor enrolment cookies with a key of its
+ * own, `STOREFRONT_COOKIE_SECRET`, and refuses to write them in production
+ * without a strong one. It is the storefront's alone, so it is handed to the
+ * storefront service and to no other, and its example is empty: a placeholder
+ * would be a key every copy of the file shares.
+ */
+describe('the storefront cookie key reaches the storefront service, and only it', () => {
+  const services = (input: PlanInput, path: string): Record<string, Record<string, unknown>> =>
+    parseComposeYaml(fileAt(input, path))['services'] as Record<string, Record<string, unknown>>;
+
+  for (const topology of TOPOLOGIES) {
+    it(`${topology}: the storefront environment expands STOREFRONT_COOKIE_SECRET`, () => {
+      const input = withAdmin({ topology });
+      const storefrontPath =
+        topology === 'single-host' ? 'deploy/compose.prod.yml' : 'deploy/three-host/compose.storefront.yml';
+      const environment = services(input, storefrontPath)['storefront']!['environment'] as Record<string, string>;
+      expect(environment['STOREFRONT_COOKIE_SECRET']).toBe('${STOREFRONT_COOKIE_SECRET}');
+      const backendPath = topology === 'single-host' ? 'deploy/compose.prod.yml' : 'deploy/three-host/compose.backend.yml';
+      expect(fileAt(input, backendPath).split('x-backend-env')[1]?.split('\nservices:')[0] ?? '').not.toContain(
+        'STOREFRONT_COOKIE_SECRET',
+      );
+    });
+  }
+
+  it('its example is empty and says how to generate one', () => {
+    for (const [topology, path] of [
+      ['single-host', 'deploy/.env.example'],
+      ['three-host', 'deploy/three-host/.env.storefront.example'],
+    ] as const) {
+      const text = fileAt(withAdmin({ topology }), path);
+      expect(text, path).toMatch(/^STOREFRONT_COOKIE_SECRET=$/m);
+      expect(text, path).toMatch(/openssl rand -hex 32[^\n]*\n(#[^\n]*\n)*STOREFRONT_COOKIE_SECRET=|STOREFRONT_COOKIE_SECRET[\s\S]{0,600}openssl rand -hex 32/);
+    }
+    expect(fileAt(withAdmin({ topology: 'three-host' }), 'deploy/three-host/.env.backend.example')).not.toContain(
+      'STOREFRONT_COOKIE_SECRET',
+    );
+  });
+});
+
 describe('§3 R3.7 — the origin triple is scoped by declared consumer, never by name', () => {
   it('the backend keeps `ADMIN_BASE_URL` and `CORS_ALLOWED_ORIGINS` with no admin member', () => {
     // Both are read by the **backend** — `mfa` composes mailed links from the
@@ -432,6 +473,15 @@ describe('§3 R3.7 — the origin triple is scoped by declared consumer, never b
     expect(fileAt(withAdmin(), 'deploy/compose.prod.yml')).not.toContain('VITE_API_BASE_URL');
     expect(
       deployFilesOf(planInput()).some((file) => file.content.includes('VITE_API_BASE_URL')),
+    ).toBe(false);
+  });
+
+  // Same shape as VITE_API_BASE_URL: build arg on the image, never a compose env.
+  it('`VITE_STOREFRONT_BASE_URL` is the admin build\'s and goes with the member', () => {
+    expect(fileAt(withAdmin(), 'deploy/Dockerfile.admin')).toContain('VITE_STOREFRONT_BASE_URL');
+    expect(fileAt(withAdmin(), 'deploy/compose.prod.yml')).not.toContain('VITE_STOREFRONT_BASE_URL');
+    expect(
+      deployFilesOf(planInput()).some((file) => file.content.includes('VITE_STOREFRONT_BASE_URL')),
     ).toBe(false);
   });
 
@@ -505,15 +555,23 @@ describe('§2 R2.3 and §3 R3.8 — an example Dockerfile per image, with no fou
     }
   });
 
-  it('the backend image defaults `DEPLOYMENT` to the instance\'s own, so a build with no argument is not bare core', () => {
+  it('both images default `DEPLOYMENT` to the instance\'s own, so a build with no argument is not bare core', () => {
     // A blank `DEPLOYMENT` composes no overlay module and says nothing, so an
     // image built without the `--build-arg` looked exactly like an instance
-    // with no overlay. The tree knows which deployment it is.
-    const text = fileAt(withAdmin(), 'deploy/Dockerfile.backend');
-    expect(text).toMatch(/^ARG DEPLOYMENT=acme-shop$/m);
-    expect(text).toMatch(/^ENV DEPLOYMENT=\$DEPLOYMENT$/m);
-    // The admin image reads no deployment, and gains no default for anything.
-    expect(fileAt(withAdmin(), 'deploy/Dockerfile.admin')).not.toMatch(/^ARG [A-Z0-9_]+=/m);
+    // with no overlay. The tree knows which deployment it is. The admin image
+    // reads it since #1855: it selects the deployment's admin registry
+    // (`specs/190-overlay-full-modules/` FR-081).
+    for (const path of ['deploy/Dockerfile.backend', 'deploy/Dockerfile.admin']) {
+      const text = fileAt(withAdmin(), path);
+      expect(text, path).toMatch(/^ARG DEPLOYMENT=acme-shop$/m);
+      expect(text, path).toMatch(/^ENV DEPLOYMENT=\$DEPLOYMENT$/m);
+    }
+    // And the admin image gains no default for anything else.
+    expect(
+      [...fileAt(withAdmin(), 'deploy/Dockerfile.admin').matchAll(/^ARG ([A-Z0-9_]+)=/gm)].map((m) => m[1]),
+    ).toEqual(['DEPLOYMENT']);
+    const admin = fileAt(withAdmin(), 'deploy/Dockerfile.admin');
+    expect(admin.indexOf('ARG DEPLOYMENT=')).toBeLessThan(admin.indexOf('RUN pnpm run build:admin'));
   });
 
   it('every `ARG` the example declares is a consumer the declaration names', () => {
@@ -961,4 +1019,212 @@ describe('the settings encryption key is rendered empty, with how to fill it in'
       });
     }
   }
+});
+
+/**
+ * Issue #152 — a storefront that is alive but no longer answering recovers by
+ * itself. Docker's `restart` acts on an exit and never on `unhealthy`; the
+ * storefront image's command is a supervising parent that turns "stopped
+ * answering" into an exit, and the example has to give that exit a policy to
+ * act on and an init in front of the supervisor. Read off the parsed
+ * documents, in both topologies, because a key one level too deep is a key
+ * `docker compose` reads as something else.
+ */
+describe('issue #152 — the storefront service restarts a hung server', () => {
+  const storefrontService = (topology: Topology): Record<string, unknown> => {
+    const path =
+      topology === 'single-host' ? 'deploy/compose.prod.yml' : 'deploy/three-host/compose.storefront.yml';
+    const services = parseComposeYaml(fileAt(withAdmin({ topology }), path))['services'] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(services['storefront'], `${path} has no storefront service`).toBeDefined();
+    return services['storefront']!;
+  };
+
+  for (const topology of TOPOLOGIES) {
+    it(`${topology}: restarts on an exit and runs an init in front of the supervisor`, () => {
+      const service = storefrontService(topology);
+      expect(service['restart']).toBe('unless-stopped');
+      expect(service['init']).toBe('true');
+    });
+  }
+});
+
+/**
+ * Issue #596 — a backend that is alive but no longer answering recovers by
+ * itself, by the storefront's design (#152). The image example's command is the
+ * supervising parent the instance is scaffolded with at
+ * `backend/scripts/supervise.mjs` — the platform repository's own copy, carried
+ * by this CLI — and the compose examples give its exit a policy, an init and a
+ * stop timeout that leaves the 25 s kill grace room for BullMQ's drain. The
+ * one-shot jobs keep their own commands.
+ */
+describe('issue #596 — the backend service restarts a hung API', () => {
+  const backendServices = (topology: Topology): Record<string, Record<string, unknown>> => {
+    const path =
+      topology === 'single-host' ? 'deploy/compose.prod.yml' : 'deploy/three-host/compose.backend.yml';
+    return parseComposeYaml(fileAt(withAdmin({ topology }), path))['services'] as Record<
+      string,
+      Record<string, unknown>
+    >;
+  };
+
+  for (const topology of TOPOLOGIES) {
+    it(`${topology}: restarts on an exit, runs an init and leaves 30 s to drain`, () => {
+      const services = backendServices(topology);
+      const backend = services['backend'];
+      expect(backend, 'no backend service').toBeDefined();
+      expect(backend!['restart']).toBe('unless-stopped');
+      expect(backend!['init']).toBe('true');
+      expect(backend!['stop_grace_period']).toBe('30s');
+      for (const job of ['backend-migrate', 'backend-install']) {
+        const command = String(services[job]!['command']);
+        expect(command, job).not.toMatch(/supervise/);
+        expect(services[job]!['init'], job).toBeUndefined();
+      }
+    });
+  }
+
+  it('the backend image example runs the supervisor, with the compiled API as its child', () => {
+    const commands = fileAt(withAdmin(), 'deploy/Dockerfile.backend')
+      .split('\n')
+      .filter((line) => /^CMD\s/.test(line));
+    expect(commands).toEqual(['CMD ["node", "scripts/supervise.mjs", "dist/index.js"]']);
+  });
+
+  it('scaffolds the platform repository\'s own backend supervisor, byte for byte', () => {
+    const plan = planInstance(withAdmin());
+    const file = plan.files.find((entry) => entry.path === 'backend/scripts/supervise.mjs');
+    expect(file, 'backend/scripts/supervise.mjs is not in the plan').toBeDefined();
+    expect(file!.member).toBe('backend');
+    expect(file!.kind).toBe('client');
+    const reference = readFileSync(
+      fileURLToPath(new URL('../../../../backend/scripts/supervise.mjs', import.meta.url)),
+      'utf8',
+    );
+    expect(file!.content).toBe(reference);
+  });
+});
+
+/**
+ * Issue #817 — the storefront proxy buffer margin `deploy/nginx.example.conf`
+ * carries since #805 reaches the nginx examples an instance is scaffolded with,
+ * with the same comment, in the storefront's `location` and nowhere else.
+ */
+describe('#817 — the generated storefront location carries the proxy buffer margin', () => {
+  const repositoryExample = readFileSync(
+    fileURLToPath(new URL('../../../../deploy/nginx.example.conf', import.meta.url)),
+    'utf8',
+  );
+  const margin = (() => {
+    const start = repositoryExample.indexOf("        # Headroom for the storefront's response headers.");
+    const endNeedle = '        proxy_busy_buffers_size 32k;';
+    const end = repositoryExample.indexOf(endNeedle, start);
+    expect(start, 'the repository example lost its margin').toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return repositoryExample.slice(start, end + endNeedle.length);
+  })();
+
+  /** The body of the `location <path> {` block that proxies to `target`. */
+  const locationsTo = (text: string, target: string): string[] =>
+    [...text.matchAll(/^ {4}location [^\n]*\{\n([\s\S]*?)^ {4}\}$/gm)]
+      .map((match) => match[1]!)
+      .filter((body) => body.includes(`proxy_pass http://${target};`));
+
+  for (const path of ['deploy/nginx.example.conf', 'deploy/nginx.paths.example.conf']) {
+    it(`${path}: the storefront's catch-all location has it, verbatim`, () => {
+      const text = fileAt(withAdmin(), path);
+      const storefront = [...text.matchAll(/^ {4}location \/ \{\n([\s\S]*?)^ {4}\}$/gm)]
+        .map((match) => match[1]!)
+        .filter((body) => body.includes('proxy_pass http://127.0.0.1:3000;'));
+      expect(storefront).toHaveLength(1);
+      expect(storefront[0]).toContain(margin);
+    });
+
+    it(`${path}: the API and admin locations do not`, () => {
+      const text = fileAt(withAdmin(), path);
+      for (const target of ['127.0.0.1:3001', '127.0.0.1:8080', '127.0.0.1:8080/']) {
+        for (const body of locationsTo(text, target)) {
+          expect(body).not.toContain('proxy_buffer_size');
+        }
+      }
+    });
+  }
+});
+
+describe('the response headers the examples put in front of each layer', () => {
+  /** The `server` blocks of an nginx text, brace-matched, comments removed. */
+  const serverBlocks = (text: string): readonly string[] => {
+    const plain = text
+      .split('\n')
+      .map((line) => line.replace(/#.*$/, ''))
+      .join('\n');
+    const found: string[] = [];
+    for (const match of plain.matchAll(/^\s*server\s*\{/gm)) {
+      let depth = 0;
+      const start = match.index! + match[0].length - 1;
+      for (let i = start; i < plain.length; i += 1) {
+        if (plain[i] === '{') depth += 1;
+        if (plain[i] === '}') depth -= 1;
+        if (depth === 0) {
+          found.push(plain.slice(start + 1, i));
+          break;
+        }
+      }
+    }
+    return found;
+  };
+  const policy = (text: string): ReadonlyMap<string, readonly string[]> => {
+    const value = /add_header Content-Security-Policy "([^"]*)" always;/.exec(text)?.[1];
+    expect(value, 'no Content-Security-Policy').toBeDefined();
+    return new Map(
+      value!
+        .split(';')
+        .map((part) => part.trim().split(/\s+/))
+        .map(([directive, ...sources]) => [directive!, sources] as const),
+    );
+  };
+
+  for (const path of ['deploy/nginx.example.conf', 'deploy/nginx.paths.example.conf']) {
+    for (const input of [withAdmin(), planInput()]) {
+      it(`${path}${input.adminShellVersion ? '' : ' (no admin)'}: Strict-Transport-Security on HTTPS only, from every server block`, () => {
+        const text = fileAt(input, path);
+        // Exactly this body: subdomains and the preload list are an operator's decision, not an example's.
+        expect(text).toMatch(/^map \$https \$strict_transport_security \{\n\s+on\s+"max-age=31536000";\n\s+default\s+"";\n\}$/m);
+        const servers = serverBlocks(text);
+        expect(servers.length).toBeGreaterThan(0);
+        for (const server of servers) {
+          expect(server).toContain('add_header Strict-Transport-Security $strict_transport_security always;');
+        }
+        // A location with an `add_header` of its own would drop the server block's.
+        expect(text).not.toMatch(/^ {8}add_header/m);
+      });
+    }
+  }
+
+  it('the admin image serves its bundle under a content policy, filled with the API origin it was built against', () => {
+    const dockerfile = fileAt(withAdmin(), 'deploy/Dockerfile.admin');
+    const csp = policy(dockerfile);
+    expect(csp.get('frame-ancestors')).toEqual(["'none'"]);
+    expect(csp.get('default-src')).toEqual(["'self'"]);
+    expect(csp.get('script-src')).toEqual(["'self'"]);
+    expect(csp.get('base-uri')).toEqual(["'self'"]);
+    expect(csp.get('object-src')).toEqual(["'none'"]);
+    expect(csp.get('style-src')).toEqual(expect.arrayContaining(["'self'", "'unsafe-inline'"]));
+    expect(csp.get('connect-src')).toEqual(["'self'", '${ADMIN_API_ORIGIN}']);
+    expect(csp.get('img-src')).toEqual(expect.arrayContaining(["'self'", 'data:', 'blob:', 'https:']));
+    expect(csp.get('frame-src')).toEqual(expect.arrayContaining(["'self'", 'blob:', 'https:']));
+    expect(dockerfile).toContain('add_header X-Frame-Options "DENY" always;');
+    expect(dockerfile).toContain('add_header X-Content-Type-Options "nosniff" always;');
+    expect(dockerfile).toContain('add_header Referrer-Policy "strict-origin-when-cross-origin" always;');
+    // TLS ends at the host nginx, so the admin's own server does not speak for it.
+    expect(dockerfile).not.toContain('Strict-Transport-Security');
+    // The placeholder is replaced from the same argument the bundle reads, with the bundle's fallback.
+    const render = /^RUN [^\n]*VITE_API_BASE_URL[^\n]*\$\{ADMIN_API_ORIGIN\}[^\n]*$/m.exec(dockerfile)?.[0];
+    expect(render, 'no step fills in the API origin').toBeDefined();
+    expect(render).toContain('http://localhost:3001');
+    expect(dockerfile).toMatch(/^COPY --from=build \S+ \/etc\/nginx\/conf\.d\/default\.conf$/m);
+    expect(dockerfile.indexOf('RUN pnpm run build:admin')).toBeLessThan(dockerfile.indexOf(render!));
+  });
 });

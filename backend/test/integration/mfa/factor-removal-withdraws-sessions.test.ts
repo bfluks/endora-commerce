@@ -3,7 +3,7 @@ import { TOTP, Secret } from 'otpauth';
 import {
   ADMIN_SESSION_COOKIE_NAME,
   SESSION_COOKIE_NAME,
-  type CustomerAccountMemberWritePort,
+  type CustomerAccountCommandPort,
 } from '@endora-commerce/contracts';
 import { AuditLogEntry } from '@endora-commerce/platform/kernel';
 import {
@@ -13,6 +13,7 @@ import {
 } from '../../helpers/test-server.js';
 import { PLATFORM_ADMIN_ROLE_ID } from '../../helpers/seed-admins.js';
 import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { predefinedRoleIdOf } from '../../helpers/seed-organization-roles.js';
 
 /**
  * Removing a second factor withdraws what was obtained while it stood.
@@ -152,16 +153,16 @@ describe('MFA — removing a factor withdraws sessions and pending logins', () =
     adminId = (admin.json() as { data: { id: string } }).data.id;
     const members = (
       h.container.cradle as unknown as {
-        customerAccountMemberWritePort: CustomerAccountMemberWritePort;
+        customerAccountCommandPort: CustomerAccountCommandPort;
       }
-    ).customerAccountMemberWritePort;
+    ).customerAccountCommandPort;
     const created = await members.create({
       organizationId: TEST_ORGANIZATION_ID,
       email: CUSTOMER_EMAIL,
       password: PASSWORD,
       firstName: 'Factor',
       lastName: 'Removal',
-      role: 'regular_user',
+      organizationRoleId: await predefinedRoleIdOf(h.em(), TEST_ORGANIZATION_ID, 'member'),
     });
     await h.em().flush();
     customerId = created.id;

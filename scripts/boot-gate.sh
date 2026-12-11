@@ -160,6 +160,9 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 || die2 "no such image: $IMAGE"
 # still names the interpreter would pass every assertion below and be the thing
 # D-165 exists to stop.
 IMAGE_CMD=$(docker image inspect --format '{{json .Config.Cmd}}' "$IMAGE")
+# The user the image runs as; a negative case's derivative is built back to it.
+IMAGE_USER=$(docker image inspect --format '{{.Config.User}}' "$IMAGE")
+IMAGE_USER=${IMAGE_USER:-root}
 case "$IMAGE_CMD" in
   *dist/index.js*) : ;;
   *) echo "compiled-entry-point: $IMAGE runs $IMAGE_CMD. D-165 moves production onto built output; an image whose command is not dist/index.js is not the application this gate was written to measure." >&2
@@ -196,11 +199,12 @@ app_env() {
   printf -- '-e REDIS_URL=redis://redis:6379 '
   printf -- '-e MEILISEARCH_URL=http://meilisearch:7700 -e MEILISEARCH_API_KEY=devMasterKeyChangeMe '
   printf -- '-e DEPLOYMENT=%s -e NODE_ENV=production -e PORT=3001 ' "$DEPLOYMENT"
-  # Two values a production composition refuses to default, each with its own
+  # Values a production composition refuses to default, each with its own
   # reason in the code that refuses it. They are set here rather than made
   # optional: booting under `NODE_ENV=development` to avoid them would measure a
   # different application from the one the image serves.
   printf -- '-e SESSION_COOKIE_SECRET=boot-gate-secret-not-a-real-deployment '
+  printf -- '-e NEWSLETTER_TOKEN_SECRET=boot-gate-newsletter-not-a-real-deployment '
   printf -- '-e PUBLIC_API_BASE_URL=https://boot-gate.invalid '
 }
 
@@ -312,7 +316,10 @@ expect_finding() {
   local label=$1 kind=$2 run=$3 tag findings
   NEGATIVE_CASES=$((NEGATIVE_CASES + 1))
   tag="$IMAGE-broken-$label"
-  printf 'FROM %s\n%s\n' "$IMAGE" "$run" > "$WORK/Dockerfile.$label"
+  # The image runs as an unprivileged user and its files are root's, so the
+  # breakage is applied as root and the user is put back: the derivative differs
+  # from the image under test by the RUN line and nothing else.
+  printf 'FROM %s\nUSER root\n%s\nUSER %s\n' "$IMAGE" "$run" "$IMAGE_USER" > "$WORK/Dockerfile.$label"
   if ! docker build -q -f "$WORK/Dockerfile.$label" -t "$tag" "$WORK" >/dev/null; then
     echo "[boot-gate] could not derive the broken image for \"$label\"." >&2
     NEGATIVE_FAILURES=$((NEGATIVE_FAILURES + 1))

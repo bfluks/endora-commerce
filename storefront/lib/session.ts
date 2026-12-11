@@ -1,8 +1,12 @@
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import {
+  CART_MERGE_FLASH_COOKIE_NAME,
   CUSTOMER_KNOWN_DEVICE_COOKIE_NAME,
   MFA_CHALLENGE_COOKIE_NAME,
+  RETURNS_GUEST_SESSION_COOKIE,
 } from '@endora-commerce/contracts';
+import { openCookieValue, sealCookieValue } from './sealed-cookie';
+import { siteUrl } from './seo/site-url';
 
 /**
  * Storefront session helpers (T150–T155).
@@ -14,9 +18,35 @@ import {
  * check whether the caller is authenticated.
  */
 
+/**
+ * Whether a cookie this storefront sets carries `Secure`.
+ *
+ * It follows the configuration and the request, not the build mode: a
+ * configured `https://` site address (`NEXT_PUBLIC_SITE_URL`) always sets it,
+ * and so does a request that reached the storefront over https, as the proxy in
+ * front of it reports in `x-forwarded-proto` (Next.js sets the header itself
+ * when nothing in front of it does). A forwarded `http` cannot switch it off for
+ * a site configured as https. A production build served over plain http on a
+ * private network therefore still gets its cookies back, and a development
+ * server behind a TLS proxy marks them `Secure`.
+ */
+async function secureCookie(): Promise<boolean> {
+  if (siteUrl().protocol === 'https:') return true;
+  const forwarded = (await headers()).get('x-forwarded-proto');
+  return forwarded?.split(',')[0]?.trim().toLowerCase() === 'https';
+}
+
 const SESSION_COOKIE = 'b2b_session';
 const ANON_CART_COOKIE = 'b2b_cart_anon';
-const CART_MERGE_FLASH_COOKIE = 'b2b_cart_merge_flash';
+/**
+ * The signed-out comparison's owner token, set by the `comparisons` backend
+ * module on the browser's own calls (`httpOnly`). The storefront never writes
+ * it; it only forwards it with a sign-in (issue #1189).
+ */
+const ANON_COMPARE_COOKIE = 'compare_token';
+// Published by the contracts package: the backend sets the same cookie when a
+// federated sign-in carries the signed-out basket over (issue #1188).
+const CART_MERGE_FLASH_COOKIE = CART_MERGE_FLASH_COOKIE_NAME;
 // Published by the contracts package: the backend sets the same cookie when a
 // federated sign-in hands over to the second step.
 const MFA_CHALLENGE_COOKIE = MFA_CHALLENGE_COOKIE_NAME;
@@ -32,7 +62,7 @@ export async function setMfaChallengeCookie(challengeId: string): Promise<void> 
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env['NODE_ENV'] === 'production',
+    secure: await secureCookie(),
     maxAge: 5 * 60,
   });
 }
@@ -52,6 +82,18 @@ const MFA_RECOVERY_FLASH_COOKIE = 'b2b_mfa_recovery_flash';
 const MFA_SETUP_TICKET_COOKIE = 'b2b_mfa_setup_ticket';
 
 /**
+ * The second-factor enrolment cookies below carry a TOTP secret, a setup
+ * ticket or recovery codes, so their values are sealed (`./sealed-cookie.ts`):
+ * the browser holds ciphertext only, and a value this storefront did not seal
+ * — altered, sealed under another key, or the plain JSON these cookies held
+ * before — reads as absent.
+ */
+function isStringRecord<K extends string>(value: unknown, keys: readonly K[]): value is Record<K, string> {
+  if (value === null || typeof value !== 'object') return false;
+  return keys.every((k) => typeof (value as Record<string, unknown>)[k] === 'string');
+}
+
+/**
  * Feature 042 US3 — carries the enforced-setup ticket + the secret to display
  * between the password step and the forced-setup screen (no session yet).
  */
@@ -60,12 +102,13 @@ export async function setMfaSetupTicketCookie(value: {
   secret: string;
   otpauthUri: string;
 }): Promise<void> {
+  const sealed = sealCookieValue(MFA_SETUP_TICKET_COOKIE, value);
   const jar = await cookies();
-  jar.set(MFA_SETUP_TICKET_COOKIE, JSON.stringify(value), {
+  jar.set(MFA_SETUP_TICKET_COOKIE, sealed, {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env['NODE_ENV'] === 'production',
+    secure: await secureCookie(),
     maxAge: 10 * 60,
   });
 }
@@ -76,13 +119,9 @@ export async function getMfaSetupTicketCookie(): Promise<{
   otpauthUri: string;
 } | null> {
   const jar = await cookies();
-  const raw = jar.get(MFA_SETUP_TICKET_COOKIE)?.value;
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as { setupTicket: string; secret: string; otpauthUri: string };
-  } catch {
-    return null;
-  }
+  const value = openCookieValue(MFA_SETUP_TICKET_COOKIE, jar.get(MFA_SETUP_TICKET_COOKIE)?.value);
+  if (!isStringRecord(value, ['setupTicket', 'secret', 'otpauthUri'] as const)) return null;
+  return { setupTicket: value.setupTicket, secret: value.secret, otpauthUri: value.otpauthUri };
 }
 
 export async function clearMfaSetupTicketCookie(): Promise<void> {
@@ -95,12 +134,13 @@ export async function setMfaSetupCookie(value: {
   secret: string;
   otpauthUri: string;
 }): Promise<void> {
+  const sealed = sealCookieValue(MFA_SETUP_COOKIE, value);
   const jar = await cookies();
-  jar.set(MFA_SETUP_COOKIE, JSON.stringify(value), {
+  jar.set(MFA_SETUP_COOKIE, sealed, {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env['NODE_ENV'] === 'production',
+    secure: await secureCookie(),
     maxAge: 10 * 60,
   });
 }
@@ -110,13 +150,9 @@ export async function getMfaSetupCookie(): Promise<{
   otpauthUri: string;
 } | null> {
   const jar = await cookies();
-  const raw = jar.get(MFA_SETUP_COOKIE)?.value;
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as { secret: string; otpauthUri: string };
-  } catch {
-    return null;
-  }
+  const value = openCookieValue(MFA_SETUP_COOKIE, jar.get(MFA_SETUP_COOKIE)?.value);
+  if (!isStringRecord(value, ['secret', 'otpauthUri'] as const)) return null;
+  return { secret: value.secret, otpauthUri: value.otpauthUri };
 }
 
 export async function clearMfaSetupCookie(): Promise<void> {
@@ -126,12 +162,13 @@ export async function clearMfaSetupCookie(): Promise<void> {
 
 /** One-shot delivery of freshly issued recovery codes to the "done" view. */
 export async function setMfaRecoveryFlash(codes: string[]): Promise<void> {
+  const sealed = sealCookieValue(MFA_RECOVERY_FLASH_COOKIE, codes);
   const jar = await cookies();
-  jar.set(MFA_RECOVERY_FLASH_COOKIE, JSON.stringify(codes), {
+  jar.set(MFA_RECOVERY_FLASH_COOKIE, sealed, {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env['NODE_ENV'] === 'production',
+    secure: await secureCookie(),
     maxAge: 10 * 60,
   });
 }
@@ -141,11 +178,8 @@ export async function readAndClearMfaRecoveryFlash(): Promise<string[] | null> {
   const raw = jar.get(MFA_RECOVERY_FLASH_COOKIE)?.value;
   if (!raw) return null;
   jar.delete(MFA_RECOVERY_FLASH_COOKIE);
-  try {
-    return JSON.parse(raw) as string[];
-  } catch {
-    return null;
-  }
+  const value = openCookieValue(MFA_RECOVERY_FLASH_COOKIE, raw);
+  return Array.isArray(value) && value.every((code) => typeof code === 'string') ? (value as string[]) : null;
 }
 
 /**
@@ -169,7 +203,7 @@ export async function setSessionCookie(value: string, expiresAt?: Date): Promise
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env['NODE_ENV'] === 'production',
+    secure: await secureCookie(),
     ...(expiresAt ? { expires: expiresAt } : {}),
   });
 }
@@ -186,6 +220,19 @@ export async function getAnonCartCookie(): Promise<string | null> {
   return jar.get(ANON_CART_COOKIE)?.value ?? null;
 }
 
+/**
+ * `specs/181-guest-complaints/` research R-4 — the guest complaint session, or `null`.
+ *
+ * Read on its own, as the anonymous cart's cookie is: the guest API client
+ * (`lib/api/returns-guest.ts`) forwards this one value in an allow-listed `Cookie` header and
+ * nothing else of the jar, so a customer session the same browser holds never reaches the
+ * guest routes. The cookie is set and deleted by the guest flow's route handlers.
+ */
+export async function getReturnsGuestSession(): Promise<string | null> {
+  const jar = await cookies();
+  return jar.get(RETURNS_GUEST_SESSION_COOKIE)?.value ?? null;
+}
+
 /** Persist the anon cart cookie returned by the backend on first add. */
 export async function setAnonCartCookie(value: string): Promise<void> {
   const jar = await cookies();
@@ -193,7 +240,7 @@ export async function setAnonCartCookie(value: string): Promise<void> {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env['NODE_ENV'] === 'production',
+    secure: await secureCookie(),
   });
 }
 
@@ -225,7 +272,7 @@ export async function setCartMergeFlash(outcome: CartMergeFlashOutcome): Promise
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env['NODE_ENV'] === 'production',
+    secure: await secureCookie(),
     maxAge: 30,
   });
 }
@@ -260,9 +307,43 @@ export async function readAndClearCartMergeFlash(): Promise<CartMergeFlashOutcom
 
 /** The `Cookie` header value forwarding the browser's known-device cookie, or `null`. */
 export async function knownDeviceCookieHeader(): Promise<string | null> {
+  return allowListedCookieHeader([CUSTOMER_KNOWN_DEVICE_COOKIE_NAME]);
+}
+
+/**
+ * The `Cookie` header value for the calls that can establish a customer
+ * session — the password sign-in (issue #358), the second-step verify and the
+ * enforced-enrolment completion (issue #368) — or `null`: the known-device
+ * cookie, the signed-out basket's `b2b_cart_anon` and the signed-out
+ * comparison's `compare_token` (issue #1189).
+ * The backend's post-sign-in step hands the anonymous basket to its merge
+ * (`specs/154-sales-channel-access/contracts/basket-attribution.md` §3) and the
+ * anonymous comparison to its adoption; it sees either only if it is forwarded
+ * from here. Nothing else the browser holds is sent.
+ */
+export async function signInCookieHeader(): Promise<string | null> {
+  return allowListedCookieHeader([CUSTOMER_KNOWN_DEVICE_COOKIE_NAME, ANON_CART_COOKIE, ANON_COMPARE_COOKIE]);
+}
+
+/**
+ * The `Cookie` header value for redeeming a provider **link** — the browser's
+ * own session, which the backend links the provider to only when it belongs to
+ * the account that asked for the link, and the known-device cookie — or `null`.
+ * A sign-in never sends the session: it is the one call that creates one.
+ */
+export async function linkCookieHeader(): Promise<string | null> {
+  return allowListedCookieHeader([CUSTOMER_KNOWN_DEVICE_COOKIE_NAME, SESSION_COOKIE]);
+}
+
+/** The named cookies of the browser's jar, in the order named, as one `Cookie` header value. */
+async function allowListedCookieHeader(names: readonly string[]): Promise<string | null> {
   const jar = await cookies();
-  const value = jar.get(CUSTOMER_KNOWN_DEVICE_COOKIE_NAME)?.value;
-  return value ? `${CUSTOMER_KNOWN_DEVICE_COOKIE_NAME}=${encodeURIComponent(value)}` : null;
+  const pairs: string[] = [];
+  for (const name of names) {
+    const value = jar.get(name)?.value;
+    if (value) pairs.push(`${name}=${encodeURIComponent(value)}`);
+  }
+  return pairs.length > 0 ? pairs.join('; ') : null;
 }
 
 /**
@@ -277,7 +358,7 @@ export async function rememberKnownDevice(setCookie: string[]): Promise<void> {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env['NODE_ENV'] === 'production',
+    secure: await secureCookie(),
     ...(cookie.maxAge !== undefined ? { maxAge: cookie.maxAge } : {}),
   });
 }

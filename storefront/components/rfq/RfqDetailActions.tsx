@@ -33,9 +33,25 @@ export interface RfqDetailActionsProps {
   rejectAction: (formData: FormData) => Promise<void>;
   convertAction: (formData: FormData) => Promise<void>;
   resubmitAction: (formData: FormData) => Promise<void>;
+  /**
+   * `specs/170-organization-roles/` (FR-030, FR-057) — "place order" fills the basket, so it is
+   * offered only when the member's role holds `carts.create`. Defaults to `true`.
+   */
+  canConvert?: boolean;
+  /** FR-040 — resubmitting raises a new quote request: `quote_requests.create`. Defaults to `true`. */
+  canResubmit?: boolean;
+  /**
+   * `specs/199-quote-request-parties/` checkpoint B D-8 — why the server would refuse "place order"
+   * (and resubmit) for this viewer: `head_office_contact` when the viewer belongs to another
+   * Organization than the quote's. Issue #2371: one info note (`role="note"`) covering both
+   * missing actions, plus disabled Place order / Submit again that point at it.
+   */
+  convertRefusal?: 'head_office_contact' | null;
 }
 
 const NOTICE_ID = 'rfq-validity-notice';
+/** Issue #2371 — outside-org refusal note; disabled Place order / Submit again point here. */
+const CONVERT_REFUSAL_ID = 'rfq-convert-refusal-notice';
 
 export function RfqDetailActions({
   rfqId,
@@ -48,6 +64,9 @@ export function RfqDetailActions({
   rejectAction,
   convertAction,
   resubmitAction,
+  canConvert = true,
+  canResubmit = true,
+  convertRefusal = null,
 }: RfqDetailActionsProps): ReactNode {
   const t = tForLocale(locale);
   /**
@@ -59,10 +78,44 @@ export function RfqDetailActions({
    * it stays subordinate to Accept or Place order.
    */
   const anythingBlocked = gate.acceptBlocked || gate.convertBlocked;
+  /**
+   * Approved / Canceled — statuses where Place order and/or Submit again are the expected
+   * actions for the quote organization (issue #2371.3; the issue says "Rejected", the
+   * storefront status is `Canceled`).
+   */
+  const outsideOrgActionStatus = status === 'Approved' || status === 'Canceled';
+  const showConvertRefusal = status === 'Approved' && canConvert && convertRefusal !== null;
+  const showResubmitRefusal = canResubmit && convertRefusal !== null && outsideOrgActionStatus;
+  // Note even when both abilities are off: the sentence still explains why the actions are gone.
+  const showOutsideOrgNote = convertRefusal !== null && outsideOrgActionStatus;
 
   return (
     <>
       <RfqValidityNotice noticeKey={gate.noticeKey} id={NOTICE_ID} locale={locale} />
+
+      {/*
+        Issue #2371 — one note for the whole outside-Organization case (Place order and
+        Submit again). Same placement as RfqValidityNotice (Proximity): above the row,
+        normal ink, `role="note"` (not `alert` — nothing broke). Disabled controls keep
+        the expected actions visible and name this note with aria-describedby.
+      */}
+      {showOutsideOrgNote ? (
+        <p
+          id={CONVERT_REFUSAL_ID}
+          role="note"
+          style={{
+            color: 'var(--ink-900)',
+            background: 'var(--surface)',
+            border: '1px solid var(--line)',
+            borderRadius: 'var(--r-sm)',
+            padding: '10px 12px',
+            marginBottom: 12,
+            fontSize: 13,
+          }}
+        >
+          {t(`account.quoteRequest.error.RFQ_PARTY_CHANGE_NOT_ALLOWED.${convertRefusal}`)}
+        </p>
+      ) : null}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {awaitingCustomerRevisionAcceptance ? (
@@ -76,7 +129,7 @@ export function RfqDetailActions({
                 disabled={gate.acceptBlocked}
                 aria-describedby={gate.acceptBlocked ? NOTICE_ID : undefined}
               >
-                Akceptuj wersję
+                {t('quoteRequests.actions.acceptRevision')}
               </button>
             </form>
             {/*
@@ -91,7 +144,7 @@ export function RfqDetailActions({
               <input
                 type="text"
                 name="reason"
-                placeholder="Powód odrzucenia (opcjonalny)"
+                placeholder={t('quoteRequests.actions.rejectReasonPlaceholder')}
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: 'var(--r-sm)',
@@ -100,13 +153,23 @@ export function RfqDetailActions({
                 }}
               />
               <button type="submit" className="btn btn--outline">
-                Odrzuć
+                {t('quoteRequests.actions.reject')}
               </button>
             </form>
           </>
         ) : null}
 
-        {status === 'Approved' ? (
+        {showConvertRefusal ? (
+          <button
+            type="button"
+            className="btn btn--dark"
+            disabled
+            aria-describedby={CONVERT_REFUSAL_ID}
+          >
+            {t('quoteRequests.actions.placeOrder')}
+          </button>
+        ) : null}
+        {status === 'Approved' && canConvert && convertRefusal === null ? (
           <form action={convertAction}>
             <input type="hidden" name="rfqId" value={rfqId} />
             <button
@@ -115,17 +178,29 @@ export function RfqDetailActions({
               disabled={gate.convertBlocked}
               aria-describedby={gate.convertBlocked ? NOTICE_ID : undefined}
             >
-              Złóż zamówienie z tej oferty
+              {t('quoteRequests.actions.placeOrder')}
             </button>
           </form>
         ) : null}
 
-        <form action={resubmitAction}>
-          <input type="hidden" name="rfqId" value={rfqId} />
-          <button type="submit" className={anythingBlocked ? 'btn btn--dark' : 'btn btn--outline'}>
+        {showResubmitRefusal ? (
+          <button
+            type="button"
+            className="btn btn--outline"
+            disabled
+            aria-describedby={CONVERT_REFUSAL_ID}
+          >
             {t('quoteRequests.resubmit')}
           </button>
-        </form>
+        ) : null}
+        {canResubmit && convertRefusal === null ? (
+          <form action={resubmitAction}>
+            <input type="hidden" name="rfqId" value={rfqId} />
+            <button type="submit" className={anythingBlocked ? 'btn btn--dark' : 'btn btn--outline'}>
+              {t('quoteRequests.resubmit')}
+            </button>
+          </form>
+        ) : null}
       </div>
     </>
   );

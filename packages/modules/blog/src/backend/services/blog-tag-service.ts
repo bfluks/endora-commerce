@@ -7,7 +7,9 @@ import {
   type BlogTagInboundReferencesResponse,
   type CreateBlogTagRequest,
   type PatchBlogTagRequest,
+  isUuidShape,
 } from '@endora-commerce/contracts';
+import { escapeLikePattern } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 import type { BlogCacheService } from './blog-cache.js';
 
@@ -56,7 +58,8 @@ export class BlogTagService {
     const params: unknown[] = [];
     if (filters.q) {
       where.push(`(name::text ilike ? or code ilike ?)`);
-      params.push(`%${filters.q}%`, `%${filters.q}%`);
+      const like = `%${escapeLikePattern(filters.q)}%`;
+      params.push(like, like);
     }
     const whereSql = `where ${where.join(' and ')}`;
 
@@ -208,6 +211,7 @@ export class BlogTagService {
   }
 
   async getInboundReferences(id: string): Promise<BlogTagInboundReferencesResponse> {
+    if (!isUuidShape(id)) return { posts: [], totalPosts: 0 };
     const em = this.emFactory();
     const totalRows = (await em.execute(
       `select count(*)::int as n from blog_post_tags where blog_tag_id = ?`,
@@ -237,6 +241,7 @@ export class BlogTagService {
   // ────────────────────────────────────────────────────────────────────
 
   private async findRow(em: EntityManager, id: string): Promise<TagRow | null> {
+    if (!isUuidShape(id)) return null;
     const rows = (await em.execute(
       `select * from blog_tags where id = ? and deleted_at is null limit 1`,
       [id],

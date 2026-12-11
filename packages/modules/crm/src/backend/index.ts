@@ -11,19 +11,26 @@ import type {
   AuthSessionReadPort,
   CatalogProductReadPort,
   CustomerAccountReadPort,
+  CustomFieldCarryPort,
+  CustomFieldCarryReceiverPort,
   CustomFieldDefinitionReadPort,
+  CustomFieldListFilterPort,
   CustomFieldValuePort,
   EmailDefaultsRegistryPort,
+  OpportunityCommandPort,
   OpportunityReadPort,
-  OpportunityTransitionPort,
+  OrderListPort,
   OrderReadPort,
-  OrderTransitionPort,
+  OrderCommandPort,
   OrganizationDetailsPort,
   QuoteRequestReadPort,
+  ReportingTimeZonePort,
   PermissionReadPort,
   SalesChannelAttributionRegistryPort,
   SalesRepAssignmentPort,
   SettingsAdminPort,
+  ProjectReadPort,
+  TaskReadPort,
   TransactionalEmailSender,
 } from '@endora-commerce/contracts';
 import { CRM_WEBHOOK_EVENT_TYPES, type WebhookEventRegistryPort } from '@endora-commerce/contracts';
@@ -33,13 +40,17 @@ import type { Redis } from 'ioredis';
 import {
   effectiveState,
   enterSystemScope,
+  lazyEntityExtensionReads,
   lazyPort,
+  type EntityExtensionReads,
   type ModuleContext,
   type AuditPort,
   type RequireAdminFactory,
+  type SchemaExtensionReads,
   type SettingsReadPort,
 } from '@endora-commerce/platform/kernel';
 import { createOpportunityAdminSearchProvider } from './admin-search-provider.js';
+import { opportunityFieldSetRegistration } from './forms/opportunity-field-set.js';
 import { EVENT_REMINDER_DEFAULT, EVENT_REMINDER_EMAIL_CODE } from './email-templates/event-reminder-defaults.js';
 import { registerCrmAnalyticsRoutes } from './routes/routes.analytics.js';
 import { registerCrmAssignmentRoutes } from './routes/routes.assignment.js';
@@ -55,9 +66,11 @@ import { registerCrmLinkRoutes } from './routes/routes.links.js';
 import { registerCrmLookupRoutes } from './routes/routes.lookups.js';
 import { registerCrmOpportunityRoutes } from './routes/routes.opportunities.js';
 import { registerCrmTagRoutes } from './routes/routes.tags.js';
+import { registerCrmListViewRoutes } from './routes/routes.list-views.js';
 import { registerCrmTransitionRoutes } from './routes/routes.transitions.js';
 import { registerCrmWorkflowRoutes } from './routes/routes.workflow.js';
 import { AnalyticsService } from './services/analytics-service.js';
+import { reportingTimeZoneOf } from './services/reporting-time-zone.js';
 import { BoardCardFieldService } from './services/board-card-field-service.js';
 import { BoardService } from './services/board-service.js';
 import { CalendarService } from './services/calendar-service.js';
@@ -66,9 +79,17 @@ import { registerCrmAuditReferences } from './services/crm-audit-references.js';
 import { CrmDocumentLookupService } from './services/crm-document-lookup-service.js';
 import { CrmLookupService } from './services/crm-lookup-service.js';
 import { createAdminReach } from './services/admin-reach.js';
-import { createOwnerReadChecks, type OwnerReadChecks } from './services/owner-read-permissions.js';
+import {
+  createOwnerReadCheck,
+  createOwnerReadChecks,
+  CRM_READ_PERMISSION,
+  type OwnerReadChecks,
+} from './services/owner-read-permissions.js';
 import { createCrmNotifier, type CrmNotifier } from './services/crm-notifier.js';
 import { createCrmQuoteRequests, type CrmQuoteRequests } from './services/crm-quote-requests.js';
+import { createCrmProjects, type CrmProjects } from './services/crm-projects.js';
+import { createCrmTasks, type CrmTasks } from './services/crm-tasks.js';
+import { createCarryIntoDocument } from './services/opportunity-document-carry.js';
 import { DocumentOpportunityService } from './services/document-opportunity-service.js';
 import { createEventReminderEmail } from './services/event-reminder-email.js';
 import { EventReminderService } from './services/event-reminder-service.js';
@@ -77,13 +98,13 @@ import { OpportunityAttachmentService } from './services/opportunity-attachment-
 import { OpportunityAttachmentUploadService } from './services/opportunity-attachment-upload-service.js';
 import { OpportunityAutoCreateService } from './services/opportunity-auto-create-service.js';
 import { MentionService } from './services/mention-service.js';
+import { OpportunityCommandService } from './services/opportunity-command-port.js';
 import { OpportunityCommentService } from './services/opportunity-comment-service.js';
 import { OpportunityEventService } from './services/opportunity-event-service.js';
 import { OpportunityHistoryService } from './services/opportunity-history-service.js';
 import { OpportunityLinkService } from './services/opportunity-link-service.js';
 import { OpportunityOriginLinkService, readEventOrigin } from './services/opportunity-origin-link-service.js';
 import { OpportunityReadPortService } from './services/opportunity-read-port.js';
-import { OpportunityTransitionPortService } from './services/opportunity-transition-port.js';
 import { OpportunityService } from './services/opportunity-service.js';
 import { OpportunityTransitionGuardRegistry } from './services/opportunity-transition-guard-registry.js';
 import { OpportunityTransitionService } from './services/opportunity-transition-service.js';
@@ -95,6 +116,7 @@ import {
 } from './services/order-status-propagation-service.js';
 import { registerOpportunitySalesChannelAttributions } from './services/sales-channel-attributions.js';
 import { TagService } from './services/tag-service.js';
+import { OpportunityListViewService } from './services/opportunity-list-view-service.js';
 import { WorkflowConfigService } from './services/workflow-config-service.js';
 import { WorkflowReadService } from './services/workflow-read-service.js';
 import { eventReminderTick, startEventReminders } from './workers/event-reminder-worker.js';
@@ -103,8 +125,11 @@ import {
   startValueRecalculation,
   type ValueRecalculationProducer,
 } from './workers/value-recalculation-worker.js';
+import { CRM_MERGE_PARTICIPATION_KEY, CrmOpportunityMergeParticipant } from './merge/organization-merge-participant.js';
+import { CRM_PROJECT_MERGE_PARTICIPATION_KEY, CrmProjectReferenceMergeParticipant } from './merge/project-merge-participant.js';
 import { CrmOpportunity } from './entities/crm-opportunity.entity.js';
 import { CrmOpportunityAttachment } from './entities/crm-opportunity-attachment.entity.js';
+import { CrmOpportunityValueChange } from './entities/crm-opportunity-value-change.entity.js';
 import { CrmOpportunityComment } from './entities/crm-opportunity-comment.entity.js';
 import { CrmOpportunityEvent } from './entities/crm-opportunity-event.entity.js';
 import { CrmMessageReadBaseline } from './entities/crm-message-read-baseline.entity.js';
@@ -118,6 +143,7 @@ import { CrmOpportunityTag } from './entities/crm-opportunity-tag.entity.js';
 import { CrmOrderStatusMapping } from './entities/crm-order-status-mapping.entity.js';
 import { CrmStatusPropagation } from './entities/crm-status-propagation.entity.js';
 import { CrmTag } from './entities/crm-tag.entity.js';
+import { CrmOpportunityListSavedView } from './entities/crm-opportunity-list-saved-view.entity.js';
 import { CrmValueCountingStatus } from './entities/crm-value-counting-status.entity.js';
 
 /**
@@ -156,6 +182,11 @@ interface CrmCradle {
   readonly opportunityTransitionGuardRegistry: OpportunityTransitionGuardRegistry;
   readonly crmOwnerReadChecks: OwnerReadChecks;
   readonly crmMentionService: MentionService;
+  /**
+   * `specs/193-admin-form-extensions/` D-300.1 — the platform's admin-read
+   * attachment, registered by the composition root; read at the point of use.
+   */
+  readonly schemaExtensionReads: SchemaExtensionReads;
 }
 
 export function registerModule(ctx: ModuleContext): void {
@@ -217,6 +248,10 @@ export function registerModule(ctx: ModuleContext): void {
             quoteRequests: crmQuoteRequests,
             linksChanged: (opportunityId) => crmOpportunityValueService.recalculate(opportunityId),
             mayRead: crmOwnerReadChecks,
+            // Feature 162 — an Order joining from its Quote Request carries its
+            // values into the Opportunity's empty fields.
+            customFieldCarry: lazyPort<CustomFieldCarryPort>(ctx, 'customFieldCarryPort'),
+            warn: (fields, message) => ctx.log.warn(fields, message),
           }),
       )
       .singleton(),
@@ -248,7 +283,7 @@ export function registerModule(ctx: ModuleContext): void {
           new OrderStatusPropagationService({
             emFactory,
             commandBus,
-            orderTransitions: lazyPort<OrderTransitionPort>(ctx, 'orderTransitionPort'),
+            orderTransitions: lazyPort<OrderCommandPort>(ctx, 'orderCommandPort'),
             orders: lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
             canReadOrders: crmOwnerReadChecks.orders,
           }),
@@ -388,6 +423,8 @@ export function registerModule(ctx: ModuleContext): void {
             references: crmReferenceService,
             canReach: createAdminReach(lazyPort<AdminTenantScopePort>(ctx, 'adminTenantScopePort')),
             mentions: crmMentionService,
+            // Issue #2005 — a note's values; the owner is non-deactivatable.
+            customFields: lazyPort<CustomFieldValuePort>(ctx, 'customFieldValueService'),
           }),
       )
       .singleton(),
@@ -424,10 +461,22 @@ export function registerModule(ctx: ModuleContext): void {
    * non-destructive and reversible (Constitution XVII); the registry honours
    * an absent contributor for exactly this reason.
    */
+  //
+  // The descriptor is also **reader-restricted** (`specs/166-asset-reference-visibility/`
+  // FR-002, R-15): the library shows a file only to a reader who may see a
+  // record using it, and asks this module which Opportunities the caller
+  // reaches. It asks only while CRM is present — the library decides that, not
+  // this hook — and the permission read is a lazy port, resolved per call.
   ctx.onBoot(() => {
     registerCrmAssetReferences(
       lazyPort<AssetReferenceRegistryPort>(ctx, 'assetReferenceRegistry'),
       ctx.cradle<CrmCradle>().emFactory,
+      {
+        mayReadOpportunities: createOwnerReadCheck(
+          lazyPort<PermissionReadPort>(ctx, 'permissionService'),
+          CRM_READ_PERMISSION,
+        ),
+      },
     );
   });
 
@@ -439,6 +488,12 @@ export function registerModule(ctx: ModuleContext): void {
       .asFunction(({ emFactory, commandBus }: CrmCradle) => new TagService({ emFactory, commandBus }))
       .singleton(),
   });
+
+  // `specs/193-admin-form-extensions/` WP-E4 (FR-041, FR-081) — every write of
+  // the opportunity field set, so a deployment's tightened field rule binds the
+  // admin forms, the inline edits, the admin API, the port and the automatic
+  // creation alike.
+  ctx.fieldSets([opportunityFieldSetRegistration]);
 
   // --- Opportunities -------------------------------------------------------
   // Create, list, read, edit, delete. The Organization, the contact person and
@@ -475,6 +530,11 @@ export function registerModule(ctx: ModuleContext): void {
             // Commands write. The owner is non-deactivatable, so this is a
             // plain binding edge with no off state to degrade into.
             customFields: lazyPort<CustomFieldValuePort>(ctx, 'customFieldValueService'),
+            // Feature 157 — the list's custom-field filters.
+            customFieldListFilter: lazyPort<CustomFieldListFilterPort>(ctx, 'customFieldListFilterPort'),
+            // Feature 162 — a document's values carried into the Opportunity created for it.
+            customFieldCarry: lazyPort<CustomFieldCarryPort>(ctx, 'customFieldCarryPort'),
+            warn: (fields, message) => ctx.log.warn(fields, message),
             // --- end of Custom fields ----------------------------------------
             recalculateValue: (opportunityId) => crmOpportunityValueService.recalculate(opportunityId),
             liveFigure: (opportunity) => crmOpportunityValueService.liveFigure(opportunity),
@@ -746,12 +806,17 @@ export function registerModule(ctx: ModuleContext): void {
   ctx.di.register({
     crmOpportunityOriginLinkService: ctx
       .asFunction(
-        ({ emFactory, crmOpportunityLinkService }: CrmCradle) =>
+        ({ emFactory, crmOpportunityLinkService, crmQuoteRequests }: CrmCradle & ValueCradle) =>
           new OpportunityOriginLinkService({
             emFactory,
             links: crmOpportunityLinkService,
             adminScope: lazyPort<AdminTenantScopePort>(ctx, 'adminTenantScopePort'),
             warn: (fields, message) => ctx.log.warn(fields, message),
+            carryIntoDocument: createCarryIntoDocument({
+              orders: lazyPort<CustomFieldCarryReceiverPort>(ctx, 'orderCustomFieldCarryPort'),
+              quoteRequests: lazyPort<CustomFieldCarryReceiverPort>(ctx, 'quoteRequestCustomFieldCarryPort'),
+              quoteRequestsPresent: () => crmQuoteRequests.isPresent(),
+            }),
           }),
       )
       .singleton(),
@@ -772,19 +837,53 @@ export function registerModule(ctx: ModuleContext): void {
   // --- end of Created from an Opportunity ----------------------------------------
 
   // --- References (User Story 12) -------------------------------------------
-  // Products, Orders and people mentioned in a description, a note or a message. The
-  // Opportunity and the comment services store a text's references in the
-  // Command that saves the text and resolve them when they render it; the
-  // names come from `catalog`'s, `orders`' and `admin_users`' read ports, under
+  // Products, Orders, people, Quote Requests and Tasks mentioned in a
+  // description, a note or a message (the last two since
+  // `specs/163-projects-and-tasks/` FR-044). The Opportunity and the comment
+  // services store a text's references in the Command that saves the text and
+  // resolve them when they render it; the names come from `catalog`'s,
+  // `orders`', `admin_users`', `quote_requests`' and `tasks`' read ports, under
   // the reader's scope, every time.
+  //
+  // `tasks` is operator-switchable and this module degrades without it (the
+  // manifest's `degrades-without` edge on `taskReadPort`): `crmTasks` is the one
+  // door to its read port, and every caller asks `isPresent()` before it goes
+  // through — as `crmQuoteRequests` is for the quote desk.
   ctx.di.register({
+    crmTasks: ctx.asFunction(() => createCrmTasks(lazyPort<TaskReadPort>(ctx, 'taskReadPort'))).singleton(),
+    // `projects` is operator-switchable too (the manifest's `degrades-without`
+    // edge on `projectReadPort`, `specs/165-task-management/` R-5): the same
+    // one-door rule, `isPresent()` first.
+    crmProjects: ctx.asFunction(() => createCrmProjects(lazyPort<ProjectReadPort>(ctx, 'projectReadPort'))).singleton(),
+    // An Opportunity referred to is this module's own: read through the same
+    // class the published port is, unregistered as a port, under the reader's scope.
+    crmOpportunityRecords: ctx
+      .asFunction(
+        ({ emFactory, crmWorkflowReadService }: CrmCradle) =>
+          new OpportunityReadPortService(
+            emFactory,
+            crmWorkflowReadService,
+            () => ctx.cradle<CrmCradle>().crmOpportunityCommentService,
+          ),
+      )
+      .singleton(),
     crmReferenceService: ctx
       .asFunction(
-        ({ crmOwnerReadChecks }: CrmCradle) =>
+        ({
+          crmOwnerReadChecks,
+          crmQuoteRequests,
+          crmTasks,
+          crmProjects,
+          crmOpportunityRecords,
+        }: CrmCradle & ValueCradle & ReferencesCradle) =>
           new ReferenceService({
             products: lazyPort<CatalogProductReadPort>(ctx, 'catalogProductReadPort'),
             orders: lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
             adminUsers: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
+            quoteRequests: crmQuoteRequests,
+            tasks: crmTasks,
+            opportunities: crmOpportunityRecords,
+            projects: crmProjects,
             mayRead: crmOwnerReadChecks,
           }),
       )
@@ -801,12 +900,19 @@ export function registerModule(ctx: ModuleContext): void {
   ctx.di.register({
     crmOpportunityHistoryService: ctx
       .asFunction(
-        ({ emFactory, auditLogService, crmReferenceService }: CrmCradle & HistoryCradle & ReferencesCradle) =>
+        ({
+          emFactory,
+          auditLogService,
+          crmReferenceService,
+          crmOwnerReadChecks,
+        }: CrmCradle & HistoryCradle & ReferencesCradle) =>
           new OpportunityHistoryService({
             emFactory,
             auditLog: auditLogService,
             adminUsers: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
             references: crmReferenceService,
+            // Feature 162 (owner ruling P2 = a) — values only for `custom_fields:read`.
+            mayReadCustomFields: crmOwnerReadChecks.customFields,
           }),
       )
       .singleton(),
@@ -872,6 +978,26 @@ export function registerModule(ctx: ModuleContext): void {
   });
   // --- end of Lookups ----------------------------------------------------------
 
+  // --- Saved views (issue #1734) -------------------------------------------------
+  // Named presets of the Opportunities page's filters and sort, one set for the
+  // list and the board, on feature 147's rules (`specs/147-saved-views/`). A
+  // view is an administrator's own UI configuration, not a domain write, so it
+  // does not run through the Command Bus (feature 147 research R-14). One
+  // service, one `ctx.routes`, this one section.
+  ctx.di.register({
+    crmOpportunityListViewService: ctx
+      .asFunction(({ emFactory }: CrmCradle) => new OpportunityListViewService(emFactory, ctx.log))
+      .singleton(),
+  });
+  ctx.routes(async (app) => {
+    const cradle = ctx.cradle<CrmCradle & { readonly crmOpportunityListViewService: OpportunityListViewService }>();
+    await registerCrmListViewRoutes(app, {
+      listViewService: cradle.crmOpportunityListViewService,
+      requireAdmin: cradle.requireAdmin,
+    });
+  });
+  // --- end of Saved views --------------------------------------------------------
+
   // --- Attachment upload (research N-F1) ----------------------------------------
   // One request that stores a file in the media library and attaches it, gated
   // by `crm:write` alone: the library's own upload endpoint asks for the
@@ -917,6 +1043,11 @@ export function registerModule(ctx: ModuleContext): void {
             workflowRead: crmWorkflowReadService,
             adminUsers: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
             summarize: (rows) => crmOpportunityService.summarize(rows),
+            // `analytics`' reporting time zone, or UTC while it is off (`degrades-without`, #474).
+            reportingTimeZone: reportingTimeZoneOf({
+              present: () => effectiveState.isPresent('analytics'),
+              port: lazyPort<ReportingTimeZonePort>(ctx, 'reportingTimeZonePort'),
+            }),
           }),
       )
       .singleton(),
@@ -973,16 +1104,38 @@ export function registerModule(ctx: ModuleContext): void {
     ctx
       .asFunction(
         ({ emFactory, crmWorkflowReadService }: CrmCradle) =>
-          new OpportunityReadPortService(emFactory, crmWorkflowReadService),
+          new OpportunityReadPortService(
+            emFactory,
+            crmWorkflowReadService,
+            () => ctx.cradle<CrmCradle>().crmOpportunityCommentService,
+            // `specs/187-side-table-extensions/` FR-058 — `include` on the
+            // record reads; resolved only for a read that names one.
+            lazyEntityExtensionReads(() => ctx.cradle<{ entityExtensionReads: EntityExtensionReads }>().entityExtensionReads),
+          ),
       )
       .singleton(),
   );
-  ctx.di.providePort<OpportunityTransitionPort>(
-    'opportunityTransitionPort',
+  /**
+   * `specs/186-aggregate-ports/` US9 (issue #1827) — the Opportunity
+   * aggregate's write port: each method calls the service method its admin
+   * route calls, so the two run one Command. The services are read per call
+   * from the cradle, as the read port reads the comment service.
+   */
+  ctx.di.providePort<OpportunityCommandPort>(
+    'opportunityCommandPort',
     ctx
       .asFunction(
-        ({ emFactory, crmWorkflowReadService, crmOpportunityTransitionService }: CrmCradle) =>
-          new OpportunityTransitionPortService(emFactory, crmWorkflowReadService, crmOpportunityTransitionService),
+        ({ emFactory, crmWorkflowReadService }: CrmCradle) =>
+          new OpportunityCommandService({
+            emFactory,
+            workflowRead: crmWorkflowReadService,
+            opportunities: () => ctx.cradle<CrmCradle>().crmOpportunityService,
+            assignment: () => ctx.cradle<CrmCradle>().crmOpportunityAssignmentService,
+            transitions: () => ctx.cradle<CrmCradle>().crmOpportunityTransitionService,
+            links: () => ctx.cradle<CrmCradle>().crmOpportunityLinkService,
+            comments: () => ctx.cradle<CrmCradle>().crmOpportunityCommentService,
+            records: lazyPort<OpportunityReadPort>(ctx, 'opportunityReadPort'),
+          }),
       )
       .singleton(),
   );
@@ -1006,14 +1159,32 @@ export function registerModule(ctx: ModuleContext): void {
   // The Quote Requests an Opportunity's link picker chooses from, through
   // `quote_requests`' read port and behind `crm:write` — the quote desk's own
   // list asks for the right to handle quotes. Absent with that module off.
+  //
+  // And the `@@` document list of an Opportunity's texts
+  // (`specs/163-projects-and-tasks/` FR-044): the Organization's Orders through
+  // `orders`' published list, its Quote Requests as above, and Tasks through
+  // `crmTasks` — each group only for a holder of its owner's read code and only
+  // while its owner is present.
   ctx.di.register({
     crmDocumentLookupService: ctx
       .asFunction(
-        ({ crmQuoteRequests, crmOwnerReadChecks }: CrmCradle & ValueCradle) =>
+        ({
+          emFactory,
+          crmQuoteRequests,
+          crmOwnerReadChecks,
+          crmTasks,
+          crmProjects,
+          crmOpportunityRecords,
+        }: CrmCradle & ValueCradle & ReferencesCradle) =>
           new CrmDocumentLookupService({
+            emFactory,
             quoteRequestPresence: crmQuoteRequests,
             quoteRequests: lazyPort<QuoteRequestReadPort>(ctx, 'quoteRequestReadPort'),
-            mayReadQuoteRequests: crmOwnerReadChecks.quoteRequests,
+            orders: lazyPort<OrderListPort>(ctx, 'orderListPort'),
+            tasks: crmTasks,
+            opportunities: crmOpportunityRecords,
+            projects: crmProjects,
+            mayRead: crmOwnerReadChecks,
           }),
       )
       .singleton(),
@@ -1178,6 +1349,12 @@ export function registerModule(ctx: ModuleContext): void {
     await registerCrmOpportunityRoutes(app, {
       opportunityService: cradle.crmOpportunityService,
       requireAdmin,
+      // `specs/193-admin-form-extensions/` D-300.1 — `?extensions=` on the
+      // detail; resolved per call from the kernel registration.
+      schemaExtensionReads: {
+        attach: (em, host, records, requested) => ctx.cradle<CrmCradle>().schemaExtensionReads.attach(em, host, records, requested),
+      },
+      emFactory: () => ctx.cradle<CrmCradle>().emFactory(),
     });
     await registerCrmAssignmentRoutes(app, {
       assignmentService: cradle.crmOpportunityAssignmentService,
@@ -1208,6 +1385,31 @@ export function registerModule(ctx: ModuleContext): void {
       requireAdmin,
     });
   });
+
+  // `specs/192-organization-merge/` T062 — this module's part of an
+  // Organization merge: the loser's Opportunities follow the survivor through
+  // this module's own Command (`crm.opportunity.merge_reassign`). Registration
+  // only; never called while this module is off (its step is deferred).
+  ctx.merge.participate(
+    'organization',
+    CRM_MERGE_PARTICIPATION_KEY,
+    new CrmOpportunityMergeParticipant({
+      emFactory: () => ctx.cradle<CrmCradle>().emFactory(),
+      commandBus: { run: (command) => ctx.cradle<CrmCradle>().commandBus.run(command) },
+    }),
+  );
+  // `specs/192-organization-merge/` US6, T085 — this module's part of a Project
+  // merge: references naming the loser in Opportunities' texts name the
+  // survivor (`crm.opportunity_reference.merge_reassign`). Dropped by the
+  // composition where no module hosts Project merges.
+  ctx.merge.participate(
+    'project',
+    CRM_PROJECT_MERGE_PARTICIPATION_KEY,
+    new CrmProjectReferenceMergeParticipant({
+      emFactory: () => ctx.cradle<CrmCradle>().emFactory(),
+      commandBus: { run: (command) => ctx.cradle<CrmCradle>().commandBus.run(command) },
+    }),
+  );
 }
 
 /** What the value section reads from the container, beside {@link CrmCradle}. */
@@ -1246,6 +1448,12 @@ interface BoardCardCradle {
 /** What the references section registers. */
 interface ReferencesCradle {
   readonly crmReferenceService: ReferenceService;
+  /** The one door to `tasks`' read port (`specs/163-projects-and-tasks/` FR-044). */
+  readonly crmTasks: CrmTasks;
+  /** The one door to `projects`' read port (`specs/165-task-management/` R-5). */
+  readonly crmProjects: CrmProjects;
+  /** This module's own Opportunities as records — what a reference to one is named from. */
+  readonly crmOpportunityRecords: OpportunityReadPortService;
 }
 
 /** What the change-history section reads from the container. */
@@ -1301,14 +1509,17 @@ function readOrderStatusChange(payload: unknown): OrderStatusChange | null {
  * the package is installed; a missing array is answered with zero entities
  * registered and no error anywhere.
  *
- * Sixteen classes, the whole schema of the module: the Opportunity
- * (`@OrgScoped`), its nine children (`@TransitivelyScoped` through it) and
- * six global tables (`@GlobalEntity`). Thirteen were here before the
+ * Eighteen classes, the whole schema of the module: the Opportunity
+ * (`@OrgScoped`), its ten children (`@TransitivelyScoped` through it) and
+ * seven global tables (`@GlobalEntity`). Thirteen were here before the
  * first user story, so that no story changed a generated registry; the
  * fourteenth, `CrmOpportunityEvent`, came with User Stories 21 and 22. The
  * fifteenth and sixteenth came with the unread count of the Messages tab: a
  * ninth child, `CrmOpportunityMessageRead`, and a sixth global table of one
- * row, `CrmMessageReadBaseline`.
+ * row, `CrmMessageReadBaseline`. The seventeenth, a tenth child,
+ * `CrmOpportunityValueChange`, holds the values the platform audit log no
+ * longer carries (issue #470). The eighteenth, a seventh global table,
+ * `CrmOpportunityListSavedView`, holds the page's saved views (issue #1734).
  */
 export const entities = [
   CrmMessageReadBaseline,
@@ -1317,12 +1528,14 @@ export const entities = [
   CrmOpportunityComment,
   CrmOpportunityEvent,
   CrmOpportunityLink,
+  CrmOpportunityListSavedView,
   CrmOpportunityMessageRead,
   CrmOpportunityReference,
   CrmOpportunityStatus,
   CrmOpportunityStatusHistory,
   CrmOpportunityStatusTransition,
   CrmOpportunityTag,
+  CrmOpportunityValueChange,
   CrmOrderStatusMapping,
   CrmStatusPropagation,
   CrmTag,
@@ -1338,7 +1551,7 @@ export const entities = [
  * needs a number. Taking it here keeps one statement of the format and one
  * sequence: a demo Opportunity and the next one an operator creates cannot
  * collide. D-168 bars an entity class from leaving by this door; a function is
- * not one, and `price_lists`' `DefaultPriceListMigrator` and `inventory`'s
+ * not one, and `price_lists`' `seedDemoPriceBooks` and `inventory`'s
  * `WarehouseChannelReconciler` are the precedent for exactly this shape.
  */
 export { nextOpportunityNumber } from './services/opportunity-number.js';

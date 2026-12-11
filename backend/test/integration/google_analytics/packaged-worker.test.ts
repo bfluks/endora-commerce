@@ -24,6 +24,7 @@ import {
   GA_DELIVERY_QUEUE_NAME,
   type GaCollectEnqueuer,
 } from '../../../../packages/modules/google_analytics/src/backend/services/ss-delivery-queue.js';
+import { createGaDeliverySweepQueue } from '../../../../packages/modules/google_analytics/src/backend/services/ss-delivery-sweep.js';
 
 /**
  * `google_analytics` is the first module package with a **real BullMQ
@@ -119,6 +120,7 @@ describe('google_analytics — the packaged BullMQ consumer (Principle X)', () =
   let deliverySink: Server;
   let sinkUrl = '';
   const completed: string[] = [];
+  const previousAllowList = process.env['OUTBOUND_ALLOWED_CIDRS'];
 
   beforeAll(async () => {
     // This file boots no server, so nothing has loaded module presence; seeding
@@ -139,6 +141,9 @@ describe('google_analytics — the packaged BullMQ consumer (Principle X)', () =
     });
     await new Promise<void>((resolve) => deliverySink.listen(0, '127.0.0.1', resolve));
     sinkUrl = `http://127.0.0.1:${(deliverySink.address() as AddressInfo).port}/mp/collect`;
+    // A server-side endpoint must be a public address unless the deployment
+    // allow-lists its network; the sink's loopback address is allow-listed here.
+    process.env['OUTBOUND_ALLOWED_CIDRS'] = '127.0.0.1/32';
 
     const scratchQueue = createGaDeliveryQueue(redis);
     await scratchQueue.obliterate({ force: true });
@@ -190,9 +195,19 @@ describe('google_analytics — the packaged BullMQ consumer (Principle X)', () =
   }, 60_000);
 
   afterAll(async () => {
+    if (previousAllowList === undefined) delete process.env['OUTBOUND_ALLOWED_CIDRS'];
+    else process.env['OUTBOUND_ALLOWED_CIDRS'] = previousAllowList;
     registryCache.__setEnabledForTesting([]);
     for (const unsubscribe of sink?.unsubscribes ?? []) unsubscribe();
-    await worker?.close();
+    // Every worker the module registered: since issue #1248 that is the
+    // delivery consumer and the hourly finished-job sweep, whose schedule is
+    // removed with its queue so no later file in this Redis inherits it.
+    for (const registered of sink?.workers ?? []) await (registered as Worker).close();
+    if (redis) {
+      const sweepQueue = createGaDeliverySweepQueue(redis);
+      await sweepQueue.obliterate({ force: true });
+      await sweepQueue.close();
+    }
     await app?.close();
     await redis?.quit();
     await new Promise<void>((resolve) => (deliverySink ? deliverySink.close(() => resolve()) : resolve()));

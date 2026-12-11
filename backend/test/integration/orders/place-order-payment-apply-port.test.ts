@@ -23,7 +23,7 @@ import { EnumOrderStatusRegistry } from '../../../../packages/modules/payment_me
 import { builtInPaymentAdapters } from '../../../../packages/modules/payments/src/backend/adapters/built-in-adapters.js';
 import { PaymentPlacementApplyService } from '../../../../packages/modules/payments/src/backend/services/payment-placement-apply-port.js';
 import { ModuleDisabledError } from '../../../src/kernel/lifecycle/plugin-helpers.js';
-import { orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
+import { orderPlacementCommandBus, orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
 import { Order } from '../../helpers/package-entities.js';
 import { Payment } from '../../helpers/package-entities.js';
 
@@ -75,6 +75,7 @@ describe('placeOrder — the payment row apply port, against a live transaction'
     adapters: PaymentAdapterRegistry = registryWithBuiltIns(),
   ): OrderService {
     return new OrderService(h.em, new EventBus() as OrderEventBus, undefined, undefined, undefined, {
+      commandBus: orderPlacementCommandBus(h),
       neighbours: { ...orderServiceNeighbours(h.em), ...over },
       resolveTaxRate: async () => 0.23,
       paymentAdapters: () => adapters,
@@ -130,6 +131,9 @@ describe('placeOrder — the payment row apply port, against a live transaction'
         readActiveForPlacement: (em, ctx) => real.cartPlacementApply.readActiveForPlacement(em, ctx),
         findPriceDrift: (em, input) => real.cartPlacementApply.findPriceDrift(em, input),
         refreshLinePrices: (input) => real.cartPlacementApply.refreshLinePrices(input),
+        readWorkingForPlacement: (em, ctx) => real.cartPlacementApply.readWorkingForPlacement(em, ctx),
+        discardWorkingBasket: (input) => real.cartPlacementApply.discardWorkingBasket(input),
+        awaitsApproval: (input) => real.cartPlacementApply.awaitsApproval(input),
         completeForOrder: async (em, input) => {
           // Let the real completion write first: the point is that a *committed*
           // statement would survive, so the failure has to land after one.

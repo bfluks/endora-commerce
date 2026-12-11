@@ -1,10 +1,31 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
+  defineModuleErrorCodes,
   defineModuleManifest,
   type ModuleCliCommand,
   type ModuleLifecycleParticipant,
 } from '@endora-commerce/contracts';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
+
+/**
+ * The error codes this module raises itself — spec 206 (D-182 branding, so a
+ * typo at a raise site is a compile error). Declared in `errorCodes` below as
+ * well, which is what routes their sentences to this module's bundle — the
+ * platform block (both are annotated T3 in the reference ledgers).
+ *
+ *   - `I18N_OVERRIDES_NOT_OFFERED` — a core module or an installed package
+ *     declares `i18n.overridesDir`; raised where the resolved manifest set is
+ *     assembled (`resolveManifestEntries`).
+ *   - `TRANSLATION_LANGUAGE_DISABLED` — a well-formed language that is not an
+ *     enabled translation language (422).
+ *   - `TRANSLATION_OVERRIDE_INVALID` — an override the validator refuses (422,
+ *     `details.findings`); WP-3's editor writes.
+ */
+export const i18nErrorCodes = defineModuleErrorCodes([
+  'I18N_OVERRIDES_NOT_OFFERED',
+  'TRANSLATION_LANGUAGE_DISABLED',
+  'TRANSLATION_OVERRIDE_INVALID',
+]);
 
 /**
  * Admin UI i18n subsystem — feature 019.
@@ -32,9 +53,41 @@ export const manifest = defineModuleManifest({
   // `auth` owns the `requireAdmin` port every route here is gated by;
   // `admin_users` owns the service the preferred-language setter writes through.
   // Neither depends back on this module, so the graph stays acyclic.
-  dependencies: ['_lifecycle', 'auth', 'admin_users'],
+  // `languages` owns `languageReadPort`, read for the enabled translation
+  // languages (spec 206, FR-014); it does not depend back either.
+  dependencies: ['_lifecycle', 'auth', 'admin_users', 'languages'],
   i18n: { bundlesDir: 'i18n' },
   docs: { dir: 'docs' },
+  /**
+   * Settings → Translations under ⌘K — spec 206 WP-4 (FR-026, Principle XVI).
+   *
+   * `requiredPermission` is the code the screen's list route enforces, and
+   * `entryApiRoute` names that route because the SPA path (`/settings/…`, on
+   * `pwa`'s precedent) does not name the API the screen opens on
+   * (`check:action-route-permissions`, issue #1088). The label keys resolve in
+   * this module's bundle, which the palette reads through
+   * `translate('_i18n', …)`.
+   */
+  actions: [
+    {
+      id: 'open-translations',
+      labelKey: 'actions.openTranslations.label',
+      descriptionKey: 'actions.openTranslations.description',
+      icon: 'Languages',
+      targetRoute: '/settings/translations',
+      entryApiRoute: '/api/v1/admin/i18n/translations',
+      requiredPermission: 'translations:read',
+      keywords: ['translations', 'translate', 'wording', 'texts', 'labels', 'language', 'plural'],
+      keywordsKey: 'actions.openTranslations.keywords',
+      weight: 650,
+    },
+  ],
+  // Spec 206 (FR-060) — the translations editor. No role holds either code:
+  // an operator grants them on the roles screen.
+  permissions: [
+    { code: 'translations:read', label: 'View and search module translations' },
+    { code: 'translations:write', label: 'Edit module translations' },
+  ],
   // Feature 074 (Constitution XVII), test C1 — reachability. Two grounds hold
   // and they are stated in that order because only the first is about this
   // module's merits: every user-facing string on every surface resolves here,
@@ -51,7 +104,7 @@ export const manifest = defineModuleManifest({
       'on the platform screen that holds the module switches.',
   },
   /**
-   * **The platform's error-code block — 21 codes, and this is their home** rather
+   * **The platform's error-code block — 24 codes, and this is their home** rather
    * than the residue of a migration (feature 090,
    * `specs/090-module-owned-error-codes/core-block-home.md`; D-186 §4).
    *
@@ -120,10 +173,12 @@ export const manifest = defineModuleManifest({
    * the reason the numbers survived it. Measured over the 21 by balanced-paren
    * extraction of every `new HttpError(...)` call's own arguments: **794 raise
    * sites, four of the codes carrying a `details.code`**. Three of the four
-   * declare their tokens here — five tokens in total, of which **two have a
-   * sentence in both languages** (`FORBIDDEN.organization_cannot_transact`,
-   * `.customer_outside_assignment_scope`) and three do not, each of those three
-   * being a Phase 4 finding rather than a silent absence. The fourth is
+   * declare their tokens here — five tokens in total, of which two had a
+   * sentence in both languages (`FORBIDDEN.organization_cannot_transact`,
+   * `.customer_outside_assignment_scope`) and three did not. Nothing reported
+   * the three until issue #83 gave `check:error-translations` a predicate that
+   * reads raise sites and declared tokens (P6); all five have a sentence now.
+   * The fourth is
    * `VALIDATION_FAILED`, which declares **none** although 19 distinct tokens are
    * passed at its raise sites: `localizeErrorEnvelope` returns before translating
    * that code (`packages/platform/src/http/error-envelope.ts`), so its
@@ -132,8 +187,21 @@ export const manifest = defineModuleManifest({
    * would declare sentences nothing can render. If a code arrives or leaves,
    * re-run the scan; do not adjust the number.
    *
-   * **What the bundle holds for these 21**: 16 `errors.*` keys in each language —
-   * 14 base sentences and the two token keys above. The seven codes with no
+   * **What the bundle holds for these 23** (re-counted for issue #83): 21
+   * `errors.*` keys in each language — 16 base sentences and the five token
+   * keys above. (`AMOUNT_PRECISION_EXCEEDED`,
+   * issue #417, and its unit-price sibling `UNIT_PRICE_PRECISION_EXCEEDED`
+   * (owner ruling of 2026-10-25) arrived after the measurement of 21 and are
+   * raised by the envelope itself rather than at a `new HttpError` site, so the
+   * raise-site count stands. `LINE_QUANTITY_EXCEEDED` (issue #351, architect
+   * ruling R1 on PR #1009) arrived after them and is raised both by the envelope
+   * and at one `new HttpError` site in `carts`, so the count was re-scanned for
+   * it on 2026-11-09 rather than incremented: every `new HttpError(...)` whose
+   * code argument names a code of this block, read from the TypeScript AST over
+   * the same walk `check:error-translations` reads — **944 raise sites over the
+   * 24 codes, one of them `LINE_QUANTITY_EXCEEDED`'s, five codes carrying a
+   * `details.code`** (`INVALID_TRANSITION` joined the four since #83). The 794
+   * above is the issue-#83 measurement and is kept as that.) The seven codes with no
    * sentence are the six `MODULE_*` refusals an operator meets through the
    * lifecycle CLI rather than through the envelope, plus `PRICE_UNAVAILABLE`,
    * which nothing raises. All seven are on `UNTRANSLATED_ERROR_CODES` under this
@@ -155,7 +223,7 @@ export const manifest = defineModuleManifest({
     { code: 'MODULE_NOT_FOUND' },
     { code: 'MODULE_SETTING_READ_ONLY' },
 
-    // T3 — the envelope's generic vocabulary (6). Each of these is what dozens
+    // T3 — the envelope's generic vocabulary (7). Each of these is what dozens
     // of modules answer with for a condition that is about the request rather
     // than about a noun, so its sentence has to be generic and the specific case
     // is a token on it (issue #65) or an interpolated value (issue #161).
@@ -166,17 +234,34 @@ export const manifest = defineModuleManifest({
     ] },
     { code: 'INTERNAL', tokens: ['customer_account_organization_missing'] },
     { code: 'NOT_FOUND' },
+    // Issue #417 — a typed money amount with more than two decimal places, on
+    // any module's money field; the error envelope raises it from the Zod issue
+    // `money-input.ts` tags.
+    { code: 'AMOUNT_PRECISION_EXCEEDED' },
+    // Owner ruling of 2026-10-25 — its sibling for a typed unit price, which
+    // keeps four places; the sentence has to say four, not two.
+    { code: 'UNIT_PRICE_PRECISION_EXCEEDED' },
+    // Issue #351 (architect ruling R1 on PR #1009) — a line quantity past
+    // `LINE_QUANTITY_MAX`, on any module's line: raised by the error envelope
+    // from the Zod issue `line-bounds.ts` tags, and by `carts` for a line a
+    // merge or a packaging unit would take past the bound.
+    { code: 'LINE_QUANTITY_EXCEEDED' },
     { code: 'UNAUTHORIZED' },
     { code: 'VALIDATION_FAILED' },
     { code: 'VERSION_CONFLICT', tokens: ['organization_version_mismatch'] },
 
-    // T3 by D-122 — a noun with two claimants or none (7). Identical claimants
+    // T3 by D-122 — a noun with two claimants or none (8). Identical claimants
     // are the proof: `admin_users` and `customer_accounts` each own an account
     // with a password, `orders` and `returns` each own a state machine, and
     // `catalog` and `price_lists` both claim the noun "price".
     // `INVALID_TRANSITION` is the code D-122 was written about.
     { code: 'CURRENT_PASSWORD_INVALID' },
     { code: 'EMAIL_ALREADY_REGISTERED' },
+    // A change only the account holder may make, refused in a session an
+    // administrator opened on a customer's behalf. Raised by `organizations`
+    // (the password) and `mfa` (two-step verification, linked identities, an
+    // organization's two-step requirement): two claimants, so it is homed here.
+    { code: 'IMPERSONATION_NOT_PERMITTED' },
     { code: 'INVALID_CREDENTIALS' },
     { code: 'INVALID_TRANSITION' },
     { code: 'PRICE_UNAVAILABLE' },
@@ -188,6 +273,97 @@ export const manifest = defineModuleManifest({
     // it `core-block-home.md` §1.3's counter-example: an explicit T3 with one
     // raiser today. The noun is a request budget, which the platform imposes.
     { code: 'RATE_LIMITED' },
+    // T3 by noun (1). The noun is where a request comes from, which the
+    // platform's HTTP layer judges for every route before any module sees it:
+    // a state-changing, cookie-carrying request from a page outside the
+    // deployment's configured origins (403).
+    { code: 'REQUEST_ORIGIN_NOT_ALLOWED' },
+
+    // T3 by noun (3) — `specs/176-command-hooks-outbox/` P2. The noun is a
+    // Command's hook chain, which the platform's Command Bus runs: no module
+    // owns it, and the hook module that misused it is named in the message,
+    // not in the code. `COMMAND_EXTENSION_UNCLAIMED` is a client error (422,
+    // refused before any write); the other two are 500s a deployment meets
+    // when a hook recursed or an owner forgot its hook data.
+    { code: 'COMMAND_EXTENSION_UNCLAIMED' },
+    { code: 'COMMAND_HOOK_CYCLE' },
+    { code: 'COMMAND_HOOK_DATA_MISSING' },
+    // T3 by noun (1) — `specs/193-admin-form-extensions/` issue #2080. The same
+    // noun: a slot projection reached a Command that cannot take the derived
+    // value, a 500 the owner of the action caused, raised by the Command Bus.
+    { code: 'COMMAND_FIELD_INPUT_MISSING' },
+    // T3 by noun (1) — `specs/176-command-hooks-outbox/` P4. The noun is the
+    // command outbox, the platform's own table of afterCommit deliveries for
+    // every module: an operator retried a row that is not dead (409).
+    { code: 'COMMAND_OUTBOX_NOT_DEAD' },
+    // T3 by noun (1) — `specs/188-policy-points/` FR-022. The noun is a policy
+    // point's evaluation, which the platform runs for every owner: a 500 when a
+    // participant failed on a fail-closed point or the decision was refused.
+    { code: 'POLICY_EVALUATION_FAILED' },
+    // T3 by noun (1). The noun is an outbound destination, which the platform's
+    // guard judges for every module that stores one — webhooks, product feeds,
+    // the tag containers, the feedback relay, credentials: a 422 when the
+    // destination is not a public address and the deployment does not list it.
+    { code: 'OUTBOUND_DESTINATION_NOT_ALLOWED' },
+    // T3 by noun (11) — `specs/192-organization-merge/` data-model §6. The noun is
+    // a record merge, which the platform's merge mechanism runs for every host
+    // type: `organizations` hosts one today and `projects` will host another,
+    // so no host may own the codes. The host's own refusals
+    // (`ORGANIZATION_MERGE_*`) are the host's.
+    { code: 'RECORD_MERGE_SAME_RECORD' },
+    { code: 'RECORD_MERGE_RECORD_UNAVAILABLE' },
+    { code: 'RECORD_MERGE_ALREADY_RUNNING' },
+    { code: 'RECORD_MERGE_PARTICIPATION_INCOMPLETE' },
+    { code: 'RECORD_MERGE_PARTICIPANT_CONFLICT' },
+    { code: 'RECORD_MERGE_BUSY' },
+    { code: 'RECORD_MERGE_IN_PROGRESS' },
+    { code: 'RECORD_MERGE_NOT_CANCELLABLE' },
+    { code: 'RECORD_MERGE_NOT_RESUMABLE' },
+    { code: 'RECORD_MERGE_ACKNOWLEDGEMENT_REQUIRED' },
+    { code: 'RECORD_MERGE_RESIDUE' },
+    // T3 by noun (3) — `specs/189-command-middleware/` FR-060. The noun is the
+    // Command Bus's admission and middleware step, which runs for every
+    // module's Commands: an admission rule that timed out or failed (503,
+    // nothing written) and a middleware that ran a Command (500). A
+    // contributor's own refusal codes are its module's, not these.
+    { code: 'COMMAND_ADMISSION_TIMEOUT' },
+    { code: 'COMMAND_ADMISSION_FAILED' },
+    { code: 'COMMAND_MIDDLEWARE_REENTRY' },
+    // `specs/189-command-middleware/` FR-064 (D-296.12) — the same noun: a
+    // declared erasure run without its grant, or a grant on another Command (500).
+    { code: 'COMMAND_ERASURE_UNBOUND' },
+    // `specs/189-command-middleware/` FR-065 (D-296.14) — the same noun: a
+    // buyer-self-service claim that is not its action's grant (500).
+    { code: 'COMMAND_BUYER_SELF_SERVICE_UNBOUND' },
+    // `specs/189-command-middleware/` FR-067 (D-296.15) — the same noun: an
+    // owner port's buyer-self-service option that is not a caller grant the
+    // composition minted for the port's action (500).
+    { code: 'COMMAND_BUYER_SELF_SERVICE_CALL_UNBOUND' },
+    // T3 by noun (1) — `specs/187-side-table-extensions/` FR-054. The noun is
+    // the side-table extension include on a host read port, which the
+    // platform's `entityExtensionReads` answers for every extensible host: an
+    // `include` no loader of the composition claims (422). The module the
+    // include names is in the details, not owned by the code.
+    { code: 'ENTITY_EXTENSION_UNCLAIMED' },
+    // T3 by D-122 (1) — issue #1560. A batch reorder (`PUT …/order`) whose
+    // list is not the current one: a row left out or named twice (409). The
+    // noun is an ordered configuration list, and `crm` and `tasks` each own
+    // one — two claimants, so neither may own the code.
+    { code: 'ORDER_STALE' },
+    // T3 by D-122 (1) — `specs/195-page-builder-styling-gaps/` research R-05. A
+    // block's custom CSS refused on save (422). The noun is page-builder
+    // content, and `cms`, `blog` and `catalog` each store one — three
+    // claimants, so none of them may own the code.
+    { code: 'PAGE_BUILDER_BLOCK_CSS_INVALID' },
+    // T3 (2) — `specs/206-module-translation-overrides/` WP-2. A manifest
+    // declaration the platform resolves for every module, and a translation
+    // language, which `languages` and the translation layer both claim.
+    { code: 'I18N_OVERRIDES_NOT_OFFERED' },
+    { code: 'TRANSLATION_LANGUAGE_DISABLED' },
+    // T3 (1) — spec 206 WP-3. The noun is a translated text of a key, and
+    // every module's keys can be overridden, so no module owns the refusal
+    // (422, the validator's findings in details).
+    { code: 'TRANSLATION_OVERRIDE_INVALID' },
   ],
 });
 

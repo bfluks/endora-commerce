@@ -1,8 +1,9 @@
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   decryptFeedToken,
   encryptFeedToken,
+  feedTokenKeyId,
   isFeedTokenEnvelope,
 } from './token-secret-codec.js';
 
@@ -73,5 +74,40 @@ describe('feed token secret codec', () => {
   it('returns null when a readable envelope meets a missing key', () => {
     const envelope = encryptFeedToken('token', KEY);
     expect(decryptFeedToken(envelope, undefined)).toBeNull();
+  });
+
+  it('the envelope carries the id of the key it was written under', () => {
+    const envelope = encryptFeedToken('token', KEY)!;
+    expect(envelope.kid).toMatch(/^[0-9a-f]{8}$/);
+    expect(feedTokenKeyId(envelope)).toBe(envelope.kid);
+  });
+
+  it('the reader accepts a token written under the previous key after rotation', () => {
+    const envelope = encryptFeedToken('token', KEY);
+    expect(decryptFeedToken(envelope, OTHER_KEY, [KEY])).toBe('token');
+  });
+
+  it('reads an envelope with no key id under the current key or a previous key', () => {
+    const { kid: _dropped, ...legacy } = encryptFeedToken('token', KEY)!;
+    expect(decryptFeedToken(legacy, KEY)).toBe('token');
+    expect(decryptFeedToken(legacy, OTHER_KEY, [KEY])).toBe('token');
+  });
+});
+
+describe('feed token secret codec — the GCM tag is the full 16 bytes', () => {
+  it('reads a token stored before the tag length was stated', () => {
+    const iv = randomBytes(12);
+    const writer = createCipheriv('aes-256-gcm', Buffer.from(KEY, 'base64'), iv);
+    const ct = Buffer.concat([writer.update('stored-token', 'utf8'), writer.final()]);
+    const envelope = { v: 1, alg: 'aes-256-gcm', iv: iv.toString('base64'), ct: ct.toString('base64'), tag: writer.getAuthTag().toString('base64') };
+    expect(decryptFeedToken(envelope, KEY)).toBe('stored-token');
+  });
+
+  it('reads nothing from a shortened tag, even one cut from the genuine tag', () => {
+    const envelope = encryptFeedToken('token', KEY)!;
+    for (const length of [4, 8, 12, 15]) {
+      const tag = Buffer.from(envelope.tag, 'base64').subarray(0, length).toString('base64');
+      expect(decryptFeedToken({ ...envelope, tag }, KEY)).toBeNull();
+    }
   });
 });

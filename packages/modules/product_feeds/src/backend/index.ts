@@ -3,7 +3,7 @@ import type { Redis } from 'ioredis';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { EventBus } from '@endora-commerce/platform/events';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { lazyPort } from '@endora-commerce/platform/kernel';
+import { lazyPort, deferRequireAdmin, parseEncryptionKeyList } from '@endora-commerce/platform/kernel';
 import { effectiveState } from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type {
@@ -11,6 +11,8 @@ import type {
   AssetReadPort,
   CatalogCategoryReadPort,
   CatalogGalleryPort,
+  CatalogProductAvailabilityPort,
+  CatalogProductUrlKeyReadPort,
   CatalogProductFilterPort,
   CatalogProductReadPort,
   ConfigurationTypeRegistryPort,
@@ -185,8 +187,10 @@ export function registerModule(ctx: ModuleContext): void {
             ...(productFeedsTokenEncryptionKey === undefined
               ? {}
               : { tokenEncryptionKey: productFeedsTokenEncryptionKey }),
-            requireAdmin: (permission) => async (req, reply) =>
-              ctx.cradle<ProductFeedsCradle>().requireAdmin(permission)(req, reply),
+            previousTokenEncryptionKeys: parseEncryptionKeyList(
+              process.env['SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS'],
+            ),
+            requireAdmin: deferRequireAdmin(() => ctx.cradle<ProductFeedsCradle>().requireAdmin),
             salesChannelMembership: lazyPort<
               ProductFeedsCradle['salesChannelMembershipPort']
             >(ctx, 'salesChannelMembershipPort'),
@@ -233,6 +237,9 @@ export function registerModule(ctx: ModuleContext): void {
             // business in a feed, and over the port the read stops with the
             // rest of the run instead of publishing them.
             catalogGallery: lazyPort<CatalogGalleryPort>(ctx, 'galleryService'),
+            catalogUrlKeys: lazyPort<CatalogProductUrlKeyReadPort>(ctx, 'catalogProductUrlKeyReadPort'),
+            // Feature 174 (FR-030) — a feed line's texts at the feed's (channel, language).
+            catalogTexts: lazyPort<CatalogProductAvailabilityPort>(ctx, 'catalogProductAvailabilityPort'),
             // The last of the seventeen, and the one Phase P escalated rather
             // than guessed at: the criteria scan. The rule compiles to
             // `CatalogProductFilter` — `catalog`'s published grammar — and the

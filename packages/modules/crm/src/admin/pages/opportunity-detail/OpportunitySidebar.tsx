@@ -3,11 +3,32 @@ import { Link } from 'react-router-dom';
 import type { OpportunityDetail } from '@endora-commerce/contracts';
 import { formatDateTime } from '@endora-commerce/admin-kit/lib';
 import { Card, CardContent } from '@endora-commerce/admin-kit/ui';
-import { useTranslation } from '@endora-commerce/admin-kit/i18n';
+import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
+import { AdminZone, useAdminZone } from '@endora-commerce/admin-kit/zones';
 import { AssigneeSection } from '../../components/AssigneeSection.js';
 import { OpportunityValue } from '../../components/OpportunityValue.js';
 import { TagsSection } from '../../components/TagsSection.js';
-import { calendarDateLabel, NO_VALUE } from '../../lib/labels.js';
+import { NO_VALUE } from '../../lib/labels.js';
+import {
+  ContactFact,
+  ExpectedCloseDateFact,
+  OpportunityFormNotices,
+  OpportunityFormSection,
+  SalesChannelFact,
+} from './edit-form.js';
+
+/** The dash every CRM screen shows for a fact with no value — and says "not set". */
+function NotSet(): ReactNode {
+  const t = useTranslation('crm');
+  return (
+    <>
+      <span aria-hidden="true" className="text-muted-foreground">
+        {NO_VALUE}
+      </span>
+      <span className="sr-only">{t('opportunity.facts.notSet')}</span>
+    </>
+  );
+}
 
 /**
  * One fact: a small quiet label above its value. A fact with no value shows the
@@ -15,22 +36,12 @@ import { calendarDateLabel, NO_VALUE } from '../../lib/labels.js';
  * punctuation, or not at all.
  */
 function Fact(props: { label: string; children: ReactNode }): ReactNode {
-  const t = useTranslation('crm');
   const empty = props.children === null || props.children === undefined || props.children === '';
   return (
     <div>
       <dt className="text-xs text-muted-foreground">{props.label}</dt>
       <dd className="mt-0.5 text-sm [overflow-wrap:anywhere]">
-        {empty ? (
-          <>
-            <span aria-hidden="true" className="text-muted-foreground">
-              {NO_VALUE}
-            </span>
-            <span className="sr-only">{t('opportunity.facts.notSet')}</span>
-          </>
-        ) : (
-          props.children
-        )}
+        {empty ? <NotSet /> : props.children}
       </dd>
     </div>
   );
@@ -69,37 +80,47 @@ export interface OpportunitySidebarProps {
  * tab is open (User Story 20): four groups, most-asked first — what it is worth and by when, who it is for
  * and who holds it, how it is classified, and the record itself.
  *
- * **A fact is changed here only where it could already be changed in one
- * gesture**: the value's mode, the assignee, the tags — each through the
- * endpoint it always had. Everything else is edited with the form the header's
- * *Edit* opens; this column adds no way of writing anything.
+ * **Every fact that can change is changed here, where it is shown**
+ * (`specs/158-crm-opportunity-inline-editing/`, FR-001): the value and its
+ * mode, the expected close date, the contact person, the assignee, the Sales
+ * Channel and the tags — each in place, with its own *Save* and *Cancel*, and
+ * through the endpoint it always had. What cannot change — the Organization,
+ * the source, the number and the dates of the record — is read only.
  *
  * Nothing is behind a hover, and an empty fact is shown as empty instead of
  * being left out, so the column has the same shape for every Opportunity.
+ *
+ * `specs/193-admin-form-extensions/` WP-E4 — each group's editable facts are a
+ * section of the declared form `opportunity.edit` (`edit-form.tsx`), so a
+ * deployment may relabel, move, hide or lock them and a module may add a slot
+ * field among them; the read-only facts stay where they are. Rendered outside
+ * the form, the facts are drawn as they were.
  */
 export function OpportunitySidebar(props: OpportunitySidebarProps): ReactNode {
   const { opportunity, canWrite, salesChannelName, onChange, reload, className } = props;
   const t = useTranslation('crm');
-  const contact = opportunity.customerAccount;
+  const { language } = useAppLanguage();
+  // Issues #1452 / #1526 (UX audit DS-20, WORK-12) — the panels other modules add about the
+  // Opportunity. The wrapper is drawn only while something fills the zone, so with every
+  // contributor off the sidebar is the one it was, with no rule over nothing.
+  const zoneShown = useAdminZone('opportunity.detail.sidebar', { opportunityId: opportunity.id }).length > 0;
 
   return (
     <aside aria-label={t('opportunity.section.details')} className={className}>
       <Card>
-        <CardContent className="divide-y divide-border pt-6">
+        <CardContent className="divide-y divide-border">
       <FactGroup title={t('opportunity.facts.valueAndDeadline')}>
-        <OpportunityValue
-          opportunity={opportunity}
-          canWrite={canWrite}
-          onChange={onChange}
-          reload={reload}
+        {/* `specs/193-admin-form-extensions/` WP-E4 — each group's editable facts are a section of `opportunity.edit`. */}
+        <OpportunityFormSection
+          section="valueAndDeadline"
+          className="space-y-3"
+          fallback={
+            <>
+              <OpportunityValue opportunity={opportunity} canWrite={canWrite} onChange={onChange} reload={reload} />
+              <ExpectedCloseDateFact opportunity={opportunity} canEdit={canWrite} onChange={onChange} />
+            </>
+          }
         />
-        <dl className="space-y-3">
-          <Fact label={t('opportunity.field.expectedCloseDate')}>
-            {opportunity.expectedCloseDate
-              ? calendarDateLabel(opportunity.expectedCloseDate)
-              : null}
-          </Fact>
-        </dl>
       </FactGroup>
 
       <FactGroup title={t('opportunity.facts.customer')}>
@@ -112,44 +133,71 @@ export function OpportunitySidebar(props: OpportunitySidebarProps): ReactNode {
               {opportunity.organization.name}
             </Link>
           </Fact>
-          <Fact label={t('opportunity.field.contact')}>
-            {contact ? (
-              <>
-                <span>{contact.name}</span>
-                <span className="block text-xs text-muted-foreground">{contact.email}</span>
-              </>
-            ) : null}
-          </Fact>
         </dl>
-        <AssigneeSection opportunity={opportunity} canWrite={canWrite} onChange={onChange} />
+        <OpportunityFormSection
+          section="customer"
+          className="space-y-3"
+          fallback={
+            <>
+              <ContactFact opportunity={opportunity} canEdit={canWrite} onChange={onChange} />
+              <AssigneeSection opportunity={opportunity} canWrite={canWrite} onChange={onChange} />
+            </>
+          }
+        />
       </FactGroup>
 
       <FactGroup title={t('opportunity.facts.classification')}>
+        <OpportunityFormSection
+          section="channel"
+          className="space-y-3"
+          fallback={
+            <SalesChannelFact
+              opportunity={opportunity}
+              canEdit={canWrite}
+              onChange={onChange}
+              salesChannelName={salesChannelName}
+            />
+          }
+        />
         <dl className="space-y-3">
-          <Fact label={t('opportunity.field.salesChannel')}>{salesChannelName}</Fact>
           <Fact label={t('opportunity.field.source')}>
             {t(`opportunity.source.${opportunity.source}`)}
           </Fact>
         </dl>
-        <TagsSection opportunity={opportunity} canWrite={canWrite} onChange={onChange} />
+        <OpportunityFormSection
+          section="tags"
+          className="space-y-3"
+          fallback={<TagsSection opportunity={opportunity} canWrite={canWrite} onChange={onChange} />}
+        />
       </FactGroup>
 
       <FactGroup title={t('opportunity.facts.record')}>
         <dl className="space-y-3">
           <Fact label={t('opportunity.field.number')}>{opportunity.number}</Fact>
           <Fact label={t('opportunity.field.created')}>
-            {formatDateTime(opportunity.createdAt)}
+            {formatDateTime(opportunity.createdAt, language)}
           </Fact>
           <Fact label={t('opportunity.field.updated')}>
-            {formatDateTime(opportunity.updatedAt)}
+            {formatDateTime(opportunity.updatedAt, language)}
           </Fact>
           {opportunity.closedAt ? (
             <Fact label={t('opportunity.field.closed')}>
-              {formatDateTime(opportunity.closedAt)}
+              {formatDateTime(opportunity.closedAt, language)}
             </Fact>
           ) : null}
         </dl>
       </FactGroup>
+
+      {/* `specs/193-admin-form-extensions/` §3.1 — a slot change discarded with its module, said where it stays. */}
+      <div className="pt-5 empty:hidden">
+        <OpportunityFormNotices />
+      </div>
+
+      {zoneShown ? (
+        <div className="space-y-(--section-gap) pt-5">
+          <AdminZone name="opportunity.detail.sidebar" props={{ opportunityId: opportunity.id }} chrome="section" />
+        </div>
+      ) : null}
         </CardContent>
       </Card>
     </aside>

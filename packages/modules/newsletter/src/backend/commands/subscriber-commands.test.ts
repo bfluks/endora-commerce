@@ -1,0 +1,777 @@
+import { describe, expect, it } from 'vitest';
+import type { EntityManager, MikroORM } from '@mikro-orm/postgresql';
+import { CommandBus } from '@endora-commerce/platform/commands';
+import { EventBus, type EventBase } from '@endora-commerce/platform/events';
+import type { AuditPort } from '@endora-commerce/platform/kernel';
+import { withSystemScope } from '@endora-commerce/platform/tenancy';
+import { expectNoAuditValues } from '@endora-commerce/test-kit/audit';
+import { sealedErasureGrants } from '@endora-commerce/test-kit/command-middleware';
+import { NewsletterConsentDefinition } from '../entities/newsletter-consent-definition.entity.js';
+import { NewsletterSubscriberConsent } from '../entities/newsletter-subscriber-consent.entity.js';
+import { NewsletterSubscriber } from '../entities/newsletter-subscriber.entity.js';
+import { NewsletterSuppression } from '../entities/newsletter-suppression.entity.js';
+import { NewsletterSubscriberAdminService } from '../services/subscriber-admin.service.js';
+import { NewsletterSubscriberService, type SubscriberServiceDeps as NewsletterSubscriberServiceDeps } from '../services/subscriber.service.js';
+import { makeConfirmSubscriberCommand } from './confirm-subscriber.command.js';
+import { makeDeactivateSubscriberCommand } from './deactivate-subscriber.command.js';
+import { makeDeleteSubscriberCommand } from './delete-subscriber.command.js';
+import { makeEraseSubscribersForAccountCommand } from './erase-subscribers-for-account.command.js';
+import { makeSubscribeSubscriberCommand, type SubscribeSubscriberPlan } from './subscribe-subscriber.command.js';
+import { makeSuppressSubscriberCommand } from './suppress-subscriber.command.js';
+import { makeUnsubscribeSubscriberCommand } from './unsubscribe-subscriber.command.js';
+
+/** The grant `registerModule` would receive for the erasure (189 D-296.13): the Command requires it. */
+const ERASURE_GRANTS = sealedErasureGrants([{ action: 'newsletter_subscriber.erase_for_account', moduleId: 'newsletter' }]);
+const ERASURE_GRANT = ERASURE_GRANTS.grantOf('newsletter_subscriber.erase_for_account');
+
+/**
+ * Issue #1381 (Principle XIII): every subscriber write runs a Command on the
+ * real {@link CommandBus}, so the write and its one audit entry share a
+ * transaction. The fake ORM holds subscribers and suppressions in memory and a
+ * recording audit port captures what the bus hands the audit log. The entries
+ * keep the D-288 shape the module was swept to in #1024: names, statuses and
+ * codes, never the address or a free-text reason.
+ */
+
+const SUB = '00000000-0000-4000-8000-000000138101';
+const NEW_ID = '00000000-0000-4000-8000-000000138102';
+const SUPPRESSION_ID = '00000000-0000-4000-8000-000000138103';
+const UNKNOWN = '00000000-0000-4000-8000-0000001381ff';
+const EMAIL = 's1381-person@example.test';
+const REASON = 'S1381 too many mails';
+const GRANTED_AT = new Date('2026-12-02T10:00:00Z');
+const DEFAULT_CHANNEL = '00000000-0000-4000-8000-0000001381cc';
+
+type Row = Record<string, unknown> & { id: string; email: string };
+
+function subscriber(overrides: Partial<NewsletterSubscriber> = {}): Row {
+  return {
+    id: SUB,
+    email: EMAIL,
+    status: 'active',
+    source: 'footer',
+    salesChannelId: null,
+    customerAccountId: null,
+    organizationId: null,
+    customFields: {},
+    consentAt: new Date('2026-01-01T00:00:00Z'),
+    confirmedAt: new Date('2026-01-01T00:00:00Z'),
+    unsubscribedAt: null,
+    unsubscribeReason: null,
+    deactivatedAt: null,
+    version: 2,
+    createdAt: new Date('2026-01-01T00:00:00Z'),
+    updatedAt: new Date('2026-01-01T00:00:00Z'),
+    ...overrides,
+  } as Row;
+}
+
+function harness(
+  options: {
+    subscribers?: Row[];
+    suppressions?: Row[];
+    consents?: Row[];
+    definitions?: Row[];
+    failFlush?: boolean;
+  } = {},
+) {
+  const tables = new Map<unknown, Row[]>([
+    [NewsletterSubscriber, [...(options.subscribers ?? [])]],
+    [NewsletterSuppression, [...(options.suppressions ?? [])]],
+    [NewsletterSubscriberConsent, [...(options.consents ?? [])]],
+    [NewsletterConsentDefinition, [...(options.definitions ?? [])]],
+  ]);
+  const audits: Array<Record<string, unknown>> = [];
+  const pendingCreates: Array<[unknown, Row]> = [];
+  const pendingRemoves: Array<[unknown, Row]> = [];
+  let flushes = 0;
+  const rows = (entity: unknown): Row[] => tables.get(entity) ?? [];
+  const matches = (row: Row, where: Record<string, unknown>) =>
+    Object.entries(where).every(([key, value]) => {
+      if (value === null) return row[key] === null || row[key] === undefined;
+      if (typeof value === 'object' && '$in' in value) {
+        return (value as { $in: unknown[] }).$in.includes(row[key]);
+      }
+      return row[key] === value;
+    });
+  const em = {
+    async findOne(entity: unknown, where: Record<string, unknown>) {
+      return rows(entity).find((row) => matches(row, where)) ?? null;
+    },
+    async find(entity: unknown, where: Record<string, unknown> = {}) {
+      return rows(entity).filter((row) => matches(row, where));
+    },
+    async count(entity: unknown, where: Record<string, unknown> = {}) {
+      return rows(entity).filter((row) => matches(row, where)).length;
+    },
+    create(entity: unknown, data: Record<string, unknown>) {
+      const row = {
+        id: (data['id'] as string | undefined) ?? NEW_ID,
+        customFields: {},
+        version: 1,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ...data,
+      } as unknown as Row;
+      pendingCreates.push([entity, row]);
+      return row;
+    },
+    assign(row: Row, data: Record<string, unknown>) {
+      Object.assign(row, data);
+    },
+    remove(row: Row) {
+      for (const [entity, list] of tables) if (list.includes(row)) pendingRemoves.push([entity, row]);
+    },
+    async flush() {
+      if (options.failFlush) throw new Error('flush failed');
+      flushes += 1;
+      for (const [entity, row] of pendingCreates.splice(0)) rows(entity).push(row);
+      for (const [entity, row] of pendingRemoves.splice(0)) {
+        const list = rows(entity);
+        list.splice(list.indexOf(row), 1);
+      }
+    },
+    async transactional<T>(cb: (inner: EntityManager) => Promise<T>): Promise<T> {
+      return cb(em as unknown as EntityManager);
+    },
+  };
+  const orm = { em: { fork: () => em } } as unknown as MikroORM;
+  const audit = {
+    recordWithin(_em: EntityManager, input: Record<string, unknown>) {
+      audits.push(input);
+      return {} as never;
+    },
+    async record() {
+      throw new Error('a subscriber write recorded its entry outside the Command Bus');
+    },
+  } as unknown as AuditPort;
+  const bus = new CommandBus(orm, audit, new EventBus<Record<string, EventBase>>(), { erasureGrants: ERASURE_GRANTS.registry });
+  return {
+    audits,
+    bus,
+    em: em as unknown as EntityManager,
+    subscribers: () => rows(NewsletterSubscriber),
+    suppressions: () => rows(NewsletterSuppression),
+    consents: () => rows(NewsletterSubscriberConsent),
+    definitions: () => rows(NewsletterConsentDefinition),
+    flushes: () => flushes,
+  };
+}
+
+const asSystem = <T>(fn: () => Promise<T>): Promise<T> =>
+  withSystemScope('newsletter unit test: subscriber commands', fn);
+
+/** No entry carries the address or the free-text reason (#470, D-288). */
+function expectNoValues(audits: unknown): void {
+  const text = JSON.stringify(audits);
+  expect(text).not.toMatch(/s1381-person/i);
+  expect(text).not.toMatch(/S1381 too many/);
+}
+
+function plan(overrides: Partial<SubscribeSubscriberPlan> = {}): SubscribeSubscriberPlan {
+  return {
+    subscriberId: NEW_ID,
+    isNew: true,
+    email: EMAIL,
+    salesChannelId: null,
+    mode: 'double',
+    owner: { kind: 'anonymous' },
+    source: 'storefront',
+    consents: { source: 'storefront', grantedAt: GRANTED_AT, grants: [] },
+    ...overrides,
+  };
+}
+
+describe('newsletter_subscriber.subscribe / .resubscribe (issue #1381, #1843)', () => {
+  it('creates a pending subscriber with the planned id and records exactly one entry, status and source only', async () => {
+    const h = harness();
+    const result = await asSystem(() => h.bus.run(makeSubscribeSubscriberCommand(plan())));
+
+    expect(result).toMatchObject({ subscriberId: NEW_ID, status: 'pending', previousStatus: null });
+    expect(h.subscribers()).toHaveLength(1);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_subscriber.subscribe',
+      objectType: 'newsletter_subscriber',
+      objectId: NEW_ID,
+      stateBefore: null,
+      stateAfter: { status: 'pending', source: 'storefront', consentSource: 'storefront', consentCodes: [] },
+    });
+    expectNoValues(h.audits);
+  });
+
+  it('re-subscribes an unsubscribed address under its id and lifts the self-unsubscribe suppression', async () => {
+    const h = harness({
+      subscribers: [subscriber({ status: 'unsubscribed' })],
+      suppressions: [{ id: SUPPRESSION_ID, email: EMAIL, reason: 'unsubscribe', detail: REASON }],
+    });
+    await asSystem(() =>
+      h.bus.run(makeSubscribeSubscriberCommand(plan({ subscriberId: SUB, isNew: false, mode: 'single' }))),
+    );
+
+    expect(h.subscribers()[0]!['status']).toBe('active');
+    expect(h.suppressions()).toHaveLength(0);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_subscriber.resubscribe',
+      objectId: SUB,
+      stateAfter: { status: 'active', source: 'storefront', consentSource: 'storefront', consentCodes: [] },
+    });
+    expectNoValues(h.audits);
+  });
+
+  it('refuses 409 and records nothing when the planned row is no longer the one the address has', async () => {
+    const h = harness({ subscribers: [subscriber()] });
+    await expect(asSystem(() => h.bus.run(makeSubscribeSubscriberCommand(plan())))).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(h.audits).toHaveLength(0);
+  });
+
+  it('records no entry when the write fails', async () => {
+    const h = harness({ failFlush: true });
+    await expect(asSystem(() => h.bus.run(makeSubscribeSubscriberCommand(plan())))).rejects.toThrow('flush failed');
+    expect(h.audits).toHaveLength(0);
+  });
+});
+
+describe('newsletter_subscriber.confirm (issue #1381, #1843)', () => {
+  it('activates a pending subscriber and records exactly one entry', async () => {
+    const h = harness({ subscribers: [subscriber({ status: 'pending', confirmedAt: null })] });
+    const result = await asSystem(() => h.bus.run(makeConfirmSubscriberCommand({ subscriberId: SUB })));
+
+    expect(result).toMatchObject({ subscriberId: SUB, status: 'active', previousStatus: 'pending' });
+    expect(h.subscribers()[0]!['status']).toBe('active');
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_subscriber.confirm',
+      objectType: 'newsletter_subscriber',
+      objectId: SUB,
+      stateAfter: { status: 'active' },
+    });
+  });
+
+  it('writes and records nothing for a subscriber that is no longer pending', async () => {
+    const h = harness({ subscribers: [subscriber()] });
+    expect(await asSystem(() => h.bus.run(makeConfirmSubscriberCommand({ subscriberId: SUB })))).toMatchObject({
+      status: 'active',
+      previousStatus: 'active',
+    });
+    expect(h.flushes()).toBe(0);
+    expect(h.audits).toHaveLength(0);
+  });
+
+  it('refuses 409 and records nothing when the planned subscriber is gone', async () => {
+    const h = harness();
+    for (const subscriberId of [UNKNOWN, 'not-a-uuid']) {
+      await expect(asSystem(() => h.bus.run(makeConfirmSubscriberCommand({ subscriberId })))).rejects.toMatchObject({
+        statusCode: 409,
+      });
+    }
+    expect(h.audits).toHaveLength(0);
+  });
+});
+
+describe('newsletter_subscriber.unsubscribe (issue #1381)', () => {
+  it('unsubscribes, writes the suppression and records whether a reason was given, never its text', async () => {
+    const h = harness({ subscribers: [subscriber()] });
+    const result = await asSystem(() =>
+      h.bus.run(makeUnsubscribeSubscriberCommand({ subscriberId: SUB, reason: REASON })),
+    );
+
+    expect(result).toEqual({ ok: true, unsubscribed: { subscriberId: SUB, email: EMAIL } });
+    expect(h.suppressions()).toMatchObject([{ email: EMAIL, reason: 'unsubscribe' }]);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_subscriber.unsubscribe',
+      objectId: SUB,
+      stateAfter: { status: 'unsubscribed', hasReason: true, withdrawnConsentCount: 0 },
+    });
+    expectNoValues(h.audits);
+  });
+
+  it('records nothing for an already-unsubscribed subscriber or an unknown id', async () => {
+    const h = harness({ subscribers: [subscriber({ status: 'unsubscribed' })] });
+    expect(await asSystem(() => h.bus.run(makeUnsubscribeSubscriberCommand({ subscriberId: SUB })))).toEqual({
+      ok: true,
+      unsubscribed: null,
+    });
+    expect(await asSystem(() => h.bus.run(makeUnsubscribeSubscriberCommand({ subscriberId: UNKNOWN })))).toEqual({
+      ok: false,
+      unsubscribed: null,
+    });
+    expect(h.audits).toHaveLength(0);
+  });
+});
+
+describe('newsletter_suppression.bounce / .complaint (issue #1381)', () => {
+  it('deactivates the subscriber and files the entry under it, the reason code only', async () => {
+    const h = harness({ subscribers: [subscriber()] });
+    await asSystem(() =>
+      h.bus.run(
+        makeSuppressSubscriberCommand({
+          email: EMAIL,
+          reason: 'complaint',
+          detail: REASON,
+          target: { objectType: 'newsletter_subscriber', objectId: SUB },
+        }),
+      ),
+    );
+
+    expect(h.subscribers()[0]!['status']).toBe('deactivated');
+    expect(h.suppressions()).toMatchObject([{ email: EMAIL, reason: 'complaint' }]);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_suppression.complaint',
+      objectType: 'newsletter_subscriber',
+      objectId: SUB,
+      stateAfter: { reason: 'complaint' },
+    });
+    expectNoValues(h.audits);
+  });
+
+  it('files an address with no subscriber under the suppression row it creates', async () => {
+    const h = harness();
+    await asSystem(() =>
+      h.bus.run(
+        makeSuppressSubscriberCommand({
+          email: EMAIL,
+          reason: 'bounce',
+          target: { objectType: 'newsletter_suppression', objectId: SUPPRESSION_ID, exists: false },
+        }),
+      ),
+    );
+
+    expect(h.suppressions()).toMatchObject([{ id: SUPPRESSION_ID, email: EMAIL, reason: 'bounce' }]);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_suppression.bounce',
+      objectType: 'newsletter_suppression',
+      objectId: SUPPRESSION_ID,
+    });
+    expectNoValues(h.audits);
+  });
+
+  it('refuses 409 and records nothing when a subscriber appeared after the plan', async () => {
+    const h = harness({ subscribers: [subscriber()] });
+    await expect(
+      asSystem(() =>
+        h.bus.run(
+          makeSuppressSubscriberCommand({
+            email: EMAIL,
+            reason: 'bounce',
+            target: { objectType: 'newsletter_suppression', objectId: SUPPRESSION_ID, exists: false },
+          }),
+        ),
+      ),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(h.audits).toHaveLength(0);
+  });
+});
+
+describe('newsletter_subscriber.deactivate (issue #1381)', () => {
+  it('deactivates a subscriber at the expected version and records exactly one entry', async () => {
+    const h = harness({ subscribers: [subscriber()] });
+    const result = await asSystem(() =>
+      h.bus.run(makeDeactivateSubscriberCommand({ subscriberId: SUB, expectedVersion: 2 })),
+    );
+
+    expect(result.status).toBe('deactivated');
+    expect(result.version).toBe(3);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_subscriber.deactivate',
+      objectId: SUB,
+      stateAfter: { status: 'deactivated' },
+    });
+  });
+
+  it('refuses 409 for a stale version and 404 for an unknown or malformed id, recording nothing', async () => {
+    const h = harness({ subscribers: [subscriber()] });
+    await expect(
+      asSystem(() => h.bus.run(makeDeactivateSubscriberCommand({ subscriberId: SUB, expectedVersion: 1 }))),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    for (const subscriberId of [UNKNOWN, 'not-a-uuid']) {
+      await expect(
+        asSystem(() => h.bus.run(makeDeactivateSubscriberCommand({ subscriberId, expectedVersion: 2 }))),
+      ).rejects.toMatchObject({ statusCode: 404 });
+    }
+    expect(h.subscribers()[0]!['status']).toBe('active');
+    expect(h.audits).toHaveLength(0);
+  });
+});
+
+describe('newsletter_subscriber.delete (issue #1381)', () => {
+  it('deletes the subscriber, keeps the address suppressed and records one entry, the status before only', async () => {
+    const h = harness({ subscribers: [subscriber()] });
+    await asSystem(() => h.bus.run(makeDeleteSubscriberCommand({ subscriberId: SUB })));
+
+    expect(h.subscribers()).toHaveLength(0);
+    expect(h.suppressions()).toMatchObject([{ email: EMAIL, reason: 'unsubscribe', detail: 'deleted' }]);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_subscriber.delete',
+      objectType: 'newsletter_subscriber',
+      objectId: SUB,
+      stateBefore: { status: 'active', consentRecordCount: 0 },
+      stateAfter: null,
+    });
+    expectNoValues(h.audits);
+  });
+
+  it('answers 404 for an unknown id and records nothing', async () => {
+    const h = harness();
+    await expect(
+      asSystem(() => h.bus.run(makeDeleteSubscriberCommand({ subscriberId: UNKNOWN }))),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(h.audits).toHaveLength(0);
+  });
+
+  it('records no entry when the delete fails — before #1381 the entry was written first', async () => {
+    const h = harness({ subscribers: [subscriber()], failFlush: true });
+    await expect(asSystem(() => h.bus.run(makeDeleteSubscriberCommand({ subscriberId: SUB })))).rejects.toThrow(
+      'flush failed',
+    );
+    expect(h.audits).toHaveLength(0);
+  });
+});
+
+/** An operator-created subscriber's consent input: recorded, never enforced (FR-023). */
+const ADMIN_CONSENTS = { codes: [], source: 'api', enforce: false } as const;
+
+describe('the services run every subscriber write on the bus (issue #1381)', () => {
+  function services(
+    h: ReturnType<typeof harness>,
+    events: string[] = [],
+    resolveSubmission: NewsletterSubscriberServiceDeps['consentCatalog']['resolveSubmission'] = async () => ({
+      missing: [],
+      grants: [],
+    }),
+  ) {
+    const subscribers = new NewsletterSubscriberService({
+      emFactory: () => h.em,
+      optIn: {
+        resolveMode: async () => 'single',
+        mintConfirmToken: async () => 'token',
+      } as never,
+      resolveDefaultChannelId: async () => DEFAULT_CHANNEL,
+      links: { confirm: (t) => `c?${t}`, unsubscribe: (t) => `u?${t}` },
+      customerAccounts: { findById: async () => null } as never,
+      commandBus: h.bus,
+      consentCatalog: { resolveSubmission },
+      emitEvent: (name) => events.push(name),
+    });
+    const admin = new NewsletterSubscriberAdminService(() => h.em, h.bus);
+    return { subscribers, admin };
+  }
+
+  it('subscribe, unsubscribe, deactivate and delete each record one entry and never call the audit log by hand', async () => {
+    const h = harness();
+    const events: string[] = [];
+    const { subscribers, admin } = services(h, events);
+
+    await asSystem(() =>
+      subscribers.subscribe({ email: ` ${EMAIL.toUpperCase()} `, salesChannelId: null, consents: ADMIN_CONSENTS }),
+    );
+    const id = h.subscribers()[0]!.id;
+    await asSystem(() => subscribers.subscribe({ email: EMAIL, salesChannelId: null, consents: ADMIN_CONSENTS }));
+    await asSystem(() => subscribers.unsubscribe(id, REASON));
+    await asSystem(() => subscribers.unsubscribe(id, REASON));
+    const sub = h.subscribers()[0]!;
+    sub['status'] = 'active';
+    await asSystem(() => admin.deactivate(id, sub['version'] as number));
+    await asSystem(() => admin.remove(id));
+
+    expect(h.audits.map((entry) => entry['action'])).toEqual([
+      'newsletter_subscriber.subscribe',
+      'newsletter_subscriber.resubscribe',
+      'newsletter_subscriber.unsubscribe',
+      'newsletter_subscriber.deactivate',
+      'newsletter_subscriber.delete',
+    ]);
+    expect(new Set(h.audits.map((entry) => entry['objectId']))).toEqual(new Set([id]));
+    expect(events).toEqual(['newsletter.subscribed.v1', 'newsletter.subscribed.v1', 'newsletter.unsubscribed.v1']);
+    expectNoValues(h.audits);
+  });
+
+  it('refuses a submission missing a required consent 422 before anything is read or written (FR-008)', async () => {
+    const h = harness();
+    const events: string[] = [];
+    const asked: Array<Record<string, unknown>> = [];
+    const { subscribers } = services(h, events, async (submission) => {
+      asked.push({ ...submission });
+      return { missing: ['b_terms', 'a_marketing'], grants: [] };
+    });
+
+    await expect(
+      asSystem(() =>
+        subscribers.subscribe({
+          email: EMAIL,
+          salesChannelId: null,
+          consents: { codes: ['x'], language: 'pl-PL', source: 'storefront', enforce: true },
+        }),
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 422,
+      code: 'NEWSLETTER_CONSENT_REQUIRED',
+      details: { missingConsentCodes: ['b_terms', 'a_marketing'] },
+    });
+    // The system-default channel when the subscriber names none (FR-003).
+    expect(asked).toEqual([{ channelId: DEFAULT_CHANNEL, language: 'pl-PL', codes: ['x'], enforce: true }]);
+    expect(h.subscribers()).toHaveLength(0);
+    expect(h.audits).toHaveLength(0);
+    expect(events).toEqual([]);
+  });
+
+  it('resolves the consents for the explicit consent channel, else the subscriber channel', async () => {
+    const h = harness();
+    const asked: string[] = [];
+    const { subscribers } = services(h, [], async (submission) => {
+      asked.push(submission.channelId);
+      return { missing: [], grants: [] };
+    });
+    const other = '00000000-0000-4000-8000-0000001381dd';
+    await asSystem(() =>
+      subscribers.subscribe({ email: EMAIL, salesChannelId: other, consents: { ...ADMIN_CONSENTS } }),
+    );
+    await asSystem(() =>
+      subscribers.subscribe({
+        email: EMAIL,
+        salesChannelId: null,
+        consents: { ...ADMIN_CONSENTS, channelId: other },
+      }),
+    );
+    expect(asked).toEqual([other, other]);
+  });
+
+  it('confirm runs the Command only for a pending subscriber: unknown, malformed and repeated links run nothing', async () => {
+    const h = harness({ subscribers: [subscriber({ status: 'pending', confirmedAt: null })] });
+    const { subscribers } = services(h);
+
+    expect(await asSystem(() => subscribers.confirm(SUB))).toEqual({ ok: true });
+    expect(await asSystem(() => subscribers.confirm(SUB))).toEqual({ ok: true });
+    expect(await asSystem(() => subscribers.confirm(UNKNOWN))).toEqual({ ok: false });
+    expect(await asSystem(() => subscribers.confirm('not-a-uuid'))).toEqual({ ok: false });
+
+    expect(h.subscribers()[0]!['status']).toBe('active');
+    expect(h.audits.map((entry) => entry['action'])).toEqual(['newsletter_subscriber.confirm']);
+  });
+
+  it('suppress files an address with no subscriber under a suppression id and no address', async () => {
+    const h = harness();
+    const { subscribers } = services(h);
+    await asSystem(() => subscribers.suppress(EMAIL.toUpperCase(), 'bounce'));
+
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_suppression.bounce',
+      objectType: 'newsletter_suppression',
+      objectId: h.suppressions()[0]!.id,
+    });
+    expectNoValues(h.audits);
+  });
+});
+
+/**
+ * `specs/196-newsletter-consents/` T076, T088 — the consent records ride the
+ * existing subscriber Commands, and their audit states name codes and counts
+ * only (FR-011, `contracts/commands-and-audit.md` §2, §4): never the text, the
+ * language, the address, a reason or a tenant anchor.
+ */
+describe('consent records in the subscriber Commands (feature 196)', () => {
+  const S_EMAIL = 's196@example.test';
+  const S_TEXT = 'S196-CONSENT-TEXT';
+  const S_LANGUAGE = 'xx-S196';
+  const S_REASON = 'S196-REASON';
+  const S_ORG = '19400000-0000-4000-8000-0000000000aa';
+  const S_ACCOUNT = '19400000-0000-4000-8000-0000000000ab';
+  const SENTINELS = [S_EMAIL, S_TEXT, S_LANGUAGE, S_REASON, S_ORG];
+  const DEF_A = '19400000-0000-4000-8000-0000000000d1';
+  const DEF_B = '19400000-0000-4000-8000-0000000000d2';
+
+  const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: S_TEXT }] }] } as const;
+  const grant = (code: string) => ({ code, type: 'marketing' as const, text: doc as never, language: S_LANGUAGE });
+  const definitions = (): Row[] => [
+    { id: DEF_A, email: '', code: 'b_terms', firstGrantedAt: null },
+    { id: DEF_B, email: '', code: 'a_marketing', firstGrantedAt: new Date('2026-01-01T00:00:00Z') },
+  ];
+  const record = (overrides: Record<string, unknown> = {}): Row =>
+    ({
+      id: `19400000-0000-4000-8000-${String(Math.random()).slice(2, 14).padEnd(12, '0')}`,
+      email: '',
+      subscriberId: SUB,
+      code: 'a_marketing',
+      type: 'marketing',
+      text: doc,
+      language: S_LANGUAGE,
+      grantedAt: GRANTED_AT,
+      source: 'storefront',
+      withdrawnAt: null,
+      ...overrides,
+    }) as Row;
+
+  it('subscribe writes one record per grant, sets consentAt and stamps first_granted_at once; codes only in the entry', async () => {
+    const h = harness({ definitions: definitions() });
+    await asSystem(() =>
+      h.bus.run(
+        makeSubscribeSubscriberCommand(
+          plan({
+            email: S_EMAIL,
+            owner: { kind: 'customer', customerAccountId: S_ACCOUNT, organizationId: S_ORG },
+            consents: { source: 'account', grantedAt: GRANTED_AT, grants: [grant('b_terms'), grant('a_marketing')] },
+          }),
+        ),
+      ),
+    );
+
+    expect(h.consents()).toHaveLength(2);
+    expect(h.consents()[0]).toMatchObject({
+      subscriberId: NEW_ID,
+      code: 'b_terms',
+      language: S_LANGUAGE,
+      grantedAt: GRANTED_AT,
+      source: 'account',
+    });
+    expect(h.subscribers()[0]!['consentAt']).toEqual(GRANTED_AT);
+    expect(h.definitions().find((d) => d.id === DEF_A)!['firstGrantedAt']).toEqual(GRANTED_AT);
+    // Stamped once: an earlier grant keeps its date.
+    expect(h.definitions().find((d) => d.id === DEF_B)!['firstGrantedAt']).toEqual(new Date('2026-01-01T00:00:00Z'));
+    expect(h.audits[0]).toMatchObject({
+      stateAfter: { status: 'pending', source: 'storefront', consentSource: 'account', consentCodes: ['a_marketing', 'b_terms'] },
+    });
+    expect(Object.keys(h.audits[0]!['stateAfter'] as object).sort()).toEqual([
+      'consentCodes',
+      'consentSource',
+      'source',
+      'status',
+    ]);
+    expectNoAuditValues(h.audits as never, SENTINELS);
+  });
+
+  it('a submission that records nothing leaves consentAt alone (FR-012), new or existing', async () => {
+    const fresh = harness();
+    await asSystem(() => fresh.bus.run(makeSubscribeSubscriberCommand(plan({ mode: 'single' }))));
+    expect(fresh.subscribers()[0]!['consentAt'] ?? null).toBeNull();
+    expect(fresh.consents()).toHaveLength(0);
+
+    const before = new Date('2025-05-05T00:00:00Z');
+    const known = harness({ subscribers: [subscriber({ status: 'unsubscribed', consentAt: before })] });
+    await asSystem(() =>
+      known.bus.run(makeSubscribeSubscriberCommand(plan({ subscriberId: SUB, isNew: false, mode: 'single' }))),
+    );
+    expect(known.subscribers()[0]!['consentAt']).toEqual(before);
+  });
+
+  it('resubscribe appends records, keeps the earlier ones and moves consentAt to the new grant', async () => {
+    const earlier = record({ withdrawnAt: new Date('2026-06-01T00:00:00Z') });
+    const h = harness({
+      subscribers: [subscriber({ email: S_EMAIL, status: 'unsubscribed' })],
+      consents: [earlier],
+      definitions: definitions(),
+    });
+    await asSystem(() =>
+      h.bus.run(
+        makeSubscribeSubscriberCommand(
+          plan({
+            subscriberId: SUB,
+            isNew: false,
+            email: S_EMAIL,
+            mode: 'single',
+            consents: { source: 'cms-block', grantedAt: GRANTED_AT, grants: [grant('a_marketing')] },
+          }),
+        ),
+      ),
+    );
+    expect(h.consents()).toHaveLength(2);
+    expect(h.consents()[0]).toBe(earlier);
+    expect(h.subscribers()[0]!['consentAt']).toEqual(GRANTED_AT);
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_subscriber.resubscribe',
+      stateAfter: { consentSource: 'cms-block', consentCodes: ['a_marketing'] },
+    });
+    expectNoAuditValues(h.audits as never, SENTINELS);
+  });
+
+  it('confirm no longer touches consentAt (FR-013)', async () => {
+    const h = harness({ subscribers: [subscriber({ status: 'pending', confirmedAt: null, consentAt: null })] });
+    await asSystem(() => h.bus.run(makeConfirmSubscriberCommand({ subscriberId: SUB })));
+    expect(h.subscribers()[0]!['status']).toBe('active');
+    expect(h.subscribers()[0]!['consentAt']).toBeNull();
+  });
+
+  it('unsubscribe withdraws every open record at the unsubscribe time and counts them (FR-027)', async () => {
+    const closed = record({ withdrawnAt: new Date('2026-06-01T00:00:00Z') });
+    const h = harness({
+      subscribers: [subscriber({ email: S_EMAIL })],
+      consents: [record(), record({ code: 'b_terms' }), closed],
+    });
+    await asSystem(() => h.bus.run(makeUnsubscribeSubscriberCommand({ subscriberId: SUB, reason: S_REASON })));
+
+    const unsubscribedAt = h.subscribers()[0]!['unsubscribedAt'];
+    expect(unsubscribedAt).toBeInstanceOf(Date);
+    const open = h.consents().filter((row) => row !== closed);
+    expect(open.map((row) => row['withdrawnAt'])).toEqual([unsubscribedAt, unsubscribedAt]);
+    expect(closed['withdrawnAt']).toEqual(new Date('2026-06-01T00:00:00Z'));
+    expect(h.consents()).toHaveLength(3);
+    expect(h.audits[0]).toMatchObject({
+      stateAfter: { status: 'unsubscribed', hasReason: true, withdrawnConsentCount: 2 },
+    });
+    expectNoAuditValues(h.audits as never, SENTINELS);
+  });
+
+  it('a repeated unsubscribe changes no record (US5-2)', async () => {
+    const withdrawn = record({ withdrawnAt: new Date('2026-06-01T00:00:00Z') });
+    const h = harness({ subscribers: [subscriber({ status: 'unsubscribed' })], consents: [withdrawn] });
+    await asSystem(() => h.bus.run(makeUnsubscribeSubscriberCommand({ subscriberId: SUB })));
+    expect(withdrawn['withdrawnAt']).toEqual(new Date('2026-06-01T00:00:00Z'));
+    expect(h.audits).toHaveLength(0);
+  });
+
+  it('delete counts the records the foreign key erases with the subscriber (FR-028)', async () => {
+    const h = harness({ subscribers: [subscriber({ email: S_EMAIL })], consents: [record(), record()] });
+    await asSystem(() => h.bus.run(makeDeleteSubscriberCommand({ subscriberId: SUB })));
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_subscriber.delete',
+      stateBefore: { status: 'active', consentRecordCount: 2 },
+      stateAfter: null,
+    });
+    expectNoAuditValues(h.audits as never, SENTINELS);
+  });
+
+  it('erase_for_account deletes the account’s subscribers, suppresses their addresses and records counts only (FR-029)', async () => {
+    const other = subscriber({ id: NEW_ID, email: 's196-other@example.test', customerAccountId: null });
+    const h = harness({
+      subscribers: [subscriber({ email: S_EMAIL, customerAccountId: S_ACCOUNT, organizationId: S_ORG }), other],
+      consents: [record(), record({ code: 'b_terms' })],
+    });
+    const result = await asSystem(() => h.bus.run(makeEraseSubscribersForAccountCommand({ customerAccountId: S_ACCOUNT, erasure: ERASURE_GRANT })));
+
+    expect(result).toEqual({ deletedSubscribers: 1, deletedConsentRecords: 2 });
+    expect(h.subscribers()).toEqual([other]);
+    expect(h.suppressions()).toMatchObject([{ email: S_EMAIL, reason: 'unsubscribe', detail: 'erased' }]);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      action: 'newsletter_subscriber.erase_for_account',
+      objectType: 'customer_account',
+      objectId: S_ACCOUNT,
+      stateBefore: null,
+      stateAfter: { deletedSubscribers: 1, deletedConsentRecords: 2 },
+    });
+    expectNoAuditValues(h.audits as never, SENTINELS);
+  });
+
+  it('erase_for_account keeps an existing suppression and records nothing when the account has no subscriber', async () => {
+    const h = harness({
+      subscribers: [subscriber({ email: S_EMAIL, customerAccountId: S_ACCOUNT })],
+      suppressions: [{ id: SUPPRESSION_ID, email: S_EMAIL, reason: 'bounce', detail: null }],
+    });
+    await asSystem(() => h.bus.run(makeEraseSubscribersForAccountCommand({ customerAccountId: S_ACCOUNT, erasure: ERASURE_GRANT })));
+    expect(h.suppressions()).toMatchObject([{ id: SUPPRESSION_ID, reason: 'bounce' }]);
+
+    const none = harness();
+    expect(
+      await asSystem(() => none.bus.run(makeEraseSubscribersForAccountCommand({ customerAccountId: S_ACCOUNT, erasure: ERASURE_GRANT }))),
+    ).toEqual({ deletedSubscribers: 0, deletedConsentRecords: 0 });
+    expect(none.audits).toHaveLength(0);
+  });
+});

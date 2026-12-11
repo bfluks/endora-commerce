@@ -8,7 +8,6 @@ import type {
 } from '@endora-commerce/contracts';
 import { ModuleDisabledError } from '../../../src/kernel/lifecycle/plugin-helpers.js';
 import type { SettingsService } from '../../../src/kernel/settings/settings.service.js';
-import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import { ComparableAttributeProjection } from '../../../../packages/modules/comparisons/src/backend/services/comparable-attribute-projection.js';
 import { ComparisonService } from '../../../../packages/modules/comparisons/src/backend/services/comparison-service.js';
 import { ShareTokenGenerator } from '../../../../packages/modules/comparisons/src/backend/services/share-token-generator.js';
@@ -23,10 +22,11 @@ import { ShareTokenGenerator } from '../../../../packages/modules/comparisons/sr
  * three cross-module reaches — and a join cannot be half replaced, which is why
  * the three ledger entries retire together.
  *
- * `catalogGalleryPort.baseImageUrls` is the replacement `list(productId)` could
+ * `catalogGalleryPort.baseImages` is the replacement `list(productId)` could
  * never be: it takes the batch, it does not assert the products exist, and it
- * answers with a **url**, resolved on `catalog`'s side through the asset port
- * that module already holds.
+ * answers with the image's **asset id and url**, the url resolved on
+ * `catalog`'s side through the asset port that module already holds. The id
+ * is what the PDF reads the image's bytes by, through the assets library.
  *
  * The fake `EntityManager` refuses every one of the three tables, so an
  * implementation that keeps the join fails here whatever it renders.
@@ -34,6 +34,7 @@ import { ShareTokenGenerator } from '../../../../packages/modules/comparisons/sr
 
 const PRODUCT_A = '11111111-1111-4111-8111-111111111111';
 const PRODUCT_B = '22222222-2222-4222-8222-222222222222';
+const ASSET_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 function productRecord(id: string): CatalogProductRecord {
   return {
@@ -61,6 +62,8 @@ function productRecord(id: string): CatalogProductRecord {
     lowStockThresholdMode: 'cumulative',
     fulfilmentStrategy: null,
     fulfilmentStrategyWarehouseOrder: null,
+    minOrderQuantity: null,
+    returnable: false,
   } as unknown as CatalogProductRecord;
 }
 
@@ -91,14 +94,18 @@ const attributePortStub: CatalogAttributeReadPort = {
   optionLabelIndex: async () => new Map(),
 };
 
-const refusingChannelMembership = new Proxy(
-  {},
-  {
-    get: (_target, property) => () => {
-      throw new Error(`comparisons unexpectedly called the channel bridge.${String(property)}`);
-    },
-  },
-) as SalesChannelMembershipPort;
+/**
+ * Feature 163 — `catalog`'s availability answer, which replaced the channel
+ * bridge in this service: every column is available, so the cases here read
+ * as they did.
+ */
+const availableEverywhere = {
+  filterAvailable: async (ids: readonly string[]) => new Set(ids),
+  // Feature 163 (FR-100) — no channel rule here: each record's own minimum stands.
+  effectiveOrderRules: async () => new Map<string, { minOrderQuantity: number | null; returnable: boolean }>(),
+  // Feature 163 (SEC-2) — consulted only for an id `filterAvailable` dropped, and it drops none here.
+  describeChannelAvailability: async () => new Map(),
+};
 
 const catalogProducts = {
   findById: async () => null,
@@ -111,6 +118,7 @@ const catalogProducts = {
   findVariantsBySkus: async () => [],
   findVariantInProduct: async () => null,
   findPackagingUnitInProduct: async () => null,
+  listPackagingUnitsByProductIds: async () => [],
   listLinksBySourceIds: async () => [],
   listValueOverridesByProductIds: async () => [],
 } as unknown as CatalogProductReadPort;
@@ -121,7 +129,7 @@ function serviceWith(gallery: CatalogGalleryPort, bridgeRows: unknown[]): Compar
     new ComparableAttributeProjection(),
     new ShareTokenGenerator(),
     catalogProducts,
-    refusingChannelMembership,
+    availableEverywhere,
     gallery,
     settingsStub,
     attributePortStub,
@@ -142,14 +150,17 @@ function bridgeRow(productId: string, position: number): unknown {
 }
 
 function galleryPort(
-  baseImageUrls: CatalogGalleryPort['baseImageUrls'],
+  baseImages: CatalogGalleryPort['baseImages'],
 ): CatalogGalleryPort {
   return {
     list: async () => {
       throw new Error('comparisons must not ask for one product at a time');
     },
     listForProducts: async () => [],
-    baseImageUrls,
+    baseImageUrls: async () => {
+      throw new Error('comparisons asks for the asset id with the url');
+    },
+    baseImages,
     create: async () => {
       throw new Error('comparisons writes no gallery');
     },
@@ -164,35 +175,39 @@ function galleryPort(
 
 describe('comparisons — the base image arrives over catalogGalleryPort', () => {
   it('asks the port once for the whole comparison and renders what it returns', async () => {
-    const baseImageUrls = vi.fn(async (ids: readonly string[]) => {
-      const out = new Map<string, string | null>();
+    const baseImages = vi.fn(async (ids: readonly string[]) => {
+      const out = new Map<string, { assetId: string; url: string } | null>();
       for (const id of ids) out.set(id, null);
-      out.set(PRODUCT_A, 'https://cdn.test/a.png');
+      out.set(PRODUCT_A, { assetId: ASSET_A, url: 'https://cdn.test/a.png' });
       return out;
     });
 
-    const view = await serviceWith(galleryPort(baseImageUrls), [
+    const view = await serviceWith(galleryPort(baseImages), [
       bridgeRow(PRODUCT_A, 0),
       bridgeRow(PRODUCT_B, 1),
     ]).buildOwnerView(COMPARISON, 'channel-1');
 
-    expect(baseImageUrls).toHaveBeenCalledTimes(1);
-    expect(baseImageUrls).toHaveBeenCalledWith([PRODUCT_A, PRODUCT_B]);
+    expect(baseImages).toHaveBeenCalledTimes(1);
+    // Feature 163 (MED-1 = A) — the base image as the viewer's resolved channel shows it.
+    // Feature 174 — no viewer language here, so the Channel level (`null`).
+    expect(baseImages).toHaveBeenCalledWith([PRODUCT_A, PRODUCT_B], 'channel-1', null);
     expect(view.products.map((p) => p.primaryAssetUrl)).toEqual([
       'https://cdn.test/a.png',
       null,
     ]);
+    // The PDF reads a library image by its id, never over the network.
+    expect(view.products.map((p) => p.primaryAssetId)).toEqual([ASSET_A, null]);
   });
 
   it('does not ask at all for a comparison with no visible products', async () => {
-    const baseImageUrls = vi.fn(async () => new Map<string, string | null>());
+    const baseImages = vi.fn(async () => new Map<string, { assetId: string; url: string } | null>());
 
-    const view = await serviceWith(galleryPort(baseImageUrls), []).buildOwnerView(
+    const view = await serviceWith(galleryPort(baseImages), []).buildOwnerView(
       COMPARISON,
       'channel-1',
     );
 
-    expect(baseImageUrls).not.toHaveBeenCalled();
+    expect(baseImages).not.toHaveBeenCalled();
     expect(view.products).toEqual([]);
   });
 
