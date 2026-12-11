@@ -298,7 +298,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
 
 ### Phase 10 — Reference value types in the platform (US2, US6; FR-006, FR-026, FR-029)
 
-- [ ] T021 [P] [US2] [US6] Failing tests in `CT/settings.test.ts` (extend):
+- [x] T021 [P] [US2] [US6] Failing tests in `CT/settings.test.ts` (extend):
   - `valueSchemaForType('reference')` accepts `''` and a key, and refuses a non-string and a string
     over 200 characters;
   - `valueSchemaForType('reference_list')` accepts `[]` and distinct keys. It refuses a duplicate (the
@@ -322,7 +322,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
     - without `settings:write` → 403, nothing stored (FR-029, A-14);
     - a valid write is audited once, with the value in `stateAfter`, as for every other type (A-14);
     - `GET` returns `referenceSource` and `referenceFilter`.
-- [ ] T023 [US2] [US6] Implement:
+- [x] T023 [US2] [US6] Implement:
   - `CT/settings.ts`:
     - the two `SettingValueTypeSchema` members;
     - `valueSchemaForType` arms;
