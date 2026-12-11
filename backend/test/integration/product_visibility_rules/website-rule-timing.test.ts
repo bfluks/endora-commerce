@@ -228,4 +228,60 @@ describe('website rule steady state (spec 202, T059)', () => {
       }
     });
   });
+
+  describe('a mark re-taken by a transaction that commits while an evaluation runs (review of #2388)', () => {
+    const MARK = `insert into "website_rule_stale_products" ("product_id", "marked_at") values (?, clock_timestamp())
+       on conflict ("product_id") do update set "marked_at" = excluded."marked_at"`;
+
+    /** Until a statement on the marks table waits for a row lock in this run's database. */
+    async function untilMarkDeleteWaits(): Promise<void> {
+      for (let i = 0; i < 500; i += 1) {
+        const [row] = await sql<{ n: number }>(
+          `select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and pid <> pg_backend_pid()
+              and wait_event_type = 'Lock' and query like '%delete from "website_rule_stale_products"%'`,
+        );
+        if (row!.n > 0) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error('the evaluation never waited on the re-taken mark');
+    }
+
+    it('is not cleared by that evaluation: the product is evaluated again against what the transaction committed', async () => {
+      await clearWebsiteRules(h);
+      const channel = await createChannel(h, 'wt-remark');
+      const product = await createProduct(h, { color: 'red' });
+      await attach({ match: 'all', conditions: [{ kind: 'attribute_choice', attributeKey: 'color', optionKeys: ['red'] }] }, [channel]);
+      expect(await isMember(h, channel, product)).toBe(true);
+      // A committed mark the evaluation will read.
+      await sql(MARK, [product]);
+
+      // What a flags generation swap or a flag refresh does: change what the rule reads and re-mark
+      // the product, on a transaction that has not committed yet — it holds the mark's row lock.
+      const other = h.em().fork();
+      await other.begin();
+      let settled = false;
+      try {
+        await other.execute(`update "products" set "attribute_values" = '{"color":"blue"}'::jsonb where "id" = ?`, [product]);
+        await other.execute(MARK, [product]);
+        // The evaluation's clock is now later than the re-mark; it reads the committed mark and the
+        // product as still red (no move), and its delete waits for the row lock.
+        const evaluating = websiteRules(h).evaluateMarked();
+        evaluating.catch(() => undefined);
+        await untilMarkDeleteWaits();
+        await other.commit();
+        settled = true;
+        await evaluating;
+      } finally {
+        if (!settled) await other.rollback();
+      }
+
+      // Deleting by `marked_at < clock` dropped the re-taken mark here, and the product stayed on the
+      // channel until the hourly reconcile. Keyed by the mark as read, the delete leaves it, and the
+      // next round of the same run evaluates the committed change.
+      expect(await isMember(h, channel, product)).toBe(false);
+      const [left] = await sql<{ n: number }>(`select count(*)::int as n from "website_rule_stale_products" where "product_id" = ?`, [product]);
+      expect(left!.n).toBe(0);
+    });
+  });
 });

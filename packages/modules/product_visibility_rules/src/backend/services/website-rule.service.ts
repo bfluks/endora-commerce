@@ -572,8 +572,15 @@ export class WebsiteRuleService {
 
   /**
    * The debounced job: evaluate marked products on every governed channel and apply the
-   * difference. Only marks older than the read's start are cleared, so a mark taken meanwhile is
-   * evaluated by the next run. With no governed channel the marks are simply cleared.
+   * difference. With no governed channel the marks are simply cleared.
+   *
+   * A mark is cleared only as it was read: the delete is keyed by `(product_id, marked_at)`, so a
+   * mark re-taken after the read — by a transaction that commits while this evaluation runs (a
+   * flags generation swap, a flag refresh) — keeps its newer `marked_at` and is evaluated by the
+   * next round. A clock alone cannot tell: a re-mark stamped before the clock but committed after
+   * the read would match `marked_at < clock` once its row lock is released. `marked_at` travels as
+   * text, which keeps the column's microseconds (a `Date` keeps milliseconds and would match
+   * nothing). The clock only bounds the read, so marks taken meanwhile wait for the next round.
    */
   async evaluateMarked(): Promise<{ evaluated: number; changed: number }> {
     const em = this.#em();
@@ -581,8 +588,9 @@ export class WebsiteRuleService {
     let changed = 0;
     for (;;) {
       const [clock] = await em.getConnection().execute<Array<{ at: Date }>>(`select clock_timestamp() as "at"`);
-      const marks = await em.getConnection().execute<Array<{ product_id: string }>>(
-        `select "product_id" from "website_rule_stale_products" where "marked_at" < ? order by "marked_at" limit ?`,
+      const marks = await em.getConnection().execute<Array<{ product_id: string; marked_at_text: string }>>(
+        `select "product_id", "marked_at"::text as "marked_at_text" from "website_rule_stale_products"
+          where "marked_at" < ? order by "marked_at" limit ?`,
         [clock!.at, MARK_BATCH],
       );
       if (marks.length === 0) break;
@@ -593,8 +601,10 @@ export class WebsiteRuleService {
         evaluated += ids.length;
       }
       await em.getConnection().execute(
-        `delete from "website_rule_stale_products" where "product_id" = any(?::uuid[]) and "marked_at" < ?`,
-        [uuidArray(ids), clock!.at],
+        `delete from "website_rule_stale_products" s
+          using jsonb_to_recordset(?::jsonb) as r("product_id" uuid, "marked_at" timestamptz)
+          where s."product_id" = r."product_id" and s."marked_at" = r."marked_at"`,
+        [JSON.stringify(marks.map((m) => ({ product_id: m.product_id, marked_at: m.marked_at_text })))],
       );
     }
     return { evaluated, changed };
