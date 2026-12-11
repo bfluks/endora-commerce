@@ -43,6 +43,25 @@ export interface PriceBookProductVisibility {
 
 const SYSTEM: AdminProductVisibilityScope = SYSTEM_ADMIN_PRODUCT_SCOPE;
 
+/**
+ * The acting administrator's product scope, per request. Without the visibility wiring every
+ * request is the system's. Wired without the caller's identity it refuses, as `catalog` does: a
+ * composition fault must never widen an administrator to the system's scope.
+ */
+export function requestProductScope<R>(deps: {
+  readonly productVisibility?: PriceBookProductVisibility | undefined;
+  readonly resolveAdminUserId?: ((request: R) => string) | undefined;
+}): (request: R) => Promise<AdminProductVisibilityScope> {
+  return async (request) => {
+    const { productVisibility, resolveAdminUserId } = deps;
+    if (!productVisibility) return SYSTEM;
+    if (!resolveAdminUserId) {
+      throw new Error('price_lists: product visibility is wired but resolveAdminUserId is not; refusing to resolve an admin scope.');
+    }
+    return productVisibility.scopeFor(resolveAdminUserId(request));
+  };
+}
+
 /** `system` and `unrestricted` narrow nothing (SC-003). */
 export const narrowsProducts = narrowsAdminProducts;
 

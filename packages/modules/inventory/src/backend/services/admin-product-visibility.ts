@@ -26,6 +26,25 @@ export interface InventoryProductVisibility {
 /** The predicate of a caller that narrows nothing (fixtures, system callers, the module off). */
 export const NO_PRODUCT_PREDICATE: VisibilityPredicate = Object.freeze({ kind: 'none' }) as VisibilityPredicate;
 
+/**
+ * The acting administrator's product predicate over `column`, per request. Without the visibility
+ * wiring nothing is narrowed. Wired without the caller's identity it refuses, as `catalog` does: a
+ * composition fault must never widen an administrator to the system's scope.
+ */
+export function requestProductPredicate<R>(deps: {
+  readonly productVisibility?: InventoryProductVisibility | undefined;
+  readonly resolveAdminUserId?: ((request: R) => string) | undefined;
+}): (request: R, column: string) => Promise<VisibilityPredicate> {
+  return async (request, column) => {
+    const { productVisibility, resolveAdminUserId } = deps;
+    if (!productVisibility) return NO_PRODUCT_PREDICATE;
+    if (!resolveAdminUserId) {
+      throw new Error('inventory: product visibility is wired but resolveAdminUserId is not; refusing to resolve an admin scope.');
+    }
+    return productVisibility.productPredicate(await productVisibility.scopeFor(resolveAdminUserId(request)), column);
+  };
+}
+
 export function createInventoryProductVisibility(deps: {
   isPresent: () => boolean;
   port: () => AdminProductVisibilityPort;

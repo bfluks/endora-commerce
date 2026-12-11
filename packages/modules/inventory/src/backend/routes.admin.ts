@@ -15,8 +15,8 @@ import {
 import { StockLevel } from './entities/stock-level.entity.js';
 import { DEFAULT_WAREHOUSE_ID } from './entities/warehouse.entity.js';
 import {
-  NO_PRODUCT_PREDICATE,
   productClause,
+  requestProductPredicate,
   type InventoryProductVisibility,
 } from './services/admin-product-visibility.js';
 import type { WarehouseService } from './services/warehouse-service.js';
@@ -130,11 +130,7 @@ export async function registerInventoryAdminRoutes(
   } = deps;
 
   /** Spec 202 — the caller's product predicate over `column`; `none` without the wiring. */
-  const visibleOf = async (request: FastifyRequest, column: string): Promise<VisibilityPredicate> => {
-    if (!deps.productVisibility || !deps.resolveAdminUserId) return NO_PRODUCT_PREDICATE;
-    const scope = await deps.productVisibility.scopeFor(deps.resolveAdminUserId(request));
-    return deps.productVisibility.productPredicate(scope, column);
-  };
+  const visibleOf: (request: FastifyRequest, column: string) => Promise<VisibilityPredicate> = requestProductPredicate(deps);
 
   // ---------------------------------------------------------------------------
   // Inventory landing KPIs (US2)

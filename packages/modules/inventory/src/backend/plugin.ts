@@ -259,9 +259,9 @@ export function inventoryModule(options: InventoryModuleOptions): InventoryModul
         ...(options.resolveAdminAuditContext
           ? { resolveAdminAuditContext: options.resolveAdminAuditContext }
           : {}),
-        ...(options.productVisibility && options.resolveAdminUserId
-          ? { productVisibility: options.productVisibility, resolveAdminUserId: options.resolveAdminUserId }
-          : {}),
+        // Each on its own: visibility without the resolver must reach the routes, which refuse it.
+        ...(options.productVisibility ? { productVisibility: options.productVisibility } : {}),
+        ...(options.resolveAdminUserId ? { resolveAdminUserId: options.resolveAdminUserId } : {}),
       });
     }
   };

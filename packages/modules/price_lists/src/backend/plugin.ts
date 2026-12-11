@@ -33,7 +33,7 @@ import { registerPricingRoutes } from './routes.js';
 import { registerStorefrontPricingRoutes } from './routes.storefront.js';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { RequireAdminFactory, SettingsReadPort } from '@endora-commerce/platform/kernel';
-import { SYSTEM_PRODUCT_SCOPE, type PriceBookProductVisibility } from './services/admin-product-visibility.js';
+import { requestProductScope, type PriceBookProductVisibility } from './services/admin-product-visibility.js';
 import type { AdminProductVisibilityScope } from '@endora-commerce/contracts';
 import {
   effectiveState,
@@ -337,10 +337,7 @@ export function priceListsModule(options: PriceListsModuleOptions): {
     plugin: async (app: FastifyInstance) => {
       await registerPricingRoutes(app, { priceListService, requireAdmin: options.requireAdmin });
       // Spec 202 — the caller's admin product visibility, per request (system without the wiring).
-      const productScopeOf = async (request: FastifyRequest): Promise<AdminProductVisibilityScope> =>
-        options.productVisibility && options.resolveAdminUserId
-          ? options.productVisibility.scopeFor(options.resolveAdminUserId(request))
-          : SYSTEM_PRODUCT_SCOPE;
+      const productScopeOf: (request: FastifyRequest) => Promise<AdminProductVisibilityScope> = requestProductScope(options);
       await registerPriceBookRoutes(app, {
         productScopeOf,
         productPredicateOf: async (request, column) =>
