@@ -577,7 +577,7 @@ export async function registerPriceBookRoutes(app: FastifyInstance, deps: PriceB
         await deps.reads.header(request.params.id, scope);
         return { data: [], pagination: { cursor: null, hasMore: false, limit: query.limit } };
       }
-      return deps.history.productLines(request.params.id, request.params.productId, query, scope);
+      return deps.history.productLines(request.params.id, request.params.productId, query, scope, await labelLanguage(request));
     },
   );
 
@@ -598,6 +598,7 @@ export async function registerPriceBookRoutes(app: FastifyInstance, deps: PriceB
         query,
         scope,
         await deps.productPredicateOf(request, '"l"."product_id"'),
+        await labelLanguage(request),
       );
     },
   );

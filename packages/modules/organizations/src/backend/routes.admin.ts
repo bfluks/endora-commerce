@@ -47,6 +47,7 @@ import {
   isUuidShape,
   ExtensionsQuerySchema,
 } from '@endora-commerce/contracts';
+import { escapeLikePattern } from '@endora-commerce/contracts';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
 import { getTenantContext, orgScopeWhere } from '@endora-commerce/platform/tenancy';
@@ -510,8 +511,8 @@ export async function registerOrganizationsAdminRoutes(
         // the tax-ID branch matches the normalised text.
         const taxIdText = normalizeTaxId(query.q);
         where['$or'] = [
-          { nameSearch: { $ilike: `%${normalized}%` } },
-          ...(taxIdText ? [{ taxId: { $ilike: `%${taxIdText}%` } }] : []),
+          { nameSearch: { $ilike: `%${escapeLikePattern(normalized)}%` } },
+          ...(taxIdText ? [{ taxId: { $ilike: `%${escapeLikePattern(taxIdText)}%` } }] : []),
         ];
       }
       // Issue #1903 — the custom-field filters: an id sub-select over
@@ -1174,6 +1175,8 @@ export async function registerOrganizationsAdminRoutes(
       const result = await invitationService.invite(
         { organizationId: org.id, customerAccountId: null },
         { email: body.email, ...(body.roleId ? { roleId: body.roleId } : {}) },
+        // The operator sees every Organization: an address already in use elsewhere is refused.
+        { refuseAddressOfAnotherOrganization: true },
       );
       reply.status(201);
       return {

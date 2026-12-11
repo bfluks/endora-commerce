@@ -249,18 +249,33 @@ export const PLATFORM_ENVIRONMENT_INPUTS: readonly EnvironmentInput[] = [
     addressOf: null,
   },
   {
-    name: 'NEWSLETTER_TOKEN_SECRET',
+    name: 'SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS',
     describes: {
-      en: 'The key newsletter confirmation and unsubscribe links are signed with.',
-      pl: 'Klucz, którym podpisywane są linki potwierdzenia i wypisania z newslettera.',
+      en: 'Keys SETTINGS_SECRET_ENCRYPTION_KEY held before it was changed, comma-separated. Values written under one of them stay readable until they are re-encrypted under the current key.',
+      pl: 'Klucze, które SETTINGS_SECRET_ENCRYPTION_KEY miał przed zmianą, rozdzielone przecinkami. Wartości zapisane pod którymś z nich pozostają czytelne, dopóki nie zostaną ponownie zaszyfrowane bieżącym kluczem.',
     },
     requirement: {
       kind: 'optional',
       without: {
-        en: 'newsletter links are signed with the session key instead, so rotating that key invalidates every outstanding confirmation link.',
-        pl: 'linki newslettera są podpisywane kluczem sesji, więc jego rotacja unieważnia wszystkie niepotwierdzone jeszcze linki.',
+        en: 'only the current key decrypts; leave it empty unless the key has just been changed.',
+        pl: 'odszyfrowuje tylko bieżący klucz; zostaw puste, chyba że klucz został właśnie zmieniony.',
       },
     },
+    secret: true,
+    generable: false,
+    owner: { kind: 'platform' },
+    consumers: ['backend'],
+    addressOf: null,
+  },
+  {
+    name: 'NEWSLETTER_TOKEN_SECRET',
+    describes: {
+      en: 'The key newsletter confirmation and unsubscribe links are signed with. Required in production, where the backend refuses to boot without it; a development run without it signs them with the session key.',
+      pl: 'Klucz, którym podpisywane są linki potwierdzenia i wypisania z newslettera. Wymagany w produkcji, gdzie backend bez niego nie startuje; uruchomienie deweloperskie bez niego podpisuje je kluczem sesji.',
+    },
+    // Required where the boot refuses it (`../kernel/production-secrets.ts`):
+    // production signs with this key and with nothing else.
+    requirement: { kind: 'requiredWhen', input: 'NODE_ENV', equals: 'production' },
     secret: true,
     generable: true,
     owner: { kind: 'platform' },

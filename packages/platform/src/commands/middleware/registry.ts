@@ -1,5 +1,7 @@
 import {
   COMMAND_OBSERVE_MAX_IN_FLIGHT,
+  CommandMiddlewareDeclarationSchema,
+  assertCommandMiddlewareRules,
   commandActionFiltersOverlap,
   commandMiddlewareTimeoutMs,
   type CommandMiddlewareDeclaration,
@@ -150,6 +152,8 @@ interface ResolvedObserve extends Resolved {
   inFlight: number;
   dropped: number;
   lastDropLogAt: number | null;
+  /** Armed when drops accumulate inside the once-per-minute window (issue #1978). */
+  dropFlushTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 const ID_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -240,6 +244,7 @@ export class CommandMiddlewareRegistry {
 
     const composed = (moduleId: string): boolean => Object.prototype.hasOwnProperty.call(input.origins, moduleId);
     const declarations = new Map<string, CommandMiddlewareDeclaration & { readonly moduleId: string }>();
+    const declaredByModule = new Map<string, CommandMiddlewareDeclaration[]>();
     for (const declaration of input.declarations) {
       if (!composed(declaration.moduleId)) continue;
       // D-296.3 — first, so a package declaring an `admit` hears the rule it
@@ -247,7 +252,17 @@ export class CommandMiddlewareRegistry {
       if (declaration.phase === 'admit' && input.origins[declaration.moduleId] === 'package') {
         throw new CommandMiddlewareOriginError(declaration.moduleId, declaration.id);
       }
+      const checked = checkedDeclaration(declaration);
+      const ofModule = declaredByModule.get(declaration.moduleId);
+      if (ofModule === undefined) declaredByModule.set(declaration.moduleId, [checked]);
+      else ofModule.push(checked);
       declarations.set(`${declaration.moduleId}\0${declaration.id}`, declaration);
+    }
+    // Issue #1977 — the manifest rules `defineModuleManifest` applies, applied
+    // again to what is composed: a manifest written as a plain object never
+    // passed through it, and the root reads declarations as they are.
+    for (const [moduleId, commandMiddleware] of declaredByModule) {
+      assertCommandMiddlewareRules({ id: moduleId, commandMiddleware });
     }
 
     const registered = new Set<string>();
@@ -352,6 +367,7 @@ export class CommandMiddlewareRegistry {
         inFlight: 0,
         dropped: 0,
         lastDropLogAt: null,
+        dropFlushTimer: undefined,
       })),
     );
     const planEntry = (entry: Resolved, phase: CommandMiddlewarePhase, position: number | null): CommandMiddlewarePlanEntry =>
@@ -537,7 +553,35 @@ export class CommandMiddlewareRegistry {
   #dropped(entry: ResolvedObserve): void {
     entry.dropped += 1;
     const now = Date.now();
-    if (entry.lastDropLogAt !== null && now - entry.lastDropLogAt < DROP_LOG_INTERVAL_MS) return;
+    // Inside the once-per-minute window: keep counting and arm a flush for when
+    // the window opens, so silence after a burst still reports the trailing
+    // count (issue #1978) without needing another drop to open the log.
+    if (entry.lastDropLogAt !== null && now - entry.lastDropLogAt < DROP_LOG_INTERVAL_MS) {
+      this.#armDropFlush(entry);
+      return;
+    }
+    this.#emitDropped(entry, now);
+  }
+
+  #armDropFlush(entry: ResolvedObserve): void {
+    if (entry.dropFlushTimer !== undefined) return;
+    // Only armed from the rate-limited branch, so lastDropLogAt is set.
+    const wait = Math.max(0, entry.lastDropLogAt! + DROP_LOG_INTERVAL_MS - Date.now());
+    const timer = setTimeout(() => {
+      entry.dropFlushTimer = undefined;
+      if (entry.dropped > 0) this.#emitDropped(entry, Date.now());
+    }, wait);
+    // Do not keep a worker process alive for a metrics flush alone.
+    timer.unref?.();
+    entry.dropFlushTimer = timer;
+  }
+
+  #emitDropped(entry: ResolvedObserve, now: number): void {
+    if (entry.dropped === 0) return;
+    if (entry.dropFlushTimer !== undefined) {
+      clearTimeout(entry.dropFlushTimer);
+      entry.dropFlushTimer = undefined;
+    }
     this.#log.warn(
       { middleware: entry.label, dropped: entry.dropped, maxInFlight: this.#maxObserveInFlight },
       'command.observe.dropped',
@@ -549,7 +593,28 @@ export class CommandMiddlewareRegistry {
   /** Resolves when no observer is scheduled or in flight. For tests and graceful shutdown. */
   async settled(): Promise<void> {
     while (this.#pending.size > 0) await Promise.allSettled([...this.#pending]);
+    // Shutdown flush (issue #1978): emit any pending count without waiting out the window.
+    for (const entry of this.#observers) this.#emitDropped(entry, Date.now());
   }
+}
+
+/**
+ * `declaration` as `CommandMiddlewareDeclarationSchema` accepts it — kebab-case
+ * id, a known phase, the action-filter grammar, a positive integer budget and
+ * no other key — or a refusal naming its module and middleware (issue #1977).
+ */
+function checkedDeclaration(
+  declaration: CommandMiddlewareDeclaration & { readonly moduleId: string },
+): CommandMiddlewareDeclaration {
+  const { moduleId, ...shape } = declaration;
+  const parsed = CommandMiddlewareDeclarationSchema.safeParse(shape);
+  if (parsed.success) return parsed.data;
+  const problems = parsed.error.issues.map((issue) => `${issue.path.map(String).join('.') || '(declaration)'}: ${issue.message}`);
+  throw new Error(
+    `[command-middleware] module '${moduleId}' declares command middleware '${String(shape.id)}' in a shape ` +
+      `the manifest schema refuses (${problems.join('; ')}). Correct the manifest's \`commandMiddleware\`; ` +
+      'building it with defineModuleManifest reports this when the manifest loads.',
+  );
 }
 
 const NO_ERASURES: ReadonlySet<string> = new Set();

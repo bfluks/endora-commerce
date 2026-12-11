@@ -81,6 +81,8 @@ import {
   lazyPort,
   SettingNotRegistered,
   SettingOutOfScopeForChannel,
+  deferRequireAdmin,
+  deferRequireAdminAny,
 } from '@endora-commerce/platform/kernel';
 import type { RequireAdminAnyFactory, RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import { resolveCommandActor, type CommandBus } from '@endora-commerce/platform/commands';
@@ -504,10 +506,8 @@ export function registerModule(ctx: ModuleContext): void {
           }),
           // Feature 157 — the admin list's custom-field filters.
           customFieldListFilter: lazyPort<CustomFieldListFilterPort>(ctx, 'customFieldListFilterPort'),
-          requireAdmin: (permission) => async (req, reply) =>
-            ctx.cradle<QuoteRequestsCradle>().requireAdmin(permission)(req, reply),
-          requireAdminAny: (permissions) => async (req, reply) =>
-            ctx.cradle<QuoteRequestsCradle>().requireAdminAny(permissions)(req, reply),
+          requireAdmin: deferRequireAdmin(() => ctx.cradle<QuoteRequestsCradle>().requireAdmin),
+          requireAdminAny: deferRequireAdminAny(() => ctx.cradle<QuoteRequestsCradle>().requireAdminAny),
           commandBus,
           requireCustomer: (req, reply) =>
             ctx.cradle<QuoteRequestsCradle>().requireCustomer(req, reply),
@@ -642,6 +642,11 @@ export function registerModule(ctx: ModuleContext): void {
             );
             return 0;
           },
+          // `specs/205-quote-conversion-line-consolidation/` (FR-003) — the basket's channel,
+          // named by the conversion: `settingFor`, not `setting()`, which would read the
+          // module's settings channel instead. An unresolvable channel degrades to off.
+          resolveConsolidateLinesOnConversion: (salesChannelId) =>
+            settingFor(QUOTE_REQUESTS_SETTING_CODES.CONSOLIDATE_LINES_ON_CONVERSION, z.boolean(), false, salesChannelId),
           resolveBusinessIdPrefix: () =>
             setting(QUOTE_REQUESTS_SETTING_CODES.BUSINESS_ID_PREFIX, z.string(), ''),
           resolveBusinessIdSuffix: () =>
@@ -662,8 +667,8 @@ export function registerModule(ctx: ModuleContext): void {
             bell: lazyPort<AdminNotificationRecordPort<EntityManager>>(ctx, 'adminNotificationRecordPort'),
             centre: lazyPort<CustomerNotificationRecordPort<EntityManager>>(ctx, 'customerNotificationRecordPort'),
             push: lazyPort<CustomerPushPort>(ctx, 'customerPushPort'),
-            translate: (key, language, params) =>
-              lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService').translate('quote_requests', key, language, params),
+            translate: (key, language, params, options) =>
+              lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService').translate('quote_requests', key, language, params, options),
             sender: () => ctx.cradle<QuoteRequestsCradle>().transactionalEmailSenderAccessor(),
             salesChannels: {
               getById: (id) => ctx.cradle<QuoteRequestsCradle>().salesChannelResolutionPort.getById(id),

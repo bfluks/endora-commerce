@@ -138,7 +138,7 @@ export { type PlatformLogger } from './logging.js';
  * platform-scope family below it is the host's: a module never asks which scope
  * it is in, and the balance counter is a harness assertion.
  */
-export { enterSystemScope } from './scope.js';
+export { currentRequestMeta, enterSystemScope } from './scope.js';
 
 /**
  * How a route gate tells the request scope which actor it accepted. A module
@@ -191,6 +191,15 @@ export {
   subscribeWhenReady,
   type HandshakeAwareSubscriber,
 } from './cache/subscribe-when-ready.js';
+
+// Spec 206 (FR-014) — `_i18n` hands the enabled translation languages to the
+// request-language ladder.
+// WP-6 adds the predicate a route applies to a `?language=` code.
+export {
+  isEnabledTranslationLanguage,
+  registerTranslationLanguageProvider,
+  type TranslationLanguageProvider,
+} from './i18n/request-language.js';
 
 export {
   hashPassword,
@@ -295,16 +304,57 @@ export {
   SETTINGS_CACHE_NAMESPACE,
   type SettingsCacheInvalidation,
 } from './settings/settings-cache.js';
-// A module writes a secret and asks whether one is set; decrypting is the
-// store's, and the envelope shape with it.
+// A module writes a secret — for the location it stores it at, once or through
+// a sealer for several — and asks whether one is set; decrypting is the store's,
+// and the envelope shape with it.
 export {
+  createSecretValueSealer,
   encryptSecretValue,
   secretValueIsSet,
+  type SecretValueLocation,
+  type SecretValueSealer,
   SecretKeyMissing,
   SecretKeyInvalid,
 } from './settings/secret-value-codec.js';
+// Re-encrypting the stored `secret` settings under the current key: the body of
+// `settings reencrypt-secrets`, which the settings module declares and the
+// kernel's tables hold the values for.
+export {
+  reencryptSecretSettings,
+  type SecretSettingsReencryptionOptions,
+  type SecretSettingsReencryptionOutcome,
+} from './settings/secret-reencryption.js';
+// A current key plus the previous keys a reader still accepts, for every
+// module that stores AES-256-GCM ciphertext, and the shared half of each
+// module's `reencrypt-secrets` command.
+export {
+  ENCRYPTION_KEY_ID_RE,
+  EncryptionKeyInvalid,
+  EncryptionKeyRing,
+  EncryptionKeyUnknown,
+  parseEncryptionKeyList,
+  unreadableReason,
+  type AesGcmCiphertext,
+  type EncryptionKeyRingInput,
+  type KeyedCiphertext,
+} from './crypto/encryption-key-ring.js';
+export {
+  formatReencryptionReport,
+  parseReencryptionArgs,
+  reencryptInBatches,
+  reencryptionHelp,
+  type ReencryptionArgs,
+  type ReencryptionCounts,
+  type ReencryptionReport,
+  type ReencryptionVerdict,
+  type ReencryptInBatchesOptions,
+} from './crypto/reencryption.js';
 
 export {
+  deferRequireAdmin,
+  deferRequireAdminAny,
+  isAdminGuard,
+  markAdminGuard,
   type AdminPermissionChecker,
   type RequireAdminAnyFactory,
   type RequireAdminFactory,

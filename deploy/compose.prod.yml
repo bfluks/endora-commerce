@@ -6,7 +6,7 @@
 #
 #   host nginx (TLS via certbot)
 #     ├─ https://${STOREFRONT_DOMAIN} → ${STOREFRONT_HOST_PORT} → storefront:3000
-#     ├─ https://${ADMIN_DOMAIN}      → ${ADMIN_HOST_PORT}      → admin:80
+#     ├─ https://${ADMIN_DOMAIN}      → ${ADMIN_HOST_PORT}      → admin:8080
 #     └─ https://${API_DOMAIN}        → ${API_HOST_PORT}        → backend:3001
 #
 # This stack does NOT terminate TLS. The host's own nginx does (Let's Encrypt via
@@ -66,12 +66,16 @@ x-backend-env: &backend-env
   REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
   # Secrets — generate per environment, see deploy/.env.prod.example.
   SESSION_COOKIE_SECRET: ${SESSION_COOKIE_SECRET}
-  # Signs newsletter confirmation and unsubscribe links. Unset, the backend
-  # signs them with the session key, so rotating that key invalidates every
-  # link still waiting in an inbox.
+  # Signs newsletter confirmation and unsubscribe links, with nothing else:
+  # the backend refuses to boot without it.
   NEWSLETTER_TOKEN_SECRET: ${NEWSLETTER_TOKEN_SECRET}
   SETTINGS_SECRET_ENCRYPTION_KEY: ${SETTINGS_SECRET_ENCRYPTION_KEY}
   MFA_SECRET_ENCRYPTION_KEY: ${MFA_SECRET_ENCRYPTION_KEY}
+  # The keys the two above held before they were changed, comma-separated.
+  # Empty except while values are re-encrypted under the current key — see
+  # "Rotating the encryption keys" in the 0.115.0 upgrade notes.
+  SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS: ${SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS:-}
+  MFA_SECRET_ENCRYPTION_KEY_PREVIOUS: ${MFA_SECRET_ENCRYPTION_KEY_PREVIOUS:-}
   # Federated sign-in (Google / Microsoft, issue #1279). A provider is offered
   # only when both its id and secret are set AND its `mfa.*_enabled` setting is
   # on. Register `https://${API_DOMAIN}/api/v1/auth/{customer|admin}/oauth/
@@ -251,6 +255,10 @@ services:
       # `/api/revalidate` compares the backend's header against. Unset here and
       # the endpoint answers 401 to a backend that is configured correctly.
       REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
+      # The key the storefront seals its second-factor enrolment cookies with.
+      # Its own, shared with nothing. Under NODE_ENV=production a missing,
+      # placeholder or short value refuses to write those cookies.
+      STOREFRONT_COOKIE_SECRET: ${STOREFRONT_COOKIE_SECRET:-}
       #
       # THE PUBLIC ORIGIN IS NOT SETTABLE HERE, AND THAT IS WHY IT IS WRITTEN
       # DOWN. The origin this shop names in every canonical link, in its sitemap,
@@ -287,12 +295,12 @@ services:
     restart: unless-stopped
     # Published on loopback only — the host nginx proxies ${ADMIN_DOMAIN} here.
     ports:
-      - '${ADMIN_HOST_PORT:-127.0.0.1:8080}:80'
+      - '${ADMIN_HOST_PORT:-127.0.0.1:8080}:8080'
     networks:
       # admin is a static SPA and talks to the API from the browser.
       - internal
     healthcheck:
-      test: ['CMD', 'wget', '--quiet', '--spider', 'http://127.0.0.1:80/']
+      test: ['CMD', 'wget', '--quiet', '--spider', 'http://127.0.0.1:8080/']
       interval: 10s
       timeout: 3s
       retries: 6

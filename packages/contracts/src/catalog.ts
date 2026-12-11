@@ -2945,10 +2945,10 @@ export interface CatalogCategoryReadPort {
    * modules that needed it joined it in raw SQL — a boundary crossing that
    * names no import specifier and therefore compiled, gated by nothing.
    *
-   * `activeOnly` drops assignments to a deactivated category. That is the
-   * narrowing a customer-facing projection wants and the reason the option
-   * exists rather than a hidden filter: an inactive category left in a search
-   * document keeps working as a storefront PLP filter.
+   * `activeOnly` drops assignments to a deactivated or soft-deleted category.
+   * That is the narrowing a customer-facing projection wants and the reason the
+   * option exists rather than a hidden filter: an inactive or deleted category
+   * left in a search document keeps working as a storefront PLP filter.
    */
   listAssignmentsForProducts(
     productIds: readonly string[],
@@ -3699,6 +3699,36 @@ export interface CategoryMoveInput {
   readonly position?: number;
 }
 
+// ---------------------------------------------------------------------------
+// Category domain events — `category.created.v1`, `category.deleted.v1`
+// ---------------------------------------------------------------------------
+//
+// Raised by `catalog`'s Category Commands on commit (issue #1971), beside
+// `category.updated.v1`, whose payload they mirror: the category id. The
+// emitter also sends the `eventId` / `occurredAt` envelope every in-process
+// event carries, which a subscriber's parse ignores.
+
+/**
+ * `category.created.v1` payload — a category was created (the admin create, or
+ * `catalogCategoryCommandPort.create`). The storefront's `catalog:categories`
+ * cache is flushed on it.
+ */
+export const categoryCreatedEventSchema = z.object({
+  categoryId: z.string().uuid(),
+});
+export type CategoryCreatedEvent = z.infer<typeof categoryCreatedEventSchema>;
+
+/**
+ * `category.deleted.v1` payload — a category was soft-deleted (the admin
+ * delete, or `catalogCategoryCommandPort.delete`). The storefront's
+ * `catalog:categories` cache is flushed on it, and search re-indexes the
+ * products assigned to the category, whose documents no longer carry its slug.
+ */
+export const categoryDeletedEventSchema = z.object({
+  categoryId: z.string().uuid(),
+});
+export type CategoryDeletedEvent = z.infer<typeof categoryDeletedEventSchema>;
+
 /**
  * Container name: `catalogCategoryCommandPort`. Owner: `catalog`
  * (`specs/186-aggregate-ports/` US8, D-293, issue #1826).
@@ -3715,8 +3745,11 @@ export interface CategoryMoveInput {
  * `setCustomFieldValues` emit `category.updated.v1` on commit, which re-indexes
  * the category's subtree in search and flushes the storefront's
  * `catalog:categories` cache (the navigation tree); `create` binds the new
- * category to the default sales channel after it commits, as the admin create
- * does.
+ * category to the default sales channel inside its own transaction and emits
+ * `category.created.v1` on commit; `delete` emits `category.deleted.v1` on
+ * commit, which flushes the same cache and re-indexes the deleted category's
+ * products in search ({@link categoryCreatedEventSchema},
+ * {@link categoryDeletedEventSchema}).
  *
  * **Inputs and refusals are the admin route's**, as the platform's `HttpError`
  * with its `code`: `422 VALIDATION_FAILED` for an input outside the route's
@@ -3749,8 +3782,9 @@ export interface CatalogCategoryCommandPort {
    * parsed with the admin schema, so a connector moving here from the removed
    * `catalogCategoryWritePort` must send a slug that already passes the kebab-case
    * pattern (a slug cut to length can end in a hyphen and is refused).
-   * Not atomic with the default sales-channel bind: as on the admin route, the
-   * bind runs after the create commits (issue #1970).
+   * Atomic with the default sales-channel bind: as on the admin route, the
+   * bind runs inside the create's transaction, so a create that fails leaves
+   * no category and no membership (issue #1970). Emits `category.created.v1`.
    */
   create(input: CreateCategoryRequest, options?: AggregateCommandOptions): Promise<CatalogCategoryRecord>;
   /**
@@ -3769,7 +3803,7 @@ export interface CatalogCategoryCommandPort {
   move(id: string, input: CategoryMoveInput, options?: AggregateCommandOptions): Promise<CatalogCategoryRecord>;
   /**
    * `category.delete` — the admin soft delete. A category with live children
-   * is refused `409 CATEGORY_HAS_CHILDREN`.
+   * is refused `409 CATEGORY_HAS_CHILDREN`. Emits `category.deleted.v1`.
    */
   delete(id: string, options?: AggregateCommandOptions): Promise<void>;
   /**
@@ -3854,6 +3888,12 @@ export interface CatalogGalleryWriteOptions {
  * the item id are all rows or columns those callers do not read; carrying them
  * would cost a second statement per batch for a field nobody looks at.
  */
+/** A product's base image: its assets-library id and the url the library serves it at. */
+export interface CatalogBaseImage {
+  assetId: string;
+  url: string;
+}
+
 export interface CatalogGalleryBatchItem {
   productId: string;
   assetId: string;
@@ -3934,6 +3974,17 @@ export interface CatalogGalleryPort {
     channelId: string | null,
     languageCode?: string | null,
   ): Promise<Map<string, string | null>>;
+  /**
+   * {@link baseImageUrls} with the image's assets-library id beside its url:
+   * the same holder, the same one entry per requested id, `null` in the same
+   * three cases. For a caller that reads the image's bytes through the assets
+   * library rather than fetching its url (the comparison PDF).
+   */
+  baseImages(
+    productIds: readonly string[],
+    channelId: string | null,
+    languageCode?: string | null,
+  ): Promise<Map<string, CatalogBaseImage | null>>;
   create(
     productId: string,
     req: CreateGalleryItemRequest,

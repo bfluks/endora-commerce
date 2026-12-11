@@ -511,11 +511,27 @@ export type CreateAddressRequest = z.infer<typeof createAddressRequestSchema>;
 export const updateAddressRequestSchema = createAddressRequestSchema.partial();
 export type UpdateAddressRequest = z.infer<typeof updateAddressRequestSchema>;
 
+/**
+ * The account details an invitee supplies. The body of
+ * `POST /api/v1/organizations/invitations/:token/accept`, the path form kept for
+ * a storefront not yet upgraded; {@link acceptInvitationByTokenRequestSchema} is
+ * the body of the form that carries the token in the body.
+ */
 export const acceptInvitationRequestSchema = z.object({
   password: z.string().min(12),
   firstName: z.string().min(1).max(120),
   lastName: z.string().min(1).max(120),
 });
+
+/**
+ * `POST /api/v1/organizations/invitations/accept` — the invitation's token
+ * travels in the body beside the account details, so it never appears in a URL
+ * a request log or a proxy records.
+ */
+export const acceptInvitationByTokenRequestSchema = acceptInvitationRequestSchema.extend({
+  token: z.string().min(1).max(256),
+});
+export type AcceptInvitationByTokenRequest = z.infer<typeof acceptInvitationByTokenRequestSchema>;
 
 /**
  * Issue #1468 (SALES-01, DEC-07) — the refusal of `status` on the admin PATCH. Moderation is the
@@ -595,28 +611,18 @@ export const adminPatchMemberProfileRequestSchema = z
 // --- Responses (convenience) ------------------------------------------------
 
 /**
- * The registration reply, a union on `outcome` (`specs/191-membership-join-requests/`
- * research R-16): `201 organization_registered` is the company the registrant
- * created; `202 join_request_sent` — only under the non-default conflict policy
- * `join_request` — is the registrant's own account, in their personal
- * Organization, with a join request awaiting their e-mail confirmation. The
- * `202` names no Organization: neither the target nor anything about it.
+ * The registration reply: `202 { outcome: 'registration_received' }`, one body
+ * for every tax ID. Whether the company was registered, a request to join an
+ * existing one was created, or the tax ID already belongs to a business account
+ * the registrant cannot join is told to the submitted address by e-mail, never
+ * in the reply — so the reply names no Organization and no account. Strict, so
+ * a key added to it is a decision here rather than an accident.
  */
-export const registerOrganizationRegisteredResponseSchema = z.object({
-  outcome: z.literal('organization_registered'),
-  organization: organizationSchema,
-  customerAccount: customerAccountSchema,
-  emailVerificationSent: z.boolean(),
-});
-export const registerOrganizationJoinRequestResponseSchema = z.object({
-  outcome: z.literal('join_request_sent'),
-  customerAccount: customerAccountSchema,
-  emailConfirmationSent: z.boolean(),
-});
-export const registerOrganizationResponseSchema = z.discriminatedUnion('outcome', [
-  registerOrganizationRegisteredResponseSchema,
-  registerOrganizationJoinRequestResponseSchema,
-]);
+export const registerOrganizationResponseSchema = z
+  .object({
+    outcome: z.literal('registration_received'),
+  })
+  .strict();
 export type RegisterOrganizationResponse = z.infer<typeof registerOrganizationResponseSchema>;
 
 /**
@@ -797,7 +803,7 @@ export const inviteMemberResponseSchema = z.object({
 });
 export type InviteMemberResponse = z.infer<typeof inviteMemberResponseSchema>;
 
-/** `POST /api/v1/organizations/invitations/:token/accept` — the account the invitation created, as a session view. */
+/** `POST /api/v1/organizations/invitations/accept` (and its path form) — the account the invitation created, as a session view. */
 export const acceptInvitationResponseSchema = z.object({
   data: z.object({ customerAccount: customerAccountSchema }),
 });

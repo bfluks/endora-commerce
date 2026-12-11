@@ -9,11 +9,17 @@ import type {
   SearchQueryPort,
   SearchReindexPort,
 } from '@endora-commerce/contracts';
-import { SEARCH_INDEX_PRODUCTS_SYNCED_EVENT } from '@endora-commerce/contracts';
+import {
+  SEARCH_INDEX_PRODUCTS_SYNCED_EVENT,
+  categoryDeletedEventSchema,
+} from '@endora-commerce/contracts';
 import type { Redis } from 'ioredis';
 import type { EventBus } from '@endora-commerce/platform/events';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { lazyPort } from '@endora-commerce/platform/kernel';
+import {
+  lazyPort,
+  deferRequireAdmin,
+} from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import { createSearchQueryPort } from './services/search-query-port.js';
@@ -170,8 +176,7 @@ export function registerModule(ctx: ModuleContext): void {
             'settingsAdminService',
           ),
           credentials: lazyPort<SearchModuleOptions['credentials']>(ctx, 'credentialsService'),
-          requireAdmin: (permission) => async (req, reply) =>
-            ctx.cradle<SearchCradle>().requireAdmin(permission)(req, reply),
+          requireAdmin: deferRequireAdmin(() => ctx.cradle<SearchCradle>().requireAdmin),
           resolveAdminAuditContext: (req) =>
             ctx.cradle<SearchCradle>().adminAuditActorResolver(req),
           // Built here rather than in a root: the enricher is this module's own
@@ -303,6 +308,12 @@ export function registerModule(ctx: ModuleContext): void {
   ctx.subscribe('category.updated.v1', async (payload) => {
     const { categoryId } = payload as { categoryId: string };
     await subscriber().onCategoryUpdated(categoryId);
+  });
+  // Issue #1971 — a deleted category's slug leaves its products' documents.
+  ctx.subscribe('category.deleted.v1', async (payload) => {
+    const parsed = categoryDeletedEventSchema.safeParse(payload);
+    if (!parsed.success) return;
+    await subscriber().onCategoryDeleted(parsed.data.categoryId);
   });
   ctx.subscribe('attribute.updated.v1', async () => {
     await subscriber().onAttributeUpdated();

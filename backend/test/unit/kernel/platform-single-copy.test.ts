@@ -468,6 +468,35 @@ describe('the platform is one copy (feature 080, the relocation)', () => {
     // asking for a call it may not make, or an owner checking an action it does
     // not own, meets at boot; `BuyerSelfServiceCallGrant` is a contracts type
     // and carries no identity.
+    // **117 -> 128 is the same event, on `./kernel`:** encrypted values carry a
+    // key id, and every module storing ciphertext re-encrypts under the current
+    // key, so the barrel published `EncryptionKeyRing`, `EncryptionKeyUnknown`,
+    // `EncryptionKeyInvalid`, `ENCRYPTION_KEY_ID_RE`, `parseEncryptionKeyList`,
+    // `unreadableReason`, `reencryptInBatches`, `parseReencryptionArgs`,
+    // `formatReencryptionReport`, `reencryptionHelp` and
+    // `reencryptSecretSettings`; the ciphertext, counts, report and option
+    // shapes are types and carry no identity.
+    //
+    // **128 -> 132 is the same event, on `./kernel` and `./http`:** every
+    // `/api/v1/admin/*` route carries an admin guard or the server does not
+    // start. `./kernel` published `markAdminGuard`, `isAdminGuard`,
+    // `deferRequireAdmin` and `deferRequireAdminAny`, and `./http` published
+    // `AdminRouteWithoutGuardError`, what such a registration throws. Measured,
+    // not computed: the sum moved by four.
+    // **132 -> 133 is the same event, on `./kernel`:** a secret setting value is
+    // bound to where it is stored, so the barrel published
+    // `createSecretValueSealer`, which seals several locations under one key
+    // check; `SecretValueLocation` and `SecretValueSealer` are types and carry
+    // no identity. Measured, not computed.
+    // **133 -> 135 is the same event, on `./kernel`:** spec 206 (WP-2) — `_i18n`
+    // resolves translations against the enabled languages and the request's
+    // path, so the barrel published `registerTranslationLanguageProvider` and
+    // `currentRequestMeta`; `TranslationLanguageProvider` is a type and carries
+    // no identity. Measured, not computed.
+    // **135 -> 136 is the same event, on `./kernel`:** spec 206 (WP-6) — the
+    // palette and global search answer in every enabled language, so the barrel
+    // published `isEnabledTranslationLanguage`, the bundle route's rule for a
+    // `?language=` code. Measured, not computed.
     //
     // It is summed over the **five published** subpaths and not over every
     // comparison, which is what preserves that provenance: no host-internal
@@ -478,7 +507,7 @@ describe('the platform is one copy (feature 080, the relocation)', () => {
     const total = comparisons
       .filter((entry) => published.has(entry.subpath))
       .reduce((sum, entry) => sum + entry.shared.length, 0);
-    expect(total).toBe(117);
+    expect(total).toBe(136);
   });
 
   /**

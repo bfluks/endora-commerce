@@ -84,7 +84,12 @@ import type { AuditPort } from '@endora-commerce/platform/kernel';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { EventBus } from '@endora-commerce/platform/events';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { lazyEntityExtensionReads, lazyPort, type EntityExtensionReads } from '@endora-commerce/platform/kernel';
+import {
+  lazyEntityExtensionReads,
+  lazyPort,
+  type EntityExtensionReads,
+  deferRequireAdmin,
+} from '@endora-commerce/platform/kernel';
 import type { OrganizationReadPort } from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { SettingsReadPort } from '@endora-commerce/platform/kernel';
@@ -589,12 +594,13 @@ export function registerModule(ctx: ModuleContext): void {
             purchaseConversion: orderPurchaseConversion,
             transitionEffects: orderTransitionEffectService,
             log: ctx.log,
-            translate: (key, language, params) =>
+            translate: (key, language, params, options) =>
               lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService').translate(
                 'orders',
                 key,
                 language,
                 params,
+                options,
               ),
             // Ports, every one of them read lazily: this registration is a
             // singleton and a gate may not be frozen inside one.
@@ -752,8 +758,7 @@ export function registerModule(ctx: ModuleContext): void {
             confirmationRenderers,
             getTransactionalEmailSender: () => cradle().transactionalEmailSenderAccessor(),
             getRfqService: () => lazyPort<OrdersCradle['rfqService']>(ctx, 'rfqService'),
-            requireAdmin: (permission) => async (req, reply) =>
-              cradle().requireAdmin(permission)(req, reply),
+            requireAdmin: deferRequireAdmin(() => cradle().requireAdmin),
             requireCustomer: (req, reply) => cradle().requireCustomer(req, reply),
             requireBoundApiKey: (...args: Parameters<OrdersCradle['requireBoundApiKey']>) =>
               cradle().requireBoundApiKey(...args),

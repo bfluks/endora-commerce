@@ -40,6 +40,8 @@ import { describeSearchError } from './search-error-detail.js';
  *      068: the category's slug and activation state are projected onto every
  *      product document under it, so a rename or a deactivation has to reach
  *      the index)
+ *   - `category.deleted.v1` → mark the category subtree's products (issue
+ *      #1971: the same projection drops a deleted category's slug)
  *   - `searchReindexPort.reindexProducts` (an organisation merge) → mark
  *   - `attribute.updated.v1` → refreshAttributeSettings (index settings, not
  *      per-product: unchanged)
@@ -71,6 +73,7 @@ interface CatalogEvents extends Record<string, EventBase> {
     isFilterable: boolean;
   };
   'category.updated.v1': EventBase & { categoryId: string };
+  'category.deleted.v1': EventBase & { categoryId: string };
   'settings.value_changed': EventBase & {
     settingCode: string;
     salesChannelIds: string[];
@@ -239,6 +242,24 @@ export class SearchEventSubscriber {
       return;
     }
     if (productIds.length > 0) await this.mark(productIds, 'category.updated.v1');
+  }
+
+  /**
+   * `category.deleted.v1` — issue #1971: the products assigned to a deleted
+   * category still carry its slug in their documents until they are
+   * re-projected. The structural subtree walk still finds them, and the
+   * projection no longer includes a soft-deleted category. Marked like
+   * `category.updated.v1` (spec 202, R-22).
+   */
+  async onCategoryDeleted(categoryId: string): Promise<void> {
+    let productIds: string[];
+    try {
+      productIds = await this.deps.indexer.categorySubtreeProductIds(categoryId);
+    } catch (err) {
+      this.log(err, 'category.deleted.v1');
+      return;
+    }
+    if (productIds.length > 0) await this.mark(productIds, 'category.deleted.v1');
   }
 
   /**

@@ -261,6 +261,12 @@ export const ERROR_CODES = {
    * `details.reason`.
    */
   ONE_CLICK_UNAVAILABLE: 'ONE_CLICK_UNAVAILABLE',
+  /**
+   * 413 — the quick-order import refused a file before reading it. `details.code` names the
+   * limit: `file_bytes` (`maxBytes`, `maxMegabytes`), `expanded_bytes` (the workbook unpacked;
+   * `maxBytes`, `maxMegabytes`) or `rows` (a sheet's rows; `maxRows`).
+   */
+  QUICK_ORDER_IMPORT_TOO_LARGE: 'QUICK_ORDER_IMPORT_TOO_LARGE',
   QUOTE_INCOMPLETE: 'QUOTE_INCOMPLETE',
   QUOTE_VALIDITY_ENDED: 'QUOTE_VALIDITY_ENDED',
   // Quote PDF by e-mail (`specs/153-quote-request-pdf-template/`, owner answer
@@ -1001,6 +1007,16 @@ export const ERROR_CODES = {
   // decision was invalid or refused by its owner), so nothing was applied.
   POLICY_EVALUATION_FAILED: 'POLICY_EVALUATION_FAILED',
 
+  /**
+   * 422 — an operator-configured destination (a webhook target, a feed
+   * delivery host, a relay or container URL, a credential's endpoint) does not
+   * point at a public address, and the deployment's `OUTBOUND_ALLOWED_CIDRS`
+   * does not list it. `details.field` names the field, `details.reason` why.
+   * Raised by the platform's outbound-destination guard for every module that
+   * stores a destination. Nothing was saved.
+   */
+  OUTBOUND_DESTINATION_NOT_ALLOWED: 'OUTBOUND_DESTINATION_NOT_ALLOWED',
+
   // Record merge (`specs/192-organization-merge/` data-model §6) — the
   // platform's merge mechanism, shared by every host type; `record-merge.ts`
   // documents each.
@@ -1692,6 +1708,14 @@ export const ERROR_CODES = {
   FORM_CAPTCHA_FAILED: 'FORM_CAPTCHA_FAILED',
   /** The CAPTCHA provider could not be reached to verify a submission; retryable (feature 170, R-14). */
   FORM_CAPTCHA_UNAVAILABLE: 'FORM_CAPTCHA_UNAVAILABLE',
+
+  // Spec 206 — module translation overrides (`specs/206-module-translation-overrides/`).
+  /** A core module or an installed package declares `i18n.overridesDir`; only an overlay module may. */
+  I18N_OVERRIDES_NOT_OFFERED: 'I18N_OVERRIDES_NOT_OFFERED',
+  /** 422 — a well-formed language code that is not an enabled translation language. */
+  TRANSLATION_LANGUAGE_DISABLED: 'TRANSLATION_LANGUAGE_DISABLED',
+  /** 422 — an override the validator refuses; the findings are in `details.findings`. */
+  TRANSLATION_OVERRIDE_INVALID: 'TRANSLATION_OVERRIDE_INVALID',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

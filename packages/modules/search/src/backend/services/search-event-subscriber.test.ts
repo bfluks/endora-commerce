@@ -80,6 +80,14 @@ describe('SearchEventSubscriber — every per-product handler marks', () => {
     expect(h.mark.mock.calls).toEqual([[['p-1', 'p-2', 'p-3']]]);
   });
 
+  it('category.deleted.v1 marks every product of the subtree (issue #1971)', async () => {
+    const h = harness();
+    await h.subscriber.onCategoryDeleted('cat-1');
+    expect(h.categorySubtreeProductIds).toHaveBeenCalledWith('cat-1');
+    expect(h.mark.mock.calls).toEqual([[['p-1', 'p-2', 'p-3']]]);
+    expect(h.syncProducts).not.toHaveBeenCalled();
+  });
+
   it('markProducts (an organisation merge, through searchReindexPort) marks the products', async () => {
     const h = harness();
     await h.subscriber.markProducts(['a', 'b'], 'organization.merge');

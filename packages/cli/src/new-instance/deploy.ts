@@ -222,12 +222,16 @@ const BACKEND_ENVIRONMENT: readonly string[] = [
   '  # catalogue change never reaches the rendered storefront.',
   '  REVALIDATE_SECRET: ${REVALIDATE_SECRET}',
   '  SESSION_COOKIE_SECRET: ${SESSION_COOKIE_SECRET}',
-  '  # Signs newsletter confirmation and unsubscribe links. Unset, the backend',
-  '  # signs them with the session key, and rotating that key invalidates every',
-  '  # link still waiting in an inbox.',
+  '  # Signs newsletter confirmation and unsubscribe links, with nothing else:',
+  '  # a production backend refuses to boot without it.',
   '  NEWSLETTER_TOKEN_SECRET: ${NEWSLETTER_TOKEN_SECRET}',
   '  SETTINGS_SECRET_ENCRYPTION_KEY: ${SETTINGS_SECRET_ENCRYPTION_KEY}',
   '  MFA_SECRET_ENCRYPTION_KEY: ${MFA_SECRET_ENCRYPTION_KEY}',
+  '  # The keys the two above held before they were changed, comma-separated.',
+  '  # Empty except while values are re-encrypted under the current key — see',
+  '  # "Rotating the encryption keys" in the 0.115.0 upgrade notes.',
+  '  SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS: ${SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS:-}',
+  '  MFA_SECRET_ENCRYPTION_KEY_PREVIOUS: ${MFA_SECRET_ENCRYPTION_KEY_PREVIOUS:-}',
   '  ASSETS_LIBRARY_HMAC_KEY: ${ASSETS_LIBRARY_HMAC_KEY}',
   '  # Which upstream proxy may be believed about the client address. Unset, the',
   '  # backend trusts none and every request looks like it came from your proxy.',
@@ -542,6 +546,7 @@ function services(
         '      HOSTNAME: 0.0.0.0',
         ...storefrontBackendUrl(input.topology),
         ...revalidateSecret(input.topology),
+        ...STOREFRONT_COOKIE_KEY,
         '      #',
         '      # The public origin is NOT settable here. The origin this shop puts',
         '      # in every canonical link, in its sitemap and in its robots.txt is',
@@ -573,9 +578,10 @@ function services(
         IMAGE('admin'),
         '    restart: unless-stopped',
         '    ports:',
-        "      - '${ADMIN_HOST_PORT}:80'",
+        '    # 8080 inside the container: the image runs nginx as an unprivileged user.',
+        "      - '${ADMIN_HOST_PORT}:8080'",
         '    healthcheck:',
-        "      test: ['CMD', 'wget', '--quiet', '--spider', 'http://127.0.0.1:80/']",
+        "      test: ['CMD', 'wget', '--quiet', '--spider', 'http://127.0.0.1:8080/']",
         '      interval: 10s',
         '      timeout: 3s',
         '      retries: 6',
@@ -631,6 +637,18 @@ function revalidateSecret(topology: Topology): readonly string[] {
     '      REVALIDATE_SECRET: ${REVALIDATE_SECRET}',
   ];
 }
+
+/**
+ * The storefront's own key for its sealed second-factor enrolment cookies.
+ * Handed to the storefront service only: nothing else reads it, and unlike
+ * `REVALIDATE_SECRET` it is not the same value anywhere else.
+ */
+const STOREFRONT_COOKIE_KEY: readonly string[] = [
+  '      # The key the storefront seals its second-factor enrolment cookies',
+  '      # with. Its own, shared with nothing. Under NODE_ENV=production a',
+  '      # missing, placeholder or short value refuses to write those cookies.',
+  '      STOREFRONT_COOKIE_SECRET: ${STOREFRONT_COOKIE_SECRET}',
+];
 
 /** The named volumes a set of services needs, derived from what they mount. */
 function volumesFor(chosen: readonly ExampleService[]): readonly string[] {
@@ -1057,9 +1075,11 @@ const RUNTIME_INPUTS: readonly RuntimeInput[] = [
     name: 'NEWSLETTER_TOKEN_SECRET',
     meaning:
       'Signs newsletter confirmation and unsubscribe links. `openssl rand -base64 32`. ' +
-      'Empty, the backend signs them with the session key instead.',
-    // Empty rather than a placeholder: empty is a working state, and a
-    // placeholder is a signing key every copy of this file shares.
+      'Required in production: the backend refuses to boot without it, or on a value ' +
+      'under 32 bytes.',
+    // Empty rather than a placeholder: an empty key is refused by name at a
+    // production boot, and a placeholder is a signing key every copy of this
+    // file shares.
     example: '',
   },
   {
@@ -1083,6 +1103,22 @@ const RUNTIME_INPUTS: readonly RuntimeInput[] = [
     example: '',
   },
   {
+    name: 'SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS',
+    meaning:
+      'Keys SETTINGS_SECRET_ENCRYPTION_KEY held before it was changed, comma-separated. ' +
+      'Values written under one of them stay readable until they are re-encrypted.',
+    example: '',
+    whenEmpty: 'Leave it empty unless the key has just been changed.',
+  },
+  {
+    name: 'MFA_SECRET_ENCRYPTION_KEY_PREVIOUS',
+    meaning:
+      'Keys MFA_SECRET_ENCRYPTION_KEY held before it was changed, comma-separated. ' +
+      'Second-factor secrets stored under one of them keep working until they are re-encrypted.',
+    example: '',
+    whenEmpty: 'Leave it empty unless the key has just been changed.',
+  },
+  {
     name: 'ASSETS_LIBRARY_HMAC_KEY',
     meaning:
       'Signs the links to private assets. `openssl rand -hex 32`. Empty, the backend boots ' +
@@ -1100,6 +1136,18 @@ const RUNTIME_INPUTS: readonly RuntimeInput[] = [
       'revalidator is a silent no-op: a catalogue change does not appear until the fetch ' +
       'cache expires on its own.',
     example: 'change-me-generate-one',
+  },
+  {
+    name: 'STOREFRONT_COOKIE_SECRET',
+    meaning:
+      'The key the storefront seals its second-factor enrolment cookies with (the TOTP ' +
+      'secret, the setup ticket, new recovery codes). The storefront\'s alone, shared with ' +
+      'nothing. Required in production: a missing, placeholder or short value refuses to ' +
+      'write those cookies, so no second factor can be enrolled on the storefront.',
+    // Empty rather than a placeholder: a placeholder is a key every copy of
+    // this file shares, and an empty one is refused by name.
+    example: '',
+    whenEmpty: 'Generate one with `openssl rand -hex 32`, freshly per environment.',
   },
   {
     name: 'TRUSTED_PROXY_HOPS',
@@ -1257,6 +1305,32 @@ const STOREFRONT_PROXY_BUFFERS: readonly string[] = [
   '        proxy_busy_buffers_size 32k;',
 ];
 
+/**
+ * Strict-Transport-Security, sent over HTTPS only. Both host examples start as
+ * plain :80 blocks that certbot later rewrites, so the value is derived from
+ * the connection: `$https` is "on" under TLS and empty otherwise, and nginx
+ * sends no header whose value is empty.
+ */
+const STRICT_TRANSPORT_MAP: readonly string[] = [
+  '# Strict-Transport-Security tells a browser to reach this name over HTTPS only,',
+  '# for max-age seconds (one year) from the last response that carried it. It is',
+  '# sent on HTTPS connections only: `$https` is "on" there and empty on :80, and',
+  '# nginx sends no header whose value is empty. So nothing is sent before certbot',
+  '# has added `listen 443 ssl`. Before you rely on it, make sure every name keeps',
+  '# a valid certificate: a browser that has seen the header refuses plain HTTP and',
+  '# certificate errors on that name until max-age runs out, and deleting the line',
+  '# does not undo that. To try it out first, lower max-age (300 is five minutes).',
+  '# includeSubDomains and preload are deliberately not set: they bind names this',
+  '# file does not serve.',
+  'map $https $strict_transport_security {',
+  '    on      "max-age=31536000";',
+  "    default \"\";",
+  '}',
+  '',
+];
+
+const STRICT_TRANSPORT_HEADER = '    add_header Strict-Transport-Security $strict_transport_security always;';
+
 /** One `server` block, per public origin this instance actually has. */
 function nginxBlock(
   title: string,
@@ -1272,6 +1346,8 @@ function nginxBlock(
     '    listen 80;',
     '    listen [::]:80;',
     `    server_name ${domain};${' '.repeat(Math.max(1, 28 - domain.length))}# <- ${variable}`,
+    '',
+    STRICT_TRANSPORT_HEADER,
     '',
     ...extra,
     '    location / {',
@@ -1320,6 +1396,7 @@ function nginxExample(input: DeployInput): string {
     "    ''      close;",
     '}',
     '',
+    ...STRICT_TRANSPORT_MAP,
     ...nginxBlock(
       'Storefront',
       'example.com',
@@ -1406,10 +1483,13 @@ function nginxPathsExample(input: DeployInput): string {
     "    ''      close;",
     '}',
     '',
+    ...STRICT_TRANSPORT_MAP,
     'server {',
     '    listen 80;',
     '    listen [::]:80;',
     '    server_name example.com;',
+    '',
+    STRICT_TRANSPORT_HEADER,
     '',
     '    # Asset uploads and bulk imports go to the API through this name too.',
     '    client_max_body_size 100m;',
@@ -1647,6 +1727,59 @@ function backendDockerfile(input: DeployInput): string {
   ].join('\n')}\n`;
 }
 
+/**
+ * The admin's own nginx server, written into the image by a heredoc so the
+ * example stays one file. Its response headers sit in the server block: a
+ * location with an `add_header` of its own would drop them all. No
+ * Strict-Transport-Security here — TLS ends at the host nginx, which sends it.
+ */
+const ADMIN_SERVER_CONF: readonly string[] = [
+  '# The admin\'s own nginx server. A single-page application needs every unknown',
+  '# path to reach index.html, or a reload of any screen but the first answers 404.',
+  '#',
+  '# The content policy: scripts from this origin only; inline styles, because the',
+  '# admin\'s components and charts set `style` attributes; images, media and frames',
+  '# from any HTTPS origin, because files come from your storage or CDN and a',
+  '# page-builder block can embed a video or a map. To admit another host — fonts',
+  '# you add to admin/index.html, a monitoring script — add it to the matching',
+  '# directive below. ADMIN_API_ORIGIN is filled in by the RUN line after it.',
+  "COPY <<'NGINX' /tmp/admin-nginx.conf.in",
+  'server {',
+  '    # 8080, not 80: nginx runs as an unprivileged user, which may not bind below 1024.',
+  '    listen 8080;',
+  '    root /usr/share/nginx/html;',
+  '',
+  '    add_header X-Frame-Options "DENY" always;',
+  '    add_header X-Content-Type-Options "nosniff" always;',
+  '    add_header Referrer-Policy "strict-origin-when-cross-origin" always;',
+  '    add_header Content-Security-Policy "' +
+    [
+      "default-src 'self'",
+      "script-src 'self'",
+      // The page builder's stylesheet (`@puckeditor/core/puck.css`) loads its font from rsms.me.
+      "style-src 'self' 'unsafe-inline' https://rsms.me",
+      "font-src 'self' data: https://rsms.me",
+      "img-src 'self' data: blob: https: ${ADMIN_API_ORIGIN}",
+      "media-src 'self' blob: https: ${ADMIN_API_ORIGIN}",
+      "connect-src 'self' ${ADMIN_API_ORIGIN}",
+      "frame-src 'self' blob: https: ${ADMIN_API_ORIGIN}",
+      "worker-src 'self'",
+      "manifest-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self' ${ADMIN_API_ORIGIN}",
+      "frame-ancestors 'none'",
+    ].join('; ') +
+    '" always;',
+  '',
+  '    location / { try_files $uri $uri/ /index.html; }',
+  '}',
+  'NGINX',
+  '# The API origin the bundle was just built against; unset, the bundle falls back',
+  '# to http://localhost:3001, and so does the policy.',
+  'RUN origin="${VITE_API_BASE_URL:-http://localhost:3001}" && sed "s|\\${ADMIN_API_ORIGIN}|${origin%/}|g" /tmp/admin-nginx.conf.in > /tmp/admin-nginx.conf',
+];
+
 function adminDockerfile(input: DeployInput): string {
   return `${[
     '# syntax=docker/dockerfile:1.7',
@@ -1679,7 +1812,12 @@ function adminDockerfile(input: DeployInput): string {
     ...memberManifests(input),
     'RUN pnpm install --frozen-lockfile',
     '',
-    'COPY . .',
+    '# What the admin build reads, and nothing else: its own tree, and the',
+    '# deployment overlays under `apps/`, whose admin layers the bundle holds.',
+    '# Named rather than `COPY . .`, so the backend\'s sources and anything else',
+    '# beside them never enter this build.',
+    'COPY apps/ apps/',
+    'COPY admin/ admin/',
     '',
     ...argDeclarations('admin', new Map([['DEPLOYMENT', input.deployment]])),
     '# The path the bundle is served under is fixed at build time too. It is `/`',
@@ -1692,14 +1830,20 @@ function adminDockerfile(input: DeployInput): string {
     '# registry the bundle is built from is this install\'s.',
     'RUN pnpm run build:admin',
     '',
+    ...ADMIN_SERVER_CONF,
+    '',
     '# --- runtime: static files, and nothing else ---',
     'FROM nginx:1.27-alpine AS run',
-    '# A single-page application needs every unknown path to reach index.html, or a',
-    '# reload of any screen but the first answers 404.',
-    "RUN printf 'server {\\n  listen 80;\\n  root /usr/share/nginx/html;\\n  location / { try_files $uri $uri/ /index.html; }\\n}\\n' \\",
-    '  > /etc/nginx/conf.d/default.conf',
+    '# nginx runs as the image\'s own unprivileged `nginx` user, not as root: the',
+    '# `user` directive goes, the pid file moves to /tmp, and the directory that',
+    '# holds nginx\'s temporary files becomes that user\'s. The server listens on',
+    '# 8080, because only root may bind a port below 1024.',
+    "RUN sed -i -e '/^user /d' -e 's|^pid .*|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \\",
+    '  && chown -R nginx:nginx /var/cache/nginx',
+    'COPY --from=build /tmp/admin-nginx.conf /etc/nginx/conf.d/default.conf',
     'COPY --from=build /app/admin/dist /usr/share/nginx/html',
-    'EXPOSE 80',
+    'USER nginx',
+    'EXPOSE 8080',
   ].join('\n')}\n`;
 }
 

@@ -408,6 +408,46 @@ describe('§3 R3.4 and R3.5 — a cross-host URL is a real origin, and the split
   });
 });
 
+/**
+ * The storefront seals its second-factor enrolment cookies with a key of its
+ * own, `STOREFRONT_COOKIE_SECRET`, and refuses to write them in production
+ * without a strong one. It is the storefront's alone, so it is handed to the
+ * storefront service and to no other, and its example is empty: a placeholder
+ * would be a key every copy of the file shares.
+ */
+describe('the storefront cookie key reaches the storefront service, and only it', () => {
+  const services = (input: PlanInput, path: string): Record<string, Record<string, unknown>> =>
+    parseComposeYaml(fileAt(input, path))['services'] as Record<string, Record<string, unknown>>;
+
+  for (const topology of TOPOLOGIES) {
+    it(`${topology}: the storefront environment expands STOREFRONT_COOKIE_SECRET`, () => {
+      const input = withAdmin({ topology });
+      const storefrontPath =
+        topology === 'single-host' ? 'deploy/compose.prod.yml' : 'deploy/three-host/compose.storefront.yml';
+      const environment = services(input, storefrontPath)['storefront']!['environment'] as Record<string, string>;
+      expect(environment['STOREFRONT_COOKIE_SECRET']).toBe('${STOREFRONT_COOKIE_SECRET}');
+      const backendPath = topology === 'single-host' ? 'deploy/compose.prod.yml' : 'deploy/three-host/compose.backend.yml';
+      expect(fileAt(input, backendPath).split('x-backend-env')[1]?.split('\nservices:')[0] ?? '').not.toContain(
+        'STOREFRONT_COOKIE_SECRET',
+      );
+    });
+  }
+
+  it('its example is empty and says how to generate one', () => {
+    for (const [topology, path] of [
+      ['single-host', 'deploy/.env.example'],
+      ['three-host', 'deploy/three-host/.env.storefront.example'],
+    ] as const) {
+      const text = fileAt(withAdmin({ topology }), path);
+      expect(text, path).toMatch(/^STOREFRONT_COOKIE_SECRET=$/m);
+      expect(text, path).toMatch(/openssl rand -hex 32[^\n]*\n(#[^\n]*\n)*STOREFRONT_COOKIE_SECRET=|STOREFRONT_COOKIE_SECRET[\s\S]{0,600}openssl rand -hex 32/);
+    }
+    expect(fileAt(withAdmin({ topology: 'three-host' }), 'deploy/three-host/.env.backend.example')).not.toContain(
+      'STOREFRONT_COOKIE_SECRET',
+    );
+  });
+});
+
 describe('§3 R3.7 — the origin triple is scoped by declared consumer, never by name', () => {
   it('the backend keeps `ADMIN_BASE_URL` and `CORS_ALLOWED_ORIGINS` with no admin member', () => {
     // Both are read by the **backend** — `mfa` composes mailed links from the
@@ -433,6 +473,15 @@ describe('§3 R3.7 — the origin triple is scoped by declared consumer, never b
     expect(fileAt(withAdmin(), 'deploy/compose.prod.yml')).not.toContain('VITE_API_BASE_URL');
     expect(
       deployFilesOf(planInput()).some((file) => file.content.includes('VITE_API_BASE_URL')),
+    ).toBe(false);
+  });
+
+  // Same shape as VITE_API_BASE_URL: build arg on the image, never a compose env.
+  it('`VITE_STOREFRONT_BASE_URL` is the admin build\'s and goes with the member', () => {
+    expect(fileAt(withAdmin(), 'deploy/Dockerfile.admin')).toContain('VITE_STOREFRONT_BASE_URL');
+    expect(fileAt(withAdmin(), 'deploy/compose.prod.yml')).not.toContain('VITE_STOREFRONT_BASE_URL');
+    expect(
+      deployFilesOf(planInput()).some((file) => file.content.includes('VITE_STOREFRONT_BASE_URL')),
     ).toBe(false);
   });
 
@@ -1102,4 +1151,80 @@ describe('#817 — the generated storefront location carries the proxy buffer ma
       }
     });
   }
+});
+
+describe('the response headers the examples put in front of each layer', () => {
+  /** The `server` blocks of an nginx text, brace-matched, comments removed. */
+  const serverBlocks = (text: string): readonly string[] => {
+    const plain = text
+      .split('\n')
+      .map((line) => line.replace(/#.*$/, ''))
+      .join('\n');
+    const found: string[] = [];
+    for (const match of plain.matchAll(/^\s*server\s*\{/gm)) {
+      let depth = 0;
+      const start = match.index! + match[0].length - 1;
+      for (let i = start; i < plain.length; i += 1) {
+        if (plain[i] === '{') depth += 1;
+        if (plain[i] === '}') depth -= 1;
+        if (depth === 0) {
+          found.push(plain.slice(start + 1, i));
+          break;
+        }
+      }
+    }
+    return found;
+  };
+  const policy = (text: string): ReadonlyMap<string, readonly string[]> => {
+    const value = /add_header Content-Security-Policy "([^"]*)" always;/.exec(text)?.[1];
+    expect(value, 'no Content-Security-Policy').toBeDefined();
+    return new Map(
+      value!
+        .split(';')
+        .map((part) => part.trim().split(/\s+/))
+        .map(([directive, ...sources]) => [directive!, sources] as const),
+    );
+  };
+
+  for (const path of ['deploy/nginx.example.conf', 'deploy/nginx.paths.example.conf']) {
+    for (const input of [withAdmin(), planInput()]) {
+      it(`${path}${input.adminShellVersion ? '' : ' (no admin)'}: Strict-Transport-Security on HTTPS only, from every server block`, () => {
+        const text = fileAt(input, path);
+        // Exactly this body: subdomains and the preload list are an operator's decision, not an example's.
+        expect(text).toMatch(/^map \$https \$strict_transport_security \{\n\s+on\s+"max-age=31536000";\n\s+default\s+"";\n\}$/m);
+        const servers = serverBlocks(text);
+        expect(servers.length).toBeGreaterThan(0);
+        for (const server of servers) {
+          expect(server).toContain('add_header Strict-Transport-Security $strict_transport_security always;');
+        }
+        // A location with an `add_header` of its own would drop the server block's.
+        expect(text).not.toMatch(/^ {8}add_header/m);
+      });
+    }
+  }
+
+  it('the admin image serves its bundle under a content policy, filled with the API origin it was built against', () => {
+    const dockerfile = fileAt(withAdmin(), 'deploy/Dockerfile.admin');
+    const csp = policy(dockerfile);
+    expect(csp.get('frame-ancestors')).toEqual(["'none'"]);
+    expect(csp.get('default-src')).toEqual(["'self'"]);
+    expect(csp.get('script-src')).toEqual(["'self'"]);
+    expect(csp.get('base-uri')).toEqual(["'self'"]);
+    expect(csp.get('object-src')).toEqual(["'none'"]);
+    expect(csp.get('style-src')).toEqual(expect.arrayContaining(["'self'", "'unsafe-inline'"]));
+    expect(csp.get('connect-src')).toEqual(["'self'", '${ADMIN_API_ORIGIN}']);
+    expect(csp.get('img-src')).toEqual(expect.arrayContaining(["'self'", 'data:', 'blob:', 'https:']));
+    expect(csp.get('frame-src')).toEqual(expect.arrayContaining(["'self'", 'blob:', 'https:']));
+    expect(dockerfile).toContain('add_header X-Frame-Options "DENY" always;');
+    expect(dockerfile).toContain('add_header X-Content-Type-Options "nosniff" always;');
+    expect(dockerfile).toContain('add_header Referrer-Policy "strict-origin-when-cross-origin" always;');
+    // TLS ends at the host nginx, so the admin's own server does not speak for it.
+    expect(dockerfile).not.toContain('Strict-Transport-Security');
+    // The placeholder is replaced from the same argument the bundle reads, with the bundle's fallback.
+    const render = /^RUN [^\n]*VITE_API_BASE_URL[^\n]*\$\{ADMIN_API_ORIGIN\}[^\n]*$/m.exec(dockerfile)?.[0];
+    expect(render, 'no step fills in the API origin').toBeDefined();
+    expect(render).toContain('http://localhost:3001');
+    expect(dockerfile).toMatch(/^COPY --from=build \S+ \/etc\/nginx\/conf\.d\/default\.conf$/m);
+    expect(dockerfile.indexOf('RUN pnpm run build:admin')).toBeLessThan(dockerfile.indexOf(render!));
+  });
 });

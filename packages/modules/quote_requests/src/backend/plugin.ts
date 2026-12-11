@@ -13,7 +13,6 @@ import type {
   CustomerAccountReadPort,
   CustomerNotificationRecordPort,
   CustomerPushPort,
-  SupportedLanguage,
   CustomFieldListFilterPort,
   CustomFieldValuePort,
   OrderReadPort,
@@ -36,7 +35,7 @@ import { createRecipientResolver, orgWideViewerRoleIds } from './services/notifi
 import { createAssigneeEligibility } from './services/assignee-eligibility.js';
 import { RfqExpiryWorker, type RfqExpiryRule } from './services/rfq-expiry-worker.js';
 import { RfqNotificationDeliveryService } from './services/notifications/delivery-service.js';
-import { createChannelAdapters } from './services/notifications/channel-adapters.js';
+import { createChannelAdapters, type ChannelAdapterDeps } from './services/notifications/channel-adapters.js';
 import { QuoteRequestListViewService } from './services/quote-request-list-view-service.js';
 import { createOrderCompletionReactor } from './services/order-completion-reactor.js';
 import {
@@ -85,6 +84,12 @@ export interface QuoteRequestsModuleOptions {
    * `quote_requests.default_validity_days`, one global value; `0` = no deadline.
    */
   resolveDefaultValidityDays?: () => Promise<number>;
+  /**
+   * `specs/205-quote-conversion-line-consolidation/` (FR-003) — reads
+   * `quote_requests.consolidate_lines_on_conversion` for the sales channel a conversion seeds the
+   * basket on. Absent: off.
+   */
+  resolveConsolidateLinesOnConversion?: (salesChannelId: string) => Promise<boolean>;
   /** Reads the storefront-visibility flags from settings. */
   resolveBoolSetting: (key: 'show_add_to_quote_on_card' | 'show_add_to_quote_on_pdp') => Promise<boolean>;
   /**
@@ -253,7 +258,8 @@ export interface QuoteRequestsModuleOptions {
     bell: AdminNotificationRecordPort<EntityManager>;
     centre: CustomerNotificationRecordPort<EntityManager>;
     push: CustomerPushPort;
-    translate: (key: string, language: SupportedLanguage, params?: Record<string, string | number>) => Promise<string>;
+    /** Worded for `options.channel` (spec 206, FR-008 c); see `ChannelAdapterDeps.translate`. */
+    translate: ChannelAdapterDeps['translate'];
     sender: () => TransactionalEmailSender | undefined;
     salesChannels: Pick<SalesChannelResolutionPort, 'getById' | 'getSystemDefault'>;
     storefrontUrl: (salesChannelId: string) => Promise<string | null>;
@@ -371,6 +377,10 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     ...(options.auditLog ? { auditLog: options.auditLog } : {}),
     ...(options.customFieldValues ? { customFieldValues: options.customFieldValues } : {}),
     ...(options.log ? { log: options.log } : {}),
+    // `specs/205-quote-conversion-line-consolidation/` — absent means off.
+    ...(options.resolveConsolidateLinesOnConversion
+      ? { resolveConsolidateLinesOnConversion: options.resolveConsolidateLinesOnConversion }
+      : {}),
     // Issue #1906 — the buyer's create is a Command, hookable.
     commandBus: options.commandBus,
     assigneeEligibility,

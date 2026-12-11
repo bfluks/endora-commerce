@@ -3,10 +3,13 @@
 #
 # Build from the REPO ROOT (pnpm workspace must be visible):
 #   docker build -f admin/Dockerfile \
-#     --build-arg VITE_API_BASE_URL=https://api.example.com -t admin .
+#     --build-arg VITE_API_BASE_URL=https://api.example.com \
+#     --build-arg VITE_STOREFRONT_BASE_URL=https://shop.example.com \
+#     -t admin .
 #
 # VITE_API_BASE_URL is inlined into the bundle at BUILD time (host only, no
-# /api/v1 suffix — the api-client appends the path).
+# /api/v1 suffix — the api-client appends the path). VITE_STOREFRONT_BASE_URL
+# is the shop origin for admin storefront links and e-mail preview (issue #1879).
 
 FROM node:22.22.2-slim AS base
 ENV PNPM_HOME=/pnpm
@@ -19,9 +22,18 @@ WORKDIR /app
 # asks pnpm instead of keeping a second copy of the answer here. The list this replaced had
 # already drifted twice in `backend/Dockerfile` and was missing two members here, and 63 more
 # module packages are coming. See `scripts/collect-workspace-manifests.sh`.
+#
+# The collector runs over the paths this image builds from — the workspace description, the
+# admin and every package under `packages/` — and not over the whole build context, so the
+# backend's and the storefront's sources never enter this build. The members it does not see
+# are members the install below does not ask for (`--filter admin...`), and a member added
+# under `packages/` is still found with nothing edited here.
 FROM base AS manifests
 WORKDIR /ctx
-COPY . .
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY scripts/collect-workspace-manifests.sh scripts/
+COPY admin/package.json admin/
+COPY packages/ packages/
 RUN sh scripts/collect-workspace-manifests.sh /manifests
 
 FROM base AS build
@@ -52,6 +64,8 @@ RUN pnpm --filter "admin^..." run build
 
 ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+ARG VITE_STOREFRONT_BASE_URL
+ENV VITE_STOREFRONT_BASE_URL=$VITE_STOREFRONT_BASE_URL
 # The deployment whose overlay admin layers the bundle holds
 # (`specs/190-overlay-full-modules/` FR-081): `vite.config.ts` selects
 # `src/deployments/<DEPLOYMENT>.generated.ts`, and unset is bare core's `none`.
@@ -61,8 +75,19 @@ ENV DEPLOYMENT=$DEPLOYMENT
 COPY backend/src/apps/ backend/src/apps/
 RUN pnpm --filter admin run build
 
+# The content policy in `admin/nginx.conf` admits the API origin this bundle was just built
+# against. Unset, the bundle falls back to http://localhost:3001, and so does the policy.
+RUN origin="${VITE_API_BASE_URL:-http://localhost:3001}" && sed "s|\${ADMIN_API_ORIGIN}|${origin%/}|g" admin/nginx.conf > /tmp/admin-nginx.conf
+
 # --- Runtime: static files behind nginx ---
 FROM nginx:1.27-alpine AS run
-COPY admin/nginx.conf /etc/nginx/conf.d/default.conf
+# nginx runs as the image's own unprivileged `nginx` user rather than as root. Three things
+# follow: the `user` directive goes (only root can switch users), the pid file moves to
+# /tmp, and the cache directory that holds nginx's temporary files becomes that user's.
+# The server listens on 8080, because only root may bind a port below 1024.
+RUN sed -i -e '/^user /d' -e 's|^pid .*|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \
+  && chown -R nginx:nginx /var/cache/nginx
+COPY --from=build /tmp/admin-nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/admin/dist /usr/share/nginx/html
-EXPOSE 80
+USER nginx
+EXPOSE 8080

@@ -6,6 +6,7 @@ import {
   type FieldDefinition,
   type ProviderVariant,
 } from '@endora-commerce/contracts';
+import { assertOutboundDestination, assertOutboundHost } from '@endora-commerce/platform/http';
 import { ConfigurationTypeUnknown } from './configuration-type-registry.js';
 import { encryptSecretValue, secretValueIsSet } from './secret-value-codec.js';
 
@@ -115,7 +116,8 @@ export function buildFieldValidator(
  * provider descriptor and applying write-only secret semantics (FR-015):
  *
  *  - a secret field submitted blank / omitted / equal to the `[redacted]` mask
- *    keeps the existing envelope; a non-empty secret is re-encrypted;
+ *    keeps the existing envelope; a non-empty secret is encrypted for
+ *    `configurationId` and its own field key;
  *  - a non-secret field absent from `submitted` keeps its existing value (so a
  *    partial update need not resend every field);
  *  - required fields must be present and non-empty (per-field error otherwise);
@@ -132,9 +134,11 @@ export function buildPersistableValues(opts: {
   fields: FieldDefinition[];
   submitted: Record<string, unknown>;
   existing: Record<string, unknown>;
+  /** The id of the row the values are stored in, which a new secret is sealed for. */
+  configurationId: string;
   secretEncryptionKey: string | undefined;
 }): BuildValuesResult {
-  const { fields, submitted, existing, secretEncryptionKey } = opts;
+  const { fields, submitted, existing, configurationId, secretEncryptionKey } = opts;
   const values: Record<string, unknown> = {};
   const errors: FieldError[] = [];
   const secretsToReenter: SecretToReenter[] = [];
@@ -156,7 +160,11 @@ export function buildPersistableValues(opts: {
       const raw = submitted[field.key];
       const providesNew = typeof raw === 'string' && raw.length > 0 && raw !== SECRET_MASK;
       if (providesNew) {
-        values[field.key] = encryptSecretValue(raw, secretEncryptionKey);
+        values[field.key] = encryptSecretValue(
+          raw,
+          { configurationId, field: field.key },
+          secretEncryptionKey,
+        );
       } else if (secretValueIsSet(existing[field.key])) {
         if (movedEndpoints.length > 0) {
           secretsToReenter.push({ field: field.key, label: field.label, endpoints: movedEndpoints });
@@ -187,6 +195,29 @@ export function buildPersistableValues(opts: {
   }
 
   return { values, errors, secretsToReenter };
+}
+
+/**
+ * An endpoint is where the record's secrets are sent, so it must be a public
+ * address (or one the deployment allow-lists): a `url` endpoint is judged as a
+ * URL, any other text endpoint as a bare host. Only an endpoint the write sets
+ * or changes is judged — a stored one stays editable around it, and every
+ * consumer checks it again before connecting. Refuses with the platform's
+ * `422 OUTBOUND_DESTINATION_NOT_ALLOWED`, naming the field's key.
+ */
+export async function assertEndpointDestinations(opts: {
+  fields: FieldDefinition[];
+  values: Record<string, unknown>;
+  existing: Record<string, unknown>;
+}): Promise<void> {
+  for (const field of opts.fields) {
+    if (field.secret || field.kind !== 'string' || !isCredentialEndpointField(field)) continue;
+    const value = opts.values[field.key];
+    if (typeof value !== 'string' || value.trim() === '') continue;
+    if (endpointValue(value) === endpointValue(opts.existing[field.key])) continue;
+    if (field.format === 'url') await assertOutboundDestination(value.trim(), { field: field.key });
+    else await assertOutboundHost(value, { field: field.key });
+  }
 }
 
 function validateNonSecretValue(field: FieldDefinition, value: unknown): string | null {

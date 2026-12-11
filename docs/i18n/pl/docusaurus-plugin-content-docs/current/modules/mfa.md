@@ -164,6 +164,16 @@ w ten sam sposób.
   organizacji — jest odrzucane z `409 MFA_ENFORCEMENT_UNAVAILABLE`; wyłączenie jest zawsze
   przyjmowane. Ustawienie włączone przy braku klucza pokazuje *Nie obowiązuje: brak klucza
   szyfrowania*, a każde uruchomienie zapisuje to w logu na poziomie błędu.
+- **Zmiana klucza.** Każdy zapisany sekret zapisuje identyfikator klucza, którym został
+  zaszyfrowany, a moduł odczytuje też kluczami wymienionymi w `MFA_SECRET_ENCRYPTION_KEY_PREVIOUS`.
+  Aby zmienić `MFA_SECRET_ENCRYPTION_KEY`, przenieś tam stary klucz, uruchom ponownie, wykonaj
+  `mfa reencrypt-secrets` i opróżnij listę, gdy polecenie nie zgłasza nic nieczytelnego — sekcja
+  *Rotacja kluczy szyfrowania* w uwagach do aktualizacji 0.115.0. Sekretu zapisanego kluczem, którego
+  nie ma w żadnej ze zmiennych, nie da się sprawdzić, a błąd podaje jego identyfikator klucza.
+- **Każdy sekret jest związany ze swoją rejestracją.** Sekret zapisany od 0.115.0 daje się
+  odszyfrować tylko dla rejestracji, dla której został zapisany: skopiowany do innej rejestracji
+  zawodzi tak samo jak uszkodzony. Sekret zapisany przez wcześniejsze wydanie nadal jest
+  odczytywany, a `mfa reencrypt-secrets` przenosi go na bieżący format.
 
 ## Po scaleniu organizacji {#when-organizations-are-merged}
 

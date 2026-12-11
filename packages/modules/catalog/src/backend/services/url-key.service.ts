@@ -236,11 +236,10 @@ export class UrlKeyService {
     // PUT …/url-keys, the import and connector Commands).
     const product = await em.findOne(Product, { id: productId });
     if (!product || product.deletedAt) throw new HttpError(404, ERROR_CODES.PRODUCT_NOT_FOUND, 'Product not found.');
-    const [members, ownRows, ownRedirects] = await Promise.all([
-      this.membership.listChannelsForEntity('product', productId),
-      em.find(ProductUrlKey, { productId }),
-      em.find(ProductUrlRedirect, { productId }),
-    ]);
+    // In turn, not `Promise.all`: `em` holds one pg client for the transaction (issue #1634).
+    const members = await this.membership.listChannelsForEntity('product', productId);
+    const ownRows = await em.find(ProductUrlKey, { productId });
+    const ownRedirects = await em.find(ProductUrlRedirect, { productId });
     // Spec 202 T070 (FR-093) — a governed channel the product is not on yet takes a key too
     // (stored pending admission; the write adds no membership).
     const pending = await pendingChannelsFor(this.governedChannels, members);

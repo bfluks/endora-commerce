@@ -78,6 +78,10 @@ export * from './i18n.js';
 export * from './platform-language.js';
 export * from './accept-language.js';
 export * from './admin-i18n.js';
+// Operator-editable module translations (specs/206-module-translation-overrides/):
+// the message format toolkit and the editor/storefront/CSV shapes.
+export * from './translation-messages.js';
+export * from './translation-overrides.js';
 export {
   // `cmsPageStatusSchema` and `CmsPageStatus` are on this list because feature
   // 105 removed the file that used to supply them to the barrel. Both files
@@ -369,6 +373,9 @@ export * from './email-address.js';
 // by the scaffolding commands, by `endora doctor` and by the reconciliation
 // check — three readers, one declaration, no second list (D-100).
 export * from './environment-inputs.js';
+// Whether a value is usable as a signing or encryption key: the backend's
+// production boot and the storefront's sealed cookies apply the same rule.
+export * from './secret-strength.js';
 // Admin global search (`specs/150-admin-global-search/`): the HTTP shapes of
 // `/api/v1/admin/global-search*` and the provider contract an owning module
 // implements to make its records findable from the command palette.
@@ -383,3 +390,7 @@ export * from './forms-logic.js';
 // Declared extension columns on core tables (`specs/178-extensible-columns/`): the
 // `?extensions=` query parameter and the `extensions` attribute of an admin read.
 export * from './schema-extensions.js';
+// A cell of a CSV file a person may open in a spreadsheet, the one rule every CSV writer applies,
+// and a search text matched as itself inside a LIKE pattern.
+export * from './csv-cell.js';
+export * from './like-pattern.js';

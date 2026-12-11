@@ -15,7 +15,11 @@ import type { CommandBus } from '@endora-commerce/platform/commands';
 import { withSystemScope } from '@endora-commerce/platform/tenancy';
 import type { AuditPort } from '@endora-commerce/platform/kernel';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { effectiveState, lazyPort } from '@endora-commerce/platform/kernel';
+import {
+  effectiveState,
+  lazyPort,
+  deferRequireAdmin,
+} from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { ApiKeyService } from './services/api-key-service.js';
 import { integrationsModule } from './plugin.js';
@@ -117,8 +121,7 @@ export function registerModule(ctx: ModuleContext): void {
             // Resolved per check rather than captured: `requireAdmin` is a
             // transient port gate, and a captured one keeps admitting requests
             // after `auth` is switched off.
-            requireAdmin: (permission) => async (req, reply) =>
-              ctx.cradle<ApiKeysCradle>().requireAdmin(permission)(req, reply),
+            requireAdmin: deferRequireAdmin(() => ctx.cradle<ApiKeysCradle>().requireAdmin),
             resolveAdminUserId: (request) =>
               ctx.cradle<ApiKeysCradle>().adminContextResolver(request).adminUserId,
             // `admin_roles`' gated permission read: a key's scopes are held to

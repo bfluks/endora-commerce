@@ -32,7 +32,11 @@ import type { AuditPort } from '@endora-commerce/platform/kernel';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
 import { PRICING_SETTING_CODES, type AuditReferenceRegistryPort, type SettingsAdminPort } from '@endora-commerce/contracts';
-import { effectiveState, lazyPort } from '@endora-commerce/platform/kernel';
+import {
+  effectiveState,
+  lazyPort,
+  deferRequireAdmin,
+} from '@endora-commerce/platform/kernel';
 import type { AdminProductVisibilityPort } from '@endora-commerce/contracts';
 import { createPriceBookProductVisibility } from './services/admin-product-visibility.js';
 import { registerPriceListAuditReferences } from './services/audit-references.js';
@@ -237,8 +241,7 @@ export function registerModule(ctx: ModuleContext): void {
             enableStatusSweeper: priceListsEnableStatusSweeper,
             pricingCacheTtlMs: priceListsPricingCacheTtlMs,
             pricingGenerationPublisher: redis,
-            requireAdmin: (permission) => async (req, reply) =>
-              ctx.cradle<PriceListsCradle>().requireAdmin(permission)(req, reply),
+            requireAdmin: deferRequireAdmin(() => ctx.cradle<PriceListsCradle>().requireAdmin),
             resolveAdminAuditContext: (req: FastifyRequest) =>
               ctx.cradle<PriceListsCradle>().priceListsAdminAuditContext(req),
             // Spec 202 (T044) — `product_visibility_rules` is `degrades-without`: presence is

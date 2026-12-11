@@ -66,7 +66,12 @@ import type { EventBus } from '@endora-commerce/platform/events';
 import { HttpError } from '@endora-commerce/platform/http';
 import { StorefrontRevalidator } from '@endora-commerce/platform/http';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { lazyEntityExtensionReads, lazyPort, type EntityExtensionReads } from '@endora-commerce/platform/kernel';
+import {
+  lazyEntityExtensionReads,
+  lazyPort,
+  type EntityExtensionReads,
+  deferRequireAdmin,
+} from '@endora-commerce/platform/kernel';
 import { effectiveState } from '@endora-commerce/platform/kernel';
 import { CATALOG_MERGE_PARTICIPATION_KEY, CatalogMergeParticipant } from './merge/organization-merge-participant.js';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
@@ -903,8 +908,7 @@ export function registerModule(ctx: ModuleContext): void {
             // `dependencies`; with it absent the gated port throws and the
             // operation fails closed.
             permissionChecker: lazyPort<AdminPermissionChecker>(ctx, 'permissionService'),
-            requireAdmin: (permission) => async (req, reply) =>
-              cradle().requireAdmin(permission)(req, reply),
+            requireAdmin: deferRequireAdmin(() => cradle().requireAdmin),
             requireApiKey: requireApiKeyGate,
             requireBoundApiKey: requireBoundApiKeyGate,
             resolveAdminAuditContext: (req: FastifyRequest) =>
@@ -1549,6 +1553,18 @@ export function registerModule(ctx: ModuleContext): void {
    * and a paragraph on a category page is on no product document.
    */
   ctx.subscribe('category.content.updated.v1', () => {
+    void cradle().catalogCategoryRevalidator.revalidate(['catalog:categories']);
+  });
+
+  /**
+   * Issue #1971 — a created or deleted category reaches the navigation tree at
+   * once rather than when the tag's TTL runs out. Search re-indexes a deleted
+   * category's products on `category.deleted.v1` in its own subscription.
+   */
+  ctx.subscribe('category.created.v1', () => {
+    void cradle().catalogCategoryRevalidator.revalidate(['catalog:categories']);
+  });
+  ctx.subscribe('category.deleted.v1', () => {
     void cradle().catalogCategoryRevalidator.revalidate(['catalog:categories']);
   });
 

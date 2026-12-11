@@ -454,6 +454,14 @@ export const MINTED_ERROR_CODES: MintedErrorCodes = {
       'dead: only a failed delivery can be retried. A 409. The raiser is the platform\'s ' +
       '`command_outbox.retry` Command.',
   },
+  OUTBOUND_DESTINATION_NOT_ALLOWED: {
+    to: '_i18n',
+    reason:
+      'Minted for an operator-configured destination that is not a public address and that the ' +
+      'deployment\'s OUTBOUND_ALLOWED_CIDRS does not list: a webhook target, a feed delivery host, a ' +
+      'relay or tag-container URL, a credential\'s endpoint. A 422, nothing saved. The raiser is the ' +
+      'platform\'s outbound-destination guard in `@endora-commerce/platform/http`.',
+  },
   POLICY_EVALUATION_FAILED: {
     to: '_i18n',
     reason:
@@ -1311,6 +1319,15 @@ export const MINTED_ERROR_CODES: MintedErrorCodes = {
       'replaces. The noun is the feed, and the one raise site is `product-feed.service.ts`. The ' +
       'older `PRODUCT_FEED_*` codes are `catalog`\'s by the frozen capture; these are minted to ' +
       'the module whose bundle holds their sentences.',
+  },
+  QUICK_ORDER_IMPORT_TOO_LARGE: {
+    to: 'quick_order',
+    reason:
+      'Minted for a quick-order import file refused before it is read: over the upload byte ' +
+      'limit, an `.xlsx` workbook that unpacks past its limit, or a sheet past the row ceiling ' +
+      '(`details.code` `file_bytes`, `expanded_bytes`, `rows`). It answers `413`, so ' +
+      '`VALIDATION_FAILED` is not reused, and the sentence has to name the limit. The noun is the ' +
+      'quick-order import, and the raise sites are in `quick_order`\'s `import-limits.ts`.',
   },
   PRODUCT_FEED_CURRENCY_NOT_OFFERED: {
     to: 'product_feeds',
@@ -2985,6 +3002,29 @@ export const MINTED_ERROR_CODES: MintedErrorCodes = {
       "language the request's sales channel does not offer (422). The route and the check are " +
       "`customers`' own, and the reader is the buyer on their account page.",
   },
+  // `specs/206-module-translation-overrides/` WP-2 — the override core.
+  I18N_OVERRIDES_NOT_OFFERED: {
+    to: '_i18n',
+    reason:
+      'Minted by spec 206 WP-2 (FR-005) for a core module or an installed package declaring ' +
+      '`i18n.overridesDir`, which only an overlay module may: refused where the resolved manifest ' +
+      'set is assembled, naming every offender. Raised by the platform, so it sits in the platform block.',
+  },
+  TRANSLATION_LANGUAGE_DISABLED: {
+    to: '_i18n',
+    reason:
+      'Minted by spec 206 WP-2 (FR-013) for a well-formed language code that is not an enabled ' +
+      'translation language (422) — the admin preferred-language write today, the override writes ' +
+      'of WP-3 next. Sits in the platform block.',
+  },
+  // `specs/206-module-translation-overrides/` WP-3 — the translations editor.
+  TRANSLATION_OVERRIDE_INVALID: {
+    to: '_i18n',
+    reason:
+      'Minted by spec 206 WP-3 (FR-030) for an override the validator refuses (422), the findings ' +
+      'in `details.findings` — the editor save today, the CSV import of WP-9 next. Sits in the ' +
+      'platform block.',
+  },
 };
 
 /**
@@ -4093,6 +4133,13 @@ export const PLATFORM_OWNED_ERROR_CODES: PlatformOwnedErrorCodes = {
       'platform\'s own table of afterCommit deliveries for every module; the hook module a row ' +
       'is for is a column of the row, not the owner of the refusal.',
   },
+  OUTBOUND_DESTINATION_NOT_ALLOWED: {
+    tier: 'T3',
+    reason:
+      'A destination that is not a public address. The noun is an outbound destination, which the ' +
+      'platform\'s guard judges for every module that stores one at once; the field is in the ' +
+      'details, and the module that owns the field does not own the refusal.',
+  },
   POLICY_EVALUATION_FAILED: {
     tier: 'T3',
     reason:
@@ -4206,5 +4253,31 @@ export const PLATFORM_OWNED_ERROR_CODES: PlatformOwnedErrorCodes = {
       'explicit T3 declaration that happens to have one raiser today. `product_feeds` is ' +
       'that raiser; the noun is a request budget, which the platform imposes and no module ' +
       'owns.',
+  },
+
+  // ---- Spec 206 (WP-2) — module translation overrides (2).
+  I18N_OVERRIDES_NOT_OFFERED: {
+    tier: 'T3',
+    reason:
+      'A module manifest declaring `i18n.overridesDir` when it is not an overlay module. The noun ' +
+      'is a manifest declaration, which the platform resolves for every module before any of them ' +
+      'composes — the refusal names modules of any owner, so no module owns it.',
+  },
+  TRANSLATION_LANGUAGE_DISABLED: {
+    tier: 'T3',
+    reason:
+      'A language code that is not an enabled translation language. The noun is a translation ' +
+      'language, which `languages` (whether the row is active) and the platform\'s translation ' +
+      'layer (whether any text is served in it) both claim — two claimants, so by D-122 neither owns it.',
+  },
+
+  // ---- Spec 206 (WP-3) — the translations editor (1).
+  TRANSLATION_OVERRIDE_INVALID: {
+    tier: 'T3',
+    reason:
+      'An override text the validator refuses. The noun is a translated text of a key, and the key ' +
+      'belongs to whichever module ships it — every module\'s keys can be overridden, so the refusal ' +
+      'is about texts of any owner and no module owns it. The platform\'s translation layer validates ' +
+      'it with the contracts\' `validateOverride`.',
   },
 };

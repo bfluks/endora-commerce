@@ -1,6 +1,7 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyContextConfig, FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  acceptInvitationByTokenRequestSchema,
   acceptInvitationRequestSchema,
   assignMemberRoleRequestSchema,
   inviteMemberToRoleRequestSchema,
@@ -88,6 +89,23 @@ export interface MembersDeps {
  */
 const memberRoleParamSchema = z.object({ id: z.string() });
 
+/**
+ * Invitations one Organization may create on the storefront per hour. Thirty
+ * lets an administrator onboard a team in one sitting, and caps how many
+ * e-mails one Organization can have the store send to arbitrary addresses.
+ * The 31st is the platform's `429 RATE_LIMITED`, with `Retry-After`.
+ */
+export const INVITATION_CREATE_RATE_LIMIT = { max: 30, timeWindow: '1 hour' } as const;
+
+/**
+ * The bucket an invitation counts against: the inviting Organization, so one
+ * Organization's invitations never spend another's budget and its several
+ * administrators share one.
+ */
+export function invitationCreateRateLimitKey(organizationId: string): string {
+  return `organization-invitation-create:${organizationId}`;
+}
+
 export async function registerMembersRoutes(app: FastifyInstance, deps: MembersDeps): Promise<void> {
   const { invitationService, roleService, requireCustomer, resolveCustomerContext } = deps;
 
@@ -146,9 +164,23 @@ export async function registerMembersRoutes(app: FastifyInstance, deps: MembersD
     },
   );
 
+  // `rateLimit` is an augmentation of `@fastify/rate-limit`, which the host
+  // registers and this package does not depend on, so the value is typed as the
+  // route config plus that one key. Counted in `preHandler`, after the
+  // administrator guard, so a refused caller spends nothing; the store is the
+  // host limiter's in-process one, so the count is per server process.
+  const inviteConfig: FastifyContextConfig & { rateLimit: object } = {
+    rateLimit: {
+      ...INVITATION_CREATE_RATE_LIMIT,
+      hook: 'preHandler' as const,
+      keyGenerator: (request: FastifyRequest): string =>
+        invitationCreateRateLimitKey(resolveCustomerContext(request).organizationId),
+    },
+  };
+
   app.post(
     '/api/v1/organizations/mine/invitations',
-    { preHandler: administrator, schema: { body: inviteMemberToRoleRequestSchema } },
+    { preHandler: administrator, schema: { body: inviteMemberToRoleRequestSchema }, config: inviteConfig },
     async (request, reply): Promise<InviteMemberResponse> => {
       const ctx = resolveCustomerContext(request);
       const body = inviteMemberToRoleRequestSchema.parse(request.body);
@@ -169,34 +201,57 @@ export async function registerMembersRoutes(app: FastifyInstance, deps: MembersD
     },
   );
 
-  app.post<{ Params: { token: string } }>(
-    '/api/v1/organizations/invitations/:token/accept',
+  const acceptInvitation = async (
+    request: FastifyRequest,
+    token: string,
+    body: { password: string; firstName: string; lastName: string },
+  ): Promise<AcceptInvitationResponse> => {
+    const result = await invitationService.acceptByToken(token, {
+      password: body.password,
+      firstName: body.firstName,
+      lastName: body.lastName,
+      // Issue #652 (D-292) — the invitee's own language, not the inviter's.
+      preferredLanguage: requestAccountLanguage(request.headers['accept-language']),
+    });
+    const account = result.customerAccount;
+    return {
+      data: {
+        customerAccount: {
+          ...serializeMemberFields(account),
+          ...(await memberSessionRole(
+            deps.organizationRoles,
+            deps.organizationPermissions(),
+            account,
+            await language(request),
+          )),
+        },
+      },
+    };
+  };
+
+  // The invitation's token travels in the body, so no request log and no proxy
+  // in front of the backend records it as part of a URL.
+  app.post(
+    '/api/v1/organizations/invitations/accept',
     // Feature 154 — reachable whatever the sales-channel access rule decides: an
     // invited person joins before they can sign in.
+    { schema: { body: acceptInvitationByTokenRequestSchema }, config: { salesChannelAccess: 'open' } },
+    async (request): Promise<AcceptInvitationResponse> => {
+      const body = acceptInvitationByTokenRequestSchema.parse(request.body);
+      return acceptInvitation(request, body.token, body);
+    },
+  );
+
+  // The path form, kept so a storefront that has not been upgraded yet keeps
+  // redeeming invitations. Deprecated in 0.115.0, removable from 0.116.0 on;
+  // the request log masks the token segment (`:token` is on the platform's
+  // masked-parameter list).
+  app.post<{ Params: { token: string } }>(
+    '/api/v1/organizations/invitations/:token/accept',
     { schema: { body: acceptInvitationRequestSchema }, config: { salesChannelAccess: 'open' } },
     async (request): Promise<AcceptInvitationResponse> => {
       const body = acceptInvitationRequestSchema.parse(request.body);
-      const result = await invitationService.acceptByToken(request.params.token, {
-        password: body.password,
-        firstName: body.firstName,
-        lastName: body.lastName,
-        // Issue #652 (D-292) — the invitee's own language, not the inviter's.
-        preferredLanguage: requestAccountLanguage(request.headers['accept-language']),
-      });
-      const account = result.customerAccount;
-      return {
-        data: {
-          customerAccount: {
-            ...serializeMemberFields(account),
-            ...(await memberSessionRole(
-              deps.organizationRoles,
-              deps.organizationPermissions(),
-              account,
-              await language(request),
-            )),
-          },
-        },
-      };
+      return acceptInvitation(request, request.params.token, body);
     },
   );
 
