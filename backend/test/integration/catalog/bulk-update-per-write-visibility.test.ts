@@ -147,7 +147,8 @@ describe('bulk update — each product is re-checked inside its write (spec 202 
       return original(...args);
     };
     try {
-      return { count, result: await work() };
+      const result = await work();
+      return { count, result };
     } finally {
       conn.execute = original;
     }

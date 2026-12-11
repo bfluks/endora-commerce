@@ -638,6 +638,8 @@ describe('CatalogBulkUpdateService — each product is re-checked inside its wri
       chunkHidden?: readonly string[];
       hiddenFromCall?: number;
       audit?: { record(entry: unknown): Promise<void> };
+      /** The products already on CH (so a membership add of CH writes no pair). */
+      membersOfCh?: readonly string[];
     } = {},
   ) {
     // A product row for `Product`, no stored cell for `ProductChannelScope`.
@@ -689,7 +691,7 @@ describe('CatalogBulkUpdateService — each product is re-checked inside its wri
       },
     } as unknown as CatalogAdminService;
     const membership = {
-      listChannelsForEntity: async () => [],
+      listChannelsForEntity: async (_type: string, id: string) => ((options.membersOfCh ?? []).includes(id) ? [{ id: CH }] : []),
       // No product is a member of CH: the chunk's governed pre-read stops there, asking nothing.
       filterEntityIdsInChannel: async () => [],
       isGoverned: async (_type: string, channelId: string) => {
@@ -761,6 +763,16 @@ describe('CatalogBulkUpdateService — each product is re-checked inside its wri
     expect(result.results[0]).toEqual({ productId: P1, status: 'skipped', reason: 'product_not_found' });
     expect(writes).toEqual([`item:${P2}`]);
     expect(hiddenAsked.map((a) => a.productId)).toEqual([P2]);
+  });
+
+  it('salesChannels: a hidden product already on the channel is not found, not a no-op (no pair written)', async () => {
+    const { svc, writes } = rig({ hiddenAtWrite: [P1], membersOfCh: [P1, P2] });
+    const result = await svc.bulkUpdate(restricted, { productIds: [P1, P2], fields: { salesChannels: { mode: 'add', channelIds: [CH] } } });
+    expect(result.results).toEqual([
+      { productId: P1, status: 'skipped', reason: 'product_not_found' },
+      { productId: P2, status: 'succeeded', changedFields: [] },
+    ]);
+    expect(writes).toEqual([]);
   });
 
   it('one check per product write: an item, a membership and a scope write of one product ask three times', async () => {

@@ -825,26 +825,26 @@ export class CatalogBulkUpdateService {
   /**
    * The product's memberships, through `salesChannelMembershipPort`: one statement per pair, each
    * committed on its own — no catalog transaction holds them. Spec 202 (FR-033, R9-N2): the
-   * visibility check (`beforeFirstWrite`) is therefore a fresh read made **immediately before** the
-   * first pair write, once per product, not a check inside a transaction with the writes; a product
-   * hidden between that read and its pair writes is not caught here. Enlisting the pair writes in
-   * one catalog transaction would change their per-pair commit and cache-drop semantics
-   * (plan.md, *Review round 1, addendum 2*, FR-033, rejected (b)). Nothing to write, nothing read.
+   * visibility check (`beforeWrite`) is therefore a fresh read made **immediately before** the pair
+   * writes, once per product, not a check inside a transaction with them; a product hidden between
+   * that read and its pair writes is not caught here. Enlisting the pair writes in one catalog
+   * transaction would change their per-pair commit and cache-drop semantics (plan.md, *Review round
+   * 1, addendum 2*, FR-033, rejected (b)). Asked even when no pair changes, so a hidden product that
+   * is already where the edit puts it is not found rather than a no-op (as the archive's check).
    */
   private async applySalesChannels(
     productId: string,
     mode: 'add' | 'replace',
     targetChannelIds: string[],
-    beforeFirstWrite: () => Promise<void>,
+    beforeWrite: () => Promise<void>,
   ): Promise<boolean> {
     const svc = this.salesChannelMembership!;
+    await beforeWrite();
     const current = await svc.listChannelsForEntity('product', productId);
     const currentIds = new Set(current.map((c) => c.id));
     const targetSet = new Set(targetChannelIds);
     const toAdd = targetChannelIds.filter((id) => !currentIds.has(id));
     const toRemove = mode === 'replace' ? [...currentIds].filter((id) => !targetSet.has(id)) : [];
-    if (toAdd.length === 0 && toRemove.length === 0) return false;
-    await beforeFirstWrite();
     let changed = false;
     for (const id of toAdd) {
       const r = await svc.addToChannel(id, 'product', productId, { onGoverned: 'refuse' });
