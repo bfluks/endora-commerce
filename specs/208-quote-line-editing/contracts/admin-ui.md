@@ -102,9 +102,12 @@ separator → `{ id?, title, groupKey, lineIndex = number of product lines befor
   Styling uses the **storefront** tokens of `storefront/app/globals.css` (`text-fg`, `border-line`,
   `text-muted`, `bg-surface-alt`); the admin names `text-foreground` / `border-border` do not exist there
   (U3).
-  - Band: `bg-surface-alt text-fg font-semibold text-sm border-y border-line px-4 py-2 text-left
-    break-words`.
+  - Band: `normal-case tracking-normal text-[13px] font-semibold text-fg-soft border-y border-line px-4 py-2
+    text-left [overflow-wrap:anywhere]`, no fill. `normal-case tracking-normal` undo the
+    `.industria-orders th` uppercase, so the title prints as typed (Q-5).
   - It is visually weaker than the group heading, and a 120-character title wraps at 360 px.
+  - The description under a line: `text-xs text-fg-soft whitespace-pre-line [overflow-wrap:anywhere]`
+    (the admin field is a textarea), its label `text-muted`, so it does not outrank the product name.
   - `GroupedLineRows` has no mobile card variant: it is table rows only, inside the page's own scroll.
     So the separator row is the mobile rendering too, and T055 asserts that it wraps.
 - `storefront/app/(account)/quote-requests/[id]/page.tsx` (L276): under the note, the description with
