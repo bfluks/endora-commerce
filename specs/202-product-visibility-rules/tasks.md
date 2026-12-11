@@ -2522,16 +2522,16 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | SC-009 | T051 (`sc-009-surfaces.test.ts`) |
 | FR-087 product feeds (D27; US5-19 – US5-28) | T139 (guard unit), T140 (envelope, P2, which routes carry the guard), T141 (US5-19 – US5-28 against the database), T142, T143 |
 | FR-088, FR-101 (D27 docs and upgrade note) | T145, T146 |
-| FR-105 – FR-107 product feed reads (D28 – D30; US5-29 – US5-38), FR-088 / FR-101 additions | *not yet planned (architect), spec amended 2026-12-11* |
-| FR-108 website-rule passes never overlap (US4-14) | *not yet planned (architect), spec amended 2026-12-11; build commit `0226c41509` covers the lock but not a pass longer than the idle-transaction timeout* |
-| FR-033 per-write re-check (re-affirmed 2026-12-11) | *code finding against `ba94b336c9`; task not yet planned (architect)* |
+| FR-105 – FR-107 product feed reads (D28 – D30; US5-29 – US5-38), FR-088 / FR-101 additions | FR-105: T150 (unit token view and placement; DB US5-29 – US5-32), T153; FR-106: T151 (unit selection and template narrowing; DB US5-33 – US5-35), T153; FR-107: T152 (unit narrowing and CSV; DB US5-36 – US5-38), T153; FR-088 / FR-101: T158, T159 (planned 2026-12-11, plan.md § *Review round 1, addendum 2*) |
+| FR-108 website-rule passes never overlap (US4-14) | T156 (unit worker outcomes; DB: the holder outlives an idle-transaction timeout, the fence stops a pass whose holder was lost, the bump waits for an in-flight batch), T157 (holder timeouts off, fencing epoch, migration); operator note T158, T159. Builds on `0226c41509` (the lock) |
+| FR-033 per-write re-check (re-affirmed 2026-12-11) | T154 (unit: the check per write kind; DB: a product hidden after its chunk's read is skipped and unwritten, statement count), T155 (the check inside each write); code finding against `ba94b336c9` |
 | Maintainer's review items 3 – 7 and nits (PR #2388) | T146 (items 3 – 7, filing, conditional, Recent Activity), T147 (url-keys page, two changesets), T148 (squashed hashes) |
 
 ## Threat-model finding → task map (`threat-model.md` at `868445291`)
 
 | Finding | Tasks (each phase's Verification line runs the named tests) |
 | --- | --- |
-| TM-1 bulk operations outside the inventory | T036 (all `/api/v1/admin/catalog/**`), T042 (list/detail/undo, per-product worker check) |
+| TM-1 bulk operations outside the inventory | T036 (all `/api/v1/admin/catalog/**`), T042 (list/detail/undo, per-product worker check); 2026-12-11 (FR-033 re-affirmed): T154, T155 (the check inside each bulk write) |
 | TM-2 `heldBy*` in URL-key conflicts | T046 (redaction + details sweep), T094 (residual oracle) |
 | TM-3 required scope, union predicate, no catch | T003, T032, T033, T034, T038, T039 (architecture test), T042, T043, T048, T050 |
 | TM-4 self-lifting roles | T017, T019 (mapping refused, OQ-G 1), T020 (403), T021 (`mapping_without_effect`), T024 (activation audit), T032 (always unrestricted), T071, T094 |
@@ -2551,7 +2551,7 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | TM-17 restricted administrator mints an API key | T122, T123, T126, T129 – T131, T132 |
 | TM-18 restricted administrator impersonates a customer (D8 window accepted) | T124, T125, T126, T127, T129 – T131, T132 |
 | TM-19 customer context on the in-process port | T118, T119, T120 |
-| TM-22 restricted administrator takes product data out through a product feed (D27; OP-27a – OP-27e) | T139, T140, T141, T142, T143, T144; docs T145, T146; record T149 |
+| TM-22 restricted administrator takes product data out through a product feed (D27; OP-27a – OP-27e; D28 – D30) | T139, T140, T141, T142, T143, T144; docs T145, T146; record T149; 2026-12-11 (D28 – D30): T150 – T153, checkpoint 3g, docs T158, T159, record T160 |
 | TM-12 (by analogy) `search.index.products_synced` is a hint | T112 (channel ids only; unparsable ⇒ drop), checkpoint 4 |
 
 ---
@@ -2786,6 +2786,11 @@ Independent code, security and QA review in parallel, on a model other than the 
   wire spelling, and records them for the maintainer's confirmation (spec D27, *product-owner
   choices*).
 
+*Superseded in part 2026-12-11 (spec D28 – D30)*: the guard-coverage list above still holds for the
+refusal, but list, detail, `PATCH`, token revoke, the two previews and the run issues and export now
+read the restriction to mask or narrow (Part C). `PF/backend/routes.restricted-refusal.test.ts`'s
+"never asks the restriction" case is narrowed by T150.
+
 ### Part B — Docs (one tech writer, after checkpoint 3f)
 
 The maintainer's review items, verbatim (file:line as the maintainer cited them; at `6eb79f923d`,
@@ -2838,6 +2843,7 @@ by name: `pnpm --filter backend run docs:translations:pin <English paths>`, then
   - pl: `docs/i18n/pl/docusaurus-plugin-content-docs/current/modules/{product-visibility-rules,product_feeds}.md`
     with FR-087's pl sentences verbatim; re-pin both English sources.
   - *Acceptance*: FR-088's D27 list, FR-101's module-page clause; `check:docs-translations` green.
+  - *2026-12-11*: written in the same pass as T158 (same pages; the FR-105 – FR-108 additions), after checkpoint 3g.
 - [ ] T146 **The 0.115.0 upgrade note, English and Polish** (FR-101, items 3 – 7, nits;
   `docs/docs/upgrading-an-instance/0.115.0.md` and
   `docs/i18n/pl/docusaurus-plugin-content-docs/current/upgrading-an-instance/0.115.0.md`).
@@ -2884,6 +2890,7 @@ by name: `pnpm --filter backend run docs:translations:pin <English paths>`, then
   - Re-pin `docs/docs/upgrading-an-instance/0.115.0.md` after the pl page matches.
   - *Acceptance*: FR-101; every item above has its sentence in both languages; the heading outline
     of the two pages matches (`structure-divergence` clean).
+  - *2026-12-11*: written in the same pass as T159 (same pages; the FR-105 – FR-108 additions), after checkpoint 3g.
 - [ ] T147 [P] **The pages and changesets the review names outside the note** (items 4 and 7).
   - `packages/modules/catalog/docs/catalog/url-keys-and-redirects.md:132`: the conflict's holder
     fields are present only when the caller may see the holder (optional), not always; pl copy
@@ -2938,3 +2945,355 @@ by name: `pnpm --filter backend run docs:translations:pin <English paths>`, then
 - the T148 reachability loop over `specs/202-product-visibility-rules/`: zero failures (bar the quoted example)
 - `endora-commerce-product-owner` accepts FR-088 and FR-101 for D27 and the maintainer's items 3 – 7
   and nits against the diff; the PR answer to the maintainer cites the commit.
+
+### Part C — D28 – D30, FR-033 per write, FR-108 fence (2026-12-11; checkpoint 3g)
+
+**Input**: spec.md *Session 2026-12-11 — owner direction after the security review of the D27 build*
+(D28 – D30, FR-105 – FR-108, US5-29 – US5-38, US4-14, the FR-033 record), threat-model.md TM-1, TM-22.
+**Design**: plan.md § *Review round 1, addendum 2*. **Measured at** `f741aebe85`. **Owner
+position**: the product owner's choices under D29 / D30, global run counts, no UI copy change and
+FR-033 "at the moment of the write" are built as written (plan.md, *Owner position*).
+**Analyze gate**: `endora-commerce-product-owner` runs `speckit.analyze` on Part C / D and the plan
+addendum before T150 starts. **Drift**: before starting, run
+`git log --oneline f741aebe85..origin/master -- packages/modules/{product_feeds,catalog,product_visibility_rules} packages/contracts/src/product-feeds.ts packages/contracts/src/catalog.ts packages/contracts/src/product-visibility.ts`
+and re-read every line number below if it prints anything.
+**Streams** (disjoint files; parallel builders allowed, each in its own checkout):
+- **C1** `product_feeds` (+ the contracts comment): T150 – T153. Owns `PF/**`,
+  `packages/contracts/src/product-feeds.ts`, `BT/{contract,integration}/product_feeds/**`, and the
+  changesets `202-product-feeds-restricted-refusals.md` (extended) and `202-contracts-feed-token-comment.md` (new).
+- **C2** `catalog`: T154, T155. Owns `CAT/backend/services/{catalog-bulk-update.service.ts,catalog-admin.service.ts,catalog-bulk-update.service.test.ts}`,
+  `BT/integration/catalog/bulk-update-per-write-visibility.test.ts`, changeset `202-bulk-update-per-write-visibility.md` (new).
+- **C3** `product_visibility_rules`: T156, T157. Owns `PVR/backend/{workers,services/website-rule.service.ts,entities/website-rule-pass-epoch.entity.ts,index.ts}`,
+  `PVR/migrations/**`, the generated migration registry, `BT/integration/product_visibility_rules/**`,
+  `BT/integration/search/index-sync-queue.test.ts`, `BT/perf/product_visibility_rules/admin-list-visibility.bench.ts`,
+  changeset `202-website-rule-pass-fence.md` (new).
+**Failing first**: each test task names the cases that fail today; **regression pin** cases pass
+today and must stay green. **The DB suites do not run on a pull request** (D-198): run each task's
+`BT/contract` and `BT/integration` files with `TEST_DATABASE_URL` on `pnpm run dev:infra:test`, or
+through `.github/workflows/backend-suite.yml` (`workflow_dispatch`) on the branch, and say in the
+build note which ran.
+
+Abbreviations as Part A (`PF/`); `CAT/` = `packages/modules/catalog/src/`, `PVR/` =
+`packages/modules/product_visibility_rules/src/`, `BT/` = `backend/test/`.
+
+#### Stream C1 — product feeds (FR-105 – FR-107)
+
+- [ ] T150 [P] [C1] **FR-105 masked link, failing tests first** (D28, US5-29 – US5-32, TM-22).
+  - `PF/backend/services/feed-dto.test.ts` (new), unit:
+    - **fails today**: `toFeedDto(row, feeds, 'masked')` on a live, recoverable token answers
+      `url === publicUrlFor(feed, prefix + '…')`, `urlIsLive: false`, `prefix` / `rotatedAt` /
+      `revokedAt` as stored, and `revealTokenFor` is **never called** (spy);
+    - `'live'` answers today's working link (`urlIsLive: true`); a revoked token answers
+      `url: null`, `urlIsLive: false` for both; a token with no prefix the same (regression pins);
+    - type-level: `toFeedDto(row, feeds)` without the third argument does not compile
+      (`@ts-expect-error`, held by the package `typecheck`).
+  - `PF/backend/product-visibility-refusal.test.ts` (changed): `createProductFeedViewer` — restricted
+    ⇒ `linkViewFor` answers `'masked'`, unrestricted ⇒ `'live'`; asked once per call with the
+    resolved administrator, never cached between calls; a reader that rejects ⇒ the same error, not
+    caught. The existing T139 cases stay green unchanged (the refusal's dependency is
+    `Pick<…, 'isRestricted'>`).
+  - `PF/backend/routes.restricted-refusal.test.ts` (changed): the "never asks the restriction" case
+    is split: list, detail, `PATCH` and token revoke ask it **once, first in the handler, before any
+    dependency** (and never refuse); the other eight routes of `UNGUARDED` still never ask it.
+  - `BT/integration/product_feeds/product-visibility-feed-link.test.ts` (new; setup as
+    `BT/integration/product_feeds/product-visibility-refusals.test.ts`: `setupBackendServer`,
+    `roleWith`, `withModuleOff`), a domestic role and a fail-closed role holding `product_feeds:read`
+    and `:write`, a feed created by the platform administrator (its `issuedToken.token` kept as the
+    plaintext to search for):
+    - **US5-29 (fails today)**: list and detail answer the masked `url` and `urlIsLive: false` for
+      both roles; the plaintext token appears nowhere in either raw body;
+    - **US5-30 (fails today)**: `PATCH` answers the masked form; token revoke answers `url: null`,
+      `urlIsLive: false` (pin) and the link stops serving (pin);
+    - **US5-31, pins**: the platform administrator, a self-lifting role, a role mapped to
+      unrestricted and an unmapped role that is not fail-closed get the working link with
+      `urlIsLive: true` on list, detail and `PATCH`; `withModuleOff('product_visibility_rules',
+      'deactivated' | 'platform-unavailable')` gives the restricted roles the working link;
+    - **US5-32, pin**: after the restricted reads, `GET /api/v1/public/product-feeds/:token` still
+      serves the file; `token_hash`, `token_prefix`, `token_revoked_at` unchanged;
+    - **FR-060 (fails today)**: map the role between two detail reads ⇒ live, then masked.
+  - *Acceptance*: FR-105, US5-29 – US5-32, TM-22 (no plaintext, no catch).
+- [ ] T151 [P] [C1] **FR-106 narrowed previews, failing tests first** (D29, US5-33 – US5-35).
+  - `PF/backend/services/product-selection.preview-visibility.test.ts` (new), unit over fake ports:
+    - **fails today**: with a narrower hiding some channel members, `countProductIds(scope, narrower)`
+      counts only visible ones on both the SQL path (`countSellable` receives only visible ids) and
+      the walk path (a stock or price criterion); `sampleProducts` holds only visible products; a
+      narrower hiding every member ⇒ `0` and `[]`;
+    - the narrower is asked once per membership page (≤ 1 000 ids), never per product;
+    - `null` ⇒ the ports receive exactly today's arguments; `iterateProductIds(scope)` (the run's
+      entry) never asks a narrower (regression pin).
+  - `PF/backend/services/template-preview.visibility.test.ts` (new), unit:
+    - **fails today**: a hidden product ⇒ the same `HttpError` (status, code, message) as
+      `findById` answering `null`, and `hydrateItems` is never called; a named hidden variant of a
+      visible product ⇒ exactly the unknown-variant error; no variant named ⇒ the first **visible**
+      item is rendered; a product whose every variant is hidden ⇒ the unknown-product error, with or
+      without a variant named;
+    - `null` ⇒ today's behaviour (pin).
+  - `BT/integration/product_feeds/product-visibility-previews.test.ts` (new; products priced so the
+    domestic role sees some and not others, flags settled with `settleFlags` from
+    `BT/integration/product_visibility_rules/fixtures.ts`), domestic and fail-closed roles holding
+    `product_feeds:read` and `catalog:read`:
+    - **US5-33 (fails today)**: template preview on a hidden product: the raw body without its
+      `requestId` equals the body for a random unknown UUID, status `404`; a hidden variant of a
+      visible product equals the body for an unknown variant id on that product; no variant named
+      on a product with a hidden first variant renders a visible one;
+    - **US5-34 (fails today)**: selection preview whose rule matches visible and hidden products ⇒
+      `matchedCount` and the sample hold only visible ones; only hidden ⇒ `matchedCount: 0`,
+      `sample: []`;
+    - **US5-35, pins**: unrestricted kinds and the module off ⇒ today's answers;
+    - pin: a feed run on the same channel still emits the hidden products (runs are not narrowed).
+  - *Acceptance*: FR-106, US5-33 – US5-35, FR-005 (variants), TM-22.
+- [ ] T152 [P] [C1] **FR-107 narrowed run issues, failing tests first** (D30, US5-36 – US5-38).
+  - `PF/backend/services/run-issue-visibility.test.ts` (new), unit over a fake narrower and catalog:
+    keeps a row naming no product or variant; keeps a visible product's row and a visible variant's
+    row; leaves out a hidden product's row, a hidden variant's row of a visible product, a row whose
+    product is soft-deleted (absent from `findByIds(…, { liveOnly: true })`), a row whose variant no
+    longer exists or belongs to another product, and a row naming a variant but no product; one
+    `findByIds`, one `listVariantsByProductIds` and one `visible` call per batch.
+  - `PF/backend/run-issue-csv.test.ts` (changed): `streamIssueCsv(em, runId, null)` yields today's
+    bytes (pin); with a narrow function, only kept rows, header unchanged.
+  - `BT/integration/product_feeds/product-visibility-run-issues.test.ts` (new; a run and its
+    `feed_run_issues` rows inserted directly: visible product, hidden product, hidden variant of a
+    visible product, soft-deleted product, feed-level row; severities and reasons mixed), domestic
+    and fail-closed roles:
+    - **US5-36 (fails today)**: the list holds exactly the visible and feed-level rows, with and
+      without `severity` / `reason` filters; with `limit=1` and the first-ordered row hidden, the
+      answer is the first **visible** row (the limit applies after narrowing); each kept row equals
+      the platform administrator's row byte for byte;
+    - **US5-37 (fails today)**: the CSV holds exactly the list's rows (all filters off), header
+      unchanged, `Content-Disposition` as today;
+    - **US5-38, pins**: run detail, runs list and feed detail answer `consideredCount`,
+      `emittedCount`, `skippedCount`, `warningCount`, `issueOverflow` and `publishedItemCount` as
+      recorded for every user; unrestricted kinds and the module off get every row.
+  - *Acceptance*: FR-107, US5-36 – US5-38, FR-023 (fail-closed), TM-22.
+- [ ] T153 [C1] **Implement T150 – T152** (`product_feeds`, the contracts comment, release intent).
+  - `PF/backend/product-visibility-refusal.ts`: `ProductFeedActorRestriction` (`:64`) gains
+    `narrowerFor(adminUserId): Promise<ProductFeedVisibilityNarrower | null>`;
+    `ProductFeedVisibilityNarrower = { visible(ids: { productIds?: readonly string[]; variantIds?: readonly string[] }): Promise<{ productIds: ReadonlySet<string>; variantIds: ReadonlySet<string> }> }`;
+    `createProductFeedRefusal` (`:89`) takes `Pick<ProductFeedActorRestriction, 'isRestricted'>`;
+    new `createProductFeedViewer({ restriction, resolveAdminUserId })` with `linkViewFor(request)`
+    and `narrowerFor(request)`; doc comment cites FR-105 – FR-107 and "not caught".
+  - `PF/backend/index.ts` (`:218`): `feedActorRestriction.narrowerFor` over the shell at `:165`
+    (`scopeFor`, then `narrowsAdminProducts(scope) ? { visible: (ids) => productVisibility.filterVisible(scope, ids) } : null`).
+  - `PF/backend/services/feed-dto.ts`: `FeedLinkView`; `toFeedDto(row, feeds, link)` (`:42`),
+    `tokenView(feed, feeds, link)` (`:81`) per plan.md.
+  - `PF/backend/routes.admin.ts`: deps (`:70`) gain `viewer` and `catalogProducts`; list (`:224`),
+    create (`:235`), detail (`:261`), `PATCH` (`:279`), duplicate (`:289`), revoke (`:357`) read
+    `await deps.viewer.linkViewFor(request)` first in the handler; selection preview (`:168`) passes
+    `await deps.viewer.narrowerFor(request)`; issues (`:412`) and export (`:432`) narrow as plan.md
+    (export resolves the narrower before setting headers); `streamIssueCsv` (`:563`) takes the third
+    argument.
+  - `PF/backend/services/run-issue-visibility.ts` (new): `keepVisibleIssues` per plan.md.
+  - `PF/backend/services/product-selection.service.ts`: `channelProductIds(id, narrower)` (`:151`),
+    `countProductIds(scope, narrower)` (`:224`), `sampleProducts(scope, limit, narrower)` (`:253`);
+    `iterateProductIds(scope)` (`:184`) passes `null`.
+  - `PF/backend/routes.templates.ts`: deps (`:55`) gain `viewer`; the preview route (`:250`) passes
+    `await deps.viewer.narrowerFor(request)` to `preview`.
+  - `PF/backend/services/template-preview.service.ts`: `preview(request, narrower)`,
+    `loadSampleItem` (`:290`) per plan.md, reusing its existing throws verbatim.
+  - `PF/backend/plugin.ts`: the viewer built once beside the refusal (`:1082`), passed to the admin
+    and template route registrations (`:1090-1120`), with `catalogProducts`.
+  - `packages/contracts/src/product-feeds.ts:904-919`: the `url` / `urlIsLive` doc comment (plan.md).
+  - Release intent: extend `.changeset/202-product-feeds-restricted-refusals.md` (masked link,
+    narrowed previews and issues, only with the module on and for restricted users; run counts
+    unchanged; the **Breaking** options line now names `feedActorRestriction.narrowerFor`); new
+    empty changeset `.changeset/202-contracts-feed-token-comment.md` for the comment.
+  - *Acceptance*: T150 – T152 pass; T139 – T141 stay green; the module's package suite green;
+    `check:port-catches`, `check:port-dependencies`, `check:release-intent -- --since origin/master`
+    green; the OpenAPI baseline contract test unchanged.
+
+**Verification (C1)**:
+- `pnpm --filter @endora-commerce/mod-product-feeds exec vitest run src/backend/services/feed-dto.test.ts src/backend/product-visibility-refusal.test.ts src/backend/routes.restricted-refusal.test.ts src/backend/services/product-selection.preview-visibility.test.ts src/backend/services/template-preview.visibility.test.ts src/backend/services/run-issue-visibility.test.ts src/backend/run-issue-csv.test.ts`
+- DB, new: `pnpm --filter backend exec vitest run test/integration/product_feeds/product-visibility-feed-link.test.ts test/integration/product_feeds/product-visibility-previews.test.ts test/integration/product_feeds/product-visibility-run-issues.test.ts`
+- DB, pins: `pnpm --filter backend exec vitest run test/contract/product_feeds/restricted-refusals.contract.test.ts test/contract/product_feeds/feeds-crud.test.ts test/contract/product_feeds/runs.test.ts test/integration/product_feeds/product-visibility-refusals.test.ts test/integration/product_feeds/generation.test.ts test/integration/product_feeds/module-owned-surface-off-state.test.ts`
+- OpenAPI baseline contract test; `pnpm --filter backend run check:port-catches && pnpm --filter backend run check:port-dependencies`
+- `pnpm --filter @endora-commerce/mod-product-feeds run typecheck`, `pnpm --filter @endora-commerce/contracts run typecheck`
+
+#### Stream C2 — catalog (FR-033)
+
+- [ ] T154 [P] [C2] **FR-033 per-write check, failing tests first** (TM-1, TM-3 (2)).
+  - `CAT/backend/services/catalog-bulk-update.service.test.ts` (changed; its `catalogAdmin` fakes
+    gain `isProductHidden`), unit:
+    - **fails today**: with the chunk pre-check answering "none hidden" and the per-write check
+      answering "hidden" for P1, each write kind — item fields (`status`, `visibility`, an attribute
+      value), archive, restore, `scopedStatus`, `salesChannels` — reports P1 `skipped`,
+      `product_not_found`, P2 `succeeded`; the gate the service passes (`beforeWrite`) is the one
+      that throws, before `beforeReactivation` / the governed check;
+    - pin: a product the chunk pre-check hides is skipped with no write call at all.
+  - `BT/integration/catalog/bulk-update-per-write-visibility.test.ts` (new; patterned on
+    `BT/integration/catalog/bulk-operations-visibility.test.ts`), a real `CatalogBulkUpdateService`
+    over the test database with a `catalogAdmin` whose `hiddenProductIds` (the chunk read) is
+    stubbed to "none hidden" while `isProductHidden` reads the real flags — a product hidden after
+    its chunk's read:
+    - **fails today**: for the inline and the queued path (`bulk-operation.service.ts:490`), each
+      write kind leaves the hidden product's row, scope cells and memberships unchanged, writes no
+      `audit_log_entries` row and emits no `product.updated.v1` for it, and reports it as
+      `product_not_found`; the visible product is written;
+    - **cost (fails today)**: a statement counter on the connection shows exactly one visibility
+      statement per product write for a restricted scope beyond the chunk's one, and **none** for
+      the system scope and for an unrestricted administrator (SC-003);
+    - pins: `withModuleOff('product_visibility_rules', 'deactivated')` ⇒ today's writes and no extra
+      statement.
+  - *Acceptance*: FR-033 (per product at the write), TM-1, SC-003.
+- [ ] T155 [C2] **Implement T154** (`catalog`).
+  - `CAT/backend/services/catalog-admin.service.ts`: `ProductUpdateGate` (`:303`) gains
+    `beforeWrite?: (em) => Promise<void>` (doc: asked on the write's own em, before anything of the
+    row changes, on every write the bulk edit makes); `#applyProductUpdate` (`:849`) asks it right
+    after the product read (`:867-870`); `archiveProduct(id, caller?, gate?)` (`:1725`),
+    `restoreProductForBulkEdit` (`:1747`), `#setArchived` (`:1754`) and `#archiveCommand` (`:1790`)
+    carry `beforeWrite` and ask it right after the locked read (`:1807`), before the no-op check;
+    `isProductHidden(scope, productId, em?)` (`:2151`) runs on the given em.
+  - `CAT/backend/services/catalog-bulk-update.service.ts`: a `#refuseHidden(scope, productId)` gate
+    (`throw new HttpError(404, ERROR_CODES.PRODUCT_NOT_FOUND, 'Product not found.')`) passed as
+    `beforeWrite` to the item Command (`:498-511`), the archive and the restore (`:383-389`), first in
+    the scope Command's `beforeWrite` (`:588`), and checked immediately before `applySalesChannels`
+    (`:521`); `preCheckChunk` (`:300`) unchanged; the `PRE_CHECK_CHUNK` comment (`:122-127`) and the
+    `applyToOneProduct` comment (`:368-369`) say the chunk read is the fast path and the per-write
+    check is FR-033's. `bulkUpdate` needs the scope in `applyToOneProduct`: pass it through.
+  - `.changeset/202-bulk-update-per-write-visibility.md` (new; `@endora-commerce/mod-catalog`:
+    patch): a bulk edit re-checks each product's visibility inside its write; no change for an
+    unrestricted scope or with the module off.
+  - *Acceptance*: T154 passes; `BT/integration/catalog/{bulk-operations-visibility,bulk-update-governed-channel,bulk-operation-consumer}.test.ts`
+    and `CAT/backend/services/{catalog-admin-bulk-reactivation,bulk-operation-requester}.test.ts` stay green.
+
+**Verification (C2)**:
+- `pnpm --filter @endora-commerce/mod-catalog exec vitest run src/backend/services/catalog-bulk-update.service.test.ts src/backend/services/catalog-admin-bulk-reactivation.test.ts src/backend/services/bulk-operation-requester.test.ts`
+- DB, new: `pnpm --filter backend exec vitest run test/integration/catalog/bulk-update-per-write-visibility.test.ts`
+- DB, pins: `pnpm --filter backend exec vitest run test/integration/catalog/bulk-operations-visibility.test.ts test/integration/catalog/bulk-update-governed-channel.test.ts test/integration/catalog/bulk-operation-consumer.test.ts test/integration/catalog/visibility-off-state.test.ts test/integration/product_visibility_rules/admission-bulk-undo.test.ts`
+- `pnpm --filter @endora-commerce/mod-catalog run typecheck`; `check:release-intent -- --since origin/master`
+
+#### Stream C3 — product visibility rules (FR-108)
+
+- [ ] T156 [P] [C3] **FR-108 pass fence, failing tests first** (US4-14).
+  - `PVR/backend/workers/website-rule-worker.test.ts` (changed), unit:
+    - **fails today**: `exclusive` hands `work` a fence; a `WebsiteRulePassFencedError` from an
+      `evaluate` ⇒ `'skipped'`, from an `apply` or a `reconcile` ⇒ `'deferred'` (`DelayedError`, no
+      attempt spent), each with one `warn` line naming the job, the pass's epoch and the epoch found;
+      any other error still propagates unchanged (pin).
+  - `BT/integration/product_visibility_rules/website-rule-pass-fence.test.ts` (new; harness as the
+    lock cases in `website-rule-timing.test.ts`):
+    - **holder outlives the idle timeout (fails today)**: a test `emFactory` whose fork's `begin`
+      also runs `set local idle_in_transaction_session_timeout = '300ms'` (standing for a server or
+      role default; transaction-local, so nothing leaks to the pool; **never** `ALTER DATABASE` or
+      `ALTER ROLE`, the test server is shared); a pass that idles 1 s: a second lock at 700 ms is
+      refused, the first answers `{ ran: true }` and logs no "could not end" warning; inside the
+      holder `current_setting('idle_in_transaction_session_timeout')` reads `0`;
+    - **a lost holder (fails today)**: pass A holds the lock; its holder backend is ended with
+      `pg_terminate_backend` (found in `pg_locks` by the advisory key); pass B runs, bumps the epoch
+      and writes; A then reaches a membership batch ⇒ `WebsiteRulePassFencedError`, nothing of A's
+      batch is written, the channel's membership is B's result, and for an `evaluate` A's marks are
+      still in `website_rule_stale_products`;
+    - **the bump waits (fails today)**: a transaction holding `for share` on the epoch row (an
+      in-flight batch) blocks a second pass's bump until it commits;
+    - **US4-14**: a pass longer than the session's idle-transaction timeout and a second worker's
+      pass: the second does not write until the first ended, and the membership ends as the newer
+      evaluation computes it;
+    - pins: the three existing lock cases of `website-rule-timing.test.ts` stay green.
+  - *Acceptance*: FR-108 (no concurrent writes, no lost work, older never after newer; the dropped
+    connection now covered), US4-14.
+- [ ] T157 [C3] **Implement T156** (`product_visibility_rules`).
+  - Migration: `pnpm --filter backend run migration:new` in `product_visibility_rules` —
+    `website_rule_pass_epochs` (`id smallint primary key check ("id" = 1)`, `epoch bigint not null`),
+    seeded `(1, 0)`; entity `PVR/backend/entities/website-rule-pass-epoch.entity.ts` beside
+    `website-rule-stale-product.entity.ts`; regenerate and commit the registries
+    (`composer:generate`, `manifests:generate`, `pnpm install --lockfile-only` as AGENTS.md says)
+    per `specs/conventions/module-migrations.md`.
+  - `PVR/backend/workers/website-rule-worker.ts`: `WebsiteRulePassFence` and
+    `WebsiteRulePassFencedError`; `createWebsiteRulePassLock` (`:104`): the holder's first statement
+    sets `idle_in_transaction_session_timeout` and `transaction_timeout` (where it exists) to `0` and
+    `application_name` transaction-locally (plan.md, Decision 1); after the try-lock, the epoch bump
+    on another connection; `exclusive(work: (fence) => …)`; `runWebsiteRuleJob` (`:218`) passes the
+    fence and maps `WebsiteRulePassFencedError` (plan.md, Decision 2); the file's header comment says
+    so.
+  - `PVR/backend/services/website-rule.service.ts`: `applyPreview(previewId, fence)` (`:417`),
+    `evaluateMarked(fence)` (`:585`), `reconcileAll(fence)` (`:617`, which hands it to
+    `applyPreview`), `#reconcile(…, fence)` (`:752`); `fence.assertCurrent(tx)` first in each
+    membership batch transaction (before `#governedBy`).
+  - `PVR/backend/index.ts` (`:255`): unchanged wiring of the lock; the `WebsiteRuleWork` the worker
+    gets takes the fence.
+  - Test adapters: `BT/integration/product_visibility_rules/website-rule-fixtures.ts` `websiteRules(h)`
+    wraps the service so its callers pass no fence (a test-only fence that always passes);
+    `BT/integration/product_visibility_rules/off-state.website-rule.test.ts`,
+    `BT/integration/search/index-sync-queue.test.ts`,
+    `BT/perf/product_visibility_rules/admin-list-visibility.bench.ts` and
+    `PVR/backend/workers/website-rule-worker.sc005.test.ts` updated where they call the service or
+    the lock directly.
+  - `.changeset/202-website-rule-pass-fence.md` (new; `@endora-commerce/mod-product-visibility-rules`:
+    patch): one migration; passes keep their exclusivity past idle-transaction timeouts and a lost
+    lock connection; the operator sentence of plan.md.
+  - *Acceptance*: T156 passes; every `BT/integration/product_visibility_rules/website-rule*.test.ts`,
+    `admission*.test.ts`, `off-state.website-rule.test.ts` stays green; `module-removal` and the
+    migration-registry checks green.
+
+**Verification (C3)**:
+- `pnpm --filter @endora-commerce/mod-product-visibility-rules exec vitest run src/backend/workers/website-rule-worker.test.ts src/backend/workers/website-rule-worker.sc005.test.ts`
+- DB, new: `pnpm --filter backend exec vitest run test/integration/product_visibility_rules/website-rule-pass-fence.test.ts`
+- DB, changed or pins: `pnpm --filter backend exec vitest run test/integration/product_visibility_rules/website-rule-timing.test.ts test/integration/product_visibility_rules/website-rule.test.ts test/integration/product_visibility_rules/website-rule-audit.test.ts test/integration/product_visibility_rules/admission.test.ts test/integration/product_visibility_rules/admission-bulk-undo.test.ts test/integration/product_visibility_rules/channel-deleted-cleanup.test.ts test/integration/product_visibility_rules/pending-admission-values.test.ts test/integration/product_visibility_rules/off-state.website-rule.test.ts test/integration/search/index-sync-queue.test.ts`
+- `test/unit/kernel/module-removal.test.ts`; `pnpm --filter backend run check:naming`; migrations registry regenerated with no diff left
+- `pnpm --filter @endora-commerce/mod-product-visibility-rules run typecheck`; `check:release-intent -- --since origin/master`
+
+### Review checkpoint 3g — masked link, narrowed previews and issues, per-write check, pass fence
+
+Independent code, security and QA review in parallel, on a model other than the author's (per
+stream if the streams were built in parallel).
+- **Security**: no admin answer carries a plaintext token or a working link to a restricted user
+  (list, detail, `PATCH`, revoke; `revealTokenFor` not reached); every restriction read is uncaught
+  and read first; a hidden product, a hidden variant and an unknown id answer byte-identically on
+  the template preview; the selection preview's count and sample and the issues list and CSV hold
+  nothing hidden or gone; runs are never narrowed; the bulk check sits inside each write's
+  transaction before any change; the fence closes the interleaving of plan.md (FR-108); TM-1, TM-22.
+- **QA**: the "fails today" cases were seen failing; pins green before and after; the DB files of
+  T150 – T152, T154 and T156 were run (say where: local `dev:infra:test` or `backend-suite.yml`).
+- `endora-commerce-product-owner` accepts FR-105 – FR-108, FR-033, US5-29 – US5-38 and US4-14.
+
+### Part D — docs and the spec record (after checkpoint 3g)
+
+- [ ] T158 **Module pages for FR-105 – FR-108** (FR-088, FR-101; the tech writer, in the same pass as
+  T145).
+  - `packages/modules/product_feeds/docs/product_feeds.md`, in T145's restricted-visibility section:
+    a restricted user sees the masked link (no copy button; the screen's copy for early links, which
+    tells them to replace it, is inaccurate for them and *Replace* is refused: accepted for this
+    round); the two previews show only products they may see (a hidden product previews as "not
+    found"); a run's issues and CSV hold only their visible products' rows and feed-level rows,
+    while the run's counts and the feed's published item count stay whole-selection numbers
+    (accepted: they tell how many products the user cannot see, not which).
+  - `packages/modules/product_visibility_rules/docs/product-visibility-rules.md`: the surface table's
+    product feed rows gain *Narrowed* for the previews and run issues and *Masked* for the link
+    (beside T145's split); the bulk edit row says the visibility is checked at each product's write;
+    an **Operations** paragraph with plan.md's FR-108 operator note (the holder in `pg_stat_activity`,
+    the two server settings it switches off for itself, the pooler / monitoring exemption, the
+    `warn` line of a fenced pass).
+  - pl: `docs/i18n/pl/docusaurus-plugin-content-docs/current/modules/{product_feeds,product-visibility-rules}.md`;
+    re-pin both English sources.
+  - *Acceptance*: FR-088 (D28 – D30 rows, the accepted oracle and residual), FR-108 ("the
+    documentation for operators MUST name any database setting the guarantee depends on"),
+    `check:docs-translations` green.
+- [ ] T159 **The 0.115.0 upgrade note, FR-105 – FR-108** (FR-101; same pass as T146), English and
+  Polish (`docs/docs/upgrading-an-instance/0.115.0.md` and its pl copy):
+  - *For operators*: restricted users see feed links masked and previews / run issues narrowed; the
+    website-rule pass holder and the pooler note (FR-108); one migration in
+    `product_visibility_rules`.
+  - *For API clients and integrators*: `token.url` / `urlIsLive` may be the masked form for a
+    restricted user; previews and issues narrowed; no shape change.
+  - *For module and overlay authors* → **Breaking** (the bullet T146 writes):
+    `ProductFeedActorRestriction` also requires `narrowerFor`.
+  - Re-pin; *Acceptance*: as T146.
+- [ ] T160 [P] **Spec record for D28 – D30, FR-033 and FR-108** (product owner, at analyze; the
+  architect's edits stop at plan.md, tasks.md and the maps).
+  - `contracts/admin-api.md:185`: replace the *not yet planned* note with the shipped behaviour and
+    T150 – T153.
+  - `data-model.md`: the `website_rule_pass_epochs` table (plan.md, Decision 2).
+  - `spec.md`: the header's "Plan, tasks, the threat model's task map and analyze have not taken
+    these up yet" and FR-108's closing sentence ("A pass whose holder loses its database connection
+    mid-pass is not covered … open for the architect"): the fence covers it (plan.md § *Review round
+    1, addendum 2*).
+  - `threat-model.md` TM-22 text: the D28 – D30 *Required* items point at T150 – T153.
+  - *Acceptance*: `speckit.analyze` finds no D28 – D30, FR-033 or FR-108 gap between spec, plan,
+    tasks, contracts, data model and threat model.
+
+**Verification (Part D)**:
+- `pnpm --filter backend run check:docs-translations` (after `docs:translations:pin` of
+  `packages/modules/product_feeds/docs/product_feeds.md`,
+  `packages/modules/product_visibility_rules/docs/product-visibility-rules.md`,
+  `docs/docs/upgrading-an-instance/0.115.0.md`)
+- `pnpm changeset:status`; `endora-commerce-product-owner` accepts FR-088 and FR-101 for D28 – D30
+  and FR-108's operator note against the diff.
