@@ -49,7 +49,7 @@ describe('CatalogBulkUpdateService — fields.scopedStatus', () => {
     const em = { findOne: async (_entity: unknown, where: { id: string }) => ({ id: where.id, attributeSetId: 'set' }) };
     const svc = new CatalogBulkUpdateService(
       () => em as unknown as EntityManager,
-      { hasCommandBus: () => true, isProductHidden: async () => false, completenessMode: async () => 'warn' } as unknown as CatalogAdminService,
+      { hasCommandBus: () => true, hiddenProductIds: async () => new Set<string>(), completenessMode: async () => 'warn' } as unknown as CatalogAdminService,
       undefined,
       undefined,
       {
@@ -124,7 +124,7 @@ describe('CatalogBulkUpdateService — fields.scopedStatus', () => {
     const em = { findOne: async (_entity: unknown, where: { id: string }) => ({ id: where.id, attributeSetId: 'set' }) };
     const svc = new CatalogBulkUpdateService(
       () => em as unknown as EntityManager,
-      { hasCommandBus: () => true, isProductHidden: async () => false, completenessMode: async () => undefined } as unknown as CatalogAdminService,
+      { hasCommandBus: () => true, hiddenProductIds: async () => new Set<string>(), completenessMode: async () => undefined } as unknown as CatalogAdminService,
     );
     const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, {
       productIds: [P1],
@@ -147,7 +147,7 @@ describe('CatalogBulkUpdateService — the completeness gate (FR-061, US6 #4)', 
     const svc = new CatalogBulkUpdateService(
       () => em as unknown as EntityManager,
       {
-        hasCommandBus: () => true, isProductHidden: async () => false,
+        hasCommandBus: () => true, hiddenProductIds: async () => new Set<string>(),
         completenessMode: async () => {
           reads += 1;
           return 'refuse';
@@ -173,7 +173,7 @@ describe('CatalogBulkUpdateService — the completeness gate (FR-061, US6 #4)', 
   it('refuse: a failing product is skipped as completeness_gate, the passing one changes', async () => {
     const svc = new CatalogBulkUpdateService(
       () => em as unknown as EntityManager,
-      { hasCommandBus: () => true, isProductHidden: async () => false, completenessMode: async () => 'refuse' } as unknown as CatalogAdminService,
+      { hasCommandBus: () => true, hiddenProductIds: async () => new Set<string>(), completenessMode: async () => 'refuse' } as unknown as CatalogAdminService,
       undefined,
       undefined,
       {
@@ -201,7 +201,7 @@ describe('CatalogBulkUpdateService — the completeness gate (FR-061, US6 #4)', 
   it('warn: the product succeeds and its result carries details.code SCOPE_INCOMPLETE', async () => {
     const svc = new CatalogBulkUpdateService(
       () => em as unknown as EntityManager,
-      { hasCommandBus: () => true, isProductHidden: async () => false, completenessMode: async () => 'warn' } as unknown as CatalogAdminService,
+      { hasCommandBus: () => true, hiddenProductIds: async () => new Set<string>(), completenessMode: async () => 'warn' } as unknown as CatalogAdminService,
       undefined,
       undefined,
       {
@@ -226,7 +226,7 @@ describe('CatalogBulkUpdateService — the completeness gate (FR-061, US6 #4)', 
     const svc = new CatalogBulkUpdateService(
       () => em as unknown as EntityManager,
       {
-        hasCommandBus: () => true, isProductHidden: async () => false,
+        hasCommandBus: () => true, hiddenProductIds: async () => new Set<string>(),
         completenessMode: async () => {
           reads += 1;
           return 'refuse';
@@ -250,7 +250,7 @@ describe('CatalogBulkUpdateService — the completeness gate (FR-061, US6 #4)', 
     const svc = new CatalogBulkUpdateService(
       () => em as unknown as EntityManager,
       {
-        hasCommandBus: () => true, isProductHidden: async () => false,
+        hasCommandBus: () => true, hiddenProductIds: async () => new Set<string>(),
         completenessMode: async () => {
           reads += 1;
           return 'refuse';
@@ -272,7 +272,7 @@ describe('CatalogBulkUpdateService — every product write is the audited produc
     const svc = new CatalogBulkUpdateService(
       () => em as unknown as EntityManager,
       {
-        hasCommandBus: () => true, isProductHidden: async () => false,
+        hasCommandBus: () => true, hiddenProductIds: async () => new Set<string>(),
         completenessMode: async () => 'warn',
         updateProductForBulkEdit: async (id: string, req: unknown, gate: unknown) => {
           audited.push({ id, req, gate });
@@ -331,19 +331,19 @@ describe('CatalogBulkUpdateService — fails closed without a Command Bus (issue
   });
 });
 
-describe('CatalogBulkUpdateService — a product hidden from the scope is re-checked at its write (spec 202, TM-3 (2))', () => {
-  it('skips a hidden product as not found and writes only the visible one', async () => {
+describe('CatalogBulkUpdateService — a product hidden from the scope is re-checked ahead of its write (spec 202, TM-3 (2))', () => {
+  const restricted = { kind: 'restricted', roleId: 'r', category: { id: 'c', name: 'C' }, conditions: [] } as const;
+  function rig(hiddenIds: readonly string[]) {
     const em = { findOne: async (_entity: unknown, where: { id: string }) => ({ id: where.id, attributeSetId: 'set' }) };
     const written: string[] = [];
-    const asked: Array<{ scope: unknown; id: string }> = [];
-    const restricted = { kind: 'restricted', roleId: 'r', category: { id: 'c', name: 'C' }, conditions: [] } as const;
+    const asked: Array<{ scope: unknown; ids: readonly string[] }> = [];
     const svc = new CatalogBulkUpdateService(
       () => em as unknown as EntityManager,
       {
         hasCommandBus: () => true,
-        isProductHidden: async (scope: unknown, id: string) => {
-          asked.push({ scope, id });
-          return id === P2;
+        hiddenProductIds: async (scope: unknown, ids: readonly string[]) => {
+          asked.push({ scope, ids: [...ids] });
+          return new Set(ids.filter((id) => hiddenIds.includes(id)));
         },
         completenessMode: async () => undefined,
         updateProductForBulkEdit: async (id: string) => {
@@ -352,10 +352,24 @@ describe('CatalogBulkUpdateService — a product hidden from the scope is re-che
         },
       } as unknown as CatalogAdminService,
     );
+    return { svc, written, asked };
+  }
+
+  it('skips a hidden product as not found and writes only the visible one', async () => {
+    const { svc, written, asked } = rig([P2]);
     const result = await svc.bulkUpdate(restricted, { productIds: [P1, P2], fields: { visibility: 'public' } });
     expect(written).toEqual([P1]);
     expect(result.results.find((r) => r.productId === P2)).toMatchObject({ status: 'skipped', reason: 'product_not_found' });
-    expect(asked.map((a) => a.scope)).toEqual([restricted, restricted]);
+    expect(asked).toEqual([{ scope: restricted, ids: [P1, P2] }]);
+  });
+
+  it('asks once per chunk of 25, each chunk just ahead of its own writes', async () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `${String(i).padStart(8, '0')}-2222-4333-8444-555555555555`);
+    const { svc, written, asked } = rig([ids[27]!]);
+    const result = await svc.bulkUpdate(restricted, { productIds: ids, fields: { visibility: 'public' } });
+    expect(asked.map((a) => a.ids)).toEqual([ids.slice(0, 25), ids.slice(25)]);
+    expect(written).toEqual(ids.filter((id) => id !== ids[27]));
+    expect(result.summary).toEqual({ succeeded: 29, skipped: 1, failed: 0, total: 30 });
   });
 });
 
@@ -389,14 +403,21 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
             : null
           : { id: where.id, attributeSetId: 'set', status: stored[where.id!], archivedAt: options.archived?.[where.id!] ? new Date() : null };
     const commandEm = { name: 'command', findOne: finder(options.txCells ?? options.cells) } as unknown as EntityManager;
-    const em = { findOne: finder(options.cells) };
+    // The chunk pre-check's reads: the product rows and their cells at the channel, one query each.
+    const em = {
+      findOne: finder(options.cells),
+      find: async (entity: { name?: string }, where: { id?: { $in: string[] }; productId?: { $in: string[] } }) =>
+        entity.name === 'ProductChannelScope'
+          ? where.productId!.$in.filter((id) => options.cells?.[id] != null).map((id) => ({ productId: id, status: options.cells![id] }))
+          : where.id!.$in.map((id) => ({ id, attributeSetId: 'set', status: stored[id] })),
+    };
     const written: string[] = [];
     const restored: string[] = [];
     const scoped: string[] = [];
     const governedAsked: Array<{ channelId: string; em: unknown }> = [];
     const admin = {
       hasCommandBus: () => true,
-      isProductHidden: async () => false,
+      hiddenProductIds: async () => new Set<string>(),
       completenessMode: async () => undefined,
       // What `#applyProductUpdate` does with the gate: asked on the Command's em, inside the write,
       // when the write switches the product on (catalog-admin-bulk-reactivation.test.ts).
@@ -418,8 +439,12 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
         return { product: {}, changed: archived };
       },
     } as unknown as CatalogAdminService;
+    const membersAsked: string[][] = [];
     const membership = {
       listChannelsForEntity: async (_type: string, id: string) => [{ id: id === P1 ? G : F }],
+      filterEntityIdsInChannel: async (channelId: string, _type: string, ids: readonly string[]) => (
+        membersAsked.push([...ids]), ids.filter((id) => (id === P1 ? G : F) === channelId)
+      ),
       isGoverned: async (_type: string, channelId: string, opts?: { em?: unknown }) => {
         governedAsked.push({ channelId, em: opts?.em });
         if (options.governorFails) throw new Error('governor unavailable');
@@ -441,7 +466,7 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
         },
       },
     );
-    return { svc, written, restored, scoped, governedAsked, commandEm };
+    return { svc, written, restored, scoped, governedAsked, membersAsked, commandEm };
   }
 
   const refused = (productId: string) => ({
@@ -543,6 +568,18 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
     expect(written).toEqual([P2]);
     expect(scoped).toEqual([P2]);
     expect(result.summary).toEqual({ succeeded: 1, skipped: 0, failed: 1, total: 2 });
+  });
+
+  it('the channel-status pre-check reads membership and governance once for the chunk, not per product', async () => {
+    const { svc, governedAsked, membersAsked } = rig({ cells: { [P1]: 'inactive', [P2]: 'inactive' } });
+    const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, {
+      productIds: [P1, P2],
+      fields: { scopedStatus: { channelId: G, languageCode: null, value: 'active' } },
+    });
+    expect(result.results[0]).toEqual(refused(P1));
+    expect(membersAsked).toEqual([[P1, P2]]);
+    // Once for the chunk (no em), then once inside P2's scope write, on its transaction.
+    expect(governedAsked.filter((a) => a.em === undefined)).toEqual([{ channelId: G, em: undefined }]);
   });
 
   it('the scope write asks again on its own transaction: a cell switched off since the pre-check is refused there', async () => {

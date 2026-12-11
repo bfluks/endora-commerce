@@ -119,6 +119,23 @@ const MAX_BATCH_SIZE = 200;
 const RECOMMENDED_SPLIT_INTO = 100;
 /** How often the async worker path is told how far the run has progressed. */
 const PROGRESS_REPORT_EVERY = 25;
+/**
+ * Spec 202 — how many products share one visibility read and one governed-channel read, ahead of
+ * their writes. Small, because FR-033 asks for the requester's visibility at the moment of the
+ * write: a product hidden while its chunk is written is caught by the next chunk, not the next run.
+ */
+const PRE_CHECK_CHUNK = 25;
+
+/**
+ * Spec 202 — what a chunk's products were found to be before any of them is written: which are
+ * hidden from the caller, and, for a bulk channel status, which would be switched on at a governed
+ * channel they are on (or could not be judged: that product fails, closed).
+ */
+interface ChunkPreChecks {
+  readonly hidden: ReadonlySet<string>;
+  /** Keyed by the lower-case product id. */
+  readonly governedScoped: ReadonlyMap<string, { readonly governed: { channelId: string; rule: string } } | { readonly error: unknown }>;
+}
 
 export interface BulkUpdateProgress {
   processed: number;
@@ -222,18 +239,22 @@ export class CatalogBulkUpdateService {
     let succeeded = 0;
     let skipped = 0;
     let failed = 0;
-    for (const productId of req.productIds) {
-      const outcome = await this.applyToOneProduct(scope, productId, req, completeness);
-      results.push(outcome);
-      processed += 1;
-      if (outcome.status === 'succeeded') succeeded += 1;
-      else if (outcome.status === 'skipped') skipped += 1;
-      else failed += 1;
-      if (
-        opts?.onProgress &&
-        (processed % PROGRESS_REPORT_EVERY === 0 || processed === total)
-      ) {
-        await opts.onProgress({ processed, total, succeeded, skipped, failed });
+    for (let from = 0; from < total; from += PRE_CHECK_CHUNK) {
+      const chunk = req.productIds.slice(from, from + PRE_CHECK_CHUNK);
+      const checks = await this.preCheckChunk(scope, chunk, req.fields);
+      for (const productId of chunk) {
+        const outcome = await this.applyToOneProduct(productId, req, completeness, checks);
+        results.push(outcome);
+        processed += 1;
+        if (outcome.status === 'succeeded') succeeded += 1;
+        else if (outcome.status === 'skipped') skipped += 1;
+        else failed += 1;
+        if (
+          opts?.onProgress &&
+          (processed % PROGRESS_REPORT_EVERY === 0 || processed === total)
+        ) {
+          await opts.onProgress({ processed, total, succeeded, skipped, failed });
+        }
       }
     }
 
@@ -271,11 +292,70 @@ export class CatalogBulkUpdateService {
     }
   }
 
-  private async applyToOneProduct(
+  /**
+   * Spec 202 — the visibility and governed-channel reads of one chunk, one statement each rather
+   * than one per product. The in-transaction re-checks (the Restore's, the scope Command's) stay per
+   * product, on their own transaction.
+   */
+  private async preCheckChunk(
     scope: AdminProductReadScope,
+    chunk: readonly string[],
+    fields: BulkUpdateProductsRequest['fields'],
+  ): Promise<ChunkPreChecks> {
+    // Spec 202 (FR-033, TM-3 (2)) — for the caller (or, in the worker, the requester) as of now. A
+    // failure to read the scope is not caught: the run fails rather than writing past it.
+    const hidden = await this.catalogAdmin.hiddenProductIds(scope, chunk);
+    const governedScoped = fields.scopedStatus
+      ? await this.governedScopedReactivations(chunk.filter(isUuidShape), fields.scopedStatus)
+      : new Map();
+    return { hidden, governedScoped };
+  }
+
+  /**
+   * {@link governedScopedReactivation} for a chunk: the product rows, their cells at the channel and
+   * their membership read once each, and whether the channel is governed asked once. A read that
+   * fails fails each product it was asked for (closed — nothing of it is written), never the run.
+   */
+  private async governedScopedReactivations(
+    productIds: readonly string[],
+    field: BulkScopedStatus,
+  ): Promise<ChunkPreChecks['governedScoped']> {
+    const answers = new Map<string, { governed: { channelId: string; rule: string } } | { error: unknown }>();
+    if (!this.salesChannelMembership || productIds.length === 0) return answers;
+    if (field.languageCode !== null || field.value === 'inactive') return answers;
+    let candidates: string[] = [];
+    try {
+      const em = this.emFactory();
+      const products = await em.find(Product, { id: { $in: [...new Set(productIds.map((id) => id.toLowerCase()))] } });
+      const cells = new Map(
+        (await em.find(ProductChannelScope, { productId: { $in: products.map((p) => p.id) }, salesChannelId: field.channelId })).map(
+          (cell) => [cell.productId.toLowerCase(), cell],
+        ),
+      );
+      candidates = products
+        .filter((product) => {
+          const after = field.value === 'inherit' ? product.status : field.value;
+          if (after !== 'active') return false;
+          return (cells.get(product.id.toLowerCase())?.status ?? product.status) !== 'active';
+        })
+        .map((product) => product.id.toLowerCase());
+      if (candidates.length === 0) return answers;
+      const members = await this.salesChannelMembership.filterEntityIdsInChannel(field.channelId, 'product', candidates);
+      candidates = members.map((id) => id.toLowerCase());
+      if (candidates.length === 0) return answers;
+      const governed = await this.salesChannelMembership.isGoverned('product', field.channelId);
+      if (governed) for (const id of candidates) answers.set(id, { governed: { channelId: field.channelId, rule: governed.ruleLabel } });
+    } catch (error) {
+      for (const id of candidates.length > 0 ? candidates : productIds.map((p) => p.toLowerCase())) answers.set(id, { error });
+    }
+    return answers;
+  }
+
+  private async applyToOneProduct(
     productId: string,
     req: BulkUpdateProductsRequest,
     completeness: ScopeCompletenessGateMode | undefined,
+    checks: ChunkPreChecks,
   ): Promise<BulkUpdateOutcome> {
     const em = this.emFactory();
     if (!isUuidShape(productId)) {
@@ -285,9 +365,9 @@ export class CatalogBulkUpdateService {
     if (!product) {
       return { productId, status: 'skipped', reason: 'product_not_found' };
     }
-    // Spec 202 (FR-033, TM-3 (2)) — re-checked per product at its write, for the caller (or, in
-    // the worker, the requester) as of now: a product hidden from them is a product not found.
-    if (await this.catalogAdmin.isProductHidden(scope, productId)) {
+    // Spec 202 (FR-033, TM-3 (2)) — re-checked per chunk just ahead of its writes, for the caller
+    // (or, in the worker, the requester) as of then: a product hidden from them is a product not found.
+    if (checks.hidden.has(productId)) {
       return { productId, status: 'skipped', reason: 'product_not_found' };
     }
 
@@ -317,14 +397,12 @@ export class CatalogBulkUpdateService {
     // scope Command asks again on its own transaction, after its row lock (`applyScopedStatus`).
     const fields = req.fields;
     if (fields.scopedStatus) {
-      // Per product, like every other step: a governor that cannot answer fails this product
-      // (closed — nothing of it is written), never the whole inline request or queued run.
-      try {
-        const governed = await this.governedScopedReactivation(em, product, fields.scopedStatus);
-        if (governed) return this.governedReactivationOutcome(productId, governed);
-      } catch (err) {
-        return this.classifyPerProductError(productId, err);
-      }
+      // Read for the chunk (`preCheckChunk`), answered per product: a governor that cannot answer
+      // fails this product (closed — nothing of it is written), never the whole inline request or
+      // queued run.
+      const answer = checks.governedScoped.get(productId.toLowerCase());
+      if (answer && 'error' in answer) return this.classifyPerProductError(productId, answer.error);
+      if (answer) return this.governedReactivationOutcome(productId, answer.governed);
     }
 
     // Partition attributeValues into those allowed for the product's set
