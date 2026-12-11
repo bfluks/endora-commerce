@@ -746,7 +746,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
   - `storefront/components/line-groups/GroupedLineRows.tsx` (optional `separators`, `interleaveSeparators`);
   - `storefront/app/(account)/quote-requests/[id]/page.tsx` (L258–280);
   - `storefront/lib/i18n/messages/account.ts` (`lineDescriptionLabel`, en and pl).
-- [x] T057 [US1] [US5] Test-first `ST/account/quote-draft-view-lines.test.tsx`:
+- [ ] T057 [US1] [US5] Test-first `ST/account/quote-draft-view-lines.test.tsx`:
   - separators and the description are shown read-only;
   - separators of a line-less group are hidden;
   - the separator row and the description label use no raw colour class (A-16);
