@@ -376,7 +376,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
 
 ### Phase 12 — Catalogue attribute picker contribution (US2, US6; FR-006, FR-026)
 
-- [ ] T026 [US2] [US6] Failing test `AT/modules/catalog/AttributeReferenceInput.test.tsx` (new), mounted
+- [x] T026 [US2] [US6] Failing test `AT/modules/catalog/AttributeReferenceInput.test.tsx` (new), mounted
   with zone props and a fetch fake of `/api/v1/admin/catalog/attributes`:
   - labels are in the admin's language, and the search matches label and key;
   - multiple: attributes of every type are offered, including a `multiselect` and a text (`string`)
@@ -391,7 +391,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
   - with more than 4 entries a soft hint shows: "The quote table will scroll horizontally" (Q-16, U1);
   - for the kind setting with nothing chosen, a hint says the per-kind summary stays hidden (U5);
   - a label containing markup is rendered as text (S7).
-- [ ] T027 [US2] [US6] Implement `CAT/src/admin/zones/AttributeReferenceInput.tsx` and register it in
+- [x] T027 [US2] [US6] Implement `CAT/src/admin/zones/AttributeReferenceInput.tsx` and register it in
   `CAT/src/admin/index.ts` (`contracts/catalog.md` §4: `match: { referenceSource: 'catalog.attribute' }`,
   `requiredPermission: 'catalog:read'`). Reuse kit primitives: `AK/reorder/{useReorderList,ReorderControls,ReorderAnnouncer}`
   for ordering, and the existing search-input-plus-list pattern of the kit pickers (e.g.
