@@ -202,14 +202,14 @@ export class ProductSelectionService {
    *
    * The run's only entry, and never narrowed: a feed's runs and file are the
    * same whoever looks at the feed (spec 202 FR-087). The previews read through
-   * {@link iterate} with the acting administrator's narrower instead.
+   * `#iterate` with the acting administrator's narrower instead.
    */
   async *iterateProductIds(scope: SelectionScope): AsyncGenerator<string[]> {
-    yield* this.iterate(scope, null);
+    yield* this.#iterate(scope, null);
   }
 
   /** {@link iterateProductIds}' walk; `narrower` is required, `null` narrows nothing (FR-106). */
-  private async *iterate(
+  async *#iterate(
     scope: SelectionScope,
     narrower: ProductFeedVisibilityNarrower | null,
   ): AsyncGenerator<string[]> {
@@ -271,7 +271,7 @@ export class ProductSelectionService {
       });
     }
     let total = 0;
-    for await (const page of this.iterate(scope, narrower)) total += page.length;
+    for await (const page of this.#iterate(scope, narrower)) total += page.length;
     return total;
   }
 
@@ -297,7 +297,7 @@ export class ProductSelectionService {
   ): Promise<Array<{ id: string; sku: string; name: string }>> {
     if (limit <= 0) return [];
     const ids: string[] = [];
-    for await (const page of this.iterate(scope, narrower)) {
+    for await (const page of this.#iterate(scope, narrower)) {
       ids.push(...page);
       if (ids.length >= limit) break;
     }

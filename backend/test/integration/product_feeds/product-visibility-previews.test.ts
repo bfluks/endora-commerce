@@ -50,6 +50,8 @@ describe('product feed previews — narrowed for a restricted administrator (spe
   let domestic: TestRole;
   let failClosed: TestRole;
   let unrestricted: TestRole;
+  let selfLifting: TestRole;
+  let mappedUnrestricted: TestRole;
   let ch2: string;
   let ch3: string;
   let googleTemplateId: string;
@@ -136,6 +138,10 @@ describe('product feed previews — narrowed for a restricted administrator (spe
     failClosed = await roleWith(h, [...PREVIEW_PERMISSIONS, 'rfqs:handle'], 'pvr_prev_fc');
     // Unmapped and without `rfqs:handle`: unrestricted.
     unrestricted = await roleWith(h, PREVIEW_PERMISSIONS, 'pvr_prev_plain');
+    selfLifting = await roleWith(h, [...PREVIEW_PERMISSIONS, 'rfqs:handle', 'admin_users:manage'], 'pvr_prev_lift');
+    mappedUnrestricted = await roleWith(h, [...PREVIEW_PERMISSIONS, 'rfqs:handle'], 'pvr_prev_unr');
+    const unrestrictedMapping = await call(h, 'PUT', `/role-mappings/${mappedUnrestricted.roleId}`, { payload: { target: { kind: 'unrestricted' } } });
+    expect(unrestrictedMapping.status, JSON.stringify(unrestrictedMapping.body)).toBe(200);
   }, 5 * 60_000);
 
   afterAll(async () => {
@@ -229,9 +235,11 @@ describe('product feed previews — narrowed for a restricted administrator (spe
       expect(renderedSku(await template(cookies, fx.configurable.id, fx.configurable.hiddenVariant)), who).toBe(skus.p5b);
     };
 
-    it('the platform administrator and an unrestricted role', async () => {
+    it('the platform administrator and the unrestricted kinds of role', async () => {
       await todayFor(ADMIN, 'the platform administrator');
       await todayFor(unrestricted.cookies, 'an unmapped role that is not fail-closed');
+      await todayFor(selfLifting.cookies, 'a role holding a self-lifting permission');
+      await todayFor(mappedUnrestricted.cookies, 'a role mapped to unrestricted');
     });
 
     it.each(['deactivated', 'platform-unavailable'] as const)('%s: the restricted roles get today’s answers', async (axis) => {

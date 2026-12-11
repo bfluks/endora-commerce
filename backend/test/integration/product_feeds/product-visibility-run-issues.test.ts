@@ -11,7 +11,7 @@ import {
   setupCatalogVisibilityFixture,
   type CatalogVisibilityFixture,
 } from '../../helpers/catalog-visibility-fixture.js';
-import { ADMIN, call, roleWith, settleFlags, type TestRole } from '../product_visibility_rules/fixtures.js';
+import { ADMIN, call, flagsOf, roleWith, scopePort, settleFlags, type TestRole } from '../product_visibility_rules/fixtures.js';
 
 /**
  * `specs/202-product-visibility-rules/` T152 (FR-107, D30, FR-023, TM-22, R9-W2; US5-36 – US5-38) — a
@@ -55,6 +55,8 @@ describe('run issues — narrowed for a restricted administrator (spec 202 T152)
   let domestic: TestRole;
   let failClosed: TestRole;
   let unrestricted: TestRole;
+  let selfLifting: TestRole;
+  let mappedUnrestricted: TestRole;
   let feedId: string;
   let feedSlug: string;
   let runId: string;
@@ -108,6 +110,17 @@ describe('run issues — narrowed for a restricted administrator (spec 202 T152)
     fx = await setupCatalogVisibilityFixture(h);
     const em = h.em();
 
+    domestic = await roleWith(h, FEED_PERMISSIONS, 'pvr_iss_dom');
+    const mapped = await call(h, 'PUT', `/role-mappings/${domestic.roleId}`, { payload: { target: { kind: 'category', categoryId: fx.categoryId } } });
+    expect(mapped.status, JSON.stringify(mapped.body)).toBe(200);
+    // Unmapped and holding `rfqs:handle`: fail-closed (FR-023).
+    failClosed = await roleWith(h, [...FEED_PERMISSIONS, 'rfqs:handle'], 'pvr_iss_fc');
+    unrestricted = await roleWith(h, FEED_PERMISSIONS, 'pvr_iss_plain');
+    selfLifting = await roleWith(h, [...FEED_PERMISSIONS, 'rfqs:handle', 'admin_users:manage'], 'pvr_iss_lift');
+    mappedUnrestricted = await roleWith(h, [...FEED_PERMISSIONS, 'rfqs:handle'], 'pvr_iss_unr');
+    const unrestrictedMapping = await call(h, 'PUT', `/role-mappings/${mappedUnrestricted.roleId}`, { payload: { target: { kind: 'unrestricted' } } });
+    expect(unrestrictedMapping.status, JSON.stringify(unrestrictedMapping.body)).toBe(200);
+
     // A priced product, soft-deleted after its flag was built: existence is read from `catalog`,
     // never inferred from a flag that may outlive the product.
     const stamp = randomUUID().slice(0, 8);
@@ -124,7 +137,11 @@ describe('run issues — narrowed for a restricted administrator (spec 202 T152)
     await em.persist(gone).flush();
     deletedProductId = gone.id;
     await fx.f.setBase({ id: gone.id }, { product: [{ minQuantity: 1, maxQuantity: null, amount: '10' }], variants: {} });
+    await flagsOf(h).requestRebuild(['PLN']);
     await settleFlags(h);
+    // Visible to the mapped role while it is live: the row below is left out for being gone, not hidden.
+    const domesticScope = await scopePort(h).resolveScope(domestic.adminUserId);
+    expect((await scopePort(h).filterVisible(domesticScope, { productIds: [gone.id] })).productIds.has(gone.id)).toBe(true);
     await sql(`update "products" set "deleted_at" = now() where "id" = ?`, [gone.id]);
 
     const templateId = (await em.findOneOrFail(FeedTemplate, { systemCode: 'google_merchant_v1' })).id;
@@ -175,13 +192,6 @@ describe('run issues — narrowed for a restricted administrator (spec 202 T152)
     };
     await em.flush();
     for (const [key, row] of Object.entries(rows)) issue[key as keyof typeof issue] = row.id;
-
-    domestic = await roleWith(h, FEED_PERMISSIONS, 'pvr_iss_dom');
-    const mapped = await call(h, 'PUT', `/role-mappings/${domestic.roleId}`, { payload: { target: { kind: 'category', categoryId: fx.categoryId } } });
-    expect(mapped.status, JSON.stringify(mapped.body)).toBe(200);
-    // Unmapped and holding `rfqs:handle`: fail-closed (FR-023).
-    failClosed = await roleWith(h, [...FEED_PERMISSIONS, 'rfqs:handle'], 'pvr_iss_fc');
-    unrestricted = await roleWith(h, FEED_PERMISSIONS, 'pvr_iss_plain');
   }, 5 * 60_000);
 
   afterAll(async () => {
@@ -317,9 +327,14 @@ describe('run issues — narrowed for a restricted administrator (spec 202 T152)
       for (const [who, role] of restricted()) expect(await read(role.cookies), who).toEqual(admin);
     });
 
-    it('an unrestricted role gets every row', async () => {
-      expect(ids(await issues(unrestricted.cookies))).toEqual(expected('all'));
-      expect((await exportOf(unrestricted.cookies)).rows).toHaveLength(expected('all').length);
+    it.each([
+      ['an unmapped role that is not fail-closed', () => unrestricted],
+      ['a role holding a self-lifting permission', () => selfLifting],
+      ['a role mapped to unrestricted', () => mappedUnrestricted],
+    ])('%s gets every row', async (who, role) => {
+      expect(ids(await issues(role().cookies)), who).toEqual(expected('all'));
+      expect((await exportOf(role().cookies)).rows, who).toHaveLength(expected('all').length);
+      expect(ids(await issues(role().cookies, 'limit=1')), who).toEqual([issue.hiddenVariant]);
     });
 
     it.each(['deactivated', 'platform-unavailable'] as const)('%s: the restricted roles get every row', async (axis) => {
