@@ -1,0 +1,17 @@
+test/integration/product_feeds/product-visibility-feed-link.test.ts
+test/integration/product_feeds/product-visibility-previews.test.ts
+test/integration/product_feeds/product-visibility-run-issues.test.ts
+test/contract/product_feeds/restricted-refusals.contract.test.ts
+test/contract/product_feeds/feeds-crud.test.ts
+test/contract/product_feeds/runs.test.ts
+test/integration/product_feeds/product-visibility-refusals.test.ts
+test/integration/product_feeds/generation.test.ts
+test/integration/product_feeds/module-owned-surface-off-state.test.ts
+test/contract/kernel/openapi-baseline.test.ts
+test/integration/catalog/bulk-update-per-write-visibility.test.ts
+test/integration/catalog/bulk-operations-visibility.test.ts
+test/integration/catalog/bulk-update-governed-channel.test.ts
+test/integration/catalog/bulk-operation-consumer.test.ts
+test/integration/catalog/visibility-off-state.test.ts
+test/integration/product_visibility_rules/admission-bulk-undo.test.ts
+test/integration/catalog/category-create-delete-events.test.ts
