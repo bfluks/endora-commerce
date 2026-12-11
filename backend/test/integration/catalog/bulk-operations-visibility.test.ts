@@ -120,6 +120,24 @@ describe('catalog bulk operations — narrowed by the visibility category (spec 
     expect(none.body.data.map((op: { id: string }) => op.id)).not.toContain(opClean);
   });
 
+  it('a stored selection id that is not UUID-shaped names no product: the list and the detail still answer', async () => {
+    // The restricted list joins the selection to `products` uuid to uuid (one primary-key lookup per
+    // id); an element the cast would refuse must join nothing rather than fail the whole statement.
+    const op = await queue([fx.visible.id, ...randoms(50)]);
+    await h
+      .em()
+      .getConnection()
+      .execute(
+        `update "catalog_bulk_operations" set "payload" = jsonb_set("payload", '{productIds}', ("payload"->'productIds') || '["not-a-uuid"]'::jsonb) where "id" = ?`,
+        [op],
+      );
+    const list = await inject('GET', `${OPS}?limit=100`, fx.restricted.cookies);
+    expect(list.status, list.raw).toBe(200);
+    expect(list.body.data.map((o: { id: string }) => o.id)).toContain(op);
+    const detail = await inject('GET', `${OPS}/${op}`, fx.restricted.cookies);
+    expect(detail.status, detail.raw).toBe(200);
+  });
+
   it.each(['hidden', 'soft-deleted hidden', 'upper-case hidden'] as const)('the detail of an operation touching a %s product answers as an unknown operation', async (which) => {
     const op = which === 'hidden' ? opWithHidden : which === 'upper-case hidden' ? opWithUpperHidden : opWithDeletedHidden;
     const unknown = randomUUID();

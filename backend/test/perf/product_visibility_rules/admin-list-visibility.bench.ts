@@ -50,7 +50,8 @@ import {
  *  * the predicate in isolation: count and first page of `products` unrestricted vs restricted,
  *    p95 (budget: restricted ≤ unrestricted + 50 ms and ≤ 300 ms, R-16);
  *  * the same budget over HTTP on the catalog admin list (T098): first page, deep page, counts,
- *    search, select-all and global search, the platform administrator against a role mapped to a
+ *    search, select-all, global search and the bulk-operation list (first and a deep page, over
+ *    `PERF_BULK_OPERATIONS` operations, default 2 000), the platform administrator against a role mapped to a
  *    category — each asserted to answer a non-empty result (smaller than the administrator's, but
  *    for global search's capped hit list) before it is timed;
  *  * a website-rule attach on an empty channel: products evaluated per second (preview) and
@@ -347,6 +348,33 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
     const search = `${first!.sku.slice(0, first!.sku.lastIndexOf('-') + 1)}1`;
     const LIST = '/api/v1/admin/catalog/products';
     type Body = any; // eslint-disable-line @typescript-eslint/no-explicit-any -- a bench reads whatever envelope the route answers
+    // The bulk-operation list (review of #2388): a restricted caller sees only operations whose
+    // selection holds no hidden product, a `not exists` over every selection id of every row. Half
+    // the operations select 50 products the role sees (read from its own product list), half 50
+    // consecutive products of the corpus, which holds hidden ones; each id an upper-case spelling
+    // in one operation of four, as a stored payload may hold one.
+    const visibleIds: string[] = [];
+    for (let page = 0; visibleIds.length < 2_000; page += 1) {
+      const res = await h.app.inject({ method: 'GET', url: `${LIST}?pageSize=50&page=${page}`, cookies: role.cookies });
+      expect(res.statusCode, res.body).toBe(200);
+      const rows = (res.json() as Body).data as Array<{ id: string }>;
+      if (rows.length === 0) break;
+      visibleIds.push(...rows.map((r) => r.id));
+    }
+    const BULK_OPERATIONS = Number(process.env['PERF_BULK_OPERATIONS'] ?? '2000');
+    const selections = Array.from({ length: BULK_OPERATIONS }, (_, i) => {
+      const from = (i * 50) % Math.max(1, (i % 2 === 0 ? visibleIds.length : productIds.length) - 50);
+      const ids = (i % 2 === 0 ? visibleIds : productIds).slice(from, from + 50);
+      return i % 4 === 1 ? ids.map((id) => id.toUpperCase()) : ids;
+    });
+    await sql(
+      `insert into "catalog_bulk_operations" ("id", "type", "status", "requested_by_admin_user_id", "total", "processed", "payload", "created_at")
+       select gen_random_uuid(), 'product_bulk_update', 'completed', ?, 50, 50,
+              jsonb_build_object('productIds', s, 'fields', jsonb_build_object('status', 'active')), now() - make_interval(secs => n)
+         from jsonb_array_elements(?::jsonb) with ordinality as t(s, n)`,
+      [role.adminUserId, JSON.stringify(selections)],
+    );
+    await sql(`analyze "catalog_bulk_operations"`);
     const surfaces: Record<string, { method: 'GET' | 'POST'; url: string; payload?: unknown; total: (body: Body) => number }> = {
       first_page: { method: 'GET', url: `${LIST}?pageSize=50&page=0`, total: (b) => b.pagination.total },
       deep_page: { method: 'GET', url: `${LIST}?pageSize=50&page=400`, total: (b) => b.pagination.total },
@@ -354,6 +382,8 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
       search: { method: 'GET', url: `${LIST}?pageSize=50&page=0&q=${encodeURIComponent(search)}`, total: (b) => b.pagination.total },
       // Select-all refuses more than 10 000 ids, so it selects `PVR-<stamp>-12…` (about 1 100).
       select_all: { method: 'POST', url: `${LIST}/resolve-ids`, payload: { q: `${search}2` }, total: (b) => b.data.total },
+      bulk_operations: { method: 'GET', url: '/api/v1/admin/catalog/bulk-operations?limit=25', total: (b) => b.pagination.total },
+      bulk_operations_deep: { method: 'GET', url: '/api/v1/admin/catalog/bulk-operations?limit=25&offset=500', total: (b) => b.pagination.total },
       global_search: {
         method: 'GET',
         url: `/api/v1/admin/global-search?q=${encodeURIComponent(search)}&entityTypes=catalog.product&language=en&limit=12`,
@@ -396,6 +426,7 @@ describe.skipIf(!shouldRun)('product visibility — flags and predicate at scale
       results[`http_${name}_restricted_p95_ms`] = p95(samples.restricted);
     }
     await sql(`delete from "visibility_role_mappings" where "admin_role_id" = ?`, [role.roleId]);
+    await sql(`delete from "catalog_bulk_operations" where "requested_by_admin_user_id" = ?`, [role.adminUserId]);
     for (const name of Object.keys(surfaces)) {
       const r = results[`http_${name}_restricted_p95_ms`]!;
       const u = results[`http_${name}_unrestricted_p95_ms`]!;

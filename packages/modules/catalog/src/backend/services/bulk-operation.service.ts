@@ -7,6 +7,7 @@ import {
   type BulkUpdateProductsRequest,
   type EmailMailerPort,
   isUuidShape,
+  UUID_SHAPE_PATTERN,
 } from '@endora-commerce/contracts';
 
 import { effectiveState } from '@endora-commerce/platform/kernel';
@@ -364,7 +365,10 @@ export class BulkOperationService {
    * selection hides nothing; for a `deny` scope every existing product is hidden. A deleted row the
    * rules hide is hidden too (FR-088): the undo writes a product row whether deleted or not. A
    * selection id is matched lower-cased: the payload keeps the spelling it was queued with, and
-   * the database reads a UUID in either case.
+   * the database reads a UUID in either case. The join compares `uuid` to `uuid`, so each selection
+   * id is one primary-key lookup: a cast of `"p"."id"` to text would scan `products` once per
+   * element, for every operation row the count and the page evaluate. An element that is not
+   * UUID-shaped joins nothing (and, unguarded, would fail the cast).
    */
   #selectionWithoutHidden(scope: AdminProductReadScope, alias: '"o"'): { sql: string; params: unknown[] } | null {
     const visibility = requireVisibility(this.deps.visibility, scope);
@@ -374,7 +378,7 @@ export class BulkOperationService {
     return {
       sql: `not exists (
         select 1 from jsonb_array_elements_text(coalesce(${alias}."payload"->'productIds', '[]'::jsonb)) as "x"("pid")
-          join "products" "p" on "p"."id"::text = lower("x"."pid")
+          join "products" "p" on "p"."id" = case when "x"."pid" ~ '^${UUID_SHAPE_PATTERN}$' then lower("x"."pid")::uuid end
         ${clause === false ? '' : ` where not coalesce((${clause.sql}), false)`})`,
       params: clause === false ? [] : clause.params,
     };
