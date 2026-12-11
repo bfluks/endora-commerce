@@ -1175,6 +1175,9 @@ export const recentActivity = defineModuleRecentActivity({
     { action: 'product.update', icon: 'Edit', labelKey: 'activity.verb.product.update' },
     { action: 'product.archive', icon: 'Archive', labelKey: 'activity.verb.product.archive' },
     { action: 'product.restore', icon: 'Box', labelKey: 'activity.verb.product.restore' },
+    // Spec 202 (FR-059) and `specs/193-admin-form-extensions/` FR-113 — a bulk edit's Restore runs
+    // as its own, unhookable Command; on the card it reads as the restore it is.
+    { action: 'product.bulk_update.restore', icon: 'Box', labelKey: 'activity.verb.product.restore' },
     {
       action: 'product.bulk_update',
       icon: 'Edit',
