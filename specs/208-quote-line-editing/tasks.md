@@ -529,7 +529,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
 
 ### Phase 16 — The two settings and their write validator (US2, US6; FR-006, FR-026, FR-029, FR-032)
 
-- [ ] T036 [US2] [US6] Failing unit test `QR/src/backend/line-settings.test.ts` (precedent
+- [x] T036 [US2] [US6] Failing unit test `QR/src/backend/line-settings.test.ts` (precedent
   `consolidation-setting.test.ts`):
   - the two manifest entries have the codes, value types, `referenceSource`, `referenceFilter` and
     defaults of `data-model.md` §1.5;
@@ -553,7 +553,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
   - a channel-targeted write (`scope` naming sales channels) to either code → 400, nothing stored (N-03:
     the settings are store-wide and a per-channel value would be silently ignored);
   - module off → the validator is absent and the settings are not editable (as T046).
-- [ ] T038 [US2] [US6] Implement:
+- [x] T038 [US2] [US6] Implement:
   - the two entries and `QUOTE_REQUESTS_SETTING_CODES.{LINE_ATTRIBUTE_COLUMNS,KIND_ATTRIBUTE}` in
     `QR/src/manifest.ts`;
   - the labels in `QR/i18n/{en,pl}.json`, both languages;
