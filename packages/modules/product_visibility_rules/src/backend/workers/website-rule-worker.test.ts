@@ -1,10 +1,17 @@
+import { DelayedError } from 'bullmq';
 import { describe, expect, it, vi } from 'vitest';
 import type { PlatformLogger } from '@endora-commerce/platform/kernel';
 import {
+  WR_APPLY_JOB,
+  WR_BUSY_RETRY_MS,
   WR_EVALUATE_JOB,
+  WR_PREVIEW_JOB,
+  WR_RECONCILE_JOB,
   recordPresenceTransitions,
   runWebsiteRuleJob,
+  websiteRuleProcessor,
   type PresenceEpochs,
+  type WebsiteRulePassLock,
   type WebsiteRuleWork,
 } from './website-rule-worker.js';
 
@@ -43,11 +50,24 @@ function epochs(current: string, reconciled: string | null): PresenceEpochs & { 
   };
 }
 
+/** A pass lock this process always gets, or one another process holds; `taken` counts the asks. */
+function passLock(free = true): WebsiteRulePassLock & { taken: number } {
+  const lock = {
+    taken: 0,
+    async exclusive<T>(run: () => Promise<T>) {
+      lock.taken += 1;
+      return free ? { ran: true as const, value: await run() } : { ran: false as const };
+    },
+  };
+  return lock;
+}
+const free = passLock();
+
 describe('runWebsiteRuleJob — evaluate after the module was off', () => {
   it('an unmoved epoch only evaluates marks — a stalled worker does not reconcile', async () => {
     const w = work();
     const e = epochs('4', '4');
-    await runWebsiteRuleJob(WR_EVALUATE_JOB, {}, w, log, e);
+    await runWebsiteRuleJob(WR_EVALUATE_JOB, {}, w, log, e, free);
     expect(w.calls).toEqual(['evaluate']);
     expect(e.stored).toEqual([]);
   });
@@ -55,7 +75,7 @@ describe('runWebsiteRuleJob — evaluate after the module was off', () => {
   it('a moved epoch reconciles every governed channel, stores the epoch it read, then evaluates', async () => {
     const w = work();
     const e = epochs('5', '4');
-    await runWebsiteRuleJob(WR_EVALUATE_JOB, {}, w, log, e);
+    await runWebsiteRuleJob(WR_EVALUATE_JOB, {}, w, log, e, free);
     expect(w.calls).toEqual(['reconcile', 'evaluate']);
     expect(e.stored).toEqual(['5']);
   });
@@ -63,15 +83,84 @@ describe('runWebsiteRuleJob — evaluate after the module was off', () => {
   it('a never-reconciled state reconciles once', async () => {
     const w = work();
     const e = epochs('0', null);
-    await runWebsiteRuleJob(WR_EVALUATE_JOB, {}, w, log, e);
+    await runWebsiteRuleJob(WR_EVALUATE_JOB, {}, w, log, e, free);
     expect(w.calls).toEqual(['reconcile', 'evaluate']);
     expect(e.stored).toEqual(['0']);
   });
 
   it('a failed reconcile stores nothing, so the next poll reconciles again', async () => {
     const e = epochs('5', '4');
-    await expect(runWebsiteRuleJob(WR_EVALUATE_JOB, {}, work(true), log, e)).rejects.toThrow('reconcile failed');
+    await expect(runWebsiteRuleJob(WR_EVALUATE_JOB, {}, work(true), log, e, free)).rejects.toThrow('reconcile failed');
     expect(e.stored).toEqual([]);
+  });
+});
+
+/**
+ * Review of #2388 — two worker processes must not run membership passes at once: each computes its
+ * diff outside the write transaction, so an older pass could land after a newer one. The passes
+ * run under one pass lock; a pass that finds it held does not wait.
+ */
+describe('runWebsiteRuleJob — one membership pass at a time', () => {
+  it('runs apply, evaluate and reconcile under the pass lock, the evaluate job’s reconcile inside the same hold', async () => {
+    const w = work();
+    const lock = passLock();
+    expect(await runWebsiteRuleJob(WR_APPLY_JOB, { previewId: 'p' }, w, log, epochs('1', '1'), lock)).toBe('ran');
+    expect(await runWebsiteRuleJob(WR_EVALUATE_JOB, {}, w, log, epochs('2', '1'), lock)).toBe('ran');
+    expect(await runWebsiteRuleJob(WR_RECONCILE_JOB, {}, w, log, epochs('1', '1'), lock)).toBe('ran');
+    expect(w.calls).toEqual(['apply', 'reconcile', 'evaluate', 'reconcile']);
+    expect(lock.taken).toBe(3);
+  });
+
+  it('a preview writes no membership and does not ask for the lock', async () => {
+    const w = work();
+    const lock = passLock(false);
+    expect(await runWebsiteRuleJob(WR_PREVIEW_JOB, { previewId: 'p' }, w, log, epochs('1', '1'), lock)).toBe('ran');
+    expect(w.calls).toEqual(['preview']);
+    expect(lock.taken).toBe(0);
+  });
+
+  it('an evaluation that finds the lock held is skipped: nothing runs, no epoch is stored, it says so at info', async () => {
+    const w = work();
+    const e = epochs('5', '4');
+    const info = vi.fn();
+    const quiet = { ...log, info, error: vi.fn(), warn: vi.fn() } as unknown as PlatformLogger;
+    expect(await runWebsiteRuleJob(WR_EVALUATE_JOB, {}, w, quiet, e, passLock(false))).toBe('skipped');
+    expect(w.calls).toEqual([]);
+    expect(e.stored).toEqual([]);
+    expect(info).toHaveBeenCalledWith({ job: WR_EVALUATE_JOB }, expect.stringContaining('skipped until the next poll'));
+    expect((quiet.error as ReturnType<typeof vi.fn>).mock.calls).toEqual([]);
+  });
+
+  it.each([
+    [WR_APPLY_JOB, { previewId: 'p' }],
+    [WR_RECONCILE_JOB, {}],
+  ] as const)('a %s that finds the lock held is deferred, not dropped: nothing runs', async (name, data) => {
+    const w = work();
+    expect(await runWebsiteRuleJob(name, data, w, log, epochs('1', '1'), passLock(false))).toBe('deferred');
+    expect(w.calls).toEqual([]);
+  });
+});
+
+describe('websiteRuleProcessor', () => {
+  const job = (name: string) => {
+    const moved: Array<{ at: number; token: string | undefined }> = [];
+    return {
+      moved,
+      job: { name, data: {}, moveToDelayed: async (at: number, token?: string) => void moved.push({ at, token }) },
+    };
+  };
+
+  it('moves a deferred job back to the delayed set and ends it with DelayedError (no attempt, no failure)', async () => {
+    const { job: deferred, moved } = job(WR_APPLY_JOB);
+    const process = websiteRuleProcessor(async () => 'deferred', () => 1_000);
+    await expect(process(deferred as never, 'token-1')).rejects.toBeInstanceOf(DelayedError);
+    expect(moved).toEqual([{ at: 1_000 + WR_BUSY_RETRY_MS, token: 'token-1' }]);
+  });
+
+  it.each(['ran', 'skipped'] as const)('completes a job that %s', async (outcome) => {
+    const { job: done, moved } = job(WR_EVALUATE_JOB);
+    await expect(websiteRuleProcessor(async () => outcome)(done as never, 't')).resolves.toBeUndefined();
+    expect(moved).toEqual([]);
   });
 });
 

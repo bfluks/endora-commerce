@@ -1,8 +1,10 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CatalogueReferencePricePort, DesignationStatus } from '@endora-commerce/contracts';
+import type { PlatformLogger } from '@endora-commerce/platform/kernel';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { SEED_PRODUCT_101_ID, SEED_PRODUCT_102_ID, SEED_PRODUCT_103_ID } from '../../helpers/seed-catalog.js';
 import { WebsiteRuleService } from '../../../../packages/modules/product_visibility_rules/src/backend/services/website-rule.service.js';
+import { createWebsiteRulePassLock } from '../../../../packages/modules/product_visibility_rules/src/backend/workers/website-rule-worker.js';
 import { ADMIN, call, clearFlags, flagsOf, settleFlags } from './fixtures.js';
 import {
   admissions,
@@ -282,6 +284,57 @@ describe('website rule steady state (spec 202, T059)', () => {
       expect(await isMember(h, channel, product)).toBe(false);
       const [left] = await sql<{ n: number }>(`select count(*)::int as n from "website_rule_stale_products" where "product_id" = ?`, [product]);
       expect(left!.n).toBe(0);
+    });
+  });
+
+  describe('the website-rule pass lock across processes (review of #2388)', () => {
+    const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as PlatformLogger;
+
+    it('a second pass while one holds the lock does not run; once it is released the next one does', async () => {
+      const first = createWebsiteRulePassLock(() => h.em(), log);
+      const second = createWebsiteRulePassLock(() => h.em(), log);
+      let release!: () => void;
+      const holding = new Promise<void>((resolve) => (release = resolve));
+      let entered!: () => void;
+      const inside = new Promise<void>((resolve) => (entered = resolve));
+      const held = first.exclusive(async () => {
+        entered();
+        await holding;
+        return 'first';
+      });
+      await inside;
+      let ran = false;
+      expect(await second.exclusive(async () => void (ran = true))).toEqual({ ran: false });
+      expect(ran).toBe(false);
+      release();
+      expect(await held).toEqual({ ran: true, value: 'first' });
+      expect(await second.exclusive(async () => 'second')).toEqual({ ran: true, value: 'second' });
+    });
+
+    it('the pass’s own writes commit on their own transactions, not on the lock’s', async () => {
+      const lock = createWebsiteRulePassLock(() => h.em(), log);
+      const product = await createProduct(h, { color: 'green' });
+      await sql(`delete from "website_rule_stale_products" where "product_id" = ?`, [product]);
+      const seen = await lock.exclusive(async () => {
+        await h.em().fork().getConnection().execute(
+          `insert into "website_rule_stale_products" ("product_id", "marked_at") values (?, clock_timestamp())`,
+          [product],
+        );
+        // Read on another connection while the lock is still held: committed already.
+        const [row] = await sql<{ n: number }>(`select count(*)::int as n from "website_rule_stale_products" where "product_id" = ?`, [product]);
+        return row!.n;
+      });
+      expect(seen).toEqual({ ran: true, value: 1 });
+      // Still there once the lock's transaction has ended (it ends with a rollback).
+      const [after] = await sql<{ n: number }>(`select count(*)::int as n from "website_rule_stale_products" where "product_id" = ?`, [product]);
+      expect(after!.n).toBe(1);
+      await sql(`delete from "website_rule_stale_products" where "product_id" = ?`, [product]);
+    });
+
+    it('a pass that throws releases the lock and the error reaches the caller unchanged', async () => {
+      const lock = createWebsiteRulePassLock(() => h.em(), log);
+      await expect(lock.exclusive(async () => Promise.reject(new Error('pass failed')))).rejects.toThrow('pass failed');
+      expect(await lock.exclusive(async () => 'after')).toEqual({ ran: true, value: 'after' });
     });
   });
 });

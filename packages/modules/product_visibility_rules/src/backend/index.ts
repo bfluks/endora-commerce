@@ -39,6 +39,7 @@ import { WebsiteRuleService } from './services/website-rule.service.js';
 import { channelStatusesFrom, ProductRuleGovernance } from './services/product-rule-governance.js';
 import {
   createPresenceEpochs,
+  createWebsiteRulePassLock,
   createWebsiteRuleProducer,
   recordPresenceTransitions,
   startWebsiteRuleWorker,
@@ -251,6 +252,7 @@ export function registerModule(ctx: ModuleContext): void {
       moduleQueueRedis: cradle.moduleQueueRedis,
       work: cradle.productVisibilityWebsiteRules,
       epochs,
+      lock: createWebsiteRulePassLock(cradle.emFactory, ctx.log),
       log: ctx.log,
       attach: (worker) => ctx.worker(worker, { logger: app.log }),
       onClose: (close) => app.addHook('onClose', close),

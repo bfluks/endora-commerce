@@ -3,6 +3,7 @@ import type { PlatformLogger } from '@endora-commerce/platform/kernel';
 import {
   WR_EVALUATE_JOB,
   createPresenceEpochs,
+  createWebsiteRulePassLock,
   runWebsiteRuleJob,
 } from '../../../../packages/modules/product_visibility_rules/src/backend/workers/website-rule-worker.js';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
@@ -49,7 +50,7 @@ describe('product_visibility_rules off-state — website rule (spec 202, T061)',
       evaluateMarked: () => service.evaluateMarked(),
       reconcileAll: () => ((reconciles += 1), service.reconcileAll()),
     };
-    await runWebsiteRuleJob(WR_EVALUATE_JOB, {}, work, log, createPresenceEpochs(h.redis));
+    expect(await runWebsiteRuleJob(WR_EVALUATE_JOB, {}, work, log, createPresenceEpochs(h.redis), createWebsiteRulePassLock(() => h.em(), log))).toBe('ran');
     return reconciles;
   }
   const port = () => (h.container as unknown as { resolve<T>(n: string): T }).resolve<{ governedChannels(): Promise<unknown> }>('productRuleGovernancePort');

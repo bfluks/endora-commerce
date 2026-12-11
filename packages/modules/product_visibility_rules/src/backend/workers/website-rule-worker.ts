@@ -1,5 +1,6 @@
-import { Queue, Worker, type Job } from 'bullmq';
+import { DelayedError, Queue, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
+import type { EntityManager } from '@mikro-orm/postgresql';
 import { enterSystemScope, type PlatformLogger } from '@endora-commerce/platform/kernel';
 import type { WebsiteRuleJobs } from '../services/website-rule.service.js';
 
@@ -18,6 +19,13 @@ import type { WebsiteRuleJobs } from '../services/website-rule.service.js';
  *
  * Attached with `ctx.worker`, so it stops with the module (Principle XVII): while off, jobs wait
  * and memberships stay as last computed (FR-073). Built only where the host consumes queues.
+ *
+ * `apply`, `evaluate` and `reconcile` write memberships from a diff computed outside the write
+ * transaction, so two of them at once — in two worker processes — could land an older diff after a
+ * newer one. They run one at a time across processes, under {@link WebsiteRulePassLock}. A pass
+ * that finds the lock held does not wait: an `evaluate` is skipped (the 30 s poll runs it again),
+ * an `apply` or a `reconcile` is put back on the queue for {@link WR_BUSY_RETRY_MS}, so a one-off
+ * job (a confirmed snapshot, a window boundary) is not lost to a busy tick.
  */
 
 export const WEBSITE_RULE_QUEUE = 'product_visibility_rules.website_rule';
@@ -27,6 +35,10 @@ export const WR_EVALUATE_JOB = 'evaluate';
 export const WR_RECONCILE_JOB = 'reconcile';
 export const WR_EVALUATE_DEBOUNCE_MS = 30_000;
 export const WR_RECONCILE_PATTERN = '41 * * * *';
+/** How long an `apply` or `reconcile` that found the pass lock held waits before it is tried again. */
+export const WR_BUSY_RETRY_MS = 15_000;
+/** The advisory-lock key the passes share (`pg_try_advisory_xact_lock(hashtextextended(key, 0))`). */
+export const WEBSITE_RULE_PASS_LOCK_KEY = 'product_visibility_rules.website_rule:pass';
 /** Bumped by every process that sees the module's presence change (see {@link recordPresenceTransitions}). */
 const PRESENCE_EPOCH_KEY = 'product_visibility_rules.website_rule:presence-epoch';
 /** The presence epoch the last reconcile-after-a-change ran at. */
@@ -70,6 +82,46 @@ export function createPresenceEpochs(redis: Redis | undefined): PresenceEpochs {
     },
     async bumpPresenceEpoch() {
       await redis?.incr(PRESENCE_EPOCH_KEY);
+    },
+  };
+}
+
+/**
+ * One website-rule pass at a time across processes. `exclusive` runs `work` while this process holds
+ * the lock and answers `{ ran: false }` without running it when another process holds it.
+ */
+export interface WebsiteRulePassLock {
+  exclusive<T>(work: () => Promise<T>): Promise<{ readonly ran: true; readonly value: T } | { readonly ran: false }>;
+}
+
+/**
+ * The pass lock as a Postgres transaction-scoped advisory lock, taken with `pg_try_advisory_xact_lock`
+ * on a transaction of its own that holds nothing else: the pass's writes run on their own
+ * transactions, batched as before, and the lock goes with the holding transaction — at its end, or
+ * with its connection if the process dies mid-pass. The holding transaction reads no rows after the
+ * lock, so while idle it keeps no snapshot back from vacuum.
+ */
+export function createWebsiteRulePassLock(emFactory: () => EntityManager, log: PlatformLogger): WebsiteRulePassLock {
+  return {
+    async exclusive<T>(work: () => Promise<T>) {
+      const holder = emFactory().fork();
+      await holder.begin();
+      let outcome: { readonly ran: true; readonly value: T } | { readonly ran: false } | undefined;
+      try {
+        const [row] = await holder.execute<Array<{ locked: boolean }>>(
+          'select pg_try_advisory_xact_lock(hashtextextended(?, 0)) as "locked"',
+          [WEBSITE_RULE_PASS_LOCK_KEY],
+        );
+        outcome = row?.locked === true ? { ran: true, value: await work() } : { ran: false };
+      } finally {
+        try {
+          await holder.rollback();
+        } catch (err) {
+          // The lock is released with the connection either way; the pass's own outcome stands.
+          log.warn({ err }, 'product_visibility_rules: could not end the website rule pass lock transaction');
+        }
+      }
+      return outcome;
     },
   };
 }
@@ -156,6 +208,12 @@ export function createWebsiteRuleProducer(redis: Redis | undefined): WebsiteRule
   };
 }
 
+/**
+ * What one job did: `ran`; `skipped`, an `evaluate` that found the pass lock held (the next poll
+ * runs it); `deferred`, an `apply` or `reconcile` that found it held and is to be tried again.
+ */
+export type WebsiteRuleJobOutcome = 'ran' | 'skipped' | 'deferred';
+
 /** What one job does, by its name — exported for the tests, which run it without a queue. */
 export async function runWebsiteRuleJob(
   name: string,
@@ -163,32 +221,72 @@ export async function runWebsiteRuleJob(
   work: WebsiteRuleWork,
   log: PlatformLogger,
   epochs: PresenceEpochs,
-): Promise<void> {
-  await enterSystemScope(SCOPE_REASON, async () => {
-    if (name === WR_PREVIEW_JOB && data.previewId) return work.runPreview(data.previewId);
+  lock: WebsiteRulePassLock,
+): Promise<WebsiteRuleJobOutcome> {
+  return enterSystemScope(SCOPE_REASON, async (): Promise<WebsiteRuleJobOutcome> => {
+    if (name === WR_PREVIEW_JOB && data.previewId) {
+      // A preview writes its own preview rows only, never a membership: no pass lock.
+      await work.runPreview(data.previewId);
+      return 'ran';
+    }
     if (name === WR_APPLY_JOB && data.previewId) {
-      const { applied } = await work.applyPreview(data.previewId);
-      log.info({ previewId: data.previewId, applied }, 'product_visibility_rules: website rule snapshot applied');
-      return;
+      const previewId = data.previewId;
+      const pass = await lock.exclusive(() => work.applyPreview(previewId));
+      if (!pass.ran) {
+        log.info({ job: name, previewId, retryInMs: WR_BUSY_RETRY_MS }, 'product_visibility_rules: another website rule pass is running; the snapshot apply waits for it');
+        return 'deferred';
+      }
+      log.info({ previewId, applied: pass.value.applied }, 'product_visibility_rules: website rule snapshot applied');
+      return 'ran';
     }
     if (name === WR_EVALUATE_JOB) {
-      // Read before the reconcile and stored after it: a change recorded meanwhile moves the
-      // epoch past the stored one, and a failed reconcile stores nothing, so the next poll retries.
-      const epoch = await epochs.presenceEpoch();
-      if ((await epochs.reconciledEpoch()) !== epoch) {
-        const reconciled = await work.reconcileAll();
-        await epochs.markReconciled(epoch);
-        log.info({ presenceEpoch: epoch, ...reconciled }, 'product_visibility_rules: website rule reconciled after the module was switched off or on');
+      const pass = await lock.exclusive(async () => {
+        // Read before the reconcile and stored after it: a change recorded meanwhile moves the
+        // epoch past the stored one, and a failed reconcile stores nothing, so the next poll retries.
+        const epoch = await epochs.presenceEpoch();
+        if ((await epochs.reconciledEpoch()) !== epoch) {
+          const reconciled = await work.reconcileAll();
+          await epochs.markReconciled(epoch);
+          log.info({ presenceEpoch: epoch, ...reconciled }, 'product_visibility_rules: website rule reconciled after the module was switched off or on');
+        }
+        const result = await work.evaluateMarked();
+        if (result.changed > 0) log.info(result, 'product_visibility_rules: website rule re-evaluated marked products');
+      });
+      if (!pass.ran) {
+        log.info({ job: name }, 'product_visibility_rules: another website rule pass is running; this evaluation is skipped until the next poll');
+        return 'skipped';
       }
-      const result = await work.evaluateMarked();
-      if (result.changed > 0) log.info(result, 'product_visibility_rules: website rule re-evaluated marked products');
-      return;
+      return 'ran';
     }
     if (name === WR_RECONCILE_JOB) {
-      const result = await work.reconcileAll();
-      if (result.changed > 0) log.info(result, 'product_visibility_rules: website rule reconcile changed memberships');
+      const pass = await lock.exclusive(() => work.reconcileAll());
+      if (!pass.ran) {
+        log.info({ job: name, retryInMs: WR_BUSY_RETRY_MS }, 'product_visibility_rules: another website rule pass is running; the reconcile waits for it');
+        return 'deferred';
+      }
+      if (pass.value.changed > 0) log.info(pass.value, 'product_visibility_rules: website rule reconcile changed memberships');
+      return 'ran';
     }
+    return 'ran';
   });
+}
+
+/**
+ * The queue's processor around {@link runWebsiteRuleJob}: a `deferred` job is moved back to the
+ * delayed set for {@link WR_BUSY_RETRY_MS} — the same job, no attempt spent and no failure reported
+ * (BullMQ's `DelayedError`). Exported for the tests, which drive it with a stand-in job.
+ */
+export function websiteRuleProcessor(
+  run: (name: string, data: { previewId?: string }) => Promise<WebsiteRuleJobOutcome>,
+  now: () => number = Date.now,
+): (job: Pick<Job<{ previewId?: string }>, 'name' | 'data' | 'moveToDelayed'>, token?: string) => Promise<void> {
+  return async (job, token) => {
+    const outcome = await run(job.name, job.data ?? {});
+    if (outcome === 'deferred') {
+      await job.moveToDelayed(now() + WR_BUSY_RETRY_MS, token);
+      throw new DelayedError();
+    }
+  };
 }
 
 export async function startWebsiteRuleWorker(input: {
@@ -196,6 +294,7 @@ export async function startWebsiteRuleWorker(input: {
   readonly moduleQueueRedis: Redis | undefined;
   readonly work: WebsiteRuleWork;
   readonly epochs: PresenceEpochs;
+  readonly lock: WebsiteRulePassLock;
   readonly log: PlatformLogger;
   readonly attach: (worker: Worker) => void;
   readonly onClose: (close: () => Promise<void>) => void;
@@ -203,7 +302,7 @@ export async function startWebsiteRuleWorker(input: {
   if (!input.processRunsWorkers || input.moduleQueueRedis === undefined) return false;
   const worker = new Worker(
     WEBSITE_RULE_QUEUE,
-    (job: Job<{ previewId?: string }>) => runWebsiteRuleJob(job.name, job.data ?? {}, input.work, input.log, input.epochs),
+    websiteRuleProcessor((name, data) => runWebsiteRuleJob(name, data, input.work, input.log, input.epochs, input.lock)),
     { connection: input.moduleQueueRedis, concurrency: 1 },
   );
   worker.on('failed', (job, err) => {
