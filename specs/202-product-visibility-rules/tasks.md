@@ -2523,7 +2523,7 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | FR-087 product feeds (D27; US5-19 – US5-28) | T139 (guard unit), T140 (envelope, P2, which routes carry the guard), T141 (US5-19 – US5-28 against the database), T142, T143 |
 | FR-088, FR-101 (D27 docs and upgrade note) | T145, T146 |
 | FR-105 – FR-107 product feed reads (D28 – D30; US5-29 – US5-38), FR-088 / FR-101 additions | FR-105: T150 (unit token view and placement; DB US5-29 – US5-32), T153; FR-106: T151 (unit selection and template narrowing; DB US5-33 – US5-35), T153; FR-107: T152 (unit narrowing and CSV; DB US5-36 – US5-38), T153; FR-088 / FR-101: T158, T159 (planned 2026-12-11, plan.md § *Review round 1, addendum 2*) |
-| FR-108 website-rule passes never overlap (US4-14) | T156 (unit worker outcomes; DB: the holder outlives an idle-transaction timeout, the fence stops a pass whose holder was lost, the bump waits for an in-flight batch), T157 (holder timeouts off, fencing epoch, migration); operator note T158, T159. Builds on `0226c41509` (the lock) |
+| FR-108 website-rule passes never overlap (US4-14, US4-15) | T156 (unit worker outcomes; DB: the holder outlives an idle-transaction timeout, the fence stops a pass whose holder was lost, the bump waits for an in-flight batch), T157 (holder timeouts off, fencing epoch, migration); operator note T158, T159. Builds on `0226c41509` (the lock) |
 | FR-033 per-write re-check (re-affirmed 2026-12-11) | T154 (unit: the check per write kind; DB: a product hidden after its chunk's read is skipped and unwritten, statement count), T155 (the check inside each write); code finding against `ba94b336c9` |
 | Maintainer's review items 3 – 7 and nits (PR #2388) | T146 (items 3 – 7, filing, conditional, Recent Activity), T147 (url-keys page, two changesets), T148 (squashed hashes) |
 
@@ -2954,7 +2954,9 @@ by name: `pnpm --filter backend run docs:translations:pin <English paths>`, then
 position**: the product owner's choices under D29 / D30, global run counts, no UI copy change and
 FR-033 "at the moment of the write" are built as written (plan.md, *Owner position*).
 **Analyze gate**: `endora-commerce-product-owner` runs `speckit.analyze` on Part C / D and the plan
-addendum before T150 starts. **Drift**: before starting, run
+addendum before T150 starts. *Run 2026-12-11 (`analysis.md`, round 9): the two gaps it found in T151
+and T153 are fixed below; its warn items for the architect (R9-W1 – R9-W3) are listed there, each with the
+text to add.* **Drift**: before starting, run
 `git log --oneline f741aebe85..origin/master -- packages/modules/{product_feeds,catalog,product_visibility_rules} packages/contracts/src/product-feeds.ts packages/contracts/src/catalog.ts packages/contracts/src/product-visibility.ts`
 and re-read every line number below if it prints anything.
 **Streams** (disjoint files; parallel builders allowed, each in its own checkout):
@@ -2967,6 +2969,13 @@ and re-read every line number below if it prints anything.
   `PVR/migrations/**`, the generated migration registry, `BT/integration/product_visibility_rules/**`,
   `BT/integration/search/index-sync-queue.test.ts`, `BT/perf/product_visibility_rules/admin-list-visibility.bench.ts`,
   changeset `202-website-rule-pass-fence.md` (new).
+**Builders do not edit `tasks.md`.** The three streams share this file, so no builder ticks a task, adds
+a note or changes a line number in it: each reports what it built, ran and saw failing in its build
+note, and the coordinator ticks the tasks after the streams are merged (T160 was ticked by the
+product owner in `analysis.md` round 9). Read-only crossings, none of which a stream may change:
+C1's database tests import `settleFlags` from `BT/integration/product_visibility_rules/fixtures.ts`
+and C2's pin list runs `BT/integration/product_visibility_rules/admission-bulk-undo.test.ts`, both
+C3's directory; C3 changes `website-rule-fixtures.ts` only, never `fixtures.ts`.
 **Failing first**: each test task names the cases that fail today; **regression pin** cases pass
 today and must stay green. **The DB suites do not run on a pull request** (D-198): run each task's
 `BT/contract` and `BT/integration` files with `TEST_DATABASE_URL` on `pnpm run dev:infra:test`, or
@@ -3020,13 +3029,22 @@ Abbreviations as Part A (`PF/`); `CAT/` = `packages/modules/catalog/src/`, `PVR/
       narrower hiding every member ⇒ `0` and `[]`;
     - the narrower is asked once per membership page (≤ 1 000 ids), never per product;
     - `null` ⇒ the ports receive exactly today's arguments; `iterateProductIds(scope)` (the run's
-      entry) never asks a narrower (regression pin).
+      entry) never asks a narrower, and a narrowing `countProductIds` / `sampleProducts` does **not**
+      go through it (regression pin: a spy on the public method sees no call from either preview
+      path; the walk-path and sample cases above fail if the preview walks unnarrowed ids).
   - `PF/backend/services/template-preview.visibility.test.ts` (new), unit:
     - **fails today**: a hidden product ⇒ the same `HttpError` (status, code, message) as
       `findById` answering `null`, and `hydrateItems` is never called; a named hidden variant of a
       visible product ⇒ exactly the unknown-variant error; no variant named ⇒ the first **visible**
       item is rendered; a product whose every variant is hidden ⇒ the unknown-product error, with or
       without a variant named;
+    - **fails today (spelling)**: a **visible** product named in upper case (`request.productId` is
+      the catalog record's `product.id` upper-cased) and a visible variant named in upper case are
+      **rendered**, not refused: the fake narrower answers database-spelled (lower-case) ids, as the
+      real `filterVisible` does (`admin-visibility-scope.ts:168-192` returns the ids it read, not the
+      caller's spelling), so a compare against the request's spelling would answer a visible product
+      as unknown; the same upper-case request for a **hidden** product still answers exactly the
+      unknown-product error;
     - `null` ⇒ today's behaviour (pin).
   - `BT/integration/product_feeds/product-visibility-previews.test.ts` (new; products priced so the
     domestic role sees some and not others, flags settled with `settleFlags` from
@@ -3084,12 +3102,25 @@ Abbreviations as Part A (`PF/`); `CAT/` = `packages/modules/catalog/src/`, `PVR/
     argument.
   - `PF/backend/services/run-issue-visibility.ts` (new): `keepVisibleIssues` per plan.md.
   - `PF/backend/services/product-selection.service.ts`: `channelProductIds(id, narrower)` (`:151`),
-    `countProductIds(scope, narrower)` (`:224`), `sampleProducts(scope, limit, narrower)` (`:253`);
-    `iterateProductIds(scope)` (`:184`) passes `null`.
+    `countProductIds(scope, narrower)` (`:224`), `sampleProducts(scope, limit, narrower)` (`:253`).
+    `countProductIds`' walk path (`:237`) and `sampleProducts` (`:259`) both read through
+    `iterateProductIds(scope)` today, so the narrower must reach the walk: move the body of
+    `iterateProductIds` (`:184`) into a **private** iterator `#iterate(scope, narrower)` that takes
+    the narrower as a required argument (`null` = narrows nothing) and passes it to
+    `channelProductIds`; `countProductIds`' walk path and `sampleProducts` call `#iterate` with their
+    narrower; the public `iterateProductIds(scope)` keeps its signature, delegates to
+    `#iterate(scope, null)` and stays the run's only entry (`feed-generation.service.ts:704`), so a
+    run is never narrowed (FR-087). No other caller of `iterateProductIds` exists
+    (`grep -rn iterateProductIds packages backend`: the run, the service and one test stub).
   - `PF/backend/routes.templates.ts`: deps (`:55`) gain `viewer`; the preview route (`:250`) passes
     `await deps.viewer.narrowerFor(request)` to `preview`.
   - `PF/backend/services/template-preview.service.ts`: `preview(request, narrower)`,
-    `loadSampleItem` (`:290`) per plan.md, reusing its existing throws verbatim.
+    `loadSampleItem` (`:290`) per plan.md, reusing its existing throws verbatim. **Compare the
+    catalog record's `product.id`** (what `findById` answered, `:300`) against the narrower's answer,
+    and each hydrated item's own `variantId` for the variants, never `request.productId` or
+    `request.variantId`: `filterVisible` answers the database's spelling of an id, so a visible
+    product named in upper case would otherwise read as hidden (a false `404`) while the same product
+    in lower case renders.
   - `PF/backend/plugin.ts`: the viewer built once beside the refusal (`:1082`), passed to the admin
     and template route registrations (`:1090-1120`), with `catalogProducts`.
   - `packages/contracts/src/product-feeds.ts:904-919`: the `url` / `urlIsLive` doc comment (plan.md).
@@ -3163,7 +3194,7 @@ Abbreviations as Part A (`PF/`); `CAT/` = `packages/modules/catalog/src/`, `PVR/
 
 #### Stream C3 — product visibility rules (FR-108)
 
-- [ ] T156 [P] [C3] **FR-108 pass fence, failing tests first** (US4-14).
+- [ ] T156 [P] [C3] **FR-108 pass fence, failing tests first** (US4-14, US4-15).
   - `PVR/backend/workers/website-rule-worker.test.ts` (changed), unit:
     - **fails today**: `exclusive` hands `work` a fence; a `WebsiteRulePassFencedError` from an
       `evaluate` ⇒ `'skipped'`, from an `apply` or a `reconcile` ⇒ `'deferred'` (`DelayedError`, no
@@ -3177,7 +3208,7 @@ Abbreviations as Part A (`PF/`); `CAT/` = `packages/modules/catalog/src/`, `PVR/
       `ALTER ROLE`, the test server is shared); a pass that idles 1 s: a second lock at 700 ms is
       refused, the first answers `{ ran: true }` and logs no "could not end" warning; inside the
       holder `current_setting('idle_in_transaction_session_timeout')` reads `0`;
-    - **a lost holder (fails today)**: pass A holds the lock; its holder backend is ended with
+    - **a lost holder (fails today; US4-15)**: pass A holds the lock; its holder backend is ended with
       `pg_terminate_backend` (found in `pg_locks` by the advisory key); pass B runs, bumps the epoch
       and writes; A then reaches a membership batch ⇒ `WebsiteRulePassFencedError`, nothing of A's
       batch is written, the channel's membership is B's result, and for an `evaluate` A's marks are
@@ -3189,7 +3220,7 @@ Abbreviations as Part A (`PF/`); `CAT/` = `packages/modules/catalog/src/`, `PVR/
       evaluation computes it;
     - pins: the three existing lock cases of `website-rule-timing.test.ts` stay green.
   - *Acceptance*: FR-108 (no concurrent writes, no lost work, older never after newer; the dropped
-    connection now covered), US4-14.
+    connection now covered), US4-14, US4-15.
 - [ ] T157 [C3] **Implement T156** (`product_visibility_rules`).
   - Migration: `pnpm --filter backend run migration:new` in `product_visibility_rules` —
     `website_rule_pass_epochs` (`id smallint primary key check ("id" = 1)`, `epoch bigint not null`),
@@ -3277,7 +3308,7 @@ stream if the streams were built in parallel).
   - *For module and overlay authors* → **Breaking** (the bullet T146 writes):
     `ProductFeedActorRestriction` also requires `narrowerFor`.
   - Re-pin; *Acceptance*: as T146.
-- [ ] T160 [P] **Spec record for D28 – D30, FR-033 and FR-108** (product owner, at analyze; the
+- [x] T160 [P] **Spec record for D28 – D30, FR-033 and FR-108** (product owner, at analyze; the
   architect's edits stop at plan.md, tasks.md and the maps).
   - `contracts/admin-api.md:185`: replace the *not yet planned* note with the shipped behaviour and
     T150 – T153.
@@ -3287,6 +3318,8 @@ stream if the streams were built in parallel).
     mid-pass is not covered … open for the architect"): the fence covers it (plan.md § *Review round
     1, addendum 2*).
   - `threat-model.md` TM-22 text: the D28 – D30 *Required* items point at T150 – T153.
+  - *Done 2026-12-11* (product owner, `analysis.md` round 9): `contracts/admin-api.md` §4, `data-model.md`
+    §3 and §4, the spec header, FR-108 (and new US4-15 for the lost holder), `threat-model.md` TM-22.
   - *Acceptance*: `speckit.analyze` finds no D28 – D30, FR-033 or FR-108 gap between spec, plan,
     tasks, contracts, data model and threat model.
 

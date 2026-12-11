@@ -26,8 +26,13 @@ owner direction after the security review of the D27 build*) give a restricted u
 link, not the working one, and narrow the two draft previews and a run's issues (FR-105 – FR-107,
 US5-29 – US5-38); they amend FR-038, FR-087, FR-088 and FR-101 and narrow OP-27d. The same session
 records that FR-033 stands as written against the batched bulk pre-check, and adds FR-108 and
-US4-14 (website-rule passes never overlap). Plan, tasks, the threat model's task map and analyze
-have not taken these up yet; analyze round 8's "clean" does not cover them.
+US4-14 and US4-15 (website-rule passes never overlap, also when a pass's exclusivity is lost). Plan
+(§ *Review round 1, addendum 2*), tasks (T150 – T160, checkpoint 3g) and the threat model's task map
+took them up on 2026-12-11, and analyze round 9 (2026-12-11, `analysis.md`) found no gap in this spec;
+its warn items for the architect (test and task text) are listed there. The owner's position of
+2026-12-11 (relayed by the coordinator): the product owner's choices under D29 and D30 and the
+reading of the run counts are **built as written**; a different answer later is a change request.
+The build waits for the builders.
 **Acceptance**: `acceptance-final.md` (2026-12-07) — accepted with conditions; the branch is ready to be prepared for the upstream PR once the pre-PR steps listed there are done
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
 website rule), with the owner decisions of 2026-11-24.
@@ -816,7 +821,9 @@ or switched off (FR-073), keep today's behaviour.
   record that guarantee. The review found the exclusivity can lapse while a pass is still running
   (for example when the database ends an idle transaction that holds it). The guarantee is a
   consequence of FR-061 (membership follows the latest change), not a new product choice, so it is
-  recorded as a requirement with no mechanism named. → FR-108, US4-14.
+  recorded as a requirement with no mechanism named. → FR-108, US4-14. *Update 2026-12-11*: the
+  lost-holder case the review found is now part of the requirement (US4-15), and the architect's
+  plan covers it with a fencing epoch.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -1084,6 +1091,11 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
     timeout, **When** another worker process starts a pass while the first is still running,
     **Then** the second does not write membership until the first has ended, and the governed
     channel's membership ends as the newer evaluation computes it (2026-12-11, FR-108).
+15. **Given** a website-rule membership pass whose exclusivity is lost while it is still running
+    (the database connection that holds it is ended or dropped), **When** another worker process
+    starts a pass, applies its result, and the first pass then reaches its next membership write,
+    **Then** the first writes nothing more, the channel's membership is the newer pass's result,
+    and the first pass's unwritten work is not lost: a later pass applies it (2026-12-11, FR-108).
 ---
 
 ### User Story 5 - A restricted user cannot step around the line checks (Priority: P2; after Phase 9a-1)
@@ -1680,8 +1692,13 @@ repeat as an unrestricted user and with the feature off.
   another is running MUST NOT lose its work: a later pass applies it once the running pass has
   ended. An older pass's result MUST NOT overwrite a newer one's. The mechanism is the architect's;
   the documentation for operators MUST name any database setting the guarantee depends on. A pass
-  whose holder loses its database connection mid-pass is not covered by this requirement yet: that
-  gap is open for the architect (2026-12-11).
+  whose exclusivity is lost mid-pass — the database connection that holds it is ended or dropped —
+  is covered too: once another pass has taken over it MUST write nothing further, the newer pass's result stands,
+  and the cut pass's unwritten work is applied by a later pass (US4-15). Plan.md § *Review round 1,
+  addendum 2* chooses the mechanism (a fencing epoch, the table `website_rule_pass_epochs`,
+  data-model §3), so the guarantee depends on no database setting; the operator documentation still
+  names the settings and pooler behaviours that can end a holder, because the cut pass's work is
+  then repeated (2026-12-11).
 
 **Configuration, audit and presence**
 

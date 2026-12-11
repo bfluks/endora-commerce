@@ -17,8 +17,9 @@ are added. Required items only. Plan and tasks took it up on 2026-12-11 (plan.md
 
 **Amended 2026-12-11** (product owner, after the security review of the D27 build at `f878dc3069`;
 spec D28 – D30, owner direction): TM-22 gains the working-link exposure in the feed read model (B1)
-and the draft previews and run issues (W1, W2), with their required items and residuals. Not yet
-planned; the §3 row says so.
+and the draft previews and run issues (W1, W2), with their required items and residuals. Planned
+2026-12-11 (plan.md § *Review round 1, addendum 2*): tests T150 – T152, build T153, docs T158 and
+T159, spec record T160, review checkpoint 3g.
 
 **Amended 2026-12-11** (product owner, recording the owner's answers to spec D27's open points
 OP-27a – OP-27e): TM-22 adds feed duplicate and the delivery target update to the refused actions,
@@ -463,16 +464,20 @@ direction; FR-105 – FR-107, US5-29 – US5-38).*
     scope read failure is not caught (no fail-open); absent / off ⇒ no refusal;
   - unrestricted users unaffected; existing feeds, tokens, runs and deliveries keep working (D7
     pattern, documented);
-  - (D28, FR-105) every admin answer carrying a feed's token view gives a restricted user the masked
-    form (`url` from the prefix and `…`, `urlIsLive: false`; `prefix`, `rotatedAt`, `revokedAt`
-    unchanged); no admin answer carries the plaintext or a working link to them; nothing is revoked;
-  - (D29, FR-106) the template preview answers a hidden product (or a hidden variant named by id)
-    exactly as an unknown one and never picks a hidden variant; the selection preview's count and
-    sample hold only visible products;
-  - (D30, FR-107) a run's issue list and export hold only issues of visible products and those that
-    name no product; an issue whose product cannot be shown visible (hidden, or gone) is left out;
-  - all three read the same per-request restriction (no fail-open); absent / off or unrestricted ⇒
-    today's answers.
+  - (D28, FR-105; tests T150, build T153) every admin answer carrying a feed's token view gives a
+    restricted user the masked form (`url` from the prefix and `…`, `urlIsLive: false`; `prefix`,
+    `rotatedAt`, `revokedAt` unchanged); no admin answer carries the plaintext or a working link to
+    them (the token is not even decrypted for them: a required `link` argument on the token view,
+    `revealTokenFor` never reached); nothing is revoked;
+  - (D29, FR-106; tests T151, build T153) the template preview answers a hidden product (or a hidden
+    variant named by id) exactly as an unknown one and never picks a hidden variant; the selection
+    preview's count and sample hold only visible products;
+  - (D30, FR-107; tests T152, build T153) a run's issue list and export hold only issues of visible
+    products and those that name no product; an issue whose product cannot be shown visible (hidden,
+    or gone) is left out;
+  - all three read the same per-request restriction, first in the handler, never caught (no
+    fail-open: T150, T153); absent / off or unrestricted ⇒ today's answers; the docs (FR-088,
+    FR-101) say it: T158, T159.
 - Residual (accepted by the owner, 2026-12-11, spec D27 OP-27c – OP-27e): edit and generate change
   what an existing URL serves but hand no file to the restricted user; a URL the user obtained, or a
   delivery target set, before the restriction keeps working (documented, as D7 for API keys; from
@@ -480,7 +485,8 @@ direction; FR-105 – FR-107, US5-29 – US5-38).*
   feed action is disabled in the Admin UI and no overview warning is shown in this round. Webhooks are accepted (ids and SKUs only; the `integrations:manage`
   overview warning covers them; maintainer, D27). From D28 – D30: a run's recorded counts and a
   feed's `publishedItemCount` stay global, revealing how many products of the selection the user
-  cannot see but not which (product-owner reading, to be confirmed by the owner); the feed screen
+  cannot see but not which (product-owner reading, built as written on the owner's position of
+  2026-12-11); the feed screen
   shows a restricted user the masked-link copy written for early tokens, which suggests *Replace*,
   a refused action (no UI work this round, OP-27e).
 

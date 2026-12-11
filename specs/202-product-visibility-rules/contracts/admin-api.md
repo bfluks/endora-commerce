@@ -180,12 +180,32 @@ either exists (FR-087, P2):
 | `POST /api/v1/admin/product-feeds/:id/token/rotate` | `…_product_feed_token_rotate` | the feed keeps its token and URL; no new token or URL |
 | `GET /api/v1/admin/product-feeds/:id/artefact`, `GET /api/v1/admin/product-feeds/:id/runs/:runId/artefact` (and the `HEAD` Fastify derives from each) | `…_product_feed_download` | no file content, whoever created the feed |
 | `PUT /api/v1/admin/product-feeds/:id/delivery` | `…_product_feed_delivery_update` | no delivery target created or changed; the stored target and its credentials stay |
-| every other route of the module, including `POST …/:id/delivery/test`, `PATCH`, `POST …/:id/generate`, `DELETE …/:id/delivery`, token revoke, the public route | — | unchanged (FR-087, OP-27b – OP-27d) |
+| every other route of the module, including `POST …/:id/delivery/test`, `PATCH`, `POST …/:id/generate`, `DELETE …/:id/delivery`, token revoke, the public route | — | not refused (FR-087, OP-27b – OP-27d); some answers are narrowed, see below |
 
-*Product owner, 2026-12-11 (spec D28 – D30; not yet planned):* none of these routes is refused, but
-for a restricted user the list, detail, `PATCH` and token revoke answers carry the masked link
-(FR-105), the two `feed-previews` routes are narrowed (FR-106) and the run issue list and export are
-narrowed (FR-107). The architect owns this section's update.
+*2026-12-11 (spec D28 – D30; planned in plan.md § *Review round 1, addendum 2*, built by tasks
+T150 – T153, review checkpoint 3g):* none of these routes is refused and no request or response
+**shape** changes (the OpenAPI baseline is unchanged). For a restricted user (mapped or fail-closed)
+while `product_visibility_rules` is present and on, the answers below are **narrowed**; for every
+other caller, and while the module is absent, disabled or switched off, they are today's. The
+restriction is read once per request, first in the handler, and a failed read answers 5xx, never the
+unnarrowed answer (TM-22).
+
+| Route | For a restricted user | Spec |
+| --- | --- | --- |
+| `GET /api/v1/admin/product-feeds`, `GET …/:id`, `PATCH …/:id` | each feed's `token` is the **masked** view: `url` is the public URL built from `prefix` and `…` (a form that serves nothing), `urlIsLive: false`; `prefix`, `rotatedAt`, `revokedAt` as stored; no plaintext in any part of the body | FR-105, US5-29 – US5-31 |
+| `POST …/:id/token/revoke` | `token.url: null`, `urlIsLive: false` (as for every user after a revoke); the link stops serving as today | FR-105, US5-30 |
+| (the masking, in general) | withdraws nothing: the token stays live, the public URL keeps serving, scheduled runs and deliveries go on | FR-105, US5-32 |
+| `POST /api/v1/admin/feed-previews/template` | a product hidden from the user answers exactly as a product id that does not exist (`404 NOT_FOUND`, `Product not found.`, nothing rendered); a hidden variant of a visible product named by id answers as an unknown variant (`404 NOT_FOUND`, `Product variant not found.`); with no variant named a hidden variant is never picked; a product with no visible variant answers `Product not found.` | FR-106, US5-33 |
+| `POST /api/v1/admin/feed-previews/selection` | `matchedCount` counts, and `sample` holds, only products visible to the user; only hidden products match ⇒ `matchedCount: 0`, `sample: []` | FR-106, US5-34 |
+| `GET …/:id/runs/:runId/issues` | holds the issues of visible products and the issues that name no product, with the `severity` / `reason` filters and `limit` applied to those rows; an issue whose product or variant is hidden, or no longer exists, is left out; each kept row is as today; `pagination` is `{ cursor: null, hasMore: false, limit }` as today | FR-107, US5-36 |
+| `GET …/:id/runs/:runId/issues/export` | the CSV holds exactly the rows the list would hold (filters off), header and `Content-Disposition` unchanged | FR-107, US5-37 |
+| `GET …/:id/runs`, `GET …/:id/runs/:runId`, the feed's `publishedItemCount` | **unchanged for every user**: a run's recorded counts (`consideredCount`, `emittedCount`, `skippedCount`, `warningCount`, `issueOverflow`) stay whole-selection numbers, an accepted oracle that says how many products the user cannot see, not which | FR-107, FR-088, US5-38 |
+
+Contract comment, no schema change: `productFeedTokenSchema` (`packages/contracts/src/product-feeds.ts`)
+documents that `url` / `urlIsLive` also take the masked form for a restricted administrator; an
+empty changeset for `@endora-commerce/contracts` records it (T153). The Admin UI is not changed
+(OP-27e): the feed screen's masked-link copy, written for early tokens, is inaccurate for a
+restricted user and points at *Replace*, which is refused; accepted for this round (FR-105).
 
 **`quoteRequestCommandPort` callers** (FR-095, FR-096; in-process, not HTTP): see ports.md §7.
 

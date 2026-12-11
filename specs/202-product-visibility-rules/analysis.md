@@ -322,3 +322,139 @@ US4-14 (the requirement → task map in `tasks.md` marks them not yet planned); 
 comments; then a new analyze round. **For the owner**: the masked-link copy shown to a restricted
 user (FR-105 residual), the run-count oracle (D30 reading), and whether to accept FR-033's chunk
 window instead of the per-write re-check.
+
+## Round 9 — 2026-12-11 (review round 1, addendum 2: D28 – D30, FR-105 – FR-108, FR-033 per write)
+
+Analyzed by the product owner (`endora-commerce-product-owner`) at `7f740b3bd8` on
+`feat/202-product-visibility-rules`: spec.md *Session 2026-12-11 — owner direction after the
+security review of the D27 build* (D28 – D30, FR-105 – FR-108, US5-29 – US5-38, US4-14, the FR-033
+record), plan.md *Review round 1, addendum 2*, tasks.md Part C (T150 – T157), checkpoint 3g, Part D
+(T158 – T160), threat-model.md TM-1 and TM-22. Read-only except the fixes listed; no build, no test
+run (nothing is built yet). **Owner position** (relayed by the coordinator): the product owner's
+"to be confirmed" choices under D29 and D30, the global run counts and FR-033 "at the moment of the
+write" are built as written; FR-108 is met by the architect's epoch fence (a migration and the table
+`website_rule_pass_epochs`).
+
+**Upstream drift.** `git fetch` then `git log f741aebe85..origin/master -- packages/modules/{product_feeds,catalog,product_visibility_rules}
+packages/contracts/src/{product-feeds,catalog,product-visibility}.ts` prints nothing; the only commit
+since the plan's measuring point is the plan and tasks commit itself (`7f740b3bd8`, docs). **Line
+references**: every file-and-line reference of plan.md addendum 2 and tasks.md Part C was re-read at
+the tip and holds (`routes.admin.ts` 168, 224, 235, 261, 279, 289, 357, 412, 432, 563;
+`routes.templates.ts` 55, 250; `feed-dto.ts` 42, 81; `template-preview.service.ts` 290, 300;
+`product-selection.service.ts` 151, 184, 224, 253; `feed-generation.service.ts` 340, 704;
+`product-visibility-refusal.ts` 64, 89; `index.ts` 165, 218; `plugin.ts` 369, 1082; the contracts at
+`product-feeds.ts` 904 – 919 and `catalog.ts` 2736 – 2742, 2846, 4326; `catalog-bulk-update.service.ts`
+122 – 127, 300, 368, 383 – 389, 498 – 511, 521, 588; `catalog-admin.service.ts` 303, 322, 765, 849,
+867 – 870, 969, 1725, 1747, 1754, 1790, 1807, 2151; `product-scopes.service.ts` 893, 950;
+`bulk-operation.service.ts` 490; `admin-product-visibility.ts` 110; `admin-visibility-scope.ts`
+130 – 133, 168 – 192; the website-rule worker 104, 218 and service 417, 585, 617, 752, 832;
+`index.ts` 255). `toFeedDto` has exactly the six callers the plan names.
+
+**Coverage, both directions.** Every FR and scenario of the session maps to a task and a test:
+FR-105 and US5-29 – US5-32 → T150 (unit token view, viewer, route placement; database), T153;
+FR-106 and US5-33 – US5-35 → T151, T153; FR-107 and US5-36 – US5-38 → T152, T153; FR-033 → T154
+(unit per write kind; database incl. statement count), T155; FR-108 and US4-14 → T156, T157;
+FR-088 and FR-101 additions → T158, T159; the record → T160. Every test case of T150 – T152, T154,
+T156 names the FR or scenario it asserts, and the requirement → task map and the TM map in
+tasks.md and threat-model.md §3 carry the same ids. Nothing is planned that the spec does not ask
+for except the required `narrowerFor` option (listed under FR-101's "any the build adds") and one
+table (FR-108, justified in plan Decision 2's rejected list).
+
+**Streams.** C1 (`product_feeds` + the contracts comment), C2 (`catalog`), C3
+(`product_visibility_rules` + its migration registry, `BT/integration/product_visibility_rules/**`,
+the search queue test and the bench) share no file: the three changeset files differ
+(`202-product-feeds-restricted-refusals.md` extended and `202-contracts-feed-token-comment.md` for
+C1, `202-bulk-update-per-write-visibility.md` for C2, `202-website-rule-pass-fence.md` for C3), the
+generated migration registry and the lockfile are C3's alone (C1 and C2 add no migration, no
+dependency), and no stream's test directory is another's. Two read-only crossings exist and are now
+written into tasks.md (C1's `settleFlags` import from C3's `fixtures.ts`; C2's pin run of C3's
+`admission-bulk-undo.test.ts`). The only file all three would touch is `tasks.md` (ticks, notes):
+fixed below.
+
+**Contradictions with earlier decisions.** None found. FR-087 (runs, files, edit, generate, earlier
+links unchanged) holds: T151 pins that a run still emits hidden products and T153 leaves the run's
+entry unnarrowed. FR-033 stands as written and TM-1's "per product at write time" is what T154 and
+T155 build (the batched chunk read stays as the fast path). D27's OP-27d is narrowed by D28 in the
+spec and TM-22 says so. FR-060 (never cached) is asserted by T150's role-change case. FR-005
+(variants) and FR-023 (fail-closed) are carried by T151 and T152. Constitution I, XI, XVII: the plan's
+table holds against the code read (the shell is already composed in `product_feeds/src/backend/index.ts`;
+`filterVisible` and `scopeFor` are on `DegradingAdminProductVisibility`).
+
+**Fixed in this round (task text; the two known gaps).**
+1. **T153, selection preview.** `countProductIds`' walk path (`:237`) and `sampleProducts` (`:259`)
+   both read through `iterateProductIds(scope)`, which the plan keeps unnarrowed for the run, so
+   the narrower would never have reached the walk or the sample (only the SQL count path). T153 now
+   moves the body into a private `#iterate(scope, narrower)`; the public `iterateProductIds(scope)`
+   delegates with `null` and stays the run's only entry. T151's selection test pins that neither
+   preview goes through the public method.
+2. **T151 / T153, template preview spelling.** `filterVisible` answers the database's spelling of an
+   id (it returns the ids it read, not the caller's), so comparing the request's `productId` (or
+   `variantId`) with it would answer a visible product named in upper case as hidden. T153 now says
+   to compare the catalog record's `product.id` and each hydrated item's `variantId`; T151 gains the
+   upper-case test for a visible product and variant (and the hidden one in upper case still
+   answers as unknown).
+3. **tasks.md.** Part C now says builders do not edit `tasks.md` (shared by all three streams; the
+   coordinator ticks) and lists the two read-only crossings; the analyze gate line points here.
+
+**Open for the architect (warn; not decided here; none blocks C2).**
+- **R9-W1 [warn] T150 – T152, T153 — route-level tests for the other restriction reads.** T150 asserts
+  "read first, before any dependency, not caught" for list, detail, `PATCH` and revoke only. The
+  selection preview, the template preview, the issue list and the export also read the restriction
+  (`viewer.narrowerFor`); checkpoint 3g's security bullet requires all of them to be read first and
+  uncaught, and the export to resolve the narrower **before** the headers are set (a failure is a 5xx
+  envelope, not a half-written CSV), but no test is named for it. Add to
+  `routes.restricted-refusal.test.ts` (or a sibling over the same tripwire dependencies): each of the
+  four routes asks the viewer once before any other dependency, a rejecting viewer answers a 5xx and
+  touches no dependency, and for the export no `Content-Type` / `Content-Disposition` header is set
+  and nothing is streamed.
+- **R9-W2 [warn] T152 — the issue walk past one page.** The plan walks the run's issues in pages of 500;
+  the database test (`limit=1`, first-ordered row hidden) stays inside the first page. Add a case
+  where more than one page of hidden rows precedes the first visible one (make the page size a
+  constant the unit test can lower to 2, or insert more than 500 rows), and one where the rows run
+  out before `limit` is reached.
+- **R9-W3 [warn] T156, T157 — the test adapter.** `websiteRules(h)` (`website-rule-fixtures.ts:114`)
+  returns the container's service itself; callers also use `withLimits(...)` (a sibling service),
+  `limits`, `createPreview`, `runPreview`, and cast it to reach `markProducts`
+  (`admission.test.ts:46`, `admission-bulk-undo.test.ts:30`). T157's "wraps the service so its callers
+  pass no fence" must keep every one of those members (`withLimits` returning a wrapped sibling), and
+  T156's fence test needs the **unwrapped**, fence-taking service (a second accessor beside
+  `websiteRules`) to drive `exclusive((fence) => service.applyPreview(id, fence))` with the real lock.
+- **R9-N1 [note] T154 — a product partly written.** A bulk edit that changes several kinds of field runs
+  separate writes (item Command, then the scope Command, then the channel membership). If a product
+  turns hidden between two of them, the later one refuses and `classifyPerProductError` answers
+  `skipped`, `product_not_found`, although the earlier write committed. Say in T154 what the outcome
+  of such a product is (its earlier `changedFields` must not be reported as unwritten).
+- **R9-N2 [note] T155, T158 — the membership write is a check before the write, not inside a
+  transaction.** The plan says so ("where the write has one"). T158's bulk row must say "checked
+  immediately before each product's write" rather than imply atomicity for the sales-channel
+  membership pairs.
+- **R9-N3 [note] T152 — id spelling in the issue rows.** `keepVisibleIssues` compares each row's stored
+  product and variant ids with the narrower's database-spelled sets, the same trap as fix 2; issue
+  rows are written from catalog records (lower case), so it holds today. Compare through the
+  catalog record's id, or lower-case both sides, so a row written another way cannot read as hidden.
+- **R9-N4 [note] T157 — keep the epoch table out of resets.** The test reset (`backend/test/helpers/test-server.ts`)
+  truncates an explicit list that holds no `website_rule_*` table, and `clearWebsiteRules`
+  (`website-rule-fixtures.ts:59-63`) lists its tables by name; the epoch table must stay out of
+  both (a missing row fails every pass closed). Recorded so a builder does not add it.
+
+**Verdict.** The spec has no gap against plan, tasks, contracts, data model or threat model; the two
+known task-text gaps are fixed; **three warn items (R9-W1 – R9-W3) and four notes remain for the architect's
+text** and are listed above with the text to add. No finding blocks stream C2 (T154, T155); C1 and C3
+should take R9-W1 – R9-W3 into their failing tests first.
+
+**Spec record (T160, product owner) — done in this round.**
+- `contracts/admin-api.md` §4: the *not yet planned* note is replaced by the route table of what is
+  masked and narrowed (FR-105 – FR-107, T150 – T153), the contract comment, and the accepted UI
+  residual; the "every other route … unchanged" row now says "not refused; some answers are narrowed".
+- `data-model.md` §3: `website_rule_pass_epochs` (one row, seeded `(1, 0)`, bumped by a pass,
+  read `for share` by every membership batch, platform-global, no foreign key) and §4 *Pass epoch*.
+- `spec.md`: the header (planned, analyzed, the owner's position); FR-108's closing sentence (the
+  lost-holder case is covered, the mechanism is plan.md's fencing epoch, the operator documentation
+  still names the settings); new **US4-15** (the lost holder; asserted by T156) beside US4-14; the
+  product-owner record of FR-108 updated. The "to be confirmed by the owner" labels inside D29 and
+  D30 stay as the record of what the product owner chose; the header records that they are built as
+  written.
+- `threat-model.md` TM-22: the *Amended* note points at T150 – T160 and checkpoint 3g, the *Required*
+  items name their tests and build tasks (T150 – T153, T158, T159), and the run-count residual says it
+  is built as written on the owner's position. TM-1's §3 row already points at T154, T155.
+- `tasks.md`: T160 ticked; FR-108's map row names US4-15.

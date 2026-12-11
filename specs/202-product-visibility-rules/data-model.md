@@ -183,6 +183,23 @@ admission — a per-language status write never sets it (N3).
 
 `(product_id PK, marked_at)` — products to re-evaluate on every governed channel.
 
+### `website_rule_pass_epochs` (FR-108, US4-14, US4-15; plan.md § *Review round 1, addendum 2*, Decision 2)
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | smallint PK | check (`id = 1`): the table holds exactly one row |
+| `epoch` | bigint not null | the fencing epoch of the website-rule pass; seeded `(1, 0)` by the migration |
+
+Written by one statement only: a pass that has taken the pass lock runs
+`update "website_rule_pass_epochs" set "epoch" = "epoch" + 1 where "id" = 1 returning "epoch"` on
+a connection of its own and keeps the epoch it got. Read by the first statement of **every
+membership batch** of a pass (`select "epoch" … where "id" = 1 for share`); a different epoch means
+a newer pass has taken over, so the batch writes nothing and the pass stops (it is retried, not
+lost). `for share` makes the next pass's bump wait for a batch that is in flight. A missing row
+fails the pass closed. Platform-global (`@GlobalEntity()`, like `website_rule_stale_products`); no
+foreign key; never truncated by a test reset or a clean-up of website-rule data. Read and written
+only by the pass; dropping the table makes passes fail closed.
+
 ## 4. State transitions
 
 - **Designation**: none → set → changed / cleared (each schedules a whole rebuild of the currency;
@@ -192,6 +209,9 @@ admission — a per-language status write never sets it (N3).
 - **Generation**: served n → building n+1 → swap (served n+1, rows of n deleted) → idle; a rebuild
   request while building restarts from the newer designation.
 - **Preview**: pending → ready | failed → applied | expired.
+- **Pass epoch**: `n` → `n + 1` each time a pass takes the pass lock (the only transition). A batch
+  of a pass holding epoch `m` commits only while the row still reads `m`; otherwise it is refused
+  and the pass is retried.
 - **Attachment**: none → attached (apply preview) → changed (apply preview) → detached (row
   deleted; membership unchanged — FR-058).
 
