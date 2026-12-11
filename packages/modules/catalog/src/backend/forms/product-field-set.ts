@@ -47,13 +47,13 @@ import {
  *     duplicate (D-300.50, R-27.9);
  *   - `product.scoped_values.copy_to_channels` — one entry per target scope;
  *   - `product.url_keys.update` — one entry per key it wrote.
- * - WP-P3 (T112, D-300.36) — `product.scopes.update`, the Availability
- *   section's per-channel write (`PATCH …/scopes`, and per product the bulk
- *   scoped-status edit), a scoped **rule-check-only** writer of `status`,
- *   `audience` and `window`: one entry per scope it changes — the Global
- *   window, each Channel, each Channel × language status. D-300.36 made it
- *   rule-check-only because the bulk edit ran it, and that run is reversible
- *   (D-300.8). `specs/202-product-visibility-rules/` T049 declares
+ * - WP-P3 (T112, D-300.36 as amended) — `product.scopes.update`, the
+ *   Availability section's per-channel write (`PATCH …/scopes`), a scoped
+ *   **hookable** writer of `status`, `audience` and `window`: one entry per
+ *   scope it changes — the Global window, each Channel, each Channel ×
+ *   language status. D-300.36 first made it rule-check-only because the bulk
+ *   edit ran it, and that run is reversible (D-300.8).
+ *   `specs/202-product-visibility-rules/` T049 declares
  *   `product.scopes.update` hookable (`CATALOG_HOOKABLE_ACTIONS.productScopesUpdate`,
  *   the website rule's reactivation hook), so it is registered on that ref, and
  *   the bulk edit's per-product channel status runs under its own unhookable

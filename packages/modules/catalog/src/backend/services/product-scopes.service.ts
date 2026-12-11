@@ -110,10 +110,11 @@ export interface ProductScopeWritePlan {
   before: ScopeAuditState;
   after: ScopeAuditState;
   /**
-   * `specs/193-admin-form-extensions/` WP-P3, T112 (D-300.36) — what the write leaves of the
-   * product field set at each scope it changes, in the scoped save's shape, for the field-rule
-   * check: `product.scopes.update` is a scoped rule-check-only writer of `status`, `audience` and
-   * `window`. Only a field whose value moves is listed — a re-sent value is no change (D-300.11) —
+   * `specs/193-admin-form-extensions/` WP-P3, T112 (D-300.36, amended by
+   * `specs/202-product-visibility-rules/` T049) — what the write leaves of the product field set at
+   * each scope it changes, in the scoped save's shape, for the field-rule check and the hooks:
+   * `product.scopes.update` is a hookable scoped writer of `status`, `audience` and `window`
+   * (`CATALOG_HOOKABLE_ACTIONS.productScopesUpdate`). Only a field whose value moves is listed — a re-sent value is no change (D-300.11) —
    * as its new value, or `{ inherit: true }` where the override goes. The Global window first,
    * then each channel in request order, each followed by its languages.
    */
@@ -926,8 +927,10 @@ export class ProductScopesService {
     /** The bulk edit's refusal ({@link writeStatusForBulkEdit}), after the row lock. */
     beforeWrite?: (em: EntityManager) => Promise<void>,
   ): Command<ScopeCommandResult> {
-    // `specs/193-admin-form-extensions/` T112 (D-300.36) — each scope the write changes, for the
-    // field-rule check: the scopes write is a scoped rule-check-only writer of the product field set.
+    // `specs/193-admin-form-extensions/` T112 (D-300.36, amended by spec 202 T049) — each scope the
+    // write changes, for the field-rule check and the hooks: as `product.scopes.update` the scopes
+    // write is a hookable scoped writer of the product field set; under the bulk edit's
+    // `product.bulk_update.scoped_status` ({@link writeStatusForBulkEdit}) a rule-check-only one.
     let hookScopes: ProductScopedValuesHookScope[] = [];
     return {
       action: 'product.scopes.update',

@@ -1319,6 +1319,11 @@ export interface SalesChannelEditorZoneProps {
   readonly saveSession: EditorSaveSessionHandle;
 }
 
+/** A role-screen zone: the role it is about (`admin_users.roles.*`, spec 202 R-14). */
+export interface AdminRoleZoneProps {
+  readonly roleId: string;
+}
+
 /**
  * A zone mounted once at the end of an organization's detail screen.
  *
@@ -1333,11 +1338,6 @@ export interface SalesChannelEditorZoneProps {
  * that screen's strip (`specs/197-universal-record-tabs/` data-model §3, layer
  * 2a): a contributed panel may join the same one Save.
  */
-/** A role-screen zone: the role it is about (`admin_users.roles.*`, spec 202 R-14). */
-export interface AdminRoleZoneProps {
-  readonly roleId: string;
-}
-
 export interface OrganizationDetailZoneProps {
   readonly organizationId: string;
   /** Feature 180 — the organization screen's one Save (FR-002, FR-060). */

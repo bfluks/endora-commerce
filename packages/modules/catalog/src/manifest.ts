@@ -1112,10 +1112,12 @@ export const manifest = defineModuleManifest({
   ],
   /**
    * `specs/193-admin-form-extensions/` WP-P1 (FR-120, R-23) — the product field
-   * set: the backend registers its writers with `ctx.fieldSets` (the four
-   * actions above, and as rule-check-only writers the bulk edit's
-   * `product.bulk_update.item`, the duplicate, the copy to other channels and
-   * the URL-key write, and the scopes write).
+   * set: the backend registers its writers with `ctx.fieldSets` — the four
+   * `PRODUCT_HOOKABLE_ACTIONS` and the scopes write `product.scopes.update`,
+   * hookable (D-300.36, amended by `specs/202-product-visibility-rules/` T049),
+   * and as rule-check-only writers the bulk edit's `product.bulk_update.item`
+   * and `product.bulk_update.scoped_status`, the duplicate, the copy to other
+   * channels and the URL-key write.
    */
   fieldSets: [PRODUCT_FIELD_SET],
   /**
