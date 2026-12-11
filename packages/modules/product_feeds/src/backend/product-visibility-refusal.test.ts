@@ -4,7 +4,9 @@ import { HttpError } from '@endora-commerce/platform/http';
 import {
   PRODUCT_FEED_REFUSAL_CODES,
   createProductFeedRefusal,
+  createProductFeedViewer,
   type ProductFeedRefusalCode,
+  type ProductFeedVisibilityNarrower,
 } from './product-visibility-refusal.js';
 
 /**
@@ -123,5 +125,82 @@ describe('product feed refusal pre-handler (spec 202 FR-087, TM-22)', () => {
     expect(() => refuseRestricted('product_visibility_restricted_product_feed_generate')).not.toThrow();
     // @ts-expect-error — nor is the API key one.
     expect(() => refuseRestricted('product_visibility_restricted_api_key_create')).not.toThrow();
+  });
+});
+
+/**
+ * T150 / T151 / T152 (FR-105 – FR-107, FR-060, TM-22) — the per-request viewer: which token view the
+ * acting administrator gets, and the narrower their previews and run issues are read through. It asks
+ * the restriction once per call, with the resolved administrator, never caches, and never catches.
+ */
+describe('product feed viewer (spec 202 FR-105 – FR-107)', () => {
+  const NARROWER: ProductFeedVisibilityNarrower = {
+    visible: async () => ({ productIds: new Set<string>(), variantIds: new Set<string>() }),
+  };
+
+  function viewerWith(answer: { restricted: boolean | Error; narrower?: ProductFeedVisibilityNarrower | null | Error }) {
+    const isRestricted = vi.fn(async (adminUserId: string) => {
+      void adminUserId;
+      if (answer.restricted instanceof Error) throw answer.restricted;
+      return answer.restricted;
+    });
+    const narrowerFor = vi.fn(async (adminUserId: string) => {
+      void adminUserId;
+      if (answer.narrower instanceof Error) throw answer.narrower;
+      return answer.narrower ?? null;
+    });
+    const resolveAdminUserId = vi.fn((request: FastifyRequest) => (request as unknown as { adminUserId: string }).adminUserId);
+    const viewer = createProductFeedViewer({ restriction: { isRestricted, narrowerFor }, resolveAdminUserId });
+    const request = { adminUserId: ADMIN_ID } as unknown as FastifyRequest;
+    return { viewer, isRestricted, narrowerFor, resolveAdminUserId, request };
+  }
+
+  it("restricted ⇒ linkViewFor answers 'masked'", async () => {
+    const { viewer, request, isRestricted } = viewerWith({ restricted: true });
+    await expect(viewer.linkViewFor(request)).resolves.toBe('masked');
+    expect(isRestricted).toHaveBeenCalledWith(ADMIN_ID);
+  });
+
+  it("unrestricted ⇒ linkViewFor answers 'live'", async () => {
+    const { viewer, request } = viewerWith({ restricted: false });
+    await expect(viewer.linkViewFor(request)).resolves.toBe('live');
+  });
+
+  it('asks once per call with the resolved administrator, never cached between calls (FR-060)', async () => {
+    const { viewer, request, isRestricted, resolveAdminUserId } = viewerWith({ restricted: false });
+    await expect(viewer.linkViewFor(request)).resolves.toBe('live');
+    expect(isRestricted).toHaveBeenCalledTimes(1);
+    expect(resolveAdminUserId).toHaveBeenCalledWith(request);
+    isRestricted.mockImplementation(async () => true);
+    await expect(viewer.linkViewFor(request)).resolves.toBe('masked');
+    expect(isRestricted).toHaveBeenCalledTimes(2);
+    expect(isRestricted).toHaveBeenNthCalledWith(2, ADMIN_ID);
+  });
+
+  it('a reader that rejects ⇒ linkViewFor rejects with that error, not caught (TM-22)', async () => {
+    const failure = new Error('scope read failed');
+    const { viewer, request } = viewerWith({ restricted: failure });
+    await expect(viewer.linkViewFor(request)).rejects.toBe(failure);
+  });
+
+  it('narrowerFor answers the restriction’s narrower for the resolved administrator, once per call', async () => {
+    const { viewer, request, narrowerFor, isRestricted } = viewerWith({ restricted: true, narrower: NARROWER });
+    await expect(viewer.narrowerFor(request)).resolves.toBe(NARROWER);
+    expect(narrowerFor).toHaveBeenCalledTimes(1);
+    expect(narrowerFor).toHaveBeenCalledWith(ADMIN_ID);
+    expect(isRestricted).not.toHaveBeenCalled();
+    await viewer.narrowerFor(request);
+    expect(narrowerFor).toHaveBeenCalledTimes(2);
+  });
+
+  it('narrowerFor answers null when the scope narrows nothing', async () => {
+    const { viewer, request } = viewerWith({ restricted: false, narrower: null });
+    await expect(viewer.narrowerFor(request)).resolves.toBeNull();
+  });
+
+  it('a narrower read that rejects ⇒ narrowerFor rejects with that error, not caught (TM-22)', async () => {
+    const failure = new Error('scope read failed');
+    const { viewer, request } = viewerWith({ restricted: true, narrower: failure });
+    await expect(viewer.narrowerFor(request)).rejects.toBe(failure);
   });
 });

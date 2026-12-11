@@ -4,7 +4,8 @@ import { HttpError } from '@endora-commerce/platform/http';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import { registerProductFeedsAdminRoutes, type ProductFeedsAdminRoutesDeps } from './routes.admin.js';
 import { registerProductFeedsDeliveryRoutes, type ProductFeedsDeliveryRoutesDeps } from './routes.delivery.js';
-import { createProductFeedRefusal } from './product-visibility-refusal.js';
+import { registerProductFeedsTemplateRoutes, type ProductFeedsTemplateRoutesDeps } from './routes.templates.js';
+import { createProductFeedRefusal, createProductFeedViewer } from './product-visibility-refusal.js';
 
 /**
  * `specs/202-product-visibility-rules/` T142 (FR-087, P2, TM-22) — where the refusal sits, without a
@@ -14,6 +15,13 @@ import { createProductFeedRefusal } from './product-visibility-refusal.js';
  * route reaches its handler as before. The database-backed proof is
  * `backend/test/contract/product_feeds/restricted-refusals.contract.test.ts` and
  * `backend/test/integration/product_feeds/product-visibility-refusals.test.ts`.
+ *
+ * T150 / T151 / T152 (FR-105 – FR-107, R9-W1) — the routes that read the acting administrator's
+ * product visibility in the handler: the token view (list, detail, `PATCH`, revoke, and create and
+ * duplicate for whoever passes the refusal) and the narrower (both previews, the issue list and the
+ * issue export). Each asks the viewer once, first in the handler — before the params, the body and
+ * any dependency — and lets a failure through uncaught, so a read failure answers a 5xx and touches
+ * nothing; the export resolves the narrower before it sets any header.
  */
 
 const FEED = '11111111-1111-4111-8111-111111111111';
@@ -32,18 +40,40 @@ const REFUSED: Array<{ method: 'GET' | 'HEAD' | 'POST' | 'PUT'; url: string; cod
 ];
 
 const UNGUARDED: Array<{ method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; url: string; payload?: unknown }> = [
-  { method: 'GET', url: BASE },
-  { method: 'GET', url: `${BASE}/${FEED}` },
-  { method: 'PATCH', url: `${BASE}/${FEED}`, payload: { name: 'Renamed' } },
   { method: 'DELETE', url: `${BASE}/${FEED}` },
   { method: 'POST', url: `${BASE}/${FEED}/generate` },
-  { method: 'POST', url: `${BASE}/${FEED}/token/revoke` },
   { method: 'GET', url: `${BASE}/${FEED}/runs` },
   { method: 'GET', url: `${BASE}/${FEED}/runs/${RUN}` },
   { method: 'GET', url: `${BASE}/${FEED}/delivery` },
   { method: 'DELETE', url: `${BASE}/${FEED}/delivery` },
   { method: 'GET', url: `${BASE}/${FEED}/delivery/attempts` },
   { method: 'POST', url: `${BASE}/${FEED}/delivery/test`, payload: {} },
+];
+
+/**
+ * FR-105 — the routes that answer a token view. Each payload or params is malformed on purpose: a
+ * handler that parsed before asking the viewer would answer `400`/`404` where a failing viewer must
+ * answer `5xx`.
+ */
+const LINK_VIEW: Array<{ method: 'GET' | 'POST' | 'PATCH'; url: string; payload?: unknown }> = [
+  { method: 'GET', url: `${BASE}?limit=nope` },
+  { method: 'GET', url: `${BASE}/not-a-uuid` },
+  { method: 'PATCH', url: `${BASE}/${FEED}`, payload: { name: 42 } },
+  { method: 'POST', url: `${BASE}/not-a-uuid/token/revoke` },
+];
+
+/** Create and duplicate ask too, after the refusal let an unrestricted administrator through. */
+const LINK_VIEW_AFTER_REFUSAL: Array<{ method: 'POST'; url: string; payload?: unknown }> = [
+  { method: 'POST', url: BASE, payload: { name: 42 } },
+  { method: 'POST', url: `${BASE}/${FEED}/duplicate`, payload: { slug: 'Not A Slug' } },
+];
+
+/** FR-106 / FR-107 (R9-W1) — the routes read through the narrower. */
+const NARROWED: Array<{ method: 'GET' | 'POST'; url: string; payload?: unknown; label: string }> = [
+  { label: 'selection preview', method: 'POST', url: '/api/v1/admin/feed-previews/selection', payload: { salesChannelId: 'nope' } },
+  { label: 'template preview', method: 'POST', url: '/api/v1/admin/feed-previews/template', payload: { draft: 42 } },
+  { label: 'issue list', method: 'GET', url: `${BASE}/${FEED}/runs/not-a-uuid/issues?severity=nope` },
+  { label: 'issue export', method: 'GET', url: `${BASE}/${FEED}/runs/not-a-uuid/issues/export` },
 ];
 
 let app: FastifyInstance | null = null;
@@ -69,9 +99,50 @@ function tripwire<T>(name: string, used: string[]): T {
   ) as T;
 }
 
-async function appFor(restricted: boolean) {
+interface ViewerAnswer {
+  /** What the viewer's restriction answers, or the error it rejects with. */
+  restricted?: boolean | Error;
+  narrower?: 'none' | 'narrows' | Error;
+}
+
+async function appFor(restricted: boolean, viewerAnswer: ViewerAnswer = {}) {
   const order: string[] = [];
   const used: string[] = [];
+  // One log for the viewer and every dependency, so "the viewer first" is an order, not a guess.
+  const events: string[] = [];
+  const recordingUse = new Proxy(used, {
+    get: (target, member) =>
+      member === 'push'
+        ? (...items: string[]) => {
+            events.push(...items);
+            return target.push(...items);
+          }
+        : Reflect.get(target, member),
+  });
+  const viewer = createProductFeedViewer({
+    restriction: {
+      isRestricted: async () => {
+        events.push('viewer.isRestricted');
+        const answer = viewerAnswer.restricted ?? restricted;
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+      narrowerFor: async () => {
+        events.push('viewer.narrowerFor');
+        const answer = viewerAnswer.narrower ?? (restricted ? 'narrows' : 'none');
+        if (answer instanceof Error) throw answer;
+        return answer === 'none'
+          ? null
+          : {
+              visible: async () => {
+                events.push('narrower.visible');
+                return { productIds: new Set<string>(), variantIds: new Set<string>() };
+              },
+            };
+      },
+    },
+    resolveAdminUserId: () => '33333333-3333-4333-8333-333333333333',
+  });
   const requireAdmin = ((permission?: string) => async () => {
     order.push(`requireAdmin:${permission}`);
   }) as unknown as RequireAdminFactory;
@@ -99,24 +170,44 @@ async function appFor(restricted: boolean) {
   await registerProductFeedsAdminRoutes(instance, {
     requireAdmin,
     refuseRestricted,
-    emFactory: tripwire<ProductFeedsAdminRoutesDeps['emFactory']>('emFactory', used),
-    feeds: tripwire<ProductFeedsAdminRoutesDeps['feeds']>('feeds', used),
-    selection: tripwire<ProductFeedsAdminRoutesDeps['selection']>('selection', used),
-    artefactStore: tripwire<ProductFeedsAdminRoutesDeps['artefactStore']>('artefactStore', used),
-    tokenCache: tripwire<ProductFeedsAdminRoutesDeps['tokenCache']>('tokenCache', used),
+    viewer,
+    emFactory: tripwire<ProductFeedsAdminRoutesDeps['emFactory']>('emFactory', recordingUse),
+    feeds: tripwire<ProductFeedsAdminRoutesDeps['feeds']>('feeds', recordingUse),
+    selection: tripwire<ProductFeedsAdminRoutesDeps['selection']>('selection', recordingUse),
+    catalogProducts: tripwire<ProductFeedsAdminRoutesDeps['catalogProducts']>('catalogProducts', recordingUse),
+    artefactStore: tripwire<ProductFeedsAdminRoutesDeps['artefactStore']>('artefactStore', recordingUse),
+    tokenCache: tripwire<ProductFeedsAdminRoutesDeps['tokenCache']>('tokenCache', recordingUse),
     enqueueRun: async () => {
-      used.push('enqueueRun');
+      recordingUse.push('enqueueRun');
     },
   });
   await registerProductFeedsDeliveryRoutes(instance, {
     requireAdmin,
     refuseRestricted,
-    config: tripwire<ProductFeedsDeliveryRoutesDeps['config']>('config', used),
-    delivery: tripwire<ProductFeedsDeliveryRoutesDeps['delivery']>('delivery', used),
+    config: tripwire<ProductFeedsDeliveryRoutesDeps['config']>('config', recordingUse),
+    delivery: tripwire<ProductFeedsDeliveryRoutesDeps['delivery']>('delivery', recordingUse),
+  });
+  await registerProductFeedsTemplateRoutes(instance, {
+    requireAdmin,
+    viewer,
+    templates: tripwire<ProductFeedsTemplateRoutesDeps['templates']>('templates', recordingUse),
+    io: tripwire<ProductFeedsTemplateRoutesDeps['io']>('io', recordingUse),
+    preview: tripwire<ProductFeedsTemplateRoutesDeps['preview']>('preview', recordingUse),
+    listProductFieldDefinitions: async () => {
+      recordingUse.push('listProductFieldDefinitions');
+      throw new Error('listProductFieldDefinitions reached');
+    },
   });
   app = instance;
-  return { app: instance, order, used };
+  return { app: instance, order, used, events };
 }
+
+const inject = (server: FastifyInstance, route: { method: string; url: string; payload?: unknown }) =>
+  server.inject({
+    method: route.method as 'GET',
+    url: route.url,
+    ...(route.payload !== undefined ? { payload: route.payload as never } : {}),
+  });
 
 describe('product feed routes — where the restricted-visibility refusal sits (spec 202 FR-087)', () => {
   it('refuses the six routes and both HEADs, after the write permission and before any dependency', async () => {
@@ -138,14 +229,89 @@ describe('product feed routes — where the restricted-visibility refusal sits (
   });
 
   it('leaves every other route to its handler, and never asks the restriction', async () => {
-    const { app: server, order } = await appFor(true);
+    const { app: server, order, events } = await appFor(true);
     for (const route of UNGUARDED) {
       order.length = 0;
+      events.length = 0;
       const res = await server.inject({ method: route.method, url: route.url, ...(route.payload ? { payload: route.payload } : {}) });
       const label = `${route.method} ${route.url}`;
       expect(res.body, label).not.toContain('product_visibility_restricted');
       expect(order, label).not.toContain('isRestricted');
+      expect(events.filter((e) => e.startsWith('viewer.')), label).toEqual([]);
     }
+  });
+
+  describe('the token view (FR-105)', () => {
+    it.each([true, false])('restricted=%s: list, detail, PATCH and revoke ask the viewer once, first in the handler, and never refuse', async (restricted) => {
+      const { app: server, order, events } = await appFor(restricted);
+      for (const route of LINK_VIEW) {
+        order.length = 0;
+        events.length = 0;
+        const res = await inject(server, route);
+        const label = `${route.method} ${route.url}`;
+        expect(res.body, label).not.toContain('product_visibility_restricted');
+        expect(order, label).not.toContain('isRestricted');
+        expect(events[0], label).toBe('viewer.isRestricted');
+        expect(events.filter((e) => e.startsWith('viewer.')), label).toEqual(['viewer.isRestricted']);
+      }
+    });
+
+    it('an unrestricted administrator’s create and duplicate ask the viewer once, after the refusal and before anything else', async () => {
+      const { app: server, order, events } = await appFor(false);
+      for (const route of LINK_VIEW_AFTER_REFUSAL) {
+        order.length = 0;
+        events.length = 0;
+        await inject(server, route);
+        const label = `${route.method} ${route.url}`;
+        expect(order, label).toEqual(['requireAdmin:product_feeds:write', 'isRestricted']);
+        expect(events[0], label).toBe('viewer.isRestricted');
+        expect(events.filter((e) => e === 'viewer.isRestricted'), label).toHaveLength(1);
+      }
+    });
+
+    it('a viewer that rejects ⇒ 5xx before the params, the body or any dependency (TM-22: not caught)', async () => {
+      const { app: server, used } = await appFor(false, { restricted: new Error('scope read failed') });
+      for (const route of [...LINK_VIEW, ...LINK_VIEW_AFTER_REFUSAL]) {
+        const res = await inject(server, route);
+        const label = `${route.method} ${route.url}`;
+        expect(res.statusCode, `${label}: ${res.body}`).toBeGreaterThanOrEqual(500);
+        expect(res.body, label).not.toContain('VALIDATION_FAILED');
+      }
+      expect(used).toEqual([]);
+    });
+  });
+
+  describe('the narrowed reads (FR-106, FR-107; R9-W1)', () => {
+    it.each([true, false])('restricted=%s: each asks the narrower once, first in the handler, before any dependency', async (restricted) => {
+      const { app: server, events } = await appFor(restricted);
+      for (const route of NARROWED) {
+        events.length = 0;
+        await inject(server, route);
+        expect(events[0], route.label).toBe('viewer.narrowerFor');
+        expect(events.filter((e) => e.startsWith('viewer.')), route.label).toEqual(['viewer.narrowerFor']);
+      }
+    });
+
+    it('a narrower read that rejects ⇒ 5xx, no dependency touched, uncaught', async () => {
+      const { app: server, used } = await appFor(true, { narrower: new Error('scope read failed') });
+      for (const route of NARROWED) {
+        const res = await inject(server, route);
+        expect(res.statusCode, `${route.label}: ${res.body}`).toBeGreaterThanOrEqual(500);
+        expect(res.body, route.label).not.toContain('VALIDATION_FAILED');
+      }
+      expect(used).toEqual([]);
+    });
+
+    it('the export resolves the narrower before any header: a failure is a JSON envelope, not a half-written CSV', async () => {
+      const { app: server } = await appFor(true, { narrower: new Error('scope read failed') });
+      const res = await server.inject({ method: 'GET', url: `${BASE}/${FEED}/runs/${RUN}/issues/export` });
+      expect(res.statusCode).toBeGreaterThanOrEqual(500);
+      expect(String(res.headers['content-type'])).toContain('application/json');
+      expect(String(res.headers['content-type'])).not.toContain('text/csv');
+      expect(res.headers['content-disposition']).toBeUndefined();
+      expect(res.body).not.toContain('severity,reason');
+      expect(res.json().error.code).toBe('INTERNAL');
+    });
   });
 
   it('an unrestricted administrator reaches the handlers of the six routes', async () => {
