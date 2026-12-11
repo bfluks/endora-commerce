@@ -2627,7 +2627,8 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
   - *Acceptance*: FR-087 (placement, `details`), US5-19 – US5-21, US5-24 – US5-26 (wire shape), TM-22.
   *Build note (2026-12-11)*: written, typechecked and linted; **not run and not seen red**: the build
   environment has no Postgres. The guard-coverage pins compare each restricted role's status with an
-  unmapped twin role holding the same permissions; the state-changing routes and the delivery test
+  unmapped twin role holding the same permissions; the state-changing routes, generate (a queued
+  manual run may refuse the next one, and the harness runs no worker) and the delivery test
   (rate-limited per feed) get a fresh feed per caller. The malformed bodies are schema-invalid JSON
   (Fastify rejects broken JSON syntax before any pre-handler), and one case asserts the platform
   administrator gets `400` for them. Until it runs, placement is held without a database by
@@ -2673,7 +2674,9 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
   `actor_admin_user_id`; the delivery row and its `credential_configurations` row are compared as
   `row_to_json`. "Whoever created the feed": each role's own feed is created while it is unmapped
   (domestic) or mapped to unrestricted (fail-closed), then the role is restricted again. The
-  delivery test and US5-23 use a recording `sftp` adapter, as `delivery.test.ts`.
+  delivery test and US5-23 use a recording `sftp` adapter, as `delivery.test.ts`: US5-25's "the
+  next run delivers where it did before" is a run after the refusal sent to the stored directory, and
+  US5-26's "the connection is checked" is one adapter check per caller, restricted roles included.
 - [x] T142 Implement T139 – T141 (`product_feeds`). **Lands in one commit with T143**: the codes are
   raised here and declared there, and `check:error-translations` fails on either alone (as T123 did).
   - `PF/backend/product-visibility-refusal.ts` (new): the five codes as a union type
@@ -2710,15 +2713,15 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
     builds `productFeedsModule` (`grep -rn "productFeedsModule(" backend packages`: `index.ts` only).
   - *Acceptance* (with T143): T139 – T141 pass; the module's existing suites stay green
     (`BT/contract/product_feeds/*`, `BT/integration/product_feeds/{delivery,public-fetch,command-coverage,module-owned-surface-off-state,credentials-off-delivery}.test.ts`).
-  *Build note (2026-12-11)*: as planned, with one deviation in form: each of the six routes spells its
-  options inline, `{ preHandler: [deps.requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION),
-  deps.refuseRestricted('<code>')] }`. A local helper building that object failed
-  `check:action-route-permissions` (the palette action `create-product-feed` targets the create route,
-  and the check reads the gate statically: "unreadable gate"). Added beyond the plan:
-  `PF/backend/routes.restricted-refusal.test.ts`, a database-free placement test over the real route
-  registrations with dependencies that throw on use: the six routes and both `HEAD`s refuse after
-  `requireAdmin(product_feeds:write)` with no dependency touched, the twelve other routes never ask
-  the restriction (checked to fail when the delivery `PUT` loses its guard).
+  *Build note (2026-12-11)*: as planned; each of the six routes spells its options inline, as this
+  task prescribes (a local helper building that object was tried and failed
+  `check:action-route-permissions`: the palette action `create-product-feed` targets the create route
+  and the check reads its gate statically). Beyond the plan: the module also exports
+  `PRODUCT_FEED_REFUSAL_CODES` (the five codes as a tuple, from which the union type is derived; T139
+  asserts it), and `PF/backend/routes.restricted-refusal.test.ts` is added, a database-free placement
+  test over the real route registrations with dependencies that throw on use: the six routes and both
+  `HEAD`s refuse after `requireAdmin(product_feeds:write)` with no dependency touched, and the twelve
+  other routes never ask the restriction (checked to fail when the delivery `PUT` loses its guard).
   `boot-reconcile-presence.test.ts` green unchanged; the module's package suite green (38 files). The
   backend contract and integration suites named in the acceptance were not run (no Postgres).
 - [x] T143 **Translations** (`_i18n`; same commit as T142).

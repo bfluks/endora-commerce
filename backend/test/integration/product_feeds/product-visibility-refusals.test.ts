@@ -364,6 +364,14 @@ describe('product feeds — refused for a restricted administrator (spec 202 T14
         expect(await deliveryOf(withTarget.id)).toEqual(storedBefore);
         expect(await deliveryOf(without.id)).toBeNull();
         expect(await auditCount(role)).toBe(audits);
+
+        // …and the next run delivers where it did before.
+        const sendsBefore = sftp.sends.length;
+        const run = await h.productFeeds.generation.generateNow(withTarget.id, { trigger: 'manual' });
+        expect(['completed', 'completed_with_warnings']).toContain(run.status);
+        const sent = sftp.sends.slice(sendsBefore);
+        expect(sent).toHaveLength(1);
+        expect(sent[0]!.target.directoryPath).toBe('/incoming/feeds');
       }
     });
 
@@ -396,6 +404,7 @@ describe('product feeds — refused for a restricted administrator (spec 202 T14
     it('answers the restricted roles as the platform administrator, and delivers no file', async () => {
       const answers: Array<[string, Answer]> = [];
       const sendsBefore = sftp.sends.length;
+      const checksBefore = sftp.checks.length;
       // One feed per caller: the test is rate-limited per feed.
       for (const [who, cookies] of [
         ['the platform administrator', ADMIN],
@@ -425,6 +434,8 @@ describe('product feeds — refused for a restricted administrator (spec 202 T14
         expect(res.body.data.ok, who).toBe(admin.body.data.ok);
       }
       expect(sftp.sends.length).toBe(sendsBefore);
+      // The connection was checked once per caller, the restricted roles included.
+      expect(sftp.checks.length).toBe(checksBefore + answers.length);
     });
   });
 

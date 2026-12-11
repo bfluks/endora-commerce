@@ -361,8 +361,9 @@ describe('product feeds — refusals for a restricted administrator [contract] (
     /**
      * Each route is answered for the restricted role and for an unrestricted role holding the same
      * permissions; the two statuses agree and the restricted answer carries no visibility reason.
-     * A route that changes state gets its own feed per caller, and the delivery test (rate-limited
-     * per feed) too.
+     * A route that changes state gets its own feed per caller, and so do generate (a queued manual
+     * run may refuse a second one; the harness runs no worker) and the delivery test (rate-limited per
+     * feed).
      */
     interface PinnedRoute {
       label: string;
@@ -376,7 +377,7 @@ describe('product feeds — refusals for a restricted administrator [contract] (
       { label: 'GET detail', method: 'GET', url: (id) => `${FEEDS}/${id}` },
       { label: 'PATCH', method: 'PATCH', url: (id) => `${FEEDS}/${id}`, body: () => ({ name: 'Renamed by a pin' }) },
       { label: 'DELETE', method: 'DELETE', fresh: {}, url: (id) => `${FEEDS}/${id}` },
-      { label: 'generate', method: 'POST', url: (id) => `${FEEDS}/${id}/generate` },
+      { label: 'generate', method: 'POST', fresh: {}, url: (id) => `${FEEDS}/${id}/generate` },
       { label: 'token revoke', method: 'POST', fresh: {}, url: (id) => `${FEEDS}/${id}/token/revoke` },
       { label: 'runs', method: 'GET', url: (id) => `${FEEDS}/${id}/runs` },
       { label: 'run detail', method: 'GET', url: (id, run) => `${FEEDS}/${id}/runs/${run}` },
