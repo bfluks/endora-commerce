@@ -308,7 +308,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
     - `referenceFilter` is refused except on `reference`;
     - a malformed `referenceSource` is refused;
   - `SettingDtoSchema` carries `referenceSource` and `referenceFilter` (nullish).
-- [ ] T022 [PG] [US2] [US6] [X] Failing backend tests:
+- [x] T022 [PG] [US2] [US6] [X] Failing backend tests:
   - `backend/test/integration/settings/boot-time-sync.test.ts` (extend): the reconciler upserts
     `reference_source` and `reference_filter` from a test manifest entry, and changes them when the
     manifest changes;
@@ -538,7 +538,7 @@ standing in for the picker. R2 follows on the same branch (N-01).
     without catalogue access (Q-14);
   - `resolveLineAttributeColumns()` returns the stored order;
   - `resolveKindAttribute()` returns `''` by default.
-- [ ] T037 [PG] [US2] [US6] Failing contract test `CTT/quote_requests/line-settings-validator.test.ts`
+- [x] T037 [PG] [US2] [US6] Failing contract test `CTT/quote_requests/line-settings-validator.test.ts`
   (new), through `PUT` on the generic settings route (as `CTT/settings/admin-set-value.contract.test.ts` L71):
   - columns:
     - an unknown key newly added → 400 at `value[i]`;
