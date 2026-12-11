@@ -2522,6 +2522,9 @@ From the admin browser walk-through (configuration screen, role editor, `/platfo
 | SC-009 | T051 (`sc-009-surfaces.test.ts`) |
 | FR-087 product feeds (D27; US5-19 – US5-28) | T139 (guard unit), T140 (envelope, P2, which routes carry the guard), T141 (US5-19 – US5-28 against the database), T142, T143 |
 | FR-088, FR-101 (D27 docs and upgrade note) | T145, T146 |
+| FR-105 – FR-107 product feed reads (D28 – D30; US5-29 – US5-38), FR-088 / FR-101 additions | *not yet planned (architect), spec amended 2026-12-11* |
+| FR-108 website-rule passes never overlap (US4-14) | *not yet planned (architect), spec amended 2026-12-11; build commit `0226c41509` covers the lock but not a pass longer than the idle-transaction timeout* |
+| FR-033 per-write re-check (re-affirmed 2026-12-11) | *code finding against `ba94b336c9`; task not yet planned (architect)* |
 | Maintainer's review items 3 – 7 and nits (PR #2388) | T146 (items 3 – 7, filing, conditional, Recent Activity), T147 (url-keys page, two changesets), T148 (squashed hashes) |
 
 ## Threat-model finding → task map (`threat-model.md` at `868445291`)

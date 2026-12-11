@@ -15,6 +15,11 @@ TM-15 (one more accepted oracle), TM-17 – TM-19 and the §3 mapping.
 D27): TM-9's acceptance of product feeds is superseded in part; TM-22 (product feeds) and its §3 row
 are added. Required items only. Plan and tasks took it up on 2026-12-11 (plan.md § *Review round 1*, T139 – T149; analyze round 8).
 
+**Amended 2026-12-11** (product owner, after the security review of the D27 build at `f878dc3069`;
+spec D28 – D30, owner direction): TM-22 gains the working-link exposure in the feed read model (B1)
+and the draft previews and run issues (W1, W2), with their required items and residuals. Not yet
+planned; the §3 row says so.
+
 **Amended 2026-12-11** (product owner, recording the owner's answers to spec D27's open points
 OP-27a – OP-27e): TM-22 adds feed duplicate and the delivery target update to the refused actions,
 keeps the delivery connection test, edit and generate allowed, and turns its open residual into an
@@ -418,7 +423,9 @@ FR-104, US5-14 – US5-18; tasks.md Phase 9c).*
 ### TM-22 [block] A restricted administrator takes the whole selection's product data out through a product feed
 
 *Added 2026-12-09 (maintainer ruling on PR #2388, recorded as spec D27; FR-087, FR-088,
-US5-19 – US5-23). Amended 2026-12-11 (owner's answers to OP-27a – OP-27e; US5-24 – US5-28).*
+US5-19 – US5-23). Amended 2026-12-11 (owner's answers to OP-27a – OP-27e; US5-24 – US5-28).
+Amended again 2026-12-11 after the security review of the D27 build (spec D28 – D30, owner
+direction; FR-105 – FR-107, US5-29 – US5-38).*
 - Where: the `product_feeds` admin routes guarded by `product_feeds:write`:
   `POST /api/v1/admin/product-feeds` (create; returns the token and public URL),
   `POST /api/v1/admin/product-feeds/:id/token/rotate` (returns a new token and URL),
@@ -426,10 +433,20 @@ US5-19 – US5-23). Amended 2026-12-11 (owner's answers to OP-27a – OP-27e; US
   (the file); and, from 2026-12-11, `POST /api/v1/admin/product-feeds/:id/duplicate` (a new feed;
   returns its token and URL) and `PUT /api/v1/admin/product-feeds/:id/delivery` (sets where each
   run's file is pushed). The public route `GET /api/v1/public/product-feeds/:token` serves the file to anyone
-  holding the token and checks no administrator, by design.
+  holding the token and checks no administrator, by design. From the review of the D27 build
+  (2026-12-11): every admin answer carrying the feed's token view — `GET /api/v1/admin/product-feeds`,
+  `GET …/:id`, `PATCH …/:id`, `POST …/:id/token/revoke` (`product_feeds:read` or `:write`) — gave
+  the **working** link (`token.url`, `urlIsLive: true`), because the token is stored recoverably;
+  `POST /api/v1/admin/feed-previews/template` rendered a full item for any product id and
+  `POST /api/v1/admin/feed-previews/selection` counted and sampled the whole catalogue;
+  `GET …/:id/runs/:runId/issues` and `…/issues/export` named every flagged product, hidden ones
+  included.
 - Risk: a feed's file holds every product of its selection with prices, whatever the caller's
   category, so a restricted role that holds `product_feeds:write` reads, or hands to a third party,
-  the product data its category hides.
+  the product data its category hides. Reading the working link from the list or detail made the
+  create, rotate and download refusals moot for every existing feed (review B1, block); the
+  previews and the run issues disclose hidden products' identities and data in smaller pieces
+  (W1, W2).
 - Required (D27, FR-087; owner 2026-12-11):
   - create, token rotate, both file downloads, duplicate and the delivery target update refuse a restricted user (mapped or fail-closed)
     with `403 FORBIDDEN`, `details = { reason: 'product_visibility_restricted', code: <action key> }`
@@ -445,12 +462,27 @@ US5-19 – US5-23). Amended 2026-12-11 (owner's answers to OP-27a – OP-27e; US
   - the restriction is read per request through the same degrading shell as TM-17 and TM-18; a
     scope read failure is not caught (no fail-open); absent / off ⇒ no refusal;
   - unrestricted users unaffected; existing feeds, tokens, runs and deliveries keep working (D7
-    pattern, documented).
+    pattern, documented);
+  - (D28, FR-105) every admin answer carrying a feed's token view gives a restricted user the masked
+    form (`url` from the prefix and `…`, `urlIsLive: false`; `prefix`, `rotatedAt`, `revokedAt`
+    unchanged); no admin answer carries the plaintext or a working link to them; nothing is revoked;
+  - (D29, FR-106) the template preview answers a hidden product (or a hidden variant named by id)
+    exactly as an unknown one and never picks a hidden variant; the selection preview's count and
+    sample hold only visible products;
+  - (D30, FR-107) a run's issue list and export hold only issues of visible products and those that
+    name no product; an issue whose product cannot be shown visible (hidden, or gone) is left out;
+  - all three read the same per-request restriction (no fail-open); absent / off or unrestricted ⇒
+    today's answers.
 - Residual (accepted by the owner, 2026-12-11, spec D27 OP-27c – OP-27e): edit and generate change
-  what an existing URL serves but hand no file to the restricted user; a URL the user held, or a
-  delivery target set, before the restriction keeps working (documented, as D7 for API keys); no
+  what an existing URL serves but hand no file to the restricted user; a URL the user obtained, or a
+  delivery target set, before the restriction keeps working (documented, as D7 for API keys; from
+  D28 the admin no longer shows them the link, so "held" means obtained before the restriction); no
   feed action is disabled in the Admin UI and no overview warning is shown in this round. Webhooks are accepted (ids and SKUs only; the `integrations:manage`
-  overview warning covers them; maintainer, D27).
+  overview warning covers them; maintainer, D27). From D28 – D30: a run's recorded counts and a
+  feed's `publishedItemCount` stay global, revealing how many products of the selection the user
+  cannot see but not which (product-owner reading, to be confirmed by the owner); the feed screen
+  shows a restricted user the masked-link copy written for early tokens, which suggests *Replace*,
+  a refused action (no UI work this round, OP-27e).
 
 ## 3. Task changes requested (summary)
 
@@ -484,7 +516,7 @@ US5-19 – US5-23). Amended 2026-12-11 (owner's answers to OP-27a – OP-27e; US
 | TM-19 | T118, T119, T120 (current ids) |
 | TM-20 | T093 (the allowance unreachable through the port), T089 (the port keeps only vouched quote-bound lines), T093b (the D18 row); the follow-up is tasks.md § *Open items outside this spec* |
 | TM-21 | T135, T135a, T136, T137, T138, T138a (D19; gate met, `analysis.md` round 7) |
-| TM-22 | T139 – T144 (the five refusals on six routes, the en / pl keys, the tests for restricted, unrestricted and off and that the delivery connection test stays allowed, release intent), T145, T146 (docs tables, upgrade note); review checkpoint 3f |
+| TM-22 | *2026-12-11 additions (D28 – D30, FR-105 – FR-107): not yet planned (architect).* T139 – T144 (the five refusals on six routes, the en / pl keys, the tests for restricted, unrestricted and off and that the delivery connection test stays allowed, release intent), T145, T146 (docs tables, upgrade note); review checkpoint 3f |
 
 Re-review on the diff: Phase 4 (flags, scope), Phase 5a/5b (by-id inventory, bulk), Phase 7
 (governor), Phase 9 (lines) — against TM-1 - TM-14; block 9a-3 (checkpoints 3d-1, 3d-2) against

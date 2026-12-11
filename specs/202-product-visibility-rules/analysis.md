@@ -298,3 +298,27 @@ TM-22 and listed under FR-101's "any the build adds") and the body-parse order (
   answers the refusal, not `400`), unlike the API-key refusal. FR-087 fixes only "after the permission,
   before the lookup", so this is within it; it is recorded in plan, admin-api.md, the changeset and the
   module page. Say if the maintainer wants the API-key order instead.
+
+### Round 8 addendum — 2026-12-11 (product owner; spec amended after the security review of the D27 build)
+
+Not an analyze pass: a record that round 8's "clean" no longer covers the whole spec. After the
+security review of the D27 build (`e3eb410ea2` – `f878dc3069`) and the code review of
+`ba94b336c9` and `0226c41509`, the spec gained (*Session 2026-12-11 — owner direction after the
+security review of the D27 build*):
+
+- D28 – D30 (owner direction): FR-105 (masked feed link for a restricted user), FR-106 (draft
+  previews narrowed), FR-107 (run issues narrowed; run counts stay global as an accepted oracle),
+  US5-29 – US5-38; amended FR-038, FR-087, FR-088, FR-101, Out of Scope, *Dependencies and
+  sequencing*; OP-27d narrowed; TM-22 amended.
+- FR-108 and US4-14 (website-rule passes never overlap, also past the database's idle-transaction
+  timeout): records the guarantee the build's `0226c41509` gives, which the code review found can
+  lapse.
+- FR-033 re-affirmed, unchanged: the batched pre-check of `ba94b336c9` does not meet "at the moment
+  of the write" (TM-1); a code finding, not a spec change.
+
+**Open for the architect before implement**: plan and tasks for FR-105 – FR-108 and US5-29 – US5-38,
+US4-14 (the requirement → task map in `tasks.md` marks them not yet planned); `contracts/admin-api.md`
+§4 (its "every other route … unchanged" row) and the `FeedDtoTokenView` / issue-list contract
+comments; then a new analyze round. **For the owner**: the masked-link copy shown to a restricted
+user (FR-105 residual), the run-count oracle (D30 reading), and whether to accept FR-033's chunk
+window instead of the per-write re-check.

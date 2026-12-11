@@ -21,6 +21,13 @@ too (FR-087, US5-24 – US5-28); edit, generate, earlier links and the screens s
 Plan (§ *Review round 1 — PR #2388*), tasks (T139 – T149, checkpoint 3f) and the threat model
 (TM-22) took D27 up on 2026-12-11, and analyze round 8 (2026-12-11, after the `origin/master` merge)
 is clean for them; the build waits for the builder.
+**Amended 2026-12-11** after the security review of the D27 build: D28 – D30 (*Session 2026-12-11 —
+owner direction after the security review of the D27 build*) give a restricted user a feed's masked
+link, not the working one, and narrow the two draft previews and a run's issues (FR-105 – FR-107,
+US5-29 – US5-38); they amend FR-038, FR-087, FR-088 and FR-101 and narrow OP-27d. The same session
+records that FR-033 stands as written against the batched bulk pre-check, and adds FR-108 and
+US4-14 (website-rule passes never overlap). Plan, tasks, the threat model's task map and analyze
+have not taken these up yet; analyze round 8's "clean" does not cover them.
 **Acceptance**: `acceptance-final.md` (2026-12-07) — accepted with conditions; the branch is ready to be prepared for the upstream PR once the pre-PR steps listed there are done
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
 website rule), with the owner decisions of 2026-11-24.
@@ -701,6 +708,8 @@ answer, recorded here as given; the product owner did not decide it. Verbatim:
       confirmation, as D7 confirmed D5.
       - **Closed 2026-12-11 (owner)**: unchanged and documented, as D7 does for API keys. → FR-087,
         FR-088.
+      - *(Narrowed 2026-12-11 by D28: "held" links are only those obtained before the restriction;
+        no admin response gives a restricted user a working link any more. See the session below.)*
     - **OP-27e — Screens and overview.** The ruling asks for no disabled feed actions in the Admin
       UI (as FR-102 does for API keys and impersonation) and no overview warning for a restricted
       role holding `product_feeds:write` (as FR-103); none is required. FR-086's "the only
@@ -712,6 +721,91 @@ answer, recorded here as given; the product owner did not decide it. Verbatim:
     "Duplikuj", "Save delivery settings" / "Zapisz ustawienia dostarczania"); that
     `DELETE …/:id/delivery` (removing the target), `GET …/:id/delivery` and
     `GET …/:id/delivery/attempts` stay unchanged, as the owner refused only the `PUT`.
+
+### Session 2026-12-11 — owner direction after the security review of the D27 build
+
+The security review of the D27 build (commits `e3eb410ea2` – `f878dc3069`) found three ways a
+restricted user still reads hidden products' data through `product_feeds`. The project owner's
+direction for them: close the product-feed bypasses directly, within the module's scope, without a
+round-trip to the maintainer; the maintainer's ruling (D27) is that a restricted user must not get
+the whole catalogue through feeds. D28 – D30 are the decisions relayed under that direction on
+2026-12-11, recorded as given; the product owner did not decide them. Each applies only while
+`product_visibility_rules` is present and on and the acting user is restricted (FR-023: mapped to
+a category, or fail-closed); unrestricted users, and everyone while the module is absent, disabled
+or switched off (FR-073), keep today's behaviour.
+
+- **D28** (owner direction, 2026-12-11; review finding B1) — The feed's admin read model carries the
+  working public link (`token.url` with `urlIsLive: true`), since the token is stored recoverably.
+  The list, the detail, `PATCH` and token revoke answer with it on `product_feeds:read` or `:write`,
+  and the public route checks no administrator, so a restricted user could read any existing feed's
+  link and fetch the full file: the create, rotate and download refusals of D27 were moot for
+  existing feeds. OP-27d accepted only links the user obtained before the restriction, not obtaining
+  them now. May a restricted user see a feed's working link? → **No.** Every admin response that
+  carries a feed's token view gives a restricted user the **masked** form: `url` is the public URL
+  built from the token's prefix and `…` (not a working link) and `urlIsLive` is `false`, the same
+  wire shape as a token issued before the token became recoverable; `prefix`, `rotatedAt` and
+  `revokedAt` are unchanged, and a revoked or absent token still answers `url: null`. Nothing is
+  revoked: the link keeps serving the channels that fetch it. → FR-105, FR-087, FR-088, FR-101,
+  US5-29 – US5-32; OP-27d narrowed below.
+  - *Product-owner record (Admin UI)*: the feed screen's link card already renders the masked form:
+    it shows `…<prefix>…` with the copy `feeds.link.masked` (en: "This link was issued before the
+    platform could store it readably, so only its beginning is known. Replace it to get one you can
+    copy."; pl: "Ten link został wydany, zanim platforma potrafiła go zapisać w sposób
+    odczytywalny, więc znany jest tylko jego początek. Zastąp go, by dostać taki, który da się
+    skopiować.") and no copy button. For a restricted user that copy is not true (the link was not
+    issued early) and it points at *Replace*, which D27 refuses. OP-27e (no feed UI work this round)
+    stands, so **no UI change** is made; the inaccurate copy is an accepted residual, and a
+    restricted-specific hint is left to the owner (see FR-105).
+- **D29** (owner direction, 2026-12-11; review finding W1) — The two draft previews read products
+  outside the user's category: `POST /api/v1/admin/feed-previews/template` renders a full feed item
+  (product data and resolved prices) for any product id, not narrowed by the user's visibility; and
+  `POST /api/v1/admin/feed-previews/selection` answers `matchedCount` and a sample of `{ id, sku,
+  name }` over the whole catalogue. May a restricted user preview hidden products? → **No; both are
+  narrowed by the user's visibility.** The template preview of a hidden product answers exactly as
+  for an unknown product id (same status, code and message), so it is no existence oracle; the
+  selection preview's count and sample hold only products visible to the user. → FR-106, FR-038,
+  FR-088, FR-101, US5-33 – US5-35.
+- **D30** (owner direction, 2026-12-11; review finding W2) — A run's issue list
+  (`GET /api/v1/admin/product-feeds/:id/runs/:runId/issues`, `product_feeds:read`) and its CSV export
+  (`GET …/issues/export`, `product_feeds:write`) name the product id, variant id, SKU, output name
+  and detail of every product the run flagged, hidden ones included; the module itself calls the
+  export "the same disclosure as the artefact by another route". → **Narrowed, not refused**: for a
+  restricted user both hold only issues of products visible to them; the rows of hidden products are
+  left out, and whatever the response counts matches the rows it holds. Narrowing keeps the run's
+  diagnostics usable and matches how other admin reads are narrowed (FR-031, FR-083). → FR-107,
+  FR-038, FR-088, FR-101, US5-36 – US5-38.
+  - *Product-owner reading of the run counts*: a run's recorded counts (`consideredCount`,
+    `emittedCount`, `skippedCount`, `warningCount`, `issueOverflow`) and a feed's
+    `publishedItemCount` stay as the run recorded them, for every user. They are numbers about the
+    feed's whole selection, already shown unchanged on the runs and feed reads that FR-087 leaves
+    alone (D27, OP-27c); they reveal that the selection holds products the user cannot see, and how
+    many, but not which. That is an **accepted oracle** of the kind FR-082 and the
+    `PRICE_BOOK_ROW_LIMIT` edge case accept, not a catalogue aggregate of FR-031, which narrows the
+    catalogue's own lists and counts. Documented under FR-088. *(To be confirmed by the owner, as the
+    other accepted oracles were.)*
+- *OP-27d narrowed by D28*: the owner's answer of 2026-12-11 ("unchanged and documented") covers only
+  a link a restricted user **obtained before their role was restricted** (copied then, or received
+  from create or rotate then). It does not cover obtaining a link now: from D28 no admin response
+  gives a restricted user a working link. → FR-087, FR-088.
+- **Product-owner record — FR-033 and the batched bulk pre-check** (code review of `ba94b336c9`,
+  2026-12-11). The bulk edit now reads visibility once per chunk of 25 products before writing them;
+  status and attribute writes have no re-check inside their write transaction (restore and the scope
+  Command keep one). FR-033 says a queued operation MUST NOT write a product hidden from the
+  requester "at the moment of the write"; the 2026-11-25 owner approval (N7) covers the bulk
+  execution rules, and threat model TM-1 [block] requires "the worker re-check must be per product
+  at write time, not per request". → **FR-033 stands as written.** Relaxing it to "checked at most
+  one chunk before the write" would change an owner-approved MUST and a block finding, which is the
+  owner's call, not the product owner's; and the cheaper way to meet it, the batched read kept plus
+  a per-write re-check inside the write's transaction, is a code fix that needs no product decision.
+  The code goes back to the developer. If the owner prefers to accept the chunk window instead, FR-033,
+  TM-1 and the documentation of FR-088 must say so together. → FR-033 (unchanged), TM-1 (unchanged).
+- **Product-owner record — website-rule passes do not overlap** (code review of `0226c41509`,
+  2026-12-11). The build runs website-rule membership passes one at a time across worker processes,
+  because two overlapping passes could let an older result land after a newer one; the spec did not
+  record that guarantee. The review found the exclusivity can lapse while a pass is still running
+  (for example when the database ends an idle transaction that holds it). The guarantee is a
+  consequence of FR-061 (membership follows the latest change), not a new product choice, so it is
+  recorded as a requirement with no mechanism named. → FR-108, US4-14.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -975,6 +1069,10 @@ storefront listing, type-ahead, search and product URL within 5 minutes.
     or clones an order into a quote, with it on that channel, **Then** it is treated as absent for
     another reason (today's
     behaviour), not as rule-excluded (N1).
+14. **Given** a website-rule membership pass that runs longer than the database's idle-transaction
+    timeout, **When** another worker process starts a pass while the first is still running,
+    **Then** the second does not write membership until the first has ended, and the governed
+    channel's membership ends as the newer evaluation computes it (2026-12-11, FR-108).
 ---
 
 ### User Story 5 - A restricted user cannot step around the line checks (Priority: P2; after Phase 9a-1)
@@ -984,7 +1082,9 @@ administrator line check: an API key they create, a customer they impersonate, a
 the quote command port from a customer context, or the quick order on behalf of a customer (D19).
 Nor may they take the whole catalogue's product data out through a product feed they create, a feed
 link they rotate or a feed file they download (D27, 2026-12-09), nor through a feed they duplicate or
-a delivery target they set for a feed (owner, 2026-12-11, OP-27a, OP-27b).
+a delivery target they set for a feed (owner, 2026-12-11, OP-27a, OP-27b), nor read a feed's working
+link, preview a hidden product or read the run issues of hidden products (owner direction,
+2026-12-11, D28 – D30).
 
 **Why this priority**: Without it, the order and quote line checks of FR-037, FR-039 and FR-041 can be
 bypassed by any restricted user who also holds `integrations:manage` or `customers:impersonate`
@@ -997,7 +1097,10 @@ As a domestic user holding `orders:write`, paste one visible and one hidden SKU 
 on behalf, then build to the customer's basket and to a quote request with the hidden line.
 As a domestic user whose role also holds `product_feeds:write`, create a product feed, rotate an
 existing feed's token, download its file, duplicate it and save its delivery settings, then test its
-delivery connection; repeat as an unrestricted user and with the feature off.
+delivery connection; read the feed list and an existing feed's detail, edit the feed and revoke its
+link, and compare the link each answer gives; preview a template on a hidden product and a selection
+that matches hidden products; read and export the issues of a run that flagged hidden products;
+repeat as an unrestricted user and with the feature off.
 
 **Acceptance Scenarios**:
 
@@ -1122,6 +1225,57 @@ delivery connection; repeat as an unrestricted user and with the feature off.
 28. **Given** `product_visibility_rules` is absent or switched off, **When** a user whose role would be
     restricted duplicates a feed or saves its delivery settings, **Then** the behaviour is today's
     (owner, 2026-12-11; FR-073, FR-087).
+29. **Given** a domestic user, or a fail-closed user, whose role holds `product_feeds:read`, and a
+    published feed whose token is live and recoverable, **When** they read the feed list
+    (`GET /api/v1/admin/product-feeds`) or the feed's detail (`GET …/:id`), **Then** each feed's
+    `token` carries the masked form: `url` is the public URL built from the token's prefix and `…`,
+    which serves nothing, and `urlIsLive` is `false`; `prefix`, `rotatedAt` and `revokedAt` are as
+    stored; no part of the answer carries the token's plaintext (D28, FR-105).
+30. **Given** the same user with `product_feeds:write`, **When** they edit the feed (`PATCH …/:id`),
+    **Then** the answer's `token` is masked as in scenario 29; **When** they revoke its link
+    (`POST …/:id/token/revoke`), **Then** the link stops serving as today and the answer's `token`
+    has `url: null` and `urlIsLive: false`, as for every user after a revoke; no answer carries a
+    working link (D28, FR-105).
+31. **Given** an unrestricted user (the platform administrator, a role holding a self-lifting
+    permission, a role mapped to unrestricted, or an unmapped role that is not fail-closed), **When**
+    they read the list or the detail or edit the feed, **Then** the answer carries the working link
+    with `urlIsLive: true`, as today; **Given** `product_visibility_rules` is absent or switched off,
+    **When** a user whose role would be restricted does the same, **Then** the answer is today's,
+    the working link included (D28, FR-073, FR-105).
+32. **Given** a feed whose link a restricted user's answers mask, **When** an outside channel
+    fetches the feed's public URL, **Then** it is served as today; nothing is revoked, rotated or
+    flagged by the masking (D28, FR-087, FR-105).
+33. **Given** a domestic user, or a fail-closed user, whose role holds `product_feeds:read` and
+    `catalog:read`, **When** they preview a template draft (`POST /api/v1/admin/feed-previews/template`)
+    on a product hidden from them, **Then** the server answers exactly as for a product id that does
+    not exist (`404 NOT_FOUND`, the same message) and renders nothing; **When** they name a variant
+    hidden from them of a product they may see, **Then** the answer is exactly that of a variant id
+    that does not exist; **When** they name no variant, **Then** the preview never picks a hidden
+    variant, and a product with no visible variant answers as a product that does not exist
+    (D29, FR-005, FR-106).
+34. **Given** the same user, **When** they preview a selection
+    (`POST /api/v1/admin/feed-previews/selection`) whose criteria match visible and hidden
+    products, **Then** `matchedCount` counts only the visible ones and the sample holds only visible
+    products; a selection that matches only hidden products answers `matchedCount: 0` and an empty
+    sample, as one that matches nothing (D29, FR-106).
+35. **Given** an unrestricted user, or `product_visibility_rules` absent or switched off, **When** a
+    user previews a template on any product or a selection, **Then** the behaviour is today's
+    (D29, FR-073, FR-106).
+36. **Given** a domestic user, or a fail-closed user, whose role holds `product_feeds:read`, and a
+    run that recorded issues for visible products, for hidden products and for no product, **When**
+    they list the run's issues (`GET …/:id/runs/:runId/issues`), with or without a severity or
+    reason filter, **Then** the answer holds the issues of visible products and the issues that
+    name no product, and none whose product or variant is hidden from them; each row is as today
+    (D30, FR-107).
+37. **Given** the same user with `product_feeds:write`, **When** they export the run's issues
+    (`GET …/issues/export`), **Then** the CSV holds exactly the rows the list of scenario 36 would
+    hold, and none of a hidden product or variant (D30, FR-107).
+38. **Given** the run of scenario 36, **When** any user reads the run (`GET …/:id/runs/:runId`), the
+    runs list or the feed, **Then** its recorded counts (`consideredCount`, `emittedCount`,
+    `skippedCount`, `warningCount`, `issueOverflow`) and the feed's `publishedItemCount` are as the
+    run recorded them; **Given** an unrestricted user, or `product_visibility_rules` absent or
+    switched off, **When** they list or export the issues, **Then** the behaviour is today's
+    (D30, FR-073, FR-107).
 
 ---
 
@@ -1366,7 +1520,9 @@ delivery connection; repeat as an unrestricted user and with the feature off.
   whose selection holds no product hidden from the user (hidden ids never appear in what is shown);
   undoing an operation that affected a hidden product MUST answer as for an operation that does not
   exist and change nothing; and a queued operation MUST NOT write a product hidden from the user who
-  requested it at the moment of the write.
+  requested it at the moment of the write. (Re-affirmed 2026-12-11 against the batched bulk pre-check: a
+  visibility read made before the write's own transaction, such as one per chunk of products, does
+  not by itself satisfy this; threat model TM-1.)
 - **FR-034**: The admin global search MUST return only products visible to the searching user, and
   its "more results" indication MUST not reveal hidden ones.
 - **FR-035**: An unrestricted user MUST see on every surface exactly what they see today.
@@ -1388,7 +1544,8 @@ delivery connection; repeat as an unrestricted user and with the feature off.
   narrowed or refused by this feature. The exceptions are decided individually in FR-080 – FR-088
   (OQ-D, OQ-E, OQ-H), FR-104 (the quick order on behalf, D19) and, for product feeds, FR-087 (feed
   create, token rotate and file download refused, D27; duplicate and the delivery target update
-  refused, owner 2026-12-11).
+  refused, owner 2026-12-11) and FR-105 – FR-107 (the feed's link masked, the draft previews and a
+  run's issues narrowed, D28 – D30).
 - **FR-039**: For a restricted user, the admin order preview MUST answer a line whose product or
   variant is outside the user's category as admin order create does (FR-037: the same refusal,
   naming the lines); admin reorder and admin clone-to-quote MUST refuse such lines, per variant,
@@ -1505,6 +1662,14 @@ delivery connection; repeat as an unrestricted user and with the feature off.
   ending applies from the next request (FR-060). Order and quote line checks (FR-037, FR-039,
   FR-041) MUST always use the exact catalogue price at the time of the request (OQ-A, amending owner
   decision 7's "next request" for price changes).
+- **FR-108** (2026-12-11, product-owner record of the build's pass exclusivity; consequence of
+  FR-061): Two website-rule membership passes MUST NOT write a governed channel's membership at the
+  same time, across all worker processes of a deployment, however long a pass runs — also when a
+  pass runs longer than the database's idle-transaction timeout. A pass that cannot run because
+  another is running MUST NOT lose its work: the change it would apply is applied by a later pass
+  within FR-061's 5 minutes. An older pass's result MUST NOT overwrite a newer one's. The mechanism
+  is the architect's; the documentation for operators MUST name any database setting the guarantee
+  depends on.
 
 **Configuration, audit and presence**
 
@@ -1641,14 +1806,20 @@ delivery connection; repeat as an unrestricted user and with the feature off.
   before the user's role was restricted are not revoked or flagged; their public URLs keep serving
   the outside channels that fetch them (the public route checks no administrator), and their
   scheduled runs and deliveries go on. The refusal covers the restricted user's own admin actions
-  only. A restricted user who already holds an earlier feed's URL can still read it there; that
-  residual is accepted and documented, as D7 does for API keys (owner, 2026-12-11, OP-27d; FR-088).
+  only. A restricted user who obtained an earlier feed's URL before their role was restricted can
+  still read it there; that residual is accepted and documented, as D7 does for API keys (owner,
+  2026-12-11, OP-27d; FR-088). It covers only a link obtained before the restriction: no admin
+  response gives a restricted user a working link (2026-12-11, D28, FR-105).
   Likewise a delivery target set before the user's role was restricted keeps receiving each run's
   file.
 
   Every other product feed action — list, detail, edit, generate, delete, token revoke, runs and
   run issues, the selection preview, templates, and of delivery the read, the attempts list, the
-  target's removal (`DELETE …/:id/delivery`) and the connection test — is unchanged. Edit and
+  target's removal (`DELETE …/:id/delivery`) and the connection test — is not refused. Since
+  2026-12-11 several of them answer a restricted user differently: list, detail, edit and token revoke
+  give the feed's masked link, not the working one (FR-105, D28); the template and selection
+  previews are narrowed (FR-106, D29); and a run's issue list and export are narrowed (FR-107, D30).
+  The rest is unchanged. Edit and
   generate stay allowed because neither hands the file to the restricted user; refusing them goes
   beyond the ruling (owner, 2026-12-11, OP-27c). No Admin UI control is disabled and no overview
   warning is added for these refusals in this round; FR-086's "only permission warnings" stays true
@@ -1680,7 +1851,59 @@ delivery connection; repeat as an unrestricted user and with the feature off.
   delivery connection test as **accepted** because it only checks a connection and delivers no
   product data (OP-27b); edit and generate as **accepted** because neither hands the file to the
   restricted user (OP-27c); the other product feed actions as **accepted**; and webhooks as **accepted** with the reason that they carry ids and SKUs only
-  and that the configuration overview's `integrations:manage` warning covers them.
+  and that the configuration overview's `integrations:manage` warning covers them. It MUST also list
+  (2026-12-11, D28 – D30): the feed's link in the list, detail, edit and token revoke answers as
+  **narrowed** (masked) for a restricted user (FR-105), that the public URL keeps serving, and that
+  the feed screen then shows the masked-link copy written for early tokens (accepted residual, D28);
+  OP-27d's held links as only those obtained before the restriction; the template preview and the
+  selection preview as **narrowed** (FR-106; a hidden product answers as an unknown one); a run's
+  issue list and export as **narrowed** (FR-107); and a run's recorded counts and a feed's
+  `publishedItemCount` as **accepted** oracles that reveal how many products of the selection the
+  user cannot see, not which (D30).
+
+**Product feeds — what a restricted user reads** (owner direction 2026-12-11, D28 – D30)
+
+These requirements apply while `product_visibility_rules` is present and on and the acting user is
+restricted (FR-023: mapped to a category, or fail-closed), judged from the user's role at the time
+of the request (FR-060). For unrestricted users (the platform administrator, a self-lifting
+permission, a role mapped to unrestricted, an unmapped role that is not fail-closed), and for
+everyone while the module is absent, disabled or switched off (FR-073), the behaviour is today's.
+Nothing here is a refusal: no `403` is added, and no route's permission changes.
+
+- **FR-105** (D28): Every admin response that carries a product feed's token view — at least the
+  feed list (`GET /api/v1/admin/product-feeds`), the detail (`GET …/:id`), the edit
+  (`PATCH …/:id`) and the token revoke (`POST …/:id/token/revoke`) — MUST give a restricted user
+  the **masked** form: `url` is the feed's public URL built from the token's prefix followed by `…`
+  (a form that serves nothing), and `urlIsLive` is `false`, the same shape as for a token issued
+  before the token became recoverable. `prefix`, `rotatedAt` and `revokedAt` are as stored; a
+  revoked or absent token answers `url: null` and `urlIsLive: false`, as today. No admin response
+  MAY carry the token's plaintext or a working link to a restricted user. The masking withdraws
+  nothing: the token stays live, the public URL keeps serving, and scheduled runs and deliveries go
+  on (FR-087). The Admin UI is not changed (OP-27e): the feed screen shows the masked link with the
+  copy written for early tokens, which tells the user to replace the link; that copy is inaccurate
+  for a restricted user and *Replace* is refused (FR-087). This is an accepted residual of this
+  round; a restricted-specific hint is left to the owner.
+- **FR-106** (D29): The draft previews MUST be narrowed by the user's visibility:
+  - the template preview (`POST /api/v1/admin/feed-previews/template`) MUST answer a product hidden
+    from the user exactly as a product id that does not exist (same status, error code and
+    message), and a hidden variant of a visible product named by id exactly as a variant id that
+    does not exist (FR-005); with no variant named, it MUST NOT pick a hidden variant, and a product
+    with no visible variant answers as a product that does not exist. Nothing of a hidden product
+    is rendered, so the answer tells a hidden product from no product in no way (FR-033);
+  - the selection preview (`POST /api/v1/admin/feed-previews/selection`) MUST count in
+    `matchedCount`, and show in the sample, only products visible to the user.
+  The previews stay side-effect free; a feed's runs and file are unaffected (FR-087).
+- **FR-107** (D30): A run's issue list (`GET /api/v1/admin/product-feeds/:id/runs/:runId/issues`)
+  and its CSV export (`GET …/issues/export`) MUST hold, for a restricted user, only issues whose
+  product (and variant, when the issue names one) is visible to the user, and the issues that name
+  no product. An issue whose product or variant cannot be shown to be visible to the user — hidden,
+  or no longer existing — is left out. Filters and the page limit apply to the rows the user may
+  see, and anything the response counts matches the rows it holds. Each row that is kept is as
+  today. A run's recorded counts (`consideredCount`, `emittedCount`, `skippedCount`, `warningCount`,
+  `issueOverflow`) and a feed's `publishedItemCount` stay as the run recorded them for every user:
+  an accepted oracle that reveals how many products of the feed's selection the user cannot see, not
+  which (D30; FR-088).
+
 **Website rule — sales-team purchase paths and channel-level status** (OQ-B, OQ-F, I-4 — 2026-11-25)
 
 - **FR-090**: When an accepted quote is converted into a cart, a line whose product (or variant) is
@@ -1832,7 +2055,11 @@ delivery connection; repeat as an unrestricted user and with the feature off.
   describe them as shipped. These are all five (2026-12-11, owner's answers to OP-27a and OP-27b):
   create, token rotate, file download, duplicate and the delivery target update; the module page
   also states that the delivery connection test, edit and generate are not refused and that earlier
-  links and delivery targets keep working.
+  links and delivery targets keep working. Likewise (2026-12-11, D28 – D30): the upgrade note MUST
+  list, as behaviour changes, that a restricted user's feed answers carry the masked link
+  (FR-105) and that the draft previews and a run's issue list and export are narrowed for them
+  (FR-106, FR-107); the `product_feeds` module page MUST describe them as shipped, with the run
+  counts that stay global.
 - **FR-102** (D9, D12, D16): For a restricted user (mapped to a category, or fail-closed), the
   Admin UI MUST show **disabled**, each with a reason that says why, in English and Polish: the
   "Create API key" action (on the API keys screen), and the action that starts an impersonation —
@@ -2047,7 +2274,9 @@ delivery connection; repeat as an unrestricted user and with the feature off.
   `product_visibility_rules` is absent (FR-073); the code keys and their en / pl sentences join the
   shared `FORBIDDEN` translations beside those of FR-100. Where exactly is for the architect. The
   delivery target update refusal (2026-12-11) sits on the delivery route, which is in a file of its
-  own beside the feed routes.
+  own beside the feed routes. The masking and narrowing of FR-105 – FR-107 (D28 – D30) also sit in
+  `product_feeds` and read the same restriction; the narrowing of the previews and the issues needs
+  the user's visibility scope, not only "restricted or not". Where exactly is for the architect.
 - **Quick order on behalf** (FR-104, D19): the check sits in `quick_order`, which reads the
   administrator's visibility scope and keeps working when `product_visibility_rules` is absent
   (FR-073). It touches no file of the sales-team allowance (FR-090, FR-091), so it can be built
@@ -2074,7 +2303,9 @@ delivery connection; repeat as an unrestricted user and with the feature off.
   notifications. Product feeds' product inputs stay out of scope, but a restricted user's feed create,
   token rotate, file download, duplicate and delivery target update are refused (FR-087, D27; owner
   2026-12-11). Feed edit and generate are not refused (OP-27c), and neither disabled feed actions nor
-  an overview warning are in this round (OP-27e). In scope instead: admin order create, order preview, reorder and clone-to-quote
+  an overview warning are in this round (OP-27e); a restricted user's feed link is masked and the
+  draft previews and a run's issues are narrowed (FR-105 – FR-107, D28 – D30), with no Admin UI
+  change. In scope instead: admin order create, order preview, reorder and clone-to-quote
   (FR-037, FR-039); the quick order on behalf of a customer (FR-104); cross-references, assistant
   tools, inventory lists, price history, and the products export and import (FR-080 – FR-085).
 - The storefront (buyer) reorder, clone-to-quote and quick-order paths: governed by today's storefront rules and

@@ -182,6 +182,11 @@ either exists (FR-087, P2):
 | `PUT /api/v1/admin/product-feeds/:id/delivery` | `…_product_feed_delivery_update` | no delivery target created or changed; the stored target and its credentials stay |
 | every other route of the module, including `POST …/:id/delivery/test`, `PATCH`, `POST …/:id/generate`, `DELETE …/:id/delivery`, token revoke, the public route | — | unchanged (FR-087, OP-27b – OP-27d) |
 
+*Product owner, 2026-12-11 (spec D28 – D30; not yet planned):* none of these routes is refused, but
+for a restricted user the list, detail, `PATCH` and token revoke answers carry the masked link
+(FR-105), the two `feed-previews` routes are narrowed (FR-106) and the run issue list and export are
+narrowed (FR-107). The architect owns this section's update.
+
 **`quoteRequestCommandPort` callers** (FR-095, FR-096; in-process, not HTTP): see ports.md §7.
 
 **`GET /api/v1/admin/me`** (FR-102) — additive optional field:
