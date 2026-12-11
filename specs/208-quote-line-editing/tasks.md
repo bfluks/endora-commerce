@@ -112,7 +112,8 @@ Baseline (2026-12-10, `feat/208-a-quote-lines-backend` at `dab853ba18`): 3 files
   - `patchQuoteRequestSchema` (customer, strict) refuses `separators`; `createQuoteRequestLineSchema` strips `lineDescription`;
   - reply `quoteRequestSchema`: item `lineDescription`, top-level `separators`;
   - the five new `quoteRequestHistoryChangeSchema` arms;
-  - `quoteLineCatalogSchema` and the suggestion schemas (`contracts/quote-line-api.md` §3–4);
+  - `quoteLineCatalogSchema` and the suggestion schemas (`contracts/quote-line-api.md` §3–4) — moved to the
+    D2 PR with their routes (review M2 on PR 1); PR 1 ships no unrouted schema;
   - `quoteRequestDocumentDataSchema`: line `lineDescription`, document `separators` defaulting to `[]`.
 - [x] T003 [P] [US5] Failing tests in `CT/line-groups.test.ts` for `QUOTE_SEPARATORS_MAX`,
   `separatorInputSchema` and `interleaveSeparators(sections, separators)`. Cover:
