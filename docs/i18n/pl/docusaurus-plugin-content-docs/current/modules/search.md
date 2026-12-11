@@ -11,7 +11,8 @@ dla podpowiedzi w okienku wyszukiwania, zapisywanie fraz zatwierdzonych wyszukiw
 analityki oraz opcjonalne wyszukiwanie wspomagane przez LLM.
 
 Kompozycja modułu subskrybuje zdarzenia katalogu (`product.created.v1`, `product.updated.v1`,
-`product.archived.v1`, `product.deleted.v1`, `category.updated.v1`, `attribute.updated.v1`),
+`product.archived.v1`, `product.deleted.v1`, `category.updated.v1`, `category.deleted.v1`,
+`attribute.updated.v1`),
 zdarzenie jądra `sales_channels.membership_changed` oraz zdarzenia ustawień
 (`settings.value_changed`), nie importując niczego z wnętrza tych modułów. Gdy wdrożenie ma
 połączenie z kolejką (Redis), aktualizacje pojedynczych produktów trafiają do kolejki, a zapisuje je
@@ -253,7 +254,7 @@ trakcie zapisu tej zmiany. **Oznacza** produkt w posortowanym zbiorze w Redis, a
 kolejki** w procesie roboczym wyszukiwania odczytuje bieżący stan produktu i zapisuje każdy indeks
 kanału, który powinien go zawierać (albo już nie powinien), do 500 produktów w partii. Dotyczy to
 każdej zmiany pojedynczego produktu: utworzenia, edycji, archiwizacji, usunięcia, produktów
-kategorii, której zmieniono nazwę lub którą wyłączono, produktu dołączającego do kanału sprzedaży
+kategorii, której zmieniono nazwę, którą wyłączono lub usunięto, produktu dołączającego do kanału sprzedaży
 lub go opuszczającego, produktów objętych scaleniem organizacji oraz produktów, których
 reindeksacji zażądał wywołujący (`searchReindexPort.reindexProducts`). Reguła witryny dopuszczająca
 34 000 produktów zatwierdza się więc w kilka sekund, zamiast czekać na Meilisearch przy każdym

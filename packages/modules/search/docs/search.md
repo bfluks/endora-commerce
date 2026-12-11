@@ -12,10 +12,10 @@ and the LLM-augmented-search opt-in.
 
 The module composition root subscribes to Catalog events
 (`product.created.v1`, `product.updated.v1`, `product.archived.v1`,
-`product.deleted.v1`, `category.updated.v1`, `attribute.updated.v1`), to
-the kernel's `sales_channels.membership_changed` and to Settings events
-(`settings.value_changed`) without imports into either module's
-internals. Where the deployment has a queue connection (Redis), the
+`product.deleted.v1`, `category.updated.v1`, `category.deleted.v1`,
+`attribute.updated.v1`), to the kernel's `sales_channels.membership_changed`
+and to Settings events (`settings.value_changed`) without imports into
+either module's internals. Where the deployment has a queue connection (Redis), the
 per-product updates are queued and a search worker process writes them —
 see *Index updates are queued*.
 
@@ -278,9 +278,9 @@ Where the deployment has a queue connection (Redis), a change to a product does 
 search index while the change is being saved. It **marks** the product in a Redis sorted set, and a
 **drain** in a search worker process reads the product's current state and writes every channel
 index that should (or should no longer) hold it, up to 500 products per batch. This covers every
-per-product change: create, edit, archive, delete, a renamed or deactivated category's products, a
-product joining or leaving a sales channel, an organisation merge's products, and the products a
-caller asks to have reindexed (`searchReindexPort.reindexProducts`). A website rule admitting
+per-product change: create, edit, archive, delete, a renamed, deactivated or deleted category's
+products, a product joining or leaving a sales channel, an organisation merge's products, and the
+products a caller asks to have reindexed (`searchReindexPort.reindexProducts`). A website rule admitting
 34 000 products therefore commits in seconds instead of waiting for Meilisearch once per product.
 
 Without a queue connection (a composition that has none, such as the shared test server) the index
