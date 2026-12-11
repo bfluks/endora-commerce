@@ -98,6 +98,7 @@ translated pl + en.
 | --- | --- | --- | --- |
 | `FORBIDDEN` | 403 | `{ reason: 'product_visibility_restricted', code: 'product_visibility_restricted_api_key_create' }` | a restricted administrator creates an API key (FR-098) |
 | `FORBIDDEN` | 403 | `{ reason: 'product_visibility_restricted', code: 'product_visibility_restricted_impersonation_start' }` | a restricted administrator starts an impersonation, either route (FR-099) |
+| `FORBIDDEN` | 403 | `{ reason: 'product_visibility_restricted', code: 'product_visibility_restricted_product_feed_create' }`, `…_product_feed_token_rotate`, `…_product_feed_download` | *(2026-12-09, spec D27; not yet planned: for the architect)* a restricted administrator creates a product feed, rotates its token or downloads its file (FR-087) |
 | `FORBIDDEN` | 403 | none | a customer context (not an impersonating administrator) calls any method of `quoteRequestCommandPort` (FR-095); in-process, not an HTTP route of its own |
 
 No audit action is added: a refusal writes nothing, as every other refusal of these routes.

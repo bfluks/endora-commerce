@@ -55,6 +55,8 @@ block were confirmed by the human owner on 2026-12-07 (D23 – D26); browser che
   `RfqAdminServiceDeps.log` requirement (in the changeset). The PVR package page and the docs copy are identical.
 - No task, block or FR names and no customer names in the public text (grep over the four pages: no match). No product feed or
   webhook text beyond the existing FR-087 row.
+  *(2026-12-09: this check no longer applies. The maintainer raised product feeds publicly on PR #2388
+  and asked the docs to state the feed refusals and the webhook row; spec D27, FR-087, FR-088.)*
 - Changesets: `product-visibility-rules-no-fixed-price-marker`, `202-admin-ui`, `202-order-quote-line-checks`,
   `202-admin-kit-product-visibility-restricted` are all `minor`; no `major` in any `.changeset/202-*.md`. They cover contracts,
   PVR, catalog, quote_requests, orders, admin-kit, mod-i18n (and admin-users for the earlier block). No touched package is missing.

@@ -11,6 +11,10 @@ TM-15 (one more accepted oracle), TM-17 – TM-19 and the §3 mapping.
 **Amended 2026-12-04** at `f584b49da2` (after the merge of `origin/master`; research R-26): TM-20
 (note; accepted, owner D18) and TM-21 (block; fixed in this spec, owner D19, FR-104), and the §3 mapping.
 
+**Amended 2026-12-09** (product owner, recording the maintainer's public ruling on PR #2388, spec
+D27): TM-9's acceptance of product feeds is superseded in part; TM-22 (product feeds) and its §3 row
+are added. Required items only; the plan and tasks have not taken it up yet.
+
 Severity: **block** = the plan cannot meet its own stated guarantee (FR-031/033/036, SC-003,
 FR-073) until fixed; **warn** = close before the Phase 5/7 review checkpoint; **note** = record.
 
@@ -188,6 +192,7 @@ no server cache (no ETag / cache layer found in catalog admin paths).
 
 ### TM-9 [warn] Other admin read paths that return product data to a restricted identity
 
+- *(2026-12-09: product feeds are no longer accepted as a whole; see TM-22 and spec D27, FR-087.)*
 - Where: FR-038 and `tasks.md` item 5 treat exports/feeds as out of scope; OQ-E covers only
   `catalog`'s assistant tools. Measured at `c3e8a8755`:
   - `inventory/backend/routes.admin.ts:580-615` (`/api/v1/admin/inventory/legacy` returns
@@ -405,6 +410,36 @@ FR-104, US5-14 – US5-18; tasks.md Phase 9c).*
   - absent / off: as today.
 - Residual: none beyond the module-wide off state (TM-13).
 
+### TM-22 [block] A restricted administrator takes the whole selection's product data out through a product feed
+
+*Added 2026-12-09 (maintainer ruling on PR #2388, recorded as spec D27; FR-087, FR-088,
+US5-19 – US5-23).*
+- Where: the `product_feeds` admin routes guarded by `product_feeds:write`:
+  `POST /api/v1/admin/product-feeds` (create; returns the token and public URL),
+  `POST /api/v1/admin/product-feeds/:id/token/rotate` (returns a new token and URL),
+  `GET /api/v1/admin/product-feeds/:id/artefact` and `GET /api/v1/admin/product-feeds/:id/runs/:runId/artefact`
+  (the file). The public route `GET /api/v1/public/product-feeds/:token` serves the file to anyone
+  holding the token and checks no administrator, by design.
+- Risk: a feed's file holds every product of its selection with prices, whatever the caller's
+  category, so a restricted role that holds `product_feeds:write` reads, or hands to a third party,
+  the product data its category hides.
+- Required (D27, FR-087):
+  - create, token rotate and both file downloads refuse a restricted user (mapped or fail-closed)
+    with `403 FORBIDDEN`, `details = { reason: 'product_visibility_restricted', code: <action key> }`
+    and nothing else in `details`; no feed, token, URL or file content is returned;
+  - the refusal comes after the route's permission check and before the feed or run is looked up,
+    so the answer does not depend on their existence (P2 pattern; product-owner choice pending the
+    maintainer's confirmation);
+  - the restriction is read per request through the same degrading shell as TM-17 and TM-18; a
+    scope read failure is not caught (no fail-open); absent / off ⇒ no refusal;
+  - unrestricted users unaffected; existing feeds, tokens, runs and deliveries keep working (D7
+    pattern, documented).
+- Residual (open for the maintainer, spec D27 OP-27a – OP-27d): feed duplicate returns a new token
+  and URL; a delivery target set by the user receives the file on the next run; edit and generate
+  change what an existing URL serves; a URL the user held before the restriction stays readable
+  through the public route. Webhooks are accepted (ids and SKUs only; the `integrations:manage`
+  overview warning covers them; maintainer, D27).
+
 ## 3. Task changes requested (summary)
 
 > **Pointer (architect, analyze round)**: the task ids below are the ids of `tasks.md` at `9eb9e8eb1`;
@@ -437,6 +472,7 @@ FR-104, US5-14 – US5-18; tasks.md Phase 9c).*
 | TM-19 | T118, T119, T120 (current ids) |
 | TM-20 | T093 (the allowance unreachable through the port), T089 (the port keeps only vouched quote-bound lines), T093b (the D18 row); the follow-up is tasks.md § *Open items outside this spec* |
 | TM-21 | T135, T135a, T136, T137, T138, T138a (D19; gate met, `analysis.md` round 7) |
+| TM-22 | none yet: for the architect (D27; the refusals, the en / pl keys, the tests for restricted, unrestricted and off, the docs tables) |
 
 Re-review on the diff: Phase 4 (flags, scope), Phase 5a/5b (by-id inventory, bulk), Phase 7
 (governor), Phase 9 (lines) — against TM-1 - TM-14; block 9a-3 (checkpoints 3d-1, 3d-2) against

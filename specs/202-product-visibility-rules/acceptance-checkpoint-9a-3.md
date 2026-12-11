@@ -31,6 +31,8 @@ with the 3d-2 conditions. I did not re-run any DB-backed suite (no Docker).
   warnings are present. The PVR docs copy under `docs/docs/modules/` is byte-identical to the package page.
 - No product feed or webhook mention outside the existing FR-087 row (`product-visibility-rules.md` line 344). None in the
   upgrade note or the three module pages.
+  *(2026-12-09: this check no longer applies. The maintainer raised product feeds publicly on PR #2388
+  and asked the docs to state the feed refusals and the webhook row; spec D27, FR-087, FR-088.)*
 - Polish quality: refusal sentences, hints, `roleWarning.*` and the new pl doc passages read correctly (grammar,
   register, consistent terms "ograniczona widoczność produktów", "Zaloguj jako klient", "klucz API").
 

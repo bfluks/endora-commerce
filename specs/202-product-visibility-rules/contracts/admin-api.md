@@ -165,6 +165,11 @@ the audience still apply to an allowed line (9b-C1).
 | `GET` / `DELETE /api/v1/admin/api-keys[/:id]` | — | unchanged (FR-098) |
 | `POST /api/v1/admin/impersonation/end` | — | unchanged; a running session is not ended (D8) |
 
+*(2026-12-09, spec D27; not yet planned: for the architect)* Product feed create, token rotate and
+the two file downloads join this pattern with the keys `…_product_feed_create`,
+`…_product_feed_token_rotate` and `…_product_feed_download`; routes and what is not done are in
+spec FR-087.
+
 **`quoteRequestCommandPort` callers** (FR-095, FR-096; in-process, not HTTP): see ports.md §7.
 
 **`GET /api/v1/admin/me`** (FR-102) — additive optional field:
