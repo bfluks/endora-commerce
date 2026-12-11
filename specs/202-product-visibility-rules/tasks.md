@@ -2577,7 +2577,7 @@ and re-read every line number below if it prints anything.
 
 Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
 
-- [ ] T139 [P] **Guard, failing unit tests first** (FR-087, P2, TM-22),
+- [x] T139 [P] **Guard, failing unit tests first** (FR-087, P2, TM-22),
   `PF/backend/product-visibility-refusal.test.ts` (new), against the factory of T142 with a fake
   reader, resolver and logger:
   - **fails today** (the module does not exist): with the reader answering restricted, each of the
@@ -2591,7 +2591,11 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
     the refusal or a pass) (TM-22, TM-3 (4)).
   - a type-level case: the factory accepts only the five codes (a sixth string does not compile).
   - *Acceptance*: FR-087 (sentences, `details`), TM-22 (no catch).
-- [ ] T140 [P] **Envelope, placement and guard coverage, failing contract test first**,
+  *Build note (2026-12-11)*: seen red first (the module did not exist), green after T142 (15 cases).
+  The `warn` line's fields are exactly `adminUserId`, `action`, `reason`; the actions are
+  `product_feed.{create,duplicate,token_rotate,download,delivery_update}`. The type-level case is a
+  `@ts-expect-error`, held by the package `typecheck`, not by vitest.
+- [x] T140 [P] **Envelope, placement and guard coverage, failing contract test first**,
   `backend/test/contract/product_feeds/restricted-refusals.contract.test.ts` (new; setup as
   `backend/test/contract/product_feeds/feeds-crud.test.ts`, roles and mappings through
   `backend/test/integration/product_visibility_rules/fixtures.ts` `roleWith` / `call`), a domestic role
@@ -2621,7 +2625,14 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
   - a role **without** `product_feeds:write` on the six routes still gets today's `403` from
     `requireAdmin` with no `details.reason` (the permission check comes first).
   - *Acceptance*: FR-087 (placement, `details`), US5-19 – US5-21, US5-24 – US5-26 (wire shape), TM-22.
-- [ ] T141 [P] **Behaviour against the database, failing integration tests first**,
+  *Build note (2026-12-11)*: written, typechecked and linted; **not run and not seen red**: the build
+  environment has no Postgres. The guard-coverage pins compare each restricted role's status with an
+  unmapped twin role holding the same permissions; the state-changing routes and the delivery test
+  (rate-limited per feed) get a fresh feed per caller. The malformed bodies are schema-invalid JSON
+  (Fastify rejects broken JSON syntax before any pre-handler), and one case asserts the platform
+  administrator gets `400` for them. Until it runs, placement is held without a database by
+  `PF/backend/routes.restricted-refusal.test.ts` (T142 note).
+- [x] T141 [P] **Behaviour against the database, failing integration tests first**,
   `backend/test/integration/product_feeds/product-visibility-refusals.test.ts` (new; patterned on
   `backend/test/integration/api_keys/product-visibility-refusal.test.ts`: `setupBackendServer`,
   `withModuleOff`, `speaking(role, language)`, `sameAnswer`; a published file and a run's file
@@ -2657,7 +2668,13 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
     publishes; a delivery target set before the mapping still receives the run's file (adapter
     fake as `delivery.test.ts`).
   - *Acceptance*: US5-19 – US5-28, FR-087, FR-060, FR-073, TM-22.
-- [ ] T142 Implement T139 – T141 (`product_feeds`). **Lands in one commit with T143**: the codes are
+  *Build note (2026-12-11)*: written, typechecked and linted; **not run and not seen red** (no
+  Postgres here). "No audit entry" is counted on `audit_log_entries` by the role's
+  `actor_admin_user_id`; the delivery row and its `credential_configurations` row are compared as
+  `row_to_json`. "Whoever created the feed": each role's own feed is created while it is unmapped
+  (domestic) or mapped to unrestricted (fail-closed), then the role is restricted again. The
+  delivery test and US5-23 use a recording `sftp` adapter, as `delivery.test.ts`.
+- [x] T142 Implement T139 – T141 (`product_feeds`). **Lands in one commit with T143**: the codes are
   raised here and declared there, and `check:error-translations` fails on either alone (as T123 did).
   - `PF/backend/product-visibility-refusal.ts` (new): the five codes as a union type
     `ProductFeedRefusalCode`, the English sentences (FR-087 verbatim), `ProductFeedActorRestriction`
@@ -2693,7 +2710,18 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
     builds `productFeedsModule` (`grep -rn "productFeedsModule(" backend packages`: `index.ts` only).
   - *Acceptance* (with T143): T139 – T141 pass; the module's existing suites stay green
     (`BT/contract/product_feeds/*`, `BT/integration/product_feeds/{delivery,public-fetch,command-coverage,module-owned-surface-off-state,credentials-off-delivery}.test.ts`).
-- [ ] T143 **Translations** (`_i18n`; same commit as T142).
+  *Build note (2026-12-11)*: as planned, with one deviation in form: each of the six routes spells its
+  options inline, `{ preHandler: [deps.requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION),
+  deps.refuseRestricted('<code>')] }`. A local helper building that object failed
+  `check:action-route-permissions` (the palette action `create-product-feed` targets the create route,
+  and the check reads the gate statically: "unreadable gate"). Added beyond the plan:
+  `PF/backend/routes.restricted-refusal.test.ts`, a database-free placement test over the real route
+  registrations with dependencies that throw on use: the six routes and both `HEAD`s refuse after
+  `requireAdmin(product_feeds:write)` with no dependency touched, the twelve other routes never ask
+  the restriction (checked to fail when the delivery `PUT` loses its guard).
+  `boot-reconcile-presence.test.ts` green unchanged; the module's package suite green (38 files). The
+  backend contract and integration suites named in the acceptance were not run (no Postgres).
+- [x] T143 **Translations** (`_i18n`; same commit as T142).
   - `packages/modules/_i18n/src/manifest.ts` (`:230-240`): the five tokens on `FORBIDDEN`, after
     `product_visibility_restricted_impersonation_start`, with a comment naming spec 202 D27 / FR-087.
   - `packages/modules/_i18n/i18n/en.json`, `pl.json` (after `:926`):
@@ -2701,7 +2729,11 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
     FR-087's en and pl sentences verbatim.
   - *Acceptance*: `check:error-translations` green; `_i18n` `registered-bundles-shape` unit test green;
     T141's language cases pass.
-- [ ] T144 **Release intent and generated artefacts** (FR-101).
+  *Build note (2026-12-11)*: done in the same commit as T142; the sentences were checked against
+  `spec.md` FR-087 programmatically (all ten verbatim). `check:error-translations`, the `_i18n` package
+  suite and `test/unit/_i18n/*` (incl. `registered-bundles-shape`) green; T141's language cases not
+  run (no Postgres).
+- [x] T144 **Release intent and generated artefacts** (FR-101).
   - `.changeset/202-product-feeds-restricted-refusals.md` (new; `"@endora-commerce/mod-product-feeds": minor`),
     on the model of `.changeset/202-api-keys-restricted-issuer.md`: the five refusals with their
     routes, codes and `details`; after the permission and before the feed, the run and the body
@@ -2719,6 +2751,11 @@ Abbreviation: `PF/` = `packages/modules/product_feeds/src/`.
     re-pin it in this commit (`docs/docs/contributing/documentation-i18n.md`); otherwise no docs here.
   - *Acceptance*: `pnpm changeset:status` lists `mod-product-feeds` and `mod-i18n` as minor;
     `check:release-intent -- --since origin/master` green.
+  *Build note (2026-12-11)*: both changesets written; `pnpm changeset:status` lists
+  `mod-product-feeds` and `mod-i18n`; `check:release-intent -- --since origin/master` green. The
+  OpenAPI baseline contract test was **not run** (it needs the database) and the baseline was not
+  regenerated. `check:docs-translations`, `check:module-docs` and `manifests:check` stayed green with
+  the manifest edge, so no generated reference or pl pin moved and no docs are in this part.
 
 **Verification (Part A)**:
 - `pnpm --filter @endora-commerce/mod-product-feeds exec vitest run src/backend/product-visibility-refusal.test.ts`
