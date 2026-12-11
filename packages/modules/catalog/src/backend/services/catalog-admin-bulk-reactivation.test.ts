@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { EntityManager } from '@mikro-orm/postgresql';
+import { ERROR_CODES } from '@endora-commerce/contracts';
 import type { Command, CommandBus } from '@endora-commerce/platform/commands';
+import { HttpError } from '@endora-commerce/platform/http';
 import { Product } from '../entities/product.entity.js';
 import { CatalogAdminService, type CatalogEventBus } from './catalog-admin.service.js';
 
@@ -16,6 +18,7 @@ import { CatalogAdminService, type CatalogEventBus } from './catalog-admin.servi
 const ID = '00000000-0000-4000-8000-0000000000b1';
 
 function rig(stored: { status: 'active' | 'inactive'; archivedAt?: Date | null }) {
+  const statements: string[] = [];
   const product = {
     id: ID,
     sku: 'BULK',
@@ -36,7 +39,10 @@ function rig(stored: { status: 'active' | 'inactive'; archivedAt?: Date | null }
     persist: () => undefined,
     flush: async () => undefined,
     // `bumpScopeVersion`: the row's version moved.
-    execute: async () => [{ v: '2' }],
+    execute: async (sql: string) => {
+      statements.push(sql);
+      return [{ v: '2' }];
+    },
   } as unknown as EntityManager;
   const actions: string[] = [];
   const commandBus = {
@@ -53,7 +59,7 @@ function rig(stored: { status: 'active' | 'inactive'; archivedAt?: Date | null }
       asked.push(txEm);
     },
   };
-  return { service, product, em, asked, gate, actions };
+  return { service, product, em, asked, gate, actions, statements };
 }
 
 describe('CatalogAdminService.updateProductForBulkEdit — beforeReactivation (spec 202 FR-059)', () => {
@@ -133,5 +139,110 @@ describe('CatalogAdminService.restoreProductForBulkEdit — its own action, and 
     const { service, actions } = rig({ status: 'active', archivedAt: new Date() });
     await service.restoreProduct(ID);
     expect(actions).toEqual(['product.restore']);
+  });
+});
+
+/**
+ * Spec 202 (FR-033, TM-1) — `beforeWrite`: the bulk edit's per-product visibility check, asked on
+ * the write's own em, inside its transaction, before anything of the row changes and before any
+ * other refusal, so a product hidden since its chunk's read answers exactly as a missing one.
+ */
+describe('ProductUpdateGate.beforeWrite — asked inside each bulk product write (spec 202 FR-033)', () => {
+  const notFound = () => new HttpError(404, ERROR_CODES.PRODUCT_NOT_FOUND, 'Product not found.');
+  const refusing = (order: string[]) => ({
+    beforeWrite: async () => {
+      order.push('beforeWrite');
+      throw notFound();
+    },
+    beforeReactivation: async () => {
+      order.push('beforeReactivation');
+    },
+  });
+
+  it('the item write asks it on the Command em, before the reactivation check', async () => {
+    const { service, em } = rig({ status: 'inactive' });
+    const order: string[] = [];
+    const ems: EntityManager[] = [];
+    await service.updateProductForBulkEdit(ID, { status: 'active' }, {
+      beforeWrite: async (txEm) => {
+        ems.push(txEm);
+        order.push('beforeWrite');
+      },
+      beforeReactivation: async () => {
+        order.push('beforeReactivation');
+      },
+    });
+    expect(ems).toEqual([em]);
+    expect(order).toEqual(['beforeWrite', 'beforeReactivation']);
+  });
+
+  it('an item-write refusal propagates before the row, the editor version or any validation is touched', async () => {
+    const { service, product, statements } = rig({ status: 'inactive' });
+    const order: string[] = [];
+    // An unknown attribute set would answer 400 `unknown_attribute_set`; the refusal answers first.
+    await expect(
+      service.updateProductForBulkEdit(ID, { status: 'active', attributeSetId: '00000000-0000-4000-8000-00000000dead' }, refusing(order)),
+    ).rejects.toMatchObject({ status: 404, code: ERROR_CODES.PRODUCT_NOT_FOUND });
+    expect(order).toEqual(['beforeWrite']);
+    expect(product.status).toBe('inactive');
+    // `bumpScopeVersion` and the attribute-set read are statements: none ran.
+    expect(statements).toEqual([]);
+  });
+
+  it('the archive keeps its hookable product.archive action and asks it on the Command em', async () => {
+    const { service, em, actions, product } = rig({ status: 'active' });
+    const ems: EntityManager[] = [];
+    const { changed } = await service.archiveProduct(ID, undefined, { beforeWrite: async (txEm) => void ems.push(txEm) });
+    expect(changed).toBe(true);
+    expect(actions).toEqual(['product.archive']);
+    expect(ems).toEqual([em]);
+    expect(product.archivedAt).not.toBeNull();
+  });
+
+  it('an archive refusal comes before the no-op check: a hidden, already archived product is not found', async () => {
+    const archivedAt = new Date();
+    const { service, product } = rig({ status: 'active', archivedAt });
+    await expect(service.archiveProduct(ID, undefined, refusing([]))).rejects.toMatchObject({ code: ERROR_CODES.PRODUCT_NOT_FOUND });
+    expect(product.archivedAt).toBe(archivedAt);
+  });
+
+  it('the bulk restore asks it before the reactivation check, and before the no-op check', async () => {
+    const order: string[] = [];
+    const archived = rig({ status: 'active', archivedAt: new Date() });
+    await expect(archived.service.restoreProductForBulkEdit(ID, refusing(order))).rejects.toMatchObject({ code: ERROR_CODES.PRODUCT_NOT_FOUND });
+    expect(order).toEqual(['beforeWrite']);
+    expect(archived.product.archivedAt).not.toBeNull();
+    // Not archived: the restore would be a no-op, but a hidden product is still not found.
+    const live = rig({ status: 'active' });
+    await expect(live.service.restoreProductForBulkEdit(ID, refusing([]))).rejects.toMatchObject({ code: ERROR_CODES.PRODUCT_NOT_FOUND });
+  });
+
+  it('isProductHidden runs on the em it is given (the write\'s transaction), not a fresh one', async () => {
+    const fresh: string[] = [];
+    const tx: string[] = [];
+    const freshEm = { execute: async (sql: string) => (fresh.push(sql), []) } as unknown as EntityManager;
+    const txEm = { execute: async (sql: string) => (tx.push(sql), [{ id: ID }]) } as unknown as EntityManager;
+    const visibility = { productPredicate: () => ({ kind: 'deny' as const }) };
+    const service = new CatalogAdminService(
+      () => freshEm,
+      { emit: () => undefined, run: <T>(fn: () => Promise<T>) => fn() } as unknown as CatalogEventBus,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      visibility as never,
+    );
+    const restricted = { kind: 'restricted', roleId: 'r', category: { id: 'c', name: 'C' }, conditions: [] } as const;
+    expect(await service.isProductHidden(restricted as never, ID, txEm)).toBe(true);
+    expect(tx).toHaveLength(1);
+    expect(fresh).toEqual([]);
+    expect(await service.isProductHidden(restricted as never, ID)).toBe(false);
+    expect(fresh).toHaveLength(1);
   });
 });

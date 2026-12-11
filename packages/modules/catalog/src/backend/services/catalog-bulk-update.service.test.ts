@@ -418,6 +418,8 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
     const admin = {
       hasCommandBus: () => true,
       hiddenProductIds: async () => new Set<string>(),
+      // FR-033 — the per-write visibility check: nothing is hidden here.
+      isProductHidden: async () => false,
       completenessMode: async () => undefined,
       // What `#applyProductUpdate` does with the gate: asked on the Command's em, inside the write,
       // when the write switches the product on (catalog-admin-bulk-reactivation.test.ts).
@@ -616,5 +618,224 @@ describe('CatalogBulkUpdateService — never switches on a product on a governed
     const result = await svc.bulkUpdate(SYSTEM_PRODUCT_SCOPE, { productIds: [P1], fields: { archived: false } });
     expect(result.results[0]).toMatchObject({ status: 'succeeded' });
     expect(restored).toEqual([P1]);
+  });
+});
+
+describe('CatalogBulkUpdateService — each product is re-checked inside its write (spec 202 FR-033, TM-1)', () => {
+  const restricted = { kind: 'restricted', roleId: 'r', category: { id: 'c', name: 'C' }, conditions: [] } as const;
+  const CH = '61111111-2222-4333-8444-555555555555';
+
+  /**
+   * The chunk pre-check (`hiddenProductIds`) answers "none hidden"; the per-write check
+   * (`isProductHidden`) answers from `hiddenAtWrite`, asked as often as the service asks it, so a
+   * product can turn hidden between two writes of one bulk edit (`hiddenFromCall`: hidden from the
+   * n-th ask on, 1-based). Every write fake asks its `beforeWrite` first, on the Command's em, then
+   * the governed check, as the Commands do.
+   */
+  function rig(
+    options: {
+      hiddenAtWrite?: readonly string[];
+      chunkHidden?: readonly string[];
+      hiddenFromCall?: number;
+      audit?: { record(entry: unknown): Promise<void> };
+    } = {},
+  ) {
+    // A product row for `Product`, no stored cell for `ProductChannelScope`.
+    const findOne = async (entity: { name?: string }, where: { id?: string }) =>
+      entity.name === 'ProductChannelScope' ? null : { id: where.id, attributeSetId: 'set', status: 'inactive' };
+    const commandEm = { name: 'command', findOne } as unknown as EntityManager;
+    const em = {
+      findOne,
+      find: async (_entity: unknown, where: { id?: { $in: string[] }; productId?: { $in: string[] } }) =>
+        where.id ? where.id.$in.map((id) => ({ id, attributeSetId: 'set', status: 'inactive' })) : [],
+      // `readAllowedAttributeKeys`: the attribute set holds `colour`.
+      getConnection: () => ({ execute: async () => [{ custom_field_definition_id: 'd1' }] }),
+      getTransactionContext: () => undefined,
+    };
+    const hiddenAsked: Array<{ scope: unknown; productId: string; em: unknown }> = [];
+    const writes: string[] = [];
+    const governedAsked: string[] = [];
+    const isHidden = (productId: string): boolean => {
+      if (!(options.hiddenAtWrite ?? []).includes(productId)) return false;
+      const asks = hiddenAsked.filter((a) => a.productId === productId).length;
+      return asks >= (options.hiddenFromCall ?? 1);
+    };
+    type Gate = { beforeWrite?: (em: EntityManager) => Promise<void>; beforeReactivation?: (em: EntityManager) => Promise<void> };
+    const admin = {
+      hasCommandBus: () => true,
+      hiddenProductIds: async (_scope: unknown, ids: readonly string[]) => new Set(ids.filter((id) => (options.chunkHidden ?? []).includes(id))),
+      isProductHidden: async (scope: unknown, productId: string, txEm?: unknown) => {
+        hiddenAsked.push({ scope, productId, em: txEm });
+        return isHidden(productId);
+      },
+      completenessMode: async () => undefined,
+      listAttributes: async () => [{ key: 'colour', customFieldDefinitionId: 'd1', massEditable: true }],
+      updateProductForBulkEdit: async (id: string, req: { status?: string }, gate?: Gate) => {
+        await gate?.beforeWrite?.(commandEm);
+        if (req.status === 'active') await gate?.beforeReactivation?.(commandEm);
+        writes.push(`item:${id}`);
+        return {};
+      },
+      archiveProduct: async (id: string, _caller?: unknown, gate?: Gate) => {
+        await gate?.beforeWrite?.(commandEm);
+        writes.push(`archive:${id}`);
+        return { product: {}, changed: true };
+      },
+      restoreProductForBulkEdit: async (id: string, gate?: Gate) => {
+        await gate?.beforeWrite?.(commandEm);
+        await gate?.beforeReactivation?.(commandEm);
+        writes.push(`restore:${id}`);
+        return { product: {}, changed: true };
+      },
+    } as unknown as CatalogAdminService;
+    const membership = {
+      listChannelsForEntity: async () => [],
+      // No product is a member of CH: the chunk's governed pre-read stops there, asking nothing.
+      filterEntityIdsInChannel: async () => [],
+      isGoverned: async (_type: string, channelId: string) => {
+        governedAsked.push(channelId);
+        return null;
+      },
+      addToChannel: async (channelId: string, _type: string, id: string) => {
+        writes.push(`member:${id}:${channelId}`);
+        return { changed: true };
+      },
+      removeFromChannel: async () => ({ changed: false }),
+    };
+    const svc = new CatalogBulkUpdateService(
+      () => em as unknown as EntityManager,
+      admin,
+      membership as never,
+      options.audit as never,
+      {
+        writeStatusForBulkEdit: async (productId, _request, opts) => {
+          await opts?.beforeWrite?.(commandEm);
+          writes.push(`scope:${productId}`);
+          return { changedFields: ['scopedStatus'], warnings: [] };
+        },
+      },
+    );
+    return { svc, writes, hiddenAsked, governedAsked, commandEm };
+  }
+
+  // The em the membership check reads on is the service's own (no transaction: see `applySalesChannels`).
+  const kinds = [
+    ['status', { status: 'active' as const }, 'item', true],
+    ['visibility', { visibility: 'public' as const }, 'item', true],
+    ['an attribute value', { attributeValues: { colour: 'red' } }, 'item', true],
+    ['archive', { archived: true as const }, 'archive', true],
+    ['restore', { archived: false as const }, 'restore', true],
+    ['scopedStatus', { scopedStatus: { channelId: CH, languageCode: null, value: 'active' as const } }, 'scope', true],
+    ['salesChannels', { salesChannels: { mode: 'add' as const, channelIds: [CH] } }, 'member', false],
+  ] as const;
+
+  it.each(kinds)('%s: a product hidden after its chunk read is skipped as not found at its write; the other is written', async (_name, fields, kind, inTransaction) => {
+    const { svc, writes, hiddenAsked, commandEm } = rig({ hiddenAtWrite: [P1] });
+    const result = await svc.bulkUpdate(restricted, { productIds: [P1, P2], fields } as never, undefined, { skipBatchLimit: true });
+    expect(result.results[0]).toEqual({ productId: P1, status: 'skipped', reason: 'product_not_found' });
+    expect(result.results[1]).toMatchObject({ productId: P2, status: 'succeeded' });
+    expect(result.summary).toEqual({ succeeded: 1, skipped: 1, failed: 0, total: 2 });
+    expect(writes.filter((w) => w.includes(P1))).toEqual([]);
+    expect(writes.filter((w) => w.startsWith(`${kind}:${P2}`))).toHaveLength(1);
+    // Asked with the request's scope, once per product write, on the write's own em when it has one.
+    expect(hiddenAsked.map((a) => a.productId)).toEqual([P1, P2]);
+    expect(hiddenAsked.every((a) => a.scope === restricted)).toBe(true);
+    if (inTransaction) expect(hiddenAsked.every((a) => a.em === commandEm)).toBe(true);
+  });
+
+  it.each([
+    ['a status to active (beforeReactivation)', { status: 'active' as const }],
+    ['a restore (beforeReactivation)', { archived: false as const }],
+    ['a channel status to active (the scope Command\'s governed check)', { scopedStatus: { channelId: CH, languageCode: null, value: 'active' as const } }],
+  ])('the visibility check refuses before the governed check of %s is asked', async (_name, fields) => {
+    const { svc, governedAsked } = rig({ hiddenAtWrite: [P1] });
+    // Not a member of CH: the chunk's governed pre-read asks nothing, so any ask is the write's.
+    const result = await svc.bulkUpdate(restricted, { productIds: [P1], fields } as never);
+    expect(result.results).toEqual([{ productId: P1, status: 'skipped', reason: 'product_not_found' }]);
+    expect(governedAsked).toEqual([]);
+  });
+
+  it('pin: a product the chunk pre-check hides is skipped with no write and no per-write check', async () => {
+    const { svc, writes, hiddenAsked } = rig({ chunkHidden: [P1] });
+    const result = await svc.bulkUpdate(restricted, { productIds: [P1, P2], fields: { visibility: 'public' } });
+    expect(result.results[0]).toEqual({ productId: P1, status: 'skipped', reason: 'product_not_found' });
+    expect(writes).toEqual([`item:${P2}`]);
+    expect(hiddenAsked.map((a) => a.productId)).toEqual([P2]);
+  });
+
+  it('one check per product write: an item, a membership and a scope write of one product ask three times', async () => {
+    const { svc, hiddenAsked } = rig();
+    const result = await svc.bulkUpdate(restricted, {
+      productIds: [P1],
+      fields: {
+        visibility: 'public',
+        salesChannels: { mode: 'add', channelIds: [CH] },
+        scopedStatus: { channelId: CH, languageCode: null, value: 'inactive' },
+      },
+    });
+    expect(result.results[0]).toMatchObject({ status: 'succeeded' });
+    expect(hiddenAsked.map((a) => a.productId)).toEqual([P1, P1, P1]);
+  });
+
+  /**
+   * Spec 202 R9-N1 — a bulk edit of several kinds of field runs separate writes (item Command, then
+   * the channel membership, then the scope Command). A product hidden between two of them is
+   * `skipped`, `product_not_found` from the write that refused it on, and its result still names
+   * what was already committed: the earlier writes stay, and are not reported as unwritten.
+   */
+  describe('a product hidden between two writes of one bulk edit (R9-N1)', () => {
+    it('hidden before the membership write: skipped, the item write reported as committed', async () => {
+      const { svc, writes } = rig({ hiddenAtWrite: [P1], hiddenFromCall: 2 });
+      const result = await svc.bulkUpdate(restricted, {
+        productIds: [P1],
+        fields: { visibility: 'public', salesChannels: { mode: 'add', channelIds: [CH] } },
+      });
+      expect(result.results).toEqual([{ productId: P1, status: 'skipped', reason: 'product_not_found', changedFields: ['visibility'] }]);
+      expect(result.summary).toEqual({ succeeded: 0, skipped: 1, failed: 0, total: 1 });
+      expect(writes).toEqual([`item:${P1}`]);
+    });
+
+    it('hidden before the scope write: skipped, the item and membership writes reported as committed', async () => {
+      const { svc, writes } = rig({ hiddenAtWrite: [P1], hiddenFromCall: 3 });
+      const result = await svc.bulkUpdate(restricted, {
+        productIds: [P1],
+        fields: {
+          visibility: 'public',
+          salesChannels: { mode: 'add', channelIds: [CH] },
+          scopedStatus: { channelId: CH, languageCode: null, value: 'inactive' },
+        },
+      });
+      expect(result.results).toEqual([
+        { productId: P1, status: 'skipped', reason: 'product_not_found', changedFields: ['visibility', 'salesChannels'] },
+      ]);
+      expect(writes).toEqual([`item:${P1}`, `member:${P1}:${CH}`]);
+    });
+
+    it('hidden at its first write: nothing committed, no changedFields (the same answer as a missing product)', async () => {
+      const { svc, writes } = rig({ hiddenAtWrite: [P1] });
+      const result = await svc.bulkUpdate(restricted, {
+        productIds: [P1],
+        fields: { visibility: 'public', scopedStatus: { channelId: CH, languageCode: null, value: 'inactive' } },
+      });
+      expect(result.results).toEqual([{ productId: P1, status: 'skipped', reason: 'product_not_found' }]);
+      expect(writes).toEqual([]);
+    });
+
+    it('the summary audit records the same outcome the result reports', async () => {
+      const recorded: Array<{ stateAfter: { perProductOutcomes: unknown } }> = [];
+      const { svc } = rig({
+        hiddenAtWrite: [P1],
+        hiddenFromCall: 2,
+        audit: { record: async (entry) => void recorded.push(entry as (typeof recorded)[number]) },
+      });
+      const result = await svc.bulkUpdate(
+        restricted,
+        { productIds: [P1], fields: { visibility: 'public', salesChannels: { mode: 'add', channelIds: [CH] } } },
+        { actorAdminUserId: 'admin-1' },
+      );
+      expect(recorded).toHaveLength(1);
+      expect(recorded[0]!.stateAfter.perProductOutcomes).toEqual(result.results);
+      expect(result.results[0]).toMatchObject({ status: 'skipped', changedFields: ['visibility'] });
+    });
   });
 });
