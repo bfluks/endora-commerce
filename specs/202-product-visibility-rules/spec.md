@@ -16,7 +16,9 @@ architect; D22 – D26 (*Session 2026-12-07*) are the owner's confirmations at t
 **Reopened 2026-12-09** (PR #2388): D27 (*Session 2026-12-09*), the upstream maintainer's ruling on
 product feeds, amends FR-087 (a restricted user is refused product feed create, token rotate and
 file download), FR-038, FR-088 and FR-101 and adds US5-19 – US5-23; plan, tasks and analyze have not
-taken it up yet, and the open points listed under D27 wait for the maintainer.
+taken it up yet. The owner closed D27's open points on 2026-12-11 (OP-27a – OP-27e): feed
+duplicate and the delivery target update are refused too (FR-087, US5-24 – US5-28); edit,
+generate, earlier links and the screens stay as they are.
 **Acceptance**: `acceptance-final.md` (2026-12-07) — accepted with conditions; the branch is ready to be prepared for the upstream PR once the pre-PR steps listed there are done
 **Input**: Issue #1908 (product visibility for admin roles by catalogue price, and a configurable
 website rule), with the owner decisions of 2026-11-24.
@@ -281,7 +283,8 @@ recorded here in generic terms.
   restricted user; audit log and admin notifications accepted (the configuration overview warns
   when a mapped role holds `audit_log:read`); product feeds, CMS, blog, CRM and tasks accepted.
   → FR-038, FR-083 – FR-088. *(Superseded in part 2026-12-09 by D27: a restricted user's product
-  feed create, token rotate and file download are refused; FR-087.)*
+  feed create, token rotate and file download are refused, and from 2026-12-11 (owner, OP-27a,
+  OP-27b) feed duplicate and the delivery target update too; FR-087.)*
 - **I-2** — Explicit "unrestricted" mapping → **A**: a role can be mapped to **unrestricted** as well
   as to a category; such a role sees everything an unrestricted user sees, including products with
   no catalogue price. → FR-020, FR-025.
@@ -639,7 +642,9 @@ answer, recorded here as given; the product owner did not decide it. Verbatim:
   refusals. Unrestricted users, and everyone while the module is absent or off, are unaffected.
   Webhooks are unchanged: they carry ids and SKUs only (the maintainer's statement; this spec has not
   verified the payloads), and the configuration overview's `integrations:manage` warning (FR-103)
-  covers them; the documentation table states so. → FR-087, FR-088, FR-101, US5-19 – US5-23.
+  covers them; the documentation table states so. → FR-087, FR-088, FR-101, US5-19 – US5-23;
+  extended 2026-12-11 by the owner's answers to OP-27a – OP-27e below (feed duplicate and the
+  delivery target update refused too) → US5-24 – US5-28.
   - *Reading of the ruling (product owner)*: in this spec FR-103 is the configuration overview
     warning; the refusal pattern, the reason, the code keys and "nothing that exists is withdrawn"
     are FR-098 – FR-100 (D5, D7, D11, P2). The ruling's "the same port and pattern as FR-103" is
@@ -654,33 +659,57 @@ answer, recorded here as given; the product owner did not decide it. Verbatim:
     FR-100's template and the product feeds screens' own words ("link", "Pobierz plik"); and that
     the refusal comes after the route's permission check and before the feed is looked up (P2); and
     the FR-101 addition (the upgrade note and the `product_feeds` module page list the refusals,
-    following P4).
+    following P4). *(2026-12-11: the placement is confirmed by the owner, see below; the three keys,
+    their sentences and the FR-101 addition remain product-owner choices.)*
   - *Product-owner reading of "download its file"*: both admin routes that return a feed's file,
     the published file and a past run's file, are the one download action and share its code.
-  - **Open points for the maintainer (not decided; until answered this spec requires nothing for
-    them and they behave as today)**:
+  - **Open points (raised 2026-12-09 for the maintainer; all closed 2026-12-11 by the owner)**. The
+    project owner on our side answered them on 2026-12-11; each answer below is recorded as given,
+    and the product owner did not decide it. The owner also confirmed that every D27 refusal,
+    including the two added here, comes after the route's permission check and before the feed is
+    looked up, and applies only while `product_visibility_rules` is present and on: with the module
+    off or absent, and for unrestricted users, the behaviour is today's.
     - **OP-27a — Feed duplicate** (`POST /api/v1/admin/product-feeds/:id/duplicate`,
       `product_feeds:write`) creates a new feed and returns its new token and public URL, the same
       result as create. Unrefused, it reaches what D27 refuses on create. The product owner
       recommends treating it as create (the same refusal and code), but that is the maintainer's
       call.
+      - **Closed 2026-12-11 (owner)**: refused like create, `403 FORBIDDEN` with
+        `details.reason = 'product_visibility_restricted'`, but with a code of its own,
+        `product_visibility_restricted_product_feed_duplicate`. → FR-087, US5-24.
     - **OP-27b — Delivery target and runs.** `PUT /api/v1/admin/product-feeds/:id/delivery` sets
       where a feed's published file is pushed, and a run (`POST …/:id/generate` or the schedule)
       then delivers the file there; `POST …/:id/delivery/test` only checks the connection. A
       restricted user holding `product_feeds:write` can so send a feed's file to a target of their
       choosing without downloading it.
+      - **Closed 2026-12-11 (owner)**: `PUT /api/v1/admin/product-feeds/:id/delivery` is refused,
+        `403 FORBIDDEN` with `details.reason = 'product_visibility_restricted'` and the code
+        `product_visibility_restricted_product_feed_delivery_update`. `POST …/:id/delivery/test`
+        stays allowed, because it only checks a connection and delivers no product data. → FR-087,
+        US5-25, US5-26.
     - **OP-27c — Edit and generate.** `PATCH /api/v1/admin/product-feeds/:id` (the selection, the
       template, the price book) and `POST …/:id/generate` on an existing feed change what its
       existing public URL serves.
+      - **Closed 2026-12-11 (owner)**: unchanged. Neither hands the file to the restricted user;
+        refusing them goes beyond the ruling. → FR-087.
     - **OP-27d — Earlier links held by a restricted user.** A restricted user who copied a feed's
       public URL before their role was restricted (or who created the feed then) can still read it
       through the public route, which checks no administrator. FR-087 keeps existing feeds and
       tokens working (as D7 for API keys); this residual is recorded for the maintainer's
       confirmation, as D7 confirmed D5.
+      - **Closed 2026-12-11 (owner)**: unchanged and documented, as D7 does for API keys. → FR-087,
+        FR-088.
     - **OP-27e — Screens and overview.** The ruling asks for no disabled feed actions in the Admin
       UI (as FR-102 does for API keys and impersonation) and no overview warning for a restricted
       role holding `product_feeds:write` (as FR-103); none is required. FR-086's "the only
       permission warnings" stays true.
+      - **Closed 2026-12-11 (owner)**: no disabled buttons and no overview warning in this round.
+        FR-086's "only permission warnings" stays true. → FR-087.
+  - *Product-owner choices on the owner's answers (2026-12-11)*: the en / pl sentences of the two new
+    codes (FR-087), on the same template and the feed screens' own words ("Duplicate" /
+    "Duplikuj", "Save delivery settings" / "Zapisz ustawienia dostarczania"); that
+    `DELETE …/:id/delivery` (removing the target), `GET …/:id/delivery` and
+    `GET …/:id/delivery/attempts` stay unchanged, as the owner refused only the `PUT`.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -952,7 +981,8 @@ A restricted sales representative must not reach a hidden product through a path
 administrator line check: an API key they create, a customer they impersonate, a direct call of
 the quote command port from a customer context, or the quick order on behalf of a customer (D19).
 Nor may they take the whole catalogue's product data out through a product feed they create, a feed
-link they rotate or a feed file they download (D27, 2026-12-09).
+link they rotate or a feed file they download (D27, 2026-12-09), nor through a feed they duplicate or
+a delivery target they set for a feed (owner, 2026-12-11, OP-27a, OP-27b).
 
 **Why this priority**: Without it, the order and quote line checks of FR-037, FR-039 and FR-041 can be
 bypassed by any restricted user who also holds `integrations:manage` or `customers:impersonate`
@@ -964,7 +994,8 @@ unrestricted user and with the feature off; call `quoteRequestCommandPort` from 
 As a domestic user holding `orders:write`, paste one visible and one hidden SKU into the quick order
 on behalf, then build to the customer's basket and to a quote request with the hidden line.
 As a domestic user whose role also holds `product_feeds:write`, create a product feed, rotate an
-existing feed's token and download its file; repeat as an unrestricted user and with the feature off.
+existing feed's token, download its file, duplicate it and save its delivery settings, then test its
+delivery connection; repeat as an unrestricted user and with the feature off.
 
 **Acceptance Scenarios**:
 
@@ -1065,6 +1096,30 @@ existing feed's token and download its file; repeat as an unrestricted user and 
 23. **Given** a feed created, or a token rotated, before its creator's role was mapped to a category,
     **When** an outside channel fetches the feed's public URL after the mapping, **Then** it is served
     as today and the feed's scheduled runs go on; nothing is revoked or flagged (D27, FR-087).
+24. **Given** a domestic user, or a fail-closed user, whose role holds `product_feeds:write`, and an
+    existing feed, **When** they duplicate it, **Then** the server answers `403 FORBIDDEN` with
+    `details = { reason: 'product_visibility_restricted', code:
+    'product_visibility_restricted_product_feed_duplicate' }` and that key's sentence in the
+    interface language; no feed is created and no token or URL is returned; the answer is the same
+    whether the feed exists or not and names no category (owner, 2026-12-11, OP-27a; FR-087).
+25. **Given** the same user and an existing feed, with or without a delivery target, **When** they
+    save its delivery settings (`PUT /api/v1/admin/product-feeds/:id/delivery`), **Then** the server
+    answers `403 FORBIDDEN` with `details = { reason: 'product_visibility_restricted', code:
+    'product_visibility_restricted_product_feed_delivery_update' }` and that key's sentence; no target
+    is created or changed, the stored target (if any) and its credentials stay as they were, and the
+    next run delivers where it did before; the answer is the same whether the feed exists or not and
+    names no category (owner, 2026-12-11, OP-27b; FR-087).
+26. **Given** the same user and a feed that has a delivery target, **When** they test its delivery
+    connection (`POST /api/v1/admin/product-feeds/:id/delivery/test`), **Then** the behaviour is
+    today's: the connection is checked and no file is delivered; no visibility refusal is given
+    (owner, 2026-12-11, OP-27b; FR-087).
+27. **Given** an unrestricted user (the platform administrator, a role holding a self-lifting
+    permission, a role mapped to unrestricted, or an unmapped role that is not fail-closed) holding
+    `product_feeds:write`, **When** they duplicate a feed or save its delivery settings, **Then** the
+    behaviour is today's (owner, 2026-12-11; FR-087).
+28. **Given** `product_visibility_rules` is absent or switched off, **When** a user whose role would be
+    restricted duplicates a feed or saves its delivery settings, **Then** the behaviour is today's
+    (owner, 2026-12-11; FR-073, FR-087).
 
 ---
 
@@ -1330,7 +1385,8 @@ existing feed's token and download its file; repeat as an unrestricted user and 
   modules' product-id inputs (blog, CMS, CRM, tasks, product feeds and the like) — MUST NOT be
   narrowed or refused by this feature. The exceptions are decided individually in FR-080 – FR-088
   (OQ-D, OQ-E, OQ-H), FR-104 (the quick order on behalf, D19) and, for product feeds, FR-087 (feed
-  create, token rotate and file download refused, D27).
+  create, token rotate and file download refused, D27; duplicate and the delivery target update
+  refused, owner 2026-12-11).
 - **FR-039**: For a restricted user, the admin order preview MUST answer a line whose product or
   variant is outside the user's category as admin order create does (FR-037: the same refusal,
   naming the lines); admin reorder and admin clone-to-quote MUST refuse such lines, per variant,
@@ -1517,7 +1573,7 @@ existing feed's token and download its file; repeat as an unrestricted user and 
   needed, because the
   products and stock CSV imports and exports are refused (FR-085) and the inventory lists, the
   warehouse totals included, are narrowed (FR-083) for restricted users.
-- **FR-087** (amended 2026-12-09, D27): The product inputs and references of CMS, blog, CRM,
+- **FR-087** (amended 2026-12-09, D27; amended 2026-12-11, owner's answers to OP-27a – OP-27e): The product inputs and references of CMS, blog, CRM,
   projects and tasks (for example mentions and opportunity links) are accepted as they are, not
   narrowed (FR-038; OQ-H; client analyze N4). Creating an order or a quote from such a module (for
   example from an opportunity) MUST go through the same order and quote create paths that carry the
@@ -1534,7 +1590,15 @@ existing feed's token and download its file; repeat as an unrestricted user and 
     `product_visibility_restricted_product_feed_token_rotate`;
   - **file download** — the published file (`GET /api/v1/admin/product-feeds/:id/artefact`) and a
     run's file (`GET /api/v1/admin/product-feeds/:id/runs/:runId/artefact`): no file content is
-    returned; code `product_visibility_restricted_product_feed_download`, whoever created the feed.
+    returned; code `product_visibility_restricted_product_feed_download`, whoever created the feed;
+  - **feed duplicate** (`POST /api/v1/admin/product-feeds/:id/duplicate`; owner, 2026-12-11,
+    OP-27a): no feed is created, no token and no public URL are returned; code
+    `product_visibility_restricted_product_feed_duplicate`;
+  - **delivery target update** (`PUT /api/v1/admin/product-feeds/:id/delivery`; owner, 2026-12-11,
+    OP-27b): no delivery target is created or changed, the stored target and its credentials stay
+    as they were; code `product_visibility_restricted_product_feed_delivery_update`. The connection
+    test (`POST /api/v1/admin/product-feeds/:id/delivery/test`) is **not** refused: it only checks a
+    connection and delivers no product data (owner).
 
   These refusals follow FR-100 in every respect but their keys and sentences: they are judged from
   the user's role at the time of the request (FR-060); they do not apply to unrestricted users (the
@@ -1544,8 +1608,12 @@ existing feed's token and download its file; repeat as an unrestricted user and 
   feed or the run is looked up, so the answer is the same whether either exists (P2); the answer's
   `details` are exactly `{ reason: 'product_visibility_restricted', code: <key> }`, and the key
   selects a translated sentence that names no category, condition or product and does not say
-  whether the role is mapped or fail-closed. The texts (product-owner wording on P1's template, to be
-  confirmed with D27's code keys):
+  whether the role is mapped or fail-closed. The placement after the permission check and before the
+  lookup, and that nothing changes with the module off or absent or for unrestricted users, are
+  confirmed by the owner (2026-12-11). The texts (product-owner wording on P1's template, to be
+  confirmed with D27's code keys; the duplicate and delivery update texts added 2026-12-11 on the
+  same template, with the feed screens' words "Duplicate" / "Duplikuj" and "Save delivery
+  settings" / "Zapisz ustawienia dostarczania"):
   - Create, en: "Your role has limited product visibility, so it cannot create product feeds. Ask an
     administrator with full product visibility."
   - Create, pl: "Twoja rola ma ograniczoną widoczność produktów, więc nie może tworzyć feedów
@@ -1558,19 +1626,31 @@ existing feed's token and download its file; repeat as an unrestricted user and 
     files. Ask an administrator with full product visibility."
   - Download, pl: "Twoja rola ma ograniczoną widoczność produktów, więc nie może pobierać plików
     feedów produktowych. Poproś administratora z pełną widocznością produktów."
+  - Duplicate, en: "Your role has limited product visibility, so it cannot duplicate product feeds.
+    Ask an administrator with full product visibility."
+  - Duplicate, pl: "Twoja rola ma ograniczoną widoczność produktów, więc nie może duplikować feedów
+    produktowych. Poproś administratora z pełną widocznością produktów."
+  - Delivery update, en: "Your role has limited product visibility, so it cannot save a product
+    feed's delivery settings. Ask an administrator with full product visibility."
+  - Delivery update, pl: "Twoja rola ma ograniczoną widoczność produktów, więc nie może zapisywać
+    ustawień dostarczania feedu produktowego. Poproś administratora z pełną widocznością produktów."
 
   **Nothing that exists is withdrawn**, as for API keys (FR-100, D7): feeds and tokens created
   before the user's role was restricted are not revoked or flagged; their public URLs keep serving
   the outside channels that fetch them (the public route checks no administrator), and their
   scheduled runs and deliveries go on. The refusal covers the restricted user's own admin actions
   only. A restricted user who already holds an earlier feed's URL can still read it there; that
-  residual is open for the maintainer (D27, OP-27d).
+  residual is accepted and documented, as D7 does for API keys (owner, 2026-12-11, OP-27d; FR-088).
+  Likewise a delivery target set before the user's role was restricted keeps receiving each run's
+  file.
 
-  Every other product feed action — list, detail, edit, duplicate, generate, delete, token revoke,
-  runs and run issues, the selection preview, templates and delivery — is unchanged by D27. Whether
-  duplicate, the delivery target with the runs that deliver to it, and edit with generate must be
-  refused too is open for the maintainer (D27, OP-27a – OP-27c). No Admin UI control is disabled
-  and no overview warning is added for these refusals (OP-27e).
+  Every other product feed action — list, detail, edit, generate, delete, token revoke, runs and
+  run issues, the selection preview, templates, and of delivery the read, the attempts list, the
+  target's removal (`DELETE …/:id/delivery`) and the connection test — is unchanged. Edit and
+  generate stay allowed because neither hands the file to the restricted user; refusing them goes
+  beyond the ruling (owner, 2026-12-11, OP-27c). No Admin UI control is disabled and no overview
+  warning is added for these refusals in this round; FR-086's "only permission warnings" stays true
+  (owner, 2026-12-11, OP-27e).
 
   **Webhooks** are unchanged: they carry ids and SKUs only, and the configuration overview's
   `integrations:manage` warning (FR-103) covers them (maintainer, D27). The documentation of FR-088
@@ -1590,11 +1670,14 @@ existing feed's token and download its file; repeat as an unrestricted user and 
   worker or the system with the system scope (FR-096), and an administrator without an impersonation
   is not checked by this feature, accepted because no shipped admin route places through the port
   and every administrator entry that chooses a basket's lines is checked (D18). It MUST also list
-  (2026-12-09, D27): product feed create, token rotate and file download as **refused** for a
-  restricted user, in the surface table and in the table of refusals for a restricted
-  administrator with their routes, codes and messages (FR-087), and that existing feeds and tokens
-  keep working; the other product feed actions as **accepted** pending the maintainer's open points
-  (OP-27a – OP-27c); and webhooks as **accepted** with the reason that they carry ids and SKUs only
+  (2026-12-09, D27; extended 2026-12-11, owner): product feed create, token rotate, file download,
+  duplicate and delivery target update as **refused** for a restricted user, in the surface table
+  and in the table of refusals for a restricted administrator with their routes, codes and messages
+  (FR-087); that existing feeds, tokens and delivery targets keep working and that a public URL a
+  restricted user already holds stays readable, accepted as D7 does for API keys (OP-27d); the
+  delivery connection test as **accepted** because it only checks a connection and delivers no
+  product data (OP-27b); edit and generate as **accepted** because neither hands the file to the
+  restricted user (OP-27c); the other product feed actions as **accepted**; and webhooks as **accepted** with the reason that they carry ids and SKUs only
   and that the configuration overview's `integrations:manage` warning covers them.
 **Website rule — sales-team purchase paths and channel-level status** (OQ-B, OQ-F, I-4 — 2026-11-25)
 
@@ -1744,7 +1827,10 @@ existing feed's token and download its file; repeat as an unrestricted user and 
   without `product_visibility_rules` (D19); the `quick_order` module page MUST describe FR-104 as
   shipped. Likewise (2026-12-09, D27; product-owner consistency with P4): the upgrade note MUST list,
   as a behaviour change, the product feed refusals of FR-087, and the `product_feeds` module page MUST
-  describe them as shipped.
+  describe them as shipped. These are all five (2026-12-11, owner's answers to OP-27a and OP-27b):
+  create, token rotate, file download, duplicate and the delivery target update; the module page
+  also states that the delivery connection test, edit and generate are not refused and that earlier
+  links and delivery targets keep working.
 - **FR-102** (D9, D12, D16): For a restricted user (mapped to a category, or fail-closed), the
   Admin UI MUST show **disabled**, each with a reason that says why, in English and Polish: the
   "Create API key" action (on the API keys screen), and the action that starts an impersonation —
@@ -1957,7 +2043,9 @@ existing feed's token and download its file; repeat as an unrestricted user and 
 - **Product feeds** (FR-087, D27): the refusals sit in `product_feeds`, which reads the user's
   visibility restriction the same way `api_keys` and `admin_users` do and keeps working when
   `product_visibility_rules` is absent (FR-073); the code keys and their en / pl sentences join the
-  shared `FORBIDDEN` translations beside those of FR-100. Where exactly is for the architect.
+  shared `FORBIDDEN` translations beside those of FR-100. Where exactly is for the architect. The
+  delivery target update refusal (2026-12-11) sits on the delivery route, which is in a file of its
+  own beside the feed routes.
 - **Quick order on behalf** (FR-104, D19): the check sits in `quick_order`, which reads the
   administrator's visibility scope and keeps working when `product_visibility_rules` is absent
   (FR-073). It touches no file of the sales-team allowance (FR-090, FR-091), so it can be built
@@ -1982,7 +2070,9 @@ existing feed's token and download its file; repeat as an unrestricted user and 
 - Narrowing or refusing other modules' product-id inputs (FR-038): price-book row edits, SEO, price
   explainer resolve, inventory writes, blog, CMS, CRM, tasks, product feeds, the audit log and admin
   notifications. Product feeds' product inputs stay out of scope, but a restricted user's feed create,
-  token rotate and file download are refused (FR-087, D27). In scope instead: admin order create, order preview, reorder and clone-to-quote
+  token rotate, file download, duplicate and delivery target update are refused (FR-087, D27; owner
+  2026-12-11). Feed edit and generate are not refused (OP-27c), and neither disabled feed actions nor
+  an overview warning are in this round (OP-27e). In scope instead: admin order create, order preview, reorder and clone-to-quote
   (FR-037, FR-039); the quick order on behalf of a customer (FR-104); cross-references, assistant
   tools, inventory lists, price history, and the products export and import (FR-080 – FR-085).
 - The storefront (buyer) reorder, clone-to-quote and quick-order paths: governed by today's storefront rules and

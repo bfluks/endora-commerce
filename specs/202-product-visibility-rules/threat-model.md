@@ -15,6 +15,11 @@ TM-15 (one more accepted oracle), TM-17 – TM-19 and the §3 mapping.
 D27): TM-9's acceptance of product feeds is superseded in part; TM-22 (product feeds) and its §3 row
 are added. Required items only; the plan and tasks have not taken it up yet.
 
+**Amended 2026-12-11** (product owner, recording the owner's answers to spec D27's open points
+OP-27a – OP-27e): TM-22 adds feed duplicate and the delivery target update to the refused actions,
+keeps the delivery connection test, edit and generate allowed, and turns its open residual into an
+accepted one; its §3 row is updated.
+
 Severity: **block** = the plan cannot meet its own stated guarantee (FR-031/033/036, SC-003,
 FR-073) until fixed; **warn** = close before the Phase 5/7 review checkpoint; **note** = record.
 
@@ -413,31 +418,38 @@ FR-104, US5-14 – US5-18; tasks.md Phase 9c).*
 ### TM-22 [block] A restricted administrator takes the whole selection's product data out through a product feed
 
 *Added 2026-12-09 (maintainer ruling on PR #2388, recorded as spec D27; FR-087, FR-088,
-US5-19 – US5-23).*
+US5-19 – US5-23). Amended 2026-12-11 (owner's answers to OP-27a – OP-27e; US5-24 – US5-28).*
 - Where: the `product_feeds` admin routes guarded by `product_feeds:write`:
   `POST /api/v1/admin/product-feeds` (create; returns the token and public URL),
   `POST /api/v1/admin/product-feeds/:id/token/rotate` (returns a new token and URL),
   `GET /api/v1/admin/product-feeds/:id/artefact` and `GET /api/v1/admin/product-feeds/:id/runs/:runId/artefact`
-  (the file). The public route `GET /api/v1/public/product-feeds/:token` serves the file to anyone
+  (the file); and, from 2026-12-11, `POST /api/v1/admin/product-feeds/:id/duplicate` (a new feed;
+  returns its token and URL) and `PUT /api/v1/admin/product-feeds/:id/delivery` (sets where each
+  run's file is pushed). The public route `GET /api/v1/public/product-feeds/:token` serves the file to anyone
   holding the token and checks no administrator, by design.
 - Risk: a feed's file holds every product of its selection with prices, whatever the caller's
   category, so a restricted role that holds `product_feeds:write` reads, or hands to a third party,
   the product data its category hides.
-- Required (D27, FR-087):
-  - create, token rotate and both file downloads refuse a restricted user (mapped or fail-closed)
+- Required (D27, FR-087; owner 2026-12-11):
+  - create, token rotate, both file downloads, duplicate and the delivery target update refuse a restricted user (mapped or fail-closed)
     with `403 FORBIDDEN`, `details = { reason: 'product_visibility_restricted', code: <action key> }`
-    and nothing else in `details`; no feed, token, URL or file content is returned;
+    and nothing else in `details`; no feed, token, URL or file content is returned, and no
+    delivery target is created or changed; the five keys are `…_product_feed_create`,
+    `…_product_feed_token_rotate`, `…_product_feed_download`, `…_product_feed_duplicate` and
+    `…_product_feed_delivery_update`;
+  - `POST …/:id/delivery/test` is not refused: it checks a connection and delivers no product data
+    (owner, OP-27b);
   - the refusal comes after the route's permission check and before the feed or run is looked up,
-    so the answer does not depend on their existence (P2 pattern; product-owner choice pending the
-    maintainer's confirmation);
+    so the answer does not depend on their existence (P2 pattern; confirmed by the owner,
+    2026-12-11);
   - the restriction is read per request through the same degrading shell as TM-17 and TM-18; a
     scope read failure is not caught (no fail-open); absent / off ⇒ no refusal;
   - unrestricted users unaffected; existing feeds, tokens, runs and deliveries keep working (D7
     pattern, documented).
-- Residual (open for the maintainer, spec D27 OP-27a – OP-27d): feed duplicate returns a new token
-  and URL; a delivery target set by the user receives the file on the next run; edit and generate
-  change what an existing URL serves; a URL the user held before the restriction stays readable
-  through the public route. Webhooks are accepted (ids and SKUs only; the `integrations:manage`
+- Residual (accepted by the owner, 2026-12-11, spec D27 OP-27c – OP-27e): edit and generate change
+  what an existing URL serves but hand no file to the restricted user; a URL the user held, or a
+  delivery target set, before the restriction keeps working (documented, as D7 for API keys); no
+  feed action is disabled in the Admin UI and no overview warning is shown in this round. Webhooks are accepted (ids and SKUs only; the `integrations:manage`
   overview warning covers them; maintainer, D27).
 
 ## 3. Task changes requested (summary)
@@ -472,7 +484,7 @@ US5-19 – US5-23).*
 | TM-19 | T118, T119, T120 (current ids) |
 | TM-20 | T093 (the allowance unreachable through the port), T089 (the port keeps only vouched quote-bound lines), T093b (the D18 row); the follow-up is tasks.md § *Open items outside this spec* |
 | TM-21 | T135, T135a, T136, T137, T138, T138a (D19; gate met, `analysis.md` round 7) |
-| TM-22 | none yet: for the architect (D27; the refusals, the en / pl keys, the tests for restricted, unrestricted and off, the docs tables) |
+| TM-22 | none yet: for the architect (D27, extended 2026-12-11: the five refusals including duplicate and the delivery target update, the en / pl keys, the tests for restricted, unrestricted and off and that the delivery connection test stays allowed, the docs tables) |
 
 Re-review on the diff: Phase 4 (flags, scope), Phase 5a/5b (by-id inventory, bulk), Phase 7
 (governor), Phase 9 (lines) — against TM-1 - TM-14; block 9a-3 (checkpoints 3d-1, 3d-2) against

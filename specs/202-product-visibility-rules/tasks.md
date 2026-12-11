@@ -428,6 +428,11 @@ Stream A owns `packages/modules/catalog/**` and `PL/backend/services/price-book-
 Accepted rows of the signed-off table (inventory writes by id, price-book row writes, audit log and
 notifications, feeds, CMS / blog / CRM / tasks — FR-086, FR-087) have no task here; they go into the
 FR-088 docs table (T094).
+*(Superseded in part 2026-12-09 by spec D27, extended 2026-12-11 by the owner's answers to OP-27a –
+OP-27e: product feeds are no longer accepted as a whole. A restricted user's feed create, token
+rotate, file download, duplicate and delivery target update are refused (FR-087, US5-19 – US5-28,
+threat model TM-22); the other feed actions stay accepted. Those refusals have no task yet: for the
+architect.)*
 
 - [x] T051 [P] [A] Failing tests `BT/integration/product_visibility_rules/other-admin-reads.test.ts`,
   one block per narrowed / refused row: inventory admin lists with counts and paging (FR-083) and the

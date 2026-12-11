@@ -168,7 +168,10 @@ the audience still apply to an allowed line (9b-C1).
 *(2026-12-09, spec D27; not yet planned: for the architect)* Product feed create, token rotate and
 the two file downloads join this pattern with the keys `…_product_feed_create`,
 `…_product_feed_token_rotate` and `…_product_feed_download`; routes and what is not done are in
-spec FR-087.
+spec FR-087. *(2026-12-11, owner's answers to D27's OP-27a and OP-27b; not yet planned)* Feed
+duplicate (`POST /api/v1/admin/product-feeds/:id/duplicate`, `…_product_feed_duplicate`) and the
+delivery target update (`PUT /api/v1/admin/product-feeds/:id/delivery`,
+`…_product_feed_delivery_update`) join it too; `POST …/:id/delivery/test` does not.
 
 **`quoteRequestCommandPort` callers** (FR-095, FR-096; in-process, not HTTP): see ports.md §7.
 
