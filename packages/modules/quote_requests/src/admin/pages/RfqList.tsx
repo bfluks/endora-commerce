@@ -54,7 +54,8 @@ type RfqStatus =
   | 'Canceled'
   | 'Approved'
   | 'Completed'
-  | 'Expired';
+  | 'Expired'
+  | 'Superseded';
 
 const RFQ_STATUSES: readonly RfqStatus[] = rfqStatusLabels.values;
 
@@ -113,6 +114,7 @@ const STATUS_VARIANT: Record<
   Completed: 'default',
   Canceled: 'destructive',
   Expired: 'secondary',
+  Superseded: 'secondary',
 };
 
 // Pickable columns in display order. The actions column is structural and is

@@ -14,6 +14,7 @@ export const QUOTE_TRIGGER_SENTENCES: Readonly<Record<'en' | 'pl', Readonly<Reco
     rejected: 'The customer rejected the quote.',
     canceled: 'An operator canceled the quote.',
     draft_discarded: 'An operator discarded the unshared draft.',
+    superseded: 'The quote was replaced by a quote derived from it.',
     expired: 'The quote expired.',
   },
   pl: {
@@ -23,6 +24,7 @@ export const QUOTE_TRIGGER_SENTENCES: Readonly<Record<'en' | 'pl', Readonly<Reco
     rejected: 'Klient odrzucił ofertę.',
     canceled: 'Operator anulował ofertę.',
     draft_discarded: 'Operator odrzucił nieudostępniony szkic.',
+    superseded: 'Oferta została zastąpiona ofertą utworzoną na jej bazie.',
     expired: 'Oferta wygasła.',
   },
 };
