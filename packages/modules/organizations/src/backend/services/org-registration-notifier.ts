@@ -1,8 +1,15 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import { rethrowIfModuleDisabled } from '@endora-commerce/platform/kernel';
 import { Organization } from '../entities/organization.entity.js';
-import type { AdminNotificationRecordPort, EmailMailerPort } from '@endora-commerce/contracts';
+import {
+  LANGUAGE_FALLBACK,
+  type AdminNotificationRecordPort,
+  type EmailMailerPort,
+  type SupportedLanguage,
+  type TranslateOptions,
+} from '@endora-commerce/contracts';
 import { noopOrgTemplateEmail, type OrgTemplateEmail } from './org-template-email.js';
+import { organizationsProse, type OrganizationsTranslate } from './organizations-prose.js';
 
 /**
  * OrgRegistrationNotifier — subscribes to `organization.registered.v1` and
@@ -14,6 +21,12 @@ import { noopOrgTemplateEmail, type OrgTemplateEmail } from './org-template-emai
  *     setting (a list of e-mail addresses) and sends one notification e-mail
  *     per recipient. Empty / unset list ⇒ no e-mails (the admin bell still
  *     fires).
+ *
+ * The bell entry is read by many administrators, each in a language of their
+ * own, so it carries English sentences and the keys their readers translate.
+ * The e-mail goes to addresses whose readers' language nobody recorded, so it
+ * is written in the deployment's language — `resolveLanguage`, the language
+ * the template path sends in as well — from this module's bundle (issue #94).
  *
  * The notifier is best-effort by design — a downstream failure never
  * poisons the registration itself, which has already committed before the
@@ -27,7 +40,19 @@ export interface OrgRegistrationNotifierDeps {
   onError?: (err: unknown) => void;
   /** Feature 047 — optional admin-editable template path. */
   templateEmail?: OrgTemplateEmail;
+  /** This module's bundle. Absent, the e-mail is composed in English. */
+  translate?: OrganizationsTranslate;
+  /** The language the e-mail is written in. Absent, `LANGUAGE_FALLBACK`. */
+  resolveLanguage?: () => Promise<SupportedLanguage>;
 }
+
+/**
+ * Spec 206 (FR-008, research R16) — the e-mail goes to the shop's recipients,
+ * which FR-008 puts at instance scope with every message addressed to
+ * administrators. It is sent while the buyer's registration request is open,
+ * whose ambient scope would be that request's channel, so it says so.
+ */
+const STAFF_WORDING: TranslateOptions = { channel: null };
 
 export class OrgRegistrationNotifier {
   constructor(private readonly deps: OrgRegistrationNotifierDeps) {}
@@ -56,18 +81,40 @@ export class OrgRegistrationNotifier {
   }
 
   private async writeAdminNotification(org: Organization): Promise<void> {
+    const titleParams = { name: org.name };
+    const bodyKey =
+      org.status === 'pending_verification'
+        ? 'notifications.newRegistration.body.pending'
+        : 'notifications.newRegistration.body.active';
     await this.deps.adminNotificationService.record({
       audience: 'all_admins',
       kind: 'organization.registered',
       subjectType: 'organization',
       subjectId: org.id,
-      title: `Nowa Organizacja: ${org.name}`,
-      body:
-        org.status === 'pending_verification'
-          ? 'Oczekuje na weryfikację.'
-          : 'Zarejestrowana automatycznie.',
+      title: await organizationsProse(
+        undefined,
+        'notifications.newRegistration.title',
+        LANGUAGE_FALLBACK,
+        titleParams,
+      ),
+      body: await organizationsProse(undefined, bodyKey, LANGUAGE_FALLBACK),
+      titleMessage: {
+        scope: 'organizations',
+        key: 'notifications.newRegistration.title',
+        params: titleParams,
+      },
+      bodyMessage: { scope: 'organizations', key: bodyKey },
       linkPath: `/organizations/${org.id}`,
     });
+  }
+
+  private async language(): Promise<SupportedLanguage> {
+    if (!this.deps.resolveLanguage) return LANGUAGE_FALLBACK;
+    try {
+      return await this.deps.resolveLanguage();
+    } catch {
+      return LANGUAGE_FALLBACK;
+    }
   }
 
   private async dispatchRecipientEmails(org: Organization): Promise<void> {
@@ -79,8 +126,31 @@ export class OrgRegistrationNotifier {
     }
     if (recipients.length === 0) return;
     const template = this.deps.templateEmail ?? noopOrgTemplateEmail;
-    const statusLabel =
-      org.status === 'pending_verification' ? 'Oczekuje na weryfikację' : 'Aktywna';
+    const language = await this.language();
+    const statusLabel = await organizationsProse(
+      this.deps.translate,
+      org.status === 'pending_verification'
+        ? 'notifications.newRegistration.status.pending'
+        : 'notifications.newRegistration.status.active',
+      language,
+      undefined,
+      STAFF_WORDING,
+    );
+    const subject = await organizationsProse(
+      this.deps.translate,
+      'notifications.newRegistration.title',
+      language,
+      { name: org.name },
+      STAFF_WORDING,
+    );
+    const text = await organizationsProse(
+      this.deps.translate,
+      'notifications.newRegistration.email.body',
+      language,
+      // A registration creates a company, which always has a tax ID.
+      { name: org.name, taxId: org.taxId ?? '', status: statusLabel, linkPath: `/organizations/${org.id}` },
+      STAFF_WORDING,
+    );
     for (const to of recipients) {
       const messageId = `organization.registered.${org.id}.${to.toLowerCase()}`;
       try {
@@ -90,7 +160,7 @@ export class OrgRegistrationNotifier {
           messageId,
           variables: {
             organizationName: org.name,
-            taxId: org.taxId,
+            taxId: org.taxId ?? '',
             statusLabel,
             linkPath: `/organizations/${org.id}`,
           },
@@ -100,8 +170,8 @@ export class OrgRegistrationNotifier {
           const outcome = await this.deps.mailer.send({
             messageId,
             to,
-            subject: `Nowa Organizacja: ${org.name}`,
-            text: this.composeBody(org),
+            subject,
+            text,
             meta: { organizationId: org.id, kind: 'organization.registered' },
           });
           // Only the transport's refusal is named here. `logged` (issue #186) is the
@@ -122,17 +192,5 @@ export class OrgRegistrationNotifier {
         this.deps.onError?.(err);
       }
     }
-  }
-
-  private composeBody(org: Organization): string {
-    return [
-      `Zarejestrowała się nowa Organizacja na platformie B2B.`,
-      ``,
-      `  Nazwa:   ${org.name}`,
-      `  NIP/VAT: ${org.taxId}`,
-      `  Status:  ${org.status === 'pending_verification' ? 'Oczekuje na weryfikację' : 'Aktywna'}`,
-      ``,
-      `Otwórz w Panelu Administracyjnym: /organizations/${org.id}`,
-    ].join('\n');
   }
 }

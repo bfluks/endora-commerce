@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import { HttpError } from '@endora-commerce/platform/http';
 import type { MfaSubjectRef } from '@endora-commerce/contracts';
@@ -11,6 +12,7 @@ import {
   hashRecoveryCode,
 } from './recovery-codes.js';
 import { generateSecret, verifyTotpStep } from './totp.js';
+import { isUuidShape } from '@endora-commerce/contracts';
 
 /**
  * TOTP enrolment lifecycle (feature 042): setup → activate (issue recovery
@@ -41,7 +43,7 @@ export class MfaEnrolmentService {
   async setup(
     subject: MfaSubjectRef,
     accountLabel: string,
-  ): Promise<{ secret: string; otpauthUri: string }> {
+  ): Promise<{ secret: string; otpauthUri: string; qrSvg: string }> {
     const em = this.emFactory();
     const active = await em.findOne(MfaEnrolment, {
       subjectType: subject.subjectType,
@@ -49,7 +51,7 @@ export class MfaEnrolmentService {
       status: 'active',
     });
     if (active) {
-      throw new HttpError(409, 'MFA_ALREADY_ENROLLED', '2FA is already enabled for this account.');
+      throw new HttpError(409, 'MFA_ALREADY_ENROLLED', 'Two-step verification is already enabled for this account.');
     }
     // Replace any half-finished pending enrolment.
     const pendings = await em.find(MfaEnrolment, {
@@ -59,9 +61,13 @@ export class MfaEnrolmentService {
     });
     for (const p of pendings) em.remove(p);
 
-    const { secret, otpauthUri } = generateSecret(accountLabel);
-    const enc = this.cipher.encrypt(secret);
+    const { secret, otpauthUri, qrSvg } = generateSecret(accountLabel);
+    // The secret is bound to the row it is stored in, so the row's id is
+    // chosen before the secret is sealed.
+    const id = randomUUID();
+    const enc = this.cipher.encrypt(secret, { enrolmentId: id });
     const enrolment = em.create(MfaEnrolment, {
+      id,
       subjectType: subject.subjectType,
       subjectId: subject.subjectId,
       status: 'pending',
@@ -72,7 +78,7 @@ export class MfaEnrolmentService {
     em.persist(enrolment);
     this.#audit(em, 'mfa.setup', subject);
     await em.flush();
-    return { secret, otpauthUri };
+    return { secret, otpauthUri, qrSvg };
   }
 
   /** Confirm the pending enrolment with a live code; issue recovery codes. */
@@ -119,6 +125,7 @@ export class MfaEnrolmentService {
    */
   async reset(subject: MfaSubjectRef): Promise<boolean> {
     const em = this.emFactory();
+    if (!isUuidShape(subject.subjectId)) return false;
     const affected = await em.nativeDelete(MfaEnrolment, {
       subjectType: subject.subjectType,
       subjectId: subject.subjectId,
@@ -144,7 +151,7 @@ export class MfaEnrolmentService {
     if (!active) return false;
     await em.nativeDelete(MfaRecoveryCode, { enrolmentId: active.id });
     this.#audit(em, 'mfa.disable', subject);
-    await em.removeAndFlush(active);
+    await em.remove(active).flush();
     return true;
   }
 
@@ -159,7 +166,7 @@ export class MfaEnrolmentService {
       status: 'active',
     });
     if (!active) {
-      throw new HttpError(400, 'MFA_NO_ACTIVE_ENROLMENT', '2FA is not enabled for this account.');
+      throw new HttpError(400, 'MFA_NO_ACTIVE_ENROLMENT', 'Two-step verification is not enabled for this account.');
     }
     await em.nativeDelete(MfaRecoveryCode, { enrolmentId: active.id });
     const codes = generateRecoveryCodes();
@@ -174,6 +181,21 @@ export class MfaEnrolmentService {
     this.#audit(em, 'mfa.regenerate_recovery_codes', subject);
     await em.flush();
     return { recoveryCodes: codes };
+  }
+
+  /**
+   * How many active second factors the subject holds (issue #935). TOTP is the
+   * only kind, and a partial unique index keeps it to one per subject, so this
+   * answers 0 or 1 today; recovery codes belong to the enrolment and are not a
+   * factor of their own.
+   */
+  async countActiveFactors(subject: MfaSubjectRef): Promise<number> {
+    const em = this.emFactory();
+    return em.count(MfaEnrolment, {
+      subjectType: subject.subjectType,
+      subjectId: subject.subjectId,
+      status: 'active',
+    });
   }
 
   async status(
@@ -219,31 +241,40 @@ export class MfaEnrolmentService {
       const secret = this.decryptSecret(active);
       const step = verifyTotpStep(secret, normalised);
       if (step === null) return { ok: false };
-      // Replay guard — a step at or before the last accepted one is rejected.
-      if (active.lastAcceptedStep != null && Number(active.lastAcceptedStep) >= step) {
-        return { ok: false };
-      }
-      active.lastAcceptedStep = String(step);
-      await em.flush();
-      return { ok: true, factor: 'totp' };
+      // Replay guard — a step at or before the last accepted one is refused.
+      // The comparison and the advance are one statement (166 FR-004): read,
+      // compare and write back let two requests carrying the same code at the
+      // same moment both read the old step, and both through.
+      const accepted = await em.nativeUpdate(
+        MfaEnrolment,
+        {
+          id: active.id,
+          status: 'active',
+          $or: [{ lastAcceptedStep: null }, { lastAcceptedStep: { $lt: String(step) } }],
+        },
+        { lastAcceptedStep: String(step) },
+      );
+      return accepted > 0 ? { ok: true, factor: 'totp' } : { ok: false };
     }
 
-    const rc = await em.findOne(MfaRecoveryCode, {
-      enrolmentId: active.id,
-      codeHash: hashRecoveryCode(normalised),
-      usedAt: null,
-    });
-    if (!rc) return { ok: false };
-    rc.usedAt = new Date();
-    await em.flush();
-    return { ok: true, factor: 'recovery' };
+    // Spent by one statement that only succeeds while the code is unused
+    // (166 FR-005), for the reason above.
+    const spent = await em.nativeUpdate(
+      MfaRecoveryCode,
+      { enrolmentId: active.id, codeHash: hashRecoveryCode(normalised), usedAt: null },
+      { usedAt: new Date() },
+    );
+    return spent > 0 ? { ok: true, factor: 'recovery' } : { ok: false };
   }
 
   private decryptSecret(enrolment: MfaEnrolment): string {
-    return this.cipher.decrypt({
-      ciphertext: enrolment.secretCiphertext,
-      iv: enrolment.secretIv,
-      authTag: enrolment.secretAuthTag,
-    });
+    return this.cipher.decrypt(
+      {
+        ciphertext: enrolment.secretCiphertext,
+        iv: enrolment.secretIv,
+        authTag: enrolment.secretAuthTag,
+      },
+      { enrolmentId: enrolment.id },
+    );
   }
 }

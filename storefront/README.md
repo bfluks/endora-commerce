@@ -17,10 +17,11 @@ decides.
 | `NEXT_PUBLIC_SALES_CHANNEL_CODE` | the Sales Channel it sells on | build time |
 | `BACKEND_BASE_URL` | where this storefront's **own server** calls the API — the same API, reached from this machine | run time |
 | `REVALIDATE_SECRET` | the value the API holds under the same name; it is how the API asks this storefront to refresh a cached page | run time |
+| `STOREFRONT_COOKIE_SECRET` | this storefront's own key for its sealed second-factor enrolment cookies, shared with nothing; `endora new storefront` generates it. Required by `next start` before a buyer can enrol a second factor; `openssl rand -hex 32` | run time |
 | `PORT` | the port it is served on. Absent, 3000 | run time |
 
 Next.js writes every `NEXT_PUBLIC_*` value into the bundle when it builds, so changing one means
-`pnpm run build` again, not a restart. The other three are read when the server starts.
+`pnpm run build` again, not a restart. The other four are read when the server starts.
 
 Two of them have to agree with the API's own `.env`: `REVALIDATE_SECRET` is the same value on
 both sides, and the API's `CORS_ALLOWED_ORIGINS` and `STOREFRONT_BASE_URL` name the address in
@@ -45,3 +46,24 @@ what `Dockerfile` puts in the image.
 
 `THEMING.md` is the guide: a token theme per sales channel with no rebuild, and what a fork of
 this directory keeps and gives up.
+
+## Language in the URL path (feature 167)
+
+Every page URL names its language as its first segment (`/pl/p/wiertarka`, `/en/p/drill`).
+The route tree has no `[lang]` segment: `middleware.ts` parses the prefix against the channel's
+URL languages (answered by `GET /api/v1/storefront/sales-channel`), answers the 307/308 language
+redirects, and rewrites the request to the unprefixed route with the language on
+`x-storefront-language` (`getServerContext().locale`).
+
+- **Never write a root-relative internal path by hand.** Use `LocalizedLink` (instead of
+  `next/link`), `LocalizedAnchor` / `LocalizedForm` (plain `<a>` / `<form action>`),
+  `useLocalizedPath()` in client code, and `localizedPath()` / `localeRedirect()` /
+  `localePermanentRedirect()` in server code (`lib/i18n/localized-link.tsx`,
+  `lib/i18n/navigation.ts`). The lint rule in `eslint.config.js` refuses a literal `href="/…"`,
+  `redirect('/…')`, `router.push('/…')` or `NextResponse.redirect(new URL('/…'))` with the
+  message *"Internal storefront paths go through LocalizedLink / localizedPath / localeRedirect"*.
+- `usePathname()` returns the prefixed browser path; compare routes on
+  `stripLocalePrefix(pathname, state)`.
+- Language-neutral paths are never prefixed: `/api`, `/pwa`, `/offline`,
+  `/service-unavailable` and files (`LANGUAGE_NEUTRAL_SEGMENTS` in `app/reserved-segments.ts`).
+- Indexable pages declare their alternates with `localizedAlternates(logicalPath)`.

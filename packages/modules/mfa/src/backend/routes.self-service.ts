@@ -1,22 +1,33 @@
 import type {} from '@fastify/cookie';
+import type { EntityManager } from '@mikro-orm/postgresql';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   ERROR_CODES,
   mfaActivateRequestSchema,
   mfaDisableRequestSchema,
   mfaRegenerateRequestSchema,
+  mfaSocialLinkTicketRequestSchema,
   mfaSocialUnlinkParamsSchema,
 } from '@endora-commerce/contracts';
-import type { AdminAuthenticationOrigin, MfaSubjectRef } from '@endora-commerce/contracts';
+import type {
+  AdminAuthenticationOrigin,
+  MfaLoginContext,
+  MfaSocialLinkTicketResponse,
+  MfaSocialProvider,
+  MfaSubjectRef,
+} from '@endora-commerce/contracts';
 import { readKnownDevice } from './known-device-cookie.js';
 import { HttpError } from '@endora-commerce/platform/http';
 import type { AuditPort } from '@endora-commerce/platform/kernel';
 import { currentSalesChannel } from '@endora-commerce/platform/kernel';
+import { recordAuditFromContext } from '@endora-commerce/platform/commands';
 import type { MfaEnrolmentService } from './services/mfa-enrolment-service.js';
 import type { SecondFactorVerifier } from './services/second-factor-verifier.js';
 import type { MfaPolicyResolver } from './services/mfa-policy-resolver.js';
 import type { SocialLinkService } from './services/social-link-service.js';
 import type { FactorWithdrawal } from './services/factor-withdrawal.js';
+import { FactorRemovalGuard } from './services/factor-removal-guard.js';
+import { refuseOnBehalf } from './services/on-behalf-refusal.js';
 
 /**
  * Surface-agnostic self-service 2FA endpoints (feature 042). Mounted twice by
@@ -32,6 +43,15 @@ export interface MfaSelfServiceOptions {
   requireGuard: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
   resolveSubjectId: (req: FastifyRequest) => string;
   resolveOrganizationId?: (req: FastifyRequest) => string | null;
+  /**
+   * Whether the request comes from a session an administrator opened on the
+   * account holder's behalf. Every write below is refused there with
+   * `403 IMPERSONATION_NOT_PERMITTED`: how an account signs in is its holder's
+   * to change. Absent (the Admin UI mount), no request is.
+   */
+  isOnBehalf?: (req: FastifyRequest) => boolean;
+  /** Where the history entries of the writes below are recorded, with the acting user. */
+  emFactory: () => EntityManager;
   enrolmentService: MfaEnrolmentService;
   /**
    * The check behind every code these routes take as proof — an
@@ -84,15 +104,43 @@ export async function registerMfaSelfServiceRoutes(
     subjectId: resolveSubjectId(req),
   });
 
+  /** The account holder, and nobody acting on their behalf, changes how they sign in. */
+  const holderOnly = (req: FastifyRequest): void => refuseOnBehalf(opts.isOnBehalf?.(req) ?? false);
+
+  /**
+   * One history entry for a write these routes made, naming the user who acted
+   * — derived from the request's tenant context, as every other entry written
+   * from a signed-in request is — and the address it came from.
+   */
+  const recordHistory = async (req: FastifyRequest, action: string, subject: MfaSubjectRef): Promise<void> => {
+    const em = opts.emFactory();
+    recordAuditFromContext(auditLogService, em, {
+      action,
+      objectType: auditObjectType,
+      objectId: subject.subjectId,
+      ...(req.ip ? { ipAddress: req.ip } : {}),
+    });
+    await em.flush();
+  };
+
+  /** The scope every policy read on these routes resolves at: the sign-in decision's. */
+  const policyContextOf = (req: FastifyRequest): MfaLoginContext => ({
+    salesChannelId: currentSalesChannel()?.id ?? null,
+    organizationId: opts.resolveOrganizationId?.(req) ?? null,
+  });
+
+  // Issue #935 — the last factor stays while a requirement is in force.
+  const factorRemoval = new FactorRemovalGuard(policyResolver, (subject) =>
+    enrolmentService.countActiveFactors(subject),
+  );
+
   app.post(`${pathPrefix}/setup`, { preHandler: requireGuard }, async (request) => {
+    holderOnly(request);
     const subject = subjectOf(request);
     // FR-001 — enrolment is only permitted when 2FA is enabled for the scope.
-    const policy = await policyResolver.resolve(subject, {
-      salesChannelId: currentSalesChannel()?.id ?? null,
-      organizationId: opts.resolveOrganizationId?.(request) ?? null,
-    });
+    const policy = await policyResolver.resolve(subject, policyContextOf(request));
     if (!policy.totpEnabled) {
-      throw new HttpError(403, 'MFA_NOT_ENABLED', 'Two-factor authentication is not enabled for your account.');
+      throw new HttpError(403, 'MFA_NOT_ENABLED', 'Two-step verification is not enabled for your account.');
     }
     const label =
       (await opts.resolveAccountEmail(subjectType, subject.subjectId)) ?? subject.subjectId;
@@ -104,14 +152,10 @@ export async function registerMfaSelfServiceRoutes(
     { preHandler: requireGuard, schema: { body: mfaActivateRequestSchema } },
     async (request) => {
       const body = mfaActivateRequestSchema.parse(request.body);
+      holderOnly(request);
       const subject = subjectOf(request);
       const res = await asSignedInRefusal(enrolmentService.activate(subject, body.code));
-      await auditLogService.record({
-        action: 'mfa.enabled',
-        objectType: auditObjectType,
-        objectId: subject.subjectId,
-        ...(request.ip ? { ipAddress: request.ip } : {}),
-      });
+      await recordHistory(request, 'mfa.enabled', subject);
       return { data: res };
     },
   );
@@ -121,15 +165,14 @@ export async function registerMfaSelfServiceRoutes(
     { preHandler: requireGuard, schema: { body: mfaDisableRequestSchema } },
     async (request) => {
       const body = mfaDisableRequestSchema.parse(request.body);
+      holderOnly(request);
       const subject = subjectOf(request);
+      // Before the re-authentication, so a refusal spends neither a one-time
+      // code nor an attempt of the account's authentication throttle.
+      await factorRemoval.assertMayRemove(subject, policyContextOf(request));
       await reauthenticate(opts, subject, body, originOf(request, subjectType));
       const removed = await enrolmentService.disable(subject);
-      await auditLogService.record({
-        action: 'mfa.disabled',
-        objectType: auditObjectType,
-        objectId: subject.subjectId,
-        ...(request.ip ? { ipAddress: request.ip } : {}),
-      });
+      await recordHistory(request, 'mfa.disabled', subject);
       // The factor is gone; the sessions it protected elsewhere go with it.
       // The one this request was made from stays.
       if (removed) {
@@ -144,16 +187,12 @@ export async function registerMfaSelfServiceRoutes(
     { preHandler: requireGuard, schema: { body: mfaRegenerateRequestSchema } },
     async (request) => {
       const body = mfaRegenerateRequestSchema.parse(request.body);
+      holderOnly(request);
       const subject = subjectOf(request);
       const verified = await opts.verifySecondFactor(subject, body.code, originOf(request, subjectType));
       if (!verified.ok) throw wrongCode();
       const res = await enrolmentService.regenerateRecoveryCodes(subject);
-      await auditLogService.record({
-        action: 'mfa.recovery_codes_regenerated',
-        objectType: auditObjectType,
-        objectId: subject.subjectId,
-        ...(request.ip ? { ipAddress: request.ip } : {}),
-      });
+      await recordHistory(request, 'mfa.recovery_codes_regenerated', subject);
       return { data: res };
     },
   );
@@ -161,16 +200,19 @@ export async function registerMfaSelfServiceRoutes(
   app.get(`${pathPrefix}/status`, { preHandler: requireGuard }, async (request) => {
     const subject = subjectOf(request);
     const status = await enrolmentService.status(subject);
-    const policy = await policyResolver.resolve(subject, {
-      salesChannelId: currentSalesChannel()?.id ?? null,
-      organizationId: opts.resolveOrganizationId?.(request) ?? null,
-    });
+    const ctx = policyContextOf(request);
+    const policy = await policyResolver.resolve(subject, ctx);
+    // The verdict `POST …/disable` enforces, so the screen hides the control
+    // and says why instead of discovering the refusal on the click.
+    const removal = await factorRemoval.verdict(subject, ctx);
     return {
       data: {
         totpActive: status.totpActive,
         recoveryCodesRemaining: status.recoveryCodesRemaining,
         totpEnabledForScope: policy.totpEnabled,
         totpEnforcedForScope: policy.totpEnforced,
+        canDisable: removal.canDisable,
+        disableBlockedReason: removal.disableBlockedReason,
         // Issue #194 — the contract has declared this field since feature 042
         // and the handler answered `[]` unconditionally, so the account holder
         // could neither see a linked identity nor reach the route that removes
@@ -191,9 +233,51 @@ export async function registerMfaSelfServiceRoutes(
     { preHandler: requireGuard, schema: { params: mfaSocialUnlinkParamsSchema } },
     async (request) => {
       const { provider } = mfaSocialUnlinkParamsSchema.parse(request.params);
+      holderOnly(request);
       const subject = subjectOf(request);
       await socialLinkService.unlink(subject, provider);
       return { data: { status: 'unlinked' as const, provider } };
+    },
+  );
+
+}
+
+/**
+ * `POST /api/v1/account/mfa/social-links/:provider/link` — begin linking a
+ * sign-in provider to the signed-in customer's account. Customer surface only,
+ * and registered only where federated sign-in is configured, since the link is
+ * completed through it.
+ *
+ * The account holder confirms they are present — the account password or a
+ * current second-factor code, as switching two-step verification off asks — and
+ * gets a single-use ticket, which the storefront sends the browser to the
+ * customer OAuth `start` with. Refused for a session opened on the holder's
+ * behalf, and for a provider the account already holds an identity of, before
+ * any check is spent.
+ */
+export async function registerMfaSocialLinkTicketRoute(
+  app: FastifyInstance,
+  opts: Pick<
+    MfaSelfServiceOptions,
+    'requireGuard' | 'resolveSubjectId' | 'isOnBehalf' | 'socialLinkService' | 'verifySecondFactor' | 'verifyAccountPassword'
+  > & {
+    issueLinkTicket: (subject: MfaSubjectRef, provider: MfaSocialProvider) => Promise<string>;
+  },
+): Promise<void> {
+  app.post(
+    '/api/v1/account/mfa/social-links/:provider/link',
+    {
+      preHandler: opts.requireGuard,
+      schema: { params: mfaSocialUnlinkParamsSchema, body: mfaSocialLinkTicketRequestSchema },
+    },
+    async (request): Promise<MfaSocialLinkTicketResponse> => {
+      const { provider } = mfaSocialUnlinkParamsSchema.parse(request.params);
+      const body = mfaSocialLinkTicketRequestSchema.parse(request.body);
+      refuseOnBehalf(opts.isOnBehalf?.(request) ?? false);
+      const subject: MfaSubjectRef = { subjectType: 'customer', subjectId: opts.resolveSubjectId(request) };
+      await opts.socialLinkService.assertProviderFree(subject, provider);
+      await reauthenticate(opts, subject, body, originOf(request, 'customer'));
+      return { data: { ticket: await opts.issueLinkTicket(subject, provider) } };
     },
   );
 }
@@ -249,7 +333,7 @@ async function asSignedInRefusal<T>(work: Promise<T>): Promise<T> {
 
 /** Re-auth on self-disable: a current TOTP/recovery code or the password. */
 async function reauthenticate(
-  opts: MfaSelfServiceOptions,
+  opts: Pick<MfaSelfServiceOptions, 'verifySecondFactor' | 'verifyAccountPassword'>,
   subject: MfaSubjectRef,
   body: { code?: string | undefined; password?: string | undefined },
   context: AdminAuthenticationOrigin,
@@ -272,5 +356,5 @@ async function reauthenticate(
     // typed an email here.
     throw new HttpError(403, ERROR_CODES.CURRENT_PASSWORD_INVALID, 'The current password is incorrect.');
   }
-  throw new HttpError(400, 'MFA_REAUTH_REQUIRED', 'A current code is required to disable 2FA.');
+  throw new HttpError(400, 'MFA_REAUTH_REQUIRED', 'A current code is required to disable two-step verification.');
 }

@@ -5,6 +5,7 @@ import { ModuleDisabledError } from '@endora-commerce/platform/kernel';
 import { CredentialConfiguration } from '../entities/credential-configuration.entity.js';
 import type { ConfigurationTypeRegistry } from '../services/configuration-type-registry.js';
 import {
+  assertEndpointDestinations,
   buildPersistableValues,
   redactSecretsForAudit,
   type SecretToReenter,
@@ -119,6 +120,7 @@ export function makeUpdateConfigurationCommand(input: {
             fields: variant.fields,
             submitted,
             existing: entity.values,
+            configurationId: entity.id,
             secretEncryptionKey,
           }),
         );
@@ -131,6 +133,7 @@ export function makeUpdateConfigurationCommand(input: {
           );
         }
         if (secretsToReenter.length > 0) throw secretReentryRequired(secretsToReenter);
+        await assertEndpointDestinations({ fields: variant.fields, values, existing: entity.values });
         entity.values = values;
       }
 

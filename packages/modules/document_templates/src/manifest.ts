@@ -63,7 +63,11 @@ export const manifest = defineModuleManifest({
   errorCodes: [
     { code: 'DOCUMENT_TEMPLATE_NOT_FOUND' },
     { code: 'DOCUMENT_TYPE_NOT_AVAILABLE' },
-    { code: 'DOCUMENT_TEMPLATE_INVALID' },
+    // Raised through two `invalid(message, details)` helpers, whose callers
+    // pass the offending `path`, `limit`, `language` or id. One refusal names
+    // a token: an image given as a web address rather than picked from the
+    // assets library (`check:error-translations`, issue #83).
+    { code: 'DOCUMENT_TEMPLATE_INVALID', tokens: ['image_not_from_library'] },
     { code: 'DOCUMENT_TEMPLATE_IS_DEFAULT' },
     { code: 'DOCUMENT_TEMPLATE_NOT_SELECTABLE' },
     { code: 'DOCUMENT_RENDER_FAILED' },
@@ -85,15 +89,10 @@ export const manifest = defineModuleManifest({
         'document template',
         'comparison pdf',
         'invoice template',
-        'szablon pdf',
-        'szablon faktury',
-        'porównanie',
-        // Feature 153 (FR-072) — the quote request PDF templates.
         'quote pdf',
         'offer template',
-        'szablon oferty',
-        'zapytanie ofertowe pdf',
       ],
+      keywordsKey: 'actions.openDocumentTemplates.keywords',
       weight: 650,
     },
   ],

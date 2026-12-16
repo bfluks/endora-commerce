@@ -34,6 +34,22 @@
  * (`lib/divergence-artefacts.ts`' `INSTANCE_BOUNDARY_NOTES`) rather than left for
  * a client to discover by reading a report with a silent hole in it.
  *
+ * ## What the installed packages' manifests supply (issue #2549)
+ *
+ * Four inputs of the analysis are facts about **declarations**, not about
+ * registrations: who declares each policy point and with which combiner, which
+ * modules are core, who declares each hookable action, and who declares each
+ * field set. This repository reads them out of the generated manifest index;
+ * an instance reads them out of each installed package's published manifest,
+ * imported through the package's own `.` export — the import this command
+ * already makes for palette coverage and the admin forms, so it executes no
+ * code the run did not already execute. Without them every overlay
+ * `policyContributions` entry was `unowned-policy-point`, an error that failed
+ * `endora generate` and the admin build over a participant the composed
+ * instance evaluates. A manifest that will not import stops the run and is
+ * named: a package read as declaring nothing would turn every contribution to
+ * its points into a finding about the tree.
+ *
  * Two differences in the artefact **set** rather than in what a report records,
  * both of them deliberate:
  *
@@ -61,6 +77,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import {
   instanceComposition,
@@ -74,8 +91,11 @@ import {
   EMPTY_DECLARATION,
   type DivergenceRendering,
 } from '../lib/divergence-artefacts.js';
+import type { PolicyCombiner } from '@endora-commerce/contracts';
+
 import { divergenceRefusal, selfContradictingSubjects } from '../lib/divergence.js';
 import {
+  publishedManifestEntryOf,
   scanInstalledPlatformPackage,
   type ModulePackage,
 } from '../lib/module-packages.js';
@@ -83,6 +103,81 @@ import {
 /** Raised when this half has an input it could not read — the caller's exit 2. */
 export class DivergenceHostError extends Error {
   override readonly name = 'DivergenceHostError';
+}
+
+/** What the installed packages' manifests declare, as the analysis takes it. */
+export interface InstalledManifestDeclarations {
+  /** Policy point id → the module that declares it and its combiner (188 FR-016). */
+  readonly policyPoints: ReadonlyMap<string, { readonly owner: string; readonly combiner: PolicyCombiner }>;
+  /** The module ids whose origin the boot computes as `core` (189 `module-origin.md` §2). */
+  readonly coreModules: ReadonlySet<string>;
+  /** Hookable action → the module that declares it (176). */
+  readonly actionOwners: ReadonlyMap<string, string>;
+  /** Field-set id → the module that declares it (193). */
+  readonly fieldSetOwners: ReadonlyMap<string, string>;
+}
+
+interface DeclaringManifest {
+  readonly policyPoints?: ReadonlyArray<{ readonly id?: unknown; readonly combiner?: unknown }>;
+  readonly hookableActions?: ReadonlyArray<{ readonly action?: unknown }>;
+  readonly fieldSets?: ReadonlyArray<{ readonly id?: unknown }>;
+}
+
+const COMBINERS: ReadonlySet<string> = new Set<PolicyCombiner>(['chain', 'commutative']);
+
+/**
+ * Each installed package's published manifest, read for the four declarations
+ * the analysis attributes against — the instance's equivalent of what
+ * `backend/scripts/generate-divergence.ts` reads out of `DISCOVERED_MANIFESTS`.
+ *
+ * `firstParty` holds this release's first-party module packages as
+ * `<package name>\0<module id>`, as `endora generate` reads them from its own
+ * release index: a package is `core` exactly when its pair is there, which is
+ * the boot's own question (`not-a-package` is refused for any other origin
+ * than `package`). An index the caller could not read is the empty set, which
+ * makes no package core — the boot answers from the platform's own list, and
+ * this report is then only less strict than the boot, never stricter.
+ */
+export async function installedManifestDeclarations(
+  packages: readonly ModulePackage[],
+  firstParty: ReadonlySet<string> = new Set(),
+): Promise<InstalledManifestDeclarations> {
+  const policyPoints = new Map<string, { owner: string; combiner: PolicyCombiner }>();
+  const coreModules = new Set<string>();
+  const actionOwners = new Map<string, string>();
+  const fieldSetOwners = new Map<string, string>();
+  const unreadable: string[] = [];
+  for (const pkg of packages) {
+    if (firstParty.has(`${pkg.name}\0${pkg.moduleId}`)) coreModules.add(pkg.moduleId);
+    let manifest: DeclaringManifest;
+    try {
+      const { manifestPath } = publishedManifestEntryOf(pkg);
+      const loaded = (await import(pathToFileURL(manifestPath).href)) as { manifest?: DeclaringManifest };
+      manifest = loaded.manifest ?? {};
+    } catch (error: unknown) {
+      unreadable.push(`${pkg.name}: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    for (const point of manifest.policyPoints ?? []) {
+      if (typeof point.id !== 'string' || typeof point.combiner !== 'string' || !COMBINERS.has(point.combiner)) continue;
+      policyPoints.set(point.id, { owner: pkg.moduleId, combiner: point.combiner as PolicyCombiner });
+    }
+    for (const declaration of manifest.hookableActions ?? []) {
+      if (typeof declaration.action === 'string') actionOwners.set(declaration.action, pkg.moduleId);
+    }
+    for (const set of manifest.fieldSets ?? []) {
+      if (typeof set.id === 'string') fieldSetOwners.set(set.id, pkg.moduleId);
+    }
+  }
+  if (unreadable.length > 0) {
+    throw new DivergenceHostError(
+      `${String(unreadable.length)} installed module package(s) publish a manifest this run could ` +
+        'not import, so the policy points, hookable actions and field sets they declare are in no ' +
+        'map, and every overlay contribution to one of them would be reported as owned by nobody — ' +
+        `${unreadable.join('; ')}. Rebuild or reinstall the package and try again.`,
+    );
+  }
+  return { policyPoints, coreModules, actionOwners, fieldSetOwners };
 }
 
 /** The "do not edit" header an instance's rendered report carries. */
@@ -130,6 +225,39 @@ function declarationPathFor(root: string, deployment: string): string | null {
   return null;
 }
 
+/**
+ * The module ids **every** deployment of this instance declares in its
+ * `omittedModules` — the modules the platform will not ask any build of this
+ * tree to ship.
+ *
+ * Every, because the platform reads the declaration of the deployment it is
+ * composing: a module one deployment omits and another does not is a module
+ * the other one needs. A declaration this run cannot read omits nothing here,
+ * so its modules still count as needed — a module declared and not needed is a
+ * package installed for nothing, and the reverse is a boot that refuses.
+ */
+export function omittedByEveryDeployment(root: string): ReadonlySet<string> {
+  const perDeployment: ReadonlySet<string>[] = [];
+  for (const deployment of instanceDeployments(root)) {
+    const path = declarationPathFor(root, deployment);
+    let omitted = new Set<string>();
+    if (path !== null) {
+      try {
+        omitted = new Set(
+          readDivergenceDeclaration(readFileSync(path, 'utf8'), path).declaration.omittedModules.map(
+            (entry) => entry.moduleId,
+          ),
+        );
+      } catch {
+        // Unread: it omits nothing, which is the side that cannot fail a boot.
+      }
+    }
+    perDeployment.push(omitted);
+  }
+  const [first, ...rest] = perDeployment;
+  return new Set([...(first ?? [])].filter((id) => rest.every((omitted) => omitted.has(id))));
+}
+
 /** One deployment's rendered pair, and what the run could not read producing it. */
 export interface InstanceDivergence {
   readonly deployment: string;
@@ -137,7 +265,13 @@ export interface InstanceDivergence {
   readonly overlayModules: readonly string[];
   readonly entries: number;
   /** Findings the derivation raised — `check:divergence`'s subject, printed here. */
-  readonly findings: ReadonlyArray<{ readonly kind: string; readonly where: string; readonly detail: string }>;
+  readonly findings: ReadonlyArray<{
+    readonly kind: string;
+    readonly where: string;
+    readonly detail: string;
+    /** Absent means an error; `'warning'` is printed and refuses nothing (189 FR-051). */
+    readonly severity?: 'error' | 'warning';
+  }>;
   /** Declaration fields this run could not resolve to literals, each named. */
   readonly unresolvedDeclaration: readonly string[];
 }
@@ -150,10 +284,12 @@ export interface InstanceDivergence {
  * and the caller names it as an omission the way it names an absent admin
  * member.
  */
-export function renderInstanceDivergence(input: {
+export async function renderInstanceDivergence(input: {
   readonly root: string;
   readonly packages: readonly ModulePackage[];
-}): readonly InstanceDivergence[] {
+  /** As {@link installedManifestDeclarations} reads it; absent makes no package core. */
+  readonly firstParty?: ReadonlySet<string>;
+}): Promise<readonly InstanceDivergence[]> {
   const deployments = instanceDeployments(input.root);
   if (deployments.length === 0) return [];
 
@@ -180,6 +316,10 @@ export function renderInstanceDivergence(input: {
         'finding could never fire, which is a finding about this run dressed as a clean tree.',
     );
   }
+
+  // Once per run, like the scan: what the installed packages declare does not
+  // change between deployments.
+  const declared = await installedManifestDeclarations(input.packages, input.firstParty);
 
   // Every committed report on disk, read from the directories rather than from
   // the deployments the walk found: refusal 1's whole subject is the state in
@@ -218,6 +358,10 @@ export function renderInstanceDivergence(input: {
         rootSupplied: environment.rootSupplied,
         declaration: reading.declaration,
         seams: environment.seams,
+        policyPoints: declared.policyPoints,
+        coreModules: declared.coreModules,
+        actionOwners: declared.actionOwners,
+        fieldSetOwners: declared.fieldSetOwners,
         hostNotRecorded: INSTANCE_BOUNDARY_NOTES,
         // The file this run really read, relative to the client's own root. A
         // finding's job is to send somebody to a file, and the default is this
@@ -280,63 +424,9 @@ export function renderInstanceDivergence(input: {
         kind: finding.kind,
         where: finding.where,
         detail: finding.detail,
+        ...(finding.severity === undefined ? {} : { severity: finding.severity }),
       })),
       unresolvedDeclaration: reading.unresolved,
     };
   });
-}
-
-/** A directory an overlay module may not have, because what it holds is schema. */
-const SCHEMA_DIRECTORIES: ReadonlySet<string> = new Set(['migrations', 'entities']);
-
-/** The extensions a source carrying an `@Entity()` class is written in. */
-const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
-
-/**
- * Every file under a deployment's overlay modules that is **schema** — a file
- * in a `migrations/` or `entities/` directory, or a source declaring an
- * `@Entity()` class — relative to the instance root, sorted.
- *
- * An overlay module contributes no schema (D-106;
- * `specs/conventions/overlay-modules.md`). In this repository the composer
- * generator refuses one. An instance has no such generator, and the platform's
- * discovery reads entities and migrations from installed **packages** alone, so
- * without this walk the directory is not refused but *ignored*: `migrate`
- * applies nothing, no table exists, and the first report is a query against a
- * relation that is not there.
- *
- * The two predicates are that generator's own — a migration under an overlay,
- * an `@Entity()` class under an overlay — plus the `entities/` directory, which
- * is where an author puts a class they have not decorated yet.
- */
-export function overlaySchemaFiles(root: string): readonly string[] {
-  const found: string[] = [];
-  const walk = (dir: string, insideSchemaDirectory: boolean): void => {
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name === 'node_modules') continue;
-        walk(path, insideSchemaDirectory || SCHEMA_DIRECTORIES.has(entry.name));
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      if (
-        insideSchemaDirectory ||
-        (SOURCE_FILE.test(entry.name) && readFileSync(path, 'utf8').includes('@Entity('))
-      ) {
-        found.push(relative(root, path).split(sep).join('/'));
-      }
-    }
-  };
-  for (const deployment of instanceDeployments(root)) {
-    const overlayRoot = join(root, 'apps', deployment, 'modules');
-    for (const moduleId of directoriesUnder(overlayRoot)) walk(join(overlayRoot, moduleId), false);
-  }
-  return found.sort();
 }

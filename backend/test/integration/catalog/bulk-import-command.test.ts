@@ -7,6 +7,7 @@ import {
 import { CommandBus } from '../../../src/commands/index.js';
 import { CatalogBulkImportService } from '../../../../packages/modules/catalog/dist/backend/services/catalog-bulk-import.service.js';
 import { AuditLogEntry } from '@endora-commerce/platform/kernel';
+import type { CatalogBulkImportPort } from '@endora-commerce/contracts';
 import { Category } from '../../helpers/package-entities.js';
 import { Product } from '../../helpers/package-entities.js';
 import { withSystemScope } from '../../../src/tenancy/escape-hatch.js';
@@ -23,10 +24,12 @@ import { withSystemScope } from '../../../src/tenancy/escape-hatch.js';
  *    Nothing in the tree said so. It is an explicit index here, and the test
  *    that a child listed *above* its parent still fails is what proves the index
  *    is ordered rather than a set of every slug in the file;
- *  - **all-or-nothing** — a rejected row applies nothing, which is the only
- *    thing making a corrected re-upload safe (there is no run ledger and no
- *    idempotency key anywhere in the platform);
- *  - **one audit row per run**, and none when the run applied nothing. The old
+ *  - **all-or-nothing** for categories — a rejected row applies nothing, which
+ *    is the only thing making a corrected re-upload safe (there is no run ledger
+ *    and no idempotency key anywhere in the platform); products apply **per
+ *    product** since feature 174 (one `product.scoped_values.import` each);
+ *  - **one audit row per run** (categories) or per product, and none when the
+ *    run applied nothing. The old
  *    path wrote no audit row at all, and `check:command-coverage` could not see
  *    that, because `em.create` and a field assignment are not in its vocabulary;
  *  - **the default sales-channel binding** for created categories (Principle
@@ -36,11 +39,14 @@ import { withSystemScope } from '../../../src/tenancy/escape-hatch.js';
 describe('CatalogBulkImportService — one Command per run [real DB]', () => {
   let h: BackendServerHandle;
   let service: CatalogBulkImportService;
+  /** Feature 174 (T084) — the products half needs the scoped import's deps: the composed port. */
+  let products: CatalogBulkImportPort;
 
   beforeAll(async () => {
     h = await setupBackendServer();
     const commandBus = new CommandBus(h.orm, h.auditLogService, h.eventBus);
     service = new CatalogBulkImportService(commandBus, h.salesChannels.membershipService);
+    products = (h.container.cradle as unknown as { catalogBulkImportPort: CatalogBulkImportPort }).catalogBulkImportPort;
   });
 
   afterAll(async () => {
@@ -122,6 +128,65 @@ describe('CatalogBulkImportService — one Command per run [real DB]', () => {
     expect(links).toHaveLength(1);
   });
 
+  // Issue #2428 — the bind ran after the import's commit, so a bind that threw
+  // on row N left N..end committed with no channel, and a re-import (which
+  // matches by slug and binds only new ids) never bound them.
+  it('binds inside the import: a bind that fails applies no row of the run', async () => {
+    const membership = h.salesChannels.membershipService;
+    let calls = 0;
+    const failingSecond = {
+      bindToDefaultIfEmpty: async (...args: Parameters<typeof membership.bindToDefaultIfEmpty>) => {
+        calls += 1;
+        if (calls === 2) throw new Error('bind refused (test)');
+        return membership.bindToDefaultIfEmpty(...args);
+      },
+    };
+    const commandBus = new CommandBus(h.orm, h.auditLogService, h.eventBus);
+    const failing = new CatalogBulkImportService(commandBus, failingSecond as never);
+
+    await expect(
+      run('bind fails on row 2', () =>
+        failing.importCategories([
+          { slug: 'bi-rollback-1', parentSlug: null, sortOrder: 0, name: { 'en-US': 'One' } },
+          { slug: 'bi-rollback-2', parentSlug: null, sortOrder: 0, name: { 'en-US': 'Two' } },
+        ]),
+      ),
+    ).rejects.toThrow('bind refused (test)');
+
+    expect(await h.em().count(Category, { slug: { $in: ['bi-rollback-1', 'bi-rollback-2'] } })).toBe(0);
+  });
+
+  it('a retry after a failed bind binds every category it creates', async () => {
+    await run('retry after the failed bind', () =>
+      service.importCategories([
+        { slug: 'bi-rollback-1', parentSlug: null, sortOrder: 0, name: { 'en-US': 'One' } },
+        { slug: 'bi-rollback-2', parentSlug: null, sortOrder: 0, name: { 'en-US': 'Two' } },
+      ]),
+    );
+    for (const slug of ['bi-rollback-1', 'bi-rollback-2']) {
+      const created = await h.em().findOneOrFail(Category, { slug });
+      const links = (await h
+        .em()
+        .getConnection()
+        .execute('select sales_channel_id from sales_channel_categories where category_id = ?', [created.id])) as unknown[];
+      expect(links).toHaveLength(1);
+    }
+  });
+
+  it('a re-import binds an existing category that is in no channel', async () => {
+    const em = h.em().fork();
+    const orphan = em.create(Category, { slug: 'bi-unbound', sortOrder: 0, name: { 'en-US': 'Unbound' } });
+    await em.flush();
+    await run('re-import over an unbound category', () =>
+      service.importCategories([{ slug: 'bi-unbound', name: { 'en-US': 'Unbound again' } }]),
+    );
+    const links = (await h
+      .em()
+      .getConnection()
+      .execute('select sales_channel_id from sales_channel_categories where category_id = ?', [orphan.id])) as unknown[];
+    expect(links).toHaveLength(1);
+  });
+
   it('updates an existing category rather than creating a second one', async () => {
     await run('seed the update target', () =>
       service.importCategories([
@@ -147,45 +212,46 @@ describe('CatalogBulkImportService — one Command per run [real DB]', () => {
     expect(rows[0]?.isActive).toBe(false);
   });
 
-  it('rolls back the whole product run when one SKU does not resolve', async () => {
-    const target = await h.em().findOneOrFail(Product, { sku: 'EXAMPLE-BLUE-002' });
-    const beforeName = target.name['en-US'];
-    const beforeAudit = await auditCount('catalog.products.import');
+  // Feature 174 (T084, `contracts/import-profiles-and-csv.md` §2): products apply per product.
+  it('applies each product row on its own: an unknown SKU is a row error and the other rows apply', async () => {
+    const beforeAudit = await auditCount('product.scoped_values.import');
 
     const report = await run('unknown sku', () =>
-      service.importProducts([
-        { sku: 'EXAMPLE-BLUE-002', name: { 'en-US': 'About to be reverted' } },
-        { sku: 'BI-NO-SUCH-SKU', name: { 'en-US': 'Will fail' } },
+      products.importProducts([
+        { sku: 'EXAMPLE-BLUE-002', cells: [{ scope: { level: 'global' }, field: 'name', op: { op: 'set', value: 'Applied beside a bad row' } }] },
+        { sku: 'BI-NO-SUCH-SKU', cells: [{ scope: { level: 'global' }, field: 'name', op: { op: 'set', value: 'Will fail' } }] },
       ]),
     );
 
-    expect(report.imported).toBe(0);
+    expect(report.imported).toBe(1);
     expect(report.errors).toEqual([{ index: 1, reason: 'unknown sku: BI-NO-SUCH-SKU' }]);
-    const reloaded = await h.em().findOneOrFail(Product, { sku: 'EXAMPLE-BLUE-002' });
-    expect(reloaded.name['en-US']).toBe(beforeName);
-    expect(await auditCount('catalog.products.import')).toBe(beforeAudit);
+    const reloaded = await h.em().fork().findOneOrFail(Product, { sku: 'EXAMPLE-BLUE-002' });
+    expect(reloaded.name).toBe('Applied beside a bad row');
+    expect(await auditCount('product.scoped_values.import')).toBe(beforeAudit + 1);
   });
 
-  it('applies a valid product run and audits it once', async () => {
-    const beforeAudit = await auditCount('catalog.products.import');
+  it('applies a valid product run and audits it once per product', async () => {
+    const beforeAudit = await auditCount('product.scoped_values.import');
 
     const report = await run('valid product run', () =>
-      service.importProducts([
+      products.importProducts([
         {
           sku: 'EXAMPLE-SIMPLE-001',
           status: 'active',
           visibility: 'public',
-          name: { 'en-US': 'Bulk renamed' },
-          description: { 'en-US': 'Bulk described.' },
+          cells: [
+            { scope: { level: 'global' }, field: 'name', op: { op: 'set', value: 'Bulk renamed' } },
+            { scope: { level: 'global' }, field: 'description', op: { op: 'set', value: 'Bulk described.' } },
+          ],
         },
       ]),
     );
 
     expect(report).toEqual({ imported: 1, errors: [] });
-    const reloaded = await h.em().findOneOrFail(Product, { sku: 'EXAMPLE-SIMPLE-001' });
-    expect(reloaded.name['en-US']).toBe('Bulk renamed');
-    expect(reloaded.description['en-US']).toBe('Bulk described.');
-    expect(await auditCount('catalog.products.import')).toBe(beforeAudit + 1);
+    const reloaded = await h.em().fork().findOneOrFail(Product, { sku: 'EXAMPLE-SIMPLE-001' });
+    expect(reloaded.name).toBe('Bulk renamed');
+    expect(reloaded.description).toBe('Bulk described.');
+    expect(await auditCount('product.scoped_values.import')).toBe(beforeAudit + 1);
   });
 
   it('audits nothing for an empty run', async () => {
@@ -196,7 +262,7 @@ describe('CatalogBulkImportService — one Command per run [real DB]', () => {
       imported: 0,
       errors: [],
     });
-    expect(await run('empty products', () => service.importProducts([]))).toEqual({
+    expect(await run('empty products', () => products.importProducts([]))).toEqual({
       imported: 0,
       errors: [],
     });

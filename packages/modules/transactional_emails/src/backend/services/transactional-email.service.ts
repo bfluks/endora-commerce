@@ -11,7 +11,11 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   ERROR_CODES,
+  LANGUAGE_FALLBACK,
+  type AdminI18nTranslatePort,
+  type EmailVariableDescriptor,
   type PreviewEmailResponse,
+  type TranslationLanguage,
   type ResolvedEmailContent,
   type TransactionalEmailDetail,
   type TransactionalEmailSender,
@@ -20,6 +24,11 @@ import {
   type TransactionalSendOutcome,
 } from '@endora-commerce/contracts';
 import type { PuckDataTree } from '@endora-commerce/email-components/schema/envelope';
+import { cleanEmailBuilderContent } from '@endora-commerce/email-components/tree/clean-stored-html';
+import {
+  ORDER_LABEL_KEYS,
+  type OrderSummaryColumnLabels,
+} from '@endora-commerce/email-components/render/order-labels';
 import type {
   EmailBlockFailureReporter,
   EmailBlockRenderers,
@@ -30,11 +39,13 @@ import type {
   EmailDeliveryReason,
   EmailMailerPort,
 } from '@endora-commerce/contracts';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import { messageLanguageOf, type AuditPort } from '@endora-commerce/platform/kernel';
 import { TransactionalEmail } from '../entities/transactional-email.entity.js';
 import { TransactionalEmailContent } from '../entities/transactional-email-content.entity.js';
 import type { ContentResolver} from './content-resolver.js';
 import { type ResolvedContent } from './content-resolver.js';
+import { editableContentLanguages, type ChannelContentLanguages } from './content-language.js';
+import { assertEmailAssetsLinkable, type EmailAssetVisibility } from './linkable-assets.js';
 import type { BrandingService} from './branding.service.js';
 import { type ResolvedBranding } from './branding.service.js';
 import type { EmbedResolver } from './embed-resolver.js';
@@ -105,6 +116,23 @@ export interface TransactionalEmailServiceDeps {
   onBlockFailure?: EmailBlockFailureReporter;
   /** The block names saved content may hold. Absent: the first-party set alone. */
   emailSafeNames?: EmailSafeNames;
+  /**
+   * `_i18n`'s resolver, through which a variable's `sampleValueKey` is read in
+   * the language being edited (issue #560). Absent, or refusing: every sample
+   * is the manifest's English literal, which is what it was before the key.
+   */
+  translator?: AdminI18nTranslatePort;
+  /**
+   * Issue #1354 — asked before a save stores an asset id none of the e-mail's
+   * bodies already held. Absent: a save that adds an id fails closed.
+   */
+  assets?: EmailAssetVisibility;
+  /**
+   * Issue #2457 (ruling Q1) — every sales channel's content languages, read per
+   * call, which with the e-mail's own languages are the tags it may be edited
+   * and stored under. Absent: the e-mail's own languages alone.
+   */
+  salesChannels?: () => Promise<ReadonlyArray<ChannelContentLanguages>>;
 }
 
 export class TransactionalEmailService implements TransactionalEmailSender {
@@ -119,6 +147,9 @@ export class TransactionalEmailService implements TransactionalEmailSender {
   private readonly blockRenderers: (() => EmailBlockRenderers) | undefined;
   private readonly onBlockFailure: EmailBlockFailureReporter | undefined;
   private readonly emailSafeNames: EmailSafeNames;
+  private readonly translator: AdminI18nTranslatePort | undefined;
+  private readonly assets: EmailAssetVisibility | undefined;
+  private readonly salesChannels: (() => Promise<ReadonlyArray<ChannelContentLanguages>>) | undefined;
 
   constructor(deps: TransactionalEmailServiceDeps) {
     this.emFactory = deps.emFactory;
@@ -132,6 +163,9 @@ export class TransactionalEmailService implements TransactionalEmailSender {
     this.blockRenderers = deps.blockRenderers;
     this.onBlockFailure = deps.onBlockFailure;
     this.emailSafeNames = deps.emailSafeNames ?? FIRST_PARTY_EMAIL_NAMES;
+    this.translator = deps.translator;
+    this.assets = deps.assets;
+    this.salesChannels = deps.salesChannels;
   }
 
   // --- Sending (port) -----------------------------------------------------
@@ -255,6 +289,7 @@ export class TransactionalEmailService implements TransactionalEmailSender {
     scope: { salesChannelId: string | null; language: string; fallbackLanguage?: string },
   ): Promise<RenderResult> {
     const embeds = await this.embeds.resolve(em, resolved.content, scope);
+    const summaryColumns = await this.orderSummaryColumns(scope);
     return renderTransactionalEmail({
       subject: resolved.subject,
       content: resolved.content,
@@ -262,9 +297,38 @@ export class TransactionalEmailService implements TransactionalEmailSender {
       branding,
       variables,
       language: scope.language,
+      ...(summaryColumns ? { orderLabels: { summaryColumns } } : {}),
       ...(this.blockRenderers ? { blockRenderers: this.blockRenderers } : {}),
       ...(this.onBlockFailure ? { onBlockFailure: this.onBlockFailure } : {}),
     });
+  }
+
+  /**
+   * Issue #2457 — the order summary's column headers in the message's language,
+   * from the `core` bundle on the message's sales channel. A key the bundle
+   * cannot answer and a resolver that throws leave `email-components`' built-in
+   * header for that column; no resolver leaves all four.
+   */
+  private async orderSummaryColumns(scope: {
+    salesChannelId: string | null;
+    language: string;
+  }): Promise<Partial<OrderSummaryColumnLabels> | undefined> {
+    const translator = this.translator;
+    if (!translator) return undefined;
+    const bundleLanguage = messageLanguageOf(scope.language);
+    const columns: Partial<OrderSummaryColumnLabels> = {};
+    for (const field of Object.keys(ORDER_LABEL_KEYS.summaryColumns) as Array<keyof OrderSummaryColumnLabels>) {
+      const key = ORDER_LABEL_KEYS.summaryColumns[field];
+      try {
+        const value = await translator.translate('core', key, bundleLanguage, undefined, {
+          channel: scope.salesChannelId,
+        });
+        if (value !== `core.${key}` && value !== '') columns[field] = value;
+      } catch {
+        // The built-in header is the answer to an unreachable bundle.
+      }
+    }
+    return columns;
   }
 
   // --- Admin: list / detail ----------------------------------------------
@@ -285,31 +349,80 @@ export class TransactionalEmailService implements TransactionalEmailSender {
     return { deactivatable: reason === null, nonDeactivatableReason: reason };
   }
 
+  /**
+   * Issue #1809 — one of the sending module's declared sentences in the
+   * reader's language: the name and description from its manifest, the
+   * protection reason from its defaults. They are platform prose and the
+   * response's reader has a language, so the backend translates
+   * (`specs/conventions/module-i18n.md`, case 1), from the sending module's
+   * bundle under `transactionalEmails.<code>.<field>`. English, no reader, no
+   * resolver, a missing entry and a refusing resolver all answer the declared
+   * English: a list is never rendered with a key in it.
+   */
+  private async declaredText(
+    email: Pick<TransactionalEmail, 'code' | 'ownerModule'>,
+    field: 'name' | 'description' | 'reason',
+    declared: string,
+    reader: TranslationLanguage | undefined,
+  ): Promise<string> {
+    const translator = this.translator;
+    if (!translator || !reader || reader === LANGUAGE_FALLBACK) return declared;
+    const key = `transactionalEmails.${email.code}.${field}`;
+    try {
+      const value = await translator.translate(email.ownerModule, key, reader);
+      return value === `${email.ownerModule}.${key}` || value === '' ? declared : value;
+    } catch {
+      return declared;
+    }
+  }
+
+  /** The name, description and protection of one e-mail, in the reader's language. */
+  private async declaredFor(
+    email: TransactionalEmail,
+    reader: TranslationLanguage | undefined,
+  ): Promise<{ name: string; description: string | null; deactivatable: boolean; nonDeactivatableReason: string | null }> {
+    const protection = this.protectionOf(email.code);
+    return {
+      name: await this.declaredText(email, 'name', email.name, reader),
+      description:
+        email.description === null ? null : await this.declaredText(email, 'description', email.description, reader),
+      deactivatable: protection.deactivatable,
+      nonDeactivatableReason:
+        protection.nonDeactivatableReason === null
+          ? null
+          : await this.declaredText(email, 'reason', protection.nonDeactivatableReason, reader),
+    };
+  }
+
   private async summarize(
     em: EntityManager,
     email: TransactionalEmail,
+    reader?: TranslationLanguage,
   ): Promise<TransactionalEmailSummary> {
     const globalCount = await em.count(TransactionalEmailContent, { emailId: email.id, salesChannelId: null });
     const channelCount = await em.count(TransactionalEmailContent, { emailId: email.id, salesChannelId: { $ne: null } });
+    const { name, deactivatable, nonDeactivatableReason } = await this.declaredFor(email, reader);
     return {
       code: email.code,
-      name: email.name,
+      name,
       ownerModule: email.ownerModule,
       group: email.groupCode,
       active: email.active,
       languages: email.languages,
       hasGlobalOverride: globalCount > 0,
       hasChannelOverride: channelCount > 0,
-      ...this.protectionOf(email.code),
+      deactivatable,
+      nonDeactivatableReason,
     };
   }
 
-  async list(): Promise<TransactionalEmailSummary[]> {
+  /** `reader` is the language the response is read in (issue #1809); absent reads English. */
+  async list(reader?: TranslationLanguage): Promise<TransactionalEmailSummary[]> {
     const em = this.emFactory();
     const emails = await em.find(TransactionalEmail, {}, { orderBy: { name: 'asc' } });
     const out: TransactionalEmailSummary[] = [];
     for (const e of emails) {
-      out.push(await this.summarize(em, e));
+      out.push(await this.summarize(em, e, reader));
     }
     return out;
   }
@@ -324,11 +437,11 @@ export class TransactionalEmailService implements TransactionalEmailSender {
    * the auth guard put there, and discarding those to re-read one row is a
    * wider blast radius than the question needs.
    */
-  async summary(code: string): Promise<TransactionalEmailSummary> {
+  async summary(code: string, reader?: TranslationLanguage): Promise<TransactionalEmailSummary> {
     const em = this.emFactory();
     const email = await em.findOne(TransactionalEmail, { code }, { refresh: true });
     if (!email) throw new HttpError(404, ERROR_CODES.NOT_FOUND, `Transactional email "${code}" not found.`);
-    return this.summarize(em, email);
+    return this.summarize(em, email, reader);
   }
 
   private async loadEmailOrThrow(em: EntityManager, code: string): Promise<TransactionalEmail> {
@@ -337,7 +450,16 @@ export class TransactionalEmailService implements TransactionalEmailSender {
     return email;
   }
 
-  async getDetail(code: string, salesChannelId: string | null, language?: string): Promise<TransactionalEmailDetail> {
+  /**
+   * `language` is the content language being edited; `reader` is the language
+   * the admin reads the screen in (issue #1809), which names the e-mail.
+   */
+  async getDetail(
+    code: string,
+    salesChannelId: string | null,
+    language?: string,
+    reader?: TranslationLanguage,
+  ): Promise<TransactionalEmailDetail> {
     const em = this.emFactory();
     const email = await this.loadEmailOrThrow(em, code);
     const lang = language ?? email.languages[0] ?? 'en-US';
@@ -359,22 +481,35 @@ export class TransactionalEmailService implements TransactionalEmailSender {
       version: resolved.version,
     };
 
+    const declared = await this.declaredFor(email, reader);
     return {
       code: email.code,
-      name: email.name,
+      name: declared.name,
       ownerModule: email.ownerModule,
       group: email.groupCode,
-      description: email.description,
+      description: declared.description,
       active: email.active,
       languages: email.languages,
-      variables: email.variables,
+      editableLanguages: await this.editableLanguagesOf(email),
+      variables: await this.localizedVariables(email, lang),
       scope: { salesChannelId, language: lang },
       effective,
       default: { subject: email.defaultSubject[lang] ?? '', content: defaultContentTree as PuckDataTree },
       hasGlobalOverride: globalCount > 0,
       hasChannelOverride: channelCount > 0,
-      ...this.protectionOf(email.code),
+      deactivatable: declared.deactivatable,
+      nonDeactivatableReason: declared.nonDeactivatableReason,
     };
+  }
+
+  /**
+   * Issue #2457 (ruling Q1) — the tags this e-mail may be edited and stored
+   * under: its own languages, then every content language of a sales channel,
+   * each while its primary language is an enabled translation language.
+   */
+  private async editableLanguagesOf(email: Pick<TransactionalEmail, 'languages'>): Promise<string[]> {
+    const channels = this.salesChannels ? await this.salesChannels() : [];
+    return editableContentLanguages(email.languages, channels);
   }
 
   // --- Admin: save / reset -----------------------------------------------
@@ -403,6 +538,23 @@ export class TransactionalEmailService implements TransactionalEmailSender {
 
     const em = this.emFactory();
     const email = await this.loadEmailOrThrow(em, code);
+    if (!(await this.editableLanguagesOf(email)).includes(scope.language)) {
+      throw new HttpError(
+        422,
+        ERROR_CODES.VALIDATION_FAILED,
+        `Language "${scope.language}" is not a content language of any sales channel whose language is enabled.`,
+      );
+    }
+    // What the e-mail already stores is every body it holds — each channel's
+    // and language's, and the declared default — so a channel override started
+    // from the platform-wide body keeps the images that body already has.
+    const stored = await em.find(TransactionalEmailContent, { emailId: email.id });
+    await assertEmailAssetsLinkable(this.assets, input.content, [
+      email.defaultContent,
+      ...stored.map((body) => body.content),
+    ]);
+    // Stored as the sent e-mail renders it, so the builder canvas reads the same markup.
+    const content = cleanEmailBuilderContent(input.content);
     let row = await em.findOne(TransactionalEmailContent, {
       emailId: email.id,
       salesChannelId: scope.salesChannelId,
@@ -413,7 +565,7 @@ export class TransactionalEmailService implements TransactionalEmailSender {
         throw new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'Email content was modified by someone else.');
       }
       row.subject = input.subject;
-      row.content = input.content;
+      row.content = content;
       row.version += 1;
     } else {
       row = em.create(TransactionalEmailContent, {
@@ -421,7 +573,7 @@ export class TransactionalEmailService implements TransactionalEmailSender {
         salesChannelId: scope.salesChannelId,
         language: scope.language,
         subject: input.subject,
-        content: input.content,
+        content,
         version: 1,
       });
     }
@@ -444,7 +596,7 @@ export class TransactionalEmailService implements TransactionalEmailSender {
       language: scope.language,
     });
     if (row) {
-      await em.removeAndFlush(row);
+      await em.remove(row).flush();
       await this.audit(actor, 'transactional_email.content.reset', email.code, { scope });
     }
     const fallbackLanguage = email.languages[0];
@@ -491,13 +643,44 @@ export class TransactionalEmailService implements TransactionalEmailSender {
 
     const branding = await this.branding.resolve(input.salesChannelId);
     // Sample data drives the preview (FR-024).
-    const variables = this.sampleVariables(email.variables);
+    const variables = this.sampleVariables(await this.localizedVariables(email, lang));
     const rendered = await this.renderWith(em, resolved, branding, variables, {
       salesChannelId: input.salesChannelId,
       language: lang,
       ...(fallbackLanguage ? { fallbackLanguage } : {}),
     });
     return { subject: rendered.subject, html: rendered.html, text: rendered.text };
+  }
+
+  /**
+   * Issue #560 — the declared variables with every `sampleValueKey` resolved in
+   * `language` (a BCP-47 content language, read as its primary language when
+   * that is an enabled translation language and as English otherwise, #2457). The key is relative to the declaring module's namespace,
+   * which is the e-mail's `ownerModule`. A key that resolves to the resolver's
+   * `moduleId.key` placeholder, a resolver that throws and an unwired one all
+   * leave the manifest's `sampleValue` standing: a preview with an English
+   * example is a lesser preview, never a failed one.
+   */
+  private async localizedVariables(
+    email: TransactionalEmail,
+    language: string,
+  ): Promise<EmailVariableDescriptor[]> {
+    const translator = this.translator;
+    const variables = email.variables ?? [];
+    if (!translator) return variables;
+    const bundleLanguage = messageLanguageOf(language);
+    return Promise.all(
+      variables.map(async (variable) => {
+        const key = variable.sampleValueKey;
+        if (!key) return variable;
+        try {
+          const value = await translator.translate(email.ownerModule, key, bundleLanguage);
+          return value === `${email.ownerModule}.${key}` ? variable : { ...variable, sampleValue: value };
+        } catch {
+          return variable;
+        }
+      }),
+    );
   }
 
   private sampleVariables(
@@ -561,3 +744,4 @@ export class TransactionalEmailService implements TransactionalEmailSender {
     }
   }
 }
+

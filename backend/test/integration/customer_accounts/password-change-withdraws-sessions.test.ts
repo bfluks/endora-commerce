@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TOTP, Secret } from 'otpauth';
 import {
   SESSION_COOKIE_NAME,
-  type CustomerAccountMemberWritePort,
+  type CustomerAccountCommandPort,
   type CustomerPasswordResetPort,
 } from '@endora-commerce/contracts';
 import { AuditLogEntry } from '@endora-commerce/platform/kernel';
@@ -13,6 +13,7 @@ import {
 } from '../../helpers/test-server.js';
 import { PasswordResetToken, Session } from '../../helpers/package-entities.js';
 import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { predefinedRoleIdOf } from '../../helpers/seed-organization-roles.js';
 
 /**
  * A customer's password change withdraws what the old password had been
@@ -117,16 +118,16 @@ describe('customer password change and reset — sessions, reset tokens, pending
     h = await setupBackendServer();
     const members = (
       h.container.cradle as unknown as {
-        customerAccountMemberWritePort: CustomerAccountMemberWritePort;
+        customerAccountCommandPort: CustomerAccountCommandPort;
       }
-    ).customerAccountMemberWritePort;
+    ).customerAccountCommandPort;
     const created = await members.create({
       organizationId: TEST_ORGANIZATION_ID,
       email: EMAIL,
       password: PASSWORDS[0]!,
       firstName: 'Change',
       lastName: 'Sessions',
-      role: 'regular_user',
+      organizationRoleId: await predefinedRoleIdOf(h.em(), TEST_ORGANIZATION_ID, 'member'),
     });
     await h.em().flush();
     customerId = created.id;
@@ -243,5 +244,29 @@ describe('customer password change and reset — sessions, reset tokens, pending
     const dump = JSON.stringify(rows);
     for (const password of PASSWORDS) expect(dump).not.toContain(password);
     expect(dump).not.toContain('argon2');
+  });
+
+  // Issue #2474 — the change is the `customer_account.change_password` Command:
+  // its entry names the customer who acted, carries the request id and no
+  // network columns (a customer-caused entry, `audit-state.md` §7), and the
+  // path by name only.
+  it('each password change entry names the customer, the request and the path, nothing else', async () => {
+    const rows = await h.em().find(AuditLogEntry, {
+      objectId: customerId,
+      action: 'customer_account.change_password',
+    });
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row.objectType).toBe('customer_account');
+      expect(row.actorCustomerAccountId ?? null).toBe(customerId);
+      expect(row.actorAdminUserId ?? null).toBeNull();
+      expect(row.impersonatedCustomerAccountId ?? null).toBeNull();
+      expect(row.ipAddress ?? null).toBeNull();
+      expect(row.userAgent ?? null).toBeNull();
+      expect(row.requestId ?? null).not.toBeNull();
+      expect(row.stateBefore ?? null).toBeNull();
+      expect(row.stateAfter).toEqual({ via: 'self_service' });
+    }
+    expect(JSON.stringify(rows)).not.toContain(EMAIL);
   });
 });

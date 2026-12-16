@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { Breadcrumbs } from '../../../../components/Breadcrumbs';
 import { FilterPanel } from '../../../../components/FilterPanel';
 import { ProductGrid } from '../../../../components/ProductGrid';
+import { moduleActionPresence } from '../../../../lib/module-action-presence';
 import { Pagination } from '../../../../components/Pagination';
 import { CatalogToolbar } from '../../../../components/CatalogToolbar';
 import { CategoryContent } from '../../../../components/CategoryContent';
@@ -28,6 +29,7 @@ import {
   parseSortParam,
   priceControlsActive,
 } from '../../../../lib/catalog-price-query';
+import { localizedAlternates } from '../../../../lib/i18n/navigation';
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -46,12 +48,16 @@ interface PageProps {
  */
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const { ctx } = await getServerContext();
+  const { ctx, locale } = await getServerContext();
   const node = findCategory(await getCategoryTree(ctx), slug);
-  if (!node) return { title: 'Not found', robots: { index: false, follow: false } };
+  if (!node) {
+    return { title: tForLocale(locale)('commerce.listing.categoryNotFound'), robots: { index: false, follow: false } };
+  }
+  // Feature 167 — canonical under the language prefix, hreflang alternates, x-default.
+  const alternates = await localizedAlternates(canonicalPath(seo.route, { slug: node.slug }));
   return {
     title: node.name,
-    alternates: { canonical: canonicalPath(seo.route, { slug: node.slug }) },
+    alternates: { ...alternates, canonical: alternates.canonical },
   };
 }
 
@@ -62,7 +68,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
  */
 export default async function CategoryPage({ params, searchParams }: PageProps): Promise<ReactNode> {
   const { slug } = await params;
-  const { ctx, locale } = await getServerContext();
+  const { ctx, locale, modules } = await getServerContext();
   const t = tForLocale(locale);
   const sp = await searchParams;
 
@@ -104,9 +110,10 @@ export default async function CategoryPage({ params, searchParams }: PageProps):
   const clearHref = clearParams.toString() ? `${basePath}?${clearParams.toString()}` : basePath;
   const filterLabels = {
     filters: t('catalog.filters'),
-    clear: 'Wyczyść',
-    applyTemplate: 'Pokaż {count} wyników',
-    close: 'Zamknij',
+    clear: t('commerce.listing.clearFilters'),
+    // The sheet fills `{count}`; the form is chosen here, where the count is known.
+    applyTemplate: t.plural('commerce.listing.showResults', products.data.length, { count: '{count}' }),
+    close: t('commerce.common.close'),
   };
 
   return (
@@ -130,7 +137,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps):
           })),
         }}
       />
-      <Breadcrumbs
+      <Breadcrumbs locale={locale}
         crumbs={[
           { href: '/', label: t('nav.home') },
           { href: '/catalog', label: t('catalog.heading') },
@@ -154,7 +161,9 @@ export default async function CategoryPage({ params, searchParams }: PageProps):
           <div className="industria-catalog__title">
             <div>
               <h1>{node.name}</h1>
-              <p>{node.productCount.toLocaleString('pl-PL')} produktów</p>
+              <p>
+                {t.plural('commerce.listing.productCount', node.productCount)}
+              </p>
             </div>
           </div>
           {/*
@@ -199,6 +208,9 @@ export default async function CategoryPage({ params, searchParams }: PageProps):
             locale={locale}
             columns={3}
             view={parsed.view}
+            salesChannelCode={ctx.salesChannelCode}
+            more={products.pagination.hasMore}
+            presence={moduleActionPresence(modules)}
           />
           <Pagination
             basePath={`/c/${node.slug}`}
