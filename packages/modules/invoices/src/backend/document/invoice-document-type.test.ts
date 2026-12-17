@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   documentTemplateContentSchema,
@@ -44,6 +45,7 @@ function invoice(over: Partial<InvoiceDetail> = {}): InvoiceDetail {
     grossTotal: 1107,
     paidTotal: 0,
     amountDue: 1107,
+    overpayment: 0,
     total: 1107,
     originalInvoiceId: null,
     templateId: null,
@@ -97,12 +99,26 @@ function ksefBlock(opts: { reject?: boolean } = {}): InvoicePdfBlockRegistration
   };
 }
 
+/** `adminI18nService.translate` over this module's real bundles, as production wires it (issue #95). */
+const bundles: Record<string, Record<string, string>> = Object.fromEntries(
+  ['en', 'pl'].map((language) => [
+    language,
+    JSON.parse(readFileSync(new URL(`../../../i18n/${language}.json`, import.meta.url), 'utf8')) as Record<string, string>,
+  ]),
+);
+const translate = async (key: string, language: string): Promise<string> =>
+  bundles[language]?.[key] ?? bundles['en']?.[key] ?? `invoices.${key}`;
+
 function setup(contributors: { block: InvoicePdfBlockRegistration; present: boolean }[] = []) {
   const presence = new Map(contributors.map((c) => [c.block.moduleId, c.present]));
   const registry = new InvoicePdfBlockRegistry((id) => presence.get(id) ?? true);
   for (const c of contributors) registry.register(c.block);
   const loadAssetImage = vi.fn(async (id: string) => (id === ASSET ? { bytes: PNG, mimeType: 'image/png' } : null));
-  return { type: createInvoiceDocumentType({ contributed: registry, loadAssetImage }), loadAssetImage, presence };
+  return {
+    type: createInvoiceDocumentType({ contributed: registry, loadAssetImage, translate }),
+    loadAssetImage,
+    presence,
+  };
 }
 
 const text = (v: unknown) => JSON.stringify(v);
@@ -161,8 +177,9 @@ describe('an invoice PDF carries what an invoice requires (FR-083)', () => {
     expect(text(nodes)).toMatch(/korygując/i);
   });
 
-  it('inlines the logo by asset and by URL, and never leaves a URL for pdfmake to fetch', async () => {
-    vi.stubGlobal('fetch', async () => new Response(PNG, { status: 200, headers: { 'content-type': 'image/png' } }));
+  it('inlines a library logo, prints nothing for a web-address logo and fetches nothing', async () => {
+    const fetchSpy = vi.fn(async () => new Response(PNG, { status: 200, headers: { 'content-type': 'image/png' } }));
+    vi.stubGlobal('fetch', fetchSpy);
     const { type, loadAssetImage } = setup();
     const { nodes } = await walk(
       type,
@@ -175,7 +192,8 @@ describe('an invoice PDF carries what an invoice requires (FR-083)', () => {
       { invoice: invoice(), amountLocale: 'pl' },
     );
     expect(loadAssetImage).toHaveBeenCalledWith(ASSET);
-    expect(nodes.map((n) => (n as { image?: string }).image?.slice(0, 22))).toEqual(['data:image/png;base64,', 'data:image/png;base64,']);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(nodes.map((n) => (n as { image?: string }).image?.slice(0, 22))).toEqual(['data:image/png;base64,', undefined]);
   });
 });
 

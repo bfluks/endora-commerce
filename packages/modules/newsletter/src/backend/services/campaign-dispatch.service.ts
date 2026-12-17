@@ -13,6 +13,20 @@ import type {
 import { withEmailBranding } from './content.service.js';
 import type { NewsletterOptInService } from './opt-in.service.js';
 import type { NewsletterLinkBuilder } from './subscriber.service.js';
+import type { NewsletterTokenHelper } from './token.helper.js';
+import {
+  applyEngagementTracking,
+  type EngagementTrackingSwitches,
+  type NewsletterTrackingLinks,
+} from './engagement-tracking.js';
+
+/** What a campaign send needs to add the open pixel and the click redirects. */
+export interface CampaignEngagementTracking {
+  tokens: NewsletterTokenHelper;
+  links: NewsletterTrackingLinks;
+  /** The operator's switches for a sales channel (`null` = platform-wide). */
+  resolveSwitches: (salesChannelId: string | null) => Promise<EngagementTrackingSwitches>;
+}
 
 export interface CampaignDispatchDeps {
   emFactory: () => EntityManager;
@@ -26,7 +40,12 @@ export interface CampaignDispatchDeps {
   resolveEmailBranding?: EmailBrandingResolver;
   /** Whose branding a campaign or automation with no Sales Channel carries (issue #121). */
   resolveDefaultChannelId?: DefaultChannelIdResolver;
+  /** Open and click tracking; absent = campaign e-mails go out untracked. */
+  tracking?: CampaignEngagementTracking;
 }
+
+/** The statuses a dispatched campaign ends in; a re-plan never reopens one. */
+const SETTLED_STATUSES: ReadonlySet<NewsletterCampaign['status']> = new Set(['sent', 'partially_failed', 'failed']);
 
 export interface DispatchResult {
   claimed: number;
@@ -82,11 +101,42 @@ export class NewsletterCampaignDispatchService {
       const recordId = await this.claim(em, campaign.id, subscriberId);
       if (recordId) claimed.push(recordId);
     }
-    if (campaign.status !== 'sent') {
+    if (!SETTLED_STATUSES.has(campaign.status)) {
       campaign.status = 'sending';
-      await em.persistAndFlush(campaign);
+      await em.persist(campaign).flush();
     }
+    // An audience of nobody has no last send record to settle it.
+    if (claimed.length === 0) await this.settleCampaign(em, campaign.id);
     return claimed;
+  }
+
+  /**
+   * Ends a `sending` campaign once none of its send records is still queued
+   * (issue #1394): `sent` when no send failed, `failed` when every send
+   * failed, `partially_failed` otherwise. A record that bounced or drew a
+   * complaint was handed to the provider, so it counts as sent here. One
+   * conditional statement, so the send workers finishing the last records
+   * concurrently settle the campaign once and agree on the outcome.
+   */
+  private async settleCampaign(em: EntityManager, campaignId: string): Promise<void> {
+    await em.getConnection().execute(
+      `update newsletter_campaigns c
+          set status = case
+                when r.failed = 0 then 'sent'
+                when r.failed = r.total then 'failed'
+                else 'partially_failed'
+              end,
+              updated_at = now()
+         from (select count(*) as total,
+                      count(*) filter (where status = 'failed') as failed,
+                      count(*) filter (where status = 'queued') as queued
+                 from newsletter_send_records
+                where campaign_id = ?) r
+        where c.id = ? and c.status = 'sending' and r.queued = 0`,
+      [campaignId, campaignId],
+      'run',
+      em.getTransactionContext(),
+    );
   }
 
   /** Phase 2: render + send one claimed record. Idempotent. */
@@ -126,13 +176,16 @@ export class NewsletterCampaignDispatchService {
       },
     });
 
+    const html = await this.withTracking(rendered.html, record.id, campaign);
+
+    let outcome: 'sent' | 'failed';
     try {
       const res = await provider.send({
         to: subscriber.email,
         fromEmail: sender.fromEmail || 'noreply@localhost',
         ...(sender.fromName ? { fromName: sender.fromName } : {}),
         subject: rendered.subject,
-        html: rendered.html,
+        html,
         text: rendered.text,
         messageId: record.id,
         headers: { 'List-Unsubscribe': `<${unsubscribeUrl}>` },
@@ -140,20 +193,39 @@ export class NewsletterCampaignDispatchService {
       record.status = 'sent';
       record.sentAt = new Date();
       record.providerMessageId = res.providerMessageId ?? null;
-      await em.persistAndFlush(record);
-      return 'sent';
+      await em.persist(record).flush();
+      outcome = 'sent';
     } catch (err) {
       record.status = 'failed';
       record.error = err instanceof Error ? err.message : String(err);
-      await em.persistAndFlush(record);
-      return 'failed';
+      await em.persist(record).flush();
+      outcome = 'failed';
     }
+    await this.settleCampaign(em, campaign.id);
+    return outcome;
+  }
+
+  /**
+   * The open pixel and the click redirects, bound to this send record. Applied
+   * only when the campaign keeps tracking on and the operator's switches for
+   * its sales channel allow it; the plain-text part is never rewritten.
+   */
+  private async withTracking(html: string, sendRecordId: string, campaign: NewsletterCampaign): Promise<string> {
+    const tracking = this.deps.tracking;
+    if (!tracking || !campaign.trackingEnabled) return html;
+    const channelId = campaign.salesChannelId ?? (await this.deps.resolveDefaultChannelId?.()) ?? null;
+    const switches = await tracking.resolveSwitches(channelId);
+    if (!switches.opens && !switches.clicks) return html;
+    return applyEngagementTracking(html, {
+      sendRecordId,
+      ...switches,
+      tokens: tracking.tokens,
+      links: tracking.links,
+    });
   }
 
   /** Inline both phases (tests + console fallback). Safe to re-run. */
   async dispatchCampaign(campaignId: string): Promise<DispatchResult> {
-    // command-coverage-ignore: campaign send execution — drains the send queue;
-    // delivery bookkeeping.
     const claimedIds = await this.planCampaign(campaignId);
     const result: DispatchResult = { claimed: claimedIds.length, sent: 0, failed: 0 };
     for (const recordId of claimedIds) {
@@ -161,10 +233,8 @@ export class NewsletterCampaignDispatchService {
       if (outcome === 'sent') result.sent += 1;
       else if (outcome === 'failed') result.failed += 1;
     }
-    const em = this.deps.emFactory();
-    const campaign = await em.findOneOrFail(NewsletterCampaign, { id: campaignId });
-    campaign.status = 'sent';
-    await em.persistAndFlush(campaign);
+    // The last send record (or an empty audience, in `planCampaign`) has
+    // already settled the campaign's status.
     return result;
   }
 }

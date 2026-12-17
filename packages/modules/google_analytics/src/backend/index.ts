@@ -1,25 +1,27 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type { FastifyRequest } from 'fastify';
+import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
-import type { CmsBlockSeedPort } from '@endora-commerce/contracts';
+import {
+  GOOGLE_ANALYTICS_SETTING_CODES,
+  type CmsBlockSeedPort,
+  type SettingWriteValidatorRegistryPort,
+} from '@endora-commerce/contracts';
+import type { CommandBus } from '@endora-commerce/platform/commands';
 import type {
-  AuditPort,
   ModuleContext,
   RequireAdminFactory,
   SettingsReadPort,
 } from '@endora-commerce/platform/kernel';
 import { lazyPort } from '@endora-commerce/platform/kernel';
-import { StorefrontRevalidator } from '@endora-commerce/platform/http';
+import { StorefrontRevalidator, outboundDestinationSettingValidator } from '@endora-commerce/platform/http';
 import { GaConfigService } from './services/ga-config.service.js';
-import {
-  GaCustomEventsService,
-  type GaChannelPort,
-  type GaAuditContext,
-} from './services/custom-events.service.js';
+import { GaCustomEventsService, type GaChannelPort } from './services/custom-events.service.js';
 import {
   createGaDeliveryQueue,
   createGaDeliveryWorker,
+  type GaDeliveryJobData,
 } from './services/ss-delivery-queue.js';
+import { startGaDeliverySweep } from './services/ss-delivery-sweep.js';
 import { makeEnqueuer, makeProcessor } from './services/ss-delivery.service.js';
 import { Ga4MpClient } from './services/ga4-mp-client.js';
 import { ensureCookieConsentBlock } from './services/cookie-consent-block-seeder.js';
@@ -56,7 +58,10 @@ import { registerGoogleAnalyticsStorefrontRoutes } from './routes.storefront.js'
  *
  * `channels` is `salesChannelCodeIdPort` — the code⇄id lookup, which belongs to
  * `sales_channels` and is registered by a root until that module converts
- * (T110). `auditLog` stops being optional, as in the other three.
+ * (T110). The custom event writes run as Commands on the required
+ * `commandBus` (issue #2474), which records each write's audit entry and names
+ * the acting admin itself; the audit writer and the actor resolver this module
+ * once took are gone.
  */
 
 interface GaServices {
@@ -65,29 +70,39 @@ interface GaServices {
   readonly configService: GaConfigService;
   readonly invalidateConfig: () => void;
   readonly enqueueCollect: ReturnType<typeof makeEnqueuer> | undefined;
+  /** The producer's queue, for the finished-job sweep (issue #1248); absent without Redis. */
+  readonly deliveryQueue: Queue<GaDeliveryJobData> | undefined;
 }
 
 export interface GoogleAnalyticsCradle {
   readonly emFactory: () => EntityManager;
-  readonly auditLogService: AuditPort;
+  readonly commandBus: CommandBus;
   readonly settingsReadPort: SettingsReadPort;
   readonly requireAdmin: RequireAdminFactory;
   /** Owned by `sales_channels`; a root registers it until that module converts. */
   readonly salesChannelCodeIdPort: GaChannelPort;
-  /** How this composition names the acting admin; `null` for a non-admin caller. */
-  readonly adminAuditActorResolver: (request: FastifyRequest) => GaAuditContext;
   /** Absent in a composition that wants no BullMQ queue — see `google_tag_manager`. */
   readonly moduleQueueRedis: Redis | undefined;
   readonly googleAnalyticsServices: GaServices;
 }
 
 export function registerModule(ctx: ModuleContext): void {
+  // The server-side address is where events are sent: a save is refused unless
+  // it points at a public (or allow-listed) address.
+  ctx.onBoot(() => {
+    lazyPort<SettingWriteValidatorRegistryPort>(ctx, 'settingWriteValidatorRegistry').register(
+      outboundDestinationSettingValidator({
+        contributorModuleId: 'google_analytics',
+        codes: [GOOGLE_ANALYTICS_SETTING_CODES.SERVER_SIDE_ENDPOINT],
+      }),
+    );
+  });
   ctx.di.register({
     googleAnalyticsServices: ctx
       .asFunction(
         ({
           emFactory,
-          auditLogService,
+          commandBus,
           moduleQueueRedis,
         }: GoogleAnalyticsCradle): GaServices => {
           const revalidator = new StorefrontRevalidator({
@@ -100,7 +115,7 @@ export function registerModule(ctx: ModuleContext): void {
           const customEvents = new GaCustomEventsService(
             emFactory,
             lazyPort<GaChannelPort>(ctx, 'salesChannelCodeIdPort'),
-            auditLogService,
+            commandBus,
             invalidateConfig,
           );
           const configService = new GaConfigService(
@@ -118,6 +133,7 @@ export function registerModule(ctx: ModuleContext): void {
             customEvents,
             configService,
             invalidateConfig,
+            deliveryQueue,
             enqueueCollect: deliveryQueue
               ? makeEnqueuer(deliveryQueue, (salesChannelId) =>
                   configService.isServerSideOn(salesChannelId),
@@ -142,7 +158,6 @@ export function registerModule(ctx: ModuleContext): void {
       googleAnalyticsServices,
       settingsReadPort,
       requireAdmin,
-      adminAuditActorResolver,
       moduleQueueRedis,
     } = ctx.cradle<GoogleAnalyticsCradle>();
     googleAnalyticsServices.revalidator.setLogger(app.log);
@@ -173,6 +188,22 @@ export function registerModule(ctx: ModuleContext): void {
       );
     }
 
+    // Issue #1248 — the hourly sweep of finished delivery jobs, which carry
+    // the visitor's data, attached and gated exactly as the delivery consumer:
+    // through `ctx.worker`, so no tick runs while this module is off, and only
+    // where this process runs the consumer.
+    if (process.env['BACKEND_ROLE'] !== 'api' && moduleQueueRedis && googleAnalyticsServices.deliveryQueue) {
+      await startGaDeliverySweep({
+        redis: moduleQueueRedis,
+        deliveryQueue: googleAnalyticsServices.deliveryQueue,
+        log: ctx.log,
+        attach: (worker) => ctx.worker(worker, { logger: app.log }),
+        onClose: (close) => {
+          app.addHook('onClose', close);
+        },
+      });
+    }
+
     await registerGoogleAnalyticsStorefrontRoutes(app, {
       configService: googleAnalyticsServices.configService,
       ...(googleAnalyticsServices.enqueueCollect
@@ -182,7 +213,6 @@ export function registerModule(ctx: ModuleContext): void {
     await registerGoogleAnalyticsAdminRoutes(app, {
       customEvents: googleAnalyticsServices.customEvents,
       requireAdmin,
-      resolveAuditContext: adminAuditActorResolver,
     });
   });
 }

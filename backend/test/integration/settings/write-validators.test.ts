@@ -14,6 +14,7 @@ import { defineModuleSettingsManifest } from '@endora-commerce/contracts';
 import { settingsManifest } from '../../../../packages/modules/settings/src/manifest.js';
 import { SettingsAdminService } from '../../../../packages/modules/settings/src/backend/services/settings-admin.service.js';
 import { SettingWriteValidatorRegistry } from '../../../../packages/modules/settings/src/backend/services/setting-write-validators.js';
+import { settingsTransactionBoundCommandBus } from '../../helpers/settings-command-bus.js';
 
 /**
  * Feature 078, D-95.2 — the seam, exercised with a **fake** validator.
@@ -72,7 +73,7 @@ describe('settings — contributed write validators', () => {
       () => db.em(),
       new EventBus(),
       noCache,
-      undefined,
+      settingsTransactionBoundCommandBus(() => db.em()),
       undefined,
       undefined,
       registry,
@@ -235,6 +236,38 @@ describe('settings — contributed write validators', () => {
       expect(platformWide!.projection.map((p) => p.value)).not.toContain('proposed globally');
       expect(platformWide!.proposedValue).toBe('proposed globally');
       expect(subset!.proposedValue).toBe('proposed for one');
+    } finally {
+      await db.rollbackTx();
+    }
+  });
+  it('hands over every value stored before the write, so a re-saved value is not a new one (issue #544)', async () => {
+    try {
+      await seed();
+      const em = db.em();
+      const [pinned] = await em.find(SalesChannel, {}, { orderBy: { code: 'asc' } });
+      const setting = await em.findOne(Setting, { code: CODE });
+      setting!.globalValue = 'stored globally';
+      em.create(SettingValue, { setting: setting!, salesChannel: pinned!, value: 'its own' });
+      await em.flush();
+
+      const seenAll = recorder();
+      const { service } = build(seenAll.validator);
+      await service.setValueForAllChannels(CODE, 'proposed globally', null, ACTOR);
+
+      const [input] = seenAll.seen;
+      expect([...(input!.currentValues ?? [])].sort()).toEqual(['its own', 'stored globally']);
+    } finally {
+      await db.rollbackTx();
+    }
+  });
+
+  it('reads the manifest default as the value in force when nothing is stored', async () => {
+    try {
+      await seed();
+      const seenAll = recorder();
+      const { service } = build(seenAll.validator);
+      await service.setValueForAllChannels(CODE, 'first write', null, ACTOR);
+      expect(seenAll.seen[0]!.currentValues).toEqual(['default']);
     } finally {
       await db.rollbackTx();
     }

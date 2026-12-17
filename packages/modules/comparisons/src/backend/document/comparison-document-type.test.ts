@@ -56,6 +56,24 @@ describe('the comparison document type', () => {
     expect([...some.images.keys()]).toEqual([withImage.view.products[0]!.id]);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it('hands the fetcher the base image asset id along with its URL', async () => {
+    const fetch = vi.fn(async () => Buffer.from('png'));
+    const withFetcher = createComparisonDocumentType({ fetcher: () => ({ fetch }) as unknown as AssetByteFetcher });
+    const data = sampleComparisonData('en-US');
+    const assetId = '00000000-0000-4000-8000-0000000a55e7';
+    const withImage = {
+      ...data,
+      view: {
+        ...data.view,
+        products: data.view.products.map((p, i) =>
+          i === 0 ? { ...p, primaryAssetUrl: 'http://minio.internal:9000/assets/1.png', primaryAssetId: assetId } : p,
+        ),
+      },
+    };
+    await withFetcher.prepareRender!(withImage, { placedBlocks: new Set(['comparisons.ComparisonTable']), preview: false });
+    expect(fetch).toHaveBeenCalledWith('http://minio.internal:9000/assets/1.png', assetId);
+  });
 });
 
 describe('buildComparisonDocumentData', () => {
@@ -66,6 +84,12 @@ describe('buildComparisonDocumentData', () => {
       'https://shop.test/compare/share/sample0token',
     );
   });
+  it('puts the document language prefix on the share address (feature 167, FR-034)', () => {
+    expect(
+      buildComparisonDocumentData({ ...base, storefrontUrl: 'https://shop.test/', pagePath: (p) => `/en${p}` }).shareUrl,
+    ).toBe('https://shop.test/en/compare/share/sample0token');
+  });
+
   it('no storefront URL, or not an http(s) one, means no share address', () => {
     expect(buildComparisonDocumentData({ ...base, storefrontUrl: '' }).shareUrl).toBeNull();
     expect(buildComparisonDocumentData({ ...base, storefrontUrl: 'javascript:alert(1)' }).shareUrl).toBeNull();

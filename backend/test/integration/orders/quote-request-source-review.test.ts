@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { OrderPlacementPort } from '@endora-commerce/contracts';
+import type { OrderCommandPort } from '@endora-commerce/contracts';
 import { enterSystemScope } from '@endora-commerce/platform/kernel';
 import {
   setupBackendServer,
@@ -14,6 +14,7 @@ import {
   SEED_ADDRESS_DELIVERY_ID,
   SEED_DELIVERY_METHOD_ID,
   SEED_PAYMENT_METHOD_ID,
+  topUpStock,
 } from '../../helpers/seed-commerce.js';
 import { TEST_CUSTOMER_ID, TEST_CUSTOMER_RFQ_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { seedOtherTestCustomer } from '../../helpers/seed-organizations.js';
@@ -96,7 +97,7 @@ describe('orders — the quote-request source, under review', () => {
       reserved: 0,
     });
     await em.flush();
-    await em.execute(`update "stock_levels" set "on_hand" = 100000`);
+    await topUpStock(em, [SEED_PRODUCT_101_ID, SEED_PRODUCT_102_ID]);
     // The other Organization's buyer raises a request below, so it needs a real account.
     await seedOtherTestCustomer(em);
   });
@@ -229,7 +230,7 @@ describe('orders — the quote-request source, under review', () => {
     const placeInSystemScope = () =>
       whenOrderCreatedSettled(h, () =>
         enterSystemScope('test: a placement in a system scope', () =>
-          (h.container.cradle as unknown as { orderPlacementPort: OrderPlacementPort }).orderPlacementPort.placeOrder(
+          (h.container.cradle as unknown as { orderCommandPort: OrderCommandPort }).orderCommandPort.place(
             { customerAccountId: TEST_CUSTOMER_ID, organizationId: TEST_ORGANIZATION_ID },
             PLACEMENT,
           ),

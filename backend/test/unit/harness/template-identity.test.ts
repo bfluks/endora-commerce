@@ -1,17 +1,20 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TEMPLATE_DIGEST_LENGTH } from '@endora-commerce/test-kit/database';
 import {
   MIGRATION_SOURCE_ROOTS,
   TEMPLATE_SEED_SOURCES,
+  generatedStepSources,
   migrationSourceRoots,
+  relativeImportClosure,
   templateIdentity,
   type MigrationSourceRoot,
 } from '../../template-identity.js';
+import { templateTaxIdScope } from '../../template-seed.js';
 import {
   configuredMigrations,
   type RegisteredMigration,
@@ -161,7 +164,13 @@ describe('the migration set this run has', () => {
     // Every registered migration has a file, so the walk is never short of the
     // registry — that reconciliation is the refusal proven below.
     expect(identity.migrationFiles).toBeGreaterThanOrEqual(MIGRATION_NAMES.length);
-    expect(identity.sources.length).toBe(identity.migrationFiles + TEMPLATE_SEED_SOURCES.length);
+    // `specs/177-tax-id-scope/` R-16: a `per-tree-root` run also records the
+    // scope as one `env:` source, proven by the scope case below.
+    const envSources = identity.sources.filter((source) => source.path.startsWith('env:')).length;
+    expect(envSources).toBe(templateTaxIdScope() === 'global' ? 0 : 1);
+    expect(identity.sources.length).toBe(
+      identity.migrationFiles + TEMPLATE_SEED_SOURCES.length + envSources,
+    );
   });
 
   it('floors every origin the registry names, on its own', async () => {
@@ -211,6 +220,30 @@ describe('the migration set this run has', () => {
     const identity = await templateIdentity();
     for (const declared of TEMPLATE_SEED_SOURCES) {
       expect(identity.sources.map((source) => source.path)).toContain(declared);
+    }
+  });
+
+  /**
+   * `specs/177-tax-id-scope/` R-16 — `ORGANIZATIONS_TAX_ID_SCOPE=per-tree-root`
+   * builds a template in that scope, so it must be a template of its own: a
+   * clone of the `global` one would run the per-tree-root job in `global`.
+   */
+  it('moves with the tax-ID scope the template is built in, and refuses an unknown one', async () => {
+    const previous = process.env['ORGANIZATIONS_TAX_ID_SCOPE'];
+    try {
+      delete process.env['ORGANIZATIONS_TAX_ID_SCOPE'];
+      const unset = await templateIdentity();
+      process.env['ORGANIZATIONS_TAX_ID_SCOPE'] = 'global';
+      expect((await templateIdentity()).digest).toBe(unset.digest);
+      process.env['ORGANIZATIONS_TAX_ID_SCOPE'] = 'per-tree-root';
+      const perTreeRoot = await templateIdentity();
+      expect(perTreeRoot.digest).not.toBe(unset.digest);
+      expect(perTreeRoot.sources.map((source) => source.path)).toContain('env:ORGANIZATIONS_TAX_ID_SCOPE');
+      process.env['ORGANIZATIONS_TAX_ID_SCOPE'] = 'per-branch';
+      await expect(templateIdentity()).rejects.toThrow(/not a tax-ID scope/);
+    } finally {
+      if (previous === undefined) delete process.env['ORGANIZATIONS_TAX_ID_SCOPE'];
+      else process.env['ORGANIZATIONS_TAX_ID_SCOPE'] = previous;
     }
   });
 });
@@ -500,5 +533,160 @@ describe('the harness reads the order the platform runs', () => {
     expect(new Set(REGISTERED_MIGRATIONS.map((migration) => migration.origin))).toEqual(
       new Set(MIGRATION_REGISTRY.map((entry) => entry.origin ?? 'core')),
     );
+  });
+});
+
+/**
+ * `specs/190-overlay-full-modules/` FR-039 – FR-040 (T077) — a deployment whose
+ * overlay modules ship migrations is a different platform, so a test that
+ * selects it in-process gets a template of its own, and a bare-core test in the
+ * same process keeps the bare-core one. No suite leg runs with the deployment
+ * selected (OR-13); the few tests that need overlay tables ask for it here.
+ *
+ * `example` ships `overlay_notes_fixture`, the reference overlay module that owns
+ * a table, so its identity holds one origin more than bare core's.
+ */
+describe('a deployment selected in-process is identified as its own platform', () => {
+  const EXAMPLE: NodeJS.ProcessEnv = { ...process.env, DEPLOYMENT: 'example' };
+  const BARE: NodeJS.ProcessEnv = { ...process.env, DEPLOYMENT: '' };
+
+  it('`DEPLOYMENT=example` digests differently from bare core, and bare core keeps its digest', async () => {
+    const bare = await templateIdentity({ env: BARE });
+    const example = await templateIdentity({ env: EXAMPLE });
+    const bareAgain = await templateIdentity({ env: BARE });
+
+    expect(example.digest).not.toBe(bare.digest);
+    expect(bareAgain.digest).toBe(bare.digest);
+    expect(bare.origins.map((population) => population.origin)).not.toContain('overlay');
+  });
+
+  it('floors the overlay migrations as their own origin, read from the overlay module itself', async () => {
+    const example = await templateIdentity({ env: EXAMPLE });
+    const overlay = example.origins.find((population) => population.origin === 'overlay');
+    expect(overlay).toBeDefined();
+    expect(overlay!.registered).toBeGreaterThan(0);
+    expect(overlay!.migrationFiles).toBe(overlay!.registered);
+    expect(example.sources.map((source) => source.path)).toContainEqual(
+      expect.stringMatching(/^src\/apps\/example\/modules\/overlay_notes_fixture\/migrations\/\d{8}T\d{6}_overlay_notes_fixture_[a-z0-9_]+\.ts$/),
+    );
+    expect(example.migrations).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^Migration\d{8}T\d{6}OverlayNotesFixture/)]),
+    );
+  });
+
+  it('identifies a generated schema-extension step by its name and the generator, not by a file (FR-065)', async () => {
+    // `overlay_notes_fixture` declares an `x_*` column, so `example` registers a
+    // step no file holds: its class is synthesised from the declarations, whose
+    // hash its name carries. It is floored at zero, and what turns those
+    // declarations into DDL is read into the digest instead.
+    const example = await templateIdentity({ env: EXAMPLE });
+    const generated = example.origins.find((population) => population.origin === 'generated');
+    expect(generated).toEqual({ origin: 'generated', registered: 1, migrationFiles: 0, sourceFiles: 0 });
+    expect(example.migrations).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^Migration10000101T000000OverlayNotesFixtureSchemaExtensions[0-9a-f]{12}$/)]),
+    );
+    expect(example.sources.map((source) => source.path)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/schema-extension-migration\.ts$/)]),
+    );
+    const bare = await templateIdentity({ env: BARE });
+    expect(bare.origins.map((population) => population.origin)).not.toContain('generated');
+    expect(bare.sources.map((source) => source.path)).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/schema-extension-migration\.ts$/)]),
+    );
+  });
+
+  it('digests every file the generated step imports, transitively, so a naming change is a new template (issue #1945)', async () => {
+    const example = await templateIdentity({ env: EXAMPLE });
+    const digested = new Set(example.sources.map((source) => source.path));
+    for (const source of await generatedStepSources()) expect(digested).toContain(source.recorded);
+    // The two the hand-kept list missed: the physical column naming the DDL is
+    // written under lives here, not in the step.
+    expect(digested).toContain('../packages/platform/src/kernel/schema-extensions/naming.ts');
+    expect(digested).toContain('../packages/platform/src/kernel/schema-extensions/define.ts');
+  });
+});
+
+/**
+ * Issue #1945 — the generated step's sources were a hand-kept list of two, and
+ * the column naming it depends on (`define.ts`, `naming.ts`) was never on it, so
+ * a naming change reused a stale template.
+ *
+ * The closure property is checked here with a parser of the test's own, not the
+ * one the harness uses: a file the digest holds that imports a file it does not
+ * hold is the defect, whichever way the list came to be short.
+ */
+describe("the generated step's digested sources are its whole import closure within the package", () => {
+  /** `./x.js` → the `.ts` beside it, the way the platform's sources spell their imports. */
+  function resolveRelative(from: string, specifier: string): string {
+    const target = resolve(dirname(from), specifier);
+    for (const candidate of [
+      target.replace(/\.js$/, '.ts'),
+      target.replace(/\.js$/, '.tsx'),
+      target,
+      `${target}.ts`,
+      join(target, 'index.ts'),
+    ]) {
+      if (/\.tsx?$/.test(candidate) && existsSync(candidate)) return candidate;
+    }
+    throw new Error(`${from} imports ${specifier}, which resolves to no source file`);
+  }
+
+  const RELATIVE_SPECIFIER =
+    /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
+
+  it('is closed: every relative import of a digested step source is digested as well', async () => {
+    const sources = await generatedStepSources();
+    const digested = new Set(sources.map((source) => source.absolute));
+    expect(digested.size).toBeGreaterThan(0);
+    const missing: string[] = [];
+    for (const file of digested) {
+      for (const match of readFileSync(file, 'utf8').matchAll(RELATIVE_SPECIFIER)) {
+        const imported = resolveRelative(file, match[1]!);
+        if (!digested.has(imported)) missing.push(`${file} → ${imported}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it('follows import type, re-exports and dynamic imports, and ignores bare specifiers', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'b2b-1945-'));
+    try {
+      await mkdir(join(root, 'db'), { recursive: true });
+      await mkdir(join(root, 'kernel/naming'), { recursive: true });
+      await writeFile(
+        join(root, 'db/step.ts'),
+        "import { z } from 'zod';\nimport type { T } from '../kernel/types.js';\n" +
+          "import {\n  a,\n} from './sql.js';\nexport const x = () => import('../kernel/naming/index.js');\n",
+      );
+      await writeFile(join(root, 'db/sql.ts'), "export * from '../kernel/define.js';\n");
+      await writeFile(join(root, 'kernel/types.ts'), 'export type T = string;\n');
+      await writeFile(join(root, 'kernel/define.ts'), "import './side-effect.js';\nexport const a = 1;\n");
+      await writeFile(join(root, 'kernel/side-effect.ts'), 'export {};\n');
+      await writeFile(join(root, 'kernel/naming/index.ts'), 'export const n = 1;\n');
+      await writeFile(join(root, 'kernel/unrelated.ts'), 'export const u = 1;\n');
+
+      expect(await relativeImportClosure(root, ['db/step.ts'])).toEqual([
+        'db/sql.ts',
+        'db/step.ts',
+        'kernel/define.ts',
+        'kernel/naming/index.ts',
+        'kernel/side-effect.ts',
+        'kernel/types.ts',
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a relative import it cannot resolve, and one that leaves the package', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'b2b-1945-'));
+    try {
+      await writeFile(join(root, 'step.ts'), "import { gone } from './gone.js';\n");
+      await expect(relativeImportClosure(root, ['step.ts'])).rejects.toThrow(/gone\.js/);
+      await writeFile(join(root, 'step.ts'), "import { out } from '../outside.js';\n");
+      await expect(relativeImportClosure(root, ['step.ts'])).rejects.toThrow(/leaves/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
