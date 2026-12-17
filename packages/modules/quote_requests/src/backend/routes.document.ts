@@ -8,12 +8,12 @@ import {
   quoteRequestPdfQuerySchema,
   quoteRequestPdfSendRequestSchema,
   setQuoteRequestDocumentTemplateSchema,
-  uuidSchema,
   type Actor,
 } from '@endora-commerce/contracts';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { QuoteRequestDocumentService } from './document/document-service.js';
 import type { AdminContextResolver } from './routes.admin.js';
+import { RfqAdminService } from './services/rfq-admin-service.js';
 
 /**
  * The quote PDF's four admin routes
@@ -43,7 +43,12 @@ export const QUOTE_REQUEST_PDF_SEND_RATE_LIMIT = {
   },
 };
 
-const params = z.object({ id: uuidSchema });
+/**
+ * The id is not checked for shape here: a malformed id names no quote request,
+ * so the service answers it with the same `404` as an unknown one (issue #781),
+ * where a params schema would answer `400`.
+ */
+const params = z.object({ id: z.string() });
 const NO_STORE = 'private, no-store';
 
 export async function registerQuoteRequestDocumentRoutes(
@@ -109,7 +114,7 @@ export async function registerQuoteRequestDocumentRoutes(
       const { id } = params.parse(request.params);
       const body = quoteRequestPdfSendRequestSchema.parse(request.body);
       reply.header('Cache-Control', NO_STORE);
-      return { data: await service.send(ctx, id, body) };
+      return { data: await service.send(RfqAdminService.operatorOf(ctx), id, body) };
     },
   );
 }

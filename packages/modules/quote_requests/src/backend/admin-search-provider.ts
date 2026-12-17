@@ -1,8 +1,9 @@
 import type {
+  RfqStatus,
   AdminSearchFieldDescriptor,
   AdminSearchProvider,
   AdminSearchProviderQuery,
-  SupportedAdminLanguage,
+  TranslationLanguage,
 } from '@endora-commerce/contracts';
 
 /** What the Quote Request record type offers global search (`specs/150-admin-global-search/` FR-022). */
@@ -21,7 +22,9 @@ export const QUOTE_REQUEST_ADMIN_SEARCH_STATUS_KEYS: Readonly<Record<string, str
   Approved: 'adminSearch.status.approved',
   Completed: 'adminSearch.status.completed',
   Expired: 'adminSearch.status.expired',
-};
+  // `specs/213-quote-base-document/` (FR-050).
+  Superseded: 'adminSearch.status.superseded',
+} satisfies Record<RfqStatus, string>;
 
 export interface QuoteRequestAdminSearchQuery {
   readonly text: string;
@@ -47,7 +50,7 @@ export interface QuoteRequestAdminSearchProviderDeps {
     adminUserId: string,
   ): Promise<{ rows: QuoteRequestAdminSearchRow[]; hasMore: boolean }>;
   /** This module's own bundle, in the request language. */
-  translate(key: string, language: SupportedAdminLanguage): Promise<string>;
+  translate(key: string, language: TranslationLanguage): Promise<string>;
 }
 
 /**

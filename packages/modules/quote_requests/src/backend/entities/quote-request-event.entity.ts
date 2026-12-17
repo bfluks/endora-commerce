@@ -1,5 +1,6 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property } from '@mikro-orm/core';
-import { GlobalEntity } from '@endora-commerce/platform/tenancy';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property } from '@mikro-orm/decorators/legacy';
+import { TransitivelyScoped } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
 /**
@@ -25,9 +26,30 @@ export type QuoteRequestEventType =
   | 'note-added'
   // Feature 153 (owner answer Q4) — the quote PDF was e-mailed. Admin-only:
   // the customer reply leaves it out.
-  | 'pdf-sent';
+  | 'pdf-sent'
+  // Feature 162 — custom-field values a Sales Opportunity could not carry into
+  // the request. Admin-only: it names keys of possibly internal fields.
+  | 'custom-field-carry-skipped'
+  // `specs/192-quote-request-draft-share/` — an operator shared an unshared
+  // quote with its customer; the customer's history starts at it (FR-012).
+  | 'shared'
+  // `specs/199-quote-request-parties/` (data-model §2) — the contact, branch or
+  // a set payer changed; or an empty payer was filled, and nothing else.
+  | 'parties-changed'
+  | 'parties-filled'
+  // `specs/213-quote-base-document/` (data-model §3) — the share of a quote derived
+  // from this one closed it; payload `{ type: 'superseded', supersededByRfqId }`.
+  | 'superseded';
 
-@GlobalEntity()
+/**
+ * Classified `@TransitivelyScoped('QuoteRequest', 'quoteRequestId')` (issue
+ * #2501): an event has no tenant column and belongs to exactly one
+ * `@OrgScoped` quote request. The classification attaches no query filter, so
+ * every read goes through the parent's visibility first
+ * (`findVisibleForAdmin` / `findVisibleForCustomer`) and reads events by the
+ * quote id it already holds.
+ */
+@TransitivelyScoped('QuoteRequest', 'quoteRequestId')
 @Entity({ tableName: 'quote_request_events' })
 export class QuoteRequestEvent {
   [OptionalProps]?:

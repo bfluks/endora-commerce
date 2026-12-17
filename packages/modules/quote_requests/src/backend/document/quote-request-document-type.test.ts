@@ -3,6 +3,7 @@ import {
   documentTemplateContentSchema,
   itemsTablePropsSchema,
   mergeFieldKeyRe,
+  rfqStatusSchema,
   type DocumentRenderContext,
 } from '@endora-commerce/contracts';
 import { createQuoteRequestDocumentType, QUOTE_REQUEST_BLOCK_NAMES } from './quote-request-document-type.js';
@@ -75,6 +76,20 @@ describe('the Quote request document type', () => {
     expect(pl['grossTotal']).toMatch(/zł$/);
   });
 
+  it('prints a Superseded quote’s status in the layout’s language (spec 213, FR-050), and every status by a name', () => {
+    const superseded = (language: string) => {
+      const data = sampleQuoteRequestData(language);
+      return type.resolveVariables!({ ...data, quote: { ...data.quote, status: 'Superseded' } }, context(language))['status'];
+    };
+    expect(superseded('en-US')).toBe('Superseded');
+    expect(superseded('pl-PL')).toBe('Zastąpione');
+    for (const language of ['en-US', 'pl-PL'] as const) {
+      for (const status of rfqStatusSchema.options) {
+        expect(QUOTE_DOCUMENT_TEXTS[language].status[status], `${language}: ${status}`).toEqual(expect.any(String));
+      }
+    }
+  });
+
   it('a value the quote does not have resolves empty, never a placeholder', () => {
     const data = sampleQuoteRequestData('en-US');
     const values = type.resolveVariables!(
@@ -92,5 +107,23 @@ describe('the Quote request document type', () => {
     expect(sample.lines.filter((l) => l.packagingUnitName)).toHaveLength(1);
     expect(sample.lines.filter((l) => l.lineNote)).toHaveLength(1);
     expect(sample.lines.every((l) => l.agreedUnitPrice !== null)).toBe(true);
+  });
+});
+
+/** `specs/208-quote-line-editing/` T052 — the built-in layout prints the description after the note. */
+describe('208 — the built-in layout’s detail row', () => {
+  it('holds the note, then the labelled description, in both trees; the collection declares dividers', () => {
+    const content = documentTemplateContentSchema.parse(type.defaultContent());
+    for (const [language, label] of [['en-US', 'Description'], ['pl-PL', 'Opis']] as const) {
+      const table = content.languages[language]!.content.find((node) => node.type === 'document_templates.ItemsTable')!;
+      const detailRow = (table.props as { detailRow: { enabled: boolean; entries: unknown[] } }).detailRow;
+      expect(detailRow.enabled).toBe(true);
+      expect(detailRow.entries).toEqual([
+        { field: 'lineNote', label: '', visibleWhen: { op: 'has_value' } },
+        { field: 'lineDescription', label, visibleWhen: { op: 'has_value' } },
+      ]);
+    }
+    const lines = type.collections!.find((collection) => collection.key === 'lines')!;
+    expect(lines.dividers?.(sampleQuoteRequestData('en-US'))).toHaveLength(1);
   });
 });

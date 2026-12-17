@@ -12,6 +12,7 @@ import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 import { ADMIN_COOKIES, TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { ensureAdminWithRole } from '../../helpers/admin-search-fixtures.js';
 import { withModuleOff } from '../../helpers/off-state.js';
+import { markUnsharedForTest, shareQuoteRequestForTest } from '../../helpers/quote-request-share.js';
 import {
   InMemoryMailer,
   type MailerSendInput,
@@ -31,10 +32,19 @@ import {
  * without; it is `test/integration/quote_requests/pdf-send-rate-limit.test.ts`.
  */
 
-/** Delivers to every address except those containing `bounce`, which the "server" refuses. */
+/**
+ * Delivers to every address except those containing `bounce`, which the "server" refuses. An
+ * address containing `slow` waits until the test calls `release`, as a slow mail server would.
+ */
 class BouncingMailer extends InMemoryMailer {
+  slow: { reached: () => void; released: Promise<void> } | null = null;
+
   override async send(input: MailerSendInput): Promise<MailerSendOutcome> {
     if (input.to.includes('bounce')) throw new Error('550 mailbox unavailable (test)');
+    if (input.to.includes('slow') && this.slow) {
+      this.slow.reached();
+      await this.slow.released;
+    }
     return super.send(input);
   }
 }
@@ -83,6 +93,8 @@ describe('quote request PDF — Send PDF to customer, route Q4 (spec 153, owner 
     });
     expect(res.statusCode, res.body).toBe(201);
     ({ id: quote, businessId } = (res.json() as { data: { id: string; businessId: string } }).data);
+    // `specs/192-quote-request-draft-share/` — sent only once shared.
+    await shareQuoteRequestForTest(h.app, quote);
   }, 60_000);
 
   afterAll(async () => {
@@ -165,13 +177,25 @@ describe('quote request PDF — Send PDF to customer, route Q4 (spec 153, owner 
 
     const audits = await sendAudits();
     expect(audits).toHaveLength(1);
+    // How many it went to, never the addresses: the History keeps those (D-288, #470).
     expect(audits[0]!.stateAfter).toEqual({
       templateId: null,
       language: 'pl-PL',
-      recipients: ['buyer@example.com', 'Second@Example.com'],
-      failedRecipients: [],
+      recipientCount: 2,
+      failedRecipientCount: 0,
     });
     expect(JSON.stringify(audits[0])).not.toContain('As agreed');
+
+    // The platform audit log, as `audit_log:read` reads it: no address.
+    const read = await h.app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/audit-log?filter[objectId]=${quote}&filter[action]=quote_request.send_document`,
+      cookies: ADMIN,
+    });
+    expect(read.statusCode, read.body).toBe(200);
+    const rows = (read.json() as { data: Array<{ stateBefore: unknown; stateAfter: unknown }> }).data;
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify(rows.map((row) => [row.stateBefore, row.stateAfter])).toLowerCase()).not.toContain('example.com');
     expect(await versionOf()).toBe(versionBefore);
   });
 
@@ -214,6 +238,31 @@ describe('quote request PDF — Send PDF to customer, route Q4 (spec 153, owner 
     expect(all.at(-1)!.payload['recipients']).toEqual(['ok@example.com']);
   });
 
+  it('holds no lock on the quote row while the mail server answers, so a closure or an accept need not wait (spec 213)', async () => {
+    let reached!: () => void;
+    let release!: () => void;
+    const atServer = new Promise<void>((resolve) => (reached = resolve));
+    mailer.slow = { reached, released: new Promise<void>((resolve) => (release = resolve)) };
+    const sending = send(quote, { recipients: ['slow@example.com'] });
+    let locked: unknown;
+    try {
+      await atServer;
+      // What a share closing this quote, or an accept, takes on its row; `nowait` fails at once on any held lock.
+      locked = await h
+        .em()
+        .fork()
+        .transactional((em) => em.execute(`select "id" from "quote_requests" where "id" = ? for update nowait`, [quote]))
+        .catch((error: unknown) => (error instanceof Error ? error.message : error));
+    } finally {
+      release();
+      mailer.slow = null;
+    }
+    const res = await sending;
+    expect(locked).toEqual([{ id: quote }]);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(mailsTo('slow@example.com')).toHaveLength(1);
+  });
+
   it('every recipient bouncing: 502, and nothing is recorded', async () => {
     const [events, audits] = [(await pdfEvents()).length, (await sendAudits()).length];
     const res = await send(quote, { recipients: ['bounce@example.com', 'bounce2@example.com'] });
@@ -239,6 +288,38 @@ describe('quote request PDF — Send PDF to customer, route Q4 (spec 153, owner 
     } finally {
       await h.app.inject({ method: 'POST', url: `${EMAILS}/quote_request_pdf/activation`, cookies: ADMIN, payload: { active: true } });
     }
+  });
+
+  // `specs/192-quote-request-draft-share/` (FR-007, R-13) — a quote its customer
+  // cannot see yet is never sent to them: refused before rendering, nothing
+  // e-mailed, nothing recorded.
+  it('an unshared quote: 409 RFQ_NOT_SHARED, nothing sent, nothing recorded', async () => {
+    const created = await h.app.inject({
+      method: 'POST',
+      url: QR,
+      cookies: ADMIN,
+      payload: {
+        organizationId: TEST_ORGANIZATION_ID,
+        customerAccountId: TEST_CUSTOMER_ID,
+        items: [{ productId: SEED_PRODUCT_101_ID, quantity: 1, agreedUnitPrice: 8 }],
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const unshared = (created.json() as { data: { id: string } }).data.id;
+    await markUnsharedForTest(h.em(), unshared);
+    const sent = mailer.sent.length;
+
+    const res = await send(unshared, { recipients: ['buyer@example.com'] });
+
+    expect(res.statusCode, res.body).toBe(409);
+    expect((res.json() as { error: { code: string } }).error.code).toBe('RFQ_NOT_SHARED');
+    expect(mailer.sent).toHaveLength(sent);
+    expect(
+      await sql(`select id from quote_request_events where quote_request_id = ? and event_type = 'pdf-sent'`, [unshared]),
+    ).toHaveLength(0);
+    expect(
+      await h.em().find(AuditLogEntry, { objectType: 'quote_request', objectId: unshared, action: 'quote_request.send_document' }),
+    ).toHaveLength(0);
   });
 
   it('a PDF over the attachment limit is refused before anything is sent', async () => {

@@ -1,8 +1,8 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type { OrderReadPort, OrderRecord } from '@endora-commerce/contracts';
+import { ERROR_CODES, type OrderReadPort, type OrderRecord } from '@endora-commerce/contracts';
 import { QuoteRequest } from '../entities/quote-request.entity.js';
 import type { RfqEventService } from './rfq-event-service.js';
-import type { RfqNotificationService } from './rfq-notification-service.js';
+import { lockUnchangedRow } from './transition-lock.js';
 
 export interface OrderCompletionReactorDeps {
   emFactory: () => EntityManager;
@@ -15,7 +15,6 @@ export interface OrderCompletionReactorDeps {
    */
   orders: OrderReadPort;
   eventService: RfqEventService;
-  notificationService: RfqNotificationService;
   /**
    * Runs `work` off the bus's dispatch chain, in a scope of its own, and never
    * rejects: a `work` that throws is **logged** by it. Supplied by the
@@ -24,6 +23,11 @@ export interface OrderCompletionReactorDeps {
   defer: (work: () => Promise<void>) => Promise<void>;
   /** Whether this module is still present — asked before every deferred read. */
   stillPresent: () => boolean;
+  /**
+   * `specs/213-quote-base-document/` (FR-057) — where a refused completion is said. The
+   * composition's logger; without one, the console.
+   */
+  log?: { warn(context: Record<string, unknown>, message: string): void };
   /** Injected so a test does not wait; `setTimeout` in the composed module. */
   sleep?: (milliseconds: number) => Promise<void>;
 }
@@ -53,21 +57,27 @@ export interface OrderCompletionReactorDeps {
  * request and a request that still reads `Approved`, and nothing comes back
  * for it. The deferred work throws, `defer` logs, and an operator can find the
  * order. (`orders` refuses to write a second Order onto such a request by
- * itself, so what is lost is the request's status and its notification, not
+ * itself, so what is lost is the request's status, not
  * the one-request-one-Order rule.)
  */
 const COMMIT_WAIT_PAUSES = [10, 25, 75, 150, 250, 500, 1000] as const;
 
+const consoleWarn = {
+  warn: (context: Record<string, unknown>, message: string): void => console.warn(message, context),
+};
+
 /**
  * US5 — when an order is created carrying `sourceQuoteRequestId`, flip the
- * originating RFQ to Completed and notify both parties (FR-007 + FR-028).
+ * originating RFQ to Completed (FR-007 + FR-028). Nobody is notified: the
+ * order confirmation covers it, and the notification matrix has no row for a
+ * completed request (`specs/179-rfq-and-customer-notifications/`, owner
+ * ruling Q1).
  *
  * The order-creation flow lives in `orders`, so this observes `order.created.v1`
  * rather than coupling the two modules. The **subscription** lives in this
  * module's `backend.ts` and goes through `ctx.subscribe` (issue #107): it was a
  * bare `eventBus.on` in the plugin body, which meant a switched-off
- * `quote_requests` still completed quote requests, appended an event row and
- * enqueued a customer notification.
+ * `quote_requests` still completed quote requests and appended an event row.
  */
 export function createOrderCompletionReactor(deps: OrderCompletionReactorDeps): {
   onOrderCreated: (payload: unknown) => Promise<void>;
@@ -93,30 +103,61 @@ export function createOrderCompletionReactor(deps: OrderCompletionReactorDeps): 
     // (`rfq-expiry-worker`, `rfq-event-service`, `rfq-revision-service`,
     // `rfq-notification-service`).
     if (!order.sourceQuoteRequestId) return;
-    const em = deps.emFactory();
-    const rfq = await em.findOne(QuoteRequest, { id: order.sourceQuoteRequestId });
-    if (!rfq || rfq.status === 'Completed') return;
-    // Constitution XI. `orders` vouches for the source before it stamps it, and
-    // this is the same question asked by the module that owns the answer: an
-    // order of one Organization never completes a request of another, whoever
-    // wrote the column.
-    if (rfq.organizationId !== order.organizationId) return;
-    rfq.status = 'Completed';
-    rfq.completedAt = new Date();
-    rfq.convertedOrderId = order.id;
-    rfq.version += 1;
-    await em.flush();
-    const evt = await deps.eventService.append({
-      quoteRequestId: rfq.id,
-      eventType: 'completed',
-      actor: { roleLabel: 'System' },
-      payload: { type: 'completed', orderId: order.id },
-    });
-    await deps.notificationService.enqueue({
-      quoteRequestId: rfq.id,
-      sourceEventId: evt.id,
-      recipients: [{ customerAccountId: rfq.customerAccountId }],
-      channels: ['email', 'in_app'],
+    const sourceQuoteRequestId = order.sourceQuoteRequestId;
+    // The status and its `completed` history entry commit together
+    // (`specs/179-rfq-and-customer-notifications/` research R-6): a completion
+    // whose entry failed is not left `Completed` without one.
+    //
+    // `specs/213-quote-base-document/` (research R-06) — under the row lock, as every other write
+    // of the status: the row is read, locked and compared (`lockUnchangedRow`), so the status judged
+    // below is the one stored when the lock was taken. A row that changed between the read and the
+    // lock is read again, a bounded number of times.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await completeOnce(order, sourceQuoteRequestId);
+        return;
+      } catch (error) {
+        const conflict = (error as { code?: string }).code === ERROR_CODES.VERSION_CONFLICT;
+        if (!conflict || attempt >= 3) throw error;
+      }
+    }
+  };
+
+  const completeOnce = async (order: OrderRecord, sourceQuoteRequestId: string): Promise<void> => {
+    await deps.emFactory().transactional(async (em) => {
+      const rfq = await em.findOne(QuoteRequest, { id: sourceQuoteRequestId });
+      if (!rfq || rfq.status === 'Completed') return;
+      // Constitution XI. `orders` vouches for the source before it stamps it, and
+      // this is the same question asked by the module that owns the answer: an
+      // order of one Organization never completes a request of another, whoever
+      // wrote the column.
+      if (rfq.organizationId !== order.organizationId) return;
+      await lockUnchangedRow(em, rfq);
+      // `specs/213-quote-base-document/` (FR-056, FR-057) — a *Superseded* quote is final. The
+      // share that closes a quote takes the order's lock first and leaves a quote an order names
+      // open, so this is unreachable while those locks hold; if it is ever reached, the quote stays
+      // as it is and both records are named for an operator.
+      if (rfq.status === 'Superseded') {
+        (deps.log ?? consoleWarn).warn(
+          { quoteRequestId: rfq.id, orderId: order.id, organizationId: order.organizationId, status: rfq.status },
+          'quote_requests: an order names a superseded quote; the quote was left superseded',
+        );
+        return;
+      }
+      rfq.status = 'Completed';
+      rfq.completedAt = new Date();
+      rfq.convertedOrderId = order.id;
+      rfq.version += 1;
+      await em.flush();
+      await deps.eventService.append(
+        {
+          quoteRequestId: rfq.id,
+          eventType: 'completed',
+          actor: { roleLabel: 'System' },
+          payload: { type: 'completed', orderId: order.id },
+        },
+        em,
+      );
     });
   };
 

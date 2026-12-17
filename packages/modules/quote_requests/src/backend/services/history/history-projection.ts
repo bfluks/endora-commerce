@@ -14,19 +14,27 @@
  * not reach the response.
  */
 import {
+  customFieldCarrySkipRecord,
+  customFieldCarrySkipSchema,
   quoteRequestHistoryChangeSchema,
+  uuidSchema,
   type AdminUserRecord,
   type CatalogProductVariantRecord,
   type CustomerAccountRecord,
   type QuoteRequestHistoryActor,
+  type QuoteRequestDelivery,
   type QuoteRequestHistoryChange,
   type QuoteRequestHistoryEntry,
   type QuoteRequestHistoryEntryKind,
+  type QuoteRequestHistoryPartyChange,
+  type RelatedQuote,
+  isUuidShape,
 } from '@endora-commerce/contracts';
 import type { QuoteRequestEventType } from '../../entities/quote-request-event.entity.js';
-import type { QuoteRequestRevisionLine } from '../../entities/quote-request-revision.entity.js';
+import type { QuoteRequestRevisionLine, QuoteRequestRevisionSeparator } from '../../entities/quote-request-revision.entity.js';
 import { AUTOMATIC_ADMIN_CREATION_NOTE } from './constants.js';
 import { historyDiff } from './history-diff.js';
+import { compareDeliveries } from './history-deliveries.js';
 
 /** The part of a stored event the projection reads. */
 export interface HistoryEventInput {
@@ -47,6 +55,8 @@ export interface HistoryRevisionInput {
   previousRevisionId: string | null;
   headerNoteSnapshot: string | null;
   itemsSnapshot: QuoteRequestRevisionLine[];
+  /** Spec 208 — `null` or absent = recorded before separators existed. */
+  separatorsSnapshot?: QuoteRequestRevisionSeparator[] | null;
 }
 
 export interface AdminActorName {
@@ -63,7 +73,45 @@ export interface HistoryDirectory {
   customers: ReadonlyMap<string, CustomerActorName>;
   /** Variant id → label; a variant missing here is labelled `null`. */
   variantLabels: ReadonlyMap<string, string>;
+  /**
+   * `specs/199-quote-request-parties/` T036 — id → name of the Organizations and contacts the
+   * party entries name; one missing here is named `null`.
+   */
+  parties?: ReadonlyMap<string, string>;
 }
+
+/**
+ * `specs/213-quote-base-document/` (FR-013, FR-014, research R-04) — the chain as the reader may
+ * see it, from `base-quote-chain.ts`. Nothing here decides visibility: a quote the reader may not
+ * open is simply not handed in.
+ */
+export interface HistoryChainInput {
+  /** The quote this one is based on, when the reader may open it. */
+  readonly base: RelatedQuote | null;
+  /**
+   * Whether this quote has a base at all, readable or not. Without one its creation entries carry no
+   * `relatedQuote` key; with one the reader may not open, they carry `null`. Defaults to `base !== null`.
+   */
+  readonly hasBase?: boolean;
+  /** The readable quotes based on this one: each becomes a projected `derived_quote_created` entry. */
+  readonly derived: ReadonlyArray<{
+    readonly quote: RelatedQuote;
+    readonly createdAt: Date;
+    readonly actorAdminUserId: string | null;
+    readonly actorCustomerAccountId: string | null;
+    /** The role the creator acted under, from the derived quote's creation event, as every admin entry shows. */
+    readonly actorRoleLabel?: string | null;
+  }>;
+  /** Every related quote the reader may open, by id. */
+  readonly readable: ReadonlyMap<string, RelatedQuote>;
+  /** The oldest moment of a truncated window; a projected entry before it is left out. `null` = all. */
+  readonly windowStart: Date | null;
+}
+
+const NO_CHAIN: HistoryChainInput = { base: null, derived: [], readable: new Map(), windowStart: null };
+
+/** The entries whose `relatedQuote` is the base: the creation of this quote, in its every form. */
+const CREATION_KINDS: ReadonlySet<QuoteRequestHistoryEntryKind> = new Set(['created', 'created_by_admin', 'submitted', 'resubmitted']);
 
 // ---------------------------------------------------------------------------
 // Directories — the explicit mappers (T9)
@@ -153,10 +201,18 @@ const WRITE_ORDER: Partial<Record<QuoteRequestEventType, number>> = {
   'note-added': 1,
 };
 
+/**
+ * `deliveries` — `specs/179-rfq-and-customer-notifications/` FR-070: event id →
+ * the delivery records announcing it (`deliveriesByEvent`). An entry lists the
+ * records of every event it merged; an entry with none carries no
+ * `deliveries` key.
+ */
 export function projectHistory(
   events: readonly HistoryEventInput[],
   revisions: readonly HistoryRevisionInput[],
   directory: HistoryDirectory,
+  deliveries: ReadonlyMap<string, readonly QuoteRequestDelivery[]> = new Map(),
+  chain: HistoryChainInput = NO_CHAIN,
 ): QuoteRequestHistoryEntry[] {
   const ordered = events
     .map((event, index) => ({ event, index }))
@@ -179,16 +235,63 @@ export function projectHistory(
     const group = pairKind !== null ? [first, next!] : [first];
     if (pairKind !== null) index += 1;
     entries.push(
-      toEntry(group, pairKind ?? singleKind(first), { revisionById, revisionByNumber, directory }),
+      toEntry(group, pairKind ?? singleKind(first), { revisionById, revisionByNumber, directory, deliveries, chain }),
     );
   }
-  return entries;
+  return mergeProjected(entries, chain, directory);
+}
+
+/**
+ * `specs/213-quote-base-document/` (FR-013, research R-04) — "quote B created based on this quote",
+ * one per readable derived quote, computed from B's row (its creator and creation moment) and
+ * merged in time order; an entry before a truncated window's start stays out with the events it
+ * would sit among. The entry's ids are B's own: there is no stored event behind it.
+ */
+function mergeProjected(
+  entries: QuoteRequestHistoryEntry[],
+  chain: HistoryChainInput,
+  directory: HistoryDirectory,
+): QuoteRequestHistoryEntry[] {
+  const projected = chain.derived
+    .filter((derived) => chain.windowStart === null || derived.createdAt.getTime() >= chain.windowStart.getTime())
+    .map(
+      (derived): QuoteRequestHistoryEntry => ({
+        id: derived.quote.id,
+        eventIds: [derived.quote.id],
+        kind: 'derived_quote_created',
+        occurredAt: derived.createdAt.toISOString(),
+        actor: actorOf(
+          {
+            actorAdminUserId: derived.actorAdminUserId,
+            actorCustomerAccountId: derived.actorAdminUserId ? null : derived.actorCustomerAccountId,
+            actorRoleLabel: derived.actorRoleLabel ?? null,
+          },
+          directory,
+        ),
+        revisionNumber: null,
+        note: null,
+        reason: null,
+        changes: null,
+        relatedQuoteRequestId: null,
+        orderId: null,
+        delivery: null,
+        customFieldCarry: null,
+        relatedQuote: derived.quote,
+      }),
+    );
+  if (projected.length === 0) return entries;
+  // Stable: an event entry stays before a projected one of the same moment.
+  return [...entries.map((entry, index) => ({ entry, index })), ...projected.map((entry, index) => ({ entry, index: entries.length + index }))]
+    .sort((a, b) => Date.parse(a.entry.occurredAt) - Date.parse(b.entry.occurredAt) || a.index - b.index)
+    .map(({ entry }) => entry);
 }
 
 interface ProjectionContext {
   revisionById: ReadonlyMap<string, HistoryRevisionInput>;
   revisionByNumber: ReadonlyMap<number, HistoryRevisionInput>;
   directory: HistoryDirectory;
+  deliveries: ReadonlyMap<string, readonly QuoteRequestDelivery[]>;
+  chain: HistoryChainInput;
 }
 
 /** Research R8's pairing table; `null` = the two do not merge. */
@@ -237,6 +340,19 @@ function singleKind(event: HistoryEventInput): QuoteRequestHistoryEntryKind {
       return 'note_added';
     case 'pdf-sent':
       return 'pdf_sent';
+    case 'custom-field-carry-skipped':
+      return 'custom_field_carry_skipped';
+    case 'shared':
+      return 'shared';
+    // `specs/199-quote-request-parties/` — the admin history's entries; what
+    // they show is T036's.
+    case 'parties-changed':
+      return 'parties_changed';
+    case 'parties-filled':
+      return 'parties_filled';
+    // `specs/213-quote-base-document/` (FR-058) — closed by the share of a derived quote.
+    case 'superseded':
+      return 'superseded';
   }
 }
 
@@ -246,6 +362,7 @@ function toEntry(
   ctx: ProjectionContext,
 ): QuoteRequestHistoryEntry {
   const first = group[0]!;
+  const deliveries = group.flatMap((event) => ctx.deliveries.get(event.id) ?? []).sort(compareDeliveries);
   return {
     id: first.id,
     eventIds: group.map((event) => event.id),
@@ -257,13 +374,103 @@ function toEntry(
     reason:
       kind === 'canceled' || kind === 'rejected_by_customer' ? firstString(group, 'reason') : null,
     changes: kind === 'modified' ? changesOf(first, ctx) : null,
+    // `specs/213-quote-base-document/` (admin-api.md §6) — the source's id only when readable.
     relatedQuoteRequestId:
       kind === 'resubmitted' || kind === 'created' || kind === 'submitted'
-        ? firstUuid(group, 'sourceRfqId')
+        ? readableId(firstUuid(group, 'sourceRfqId'), ctx.chain)
         : null,
     orderId: kind === 'completed' ? firstUuid(group, 'orderId') : null,
     delivery: kind === 'pdf_sent' ? deliveryOf(first) : null,
+    customFieldCarry: kind === 'custom_field_carry_skipped' ? customFieldCarryOf(first) : null,
+    ...(kind === 'parties_changed' || kind === 'parties_filled' ? { parties: partyChangesOf(first, ctx.directory) } : {}),
+    ...(deliveries.length > 0 ? { deliveries } : {}),
+    ...(CREATION_KINDS.has(kind) && (ctx.chain.hasBase ?? ctx.chain.base !== null) ? { relatedQuote: ctx.chain.base } : {}),
+    ...(kind === 'superseded' ? { relatedQuote: readableQuote(firstUuid(group, 'supersededByRfqId'), ctx.chain) } : {}),
   };
+}
+
+/** `id` when the reader may open that quote, else `null`. */
+function readableId(id: string | null, chain: HistoryChainInput): string | null {
+  return readableQuote(id, chain)?.id === undefined ? null : id;
+}
+
+function readableQuote(id: string | null, chain: HistoryChainInput): RelatedQuote | null {
+  return id === null ? null : (chain.readable.get(id.toLowerCase()) ?? null);
+}
+
+const PARTIES = ['contact', 'branch', 'payer'] as const;
+
+/**
+ * `specs/199-quote-request-parties/` T036 — what a party write changed, from its payload
+ * (`{ contact|branch|payer: { before, after } }`, written by `change_parties`). Read field by
+ * field: a party that is not well formed is left out.
+ */
+function partyChangesOf(event: HistoryEventInput, directory: HistoryDirectory): QuoteRequestHistoryPartyChange[] {
+  const payload = event.payload as Record<string, unknown>;
+  const ref = (value: unknown): { id: string; name: string | null } | null | undefined => {
+    if (value === null) return null;
+    if (typeof value !== 'string' || !isUuidShape(value)) return undefined;
+    return { id: value, name: directory.parties?.get(value) ?? null };
+  };
+  const out: QuoteRequestHistoryPartyChange[] = [];
+  for (const party of PARTIES) {
+    const change = payload[party];
+    if (change === null || typeof change !== 'object') continue;
+    const before = ref((change as Record<string, unknown>)['before']);
+    const after = ref((change as Record<string, unknown>)['after']);
+    if (before === undefined || after === undefined) continue;
+    out.push({ party, before, after });
+  }
+  return out;
+}
+
+/**
+ * The ids the party entries of `events` name (T036), for the caller to read names of — split by
+ * party, because a payer is named under the system scope (PQ-3 = A) while a branch is named only
+ * to an operator who reaches it (checkpoint A, security warn 1).
+ */
+export function partyIdsOf(events: readonly HistoryEventInput[]): { payers: string[]; branches: string[]; contacts: string[] } {
+  const ids = { payer: new Set<string>(), branch: new Set<string>(), contact: new Set<string>() };
+  for (const event of events) {
+    if (event.eventType !== 'parties-changed' && event.eventType !== 'parties-filled') continue;
+    const payload = event.payload as Record<string, unknown>;
+    for (const party of PARTIES) {
+      const change = payload[party];
+      if (change === null || typeof change !== 'object') continue;
+      for (const side of ['before', 'after'] as const) {
+        const id = (change as Record<string, unknown>)[side];
+        if (typeof id !== 'string' || !isUuidShape(id)) continue;
+        ids[party].add(id);
+      }
+    }
+  }
+  return { payers: [...ids.payer], branches: [...ids.branch], contacts: [...ids.contact] };
+}
+
+/**
+ * Feature 162 — the Sales Opportunity a value came from and every key not
+ * carried, with its reason. Read field by field, as `deliveryOf` reads its
+ * payload: a skip that is not well formed is left out, and a source that is
+ * not one — or nothing left to name — reads as none.
+ */
+function customFieldCarryOf(event: HistoryEventInput): QuoteRequestHistoryEntry['customFieldCarry'] {
+  const source = event.payload['source'];
+  if (typeof source !== 'object' || source === null) return null;
+  const { entityType, recordId, reference } = source as Record<string, unknown>;
+  if (
+    entityType !== 'opportunity' ||
+    !uuidSchema.safeParse(recordId).success ||
+    typeof reference !== 'string'
+  ) {
+    return null;
+  }
+  const raw = Array.isArray(event.payload['skipped']) ? (event.payload['skipped'] as unknown[]) : [];
+  const skipped = raw.flatMap((item) => {
+    const parsed = customFieldCarrySkipSchema.safeParse(item);
+    return parsed.success ? [customFieldCarrySkipRecord(parsed.data)] : [];
+  });
+  if (skipped.length === 0) return null;
+  return { source: { entityType, recordId: recordId as string, reference }, skipped };
 }
 
 /**
@@ -286,7 +493,10 @@ function deliveryOf(event: HistoryEventInput): NonNullable<QuoteRequestHistoryEn
 }
 
 /** H2 — the acting party, never the requester. */
-function actorOf(event: HistoryEventInput, directory: HistoryDirectory): QuoteRequestHistoryActor {
+function actorOf(
+  event: Pick<HistoryEventInput, 'actorAdminUserId' | 'actorCustomerAccountId' | 'actorRoleLabel'>,
+  directory: HistoryDirectory,
+): QuoteRequestHistoryActor {
   const recordedRole = event.actorRoleLabel ?? null;
   if (event.actorAdminUserId) {
     return {
@@ -328,7 +538,7 @@ function noteOf(group: HistoryEventInput[]): string | null {
   return note === AUTOMATIC_ADMIN_CREATION_NOTE ? null : note;
 }
 
-/** H3 — the diff against the previous revision, plus the validity change of the payload. */
+/** H3 — the diff against the previous revision, plus the validity (and validity-days) change of the payload. */
 function changesOf(event: HistoryEventInput, ctx: ProjectionContext): QuoteRequestHistoryChange[] {
   const changes: QuoteRequestHistoryChange[] = [];
   const revision = event.revisionId ? ctx.revisionById.get(event.revisionId) : undefined;
@@ -339,8 +549,16 @@ function changesOf(event: HistoryEventInput, ctx: ProjectionContext): QuoteReque
     if (previous) {
       changes.push(
         ...historyDiff(
-          { headerNote: previous.headerNoteSnapshot ?? null, items: previous.itemsSnapshot ?? [] },
-          { headerNote: revision.headerNoteSnapshot ?? null, items: revision.itemsSnapshot ?? [] },
+          {
+            headerNote: previous.headerNoteSnapshot ?? null,
+            items: previous.itemsSnapshot ?? [],
+            separators: previous.separatorsSnapshot ?? null,
+          },
+          {
+            headerNote: revision.headerNoteSnapshot ?? null,
+            items: revision.itemsSnapshot ?? [],
+            separators: revision.separatorsSnapshot ?? null,
+          },
           ctx.directory.variantLabels,
         ),
       );
@@ -350,6 +568,14 @@ function changesOf(event: HistoryEventInput, ctx: ProjectionContext): QuoteReque
   if (validity !== null && typeof validity === 'object') {
     const { before, after } = validity as Record<string, unknown>;
     const parsed = quoteRequestHistoryChangeSchema.safeParse({ kind: 'validity', before, after });
+    if (parsed.success) changes.push(parsed.data);
+  }
+  // `specs/192-quote-request-draft-share/` (R-10) — the days an unshared quote
+  // will carry once shared; read field by field, as the validity above.
+  const validityDays = event.payload['validityDays'];
+  if (validityDays !== null && typeof validityDays === 'object') {
+    const { before, after } = validityDays as Record<string, unknown>;
+    const parsed = quoteRequestHistoryChangeSchema.safeParse({ kind: 'validity_days', before, after });
     if (parsed.success) changes.push(parsed.data);
   }
   return changes;
@@ -374,11 +600,9 @@ function firstString(group: HistoryEventInput[], key: string): string | null {
   return null;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 function firstUuid(group: HistoryEventInput[], key: string): string | null {
   const value = firstString(group, key);
-  return value !== null && UUID.test(value) ? value : null;
+  return value !== null && isUuidShape(value) ? value : null;
 }
 
 function fullName(firstName: string | null | undefined, lastName: string | null | undefined): string | null {

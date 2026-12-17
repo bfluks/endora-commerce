@@ -1,44 +1,36 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import { ERROR_CODES, type PromotionRule } from '@endora-commerce/contracts';
+import { ERROR_CODES, type PromotionRule, isUuidShape } from '@endora-commerce/contracts';
+import type { CommandBus } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
 import { PromotionRuleEntity } from '../entities/promotion-rule.entity.js';
-import { Promotion } from '../entities/promotion.entity.js';
-import { recordAuditFromContext } from '@endora-commerce/platform/commands';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import {
+  makeCreatePromotionRuleCommand,
+  makeDeletePromotionRuleCommand,
+  makeUpdatePromotionRuleCommand,
+  promotionsUsingRule,
+} from '../commands/promotion-rule.commands.js';
 
 /**
  * Feature 045 (US6) — CRUD for standalone, named promotion rules and the
  * dependency lookup used to surface / block deletion of in-use rules.
+ *
+ * The create, edit and removal are the `promotion_rule.create`, `.update` and
+ * `.delete` Commands (issue #2474), so the bus records each write's one audit
+ * entry on its transaction.
  */
 export class PromotionRuleStore {
   constructor(
     private readonly emFactory: () => EntityManager,
-    private readonly auditLog?: AuditPort,
+    /** Issue #2474 — the Command Bus the three writes run through (Principle XIII). Only `run` is asked of it. */
+    private readonly commandBus: Pick<CommandBus, 'run'>,
   ) {}
-
-  #audit(
-    em: EntityManager,
-    action: string,
-    objectId: string,
-    stateBefore: Record<string, unknown> | null,
-    stateAfter: Record<string, unknown> | null,
-  ): void {
-    if (this.auditLog) {
-      recordAuditFromContext(this.auditLog, em, {
-        action,
-        objectType: 'promotion_rule',
-        objectId,
-        stateBefore,
-        stateAfter,
-      });
-    }
-  }
 
   async list(): Promise<PromotionRuleEntity[]> {
     return this.emFactory().find(PromotionRuleEntity, {}, { orderBy: { name: 'asc' } });
   }
 
   async getById(id: string): Promise<PromotionRuleEntity> {
+    if (!isUuidShape(id)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, `Rule ${id} not found.`);
     const row = await this.emFactory().findOne(PromotionRuleEntity, { id });
     if (!row) throw new HttpError(404, ERROR_CODES.NOT_FOUND, `Rule ${id} not found.`);
     return row;
@@ -46,59 +38,25 @@ export class PromotionRuleStore {
 
   /** Promotions referencing a named rule, for dependency surfacing (FR-019). */
   async usedBy(id: string): Promise<Array<{ id: string; name: string }>> {
-    const rows = await this.emFactory().find(Promotion, { ruleId: id }, { fields: ['id', 'name'] });
-    return rows.map((p) => ({ id: p.id, name: p.name }));
+    return promotionsUsingRule(this.emFactory(), id);
   }
 
+  /** The `promotion_rule.create` Command. */
   async create(input: { name: string; description?: string | null; definition: PromotionRule }): Promise<PromotionRuleEntity> {
-    const em = this.emFactory();
-    const existing = await em.findOne(PromotionRuleEntity, { name: input.name });
-    if (existing) {
-      throw new HttpError(409, ERROR_CODES.VALIDATION_FAILED, `rule_name_taken: ${input.name}`);
-    }
-    const row = em.create(PromotionRuleEntity, {
-      name: input.name,
-      description: input.description ?? null,
-      definition: input.definition,
-    });
-    em.persist(row);
-    this.#audit(em, 'promotion_rule.create', row.id, null, { name: row.name });
-    await em.flush();
-    return row;
+    return this.commandBus.run(makeCreatePromotionRuleCommand(input));
   }
 
+  /** The `promotion_rule.update` Command. */
   async update(
     id: string,
     input: { name: string; description?: string | null; definition: PromotionRule },
   ): Promise<PromotionRuleEntity> {
-    const em = this.emFactory();
-    const row = await em.findOne(PromotionRuleEntity, { id });
-    if (!row) throw new HttpError(404, ERROR_CODES.NOT_FOUND, `Rule ${id} not found.`);
-    if (input.name !== row.name) {
-      const clash = await em.findOne(PromotionRuleEntity, { name: input.name });
-      if (clash) throw new HttpError(409, ERROR_CODES.VALIDATION_FAILED, `rule_name_taken: ${input.name}`);
-    }
-    row.name = input.name;
-    row.description = input.description ?? null;
-    row.definition = input.definition;
-    this.#audit(em, 'promotion_rule.update', row.id, null, { name: row.name });
-    await em.flush();
-    return row;
+    return this.commandBus.run(makeUpdatePromotionRuleCommand(id, input));
   }
 
+  /** The `promotion_rule.delete` Command; an id that is not a uuid is a quiet no-op, as an unknown one is. */
   async remove(id: string): Promise<void> {
-    const em = this.emFactory();
-    const row = await em.findOne(PromotionRuleEntity, { id });
-    if (!row) return;
-    const inUse = await this.usedBy(id);
-    if (inUse.length > 0) {
-      throw new HttpError(
-        409,
-        ERROR_CODES.VALIDATION_FAILED,
-        `rule_in_use: referenced by ${inUse.length} promotion(s)`,
-      );
-    }
-    this.#audit(em, 'promotion_rule.delete', row.id, { name: row.name }, null);
-    await em.removeAndFlush(row);
+    if (!isUuidShape(id)) return;
+    await this.commandBus.run(makeDeletePromotionRuleCommand(id));
   }
 }

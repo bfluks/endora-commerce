@@ -1,4 +1,5 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property } from '@mikro-orm/decorators/legacy';
 import { randomUUID } from 'node:crypto';
 import type { FeedFieldSourceKind, FeedFieldTransform } from '@endora-commerce/contracts';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
@@ -35,6 +36,7 @@ export class FeedTemplateField {
   @Property({ type: 'varchar', length: 128, fieldName: 'output_name' })
   outputName!: string;
 
+  // merge-participation: no-host-reference — names a product data source (`FeedFieldSourceKind`), never a record
   @Property({ type: 'varchar', length: 32, fieldName: 'source_kind' })
   sourceKind!: FeedFieldSourceKind;
 
