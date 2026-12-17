@@ -1490,6 +1490,7 @@ export function RfqCreatePage(): ReactNode {
                         ) : null}
                       </TableCell>
                       <TableCell className="align-top">
+                        <SeparatorSpacer count={headings.length} />
                         <Input
                           id={`${rowId}-qty`}
                           // A refused create focuses this field: it clears the sticky bar (WCAG 2.4.11).
@@ -1509,6 +1510,7 @@ export function RfqCreatePage(): ReactNode {
                         ) : null}
                       </TableCell>
                       <TableCell className="align-top">
+                        <SeparatorSpacer count={headings.length} />
                         <Input
                           id={`${rowId}-price`}
                           type="number"
@@ -1534,6 +1536,7 @@ export function RfqCreatePage(): ReactNode {
                         ) : null}
                       </TableCell>
                       <TableCell className="align-top">
+                        <SeparatorSpacer count={headings.length} />
                         <div className="flex items-center gap-1">
                         {slots.handle}
                         {slots.moveMenu}
@@ -1787,12 +1790,29 @@ function CarriedLineFacts(props: { carried: CarriedLine }): ReactNode {
   );
 }
 
+/**
+ * The height of one carried heading inside a line's first cell; the line's other cells start that much
+ * lower, so the quantity and the price sit beside the product, not beside its heading.
+ */
+const SEPARATOR_BLOCK = 'mb-2 h-14 sm:h-11';
+
+/** Pushes a line's other cells down past the headings drawn above its product. */
+function SeparatorSpacer(props: { count: number }): ReactNode {
+  return (
+    <>
+      {Array.from({ length: props.count }, (_, index) => (
+        <div key={index} aria-hidden="true" className={SEPARATOR_BLOCK} />
+      ))}
+    </>
+  );
+}
+
 /** A separator carried from the base quote: its title as a heading row, and a way to remove it. */
 function SeparatorHeading(props: { separator: CarriedSeparator; onRemove: (key: string) => void; disabled: boolean }): ReactNode {
   const t = useTranslation('quote_requests');
   const { separator } = props;
   return (
-    <div data-separator="" className="mb-2 flex items-center justify-between gap-2 border-b border-border pb-1">
+    <div data-separator="" className={`${SEPARATOR_BLOCK} flex items-center justify-between gap-2 border-b border-border`}>
       <p className="text-sm font-semibold">
         <span className="sr-only">{t('base.create.separator')}: </span>
         {separator.title}
