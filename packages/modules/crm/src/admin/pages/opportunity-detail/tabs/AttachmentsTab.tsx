@@ -18,10 +18,8 @@ import {
 } from '@endora-commerce/admin-kit/ui';
 import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { crmApi } from '../../../api.js';
-import { AttachmentUploader } from '../../../components/AttachmentUploader.js';
-import { ModalDialog } from '@endora-commerce/admin-kit/components';
+import { AttachmentUploader, ModalDialog, uploadAttachment } from '@endora-commerce/admin-kit/components';
 import { errorMessage, fileSizeLabel } from '../../../lib/labels.js';
-import { uploadOpportunityAttachment } from '../../../lib/upload-attachment.js';
 import type { OpportunityTabProps } from '../tabs.js';
 
 /**
@@ -72,7 +70,7 @@ export function AttachmentsTab(props: OpportunityTabProps): ReactNode {
       const found = await crmApi.listAttachments(opportunityId);
       if (current === sequence.current) setAttachments(found);
     } catch (failure) {
-      if (current === sequence.current) setError(errorMessage(failure, t('attachments.error.load')));
+      if (current === sequence.current) setError(errorMessage(failure, t('attachments.error.load'), t));
     } finally {
       if (current === sequence.current) setLoading(false);
     }
@@ -91,7 +89,11 @@ export function AttachmentsTab(props: OpportunityTabProps): ReactNode {
     }
     setUploading(file.name);
     try {
-      const added = await uploadOpportunityAttachment(opportunityId, file);
+      // CRM's own upload, gated by `crm:write` alone (`contracts/admin-api.md` §7a).
+      const added = await uploadAttachment<OpportunityAttachment>(
+        `/api/v1/admin/crm/opportunities/${opportunityId}/attachments/upload`,
+        file,
+      );
       setAttachments((previous) =>
         (previous ?? []).some((item) => item.id === added.id)
           ? (previous ?? [])
@@ -101,7 +103,7 @@ export function AttachmentsTab(props: OpportunityTabProps): ReactNode {
       // The tab's label counts the files; the page reads that count again.
       void reloadOpportunity();
     } catch (failure) {
-      setActionError(errorMessage(failure, t('attachments.error.attach')));
+      setActionError(errorMessage(failure, t('attachments.error.attach'), t));
     } finally {
       setUploading(null);
     }
@@ -123,7 +125,7 @@ export function AttachmentsTab(props: OpportunityTabProps): ReactNode {
       }
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (failure) {
-      setActionError(errorMessage(failure, t('attachments.error.download')));
+      setActionError(errorMessage(failure, t('attachments.error.download'), t));
     } finally {
       setDownloadingId(null);
     }
@@ -140,7 +142,7 @@ export function AttachmentsTab(props: OpportunityTabProps): ReactNode {
       setPendingRemove(null);
       void reloadOpportunity();
     } catch (failure) {
-      setRemoveError(errorMessage(failure, t('attachments.error.remove')));
+      setRemoveError(errorMessage(failure, t('attachments.error.remove'), t));
     } finally {
       setRemoving(false);
     }
@@ -148,8 +150,6 @@ export function AttachmentsTab(props: OpportunityTabProps): ReactNode {
 
   return (
     <div className="space-y-5">
-      <p className="text-sm text-muted-foreground">{t('attachments.hint')}</p>
-
       {error ? (
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
@@ -196,7 +196,7 @@ export function AttachmentsTab(props: OpportunityTabProps): ReactNode {
                 </TableCell>
                 <TableCell>{attachment.uploadedBy.name}</TableCell>
                 <TableCell className="whitespace-nowrap">
-                  {formatDateTime(attachment.createdAt)}
+                  {formatDateTime(attachment.createdAt, language)}
                 </TableCell>
                 <TableCell className="text-right">
                   <div className="flex justify-end gap-1">

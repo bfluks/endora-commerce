@@ -209,7 +209,7 @@ const SUBJECTS: readonly Subject[] = [
     nearMiss: 'catalog:write',
     labelKey: 'nav.products.label',
     specifier: '@endora-commerce/mod-catalog/admin',
-    sections: ['catalog', 'system'],
+    sections: ['catalog', 'platform'],
     routes: [
       ['/catalog/products', 'catalog:read'],
       // The create form, opened by the code the create demands (D-221). Its
@@ -217,7 +217,14 @@ const SUBJECTS: readonly Subject[] = [
       // the static declaration is written before the parametric one it used to
       // hide behind.
       ['/catalog/products/new', 'catalog:write'],
+      // The roster on its Archived tab (feature 163, owner PAL-1 → B), the palette's
+      // "Archived products" target; the same screen and code as the index.
+      ['/catalog/products/archived', 'catalog:read'],
       ['/catalog/products/:id', 'catalog:read'],
+      // Feature 172 — one content attribute of one product, added after this
+      // batch: a detail route reached from the content card on the product's
+      // Attributes tab, so it has no sidebar row and no palette action.
+      ['/catalog/products/:id/content/:attributeKey', 'catalog:read'],
       ['/catalog/categories', 'catalog:read'],
       // The category page content screen, added after this batch: a detail
       // route reached from the tree's **Content** row action, so it has no
@@ -248,14 +255,18 @@ const SUBJECTS: readonly Subject[] = [
       'appShell.palette.sub.categoryTree',
       'appShell.palette.sub.attributeDefinitions',
     ],
-    // A host and nothing else: this module contributes to no zone.
-    zones: [],
+    // A host, and since `specs/208-quote-line-editing/` the contributor of one
+    // zone: the attribute picker of a reference setting on the Settings screen.
+    zones: ['settings.setting.input'],
     mounts: [
-      ['catalog/src/admin/pages/ProductEditor.tsx', 'product.editor.details.before', 1],
-      ['catalog/src/admin/pages/ProductEditor.tsx', 'product.editor.field.after', 5],
+      // Feature 174 moved the Details tab into its own component.
+      ['catalog/src/admin/components/editor/DetailsTab.tsx', 'product.editor.details.before', 1],
+      ['catalog/src/admin/components/editor/DetailsTab.tsx', 'product.editor.field.after', 3],
+      ['catalog/src/admin/pages/ProductEditor.tsx', 'product.editor.field.after', 2],
       ['catalog/src/admin/pages/ProductEditor.tsx', 'product.editor.pricing.before', 1],
       ['catalog/src/admin/pages/ProductEditor.tsx', 'product.editor.pricing.after', 1],
       ['catalog/src/admin/pages/ProductEditor.tsx', 'product.editor.channels', 1],
+      ['catalog/src/admin/pages/ProductEditor.tsx', 'product.editor.seo', 1],
       ['catalog/src/admin/components/ProductAttributesTab.tsx', 'product.editor.field.after', 1],
       ['catalog/src/admin/pages/CategoriesTree.tsx', 'category.editor.after', 1],
     ],
@@ -297,6 +308,8 @@ const SUBJECTS: readonly Subject[] = [
     zones: ['order.entry.tabs'],
     mounts: [
       ['orders/src/admin/pages/OrderDetail.tsx', 'order.detail.payment', 1],
+      // Issue #1452 (UX audit DS-20) — the sidebar card beside the tabs.
+      ['orders/src/admin/pages/OrderDetail.tsx', 'order.detail.sidebar', 1],
       ['orders/src/admin/components/OrderShipmentsTab.tsx', 'order.shipment.row.actions', 1],
       ['orders/src/admin/components/OrderShipmentsTab.tsx', 'order.shipments.tab.actions', 1],
       ['orders/src/admin/pages/OrderCreatePage.tsx', 'order.entry.tabs', 1],
@@ -402,7 +415,8 @@ const bundle = {
     'appShell.brand.text',
     'appShell.section.catalog',
     'appShell.section.sales',
-    'appShell.section.system',
+    'appShell.section.access',
+    'appShell.section.platform',
     'app.moduleScreenLoading',
     'app.notFound',
   ]),
@@ -418,7 +432,7 @@ function renderAt(path: string): RenderResult {
   return renderWithI18n(
     withSession(
       <MemoryRouter initialEntries={[path]}>
-        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} />
+        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} translations={{}} />
       </MemoryRouter>,
       { session: adminSession({ permissions: [...permissions] }) },
     ),
@@ -774,8 +788,8 @@ describe('the surfaces each module does not contribute, derived from the contrib
   it.each(SUBJECTS)('$module contributes exactly the zones its declaration names', (subject) => {
     // Ruling 1: the off-state test asserts every surface the module
     // contributes, and names the ones it does not **derived from the
-    // contribution set** rather than asserted. `catalog` contributes to no zone
-    // at all — it is a host and nothing else — and `orders` contributes the one
+    // contribution set** rather than asserted. `catalog` contributes the
+    // Settings attribute picker (spec 208) and is otherwise a host, and `orders` contributes the one
     // P4d declared while its screens were still `App.tsx`'s. Asserted as an
     // equality, so a zone silently dropped in the move fails here;
     // `order-entry-tabs-zone.test.tsx` drives that one over the real provider.
@@ -900,14 +914,13 @@ describe('the routes that tighten say so in their own declarations', () => {
     // declared as `requires` (D-175), which the role editor renders as a
     // one-click shortfall. Asserted here, beside the route it belongs to,
     // because the two are one decision.
-    const loader = sourceOf('../packages/modules/catalog/src/admin/pages/ProductEditor.tsx');
-    const unconditional = loader.slice(
-      loader.indexOf('const refresh'),
-      loader.indexOf('const defaultSet'),
-    );
+    //
+    // Feature 174 split the create form out of the editor (`ProductCreateForm.tsx`); its mount
+    // effect is the loader now, and it reads both lists on every mount.
+    const loader = sourceOf('../packages/modules/catalog/src/admin/pages/ProductCreateForm.tsx');
+    const unconditional = loader.slice(loader.indexOf('useEffect(() => {'), loader.indexOf('const submit'));
     expect(unconditional).toContain('/api/v1/admin/catalog/categories');
     expect(unconditional).toContain('/api/v1/admin/catalog/attribute-sets');
-    expect(unconditional).not.toContain('isNew');
 
     const manifest = sourceOf('../packages/modules/catalog/src/manifest.ts');
     expect(manifest).toMatch(
@@ -929,7 +942,8 @@ describe('the moved screens take no reach the package cannot resolve', () => {
     'catalog/src/admin/components/PackagingUnitsEditor.tsx',
     'catalog/src/admin/components/ProductAttributesTab.tsx',
     'catalog/src/admin/components/ProductInventoryTab.tsx',
-    'catalog/src/admin/components/ProductScopeEditor.tsx',
+    'catalog/src/admin/components/ProductScopeBar.tsx',
+    'catalog/src/admin/pages/ProductCreateForm.tsx',
     'catalog/src/admin/components/ProductsBulkEditDialog.tsx',
     'catalog/src/admin/lib/resolve-product-selection.ts',
     'orders/src/admin/pages/OrderCreatePage.tsx',

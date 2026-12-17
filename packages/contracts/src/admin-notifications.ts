@@ -55,6 +55,14 @@ export interface RecordAdminNotificationInput {
   titleMessage?: AdminNotificationMessage | null;
   /** `body`, translatable. Rejected without a `body` to fall back to. */
   bodyMessage?: AdminNotificationMessage | null;
+  /**
+   * The writing module's id (`specs/212-staff-announcements/` R-7). When set, the
+   * entry is shown, counted and bulk-marked only while that module is
+   * effectively present (Principle XVII); `null`/absent keeps today's behaviour.
+   * A module id: `^[a-z_][a-z0-9_]*$`, at most 64 characters — anything else is
+   * refused like a bad message scope.
+   */
+  sourceModuleId?: string | null;
 }
 
 /** What was recorded, for a caller that wants to correlate its own log. */
@@ -77,6 +85,31 @@ export interface AdminNotificationRecord {
    */
   titleMessage?: AdminNotificationMessage | null;
   bodyMessage?: AdminNotificationMessage | null;
+  /**
+   * The writing module's id, `null` when the entry names none. Optional in the
+   * type for the reason `titleMessage` is; `admin_notifications` always answers it.
+   */
+  sourceModuleId?: string | null;
+}
+
+/** The input of {@link AdminNotificationRecordPort.removeBySubjectWithin}. */
+export interface RemoveAdminNotificationsBySubjectInput {
+  subjectType: string;
+  subjectId?: string;
+  targetAdminUserId?: string;
+  /** The calling module's id: only the entries it wrote (`sourceModuleId`) are removed. */
+  sourceModuleId: string;
+  /** Remove the `all_admins` entries about the subject too. Default: personal entries only. */
+  includeBroadcasts?: boolean;
+}
+
+/** The input of {@link AdminNotificationRecordPort.markReadBySubjectWithin}. */
+export interface MarkAdminNotificationsReadBySubjectInput {
+  subjectType: string;
+  subjectId: string;
+  targetAdminUserId: string;
+  /** The calling module's id: only the entries it wrote (`sourceModuleId`) are marked. */
+  sourceModuleId: string;
 }
 
 /**
@@ -90,7 +123,47 @@ export interface AdminNotificationRecord {
  * presence question into their own return type — `'recorded' | 'not-present'`
  * — so an operator reading "not notified" can tell their own choice from a
  * defect.
+ *
+ * **Two ways to write.** `record` writes on an EntityManager of its own and
+ * commits on its own, whatever the caller's transaction does. `recordWithin`
+ * writes on the **caller's** EntityManager, with no fork and no flush (the
+ * kernel's `AuditPort.recordWithin` shape): the entry commits or rolls back
+ * with the caller's transaction, so a caller whose own row is the claim — a
+ * reminder's delivery row under a unique key — tells the bell exactly once
+ * (`specs/165-task-management/` SC-004). It refuses what `record` refuses,
+ * before anything is persisted. The older entries of the recipient are pruned
+ * by the next `record` for them, not here: pruning is a statement of its own.
+ *
+ * `EM` is the caller's MikroORM `EntityManager`; it is a type parameter
+ * because this package holds no `@mikro-orm` import (the lifecycle events'
+ * `EM` in `modules.ts` is the precedent). A consumer writes
+ * `AdminNotificationRecordPort<EntityManager>`.
  */
-export interface AdminNotificationRecordPort {
+export interface AdminNotificationRecordPort<EM = unknown> {
   record(input: RecordAdminNotificationInput): Promise<AdminNotificationRecord>;
+  recordWithin(em: EM, input: RecordAdminNotificationInput): AdminNotificationRecord;
+
+  /**
+   * Delete the entries about a subject — every recipient's (`subjectId`), one
+   * person's (`targetAdminUserId`), or one person's entry about one subject
+   * (both) — with their per-admin read cursors, on the caller's `em` and
+   * transaction. Refuses an input naming neither `subjectId` nor
+   * `targetAdminUserId`. Answers how many entries went.
+   *
+   * Scoped to the caller's own entries: only rows whose `sourceModuleId` is
+   * the one named (required — a subject type is not a namespace another
+   * module cannot write into, 212 review F2), and only personal
+   * (`admin_user`) entries unless `includeBroadcasts` is `true`.
+   *
+   * Bookkeeping of the bell, not an audited Command of its own: the caller's
+   * Command is the write (`specs/212-staff-announcements/` R-6).
+   */
+  removeBySubjectWithin(em: EM, input: RemoveAdminNotificationsBySubjectInput): Promise<number>;
+
+  /**
+   * Mark one person's entries about one subject read (`read_at = now()` where
+   * null), on the caller's `em` and transaction — only the entries written by
+   * `sourceModuleId` (required). Answers how many changed.
+   */
+  markReadBySubjectWithin(em: EM, input: MarkAdminNotificationsReadBySubjectInput): Promise<number>;
 }
