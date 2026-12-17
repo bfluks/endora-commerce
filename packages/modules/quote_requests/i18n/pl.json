@@ -460,5 +460,6 @@
   "base.panel.title": "Powiązane oferty",
   "base.create.onShare.close": "Po udostępnieniu tej oferty oferta {id} otrzyma status Zastąpione.",
   "base.create.onShare.keep": "Po udostępnieniu tej oferty oferta {id} pozostanie otwarta.",
-  "base.create.onShare.closed": "Oferta {id} jest już zamknięta; udostępnienie tej oferty jej nie zmieni."
+  "base.create.onShare.closed": "Oferta {id} jest już zamknięta; udostępnienie tej oferty jej nie zmieni.",
+  "base.panel.supersededBy": "Zastąpiona przez"
 }
