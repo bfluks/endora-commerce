@@ -101,10 +101,19 @@ async function openModify(payload = groupedPayload()): Promise<void> {
   await screen.findByRole('button', { name: 'Add group' });
 }
 
-const region = (name: string): HTMLElement => screen.getByRole('region', { name });
-/** The line groups — the regions inside Modify's *Lines* section (issue #1542). */
+/**
+ * A section of Modify's line table (spec 208, contracts/admin-ui.md §2a): a row group named by
+ * its group, its lines rows named by their product.
+ */
+const region = (name: string): HTMLElement => screen.getByRole('rowgroup', { name });
+/** The line groups — the named row groups inside Modify's *Lines* section (issue #1542). */
 const groupRegions = (): HTMLElement[] =>
-  within(screen.getByRole('region', { name: /rfq\.detail\.modify\.section\.lines/ })).getAllByRole('region');
+  within(screen.getByRole('region', { name: /rfq\.detail\.modify\.section\.lines/ }))
+    .getAllByRole('rowgroup')
+    .filter((section) => section.hasAttribute('aria-label'));
+/** The line rows of a section: named rows (headings, summaries and footers are not). */
+const lineRows = (section: HTMLElement): HTMLElement[] =>
+  within(section).getAllByRole('row').filter((row) => row.hasAttribute('aria-label'));
 const saveBody = async (): Promise<{ groups?: unknown; items: Array<Record<string, unknown>> }> => {
   await userEvent.click(screen.getByRole('button', { name: 'rfq.detail.modify.saveRevision' }));
   await waitFor(() => expect(patchSpy).toHaveBeenCalled());
@@ -125,9 +134,9 @@ describe('RfqDetail — Modify with groups (T030)', () => {
       'Spare',
       'Ungrouped',
     ]);
-    expect(within(region('Hall')).getByRole('group', { name: 'Bolt' })).toBeInTheDocument();
-    expect(within(region('Hall')).getByRole('group', { name: 'Nut' })).toBeInTheDocument();
-    expect(within(region('Ungrouped')).getByRole('group', { name: 'Washer' })).toBeInTheDocument();
+    expect(within(region('Hall')).getByRole('row', { name: 'Bolt' })).toBeInTheDocument();
+    expect(within(region('Hall')).getByRole('row', { name: 'Nut' })).toBeInTheDocument();
+    expect(within(region('Ungrouped')).getByRole('row', { name: 'Washer' })).toBeInTheDocument();
     expect(within(region('Spare')).getByText(QR_EN['lineGroups.emptyGroup']!)).toBeInTheDocument();
   });
 
@@ -144,7 +153,7 @@ describe('RfqDetail — Modify with groups (T030)', () => {
     expect(region('Ungrouped')).toHaveTextContent('1 item');
     expect(region('Ungrouped')).not.toHaveTextContent('Discount');
 
-    const bolt = within(hall).getByRole('group', { name: 'Bolt' });
+    const bolt = within(hall).getByRole('row', { name: 'Bolt' });
     const agreed = within(bolt).getByRole('spinbutton', { name: 'rfq.detail.modify.agreedUnitPrice' });
     await userEvent.clear(agreed);
     await userEvent.type(agreed, '11');
@@ -176,7 +185,7 @@ describe('RfqDetail — Modify with groups (T030)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Move Bolt to group' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Options' }));
     await userEvent.click(within(region('Hall')).getByRole('button', { name: 'Add product' }));
-    expect(within(region('Hall')).getAllByRole('group')).toHaveLength(2);
+    expect(lineRows(region('Hall'))).toHaveLength(2);
     const body = await saveBody();
     const groups = body.groups as Array<{ key: string; id?: string; name: string }>;
     expect(groups.map((group) => group.name)).toEqual(['Hall', 'Spare', 'Options']);
@@ -205,7 +214,7 @@ describe('RfqDetail — Modify with groups (T030)', () => {
       'Hall',
       'Ungrouped',
     ]);
-    const editor = screen.getByRole('region', { name: 'Hall' }).parentElement!;
+    const editor = region('Hall').parentElement!;
     await expectNoAxeViolations(editor);
   });
 });
@@ -225,7 +234,7 @@ describe('RfqDetail — Split line (research N-33)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
 
     // The new line is a Nut line in Spare, named like the line it came from.
-    expect(within(region('Spare')).getByRole('group', { name: 'Nut' })).toBeInTheDocument();
+    expect(within(region('Spare')).getByRole('row', { name: 'Nut' })).toBeInTheDocument();
     expect(region('Hall')).toHaveTextContent('2 items');
     expect(region('Spare')).toHaveTextContent('1 item');
 
@@ -251,7 +260,7 @@ describe('RfqDetail — Split line (research N-33)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Split line: Washer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Split line: Washer' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Split line' }));
-    const ungrouped = within(region('Ungrouped')).getAllByRole('group', { name: 'Washer' });
+    const ungrouped = within(region('Ungrouped')).getAllByRole('row', { name: 'Washer' });
     expect(ungrouped).toHaveLength(2);
     const body = await saveBody();
     expect(body.items.slice(2).map((item) => [item['quantity'], item['groupKey']])).toEqual([
@@ -262,7 +271,7 @@ describe('RfqDetail — Split line (research N-33)', () => {
 
   it('offers no split for a line of quantity 1', async () => {
     await openModify();
-    const bolt = within(region('Hall')).getByRole('group', { name: 'Bolt' });
+    const bolt = within(region('Hall')).getByRole('row', { name: 'Bolt' });
     // The line's first number field is its quantity.
     const qty = within(bolt).getAllByRole('spinbutton')[0]!;
     await userEvent.clear(qty);

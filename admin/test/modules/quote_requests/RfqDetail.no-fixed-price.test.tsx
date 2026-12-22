@@ -200,7 +200,7 @@ async function openModify(language: Language = 'en'): Promise<void> {
   await screen.findAllByRole('spinbutton', { name: core('rfq.detail.modify.agreedUnitPrice', language) });
 }
 
-const modifyLine = (name: string): HTMLElement => screen.getByRole('group', { name });
+const modifyLine = (name: string): HTMLElement => screen.getByRole('row', { name });
 const agreedInput = (line: HTMLElement): HTMLInputElement =>
   within(line).getByRole('spinbutton', { name: core('rfq.detail.modify.agreedUnitPrice') }) as HTMLInputElement;
 
@@ -286,13 +286,13 @@ describe('RfqDetail — the "no fixed price" marker under Modify (FR-043, Q3)', 
     picker.next = { id: 'p-new-marked', sku: 'NEW-1', slug: 'new', name: 'New zero widget', status: 'active', type: 'simple', noFixedPrice: true };
     await userEvent.click(within(modifyLine('Plain widget')).getByRole('button', { name: /^pick / }));
     // A switched line is named by its position; it carries the picked product's marker.
-    const switched = screen.getAllByRole('group').find((group) => within(group).queryByRole('button', { name: 'pick p-new-marked' }));
+    const switched = screen.getAllByRole('row').find((group) => within(group).queryByRole('button', { name: 'pick p-new-marked' }));
     expect(switched).toBeDefined();
     expect(within(switched!).getByText(MARKER.en)).toBeInTheDocument();
 
     picker.next = { id: 'p-new-plain', sku: 'NEW-2', slug: 'new-2', name: 'New plain widget', status: 'active', type: 'simple' };
     await userEvent.click(within(modifyLine('Unpriced zero widget')).getByRole('button', { name: /^pick / }));
-    const replaced = screen.getAllByRole('group').find((group) => within(group).queryByRole('button', { name: 'pick p-new-plain' }));
+    const replaced = screen.getAllByRole('row').find((group) => within(group).queryByRole('button', { name: 'pick p-new-plain' }));
     expect(replaced).toBeDefined();
     await waitFor(() => expect(within(replaced!).queryByText(MARKER.en)).toBeNull());
   });
@@ -352,7 +352,7 @@ describe('RfqDetail — the "no fixed price" marker under Modify (FR-043, Q3)', 
     await userEvent.click(screen.getByRole('button', { name: 'Split line: Unpriced zero widget' }));
     const dialog = await screen.findByRole('dialog', { name: 'Split line: Unpriced zero widget' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Split line' }));
-    const halves = await screen.findAllByRole('group', { name: 'Unpriced zero widget' });
+    const halves = await screen.findAllByRole('row', { name: 'Unpriced zero widget' });
     expect(halves).toHaveLength(2);
     for (const half of halves) {
       expect(agreedInput(half).value).toBe('9.99');

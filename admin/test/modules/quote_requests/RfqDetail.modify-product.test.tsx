@@ -60,7 +60,7 @@ describe('RfqDetail Modify — a kept line shows its product', () => {
   it('fills the product field of a kept line without any interaction', async () => {
     renderRfqDetail(RfqDetail);
     await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
-    const line = await screen.findByRole('group', { name: 'Widget' });
+    const line = await screen.findByRole('row', { name: 'Widget' });
     const field = line.querySelector<HTMLInputElement>('input[role="combobox"]');
     expect(field).not.toBeNull();
     await waitFor(() => expect(field!.value).toBe('Widget'));

@@ -112,7 +112,7 @@ async function overviewRow(): Promise<HTMLElement> {
 async function modifyLine(language: Language): Promise<HTMLElement> {
   await screen.findByText('Widget');
   fireEvent.click(screen.getByRole('tab', { name: tr(language, 'rfq.detail.tabs.modify') }));
-  return screen.findByRole('group', { name: 'Widget' });
+  return screen.findByRole('row', { name: 'Widget' });
 }
 
 beforeEach(() => {
@@ -184,10 +184,11 @@ describe('RfqDetail — the Modify row stays aligned under a minimum warning', (
     installDetail(payloadWith({ kind: 'pieces', minimum: 10 }));
     renderDetail('en');
     const line = await modifyLine('en');
-    expect(line.className).toMatch(/(^|\s)items-start(\s|$)/);
-    expect(line.className).not.toMatch(/(^|\s)items-center(\s|$)/);
+    // Spec 208 — the line is a table row (contracts/admin-ui.md §2a): every cell is top-aligned,
+    // none centred, so the badge under the quantity lifts no other cell.
     for (const cell of Array.from(line.children) as HTMLElement[]) {
-      expect(cell.className, cell.outerHTML.slice(0, 120)).not.toContain('self-center');
+      expect(cell.className, cell.outerHTML.slice(0, 120)).toMatch(/(^|\s)align-top(\s|$)/);
+      expect(cell.className, cell.outerHTML.slice(0, 120)).not.toMatch(/(^|\s)(align-middle|self-center)(\s|$)/);
     }
     const quantity = within(line).getByRole('spinbutton', { name: tr('en', 'rfq.detail.modify.quantity') });
     expect(quantity.getAttribute('aria-describedby')).toBe('rfq-line-0-minimum');

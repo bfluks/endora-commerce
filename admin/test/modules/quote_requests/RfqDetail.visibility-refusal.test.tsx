@@ -191,10 +191,10 @@ async function openModify(): Promise<void> {
     { core: CORE_EN, quote_requests: QUOTE_EN },
   );
   await userEvent.click(await screen.findByRole('tab', { name: new RegExp(core('rfq.detail.tabs.modify')) }));
-  await screen.findByRole('group', { name: 'Bolt' });
+  await screen.findByRole('row', { name: 'Bolt' });
 }
 
-const line = (name: string): HTMLElement => screen.getByRole('group', { name });
+const line = (name: string): HTMLElement => screen.getByRole('row', { name });
 const productField = (name: string): HTMLElement => within(line(name)).getByRole('combobox');
 const saveButton = (): HTMLButtonElement =>
   screen.getByRole('button', { name: core('rfq.detail.modify.saveRevision') }) as HTMLButtonElement;

@@ -65,27 +65,26 @@ describe('RfqDetail Modify — a scannable editor (SALES-16)', () => {
     expect(within(panel).queryByText('rfq.detail.modify.title')).toBeNull();
     expect(within(panel).getByRole('region', { name: 'rfq.detail.modify.section.terms' })).toBeInTheDocument();
     const lines = within(panel).getByRole('region', { name: 'rfq.detail.modify.section.lines' });
-    expect(within(lines).getByRole('group', { name: 'Widget' })).toBeInTheDocument();
+    expect(within(lines).getByRole('row', { name: 'Widget' })).toBeInTheDocument();
   });
 
-  it('heads the line grid with seven columns: Product, …, reference and difference in one', async () => {
+  it('heads the line table: Product, quantity, agreed price, reference and difference in one, proposed, total', async () => {
     const panel = await openModify();
-    const header = within(panel).getByTestId('rfq-modify-columns');
-    const labels = Array.from(header.children).map((cell) => cell.textContent);
-    expect(labels).toEqual([
+    const head = within(panel).getByRole('row', { name: 'Widget' }).closest('table')!.querySelector('thead')!;
+    // No attribute column is configured here (the line catalogue answers nothing).
+    expect(within(head).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
       'rfq.detail.modify.product',
       'rfq.detail.modify.quantity',
       'rfq.detail.modify.agreedUnitPrice',
       'rfq.detail.modify.referenceDifference',
       'rfq.detail.reference.column.proposed',
       'rfq.detail.modify.lineTotal',
-      '',
     ]);
   });
 
   it('names the product picker of a line "Product", visible header or not', async () => {
     const panel = await openModify();
-    const line = within(panel).getByRole('group', { name: 'Widget' });
+    const line = within(panel).getByRole('row', { name: 'Widget' });
     expect(within(line).getByRole('button', { name: 'rfq.detail.modify.product' })).toBeInTheDocument();
   });
 

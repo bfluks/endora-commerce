@@ -56,7 +56,7 @@ async function openModify(item: ItemOverrides, probe: ProbeAnswer | (() => unkno
 
 /** The Modify line: the closest ancestor of the agreed input that holds a whole line. */
 function modifyLine(input: HTMLElement): HTMLElement {
-  const line = input.closest('[role="group"]');
+  const line = input.closest('tr');
   if (!line) throw new Error('modify line not found');
   return line as HTMLElement;
 }
@@ -126,9 +126,9 @@ describe('RfqDetail Modify — reference, proposal, live difference, payload', (
 
   it('names every line group — a stored line by its product, a new one generically (review fix N7)', async () => {
     await openModify({}, 'reject');
-    expect(screen.getByRole('group', { name: 'Widget' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'Widget' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'rfq.detail.modify.addLine' }));
-    expect(screen.getByRole('group', { name: 'rfq.detail.modify.lineGroup' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'rfq.detail.modify.lineGroup' })).toBeInTheDocument();
   });
 
   it('prefills an empty agreed price from the admin probe for the request’s customer and channel, never the storefront probe (FR-007)', async () => {
@@ -187,6 +187,8 @@ describe('RfqDetail Modify — reference, proposal, live difference, payload', (
         lineNote: 'Deliver in May',
         quantity: 2,
         agreedUnitPrice: 110,
+        // Spec 208 (FR-001) — always stated: an absent key would keep the stored text.
+        lineDescription: null,
       },
     ]);
   });
@@ -204,6 +206,7 @@ describe('RfqDetail Modify — reference, proposal, live difference, payload', (
       lineNote: null,
       quantity: 2,
       agreedUnitPrice: 110,
+      lineDescription: null,
     });
   });
 

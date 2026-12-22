@@ -31,13 +31,15 @@ import {
   useDetailResource,
   useModulePresence,
 } from '@endora-commerce/admin-kit/lib';
-import { Alert, AlertDescription, Badge, Button, Card, CardContent, DetailSkeleton, EditorSection, Input, Label, PageHeader, RecordTabs, Section, Textarea, useInlineStatus } from '@endora-commerce/admin-kit/ui';
+import { Alert, AlertDescription, Badge, Button, Card, CardContent, DetailSkeleton, EditorSection, Input, Label, PageHeader, RecordTabs, Section, TableCell, TableHead, TableRow, Textarea, useInlineStatus } from '@endora-commerce/admin-kit/ui';
+import type { ProductBrowserPick, ProductBrowserRules } from '@endora-commerce/admin-kit/components';
 import {
   CustomFieldValuesPanel,
   DetailHeaderActions,
   LineGroupsEditor,
   ModalDialog,
   NoFixedPriceMarker,
+  ProductBrowserDialog,
   ProductPicker,
   RowActionMenuItem,
   RowActionMenuSeparator,
@@ -51,7 +53,9 @@ import {
 } from '@endora-commerce/admin-kit/components';
 import {
   LINE_QUANTITY_MAX,
+  QUOTE_LINE_DESCRIPTION_MAX,
   QUOTE_VALIDITY_DAYS_MAX,
+  SEPARATOR_TITLE_MAX,
   lineAmountHalfUp,
   unitPriceDisplayText,
   type LineGroup,
@@ -98,7 +102,27 @@ import { rfqStatusLabels } from '../lib/labels.js';
 import { activeRfqTab } from '../lib/rfq-detail-tabs.js';
 import { QuoteRequestPdfDialog, type QuoteRequestPdfMode } from '../components/QuoteRequestPdfDialog.js';
 import { shareConfirmMessage, shareCustomerName } from '../share-confirm.js';
-import { QuoteLinesReadTable } from '../lines/QuoteLinesReadTable.js';
+import { LineTableScroll, QuoteLinesReadTable } from '../lines/QuoteLinesReadTable.js';
+import { LineIdentityCell } from '../lines/LineIdentityCell.js';
+import { LineAttributeCells, LineAttributeHeads } from '../lines/LineAttributeCells.js';
+import { LineDescriptionField } from '../lines/LineDescriptionField.js';
+import { LineTexts } from '../lines/LineTexts.js';
+import { SeparatorRow } from '../lines/SeparatorRow.js';
+import { KindSummary } from '../lines/KindSummary.js';
+import { AccessorySuggestions, type AccessoryAddition } from '../lines/AccessorySuggestions.js';
+import { useAccessorySuggestions, type AccessorySource } from '../lines/useAccessorySuggestions.js';
+import { useLineCatalog } from '../lines/useLineCatalog.js';
+import {
+  draftToBody,
+  insertSeparator,
+  isSeparatorDraft,
+  placeSeparators,
+  renameSeparator,
+  removeSeparator,
+  separatorTitleError,
+  type EditorRow,
+} from '../lines/separators.js';
+import { STICKY_END_CELL, STICKY_START_CELL } from '../lines/sticky-columns.js';
 import { MinimumWarningBadge, referenceTotalOf, showsNoFixedPrice, type MinimumWarning } from '../lines/line-markers.js';
 
 /**
@@ -1335,6 +1359,18 @@ interface ModifyLineDraft {
   productId: string;
   variantId: string | null;
   lineNote: string | null;
+  /**
+   * `specs/208-quote-line-editing/` (FR-001) — the representative's description as typed; sent
+   * trimmed, `null` once cleared (an absent key would keep the stored text).
+   */
+  lineDescription: string;
+  /** The name of a product picked or suggested on this line, for a line with no stored name. */
+  productName?: string | undefined;
+  /**
+   * How a line not stored yet came in: a blank *Add line* (a product chosen on it asks for its
+   * accessories), the product browser, or the accessory panel (which never asks again: one level).
+   */
+  source?: 'addLine' | 'browser' | 'accessory' | undefined;
   quantity: string;
   agreedUnitPrice: string;
   /**
@@ -1349,6 +1385,37 @@ interface ModifyLineDraft {
    * the stored line's instead.
    */
   noFixedPrice?: boolean | undefined;
+}
+
+/** A row of the *Modify* editor: a product line, or a separator (`specs/208-quote-line-editing/`). */
+type ModifyRow = EditorRow<ModifyLineDraft>;
+
+const isModifyLine = (row: ModifyRow): row is ModifyLineDraft => !isSeparatorDraft(row);
+
+/** The product browser's rules on a quote: as the create screen's (no grouped or bundle product). */
+const MODIFY_PRODUCT_RULES: ProductBrowserRules = {
+  initialStatus: 'active',
+  blockedTypes: ['grouped', 'bundle'],
+  blockArchived: true,
+};
+
+/** Identity, quantity, agreed price, reference and difference, proposed, line total. */
+const MODIFY_BASE_COLUMNS = 6;
+
+/**
+ * The content of a spanning editor row (group heading, separator, summary, adds): kept at the left
+ * edge while the table scrolls sideways, as wide as the visible part allows (contracts/admin-ui.md
+ * §2a). Wider than `STICKY_SPAN_CONTENT`'s `w-fit`, so a title or a group name field has room.
+ */
+const SPAN_EDIT_CONTENT = 'sticky left-2 w-[min(40rem,calc(var(--lines-viewport,100%)-1rem))]';
+
+/** The index a `details[].path` such as `items.2.lineDescription` names under `prefix`, or `null`. */
+function detailIndex(path: string, prefix: 'items' | 'separators', field?: string): number | null {
+  const parts = path.split('.');
+  if (parts[0] !== prefix || parts.length < 2) return null;
+  if (field !== undefined && parts[2] !== field) return null;
+  const index = Number(parts[1]);
+  return Number.isInteger(index) && index >= 0 ? index : null;
 }
 
 function ModifyCard({
@@ -1407,6 +1474,13 @@ function ModifyCard({
    * marked line would still be sent, while any other refusal stays where it is.
    */
   const [refusalMessage, setRefusalMessage] = useState<string | null>(null);
+  /**
+   * Spec 208 — a refusal said on its row, by row key: a line's description (`items[i].lineDescription`)
+   * or a separator (`separators[i]`), `i` counting what the body sent.
+   */
+  const [fieldErrors, setFieldErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+  /** Spec 208 — a save was attempted: every separator says what is wrong with its title. */
+  const [showSeparatorErrors, setShowSeparatorErrors] = useState(false);
   /** The line whose product field takes the focus once the refused save has settled. */
   const [focusLineKey, setFocusLineKey] = useState<string | null>(null);
   // Feature 159 (research N-33) — the line whose *Split line* dialog is open.
@@ -1431,8 +1505,8 @@ function ModifyCard({
   const initialDays = unshared && rfq.shareValidityDays != null ? String(rfq.shareValidityDays) : '';
   const [expiresInDays, setExpiresInDays] = useState(initialDays);
   const validityInputRef = useRef<HTMLInputElement>(null);
-  const [lines, setLines] = useState<ModifyLineDraft[]>(
-    rfq.items.map((it) => {
+  const [rows, setRows] = useState<ModifyRow[]>(() => {
+    const opened = rfq.items.map((it): ModifyLineDraft => {
       // Open on the request's current state: start the agreed price from the
       // price already defined in the quote request — the agreed price if the
       // operator set one, otherwise the customer's desired price — so the
@@ -1445,19 +1519,23 @@ function ModifyCard({
         productId: it.productId,
         variantId: it.variantId ?? null,
         lineNote: it.lineNote,
+        lineDescription: it.lineDescription ?? '',
         quantity: String(it.quantity),
         // A unit price keeps its four places (owner ruling of 2026-10-25).
         agreedUnitPrice: definedPrice !== null ? unitPriceDisplayText(definedPrice) : '',
       };
-    }),
-  );
+    });
+    // Spec 208 — the stored separators among the lines; a stored group's key is its id.
+    return placeSeparators(opened, rfq.separators ?? [], (groupId) => groupId);
+  });
+  const lines = useMemo(() => rows.filter(isModifyLine), [rows]);
   const [busy, setBusy] = useState(false);
   /**
    * Issue #1469 — the lines as the card opened, with the customer prices the
    * card fills in by itself on open applied to them too: a price the operator
    * did not type is not an unsaved change.
    */
-  const [baselineLines, setBaselineLines] = useState<ModifyLineDraft[]>(lines);
+  const [baselineRows, setBaselineRows] = useState<ModifyRow[]>(rows);
 
   // Prefill an empty agreed unit price with the price the request's customer
   // would pay on the request's channel (FR-007) — never the operator's own
@@ -1472,9 +1550,9 @@ function ModifyCard({
       options: { onOpen?: boolean } = {},
     ): void => {
       void probeCustomerPrice(rfq, line).then((price) => {
-        const fill = (prev: ModifyLineDraft[]): ModifyLineDraft[] =>
+        const fill = (prev: ModifyRow[]): ModifyRow[] =>
           prev.map((l) =>
-            l.key === key && l.productId === line.productId
+            isModifyLine(l) && l.key === key && l.productId === line.productId
               ? {
                   ...l,
                   currentPrice: price,
@@ -1484,8 +1562,8 @@ function ModifyCard({
                 }
               : l,
           );
-        setLines(fill);
-        if (options.onOpen) setBaselineLines(fill);
+        setRows(fill);
+        if (options.onOpen) setBaselineRows(fill);
       });
     },
     [rfq],
@@ -1516,13 +1594,13 @@ function ModifyCard({
   // Issue #1469 — the draft against the stored request. `currentPrice` is what
   // the screen read, not what the operator wrote, so it is not compared.
   const initialGroups = useRef(groups);
-  const comparableLines = (list: ModifyLineDraft[]): unknown =>
-    list.map((line) => ({ ...line, currentPrice: undefined }));
+  const comparableRows = (list: ModifyRow[]): unknown =>
+    list.map((row) => (isModifyLine(row) ? { ...row, currentPrice: undefined } : row));
   const dirty =
     headerNote !== (rfq.headerNote ?? '') ||
     expiresInDays.trim() !== initialDays ||
     !isDraftEqual(groups, initialGroups.current) ||
-    !isDraftEqual(comparableLines(lines), comparableLines(baselineLines));
+    !isDraftEqual(comparableRows(rows), comparableRows(baselineRows));
   useEffect(() => {
     onDirtyChange?.(dirty);
     if (dirty) onEdited?.();
@@ -1549,8 +1627,11 @@ function ModifyCard({
     setSaveError(null);
     setRefusedKeys(new Set());
     setRefusalMessage(null);
+    setFieldErrors(new Map());
     // The lines in the order `items` sends them: a refusal names them by that index.
     let sentKeys: string[] = [];
+    // Spec 208 — the separators in the order `separators` sends them, likewise.
+    let sentSeparatorKeys: string[] = [];
     try {
       // Feature 159 — a group needs a name; the field says so too.
       if (groups.some((group) => group.name.trim() === '')) {
@@ -1558,17 +1639,36 @@ function ModifyCard({
         setBusy(false);
         return false;
       }
+      // Spec 208 — a separator needs a title of 1–120 characters; its row says so.
+      const badSeparator = rows.find((row) => isSeparatorDraft(row) && separatorTitleError(row.title) !== null);
+      if (badSeparator && isSeparatorDraft(badSeparator)) {
+        setShowSeparatorErrors(true);
+        setSaveError(
+          separatorTitleError(badSeparator.title) === 'required'
+            ? tGroups('quoteLines.separator.titleRequired')
+            : tGroups('quoteLines.separator.titleTooLong', { max: SEPARATOR_TITLE_MAX }),
+        );
+        setBusy(false);
+        return false;
+      }
       // The grouping is sent whenever the quote has or had a group, so deleting
       // the last one is saved too; a quote never grouped sends none (FR-033).
       const sendGroups = groups.length > 0 || (rfq.itemGroups?.length ?? 0) > 0;
-      // In display order: each group's lines, then the ungrouped ones.
+      // In display order: each group's rows, then the ungrouped ones. `draftToBody` counts each
+      // separator's `lineIndex` over the lines it sends (`sendsLine`), so a blank line shown but
+      // not sent moves no separator.
       const known = new Set(groups.map((group) => group.key));
       const ordered = [
-        ...groups.flatMap((group) => lines.filter((l) => l.groupKey === group.key)),
-        ...lines.filter((l) => l.groupKey === null || !known.has(l.groupKey)),
+        ...groups.flatMap((group) => rows.filter((row) => row.groupKey === group.key)),
+        ...rows.filter((row) => row.groupKey === null || !known.has(row.groupKey)),
       ];
-      const sent = ordered.filter(sendsLine);
+      const body = draftToBody(ordered, { groupKeys: [...known], sends: sendsLine });
+      const sent = body.lines;
       sentKeys = sent.map((l) => l.key);
+      sentSeparatorKeys = ordered.filter(isSeparatorDraft).map((row) => row.key);
+      // Sent whenever the quote has or had one, so removing the last one is saved; absent keeps
+      // the stored ones (contracts/quote-line-api.md §1.2), which an older reply relies on.
+      const sendSeparators = body.separators.length > 0 || (rfq.separators?.length ?? 0) > 0;
       const items = sent.map((l) => ({
           // A kept line names its stored row and restates its variant and note,
           // so the revision keeps them (FR-034). `variantId` is not nullable in
@@ -1582,7 +1682,10 @@ function ModifyCard({
           ...(l.agreedUnitPrice.trim().length > 0
             ? { agreedUnitPrice: Number(l.agreedUnitPrice) }
             : {}),
-          ...(sendGroups ? { groupKey: l.groupKey !== null && known.has(l.groupKey) ? l.groupKey : null } : {}),
+          // Spec 208 (FR-001) — always stated: an absent key would keep the stored text, so a
+          // cleared description is sent as `null`.
+          lineDescription: l.lineDescription.trim().length > 0 ? l.lineDescription.trim() : null,
+          ...(sendGroups ? { groupKey: l.groupKey } : {}),
         }));
       if (items.length === 0) {
         setSaveError(t('rfq.detail.modify.error.atLeastOneLine'));
@@ -1618,6 +1721,14 @@ function ModifyCard({
               }
             : {}),
           items,
+          ...(sendSeparators
+            ? {
+                separators: body.separators.map((separator) => ({
+                  ...separator,
+                  groupKey: sendGroups ? separator.groupKey : null,
+                })),
+              }
+            : {}),
           // Absent means "leave the deadline as it is" — the same shape
           // `RfqCreatePage` sends, and what `adminPatchQuoteRequestSchema`
           // reads as untouched. On an unshared quote an emptied field sends
@@ -1638,6 +1749,23 @@ function ModifyCard({
       } else {
         // Any other refusal — or one naming no line this screen sent — is said as it is.
         setSaveError(err instanceof ApiError ? err.envelope.error.message : t('rfq.detail.modify.error.save'));
+        // Spec 208 — a refused description or separator is said on its row too. The index
+        // counts the lines (separators) the body sent, never the rows on screen.
+        if (err instanceof ApiError && Array.isArray(err.envelope.error.details)) {
+          const next = new Map<string, string>();
+          for (const detail of err.envelope.error.details) {
+            const line = detailIndex(detail.path, 'items', 'lineDescription');
+            const lineKey = line !== null ? sentKeys[line] : undefined;
+            if (lineKey !== undefined) {
+              next.set(lineKey, tGroups('quoteLines.description.tooLong', { max: QUOTE_LINE_DESCRIPTION_MAX }));
+              continue;
+            }
+            const separator = detailIndex(detail.path, 'separators');
+            const separatorKey = separator !== null ? sentSeparatorKeys[separator] : undefined;
+            if (separatorKey !== undefined) next.set(separatorKey, detail.issue ?? err.envelope.error.message);
+          }
+          setFieldErrors(next);
+        }
       }
       return false;
     } finally {
@@ -1662,24 +1790,94 @@ function ModifyCard({
     });
 
   const updateLine = (key: string, patch: Partial<ModifyLineDraft>): void => {
-    setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+    setRows((prev) => prev.map((l) => (isModifyLine(l) && l.key === key ? { ...l, ...patch } : l)));
   };
+  const removeRow = (key: string): void => setRows((prev) => prev.filter((other) => other.key !== key));
+  /** Forget a row's refusal once the operator changes that row. */
+  const clearFieldError = (key: string): void =>
+    setFieldErrors((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Map(prev);
+      next.delete(key);
+      return next;
+    });
 
   /** A blank line, at the end of the given section (`null` = ungrouped). */
   const addLine = (groupKey: string | null): void =>
-    setLines((prev) => {
+    setRows((prev) => {
       const line: ModifyLineDraft = {
         key: newKey('line-'),
         groupKey,
         productId: '',
         variantId: null,
         lineNote: null,
+        lineDescription: '',
+        source: 'addLine',
         quantity: '1',
         agreedUnitPrice: '',
       };
       // The editor shows each line in its section, last in it.
       return [...prev, line];
     });
+
+  /** Spec 208 (FR-020) — a new separator at the end of the section, its title to be typed. */
+  const addSeparator = (groupKey: string | null): void =>
+    setRows((prev) => insertSeparator(prev, { key: newKey('separator-'), groupKey }));
+
+  // Spec 208 (FR-011 – FR-016) — the product browser, opened for one section.
+  const [browserFor, setBrowserFor] = useState<{ groupKey: string | null } | null>(null);
+  const browserConfirmed = useRef(false);
+  const openBrowser = (groupKey: string | null): void => {
+    browserConfirmed.current = false;
+    setBrowserFor({ groupKey });
+  };
+  // Spec 208 (FR-017 – FR-019) — the accessories of the batch just added, shown below its section.
+  const accessories = useAccessorySuggestions();
+  /** A new line of a picked or suggested product, with its quantity; its price is asked for. */
+  const productLine = (
+    product: { id: string; name: string; noFixedPrice?: boolean | undefined },
+    quantity: number,
+    groupKey: string | null,
+    source: 'browser' | 'accessory',
+  ): ModifyLineDraft => ({
+    key: newKey('line-'),
+    groupKey,
+    productId: product.id,
+    productName: product.name,
+    variantId: null,
+    lineNote: null,
+    lineDescription: '',
+    source,
+    quantity: String(quantity),
+    agreedUnitPrice: '',
+    ...(product.noFixedPrice === true ? { noFixedPrice: true } : {}),
+  });
+  /** The picks, in pick order, at the end of the section the browser was opened for. */
+  const addPicks = (picks: readonly ProductBrowserPick[], groupKey: string | null): void => {
+    const added = picks.map((pick) => productLine(pick, pick.quantity, groupKey, 'browser'));
+    setRows((prev) => [...prev, ...added]);
+    for (const line of added) prefillAgreed(line.key, { productId: line.productId, variantId: null, quantity: Number(line.quantity) });
+    accessories.suggest(
+      added.map((line): AccessorySource => ({ productId: line.productId, name: line.productName ?? '', key: line.key })),
+      { scope: groupKey },
+    );
+  };
+  /**
+   * An accessory from the panel: right after the first suggester's line, in that line's group as it
+   * is now (it may have moved since); if that line is gone, at the end of the panel's section. It
+   * asks for no suggestion of its own: they go one level deep (FR-019).
+   */
+  const addAccessory = ({ accessory, quantity, firstSuggester }: AccessoryAddition): void => {
+    const anchor = lines.find((line) => line.key === firstSuggester.key);
+    const knownGroups = new Set(groups.map((group) => group.key));
+    const scope = accessories.scope !== null && knownGroups.has(accessories.scope) ? accessories.scope : null;
+    const line = productLine(accessory, quantity, anchor ? anchor.groupKey : scope, 'accessory');
+    setRows((prev) => {
+      const at = anchor ? prev.findIndex((row) => row.key === anchor.key) : -1;
+      return at >= 0 ? [...prev.slice(0, at + 1), line, ...prev.slice(at + 1)] : [...prev, line];
+    });
+    prefillAgreed(line.key, { productId: line.productId, variantId: null, quantity });
+  };
 
   // The stored lines by id: a kept draft line reads its reference and the
   // customer's proposal from the line it is, not from whichever line happens
@@ -1692,29 +1890,42 @@ function ModifyCard({
     const storedId = l.id ?? l.splitFromId;
     const stored = storedId ? originalById.get(storedId) : undefined;
     return (stored && stored.productId === l.productId ? stored.productName : undefined) ??
+      l.productName ??
       t('rfq.detail.modify.lineGroup', { number: lines.indexOf(l) + 1 });
   };
 
   // Feature 159 (research N-33) — the open split, and where its new line may go.
   const splitLine = splitting !== null ? lines.find((l) => l.key === splitting) : undefined;
+  /** The label of a row: a line by its name, a separator as "Separator: <title>". */
+  const rowLabel = (row: ModifyRow): string =>
+    isSeparatorDraft(row)
+      ? tGroups('quoteLines.separator.ariaRow', { title: row.title.trim() || tGroups('quoteLines.separator.titleLabel') })
+      : lineName(row);
   const knownGroupKeys = new Set(groups.map((group) => group.key));
   const confirmSplit = (split: { quantity: number; targetKey: string | null }): void => {
     if (!splitLine) return;
-    setLines((prev) => [
-      ...splitLineInto(prev, splitLine.key, split, {
-        quantityOf: (l) => Number(l.quantity),
-        setQuantity: (l, quantity) => ({ ...l, quantity: String(quantity) }),
-        make: (source, quantity, groupKey) => ({
-          key: newKey('line-'),
-          groupKey,
-          splitFromId: source.id ?? source.splitFromId,
-          productId: source.productId,
-          variantId: source.variantId,
-          lineNote: source.lineNote,
-          quantity: String(quantity),
-          agreedUnitPrice: source.agreedUnitPrice,
-          currentPrice: source.currentPrice,
-        }),
+    setRows((prev) => [
+      ...splitLineInto<ModifyRow>(prev, splitLine.key, split, {
+        quantityOf: (l) => Number((l as ModifyLineDraft).quantity),
+        setQuantity: (l, quantity) => ({ ...(l as ModifyLineDraft), quantity: String(quantity) }),
+        make: (row, quantity, groupKey) => {
+          const source = row as ModifyLineDraft;
+          return {
+            key: newKey('line-'),
+            groupKey,
+            splitFromId: source.id ?? source.splitFromId,
+            productId: source.productId,
+            productName: source.productName,
+            variantId: source.variantId,
+            lineNote: source.lineNote,
+            // FR-004 — the description goes with the split, as the note does.
+            lineDescription: source.lineDescription,
+            quantity: String(quantity),
+            agreedUnitPrice: source.agreedUnitPrice,
+            currentPrice: source.currentPrice,
+            noFixedPrice: source.noFixedPrice,
+          };
+        },
       }),
     ]);
     setSplitting(null);
@@ -1722,7 +1933,7 @@ function ModifyCard({
 
   // One line's derived figures, shared by its row and its section's summary.
   // Q3 — each stored line's agreed-price field as the card opened it (the on-open price fill included).
-  const baselineAgreedByKey = new Map(baselineLines.map((line) => [line.key, line.agreedUnitPrice]));
+  const baselineAgreedByKey = new Map(baselineRows.filter(isModifyLine).map((line) => [line.key, line.agreedUnitPrice]));
   const modifyLineView = (l: ModifyLineDraft) => {
     // A split-off line reads its proposal and reference from the line it came from.
     const storedId = l.id ?? l.splitFromId;
@@ -1748,19 +1959,61 @@ function ModifyCard({
     return { orig, desired, reference, qtyNum, typedAgreed, lineTotal };
   };
 
-  // A plain grid (not <Table>, which wraps in an overflow-auto container that
-  // would clip the product dropdown) so the picker's options overlay outside
-  // the row instead of being trapped inside it — which is also why nothing may
-  // scroll the row sideways: the grid has to fit.
-  // Issue #1542 (SALES-16) — seven columns: the reference and its difference share a cell.
-  // Issue #2002 — the tracks are keyed to the lines section's own width (the
-  // `@container` below), not to the viewport: the card is narrower than the
-  // viewport by the navigation and the sidebar zone, and the full row (~1 000 px
-  // with the gaps and a grouped line's handle and move menu) overflowed it at
-  // `md:`. Below the full row a line is two columns of labelled cells, then
-  // one; every narrow track may shrink below its content (`minmax(0,1fr)`).
-  const gridCols =
-    'grid-cols-[minmax(0,1fr)] @min-[30rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @min-[64rem]:grid-cols-[minmax(180px,1fr)_80px_120px_160px_100px_130px_auto]';
+  // Spec 208 (FR-005 – FR-010, FR-027) — the line catalogue: the stored lines through the quote,
+  // every other line (added, or switched to another product) through `POST` in the quote's channel.
+  const storedCatalogKeys = new Set(
+    rfq.items.map((it) => `${it.productId.toLowerCase()}:${(it.variantId ?? '-').toLowerCase()}`),
+  );
+  const catalog = useLineCatalog({
+    quoteRequestId: rfq.id,
+    savedLines: rfq.items,
+    unsavedLines: lines
+      .filter((l) => l.productId.trim() !== '' && !storedCatalogKeys.has(`${l.productId.toLowerCase()}:${(l.variantId ?? '-').toLowerCase()}`))
+      .map((l) => ({ productId: l.productId.trim(), variantId: l.variantId })),
+    salesChannelId: rfq.salesChannelId ?? null,
+  });
+  const columnCount = MODIFY_BASE_COLUMNS + catalog.columns.length;
+  // FR-027, FR-028 — the summary follows the draft: what the save would send, as typed. A line
+  // whose entry has not answered is "not classified yet" (`kindValue` undefined), not Unclassified.
+  const kindLines = lines.filter(sendsLine).map((l) => {
+    const { qtyNum, typedAgreed } = modifyLineView(l);
+    return {
+      quantity: Number.isInteger(qtyNum) ? qtyNum : 0,
+      unitPrice: typedAgreed,
+      kindValue: catalog.entryOf(l.productId, l.variantId)?.kindValue,
+    };
+  });
+  /** The groups holding a product line: a separator elsewhere is hidden from the customer (FR-023). */
+  const groupsWithLines = new Set(lines.filter((l) => l.productId.trim() !== '').map((l) => l.groupKey));
+  const alreadyAddedIds = [...new Set(lines.map((l) => l.productId).filter((id) => id.trim() !== ''))];
+  /** The section a batch went to, as the panels are keyed: a group's key, or `null` (ungrouped). */
+  const scopeOf = (groupKey: string | null): string | null =>
+    groupKey !== null && knownGroupKeys.has(groupKey) ? groupKey : null;
+
+  /** A section's adds — a line, products, a separator — and the accessories of its last batch. */
+  const sectionAdds = (groupKey: string | null): ReactNode => (
+    <div className="space-y-1">
+      <div className="flex flex-wrap gap-2">
+        <Button variant={groupKey === null ? 'outline' : 'ghost'} size="sm" disabled={busy} onClick={(): void => addLine(groupKey)}>
+          {groupKey === null ? (
+            <>
+              <Plus aria-hidden="true" />
+              {t('rfq.detail.modify.addLine')}
+            </>
+          ) : (
+            tGroups('lineGroups.addProduct')
+          )}
+        </Button>
+        <Button variant={groupKey === null ? 'outline' : 'ghost'} size="sm" disabled={busy} onClick={(): void => openBrowser(groupKey)}>
+          {tGroups('quoteLines.picker.addProducts')}
+        </Button>
+        <Button variant={groupKey === null ? 'outline' : 'ghost'} size="sm" disabled={busy} onClick={(): void => addSeparator(groupKey)}>
+          {tGroups('quoteLines.separator.add')}
+        </Button>
+      </div>
+      <AccessorySuggestions state={accessories} lines={lines} scope={groupKey} disabled={busy} onAdd={addAccessory} />
+    </div>
+  );
 
   // The deadline field's answers, all about the same date: what saving would
   // set, or — while the field is blank — what leaving it blank keeps. "Blank"
@@ -1839,198 +2092,201 @@ function ModifyCard({
         </div>
       </EditorSection>
       <EditorSection title={t('rfq.detail.modify.section.lines')} contentClassName="space-y-3">
-        <div className="@container space-y-2">
-          {/* Visual column heads only: every control in a line carries its own name. */}
-          <div
-            aria-hidden="true"
-            data-testid="rfq-modify-columns"
-            className={cn(
-              'hidden gap-3 px-1 text-xs font-medium text-muted-foreground @min-[64rem]:grid',
-              gridCols,
-            )}
-          >
-            <span>{t('rfq.detail.modify.product')}</span>
-            <span>{t('rfq.detail.modify.quantity')}</span>
-            <span>{t('rfq.detail.modify.agreedUnitPrice')}</span>
-            <span>{t('rfq.detail.modify.referenceDifference')}</span>
-            <span>{t('rfq.detail.reference.column.proposed')}</span>
-            <span>{t('rfq.detail.modify.lineTotal')}</span>
-            <span />
-          </div>
-          <LineGroupsEditor<ModifyLineDraft>
-            groups={groups.map((group) => ({ key: group.key, name: group.name }))}
-            lines={lines}
-            disabled={busy}
-            createGroupKey={(): string => newKey('group-')}
-            labels={groupLabels}
-            getLineLabel={(l): string => lineName(l)}
-            onChange={(next): void => {
-              const ids = new Map(groups.map((group) => [group.key, group.id]));
-              setGroups(
-                next.groups.map((group) => {
-                  const id = ids.get(group.key);
-                  return id ? { key: group.key, id, name: group.name } : { key: group.key, name: group.name };
-                }),
-              );
-              setLines(next.lines);
-            }}
-            renderSummary={(sectionLines): ReactNode => (
-              <SectionSummary
-                text={summaryText(
-                  sectionTotals(
-                    sectionLines.map((l) => {
-                      const view = modifyLineView(l);
-                      return {
-                        net: view.typedAgreed !== null && view.qtyNum > 0 ? view.typedAgreed * view.qtyNum : null,
-                        reference: view.qtyNum > 0 ? referenceTotalOf(view.reference, view.qtyNum) : null,
-                      };
-                    }),
-                    rfq.taxRate ?? 0,
-                  ),
-                  currency,
-                )}
-              />
-            )}
-            renderSectionFooter={(section): ReactNode =>
-              section.kind === 'group' && section.key !== null ? (
-                <Button variant="ghost" size="sm" onClick={(): void => addLine(section.key)}>
-                  {tGroups('lineGroups.addProduct')}
-                </Button>
-              ) : null
-            }
-            renderLine={(l, slots): ReactNode => {
-              const i = lines.indexOf(l);
-              const { orig, desired, reference, qtyNum, typedAgreed, lineTotal } = modifyLineView(l);
-              // `specs/202-product-visibility-rules/` — a kept or split line is marked as its
-              // stored line is (same product only), a picked one as the picker's row was (FR-043);
-              // shown while the field holds no price above 0 (Q3). Refused: words and an icon,
-              // tied to the product field (FR-041).
-              const marked = orig ? orig.noFixedPrice === true : l.noFixedPrice === true;
-              // A split line opened with its source line's field, so both compare to that text.
-              const openedWith = baselineAgreedByKey.get(l.id ?? l.splitFromId ?? '');
-              const showsMarker = orig
-                ? showsNoFixedPriceOnStoredLine(
-                    marked,
-                    orig.agreedUnitPrice,
-                    l.agreedUnitPrice.trim() !== (openedWith ?? '').trim(),
-                    typedAgreed,
-                  )
-                : showsNoFixedPrice(marked, typedAgreed);
-              const refused = isRefused(l);
-              const refusedId = `rfq-modify-${l.key}-refused`;
+        <LineGroupsEditor<ModifyRow>
+          layout="table"
+          columnCount={columnCount}
+          labelRows
+          // Group headings, summaries and footers stay in view while the table scrolls sideways.
+          spanContentClassName={SPAN_EDIT_CONTENT}
+          isSpanning={isSeparatorDraft}
+          tableHeader={
+            <TableRow className="hover:bg-transparent">
+              <TableHead scope="col" className={STICKY_START_CELL}>
+                {t('rfq.detail.modify.product')}
+              </TableHead>
+              <LineAttributeHeads columns={catalog.columns} />
+              <TableHead scope="col">{t('rfq.detail.modify.quantity')}</TableHead>
+              <TableHead scope="col">{t('rfq.detail.modify.agreedUnitPrice')}</TableHead>
+              <TableHead scope="col">{t('rfq.detail.modify.referenceDifference')}</TableHead>
+              <TableHead scope="col">{t('rfq.detail.reference.column.proposed')}</TableHead>
+              <TableHead scope="col" className={cn('text-right', STICKY_END_CELL)} data-sticky-end="">
+                {t('rfq.detail.modify.lineTotal')}
+              </TableHead>
+            </TableRow>
+          }
+          renderTable={({ header, body }): ReactNode => (
+            <LineTableScroll label={tGroups('quoteLines.table.scrollRegion')}>
+              <table data-quote-lines="" className="w-full caption-bottom text-sm">
+                <caption className="sr-only">{tGroups('quoteLines.table.caption')}</caption>
+                {header}
+                {body}
+              </table>
+              {/* An open product list hangs below its field: room for it inside the scroll
+                  container, which would otherwise clip it (issue #2002). */}
+              <div aria-hidden="true" className="hidden h-64 group-has-[[role=combobox][aria-expanded=true]]/lines-scroll:block" />
+            </LineTableScroll>
+          )}
+          groups={groups.map((group) => ({ key: group.key, name: group.name }))}
+          lines={rows}
+          disabled={busy}
+          createGroupKey={(): string => newKey('group-')}
+          labels={groupLabels}
+          getLineLabel={rowLabel}
+          onChange={(next): void => {
+            const ids = new Map(groups.map((group) => [group.key, group.id]));
+            setGroups(
+              next.groups.map((group) => {
+                const id = ids.get(group.key);
+                return id ? { key: group.key, id, name: group.name } : { key: group.key, name: group.name };
+              }),
+            );
+            setRows(next.lines);
+          }}
+          renderSummary={(sectionRows): ReactNode => (
+            <SectionSummary
+              text={summaryText(
+                sectionTotals(
+                  sectionRows.filter(isModifyLine).map((l) => {
+                    const view = modifyLineView(l);
+                    return {
+                      net: view.typedAgreed !== null && view.qtyNum > 0 ? view.typedAgreed * view.qtyNum : null,
+                      reference: view.qtyNum > 0 ? referenceTotalOf(view.reference, view.qtyNum) : null,
+                    };
+                  }),
+                  rfq.taxRate ?? 0,
+                ),
+                currency,
+              )}
+            />
+          )}
+          renderSectionFooter={(section): ReactNode =>
+            section.kind === 'group' && section.key !== null ? sectionAdds(section.key) : null
+          }
+          renderLine={(row, slots): ReactNode => {
+            if (isSeparatorDraft(row)) {
+              // Spec 208 (FR-020 – FR-022) — one spanning cell: title, handle, *Move to group*,
+              // *Remove*; no *Split line*, no figures.
               return (
-                <div
-                  role="group"
-                  // A new or switched line has no stored name yet; it is still a
-                  // named group, by its position (review fix N7).
-                  aria-label={lineName(l)}
-                  // Top-aligned, every cell at least one control tall (h-9) and centred in it: the
-                  // minimum badge hangs under the quantity input without moving any cell (U4).
-                  // Issue #2002 — where a line wraps onto several rows, a rule parts it from the
-                  // line above it (Proximity); the full row needs none.
-                  className={cn(
-                    'grid items-start gap-3 [div:has(>[role=group])+div>&]:border-t [div:has(>[role=group])+div>&]:pt-3 @min-[64rem]:[div:has(>[role=group])+div>&]:border-t-0 @min-[64rem]:[div:has(>[role=group])+div>&]:pt-0',
-                    gridCols,
-                  )}
+                <div className={cn(SPAN_EDIT_CONTENT, 'px-2')}>
+                  <SeparatorRow
+                    mode="edit"
+                    id={`rfq-modify-${row.key}-title`}
+                    title={row.title}
+                    onTitleChange={(title): void => {
+                      setRows((prev) => renameSeparator(prev, row.key, title));
+                      clearFieldError(row.key);
+                    }}
+                    onRemove={(): void => setRows((prev) => removeSeparator(prev, row.key))}
+                    handle={slots.handle}
+                    moveMenu={slots.moveMenu}
+                    hiddenFromCustomer={row.groupKey !== null && knownGroupKeys.has(row.groupKey) && !groupsWithLines.has(row.groupKey)}
+                    showErrors={showSeparatorErrors}
+                    error={fieldErrors.get(row.key) ?? null}
+                    disabled={busy}
+                  />
+                </div>
+              );
+            }
+            const l = row;
+            const i = lines.indexOf(l);
+            const { orig, desired, reference, qtyNum, typedAgreed, lineTotal } = modifyLineView(l);
+            // `specs/202-product-visibility-rules/` — a kept or split line is marked as its
+            // stored line is (same product only), a picked one as the picker's row was (FR-043);
+            // shown while the field holds no price above 0 (Q3). Refused: words and an icon,
+            // tied to the product field (FR-041).
+            const marked = orig ? orig.noFixedPrice === true : l.noFixedPrice === true;
+            // A split line opened with its source line's field, so both compare to that text.
+            const openedWith = baselineAgreedByKey.get(l.id ?? l.splitFromId ?? '');
+            const showsMarker = orig
+              ? showsNoFixedPriceOnStoredLine(
+                  marked,
+                  orig.agreedUnitPrice,
+                  l.agreedUnitPrice.trim() !== (openedWith ?? '').trim(),
+                  typedAgreed,
+                )
+              : showsNoFixedPrice(marked, typedAgreed);
+            const refused = isRefused(l);
+            const refusedId = `rfq-modify-${l.key}-refused`;
+            return (
+              <>
+                {/* The focused product field of a refused line clears the sticky save bar (WCAG 2.4.11). */}
+                <LineIdentityCell
+                  productId={l.productId}
+                  name={lineName(l)}
+                  variantLabel={orig?.variantLabel}
+                  entry={l.productId ? catalog.entryOf(l.productId, l.variantId) : null}
+                  className="w-48 min-w-48 align-top [&_input]:scroll-mb-32 md:w-auto md:min-w-[20rem]"
+                  label={
+                    <div className="min-w-0 flex-1">
+                      <ProductPicker
+                        mode="select"
+                        id={`rfq-modify-${l.key}-product`}
+                        ariaLabel={t('rfq.detail.modify.product')}
+                        value={l.productId || null}
+                        showNoFixedPriceMarker
+                        invalid={refused}
+                        ariaDescribedBy={refused ? refusedId : undefined}
+                        onPickProduct={(item): void => {
+                          updateLine(l.key, {
+                            productName: item.name,
+                            ...(item.noFixedPrice === true ? { noFixedPrice: true } : {}),
+                          });
+                          // Spec 208 (FR-017) — a product chosen on an *Add line* line is a batch of
+                          // one; a stored line switched to another product is not an addition.
+                          if (l.source === 'addLine') {
+                            accessories.suggest([{ productId: item.id, name: item.name, key: l.key }], { scope: scopeOf(l.groupKey) });
+                          }
+                        }}
+                        onChange={(v): void => {
+                          // Switching products invalidates any prior agreed price; clear
+                          // it and let the price-list value prefill for the new product.
+                          // The line is no longer the stored row it was: drop its id
+                          // and variant so the server treats it as a new line.
+                          updateLine(l.key, {
+                            id: undefined,
+                            splitFromId: undefined,
+                            productId: v ?? '',
+                            productName: undefined,
+                            variantId: null,
+                            agreedUnitPrice: '',
+                            currentPrice: undefined,
+                            noFixedPrice: undefined,
+                          });
+                          unmark(l.key);
+                          if (v) prefillAgreed(l.key, { productId: v, variantId: null, quantity: qtyNum });
+                        }}
+                      />
+                    </div>
+                  }
                 >
-                  {/* The focused product field of a refused line clears the sticky save bar (WCAG 2.4.11). */}
-                  <div className="min-w-0 space-y-1 [&_input]:scroll-mb-32 @min-[30rem]:col-span-2 @min-[64rem]:col-span-1">
-                    <ModifyCellLabel>{t('rfq.detail.modify.product')}</ModifyCellLabel>
-                    <ProductPicker
-                      mode="select"
-                      id={`rfq-modify-${l.key}-product`}
-                      ariaLabel={t('rfq.detail.modify.product')}
-                      value={l.productId || null}
-                      showNoFixedPriceMarker
-                      invalid={refused}
-                      ariaDescribedBy={refused ? refusedId : undefined}
-                      onPickProduct={(item): void => {
-                        if (item.noFixedPrice === true) updateLine(l.key, { noFixedPrice: true });
-                      }}
-                      onChange={(v): void => {
-                        // Switching products invalidates any prior agreed price; clear
-                        // it and let the price-list value prefill for the new product.
-                        // The line is no longer the stored row it was: drop its id
-                        // and variant so the server treats it as a new line.
-                        updateLine(l.key, {
-                          id: undefined,
-                          splitFromId: undefined,
-                          productId: v ?? '',
-                          variantId: null,
-                          agreedUnitPrice: '',
-                          currentPrice: undefined,
-                          noFixedPrice: undefined,
-                        });
-                        unmark(l.key);
-                        if (v) prefillAgreed(l.key, { productId: v, variantId: null, quantity: qtyNum });
+                  {showsMarker ? <NoFixedPriceMarker className="mt-1" /> : null}
+                  {refused ? (
+                    <p
+                      id={refusedId}
+                      data-visibility-refused=""
+                      className="mt-1 flex items-start gap-1 text-xs font-medium text-destructive"
+                    >
+                      <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                      <span>{tGroups('visibility.line.outside')}</span>
+                    </p>
+                  ) : null}
+                  {/* FR-001 — the customer's note is theirs: shown, never a field here. */}
+                  <div className="mt-1">
+                    <LineTexts lineNote={l.lineNote} lineDescription={null} />
+                  </div>
+                  <div className="mt-2">
+                    <LineDescriptionField
+                      id={`rfq-modify-${l.key}-description`}
+                      value={l.lineDescription}
+                      error={fieldErrors.get(l.key) ?? null}
+                      disabled={busy}
+                      onChange={(next): void => {
+                        updateLine(l.key, { lineDescription: next });
+                        clearFieldError(l.key);
                       }}
                     />
-                    {showsMarker ? <NoFixedPriceMarker /> : null}
-                    {refused ? (
-                      <p
-                        id={refusedId}
-                        data-visibility-refused=""
-                        className="flex items-start gap-1 text-xs font-medium text-destructive"
-                      >
-                        <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                        <span>{tGroups('visibility.line.outside')}</span>
-                      </p>
-                    ) : null}
                   </div>
-                  <div className="min-w-0 space-y-1">
-                    <ModifyCellLabel>{t('rfq.detail.modify.quantity')}</ModifyCellLabel>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={LINE_QUANTITY_MAX}
-                      aria-label={t('rfq.detail.modify.quantity')}
-                      aria-describedby={orig?.minimumWarning ? `rfq-line-${i}-minimum` : undefined}
-                      value={l.quantity}
-                      onChange={(e): void => updateLine(l.key, { quantity: e.target.value })}
-                      className="tabular-nums"
-                    />
-                    <MinimumWarningBadge
-                      id={`rfq-line-${i}-minimum`}
-                      warning={orig?.minimumWarning}
-                      packagingUnitName={orig?.packagingUnitName}
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <ModifyCellLabel>{t('rfq.detail.modify.agreedUnitPrice')}</ModifyCellLabel>
-                    <Input
-                      type="number"
-                      step="0.0001"
-                      min={0}
-                      aria-label={t('rfq.detail.modify.agreedUnitPrice')}
-                      value={l.agreedUnitPrice}
-                      onChange={(e): void => updateLine(l.key, { agreedUnitPrice: e.target.value })}
-                      className="tabular-nums"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                  <ModifyCellLabel>{t('rfq.detail.modify.referenceDifference')}</ModifyCellLabel>
-                  <div className="flex min-h-9 items-center text-sm" data-testid="rfq-modify-reference">
-                    <ReferenceDifferenceCell
-                      view={reference}
-                      perBaseUnit={Boolean(orig?.packagingUnitName)}
-                      price={typedAgreed}
-                      currency={orig?.lineCurrency ?? currency}
-                    />
-                  </div>
-                  </div>
-                  <div className="min-w-0">
-                    <ModifyCellLabel>{t('rfq.detail.reference.column.proposed')}</ModifyCellLabel>
-                    <span className="flex min-h-9 items-center text-sm tabular-nums text-muted-foreground">
-                      {desired !== null ? format.unitMoney(desired, currency) : '—'}
-                    </span>
-                  </div>
-                  <div className="min-w-0">
-                    <ModifyCellLabel>{t('rfq.detail.modify.lineTotal')}</ModifyCellLabel>
-                    <span className="flex min-h-9 items-center text-sm font-medium tabular-nums">
-                      {lineTotal !== null ? format.money(lineTotal, currency) : '—'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1 self-end @min-[64rem]:mt-0.5 @min-[64rem]:self-auto">
+                  <div className="mt-2 flex flex-wrap items-center gap-1">
                     {slots.handle}
                     {slots.moveMenu}
                     {l.productId && canSplitLine(qtyNum) ? (
@@ -2047,19 +2303,82 @@ function ModifyCard({
                         <Split aria-hidden="true" />
                       </Button>
                     ) : null}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={(): void => setLines((prev) => prev.filter((other) => other.key !== l.key))}
-                    >
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={(): void => removeRow(l.key)}>
                       {t('rfq.detail.modify.remove')}
                     </Button>
                   </div>
-                </div>
-              );
-            }}
-          />
-        </div>
+                </LineIdentityCell>
+                <LineAttributeCells columns={catalog.columns} entry={l.productId ? catalog.entryOf(l.productId, l.variantId) : null} />
+                <TableCell className="align-top">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={LINE_QUANTITY_MAX}
+                    aria-label={t('rfq.detail.modify.quantity')}
+                    aria-describedby={orig?.minimumWarning ? `rfq-line-${i}-minimum` : undefined}
+                    value={l.quantity}
+                    onChange={(e): void => updateLine(l.key, { quantity: e.target.value })}
+                    className="w-24 tabular-nums"
+                  />
+                  <MinimumWarningBadge
+                    id={`rfq-line-${i}-minimum`}
+                    warning={orig?.minimumWarning}
+                    packagingUnitName={orig?.packagingUnitName}
+                  />
+                </TableCell>
+                <TableCell className="align-top">
+                  <Input
+                    type="number"
+                    step="0.0001"
+                    min={0}
+                    aria-label={t('rfq.detail.modify.agreedUnitPrice')}
+                    value={l.agreedUnitPrice}
+                    onChange={(e): void => updateLine(l.key, { agreedUnitPrice: e.target.value })}
+                    className="w-32 tabular-nums"
+                  />
+                </TableCell>
+                <TableCell className="align-top">
+                  <div className="flex min-h-9 min-w-36 items-center text-sm" data-testid="rfq-modify-reference">
+                    <ReferenceDifferenceCell
+                      view={reference}
+                      perBaseUnit={Boolean(orig?.packagingUnitName)}
+                      price={typedAgreed}
+                      currency={orig?.lineCurrency ?? currency}
+                    />
+                  </div>
+                </TableCell>
+                <TableCell className="align-top">
+                  <span className="flex min-h-9 items-center whitespace-nowrap text-sm tabular-nums text-muted-foreground">
+                    {desired !== null ? format.unitMoney(desired, currency) : '—'}
+                  </span>
+                </TableCell>
+                <TableCell className={cn('align-top text-right', STICKY_END_CELL)}>
+                  <span className="flex min-h-9 items-center justify-end whitespace-nowrap text-sm font-medium tabular-nums">
+                    {lineTotal !== null ? format.money(lineTotal, currency) : '—'}
+                  </span>
+                </TableCell>
+              </>
+            );
+          }}
+        />
+        <KindSummary kind={catalog.kind} lines={kindLines} currency={currency} />
+        <ProductBrowserDialog
+          open={browserFor !== null}
+          title={tGroups('quoteLines.picker.addProducts')}
+          rules={MODIFY_PRODUCT_RULES}
+          alreadyAddedIds={alreadyAddedIds}
+          quantities
+          attributeFilters
+          alreadyAddedSelectable
+          showNoFixedPriceMarker
+          onConfirm={(picks): void => {
+            if (browserConfirmed.current || browserFor === null) return;
+            browserConfirmed.current = true;
+            addPicks(picks, scopeOf(browserFor.groupKey));
+            setBrowserFor(null);
+          }}
+          onCancel={(): void => setBrowserFor(null)}
+        />
         {splitLine ? (
           <SplitLineDialog
             lineName={lineName(splitLine)}
@@ -2076,16 +2395,8 @@ function ModifyCard({
             onClose={(): void => setSplitting(null)}
           />
         ) : null}
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={(): void => addLine(null)}
-          >
-            <Plus aria-hidden="true" />
-            {t('rfq.detail.modify.addLine')}
-          </Button>
-        </div>
+        {/* The ungrouped section's adds, and its accessories (a grouped section has them in its footer). */}
+        {sectionAdds(null)}
       </EditorSection>
       {/* Issue #1449 (DS-19) — the one Save stays in view over a long list of lines. */}
       <StickyFormActions
@@ -2117,19 +2428,6 @@ function ModifyCard({
  * so the screen is the single column it was. In DOM order the sidebar follows
  * the tabs, so the main content comes first on a narrow screen.
  */
-/**
- * Issue #2002 — a Modify line cell's name, shown where the column heads are not
- * (the lines section too narrow for the full row). Hidden from assistive
- * technology: every control of the line carries its own accessible name.
- */
-function ModifyCellLabel({ children }: { children: ReactNode }): ReactNode {
-  return (
-    <span aria-hidden="true" className="mb-1 block text-xs font-medium text-muted-foreground @min-[64rem]:hidden">
-      {children}
-    </span>
-  );
-}
-
 function DetailSidebarLayout({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }): ReactNode {
   if (sidebar === null) return children;
   return (
