@@ -96,7 +96,8 @@ export const INSTANCE_BUILD_INPUTS: readonly InstanceBuildInput[] = [
   {
     name: 'DEPLOYMENT',
     meaning:
-      "The deployment whose overlay modules and divergence declaration this build composes. " +
+      "The deployment whose overlay modules and divergence declaration this build composes — " +
+      "in the admin, whose overlay admin layers it bundles. " +
       'Unset, or blank, is bare core: no overlay module is composed and the build behaves ' +
       'byte-for-byte like one with no deployment directory at all.',
     example: 'acme',
@@ -104,7 +105,13 @@ export const INSTANCE_BUILD_INPUTS: readonly InstanceBuildInput[] = [
     // `test:backend`'s bare-core shards run — so "none" is a default rather
     // than a missing value.
     default: null,
-    consumers: [{ target: 'backend', buildArg: 'DEPLOYMENT', value: '${DEPLOYMENT}' }],
+    // The admin since #1855 (`specs/190-overlay-full-modules/` FR-081): its build
+    // selects `admin/src/deployments/<DEPLOYMENT>.generated.ts`, so an image built
+    // without it holds none of the deployment's overlay screens.
+    consumers: [
+      { target: 'backend', buildArg: 'DEPLOYMENT', value: '${DEPLOYMENT}' },
+      { target: 'admin', buildArg: 'DEPLOYMENT', value: '${DEPLOYMENT}' },
+    ],
   },
   {
     name: 'API_DOMAIN',
@@ -133,13 +140,20 @@ export const INSTANCE_BUILD_INPUTS: readonly InstanceBuildInput[] = [
     meaning:
       'The host the instance serves its storefront from. The storefront inlines it at build ' +
       'time as the origin it puts in every canonical link, in its sitemap and in its ' +
-      'robots.txt — none of which a running container can correct afterwards.',
+      'robots.txt — none of which a running container can correct afterwards. The admin ' +
+      'bundle inlines the same origin as VITE_STOREFRONT_BASE_URL for storefront links and ' +
+      'e-mail preview.',
     example: 'example.com',
     default: null,
     consumers: [
       {
         target: 'storefront',
         buildArg: 'NEXT_PUBLIC_SITE_URL',
+        value: 'https://${STOREFRONT_DOMAIN}',
+      },
+      {
+        target: 'admin',
+        buildArg: 'VITE_STOREFRONT_BASE_URL',
         value: 'https://${STOREFRONT_DOMAIN}',
       },
     ],

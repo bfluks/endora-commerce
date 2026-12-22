@@ -1,3 +1,5 @@
+import { UUID_SHAPE_PATTERN } from '@endora-commerce/contracts';
+
 /**
  * Pre-resolve InvoiceLogo images to data URIs before pdfmake runs.
  *
@@ -7,10 +9,17 @@
  * same Node process that is still serving the preview request deadlocks or
  * 403s (private assets), which surfaces as INTERNAL on Preview PDF.
  *
- * Loading bytes via the Assets Library storage adapter (or a short external
- * fetch for true remote URLs) and inlining `data:image/…;base64,…` avoids the
- * self-HTTP path. Unsupported formats (SVG, WebP, …) are omitted so the PDF
- * still renders.
+ * Loading bytes via the Assets Library storage adapter and inlining
+ * `data:image/…;base64,…` avoids the self-HTTP path. Unsupported formats (SVG,
+ * WebP, …) are omitted so the PDF still renders.
+ *
+ * **A logo is an assets-library image and nothing else.** A `src` that is a web
+ * address outside the library is never fetched — not here, and not by pdfmake,
+ * which `logoSection` hands only a `data:` URI — so the block prints no logo.
+ * That is the URL policy `document_templates` states for every document
+ * (`embed-asset-images.ts`), and `document_templates` refuses such a `src` when
+ * a template is saved; a template stored before that refusal still renders,
+ * without its logo, until the operator picks the image from the library.
  */
 
 /**
@@ -18,14 +27,13 @@
  * T118c: the bytes arrive from `assetReadPort.openAssetBytes`, and
  * `@endora-commerce/contracts` cannot name the `Buffer` global (it is compiled
  * by `@endora-commerce/admin-kit` with `types: ["vite/client"]`). A `Buffer`
- * still satisfies it, which is why the external-fetch path below and this
- * file's own tests are unchanged.
+ * still satisfies it, which is why this file's own tests are unchanged.
  */
 export type LoadedAssetImage = { bytes: Uint8Array; mimeType: string };
 
 export type LoadAssetImage = (assetId: string) => Promise<LoadedAssetImage | null>;
 
-const ASSET_FILE_RE = /\/assets\/file\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+const ASSET_FILE_RE = new RegExp(`/assets/file/(${UUID_SHAPE_PATTERN})`);
 
 /** pdfmake reliably embeds JPEG/PNG; other types are skipped. */
 const PDFMAKE_IMAGE_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png']);
@@ -44,23 +52,6 @@ export function toImageDataUri(bytes: Uint8Array, mimeType: string): string | nu
 export function extractAssetIdFromUrl(url: string): string | null {
   const m = ASSET_FILE_RE.exec(url);
   return m?.[1] ?? null;
-}
-
-async function fetchExternalImage(url: string, timeoutMs = 3_000): Promise<LoadedAssetImage | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) return null;
-    const mime = normalizeMime(res.headers.get('content-type') ?? 'image/png');
-    if (!PDFMAKE_IMAGE_MIME.has(mime)) return null;
-    const arr = new Uint8Array(await res.arrayBuffer());
-    return { bytes: Buffer.from(arr), mimeType: mime };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function resolveLogoSrc(
@@ -83,20 +74,9 @@ async function resolveLogoSrc(
     return '';
   }
 
-  // Remote URL that is not our assets endpoint — safe to fetch (CDN / public HTTP).
-  if (/^https?:\/\//i.test(existing) && !extractAssetIdFromUrl(existing)) {
-    const loaded = await fetchExternalImage(existing);
-    if (loaded) {
-      const dataUri = toImageDataUri(loaded.bytes, loaded.mimeType);
-      if (dataUri) return dataUri;
-    }
-    return '';
-  }
-
-  // Library URL without a loader (unit tests) — clear so pdfmake does not self-fetch.
-  if (extractAssetIdFromUrl(existing)) return '';
-
-  return existing;
+  // A web address — the library's own without a loader, or anybody else's — is
+  // never fetched and never handed to pdfmake: the block prints no logo.
+  return '';
 }
 
 interface PuckNode {

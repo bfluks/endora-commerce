@@ -1,4 +1,7 @@
+import { testChannelBridges } from './channel-bridges.js';
 import type { EntityManager } from '@mikro-orm/postgresql';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import { getTenantContext, withSystemScope } from '@endora-commerce/platform/tenancy';
 import type {
   AddressReadPort,
   CartWritePort,
@@ -22,17 +25,26 @@ import { twoFactorEnrolmentsFor } from './two-factor-enrolments.js';
 import { OrganizationDetailsService } from '../../../packages/modules/organizations/src/backend/services/organization-details-port.js';
 import { OrganizationRestrictionService } from '../../../packages/modules/organizations/src/backend/services/organization-restriction-service.js';
 import { CatalogProductReadService } from '../../../packages/modules/catalog/dist/backend/services/catalog-product-read.service.js';
+import { ProductAvailabilityService } from '../../../packages/modules/catalog/dist/backend/services/product-availability.service.js';
 import { AddressReadService } from '../../../packages/modules/addresses/src/backend/services/address-ports.js';
 import { DeliveryMethodReadService } from '../../../packages/modules/delivery_methods/src/backend/services/delivery-method-read-port.js';
 import { PaymentMethodReadService } from '../../../packages/modules/payment_methods/src/backend/services/payment-method-read-port.js';
 import { InventoryStockReadService } from '../../../packages/modules/inventory/src/backend/services/inventory-read-port.js';
 import { InventoryReservationApplyService } from '../../../packages/modules/inventory/src/backend/services/inventory-reservation-apply-port.js';
-import { CartPlacementApplyService } from '../../../packages/modules/carts/src/backend/services/cart-placement-apply-port.js';
-import { CartLinePricing } from '../../../packages/modules/carts/src/backend/services/cart-line-pricing.js';
+// **`dist`, not `src`** (issue #2501; the `Invoice` precedent below,
+// D-160.6.1). This specifier value-imports `carts`' `Cart` entity, and `CartAuditEntry` is
+// `@TransitivelyScoped('Cart', …)`, so a second, source-evaluated `Cart` class
+// beside the one the ORM registered out of `dist` is an ambiguity
+// `assertTransitiveParentsResolve` refuses at ORM init.
+import { CartPlacementApplyService } from '../../../packages/modules/carts/dist/backend/services/cart-placement-apply-port.js';
+// **`dist`** — the instance is handed to the `dist` `CartPlacementApplyService`
+// above, whose constructor type is the `dist` class (it has private members).
+import { CartLinePricing } from '../../../packages/modules/carts/dist/backend/services/cart-line-pricing.js';
 import { PricingService } from '../../../packages/modules/price_lists/src/backend/services/pricing-service.js';
 import { PriceListService } from '../../../packages/modules/price_lists/src/backend/services/price-list-service.js';
 import { neighbourReadPorts } from './price-list-neighbour-ports.js';
-import { CartReadService } from '../../../packages/modules/carts/src/backend/services/cart-read-port.js';
+// **`dist`, not `src`** — the `Cart` reason above (issue #2501).
+import { CartReadService } from '../../../packages/modules/carts/dist/backend/services/cart-read-port.js';
 // **`dist`, not `src`** (feature 080, T040b, batch four; D-160.6.1). This
 // specifier's target value-imports `invoices`' `Invoice` entity, so importing it
 // from the package's source evaluates that decorated class a second time, beside
@@ -49,6 +61,7 @@ import type { OrderServiceNeighbourPorts } from '../../../packages/modules/order
 import type { BackendServerHandle } from './test-server.js';
 import { EventBus } from '@endora-commerce/platform/events';
 import { SalesChannelMembershipService } from '../../src/kernel/sales-channels/sales-channel-membership.service.js';
+import { SalesChannel, type ResolvedChannel } from '@endora-commerce/platform/kernel';
 
 /**
  * The neighbouring modules' ports an `orders` service needs when a test builds
@@ -121,6 +134,17 @@ export function orderServiceNeighbours(
     organizationDetails: base.organizationDetails,
     customerAccountRead: base.customerAccountRead,
     catalogProductRead: base.catalogProductRead,
+    // Feature 163 — the real availability service over this rig's
+    // `EntityManager`, so a hand-built placement refuses an unavailable line as
+    // the composed one does. The channel record is read off the same manager.
+    catalogProductAvailability: new ProductAvailabilityService(emFactory, channelMembership, {
+      getById: async (id: string) => {
+        const channel = await emFactory().findOne(SalesChannel, { id });
+        return channel
+          ? ({ ...channel, languages: [...channel.languages] } as unknown as ResolvedChannel)
+          : null;
+      },
+    }),
     addressRead,
     deliveryMethodRead: () => deliveryMethodRead,
     paymentMethodRead: () => paymentMethodRead,
@@ -140,20 +164,30 @@ export function orderServiceNeighbours(
     cartPlacementApply: new CartPlacementApplyService(
       emFactory,
       new CartLinePricing(
-        new PricingService(emFactory, undefined, undefined, neighbourReadPorts(emFactory)),
+        // D-287 P0 — the engine reads the basket customer's own group, so the
+        // rig hands it `customer_accounts`' read port as the composition does.
+        // Feature 160 — the price-book engine, as the composition runs it.
+        new PricingService(
+          emFactory,
+          undefined,
+          neighbourReadPorts(emFactory),
+          new CustomerAccountReadService(emFactory, twoFactorEnrolmentsFor(emFactory, 'customer')),
+          { channelBridge: priceListChannelBridge() },
+        ),
         {
           resolveDisplayMode: (input) =>
-            new PriceListService(
-              emFactory,
-              undefined,
-              undefined,
-              undefined,
-              neighbourReadPorts(emFactory),
-            ).resolveDisplayMode(input),
+            new PriceListService(emFactory, undefined, neighbourReadPorts(emFactory)).resolveDisplayMode(input),
         },
         base.organizationDetails,
       ),
       base.catalogProductRead,
+      // Issue #648 — the read the cart-approval gate is judged from: the
+      // owner's `carts.order_without_approval` (`specs/170-organization-roles/`
+      // R-25). A hand-built rig has no role cache to judge it with, and its
+      // buyers hold the *Member* default, so it answers as that default does;
+      // the refusal itself is driven over the composed server
+      // (`test/integration/orders/place-order-cart-approval.test.ts`).
+      { permissions: { can: async (_subject, code) => code === 'carts.order_without_approval' } },
     ),
     cartRead: new CartReadService(emFactory),
     // An accessor, because `invoices` is switchable. A rig that wants the
@@ -164,6 +198,11 @@ export function orderServiceNeighbours(
     // degrade and the default here: these rigs place orders from baskets no
     // quote filled, so there is no claim to vouch for.
     quoteRequestRead: () => null,
+    // Feature 162 — asked only for a vouched quote source, which these rigs
+    // never have; it answers the target bag unchanged.
+    customFieldCarry: () => ({
+      plan: async ({ targetValues }) => ({ values: { ...targetValues }, carried: [], skipped: [] }),
+    }),
     // A value and not an accessor, because `payments` has no degrade even though
     // it is switchable (D-179): there is no order without a record of what is
     // owed. A rig that wants the absent owner hands in a double that throws
@@ -189,3 +228,43 @@ export function orderServiceNeighbours(
     }),
   };
 }
+
+/**
+ * Feature 160 — the `price-list` bridge's sanctioned subquery for a hand-built
+ * engine, from the process registry the composed server filled (the table name
+ * is the owner's registration, not a copy here).
+ */
+export function priceListChannelBridge(): {
+  entityIdsInChannelSubquery(channelId: string, entityType: 'price-list'): { sql: string; params: string[] };
+} {
+  return {
+    entityIdsInChannelSubquery(channelId) {
+      const bridge = testChannelBridges().require('price-list');
+      return {
+        sql: `select "${bridge.entityIdColumn}" from "${bridge.table}" where "sales_channel_id" = ?`,
+        params: [channelId],
+      };
+    },
+  };
+}
+
+/**
+ * The composed Command Bus, for a suite that builds its own `OrderService`
+ * (issue #1887). A placement is the `order.place` Command since then, and
+ * `CommandBus.run` refuses without an ambient TenantContext — fail-closed,
+ * Principle XI. Production places from a request, which has one; these suites
+ * place from a bare test body, so such a call runs as the system, under a named
+ * reason, while a call that already has a context keeps its own actor.
+ */
+export function orderPlacementCommandBus(h: {
+  readonly container: { resolve<T>(name: string): T };
+}): Pick<CommandBus, 'run'> {
+  const bus = h.container.resolve<CommandBus>('commandBus');
+  return {
+    run: (command) =>
+      getTenantContext()
+        ? bus.run(command)
+        : withSystemScope('test: an orders suite placing through its own OrderService', () => bus.run(command)),
+  };
+}
+

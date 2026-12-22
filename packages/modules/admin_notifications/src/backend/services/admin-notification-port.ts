@@ -1,3 +1,4 @@
+import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
   AdminNotificationRecord,
   AdminNotificationRecordPort,
@@ -15,13 +16,27 @@ import type { AdminNotificationService } from './admin-notification-service.js';
  *
  * The adapter exists for the usual reason: `record` answers with the
  * `AdminNotification` entity, and the port answers with the record.
+ *
+ * `recordWithin` is the co-transactional twin (`specs/165-task-management/`
+ * SC-004): the entry is persisted into the caller's unit of work and commits
+ * with it. `removeBySubjectWithin` and `markReadBySubjectWithin` are the same
+ * shape for a subject's entries (`specs/212-staff-announcements/` R-6).
  */
 export function createAdminNotificationRecordPort(
   getService: () => AdminNotificationService,
-): AdminNotificationRecordPort {
+): AdminNotificationRecordPort<EntityManager> {
   return {
     async record(input) {
       return toAdminNotificationRecord(await getService().record(input));
+    },
+    recordWithin(em, input) {
+      return toAdminNotificationRecord(getService().recordWithin(em, input));
+    },
+    removeBySubjectWithin(em, input) {
+      return getService().removeBySubjectWithin(em, input);
+    },
+    markReadBySubjectWithin(em, input) {
+      return getService().markReadBySubjectWithin(em, input);
     },
   };
 }
@@ -42,5 +57,6 @@ export function toAdminNotificationRecord(
     createdAt: notification.createdAt,
     titleMessage: notification.titleMessage ?? null,
     bodyMessage: notification.bodyMessage ?? null,
+    sourceModuleId: notification.sourceModuleId ?? null,
   };
 }

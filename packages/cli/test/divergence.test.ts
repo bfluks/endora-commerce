@@ -38,9 +38,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/bin/endora.js';
 
 import {
+  generateFindingsRefusal,
   generateReport,
   GenerateHostError,
-  GenerateInputError,
   runGenerate,
 } from '../src/generate/index.js';
 import {
@@ -54,6 +54,7 @@ import {
   seamsFromKernel,
 } from '../src/lib/divergence-artefacts.js';
 import { installedModulePackages, type ModulePackage } from '../src/lib/module-packages.js';
+import { guardSeamReplacementFor } from '@endora-commerce/contracts';
 
 const SCOPE = '@endora-commerce';
 const scratch: string[] = [];
@@ -135,6 +136,7 @@ function installPlatform(root: string): void {
       `    registerValues(container, {\n` +
       `        commandBus: buildCommandBus(),\n` +
       `        eventBus: new EventBus(),\n` +
+      `        redis: buildRedis(),\n` +
       `    });\n` +
       `    composedModules.contribute({ salesChannelCodeIdPort: buildChannelPort() });\n` +
       `    return container;\n` +
@@ -238,9 +240,9 @@ function instance(
 }
 
 describe('the instance host derives what this repository derives', () => {
-  it('records the deployment’s own seams, attributed to the installed package that owns them', () => {
+  it('records the deployment’s own seams, attributed to the installed package that owns them', async () => {
     const root = instance();
-    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
     expect(report?.deployment).toBe('acme');
     expect(report?.overlayModules).toEqual(['acme_overlay']);
     const json = JSON.parse(
@@ -261,7 +263,7 @@ describe('the instance host derives what this repository derives', () => {
     expect(report?.findings).toEqual([]);
   });
 
-  it('a name the platform’s composition root registers is a root’s, not nobody’s', () => {
+  it('a name the platform’s composition root registers is a root’s, not nobody’s', async () => {
     // Measured on a real scaffolded instance installed from tarballs, before the
     // root spelling was read: `commandBus` came out `unowned-subject`, which is
     // the exact state `registration-owners.ts`' `rootSuppliedNames` doc block
@@ -282,15 +284,87 @@ export function registerModule(ctx: ModuleContext): void {
 }
 `,
     );
-    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
     const json = JSON.parse(
       report!.renderings.find((rendering) => rendering.outputPath.endsWith('.json'))!.content,
     ) as { entries: ReadonlyArray<{ subject: string; owner: string | null }> };
     expect(json.entries).toContainEqual(expect.objectContaining({ subject: 'commandBus', owner: null }));
     // `unowned-subject` is the finding this discriminates against, and it is the
     // one an instance would raise for every decoration if the platform's own
-    // registrations were not read.
+    // registrations were not read. What it does raise is the guard-seam finding
+    // (189 FR-051, an error since 0.114.0, FR-052) — the case below — and
+    // nothing else.
+    expect(report?.findings.map((finding) => finding.kind)).toEqual(['deprecated-decoration']);
+  });
+
+  /**
+   * 189 T072, flipped by T080 (FR-051, FR-052, FR-053; `contracts/guard-seam-narrowing.md` §3,
+   * §4). D-296 narrows D-156.4 for the four guard seams only: an overlay's decoration of one is a
+   * `deprecated-decoration` finding — a warning in 0.113.0, an **error** since 0.114.0, when
+   * composition refuses it with `GuardSeamDecorationError` — and a decoration of any other
+   * root-supplied name — `redis` here — raises nothing.
+   */
+  function decoratingInstance(name: string): string {
+    const root = instance({
+      declaration: `export const divergence = {
+  omittedModules: [],
+  decorationOrder: {},
+  reasons: { 'decoration:acme_overlay:${name}': 'We wrap the root registration on purpose.' },
+};
+`,
+    });
+    write(
+      join(root, 'apps', 'acme', 'modules', 'acme_overlay', 'backend.ts'),
+      `import type { ModuleContext } from '@endora-commerce/platform/kernel';
+export function registerModule(ctx: ModuleContext): void {
+  ctx.di.decorate<Wrapped>('${name}', (inner) => wrap(inner));
+}
+`,
+    );
+    return root;
+  }
+
+  it('a guard-seam decoration is a `deprecated-decoration` error naming the replacement (189 FR-052)', async () => {
+    const root = decoratingInstance('commandBus');
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
+    expect(report?.findings).toEqual([
+      {
+        kind: 'deprecated-decoration',
+        severity: 'error',
+        where: 'apps/acme/modules/acme_overlay/backend.ts',
+        detail: expect.stringContaining('acme_overlay') as unknown as string,
+      },
+    ]);
+    const [finding] = report!.findings;
+    expect(finding?.detail).toContain('commandBus');
+    expect(finding?.detail).toContain(guardSeamReplacementFor('commandBus'));
+  });
+
+  it('a decoration of another root-supplied name raises nothing (189 FR-053)', async () => {
+    const root = decoratingInstance('redis');
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
+    const json = JSON.parse(
+      report!.renderings.find((rendering) => rendering.outputPath.endsWith('.json'))!.content,
+    ) as { entries: ReadonlyArray<{ subject: string; owner: string | null }> };
+    expect(json.entries).toContainEqual(expect.objectContaining({ subject: 'redis', owner: null }));
     expect(report?.findings).toEqual([]);
+  });
+
+  it('`endora generate` refuses over a guard-seam decoration, and not over another root name (189 FR-052)', async () => {
+    const refused = await runGenerate({ cwd: decoratingInstance('commandBus') });
+    const printed = generateReport(refused).join('\n');
+    expect(printed).toMatch(/\n\s+\[deprecated-decoration\] apps\/acme\/modules\/acme_overlay\/backend\.ts/);
+    expect(printed).not.toContain('warnings:');
+    // The exit decision: `runGenerateCommand` returns 1 exactly when a refusal is not null.
+    expect(generateFindingsRefusal(refused)).toContain('[deprecated-decoration]');
+    expect(generateFindingsRefusal(await runGenerate({ cwd: decoratingInstance('redis') }))).toBeNull();
+
+    const failed = await runGenerate({
+      cwd: instance({
+        declaration: `export const divergence = { omittedModules: [], decorationOrder: {}, reasons: {} };\n`,
+      }),
+    });
+    expect(generateFindingsRefusal(failed)).toContain('[undeclared-divergence]');
   });
 
   it('reads `ModuleContext`’s members out of the platform’s emitted declarations', () => {
@@ -307,10 +381,304 @@ export function registerModule(ctx: ModuleContext): void {
   });
 });
 
+describe('a port consumed from a sibling overlay module (190, overlay-ports.md §5, T036)', () => {
+  const OWNER_BACKEND = `import type { ModuleContext } from '@endora-commerce/platform/kernel';
+export function registerModule(ctx: ModuleContext): void {
+  ctx.di.providePort<LoyaltyReadPort>('acmeLoyaltyReadPort', ctx.asFunction(() => port).singleton());
+}
+`;
+  const CONSUMER_BACKEND = `import type { ModuleContext } from '@endora-commerce/platform/kernel';
+import { lazyPort } from '@endora-commerce/platform/kernel';
+import type { LoyaltyReadPort } from '../acme_loyalty/ports.js';
+export function registerModule(ctx: ModuleContext): void {
+  const loyalty = lazyPort<LoyaltyReadPort>(ctx, 'acmeLoyaltyReadPort');
+  const posts = lazyPort<BlogReadPort>(ctx, 'blogReadPort');
+  void loyalty;
+  void posts;
+}
+`;
+  const SIBLING_DECLARATION = `export const divergence = {
+  omittedModules: [],
+  decorationOrder: {},
+  reasons: {
+    'port-provided:acme_loyalty:acmeLoyaltyReadPort': 'The reports module reads loyalty points.',
+    'port-consumed:acme_overlay:blogReadPort': 'We read the published port rather than the table.',
+  },
+};
+`;
+
+  function consumerManifest(dependencies: string, extra = ''): string {
+    return (
+      `export const manifest = defineModuleManifest({\n` +
+      `  id: 'acme_overlay',\n  version: '1.0.0',\n  dependencies: ${dependencies},${extra}\n});\n`
+    );
+  }
+
+  function siblingInstance(
+    declaration = SIBLING_DECLARATION,
+    consumer: { manifest?: string | null; backend?: string } = {},
+  ): string {
+    const root = instance({ declaration });
+    write(
+      join(root, 'apps', 'acme', 'modules', 'acme_overlay', 'backend.ts'),
+      consumer.backend ?? CONSUMER_BACKEND,
+    );
+    const manifest =
+      consumer.manifest === undefined ? consumerManifest("['acme_loyalty']") : consumer.manifest;
+    if (manifest !== null) {
+      write(join(root, 'apps', 'acme', 'modules', 'acme_overlay', 'manifest.ts'), manifest);
+    }
+    write(
+      join(root, 'apps', 'acme', 'modules', 'acme_loyalty', 'manifest.ts'),
+      "export const manifest = { id: 'acme_loyalty', version: '1.0.0', dependencies: [] };\n",
+    );
+    write(join(root, 'apps', 'acme', 'modules', 'acme_loyalty', 'backend.ts'), OWNER_BACKEND);
+    write(
+      join(root, 'apps', 'acme', 'modules', 'acme_loyalty', 'ports.ts'),
+      'export interface LoyaltyReadPort { points(id: string): number }\n',
+    );
+    return root;
+  }
+
+  async function reportOf(root: string) {
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
+    const json = JSON.parse(
+      report!.renderings.find((rendering) => rendering.outputPath.endsWith('.json'))!.content,
+    ) as {
+      entries: ReadonlyArray<{ key: string; kind: string; subject: string; owner: string | null }>;
+      boundary: { notRecorded: ReadonlyArray<{ seam: string; why: string }> };
+    };
+    return { report: report!, json };
+  }
+
+  it('is not a divergence: no `port-consumed` entry, and no reason asked for', async () => {
+    const { report, json } = await reportOf(siblingInstance());
+    expect(json.entries.map((entry) => entry.key).sort()).toEqual([
+      'port-consumed:acme_overlay:blogReadPort',
+      'port-provided:acme_loyalty:acmeLoyaltyReadPort',
+    ]);
+    expect(report.findings).toEqual([]);
+  });
+
+  it('a reason written for it describes no divergence', async () => {
+    const { report } = await reportOf(
+      siblingInstance(
+        SIBLING_DECLARATION.replace(
+          'reasons: {',
+          "reasons: {\n    'port-consumed:acme_overlay:acmeLoyaltyReadPort': 'Reads points.',",
+        ),
+      ),
+    );
+    expect(report.findings.map((finding) => finding.detail)).toEqual([
+      expect.stringContaining('port-consumed:acme_overlay:acmeLoyaltyReadPort'),
+    ]);
+  });
+
+  it('is named under `notRecorded`, as the deployment’s own surface', async () => {
+    const { json } = await reportOf(siblingInstance());
+    const entry = json.boundary.notRecorded.find((note) =>
+      note.seam.includes('a sibling overlay module'),
+    );
+    expect(entry?.why).toContain('diverges from nothing in core');
+  });
+
+  // Issue #1952: the port is the deployment's own surface, so it asks for no
+  // reason — and its edge is what lets the lifecycle refuse switching the provider
+  // off underneath the consumer. A `lazyPort` name a sibling provides with no
+  // declared edge behind it is refused, whatever the consumer imports.
+  describe('the consumer declares the provider (issue #1952)', () => {
+    const LOCAL_COPY_BACKEND = `import type { ModuleContext } from '@endora-commerce/platform/kernel';
+import { lazyPort } from '@endora-commerce/platform/kernel';
+interface LoyaltyReadPort { points(id: string): number }
+export function registerModule(ctx: ModuleContext): void {
+  const loyalty = lazyPort<LoyaltyReadPort>(ctx, 'acmeLoyaltyReadPort');
+  const posts = lazyPort<BlogReadPort>(ctx, 'blogReadPort');
+  void loyalty;
+  void posts;
+}
+`;
+
+    async function undeclared(root: string) {
+      return (await reportOf(root)).report.findings.filter(
+        (finding) => finding.kind === 'undeclared-port-dependency',
+      );
+    }
+
+    it('is refused when the manifest does not declare the sibling, naming both modules and the port', async () => {
+      const root = siblingInstance(SIBLING_DECLARATION, { manifest: consumerManifest('[]') });
+      const findings = await undeclared(root);
+      expect(findings).toHaveLength(1);
+      expect(findings[0]!.where).toBe('apps/acme/modules/acme_overlay/backend.ts:5');
+      expect(findings[0]!.detail).toContain("'acme_overlay'");
+      expect(findings[0]!.detail).toContain("'acme_loyalty'");
+      expect(findings[0]!.detail).toContain("'acmeLoyaltyReadPort'");
+      expect(findings[0]!.severity).toBeUndefined();
+
+      const result = await runGenerate({ cwd: root, dryRun: true });
+      expect(generateReport(result).join('\n')).toContain(
+        '[undeclared-port-dependency] apps/acme/modules/acme_overlay/backend.ts:5',
+      );
+      expect(generateFindingsRefusal(result)).toContain('[undeclared-port-dependency]');
+    });
+
+    it('is refused when the consumer has no manifest, or one whose list is not literal', async () => {
+      expect(await undeclared(siblingInstance(SIBLING_DECLARATION, { manifest: null }))).toHaveLength(1);
+      expect(
+        await undeclared(
+          siblingInstance(SIBLING_DECLARATION, { manifest: consumerManifest('[...BASE_DEPENDENCIES]') }),
+        ),
+      ).toHaveLength(1);
+    });
+
+    it('passes when the manifest declares the sibling, and `endora generate` is clean', async () => {
+      const root = siblingInstance();
+      expect(await undeclared(root)).toEqual([]);
+      const result = await runGenerate({ cwd: root, dryRun: true });
+      expect(result.overlayBoundary).toEqual([]);
+      expect(generateFindingsRefusal(result)).toBeNull();
+    });
+
+    it('passes when the sibling is declared transitively, through another overlay module', async () => {
+      const root = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest("['acme_bridge']"),
+        backend: LOCAL_COPY_BACKEND,
+      });
+      write(
+        join(root, 'apps', 'acme', 'modules', 'acme_bridge', 'manifest.ts'),
+        "export const manifest = { id: 'acme_bridge', version: '1.0.0', dependencies: ['acme_loyalty'] as const };\n",
+      );
+      write(
+        join(root, 'apps', 'acme', 'modules', 'acme_bridge', 'backend.ts'),
+        'export function registerModule(): void {}\n',
+      );
+      expect(await undeclared(root)).toEqual([]);
+    });
+
+    it('is refused with a local copy of the interface, which the overlay boundary cannot see', async () => {
+      const root = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest('[]'),
+        backend: LOCAL_COPY_BACKEND,
+      });
+      const result = await runGenerate({ cwd: root, dryRun: true });
+      // Nothing is imported from the sibling, so the import analysis has no edge…
+      expect(result.overlayBoundary).toEqual([]);
+      // …and the `lazyPort` name is what carries it.
+      expect((await undeclared(root)).map((finding) => finding.where)).toEqual([
+        'apps/acme/modules/acme_overlay/backend.ts:5',
+      ]);
+      expect(generateFindingsRefusal(result)).toContain('[undeclared-port-dependency]');
+    });
+
+    it('passes with a local copy when the manifest declares the sibling', async () => {
+      const root = siblingInstance(SIBLING_DECLARATION, { backend: LOCAL_COPY_BACKEND });
+      expect(await undeclared(root)).toEqual([]);
+    });
+
+    it('passes when the edge is an acknowledged or a non-binding dependency on that port', async () => {
+      const acknowledged = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest(
+          '[]',
+          "\n  acknowledgedDependencies: [\n    { moduleId: 'acme_loyalty', port: 'acmeLoyaltyReadPort', reason: 'Reads points.' },\n  ],",
+        ),
+      });
+      expect(await undeclared(acknowledged)).toEqual([]);
+
+      const nonBinding = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest(
+          '[]',
+          "\n  nonBindingDependencies: [\n    { moduleId: 'acme_loyalty', name: 'acmeLoyaltyReadPort', kind: 'degrades-without', whenAbsent: 'No points.', reason: 'Points are optional.' },\n  ],",
+        ),
+      });
+      expect(await undeclared(nonBinding)).toEqual([]);
+
+      // An edge on another port, or on another module, declares nothing for this one.
+      const elsewhere = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest(
+          '[]',
+          "\n  acknowledgedDependencies: [\n    { moduleId: 'acme_loyalty', port: 'acmeLoyaltyWritePort', reason: 'Writes points.' },\n  ],",
+        ),
+      });
+      expect(await undeclared(elsewhere)).toHaveLength(1);
+    });
+
+    // `check:port-dependencies` keys an acknowledged or non-binding edge on
+    // `<resolver>:<name>` and ignores the module it names; the refusal follows it.
+    it('accepts an acknowledged edge on the port whatever module it names, as the repository check does', async () => {
+      const root = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest(
+          '[]',
+          "\n  acknowledgedDependencies: [\n    { moduleId: 'acme_points', port: 'acmeLoyaltyReadPort', reason: 'Reads points.' },\n  ],",
+        ),
+      });
+      expect(await undeclared(root)).toEqual([]);
+    });
+
+    // The review of #2235: every spelling of the call the repository check reads
+    // is read here, through the one reader both share (`port-registrations.ts`).
+    const backendCalling = (preamble: string, call: string): string =>
+      `import type { ModuleContext } from '@endora-commerce/platform/kernel';\n` +
+      `${preamble}\n` +
+      `interface LoyaltyReadPort { points(id: string): number }\n` +
+      `export function registerModule(ctx: ModuleContext): void {\n` +
+      `  const loyalty = ${call};\n` +
+      `  void loyalty;\n` +
+      `}\n`;
+
+    it.each([
+      [
+        'an aliased import',
+        "import { lazyPort as lp } from '@endora-commerce/platform/kernel';",
+        "lp<LoyaltyReadPort>(ctx, 'acmeLoyaltyReadPort')",
+      ],
+      [
+        'a namespace import',
+        "import * as kernel from '@endora-commerce/platform/kernel';",
+        "kernel.lazyPort<LoyaltyReadPort>(ctx, 'acmeLoyaltyReadPort')",
+      ],
+      [
+        'a local binding of the helper',
+        "import { lazyPort } from '@endora-commerce/platform/kernel';\nconst port = lazyPort;",
+        "port<LoyaltyReadPort>(ctx, 'acmeLoyaltyReadPort')",
+      ],
+      [
+        'a deferred cradle read',
+        '',
+        "ctx.cradle<{ acmeLoyaltyReadPort: LoyaltyReadPort }>().acmeLoyaltyReadPort",
+      ],
+    ])('is refused when the port is resolved through %s', async (_shape, preamble, call) => {
+      const backend = backendCalling(preamble, call);
+      const line = backend.split('\n').findIndex((text) => text.includes('const loyalty')) + 1;
+      const refused = siblingInstance(SIBLING_DECLARATION, {
+        manifest: consumerManifest('[]'),
+        backend,
+      });
+      expect((await undeclared(refused)).map((finding) => finding.where)).toEqual([
+        `apps/acme/modules/acme_overlay/backend.ts:${String(line)}`,
+      ]);
+      expect(await undeclared(siblingInstance(SIBLING_DECLARATION, { backend }))).toEqual([]);
+    });
+
+    it('is refused for a cradle read inside a boot hook', async () => {
+      const backend =
+        `import type { ModuleContext } from '@endora-commerce/platform/kernel';\n` +
+        `export function registerModule(ctx: ModuleContext): void {\n` +
+        `  ctx.onBoot(async () => {\n` +
+        `    const { acmeLoyaltyReadPort } = ctx.cradle<{ acmeLoyaltyReadPort: unknown }>();\n` +
+        `    void acmeLoyaltyReadPort;\n` +
+        `  });\n` +
+        `}\n`;
+      const refused = siblingInstance(SIBLING_DECLARATION, { manifest: consumerManifest('[]'), backend });
+      expect((await undeclared(refused)).map((finding) => finding.where)).toEqual([
+        'apps/acme/modules/acme_overlay/backend.ts:4',
+      ]);
+    });
+  });
+});
+
 describe('what the instance cannot derive, the artefact says', () => {
-  it('states the attribution narrowing in the report’s own boundary', () => {
+  it('states the attribution narrowing in the report’s own boundary', async () => {
     const root = instance();
-    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
     const markdown = report!.renderings.find((r) => r.outputPath.endsWith('.md'))!.content;
     expect(markdown).toContain('the module behind a container name the platform registers on its behalf');
     expect(markdown).toContain('published `./backend` artefact');
@@ -323,9 +691,9 @@ describe('what the instance cannot derive, the artefact says', () => {
     );
   });
 
-  it('renders markdown and JSON, never a typed module naming a type it cannot import', () => {
+  it('renders markdown and JSON, never a typed module naming a type it cannot import', async () => {
     const root = instance();
-    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
     expect(report!.renderings.map((rendering) => rendering.outputPath)).toEqual([
       join(root, 'apps', 'acme', 'divergence.generated.md'),
       join(root, 'apps', 'acme', 'divergence.generated.json'),
@@ -336,9 +704,9 @@ describe('what the instance cannot derive, the artefact says', () => {
     }
   });
 
-  it('names `endora generate` and tells the client to commit it', () => {
+  it('names `endora generate` and tells the client to commit it', async () => {
     const root = instance();
-    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
     const markdown = report!.renderings[0]!.content;
     expect(markdown).toContain('endora generate');
     expect(markdown).not.toContain('overlay:divergence');
@@ -380,7 +748,7 @@ describe('the declaration is read as source text, and an unreadable one is never
     const root = instance({
       declaration: `export const divergence = { omittedModules: [], decorationOrder: {}, reasons: {} };\n`,
     });
-    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
     const undeclared = report!.findings.filter((f) => f.kind === 'undeclared-divergence');
     expect(undeclared.length).toBeGreaterThan(0);
     // SC-001's second rule. Measured on a real scaffolded instance before the
@@ -406,20 +774,20 @@ describe('the declaration is read as source text, and an unreadable one is never
 });
 
 describe('refusals — one per input whose absence makes the report vacuously clean', () => {
-  it('refuses an instance whose platform does not resolve', () => {
+  it('refuses an instance whose platform does not resolve', async () => {
     const root = instance({ platform: false });
-    expect(() => renderInstanceDivergence({ root, packages: installedOf(root) })).toThrow(
+    await expect(renderInstanceDivergence({ root, packages: installedOf(root) })).rejects.toThrow(
       DivergenceHostError,
     );
   });
 
-  it('refuses a package that publishes a `./backend` subpath with nothing behind it', () => {
+  it('refuses a package that publishes a `./backend` subpath with nothing behind it', async () => {
     const root = instance();
     rmSync(join(root, 'node_modules', SCOPE, 'mod-blog', 'dist', 'backend'), {
       recursive: true,
       force: true,
     });
-    expect(() => renderInstanceDivergence({ root, packages: installedOf(root) })).toThrow(
+    await expect(renderInstanceDivergence({ root, packages: installedOf(root) })).rejects.toThrow(
       /could not be read/,
     );
   });
@@ -549,11 +917,11 @@ export function registerModule(ctx: ModuleContext): void {
     return root;
   }
 
-  it('attributes a decoration of the overlay module’s own registration to it', () => {
+  it('attributes a decoration of the overlay module’s own registration to it', async () => {
     // A8's exact shape. Before the repair the entry's owner was `null` and an
     // `unowned-subject` finding stood beside it.
     const root = selfDecoratingInstance();
-    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
     const json = JSON.parse(
       report!.renderings.find((rendering) => rendering.outputPath.endsWith('.json'))!.content,
     ) as { entries: ReadonlyArray<{ kind: string; subject: string; owner: string | null }> };
@@ -567,21 +935,21 @@ export function registerModule(ctx: ModuleContext): void {
     );
   });
 
-  it('raises neither `unowned-subject` nor the `stale-reason` beside it', () => {
+  it('raises neither `unowned-subject` nor the `stale-reason` beside it', async () => {
     // The two findings A8 printed, and the second is why they go together: the
     // declared reason keys to a derived entry only once the entry is derived,
     // so removing the first removes the second.
     const root = selfDecoratingInstance();
-    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
 
     expect(report?.findings).toEqual([]);
   });
 
-  it('still lets an installed package own a name it registers', () => {
+  it('still lets an installed package own a name it registers', async () => {
     // The discrimination: the deployment's claims are merged over the packages'
     // and must not take a package's own name away from it.
     const root = instance();
-    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
     const json = JSON.parse(
       report!.renderings.find((rendering) => rendering.outputPath.endsWith('.json'))!.content,
     ) as { entries: ReadonlyArray<{ kind: string; subject: string; owner: string | null }> };
@@ -592,12 +960,12 @@ export function registerModule(ctx: ModuleContext): void {
     });
   });
 
-  it('keys the claim from the overlay source’s own module id, never from a path', () => {
+  it('keys the claim from the overlay source’s own module id, never from a path', async () => {
     // `moduleOf`'s overlay regexp requires `/src/apps/`, which no instance has,
     // so a claim placed by path would attribute nothing here. Proven by the
     // module id appearing as an owner at all over an `apps/…` path.
     const root = selfDecoratingInstance();
-    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
     const markdown = report!.renderings.find((r) => r.outputPath.endsWith('.md'))!.content;
 
     expect(markdown).toContain('acme_overlay');
@@ -622,7 +990,7 @@ function applyWraps(di) {
 }
 `;
 
-  it('reads a decoration written in an unannotated `.js` overlay module', () => {
+  it('reads a decoration written in an unannotated `.js` overlay module', async () => {
     // `walkAnalysableSources` has always admitted `.js`, and `contextBindings`
     // placed a receiver only on a parameter annotated `ModuleContext` — which a
     // `.js` file cannot write. So a client writing JavaScript got a **clean
@@ -631,7 +999,7 @@ function applyWraps(di) {
     const root = instance({ overlay: false });
     write(join(root, 'apps', 'acme', 'modules', 'acme_overlay', 'backend.js'), JS_OVERLAY);
 
-    const [report] = renderInstanceDivergence({ root, packages: installedOf(root) });
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
     const json = JSON.parse(
       report!.renderings.find((rendering) => rendering.outputPath.endsWith('.json'))!.content,
     ) as { entries: ReadonlyArray<{ kind: string; subject: string; owner: string | null }> };
@@ -648,7 +1016,7 @@ function applyWraps(di) {
     const root = instance({ overlay: false });
     write(join(root, 'apps', 'acme', 'modules', 'acme_overlay', 'backend.js'), UNREADABLE_OVERLAY);
 
-    expect(() => renderInstanceDivergence({ root, packages: installedOf(root) })).toThrow(
+    await expect(renderInstanceDivergence({ root, packages: installedOf(root) })).rejects.toThrow(
       DivergenceHostError,
     );
     // Through the command, it is the exit-2 class and never a rendered pass.
@@ -747,66 +1115,236 @@ describe('a finding fails the command, after the report is written', () => {
 });
 
 /**
- * An overlay module contributes no schema (D-106). This repository's generator
- * refuses one; an instance has no such generator, and the platform's discovery
- * reads migrations and entities from installed packages alone — so a
- * `migrations/` directory in an overlay module was ignored, no table was
- * created, and the first report was a query against a relation that is not
- * there.
+ * An overlay module may own a table (`specs/190-overlay-full-modules/` FR-037,
+ * D-297). `endora generate` used to refuse a `migrations/` or `entities/`
+ * directory under one, because nothing in an instance read them; the platform
+ * now reads them at runtime from the deployment root (`overlay-schema.ts`), so
+ * the refusal is gone and the artefacts this command renders name none of it —
+ * which deployment a process runs as is a fact about the process (D-104).
  */
-describe('overlay schema is refused, not ignored', () => {
+describe('overlay schema is accepted, and rendered into nothing', () => {
   const overlayDir = (root: string): string =>
     join(root, 'apps', 'acme', 'modules', 'acme_overlay');
 
-  it('refuses a migration under an overlay module, before anything is written', async () => {
+  it('an overlay module shipping an entity and a migration generates as one without', async () => {
     const root = instance();
     write(
-      join(overlayDir(root), 'migrations', 'Migration20260101T000000_acme.ts'),
-      'export class Migration20260101T000000_acme {}\n',
+      join(overlayDir(root), 'migrations', '20260101T000000_acme_overlay_init.ts'),
+      'export class Migration20260101T000000AcmeOverlayInit {}\n',
     );
-    const error = await runGenerate({ cwd: root }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(GenerateInputError);
-    const message = (error as Error).message;
-    expect(message).toContain(
-      'apps/acme/modules/acme_overlay/migrations/Migration20260101T000000_acme.ts',
-    );
-    expect(message).toContain('no schema');
-    // The remedy, in terms an instance has: a module package.
-    expect(message).toContain('module package');
-    expect(() => readFileSync(join(root, 'apps', 'acme', 'divergence.generated.md'))).toThrow();
-  });
-
-  it('refuses a file under an `entities/` directory', async () => {
-    const root = instance();
-    write(join(overlayDir(root), 'entities', 'note.entity.ts'), 'export class Note {}\n');
-    const error = await runGenerate({ cwd: root }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(GenerateInputError);
-    expect((error as Error).message).toContain(
-      'apps/acme/modules/acme_overlay/entities/note.entity.ts',
-    );
-  });
-
-  it('refuses an `@Entity()` class wherever the file sits', async () => {
-    const root = instance();
     write(
-      join(overlayDir(root), 'note.ts'),
-      `import { Entity } from '@mikro-orm/core';\n@Entity()\nexport class Note {}\n`,
+      join(overlayDir(root), 'entities', 'note.entity.ts'),
+      `import { Entity } from '@mikro-orm/decorators/legacy';\n@Entity()\nexport class Note {}\n`,
     );
-    const error = await runGenerate({ cwd: root }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(GenerateInputError);
-    expect((error as Error).message).toContain('apps/acme/modules/acme_overlay/note.ts');
+    const result = await runGenerate({ cwd: root });
+    expect(result.divergence).toHaveLength(1);
+    expect(readFileSync(join(root, 'apps', 'acme', 'divergence.generated.md'), 'utf8')).not.toContain(
+      'Migration20260101T000000AcmeOverlayInit',
+    );
   });
 
-  it('is exit 1 through the program: the remedy is the operator’s', async () => {
+  it('is exit 0 through the program', async () => {
     const root = instance();
-    write(join(overlayDir(root), 'migrations', 'm.ts'), 'export {};\n');
+    write(join(overlayDir(root), 'migrations', '20260101T000000_acme_overlay_init.ts'), 'export {};\n');
     const result = await runProgram(['generate'], root);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain('apps/acme/modules/acme_overlay/migrations/m.ts');
+    expect(result.code, result.stderr).toBe(0);
   });
 
   it('an overlay module with neither is not refused', async () => {
     const result = await runGenerate({ cwd: instance() });
     expect(result.divergence).toHaveLength(1);
+  });
+});
+
+/**
+ * Issue #2549 — the instance host reads what the installed packages' manifests
+ * declare, as this repository's `backend/scripts/generate-divergence.ts` reads
+ * them out of the generated manifest index.
+ *
+ * Before the fix, `renderInstanceDivergence` passed none of the four
+ * manifest-derived inputs to the analysis: every overlay `policyContributions`
+ * entry was `unowned-policy-point` — an error, so `endora generate` (and the
+ * admin build that runs it) exited 1 over a participant the composed instance
+ * evaluates — a grant naming a first-party module was never
+ * `policy-grant-not-a-package`, and every `command-hook` and `form-override`
+ * entry carried no owner. The run already imports each installed package's
+ * published manifest for palette coverage and the admin forms, so the
+ * boundary notes' *"an instance reads no module manifest"* was no longer true.
+ */
+describe('the installed packages’ manifests reach the analysis (issue #2549)', () => {
+  const ORGANIZATIONS = `${SCOPE}/mod-organizations`;
+
+  interface RenderedJson {
+    readonly entries: ReadonlyArray<{ key: string; kind: string; module: string; owner: string | null; detail: Record<string, unknown> }>;
+    readonly boundary: { readonly notRecorded: ReadonlyArray<{ seam: string }> };
+  }
+
+  /** The JSON rendering of one deployment's report. */
+  function jsonOf(report: { renderings: ReadonlyArray<{ outputPath: string; content: string }> } | undefined): RenderedJson {
+    return JSON.parse(report!.renderings.find((rendering) => rendering.outputPath.endsWith('.json'))!.content) as RenderedJson;
+  }
+
+  /** A first-party module package that declares a policy point, a hookable action and a field set. */
+  function installOwner(root: string): void {
+    const dir = join(root, 'node_modules', SCOPE, 'mod-organizations');
+    write(
+      join(dir, 'package.json'),
+      JSON.stringify({
+        name: ORGANIZATIONS,
+        version: '1.0.0',
+        endora: { type: 'module', id: 'organizations' },
+        exports: { '.': './dist/manifest.js', './backend': './dist/backend/index.js' },
+      }),
+    );
+    write(join(dir, 'dist', 'backend', 'index.js'), 'export function registerModule(ctx) {}\n');
+    write(
+      join(dir, 'dist', 'manifest.js'),
+      // A call, never a literal — the shape `organizations` really publishes
+      // (`toPolicyPointDeclaration(REGISTRATION_CONFLICT_POLICY_POINT)`), and
+      // the reason no source-text reading can answer this.
+      `const point = (ref) => ({ id: ref.id, combiner: ref.combiner });\n` +
+        `export const manifest = {\n` +
+        `  id: 'organizations',\n` +
+        `  policyPoints: [point({ id: 'organizations.registrationConflict', combiner: 'chain' })],\n` +
+        `  hookableActions: [{ action: 'organization.register', objectType: 'organization', phases: ['beforeCommit'] }],\n` +
+        `  fieldSets: [{ id: 'organization' }],\n` +
+        `};\n`,
+    );
+  }
+
+  const KEY_PARTICIPANT = 'policy-participant:acme_rules:organizations.registrationConflict#my-rule';
+  const KEY_HOOK = 'command-hook:acme_rules:organization.register#stamp';
+  const KEY_OVERRIDE = 'form-override:acme_rules:organization.taxId';
+
+  /** An instance whose overlay module takes part in, hooks and overrides what `organizations` declares. */
+  function contributingInstance(grants = ''): string {
+    const root = instance({
+      overlay: false,
+      declaration: `export const divergence = {
+  omittedModules: [],
+  decorationOrder: {},
+  reasons: {
+    '${KEY_PARTICIPANT}': 'A company record without an account takes a join request.',
+    '${KEY_HOOK}': 'Stamps the ERP code on a new organization.',
+    '${KEY_OVERRIDE}': 'Polish buyers know the tax id as NIP.',
+  },${grants}
+};
+`,
+    });
+    installOwner(root);
+    // The platform's \`ModuleContext\` with the two seams this overlay calls.
+    write(
+      join(root, 'node_modules', SCOPE, 'platform', 'dist', 'kernel', 'module-context.d.ts'),
+      MODULE_CONTEXT_DECLARATIONS.replace(
+        '    readonly log: unknown;',
+        '    commandHooks(entries: readonly unknown[]): void;\n' +
+          '    policyParticipants(entries: readonly unknown[]): void;\n' +
+          '    readonly log: unknown;',
+      ),
+    );
+    const overlay = join(root, 'apps', 'acme', 'modules', 'acme_rules');
+    write(
+      join(overlay, 'manifest.ts'),
+      `import { defineModuleManifest } from '@endora-commerce/contracts';
+export const manifest = defineModuleManifest({
+  id: 'acme_rules',
+  name: 'Acme rules',
+  version: '1.0.0',
+  dependencies: ['organizations'],
+  policyContributions: [
+    { point: 'organizations.registrationConflict', id: 'my-rule', reasonCodes: [], reason: 'A record without an account takes a join request.' },
+  ],
+  formOverrides: [
+    { target: 'organization.taxId', labelKey: 'fields.nip', reason: 'Polish buyers know it as NIP.' },
+  ],
+});
+`,
+    );
+    write(
+      join(overlay, 'backend.ts'),
+      `import type { ModuleContext } from '@endora-commerce/platform/kernel';
+export function registerModule(ctx: ModuleContext): void {
+  ctx.commandHooks([
+    { id: 'stamp', on: { action: 'organization.register', objectType: 'organization', phases: ['beforeCommit'] }, phase: 'beforeCommit', handler: () => undefined },
+  ]);
+  ctx.policyParticipants([{ id: 'my-rule', point: REGISTRATION_CONFLICT_POLICY_POINT, decide: (_input, previous) => previous }]);
+}
+`,
+    );
+    return root;
+  }
+
+  it('records an overlay participation in an installed package’s point, owned by it, with its combiner', async () => {
+    const root = contributingInstance();
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
+    expect(report?.findings.filter((finding) => finding.kind === 'unowned-policy-point')).toEqual([]);
+    const entry = jsonOf(report).entries.find((candidate) => candidate.key === KEY_PARTICIPANT);
+    expect(entry?.owner).toBe('organizations');
+    expect(entry?.detail).toMatchObject({ kind: 'policy-participant', combiner: 'chain' });
+  });
+
+  it('attributes a command hook and a form override to the module whose manifest declares the subject', async () => {
+    const root = contributingInstance();
+    const [report] = await renderInstanceDivergence({ root, packages: installedOf(root) });
+    const { entries, boundary } = jsonOf(report);
+    expect(entries.find((entry) => entry.key === KEY_HOOK)?.owner).toBe('organizations');
+    expect(entries.find((entry) => entry.key === KEY_OVERRIDE)?.owner).toBe('organizations');
+    const notRecorded = boundary.notRecorded.map((entry) => entry.seam);
+    expect(notRecorded).not.toContain('the module that declares a hooked action hookable');
+    expect(notRecorded).not.toContain('the module that owns an overridden field set');
+  });
+
+  it('`endora generate` is clean, where it exited 1 before', async () => {
+    const result = await runGenerate({ cwd: contributingInstance(), dryRun: true });
+    expect(generateReport(result).join('\n')).not.toContain('[unowned-policy-point]');
+    expect(generateFindingsRefusal(result)).toBeNull();
+  });
+
+  it('a grant naming a first-party module is `policy-grant-not-a-package`; one naming a third-party package is recorded', async () => {
+    const root = contributingInstance(`
+  policyParticipantGrants: {
+    'organizations.registrationConflict': [
+      { moduleId: 'blog', packageName: '${SCOPE}/mod-blog', reason: 'The blog module takes part.' },
+      { moduleId: 'acme_credit', packageName: '@acme/credit', reason: 'The credit bureau package takes part.' },
+    ],
+  },`);
+    const [report] = await renderInstanceDivergence({
+      root,
+      packages: installedOf(root),
+      firstParty: new Set([`${SCOPE}/mod-blog\0blog`, `${ORGANIZATIONS}\0organizations`]),
+    });
+    const refused = report?.findings.filter((finding) => finding.kind === 'policy-grant-not-a-package') ?? [];
+    expect(refused).toHaveLength(1);
+    expect(refused[0]!.detail).toContain("'blog'");
+    expect(jsonOf(report).entries.find((entry) => entry.kind === 'policy-participant-grant')?.module).toBe('acme_credit');
+  });
+
+  it('reads `policyParticipantGrants` out of `divergence.ts`, which this reader dropped before', () => {
+    const reading = readDivergenceDeclaration(
+      `export const divergence = {
+        omittedModules: [],
+        decorationOrder: {},
+        reasons: {},
+        policyParticipantGrants: {
+          'organizations.moderation': [{ moduleId: 'acme_credit', packageName: '@acme/credit', reason: 'The bureau score decides.' }],
+        },
+      };`,
+      'apps/acme/divergence.ts',
+    );
+    expect(reading.unresolved).toEqual([]);
+    expect(reading.declaration.policyParticipantGrants).toEqual({
+      'organizations.moderation': [{ moduleId: 'acme_credit', packageName: '@acme/credit', reason: 'The bureau score decides.' }],
+    });
+    expect(
+      readDivergenceDeclaration(`export const divergence = { policyParticipantGrants: { 'organizations.moderation': GRANTS } };`, 'apps/acme/divergence.ts')
+        .unresolved,
+    ).toEqual(['policyParticipantGrants.organizations.moderation (not a literal array of grants)']);
+  });
+
+  it('a package whose manifest cannot be imported stops the run, named, rather than reading as declaring nothing', async () => {
+    const root = contributingInstance();
+    write(join(root, 'node_modules', SCOPE, 'mod-organizations', 'dist', 'manifest.js'), 'export const manifest = ;\n');
+    await expect(renderInstanceDivergence({ root, packages: installedOf(root) })).rejects.toThrow(DivergenceHostError);
+    await expect(renderInstanceDivergence({ root, packages: installedOf(root) })).rejects.toThrow(ORGANIZATIONS);
   });
 });

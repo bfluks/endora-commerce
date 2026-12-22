@@ -2,6 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import type { AuditPort } from '@endora-commerce/platform/kernel';
 import type { EventBus } from '@endora-commerce/platform/events';
 import type {
+  AdminI18nTranslatePort,
   AdminRolePort,
   AssetReadPort,
   AssetsLibraryPort,
@@ -19,12 +20,29 @@ import type {
   InvoicePdfPort,
   InvoiceReadPort,
   OrderReadPort,
+  OrganizationPermissionPort,
+  PaymentAttemptStatus,
+  PaymentReadPort,
+  ReturnCaseCommandPort,
+  ReturnRefundReadPort,
   SettingWriteValidatorRegistryPort,
   SettingsAdminPort,
   TransactionalEmailSender,
 } from '@endora-commerce/contracts';
+import { moneySum, supportedLanguageOf } from '@endora-commerce/contracts';
+
+/**
+ * A payment attempt whose amount was captured: paid, or paid and since
+ * refunded in part or in full (a refund is the return's to record, not the
+ * invoice's).
+ */
+const CAPTURED: ReadonlySet<PaymentAttemptStatus> = new Set(['paid', 'partially_refunded', 'refunded']);
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { effectiveState, enterSystemScope, lazyPort } from '@endora-commerce/platform/kernel';
+import {
+  effectiveState,
+  lazyPort,
+  deferRequireAdmin,
+} from '@endora-commerce/platform/kernel';
 import { z } from 'zod';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { FastifyRequest } from 'fastify';
@@ -43,15 +61,23 @@ import { createNumberingPatternValidator } from './services/numbering-write-vali
 import {
   createAssetImageLoader,
   createChannelLanguageResolver,
+  createChannelUrlFactsResolver,
   createRecipientEmailResolver,
+  createReturnRefundsLookup,
 } from './services/cross-module-context.js';
 import { INVOICE_ISSUED_DEFAULT } from './email-templates/invoice-issued.default.js';
 import { InvoiceExternalAttachment } from './entities/invoice-external-attachment.entity.js';
 import { InvoiceLine } from './entities/invoice-line.entity.js';
 import { InvoiceNumberCounter } from './entities/invoice-number-counter.entity.js';
-import { createInvoiceDocumentType } from './document/invoice-document-type.js';
+import { createInvoiceDocumentType, INVOICE_RENDER_LANGUAGE } from './document/invoice-document-type.js';
+import type { InvoicesTranslate } from './invoices-prose.js';
 import { GRANT_DONE_SETTING, grantDocumentTemplatesAccess } from './document/document-templates-grant.js';
 import { Invoice } from './entities/invoice.entity.js';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import {
+  INVOICES_MERGE_PARTICIPATION_KEY,
+  InvoiceOrganizationMergeParticipant,
+} from './merge/organization-merge-participant.js';
 
 /**
  * `invoices` — a document module with a late-bound verifier (feature 072,
@@ -95,13 +121,16 @@ import { Invoice } from './entities/invoice.entity.js';
  * Same distinction `pwa`'s auto-trigger resolvers drew — absence removes a
  * feature, it does not weaken a check.
  *
- * `audit` and `auditLog` are two different sinks and both stop being optional:
- * the first records issuance and correction (FR-035), the second is the
- * co-transactional sink for template writes. An invoice is a legal document, so
- * "issued but unrecorded" is the wrong failure to leave reachable by omission.
+ * `commandBus` and `auditLog` are both required: issuance and correction run
+ * as the `invoice.issued` and `invoice.corrected` Commands, whose bus records
+ * their one entry in the document's own transaction (FR-035, issue #2474), and
+ * the second is the co-transactional sink for template writes. An invoice is a
+ * legal document, so "issued but unrecorded" is the wrong failure to leave
+ * reachable by omission.
  */
 
 export interface InvoicesCradle {
+  readonly commandBus: CommandBus;
   readonly emFactory: () => EntityManager;
   readonly eventBus: EventBus;
   readonly auditLogService: AuditPort;
@@ -130,6 +159,15 @@ export interface InvoicesCradle {
 }
 
 export function registerModule(ctx: ModuleContext): void {
+  // This module's bundle, for the invoice labels and line names it writes in
+  // the invoice's language (issue #95). Resolved per call, so the gate stays live.
+  const translate: InvoicesTranslate = (key, language, params) =>
+    lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService').translate(
+      'invoices',
+      key,
+      language,
+      params,
+    );
   ctx.di.register({
     /**
      * Feature 078, D-95.3 / D-95.4 — the boot-time numbering configuration.
@@ -182,7 +220,7 @@ export function registerModule(ctx: ModuleContext): void {
       .singleton(),
 
     invoices: ctx
-      .asFunction(({ emFactory, eventBus, auditLogService }: InvoicesCradle) => {
+      .asFunction(({ emFactory, eventBus, auditLogService, commandBus }: InvoicesCradle) => {
         const cradle = (): InvoicesCradle => ctx.cradle<InvoicesCradle>();
         const result = invoicesModule({
           emFactory,
@@ -193,6 +231,12 @@ export function registerModule(ctx: ModuleContext): void {
           // `orders` an operator had switched off. `orders` is already a
           // binding dependency of this manifest and the edge stays fail-closed.
           orderReadPort: lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
+          // Which of the Organization's ERP-imported sale documents a buyer
+          // reads: the order-invoice rule (`orders.view_organization`).
+          // `organizations` is already a binding dependency of this manifest
+          // and is non-deactivatable, so the edge adds no off-state.
+          organizationPermissions: lazyPort<OrganizationPermissionPort>(ctx, 'organizationPermissionPort'),
+          translate,
           assetReadPort: lazyPort<AssetReadPort>(ctx, 'assetReadPort'),
           assetsLibrary: lazyPort<AssetsLibraryPort>(ctx, 'assetsLibraryPort'),
           // Feature 134, T061 — this module's own registry, not a connector's
@@ -200,14 +244,13 @@ export function registerModule(ctx: ModuleContext): void {
           // `null` for a provider that is absent, off or unknown.
           saleDocumentAttachments: cradle().invoiceAttachmentFetchRegistry,
           eventBus,
-          audit: auditLogService,
+          commandBus,
           auditLog: auditLogService,
           settingsService: lazyPort<InvoicesModuleOptions['settingsService']>(
             ctx,
             'settingsReadPort',
           ),
-          requireAdmin: (permission) => async (req, reply) =>
-            ctx.cradle<InvoicesCradle>().requireAdmin(permission)(req, reply),
+          requireAdmin: deferRequireAdmin(() => ctx.cradle<InvoicesCradle>().requireAdmin),
           requireCustomer: (req, reply) =>
             ctx.cradle<InvoicesCradle>().requireCustomer(req, reply),
           // T118c — the platform's own actor resolvers, read per request. Both
@@ -227,10 +270,37 @@ export function registerModule(ctx: ModuleContext): void {
             lazyPort<CustomerAccountReadPort>(ctx, 'customerAccountReadPort'),
           ),
           resolveLanguage: createChannelLanguageResolver(emFactory),
+          channelUrlFactsFor: createChannelUrlFactsResolver(emFactory),
           loadAssetImage: createAssetImageLoader(lazyPort<AssetReadPort>(ctx, 'assetReadPort')),
           // `specs/152-compare-pdf-template/` — every invoice PDF is produced
           // by `document_templates`, which this manifest binds (owner answer N2).
           documents: lazyPort<DocumentRenderPort>(ctx, 'documentRenderPort'),
+          // Issue #417 — what was captured for an order, from `payments` when
+          // it is present (a `degrades-without` dependency of this manifest).
+          capturedPayments: {
+            capturedFor: async (orderId) => {
+              if (!effectiveState.isPresent('payments')) return null;
+              const captured = (await lazyPort<PaymentReadPort>(ctx, 'paymentReadPort').listByOrderId(orderId)).filter(
+                (p) => CAPTURED.has(p.status),
+              );
+              if (captured.length === 0) return null;
+              // Each captured attempt once, and what was refunded from it (review of PR #423).
+              return {
+                captured: moneySum(captured.map((p) => p.amount)),
+                refunded: moneySum(captured.map((p) => p.refundedAmount)),
+              };
+            },
+          },
+          // What the order's settled return cases refunded, took back and
+          // reduced (issues #428, #435, #876, #1364), from `returns` when it
+          // is present (a `degrades-without` dependency of this manifest).
+          returnRefunds: createReturnRefundsLookup(
+            (moduleId) => effectiveState.isPresent(moduleId),
+            () => lazyPort<ReturnRefundReadPort>(ctx, 'returnRefundReadPort'),
+            // Issue #2754 — the corrections a complaint settled before the
+            // order's first VAT invoice waits for, issued straight after it.
+            () => lazyPort<ReturnCaseCommandPort>(ctx, 'returnCaseCommandPort'),
+          ),
           ledgerRouting: {
             numberingModeFor: async (salesChannelId) => {
               if (!effectiveState.isPresent('invoice_ledger')) return 'endora';
@@ -306,7 +376,14 @@ export function registerModule(ctx: ModuleContext): void {
 
   ctx.di.providePort<InvoicePdfPort>(
     'invoicePdfPort',
-    ctx.asFunction(() => createInvoicePdfPort()).singleton(),
+    ctx
+      .asFunction(({ invoices }: InvoicesCradle) =>
+        createInvoicePdfPort({
+          invoiceService: invoices.handle.invoiceService,
+          documents: lazyPort<DocumentRenderPort>(ctx, 'documentRenderPort'),
+        }),
+      )
+      .singleton(),
   );
 
   /**
@@ -357,11 +434,11 @@ export function registerModule(ctx: ModuleContext): void {
     'correctiveInvoicePort',
     ctx
       .asFunction(
-        ({ emFactory, eventBus, auditLogService }: InvoicesCradle) =>
+        ({ emFactory, eventBus, commandBus }: InvoicesCradle) =>
           new CorrectiveInvoiceProvider(
             emFactory,
             () => numberGenerator,
-            auditLogService,
+            commandBus,
             eventBus,
             {
               numberingModeFor: async (salesChannelId) => {
@@ -379,6 +456,8 @@ export function registerModule(ctx: ModuleContext): void {
                 ).activeVendorModuleId();
               },
             },
+            // A price-reduction line is named in the document's language (issue #885).
+            { translate, language: supportedLanguageOf(INVOICE_RENDER_LANGUAGE) },
           ),
       )
       .singleton(),
@@ -479,6 +558,7 @@ export function registerModule(ctx: ModuleContext): void {
       createInvoiceDocumentType({
         contributed: invoicePdfBlockRegistry,
         loadAssetImage: invoices.handle.loadAssetImage,
+        translate,
       }),
     );
   });
@@ -490,26 +570,44 @@ export function registerModule(ctx: ModuleContext): void {
    * (D-68): with invoicing off nothing is written, and the grant runs the first
    * boot invoicing is present again. Once it has run, a hidden setting says so
    * and it never runs again.
+   *
+   * It opens no scope of its own. The platform runs every boot hook inside the
+   * system scope it enters for that module (`boot: invoices`, entry point
+   * `boot`), so the hook already crosses organisations and that access is
+   * already recorded. `enterSystemScope` is for starting a detached execution
+   * — a worker, a timer — and calling it here recorded a second widening on
+   * every boot, labelled `worker` although nothing but the boot ran it.
    */
   ctx.onBoot(async () => {
     if (!effectiveState.isPresent('invoices')) return;
     const settings = lazyPort<InvoicesModuleOptions['settingsService']>(ctx, 'settingsReadPort');
     const settingsAdmin = lazyPort<SettingsAdminPort>(ctx, 'settingsAdminService');
-    await enterSystemScope('invoices: one-time document template access grant', () =>
-      grantDocumentTemplatesAccess({
-        roles: lazyPort<AdminRolePort>(ctx, 'adminRolePort'),
-        isDone: () => settings.get(GRANT_DONE_SETTING, null, z.boolean()),
-        markDone: async () => {
-          await settingsAdmin.setValueForAllChannels(GRANT_DONE_SETTING, true, null, { actorAdminUserId: null });
-        },
-      }).then((outcome) => {
-        if (outcome.status === 'granted' && outcome.roleCodes.length > 0) {
-          ctx.log.info({ roleCodes: outcome.roleCodes }, '[invoices] granted document template access to roles');
-        }
-      }),
-    );
+    const outcome = await grantDocumentTemplatesAccess({
+      roles: lazyPort<AdminRolePort>(ctx, 'adminRolePort'),
+      isDone: () => settings.get(GRANT_DONE_SETTING, null, z.boolean()),
+      markDone: async () => {
+        await settingsAdmin.setValueForAllChannels(GRANT_DONE_SETTING, true, null, { actorAdminUserId: null });
+      },
+    });
+    if (outcome.status === 'granted' && outcome.roleCodes.length > 0) {
+      ctx.log.info({ roleCodes: outcome.roleCodes }, '[invoices] granted document template access to roles');
+    }
   });
 
+  /**
+   * `specs/192-organization-merge/` T044 — this module's part of an
+   * Organization merge: the loser's invoices move to the survivor in the
+   * `records` phase, through `invoice.merge_reassign`; the issued documents are
+   * not touched (FR-043). Registration only; the platform's runner calls it.
+   */
+  ctx.merge.participate(
+    'organization',
+    INVOICES_MERGE_PARTICIPATION_KEY,
+    new InvoiceOrganizationMergeParticipant({
+      emFactory: () => ctx.cradle<InvoicesCradle>().emFactory(),
+      commandBus: () => ctx.cradle<InvoicesCradle>().commandBus,
+    }),
+  );
 }
 
 /**
