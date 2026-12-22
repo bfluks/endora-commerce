@@ -7,15 +7,25 @@ import {
   type AutomationSummary,
   type CreateAutomationRequest,
   type NewsletterSendProvider,
+  type SubscriberStatus,
   type UpdateAutomationRequest,
+  isUuidShape,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
-import { recordAuditFromContext } from '@endora-commerce/platform/commands';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import { cleanEmailBuilderContent } from '@endora-commerce/email-components/tree/clean-stored-html';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import {
+  automationIssues,
+  makeActivateAutomationCommand,
+  makeCreateAutomationCommand,
+  makePauseAutomationCommand,
+  makeUpdateAutomationCommand,
+} from '../commands/automation.commands.js';
 import { NewsletterAutomation } from '../entities/newsletter-automation.entity.js';
 import { NewsletterAutomationRun } from '../entities/newsletter-automation-run.entity.js';
 import { NewsletterSubscriber } from '../entities/newsletter-subscriber.entity.js';
 import { NewsletterSendRecord } from '../entities/newsletter-send-record.entity.js';
+import { NewsletterSuppression } from '../entities/newsletter-suppression.entity.js';
 import type {
   NewsletterContentService,
   EmailBrandingResolver,
@@ -27,6 +37,18 @@ import type { NewsletterLinkBuilder } from './subscriber.service.js';
 
 const DAY_MS = 86_400_000;
 
+/**
+ * A committed subscriber write, as automation enrolment reads it (issue
+ * #1833): the status before and after, and the tag ids before and after.
+ */
+export interface SubscriberEnrolmentTransition {
+  subscriberId: string;
+  previousStatus: SubscriberStatus | null;
+  status: SubscriberStatus;
+  tagIdsBefore: readonly string[];
+  tagIdsAfter: readonly string[];
+}
+
 export interface AutomationServiceDeps {
   emFactory: () => EntityManager;
   content: NewsletterContentService;
@@ -36,8 +58,12 @@ export interface AutomationServiceDeps {
   resolveSender: () => Promise<{ fromEmail: string; fromName: string }>;
   /** Enqueue the next step (production: BullMQ delayed job). */
   enqueueStep: (runId: string, stepIndex: number, delayMs: number) => Promise<void>;
-  /** Feature 054 — audits automation lifecycle writes co-transactionally when provided. */
-  auditLog?: AuditPort;
+  /**
+   * The platform's Command Bus. Every automation write — create, update,
+   * activate, pause — runs a Command on it (issue #1395, Principle XIII), which
+   * records its one audit entry.
+   */
+  commandBus: Pick<CommandBus, 'run'>;
   resolveEmailBranding?: EmailBrandingResolver;
   /** Whose branding a campaign or automation with no Sales Channel carries (issue #121). */
   resolveDefaultChannelId?: DefaultChannelIdResolver;
@@ -51,73 +77,40 @@ export interface AutomationServiceDeps {
 export class NewsletterAutomationService {
   constructor(private readonly deps: AutomationServiceDeps) {}
 
-  #audit(em: EntityManager, action: string, objectId: string, stateAfter: Record<string, unknown> | null): void {
-    if (this.deps.auditLog) {
-      recordAuditFromContext(this.deps.auditLog, em, {
-        action,
-        objectType: 'newsletter_automation',
-        objectId,
-        stateBefore: null,
-        stateAfter,
-      });
-    }
-  }
-
   /** Validation issues that block activation (FR-022). Empty ⇒ valid. */
   static validate(triggerType: string, triggerTagIds: string[], steps: AutomationStep[]): string[] {
-    const issues: string[] = [];
-    if ((triggerType === 'tag' || triggerType === 'tag_list') && triggerTagIds.length === 0) {
-      issues.push('Trigger requires at least one tag.');
-    }
-    if (steps.length === 0) issues.push('Automation has no steps.');
-    if (!steps.some((s) => s.type === 'send')) issues.push('Automation must contain at least one send step.');
-    if (steps.length > 0 && steps[steps.length - 1]?.type !== 'send') {
-      issues.push('The last step must be a send (no trailing wait).');
-    }
-    for (const [i, s] of steps.entries()) {
-      if (s.type === 'send' && (!s.subject || s.subject.trim().length === 0)) {
-        issues.push(`Send step ${i + 1} has an empty subject.`);
-      }
-    }
-    return issues;
+    return automationIssues(triggerType, triggerTagIds, steps);
   }
 
   async create(input: CreateAutomationRequest): Promise<AutomationDetail> {
-    const em = this.deps.emFactory();
-    const automation = em.create(NewsletterAutomation, {
-      name: input.name,
-      triggerType: input.triggerType,
-      triggerTagIds: input.triggerTagIds ?? [],
-      salesChannelId: input.salesChannelId ?? null,
-      language: input.language,
-      reentryPolicy: input.reentryPolicy,
-      steps: input.steps as unknown as Array<Record<string, unknown>>,
-    });
-    em.persist(automation);
-    this.#audit(em, 'newsletter_automation.create', automation.id, { name: automation.name });
-    await em.flush();
+    const automation = await this.deps.commandBus.run(
+      makeCreateAutomationCommand({
+        ...input,
+        id: randomUUID(),
+        // Stored as the sent e-mail renders it, so the builder canvas reads the same markup.
+        steps: cleanEmailBuilderContent(input.steps) as unknown as Array<Record<string, unknown>>,
+      }),
+    );
     return this.toDetail(automation);
   }
 
   async update(id: string, input: UpdateAutomationRequest): Promise<AutomationDetail> {
-    const em = this.deps.emFactory();
-    const a = await this.load(em, id);
-    if (a.version !== input.expectedVersion) {
-      throw new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'Automation was modified.');
-    }
-    if (a.status === 'active') {
-      throw new HttpError(422, ERROR_CODES.VALIDATION_FAILED, 'Pause the automation before editing.');
-    }
-    if (input.name !== undefined) a.name = input.name;
-    if (input.triggerType !== undefined) a.triggerType = input.triggerType;
-    if (input.triggerTagIds !== undefined) a.triggerTagIds = input.triggerTagIds;
-    if (input.salesChannelId !== undefined) a.salesChannelId = input.salesChannelId ?? null;
-    if (input.language !== undefined) a.language = input.language;
-    if (input.reentryPolicy !== undefined) a.reentryPolicy = input.reentryPolicy;
-    if (input.steps !== undefined) a.steps = input.steps as unknown as Array<Record<string, unknown>>;
-    a.version += 1;
-    this.#audit(em, 'newsletter_automation.update', a.id, { name: a.name });
-    await em.persistAndFlush(a);
+    const a = await this.deps.commandBus.run(
+      makeUpdateAutomationCommand({
+        id,
+        expectedVersion: input.expectedVersion,
+        name: input.name,
+        triggerType: input.triggerType,
+        triggerTagIds: input.triggerTagIds,
+        salesChannelId: input.salesChannelId,
+        language: input.language,
+        reentryPolicy: input.reentryPolicy,
+        steps:
+          input.steps === undefined
+            ? undefined
+            : (cleanEmailBuilderContent(input.steps) as unknown as Array<Record<string, unknown>>),
+      }),
+    );
     return this.toDetail(a);
   }
 
@@ -132,65 +125,103 @@ export class NewsletterAutomationService {
   }
 
   async activate(id: string, expectedVersion: number): Promise<AutomationDetail> {
-    const em = this.deps.emFactory();
-    const a = await this.load(em, id);
-    if (a.version !== expectedVersion) {
-      throw new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'Automation was modified.');
-    }
-    const issues = NewsletterAutomationService.validate(
-      a.triggerType,
-      a.triggerTagIds,
-      a.steps as unknown as AutomationStep[],
-    );
-    if (issues.length > 0) {
-      throw new HttpError(422, ERROR_CODES.VALIDATION_FAILED, 'Automation is invalid.', {
-        code: 'automation_invalid',
-        issues,
-      });
-    }
-    a.status = 'active';
-    a.version += 1;
-    this.#audit(em, 'newsletter_automation.activate', a.id, { status: 'active' });
-    await em.persistAndFlush(a);
-    return this.toDetail(a);
+    return this.toDetail(await this.deps.commandBus.run(makeActivateAutomationCommand({ id, expectedVersion })));
   }
 
   async pause(id: string, expectedVersion: number): Promise<AutomationDetail> {
-    const em = this.deps.emFactory();
-    const a = await this.load(em, id);
-    if (a.version !== expectedVersion) {
-      throw new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'Automation was modified.');
-    }
-    a.status = 'paused';
-    a.version += 1;
-    this.#audit(em, 'newsletter_automation.pause', a.id, { status: 'paused' });
-    await em.persistAndFlush(a);
-    return this.toDetail(a);
+    return this.toDetail(await this.deps.commandBus.run(makePauseAutomationCommand({ id, expectedVersion })));
   }
 
   /**
-   * Enrol a subscriber into an active automation: create the run (the partial
-   * unique index enforces the `once` re-entry policy) and enqueue step 0.
-   * Returns the run id, or null when already enrolled / not active.
+   * Enrol a subscriber into an active automation: create the run and enqueue
+   * step 0. Returns the run id, or null when not active or refused by the
+   * automation's re-entry policy (issue #1897):
+   *
+   * - under either policy, a subscriber with an **open** run (`active`) is not
+   *   enrolled again — the partial unique index `nar_open_unique` refuses it,
+   *   so two concurrent triggers start one run;
+   * - `once` also refuses a subscriber whose run **completed**; only a
+   *   cancelled run lets them in again;
+   * - `every_trigger` starts a new run on every match after the previous run
+   *   ended.
    */
   async enrol(automationId: string, subscriberId: string): Promise<string | null> {
     const em = this.deps.emFactory();
+    if (!isUuidShape(automationId)) return null;
     const a = await em.findOne(NewsletterAutomation, { id: automationId });
     if (!a || a.status !== 'active') return null;
     const id = randomUUID();
+    // One statement: the `once` check and the insert see the same rows.
+    const onceOnly =
+      a.reentryPolicy === 'once'
+        ? `where not exists (
+             select 1 from newsletter_automation_runs
+              where automation_id = ? and subscriber_id = ? and status = 'completed')`
+        : '';
     const rows = (await em.getConnection().execute(
       `insert into newsletter_automation_runs (id, automation_id, subscriber_id, current_step, status, created_at, updated_at)
-       values (?, ?, ?, 0, 'active', now(), now())
-       on conflict (automation_id, subscriber_id) where status <> 'cancelled'
+       select ?::uuid, ?::uuid, ?::uuid, 0, 'active', now(), now()
+       ${onceOnly}
+       on conflict (automation_id, subscriber_id) where status = 'active'
        do nothing
        returning id`,
-      [id, automationId, subscriberId],
+      a.reentryPolicy === 'once'
+        ? [id, automationId, subscriberId, automationId, subscriberId]
+        : [id, automationId, subscriberId],
       'all',
       em.getTransactionContext(),
     )) as Array<{ id: string }>;
     if (rows.length === 0) return null;
     await this.deps.enqueueStep(id, 0, 0);
     return id;
+  }
+
+  /**
+   * Enrol a subscriber into every active automation its committed transition
+   * newly matches (issue #1833). Called by the subscriber flow after the write
+   * commits — never inside it — so a rolled-back subscribe enqueues nothing.
+   *
+   * - `all` matches a subscriber that has just **become** `active` (a single
+   *   opt-in subscribe, a double opt-in confirmation, a re-subscribe after an
+   *   unsubscribe). A `pending` one is not enrolled.
+   * - `tag` / `tag_list` (both "any of the trigger's tags", as campaign
+   *   targeting reads them) match an active subscriber that has just become
+   *   active carrying one of the tags, or an already active one that has just
+   *   been given one.
+   *
+   * Only **transitions** match: a subscriber already active that re-submits
+   * the form with nothing new is not enrolled, and activating an automation
+   * does not back-fill the subscribers that already match it. A suppressed
+   * address is enrolled nowhere — the same rule the campaign audience applies.
+   * `enrol` applies each automation's re-entry policy. Returns the ids of the
+   * runs created.
+   */
+  async enrolMatching(transition: SubscriberEnrolmentTransition): Promise<string[]> {
+    if (transition.status !== 'active') return [];
+    const becameActive = transition.previousStatus !== 'active';
+    const before = new Set(transition.tagIdsBefore);
+    const candidateTagIds = new Set(
+      becameActive ? transition.tagIdsAfter : transition.tagIdsAfter.filter((id) => !before.has(id)),
+    );
+    if (!becameActive && candidateTagIds.size === 0) return [];
+
+    const em = this.deps.emFactory();
+    const active = await em.find(NewsletterAutomation, { status: 'active' }, { orderBy: { createdAt: 'asc' } });
+    const matching = active.filter((a) =>
+      a.triggerType === 'all' ? becameActive : a.triggerTagIds.some((id) => candidateTagIds.has(id)),
+    );
+    if (matching.length === 0) return [];
+
+    const subscriber = await em.findOne(NewsletterSubscriber, { id: transition.subscriberId });
+    if (!subscriber || subscriber.status !== 'active') return [];
+    if (await em.findOne(NewsletterSuppression, { email: subscriber.email })) return [];
+
+    const runIds: string[] = [];
+    for (const automation of matching) {
+      const runId = await this.enrol(automation.id, subscriber.id);
+      if (runId) runIds.push(runId);
+    }
+    return runIds;
   }
 
   /** Execute one automation step for a run. Idempotent on (run, stepIndex). */
@@ -209,7 +240,7 @@ export class NewsletterAutomationService {
       run.status = 'cancelled';
       run.nextStepAt = null;
       run.nextStepJobId = null;
-      await em.persistAndFlush(run);
+      await em.persist(run).flush();
       return;
     }
 
@@ -218,7 +249,7 @@ export class NewsletterAutomationService {
     const step = steps[stepIndex];
     if (!step) {
       run.status = 'completed';
-      await em.persistAndFlush(run);
+      await em.persist(run).flush();
       return;
     }
 
@@ -233,12 +264,12 @@ export class NewsletterAutomationService {
       run.status = 'completed';
       run.nextStepAt = null;
       run.nextStepJobId = null;
-      await em.persistAndFlush(run);
+      await em.persist(run).flush();
       return;
     }
     const delayMs = step.type === 'wait' ? step.days * DAY_MS : 0;
     run.nextStepAt = new Date(Date.now() + delayMs);
-    await em.persistAndFlush(run);
+    await em.persist(run).flush();
     await this.deps.enqueueStep(runId, nextIndex, delayMs);
   }
 
@@ -328,10 +359,11 @@ export class NewsletterAutomationService {
       record.status = 'failed';
       record.error = err instanceof Error ? err.message : String(err);
     }
-    await em.persistAndFlush(record);
+    await em.persist(record).flush();
   }
 
   private async load(em: EntityManager, id: string): Promise<NewsletterAutomation> {
+    if (!isUuidShape(id)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Automation not found.');
     const a = await em.findOne(NewsletterAutomation, { id });
     if (!a) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Automation not found.');
     return a;

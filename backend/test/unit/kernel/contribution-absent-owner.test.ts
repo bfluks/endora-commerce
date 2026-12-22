@@ -22,6 +22,9 @@ vi.mock(
 );
 
 import { registryCache } from '../../../src/kernel/lifecycle/registry-cache.js';
+import { generatedListForms } from '../../helpers/generated-list-forms.js';
+import { generatedListCommandHooks } from '../../helpers/generated-list-command-hooks.js';
+import { generatedListPolicies } from '../../helpers/generated-list-policies.js';
 import { REGISTERED_MANIFESTS } from '../../../src/lifecycle/registered-manifests.js';
 import { registerModule as registerCatalog } from '../../../../packages/modules/catalog/src/backend/index.js';
 import { registerModule as registerInventory } from '../../../../packages/modules/inventory/src/backend/index.js';
@@ -47,6 +50,20 @@ import { registerModule as registerCreditLimits } from '@endora-commerce/mod-cre
 import { registerModule as registerOrganizations } from '@endora-commerce/mod-organizations/backend';
 import { registerModule as registerCustomers } from '@endora-commerce/mod-customers/backend';
 import { registerModule as registerComparisons } from '@endora-commerce/mod-comparisons/backend';
+// `projects` pushes its `project` Task context into `tasks`' registry
+// (`specs/163-projects-and-tasks/`, User Story 2), by its published specifier
+// like the rest.
+import { registerModule as registerProjects } from '@endora-commerce/mod-projects/backend';
+// `tasks` offers the Task record type to `admin_search`'s registry
+// (`specs/163-projects-and-tasks/`, User Story 11).
+import { registerModule as registerTasks } from '@endora-commerce/mod-tasks/backend';
+// `forms` offers `forms.entry.submitted.v1` to `webhooks`' registry
+// (`specs/170-forms-module/`), by its published specifier like the rest.
+import { registerModule as registerForms } from '@endora-commerce/mod-forms/backend';
+// `cms` and `blog` contribute their address sources to `url_redirects`' registry
+// (`specs/213-url-redirects/` T042, T043), by their published specifiers like the rest.
+import { registerModule as registerCms } from '@endora-commerce/mod-cms/backend';
+import { registerModule as registerBlog } from '@endora-commerce/mod-blog/backend';
 
 /**
  * **A contribution to a registry that was never registered is dropped**
@@ -167,15 +184,37 @@ function compose(
     // mechanism correctly leaves a registered name alone.
     ...(withOwner ? Object.fromEntries(ownerNames.map((name) => [name, sink])) : {}),
   });
+  // `specs/193-admin-form-extensions/` WP-E1, WP-P1 — `organizations` and `catalog` register their field sets' writers,
+  // which a root with no form registry refuses; sealed against the composed module's declarations.
+  const forms = generatedListForms([moduleId]);
+  // `specs/188-policy-points/` — `organizations` binds its two policy points: `organizations.moderation` (WP-B) and
+  // `organizations.registrationConflict` (`specs/191-membership-join-requests/`).
+  const policies = generatedListPolicies([moduleId]);
+  // `specs/191-membership-join-requests/` WP-4 — `organizations` registers the
+  // join requests' notices as `afterCommit` hooks on its own actions.
+  const hooks = generatedListCommandHooks();
   const composed = composeModules(
     [{ id: moduleId, version: '1.0.0', registerModule: registerModule as never }],
     {
       container,
       eventBus: new EventBus(),
       log: { info: () => {}, warn: () => {}, error: () => {} },
+      formRegistry: forms.registry,
+      forms: forms.data,
+      policyRegistry: policies.registry,
+      policies: policies.data,
+      commandHookRegistry: hooks.registry,
+      commandHooks: hooks.data,
     },
   );
   return { runBootHooks: () => composed.runBootHooks(), contributed: () => contributed };
+}
+
+/** Reports `moduleId` off until `afterEach` restores every registered module. */
+function withoutOwnWork(moduleId: string): void {
+  registryCache.__setEnabledForTesting(
+    REGISTERED_MANIFESTS.map((entry) => entry.manifest.id).filter((id) => id !== moduleId),
+  );
 }
 
 /**
@@ -204,17 +243,22 @@ const COMPOSERS: Readonly<
     compose('orders', registerOrders, ownerNames, withOwner, {
       emailDefaultsPort: { register: () => {} },
       salesChannelAttributionRegistry: { register: () => {} },
+      // Issue #428 — the minimum-order-value write validator, pushed into
+      // `settings`' registry, a module `orders` declares in `dependencies`.
+      settingWriteValidatorRegistry: { register: () => {} },
     }),
   // `crm` offers three of its events to `webhooks`' registry
-  // (`specs/143-crm-sales-opportunities/`, User Story 16). Its four other boot
+  // (`specs/143-crm-sales-opportunities/`, User Story 16). Its five other boot
   // hooks push into registries of modules it declares in `dependencies` — the
-  // fourth is the Event reminder e-mail's defaults (User Story 21).
+  // fourth is the Event reminder e-mail's defaults (User Story 21), the fifth the
+  // quote-led mode's notice in `settings`' registry (`specs/209-quote-led-crm/` FR-002).
   crm: (withOwner, ownerNames) =>
     compose('crm', registerCrm, ownerNames, withOwner, {
       assetReferenceRegistry: { register: () => {} },
       salesChannelAttributionRegistry: { register: () => {} },
       auditReferenceRegistry: { register: () => {} },
       emailDefaultsPort: { register: () => {} },
+      settingNoticeRegistry: { register: () => {} },
     }),
   // `credit_limits` offers `credit_limit.adjusted.v1` to `webhooks`' registry.
   // It has no other boot hook.
@@ -223,29 +267,98 @@ const COMPOSERS: Readonly<
   // registry, and pushes the Quote request document type into
   // `document_templates`' registry (`specs/153-quote-request-pdf-template/`).
   // Its other boot hooks push into `sales_channels`' attribution registry and
-  // the Quote request PDF e-mail's defaults into `transactional_emails`', owners
-  // it declares in `dependencies`.
+  // the Quote request PDF e-mail's defaults into `transactional_emails`', and
+  // (`specs/208-quote-line-editing/`) the line settings' write rule into
+  // `settings`' validator registry — owners it declares in `dependencies`.
   quote_requests: (withOwner, ownerNames) =>
     compose('quote_requests', registerQuoteRequests, ownerNames, withOwner, {
       salesChannelAttributionRegistry: { register: () => {} },
       emailDefaultsPort: { register: () => {} },
+      settingWriteValidatorRegistry: { register: () => {} },
     }),
   // `organizations` offers the Organization record type to `admin_search`'s
-  // registry. Its three other boot hooks push into registries of modules it
-  // declares in `dependencies` (or is the tenancy root for).
+  // registry. Its four other boot hooks push into registries of modules it
+  // declares in `dependencies` (or is the tenancy root for) — since
+  // `specs/191-membership-join-requests/` (A1), `settings`' validator registry
+  // (`organizations.join_requests.time_zone`).
   organizations: (withOwner, ownerNames) =>
     compose('organizations', registerOrganizations, ownerNames, withOwner, {
       salesChannelBridgeRegistry: { register: () => {} },
       emailDefaultsPort: { register: () => {} },
       countryReferenceRegistry: { register: () => {} },
+      settingWriteValidatorRegistry: { register: () => {} },
+      // Feature 170 — the role cache's cross-process drop listens on the
+      // composition's subscriber connection, which every instance has.
+      redisSubscriber: { subscribe: async () => 1, on: () => undefined },
     }),
-  // `customers` offers the Customer record type to the same registry, from its
-  // only boot hook.
-  customers: (withOwner, ownerNames) => compose('customers', registerCustomers, ownerNames, withOwner),
+  // `customers` offers the Customer record type to the same registry. Its other
+  // boot hook — issue #1295 — pushes the admin password-reset e-mail's defaults
+  // into `transactional_emails`', a module it declares in `dependencies`.
+  customers: (withOwner, ownerNames) =>
+    compose('customers', registerCustomers, ownerNames, withOwner, {
+      emailDefaultsPort: { register: () => {} },
+    }),
   // `comparisons` pushes the Product comparison document type into
   // `document_templates`' registry (`specs/152-compare-pdf-template/`), from its
   // only boot hook.
   comparisons: (withOwner, ownerNames) => compose('comparisons', registerComparisons, ownerNames, withOwner),
+  // `projects` contributes to `tasks`' context registry and — User Story 11 —
+  // `admin_search`'s; it pushes into `settings`' validator registry, — User
+  // Story 7 — the asset-reference and audit-reference registries, and — User
+  // Story 8 — the Stage deadline alert e-mail's defaults into
+  // `transactional_emails`', owners it declares in `dependencies`.
+  projects: (withOwner, ownerNames) =>
+    compose('projects', registerProjects, ownerNames, withOwner, {
+      settingWriteValidatorRegistry: { register: () => {} },
+      assetReferenceRegistry: { register: () => {} },
+      auditReferenceRegistry: { register: () => {} },
+      emailDefaultsPort: { register: () => {} },
+    }),
+  // `tasks` offers the Task record type to `admin_search`'s registry. Its other
+  // boot hooks push into `audit_logs`' reference registry and — since
+  // `specs/165-task-management/` User Story 1 — `assets_library`'s
+  // asset-reference registry, and — User Story 7 — `settings`' validator
+  // registry (`tasks.time_zone`) and `transactional_emails`' e-mail defaults,
+  // modules it declares in `dependencies`.
+  tasks: (withOwner, ownerNames) =>
+    compose('tasks', registerTasks, ownerNames, withOwner, {
+      auditReferenceRegistry: { register: () => {} },
+      assetReferenceRegistry: { register: () => {} },
+      settingWriteValidatorRegistry: { register: () => {} },
+      emailDefaultsPort: { register: () => {} },
+    }),
+  // `forms` offers `forms.entry.submitted.v1` to `webhooks`' registry
+  // (`specs/170-forms-module/` contracts/events-and-webhook.md §1). It has no
+  // other boot hook.
+  forms: (withOwner, ownerNames) => compose('forms', registerForms, ownerNames, withOwner),
+  // `cms` and `blog` offer their address sources to `url_redirects`' registry
+  // (`specs/213-url-redirects/` T042, T043). Their other boot hooks are *work* —
+  // a seeded-hook reconcile, a default category and two roles — each gated on the
+  // module's own presence and reading its own tables, which is not this file's
+  // subject. So each is composed with its own module reported off for the boot:
+  // the work hooks return first, and the contribution-only hooks, which ask
+  // nothing about presence, are what is left to prove.
+  cms: (withOwner, ownerNames) => {
+    withoutOwnWork('cms');
+    return compose('cms', registerCms, ownerNames, withOwner, {
+      resolvedModuleRegistry: [],
+      commandBus: {},
+      salesChannelBridgeRegistry: { register: () => {} },
+      settingWriteValidatorRegistry: { register: () => {} },
+      assetReferenceRegistry: { register: () => {} },
+      languageReferenceRegistry: { register: () => {} },
+    });
+  },
+  blog: (withOwner, ownerNames) => {
+    withoutOwnWork('blog');
+    return compose('blog', registerBlog, ownerNames, withOwner, {
+      assetReferenceRegistry: { register: () => {} },
+      salesChannelBridgeRegistry: { register: () => {} },
+      settingWriteValidatorRegistry: { register: () => {} },
+      cmsReservedSegmentRegistry: { register: () => {} },
+      languageReferenceRegistry: { register: () => {} },
+    });
+  },
   inventory: (withOwner, ownerNames) =>
     compose('inventory', registerInventory, ownerNames, withOwner, {
       countryReferenceRegistry: { register: () => {} },
@@ -317,4 +430,40 @@ describe('a contributes-to push survives an absent owner (feature 117, A4)', () 
       ).toBeGreaterThan(0);
     });
   }
+});
+
+/**
+ * `crm` declares `settings` in `dependencies`, so a complete instance always has
+ * `settingNoticeRegistry`; a composition that boots `crm` alone (the
+ * asset-reference proof in `test/integration/crm/attachments.test.ts` is one)
+ * does not. The quote-led notice (`specs/209-quote-led-crm/` FR-002) is then
+ * skipped rather than failing the boot hook, and still pushed when the
+ * registry is there.
+ */
+describe('crm boots without the settings notice registry (specs/209-quote-led-crm/)', () => {
+  const crmValues = (notices: Record<string, unknown>): Record<string, unknown> => ({
+    assetReferenceRegistry: { register: () => {} },
+    salesChannelAttributionRegistry: { register: () => {} },
+    auditReferenceRegistry: { register: () => {} },
+    emailDefaultsPort: { register: () => {} },
+    ...notices,
+  });
+
+  it('boots with no settingNoticeRegistry registered', async () => {
+    const composition = compose('crm', registerCrm, ['webhookEventRegistry'], true, crmValues({}));
+    await expect(composition.runBootHooks()).resolves.toBeUndefined();
+  });
+
+  it('registers the quote-led notice when the registry is there', async () => {
+    const registered: unknown[] = [];
+    const composition = compose(
+      'crm',
+      registerCrm,
+      ['webhookEventRegistry'],
+      true,
+      crmValues({ settingNoticeRegistry: { register: (notice: unknown) => registered.push(notice) } }),
+    );
+    await composition.runBootHooks();
+    expect(registered).toHaveLength(1);
+  });
 });

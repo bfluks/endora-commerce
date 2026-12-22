@@ -31,6 +31,7 @@ import type {
   ComparisonDisplayMode,
   ComparisonProductSummary,
 } from '@endora-commerce/contracts';
+import { pickLocalized, unitPriceDisplayText } from '@endora-commerce/contracts';
 import { AssetByteFetcher } from './asset-byte-fetcher.js';
 import { filterRowsByMode, imageDataUri, pickOrientation } from './comparison-pdf-shared.js';
 
@@ -68,7 +69,12 @@ export class ComparisonPdfRenderer {
    */
   private static fontsRegistered = false;
 
-  constructor() {
+  /**
+   * `newFetcher` builds the per-render fetcher; the composition passes one
+   * holding the assets library's read port, so a library image is read by its
+   * id. The default reads URLs only.
+   */
+  constructor(private readonly newFetcher: () => AssetByteFetcher = () => new AssetByteFetcher()) {
     if (!ComparisonPdfRenderer.fontsRegistered) {
       pdfMake.setFonts(buildFontDictionary());
       // Refuse every URL pdfmake might want to fetch directly. Image
@@ -84,14 +90,15 @@ export class ComparisonPdfRenderer {
   /**
    * Render the supplied view to a PDF Buffer. Uses a fresh
    * {@link AssetByteFetcher} per call so per-request caches do not
-   * leak across exports.
+   * leak across exports. `language` is the export's channel content
+   * language, the one the attribute rows are named in (issue #2605).
    */
   async render(
     view: ComparisonOwnerView,
-    opts: { fetcher?: AssetByteFetcher } = {},
+    opts: { fetcher?: AssetByteFetcher; language?: string } = {},
   ): Promise<Buffer> {
-    const fetcher = opts.fetcher ?? new AssetByteFetcher();
-    const def = await this.buildDocumentDefinition(view, fetcher);
+    const fetcher = opts.fetcher ?? this.newFetcher();
+    const def = await this.buildDocumentDefinition(view, fetcher, opts.language);
     return this.bufferiseDocument(def);
   }
 
@@ -103,18 +110,19 @@ export class ComparisonPdfRenderer {
   async buildDocumentDefinition(
     view: ComparisonOwnerView,
     fetcher: AssetByteFetcher,
+    language?: string,
   ): Promise<TDocumentDefinitions> {
     const visibleRows = filterRowsByMode(view.comparableAttributes, view.displayMode);
     const productImages = await Promise.all(
       view.products.map(async (p) => {
-        if (!p.primaryAssetUrl) return null;
-        const bytes = await fetcher.fetch(p.primaryAssetUrl);
+        if (!p.primaryAssetUrl && !p.primaryAssetId) return null;
+        const bytes = await fetcher.fetch(p.primaryAssetUrl ?? '', p.primaryAssetId);
         return imageDataUri(bytes);
       }),
     );
 
     const headerRow = buildHeaderRow(view.products, productImages);
-    const bodyRows = visibleRows.map((row) => buildBodyRow(row));
+    const bodyRows = visibleRows.map((row) => buildBodyRow(row, language ?? null));
 
     const tableBody: TableCell[][] = [headerRow, ...bodyRows];
     const columnWidths = ['*', ...view.products.map(() => '*')] as Array<string | number>;
@@ -195,9 +203,10 @@ function buildHeaderRow(
     if (dataUri) {
       stack.push({ image: dataUri, fit: [120, 120], alignment: 'center' });
     }
-    stack.push({ text: localised(p.name), style: 'productName', alignment: 'center' });
+    stack.push({ text: p.name, style: 'productName', alignment: 'center' });
     stack.push({
-      text: p.price ? `${p.price.amount} ${p.price.currency}` : '—',
+      // A unit price: its significant places, up to four (owner ruling of 2026-10-25).
+      text: p.price ? `${unitPriceDisplayText(p.price.amount)} ${p.price.currency}` : '—',
       style: 'productPrice',
       alignment: 'center',
     });
@@ -206,9 +215,11 @@ function buildHeaderRow(
   return [head, ...cells];
 }
 
-function buildBodyRow(row: ComparisonAttributeRow): TableCell[] {
+function buildBodyRow(row: ComparisonAttributeRow, language: string | null): TableCell[] {
+  // Issue #2605 — the row's label in the export language: the exact tag, its primary language,
+  // English, then any label the row has (`pickLocalized`); English first without a language.
   const labelCell: TableCell = {
-    text: localised(row.label),
+    text: pickLocalized(row.label, language),
     style: ['attrLabel', row.rowClass],
   };
   const cells: TableCell[] = row.values.map((v) => ({
@@ -216,10 +227,6 @@ function buildBodyRow(row: ComparisonAttributeRow): TableCell[] {
     style: ['attrValue', row.rowClass],
   }));
   return [labelCell, ...cells];
-}
-
-function localised(value: Record<string, string>): string {
-  return value['en-US'] ?? value['en'] ?? Object.values(value)[0] ?? '';
 }
 
 

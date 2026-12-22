@@ -1,13 +1,24 @@
-import { ERROR_CODES, type ImportExportEntity } from '@endora-commerce/contracts';
+import {
+  ERROR_CODES,
+  parseCsv,
+  rowsToRecords,
+  serializeCsv,
+  type BulkImportReport,
+  type BulkImportRowErrorDetail,
+  type ImportExportEntity,
+  type ImportProfile,
+  type TranslationLanguage,
+} from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 import { effectiveState } from '@endora-commerce/platform/kernel';
-import { parseCsv, rowsToRecords, serializeCsv } from './csv-codec.js';
-import type { ImportExportAdapter, ImportExportPorts } from './adapter.js';
+import type { AdapterImportReport, AdapterReportRow, ImportExportAdapter, ImportExportPorts } from './adapter.js';
 import { productsAdapter } from './adapters/products.adapter.js';
+import { ProductsFileError } from './adapters/products-csv-grammar.js';
 import { categoriesAdapter } from './adapters/categories.adapter.js';
 import { stockAdapter } from './adapters/stock.adapter.js';
 import { customersAdapter } from './adapters/customers.adapter.js';
 import { ordersAdapter } from './adapters/orders.adapter.js';
+import { urlRedirectsAdapter } from './adapters/url-redirects.adapter.js';
 
 /**
  * ImportExportService — adapter dispatcher.
@@ -32,7 +43,40 @@ import { ordersAdapter } from './adapters/orders.adapter.js';
 
 export interface ImportReport {
   imported: number;
-  errors: Array<{ rowNumber: number; reason: string }>;
+  /**
+   * `code` and `details` are the owner's, when it gave them: a field rule's refusal of a products
+   * row (`specs/193-admin-form-extensions/` D-300.93), on the dry run as on the import (D-300.95).
+   */
+  errors: Array<{ rowNumber: number; reason: string; code?: string; details?: BulkImportRowErrorDetail[] }>;
+  /** Feature 174 (`import-profiles-and-csv.md` §2.3) — products imports only. */
+  dryRun?: boolean;
+  cellCounts?: BulkImportReport['cellCounts'];
+  warnings?: BulkImportReport['warnings'];
+  fieldErrors?: Array<{ rowNumber: number; column: string; code: string }>;
+  /** Present when the lists were cut at their cap: how many row and field errors there were in all. */
+  truncated?: { errors: number; fieldErrors: number };
+  /**
+   * Spec 213 — URL redirects only: a refused row does not stop the run, so the report says what
+   * happened to each row instead (`errors` stays empty). `rows` lists the refused, skipped, warned,
+   * updated and deleted rows by their spreadsheet row number; `importId` names an applied run.
+   */
+  summary?: AdapterImportReport['summary'];
+  rows?: Array<Omit<AdapterReportRow, 'index'> & { rowNumber: number }>;
+  rowsTruncated?: number;
+  importId?: string;
+}
+
+/** Feature 174 — how a products run is asked for (`POST …/import/products?profileId=&dryRun=`). */
+export interface ImportRunOptions {
+  readonly profileId?: string | undefined;
+  readonly dryRun?: boolean | undefined;
+  /** The run's profile, read once (snapshot); answers `404 IMPORT_PROFILE_NOT_FOUND` for an unknown id. */
+  readonly loadProfile?: (id: string) => Promise<ImportProfile>;
+  /** Spec 213 — URL redirects only. */
+  readonly flattenChains?: boolean | undefined;
+  readonly fileName?: string | undefined;
+  /** Spec 213 (T081a) — the request's language, for the URL redirects report's sentences. */
+  readonly language?: TranslationLanguage | undefined;
 }
 
 export class ImportExportService {
@@ -45,6 +89,7 @@ export class ImportExportService {
       stockAdapter(ports),
       customersAdapter(ports),
       ordersAdapter(ports),
+      urlRedirectsAdapter(ports),
     ];
   }
 
@@ -92,6 +137,11 @@ export class ImportExportService {
    * answers its export code, so a caller who may not read the rows is refused
    * with 403 rather than told by a 405 how the entity behaves.
    */
+  /** Spec 202 (FR-085) — whether a narrowed product visibility refuses this entity. */
+  refusedToNarrowedProductScopes(entity: string): boolean {
+    return this.available().find((candidate) => candidate.name === entity)?.refusedToNarrowedProductScopes === true;
+  }
+
   importPermissionFor(entity: string): string | undefined {
     const adapter = this.available().find((candidate) => candidate.name === entity);
     return adapter ? (adapter.importPermission ?? adapter.exportPermission) : undefined;
@@ -111,9 +161,30 @@ export class ImportExportService {
   }
 
   async exportToCsv(entity: string): Promise<string> {
+    return (await this.exportFile(entity)).csv;
+  }
+
+  /**
+   * The export file, and — for an entity that leaves out rows the caller may not see what they
+   * point at (URL redirects, spec 213) — how many it left out; `null` for every other entity.
+   * `query` is the request's query string, which only such an entity reads.
+   */
+  async exportFile(entity: string, query: Readonly<Record<string, unknown>> = {}): Promise<{ csv: string; omittedNotVisible: number | null }> {
     const adapter = this.adapterFor(entity);
+    // An adapter whose columns depend on the data (feature 163 — one scoped-status
+    // column per sales channel and language) answers the whole table.
+    if (adapter.exportTable) {
+      const table = await adapter.exportTable(query);
+      return {
+        csv: serializeCsv([table.header, ...table.rows], { neutralise: adapter.guardsOwnCells !== true }),
+        omittedNotVisible: table.omittedNotVisible ?? null,
+      };
+    }
     const rows = await adapter.exportRows();
-    return serializeCsv([Array.from(adapter.exportHeader), ...rows]);
+    return {
+      csv: serializeCsv([Array.from(adapter.exportHeader), ...rows], { neutralise: adapter.guardsOwnCells !== true }),
+      omittedNotVisible: null,
+    };
   }
 
   /**
@@ -122,13 +193,17 @@ export class ImportExportService {
    * returned; the presence of any error means nothing was applied, so the
    * operator can fix the spreadsheet and re-upload deterministically.
    */
-  async importFromCsv(entity: string, csv: string): Promise<ImportReport> {
+  async importFromCsv(entity: string, csv: string, options: ImportRunOptions = {}): Promise<ImportReport> {
     const adapter = this.adapterFor(entity);
+    // Issue #644 — the entity exists and the caller may use it; the adapter's
+    // capability refuses the request, which is not validation of the body.
+    // The slug travels in `details` and the sentence does not name it.
     if (!adapter.importHeader || !adapter.importRows) {
       throw new HttpError(
         405,
-        ERROR_CODES.VALIDATION_FAILED,
+        ERROR_CODES.IMPORT_NOT_SUPPORTED,
         `Import is not supported for "${entity}".`,
+        { entity },
       );
     }
 
@@ -156,15 +231,80 @@ export class ImportExportService {
       }
     }
 
-    const report = await adapter.importRows(rowsToRecords(parsed));
+    for (const refused of adapter.refusedHeader ?? []) {
+      if (rawHeader.includes(refused.column)) {
+        throw new HttpError(400, refused.code, refused.message, [
+          { path: refused.column, issue: 'this column is not accepted' },
+        ]);
+      }
+    }
+
+    // Feature 174 (FR-048) — the profile is required for products and snapshotted at run start:
+    // an edit while the run goes has no effect on it.
+    let profile: ImportProfile | undefined;
+    if (adapter.requiresProfile === true) {
+      if (options.profileId === undefined) {
+        throw new HttpError(422, ERROR_CODES.IMPORT_PROFILE_REQUIRED, 'Choose an import profile for a products import.');
+      }
+      if (options.loadProfile === undefined) throw new Error('A products import needs the profile reader.');
+      profile = structuredClone(await options.loadProfile(options.profileId));
+      if (profile.entity !== entity) {
+        throw new HttpError(422, ERROR_CODES.VALIDATION_FAILED, `The profile is not a ${entity} profile.`, [
+          { path: 'profileId', issue: `the profile's entity is ${profile.entity}` },
+        ]);
+      }
+    }
+
+    let report: AdapterImportReport;
+    try {
+      report = await adapter.importRows(rowsToRecords(parsed), {
+        ...(profile ? { profile } : {}),
+        dryRun: options.dryRun === true,
+        header: rawHeader,
+        ...(options.flattenChains === true ? { flattenChains: true } : {}),
+        ...(options.fileName !== undefined ? { fileName: options.fileName } : {}),
+        ...(options.language !== undefined ? { language: options.language } : {}),
+      });
+    } catch (err) {
+      if (err instanceof ProductsFileError) {
+        throw new HttpError(
+          400,
+          ERROR_CODES.VALIDATION_FAILED,
+          err.message,
+          err.fileErrors.map((issue) => ({ path: 'header', issue })),
+        );
+      }
+      throw err;
+    }
     return {
       imported: report.imported,
+      ...(options.dryRun === true ? { dryRun: true } : {}),
+      ...(report.cellCounts ? { cellCounts: report.cellCounts } : {}),
+      ...(report.warnings ? { warnings: report.warnings } : {}),
+      ...(report.truncated ? { truncated: report.truncated } : {}),
+      ...(report.summary ? { summary: report.summary } : {}),
+      ...(report.rows
+        ? { rows: report.rows.map(({ index, ...row }) => ({ rowNumber: index + 2, ...row })) }
+        : {}),
+      ...(report.rowsTruncated !== undefined ? { rowsTruncated: report.rowsTruncated } : {}),
+      ...(report.importId !== undefined ? { importId: report.importId } : {}),
+      ...(report.fieldErrors
+        ? {
+            fieldErrors: report.fieldErrors.map((error) => ({
+              rowNumber: error.index + 2,
+              column: error.column,
+              code: error.code,
+            })),
+          }
+        : {}),
       // Row numbers are 1-based and exclude the header line, matching what
       // spreadsheet apps display. The owner counts rows from 0 and knows
       // nothing about a header line, so the translation happens here.
       errors: report.errors.map((error) => ({
         rowNumber: error.index + 2,
         reason: error.reason,
+        ...(error.code !== undefined ? { code: error.code } : {}),
+        ...(error.details !== undefined ? { details: error.details } : {}),
       })),
     };
   }

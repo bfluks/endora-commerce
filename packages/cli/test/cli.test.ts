@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { AdminNavSectionNameSchema } from '@endora-commerce/contracts';
+
 import { ESTATE } from '../src/check/index.js';
 import { isDirectEntry, main } from '../src/bin/endora.js';
 import { runNewModule } from '../src/new-module/index.js';
@@ -49,6 +51,51 @@ describe('the program', () => {
     expect(result.stdout).toContain('endora new module <id>');
   });
 
+  it('names every sidebar section --admin accepts, and nothing else (issue #444)', async () => {
+    // The list was once written by hand and went stale twice — it omitted the
+    // `crm` and `work` sections. It is read from the schema the refusal uses,
+    // so the help and the validation cannot disagree.
+    const { stdout } = await run(['--help']);
+    const match = /in the named section \(([^)]*)\)/.exec(stdout.replace(/\s+/g, ' '));
+
+    expect(match).not.toBeNull();
+    const listed = match![1]!.split(',').map((name) => name.trim());
+    expect(listed).toEqual([...AdminNavSectionNameSchema.options]);
+  });
+
+  it('describes overlay new-module capabilities after spec 190 (issue #2011)', async () => {
+    // The help once said an overlay refuses an admin screen and a published
+    // port, and described `--ports` only as a package `./ports` subpath. Spec
+    // 190 / #1854 / #1855 let overlays take `--ports`, `--admin`, `--action`
+    // and `--entities`; the docs already say so. This snapshot is the usage
+    // paragraph that must not drift behind them again.
+    const { stdout } = await run(['--help']);
+    const compact = stdout.replace(/\s+/g, ' ');
+
+    expect(compact).not.toContain(
+      'refuses the flags that ask for what an overlay module cannot be (an admin screen, a published port)',
+    );
+    expect(compact).toContain('--ports');
+    expect(compact).toContain('--admin');
+    expect(compact).toContain('--action');
+    expect(compact).toContain('--entities');
+
+    const overlay = /Inside an instance[\s\S]*?Options for `new module`:/.exec(stdout)?.[0];
+    expect(overlay).toBeDefined();
+    expect(overlay!.replace(/\s+/g, ' ').trim()).toMatchInlineSnapshot(
+      `"Inside an instance — the tree \`endora new instance\` wrote — it writes an overlay module instead: apps/<deployment>/modules/<id>/, which the instance composes from its deployment tree. It takes --name, --description, --depends, --permission, --entities, --tenant-scope, --ports, --admin, --action, --activation-setting, --non-deactivatable and --dry-run there, and refuses the flags an overlay cannot take (--worker, --subscriber, --dir, --scope), naming why. Options for \`new module\`:"`,
+    );
+
+    const portsLine = stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => line.startsWith('--ports'));
+    expect(portsLine).toBeDefined();
+    expect(portsLine).toMatchInlineSnapshot(
+      `"--ports                       publish a type-only port other modules import (package: ./ports; overlay: ports.ts + providePort)"`,
+    );
+  });
+
   it('exits 1 with the usage when given nothing to do', async () => {
     expect((await run([])).code).toBe(1);
   });
@@ -80,7 +127,7 @@ describe('the program', () => {
       'module',
       'scaffold_fixtures',
       '--name',
-      'Scaffold Fixtures',
+      'Scaffold fixtures',
       '--description',
       'A worked example.',
       '--permission',
@@ -164,7 +211,7 @@ describe('a refusal writes nothing', () => {
         'module',
         'scaffold_fixtures',
         '--name',
-        'Scaffold Fixtures',
+        'Scaffold fixtures',
         '--description',
         'x',
         '--dir',
@@ -187,7 +234,7 @@ describe('a refusal writes nothing', () => {
       await expect(
         runNewModule({
           id: 'scaffold_fixtures',
-          name: 'Scaffold Fixtures',
+          name: 'Scaffold fixtures',
           description: 'x',
           dir: scratch,
           cwd: REPO_ROOT,
@@ -216,7 +263,7 @@ describe('a refusal writes nothing', () => {
     await expect(
       runNewModule({
         id: 'scaffold_fixtures',
-        name: 'Scaffold Fixtures',
+        name: 'Scaffold fixtures',
         description: 'x',
         scope: '@someone-else',
         cwd: REPO_ROOT,
@@ -232,7 +279,7 @@ describe('--dry-run', () => {
     try {
       const result = await runNewModule({
         id: 'scaffold_fixtures',
-        name: 'Scaffold Fixtures',
+        name: 'Scaffold fixtures',
         description: 'A worked example.',
         dir: target,
         dryRun: true,

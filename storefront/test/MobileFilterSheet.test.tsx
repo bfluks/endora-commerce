@@ -22,7 +22,7 @@ const labels = {
 describe('BottomSheet', () => {
   it('renders nothing when closed', () => {
     const html = renderToString(
-      <BottomSheet open={false} onClose={() => {}}>
+      <BottomSheet open={false} onClose={() => {}} closeLabel="Zamknij">
         <p>BODY</p>
       </BottomSheet>,
     );
@@ -31,7 +31,7 @@ describe('BottomSheet', () => {
 
   it('renders the sheet shell, title, body and footer when open', () => {
     const html = renderToString(
-      <BottomSheet open onClose={() => {}} title="Filtry" footer={<span>FOOT</span>}>
+      <BottomSheet open onClose={() => {}} title="Filtry" closeLabel="Zamknij" footer={<span>FOOT</span>}>
         <p>FACETS</p>
       </BottomSheet>,
     );
@@ -48,6 +48,7 @@ describe('MobileFilterSheet', () => {
     const html = renderToString(
       <MobileFilterSheet
         resultCount={1248}
+        locale="pl-PL"
         activeFilterCount={3}
         clearHref="/catalog"
         labels={labels}
@@ -65,6 +66,7 @@ describe('MobileFilterSheet', () => {
     const html = renderToString(
       <MobileFilterSheet
         resultCount={10}
+        locale="pl-PL"
         activeFilterCount={0}
         clearHref="/catalog"
         labels={labels}

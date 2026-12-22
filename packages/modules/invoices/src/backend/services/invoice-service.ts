@@ -1,46 +1,115 @@
 import { randomUUID } from 'crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
+import type { Command, CommandBus } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
 import {
   ERROR_CODES,
+  compareDecimals,
+  lineAmountHalfUp,
+  moneyDifference,
+  quotientHalfUp,
+  roundHalfUp,
+  supportedLanguageOf,
   type InvoiceDetail,
   type InvoiceKind,
+  type IssuedInvoiceCorrections,
+  type OrderPriceReduction,
+  type PendingCorrectiveInvoices,
   type OrderReadPort,
-  type VatSummaryRow,
+  type OrderRefundedCharges,
+  type OrderReturnRefund,
+  type OrderReturnedQuantity,
+  type SupportedLanguage,
+  isUuidShape,
 } from '@endora-commerce/contracts';
 import { Invoice } from '../entities/invoice.entity.js';
 import { InvoiceLine } from '../entities/invoice-line.entity.js';
-import { isOrgInScope } from '@endora-commerce/platform/tenancy';
+import { orgInScope } from '@endora-commerce/platform/tenancy';
 import { rethrowIfModuleDisabled } from '@endora-commerce/platform/kernel';
 import { refuseDuplicateInvoiceNumber } from './duplicate-number-refusal.js';
 import type { InvoiceNumberGenerator } from './invoice-number-generator.js';
 import type { SellerSettingsResolver } from './seller-settings.js';
-import { buildInvoiceLines, type RawOrderLine } from './invoice-line-builder.js';
+import { buildInvoiceLines, readModelVatSummary, type RawOrderLine } from './invoice-line-builder.js';
+import { invoicePaidPosition } from './invoice-paid.js';
+import { keptDiscount, keptOrderLines, priceAdjustmentLines } from './kept-quantities.js';
+import type { OrderReturnsLock } from './order-returns-lock.js';
+import { invoicesProse, invoicesProseTable, type InvoicesTranslate } from '../invoices-prose.js';
+import { INVOICE_RENDER_LANGUAGE } from '../document/invoice-document-type.js';
 import {
   shouldHoldForVendorNumber,
   type LedgerNumberingLookup,
 } from './vendor-number-hold.js';
+import { makeIssueInvoiceCommand } from '../commands/invoice-issue.commands.js';
 
-function round2(n: number): number {
-  return Math.round((n + Number.EPSILON) * 100) / 100;
+/** The greater of two decimals, as the first one's text when they are equal. */
+function maxDecimal(a: string, b: string): string {
+  return compareDecimals(a, b) >= 0 ? a : b;
 }
 
 export interface IssueInvoiceOptions {
   saleDate?: string;
   paymentDueDate?: string;
   issuedBy?: string;
+  /**
+   * Issue #2602 — the language the admin is answered in, any enabled one: a
+   * refused duplicate number names the channel holding it in this language.
+   */
+  language?: string;
 }
 
-/** Minimal audit-log seam (FR-035). */
-export interface InvoiceAuditRecorder {
-  record(input: {
-    actorAdminUserId?: string | null;
-    action: string;
-    objectType: string;
-    objectId: string;
-    stateAfter?: Record<string, unknown> | null;
-  }): Promise<unknown>;
+/**
+ * What was captured for an order and what was refunded from it, each summed
+ * over the captured payment attempts as a two-place decimal — or `null` when no
+ * attempt was captured, or the `payments` module is absent and nothing can say
+ * (issue #417, review of PR #423).
+ */
+export interface CapturedPaymentsLookup {
+  capturedFor(orderId: string): Promise<{ captured: string; refunded: string } | null>;
 }
+
+/**
+ * What the order's settled return cases refunded (issue #428), and what of the
+ * order came back with them (issue #435) — empty lists when the `returns`
+ * module is absent and nothing can say.
+ */
+export interface ReturnRefundsLookup {
+  refundsFor(orderId: string): Promise<OrderReturnRefund[]>;
+  returnedQuantitiesFor(orderId: string): Promise<OrderReturnedQuantity[]>;
+  /**
+   * What those cases refunded of the order's delivery and surcharge (issue
+   * #876) — `0.00` each when `returns` is absent and nothing can say.
+   */
+  refundedChargesFor(orderId: string): Promise<OrderRefundedCharges>;
+  /**
+   * The complaint money of each order line (issue #1364): the complaints
+   * settled with a refund or a credit, whatever state the money is in — an
+   * empty list when `returns` is absent and nothing can say.
+   */
+  priceReductionsFor(orderId: string): Promise<OrderPriceReduction[]>;
+  /**
+   * Issue #2754 — issue the corrections the order's complaints wait for, right
+   * after its first VAT invoice and under the order's returns lock. Nothing
+   * issued nor failed when `returns` is absent.
+   */
+  issuePendingCorrections(orderId: string): Promise<PendingCorrectiveInvoices>;
+}
+
+/** An issued invoice, and the corrections issued straight after it (issue #2754). */
+export interface IssuedInvoiceOutcome {
+  detail: InvoiceDetail;
+  /**
+   * Only for a VAT invoice; a proforma is followed by none. A failure that
+   * belongs to no one case is reported with `returnCaseId: null`.
+   */
+  corrections?: IssuedInvoiceCorrections;
+}
+
+/**
+ * What issuing runs its writes on (issue #2474, Constitution XIII): an invoice
+ * and a correction are each one Command, and the bus records the one audit
+ * entry (FR-035) in the transaction the document is written in.
+ */
+export type InvoiceCommandRunner = Pick<CommandBus, 'run'>;
 
 /**
  * Domain-event seam (feature 059, contracts/invoices-integration.md §1).
@@ -51,7 +120,15 @@ export interface InvoiceDomainEventEmitter {
   emit(eventName: string, payload: { eventId: string; occurredAt: string } & Record<string, unknown>): void;
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The names of the lines an invoice itemises beside the products, in this module's bundle. */
+const INVOICE_LINE_NAME_KEYS = [
+  'lines.item',
+  'lines.unit.piece',
+  'lines.unit.service',
+  'lines.delivery',
+  'lines.paymentSurcharge',
+  'lines.discount',
+] as const;
 
 /**
  * Core invoice issuance + read service (feature 047, US1). Issues invoices /
@@ -75,10 +152,31 @@ export class InvoiceService {
     private readonly orders: OrderReadPort,
     private readonly numbers: InvoiceNumberGenerator,
     private readonly sellerSettings: SellerSettingsResolver,
-    private readonly audit?: InvoiceAuditRecorder,
+    /** Runs `invoice.issued`; the bus, not this service, records the entry. */
+    private readonly commandBus: InvoiceCommandRunner,
     private readonly events?: InvoiceDomainEventEmitter,
     private readonly emailOnReady?: (invoiceId: string) => Promise<void>,
     private readonly ledgerRouting?: LedgerNumberingLookup,
+    private readonly capturedPayments?: CapturedPaymentsLookup,
+    private readonly returnRefunds?: ReturnRefundsLookup,
+    /**
+     * The language the lines an invoice itemises beside the products are named
+     * in, and this module's bundle to name them from (issue #95). The name is
+     * stored with the line — an issued invoice does not change — so it is
+     * written in the invoice's language, `INVOICE_RENDER_LANGUAGE` (owner answer
+     * N5), at issue. Without a translator, English.
+     */
+    private readonly lineProse: {
+      readonly translate?: InvoicesTranslate | undefined;
+      readonly language?: SupportedLanguage;
+    } = {},
+    /**
+     * The order's returns lock (review of PR #865, F3): issuing holds it, so an
+     * invoice never reads a case a settlement has moved money for but not yet
+     * recorded. The composition always supplies it; without it (a unit test's
+     * fake entity manager) issuance takes no lock.
+     */
+    private readonly returnsLock?: OrderReturnsLock,
   ) {}
 
   /** Issue an invoice/proforma for an order. Idempotent per (order, kind). */
@@ -87,10 +185,59 @@ export class InvoiceService {
     kind: Exclude<InvoiceKind, 'correction' | 'wz'>,
     opts: IssueInvoiceOptions = {},
   ): Promise<InvoiceDetail> {
+    return (await this.issueWithOutcome(orderId, kind, opts)).detail;
+  }
+
+  /**
+   * {@link issue}, and what became of the corrections a VAT invoice is followed
+   * by (issue #2754): a complaint settled with money before the order's first
+   * VAT invoice is corrected straight after it, still under the order's
+   * returns lock, so no settlement reads the order in between. A correction
+   * that fails leaves the invoice issued; it is named in `corrections.failed`.
+   *
+   * Nothing after the invoice can fail its issuance (review of #2756): an error
+   * of the call into `returns` as a whole — its reads, the recording of an
+   * outcome, `returns` switched off in between — is reported as one failure
+   * with `returnCaseId: null`, so the route still answers 201 and still sends
+   * the invoice's e-mail. The cases stay waiting, and the operator issues
+   * their corrections from each case.
+   */
+  async issueWithOutcome(
+    orderId: string,
+    kind: Exclude<InvoiceKind, 'correction' | 'wz'>,
+    opts: IssueInvoiceOptions = {},
+  ): Promise<IssuedInvoiceOutcome> {
+    const run = async (): Promise<IssuedInvoiceOutcome> => {
+      const detail = await this.#issue(orderId, kind, opts);
+      if (kind !== 'invoice' || !this.returnRefunds) return { detail };
+      return { detail, corrections: await this.#pendingCorrections(this.returnRefunds, orderId) };
+    };
+    if (this.returnsLock) return this.returnsLock.run(orderId, run);
+    return run();
+  }
+
+  /** The corrections after a VAT invoice; whatever the call throws is reported, never rethrown. */
+  async #pendingCorrections(returnRefunds: ReturnRefundsLookup, orderId: string): Promise<IssuedInvoiceCorrections> {
+    try {
+      return await returnRefunds.issuePendingCorrections(orderId);
+    } catch (error) {
+      // Not `rethrowIfModuleDisabled`: the invoice is committed and stands, so
+      // even `returns` switched off in between is an outcome to report
+      // (`MODULE_DISABLED`), never a 503 for a document that was issued.
+      const code = error instanceof HttpError ? error.code : ERROR_CODES.INTERNAL;
+      return { issued: [], failed: [{ returnCaseId: null, code }] };
+    }
+  }
+
+  async #issue(
+    orderId: string,
+    kind: Exclude<InvoiceKind, 'correction' | 'wz'>,
+    opts: IssueInvoiceOptions,
+  ): Promise<InvoiceDetail> {
     const em = this.emFactory();
     const order = await this.orders.findById(orderId);
     // Feature 050 — Invoice is transitively scoped through its Order's org.
-    if (!order || !isOrgInScope(order.organizationId ?? '')) {
+    if (!order || !(await orgInScope(order.organizationId ?? ''))) {
       throw new HttpError(404, ERROR_CODES.ORDER_NOT_FOUND, 'Order not found.');
     }
 
@@ -101,47 +248,213 @@ export class InvoiceService {
 
     const seller = await this.sellerSettings.resolve(order.salesChannelId);
     const items = await this.orders.listItems(orderId);
-    const raw: RawOrderLine[] = items.map((it) => {
-      const netValue = Number(it.lineTotal);
-      const qty = it.quantity;
-      return {
-        name: it.productSnapshot?.name ?? 'Pozycja',
-        unit: it.packagingUnitSnapshot?.name ?? 'szt.',
-        quantity: qty,
-        unitNetPrice: Number(it.unitPrice),
-        taxRate: Number(it.taxRate),
-        netValue,
-        orderItemId: it.id,
-      };
-    });
+    // A line's net is its unit price times its quantity, exactly (issue #417).
+    // It is **not** the order line's `lineTotal`: placement stores that gross
+    // (`unitPrice × quantity × (1 + taxRate)`), and reading it as the net taxed
+    // every VAT-payer line twice — the invoice's net was the order's gross.
+    const names = await invoicesProseTable(
+      this.lineProse.translate,
+      INVOICE_LINE_NAME_KEYS,
+      this.lineProse.language ?? supportedLanguageOf(INVOICE_RENDER_LANGUAGE),
+    );
+    // Issue #2787 (accountant's ruling of 2026-12-20) — the tax point is the
+    // delivery, so a VAT invoice documents the sale as delivered: every line at
+    // its ordered quantity, the whole discount, the delivery and the surcharge.
+    // A return settled before it is documented by the corrective invoice issued
+    // straight after it (`returnCaseCommandPort`), as a complaint is (#2754).
+    //
+    // A proforma is a request for payment, not a VAT document: it lists only
+    // what the buyer kept (issue #435, product-owner ruling of 2026-11-07) —
+    // each line at its ordered quantity less what came back, a line returned in
+    // full dropping out, the delivery and surcharge less what a consumer's
+    // withdrawal refunded of them (issue #876), and the kept goods' share of
+    // the discount (ruling Q3).
+    //
+    // Issue #2787 (PR 2, accountant's ruling of 2026-12-20) — the one thing a
+    // VAT invoice leaves off: goods whose parcel was refused and never
+    // delivered (`deliveryRefused`). No delivery, no tax point, and no
+    // correction follows, so the #435 composition — the quantity, the discount
+    // and the charges those cases carried back — applies to them, and to them
+    // alone. Nothing withheld on them is charged: with no supply there is no
+    // fee with VAT, and `returns` refuses to withhold on a refused parcel
+    // until a deduction can be declared as damages (PR 3).
+    const fullValue = kind === 'invoice';
+    const allReturned = (await this.returnRefunds?.returnedQuantitiesFor(orderId)) ?? [];
+    const returned = fullValue ? allReturned.filter((r) => r.deliveryRefused === true) : allReturned;
+    const raw: RawOrderLine[] = keptOrderLines(items, returned).map(({ item: it, quantity }) => ({
+      name: it.productSnapshot?.name ?? names['lines.item'],
+      unit: it.packagingUnitSnapshot?.name ?? names['lines.unit.piece'],
+      quantity,
+      unitNetPrice: it.unitPrice,
+      taxRate: it.taxRate,
+      netValue: lineAmountHalfUp(it.unitPrice, quantity),
+      orderItemId: it.id,
+      lineKind: 'goods',
+    }));
+    // Issue #854 (owner ruling of 2026-11-07) — on a proforma, what a settled
+    // return withheld is part of the goods' price, at the VAT rate of the line
+    // it was withheld from: a `retained` line, quantity 1, naming no order
+    // item, so a correction never reads it as goods.
+    //
+    // Issue #1364 — on a proforma, what a complaint settled with money refunded
+    // or credited before it is a price reduction of the goods the buyer keeps,
+    // at the same rate and with no discount, netted per order line with what a
+    // return withheld: more refunded is a `price_reduction` line stored with
+    // quantity 0. A VAT invoice carries neither (issues #2754, #2787): it
+    // charges the goods at full value, and the corrections issued straight
+    // after it credit what was refunded, leaving what was withheld charged.
+    // Nor does it for a refused parcel, whose goods it leaves off (above).
+    const reductions = kind === 'proforma' ? ((await this.returnRefunds?.priceReductionsFor(orderId)) ?? []) : [];
+    for (const adjustment of fullValue ? [] : priceAdjustmentLines(items, returned, reductions)) {
+      const product = adjustment.item.productSnapshot?.name ?? names['lines.item'];
+      const language = this.lineProse.language ?? supportedLanguageOf(INVOICE_RENDER_LANGUAGE);
+      if (adjustment.kind === 'retained') {
+        const name = await invoicesProse(this.lineProse.translate, 'lines.retainedOnReturn', language, { product });
+        raw.push({
+          name: name.slice(0, 512),
+          unit: names['lines.unit.service'],
+          quantity: 1,
+          unitNetPrice: adjustment.net,
+          taxRate: adjustment.item.taxRate,
+          netValue: adjustment.net,
+          lineKind: 'retained',
+        });
+        continue;
+      }
+      // Several complaints and a return of the line may be netted here, so no
+      // one case reference names it.
+      const name = await invoicesProse(this.lineProse.translate, 'lines.priceReductionUnreferenced', language, { product });
+      raw.push({
+        name: name.slice(0, 512),
+        unit: adjustment.item.packagingUnitSnapshot?.name ?? names['lines.unit.piece'],
+        quantity: 0,
+        // The net spread over the units kept, as a correction's reduction
+        // states it (#885). Informational: the value is the net.
+        unitNetPrice: quotientHalfUp(adjustment.net, Math.max(1, adjustment.kept), 4),
+        taxRate: adjustment.item.taxRate,
+        netValue: adjustment.net,
+        orderItemId: adjustment.item.id,
+        lineKind: 'price_reduction',
+      });
+    }
 
     // Itemize the order's non-product amounts so the invoice total reconciles
     // with the order total. The order model adds delivery + payment surcharge
     // and subtracts the discount on the gross without extra VAT, so each is a
     // 0%-VAT line (the discount is a negative line).
-    const deliveryTotal = Number(order.deliveryTotal ?? 0);
-    if (deliveryTotal > 0) {
-      raw.push({ name: 'Dostawa', unit: 'usł.', quantity: 1, unitNetPrice: deliveryTotal, taxRate: 0, netValue: deliveryTotal });
-    }
-    const surcharge = Number(order.paymentMethodSnapshot?.additionalPrice ?? 0);
-    if (surcharge > 0) {
+    // The amounts are read as the decimals they are stored as (issue #417).
+    // Issue #876 — less what a settled return refunded of each: a consumer's
+    // withdrawal from the whole sale refunds the delivery and the surcharge, so
+    // the invoice charges only what is left, and a line that reaches 0 drops
+    // out. What is left is a delivery the operator reduced to the standard
+    // price (art. 13(2)), or one a business customer's return kept.
+    // A VAT invoice charges them in full (issue #2787): the correction that
+    // follows it credits what a withdrawal refunded — less what a refused
+    // parcel's case refunded of them, which no correction follows.
+    const charges = returned.length > 0 || !fullValue ? await this.returnRefunds?.refundedChargesFor(orderId) : undefined;
+    const refundedCharges = (fullValue ? charges?.deliveryRefused : charges) ?? { delivery: '0', surcharge: '0' };
+    const deliveryTotal = maxDecimal(moneyDifference(roundHalfUp(order.deliveryTotal ?? 0), refundedCharges.delivery), '0.00');
+    if (Number(deliveryTotal) > 0) {
       raw.push({
-        name: 'Dopłata za metodę płatności',
-        unit: 'usł.',
+        name: names['lines.delivery'],
+        unit: names['lines.unit.service'],
+        quantity: 1,
+        unitNetPrice: deliveryTotal,
+        taxRate: 0,
+        netValue: deliveryTotal,
+        lineKind: 'delivery',
+      });
+    }
+    const surcharge = maxDecimal(
+      moneyDifference(roundHalfUp(order.paymentMethodSnapshot?.additionalPrice ?? 0), refundedCharges.surcharge),
+      '0.00',
+    );
+    if (Number(surcharge) > 0) {
+      raw.push({
+        name: names['lines.paymentSurcharge'],
+        unit: names['lines.unit.service'],
         quantity: 1,
         unitNetPrice: surcharge,
         taxRate: 0,
         netValue: surcharge,
+        lineKind: 'payment_surcharge',
       });
     }
-    const discountTotal = Number(order.discountTotal ?? 0);
-    if (discountTotal > 0) {
-      raw.push({ name: 'Rabat', unit: 'usł.', quantity: 1, unitNetPrice: -discountTotal, taxRate: 0, netValue: -discountTotal });
+    // Whether anything is left to sell: a product line, an amount withheld on
+    // a return (issue #854: part of the goods' price), the delivery or the
+    // payment surcharge. A negative line is not a sale: neither a price
+    // reduction left alone (issue #1364) nor a discount line alone (F4).
+    const keptSale = raw.some((l) => compareDecimals(l.netValue, 0) >= 0);
+    // The discount the settled returns did not carry back (issue #435,
+    // product-owner ruling Q3 of 2026-11-07): their refunds already gave the
+    // buyer the rest, so the invoice of the kept goods, like what was paid,
+    // takes only this much off. Without a return — and on a VAT invoice, which
+    // documents the sale as delivered (issue #2787) — it is the order's discount.
+    const discountTotal = keptDiscount(order.discountTotal ?? 0, returned);
+    if (Number(discountTotal) > 0) {
+      const negative = `-${discountTotal}`;
+      raw.push({
+        name: names['lines.discount'],
+        unit: names['lines.unit.service'],
+        quantity: 1,
+        unitNetPrice: negative,
+        taxRate: 0,
+        netValue: negative,
+        lineKind: 'discount',
+      });
     }
     const built = buildInvoiceLines(raw);
 
     const issuedAt = new Date();
-    const paidTotal = order.paymentStatus === 'paid' ? built.grossTotal : 0;
+    // What was actually paid for the order — never the invoice gross (issue
+    // #417, review of PR #423). An order placed before 0.108.0 charged its own
+    // total (40.80), and its invoice, issued now under the per-rate method, may
+    // be a cent more (40.81): the cent is shown as still due, not invented as
+    // paid. What was received — captured by `payments`, or the stored total of
+    // an order recorded as paid with nothing captured — less everything refunded,
+    // each refund once: what `payments` recorded and, since issue #428, what a
+    // settled return refunded outside it (a manual transfer, a credit-limit
+    // top-up). `invoicePaidPosition` states the rule.
+    const position = invoicePaidPosition({
+      orderTotal: order.total,
+      paymentStatus: order.paymentStatus,
+      paymentKind: order.paymentMethodSnapshot?.kind ?? null,
+      payments: (await this.capturedPayments?.capturedFor(orderId)) ?? null,
+      returnRefunds: (await this.returnRefunds?.refundsFor(orderId)) ?? [],
+      // Issues #2754 (owner ruling Q2), #2787 — the refund a complaint's or a
+      // return's correction after this invoice documents is not netted out of
+      // what it states paid.
+      excludeAwaitingCorrection: kind === 'invoice',
+    });
+    // An order whose payments were refunded in full before it was invoiced —
+    // nothing kept, and the refunds cover the whole order — has no sale left to
+    // document, so it is not invoiced (owner ruling of 2026-10-24). One refunded
+    // in part is invoiced, with what was kept as paid. Answered before a number
+    // is drawn; a proforma is not refused.
+    //
+    // Issue #2787 — an order returned before it was invoiced is no longer
+    // refused, in full or in part: its refunds wait for the corrections that
+    // follow the invoice, so they are not counted here, and the invoice
+    // documents the sale as delivered.
+    //
+    // Save an order refused in full (PR 2): every product line's parcel
+    // refused and never delivered, and no delivery or surcharge kept. Nothing
+    // was delivered, so there is no sale to document, whether or not the
+    // refund has been paid out yet — refused the same way 0.116.0 refused an
+    // order returned in full (product-owner ruling on F4, review of PR #865),
+    // and named for the goods rather than the money: the refunds that cover
+    // the order are those cases'.
+    if (kind === 'invoice' && (!keptSale || position.refundedInFull)) {
+      throw new HttpError(
+        422,
+        ERROR_CODES.INVOICE_ORDER_REFUNDED,
+        !keptSale
+          ? 'Every parcel of the order was refused and never delivered, so there is no sale to invoice.'
+          : 'The order was refunded in full before it was invoiced, so there is no sale left to invoice.',
+        { reason: !keptSale ? 'returned_in_full' : 'refunded_in_full' },
+      );
+    }
+    const paidTotal = position.paid;
     const buyer = {
       name: order.billingAddress.companyName ?? order.billingAddress.recipientName,
       taxId: order.billingAddress.taxId ?? '',
@@ -160,10 +473,12 @@ export class InvoiceService {
       order.salesChannelId,
     );
     let drawnNumber: string | null = null;
-    const invoice = await this.issueInTransaction(em, async (tx) => {
+    const invoiceId = randomUUID();
+    const write = async (tx: EntityManager): Promise<Invoice> => {
       const number = await this.numbers.next(tx, kind, order.salesChannelId, issuedAt);
       drawnNumber = number;
       const inv = tx.create(Invoice, {
+        id: invoiceId,
         orderId,
         salesChannelId: order.salesChannelId,
         kind,
@@ -173,16 +488,17 @@ export class InvoiceService {
         paymentDueDate: opts.paymentDueDate ?? null,
         paymentMethod: order.paymentMethodSnapshot?.name ?? null,
         currency: order.currency,
-        netTotal: built.netTotal.toFixed(2),
-        taxTotal: built.taxTotal.toFixed(2),
-        total: built.grossTotal.toFixed(2),
-        paidTotal: paidTotal.toFixed(2),
+        netTotal: built.netTotal,
+        taxTotal: built.taxTotal,
+        total: built.grossTotal,
+        paidTotal,
         sellerSnapshot: seller,
         buyerSnapshot: buyer,
+        vatSummary: built.storedVatSummary,
         issuedBy: opts.issuedBy ?? 'system',
         status: holdForVendor ? 'pending' : 'ready',
       });
-      await tx.persistAndFlush(inv);
+      await tx.persist(inv).flush();
       let ordinal = 0;
       for (const l of built.lines) {
         ordinal += 1;
@@ -192,35 +508,27 @@ export class InvoiceService {
           name: l.name,
           unit: l.unit,
           quantity: String(l.quantity),
-          unitNetPrice: l.unitNetPrice.toFixed(4),
-          taxRate: l.taxRate.toFixed(4),
-          netValue: l.netValue.toFixed(2),
-          grossValue: l.grossValue.toFixed(2),
+          unitNetPrice: l.stored.unitNetPrice,
+          taxRate: l.stored.taxRate,
+          netValue: l.stored.netValue,
+          grossValue: l.stored.grossValue,
           orderItemId: l.orderItemId ?? null,
+          lineKind: l.lineKind,
         });
       }
       await tx.flush();
       return inv;
-    }, () => drawnNumber, order.salesChannelId);
-
-    // Audit (FR-035) — best-effort; never fails issuance.
-    if (this.audit) {
-      await this.audit
-        .record({
-          actorAdminUserId: opts.issuedBy && UUID_RE.test(opts.issuedBy) ? opts.issuedBy : null,
-          action: 'invoice.issued',
-          objectType: 'invoice',
-          objectId: invoice.id,
-          stateAfter: {
-            number: invoice.number,
-            kind: invoice.kind,
-            orderId,
-            salesChannelId: order.salesChannelId,
-            grossTotal: built.grossTotal,
-          },
-        })
-        .catch(() => undefined);
-    }
+    };
+    // Issue #2474 — the `invoice.issued` Command: the document, its lines, its
+    // number and its one audit entry (FR-035) commit together, and the entry
+    // names the operator in scope — the one who issued it, or the one whose
+    // order status change auto-issued it — or nobody under a system scope.
+    const invoice = await this.runIssuance(
+      makeIssueInvoiceCommand({ invoiceId, orderId, salesChannelId: order.salesChannelId }, write),
+      () => drawnNumber,
+      order.salesChannelId,
+      opts.language,
+    );
 
     // Feature 059 — domain event for downstream consumers (e.g. KSeF submission).
     this.events?.emit('invoice.issued.v1', {
@@ -236,22 +544,22 @@ export class InvoiceService {
   }
 
   /**
-   * Run the issuing transaction, translating a duplicated invoice number into
+   * Run the issuing Command, translating a duplicated invoice number into
    * `409 INVOICE_NUMBER_ALREADY_ISSUED` (feature 078, D-95.2).
    *
    * `rethrowIfModuleDisabled` is the **first** line of the catch, before any
    * other test. `ModuleDisabledError` is an `HttpError`, so a status-code or
    * class test would let it through by accident rather than by decision, and
-   * everything inside the callback can reach a port.
+   * everything inside the Command can reach a port.
    */
-  private async issueInTransaction(
-    em: EntityManager,
-    work: (tx: EntityManager) => Promise<Invoice>,
+  private async runIssuance(
+    command: Command<Invoice>,
     drawnNumber: () => string | null,
     salesChannelId: string | null,
+    language?: string,
   ): Promise<Invoice> {
     try {
-      return await em.transactional(work);
+      return await this.commandBus.run(command);
     } catch (err) {
       rethrowIfModuleDisabled(err);
       await refuseDuplicateInvoiceNumber({
@@ -259,6 +567,7 @@ export class InvoiceService {
         drawnNumber: drawnNumber(),
         salesChannelId,
         emFactory: this.emFactory,
+        ...(language ? { language } : {}),
       });
       throw err;
     }
@@ -275,6 +584,7 @@ export class InvoiceService {
     assignment: { ksefReferenceNumber: string; ksefProcessedAt: Date },
   ): Promise<void> {
     const em = this.emFactory().fork();
+    if (!isUuidShape(invoiceId)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Invoice not found.');
     const inv = await em.findOne(Invoice, { id: invoiceId });
     if (!inv) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Invoice not found.');
     if (inv.ksefReferenceNumber) {
@@ -290,7 +600,7 @@ export class InvoiceService {
     // flow (`ksef.submission.accepted`); this is the sole-writer projection of it.
     inv.ksefReferenceNumber = assignment.ksefReferenceNumber;
     inv.ksefProcessedAt = assignment.ksefProcessedAt;
-    await em.persistAndFlush(inv);
+    await em.persist(inv).flush();
   }
 
   /**
@@ -299,6 +609,7 @@ export class InvoiceService {
    */
   async applyVendorAssignedNumber(invoiceId: string, number: string): Promise<void> {
     const em = this.emFactory().fork();
+    if (!isUuidShape(invoiceId)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Invoice not found.');
     const inv = await em.findOne(Invoice, { id: invoiceId });
     if (!inv) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Invoice not found.');
     if (inv.status === 'cancelled') {
@@ -324,7 +635,7 @@ export class InvoiceService {
     // the ledger webhook already claimed — same shape as `recordKsefAssignment`.
     inv.number = number;
     inv.status = 'ready';
-    await em.persistAndFlush(inv);
+    await em.persist(inv).flush();
     await this.emailOnReady?.(invoiceId);
   }
 
@@ -333,26 +644,28 @@ export class InvoiceService {
    */
   async recordPaidFromLedger(invoiceId: string): Promise<void> {
     const em = this.emFactory().fork();
+    if (!isUuidShape(invoiceId)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Invoice not found.');
     const inv = await em.findOne(Invoice, { id: invoiceId });
     if (!inv) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Invoice not found.');
-    if (Number(inv.paidTotal) >= Number(inv.total)) return;
+    if (compareDecimals(inv.paidTotal, inv.total) >= 0) return;
     // command-coverage-ignore: idempotent paidTotal projection of Infakt
     // `invoice_paid` — the webhook receipt is the claim; this is the sole-writer stamp.
     inv.paidTotal = inv.total;
-    await em.persistAndFlush(inv);
+    await em.persist(inv).flush();
   }
 
   /** Load an invoice as a render-ready detail (lines + derived VAT summary). */
   async buildDetail(invoiceId: string): Promise<InvoiceDetail> {
     const em = this.emFactory();
+    if (!isUuidShape(invoiceId)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Invoice not found.');
     const inv = await em.findOne(Invoice, { id: invoiceId });
     if (!inv) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Invoice not found.');
     const order = inv.orderId ? await this.orders.findById(inv.orderId) : null;
     if (inv.origin === 'erp_import') {
-      if (!isOrgInScope(inv.organizationId ?? '')) {
+      if (!(await orgInScope(inv.organizationId ?? ''))) {
         throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Invoice not found.');
       }
-    } else if (!order || !isOrgInScope(order.organizationId ?? '')) {
+    } else if (!order || !(await orgInScope(order.organizationId ?? ''))) {
       throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Invoice not found.');
     }
     const lineRows = await em.find(InvoiceLine, { invoiceId }, { orderBy: { ordinal: 'asc' } });
@@ -366,23 +679,15 @@ export class InvoiceService {
       taxRate: Number(l.taxRate),
       netValue: Number(l.netValue),
       grossValue: Number(l.grossValue),
+      // Issue #2663: a consumer matches a price reduction to the goods line it
+      // reduces by the order item, never by the (translatable) name.
+      orderItemId: l.orderItemId ?? null,
+      lineKind: l.lineKind ?? null,
     }));
 
-    const byRate = new Map<number, { net: number; gross: number }>();
-    for (const l of lines) {
-      const cur = byRate.get(l.taxRate) ?? { net: 0, gross: 0 };
-      cur.net += l.netValue;
-      cur.gross += l.grossValue;
-      byRate.set(l.taxRate, cur);
-    }
-    const vatSummary: VatSummaryRow[] = [...byRate.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([taxRate, v]) => ({
-        taxRate,
-        netTotal: round2(v.net),
-        vatAmount: round2(v.gross - v.net),
-        grossTotal: round2(v.gross),
-      }));
+    // The summary the document was issued with, or — issued before 0.108.0 —
+    // the one derived from its stored lines as it was then (review of PR #423).
+    const vatSummary = readModelVatSummary(lineRows, inv.vatSummary);
 
     const grossTotal = Number(inv.total);
     const paidTotal = Number(inv.paidTotal);
@@ -399,11 +704,14 @@ export class InvoiceService {
       saleDate: inv.saleDate ?? null,
       paymentDueDate: inv.paymentDueDate ?? null,
       paymentMethod: inv.paymentMethod ?? null,
-      netTotal: inv.netTotal != null ? Number(inv.netTotal) : round2(grossTotal - (inv.taxTotal != null ? Number(inv.taxTotal) : 0)),
+      netTotal: Number(inv.netTotal ?? moneyDifference(inv.total, inv.taxTotal ?? '0')),
       taxTotal: inv.taxTotal != null ? Number(inv.taxTotal) : 0,
       grossTotal,
       paidTotal,
-      amountDue: round2(grossTotal - paidTotal),
+      // Never negative (issue #428): what was paid above the gross is the
+      // overpayment, stated on its own, and nothing is then due.
+      amountDue: Number(maxDecimal(moneyDifference(inv.total, inv.paidTotal), '0.00')),
+      overpayment: Number(maxDecimal(moneyDifference(inv.paidTotal, inv.total), '0.00')),
       total: grossTotal,
       originalInvoiceId: inv.originalInvoiceId ?? null,
       templateId: inv.templateId ?? null,

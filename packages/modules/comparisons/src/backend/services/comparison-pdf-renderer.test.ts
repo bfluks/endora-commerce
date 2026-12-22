@@ -124,7 +124,7 @@ function productSummary(
   return {
     id,
     sku: `SKU-${id}`,
-    name: { en: name },
+    name,
     slug: id,
     type: 'simple' as const,
     primaryAssetUrl,
@@ -181,5 +181,69 @@ describe('ComparisonPdfRenderer.buildDocumentDefinition', () => {
     // The renderer never throws on a fetch failure — placeholder bytes
     // ride into the document definition unchanged.
     expect(def.content).toBeDefined();
+  });
+});
+
+/**
+ * Review 2, finding 1 (release 0.108.0) — a comparison's price is a resolver
+ * amount, and the PDF wrote it as the bare number. Since the owner ruling of
+ * 2026-10-25 (worked examples §10.18) it is a unit price shown with its
+ * significant places, up to four, at least two (`unitPriceDisplayText`).
+ */
+describe('ComparisonPdfRenderer — the price is written by the unit-price rule', () => {
+  it.each([
+    [9.045, '9.045 PLN'],
+    [0.0125, '0.0125 PLN'],
+    [1.5, '1.50 PLN'],
+    [1900, '1900.00 PLN'],
+  ])('%s is written as %s', async (amount, text) => {
+    const view = fixtureView({ products: [productSummary('p1', 'Red Widget', null, amount)] });
+    const def = await new ComparisonPdfRenderer().buildDocumentDefinition(view, new StubAssetFetcher());
+    expect(JSON.stringify(def.content)).toContain(JSON.stringify(text));
+  });
+});
+
+
+/**
+ * Issue #2605 — the fallback PDF (document templates off) names each attribute row in the
+ * export's language, any channel language, instead of English first: the exact tag, then the
+ * same primary language, then English, then any label the row has.
+ */
+describe('ComparisonPdfRenderer — attribute labels in the export language', () => {
+  const labelled = fixtureView({
+    comparableAttributes: [
+      {
+        key: 'color',
+        label: { 'en-US': 'Colour', 'de-DE': 'Farbe', 'pl-PL': 'Kolor' },
+        valueType: 'string',
+        values: ['red', 'blue', 'green'],
+        rowClass: 'different',
+      },
+      {
+        key: 'material',
+        label: { 'pl-PL': 'Materiał' },
+        valueType: 'string',
+        values: ['steel', 'steel', 'steel'],
+        rowClass: 'common',
+      },
+    ],
+  });
+  const labels = async (language?: string): Promise<string[]> => {
+    const def = await new ComparisonPdfRenderer().buildDocumentDefinition(labelled, new StubAssetFetcher(), language);
+    const table = (def.content as Array<{ table?: { body: Array<Array<{ text?: unknown }>> } }>).find((c) => c.table);
+    return table!.table!.body.slice(1).map((row) => String(row[0]!.text));
+  };
+
+  it('reads the German label for a German export', async () => {
+    expect(await labels('de-DE')).toEqual(['Farbe', 'Materiał']);
+  });
+
+  it('reads a label of the same primary language', async () => {
+    expect(await labels('de')).toEqual(['Farbe', 'Materiał']);
+  });
+
+  it('reads English for a language the row has no label in, and with no language', async () => {
+    expect(await labels('fr-FR')).toEqual(['Colour', 'Materiał']);
+    expect(await labels()).toEqual(['Colour', 'Materiał']);
   });
 });

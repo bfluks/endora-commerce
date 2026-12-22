@@ -1,3 +1,4 @@
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
@@ -6,10 +7,11 @@ import {
   withSystemScope,
   type EscapeHatchAuditRecord,
 } from '../../tenancy/escape-hatch.js';
-import { runWithTenantContext } from '../../tenancy/tenant-context.js';
+import { runWithTenantContext, type TenantContext } from '../../tenancy/tenant-context.js';
 import { resolveTenantContext, systemTenantContext } from '../../tenancy/resolve-tenant-context.js';
 import { createRootContainer } from '../container.js';
 import { enterPlatformScope, enterSystemScope } from '../scope.js';
+import { registerRequestScopeHook } from '../request-scope-hook.js';
 import {
   ESCAPE_HATCH_AUDIT_ACTION,
   attachEscapeHatchAuditWriter,
@@ -454,4 +456,269 @@ describe('module attribution', () => {
       ),
     ).toBe('host');
   });
+});
+
+/**
+ * Issue #120 — a process start is one access, not one per boot step.
+ *
+ * Every composing process entered a system scope once per boot step and per
+ * module boot hook, and each reason was its own row: 26 rows from 55 entries
+ * before a command did any work. The architect's ruling of 2026-11-07 keeps the
+ * count and drops the noise: `composeApp` brackets its boot with
+ * `beginBoot()`/`endBoot()`, and every `boot: …` record inside the bracket
+ * folds into **one** row whose payload carries the per-(module, reason)
+ * breakdown. Anything else — inside the bracket or out — is written as before.
+ */
+describe('a process start is one row', () => {
+  const bootEntry = (reason: string): Promise<number> =>
+    enterSystemScope(reason, async () => 1, { entryPoint: 'boot', container: createRootContainer() });
+
+  it('folds every boot record inside the bracket into one row whose breakdown sums to them', async () => {
+    observePreviousSink();
+    const db = fakeDb();
+    const writer = attach({ em: db.em, log: () => {} });
+
+    writer.beginBoot();
+    await bootEntry('boot: load module presence');
+    await bootEntry('boot: inventory');
+    await bootEntry('boot: inventory');
+    await withSystemScope('boot: reconcile module settings manifests', async () => 1);
+    writer.endBoot();
+    await writer.flush();
+
+    expect(db.rows).toHaveLength(1);
+    const row = db.rows[0]!;
+    expect(row['action']).toBe(ESCAPE_HATCH_AUDIT_ACTION);
+    expect(row['objectType']).toBe('tenant_scope');
+    expect(row['objectId']).toBe('system');
+    expect(row.stateAfter).toMatchObject({
+      scope: 'system',
+      reason: 'boot: process start',
+      entryPoint: 'boot',
+      module: 'platform',
+      occurrences: 4,
+    });
+    const breakdown = row.stateAfter['breakdown'] as Array<{
+      module: string;
+      reason: string;
+      occurrences: number;
+    }>;
+    expect(breakdown).toEqual([
+      { module: 'platform', reason: 'boot: load module presence', occurrences: 1 },
+      { module: 'platform', reason: 'boot: inventory', occurrences: 2 },
+      { module: 'platform', reason: 'boot: reconcile module settings manifests', occurrences: 1 },
+    ]);
+    expect(breakdown.reduce((sum, entry) => sum + entry.occurrences, 0)).toBe(
+      row.stateAfter['occurrences'],
+    );
+  });
+
+  it('writes no partial boot row when a flush lands mid-boot', async () => {
+    observePreviousSink();
+    const db = fakeDb();
+    const writer = attach({ em: db.em, log: () => {} });
+
+    writer.beginBoot();
+    await bootEntry('boot: catalog');
+    await writer.flush();
+    expect(db.rows, 'a flush inside the bracket wrote part of the boot').toHaveLength(0);
+    await bootEntry('boot: cms');
+    writer.endBoot();
+    await writer.flush();
+
+    expect(db.rows).toHaveLength(1);
+    expect(db.rows[0]?.stateAfter['occurrences']).toBe(2);
+  });
+
+  it('writes a record that is not a boot step as before, inside the bracket too', async () => {
+    observePreviousSink();
+    const db = fakeDb();
+    const writer = attach({ em: db.em, log: () => {} });
+
+    writer.beginBoot();
+    await bootEntry('boot: orders');
+    await withSystemScope('test: a worker tick during boot', async () => 1);
+    writer.endBoot();
+    await writer.flush();
+
+    expect(db.rows.map((row) => row.stateAfter['reason']).sort()).toEqual([
+      'boot: process start',
+      'test: a worker tick during boot',
+    ]);
+  });
+
+  it('writes a boot record outside the bracket as before', async () => {
+    observePreviousSink();
+    const db = fakeDb();
+    const writer = attach({ em: db.em, log: () => {} });
+
+    writer.beginBoot();
+    writer.endBoot();
+    await bootEntry('boot: late plugin body');
+    await writer.flush();
+
+    expect(db.rows).toHaveLength(1);
+    expect(db.rows[0]?.stateAfter).toMatchObject({ reason: 'boot: late plugin body', occurrences: 1 });
+    expect(db.rows[0]?.stateAfter['breakdown']).toBeUndefined();
+  });
+
+  it('writes nothing for a bracket that saw no boot record, and closes once', async () => {
+    observePreviousSink();
+    const db = fakeDb();
+    const writer = attach({ em: db.em, log: () => {} });
+
+    writer.beginBoot();
+    writer.endBoot();
+    writer.endBoot();
+    await writer.flush();
+
+    expect(db.rows).toHaveLength(0);
+  });
+
+  it('keeps the boot row when the writer is detached with the bracket still open', async () => {
+    observePreviousSink();
+    const db = fakeDb();
+    const writer = attachEscapeHatchAuditWriter({ em: db.em, log: () => {}, flushIntervalMs: 3_600_000 });
+
+    writer.beginBoot();
+    await bootEntry('boot: payments');
+    await writer.detach();
+
+    expect(db.rows).toHaveLength(1);
+    expect(db.rows[0]?.stateAfter).toMatchObject({ reason: 'boot: process start', occurrences: 1 });
+  });
+
+  it('retries a failed boot row as one row, keeping its breakdown', async () => {
+    observePreviousSink();
+    const db = fakeDb();
+    const writer = attach({ em: db.em, log: () => {} });
+
+    writer.beginBoot();
+    await bootEntry('boot: taxes');
+    writer.endBoot();
+    db.failNext = 1;
+    await writer.flush();
+    await writer.flush();
+
+    expect(db.rows).toHaveLength(1);
+    expect(db.rows[0]?.stateAfter['breakdown']).toEqual([
+      { module: 'platform', reason: 'boot: taxes', occurrences: 1 },
+    ]);
+  });
+});
+
+/**
+ * Issue #2575 — the network columns of an escape-hatch row follow the rule of
+ * every other audit writer (`audit-state.md` §7, `recordsNetworkDetails`): a
+ * widening made for a request that identifies nobody, or for a customer
+ * session, leaves `ipAddress` and `userAgent` empty and keeps the request id;
+ * an administrator's keeps both. The requests go through the platform's own
+ * request-scope hook, so what is held is the seam the writer reads.
+ */
+describe('the network columns of a widening follow the request (issue #2575)', () => {
+  const ORG = '00000000-0000-4000-8000-000000002575';
+  const CUSTOMER = '00000000-0000-4000-8000-000000002576';
+  const ADMIN = '00000000-0000-4000-8000-000000002577';
+  const ADDRESS = '203.0.113.76';
+  const AGENT = 'issue-2575-agent/1.0';
+
+  const apps: FastifyInstance[] = [];
+  afterEach(async () => {
+    while (apps.length > 0) await apps.pop()!.close();
+  });
+
+  /** The tenant context the composition derives for each stand-in actor. */
+  async function buildTenantContext(request: FastifyRequest): Promise<TenantContext> {
+    const actor = (request as unknown as { actor?: { kind: string } }).actor;
+    if (actor?.kind === 'customer') {
+      return { mode: 'single-org', organizationId: ORG, customerAccountId: CUSTOMER, actor: { kind: 'customer', id: CUSTOMER } };
+    }
+    if (actor?.kind === 'admin') return { mode: 'all', actor: { kind: 'admin', id: ADMIN } };
+    return systemTenantContext(`actor:${actor?.kind ?? 'none'}`);
+  }
+
+  async function probeApp(): Promise<FastifyInstance> {
+    const app = Fastify({ requestIdHeader: 'x-request-id' });
+    apps.push(app);
+    app.addHook('onRequest', (request, _reply, done) => {
+      const kind = request.headers['x-test-actor'];
+      if (kind === 'customer') {
+        (request as unknown as { actor: unknown }).actor = { kind: 'customer', customerAccountId: CUSTOMER, organizationId: ORG };
+      } else if (kind === 'admin') {
+        (request as unknown as { actor: unknown }).actor = { kind: 'admin', adminUserId: ADMIN };
+      }
+      done();
+    });
+    await registerRequestScopeHook(app, { buildTenantContext });
+    app.post('/widen/system', async () => {
+      await withSystemScope('issue 2575 probe', async () => 1);
+      return { ok: true };
+    });
+    app.post('/widen/organization', async () => {
+      await withOrgScope(ORG, 'issue 2575 probe', async () => 1);
+      return { ok: true };
+    });
+    await app.ready();
+    return app;
+  }
+
+  async function widen(rowKind: 'system' | 'organization', actor?: 'customer' | 'admin'): Promise<Row> {
+    observePreviousSink();
+    const db = fakeDb();
+    const writer = attach({ em: db.em, log: () => {} });
+    const app = await probeApp();
+    const res = await app.inject({
+      method: 'POST',
+      url: `/widen/${rowKind}`,
+      remoteAddress: ADDRESS,
+      headers: {
+        'user-agent': AGENT,
+        'x-request-id': `req-2575-${rowKind}`,
+        ...(actor === undefined ? {} : { 'x-test-actor': actor }),
+      },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    await writer.flush();
+    expect(db.rows).toHaveLength(1);
+    const row = db.rows[0]!;
+    expect(row['objectType']).toBe(rowKind === 'system' ? 'tenant_scope' : 'organization');
+    return row;
+  }
+
+  const columns = (row: Row) => ({
+    ipAddress: row['ipAddress'] ?? null,
+    userAgent: row['userAgent'] ?? null,
+    requestId: row['requestId'] ?? null,
+  });
+
+  for (const rowKind of ['system', 'organization'] as const) {
+    const objectType = rowKind === 'system' ? 'tenant_scope' : 'organization';
+
+    it(`leaves both columns empty on the ${objectType} row for a request that identifies nobody`, async () => {
+      expect(columns(await widen(rowKind))).toEqual({
+        ipAddress: null,
+        userAgent: null,
+        requestId: `req-2575-${rowKind}`,
+      });
+    });
+
+    it(`leaves both columns empty on the ${objectType} row for a customer session`, async () => {
+      expect(columns(await widen(rowKind, 'customer'))).toEqual({
+        ipAddress: null,
+        userAgent: null,
+        requestId: `req-2575-${rowKind}`,
+      });
+    });
+
+    // Regression guard: passes before the change.
+    it(`keeps both columns on the ${objectType} row for an administrator's session`, async () => {
+      const row = await widen(rowKind, 'admin');
+      expect(row['actorAdminUserId']).toBe(ADMIN);
+      expect(columns(row)).toEqual({
+        ipAddress: ADDRESS,
+        userAgent: AGENT,
+        requestId: `req-2575-${rowKind}`,
+      });
+    });
+  }
 });

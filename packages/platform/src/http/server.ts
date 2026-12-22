@@ -10,17 +10,19 @@ import {
 } from '@fastify/type-provider-zod';
 
 import { attachPlatformLogger } from '../kernel/logging.js';
+import { makeAdminRouteGuardOnRoute } from './admin-route-guard.js';
 import { makeGuardsBeforeValidationOnRoute } from './guards-before-validation.js';
 import { registerErrorEnvelope } from './error-envelope.js';
 import {
   attachOpenApiAutoRegistration,
-  registerOpenApiRoutes,
+  provideApiDescription,
   type OpenApiMetadata,
 } from './openapi.js';
 import type { ErrorEnvelopeOptions } from './error-envelope.js';
-import { LOG_REDACT_CENSOR, LOG_REDACT_PATHS } from './log-redaction.js';
+import { LOG_REDACT_CENSOR, LOG_REDACT_PATHS, LOG_SERIALIZERS } from './log-redaction.js';
 import { prettyTransport } from './pretty-transport.js';
-import { toFastifyTrustProxy, type TrustedProxy } from './trusted-proxy.js';
+import { parseTrustedProxy, toFastifyTrustProxy, type TrustedProxy } from './trusted-proxy.js';
+import { makeRequestOriginHook, normaliseBrowserOrigins } from './request-origin.js';
 import {
   makePostDispatchPreSerialization,
   makePreDispatchOnRoute,
@@ -37,6 +39,21 @@ import {
  * server.ts bootstrap decoupled from any specific module.
  */
 export type ModulePlugin = (app: FastifyInstance) => Promise<void> | void;
+
+/**
+ * Issue #2741 — the longest named path parameter the router passes to a route.
+ * Longer ones are answered `414 FST_ERR_MAX_PARAM_LENGTH` before any hook or
+ * handler runs; Fastify's default of 100 refused catalogue URL keys, which may
+ * be 160 characters long (`products.slug`, `varchar(160)`).
+ *
+ * The router measures the parameter after percent-decoding it, in UTF-16 code
+ * units, so the length of the encoded form does not count: a 160-character
+ * Cyrillic key is 960 characters on the wire and 160 here. A character outside
+ * the Basic Multilingual Plane is two code units, so 160 × 2 covers any
+ * 160-character key whatever its script. A route still checks its own bound;
+ * this only decides whether the request reaches it.
+ */
+export const MAX_PARAM_LENGTH = 320;
 
 /**
  * Fastify bootstrap — the single entry point used by `src/index.ts` (production) and by
@@ -73,14 +90,21 @@ export interface BuildServerOptions {
   apiInterceptors?: ApiInterceptorRegistry;
   /**
    * Issue #220 — which upstream proxy may be believed about the client address.
-   * Omitted (the default) means none: `request.ip` is the socket's peer, which
-   * behind a reverse proxy is the proxy. A deployment that terminates TLS on a
-   * host nginx passes the hop count or the proxy's address, and gets the real
-   * client on rate-limit buckets and audit rows.
+   * Behind a reverse proxy the socket's peer is the proxy, so a deployment that
+   * terminates TLS on a host nginx names the hop count or the proxy's address,
+   * and gets the real client on rate-limit buckets and stored addresses.
    *
-   * The composition root reads the environment and parses it with
-   * `parseTrustedProxy`; this platform root reads no configuration itself
-   * (D-52/D-53), and the type has no `true` to pass.
+   * **Omitted, the server reads `TRUSTED_PROXY_HOPS` / `TRUSTED_PROXY_ADDRESSES`
+   * itself**, through `parseTrustedProxy`, and trusts no proxy when neither is
+   * set. It used to be every entry point's job to read them and pass the
+   * result, and an entry that did not — the one `endora new instance` rendered —
+   * left the proxy as every request's client while the deploy examples set the
+   * variables and documented them. Read here, no entry can drop them.
+   *
+   * A value passed here wins over the environment; `0` trusts nothing. That is
+   * for tests and harnesses: an application entry passing one replaces what the
+   * operator wrote, and `check:trusted-proxy-entries` reports it. The type has
+   * no `true` to pass.
    */
   trustedProxy?: TrustedProxy;
 }
@@ -89,6 +113,15 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
   // Fastify configures pino internally from these options. We don't pass a pre-built
   // Logger instance because pino 10's `msgPrefix: string | undefined` conflicts with
   // Fastify's stricter `FastifyBaseLogger` under exactOptionalPropertyTypes.
+  // Resolved before anything is built: a value the parser refuses throws
+  // `TrustedProxyConfigError`, and an operator who mistyped the variable gets a
+  // server that does not start rather than one that silently trusts nothing.
+  const trustedProxy =
+    options.trustedProxy ??
+    parseTrustedProxy({
+      hops: process.env['TRUSTED_PROXY_HOPS'],
+      addresses: process.env['TRUSTED_PROXY_ADDRESSES'],
+    });
   const isDev = process.env['NODE_ENV'] !== 'production';
   const transport = isDev ? prettyTransport() : undefined;
   const app = Fastify({
@@ -98,6 +131,9 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
         paths: [...LOG_REDACT_PATHS],
         censor: LOG_REDACT_CENSOR,
       },
+      // Masks token path and query parameters on every request line
+      // (`./log-redaction.ts`); Fastify's own `res` and `err` serializers stay.
+      serializers: LOG_SERIALIZERS,
       // Development only, and only when it resolves: a missing `pino-pretty`
       // means JSON lines, never a server that will not start.
       ...(transport === undefined ? {} : { transport }),
@@ -106,8 +142,13 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
     requestIdHeader: 'x-request-id',
     // See BuildServerOptions.trustedProxy — `false` unless a deployment names
     // the hop it trusts.
-    trustProxy: options.trustedProxy === undefined ? false : toFastifyTrustProxy(options.trustedProxy),
-    disableRequestLogging: false,
+    trustProxy: trustedProxy === undefined ? false : toFastifyTrustProxy(trustedProxy),
+    // Under `routerOptions`: the top-level `maxParamLength` emits FSTDEP022.
+    routerOptions: { maxParamLength: MAX_PARAM_LENGTH },
+    // Request logging stays on through Fastify's default. Do not pass
+    // `disableRequestLogging` (issue #2329): Fastify 5 emits FSTDEP023 whenever
+    // it is set, even to the default; use `logController` if it ever needs to
+    // be configurable.
   });
 
   // Issue #269 — this is the moment the log the platform actually collects
@@ -154,6 +195,12 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
     exposedHeaders: ['X-Request-Id', 'ETag', 'Content-Language'],
   });
   await app.register(cookie, { secret: options.sessionCookieSecret });
+  // A state-changing request that carries cookies is answered only from this
+  // deployment's own pages — the API's own origin, or one of the same browser
+  // origins the CORS answer above is given to (`request-origin.ts`). Installed
+  // here, on the root instance and before the module loop, so no route a module
+  // registers is outside it.
+  app.addHook('onRequest', makeRequestOriginHook(normaliseBrowserOrigins(corsOrigins)));
 
   if (options.disableRateLimit !== true) {
     await app.register(rateLimit, {
@@ -166,6 +213,13 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
   app.addHook('onSend', async (request, reply) => {
     reply.header('x-request-id', request.id);
   });
+
+  // Every `/api/v1/admin/*` route carries an admin guard or declares
+  // `config: { adminGuard: 'none' }`; anything else throws as it is registered,
+  // so the server does not start (`admin-route-guard.ts`). Installed first, so
+  // it reads the hooks exactly as the route declared them, and unconditionally:
+  // no composition root may leave it out.
+  app.addHook('onRoute', makeAdminRouteGuardOnRoute());
 
   // A route's guards run before its schema (`guards-before-validation.ts`):
   // the `preHandler` chain a route declares moves to its `preValidation`, so a
@@ -193,7 +247,10 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
 
   registerErrorEnvelope(app, options.errorEnvelope);
   attachOpenApiAutoRegistration(app);
-  registerOpenApiRoutes(app, options.openApi);
+  // The document is provided here; the routes that serve it are gated and are
+  // mounted by `_lifecycle`, where the admin guard exists
+  // (`lifecycle/routes.api-description.ts`).
+  provideApiDescription(app, options.openApi);
 
   for (const modulePlugin of options.modules ?? []) {
     await modulePlugin(app);
