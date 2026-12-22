@@ -228,6 +228,133 @@ describe('quote_requests off-state, from a package (Constitution XVII)', () => {
   });
 
   /**
+   * `specs/208-quote-line-editing/` T046 (FR-031; Principle XVII) — while the module is off, on either
+   * axis, the two line settings are not editable and keep their values, the line-settings write
+   * validator is not consulted (the refusal is the module's, even for a value the validator would
+   * refuse), and a quote's separators and line descriptions stay in their tables. Switched back on,
+   * the values, the validator and the data are all there again. The validator's own refusal is seen
+   * first, while on, so its absence while off is not a validator that never ran.
+   */
+  it('208 — the line settings are read-only and keep their values while off, the validator is not consulted, separators and descriptions stay', async () => {
+    const prefix = `ofs208_${randomUUID().slice(0, 6)}_`;
+    const COLUMNS = QUOTE_REQUESTS_SETTING_CODES.LINE_ATTRIBUTE_COLUMNS;
+    const KIND = QUOTE_REQUESTS_SETTING_CODES.KIND_ATTRIBUTE;
+    const settingUrl = (code: string): string => `/api/v1/admin/settings/${encodeURIComponent(code)}`;
+    const put = (code: string, value: unknown) =>
+      h.app.inject({ method: 'PUT', url: `${settingUrl(code)}/value`, cookies: admin, payload: { scope: 'all', value } });
+    const globalValue = async (code: string): Promise<unknown> => {
+      const res = await h.app.inject({ method: 'GET', url: settingUrl(code), cookies: admin });
+      expect(res.statusCode, res.body).toBe(200);
+      return (res.json() as { globalValue?: unknown }).globalValue;
+    };
+    const refusal = (res: { statusCode: number; json(): unknown }) => ({
+      status: res.statusCode,
+      code: (res.json() as { error?: { code?: string } }).error?.code,
+    });
+    const createAttribute = async (key: string, valueType: string): Promise<void> => {
+      const res = await h.app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/catalog/attributes',
+        cookies: admin,
+        payload: {
+          key,
+          label: { 'en-US': key },
+          labelDefault: key,
+          valueType,
+          isSearchable: false,
+          isFilterable: false,
+          isVariantAxis: false,
+          ...(valueType === 'select'
+            ? { options: [{ value: 'a', labelDefault: 'A', label: {}, isDefault: false }] }
+            : {}),
+        },
+      });
+      expect(res.statusCode, res.body).toBe(201);
+    };
+    const FINISH = `${prefix}finish`;
+    const SORT = `${prefix}sort`;
+    await createAttribute(FINISH, 'string');
+    await createAttribute(SORT, 'select');
+    try {
+      expect((await put(COLUMNS, [FINISH])).statusCode).toBe(200);
+      expect((await put(KIND, SORT)).statusCode).toBe(200);
+      // The validator while on: an unknown key is its refusal.
+      expect(refusal(await put(COLUMNS, [`${prefix}missing`]))).toEqual({ status: 400, code: ERROR_CODES.VALIDATION_FAILED });
+
+      const created = await h.app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/quote-requests',
+        cookies: admin,
+        payload: {
+          organizationId: TEST_ORGANIZATION_ID,
+          customerAccountId: TEST_CUSTOMER_ID,
+          items: [
+            { productId: SEED_PRODUCT_101_ID, quantity: 2, lineDescription: 'Brass finish, as sampled' },
+            { productId: SEED_PRODUCT_103_ID, quantity: 1 },
+          ],
+          separators: [{ title: 'Spares', groupKey: null, lineIndex: 1 }],
+        },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const id = (created.json() as { data: { id: string } }).data.id;
+      const stored = async (): Promise<{ descriptions: unknown[]; separators: unknown[] }> => {
+        const conn = h.em().fork().getConnection();
+        const descriptions = (await conn.execute(
+          'select line_description from quote_request_items where quote_request_id = ? order by position',
+          [id],
+        )) as Array<{ line_description: string | null }>;
+        const separators = (await conn.execute(
+          'select title, group_id, line_index from quote_request_separators where quote_request_id = ?',
+          [id],
+        )) as Array<{ title: string; group_id: string | null; line_index: number }>;
+        return { descriptions: descriptions.map((row) => row.line_description), separators };
+      };
+      const before = await stored();
+      expect(before).toEqual({
+        descriptions: ['Brass finish, as sampled', null],
+        separators: [{ title: 'Spares', group_id: null, line_index: 1 }],
+      });
+
+      for (const axis of ['deactivated', 'platform-unavailable'] as const) {
+        await withModuleOff('quote_requests', axis, async () => {
+          for (const [code, value] of [
+            [COLUMNS, [FINISH]],
+            [KIND, ''],
+            // A value the validator refuses: the module's refusal answers first.
+            [COLUMNS, [`${prefix}missing`]],
+          ] as const) {
+            expect(refusal(await put(code, value)), `${axis} ${code} ${JSON.stringify(value)}`).toEqual({
+              status: 400,
+              code: ERROR_CODES.MODULE_SETTING_READ_ONLY,
+            });
+          }
+          expect(await globalValue(COLUMNS), axis).toEqual([FINISH]);
+          expect(await globalValue(KIND), axis).toBe(SORT);
+          expect(await stored(), axis).toEqual(before);
+        });
+      }
+
+      expect(await globalValue(COLUMNS)).toEqual([FINISH]);
+      expect(await globalValue(KIND)).toBe(SORT);
+      expect(refusal(await put(COLUMNS, [`${prefix}missing`]))).toEqual({ status: 400, code: ERROR_CODES.VALIDATION_FAILED });
+      expect((await put(COLUMNS, [FINISH, SORT])).statusCode).toBe(200);
+      const read = await h.app.inject({ method: 'GET', url: `/api/v1/admin/quote-requests/${id}`, cookies: admin });
+      expect(read.statusCode, read.body).toBe(200);
+      const data = (read.json() as {
+        data: { items: Array<{ lineDescription?: string | null }>; separators?: Array<{ title: string; lineIndex: number }> };
+      }).data;
+      expect(data.items.map((item) => item.lineDescription ?? null)).toEqual(['Brass finish, as sampled', null]);
+      expect(data.separators?.map((separator) => [separator.title, separator.lineIndex])).toEqual([['Spares', 1]]);
+    } finally {
+      expect((await put(COLUMNS, [])).statusCode).toBe(200);
+      expect((await put(KIND, '')).statusCode).toBe(200);
+      for (const key of [FINISH, SORT]) {
+        await h.app.inject({ method: 'DELETE', url: `/api/v1/admin/catalog/attributes/${key}`, cookies: admin });
+      }
+    }
+  });
+
+  /**
    * `specs/205-quote-conversion-line-consolidation/` T012 (spec edge case *Module off*;
    * `specs/conventions/module-activation.md` rule 6) — while the module is off both conversions
    * are absent and the line consolidation setting is not editable; switched on before, its value

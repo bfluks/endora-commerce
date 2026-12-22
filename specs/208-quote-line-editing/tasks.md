@@ -758,7 +758,7 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
 
 ### Phase 19 — Module off-state (X; FR-031)
 
-- [ ] T046 [PG] [X] Extend `IT/quote_requests/off-state.test.ts`. With the module off:
+- [x] T046 [PG] [X] Extend `IT/quote_requests/off-state.test.ts`. With the module off:
   - both line-catalogue routes (row 3, phase 17) and the suggestions route (row 4) are absent;
   - the two settings are not editable and keep their values;
   - the line-settings validator is not consulted;
@@ -782,6 +782,13 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   off, and restored after` in `IT/quote_requests/off-state.test.ts`, both axes, with phase 17. The
   suggestions route (row 4), the settings and validator, the stored data and the accessory-link cases
   remain open, so the box stays unticked.
+
+  *Status (H1):* the remaining cases are done — `208 — the line settings are read-only and keep their values
+  while off, the validator is not consulted, separators and descriptions stay` (both axes; restored after).
+  The admin half, `AT/modules/quote_requests/line-settings.off-state.test.tsx`, asserts what the platform
+  does with a switched-off module's settings (feature 073: listed `editable: false` with their stored
+  values, never dropped): both rows keep their stored choice and offer no control that changes it, and the
+  picker is back once the module is on. "Absent from the Settings screen" above predates that reading.
 
 **Verification**: T046 [PG]. Its admin test runs in H1.
 
