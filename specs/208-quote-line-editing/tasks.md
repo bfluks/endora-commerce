@@ -1084,7 +1084,7 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
 
 ### Phase 29 — Modify tab and history (US1, US3, US4, US5, US6)
 
-- [ ] T069 [US1] [US3] [US4] [US5] [US6] Failing tests `AT/modules/quote_requests/RfqDetail.modify-lines.test.tsx`:
+- [x] T069 [US1] [US3] [US4] [US5] [US6] Failing tests `AT/modules/quote_requests/RfqDetail.modify-lines.test.tsx`:
   - **US1:**
     - write, change and clear a description; the payload carries `lineDescription`;
     - a 400 at `items[i].lineDescription` shows on that line;
@@ -1115,7 +1115,7 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   - **Layout** (U1, U2): with 4 attribute columns the editor keeps identity sticky-left and line total
     sticky-right, and every spanning editor row spans the rendered column count; an empty group's
     separator shows the "Hidden from the customer" cue.
-- [ ] T070 [US1] [US3] [US4] [US5] [US6] Wire `ModifyCard` (`RfqDetail.tsx` ~L1487–2140):
+- [x] T070 [US1] [US3] [US4] [US5] [US6] Wire `ModifyCard` (`RfqDetail.tsx` ~L1487–2140):
   - the `renderLine` pieces;
   - separator lines with `isSpanning`;
   - section footers;
@@ -1130,10 +1130,19 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   *By attribute value* ("for integrations through the admin API; no admin screen offers this filter yet"),
   its Polish page (re-pinned) and the `208-catalog-accessory-links` changeset ("No admin screen offers the
   filter yet") go back to naming the quote product picker.
-- [ ] T071 [US1] [US5] Test-first in `AT/modules/quote_requests/RfqDetail.history.test.tsx` (extend), then:
+- [x] T071 [US1] [US5] Test-first in `AT/modules/quote_requests/RfqDetail.history.test.tsx` (extend), then:
   - add the five sentences to `QR/src/admin/pages/RfqHistory.tsx` `changeSentence`; the test feeds a
     title and a description holding `<script>` and `{{customerName}}` and asserts literal text (S9);
   - add the keys to `QR/i18n/{en,pl}.json`, both languages.
+
+  *Status (H2):* done. The five sentences, their test (literal `<script>` and `{{customerName}}`) and their
+  keys had already landed with Block A, in the core bundle beside every other history sentence
+  (`packages/modules/_i18n/i18n/{en,pl}.json`), so H2 added none; the test passes unchanged. T069/T070:
+  the *Modify* editor is the read view's table (`LineGroupsEditor` gained the opt-in `renderTable`,
+  `labelRows` and `spanContentClassName`; `SeparatorRow` an optional `error`). In an ungrouped quote a new
+  separator goes to the end of the lines and is not reordered, as lines there are not; measured in Chromium
+  at 1100 px (4 attribute columns) and 390 px: no page overflow, sticky columns hold, an open product list
+  is not clipped.
 
 **Verification**: T069, T071; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqDetail.modify-payload.test.tsx test/modules/quote_requests/RfqDetail.modify-draft.test.tsx test/modules/quote_requests/RfqDetail.modify-save-bar.test.tsx`.
 
