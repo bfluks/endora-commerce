@@ -86,6 +86,15 @@
  * demo organisation, and they name what they are about by an id that is allowed
  * to outlive it.
  *
+ * ## What is left in object storage, and reported
+ *
+ * The files of the demo organisation's return-case attachments (issue #2700).
+ * Their rows are deleted here, and nothing that can reach object storage is
+ * available at this point of the run, so the files stay. The section counts
+ * them before the rows go — per storage backend and key prefix — and its line
+ * in the report names them; the returns module's documentation says how to
+ * remove them by hand.
+ *
  * ## What this cannot see
  *
  * A table of a module that is not in this repository. If it holds a
@@ -136,11 +145,57 @@ const USAGES = `promotion_usages redemption
    where ({redemption.order_id in ${ORDERS}} or redemption.organization_id in ${ORGANIZATIONS}
           or {redemption.customer_account_id in ${ACCOUNTS}})`;
 
+/**
+ * The Projects that are the demo organisation's alone: it is on them and no
+ * other organisation is. A Project shared with another organisation is that
+ * organisation's as much as the demo's and is never one of these; an internal
+ * Project names no organisation at all and is never found here either.
+ */
+const DEMO_PROJECTS = `(select project_id from project_organizations
+   where organization_id in ${ORGANIZATIONS}
+     and project_id not in (select project_id from project_organizations
+                             where organization_id not in ${ORGANIZATIONS}))`;
+
 /** One module's share of the withdrawal. */
 export interface DemoUsageSection {
   /** What an operator reads in the report. */
   readonly name: string;
   readonly statements: readonly string[];
+  /**
+   * A `select` run before the statements, over the rows they are about to
+   * delete, answering which stored files those rows point at — one row per
+   * storage backend and key prefix, as {@link StoredFilesLeft}. The files are
+   * not deleted: the section's report names them instead.
+   */
+  readonly filesLeftInStorage?: string;
+}
+
+/** One group of stored files a section leaves behind, as its count answers it. */
+export interface StoredFilesLeft {
+  readonly backend: string;
+  readonly prefix: string;
+  readonly files: number | string;
+  readonly unclaimed: number | string;
+}
+
+/**
+ * A section's name as the report prints it: the name alone when the section
+ * left no file in storage, and otherwise each backend, key prefix and count.
+ */
+export function withFilesLeftInStorage(name: string, left: readonly StoredFilesLeft[]): string {
+  const groups = left.filter((group) => Number(group.files) > 0);
+  if (groups.length === 0) return name;
+  const total = groups.reduce((sum, group) => sum + Number(group.files), 0);
+  const listed = groups.map((group) => {
+    const unclaimed = Number(group.unclaimed);
+    const note =
+      unclaimed === 0 ? '' : ` (${unclaimed} unclaimed upload${unclaimed === 1 ? '' : 's'})`;
+    return `${group.backend} ${group.prefix} ${Number(group.files)}${note}`;
+  });
+  return (
+    `${name}; ${total} attachment file${total === 1 ? '' : 's'} left in storage, not deleted: ` +
+    listed.join(', ')
+  );
 }
 
 /**
@@ -318,10 +373,57 @@ export const DEMO_USAGE_SECTIONS: readonly DemoUsageSection[] = [
     statements: [`delete from crm_opportunities where organization_id in ${ORGANIZATIONS}`],
   },
   {
+    // Feature 163 — a Task names its Project by a bare `uuid`, so it is found
+    // through the Projects the next section deletes, and goes first. The demo's
+    // own Project Tasks are withdrawn by id in their step; these are the ones
+    // on Projects an administrator opened since.
+    name: "Tasks of the demo organisation's Projects",
+    statements: [`delete from tasks where context_type = 'project' and context_id in ${DEMO_PROJECTS}`],
+  },
+  {
+    // Before the organisation, whose foreign key from `project_organizations`
+    // is `on delete restrict`. A Project that is the demo organisation's alone
+    // goes whole — Stages, members, links, comments and the rest through
+    // `projects`' own cascades. A Project it shares with another organisation
+    // stays: the demo organisation's links on it go, then its place on it —
+    // in that order, because a link's foreign key into
+    // `project_organizations` refuses the other.
+    name: 'Projects opened for the demo organisation',
+    statements: [
+      `delete from projects where id in ${DEMO_PROJECTS}`,
+      `delete from project_links where organization_id in ${ORGANIZATIONS}`,
+      `delete from project_organizations where organization_id in ${ORGANIZATIONS}`,
+    ],
+  },
+  {
+    // Issue #2700. An attachment's file is stored outside the database, under
+    // `returns/<organisation>/` or, for a guest's file, `returns/guest/`. The
+    // rows are deleted here, before the cases their restricting foreign key
+    // protects (#2715), and nothing at this point can reach object storage —
+    // so the files are left where they are, and counted first so that the
+    // report names them. A row with no stored locator has no file, and a
+    // legacy row linked to a media-library asset has none of this module's.
+    //
+    // A pending upload has no case for `RETURN_CASES` to find it through, so
+    // the demo organisation's are found by the organisation they carry.
     name: 'return cases of the demo organisation',
+    filesLeftInStorage: `select storage_backend as backend,
+         coalesce(substring(storage_locator from '^(.*/)'), '') as prefix,
+         count(*)::int as files,
+         (count(*) filter (where return_case_id is null))::int as unclaimed
+    from return_case_attachments
+   where (return_case_id in ${RETURN_CASES}
+          or (return_case_id is null and expires_at is not null
+              and organization_id in ${ORGANIZATIONS}))
+     and storage_locator is not null and storage_backend is not null and asset_id is null
+   group by 1, 2
+   order by 1, 2`,
     statements: [
       `delete from refunds where return_case_id in ${RETURN_CASES}`,
       `delete from return_case_attachments where return_case_id in ${RETURN_CASES}`,
+      `delete from return_case_attachments
+        where return_case_id is null and expires_at is not null
+          and organization_id in ${ORGANIZATIONS}`,
       `delete from return_case_comments where return_case_id in ${RETURN_CASES}`,
       `delete from return_shipments where return_case_id in ${RETURN_CASES}`,
       `delete from return_case_items where return_case_id in ${RETURN_CASES}`,
@@ -527,9 +629,11 @@ export const DEMO_USAGE_SECTIONS: readonly DemoUsageSection[] = [
     statements: [`delete from customer_addresses where customer_account_id in ${ACCOUNTS}`],
   },
   {
-    name: 'price lists and price display set for the demo organisation',
+    // Feature 160 — a price book naming the organisation in its audience set
+    // loses the member with it (`on delete cascade`); the display mode set for
+    // it has no foreign key and is withdrawn here.
+    name: 'price display set for the demo organisation',
     statements: [
-      `delete from price_list_assignments where organization_id in ${ORGANIZATIONS}`,
       `delete from price_display_mode_overrides
         where scope = 'organization' and target_id in ${ORGANIZATIONS}`,
     ],
@@ -606,6 +710,13 @@ export const DEMO_USAGE_SECTIONS: readonly DemoUsageSection[] = [
     ],
   },
 ];
+
+/** Every statement a section sends, its count of files left in storage included. */
+export function statementsOf(section: DemoUsageSection): readonly string[] {
+  return section.filesLeftInStorage === undefined
+    ? section.statements
+    : [section.filesLeftInStorage, ...section.statements];
+}
 
 /** The section names, for a test that asserts the composition's shape. */
 export const DEMO_USAGE_SECTION_NAMES: readonly string[] = DEMO_USAGE_SECTIONS.map(
@@ -746,7 +857,7 @@ export async function withdrawDemoUsage(
   await deps.em.transactional(async (tx) => {
     const named = [
       ...new Set([
-        ...DEMO_USAGE_SECTIONS.flatMap((section) => tablesOf(section.statements)),
+        ...DEMO_USAGE_SECTIONS.flatMap((section) => tablesOf(statementsOf(section))),
         ...DEMO_FINANCIAL_RECORDS.flatMap((kind) => tablesOf(kind.tables.map(countOf))),
       ]),
     ];
@@ -760,7 +871,7 @@ export async function withdrawDemoUsage(
 
     const running: DemoUsageSection[] = [];
     for (const section of DEMO_USAGE_SECTIONS) {
-      const missing = requiredTablesOf(section.statements).filter(
+      const missing = requiredTablesOf(statementsOf(section)).filter(
         (table) => !present.has(table),
       );
       if (missing.length === 0) running.push(section);
@@ -805,10 +916,17 @@ export async function withdrawDemoUsage(
     }
 
     for (const section of running) {
+      // Counted inside the same transaction, before the rows it counts go.
+      const left =
+        section.filesLeftInStorage === undefined
+          ? []
+          : await tx.execute<StoredFilesLeft[]>(
+              ...bind(settleArms(section.filesLeftInStorage, present), deps),
+            );
       for (const statement of section.statements) {
         await tx.execute(...bind(settleArms(statement, present), deps));
       }
-      applied.push(section.name);
+      applied.push(withFilesLeftInStorage(section.name, left));
     }
   });
   return { applied, skipped };

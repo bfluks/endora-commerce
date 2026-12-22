@@ -184,6 +184,33 @@ describe('overlays — D-165.3 second silence', () => {
     expect(findings[0]).toContain('67');
   });
 
+  it('lists the ids the platform did enumerate, sorted, on the one finding line (issue #111)', () => {
+    // An `overlay-missing` verdict once appeared on an unchanged commit and could
+    // not be diagnosed, because the finding said how many modules the platform
+    // enumerated and not which. Sorted, so two runs' findings compare as text;
+    // on one line, so a reader matching `overlay-missing:` still gets one record.
+    const path = fixture(
+      'presence.json',
+      presenceBody([
+        ['orders', true],
+        ['catalog', true],
+        ['ksef', false],
+      ]),
+    );
+    const findings = judge(`boot_gate_overlay_findings "${path}" example_overlay`);
+    expect(findings).toHaveLength(1);
+    expect(kinds(findings)).toEqual(['overlay-missing']);
+    expect(findings[0]).toContain('catalog,ksef,orders');
+  });
+
+  it('says so when the platform enumerated no module at all, rather than printing an empty list', () => {
+    const path = fixture('presence.json', '{"modules":[]}');
+    const findings = judge(`boot_gate_overlay_findings "${path}" example_overlay`);
+    expect(kinds(findings)).toEqual(['overlay-missing']);
+    expect(findings[0]).toContain('enumerates 0 modules');
+    expect(findings[0]).toContain('(none)');
+  });
+
   it('an overlay an operator switched off is not a finding — this gate asserts composition, not activation (D-165.6)', () => {
     // The fixture is the legitimate operator state the gate used to report: the
     // overlay is composed and its activation setting is off. `erp_incumbent_fixture`
@@ -263,5 +290,16 @@ describe('the gate itself', () => {
     }).stdout;
     expect(source).toContain('backend/src/apps/$DEPLOYMENT/modules');
     expect(source).not.toContain('EXPECTED_OVERLAYS="example_overlay"');
+  });
+
+  it('boots the image with a mail transport chosen, which a production composition refuses to default (issue #1393)', () => {
+    // The gate has no relay to deliver to, so it chooses the console driver by
+    // name; without a choice the `email` module refuses the production boot and
+    // every case reads as `did-not-boot`.
+    const source = spawnSync('cat', [join(REPO_ROOT, 'scripts/boot-gate.sh')], {
+      encoding: 'utf8',
+    }).stdout;
+    const appEnv = source.slice(source.indexOf('app_env() {'), source.indexOf('\n}\n', source.indexOf('app_env() {')));
+    expect(appEnv).toContain('-e MAIL_DRIVER=console ');
   });
 });

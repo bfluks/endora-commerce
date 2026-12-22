@@ -79,6 +79,7 @@
  */
 
 import { backendBaseUrl } from '../env.mjs';
+import { channelHeaders } from '../channel/channel-header';
 
 /**
  * A sales channel's default robots policy, as the backend answers it.
@@ -144,6 +145,14 @@ export interface CrawlerFiles extends RobotsPolicy {
    * for.
    */
   readonly unreadable?: readonly string[];
+  /**
+   * `false` on a store closed to anonymous visitors
+   * (`specs/154-sales-channel-access/`): nothing on it is public, so its
+   * `robots.txt` disallows everything and its `llms.txt` lists nothing,
+   * whatever the rest of the answer says. Absent from a backend older than
+   * that feature, whose channels are all open — read as `true`.
+   */
+  readonly anonymousAccess?: boolean;
 }
 
 /** In {@link CrawlerFiles.unreadable}: the channel's default robots is not known. */
@@ -175,13 +184,16 @@ function isCrawlerText(value: unknown): value is string {
  */
 export function isCrawlerFilesResponse(body: unknown): body is { data: CrawlerFiles } {
   if (!isRobotsPolicyResponse(body)) return false;
-  const { robotsTxtCustom, llmsTxtAdditional, shop, unreadable } = body.data as {
+  const { robotsTxtCustom, llmsTxtAdditional, shop, unreadable, anonymousAccess } = body.data as {
     robotsTxtCustom?: unknown;
     llmsTxtAdditional?: unknown;
     shop?: unknown;
     unreadable?: unknown;
+    anonymousAccess?: unknown;
   };
   if (!isCrawlerText(robotsTxtCustom) || !isCrawlerText(llmsTxtAdditional)) return false;
+  // Optional, and a boolean when it is there.
+  if (anonymousAccess !== undefined && typeof anonymousAccess !== 'boolean') return false;
   // Optional, and a list of names when it is there. Which names is not judged:
   // a later backend may name something this storefront has never heard of.
   if (
@@ -247,7 +259,8 @@ export type RobotsPolicyRead = CrawlerRead<RobotsPolicy>;
 export type CrawlerFilesRead = CrawlerRead<CrawlerFiles>;
 
 /** A definitive answer — the only kind that is cached and the only kind that is "known". */
-type Known<T> = Exclude<CrawlerRead<T>, { kind: 'unknown' }>;
+export type KnownRead<T> = Exclude<CrawlerRead<T>, { kind: 'unknown' }>;
+type Known<T> = KnownRead<T>;
 
 interface Entry<T> {
   /** The last definitive answer, of any age. */
@@ -324,6 +337,23 @@ export interface Question<T> {
    * members this storefront was written for leave it.
    */
   readonly parse: (body: unknown) => T | null;
+  /**
+   * How long an answer is served without asking again; {@link FRESH_FOR_MS} when absent. The URL
+   * redirect map asks every 15 s (`lib/redirects/redirect-map.ts`).
+   */
+  readonly freshForMs?: number;
+  /**
+   * Request headers derived from what is known — a conditional GET's `If-None-Match`. None when
+   * absent.
+   */
+  readonly requestHeaders?: (known: KnownRead<T> | null) => Readonly<Record<string, string>>;
+  /**
+   * The answer `response` means, given what is known: a definitive answer, or `null` for
+   * unreadable. When absent, the table in this module's doc decides, through {@link parse}. A
+   * question whose statuses mean something else — the redirect map keeps its copy on a `404`, and
+   * keeps it on a `304` — classifies for itself; every other rule here applies unchanged.
+   */
+  readonly classify?: (response: Response, known: KnownRead<T> | null) => Promise<KnownRead<T> | null>;
 }
 
 export interface ChannelCache<T> {
@@ -342,14 +372,17 @@ export interface ChannelCache<T> {
 export function createChannelCache<T>(deps: CrawlerPolicyReaderDeps, question: Question<T>): ChannelCache<T> {
   const entries = new Map<string, Entry<T>>();
 
+  const freshFor = question.freshForMs ?? FRESH_FOR_MS;
+
   /** One read of the backend, classified. `null` means unreadable. */
-  async function ask(channelCode: string | undefined): Promise<Known<T> | null> {
+  async function ask(channelCode: string | undefined, known: Known<T> | null): Promise<Known<T> | null> {
     let response: Response;
     try {
       response = await deps.fetch(`${deps.baseUrl()}${question.path}`, {
         headers: {
           accept: 'application/json',
-          ...(channelCode !== undefined ? { 'x-sales-channel': channelCode } : {}),
+          ...channelHeaders(channelCode),
+          ...(question.requestHeaders?.(known) ?? {}),
         },
         // This module is the cache; nothing underneath it may be one too.
         cache: 'no-store',
@@ -359,6 +392,7 @@ export function createChannelCache<T>(deps: CrawlerPolicyReaderDeps, question: Q
       return null;
     }
 
+    if (question.classify !== undefined) return await question.classify(response, known);
     if (response.status === 404) return { kind: 'none' };
     if (response.status === 503) {
       return saysModuleDisabled(await jsonOrNull(response)) ? { kind: 'none' } : null;
@@ -411,7 +445,7 @@ export function createChannelCache<T>(deps: CrawlerPolicyReaderDeps, question: Q
       const lastKnown = (): CrawlerRead<T> => entry.known ?? { kind: 'unknown' };
 
       const now = deps.now();
-      if (entry.known !== null && now - entry.knownAt < FRESH_FOR_MS) return entry.known;
+      if (entry.known !== null && now - entry.knownAt < freshFor) return entry.known;
       if (entry.failedAt !== null && now - entry.failedAt < FAILURE_BACKOFF_MS) return lastKnown();
 
       // A read older than any read can be is one this process was frozen
@@ -425,7 +459,7 @@ export function createChannelCache<T>(deps: CrawlerPolicyReaderDeps, question: Q
         // `ask` turns every failure into `null`; the `catch` is for whatever it
         // did not foresee. This promise never rejects, which is what makes it
         // safe to leave running after the request that started it has answered.
-        const started: Promise<CrawlerRead<T>> = ask(channelCode)
+        const started: Promise<CrawlerRead<T>> = ask(channelCode, entry.known)
           .catch(() => null)
           .then((answer) => {
             // Superseded: a later read took this one's place, and its answer —
@@ -496,6 +530,10 @@ export function createCrawlerPolicyReader(deps: CrawlerPolicyReaderDeps): Crawle
             // has one shape whether the backend sent an empty list or none.
             ...(body.data.unreadable !== undefined && body.data.unreadable.length > 0
               ? { unreadable: [...body.data.unreadable] }
+              : {}),
+            // Carried as the backend said it, and not invented when it did not.
+            ...(body.data.anonymousAccess !== undefined
+              ? { anonymousAccess: body.data.anonymousAccess }
               : {}),
           }
         : null,

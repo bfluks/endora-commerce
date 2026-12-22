@@ -1,4 +1,5 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property, Unique } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property, Unique } from '@mikro-orm/decorators/legacy';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
@@ -19,7 +20,9 @@ export class AdminUser {
     | 'twoFactorConfirmedAt'
     | 'lastLoginAt'
     | 'deletedAt'
-    | 'preferredLanguage';
+    | 'preferredLanguage'
+    | 'avatarAssetId'
+    | 'bio';
 
   @PrimaryKey({ type: 'uuid' })
   id: string = randomUUID();
@@ -68,12 +71,25 @@ export class AdminUser {
   /**
    * Admin UI preferred language — feature 019. NULL means "no preference
    * saved", which the resolver treats as the platform default (English).
-   * The column is bounded by the `SupportedAdminLanguageSchema` allowlist
-   * in `@endora-commerce/contracts/src/admin-i18n.ts`; the validation lives at the
-   * service / route boundary, not at the column level.
+   * The value is a translation language (`TranslationLanguageSchema`, spec
+   * 206): English, Polish or any language enabled on the Languages screen —
+   * `PATCH /api/v1/admin/me/preferred-language` refuses one that is not
+   * enabled with `TRANSLATION_LANGUAGE_DISABLED`. The validation lives at the
+   * route boundary, not at the column level. A message composed for this
+   * administrator outside a request — a reminder, an alert, an operator
+   * e-mail — is written in it through `messageLanguageOf`, which reads a
+   * language disabled since it was saved as English (issue #2457).
    */
   @Property({ type: 'string', length: 12, nullable: true })
   preferredLanguage?: string | null;
+
+  /** Feature 171 (US6) — the author avatar, a library asset id; no foreign key (see the migration). */
+  @Property({ type: 'uuid', fieldName: 'avatar_asset_id', nullable: true })
+  avatarAssetId?: string | null;
+
+  /** Feature 171 (US6) — the author biography per language. */
+  @Property({ type: 'json', nullable: true })
+  bio?: Record<string, string> | null;
 
   @Property({ type: 'datetime', onCreate: () => new Date() })
   createdAt: Date = new Date();

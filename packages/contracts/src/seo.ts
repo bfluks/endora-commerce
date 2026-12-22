@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { isoDateTimeSchema, uuidSchema } from './common.js';
 import { SalesChannelCodeSchema } from './sales-channels.js';
+import type { ScopeRef, ScopedSource, SeoProductMetaField } from './product-scope-model.js';
+import type { ScopedFieldView } from './product-scoped-values.js';
+import type { ScopedWriteOp } from './scoped-write-encoding.js';
+import { scopeRequestSchema } from './product-scopes.js';
 
 /**
  * SEO meta + sitemap contracts (T235 / FR-101, FR-102).
@@ -30,25 +34,148 @@ export const seoMetaOverrideSchema = z.object({
   id: uuidSchema,
   entityType: seoEntityTypeSchema,
   entityId: uuidSchema,
-  locale: z.string().min(2).max(10),
+  /** `null` = a sales channel row (feature 163). */
+  locale: z.string().min(2).max(10).nullable(),
+  /** Feature 163 — `null` = a language row, for every channel. */
+  channelId: uuidSchema.nullable(),
   title: z.string().nullable(),
   description: z.string().nullable(),
   ogTitle: z.string().nullable(),
   ogDescription: z.string().nullable(),
-  ogImageUrl: z.string().url().nullable(),
+  /** As written: an http(s) URL or a site-relative path ({@link ogImageUrlSchema}). */
+  ogImageUrl: z.string().nullable(),
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema,
 });
 
+/**
+ * Where an override sits (feature 163, `contracts/seo-media-attachments.md` §1):
+ * `locale` only = the language row, `channelId` only = the sales channel row,
+ * both = the channel × language row. Naming **neither** keeps the meaning every
+ * caller before feature 163 relied on — the `en-US` language row. Only a
+ * `product` takes a `channelId`.
+ */
+export const seoMetaScopeQuerySchema = z.object({
+  locale: z.string().min(2).max(10).optional(),
+  channelId: uuidSchema.optional(),
+});
+export type SeoMetaScopeQuery = z.infer<typeof seoMetaScopeQuerySchema>;
+
+/**
+ * Feature 163 (checkpoint E security review, I5) — an Open Graph image URL: an
+ * absolute `http(s)` URL or a site-relative path (`/…`, never `//…` or `/\…`). It is
+ * written into every page's `og:image`, so no other scheme is accepted.
+ */
+export const ogImageUrlSchema = z
+  .string()
+  .max(2048)
+  .refine(
+    (value) => /^https?:\/\/[^\s/?#\\@]+(?:[/?#][^\s\\]*)?$/i.test(value) || /^\/(?![/\\])[^\s\\]*$/.test(value),
+    { message: 'an http(s) URL or a path starting with a single /' },
+  );
+
 export const upsertSeoMetaOverrideRequestSchema = z.object({
-  locale: z.string().min(2).max(10),
+  /** Optional since feature 163 — see {@link seoMetaScopeQuerySchema} for the addressing rule. */
+  locale: z.string().min(2).max(10).optional(),
+  /** Feature 163 — the sales channel scope of a product override. */
+  channelId: uuidSchema.optional(),
   title: z.string().min(1).max(160).nullable().optional(),
   description: z.string().min(1).max(400).nullable().optional(),
   ogTitle: z.string().min(1).max(160).nullable().optional(),
   ogDescription: z.string().min(1).max(400).nullable().optional(),
-  ogImageUrl: z.string().url().nullable().optional(),
+  ogImageUrl: ogImageUrlSchema.nullable().optional(),
 });
 export type UpsertSeoMetaOverrideRequest = z.infer<typeof upsertSeoMetaOverrideRequestSchema>;
+
+/**
+ * Issue #2688 — the entities whose page head the storefront takes from `seo`'s overrides through
+ * `GET /api/v1/storefront/seo/meta/:entityType/:entityId`. A product is not one of them: its
+ * metadata reaches the product page inside `catalog`'s product read (`seoProductMetaPort`).
+ */
+export const storefrontSeoMetaEntityTypeSchema = z.enum(['category', 'cms_page']);
+export type StorefrontSeoMetaEntityType = z.infer<typeof storefrontSeoMetaEntityTypeSchema>;
+
+/**
+ * The query of the storefront read. `language` is the language the page is served in — a CMS page
+ * names the one the backend served it in; without it the request's `Accept-Language` is matched
+ * against the sales channel's languages, as every other storefront read does.
+ */
+export const storefrontSeoMetaQuerySchema = z.object({
+  language: z.string().min(2).max(10).optional(),
+});
+export type StorefrontSeoMetaQuery = z.infer<typeof storefrontSeoMetaQuerySchema>;
+
+/**
+ * The overrides in force for one category or CMS page at one language, field by field — the
+ * values the admin meta editor shows as *resolved* where a field's source is not `derived`. A
+ * `null` field has no override there (none was set, or it was set empty): the page keeps the value
+ * it derives itself, exactly as with `seo` switched off.
+ */
+export const storefrontSeoMetaSchema = z.object({
+  entityType: storefrontSeoMetaEntityTypeSchema,
+  entityId: uuidSchema,
+  /** The language the overrides were resolved at, as the request named or matched it. */
+  language: z.string(),
+  title: z.string().nullable(),
+  description: z.string().nullable(),
+  ogTitle: z.string().nullable(),
+  ogDescription: z.string().nullable(),
+  /** An http(s) URL or a site-relative path ({@link ogImageUrlSchema}). */
+  ogImageUrl: z.string().nullable(),
+});
+export type StorefrontSeoMeta = z.infer<typeof storefrontSeoMetaSchema>;
+
+export const storefrontSeoMetaResponseSchema = z.object({ data: storefrontSeoMetaSchema });
+export type StorefrontSeoMetaResponse = z.infer<typeof storefrontSeoMetaResponseSchema>;
+
+/**
+ * Issue #2688 — the signal that a category's or CMS page's SEO overrides changed. `seo` emits it
+ * after a committed `seo_meta_override.upsert` / `.delete` of such a row, and answers it itself by
+ * dropping the storefront's cached reads of each target
+ * (`SEO_META_STOREFRONT_CACHE_TAGS.entity`). Any other write of those rows — a bulk import, its
+ * undo — announces through the same event, at most {@link SEO_META_CHANGED_MAX_TARGETS} targets
+ * per event. Internal to the process (the in-process EventBus), not a webhook.
+ */
+export const SEO_META_CHANGED_EVENT = 'seo.meta_override.changed';
+
+/** The most targets one {@link SEO_META_CHANGED_EVENT} carries. */
+export const SEO_META_CHANGED_MAX_TARGETS = 1000;
+
+export const seoMetaChangedTargetSchema = z.object({
+  entityType: storefrontSeoMetaEntityTypeSchema,
+  entityId: uuidSchema,
+});
+export type SeoMetaChangedTarget = z.infer<typeof seoMetaChangedTargetSchema>;
+
+export const seoMetaChangedEventSchema = z
+  .object({
+    eventId: z.string().min(1),
+    occurredAt: isoDateTimeSchema,
+    targets: z.array(seoMetaChangedTargetSchema).min(1).max(SEO_META_CHANGED_MAX_TARGETS),
+  })
+  .strict();
+export type SeoMetaChangedEvent = z.infer<typeof seoMetaChangedEventSchema>;
+
+/**
+ * `targets` as the payloads of {@link SEO_META_CHANGED_EVENT}: repeats dropped, order kept, at most
+ * {@link SEO_META_CHANGED_MAX_TARGETS} per event. A writer of many rows (a bulk import, its undo)
+ * emits one event per chunk; none for no targets.
+ */
+export function chunkSeoMetaChangedTargets(targets: readonly SeoMetaChangedTarget[]): SeoMetaChangedTarget[][] {
+  const seen = new Set<string>();
+  const unique: SeoMetaChangedTarget[] = [];
+  for (const target of targets) {
+    const key = `${target.entityType}:${target.entityId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push({ entityType: target.entityType, entityId: target.entityId });
+  }
+  const chunks: SeoMetaChangedTarget[][] = [];
+  for (let start = 0; start < unique.length; start += SEO_META_CHANGED_MAX_TARGETS) {
+    chunks.push(unique.slice(start, start + SEO_META_CHANGED_MAX_TARGETS));
+  }
+  return chunks;
+}
 
 export const sitemapStatusSchema = z.object({
   generatedAt: isoDateTimeSchema.nullable(),
@@ -184,6 +311,17 @@ export const storefrontCrawlerFilesSchema = storefrontRobotsPolicySchema.extend(
   }),
   /** The members above that could not be read. Absent means none. */
   unreadable: z.array(z.string()).optional(),
+  /**
+   * Whether the channel is open to anonymous visitors
+   * (`specs/154-sales-channel-access/`). `false` is a store with nothing
+   * public: its `robots.txt` disallows everything and names no sitemap, and
+   * its `llms.txt` names the store and lists nothing — whatever the texts and
+   * the policy above say. The texts are still answered as stored.
+   *
+   * Optional and additive: a backend older than it never sends it, and its
+   * channels are all open; a consumer reads its absence as `true`.
+   */
+  anonymousAccess: z.boolean().optional(),
 });
 export type StorefrontCrawlerFiles = z.infer<typeof storefrontCrawlerFilesSchema>;
 
@@ -391,18 +529,99 @@ export const adminCrawlerFilePreviewResponseSchema = z.object({
 export type AdminCrawlerFilePreviewResponse = z.infer<typeof adminCrawlerFilePreviewResponseSchema>;
 
 /**
- * Container name: `seoMetaWritePort`. Owner: `seo`.
+ * Feature 174 (`specs/174-product-editor-scope-switcher/contracts/seo-ports.md`; research R9,
+ * R21) — product metadata at the three product scopes: Global (no channel, no locale),
+ * Channel (channel, no locale) and Channel × language. There is no locale-only product row any
+ * more (FR-010). `SeoProductMetaField` is declared once, in `product-scope-model.ts`.
+ */
+
+/** Where an effective metadata value came from; `derived` = the product page's own fallback. */
+export type SeoProductMetaSource = ScopedSource | 'derived';
+
+export interface SeoProductMetaValues {
+  title: string;
+  description: string;
+  ogTitle: string;
+  ogDescription: string;
+  ogImageUrl: string | null;
+}
+
+/**
+ * `GET /api/v1/admin/seo/meta/product/:entityId` query — `catalog:read` (FR-093). The scope
+ * request every scoped read takes (`scopeRequestSchema`, resolved with `scopeFromRequest`): no
+ * locale-only scope.
+ */
+export const seoProductMetaQuerySchema = scopeRequestSchema;
+export type SeoProductMetaQuery = z.infer<typeof seoProductMetaQuerySchema>;
+
+/**
+ * Container name: `seoProductMetaPort`. Owner: `seo` (feature 163 R13, rewritten by 174).
  *
- * Narrow write surface for PIM importers (feature 089 / FR-029): upsert product
- * meta overrides by locale. Channel dimension does not exist on Endora SEO rows.
+ * `catalog` declares the edge as degrades-without and probes `seo`'s presence before resolving
+ * it; with `seo` off the product editor shows no SEO section (FR-092).
  *
  * **Owner off:** resolving this port throws `ModuleDisabledError` (503).
  */
-export interface SeoMetaWritePort {
-  upsertProductMeta(input: {
+export interface SeoProductMetaPort {
+  /**
+   * Storefront: effective values at (C, L) along C×L → C → G, then the caller's derived
+   * fallback. A field whose effective source is an empty override (`set_empty`) also takes the
+   * derived value (owner round 6).
+   */
+  resolveForProduct(input: {
     productId: string;
-    locale: string;
-    title?: string | null;
-    description?: string | null;
-  }): Promise<void>;
+    channelId: string;
+    languageCode: string;
+    fallback: SeoProductMetaValues;
+  }): Promise<SeoProductMetaValues & { sources: Record<SeoProductMetaField, SeoProductMetaSource> }>;
+  /** Admin: each field's view at one scope; an invalid scope → `422 SCOPE_INVALID`, never an empty view. */
+  readScoped(productId: string, scope: ScopeRef): Promise<Record<SeoProductMetaField, ScopedFieldView<string>>>;
+  /** Overview: every scope holding a product row. */
+  listScopesForProduct(
+    productId: string,
+  ): Promise<Array<{ channelId: string | null; languageCode: string | null; fields: SeoProductMetaField[] }>>;
+}
+
+/** A field's own value at a scope for an audit before-state: a text, an empty override, or none. */
+export type SeoProductMetaOwnValue = { own: string | { empty: true } } | { inherited: true };
+
+/**
+ * Container name: `seoProductMetaWritePort`. Owner: `seo` (feature 174, FR-091), registered by T121.
+ *
+ * Writes product metadata **on the caller's EntityManager**: no fork, no flush, no audit entry,
+ * no event — `catalog`'s save Command commits or rolls the rows back with its own. `catalog`
+ * resolves it with `lazyPort` inside the Command only when the save changes SEO, and declares the
+ * edge `refuses-without`.
+ *
+ * Row mapping: G = (no channel, no locale); C = (channel, no locale); C×L = (channel, locale).
+ * `set` → the column holds the value; `empty` → `''`; `inherit` → `NULL`, and a row whose every
+ * column is `NULL` is deleted. Refuses (`422 SCOPED_VALUE_INVALID`) `inherit` at Global, an
+ * over-long value (title 160, description 400, OG title 160, OG description 400, image URL 2048)
+ * and an image URL that is not `http:` / `https:` or carries credentials (`unsafe_url`).
+ *
+ * **No scope check:** it writes any scope it is given — membership and the channel's languages are
+ * the caller's to check (`catalog`'s save resolves the scope first; a duplicate writes the copy's
+ * scopes in the same transaction).
+ *
+ * **Owner off:** resolving this port throws `ModuleDisabledError` (503).
+ */
+export interface SeoProductMetaWritePort<EM = unknown> {
+  /**
+   * The current own values of the named fields at `scope`, for the caller's audit before-state:
+   * one entry per named field — `{ own: text }`, `{ own: { empty: true } }` for an empty override,
+   * `{ inherited: true }` for no own value there; `own` is never `null`
+   * (`contracts/seo-ports.md` §2).
+   */
+  readWithin(
+    em: EM,
+    input: { productId: string; scope: ScopeRef; fields: SeoProductMetaField[] },
+  ): Promise<Partial<Record<SeoProductMetaField, SeoProductMetaOwnValue>>>;
+  applyWithin(
+    em: EM,
+    input: {
+      productId: string;
+      scope: ScopeRef;
+      changes: Partial<Record<SeoProductMetaField, ScopedWriteOp<string>>>;
+    },
+  ): Promise<{ before: Record<string, unknown>; after: Record<string, unknown> }>;
 }

@@ -1,32 +1,273 @@
 ---
-title: invoices
-description: Generowanie faktur i faktur proforma w PDF oraz powiązanie z plikami
+title: Faktury
+description: Faktury VAT, faktury proforma i faktury korygujące wystawiane do zamówień, z plikami PDF renderowanymi z szablonów dokumentów
 ---
 
-# `invoices`
+# Faktury (`invoices`)
 
-Generuje faktury proforma i faktury końcowe w PDF, rejestruje je w module `assets` i wiąże z
-zamówieniem, z którego pochodzą.
+Wystawia faktury VAT, faktury proforma i faktury korygujące do zamówienia oraz renderuje ich pliki
+PDF na żądanie z szablonu dokumentu faktury. Obok nich wyświetlane są dokumenty sprzedaży
+zaimportowane z ERP (`origin: erp_import`, w tym dokumenty WZ).
 
 ## API publiczne
 
-Lista w panelu administracyjnym jest chroniona przez `orders:read`.
+Trasy administracyjne są chronione własnymi kodami modułu: `invoices:read` do odczytu i pobierania,
+`invoices:write` do wystawiania, ponownego generowania i wysyłki e-mailem.
 
 | Metoda i ścieżka | Kto | Przeznaczenie |
 | --- | --- | --- |
-| `GET /api/v1/orders/:id/invoice` | klient | Pobranie faktury PDF (404 `INVOICE_NOT_READY`, dopóki status nie jest `ready`; potem odpowiedź binarna z odpowiednim Content-Type). Administrator pobiera fakturę ponownie przez ten sam endpoint, pod adresem storefrontu. |
-| `GET /api/v1/admin/invoices` | administrator | Lista wszystkich faktur z `filter[status]` / `filter[orderId]`; domyślnie 50, najwyżej 200 |
+| `GET /api/v1/admin/invoices` | administrator (`invoices:read`) | Lista z `filter[status]`, `filter[kind]`, `filter[orderId]`, `filter[orderNumber]`, `filter[salesChannelId]`, `filter[issuedFrom]` / `filter[issuedTo]`, `filter[totalMin]` / `filter[totalMax]`; domyślnie 50, najwyżej 200; od najnowszych, stronicowana nieprzezroczystym `pagination.cursor` przekazywanym z powrotem jako `?cursor=` |
+| `GET /api/v1/admin/invoices/:id` | administrator (`invoices:read`) | Szczegóły faktury |
+| `GET /api/v1/admin/invoices/:id/pdf` | administrator (`invoices:read`) | Pobranie pliku PDF renderowanego na żądanie |
+| `POST /api/v1/admin/orders/:orderId/invoices` | administrator (`invoices:write`) | Wystawienie faktury VAT albo proformy (`kind`, opcjonalnie `saleDate`, `paymentDueDate`); `201` z fakturą i wynikiem wysyłki e-maila |
+| `POST /api/v1/admin/invoices/:id/regenerate-pdf` | administrator (`invoices:write`) | Ponowne renderowanie, które ujawnia błąd szablonu; niczego nie zapisuje |
+| `POST /api/v1/admin/invoices/:id/send-email` | administrator (`invoices:write`) | (Ponowna) wysyłka e-maila z fakturą, opcjonalnie z wyborem `mode` (`attachment` / `link`) |
+| `GET /api/v1/orders/:id/invoices` | klient | Gotowe faktury zamówienia, które klient może zobaczyć |
+| `GET /api/v1/orders/:id/invoices/:invoiceId/pdf` | klient | Pobranie jednej z nich; `404 NOT_FOUND`, dopóki nie jest `ready` |
+| `GET /api/v1/account/organization/invoices` | klient | Dokumenty sprzedaży organizacji zaimportowane z ERP, wraz z załącznikami |
+| `GET /api/v1/orders/:id/invoice` | klient | Pobieranie pojedynczej faktury, rejestrowane przez moduł `orders`: najnowszy dokument zamówienia rodzaju `invoice` w stanie `ready`, renderowany z szablonu faktury. Proforma ani korekta nie są tu nigdy zwracane, więc `404 INVOICE_NOT_READY`, dopóki żadna faktura nie jest `ready`. Pozostałe dokumenty są pod `…/invoices/:invoiceId/pdf` |
 
 ## Generowanie
 
-`invoice-service.ts#generate()` uruchamia się po `order.confirmed`: pobiera zamówienie, pozycje i
-zapisaną kopię adresu kupującego, generuje PDF lekkim mechanizmem bez ciężkich zależności, zapisuje
-plik przez moduł `assets` i zapisuje identyfikator pliku w zamówieniu. Błędy emitują
-`invoice.generation_failed.v1` do kolejki ponowień w panelu administracyjnym.
+Fakturę wystawia operator albo system: gdy zamówienie osiągnie status wskazany w
+`invoices.auto_issue.trigger_status` (domyślnie pusty, czyli tylko wystawianie ręczne), subskrybent
+`order.status_changed.v1` (`services/auto-issue-reactor.ts`) wystawia jedną fakturę VAT na
+zamówienie. Działa idempotentnie i bez gwarancji: nieudana próba automatyczna jest zapisywana w logu
+i pozostawia możliwość wystawienia ręcznego. Wystawienie zapisuje kopię pozycji zamówienia w
+`invoice_lines`, pobiera numer i emituje `invoice.issued.v1` (korekta emituje
+`invoice.corrected.v1`). Przy włączonym `invoices.email.send_on_issue` (domyślnie wyłączone) wysyłany
+jest e-mail z fakturą, z plikiem PDF w załączniku albo z linkiem do panelu klienta
+(`invoices.email.delivery_mode`, domyślnie `attachment`). Plik PDF nie jest przechowywany: każde
+pobranie jest renderowane z szablonu dokumentu (zobacz *Szablony PDF*).
+
+### Ceny jednostkowe i wartości pozycji
+
+Pozycja faktury niesie **cenę jednostkową netto pozycji zamówienia z maksymalnie czterema miejscami
+po przecinku** (`invoice_lines.unit_net_price`, `numeric(14,4)`), a jej wartość netto to cena
+jednostkowa × ilość zaokrąglona raz, połówkowo w górę, do dwóch miejsc — własna wartość netto
+pozycji zamówienia. Kolumna *Cena netto* w PDF pokazuje cenę jednostkową z jej znaczącymi miejscami,
+do czterech (0,0125), a z dwoma, gdy trzecie i czwarte są zerami; kolumny wartości i sumy mają dwa
+miejsca. Polska faktura może podawać cenę jednostkową z taką dokładnością: ustawa o VAT wymienia
+cenę jednostkową netto, nie określając liczby miejsc po przecinku.
+
+### Co faktura VAT zapisuje jako zapłacone i kiedy nie jest wystawiana
+
+Faktura VAT zapisuje jako zapłacone to, co za zamówienie otrzymano i zatrzymano: każdą pobraną
+próbę płatności pomniejszoną o wszystkie zwroty. Zamówienie oznaczone jako zapłacone bez pobranej
+płatności (potwierdzony przelew) albo przy braku modułu `payments` otrzymano w zapisanej kwocie
+całkowitej. Zamówienie z odroczonym terminem płatności (kredyt kupiecki) w chwili fakturowania jest
+z założenia niezapłacone i nic z niego nie liczy się jako zapłacone.
+
+Każdy zwrot liczy się raz, niezależnie od tego, jak go wykonano:
+
+- zwrot przez bramkę płatności — tak, jak zapisał go moduł `payments`;
+- zwrot rozliczony **przelewem** (każde zamówienie nieopłacone przez bramkę — przelew wykonuje
+  operator) albo **uznaniem limitu kredytowego** — tak, jak zapisał go zwrot. Zwrot, który wciąż
+  czeka na wykonanie przez człowieka, się nie liczy;
+- zamówienie, które operator oznaczył jako **zwrócone**, zwrócono w całości tego, co za nie
+  otrzymano: w całej kwocie, gdy nie pobrano płatności, a w przeciwnym razie w pobranej kwocie —
+  to zwrot rozliczony ręcznie, na przykład po tym, jak bramka zgłosiła kwotę, której płatność nie
+  mogła zapisać. Oznaczenie nigdy nie jest dodawane do zapisanych już zwrotów: zwrot przez bramkę
+  zapisany na płatności liczy się raz.
+
+Gdy moduł `returns` jest wyłączony, odejmowane są tylko zwroty zapisane przez `payments`.
+
+Zamówienie **zwrócone w całości przed wystawieniem faktury** — zwroty są równe temu, co otrzymano,
+i pokrywają całą kwotę zamówienia — nie jest fakturowane: nie ma już sprzedaży do udokumentowania.
+Wystawienie zwraca `422 INVOICE_ORDER_REFUNDED` i nie pobiera numeru; automatyczne wystawianie
+pomija zamówienie i zapisuje powód w logu. Zamówienie zwrócone tylko częściowo jest fakturowane,
+z zatrzymaną kwotą jako zapłaconą. Zwroty pieniędzy za zwroty towaru i reklamacje rozliczone przed
+fakturą się tu nie liczą: dokumentują je ich korekty, wystawiane zaraz po fakturze (poniżej).
+
+**Pierwsza faktura VAT zamówienia dokumentuje sprzedaż tak, jak została dostarczona** (decyzja
+księgowej z 2026-12-20, zgłoszenie #2787): każda pozycja zamówienia w zamówionej ilości, cały rabat
+zamówienia, dostawa i dopłata za płatność, niezależnie od tego, co wróciło przed fakturą. Momentem
+powstania obowiązku podatkowego była dostawa, więc **zwrot rozliczony przed fakturą** — rodzaju
+*zwrot*, rozliczony zwrotem pieniędzy albo środkami na koncie, niezależnie od tego, czy pieniądze
+zostały już wypłacone — dokumentuje faktura korygująca wystawiana zaraz po niej, jedna na sprawę
+zwrotu, tak jak dla zwrotu rozliczonego po fakturze (*Faktury korygujące*, poniżej). Zamówienie
+zwrócone w całości przed wystawieniem faktury jest fakturowane w całości i korygowane do zera albo
+do tego, co zatrzymano. Faktura nie odejmuje zwrotu pieniędzy za taki zwrot od tego, co zapłacono:
+rozlicza go korekta, a oznaczenie operatora *zwrócone* też go nie liczy. Wymiana i naprawa niczego
+nie zmieniają. Gdy moduł `returns` jest wyłączony, korekta nie jest wystawiana. Faktury wystawione
+przed 0.117.0 obejmowały tylko pozycje, które kupujący zatrzymał, i nie są zmieniane.
+
+Wyjątkiem jest **przesyłka, której przyjęcia odmówiono i która nie została doręczona** (zgłoszenie
+#2787). Operator oznacza taką sprawę zwrotu jako *Odmowa przyjęcia przesyłki — towar niedoręczony*
+przed jej rozliczeniem (zob. *Zwroty*). Towar, który nie dotarł do kupującego, nie został sprzedany,
+więc pierwsza faktura VAT pomija ilości, których przyjęcia odmówiono, razem z przypadającym na nie
+rabatem oraz dostawą i dopłatą zwróconymi przy odmowie, a korekta za nie nie jest wystawiana: korekta
+sprawy jest *niewymagana*, a jej zwrot pieniędzy liczy się na fakturze jako zwrócony, jak każdy inny.
+Przesyłka, której przyjęcia odmówiono, jest w 0.117.0 zwracana w całości: bez dostawy nie ma opłaty do
+naliczenia, więc niczego nie można na niej zatrzymać (zob. *Zwroty*), a faktura VAT niczego za nią nie
+nalicza. Tak składane są tylko sprawy z odmową przyjęcia;
+każdy inny zwrot jest nadal korygowany po fakturze. Zamówienie, którego przyjęcia odmówiono w całości,
+nie ma sprzedaży do zafakturowania: wystawienie odpowiada `422 INVOICE_ORDER_REFUNDED` z
+`details.reason` `returned_in_full`. Gdy zamówienie ma już fakturę VAT, odmowa jest korygowana jak
+każdy zwrot, z nazwą wskazującą odmowę (*Faktury korygujące*, poniżej).
+
+**Faktura proforma** jest wezwaniem do zapłaty, a nie dokumentem VAT, i nadal obejmuje tylko to, co
+kupujący zatrzymał: każdą pozycję zamówienia w zamówionej ilości pomniejszonej o to, co zabrały
+rozliczone zwroty zamówienia, bez pozycji zwróconej w całości, dostawę i dopłatę pomniejszone o to,
+co z nich zwróciło odstąpienie konsumenta, oraz część rabatu przypadającą na zatrzymane towary. Nie
+jest odrzucana dla zamówienia zwróconego w całości.
+
+**Kwota zatrzymana przy zwrocie** — operator zatwierdził mniej niż domyślny zwrot, na przykład aby
+zatrzymać opłatę manipulacyjną — jest częścią ceny towarów według ich stawki VAT (decyzja właściciela
+z 2026-11-07): opłatą wliczoną w sprzedaż. Na fakturze VAT po prostu zostaje naliczona, bo korekta
+zwrotu uznaje tylko to, co zwrócono, a pozycja korekty ją podaje, brutto: *Zwrot towaru (zwrot RMA-…
+z dnia 2026-12-11; potrącono 2,30 PLN brutto: opłata związana ze zwrotem towaru): produkt*. To, o ile
+obniżono zwrot pieniędzy za zwrot, bo reklamacja zwróciła już część wartości pozycji (limit pozycji),
+to pieniądze z reklamacji, a nie opłata, i nie jest podawane. Faktura proforma nalicza zatrzymaną
+kwotę w osobnej pozycji *Kwota zatrzymana przy zwrocie: produkt* (`line_kind: retained`) według
+stawki VAT tej pozycji; jej wartość netto to ta, przy której wiersz VAT stawki równa się kwocie
+brutto zatrzymanych towarów powiększonej o tę kwotę, według tej samej metody liczenia VAT dla każdej
+stawki. Zatrzymana kwota nie niesie części rabatu zamówienia: zwrócone towary oddają całą swoją
+część.
+
+**Reklamacja, za którą zwrócono pieniądze przed wystawieniem faktury**, jest obniżką ceny udzieloną
+po dostawie. Faktura VAT nalicza towary w pełnej wartości, a faktura korygująca reklamacji jest
+wystawiana zaraz po niej, tak jak dla reklamacji rozliczonej po wystawieniu faktury (*Faktury
+korygujące*, poniżej): wskazuje fakturę, ma jej datę sprzedaży i obniża towary według ich stawki VAT.
+Liczy się każda reklamacja rozliczona zwrotem pieniędzy albo środkami na koncie, niezależnie od tego,
+czy pieniądze zostały już wypłacone; reklamacja jeszcze nierozliczona, odrzucona, anulowana albo
+rozwiązana wymianą lub naprawą niczego nie zmienia. Faktura nie odejmuje zwrotu za taką reklamację od
+tego, co zapłacono: rozlicza go korekta. Przy zamówieniu opłaconym przez bramkę płatności dotyczy to
+zwrotu w każdym stanie, i tylko do kwoty, którą bramka zapisała ponad inne zwroty zamówienia: zwrot,
+którego bramka jeszcze nie zgłosiła, albo wypłacony przez nią później ręcznie, nigdy nie jest
+odejmowany dwa razy ani pokazywany jako nadpłata. Tak samo liczy się reklamacja rozliczona przed
+0.116.0, której sprawa podaje, że faktura korygująca nie była wymagana. Na przykład z 3 × 10,00 i 1 × 20,00 netto przy 23 % (zapłacono
+61,50) reklamacja zwraca 12,30 w pierwszej pozycji: faktura wynosi 61,50, zapłacono 61,50, a korekta
+wystawiona zaraz po niej uznaje 10,00 netto i 2,30 VAT.
+
+Wystawienie faktury odpowiada, co stało się z tymi korektami: `corrections` w odpowiedzi wymienia
+każdą wystawioną (`issued`: jej sprawę, identyfikator i numer faktury) i każdą nieudaną (`failed`: jej
+sprawę i kod błędu odmowy). Korekta, której nie da się wystawić, nie cofa faktury, tak jak żaden
+inny błąd po zapisaniu faktury: wystawienie nadal odpowiada `201` i nadal wysyła e-mail z fakturą, z
+jednym wpisem `failed`, którego sprawa to `null`, gdy błąd nie dotyczy jednej sprawy —
+`MODULE_DISABLED`, gdy w międzyczasie wyłączono `returns`. Zwrot za reklamację
+zapisuje wtedy fakturę korygującą jako nieudaną, a operator z uprawnieniem `returns:write` wystawia ją
+ze sprawy po usunięciu przyczyny (*Wystaw fakturę korygującą*). Dopóki faktury nie ma, sprawa
+informuje, że korekta na nią czeka.
+
+**Faktura proforma** wystawiona po takiej reklamacji pokazuje ją jako obniżkę ceny w osobnej pozycji
+*Obniżka ceny (reklamacja): produkt* (`line_kind: price_reduction`). Pozycja ma ilość 0, stawkę VAT i
+jednostkę produktu oraz ujemną wartość: pieniądze z reklamacji, z wartością netto wyliczoną tak, by
+wiersz VAT stawki był kwotą brutto zatrzymanych towarów pomniejszoną o te pieniądze, według tej samej
+metody liczenia VAT dla każdej stawki. Jej cena jednostkowa to ta wartość netto rozłożona na zatrzymane
+sztuki, wyłącznie informacyjnie. Nie niesie części rabatu zamówienia. W każdej pozycji zamówienia to,
+co zatrzymano przy zwrocie, i to, co zwróciła reklamacja, są rozliczane w jedną pozycję: *Kwota
+zatrzymana przy zwrocie*, gdy zatrzymano więcej, obniżka ceny, gdy więcej zwrócono, i żadna pozycja,
+gdy się znoszą. Zwrot, który nadal czeka na osobę, jest zdejmowany z faktury proforma, zanim zostanie
+odjęty od tego, co zapłacono, więc do czasu wypłaty faktura proforma pokazuje go jako nadpłatę.
+
+### Faktury korygujące
+
+Zwrot albo reklamacja rozliczone zwrotem pieniędzy lub środkami na koncie **po** wystawieniu faktury
+dostają fakturę korygującą (`kind: correction`), jedną na sprawę. Korekta uznaje kwoty brutto
+według stawki VAT pozycji faktury, którą koryguje, i nigdy więcej niż to, co z faktury pozostało.
+Wymiana albo naprawa nie przenosi pieniędzy i nie powoduje korekty.
+
+**Zwrot** uznaje towary, które wróciły. Jego pozycja podaje zwrot i dzień jego rozliczenia w strefie
+czasowej sklepu (`returns.time_zone`), nigdy dzień przyjęcia towaru: *Zwrot towaru (zwrot RMA-… z dnia
+2026-12-11): produkt*, a gdy coś zatrzymano — opłatę i jej podstawę, brutto (zob. wyżej). Gdy pozycja
+wróciła w całości przed pierwszą fakturą po reklamacji na nią, sprawa zwrotu, która ją dopełnia,
+wystawia jedną korektę, uznającą razem jej zwrot pieniędzy i pieniądze z reklamacji, o nazwie *Zwrot
+towaru po reklamacji (reklamacja RMA-… uzgodniona 2026-12-03; zwrot RMA-… z dnia 2026-12-11):
+produkt*; ta reklamacja nie dostaje własnej korekty dla tej pozycji. **Przesyłka, której przyjęcia
+odmówiono i która nie została doręczona**, rozliczona po fakturze, zeruje swój towar tak samo, a jej
+pozycja wskazuje odmowę, nigdy przyjęcie towaru: *Odmowa przyjęcia przesyłki (zwrot RMA-… z dnia
+2026-12-12): produkt*, a na fakturze po angielsku *Delivery refused (return RMA-… of 2026-12-12):
+product*; datą jest znów dzień rozliczenia sprawy w `returns.time_zone`. Na fakturze wystawionej przy metodzie VAT liczonego dla każdej
+stawki korekta wynika z tego, co faktura zatrzymuje:
+
+- Gdy sprawa zwraca kwotę domyślną, faktura zatrzymuje w każdej stawce dokładnie VAT od sumy wartości
+  netto zatrzymanych ilości: te same kwoty, które pokazałaby faktura wystawiona po zwrocie. Na
+  przykład zwrot jednej sztuki z 3 × 10,01 netto przy 23 % (36,94 brutto) zwraca 12,32, a korekta
+  uznaje 10,01 netto i 2,31 VAT, więc zostaje 20,02 netto i 4,60 VAT.
+- Gdy operator zatwierdził niższą kwotę, faktura zatrzymuje resztę kwoty brutto w tej stawce,
+  podzieloną na netto i VAT według tej samej reguły. Dla niektórych kwot żadna wartość netto nie daje
+  dokładnie tej kwoty brutto (na przykład 6,00 z 12,32 przy 23 %). Wtedy sama korekta stosuje
+  regułę, a to, co zatrzymuje faktura, może różnić się od niej o 0,01 w tej stawce aż do następnej
+  korekty. Pieniądze zawsze zgadzają się co do grosza.
+- Cała część rabatu zamówienia, która przypadała na zwrócone towary, jest uznawana z powrotem w
+  pozycji 0 %, niezależnie od zatwierdzonej kwoty, a towary są uznawane w wysokości zatwierdzonej
+  kwoty powiększonej o tę część. To, co zatrzymano, zostaje na fakturze według stawki VAT towarów,
+  tak jak pokazuje to faktura wystawiona po zwrocie. Na przykład przy 3 × 10,01 przy 23 % z rabatem
+  6,94 zatwierdzenie 5,00 za jedną sztukę uznaje 5,94 netto i 1,37 VAT przy 23 % oraz −2,31 przy
+  0 %, razem 5,00, i zostawia 24,09 netto i 5,54 VAT przy 23 % oraz −4,63 przy 0 %. Korekty
+  wystawione przed 0.116.0 uznawały część proporcjonalną do zatwierdzonej kwoty i się nie zmieniają.
+- Dostawa i dopłata za płatność są uznawane tylko przy odstąpieniu konsumenta: zwrocie, który
+  zamyka odstąpienie od zamówienia B2C. Każda jest uznawana w osobnej pozycji (`lineKind`
+  `delivery` albo `payment_surcharge`), nazwanej jak pozycja faktury i z jej stawką VAT (dziś 0 %),
+  na kwotę zwróconą w rozliczeniu. Po odstąpieniu od całego zamówienia faktura po korekcie wynosi
+  zero. Korekta, która uznałaby więcej z opłaty, niż faktura jeszcze za nią nalicza, jest odrzucana
+  z `422 INVOICE_CORRECTION_EXCEEDS_CHARGE_REMAINING` (`details.code` to opłata, `delivery` albo
+  `payment_surcharge`, wraz z `remaining` i `currency`), zanim zostaną przekazane
+  jakiekolwiek pieniądze. Zwroty klientów firmowych nigdy ich nie uznają.
+
+**Reklamacja** rozliczona pieniędzmi jest **obniżką ceny**: kupujący zatrzymuje towary, więc obniża się
+ich cena, a żadna ilość nie wraca. Pozycja korekty nazywa się *Obniżka ceny (reklamacja RMA-…,
+uzgodniona 2026-12-10): produkt*, z dniem rozliczenia reklamacji, i ma ilość 0. Korekta jest ujmowana
+w okresie rozliczeniowym VAT, w którym została wystawiona; data uznania reklamacji jest podana w jej
+przyczynie. Jej wartość netto to obniżka, a cena jednostkowa to obniżka rozłożona na sztuki, które
+nadal są na fakturze. Nie uznaje rabatu, bo rabat zostaje przy zatrzymanych towarach, i nie zmniejsza
+ilości, od której liczony jest późniejszy zwrot tej samej pozycji. Dla integracji, która czyta pozycje
+faktur: na korekcie i fakturze proforma pozycja z ilością 0 i niezerową wartością netto to obniżka
+ceny, a jej wartością są jej wartości netto i brutto. Faktura VAT nigdy jej nie zawiera.
+
+Korekta, która uznałaby w jednej stawce VAT więcej towarów, niż faktura nadal w niej nalicza, jest
+odrzucana z `422 INVOICE_CORRECTION_EXCEEDS_RATE_REMAINING` (`details`: `taxRate`, `vatRatePercent`,
+`remaining`, `currency`), zanim zostaną przeniesione jakiekolwiek pieniądze.
+
+Pozostałe odmowy wystawienia faktury i korekty (zgłoszenie #633; każda była wcześniej
+`VALIDATION_FAILED`):
+
+| Odmowa | Kod | `details` |
+| --- | --- | --- |
+| NIP sprzedawcy i dane firmy nie są skonfigurowane | `422 INVOICE_SELLER_DATA_MISSING` | `setting` |
+| Korekta w innej walucie niż korygowana faktura | `422 INVOICE_CORRECTION_CURRENCY_MISMATCH` | `requestedCurrency`, `invoiceCurrency`, `originalInvoiceId` |
+| Suma korekty wyższa niż to, co uznają jej pozycje i opłaty, albo (`details.code: below_charges`) niższa niż same opłaty | `400 INVOICE_CORRECTION_TOTAL_EXCEEDS_LINES` | `total`, `linesTotal`, `currency` |
+| Korekta bez pozycji i bez opłaty, która niczego by nie korygowała (zgłoszenie #2787); numer nie jest pobierany, niezależnie od tego, kto o nią prosi | `422 INVOICE_CORRECTION_EMPTY` | `originalInvoiceId` |
+
+**Kwota do zapłaty** to kwota brutto pomniejszona o to, co zapłacono, i nigdy nie jest ujemna. Gdy
+zapłacono więcej niż kwota brutto, do zapłaty jest 0, a faktura podaje różnicę jako **nadpłatę**
+(`overpayment` w API, wiersz *Nadpłata* na ekranie panelu i na PDF — etykieta jest ustawieniem
+bloku podsumowania i tam można ten wiersz ukryć).
+
+## Zamówienia opłacane przez płatnika powiązanego {#orders-paid-by-a-related-payer}
+
+Zamówienie złożone z płatnikiem powiązanym (moduł *Related payers*) ma migawkę danych rozliczeniowych
+płatnika, więc faktura jest wystawiana na płatnika. Rejestr faktur zapisuje ją przy płatniku —
+`payerOrganizationId ?? organizationId` — a zasięg listy faktur w panelu i jej filtr
+*Organizacja na fakturze* używają tego samego wyrażenia, więc taka faktura widnieje przy płatniku, a
+nie przy kupującym. Płatnik pobiera ją przez swój widok zamówienia tylko do odczytu.
 
 ## Encje
 
-`Invoice` (numer, daty wystawienia i dokumentu, odwołanie do pliku, `type ∈ {proforma, final}`).
+`Invoice` (numer, `kind ∈ {invoice, proforma, correction, wz}`, `status ∈ {pending, ready, cancelled}`,
+`origin ∈ {platform, erp_import}`, daty wystawienia, sprzedaży i płatności, waluta i sumy; niezmienna
+od statusu `ready`, zmieniana wyłącznie korektą).
+
+`InvoiceLine` (niezmienny zapis jednej pozycji z chwili wystawienia). Jej `lineKind`
+mówi, czym jest pozycja: `goods`, `delivery`, `payment_surcharge`, `discount`,
+`retained` (kwota zatrzymana przy zwrocie) na fakturze i fakturze proforma lub `price_reduction`
+(reklamacja zwrócona przed wystawieniem faktury proforma) na fakturze proforma.
+Zapisuje go każda pozycja dokumentu wystawionego od tego wydania, także pozycje dostawy
+i dopłaty za płatność ze stawką 0 %; nie zmienia żadnej kwoty. Pozycja wystawiona
+wcześniej oraz pozycje towarów, obniżki ceny i rabatu w korekcie mają `null` i są rozróżniane
+jak dotąd: po tym, czy wskazują pozycję zamówienia, po ilości i po znaku kwoty. Uznana w korekcie
+dostawa lub dopłata ma `delivery` albo `payment_surcharge`.
+
+Szczegóły faktury (`InvoiceDetail` w `@endora-commerce/contracts`, zwracane przez
+`GET /api/v1/admin/invoices/:id` i przekazywane do renderowania PDF) publikują oba zapisane pola
+w każdej pozycji faktury, faktury proforma i korekty: `orderItemId` (pozycja zamówienia, z której
+wystawiono pozycję faktury, albo `null`) i `lineKind` (rodzaj opisany wyżej albo `null`). Obniżka
+ceny wskazuje przez `orderItemId` pozycję towaru, którą obniża: pozycję towaru z tym samym
+`orderItemId` na tej samej fakturze proforma albo, w przypadku korekty, na dokumencie korygowanym.
+Odbiorca szczegółów faktury, np. serializer e-faktury lub eksport do ERP, łączy je po
+`orderItemId`, a nie po nazwie pozycji, którą może zmienić nadpisanie tłumaczenia. Oba pola są
+w schemacie opcjonalne, więc producent spoza tego modułu może je pominąć.
 
 ## Numeracja
 
@@ -82,6 +323,23 @@ Wdrożenie, które już ma kolidującą konfigurację, jest zgłaszane przy star
 kolidującej pary, i **nie jest blokowane**: dającą się naprawić pomyłkę w konfiguracji faktur nie
 można zamieniać w awarię storefrontu.
 
+## W dzienniku audytu
+
+Wystawienie faktury i wystawienie korekty to każde jeden wpis w dzienniku audytu całej
+platformy (`invoice.issued`, `invoice.corrected`). Ten dziennik czyta każdy, kto ma
+`audit_log:read`, bez względu na to, które organizacje widzi, dlatego wpis nazywa dokument i nie
+zawiera żadnej kwoty: jego numer, rodzaj, zamówienie, kanał sprzedaży, a przy korekcie — fakturę
+pierwotną, liczbę pozycji obniżających cenę i rodzaje skorygowanych opłat (`chargeKinds`). Kwoty
+są na samej fakturze. Wpisy zapisane przed tą zmianą zachowują kwoty, z którymi zostały zapisane.
+
+Każdy dokument jest wystawiany jako polecenie (Command), dlatego jego wpis zapisuje się w tej samej
+transakcji co dokument, jego pozycje i numer: wystawiony dokument zawsze ma swój wpis, a odrzucone
+wystawienie nie zostawia ani dokumentu, ani wpisu. Wpis wskazuje operatora, w którego imieniu
+wykonano operację: tego, kto wystawił fakturę, tego, kto rozliczył zwrot, do którego należy
+korekta, albo tego, czyja zmiana statusu zamówienia uruchomiła automatyczne wystawienie.
+Wystawienie bez operatora, na przykład po zmianie statusu wykonanej przez zadanie w tle, zapisuje
+wpis bez operatora.
+
 ## Punkty rozszerzenia
 
 - **Schemat numeracji** — `services/invoice-number-generator.ts` zamienia wzorzec na numer
@@ -102,6 +360,10 @@ dołączany do e-maila z fakturą — powstaje z domyślnego szablonu faktury ka
 a w jego braku z domyślnego szablonu dla wszystkich kanałów, a w jego braku z wbudowanego układu
 faktury. PDF faktur jest drukowany po polsku.
 
+Blok logo drukuje obraz wybrany z biblioteki zasobów. PDF nie wczytuje niczego z adresu
+internetowego: szablon, który wskazuje logo adresem URL, jest odrzucany przy zapisie, a szablon
+zapisany wcześniej drukuje się bez logo, dopóki obraz nie zostanie wybrany z biblioteki.
+
 Numer KSeF jest drukowany dokładnie raz: przez umieszczony blok, który go drukuje, a w przeciwnym razie
 przez nagłówek.
 
@@ -109,3 +371,9 @@ Dawne API administracji szablonami faktur (`/api/v1/admin/invoice-templates*`) z
 szablonami faktur zarządza się przez `/api/v1/admin/document-templates`. Fakturowania nie można
 włączyć bez Szablonów dokumentów, a Szablonów dokumentów nie można wyłączyć, dopóki fakturowanie jest
 włączone.
+
+## Po scaleniu organizacji {#when-organizations-are-merged}
+
+Faktury duplikatu przechodzą do organizacji, która zostaje. Wystawiony dokument, z nazwą
+nabywcy, NIP-em i adresem w wydrukowanej postaci, nie zmienia się. Zobacz *Scalanie
+zduplikowanych organizacji* w dokumentacji modułu Organizacje.
