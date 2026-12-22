@@ -110,6 +110,25 @@ export interface LineGroupsEditorProps<TLine extends LineGroupsEditorLine> {
    * `data-spanning`. Absent, every line is the caller's cells, as before.
    */
   isSpanning?: (line: TLine) => boolean;
+  /**
+   * `specs/208-quote-line-editing/` (contracts/admin-ui.md §2a) — table layout: the caller renders
+   * the `<table>` itself, in its own container, from the editor's `header` (the `<thead>`, absent
+   * without `tableHeader`) and `body` (the row groups). Use it when the table scrolls inside a
+   * container the caller measures (sticky columns, edge shadows): the kit's `Table` wrapper would
+   * be a second scroll container. Absent, the editor renders the kit's `Table`, as before.
+   */
+  renderTable?: (parts: { header: ReactNode; body: ReactNode }) => ReactNode;
+  /**
+   * Table layout: each line's row is named by `getLineLabel` (`aria-label` on the `<tr>`), so a
+   * screen reader names the line as it enters the row. Absent, rows are unnamed, as before.
+   */
+  labelRows?: boolean;
+  /**
+   * Table layout: a class for a wrapper around the content of every spanning row the editor
+   * renders itself — a section heading, the empty-group hint, the summary and the footer — e.g. to
+   * keep it in view while the table scrolls sideways. Absent, no wrapper, as before.
+   */
+  spanContentClassName?: string;
   /** A fresh key for a new group. Defaults to a counter. */
   createGroupKey?: () => string;
   labels: LineGroupsEditorLabels;
@@ -274,6 +293,22 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
 
   const spanning = (line: TLine): boolean => props.isSpanning?.(line) === true;
   const spanningMark = (line: TLine): { 'data-spanning'?: '' } => (spanning(line) ? { 'data-spanning': '' } : {});
+  const rowLabel = (line: TLine): { 'aria-label'?: string } =>
+    tableLayout && props.labelRows ? { 'aria-label': getLineLabel(line) } : {};
+  /** Table layout: a spanning row's content, wrapped when the caller asks. */
+  const spanContent = (content: ReactNode): ReactNode =>
+    props.spanContentClassName ? <div className={props.spanContentClassName}>{content}</div> : content;
+  /** Table layout: the kit's table, or the caller's (`renderTable`). */
+  const tableOf = (body: ReactNode): ReactNode => {
+    const header = props.tableHeader ? <TableHeader>{props.tableHeader}</TableHeader> : null;
+    if (props.renderTable) return props.renderTable({ header, body });
+    return (
+      <Table>
+        {header}
+        {body}
+      </Table>
+    );
+  };
   /** Table layout: the caller's cells, or a spanning line's content in one unpadded full-width cell. */
   const lineCells = (line: TLine, slots: LineGroupsEditorLineSlots): ReactNode =>
     spanning(line) ? (
@@ -287,7 +322,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
   if (!grouped) {
     const bare = lines.map((line) =>
       tableLayout ? (
-        <TableRow key={line.key} {...spanningMark(line)}>
+        <TableRow key={line.key} {...spanningMark(line)} {...rowLabel(line)}>
           {lineCells(line, { handle: null, moveMenu: null })}
         </TableRow>
       ) : (
@@ -299,14 +334,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
     return (
       <div className={cn('space-y-2', className)}>
         <ReorderAnnouncer message={reorder.announcement} />
-        {tableLayout ? (
-          <Table>
-            {props.tableHeader ? <TableHeader>{props.tableHeader}</TableHeader> : null}
-            <TableBody>{bare}</TableBody>
-          </Table>
-        ) : (
-          bare
-        )}
+        {tableLayout ? tableOf(<TableBody>{bare}</TableBody>) : bare}
         {addGroupButton}
       </div>
     );
@@ -433,9 +461,8 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
           message={reorder.announcement}
           {...(labels.instructions !== undefined && !readOnly ? { instructions: labels.instructions, instructionsId } : {})}
         />
-        <Table>
-          {props.tableHeader ? <TableHeader>{props.tableHeader}</TableHeader> : null}
-          {visible.map((section) => (
+        {tableOf(
+          visible.map((section) => (
             <TableBody
               key={section.modelKey}
               aria-label={displayNameOf(section)}
@@ -444,14 +471,14 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
             >
               <TableRow className="bg-muted/40 hover:bg-muted/40">
                 <TableHead colSpan={columnCount} scope="colgroup" className="h-auto py-2 text-foreground">
-                  {sectionHeading(section)}
+                  {spanContent(sectionHeading(section))}
                 </TableHead>
               </TableRow>
               {section.lines.length === 0 ? (
                 readOnly ? null : (
                   <TableRow>
                     <TableCell colSpan={columnCount} className="text-center text-xs text-muted-foreground">
-                      {labels.emptyGroup}
+                      {spanContent(labels.emptyGroup)}
                     </TableCell>
                   </TableRow>
                 )
@@ -461,6 +488,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
                     key={line.key}
                     {...(readOnly ? {} : reorder.getItemProps(line.key))}
                     {...spanningMark(line)}
+                    {...rowLabel(line)}
                     className={cn(reorder.dropTarget === line.key && 'border-t-2 border-t-ring')}
                   >
                     {lineCells(line, lineSlots(section, line))}
@@ -469,17 +497,17 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
               )}
               {renderSummary ? (
                 <TableRow>
-                  <TableCell colSpan={columnCount}>{renderSummary(section.lines, toPublic(section))}</TableCell>
+                  <TableCell colSpan={columnCount}>{spanContent(renderSummary(section.lines, toPublic(section)))}</TableCell>
                 </TableRow>
               ) : null}
               {!readOnly && renderSectionFooter ? (
                 <TableRow>
-                  <TableCell colSpan={columnCount}>{renderSectionFooter(toPublic(section))}</TableCell>
+                  <TableCell colSpan={columnCount}>{spanContent(renderSectionFooter(toPublic(section)))}</TableCell>
                 </TableRow>
               ) : null}
             </TableBody>
-          ))}
-        </Table>
+          )),
+        )}
         {addGroupButton}
       </div>
     );
