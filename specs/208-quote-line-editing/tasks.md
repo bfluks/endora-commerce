@@ -1058,7 +1058,7 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   - **the two settings are un-hidden**: in `CTT/quote_requests/line-settings-validator.test.ts` [PG], replace the
     404 case with a `PUT` / `GET` through the generic route; write T046's
     `AT/modules/quote_requests/line-settings.off-state.test.tsx`.
-- [ ] T068 [US1] [US2] [US5] [US6] Remove `hidden: true` from `quote_requests.line_attribute_columns` and
+- [x] T068 [US1] [US2] [US5] [US6] Remove `hidden: true` from `quote_requests.line_attribute_columns` and
   `quote_requests.kind_attribute` (`QR/src/manifest.ts` L137, L152): H1 is the first block whose screen
   shows what they set (it settles "H1/D2" in T036's note). Document the two rows (T076). Then move the read
   table body (RfqDetail L1076–1200) into
@@ -1071,6 +1071,11 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   "the line catalogue answers these values", "no admin screen shows a per-kind summary yet") and the
   `208-quote-requests-line-settings` changeset go back to what the operator sees on the quote lines and in
   the per-kind summary; re-pin the Polish page.
+
+  *Status (H1):* done. The `208-quote-requests-line-settings` changeset was released (consumed by
+  `chore: version packages`), so it is not recreated: `.changeset/208-quote-requests-quote-read-view.md`
+  says what the operator now sees, and the pending `208-quote-requests-line-catalogue` no longer says the
+  routes have no screen.
 
 **Verification**: T067; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqDetail.reference.test.tsx test/modules/quote_requests/RfqDetail.minimum-warning.test.tsx test/modules/quote_requests/RfqDetail.groups.test.tsx`.
 
@@ -1236,6 +1241,12 @@ filters. Each upstream PR then runs T078 once more on its integration branch.
     the requesting admin's product visibility), and one named by what it adds for each later row.
 
   Bodies name the exported symbols and carry no commercial data (`commercial-data.md`).
+
+  *Status (H1):* the H1 slice of T076/T077 is done — `QR/docs/quote_requests.md` (*Line descriptions and
+  separators*, *Line catalogue* with *On the quote's Overview* and *Summary by product kind*, the two
+  settings rows) and its Polish page (re-pinned), and `.changeset/208-quote-requests-quote-read-view.md`.
+  The Modify tab, the create screen and the suggestions panel are documented by H2/H3, so both boxes stay
+  unticked.
 
 ### Phase 33 — Static checks and final targeted runs
 

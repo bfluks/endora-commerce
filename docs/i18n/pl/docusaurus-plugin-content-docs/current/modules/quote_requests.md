@@ -663,7 +663,10 @@ tytułem, np. *Parter* albo *Wariant B*, które dzielą długą ofertę, nie bę
 nie ma ceny, ilości ani wartości, więc nie wchodzi do żadnej sumy, rabatu ani sprawdzenia przy
 udostępnianiu. Dopóki nie powstaną ekrany edycji w panelu administracyjnym, oba ustawia się przez API
 administracyjne — tworzenie w imieniu klienta (`POST /api/v1/admin/quote-requests`) albo modyfikację
-(`PATCH /api/v1/admin/quote-requests/:id`), zob. *API* poniżej.
+(`PATCH /api/v1/admin/quote-requests/:id`), zob. *API* poniżej. Zakładka *Przegląd* oferty je
+pokazuje: każdy opis pod jego pozycją, po uwadze klienta, z etykietą *Opis dla klienta*, a każdy
+separator jako belkę w jego miejscu. Separator w grupie bez pozycji też jest tam widoczny, ze
+wskazówką *Ukryty przed klientem: pusta grupa*.
 
 - **Opis.** Zwykły tekst, przycięty, do 2 000 znaków; pusty oznacza brak opisu. Pozycja
   wydzielona z innej (`splitFromId`) przejmuje jej opis, chyba że treść żądania podaje własny.
@@ -706,8 +709,8 @@ go brak — produktu), **miniatura** (główny obraz produktu: miniatura z galer
 bazowy, w jego braku pierwszy obraz), **komórki atrybutów** wybranych w
 `quote_requests.line_attribute_columns` oraz **rodzaj** pozycji (jej opcja atrybutu
 `quote_requests.kind_attribute`) — jest odczytywane na bieżąco z katalogu i nigdy nie jest
-zapisywane w ofercie. Odpowiadają na to dwie ścieżki administracyjne; **żaden ekran panelu
-jeszcze z nich nie korzysta**.
+zapisywane w ofercie. Odpowiadają na to dwie ścieżki administracyjne; zakładka *Przegląd* oferty
+korzysta z pierwszej (zob. *Na zakładce Przegląd* poniżej).
 
 - `GET /api/v1/admin/quote-requests/:id/line-catalog` (`rfqs:handle`) — pozycje zapisanej oferty.
   Oferta jest wczytywana według tej samej reguły zasięgu co jej szczegóły, więc oferta spoza
@@ -743,6 +746,25 @@ bez filtra.
 **Liczba pozycji.** `POST` przyjmuje najwyżej 200 pozycji. `GET` odpowiada dla każdej pozycji
 oferty — przez żadną ścieżkę zapisu nie może ich być więcej niż 200 — i czyta katalog raz na
 żądanie, niezależnie od liczby pozycji.
+
+**Na zakładce Przegląd.** Każda pozycja pokazuje miniaturę 40 px (zastępczą, gdy produkt nie ma
+obrazu), nazwę i wariant, kod produktu oraz — administratorowi z `catalog:read` — odnośnik, który
+otwiera stronę produktu w panelu w nowej karcie. Skonfigurowane kolumny atrybutów następują po
+kolumnie produktu, w wybranej kolejności, z pustą komórką tam, gdzie pozycja nie ma wartości. Przy
+wielu kolumnach tabela przewija się w poziomie: kolumna produktu zostaje po lewej, a wartość
+pozycji po prawej, a cień przy krawędzi pokazuje, że jest więcej. Pozycja, której produkt
+usunięto albo której administrator nie może widzieć, pokazuje miniaturę zastępczą i nazwę
+zapisaną w pozycji, bez kodu, wartości i odnośnika. Dopóki dane katalogu się wczytują, albo gdy
+nie da się ich odczytać, pozycje, ceny i sumy nadal są widoczne, a uwaga pod tabelą oferuje
+*Ponów*.
+
+**Podsumowanie według rodzaju produktu.** Gdy `quote_requests.kind_attribute` wskazuje istniejący
+atrybut jednokrotnego wyboru, tabela pod sumami oferty podaje ilość i wartość dla każdego rodzaju,
+w kolejności opcji atrybutu, a na końcu *Bez rodzaju* dla pozycji bez rodzaju — także pozycji
+usuniętego produktu i takiej, której administrator nie może widzieć. Wartość to uzgodniona cena
+pozycji × ilość; pozycja bez uzgodnionej ceny liczy się tylko do ilości, więc wiersz sumy to
+**suma pozycji z ceną**, równa wartości netto oferty tylko wtedy, gdy każda pozycja ma cenę.
+Podsumowanie jest tylko w panelu: nie pokazuje go ani sklep, ani PDF.
 
 ## Podpowiedzi akcesoriów {#accessory-suggestions}
 
@@ -1279,8 +1301,8 @@ istniejący moduł ustawień.
 | `quote_requests.show_add_to_quote_on_card` | boolean | `true` | Pokazuje lub ukrywa przycisk „Add to quote” na kartach produktów w storefroncie. |
 | `quote_requests.show_add_to_quote_on_pdp` | boolean | `true` | Pokazuje lub ukrywa przycisk „Add to quote” na stronach produktów. |
 | `quote_requests.consolidate_lines_on_conversion` | boolean | `false` | *Łączenie takich samych pozycji przy przenoszeniu oferty do koszyka*: pozycje oferty z tym samym produktem, wariantem, uzgodnioną ceną jednostkową i walutą stają się jedną pozycją koszyka o sumie ilości. Osobno dla każdego kanału sprzedaży, odczytywane dla kanału koszyka; dotyczy konwersji wykonanych po zmianie — zob. [Łączenie pozycji jednego produktu](#consolidating-lines). |
-| `quote_requests.line_attribute_columns` | lista kluczy atrybutów | `[]` | *Kolumny atrybutów w pozycjach oferty*: atrybuty katalogu, których wartości katalog pozycji zwraca jako kolumny (`columns`, `values` każdej pozycji), w wybranej kolejności; można wybrać atrybut dowolnego typu. **Katalog pozycji zwraca te wartości każdemu administratorowi, który może otworzyć ofertę (`rfqs:handle`), także bez dostępu do katalogu** — wybieraj z rozwagą. Jedna wartość dla wszystkich kanałów sprzedaży: zapis dla wybranych kanałów jest odrzucany. Wybrany atrybut, który później usunięto, jest pomijany w `columns`, dopóki się go nie usunie z listy. **Na razie ukryte:** odczytują je tylko ścieżki katalogu pozycji i żaden ekran panelu go nie pokazuje, więc nie ma go na ekranie Ustawień, a ogólne API ustawień odpowiada na nie `404`; można je ustawić tylko przez usługę ustawień. |
-| `quote_requests.kind_attribute` | klucz atrybutu | `''` | *Atrybut rodzaju produktu w podsumowaniu oferty*: jeden atrybut jednokrotnego wyboru, którego opcje są rodzajami pozycji zwracanymi przez katalog pozycji (`kind`, `kindValue` każdej pozycji). Pusty — rodzaj nie jest zwracany. Można wybrać tylko atrybut jednokrotnego wyboru. Jedna wartość dla wszystkich kanałów sprzedaży: zapis dla wybranych kanałów jest odrzucany. Żaden ekran panelu nie pokazuje jeszcze podsumowania wg rodzaju. **Na razie ukryte:** odczytują je tylko ścieżki katalogu pozycji i żaden ekran panelu go nie pokazuje, więc nie ma go na ekranie Ustawień, a ogólne API ustawień odpowiada na nie `404`; można je ustawić tylko przez usługę ustawień. |
+| `quote_requests.line_attribute_columns` | lista kluczy atrybutów | `[]` | *Kolumny atrybutów w pozycjach oferty*: atrybuty katalogu pokazywane jako dodatkowe kolumny pozycji oferty, po produkcie, w wybranej kolejności (`columns` katalogu pozycji i `values` każdej pozycji); można wybrać atrybut dowolnego typu. Wybiera się je na ekranie Ustawień selektorem atrybutów katalogu — wyszukiwanie, dodawanie, zmiana kolejności, usuwanie — nigdy przez wpisanie klucza; administrator bez `catalog:read` widzi wybór tylko do odczytu. **Te wartości widzi każdy administrator, który może otworzyć ofertę (`rfqs:handle`), także bez dostępu do katalogu** — wybieraj z rozwagą. Powyżej 4 kolumn tabela oferty przewija się w poziomie. Jedna wartość dla wszystkich kanałów sprzedaży: zapis dla wybranych kanałów jest odrzucany. Wybrany atrybut, który później usunięto, zostaje na liście, oznaczony jako niedostępny, dopóki się go nie usunie, i nie daje kolumny. |
+| `quote_requests.kind_attribute` | klucz atrybutu | `''` | *Atrybut rodzaju produktu w podsumowaniu oferty*: jeden atrybut jednokrotnego wyboru, którego opcje są rodzajami w *Podsumowaniu według rodzaju produktu* pod sumami oferty (`kind` katalogu pozycji i `kindValue` każdej pozycji). Pusty — podsumowanie się nie pokazuje. Wybiera się go selektorem atrybutów katalogu, który proponuje tylko atrybuty jednokrotnego wyboru; zapisany atrybut, który usunięto albo który nie jest już jednokrotnego wyboru, pozostaje widoczny jako niedostępny, dopóki się go nie zastąpi lub nie wyczyści, a podsumowanie w tym czasie się nie pokazuje. Jedna wartość dla wszystkich kanałów sprzedaży: zapis dla wybranych kanałów jest odrzucany. |
 
 ## Zadania w tle
 
