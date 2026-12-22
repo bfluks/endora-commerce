@@ -11,3 +11,9 @@
 - With any of these props the list keeps its rows, marked busy, while a page, filter or search loads; SKU, status and type hide below `md`, the SKU moving under the product name, which wraps to two lines; *Add* reads *Adding…* while the confirm is pending; an Esc that a select or another control answered does not close the drawer; and focus moves on when the control holding it goes (Remove, *Clear selection*, a chip, *Clear all*, *Add filter*). **It needs the `@endora-commerce/mod-catalog` release whose admin product list accepts `filter[attr.<key>]`**; against an older catalogue the parameter is not applied. No screen passes the prop yet.
 
 `LineGroupsEditor` gains the optional `isSpanning?: (line) => boolean`, for a line that is one full-width row such as a separator. In table layout the editor renders such a line as one cell spanning `columnCount`, without cell padding, and `renderLine` returns that cell's **content**, not a `<td>`. It drags, keyboard-moves and moves through *Move to group* like any line and is announced with `getLineLabel`; its row (or block, in list layout) carries `data-spanning`. Without the prop every line is the caller's cells, as before.
+
+`LineGroupsEditor` also gains three optional table-layout props, each inert when absent:
+
+- `renderTable?: ({ header, body }) => ReactNode` — the caller renders the `<table>` in its own container from the editor's `<thead>` and row groups, instead of the kit's `Table` and its scroll wrapper. For a table that scrolls inside a container the caller measures (sticky columns, edge shadows), where a second scroll container would capture the sticky cells.
+- `labelRows?: boolean` — each line's `<tr>` is named by `getLineLabel` (`aria-label`).
+- `spanContentClassName?: string` — a wrapper with this class around the content of the spanning rows the editor renders itself (section heading, empty-group hint, summary, footer), e.g. to keep it in view while the table scrolls sideways.

@@ -340,6 +340,100 @@ describe('LineGroupsEditor', () => {
       expect(screen.getByRole('button', { name: 'Add group' })).toBeInTheDocument();
     });
 
+    // `specs/208-quote-line-editing/` (contracts/admin-ui.md §2a) — a caller whose table scrolls inside
+    // its own measured container (sticky columns, edge shadows) and names its lines' rows.
+    function OwnTableHarness(props: { groups?: LineGroupsEditorGroup[]; lines?: Line[] }): ReactElement {
+      const [groups, setGroups] = useState(props.groups ?? GROUPS);
+      const [lines, setLines] = useState(props.lines ?? LINES);
+      return (
+        <LineGroupsEditor<Line>
+          layout="table"
+          columnCount={2}
+          tableHeader={
+            <tr>
+              <th>Product</th>
+              <th>Actions</th>
+            </tr>
+          }
+          renderTable={({ header, body }) => (
+            <div data-testid="own-scroll">
+              <table>
+                <caption>Lines</caption>
+                {header}
+                {body}
+              </table>
+            </div>
+          )}
+          labelRows
+          spanContentClassName="keep-in-view"
+          groups={groups}
+          lines={lines}
+          onChange={(next) => {
+            setGroups(next.groups);
+            setLines(next.lines);
+          }}
+          getLineLabel={(line) => line.name}
+          renderLine={(line, slots) => (
+            <>
+              {/* Not the label: a row named from its content would read "Bolt · l1". */}
+              <td>{`${line.name} · ${line.key}`}</td>
+              <td>
+                {slots.handle}
+                {slots.moveMenu}
+              </td>
+            </>
+          )}
+          renderSummary={(sectionLines) => <span>{`${sectionLines.length} lines`}</span>}
+          renderSectionFooter={(section) => <span>{`Add to ${section.name ?? 'Ungrouped'}`}</span>}
+          labels={LABELS}
+        />
+      );
+    }
+
+    it('renders the table in the caller’s container, with no scroll container of its own (renderTable)', () => {
+      render(<OwnTableHarness />);
+      const table = screen.getByRole('table', { name: 'Lines' });
+      // The caller's container is the table's only wrapper: a kit wrapper in between would be a
+      // second scroll container, and sticky cells would stick to it instead of the caller's.
+      expect(table.parentElement).toBe(screen.getByTestId('own-scroll'));
+      expect(within(table).getByRole('rowgroup', { name: 'Ground floor' })).toBeInTheDocument();
+    });
+
+    it('uses the caller’s container with no group too', () => {
+      render(<OwnTableHarness groups={[]} lines={LINES.map((line) => ({ ...line, groupKey: null }))} />);
+      expect(screen.getByRole('table', { name: 'Lines' }).parentElement).toBe(screen.getByTestId('own-scroll'));
+    });
+
+    it('names each line’s row by its label (labelRows), grouped or not, and moves keep the name', async () => {
+      const user = userEvent.setup();
+      const { unmount } = render(<OwnTableHarness />);
+      expect(screen.getByRole('row', { name: 'Bolt' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Move Washer to group' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Options' }));
+      expect(within(screen.getByRole('rowgroup', { name: 'Options' })).getByRole('row', { name: 'Washer' })).toBeInTheDocument();
+      unmount();
+      render(<OwnTableHarness groups={[]} lines={LINES.map((line) => ({ ...line, groupKey: null }))} />);
+      expect(screen.getAllByRole('row', { name: /^(Bolt|Nut|Washer)$/ })).toHaveLength(3);
+    });
+
+    it('wraps the content of every spanning row it renders in spanContentClassName', () => {
+      render(<OwnTableHarness />);
+      const kept = (text: string): Element | null => screen.getByText(text).closest('.keep-in-view');
+      expect(kept('2 lines')).not.toBeNull();
+      expect(kept('Add to Ground floor')).not.toBeNull();
+      expect(kept(LABELS.emptyGroup)).not.toBeNull();
+      expect(screen.getAllByRole('textbox', { name: 'Group name' })[0]!.closest('.keep-in-view')).not.toBeNull();
+      expect(kept('Ungrouped')).not.toBeNull();
+    });
+
+    it('without the options it renders as before: kit wrapper, unnamed rows', () => {
+      render(<TableHarness />);
+      const table = screen.getByRole('table');
+      expect(table.parentElement?.tagName).toBe('DIV');
+      expect(table.querySelector('tr[aria-label]')).toBeNull();
+      expect(document.querySelector('.keep-in-view')).toBeNull();
+    });
+
     it('read-only: group names as headers, no control', () => {
       render(<TableHarness readOnly />);
       expect(screen.queryAllByRole('button')).toEqual([]);

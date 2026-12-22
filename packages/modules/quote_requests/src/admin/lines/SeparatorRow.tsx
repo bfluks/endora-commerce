@@ -37,12 +37,9 @@ export type SeparatorRowProps =
       readonly moveMenu?: ReactNode;
       readonly hiddenFromCustomer?: boolean;
       /** Show the title's error without a blur, e.g. once a save was attempted. */
-      readonly showErrors?: boolean;
-      /**
-       * The caller's message for this separator, e.g. a refused save's `separators[i]` detail; it
-       * wins over the title rule's own message.
-       */
+      /** A message for this separator, e.g. the server's refusal of it; wins over the title rule. */
       readonly error?: string | null | undefined;
+      readonly showErrors?: boolean;
       readonly disabled?: boolean;
       readonly id?: string;
     };
