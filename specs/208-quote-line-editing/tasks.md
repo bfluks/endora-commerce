@@ -1007,7 +1007,7 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
       under *Unclassified*, with its quantity and (if priced) its value — a reading of Q-13, not a spec
       change.
 - [x] T065 [US5] [US6] Implement `QR/src/admin/lines/{separators,kind-summary}.ts`.
-- [ ] T066 [US1] [US2] [US5] [US6] Implement the components and hook in `QR/src/admin/lines/`
+- [x] T066 [US1] [US2] [US5] [US6] Implement the components and hook in `QR/src/admin/lines/`
   (`contracts/admin-ui.md` §1), test-first in `AT/modules/quote_requests/lines-components.test.tsx`:
   - a placeholder when there is no image;
   - the product link only with `catalog:read` and only when `exists`, opening in a new tab
@@ -1035,8 +1035,7 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   `pl.json` here (A-15), including `accessories.*` and `picker.*`. H2 and H3 may then land in either
   order and add only the history keys (T071).
 
-  *Status (H1):* everything but `AccessorySuggestions.tsx` and `useAccessorySuggestions.ts` (and their test
-  cases) is built, with every `quoteLines.*` key in both bundles; those two wait for a pending product decision.
+  *Status:* done; per the owner's 2026-12-22 decision, suggestions are narrowed only by the admin's own product visibility (no organisation or channel filter, no "not offered" label).
 
 **Verification**: T064, T066.
 

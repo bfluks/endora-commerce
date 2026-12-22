@@ -501,5 +501,14 @@
   "quoteLines.accessories.alreadyOnQuote": "Already on the quote",
   "quoteLines.accessories.add": "Add",
   "quoteLines.accessories.dismiss": "Dismiss suggestions",
+  "quoteLines.accessories.addNamed": "Add {name} to the quote",
+  "quoteLines.accessories.quantity": "Quantity of {name}",
+  "quoteLines.accessories.quantityInvalid": "Enter a whole number of 1 or more",
+  "quoteLines.accessories.loading": "Looking for accessories…",
+  "quoteLines.accessories.unavailable": "Accessories could not be suggested. The quote is not affected.",
+  "quoteLines.accessories.retry": "Retry",
+  "quoteLines.accessories.empty": "The products just added have no accessories to suggest.",
+  "quoteLines.accessories.count": "Suggested accessories: {count}",
+  "quoteLines.accessories.added": "{name} added to the quote",
   "quoteLines.picker.addProducts": "Add products"
 }

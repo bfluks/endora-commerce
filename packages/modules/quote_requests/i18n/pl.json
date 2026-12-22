@@ -509,5 +509,14 @@
   "quoteLines.accessories.alreadyOnQuote": "Już w ofercie",
   "quoteLines.accessories.add": "Dodaj",
   "quoteLines.accessories.dismiss": "Odrzuć sugestie",
+  "quoteLines.accessories.addNamed": "Dodaj {name} do oferty",
+  "quoteLines.accessories.quantity": "Ilość: {name}",
+  "quoteLines.accessories.quantityInvalid": "Wpisz liczbę całkowitą równą 1 lub większą",
+  "quoteLines.accessories.loading": "Wyszukiwanie akcesoriów…",
+  "quoteLines.accessories.unavailable": "Nie udało się zasugerować akcesoriów. Nie ma to wpływu na ofertę.",
+  "quoteLines.accessories.retry": "Ponów",
+  "quoteLines.accessories.empty": "Dodane produkty nie mają akcesoriów do zasugerowania.",
+  "quoteLines.accessories.count": "Sugerowane akcesoria: {count}",
+  "quoteLines.accessories.added": "Dodano do oferty: {name}",
   "quoteLines.picker.addProducts": "Dodaj produkty"
 }

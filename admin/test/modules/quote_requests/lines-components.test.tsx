@@ -36,6 +36,10 @@ const { LineDescriptionField } = await import('../../../../packages/modules/quot
 const { SeparatorRow } = await import('../../../../packages/modules/quote_requests/src/admin/lines/SeparatorRow');
 const { KindSummary } = await import('../../../../packages/modules/quote_requests/src/admin/lines/KindSummary');
 const { useLineCatalog } = await import('../../../../packages/modules/quote_requests/src/admin/lines/useLineCatalog');
+const { useAccessorySuggestions } = await import(
+  '../../../../packages/modules/quote_requests/src/admin/lines/useAccessorySuggestions'
+);
+const { AccessorySuggestions } = await import('../../../../packages/modules/quote_requests/src/admin/lines/AccessorySuggestions');
 
 const BUNDLE_EN = JSON.parse(
   readFileSync(resolve(process.cwd(), '../packages/modules/quote_requests/i18n/en.json'), 'utf8'),
@@ -45,6 +49,10 @@ function en(key: string): string {
   const value = BUNDLE_EN[key];
   if (value === undefined) throw new Error(`no quote_requests key ${key}`);
   return value;
+}
+/** The shipped English text of a key with its `{placeholders}` filled. */
+function enWith(key: string, params: Record<string, string | number>): string {
+  return en(key).replace(/\{(\w+)\}/g, (_match, name: string) => String(params[name]));
 }
 const BUNDLE = { quote_requests: BUNDLE_EN };
 
@@ -352,5 +360,244 @@ describe('useLineCatalog', () => {
     act(() => latest!.retry());
     await waitFor(() => expect(latest?.status).toBe('ready'));
     expect(latest!.entryOf(PRODUCT, null)).toEqual(FULL);
+  });
+});
+
+describe('AccessorySuggestions with useAccessorySuggestions (FR-017 – FR-019)', () => {
+  const ROUTE = '/api/v1/admin/quote-requests/accessory-suggestions';
+  const P = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const LAMP = { productId: P(1), name: 'Desk lamp', key: 'line-lamp' };
+  const SHADE = { productId: P(2), name: 'Floor lamp', key: 'line-shade' };
+  const BULB = { id: P(11), sku: 'BLB-E27', name: 'Bulb E27', slug: 'bulb-e27' };
+  const CABLE = { id: P(12), sku: 'CBL-2M', name: 'Cable 2 m', slug: 'cable-2m' };
+  const reply = (suggestions: Array<{ product: typeof BULB; suggestedBy: string[] }>) => ({ data: { suggestions } });
+  function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  type Source = { productId: string; name: string; key?: string };
+  let suggestions: ReturnType<typeof useAccessorySuggestions> | null = null;
+  const onAdd = vi.fn();
+
+  /**
+   * A caller like *Modify* or the create screen: one add path for every new line, which asks for
+   * suggestions for whatever it added — the pitfall the hook has to make harmless for an accessory.
+   */
+  function Editor(props: { initialLines?: Source[]; scope?: string; panelScope?: string }): ReactNode {
+    const [lines, setLines] = useState<Source[]>(props.initialLines ?? []);
+    suggestions = useAccessorySuggestions();
+    const addLines = (added: Source[]): void => {
+      setLines((current) => [...current, ...added]);
+      suggestions!.suggest(added, props.scope === undefined ? undefined : { scope: props.scope });
+    };
+    return (
+      <div>
+        <input aria-label="caller field" />
+        <button type="button" onClick={() => addLines([LAMP, SHADE])}>
+          pick lamp and shade
+        </button>
+        <button type="button" onClick={() => addLines([SHADE])}>
+          pick shade
+        </button>
+        <ul aria-label="quote lines">
+          {lines.map((line, index) => (
+            <li key={index}>{line.name}</li>
+          ))}
+        </ul>
+        <AccessorySuggestions
+          state={suggestions}
+          lines={lines}
+          scope={props.panelScope}
+          onAdd={(addition) => {
+            onAdd(addition);
+            addLines([{ productId: addition.accessory.id, name: addition.accessory.name }]);
+          }}
+        />
+      </div>
+    );
+  }
+
+  const panel = (): HTMLElement => screen.getByRole('region', { name: en('quoteLines.accessories.title') });
+  const itemOf = (name: string): HTMLElement => within(panel()).getByText(name).closest('li')!;
+
+  beforeEach(() => {
+    suggestions = null;
+    onAdd.mockReset();
+  });
+
+  // Defect: the batch is asked per product (N requests), an accessory of two products is listed twice,
+  // or "suggested by" shows ids, and the "already on the quote" marker is computed once and goes stale.
+  it('asks once for the batch, lists each accessory once with its suggesters by name, and marks those on the quote as the lines change', async () => {
+    postSpy.mockResolvedValue(reply([{ product: BULB, suggestedBy: [P(1), P(2)] }, { product: CABLE, suggestedBy: [P(2)] }]));
+    mount(<Editor initialLines={[{ productId: BULB.id.toUpperCase(), name: 'Bulb E27' }]} />, ['rfqs:handle', 'catalog:read']);
+    fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
+
+    await waitFor(() => expect(within(panel()).getAllByRole('listitem')).toHaveLength(2));
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(postSpy).toHaveBeenCalledWith(ROUTE, { productIds: [P(1), P(2)] });
+    expect(within(itemOf('Bulb E27')).getByText(enWith('quoteLines.accessories.suggestedBy', { names: 'Desk lamp, Floor lamp' }))).toBeInTheDocument();
+    expect(within(itemOf('Bulb E27')).getByText(en('quoteLines.accessories.alreadyOnQuote'))).toBeInTheDocument();
+    expect(within(itemOf('Cable 2 m')).queryByText(en('quoteLines.accessories.alreadyOnQuote'))).toBeNull();
+
+    // The cable is added from the panel: it is now on the quote, and the marker follows.
+    fireEvent.click(within(itemOf('Cable 2 m')).getByRole('button', { name: enWith('quoteLines.accessories.addNamed', { name: 'Cable 2 m' }) }));
+    expect(within(itemOf('Cable 2 m')).getByText(en('quoteLines.accessories.alreadyOnQuote'))).toBeInTheDocument();
+  });
+
+  // Defect: the quantity field is ignored, the accessory is placed after the wrong line (the last
+  // suggester, or none), or an invalid quantity is sent and refused by the server at save.
+  it('Add hands over the accessory, its quantity and the first suggester; an invalid quantity adds nothing', async () => {
+    postSpy.mockResolvedValue(reply([{ product: BULB, suggestedBy: [P(2), P(1)] }]));
+    mount(<Editor />, ['rfqs:handle', 'catalog:read']);
+    fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
+    await waitFor(() => expect(within(panel()).getAllByRole('listitem')).toHaveLength(1));
+
+    const quantity = within(panel()).getByRole('spinbutton', { name: enWith('quoteLines.accessories.quantity', { name: 'Bulb E27' }) });
+    const add = within(panel()).getByRole('button', { name: enWith('quoteLines.accessories.addNamed', { name: 'Bulb E27' }) });
+    expect(quantity).toHaveValue(1);
+    fireEvent.change(quantity, { target: { value: '0' } });
+    fireEvent.click(add);
+    expect(onAdd).not.toHaveBeenCalled();
+    expect(quantity).toHaveAttribute('aria-invalid', 'true');
+
+    fireEvent.change(quantity, { target: { value: '3' } });
+    fireEvent.click(add);
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect(onAdd).toHaveBeenCalledWith({ accessory: BULB, quantity: 3, firstSuggester: SHADE });
+  });
+
+  // Defect: an accessory added from the panel goes through the caller's ordinary add path and asks
+  // for its own accessories, replacing the list the representative is working through.
+  it('an accessory added from the panel asks for no further suggestions, and the list stays', async () => {
+    postSpy.mockResolvedValue(reply([{ product: BULB, suggestedBy: [P(1)] }, { product: CABLE, suggestedBy: [P(1)] }]));
+    mount(<Editor />, ['rfqs:handle', 'catalog:read']);
+    fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
+    await waitFor(() => expect(within(panel()).getAllByRole('listitem')).toHaveLength(2));
+
+    fireEvent.click(within(itemOf('Bulb E27')).getByRole('button', { name: enWith('quoteLines.accessories.addNamed', { name: 'Bulb E27' }) }));
+    await act(async () => {});
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(within(panel()).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(screen.getByRole('list', { name: 'quote lines' })).getByText('Bulb E27')).toBeInTheDocument();
+
+    // A later pick of an ordinary product is asked again.
+    fireEvent.click(screen.getByRole('button', { name: 'pick shade' }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(2));
+    expect(postSpy.mock.calls[1]).toEqual([ROUTE, { productIds: [P(2)] }]);
+  });
+
+  // Defect: a slow answer for the first batch lands after the second batch's and replaces it, or an
+  // answer arriving after Dismiss reopens the panel.
+  it('a late answer for an older batch does not replace the newer one, and none reopens a dismissed panel', async () => {
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    postSpy.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    mount(<Editor />, ['rfqs:handle', 'catalog:read']);
+    fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
+    fireEvent.click(screen.getByRole('button', { name: 'pick shade' }));
+    await act(async () => second.resolve(reply([{ product: CABLE, suggestedBy: [P(2)] }])));
+    await act(async () => first.resolve(reply([{ product: BULB, suggestedBy: [P(1)] }])));
+    expect(within(panel()).getByText('Cable 2 m')).toBeInTheDocument();
+    expect(within(panel()).queryByText('Bulb E27')).toBeNull();
+
+    const third = deferred<unknown>();
+    postSpy.mockReturnValueOnce(third.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'pick shade' }));
+    fireEvent.click(within(panel()).getByRole('button', { name: en('quoteLines.accessories.dismiss') }));
+    await act(async () => third.resolve(reply([{ product: BULB, suggestedBy: [P(2)] }])));
+    expect(screen.queryByRole('region', { name: en('quoteLines.accessories.title') })).toBeNull();
+    expect(onAdd).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Desk lamp', 'Floor lamp', 'Floor lamp', 'Floor lamp']);
+  });
+
+  // Defect: the panel steals focus from the field the representative is typing in, announces nothing
+  // (or through a live region created already holding its message), shows the server's error code,
+  // or offers no way to ask again after a failure.
+  it('announces loading, failure and the result through a status region mounted beforehand, keeps focus, and Retry asks again', async () => {
+    const failing = deferred<unknown>();
+    postSpy
+      .mockReturnValueOnce(failing.promise)
+      .mockResolvedValueOnce(reply([{ product: BULB, suggestedBy: [P(1)] }]));
+    mount(<Editor />, ['rfqs:handle', 'catalog:read']);
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent(/^$/);
+
+    const field = screen.getByRole('textbox', { name: 'caller field' });
+    fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
+    field.focus();
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status).toHaveTextContent(en('quoteLines.accessories.loading'));
+
+    await act(async () => failing.reject(Object.assign(new Error('INTERNAL_SERVER_ERROR'), { code: 'INTERNAL_SERVER_ERROR', status: 500 })));
+    expect(status).toHaveTextContent(en('quoteLines.accessories.unavailable'));
+
+    fireEvent.click(within(panel()).getByRole('button', { name: en('quoteLines.accessories.retry') }));
+    await waitFor(() => expect(within(panel()).getAllByRole('listitem')).toHaveLength(1));
+    expect(postSpy.mock.calls[1]).toEqual([ROUTE, { productIds: [P(1), P(2)] }]);
+    expect(status).toHaveTextContent(enWith('quoteLines.accessories.count', { count: 1 }));
+    expect(document.activeElement).toBe(field);
+  });
+
+  // Defect: a batch with no accessory leaves the panel silent and blank, so the representative
+  // cannot tell "none" from "still loading".
+  it('says so when the batch has no accessory', async () => {
+    postSpy.mockResolvedValue(reply([]));
+    mount(<Editor />, ['rfqs:handle', 'catalog:read']);
+    fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(en('quoteLines.accessories.empty')));
+    expect(within(panel()).queryAllByRole('listitem')).toHaveLength(0);
+  });
+
+  // Defect: without catalog:read the route answers 403 and the panel shows an error after every add.
+  it('without catalog:read asks nothing and shows nothing', async () => {
+    mount(<Editor />, ['rfqs:handle']);
+    fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
+    await act(async () => {});
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('region', { name: en('quoteLines.accessories.title') })).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  // Defect: a batch over the route's 200-id limit is sent whole and refused with a 400, or its
+  // halves are listed separately so an accessory of products in both appears twice.
+  it('splits a batch over 200 products and merges the answers', async () => {
+    postSpy.mockImplementation((_url: string, body: { productIds: string[] }) =>
+      Promise.resolve(reply([{ product: BULB, suggestedBy: [body.productIds[0]!] }])),
+    );
+    function Big(): ReactNode {
+      const state = useAccessorySuggestions();
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => state.suggest(Array.from({ length: 201 }, (_, i) => ({ productId: P(100 + i), name: `Product ${i}` })))}
+          >
+            pick many
+          </button>
+          <AccessorySuggestions state={state} lines={[]} onAdd={onAdd} />
+        </>
+      );
+    }
+    mount(<Big />, ['rfqs:handle', 'catalog:read']);
+    fireEvent.click(screen.getByRole('button', { name: 'pick many' }));
+    await waitFor(() => expect(within(panel()).getAllByRole('listitem')).toHaveLength(1));
+    expect(postSpy.mock.calls.map((call) => (call[1] as { productIds: string[] }).productIds.length)).toEqual([200, 1]);
+    expect(within(panel()).getByText(enWith('quoteLines.accessories.suggestedBy', { names: 'Product 0, Product 200' }))).toBeInTheDocument();
+  });
+
+  // Defect: on *Modify* every section renders the panel, so the batch added in one group shows its
+  // suggestions under every group.
+  it('shows the batch only in the panel of the scope it was asked for', async () => {
+    postSpy.mockResolvedValue(reply([{ product: BULB, suggestedBy: [P(1)] }]));
+    mount(<Editor scope="group-a" panelScope="group-b" />, ['rfqs:handle', 'catalog:read']);
+    fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
+    await waitFor(() => expect(suggestions?.status).toBe('ready'));
+    expect(screen.queryByRole('region', { name: en('quoteLines.accessories.title') })).toBeNull();
   });
 });
