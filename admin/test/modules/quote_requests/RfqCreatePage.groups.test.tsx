@@ -169,8 +169,8 @@ describe('RfqCreatePage — groups (T032)', () => {
     // The quick search still adds to Ungrouped; the menu moves Gadget into Hall A.
     await userEvent.click(screen.getByRole('button', { name: 'Move Gadget to group' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Hall A' }));
-    // A group's Add product opens the browser and lands its products in that group.
-    await userEvent.click(within(rowgroup('Hall A')).getByRole('button', { name: 'Add product' }));
+    // A group's Add products (spec 208) opens the browser and lands its products in that group.
+    await userEvent.click(within(rowgroup('Hall A')).getByRole('button', { name: QR_EN['quoteLines.picker.addProducts']! }));
     await userEvent.click(await screen.findByRole('button', { name: 'confirm-sprocket' }));
     await waitFor(() => expect(within(rowgroup('Hall A')).getByText('Sprocket')).toBeInTheDocument());
     expect(within(rowgroup('Ungrouped')).getByText('Widget')).toBeInTheDocument();

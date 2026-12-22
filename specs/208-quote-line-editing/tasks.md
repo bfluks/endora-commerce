@@ -1143,12 +1143,20 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
 
 ### Phase 30 — Create screen (US1–US6)
 
-- [ ] T072 [US1] [US2] [US3] [US4] [US5] [US6] Failing tests `AT/modules/quote_requests/RfqCreatePage.lines.test.tsx`:
+- [x] T072 [US1] [US2] [US3] [US4] [US5] [US6] Failing tests `AT/modules/quote_requests/RfqCreatePage.lines.test.tsx`:
   - the same behaviours as T069, on the create screen, including the minimum-order warning case;
   - SC-001: 20 picked products with distinct quantities are created in one confirm and one save, and
     the `POST` body carries those quantities.
-- [ ] T073 [US1] [US2] [US3] [US4] [US5] [US6] Wire `RfqCreatePage.tsx` (`productLine` ~L190,
+- [x] T073 [US1] [US2] [US3] [US4] [US5] [US6] Wire `RfqCreatePage.tsx` (`productLine` ~L190,
   `appendLines` ~L610, the dialog ~L1009 and `renderLine` ~L1087) to the same components.
+
+  *Status (H3):* done. The create screen has no minimum-order warning, no unsaved-changes guard, no
+  dirty check and drops no line before saving (every line is sent, FR-034), so the minimum-order case
+  is "a pick below its minimum is saved, nothing refused", and `draftToBody` runs without `sends`. A
+  section's *Add products* replaces its *Add product* (one browser, now with quantities); without a
+  group, *Add separator* and the suggestions panel sit under the bare list. The agreed-price prefill
+  now follows the contact the fields show, so the party re-read on a channel change no longer clears
+  and re-asks every price.
 
 **Verification**: T072; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqCreatePage.product-browser.test.tsx test/modules/quote_requests/RfqCreatePage.groups.test.tsx test/modules/quote_requests/RfqCreatePage.share.test.tsx`;
 `pnpm --filter backend run i18n:hardcoded`.

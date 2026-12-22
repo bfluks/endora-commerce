@@ -165,7 +165,8 @@ async function addToGroup(user: User, group: string, name: string, addProduct: s
   const dialog = await screen.findByRole('dialog');
   const box = await within(dialog).findByRole('checkbox', { name: `Select ${name}` });
   await user.click(box);
-  await user.click(within(dialog).getByRole('button', { name: 'Add 1' }));
+  // A quote's browser carries quantities (spec 208, FR-012), so its confirm counts products.
+  await user.click(within(dialog).getByRole('button', { name: core('productBrowser.action.confirmProducts.one').replace('{count}', '1') }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await screen.findByText(name, { selector: '[data-line-name]' });
 }
@@ -247,7 +248,7 @@ describe('RfqCreatePage — the refusal around the line (review fixes)', () => {
     await addLine(user, 'Alpha widget');
     await user.click(screen.getByRole('button', { name: quote('lineGroups.addGroup') }));
     await user.type(screen.getByRole('textbox', { name: quote('lineGroups.groupName') }), 'Hall A');
-    await addToGroup(user, 'Hall A', 'Bravo widget', quote('lineGroups.addProduct'));
+    await addToGroup(user, 'Hall A', 'Bravo widget', quote('quoteLines.picker.addProducts'));
     await waitFor(() => expect(saveButton()).toBeEnabled());
 
     await user.click(saveButton());

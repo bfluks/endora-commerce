@@ -188,7 +188,10 @@ beforeEach(() => {
     Promise.resolve(
       path === '/api/v1/admin/price-books/resolve'
         ? { data: [{ key: 'line', price: { amount: '10.00', currency: 'PLN', source: 'base' } }] }
-        : { data: { id: 'new-rfq-1', version: 1 } },
+        : // Spec 208 — the accessory suggestions asked after an add: none here.
+          path === '/api/v1/admin/quote-requests/accessory-suggestions'
+          ? { data: { suggestions: [] } }
+          : { data: { id: 'new-rfq-1', version: 1 } },
     ),
   );
 });

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { EyeOff, Trash2 } from 'lucide-react';
+import { EyeOff, Plus, Trash2 } from 'lucide-react';
 import {
   ApiError,
   apiClient,
+  cn,
   productVisibilityLineRefusalOf,
   readReturnTo,
   refusedLineKeys,
@@ -43,6 +44,7 @@ import {
   StickyFormActions,
   useConfirmDialog,
   type ProductBrowserItem,
+  type ProductBrowserPick,
   type ProductBrowserRules,
 } from '@endora-commerce/admin-kit/components';
 import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
@@ -55,6 +57,25 @@ import { SHARE_FAILED_CODE, shareRefusalOf, type ShareRefusal } from '../share-r
 import { shareConfirmMessage, shareCustomerName } from '../share-confirm.js';
 import type { RfqDetailArrival } from './rfq-page-notice.js';
 import { contactChoosable } from '../parties.js';
+import { LineTableScroll } from '../lines/QuoteLinesReadTable.js';
+import { LineIdentityCell } from '../lines/LineIdentityCell.js';
+import { LineAttributeCells, LineAttributeHeads } from '../lines/LineAttributeCells.js';
+import { LineDescriptionField } from '../lines/LineDescriptionField.js';
+import { SeparatorRow } from '../lines/SeparatorRow.js';
+import { KindSummary } from '../lines/KindSummary.js';
+import { AccessorySuggestions, type AccessoryAddition } from '../lines/AccessorySuggestions.js';
+import { useAccessorySuggestions } from '../lines/useAccessorySuggestions.js';
+import { useLineCatalog } from '../lines/useLineCatalog.js';
+import {
+  draftToBody,
+  insertSeparator,
+  isSeparatorDraft,
+  removeSeparator,
+  renameSeparator,
+  separatorTitleError,
+  type EditorRow,
+} from '../lines/separators.js';
+import { STICKY_END_CELL, STICKY_SPAN_CONTENT, STICKY_START_CELL } from '../lines/sticky-columns.js';
 import { usePartyCandidates } from '../party-candidates.js';
 import { BranchPicker, ContactSelect, PayerSelect, PayerSummary, type ChosenBranch } from '../components/PartyFields.js';
 import {
@@ -68,6 +89,8 @@ import {
   type OrganizationSalesChannelOption,
   type OrganizationSalesChannelsResponse,
   isUuidShape,
+  QUOTE_LINE_DESCRIPTION_MAX,
+  SEPARATOR_TITLE_MAX,
 } from '@endora-commerce/contracts';
 
 /**
@@ -116,6 +139,49 @@ interface LineRow {
    * line shows the "no fixed price" marker while it has no agreed price above 0 (Q3).
    */
   noFixedPrice: boolean;
+  /**
+   * `specs/208-quote-line-editing/` (FR-001) — the representative's description of the line, as
+   * typed; trimmed in the body, and left out when blank.
+   */
+  lineDescription: string;
+}
+
+/** The editor's rows: the product lines and, among them, the separators (FR-020 – FR-022). */
+type Row = EditorRow<LineRow>;
+
+const isLine = (row: Row): row is LineRow => !isSeparatorDraft(row);
+
+/** `fn` applied to every product line of `rows`; separators kept as they are. */
+function mapLines(rows: readonly Row[], fn: (row: LineRow) => LineRow): Row[] {
+  return rows.map((row) => (isSeparatorDraft(row) ? row : fn(row)));
+}
+
+/** `map` without `key`; the same map when it has none. */
+function withoutKey(map: ReadonlyMap<string, string>, key: string): ReadonlyMap<string, string> {
+  if (!map.has(key)) return map;
+  const next = new Map(map);
+  next.delete(key);
+  return next;
+}
+
+/**
+ * `specs/208-quote-line-editing/` (US1-5, FR-020) — what a refused create (`400`) says about a
+ * description or a separator: `details[].path` `items.<i>.lineDescription` names the `i`-th line
+ * **sent**, `separators.<i>.<field>` the `i`-th separator sent; never a displayed row.
+ */
+function lineFieldRefusalsOf(error: unknown): { descriptions: number[]; separators: Array<{ index: number; field: string }> } {
+  const descriptions: number[] = [];
+  const separators: Array<{ index: number; field: string }> = [];
+  if (!(error instanceof ApiError) || !Array.isArray(error.envelope.error.details)) return { descriptions, separators };
+  for (const entry of error.envelope.error.details as unknown[]) {
+    const path = typeof entry === 'object' && entry !== null ? (entry as { path?: unknown }).path : undefined;
+    if (typeof path !== 'string') continue;
+    const description = /^items\.(\d{1,6})\.lineDescription$/.exec(path);
+    if (description) descriptions.push(Number(description[1]));
+    const separator = /^separators\.(\d{1,6})(?:\.(\w+))?$/.exec(path);
+    if (separator) separators.push({ index: Number(separator[1]), field: separator[2] ?? '' });
+  }
+  return { descriptions, separators };
 }
 
 
@@ -183,8 +249,8 @@ const RFQ_PRODUCT_RULES: ProductBrowserRules = {
   blockArchived: true,
 };
 
-/** Feature 159 (research N-31) — nothing is "already added": a product may be a line twice. */
-const NO_IDS: readonly string[] = [];
+/** The create table's own columns: product, quantity, agreed price, actions. */
+const BASE_COLUMN_COUNT = 4;
 
 /** An agreed unit price of 0 or more, or `null` when the field holds none. */
 function parsePrice(input: string): number | null {
@@ -194,17 +260,24 @@ function parsePrice(input: string): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
-function productLine(item: ProductBrowserItem, groupKey: string | null, key: string): LineRow {
+/** A new line of `item` (a listed product, or a suggested accessory), at `quantity`. */
+function productLine(
+  item: Pick<ProductBrowserItem, 'id' | 'sku' | 'slug' | 'name' | 'noFixedPrice'>,
+  groupKey: string | null,
+  key: string,
+  quantity = 1,
+): LineRow {
   return {
     key,
     groupKey,
     productId: item.id,
     sku: item.sku,
     name: productDisplayName(item),
-    quantityInput: '1',
+    quantityInput: String(quantity),
     agreedUnitPrice: '',
     priceSource: 'none',
     noFixedPrice: item.noFixedPrice === true,
+    lineDescription: '',
   };
 }
 
@@ -430,6 +503,18 @@ export function RfqCreatePage(): ReactNode {
         : null,
     [chosenContact, organizationId],
   );
+  /**
+   * The buyer the agreed prices are asked for: the contact the fields show, so it holds while the
+   * candidates are read again for a new channel (they keep the last answer meanwhile, D-5). Taken
+   * from `customer`, it went `null` for that read, which cleared every resolved price and asked
+   * each again for the same buyer and channel (`specs/208-quote-line-editing/` H3: the line
+   * catalogue's read on the channel change made that gap reach the screen in tests too).
+   */
+  const pricingContactId = shownContact?.customerAccountId ?? null;
+  const pricingBuyer = useMemo(
+    () => (pricingContactId !== null && organizationId !== '' ? { id: pricingContactId, organizationId } : null),
+    [pricingContactId, organizationId],
+  );
   const chooseBranch = (next: ChosenBranch | null): void => {
     setBranch(next);
     setContactId('');
@@ -452,7 +537,10 @@ export function RfqCreatePage(): ReactNode {
     /** The validity the create sent, as the share question words it — the field may change after. */
     confirmDays: number | null | undefined;
   } | null>(null);
-  const [lines, setLines] = useState<LineRow[]>([]);
+  // `specs/208-quote-line-editing/` — the editor's rows: product lines and separators, one list, so
+  // drag, keyboard and *Move to group* move both (FR-022). `lines` are its product lines.
+  const [rows, setRows] = useState<Row[]>([]);
+  const lines = useMemo(() => rows.filter(isLine), [rows]);
   const [browserOpen, setBrowserOpen] = useState(false);
   // Feature 159 — the new quote's groups, and where the browser's products go:
   // a group's *Add product* opens it for that group, the page's own controls
@@ -517,6 +605,12 @@ export function RfqCreatePage(): ReactNode {
    * the form, while any other refusal stays.
    */
   const [refusalMessage, setRefusalMessage] = useState<string | null>(null);
+  /**
+   * `specs/208-quote-line-editing/` (US1-5) — a refused create's word on a line's description or on
+   * a separator, by row key; each goes when its row is edited, all of them on the next create.
+   */
+  const [descriptionErrors, setDescriptionErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [separatorErrors, setSeparatorErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
   /** The line whose quantity field takes the focus once the refused create has settled. */
   const [focusLineKey, setFocusLineKey] = useState<string | null>(null);
   const { confirm, confirmDialog } = useConfirmDialog();
@@ -555,8 +649,8 @@ export function RfqCreatePage(): ReactNode {
       },
       onResult: (key, amount) => {
         markResolving(key, false);
-        setLines((prev) =>
-          prev.map((row) =>
+        setRows((prev) =>
+          mapLines(prev, (row) =>
             row.key === key && row.priceSource !== 'manual'
               ? {
                   ...row,
@@ -607,43 +701,86 @@ export function RfqCreatePage(): ReactNode {
   // price not typed by hand and asks again for the new customer — a previous
   // customer's price never stays on as if it were this one's (research R-11).
   // A channel change does the same (feature 163): a price answers one channel.
-  const linesRef = useRef(lines);
+  const rowsRef = useRef(rows);
   useEffect(() => {
-    linesRef.current = lines;
+    rowsRef.current = rows;
   });
   const pricedForRef = useRef<string | null>(null);
   useEffect(() => {
     // Identity and organization, not the object: re-reading the same customer is no change.
-    const key = `${customer?.id ?? ''}:${customer?.organizationId ?? ''}:${chosenChannelId}`;
+    const key = `${pricingBuyer?.id ?? ''}:${pricingBuyer?.organizationId ?? ''}:${chosenChannelId}`;
     if (pricedForRef.current === key) return;
     pricedForRef.current = key;
-    setLines((prev) =>
-      prev.some((row) => row.priceSource !== 'manual' && row.agreedUnitPrice !== '')
-        ? prev.map((row) =>
+    setRows((prev) =>
+      prev.some((row) => isLine(row) && row.priceSource !== 'manual' && row.agreedUnitPrice !== '')
+        ? mapLines(prev, (row) =>
             row.priceSource === 'manual' ? row : { ...row, agreedUnitPrice: '', priceSource: 'none' },
           )
         : prev,
     );
-    for (const row of linesRef.current) prefill(row, customer);
-  }, [customer, chosenChannelId, prefill]);
+    for (const row of rowsRef.current) if (isLine(row)) prefill(row, pricingBuyer);
+  }, [pricingBuyer, chosenChannelId, prefill]);
 
   /**
    * Append products as lines, in the order given — a product already a line
-   * included: it becomes a line of its own (feature 159, research N-31).
+   * included: it becomes a line of its own (feature 159, research N-31). A pick
+   * of the browser brings its quantity (`specs/208-quote-line-editing/` FR-012).
    *
-   * `linesRef` is advanced at once, so a second add landing before the next
+   * `rowsRef` is advanced at once, so a second add landing before the next
    * render sees the first one's lines, and exactly the rows appended are
-   * prefilled. The prefill stays out of the `setLines` updater, which StrictMode
+   * prefilled. The prefill stays out of the `setRows` updater, which StrictMode
    * runs twice. A browser confirm is applied once (`browserConfirmed`), so two
    * confirms landing in one tick do not add their products twice.
+   *
+   * The batch is then asked for its accessories (FR-017), shown in the panel of
+   * the section it went into. A line added from that panel comes through
+   * {@link addAccessory}, which asks nothing: suggestions go one level deep.
    */
   const lineCounter = useRef(0);
-  const appendLines = (products: readonly ProductBrowserItem[], groupKey: string | null = null): void => {
-    const added = products.map((p) => productLine(p, groupKey, `line-${(lineCounter.current += 1)}`));
+  const nextLineKey = (): string => `line-${(lineCounter.current += 1)}`;
+  const suggestions = useAccessorySuggestions();
+  const appendLines = (products: ReadonlyArray<ProductBrowserItem | ProductBrowserPick>, groupKey: string | null = null): void => {
+    const added = products.map((p) =>
+      productLine(p, groupKey, nextLineKey(), 'quantity' in p && typeof p.quantity === 'number' ? p.quantity : 1),
+    );
     if (added.length === 0) return;
-    linesRef.current = [...linesRef.current, ...added];
-    setLines((prev) => [...prev, ...added]);
-    for (const row of added) prefill(row, customer);
+    rowsRef.current = [...rowsRef.current, ...added];
+    setRows((prev) => [...prev, ...added]);
+    for (const row of added) prefill(row, pricingBuyer);
+    suggestions.suggest(
+      added.map((row) => ({ productId: row.productId, name: row.name, key: row.key })),
+      { scope: groupKey },
+    );
+  };
+
+  /**
+   * FR-018 — an accessory chosen in the panel: a line of its own, with its quantity, right after
+   * the first suggester's line and in that line's group, wherever that line is now; when that line
+   * is gone, at the end of the section the batch went into.
+   */
+  const addAccessory = ({ accessory, quantity, firstSuggester }: AccessoryAddition): void => {
+    const current = rowsRef.current;
+    const at = current.findIndex((row) => isLine(row) && row.key === firstSuggester.key);
+    const scope = suggestions.scope;
+    const groupKey = at >= 0 ? current[at]!.groupKey : scope !== null && groups.some((group) => group.key === scope) ? scope : null;
+    // The suggestion carries no `noFixedPrice`: the line is not marked (the marker refuses nothing).
+    const row = productLine(accessory, groupKey, nextLineKey(), quantity);
+    const next = at >= 0 ? [...current.slice(0, at + 1), row, ...current.slice(at + 1)] : [...current, row];
+    rowsRef.current = next;
+    setRows(next);
+    prefill(row, pricingBuyer);
+  };
+
+  // `specs/208-quote-line-editing/` (FR-020) — a separator, added at the end of its section with an
+  // empty title that takes the focus; the title is required before the request can be created.
+  const separatorCounter = useRef(0);
+  const [focusSeparatorKey, setFocusSeparatorKey] = useState<string | null>(null);
+  const addSeparator = (groupKey: string | null): void => {
+    const key = `separator-${(separatorCounter.current += 1)}`;
+    const next = insertSeparator(rowsRef.current, { key, groupKey });
+    rowsRef.current = next;
+    setRows(next);
+    setFocusSeparatorKey(key);
   };
 
   // A resolved price answers one quantity; once the quantity is not a valid one it
@@ -653,28 +790,31 @@ export function RfqCreatePage(): ReactNode {
   const setQuantity = (key: string, quantityInput: string): void => {
     const row = lines.find((r) => r.key === key);
     const invalid = parsePositiveInt(quantityInput) === null;
-    setLines((prev) =>
-      prev.map((r) => {
+    setRows((prev) =>
+      mapLines(prev, (r) => {
         if (r.key !== key) return r;
         return invalid && r.priceSource === 'resolved'
           ? { ...r, quantityInput, agreedUnitPrice: '', priceSource: 'none' }
           : { ...r, quantityInput };
       }),
     );
-    if (row) prefill({ ...row, quantityInput }, customer);
+    if (row) prefill({ ...row, quantityInput }, pricingBuyer);
   };
 
   // Typing a price makes it the operator's: it is never prefilled again (FR-033).
   const setPrice = (key: string, agreedUnitPrice: string): void => {
-    setLines((prev) =>
-      prev.map((r) => (r.key === key ? { ...r, agreedUnitPrice, priceSource: 'manual' } : r)),
-    );
+    setRows((prev) => mapLines(prev, (r) => (r.key === key ? { ...r, agreedUnitPrice, priceSource: 'manual' } : r)));
     queueRef.current?.forget(key);
     markResolving(key, false);
   };
 
+  const setDescription = (key: string, lineDescription: string): void => {
+    setRows((prev) => mapLines(prev, (r) => (r.key === key ? { ...r, lineDescription } : r)));
+    setDescriptionErrors((prev) => withoutKey(prev, key));
+  };
+
   const removeLine = (key: string): void => {
-    setLines((prev) => prev.filter((r) => r.key !== key));
+    setRows((prev) => prev.filter((r) => r.key !== key));
     queueRef.current?.forget(key);
     markResolving(key, false);
   };
@@ -697,7 +837,11 @@ export function RfqCreatePage(): ReactNode {
     priceInvalid: row.agreedUnitPrice.trim() !== '' && parsePrice(row.agreedUnitPrice) === null,
   }));
   const parsedByKey = new Map(parsedLines.map((l) => [l.row.key, l]));
-  const linesSavable = parsedLines.every((l) => l.quantity !== null && !l.priceInvalid);
+  const linesSavable = parsedLines.every(
+    (l) => l.quantity !== null && !l.priceInvalid && l.row.lineDescription.length <= QUOTE_LINE_DESCRIPTION_MAX,
+  );
+  // FR-020 — every separator needs a title of 1–120 characters before the request can be created.
+  const separatorsValid = rows.every((row) => !isSeparatorDraft(row) || separatorTitleError(row.title) === null);
   const allPriced = parsedLines.every((l) => l.price !== null);
   // R3-R1: no preset (several payer links) means no save until the operator picks the payer.
   const partiesChosen = customer !== null && chosenPayer !== null;
@@ -723,6 +867,7 @@ export function RfqCreatePage(): ReactNode {
     partiesChosen &&
     lines.length > 0 &&
     linesSavable &&
+    separatorsValid &&
     groupsNamed &&
     channelChosen &&
     !daysInvalid &&
@@ -732,12 +877,36 @@ export function RfqCreatePage(): ReactNode {
   const canShare = canSave && allPriced && !defaultPending;
   /** What the create sends as `expiresInDays`; absent = the store's default, applied by the server. */
   const daysPayload = validity.payload;
-  // In display order: each group's lines, then the ungrouped ones.
+  // In display order: each group's rows, then the ungrouped ones. `draftToBody` maps them to the
+  // body: the lines in that order, and each separator's `lineIndex` counted in the lines **sent**
+  // before it in its section. Every line is sent (FR-034: an invalid one blocks the create rather
+  // than being dropped), so no `sends` rule leaves one out.
   const knownGroups = new Set(groups.map((group) => group.key));
-  const orderedLines = [
-    ...groups.flatMap((group) => parsedLines.filter((l) => l.row.groupKey === group.key)),
-    ...parsedLines.filter((l) => l.row.groupKey === null || !knownGroups.has(l.row.groupKey)),
+  const displayRows = [
+    ...groups.flatMap((group) => rows.filter((row) => row.groupKey === group.key)),
+    ...rows.filter((row) => row.groupKey === null || !knownGroups.has(row.groupKey)),
   ];
+  const body = draftToBody(displayRows, { groupKeys: groups.map((group) => group.key) });
+  const orderedLines = body.lines.map((row) => parsedByKey.get(row.key)!);
+  /** The separators in the order `separators` sends them: a refusal names them by that index. */
+  const sentSeparatorKeys = displayRows.filter(isSeparatorDraft).map((row) => row.key);
+
+  // `specs/208-quote-line-editing/` (FR-005 – FR-010, FR-027) — every line here is unsaved, so the
+  // line catalogue is asked through `POST line-catalog` on the chosen channel; a channel change
+  // asks again. It only decorates: the lines, prices and totals render without it.
+  const catalog = useLineCatalog({
+    unsavedLines: lines,
+    salesChannelId: chosenChannelId === '' ? null : chosenChannelId,
+  });
+  const columnCount = BASE_COLUMN_COUNT + catalog.columns.length;
+  // FR-028 — the summary follows unsaved quantities and prices; a line whose kind has not been
+  // answered yet counts as "not classified yet", never as Unclassified.
+  const kindLines = parsedLines.flatMap((l) =>
+    l.quantity === null
+      ? []
+      : [{ quantity: l.quantity, unitPrice: l.price, kindValue: catalog.entryOf(l.row.productId, null)?.kindValue }],
+  );
+  const productIdsOnLines = useMemo(() => [...new Set(lines.map((row) => row.productId))], [lines]);
 
   /** Where the screen goes once the request exists. */
   const leaveFor = (id: string): void => {
@@ -817,8 +986,11 @@ export function RfqCreatePage(): ReactNode {
     setCustomFieldErrors({});
     setRefusedKeys(new Set());
     setRefusalMessage(null);
+    setDescriptionErrors(new Map());
+    setSeparatorErrors(new Map());
     // The lines in the order `items` sends them: a refusal names them by that index.
     const sentKeys = orderedLines.map((l) => l.row.key);
+    const separatorKeys = sentSeparatorKeys;
     try {
       const res = await apiClient.post<{ data: { id: string; businessId?: string; version: number }; warnings?: AdminQuoteRequestWarning[] }>('/api/v1/admin/quote-requests', {
         organizationId: customer.organizationId,
@@ -838,7 +1010,11 @@ export function RfqCreatePage(): ReactNode {
           ...(groups.length > 0
             ? { groupKey: l.row.groupKey !== null && knownGroups.has(l.row.groupKey) ? l.row.groupKey : null }
             : {}),
+          // FR-001 — a blank description is no description: the key is left out.
+          ...(l.row.lineDescription.trim() !== '' ? { lineDescription: l.row.lineDescription.trim() } : {}),
         })),
+        // FR-020 — sent only when there is one: a request without a separator is unchanged.
+        ...(body.separators.length > 0 ? { separators: body.separators } : {}),
         ...(openedWith.origin ? { origin: openedWith.origin } : {}),
         ...(canSeeCustomFields && Object.keys(customFieldValues).length > 0 ? { customFieldValues } : {}),
       });
@@ -865,6 +1041,31 @@ export function RfqCreatePage(): ReactNode {
       } else {
         // Any other refusal — or one naming no line this screen sent — is said as it is.
         setError(err instanceof ApiError ? err.envelope.error.message : t('rfqCreate.error'));
+        // US1-5 — and a description or a separator it names is marked on its own row, found
+        // through the index **sent**, not the row's place on screen.
+        const named = lineFieldRefusalsOf(err);
+        const tooLong = tGroups('quoteLines.description.tooLong', { max: QUOTE_LINE_DESCRIPTION_MAX });
+        setDescriptionErrors(
+          new Map(named.descriptions.flatMap((index) => (sentKeys[index] !== undefined ? [[sentKeys[index], tooLong] as const] : []))),
+        );
+        const envelopeMessage = err instanceof ApiError ? err.envelope.error.message : t('rfqCreate.error');
+        setSeparatorErrors(
+          new Map(
+            named.separators.flatMap(({ index, field }) => {
+              const key = separatorKeys[index];
+              if (key === undefined) return [];
+              const title = field === 'title' ? rows.find((row) => row.key === key) : undefined;
+              const rule = title && isSeparatorDraft(title) ? separatorTitleError(title.title) : null;
+              const message =
+                rule === 'required'
+                  ? tGroups('quoteLines.separator.titleRequired')
+                  : rule === 'tooLong'
+                    ? tGroups('quoteLines.separator.titleTooLong', { max: SEPARATOR_TITLE_MAX })
+                    : envelopeMessage;
+              return [[key, message] as const];
+            }),
+          ),
+        );
       }
       // Follow-up to #2291 — the payer list went stale between the read and the save (a link
       // revoked meanwhile): read it again, so the operator picks from what is true now. A payer
@@ -881,6 +1082,13 @@ export function RfqCreatePage(): ReactNode {
     document.getElementById(`${itemsId}-${focusLineKey}-qty`)?.focus();
     setFocusLineKey(null);
   }, [focusLineKey, busy, itemsId]);
+
+  // A new separator's title takes the focus once its row exists.
+  useEffect(() => {
+    if (focusSeparatorKey === null) return;
+    document.getElementById(`${itemsId}-${focusSeparatorKey}-title`)?.focus();
+    setFocusSeparatorKey(null);
+  }, [focusSeparatorKey, itemsId]);
 
   /** *Share with customer* after a create that warned (US2 #8). */
   const shareAfterWarnings = (): Promise<void> => once(shareAfterWarningsNow);
@@ -1059,7 +1267,7 @@ export function RfqCreatePage(): ReactNode {
                 ariaLabel={t('rfqCreate.items.quickSearch')}
                 value={null}
                 onChange={(): void => {}}
-                onPickProduct={(item): void => appendLines([item])}
+                onPickProduct={(item): void => appendLines([item], null)}
                 rules={RFQ_PRODUCT_RULES}
                 includeArchived
                 placeholder={t('rfqCreate.placeholder.product')}
@@ -1067,11 +1275,16 @@ export function RfqCreatePage(): ReactNode {
               />
             </div>
           </div>
+          {/* `specs/208-quote-line-editing/` (FR-011 – FR-016) — a quantity per pick, the attribute
+              filters, and a product already a line marked but still selectable (feature 159, N-31). */}
           <ProductBrowserDialog
             open={browserOpen}
             title={t('rfqCreate.items.browse')}
             rules={RFQ_PRODUCT_RULES}
-            alreadyAddedIds={NO_IDS}
+            alreadyAddedIds={productIdsOnLines}
+            alreadyAddedSelectable
+            quantities
+            attributeFilters
             showNoFixedPriceMarker
             onConfirm={(picked): void => {
               if (browserConfirmed.current) return;
@@ -1086,42 +1299,62 @@ export function RfqCreatePage(): ReactNode {
             }}
           />
 
-          {lines.length === 0 && groups.length === 0 ? (
+          {rows.length === 0 && groups.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('rfqCreate.items.empty')}</p>
           ) : (
-            <LineGroupsEditor<LineRow>
+            // `specs/208-quote-line-editing/` (Q-16, U1, U2) — the read view's scroll container and
+            // sticky columns: the product sticky on the left, the line's actions on the right from `md`;
+            // the spanning rows keep their content in view while the table scrolls sideways.
+            <LineGroupsEditor<Row>
               layout="table"
-              columnCount={4}
+              columnCount={columnCount}
+              isSpanning={isSeparatorDraft}
+              labelRows
+              spanContentClassName={STICKY_SPAN_CONTENT}
+              renderTable={({ header, body: sections }): ReactNode => (
+                <LineTableScroll label={tGroups('quoteLines.table.scrollRegion')}>
+                  <table data-quote-lines="" className="w-full caption-bottom text-sm">
+                    <caption className="sr-only">{tGroups('quoteLines.table.caption')}</caption>
+                    {header}
+                    {sections}
+                  </table>
+                </LineTableScroll>
+              )}
               tableHeader={
-                <TableRow>
-                  <TableHead>{t('rfqCreate.field.product')}</TableHead>
-                  <TableHead id={`${itemsId}-qty`} className="w-28">
+                <TableRow className="hover:bg-transparent">
+                  <TableHead scope="col" className={STICKY_START_CELL}>
+                    {t('rfqCreate.field.product')}
+                  </TableHead>
+                  <LineAttributeHeads columns={catalog.columns} />
+                  <TableHead id={`${itemsId}-qty`} scope="col" className="w-28 min-w-24">
                     {t('rfqCreate.field.quantity')}
                   </TableHead>
-                  <TableHead id={`${itemsId}-price`} className="w-40">
+                  <TableHead id={`${itemsId}-price`} scope="col" className="w-40 min-w-32">
                     {t('rfqCreate.field.agreedUnitPrice')}
                   </TableHead>
-                  <TableHead className="w-12">
+                  <TableHead scope="col" className={cn('w-12', STICKY_END_CELL)} data-sticky-end="">
                     <span className="sr-only">{t('common.action.delete')}</span>
                   </TableHead>
                 </TableRow>
               }
               groups={groups}
-              lines={lines}
+              lines={rows}
               disabled={busy !== null}
               labels={groupLabels}
               createGroupKey={(): string => `group-${(groupCounter.current += 1)}`}
-              getLineLabel={(row): string => row.name}
+              getLineLabel={(row): string =>
+                isSeparatorDraft(row) ? row.title.trim() || tGroups('quoteLines.separator.titleLabel') : row.name
+              }
               onChange={(next): void => {
                 setGroups(next.groups);
-                linesRef.current = next.lines;
-                setLines(next.lines);
+                rowsRef.current = next.lines;
+                setRows(next.lines);
               }}
-              renderSummary={(sectionLines): ReactNode => (
+              renderSummary={(sectionRows): ReactNode => (
                 <SectionSummary
                   text={summaryText(
                     sectionTotals(
-                      sectionLines.map((row) => {
+                      sectionRows.filter(isLine).map((row) => {
                         const parsed = parsedByKey.get(row.key);
                         return {
                           net:
@@ -1135,18 +1368,54 @@ export function RfqCreatePage(): ReactNode {
                   )}
                 />
               )}
-              renderSectionFooter={(section): ReactNode =>
-                section.kind === 'group' && section.key !== null ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={(): void => openBrowser(section.key)}
-                  >
-                    {tGroups('lineGroups.addProduct')}
-                  </Button>
-                ) : null
-              }
+              renderSectionFooter={(section): ReactNode => (
+                // Per section: *Add products* (the browser, its picks landing here), *Add separator*,
+                // and the accessories suggested for what was just added here.
+                <>
+                  <div className="flex flex-wrap items-start gap-2">
+                    <ProductBrowserTrigger
+                      label={tGroups('quoteLines.picker.addProducts')}
+                      disabled={busy !== null}
+                      onOpen={(): void => openBrowser(section.key)}
+                    />
+                    <Button variant="outline" disabled={busy !== null} onClick={(): void => addSeparator(section.key)}>
+                      <Plus aria-hidden="true" />
+                      {tGroups('quoteLines.separator.add')}
+                    </Button>
+                  </div>
+                  <AccessorySuggestions
+                    state={suggestions}
+                    lines={lines}
+                    scope={section.key}
+                    disabled={busy !== null}
+                    onAdd={addAccessory}
+                  />
+                </>
+              )}
               renderLine={(row, slots): ReactNode => {
+                  if (isSeparatorDraft(row)) {
+                    const hiddenFromCustomer =
+                      row.groupKey !== null && knownGroups.has(row.groupKey) && !lines.some((line) => line.groupKey === row.groupKey);
+                    return (
+                      <div className={cn('px-2', STICKY_SPAN_CONTENT)}>
+                        <SeparatorRow
+                          mode="edit"
+                          id={`${itemsId}-${row.key}-title`}
+                          title={row.title}
+                          onTitleChange={(title): void => {
+                            setRows((prev) => renameSeparator(prev, row.key, title));
+                            setSeparatorErrors((prev) => withoutKey(prev, row.key));
+                          }}
+                          onRemove={(): void => setRows((prev) => removeSeparator(prev, row.key))}
+                          handle={slots.handle}
+                          moveMenu={slots.moveMenu}
+                          hiddenFromCustomer={hiddenFromCustomer}
+                          error={separatorErrors.get(row.key) ?? null}
+                          disabled={busy !== null}
+                        />
+                      </div>
+                    );
+                  }
                   const { quantity, price, priceInvalid } = parsedByKey.get(row.key)!;
                   const rowId = `${itemsId}-${row.key}`;
                   const isResolving = resolving.has(row.key);
@@ -1159,13 +1428,22 @@ export function RfqCreatePage(): ReactNode {
                   const qtyDescribedBy = [quantity === null ? `${rowId}-qty-reason` : null, refused ? `${rowId}-refused` : null]
                     .filter((id): id is string => id !== null)
                     .join(' ');
+                  const entry = catalog.entryOf(row.productId, null);
                   return (
                     <>
-                      <TableCell>
-                        <div id={`${rowId}-name`} data-line-name className="font-medium">
-                          {row.name}
-                        </div>
-                        <div className="font-mono text-xs text-muted-foreground">{row.sku}</div>
+                      <LineIdentityCell
+                        productId={row.productId}
+                        name={row.name}
+                        entry={entry}
+                        className="align-top"
+                        label={
+                          <div id={`${rowId}-name`} data-line-name className="font-medium">
+                            {row.name}
+                          </div>
+                        }
+                      >
+                        {/* The code picked with the product, until the catalogue answers with its own. */}
+                        {entry === null ? <div className="font-mono text-xs text-muted-foreground">{row.sku}</div> : null}
                         {showsNoFixedPrice(row, price) ? <NoFixedPriceMarker className="mt-1" /> : null}
                         {refused ? (
                           <p
@@ -1177,7 +1455,17 @@ export function RfqCreatePage(): ReactNode {
                             <span>{tGroups('visibility.line.outside')}</span>
                           </p>
                         ) : null}
-                      </TableCell>
+                        <div className="pt-1">
+                          <LineDescriptionField
+                            id={`${rowId}-description`}
+                            value={row.lineDescription}
+                            onChange={(next): void => setDescription(row.key, next)}
+                            error={descriptionErrors.get(row.key) ?? null}
+                            disabled={busy !== null}
+                          />
+                        </div>
+                      </LineIdentityCell>
+                      <LineAttributeCells columns={catalog.columns} entry={entry} />
                       <TableCell className="align-top">
                         <Input
                           id={`${rowId}-qty`}
@@ -1222,7 +1510,7 @@ export function RfqCreatePage(): ReactNode {
                           </p>
                         ) : null}
                       </TableCell>
-                      <TableCell className="align-top">
+                      <TableCell className={cn('align-top', STICKY_END_CELL)}>
                         <div className="flex items-center gap-1">
                         {slots.handle}
                         {slots.moveMenu}
@@ -1244,9 +1532,21 @@ export function RfqCreatePage(): ReactNode {
                 }}
             />
           )}
+          {groups.length === 0 ? (
+            // Without a group the editor is a bare list with no section footer: the ungrouped
+            // section's *Add separator* and its suggestions sit under it.
+            <div className="space-y-2">
+              <Button variant="outline" disabled={busy !== null} onClick={(): void => addSeparator(null)}>
+                <Plus aria-hidden="true" />
+                {tGroups('quoteLines.separator.add')}
+              </Button>
+              <AccessorySuggestions state={suggestions} lines={lines} scope={null} disabled={busy !== null} onAdd={addAccessory} />
+            </div>
+          ) : null}
           <div className="flex justify-end pt-2 text-sm font-medium">
             {t('rfqCreate.total')}: {money(total)}
           </div>
+          {currency !== null ? <KindSummary kind={catalog.kind} lines={kindLines} currency={currency} /> : null}
         </CardContent>
       </Card>
 
