@@ -40,6 +40,9 @@ vi.mock('@endora-commerce/admin-kit/components', async () => {
 const { RfqDetail } = await import('../../../../packages/modules/quote_requests/src/admin/pages/RfqDetail');
 
 /** The Overview row of the one line every case renders. */
+/** A line's cells in column order, its row header (the product cell, since spec 208) included. */
+const cellsOf = (row: HTMLElement): HTMLTableCellElement[] => [...(row as HTMLTableRowElement).cells];
+
 async function lineRow(): Promise<HTMLElement> {
   const name = await screen.findByText('Widget');
   const row = name.closest('tr');
@@ -90,7 +93,7 @@ describe('RfqDetail Overview — reference, proposal, difference', () => {
     installGet(getSpy, { agreedUnitPrice: 110 }, 'reject', postSpy);
     renderRfqDetail(RfqDetail, 'pl');
     const row = await lineRow();
-    const cells = within(row).getAllByRole('cell');
+    const cells = cellsOf(row);
     expect(cells[2]).toHaveTextContent('120,00 PLN');
     expect(cells[3]).toHaveTextContent(/^100,00$/);
     expect(cells[4]).toHaveTextContent('−20,00 PLN');
@@ -104,7 +107,7 @@ describe('RfqDetail Overview — reference, proposal, difference', () => {
     renderRfqDetail(RfqDetail);
     const row = await lineRow();
     // 2 × 1100 — English grouping, not the Polish the screen used to hard-code.
-    expect(within(row).getAllByRole('cell')[6]).toHaveTextContent('2,200.00 PLN');
+    expect(cellsOf(row)[6]).toHaveTextContent('2,200.00 PLN');
   });
 
   it('labels the reference "per base unit" only on a line sold in a packaging unit (review fix N4)', async () => {
@@ -134,7 +137,7 @@ describe('RfqDetail Overview — reference, proposal, difference', () => {
     renderRfqDetail(RfqDetail);
     const row = await lineRow();
     expect(row).toHaveTextContent('120.00 PLN');
-    const cells = within(row).getAllByRole('cell');
+    const cells = cellsOf(row);
     // Product, Qty, Reference, Proposed, Difference, Agreed, Line total.
     expect(cells[3]).toHaveTextContent(/^—$/);
     expect(cells[4]).toHaveTextContent(/^—$/);
@@ -150,7 +153,7 @@ describe('RfqDetail Overview — reference, proposal, difference', () => {
     renderRfqDetail(RfqDetail);
     const row = await lineRow();
     expect(row).toHaveTextContent('120.00 EUR');
-    expect(within(row).getAllByRole('cell')[4]).toHaveTextContent(/^—$/);
+    expect(cellsOf(row)[4]).toHaveTextContent(/^—$/);
   });
 
   it('shows the amount and "—" for the percentage on a zero reference', async () => {
@@ -162,7 +165,7 @@ describe('RfqDetail Overview — reference, proposal, difference', () => {
     );
     renderRfqDetail(RfqDetail);
     const row = await lineRow();
-    const difference = within(row).getAllByRole('cell')[4]!;
+    const difference = cellsOf(row)[4]!;
     expect(difference).toHaveTextContent('+100.00 PLN');
     expect(difference).toHaveTextContent('—');
     expect(difference).not.toHaveTextContent('%');
@@ -192,7 +195,7 @@ describe('RfqDetail Overview — reference, proposal, difference', () => {
     renderRfqDetail(RfqDetail);
     const row = await lineRow();
     await waitFor(() => expect(within(row).getByText('rfq.detail.reference.none')).toBeInTheDocument());
-    expect(within(row).getAllByRole('cell')[4]).toHaveTextContent(/^—$/);
+    expect(cellsOf(row)[4]).toHaveTextContent(/^—$/);
   });
 
   it.each(PROBE_FAILURES)(
@@ -202,7 +205,7 @@ describe('RfqDetail Overview — reference, proposal, difference', () => {
       renderRfqDetail(RfqDetail);
       const row = await lineRow();
       await waitFor(() => expect(within(row).getByText('rfq.detail.reference.none')).toBeInTheDocument());
-      const cells = within(row).getAllByRole('cell');
+      const cells = cellsOf(row);
       expect(cells[3]).toHaveTextContent('100.00');
       expect(cells[4]).toHaveTextContent(/^—$/);
       expect(cells[5]).toHaveTextContent('110.00');

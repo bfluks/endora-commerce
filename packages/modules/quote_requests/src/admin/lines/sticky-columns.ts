@@ -1,0 +1,43 @@
+/**
+ * `specs/208-quote-line-editing/` (contracts/admin-ui.md §2a; Q-16, U1) — the classes of a quote
+ * line table that scrolls sideways inside `LineTableScroll`, shared by the read view, *Modify* and
+ * the create screen so the three tables behave alike.
+ *
+ * - The identity column is sticky on the left at every width; the line total is sticky on the right
+ *   from `md` only: below it a sticky pair would leave a phone about 24 px for the figures between.
+ * - The edge shadow sits at the **inner** edge of a sticky cell, where content slides under it, and
+ *   shows only while content is off-screen on that side (`data-overflow-start` / `-end` on the
+ *   scroll container, the `lines-scroll` group).
+ * - A sticky cell is opaque: the card's background token, and on row hover the opaque mix of the
+ *   row's hover colour (`bg-muted/50`) over the card, so nothing scrolled beneath shows through.
+ *   Both are semantic tokens, so a theme that redefines them (a dark one) follows.
+ * - A spanning row (group heading, separator, section summary) keeps its content in view while the
+ *   table scrolls: {@link STICKY_SPAN_CONTENT} wraps it. A totals label sticks beside the sticky
+ *   total through {@link STICKY_END_LABEL}, so a label never sits off-screen beside its amount.
+ *
+ * Every string is written out whole: Tailwind finds classes by scanning the source.
+ */
+
+/** The scroll container's group name and the custom properties it measures. */
+export const LINE_TABLE_SCROLL_GROUP = 'group/lines-scroll';
+
+const OPAQUE_ROW_HOVER = '[tr:hover>&]:bg-[color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))]';
+
+/** The identity column's cells, header included: sticky left at every width, shadow on its right. */
+export const STICKY_START_CELL =
+  `sticky left-0 z-10 bg-card ${OPAQUE_ROW_HOVER} ` +
+  'after:pointer-events-none after:absolute after:inset-y-0 after:left-full after:w-3 after:bg-linear-to-r after:from-foreground/10 after:to-transparent after:opacity-0 after:transition-opacity group-data-[overflow-start]/lines-scroll:after:opacity-100';
+
+/** The line total's cells, header and totals included: sticky right from `md`, shadow on its left. */
+export const STICKY_END_CELL =
+  `bg-card md:sticky md:right-0 md:z-10 ${OPAQUE_ROW_HOVER} ` +
+  'after:pointer-events-none after:absolute after:inset-y-0 after:right-full after:w-3 after:bg-linear-to-l after:from-foreground/10 after:to-transparent after:opacity-0 after:transition-opacity md:group-data-[overflow-end]/lines-scroll:after:opacity-100';
+
+/**
+ * The label of a totals row, inside a cell spanning every column but the total: stays just left of
+ * the sticky total (its measured width, `--lines-end-width`) from `md`.
+ */
+export const STICKY_END_LABEL = 'inline-block md:sticky md:right-[calc(var(--lines-end-width,0px)+0.5rem)]';
+
+/** The content of a spanning row: stays at the left edge, at most the visible width. */
+export const STICKY_SPAN_CONTENT = 'sticky left-2 w-fit max-w-[calc(var(--lines-viewport,100%)-1rem)]';

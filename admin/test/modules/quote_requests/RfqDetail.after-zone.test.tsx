@@ -110,6 +110,9 @@ async function renderDetail(options: {
     if (url === '/api/v1/admin/custom-fields/definitions?entityType=quote_request') {
       return Promise.resolve({ data: [] });
     }
+    // Spec 208: the Overview reads the line catalogue; answered, so the markup compared below never
+    // depends on whether that read has settled yet.
+    if (url.endsWith('/line-catalog')) return Promise.resolve({ data: { columns: [], kind: null, entries: {} } });
     if (url.startsWith('/api/v1/admin/quote-requests/')) return Promise.resolve({ data: RFQ });
     return Promise.resolve({ data: [] });
   });
@@ -129,6 +132,7 @@ async function renderDetail(options: {
     { core: CORE_EN },
   );
   await waitFor(() => expect(screen.getAllByRole('tab').length).toBeGreaterThan(0));
+  await waitFor(() => expect(container.querySelector('[data-line-catalog-status]')?.textContent ?? '').toBe(''));
   return container;
 }
 

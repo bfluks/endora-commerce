@@ -751,8 +751,11 @@ oferty — przez żadną ścieżkę zapisu nie może ich być więcej niż 200 �
 obrazu), nazwę i wariant, kod produktu oraz — administratorowi z `catalog:read` — odnośnik, który
 otwiera stronę produktu w panelu w nowej karcie. Skonfigurowane kolumny atrybutów następują po
 kolumnie produktu, w wybranej kolejności, z pustą komórką tam, gdzie pozycja nie ma wartości. Przy
-wielu kolumnach tabela przewija się w poziomie: kolumna produktu zostaje po lewej, a wartość
-pozycji po prawej, a cień przy krawędzi pokazuje, że jest więcej. Pozycja, której produkt
+wielu kolumnach tabela przewija się w poziomie: kolumna produktu zostaje po lewej, a na szerszych
+ekranach wartość pozycji po prawej, z etykietami netto, VAT i brutto obok niej, a cień przy krawędzi
+stałej kolumny pokazuje, że jest więcej; na telefonie wartość pozycji przewija się razem z innymi
+kwotami. Do tabeli można przejść klawiaturą i przewijać ją strzałkami. Uwaga klienta jest
+oznaczona jako jego. Pozycja, której produkt
 usunięto albo której administrator nie może widzieć, pokazuje miniaturę zastępczą i nazwę
 zapisaną w pozycji, bez kodu, wartości i odnośnika. Dopóki dane katalogu się wczytują, albo gdy
 nie da się ich odczytać, pozycje, ceny i sumy nadal są widoczne, a uwaga pod tabelą oferuje
@@ -764,7 +767,11 @@ w kolejności opcji atrybutu, a na końcu *Bez rodzaju* dla pozycji bez rodzaju 
 usuniętego produktu i takiej, której administrator nie może widzieć. Wartość to uzgodniona cena
 pozycji × ilość; pozycja bez uzgodnionej ceny liczy się tylko do ilości, więc wiersz sumy to
 **suma pozycji z ceną**, równa wartości netto oferty tylko wtedy, gdy każda pozycja ma cenę.
-Podsumowanie jest tylko w panelu: nie pokazuje go ani sklep, ani PDF.
+Wartości są netto; rodzaj, w którym żadna pozycja nie ma uzgodnionej ceny, pokazuje kreskę zamiast
+0,00, a uwaga pod tabelą podaje, ile pozycji nie ma uzgodnionej ceny. Na karcie *Modyfikacja* i na
+ekranie tworzenia pozycja, której dane produktu jeszcze się nie wczytały (albo nie da się ich
+odczytać bez `catalog:read`), liczy się w osobnym wierszu *Jeszcze niesklasyfikowane*, nigdy w *Bez
+rodzaju*. Podsumowanie jest tylko w panelu: nie pokazuje go ani sklep, ani PDF.
 
 ## Podpowiedzi akcesoriów {#accessory-suggestions}
 
@@ -1301,7 +1308,7 @@ istniejący moduł ustawień.
 | `quote_requests.show_add_to_quote_on_card` | boolean | `true` | Pokazuje lub ukrywa przycisk „Add to quote” na kartach produktów w storefroncie. |
 | `quote_requests.show_add_to_quote_on_pdp` | boolean | `true` | Pokazuje lub ukrywa przycisk „Add to quote” na stronach produktów. |
 | `quote_requests.consolidate_lines_on_conversion` | boolean | `false` | *Łączenie takich samych pozycji przy przenoszeniu oferty do koszyka*: pozycje oferty z tym samym produktem, wariantem, uzgodnioną ceną jednostkową i walutą stają się jedną pozycją koszyka o sumie ilości. Osobno dla każdego kanału sprzedaży, odczytywane dla kanału koszyka; dotyczy konwersji wykonanych po zmianie — zob. [Łączenie pozycji jednego produktu](#consolidating-lines). |
-| `quote_requests.line_attribute_columns` | lista kluczy atrybutów | `[]` | *Kolumny atrybutów w pozycjach oferty*: atrybuty katalogu pokazywane jako dodatkowe kolumny pozycji oferty, po produkcie, w wybranej kolejności (`columns` katalogu pozycji i `values` każdej pozycji); można wybrać atrybut dowolnego typu. Wybiera się je na ekranie Ustawień selektorem atrybutów katalogu — wyszukiwanie, dodawanie, zmiana kolejności, usuwanie — nigdy przez wpisanie klucza; administrator bez `catalog:read` widzi wybór tylko do odczytu. **Te wartości widzi każdy administrator, który może otworzyć ofertę (`rfqs:handle`), także bez dostępu do katalogu** — wybieraj z rozwagą. Powyżej 4 kolumn tabela oferty przewija się w poziomie. Jedna wartość dla wszystkich kanałów sprzedaży: zapis dla wybranych kanałów jest odrzucany. Wybrany atrybut, który później usunięto, zostaje na liście, oznaczony jako niedostępny, dopóki się go nie usunie, i nie daje kolumny. |
+| `quote_requests.line_attribute_columns` | lista kluczy atrybutów | `[]` | *Kolumny atrybutów w pozycjach oferty*: atrybuty katalogu pokazywane jako dodatkowe kolumny pozycji oferty, po produkcie, w wybranej kolejności (`columns` katalogu pozycji i `values` każdej pozycji); można wybrać atrybut dowolnego typu. Wybiera się je na ekranie Ustawień selektorem atrybutów katalogu — wyszukiwanie, dodawanie, zmiana kolejności, usuwanie — nigdy przez wpisanie klucza. Administrator bez `catalog:read` nie dostaje selektora: wiersz pokazuje tylko, ile atrybutów wybrano, i to, że lista do wyboru nie jest dla niego dostępna. **Te wartości widzi każdy administrator, który może otworzyć ofertę (`rfqs:handle`), także bez dostępu do katalogu** — wybieraj z rozwagą. Powyżej 4 kolumn tabela oferty przewija się w poziomie. Jedna wartość dla wszystkich kanałów sprzedaży: zapis dla wybranych kanałów jest odrzucany. Wybrany atrybut, który później usunięto, zostaje na liście, oznaczony jako niedostępny, dopóki się go nie usunie, i nie daje kolumny. |
 | `quote_requests.kind_attribute` | klucz atrybutu | `''` | *Atrybut rodzaju produktu w podsumowaniu oferty*: jeden atrybut jednokrotnego wyboru, którego opcje są rodzajami w *Podsumowaniu według rodzaju produktu* pod sumami oferty (`kind` katalogu pozycji i `kindValue` każdej pozycji). Pusty — podsumowanie się nie pokazuje. Wybiera się go selektorem atrybutów katalogu, który proponuje tylko atrybuty jednokrotnego wyboru; zapisany atrybut, który usunięto albo który nie jest już jednokrotnego wyboru, pozostaje widoczny jako niedostępny, dopóki się go nie zastąpi lub nie wyczyści, a podsumowanie w tym czasie się nie pokazuje. Jedna wartość dla wszystkich kanałów sprzedaży: zapis dla wybranych kanałów jest odrzucany. |
 
 ## Zadania w tle

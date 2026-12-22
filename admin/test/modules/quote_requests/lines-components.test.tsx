@@ -106,6 +106,32 @@ describe('LineIdentityCell', () => {
     expect(link.getAttribute('aria-label')).toMatch(/^Open Lamp .*\(opens in a new tab\)$/);
   });
 
+  // Defect: two lines of one product in different variants had links with the same name, so a
+  // screen reader user could not tell which line a link opened from.
+  it('names the product link with the variant, so each line’s link is told apart', () => {
+    mount(
+      inRow(
+        <>
+          <LineIdentityCell productId={PRODUCT} name="Lamp" variantLabel="Blue" entry={FULL} />
+          <LineIdentityCell productId={PRODUCT} name="Lamp" variantLabel="Red" entry={FULL} />
+        </>,
+      ),
+    );
+    const names = screen.getAllByRole('link').map((link) => link.getAttribute('aria-label'));
+    expect(names).toEqual([
+      enWith('quoteLines.identity.openProduct', { name: 'Lamp (Blue)' }),
+      enWith('quoteLines.identity.openProduct', { name: 'Lamp (Red)' }),
+    ]);
+  });
+
+  // Defect: a thumbnail URL that answers 404 left a broken-image box where the placeholder belongs.
+  it('falls back to the placeholder when the thumbnail fails to load', () => {
+    const { container } = mount(inRow(<LineIdentityCell productId={PRODUCT} name="Lamp" entry={FULL} />));
+    fireEvent.error(container.querySelector('img')!);
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('[data-thumbnail-placeholder]')).not.toBeNull();
+  });
+
   it('offers no product link without catalog:read, and keeps the rest', () => {
     const { container } = mount(inRow(<LineIdentityCell productId={PRODUCT} name="Lamp" entry={FULL} />), ['rfqs:handle']);
     expect(screen.queryByRole('link')).toBeNull();
@@ -240,8 +266,11 @@ describe('SeparatorRow', () => {
         </tbody>
       </table>,
     );
-    const cells = container.querySelectorAll('td');
+    // A heading cell: it heads the lines after it.
+    const cells = container.querySelectorAll<HTMLElement>('td, th');
     expect(cells).toHaveLength(1);
+    expect(cells[0]!.tagName).toBe('TH');
+    expect(cells[0]).toHaveAttribute('scope', 'rowgroup');
     expect(cells[0]).toHaveAttribute('colspan', '9');
     expect(within(cells[0]!).getByText(en('quoteLines.separator.hiddenEmptyGroup'))).toBeInTheDocument();
   });

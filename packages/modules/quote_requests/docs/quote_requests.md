@@ -805,7 +805,10 @@ has no image), its name and variant, its product code, and — for an administra
 `catalog:read` — a link that opens the product's admin page in a new tab. The configured
 attribute columns follow the product column, in the chosen order, with an empty cell where a
 line has no value. With many columns the table scrolls sideways: the product column stays on the
-left and the line total on the right, and a shadow on the edge shows there is more. A line whose
+left and, on wider screens, the line total on the right, with the net, VAT and gross labels beside
+it, and a shadow at the edge of a fixed column shows there is more; on a phone the line total
+scrolls with the other figures. A keyboard reaches the table and scrolls it with the arrow keys.
+The customer's note is labelled as theirs. A line whose
 product was deleted, or that the administrator may not see, shows the placeholder and the name
 stored on the line, with no code, no values and no link. While the catalogue data loads, or if it
 cannot be read, the lines, prices and totals still show, and a note under the table offers
@@ -816,7 +819,11 @@ that still exists, a table under the quote's totals gives the quantity and value
 attribute's option order, then *Unclassified* for lines with no kind — including a deleted
 product's line and one the administrator may not see. A value is the line's agreed price ×
 quantity; a line without an agreed price counts in quantity only, so the total row is the
-**priced lines total**, which equals the quote's net only when every line is priced. The summary
+**priced lines total**, which equals the quote's net only when every line is priced. Values are
+net; a kind none of whose lines has an agreed price shows a dash rather than 0.00, and a note under
+the table says how many lines have no agreed price. On *Modify* and the create screen, a line whose
+product data has not loaded yet (or cannot be read without `catalog:read`) is counted in a separate
+*Not classified yet* row, never under *Unclassified*. The summary
 is admin-only: neither the storefront nor the PDF shows it.
 
 ## Accessory suggestions {#accessory-suggestions}
@@ -1407,7 +1414,7 @@ group and are configured through the existing settings module.
 | `quote_requests.show_add_to_quote_on_card` | boolean | `true` | Toggle the "Add to quote" button on storefront product cards. |
 | `quote_requests.show_add_to_quote_on_pdp` | boolean | `true` | Toggle the "Add to quote" button on product detail pages. |
 | `quote_requests.consolidate_lines_on_conversion` | boolean | `false` | *Consolidate matching lines when a quote converts to a basket*: quote lines with the same product, variant, agreed unit price and currency become one basket line with the summed quantity. Per sales channel, read for the basket's channel; applies to conversions made after the change — see [Consolidating lines of one product](#consolidating-lines). |
-| `quote_requests.line_attribute_columns` | list of attribute keys | `[]` | *Attribute columns on quote lines*: the catalogue attributes shown as extra columns on the quote's lines, after the product, in the chosen order (the line catalogue's `columns` and each line's `values`); any attribute type may be chosen. Chosen on the Settings screen with the catalogue's attribute picker — search, add, reorder, remove — never by typing a key; an administrator without `catalog:read` sees the choice read-only. **Every administrator who may open the quote (`rfqs:handle`) sees these values, including administrators without catalogue access** — choose accordingly. Beyond 4 columns the quote table scrolls sideways. One value for all sales channels: a per-channel write is refused. A chosen attribute that is later deleted stays listed, marked unavailable, until it is removed, and shows no column. |
+| `quote_requests.line_attribute_columns` | list of attribute keys | `[]` | *Attribute columns on quote lines*: the catalogue attributes shown as extra columns on the quote's lines, after the product, in the chosen order (the line catalogue's `columns` and each line's `values`); any attribute type may be chosen. Chosen on the Settings screen with the catalogue's attribute picker — search, add, reorder, remove — never by typing a key. An administrator without `catalog:read` gets no picker: the row shows only how many attributes are chosen and that the list to choose from is not available to them. **Every administrator who may open the quote (`rfqs:handle`) sees these values, including administrators without catalogue access** — choose accordingly. Beyond 4 columns the quote table scrolls sideways. One value for all sales channels: a per-channel write is refused. A chosen attribute that is later deleted stays listed, marked unavailable, until it is removed, and shows no column. |
 | `quote_requests.kind_attribute` | attribute key | `''` | *Product kind attribute for the quote summary*: one single-select attribute whose options are the kinds of the *Summary by product kind* under a quote's totals (the line catalogue's `kind` and each line's `kindValue`). Empty shows no summary. Chosen with the catalogue's attribute picker, which offers single-select attributes only; a stored attribute that was deleted or is no longer single-select stays shown, marked unavailable, until it is replaced or cleared, and no summary shows meanwhile. One value for all sales channels: a per-channel write is refused. |
 
 ## Background jobs

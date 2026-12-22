@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { lineAmountHalfUp, type LineGroup, type QuoteRequestSeparator } from '@endora-commerce/contracts';
 import { Button, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@endora-commerce/admin-kit/ui';
+import { cn } from '@endora-commerce/admin-kit/lib';
 import { NoFixedPriceMarker } from '@endora-commerce/admin-kit/components';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { useRfqNumberFormat } from '../number-format.js';
@@ -22,6 +23,13 @@ import { SeparatorRow } from './SeparatorRow.js';
 import { MinimumWarningBadge, referenceTotalOf, showsNoFixedPrice, type MinimumWarning } from './line-markers.js';
 import { readViewSections } from './separators.js';
 import { useLineCatalog } from './useLineCatalog.js';
+import {
+  LINE_TABLE_SCROLL_GROUP,
+  STICKY_END_CELL,
+  STICKY_END_LABEL,
+  STICKY_SPAN_CONTENT,
+  STICKY_START_CELL,
+} from './sticky-columns.js';
 
 /**
  * `specs/208-quote-line-editing/` T068 — the quote's line table on the read view (*Overview*), moved
@@ -30,8 +38,14 @@ import { useLineCatalog } from './useLineCatalog.js';
  *
  * Layout (contracts/admin-ui.md §2a; Q-16, U1, U2): identity, the configured attribute columns, then
  * the figures. Every spanning row — group heading, separator, section summary and the totals — spans
- * the **rendered** column count. Identity is sticky on the left and the line total on the right; the
- * table scrolls horizontally inside a container that shows an edge shadow while more is off-screen.
+ * the **rendered** column count. Identity is sticky on the left and, from `md`, the line total on the
+ * right (`sticky-columns.ts`); the table scrolls horizontally inside a container that shows an edge
+ * shadow at the inner edge of a sticky column while content is off-screen there, and that is a
+ * named, focusable region while it overflows, so a keyboard can scroll it (WCAG 2.1.1).
+ *
+ * Semantics: a visually hidden caption; the product cell is each row's header; a group heading and a
+ * separator head their rows (`scope="rowgroup"`); each totals label heads its row. Spanning rows keep
+ * their content in view while the table scrolls, and a totals label stays beside its amount.
  *
  * The line catalogue only decorates: while it loads or after it fails, every line, price and total
  * still renders, the attribute columns are absent and the summary is hidden. A line the admin may
@@ -99,26 +113,33 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, taxRate, tot
 
   return (
     <>
-      <ScrollContainer>
+      <LineTableScroll label={tQuote('quoteLines.table.scrollRegion')}>
         <table data-quote-lines="" className="w-full caption-bottom text-sm">
+          <caption className="sr-only">{tQuote('quoteLines.table.caption')}</caption>
           <TableHeader>
-            <TableRow>
-              <TableHead className="sticky left-0 z-10 bg-background">{t('rfq.detail.column.product')}</TableHead>
+            <TableRow className="hover:bg-transparent">
+              <TableHead scope="col" className={STICKY_START_CELL}>
+                {t('rfq.detail.column.product')}
+              </TableHead>
               <LineAttributeHeads columns={catalog.columns} />
-              <TableHead>{t('rfq.detail.column.qty')}</TableHead>
-              <TableHead>{t('rfq.detail.reference.column.reference')}</TableHead>
-              <TableHead>{t('rfq.detail.reference.column.proposed')}</TableHead>
-              <TableHead>{t('rfq.detail.reference.column.difference')}</TableHead>
-              <TableHead>{t('rfq.detail.column.agreed')}</TableHead>
-              <TableHead className="sticky right-0 z-10 bg-background text-right">{t('rfq.detail.column.lineTotal')}</TableHead>
+              <TableHead scope="col">{t('rfq.detail.column.qty')}</TableHead>
+              <TableHead scope="col">{t('rfq.detail.reference.column.reference')}</TableHead>
+              <TableHead scope="col">{t('rfq.detail.reference.column.proposed')}</TableHead>
+              <TableHead scope="col">{t('rfq.detail.reference.column.difference')}</TableHead>
+              <TableHead scope="col">{t('rfq.detail.column.agreed')}</TableHead>
+              <TableHead scope="col" className={cn('text-right', STICKY_END_CELL)} data-sticky-end="">
+                {t('rfq.detail.column.lineTotal')}
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {sections.flatMap((section) => [
               section.heading !== null ? (
-                <TableRow key={`heading-${section.key}`}>
-                  <TableHead colSpan={columnCount} scope="colgroup" className="font-semibold text-foreground">
-                    {section.heading === '' ? tQuote('lineGroups.ungrouped') : section.heading}
+                <TableRow key={`heading-${section.key}`} className="hover:bg-transparent">
+                  <TableHead colSpan={columnCount} scope="rowgroup" className="font-semibold text-foreground">
+                    <div className={STICKY_SPAN_CONTENT}>
+                      {section.heading === '' ? tQuote('lineGroups.ungrouped') : section.heading}
+                    </div>
                   </TableHead>
                 </TableRow>
               ) : null,
@@ -147,7 +168,7 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, taxRate, tot
                 return (
                   // Top-aligned: the minimum badge under the quantity must not lift it
                   // above the other cells' first line (U4).
-                  <TableRow key={it.id} className="[&>td]:align-top">
+                  <TableRow key={it.id} className="[&>td]:align-top [&>th]:align-top">
                     <LineIdentityCell productId={it.productId} name={it.productName} variantLabel={it.variantLabel} entry={entry}>
                       {showsNoFixedPrice(it.noFixedPrice === true, it.agreedUnitPrice) ? (
                         <div className="mt-1">
@@ -171,7 +192,7 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, taxRate, tot
                     <TableCell className="tabular-nums">
                       {it.agreedUnitPrice !== null ? format.unitAmount(it.agreedUnitPrice) : '—'}
                     </TableCell>
-                    <TableCell className="sticky right-0 bg-background text-right tabular-nums">
+                    <TableCell className={cn('whitespace-nowrap text-right tabular-nums', STICKY_END_CELL)}>
                       {lineTotal !== null ? format.money(lineTotal, it.lineCurrency) : '—'}
                     </TableCell>
                   </TableRow>
@@ -180,18 +201,20 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, taxRate, tot
               section.heading !== null && section.lines.length > 0 ? (
                 <TableRow key={`summary-${section.key}`} data-section-summary="">
                   <TableCell colSpan={columnCount}>
-                    <SectionSummary
-                      text={summaryText(
-                        sectionTotals(
-                          section.lines.map((it) => ({
-                            net: it.agreedUnitPrice !== null ? Number(lineAmountHalfUp(it.agreedUnitPrice, it.quantity)) : null,
-                            reference: referenceTotalOf(referenceViewOf(it, currentPrices), it.quantity),
-                          })),
-                          taxRate,
-                        ),
-                        currency,
-                      )}
-                    />
+                    <div className={STICKY_SPAN_CONTENT}>
+                      <SectionSummary
+                        text={summaryText(
+                          sectionTotals(
+                            section.lines.map((it) => ({
+                              net: it.agreedUnitPrice !== null ? Number(lineAmountHalfUp(it.agreedUnitPrice, it.quantity)) : null,
+                              reference: referenceTotalOf(referenceViewOf(it, currentPrices), it.quantity),
+                            })),
+                            taxRate,
+                          ),
+                          currency,
+                        )}
+                      />
+                    </div>
                   </TableCell>
                 </TableRow>
               ) : null,
@@ -201,32 +224,24 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, taxRate, tot
             <tfoot className="border-t [&_td]:p-2 [&_th]:p-2">
               {taxRate > 0 ? (
                 <>
-                  <tr>
-                    <th colSpan={columnCount - 1} className="text-right">
-                      {t('rfq.detail.netLabel')}
-                    </th>
-                    <td className="sticky right-0 bg-background text-right tabular-nums">{format.money(totals.net, currency)}</td>
-                  </tr>
-                  <tr>
-                    <th colSpan={columnCount - 1} className="text-right">
-                      {t('rfq.detail.taxLabel', { rate: (taxRate * 100).toFixed(0) })}
-                    </th>
-                    <td className="sticky right-0 bg-background text-right tabular-nums">{format.money(totals.tax, currency)}</td>
-                  </tr>
+                  <TotalRow columnCount={columnCount} label={t('rfq.detail.netLabel')} amount={format.money(totals.net, currency)} />
+                  <TotalRow
+                    columnCount={columnCount}
+                    label={t('rfq.detail.taxLabel', { rate: (taxRate * 100).toFixed(0) })}
+                    amount={format.money(totals.tax, currency)}
+                  />
                 </>
               ) : null}
-              <tr>
-                <th colSpan={columnCount - 1} className="text-right font-semibold">
-                  {taxRate > 0 ? t('rfq.detail.grossLabel') : t('rfq.detail.totalLabel')}
-                </th>
-                <td className="sticky right-0 bg-background text-right font-semibold tabular-nums">
-                  {format.money(totals.gross, currency)}
-                </td>
-              </tr>
+              <TotalRow
+                columnCount={columnCount}
+                label={taxRate > 0 ? t('rfq.detail.grossLabel') : t('rfq.detail.totalLabel')}
+                amount={format.money(totals.gross, currency)}
+                strong
+              />
             </tfoot>
           ) : null}
         </table>
-      </ScrollContainer>
+      </LineTableScroll>
       <LineCatalogStatus status={catalog.status} onRetry={catalog.retry} />
       <KindSummary kind={catalog.kind} lines={kindLines} currency={currency} />
     </>
@@ -234,40 +249,102 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, taxRate, tot
 }
 
 /**
+ * A totals row: the label heads the row and, from `md`, stays just left of the sticky amount, so the
+ * two are on screen together however many attribute columns the table has.
+ */
+function TotalRow(props: { columnCount: number; label: string; amount: string; strong?: boolean }): ReactNode {
+  return (
+    <tr>
+      <th scope="row" colSpan={props.columnCount - 1} className={cn('text-right', props.strong && 'font-semibold')}>
+        <span className={STICKY_END_LABEL}>{props.label}</span>
+      </th>
+      <td className={cn('whitespace-nowrap text-right tabular-nums', props.strong && 'font-semibold', STICKY_END_CELL)}>{props.amount}</td>
+    </tr>
+  );
+}
+
+/**
  * The line catalogue's loading and failure, said once under the table: the table itself stays as it
- * is (Postel's law: the quote is readable without the decoration).
+ * is (Postel's law: the quote is readable without the decoration). *Retry* stays mounted, and keeps
+ * focus, while the read it started is loading; when the read answers and the notice goes, focus moves
+ * to the notice's place rather than falling to the page.
  */
 function LineCatalogStatus({ status, onRetry }: { status: 'loading' | 'ready' | 'error'; onRetry: () => void }): ReactNode {
   const t = useTranslation('quote_requests');
+  const rootRef = useRef<HTMLDivElement>(null);
+  /** Whether *Retry* has focus: it is unmounted, without a blur, when the read answers. */
+  const retryFocused = useRef(false);
+  /** `requested`: clicked, the read not started yet; `loading`: the read it started is running. */
+  const [retry, setRetry] = useState<'requested' | 'loading' | null>(null);
+  const showRetry = status === 'error' || (retry !== null && status === 'loading');
+  useEffect(() => {
+    if (retry === 'requested' && status === 'loading') setRetry('loading');
+    else if (retry === 'loading' && status !== 'loading') {
+      setRetry(null);
+      // The button goes with the notice: keep focus at its place rather than on the page body.
+      if (status === 'ready' && retryFocused.current) rootRef.current?.focus();
+      retryFocused.current = false;
+    }
+  }, [status, retry]);
   return (
-    <div role="status" data-line-catalog-status="" className="mt-2 text-xs text-muted-foreground">
-      {status === 'loading' ? <span className="sr-only">{t('quoteLines.catalog.loading')}</span> : null}
-      {status === 'error' ? (
-        <span className="flex flex-wrap items-center gap-2">
-          <span>{t('quoteLines.catalog.unavailable')}</span>
-          <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-            {t('quoteLines.catalog.retry')}
-          </Button>
-        </span>
+    <div ref={rootRef} tabIndex={-1} className="mt-2 text-xs text-muted-foreground focus:outline-none">
+      <div role="status" data-line-catalog-status="">
+        {status === 'loading' ? <span className="sr-only">{t('quoteLines.catalog.loading')}</span> : null}
+        {status === 'error' ? <span>{t('quoteLines.catalog.unavailable')}</span> : null}
+      </div>
+      {showRetry ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-1"
+          aria-disabled={status === 'loading' || undefined}
+          onFocus={() => {
+            retryFocused.current = true;
+          }}
+          onBlur={() => {
+            retryFocused.current = false;
+          }}
+          onClick={() => {
+            if (status === 'loading') return;
+            setRetry('requested');
+            onRetry();
+          }}
+        >
+          {t('quoteLines.catalog.retry')}
+        </Button>
       ) : null}
     </div>
   );
 }
 
 /**
- * A horizontal scroll container with an edge shadow on each side that has content off-screen — the
- * scroll affordance of Q-16 / U1. Measured on scroll and on resize.
+ * The horizontal scroll container of a quote line table (Q-16 / U1), measured on scroll, on resize
+ * and on every render:
+ *
+ * - `data-overflow-start` / `data-overflow-end` while content is off-screen on that side, which
+ *   turns on the sticky columns' inner edge shadows (`sticky-columns.ts`); below `md`, where the
+ *   line total is not sticky, the end edge shows its own shadow;
+ * - `--lines-viewport` (the visible width) and `--lines-end-width` (the sticky total's width, from
+ *   the header cell marked `data-sticky-end`), which spanning rows and totals labels stick by;
+ * - while it overflows, a focusable, named region with a focus ring, so a keyboard can scroll it.
  */
-function ScrollContainer({ children }: { children: ReactNode }): ReactNode {
+export function LineTableScroll({ label, children }: { label: string; children: ReactNode }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ start: false, end: false });
+  const [edges, setEdges] = useState({ overflows: false, start: false, end: false });
   const measure = useCallback((): void => {
     const node = ref.current;
     if (!node) return;
     const overflow = node.scrollWidth - node.clientWidth;
-    const start = overflow > 1 && node.scrollLeft > 1;
-    const end = overflow > 1 && node.scrollLeft < overflow - 1;
-    setEdges((current) => (current.start === start && current.end === end ? current : { start, end }));
+    const overflows = overflow > 1;
+    const start = overflows && node.scrollLeft > 1;
+    const end = overflows && node.scrollLeft < overflow - 1;
+    node.style.setProperty('--lines-viewport', `${node.clientWidth}px`);
+    const endCell = node.querySelector<HTMLElement>('[data-sticky-end]');
+    node.style.setProperty('--lines-end-width', `${endCell ? endCell.getBoundingClientRect().width : 0}px`);
+    setEdges((current) =>
+      current.overflows === overflows && current.start === start && current.end === end ? current : { overflows, start, end },
+    );
   }, []);
   useLayoutEffect(measure);
   useEffect(() => {
@@ -275,25 +352,30 @@ function ScrollContainer({ children }: { children: ReactNode }): ReactNode {
     if (!node || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
+    const table = node.firstElementChild;
+    if (table) observer.observe(table);
     return (): void => observer.disconnect();
   }, [measure]);
   return (
     <div className="relative">
-      <div ref={ref} className="b2b-table-scroll w-full overflow-x-auto" onScroll={measure}>
+      <div
+        ref={ref}
+        className={cn(
+          LINE_TABLE_SCROLL_GROUP,
+          'b2b-table-scroll w-full overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+        )}
+        onScroll={measure}
+        data-overflow-start={edges.start ? '' : undefined}
+        data-overflow-end={edges.end ? '' : undefined}
+        {...(edges.overflows ? { tabIndex: 0, role: 'region', 'aria-label': label } : {})}
+      >
         {children}
       </div>
-      {edges.start ? (
-        <div
-          aria-hidden="true"
-          data-scroll-affordance="start"
-          className="pointer-events-none absolute inset-y-0 left-0 w-4 bg-gradient-to-r from-foreground/10 to-transparent"
-        />
-      ) : null}
       {edges.end ? (
         <div
           aria-hidden="true"
           data-scroll-affordance="end"
-          className="pointer-events-none absolute inset-y-0 right-0 w-4 bg-gradient-to-l from-foreground/10 to-transparent"
+          className="pointer-events-none absolute inset-y-0 right-0 w-4 rounded-r-md bg-linear-to-l from-foreground/10 to-transparent md:hidden"
         />
       ) : null}
     </div>

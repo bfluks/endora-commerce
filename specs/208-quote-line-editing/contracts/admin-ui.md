@@ -74,9 +74,26 @@ export interface SettingsSettingInputZoneProps {
 - `QuoteLinesReadTable` and the *Modify* editor take `columnCount = base + attributeColumns.length` and
   pass it to every spanning row: group heading, separator, section totals and grand total. The read
   view's hard-coded `colSpan` values (RfqDetail L1134, L1197, L1220, L1228, L1238) go away.
-- The identity column is `sticky left-0 bg-background`, and the line total is `sticky right-0 bg-background`.
-- Each attribute column has `min-w-[8rem]`. The table sits in an `overflow-x-auto` container with a
-  visible scroll affordance (an edge shadow while more content is off-screen).
+- The identity column is sticky on the left at every width. The line total is sticky on the right from
+  `md` only: below `md` a sticky pair left a 390 px phone about 24 px for quantity and prices, so the
+  total scrolls with the figures and the identity cell narrows (`w-36`, 32 px thumbnail), leaving about
+  160 px. The classes live in `QR/src/admin/lines/sticky-columns.ts`, shared by the read view, *Modify*
+  and the create screen.
+- Sticky cells are opaque on the card's background token (`bg-card`), and on row hover take the opaque
+  mix of the row's hover colour over the card, so nothing scrolled beneath shows through.
+- Each attribute column has `min-w-[8rem]`. The table sits in an `overflow-x-auto` container
+  (`LineTableScroll`). The scroll affordance is an edge shadow at the **inner** edge of each sticky
+  column, where content slides under it, shown while content is off-screen on that side; below `md` the
+  right edge, which has no sticky column, shows its own shadow.
+- While the table overflows, the container is a focusable region (`tabIndex 0`, `role="region"`,
+  translated name `quoteLines.table.scrollRegion`, focus ring), so a keyboard can scroll it (WCAG 2.1.1).
+- Semantics: a visually hidden caption (`quoteLines.table.caption`); the product cell is the row header
+  (`<th scope="row">`); a group heading and a separator are heading cells with `scope="rowgroup"`; each
+  totals label is `<th scope="row">`.
+- Group headings, separators and section summaries keep their content in view while the table scrolls
+  sideways (an inner wrapper sticky on the left, at most the visible width). From `md`, each totals label
+  sticks just left of the sticky amount, so net, VAT and gross labels are never off-screen beside their
+  amounts, however many attribute columns there are.
 - Price columns are not merged in this spec.
 - There is no column cap (Q-16). The columns setting's description says the table scrolls horizontally
   beyond 4 columns.

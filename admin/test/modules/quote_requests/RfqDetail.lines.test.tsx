@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { QuoteLineCatalog } from '@endora-commerce/contracts';
 import { QUOTE_LINE_CATALOG_NEUTRAL_ENTRY } from '@endora-commerce/contracts';
 import { BUNDLE, RFQ_ID, renderRfqDetail, rfqPayloadWithLines } from './rfq-reference-fixtures';
@@ -164,7 +164,7 @@ function lineRow(name: string): HTMLTableRowElement {
 function rowSequence(): string[] {
   return [...linesTable().tBodies[0]!.rows].map((row) => {
     if (row.hasAttribute('data-separator')) return `s:${row.cells[0]!.firstElementChild!.firstElementChild!.textContent}`;
-    if (row.querySelector('th[scope="colgroup"]')) return `h:${row.textContent}`;
+    if (row.querySelector('th[scope="rowgroup"]')) return `h:${row.textContent}`;
     if (row.hasAttribute('data-section-summary')) return 'sum';
     return `l:${row.querySelector('strong')?.textContent}`;
   });
@@ -187,8 +187,8 @@ describe('208 — the quote read view with the line catalogue', () => {
     await waitFor(() => expect(linesTable().tHead!.rows[0]!.cells).toHaveLength(BASE_COLUMNS + n));
     const count = BASE_COLUMNS + n;
     const table = linesTable();
-    const headings = table.querySelectorAll<HTMLTableCellElement>('tbody th[scope="colgroup"]');
-    const separators = table.querySelectorAll<HTMLTableCellElement>('tbody tr[data-separator] > td');
+    const headings = table.querySelectorAll<HTMLTableCellElement>('tbody tr:not([data-separator]) > th[scope="rowgroup"]');
+    const separators = table.querySelectorAll<HTMLTableCellElement>('tbody tr[data-separator] > th[scope="rowgroup"]');
     const summaries = table.querySelectorAll<HTMLTableCellElement>('tbody tr[data-section-summary] > td');
     expect(headings).toHaveLength(3);
     expect(separators).toHaveLength(3);
@@ -205,28 +205,50 @@ describe('208 — the quote read view with the line catalogue', () => {
     );
   });
 
-  it('identity sticky left, line total sticky right, attribute columns with a minimum width, and a scroll affordance (Q-16, U1)', async () => {
+  it('identity sticky left, line total sticky right from md, attribute columns with a minimum width, and a scroll affordance (Q-16, U1)', async () => {
     install(quote(), () => Promise.resolve({ data: catalog(4) }));
     await shown();
     await waitFor(() => expect(linesTable().tHead!.rows[0]!.cells).toHaveLength(BASE_COLUMNS + 4));
     const head = [...linesTable().tHead!.rows[0]!.cells];
     const row = [...lineRow('Brass lamp').cells];
-    for (const cell of [head[0]!, row[0]!]) expect(cell.className).toMatch(/(^|\s)sticky(\s|$)(?=.*left-0)(?=.*bg-background)/);
-    for (const cell of [head.at(-1)!, row.at(-1)!]) expect(cell.className).toMatch(/(^|\s)sticky(\s|$)(?=.*right-0)(?=.*bg-background)/);
+    // The classes are the rule here: sticky on the card's background, the total only from md (a
+    // sticky pair leaves a phone no room for the figures).
+    for (const cell of [head[0]!, row[0]!]) expect(cell.className).toMatch(/^(?=.*(^|\s)sticky(\s|$))(?=.*(^|\s)left-0(\s|$))(?=.*(^|\s)bg-card(\s|$))/);
+    for (const cell of [head.at(-1)!, row.at(-1)!]) {
+      expect(cell.className).toMatch(/^(?=.*(^|\s)md:sticky(\s|$))(?=.*(^|\s)md:right-0(\s|$))(?=.*(^|\s)bg-card(\s|$))/);
+      expect(cell.className).not.toMatch(/(^|\s)sticky(\s|$)/);
+    }
     for (const cell of head.slice(1, 5)) expect(cell.className).toContain('min-w-[8rem]');
 
     const scroller = linesTable().parentElement!;
     expect(scroller.className).toContain('overflow-x-auto');
-    expect(scroller.parentElement!.querySelector('[data-scroll-affordance]')).toBeNull();
+    // Not overflowing: no shadow, and no tab stop for a region with nothing to scroll.
+    expect(scroller).not.toHaveAttribute('data-overflow-end');
+    expect(scroller).not.toHaveAttribute('tabindex');
+    expect(screen.queryByRole('region', { name: en('quoteLines.table.scrollRegion') })).toBeNull();
     Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 1600 });
     Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 600 });
     fireEvent.scroll(scroller);
-    expect(scroller.parentElement!.querySelector('[data-scroll-affordance="end"]')).not.toBeNull();
-    // Scrolled to the end: the edge shadow moves to the start.
+    expect(scroller).toHaveAttribute('data-overflow-end');
+    expect(scroller).not.toHaveAttribute('data-overflow-start');
+    // Overflowing: a keyboard can reach and scroll it (WCAG 2.1.1).
+    expect(screen.getByRole('region', { name: en('quoteLines.table.scrollRegion') })).toBe(scroller);
+    expect(scroller).toHaveAttribute('tabindex', '0');
+    // Scrolled to the end: the shadow moves to the start.
     Object.defineProperty(scroller, 'scrollLeft', { configurable: true, value: 1000 });
     fireEvent.scroll(scroller);
-    expect(scroller.parentElement!.querySelector('[data-scroll-affordance="end"]')).toBeNull();
-    expect(scroller.parentElement!.querySelector('[data-scroll-affordance="start"]')).not.toBeNull();
+    expect(scroller).not.toHaveAttribute('data-overflow-end');
+    expect(scroller).toHaveAttribute('data-overflow-start');
+  });
+
+  // Defect: a screen reader read each price with no product to say whose it was, the separators and
+  // group headings as plain cells, and the totals' labels as headers of nothing.
+  it('names the table, heads each line by its product and each totals row by its label', async () => {
+    install(quote(), () => Promise.resolve({ data: catalog(0) }));
+    await shown();
+    expect(screen.getByRole('table', { name: en('quoteLines.table.caption') })).toBe(linesTable());
+    expect(within(lineRow('Brass lamp')).getAllByRole('rowheader')).toEqual([lineRow('Brass lamp').cells[0]]);
+    for (const row of linesTable().tFoot!.rows) expect(row.cells[0]!).toHaveAttribute('scope', 'row');
   });
 
   it('lines show thumbnail or placeholder, code and attribute values; a deleted or hidden product shows only its stored name', async () => {
@@ -268,7 +290,9 @@ describe('208 — the quote read view with the line catalogue', () => {
     install(quote(), () => Promise.resolve({ data: catalog(0) }));
     await shown();
     const identity = lineRow('Brass lamp').cells[0]!;
-    const note = within(identity).getByText('Deliver in May');
+    // The customer's note is labelled as theirs, apart from the representative's description.
+    const note = identity.querySelector('[data-line-note]')!;
+    expect(note.textContent).toBe(`${en('quoteLines.description.customerNoteLabel')}: Deliver in May`);
     const description = identity.querySelector('[data-line-description]')!;
     expect(description.textContent).toBe(`${en('quoteLines.description.label')}: Brass finish, as sampled`);
     expect(note.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -338,11 +362,35 @@ describe('208 — the quote read view with the line catalogue', () => {
     let failing = true;
     install(quote(), () => (failing ? Promise.reject(new Error('ECONNRESET 10.0.0.1')) : Promise.resolve({ data: catalog(2) })));
     await shown();
-    const notice = await screen.findByText(en('quoteLines.catalog.unavailable'));
+    await screen.findByText(en('quoteLines.catalog.unavailable'));
     expect(screen.queryByText(/ECONNRESET/)).toBeNull();
     failing = false;
-    fireEvent.click(within(notice.closest('[data-line-catalog-status]') as HTMLElement).getByRole('button', { name: en('quoteLines.catalog.retry') }));
+    fireEvent.click(screen.getByRole('button', { name: en('quoteLines.catalog.retry') }));
     await waitFor(() => expect(within(lineRow('Brass lamp')).getByText('LMP-01-BLU')).toBeInTheDocument());
     expect(screen.queryByText(en('quoteLines.catalog.unavailable'))).toBeNull();
+  });
+
+  // Defect: Retry unmounted the moment the read started, so keyboard focus fell to the page body and
+  // the representative had to find the table again from the top.
+  it('Retry keeps focus while the read it started loads, and focus stays near when it answers', async () => {
+    let failing = true;
+    let release: (() => void) | null = null;
+    install(quote(), () =>
+      failing
+        ? Promise.reject(new Error('down'))
+        : new Promise((resolve) => {
+            release = () => resolve({ data: catalog(2) });
+          }),
+    );
+    await shown();
+    const retry = await screen.findByRole('button', { name: en('quoteLines.catalog.retry') });
+    failing = false;
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(release).not.toBeNull());
+    expect(document.activeElement).toBe(retry);
+    await act(async () => release!());
+    await waitFor(() => expect(within(lineRow('Brass lamp')).getByText('LMP-01-BLU')).toBeInTheDocument());
+    expect(document.activeElement).not.toBe(document.body);
   });
 });

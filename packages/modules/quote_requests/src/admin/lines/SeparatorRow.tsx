@@ -1,15 +1,17 @@
 import { useId, useState, type ReactNode } from 'react';
 import { EyeOff, Trash2 } from 'lucide-react';
 import { SEPARATOR_TITLE_MAX } from '@endora-commerce/contracts';
-import { Button, Input, TableCell, TableRow } from '@endora-commerce/admin-kit/ui';
+import { Button, Input, TableRow } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { separatorTitleError } from './separators.js';
+import { STICKY_SPAN_CONTENT } from './sticky-columns.js';
 
 /**
  * `specs/208-quote-line-editing/` (FR-020 – FR-023; U2, U4, U5) — a separator among quote lines: a
  * titled row with no product, quantity, price or value.
  *
- * - `mode: 'read'` — one row whose cell spans the table's rendered column count.
+ * - `mode: 'read'` — one row whose heading cell (`<th scope="rowgroup">`, it heads the lines after
+ *   it) spans the table's rendered column count; its title stays in view while the table scrolls.
  * - `mode: 'edit'` — the **content** of the spanning cell `LineGroupsEditor` renders for a line it
  *   is told is spanning (`isSpanning`): the editor's drag handle in a 44 px target, the title input
  *   (1–120 characters, checked on blur and when `showErrors` is set, e.g. after a save attempt), the
@@ -54,12 +56,16 @@ export function SeparatorRow(props: SeparatorRowProps): ReactNode {
   if (props.mode === 'read') {
     return (
       <TableRow data-separator="">
-        <TableCell colSpan={props.columnCount} className="bg-muted/50 font-semibold break-words">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <th
+          scope="rowgroup"
+          colSpan={props.columnCount}
+          className="bg-muted/50 p-2 text-left align-middle font-semibold break-words"
+        >
+          <div className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 ${STICKY_SPAN_CONTENT}`}>
             <span>{props.title}</span>
             {props.hiddenFromCustomer ? <HiddenCue /> : null}
           </div>
-        </TableCell>
+        </th>
       </TableRow>
     );
   }

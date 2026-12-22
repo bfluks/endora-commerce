@@ -491,6 +491,8 @@
   "quoteLines.catalog.loading": "Loading product details…",
   "quoteLines.catalog.unavailable": "Product details could not be loaded. Prices and totals are not affected.",
   "quoteLines.catalog.retry": "Retry",
+  "quoteLines.table.caption": "Quote lines",
+  "quoteLines.table.scrollRegion": "Quote lines, scrolls sideways",
   "quoteLines.kindSummary.title": "Summary by product kind",
   "quoteLines.kindSummary.unclassified": "Unclassified",
   "quoteLines.kindSummary.notClassifiedYet": "Not classified yet",

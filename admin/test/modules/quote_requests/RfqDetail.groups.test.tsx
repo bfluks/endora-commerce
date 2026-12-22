@@ -284,7 +284,8 @@ describe('RfqDetail — Overview with groups (FR-032)', () => {
     answer(groupedPayload('Approved'));
     renderRfqDetail(RfqDetail, 'en', BUNDLE_WITH_GROUPS);
     const table = await screen.findByRole('table');
-    const headers = within(table).getAllByRole('columnheader').map((cell) => cell.textContent);
+    // A group heading heads the rows of its group (spec 208: `scope="rowgroup"`), not a column.
+    const headers = within(table).getAllByRole('rowheader').map((cell) => cell.textContent);
     expect(headers).toContain('Hall');
     expect(headers).toContain('Ungrouped');
     expect(headers).not.toContain('Spare');
@@ -307,7 +308,8 @@ describe('RfqDetail — Overview with groups (FR-032)', () => {
     });
     renderRfqDetail(RfqDetail, 'en', BUNDLE_WITH_GROUPS);
     const table = await screen.findByRole('table');
-    const headers = within(table).getAllByRole('columnheader').map((cell) => cell.textContent);
+    // A group heading heads the rows of its group (spec 208: `scope="rowgroup"`), not a column.
+    const headers = within(table).getAllByRole('rowheader').map((cell) => cell.textContent);
     expect(headers).not.toContain('Ungrouped');
     expect(within(table).queryByText(/Net 40\.00/)).toBeNull();
   });

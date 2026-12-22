@@ -499,6 +499,8 @@
   "quoteLines.catalog.loading": "Wczytywanie danych produktów…",
   "quoteLines.catalog.unavailable": "Nie udało się wczytać danych produktów. Nie ma to wpływu na ceny i sumy.",
   "quoteLines.catalog.retry": "Ponów",
+  "quoteLines.table.caption": "Pozycje oferty",
+  "quoteLines.table.scrollRegion": "Pozycje oferty, przewijane w poziomie",
   "quoteLines.kindSummary.title": "Podsumowanie według rodzaju produktu",
   "quoteLines.kindSummary.unclassified": "Bez rodzaju",
   "quoteLines.kindSummary.notClassifiedYet": "Jeszcze niesklasyfikowane",
