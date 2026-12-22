@@ -591,8 +591,12 @@ inna edycja pozycji (`409 RFQ_NOT_QUOTED`). Nie dochodzi żadne nowe uprawnienie
 - **Kolejność grup** zmienia się przeciągnięciem, z klawiatury albo przyciskami przesuwania grupy w
   górę i w dół. Sekcja **Bez grupy** jest zawsze ostatnia i nie można jej przesunąć, zmienić jej
   nazwy ani jej usunąć.
-- Produkt dodany przyciskiem **Dodaj produkt** danej grupy trafia do tej grupy; każda inna dodana
-  pozycja trafia do sekcji *Bez grupy*.
+- Pozycja dodana własnymi przyciskami sekcji trafia do tej sekcji: na zakładce *Modyfikacja* —
+  przyciskiem **Dodaj produkt** grupy i przyciskiem **Dodaj produkty** każdej sekcji; na ekranie
+  *Utwórz zapytanie ofertowe* — przyciskiem **Dodaj produkty** każdej sekcji, który zastępuje tam
+  *Dodaj produkt* grupy. Pozycja dodana przyciskiem **Przeglądaj produkty** albo szybkim dodawaniem
+  nad tabelą ekranu tworzenia trafia do sekcji *Bez grupy*; akcesorium dodane z podpowiedzi trafia
+  za pozycję, która je podpowiedziała (zob. *Podpowiedzi akcesoriów*).
 - Grupa opróżniona z pozycji **pozostaje**, dopóki nie zostanie usunięta, i jest pokazywana jako
   puste pole upuszczania (*Przeciągnij tu pozycje lub użyj opcji Przenieś do grupy.*). Puste grupy
   nigdy nie są pokazywane klientowi, drukowane ani przenoszone do zamówienia.
@@ -664,8 +668,10 @@ nie ma ceny, ilości ani wartości, więc nie wchodzi do żadnej sumy, rabatu an
 udostępnianiu.
 
 **Gdzie się je edytuje.** Na zakładce **Modyfikacja** oferty i na ekranie **Utwórz zapytanie
-ofertowe** każda pozycja ma pole *Opis dla klienta*, oznaczone jako widoczne dla klienta; uwaga
-klienta jest pokazana obok i nie da się jej zmienić. Każda sekcja oferuje *Dodaj separator*:
+ofertowe** każda pozycja ma pole *Opis dla klienta*, oznaczone jako widoczne dla klienta. Na zakładce
+*Modyfikacja* jest ono pod produktem, a obok niego uwaga klienta, której nie da się zmienić; na
+ekranie tworzenia, gdzie pozycje nie mają uwagi klienta, ma ono własną kolumnę za produktem. Każda
+sekcja oferuje *Dodaj separator*:
 separator jest wierszem tabeli pozycji z polem tytułu i przesuwa się jak pozycja — przez
 przeciągnięcie uchwytu, z klawiatury albo przez *Przenieś do grupy* — a usuwa przyciskiem usuwania;
 nie oferuje *Podziel pozycję*. Pusty tytuł blokuje zapis i mówi o tym w swoim wierszu, a zapis, który
@@ -2157,10 +2163,26 @@ sposoby:
   Produkt zarchiwizowany pojawia się w wynikach jako nieaktywny, z powodem *zarchiwizowany*, tak
   jak na ekranie tworzenia zamówienia.
 
-Bez uprawnienia `catalog:read` obie te opcje są nieaktywne i każda pokazuje podpowiedź.
+Bez uprawnienia `catalog:read` obie te opcje są nieaktywne i każda pokazuje podpowiedź; tak samo
+przycisk **Dodaj produkty** każdej sekcji, opisany niżej.
 
-Każda pozycja pokazuje nazwę i SKU produktu, edytowalną ilość (liczbę całkowitą), edytowalną
-uzgodnioną cenę jednostkową i akcję usunięcia.
+Każda pozycja pokazuje produkt — miniaturę, nazwę, kod produktu i, z uprawnieniem `catalog:read`,
+odnośnik do jego strony w panelu (zob. *Katalog pozycji*) — potem *Opis dla klienta* we własnej
+kolumnie, skonfigurowane kolumny atrybutów, edytowalną ilość (liczbę całkowitą), edytowalną
+uzgodnioną cenę jednostkową oraz uchwyt przeciągania, *Przenieś do grupy* i akcję usunięcia.
+Pozycje grupuje się i rozdziela separatorami tak jak na zakładce *Modyfikacja* (zob. *Grupy pozycji*
+i *Opisy pozycji i separatory*). Każda sekcja kończy się przyciskiem **Dodaj produkty**, który
+otwiera tę samą przeglądarkę, z ilościami, i dodaje wybrane produkty do tej sekcji; zastępuje on
+*Dodaj produkt*, który grupa miała na tym ekranie. Za nim jest **Dodaj separator**; bez grup *Dodaj
+separator* jest pod listą. Po dodaniu produktów — z przeglądarki albo szybkim dodawaniem — pod ich
+sekcją pojawiają się podpowiadane do nich akcesoria (zob. *Podpowiedzi akcesoriów*), a podsumowanie
+według rodzaju produktu pod sumą podąża za wpisanymi ilościami i cenami.
+
+**Minimum nie jest tu sprawdzane.** Ilość poniżej minimalnej ilości zamówienia produktu nie jest na
+tym ekranie ani odrzucana, ani sygnalizowana ostrzeżeniem: pozycja powstaje tak, jak ją wpisano, a
+ostrzeżenie o minimum pokazuje już ekran utworzonego zapytania ofertowego (zob. *Minimalne ilości
+zamówienia i jednostki opakowania*). Ekran nie pyta też przed opuszczeniem: pozycje, które nie
+zostały jeszcze utworzone, przepadają bez pytania.
 
 **Uzgodniona cena jednostkowa jest wstępnie wypełniana bieżącą ceną klienta** przez
 `POST /api/v1/admin/price-books/resolve` dla wybranego klienta i ilości w pozycji, przy
@@ -2178,7 +2200,7 @@ klienta, więc taka cena może stać się pusta.
 i udostępnij** tworzy ją i udostępnia klientowi — zob. *Oferty nieudostępnione i udostępnianie*.
 
 **Niekompletna pozycja jest oznaczana, nigdy pomijana**; wysyłana jest każda pozycja widoczna na
-ekranie. Pozycja z ilością, która nie jest liczbą całkowitą równą 1 lub większą, albo z ceną, która
+ekranie, z opisem, i każdy separator. Pozycja z ilością, która nie jest liczbą całkowitą równą 1 lub większą, albo z ceną, która
 nie jest liczbą równą 0 lub większą, blokuje oba przyciski, dopóki nie zostanie poprawiona albo
 usunięta. Pozycję **jeszcze bez ceny** można zapisać: **Zapisz bez udostępniania** pozostaje dostępne, a
 tylko **Utwórz i udostępnij** czeka, aż każda pozycja będzie miała cenę. Suma bieżąca liczy
@@ -2200,7 +2222,7 @@ pozostają nieaktywne, dopóki organizacja nie zostanie przypisana do jednego z 
 Kanał jest wysyłany jako `salesChannelId`: zapytanie jest w nim zapisywane, nazwy pozycji są brane
 w domyślnym języku tego kanału, a dostępność produktów jest oceniana właśnie tam. W tym kanale
 podpowiadane są też uzgodnione ceny, a wybór innego kanału czyści każdą cenę, która nie została
-wpisana ręcznie, i wyznacza ją ponownie. Bez tego pola zapytanie
+wpisana ręcznie, i wyznacza ją ponownie, raz, dla tego samego klienta. Bez tego pola zapytanie
 powstaje w kanale, który rozpoznało samo żądanie panelu administracyjnego — w kanale domyślnym
 systemu, chyba że żądanie wskazuje inny nagłówkiem `X-Sales-Channel`. W obu przypadkach serwer
 sprawdza kanał: kanał, który nie należy do aktywnych kanałów sprzedaży organizacji — nieznany,

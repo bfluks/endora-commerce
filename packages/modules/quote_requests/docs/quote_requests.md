@@ -641,8 +641,12 @@ organisation in the representative's reach, as editing its lines does.
 - **Reorder groups** by dragging, from the keyboard, or with the *Move group
   up* / *Move group down* buttons. **Ungrouped** is always last and cannot be
   moved, renamed or deleted.
-- A product added with a group's own **Add product** joins that group; any
-  other added line joins *Ungrouped*.
+- A line added with a section's own buttons joins that section: on *Modify*, a
+  group's **Add product** and every section's **Add products**; on *Create quote
+  request*, every section's **Add products**, which there replaces the group's
+  *Add product*. A line added with the create screen's **Browse products** or
+  quick add above the table joins *Ungrouped*; an accessory added from the
+  suggestions goes after the line that suggested it (see *Accessory suggestions*).
 - A group emptied of its lines **stays** until it is deleted, shown as an empty
   drop area (*Drag lines here or use Move to group.*). Empty groups are never
   shown to the customer, printed or carried to an order.
@@ -718,8 +722,10 @@ a line themselves. A separator has no price, quantity or total, so no total, dis
 share check ever counts it.
 
 **Where they are edited.** On a quote's **Modify** tab and the **Create quote request** screen,
-each line carries a *Description for the customer* field, marked as visible to the customer; the
-customer's own note is shown beside it and cannot be edited. Each section offers *Add separator*:
+each line carries a *Description for the customer* field, marked as visible to the customer. On
+*Modify* it sits under the product, with the customer's own note beside it, which cannot be edited;
+on the create screen, whose lines have no customer's note, it has a column of its own after the
+product. Each section offers *Add separator*:
 the separator is a row of the line table, with a title field, and moves like a line — drag its
 handle, move it from the keyboard, or use *Move to group* — or is removed with its delete button;
 it offers no *Split line*. An empty title blocks the save and says so on its row, and a save the
@@ -2287,10 +2293,28 @@ products in two ways:
   rules. An archived product is listed in its results, disabled, with the
   reason *archived*, as on the order create screen.
 
-Both are disabled, each with a hint, for an operator without `catalog:read`.
+Both are disabled, each with a hint, for an operator without `catalog:read`,
+and so is each section's **Add products** below.
 
-Each line shows the product's name and SKU, an editable whole-number quantity,
-an editable agreed unit price and a remove action.
+Each line shows the product — thumbnail, name, product code and, with
+`catalog:read`, the link to its admin page (see *Line catalogue*) — then its
+*Description for the customer* in a column of its own, the configured attribute
+columns, an editable whole-number quantity, an editable agreed unit price, and
+its drag handle, *Move to group* and remove actions. Lines are grouped and
+separated as on *Modify* (see *Line groups* and *Line descriptions and
+separators*). Each section ends with **Add products**, which opens the same
+browser, with quantities, and adds its picks to that section; it replaces the
+*Add product* a group had on this screen. **Add separator** follows it; without
+a group, *Add separator* sits under the list. Once products are added — from a
+browser or the quick add — the accessories they suggest are listed under their
+section (see *Accessory suggestions*), and the summary by product kind under the
+total follows the quantities and prices as typed.
+
+**No minimum is checked here.** A quantity below a product's minimum order is
+neither refused nor warned about on this screen: the line is created as typed,
+and the quote request's own screen shows the minimum warning once it exists
+(see *Order minimums and packaging units*). Nor does the screen ask before it is
+left: lines not yet created are discarded without a question.
 
 **The agreed unit price is prefilled from the customer's current price**, through
 `POST /api/v1/admin/price-books/resolve` for the chosen customer and the
@@ -2310,7 +2334,8 @@ for the new customer, so such a price may become empty.
 **Create and share** creates it and shares it with the customer — see
 *Unshared quotes and sharing*.
 
-**An incomplete line is marked, never dropped**; every line on screen is sent.
+**An incomplete line is marked, never dropped**; every line on screen is sent,
+with its description, and every separator.
 A line with a quantity that is not a whole number of 1 or more, or a price that
 is not a number of 0 or more, keeps both buttons disabled until it is fixed or
 removed. A line with **no price yet** may be saved: **Save without sharing** stays
@@ -2336,7 +2361,8 @@ until the organization is assigned to one. The channel is sent as
 `salesChannelId`: the request is stored on it, its line names are taken in that
 channel's default language, and its availability is judged there. The agreed
 prices are prefilled on that channel too, and choosing another channel clears
-every price not typed by hand and resolves it again. Without the field the
+every price not typed by hand and resolves it again, once, for the same
+customer. Without the field the
 request is raised on the channel the admin request itself resolves to — the
 system default, unless the request names another with `X-Sales-Channel`. Either
 way the server checks the channel: one that is not one of the organization's

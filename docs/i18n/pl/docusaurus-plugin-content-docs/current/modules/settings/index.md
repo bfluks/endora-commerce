@@ -194,9 +194,10 @@ Czy klucz wskazuje istniejący rekord, rozstrzyga nie `settings`, lecz moduł
 właściciel, walidatorem zapisu (zob. niżej). Moduł źródłowy dostarcza edytor
 do strefy panelu `settings.setting.input`, dopasowanej po `referenceSource`;
 edytor zgłasza wartość, a ekran ustawień zapisuje ją jedynym przyciskiem
-*Zapisz* strony. Administrator, który nie może otworzyć rekordów źródła, widzi,
-ile kluczy jest zapisanych i dlaczego lista jest niedostępna — nigdy same
-klucze. Takie ustawienie edytuje się w widoku wszystkich kanałów; w widoku
+*Zapisz* strony. Gdy nikt nie dostarcza edytora — moduł źródłowy jest
+wyłączony albo administrator nie może otworzyć rekordów źródła — wiersz jest
+tylko do odczytu: pokazuje, ile kluczy jest zapisanych i dlaczego lista jest
+niedostępna — nigdy same klucze. Takie ustawienie edytuje się w widoku wszystkich kanałów; w widoku
 kanału sprzedaży jest tylko do odczytu.
 
 ### Kto może odczytać i zmienić ustawienie przez ogólne trasy

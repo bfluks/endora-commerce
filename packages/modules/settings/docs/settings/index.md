@@ -200,9 +200,10 @@ Whether a key names a record is not `settings`' question: the owning module
 answers it with a write validator (see below). The source module contributes
 the editor to the `settings.setting.input` admin zone, matched on
 `referenceSource`; the contributor reports the value and the Settings screen
-saves it with the page's one *Save*. An administrator who may not open the
-source's records sees how many keys are stored and why the list is
-unavailable, never the keys. A reference setting is edited in the
+saves it with the page's one *Save*. When nothing contributes the editor —
+the source module is off, or the administrator may not open the source's
+records — the row is read-only: it shows how many keys are stored and why the
+list is unavailable, never the keys. A reference setting is edited in the
 all-channels view; in a sales-channel view it is read-only.
 
 ### Who may read and change a setting through the generic routes
