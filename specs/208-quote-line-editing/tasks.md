@@ -985,7 +985,7 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
 
 ### Phase 27 — Pure helpers and components
 
-- [ ] T064 [P] [US5] [US6] Failing tests:
+- [x] T064 [P] [US5] [US6] Failing tests:
   - `AT/modules/quote_requests/lines-separators.test.ts` for `QR/src/admin/lines/separators.ts`:
     - editor list ↔ body mapping;
     - `lineIndex` counts product lines only;
@@ -999,7 +999,7 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
     - a line whose product is hidden from the admin (Q-13) arrives with `kindValue: null` and counts
       under *Unclassified*, with its quantity and (if priced) its value — a reading of Q-13, not a spec
       change.
-- [ ] T065 [US5] [US6] Implement `QR/src/admin/lines/{separators,kind-summary}.ts`.
+- [x] T065 [US5] [US6] Implement `QR/src/admin/lines/{separators,kind-summary}.ts`.
 - [ ] T066 [US1] [US2] [US5] [US6] Implement the components and hook in `QR/src/admin/lines/`
   (`contracts/admin-ui.md` §1), test-first in `AT/modules/quote_requests/lines-components.test.tsx`:
   - a placeholder when there is no image;
