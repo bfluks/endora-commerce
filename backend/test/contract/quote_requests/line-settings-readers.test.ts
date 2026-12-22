@@ -11,9 +11,8 @@ import {
  * routes for the two line settings read the **platform-wide** value: the manifest defaults before
  * any write, the all-channels value after one, and never a per-channel row, which the validator
  * refuses to write and a seeded one must not change. Reached through the module's own container
- * registration, which is what its plugin options call. Both settings ship `hidden` (tasks T036
- * note), so the generic settings routes answer 404 for them and the writes here go through the
- * settings admin service.
+ * registration, which is what its plugin options call. The writes here go through the settings
+ * admin service, the write path of the generic settings route.
  */
 interface LineSettingsReaders {
   lineAttributeColumns(): Promise<string[]>;

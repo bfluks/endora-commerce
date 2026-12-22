@@ -193,6 +193,8 @@ export function renderRfqDetail(
   detailScreen: () => ReactNode,
   language: 'en' | 'pl' = 'en',
   bundle: Bundle = BUNDLE,
+  /** The operator's permission codes; `rfqs:handle` only unless a case needs more (spec 208: `catalog:read`). */
+  permissions: readonly string[] = ['rfqs:handle'],
 ): ReturnType<typeof render> {
   const ui = (
     <StrictMode>
@@ -205,7 +207,7 @@ export function renderRfqDetail(
         {
           // FR-031: `rfqs:handle` only — the probe's `price_lists:read` is
           // advisory, and a refused probe is one of the cases below.
-          session: adminSession({ permissions: ['rfqs:handle'] }),
+          session: adminSession({ permissions }),
           presence: modulePresence({ present: ['quote_requests'] }),
           contributions: [],
         },

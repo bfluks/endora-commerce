@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  AlertTriangle,
   CalendarClock,
   CalendarX,
   Check,
@@ -19,7 +18,7 @@ import {
   Split,
   XCircle,
 } from 'lucide-react';
-import type { AdminPrepareCustomerBasketResponse, QuoteRequest } from '@endora-commerce/contracts';
+import type { AdminPrepareCustomerBasketResponse, QuoteRequest, QuoteRequestSeparator } from '@endora-commerce/contracts';
 import {
   apiClient,
   ApiError,
@@ -32,7 +31,7 @@ import {
   useDetailResource,
   useModulePresence,
 } from '@endora-commerce/admin-kit/lib';
-import { Alert, AlertDescription, Badge, Button, Card, CardContent, DetailSkeleton, EditorSection, Input, Label, PageHeader, RecordTabs, Section, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea, useInlineStatus } from '@endora-commerce/admin-kit/ui';
+import { Alert, AlertDescription, Badge, Button, Card, CardContent, DetailSkeleton, EditorSection, Input, Label, PageHeader, RecordTabs, Section, Textarea, useInlineStatus } from '@endora-commerce/admin-kit/ui';
 import {
   CustomFieldValuesPanel,
   DetailHeaderActions,
@@ -50,7 +49,6 @@ import {
   useUnsavedChangesGuard,
 } from '@endora-commerce/admin-kit/components';
 import {
-  arrangeLineGroups,
   LINE_QUANTITY_MAX,
   QUOTE_VALIDITY_DAYS_MAX,
   lineAmountHalfUp,
@@ -76,12 +74,9 @@ import {
 import { useRfqNumberFormat } from '../number-format.js';
 import type { ReferenceAmount } from '../reference-difference.js';
 import {
-  DifferenceCell,
-  ReferenceCell,
   ReferenceDifferenceCell,
   probeCustomerPrice,
   proposalOf,
-  referencePriceOf,
   referenceViewOf,
   useCurrentPrices,
   type CurrentPrices,
@@ -102,6 +97,8 @@ import { rfqStatusLabels } from '../lib/labels.js';
 import { activeRfqTab } from '../lib/rfq-detail-tabs.js';
 import { QuoteRequestPdfDialog, type QuoteRequestPdfMode } from '../components/QuoteRequestPdfDialog.js';
 import { shareConfirmMessage, shareCustomerName } from '../share-confirm.js';
+import { QuoteLinesReadTable } from '../lines/QuoteLinesReadTable.js';
+import { MinimumWarningBadge, referenceTotalOf, showsNoFixedPrice, type MinimumWarning } from '../lines/line-markers.js';
 
 /**
  * Admin Quote Request detail (feature 008 / T043). Restructured to mirror the
@@ -139,6 +136,8 @@ interface AdminRfqItem {
   desiredUnitPrice: number | null;
   agreedUnitPrice: number | null;
   lineNote: string | null;
+  /** `specs/208-quote-line-editing/` (FR-001) — the representative's description; absent on older replies. */
+  lineDescription?: string | null;
   lineCurrency: string;
   discountPercent: number | null;
   taxRate?: number;
@@ -175,11 +174,6 @@ function sendsLine(l: { productId: string; quantity: string }): boolean {
   return l.productId.trim().length > 0 && Number(l.quantity) > 0;
 }
 
-/** `specs/202-product-visibility-rules/` Q3 — a marked line with no agreed price above 0. */
-function showsNoFixedPrice(marked: boolean, agreed: number | null): boolean {
-  return marked && !(agreed !== null && agreed > 0);
-}
-
 /**
  * Q3 under Modify for a kept or split line. The field opens with the agreed price or, without one,
  * the customer's desired price (or their current price), and neither of the latter is agreed: the
@@ -193,12 +187,6 @@ function showsNoFixedPriceOnStoredLine(
   typedAgreed: number | null,
 ): boolean {
   return showsNoFixedPrice(marked, edited ? typedAgreed : storedAgreed);
-}
-
-interface MinimumWarning {
-  kind: 'pieces' | 'packaging_unit';
-  minimum: number;
-  packagingUnitName?: string;
 }
 
 interface AdminRfqEvent {
@@ -249,6 +237,8 @@ interface AdminRfqDetail {
   itemGroups?: LineGroup[];
   /** In display order. */
   items: AdminRfqItem[];
+  /** `specs/208-quote-line-editing/` (FR-020) — every separator, empty groups' included; absent on older replies. */
+  separators?: QuoteRequestSeparator[];
   events: AdminRfqEvent[];
   submittedAt: string | null;
   approvedAt: string | null;
@@ -304,7 +294,6 @@ export function RfqDetail(): ReactNode {
   const { language, tPlural } = useTranslationContext();
   const t = useTranslation('core');
   const { confirm, confirmDialog } = useConfirmDialog();
-  const format = useRfqNumberFormat();
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const returnTo = readReturnTo(searchParams);
@@ -389,8 +378,6 @@ export function RfqDetail(): ReactNode {
       </p>
     ),
   });
-  // Feature 159 — the Overview's section headings and summaries.
-  const summaryText = useSectionSummaryText();
   const { isPresent } = useModulePresence();
   const [pdfMode, setPdfMode] = useState<QuoteRequestPdfMode | null>(null);
   const [historyNonce, setHistoryNonce] = useState(0);
@@ -656,9 +643,6 @@ export function RfqDetail(): ReactNode {
   // Exact decimal arithmetic (issue #417): the VAT on the net total, half-up.
   const taxRate = rfq.taxRate ?? 0;
   const totals = quoteTotals(rfq.items, taxRate);
-  const total = totals?.net ?? null;
-  const taxTotal = totals?.tax ?? null;
-  const grossTotal = totals?.gross ?? null;
 
   // The operator's validity deadline, read once per render against the same
   // clock every branch below uses.
@@ -1121,136 +1105,13 @@ export function RfqDetail(): ReactNode {
                     <Badge variant="outline">{tPdf('parties.currencyValue', { currency })}</Badge>
                   }
                 >
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('rfq.detail.column.product')}</TableHead>
-                        <TableHead>{t('rfq.detail.column.qty')}</TableHead>
-                        <TableHead>{t('rfq.detail.reference.column.reference')}</TableHead>
-                        <TableHead>{t('rfq.detail.reference.column.proposed')}</TableHead>
-                        <TableHead>{t('rfq.detail.reference.column.difference')}</TableHead>
-                        <TableHead>{t('rfq.detail.column.agreed')}</TableHead>
-                        <TableHead className="text-right">{t('rfq.detail.column.lineTotal')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {overviewSections(rfq).flatMap((section) => [
-                        section.heading !== null ? (
-                          <TableRow key={`heading-${section.key}`}>
-                            <TableHead colSpan={7} scope="colgroup" className="font-semibold text-foreground">
-                              {section.heading === '' ? tPdf('lineGroups.ungrouped') : section.heading}
-                            </TableHead>
-                          </TableRow>
-                        ) : null,
-                        ...section.items.map((it) => {
-                        const lineTotal =
-                          it.agreedUnitPrice !== null
-                            ? Number(lineAmountHalfUp(it.agreedUnitPrice, it.quantity))
-                            : it.desiredUnitPrice !== null
-                              ? Number(lineAmountHalfUp(it.desiredUnitPrice, it.quantity))
-                              : null;
-                        const reference = referenceViewOf(it, currentPrices);
-                        const proposal = proposalOf(it);
-                        return (
-                          // Top-aligned: the minimum badge under the quantity must not lift it
-                          // above the other cells' first line (U4).
-                          <TableRow key={it.id} className="[&>td]:align-top">
-                            <TableCell>
-                              <strong>{it.productName}</strong>
-                              {it.variantLabel ? <small> ({it.variantLabel})</small> : null}
-                              {showsNoFixedPrice(it.noFixedPrice === true, it.agreedUnitPrice) ? (
-                                <div className="mt-1">
-                                  <NoFixedPriceMarker />
-                                </div>
-                              ) : null}
-                              {it.lineNote ? (
-                                <div className="text-xs text-muted-foreground">{it.lineNote}</div>
-                              ) : null}
-                            </TableCell>
-                            <TableCell>
-                              <div className="tabular-nums">{it.quantity}</div>
-                              <MinimumWarningBadge
-                                warning={it.minimumWarning}
-                                packagingUnitName={it.packagingUnitName}
-                              />
-                            </TableCell>
-                            <TableCell>
-                              <ReferenceCell view={reference} perBaseUnit={Boolean(it.packagingUnitName)} />
-                            </TableCell>
-                            <TableCell className="tabular-nums">
-                              {proposal !== null ? format.unitAmount(proposal) : '—'}
-                            </TableCell>
-                            <TableCell>
-                              <DifferenceCell
-                                price={proposal}
-                                currency={it.lineCurrency}
-                                reference={referencePriceOf(reference)}
-                              />
-                            </TableCell>
-                            <TableCell className="tabular-nums">
-                              {it.agreedUnitPrice !== null ? format.unitAmount(it.agreedUnitPrice) : '—'}
-                            </TableCell>
-                            <TableCell className="tabular-nums text-right">
-                              {lineTotal !== null
-                                ? format.money(lineTotal, it.lineCurrency)
-                                : '—'}
-                            </TableCell>
-                          </TableRow>
-                        );
-                        }),
-                        section.heading !== null ? (
-                          <TableRow key={`summary-${section.key}`}>
-                            <TableCell colSpan={7}>
-                              <SectionSummary
-                                text={summaryText(
-                                  sectionTotals(
-                                    section.items.map((it) => ({
-                                      net: it.agreedUnitPrice !== null ? Number(lineAmountHalfUp(it.agreedUnitPrice, it.quantity)) : null,
-                                      reference: referenceTotalOf(referenceViewOf(it, currentPrices), it.quantity),
-                                    })),
-                                    taxRate,
-                                  ),
-                                  currency,
-                                )}
-                              />
-                            </TableCell>
-                          </TableRow>
-                        ) : null,
-                      ])}
-                    </TableBody>
-                    {total !== null ? (
-                      <tfoot className="border-t [&_td]:p-2 [&_th]:p-2">
-                        {taxRate > 0 ? (
-                          <>
-                            <tr>
-                              <th colSpan={6} className="text-right">
-                                {t('rfq.detail.netLabel')}
-                              </th>
-                              <td className="tabular-nums text-right">
-                                {format.money(total, currency)}
-                              </td>
-                            </tr>
-                            <tr>
-                              <th colSpan={6} className="text-right">
-                                {t('rfq.detail.taxLabel', { rate: (taxRate * 100).toFixed(0) })}
-                              </th>
-                              <td className="tabular-nums text-right">
-                                {format.money(taxTotal ?? 0, currency)}
-                              </td>
-                            </tr>
-                          </>
-                        ) : null}
-                        <tr>
-                          <th colSpan={6} className="text-right font-semibold">
-                            {taxRate > 0 ? t('rfq.detail.grossLabel') : t('rfq.detail.totalLabel')}
-                          </th>
-                          <td className="tabular-nums text-right font-semibold">
-                            {format.money(grossTotal ?? total, currency)}
-                          </td>
-                        </tr>
-                      </tfoot>
-                    ) : null}
-                  </Table>
+                  <QuoteLinesReadTable
+                    rfq={rfq}
+                    currentPrices={currentPrices}
+                    currency={currency}
+                    taxRate={taxRate}
+                    totals={totals}
+                  />
                 </Section>
                 {/* Feature 055 — operator-defined custom fields for this quote request. */}
                 {!isTerminal ? (
@@ -1447,63 +1308,6 @@ function CancelDialog(props: {
       </div>
     </ModalDialog>
   );
-}
-
-/**
- * Feature 155 (FR-030, US4 #15) — "Below minimum (10 pcs)" / "(2 × Pallet)" on a
- * line the admin read flags. Text plus icon, never colour alone (WCAG 1.4.1);
- * amber `warning`, not `destructive`, because it informs and blocks nothing —
- * a sales representative may set a line below the minimum on purpose (FR-012).
- * It is the server's verdict on the saved revision (product totals across the
- * request's lines), so the Modify tab shows it on a kept line only and does not
- * recompute it while the operator types.
- */
-function MinimumWarningBadge(props: {
-  warning: MinimumWarning | null | undefined;
-  packagingUnitName?: string | null | undefined;
-  id?: string;
-}): ReactNode {
-  const t = useTranslation('core');
-  const { warning } = props;
-  if (!warning) return null;
-  const unitName = warning.packagingUnitName ?? props.packagingUnitName ?? null;
-  const label =
-    warning.kind === 'pieces'
-      ? t('rfq.detail.minimum.pieces', { minimum: warning.minimum })
-      : unitName
-        ? t('rfq.detail.minimum.packagingUnit', { minimum: warning.minimum, packagingUnitName: unitName })
-        : t('rfq.detail.minimum.packagingUnitUnnamed', { minimum: warning.minimum });
-  return (
-    <Badge id={props.id} variant="warning" className="mt-1 gap-1">
-      <AlertTriangle className="size-3" aria-hidden="true" />
-      <span>{label}</span>
-    </Badge>
-  );
-}
-
-/**
- * Feature 159 — the Overview's sections: with no non-empty group, one section
- * with no heading (the table as it was, FR-033); otherwise each non-empty group
- * by name, then the ungrouped lines under the empty-string heading the caller
- * names. Empty groups are not shown read-only (D2).
- */
-function overviewSections(rfq: AdminRfqDetail): Array<{ key: string; heading: string | null; items: AdminRfqItem[] }> {
-  const sections = arrangeLineGroups(rfq.itemGroups ?? [], rfq.items);
-  if (!sections.some((section) => section.kind === 'group')) {
-    return [{ key: 'all', heading: null, items: rfq.items }];
-  }
-  return sections.map((section) => ({
-    key: section.group?.id ?? 'ungrouped',
-    heading: section.group?.name ?? '',
-    items: [...section.lines],
-  }));
-}
-
-/** A line's reference total, or `null` when the screen shows no reference for it. */
-function referenceTotalOf(view: ReferenceView, quantity: number): number | null {
-  const price = referencePriceOf(view);
-  // The line value, rounded once (§10.18).
-  return price !== null ? Number(lineAmountHalfUp(price.amount, quantity)) : null;
 }
 
 interface ModifyLineDraft {

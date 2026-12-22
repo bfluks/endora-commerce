@@ -45,10 +45,10 @@ describe('quote_requests — the line settings', () => {
     });
   });
 
-  // Hidden until the quote line table that reads them ships (tasks T036 note): the H1/D2 PR that
-  // adds their consumer un-hides them and turns this back into a visibility assertion.
-  it.each([COLUMNS, KIND])('%s ships hidden, with no permission of its own', (code) => {
-    expect(declared(code)?.hidden).toBe(true);
+  // Shown on the Settings screen since the quote read view reads them (spec 208 H1, T068).
+  it.each([COLUMNS, KIND])('%s is not hidden, and has no permission of its own', (code) => {
+    expect(declared(code)).toBeDefined();
+    expect(declared(code)?.hidden).toBeUndefined();
     expect(declared(code)?.readPermission).toBeUndefined();
     expect(declared(code)?.writePermission).toBeUndefined();
   });

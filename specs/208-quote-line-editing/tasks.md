@@ -1035,7 +1035,7 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
 
 ### Phase 28 — Read view (US1, US2, US5, US6)
 
-- [ ] T067 [US1] [US2] [US5] [US6] Failing tests `AT/modules/quote_requests/RfqDetail.lines.test.tsx`:
+- [x] T067 [US1] [US2] [US5] [US6] Failing tests `AT/modules/quote_requests/RfqDetail.lines.test.tsx`:
   - columns as configured;
   - thumbnail or placeholder; product code; link with and without `catalog:read`; a deleted product;
   - the description labelled beside the unchanged note;

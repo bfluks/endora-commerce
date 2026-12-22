@@ -15,10 +15,10 @@ import { withModuleOff } from '../../helpers/off-state.js';
  * introduces must name a catalogue attribute (the kind: a single-select one), a stored key that has
  * become unavailable is accepted on re-save, and a channel-targeted write is refused.
  *
- * Both settings ship `hidden` until the quote line table that reads them lands (tasks T036 note):
- * the generic settings routes answer 404 for them, so the rule is driven through the settings
- * admin service — the write path that runs the registered validators — and the stored row is read
- * back directly.
+ * The rule is driven through the settings admin service — the write path the generic route calls,
+ * which runs the registered validators — and the stored row is read back directly. Since the quote
+ * read view reads both settings (spec 208 H1, T068) they are shown on the Settings screen, so the last
+ * case writes and reads them through the generic route itself.
  */
 const COLUMNS = 'quote_requests.line_attribute_columns';
 const KIND = 'quote_requests.kind_attribute';
@@ -173,24 +173,37 @@ describe('quote_requests line settings — write validation (T037)', () => {
     expect(await stored(COLUMNS)).toEqual({ global: null, rows: 0 });
   });
 
-  it.each([COLUMNS, KIND])(
-    '%s is hidden: absent from the settings list, 404 on the generic GET, PUT and DELETE',
-    async (code) => {
+  it.each([
+    [COLUMNS, [`${PREFIX}finish`, `${PREFIX}material`], [`${PREFIX}material`, `${PREFIX}missing`]],
+    [KIND, `${PREFIX}kind_select`, `${PREFIX}features`],
+  ] as const)(
+    '%s is listed, and written and read through the generic settings route; a refused write there stores nothing',
+    async (code, value, refused) => {
       const list = await h.app.inject({ method: 'GET', url: '/api/v1/admin/settings', cookies: admin });
       expect(list.statusCode, list.body).toBe(200);
       const groups = (list.json() as { groups: { settings: { code: string }[] }[] }).groups;
-      expect(groups.flatMap((group) => group.settings.map((setting) => setting.code))).not.toContain(code);
+      expect(groups.flatMap((group) => group.settings.map((setting) => setting.code))).toContain(code);
 
-      for (const request of [
-        { method: 'GET' as const, url: `/api/v1/admin/settings/${code}` },
-        { method: 'PUT' as const, url: `/api/v1/admin/settings/${code}/value`, payload: { scope: 'all', value: '' } },
-        { method: 'DELETE' as const, url: `/api/v1/admin/settings/${code}/values` },
-      ]) {
-        const res = await h.app.inject({ ...request, cookies: admin });
-        expect(res.statusCode, `${request.method} ${res.body}`).toBe(404);
-        expect((res.json() as { error: { code: string } }).error.code).toBe(ERROR_CODES.SETTING_NOT_REGISTERED);
-      }
-      expect(await stored(code)).toEqual({ global: null, rows: 0 });
+      const write = await h.app.inject({
+        method: 'PUT',
+        url: `/api/v1/admin/settings/${code}/value`,
+        cookies: admin,
+        payload: { scope: 'all', value },
+      });
+      expect(write.statusCode, write.body).toBe(200);
+      const read = await h.app.inject({ method: 'GET', url: `/api/v1/admin/settings/${code}`, cookies: admin });
+      expect(read.statusCode, read.body).toBe(200);
+      expect(read.json()).toMatchObject({ code, globalValue: value, referenceSource: 'catalog.attribute' });
+
+      const refusal = await h.app.inject({
+        method: 'PUT',
+        url: `/api/v1/admin/settings/${code}/value`,
+        cookies: admin,
+        payload: { scope: 'all', value: refused },
+      });
+      expect(refusal.statusCode, refusal.body).toBe(400);
+      expect((refusal.json() as { error: { code: string } }).error.code).toBe(ERROR_CODES.VALIDATION_FAILED);
+      expect(await stored(code)).toEqual({ global: value, rows: 0 });
     },
   );
 });

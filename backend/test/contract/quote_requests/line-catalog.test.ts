@@ -34,9 +34,9 @@ import { ADMIN, roleWith, scopePort, type TestRole } from '../../integration/pro
  * neutral entry an unknown id answers, exactly the lines the write side refuses with `422
  * PRODUCT_NOT_IN_VISIBILITY_CATEGORY`. The catalogue is `visibility-lines-fixture.ts`'s.
  *
- * The two line settings are `hidden`, so the generic settings routes answer 404 for them: they are
- * set through the settings admin service (which runs the write validator and invalidates the
- * cached reader the routes read through), after their attributes exist, and reset the same way.
+ * The two line settings are set through the settings admin service (the write path of the generic
+ * route, which runs the write validator and invalidates the cached reader the routes read through),
+ * after their attributes exist, and reset the same way.
  */
 const QR = '/api/v1/admin/quote-requests';
 const COLUMNS = 'quote_requests.line_attribute_columns';
