@@ -680,7 +680,8 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
 
     const header = document.querySelector('thead tr')!;
     const columns = header.querySelectorAll('th').length;
-    expect(columns).toBe(5);
+    // Product, description, Colour, quantity, price, actions.
+    expect(columns).toBe(6);
     const spans = Array.from(document.querySelectorAll('tbody [colspan]')).map((cell) => Number(cell.getAttribute('colspan')));
     expect(spans.length).toBeGreaterThan(3);
     expect(new Set(spans)).toEqual(new Set([columns]));

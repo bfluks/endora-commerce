@@ -249,8 +249,12 @@ const RFQ_PRODUCT_RULES: ProductBrowserRules = {
   blockArchived: true,
 };
 
-/** The create table's own columns: product, quantity, agreed price, actions. */
-const BASE_COLUMN_COUNT = 4;
+/**
+ * The create table's own columns: product, description, quantity, agreed price, actions. The
+ * description has a column of its own: in the product cell, which is narrow and sticky below `md`,
+ * a 390 px phone left it about 90 px.
+ */
+const BASE_COLUMN_COUNT = 5;
 
 /** An agreed unit price of 0 or more, or `null` when the field holds none. */
 function parsePrice(input: string): number | null {
@@ -1325,6 +1329,10 @@ export function RfqCreatePage(): ReactNode {
                   <TableHead scope="col" className={STICKY_START_CELL}>
                     {t('rfqCreate.field.product')}
                   </TableHead>
+                  <TableHead scope="col" className="min-w-[16rem]">
+                    {/* The field carries the visible label; the header names the column. */}
+                    <span className="sr-only">{tGroups('quoteLines.description.label')}</span>
+                  </TableHead>
                   <LineAttributeHeads columns={catalog.columns} />
                   <TableHead id={`${itemsId}-qty`} scope="col" className="w-28 min-w-24">
                     {t('rfqCreate.field.quantity')}
@@ -1455,16 +1463,16 @@ export function RfqCreatePage(): ReactNode {
                             <span>{tGroups('visibility.line.outside')}</span>
                           </p>
                         ) : null}
-                        <div className="pt-1">
-                          <LineDescriptionField
-                            id={`${rowId}-description`}
-                            value={row.lineDescription}
-                            onChange={(next): void => setDescription(row.key, next)}
-                            error={descriptionErrors.get(row.key) ?? null}
-                            disabled={busy !== null}
-                          />
-                        </div>
                       </LineIdentityCell>
+                      <TableCell className="min-w-[16rem] align-top">
+                        <LineDescriptionField
+                          id={`${rowId}-description`}
+                          value={row.lineDescription}
+                          onChange={(next): void => setDescription(row.key, next)}
+                          error={descriptionErrors.get(row.key) ?? null}
+                          disabled={busy !== null}
+                        />
+                      </TableCell>
                       <LineAttributeCells columns={catalog.columns} entry={entry} />
                       <TableCell className="align-top">
                         <Input
