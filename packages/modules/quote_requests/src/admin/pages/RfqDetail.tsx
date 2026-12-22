@@ -2361,7 +2361,6 @@ function ModifyCard({
             );
           }}
         />
-        <KindSummary kind={catalog.kind} lines={kindLines} currency={currency} />
         <ProductBrowserDialog
           open={browserFor !== null}
           title={tGroups('quoteLines.picker.addProducts')}
@@ -2397,6 +2396,7 @@ function ModifyCard({
         ) : null}
         {/* The ungrouped section's adds, and its accessories (a grouped section has them in its footer). */}
         {sectionAdds(null)}
+        <KindSummary kind={catalog.kind} lines={kindLines} currency={currency} />
       </EditorSection>
       {/* Issue #1449 (DS-19) — the one Save stays in view over a long list of lines. */}
       <StickyFormActions
