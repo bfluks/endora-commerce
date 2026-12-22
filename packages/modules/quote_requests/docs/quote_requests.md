@@ -715,8 +715,16 @@ A representative can give a quote line a **description** — the line's specific
 customer, separate from the customer's own line note — and place **separators** among the
 lines: titled bands such as *Ground floor* or *Option B* that split a long quote without being
 a line themselves. A separator has no price, quantity or total, so no total, discount or
-share check ever counts it. Until the admin editing screens ship, both are set through the
-admin API — create on behalf (`POST /api/v1/admin/quote-requests`) or modify
+share check ever counts it.
+
+**Where they are edited.** On a quote's **Modify** tab and the **Create quote request** screen,
+each line carries a *Description for the customer* field, marked as visible to the customer; the
+customer's own note is shown beside it and cannot be edited. Each section offers *Add separator*:
+the separator is a row of the line table, with a title field, and moves like a line — drag its
+handle, move it from the keyboard, or use *Move to group* — or is removed with its delete button;
+it offers no *Split line*. An empty title blocks the save and says so on its row, and a save the
+server refuses for a description or a separator is marked on that line or separator. The admin
+API writes both too — create on behalf (`POST /api/v1/admin/quote-requests`) or modify
 (`PATCH /api/v1/admin/quote-requests/:id`), see *API* below. The quote's *Overview* tab shows
 them: each description under its line, after the customer's note, labelled *Description for
 the customer*, and each separator as a band at its place. A separator in a group that holds no
@@ -764,8 +772,9 @@ the product's), a **thumbnail** (the product's primary image: the gallery's thum
 base image, else its first image), the **attribute cells** chosen in
 `quote_requests.line_attribute_columns` and the line's **kind** (its option of the
 `quote_requests.kind_attribute` attribute) — is read live from the catalogue, never stored on
-the quote. Two admin routes answer it; the quote's *Overview* tab reads the first (see *On the
-quote's Overview* below).
+the quote. Two admin routes answer it: the quote's *Overview* and *Modify* tabs read the first,
+and *Modify* and the *Create quote request* screen read the second for lines not saved yet, in
+the quote's sales channel (see *On the quote screens* below).
 
 - `GET /api/v1/admin/quote-requests/:id/line-catalog` (`rfqs:handle`) — the saved quote's lines.
   The quote is loaded with the same reach rule as its detail, so a quote outside the
@@ -800,7 +809,7 @@ cannot be read, both routes answer `5xx` rather than an unfiltered reply.
 holds — at most 200 through any write route — and reads the catalogue once per request whatever
 the number of lines.
 
-**On the quote's Overview.** Each line shows a 40 px thumbnail (a placeholder when the product
+**On the quote screens.** On *Overview*, *Modify* and the *Create quote request* screen each line shows a 40 px thumbnail (a placeholder when the product
 has no image), its name and variant, its product code, and — for an administrator with
 `catalog:read` — a link that opens the product's admin page in a new tab. The configured
 attribute columns follow the product column, in the chosen order, with an empty cell where a
@@ -826,12 +835,45 @@ product data has not loaded yet (or cannot be read without `catalog:read`) is co
 *Not classified yet* row, never under *Unclassified*. The summary
 is admin-only: neither the storefront nor the PDF shows it.
 
+## Adding products on Modify {#adding-products-on-modify}
+
+Each section of a quote's **Modify** tab — every group, and the ungrouped lines below the
+table — offers three adds: *Add line* (*Add product* in a group: a blank line whose product is chosen
+on it), **Add products** and *Add separator*. *Add products* opens the admin's product browser for that
+section: a whole-number quantity on each picked product (1 by default), a filter on the values
+of the attributes marked *Filterable*, a view of everything picked so far, and the *no fixed
+price* marker. A product already on the quote is marked and can still be picked, for a further
+line. Confirming adds one line per picked product, with its quantity, in the order picked, at the
+end of that section; nothing is added before. As with *Add line*, a quantity below the product's
+minimum order is not refused — the saved revision shows the minimum warning on the line — and a
+product outside the administrator's visibility category is refused at the save, marked on its
+line.
+
+The line table on *Modify* is the one *Overview* shows: product, configured attribute columns,
+then the figures, with the product column fixed on the left and the line total on the right on
+wider screens; the description, the customer's note and the line's actions sit under the
+product. The summary by product kind under it follows the quantities and prices as typed,
+before the save.
+
 ## Accessory suggestions {#accessory-suggestions}
 
 A product's **accessories** are curated in the catalogue (the *Accessories* list on the product
 editor's links tab; the Catalog module's *Product links* page). They are admin data: customers
-never see them. For the products a representative puts on a quote, the admin API answers their
-accessories through one route; **no admin screen uses it yet**.
+never see them. For the products a representative puts on a quote, one admin route answers their
+accessories, and the quote's **Modify** tab and the **Create quote request** screen offer them.
+
+**On the screens.** Once products are added — confirmed in the product picker, or, on *Modify*,
+chosen on a line added with *Add line* — a panel under their section lists the accessories, each
+once, with the products that suggest it and a note when it is already on the quote (it can still
+be added again). *Add* puts it, with the quantity set beside it (1 by default), right after the
+line of the first product that suggests it, in that line's group, even if the line was moved
+since; if that line was removed, at the end of the section. An accessory added from the panel is
+not asked for accessories of its own. *Dismiss suggestions* closes the panel: nothing is ever added without
+*Add*. A suggestion may be a product the quote's organisation cannot buy; only the
+administrator's own product visibility narrows the list (below). Without `catalog:read` no panel
+is shown.
+
+**The route.**
 
 - `POST /api/v1/admin/quote-requests/accessory-suggestions` (`rfqs:handle` **and** `catalog:read`)
   with `{ productIds }`, 1 to 200 product ids; an unknown key answers `400`. The permissions are
@@ -2232,9 +2274,11 @@ products in two ways:
 
 - **Browse products** opens the admin's shared product browser on the
   **Active** tab: the catalogue in pages, with status tabs and their counts, a
-  type filter and a search by SKU, slug or name. The selection survives page,
-  page-size and filter changes, and **Add N** adds every ticked product as a
-  line of quantity 1 — at most 200 in one step. Inactive products may be
+  type filter, a filter on the values of the attributes marked *Filterable* and
+  a search by SKU, slug or name. Each ticked product carries a whole-number
+  quantity (1 by default), the selection — reviewable on one view — survives
+  page, page-size and filter changes, and the confirm adds every ticked product
+  as a line with its quantity, in the order picked — at most 200 in one step. Inactive products may be
   added. Archived products are not offered: the browser has no Archived tab
   and its **All** tab leaves them out. Grouped and bundle parents are listed
   with their reason and cannot be ticked. A product already on the request can be added again, as a

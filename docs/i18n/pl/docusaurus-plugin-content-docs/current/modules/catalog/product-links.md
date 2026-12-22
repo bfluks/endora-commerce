@@ -5,15 +5,16 @@ title: Powiązania produktów
 # Powiązania produktów
 
 Jednokierunkowe powiązania między produktami, które pozwalają proponować inne produkty na stronie
-produktu i w koszyku, oraz lista akcesoriów dostępna tylko w panelu. Cztery rodzaje:
+produktu i w koszyku, oraz lista akcesoriów dostępna tylko w panelu, proponowanych opiekunowi w
+ofertach w panelu. Cztery rodzaje:
 
 - **Related** — sekcja „Powiązane produkty” na stronie produktu
 - **Up-sell** — sekcja „Może Ci się spodobać” na stronie produktu
 - **Cross-sell** — sekcja „Może Ci być potrzebne” na stronie koszyka
-- **Akcesorium** (`accessory`) — tylko w panelu: przechowywane na potrzeby panelu
-  administracyjnego i nigdy niepokazywane klientom. Żaden ekran panelu nie podpowiada jeszcze
-  akcesoriów; podpowiedzi do oferty są dostępne przez API panelu (*Podpowiedzi akcesoriów* w
-  module Zapytania ofertowe).
+- **Akcesorium** (`accessory`) — tylko w panelu, nigdy niepokazywane klientom. Gdy produkt
+  zostanie dodany do oferty na zakładce *Modyfikacja* albo na ekranie *Utwórz zapytanie
+  ofertowe*, opiekun dostaje propozycję jego akcesoriów do dodania jednym działaniem
+  (*Podpowiedzi akcesoriów* w module Zapytania ofertowe).
 
 W panelu karta powiązań w edytorze produktu pokazuje każdy rodzaj w osobnej tabeli, akcesoria na
 końcu, a powiązanie dowolnego rodzaju dodaje się tym samym formularzem. Ten sam produkt docelowy

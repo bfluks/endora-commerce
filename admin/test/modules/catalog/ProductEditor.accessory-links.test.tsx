@@ -6,8 +6,9 @@ import { PRODUCT_ID, api, en, renderEditor, setUpEditorApi } from './product-edi
  * `specs/208-quote-line-editing/` T074 (FR-033; R-5; U5) — the product editor's links tab carries an
  * *Accessories* sub-table beside Related, Up-sell and Cross-sell: the same sub-table, the same add and
  * remove, an *Accessory* choice in the kind select, independence from a cross-sell to the same product,
- * and an empty-state line saying accessories are kept for the admin panel and never shown to customers. No
- * screen suggests them yet, so the line promises no quote suggestions (review fix round 2).
+ * and an empty-state line saying accessories are suggested to the representative on admin quotes and never
+ * shown to customers. The *Modify* tab and the create screen suggest them (T069/T072), so the line says
+ * where they are used; before those screens it promised nothing (review fix round 2).
  */
 
 vi.mock('@endora-commerce/admin-kit/lib', async () => {
@@ -95,7 +96,9 @@ describe('product editor — accessory links (spec 208 T074)', () => {
     expect(screen.getByRole('heading', { name: `${en['productEditor.links.kind.accessory']} (0)` })).toBeInTheDocument();
     expect(within(accessories).getByText(en['productEditor.links.emptyAccessory']!)).toBeInTheDocument();
     expect(en['productEditor.links.emptyAccessory']).toMatch(/admin panel/i);
-    expect(en['productEditor.links.emptyAccessory']).not.toMatch(/quote|suggest/i);
+    // The quote screens suggest accessories now: the line says what they are for.
+    expect(en['productEditor.links.emptyAccessory']).toMatch(/suggested to the representative/i);
+    expect(en['productEditor.links.emptyAccessory']).toMatch(/quote/i);
     expect(en['productEditor.links.emptyAccessory']).toMatch(/never shown to customers/i);
     const headings = screen
       .getAllByRole('heading', { level: 3 })

@@ -397,8 +397,10 @@ i `resolveProductIdsRequestSchema` w `@endora-commerce/contracts`.
 
 ### Według wartości atrybutu {#by-attribute-value}
 
-Lista filtruje też według wartości atrybutów, na potrzeby integracji przez API panelu; żaden
-ekran panelu nie oferuje jeszcze tego filtra. W `GET /api/v1/admin/catalog/products` powtórz
+Lista filtruje też według wartości atrybutów. Ten filtr, na atrybutach oznaczonych jako
+*Filtrowalny*, oferuje selektor produktów ofert — *Dodaj produkty* na zakładce *Modyfikacja*
+oferty i ekran *Utwórz zapytanie ofertowe* — a integracje używają go przez API panelu. W
+`GET /api/v1/admin/catalog/products` powtórz
 `filter[attr.<key>]=<value>`, a do `resolve-ids` wyślij `attributeFilters: [{ key, values }]`,
 aby zaznaczyć to samo.
 

@@ -389,8 +389,10 @@ ignoring the filter. The shapes are `adminProductListFiltersSchema` and
 
 ### By attribute value {#by-attribute-value}
 
-The list also filters by attribute values, for integrations through the admin API; no admin
-screen offers this filter yet. Repeat `filter[attr.<key>]=<value>` on
+The list also filters by attribute values. The quote product picker offers this filter — *Add
+products* on a quote's *Modify* tab and the *Create quote request* screen — on the attributes
+marked *Filterable*, and integrations use it through the admin API. Repeat
+`filter[attr.<key>]=<value>` on
 `GET /api/v1/admin/catalog/products`, and send `attributeFilters: [{ key, values }]` to
 `resolve-ids` for the same selection.
 

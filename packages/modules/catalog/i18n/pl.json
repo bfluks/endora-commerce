@@ -494,7 +494,7 @@
   "productEditor.attachments.field.descriptionPlaceholder": "(opcjonalnie)",
   "productEditor.links.title": "Powiązania produktów",
   "productEditor.links.empty": "Brak powiązań.",
-  "productEditor.links.emptyAccessory": "Brak akcesoriów. Akcesoria są przechowywane na potrzeby panelu administracyjnego i nigdy nie są pokazywane klientom.",
+  "productEditor.links.emptyAccessory": "Brak akcesoriów. Akcesoria są proponowane opiekunowi, gdy ten produkt zostanie dodany do oferty w panelu administracyjnym, i nigdy nie są pokazywane klientom.",
   "productEditor.links.error.load": "Wczytywanie nie powiodło się.",
   "productEditor.links.error.add": "Dodanie nie powiodło się.",
   "productEditor.links.error.delete": "Usuwanie nie powiodło się.",

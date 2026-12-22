@@ -661,10 +661,18 @@ Handlowiec może dodać do pozycji oferty **opis** — specyfikację pozycji dla
 uwagi, którą do pozycji wpisał klient — oraz wstawić między pozycje **separatory**: belki z
 tytułem, np. *Parter* albo *Wariant B*, które dzielą długą ofertę, nie będąc pozycją. Separator
 nie ma ceny, ilości ani wartości, więc nie wchodzi do żadnej sumy, rabatu ani sprawdzenia przy
-udostępnianiu. Dopóki nie powstaną ekrany edycji w panelu administracyjnym, oba ustawia się przez API
-administracyjne — tworzenie w imieniu klienta (`POST /api/v1/admin/quote-requests`) albo modyfikację
-(`PATCH /api/v1/admin/quote-requests/:id`), zob. *API* poniżej. Zakładka *Przegląd* oferty je
-pokazuje: każdy opis pod jego pozycją, po uwadze klienta, z etykietą *Opis dla klienta*, a każdy
+udostępnianiu.
+
+**Gdzie się je edytuje.** Na zakładce **Modyfikacja** oferty i na ekranie **Utwórz zapytanie
+ofertowe** każda pozycja ma pole *Opis dla klienta*, oznaczone jako widoczne dla klienta; uwaga
+klienta jest pokazana obok i nie da się jej zmienić. Każda sekcja oferuje *Dodaj separator*:
+separator jest wierszem tabeli pozycji z polem tytułu i przesuwa się jak pozycja — przez
+przeciągnięcie uchwytu, z klawiatury albo przez *Przenieś do grupy* — a usuwa przyciskiem usuwania;
+nie oferuje *Podziel pozycję*. Pusty tytuł blokuje zapis i mówi o tym w swoim wierszu, a zapis, który
+serwer odrzuca z powodu opisu albo separatora, jest oznaczony przy tej pozycji lub tym
+separatorze. Oba zapisuje też API administracyjne — tworzenie w imieniu klienta
+(`POST /api/v1/admin/quote-requests`) albo modyfikacja (`PATCH /api/v1/admin/quote-requests/:id`),
+zob. *API* poniżej. Zakładka *Przegląd* oferty je pokazuje: każdy opis pod jego pozycją, po uwadze klienta, z etykietą *Opis dla klienta*, a każdy
 separator jako belkę w jego miejscu. Separator w grupie bez pozycji też jest tam widoczny, ze
 wskazówką *Ukryty przed klientem: pusta grupa*.
 
@@ -709,8 +717,10 @@ go brak — produktu), **miniatura** (główny obraz produktu: miniatura z galer
 bazowy, w jego braku pierwszy obraz), **komórki atrybutów** wybranych w
 `quote_requests.line_attribute_columns` oraz **rodzaj** pozycji (jej opcja atrybutu
 `quote_requests.kind_attribute`) — jest odczytywane na bieżąco z katalogu i nigdy nie jest
-zapisywane w ofercie. Odpowiadają na to dwie ścieżki administracyjne; zakładka *Przegląd* oferty
-korzysta z pierwszej (zob. *Na zakładce Przegląd* poniżej).
+zapisywane w ofercie. Odpowiadają na to dwie ścieżki administracyjne: zakładki *Przegląd* i
+*Modyfikacja* oferty korzystają z pierwszej, a *Modyfikacja* i ekran *Utwórz zapytanie ofertowe* z
+drugiej dla pozycji jeszcze niezapisanych, w kanale sprzedaży oferty (zob. *Na ekranach oferty*
+poniżej).
 
 - `GET /api/v1/admin/quote-requests/:id/line-catalog` (`rfqs:handle`) — pozycje zapisanej oferty.
   Oferta jest wczytywana według tej samej reguły zasięgu co jej szczegóły, więc oferta spoza
@@ -747,7 +757,8 @@ bez filtra.
 oferty — przez żadną ścieżkę zapisu nie może ich być więcej niż 200 — i czyta katalog raz na
 żądanie, niezależnie od liczby pozycji.
 
-**Na zakładce Przegląd.** Każda pozycja pokazuje miniaturę 40 px (zastępczą, gdy produkt nie ma
+**Na ekranach oferty.** Na zakładkach *Przegląd* i *Modyfikacja* oraz na ekranie *Utwórz
+zapytanie ofertowe* każda pozycja pokazuje miniaturę 40 px (zastępczą, gdy produkt nie ma
 obrazu), nazwę i wariant, kod produktu oraz — administratorowi z `catalog:read` — odnośnik, który
 otwiera stronę produktu w panelu w nowej karcie. Skonfigurowane kolumny atrybutów następują po
 kolumnie produktu, w wybranej kolejności, z pustą komórką tam, gdzie pozycja nie ma wartości. Przy
@@ -773,12 +784,44 @@ ekranie tworzenia pozycja, której dane produktu jeszcze się nie wczytały (alb
 odczytać bez `catalog:read`), liczy się w osobnym wierszu *Jeszcze niesklasyfikowane*, nigdy w *Bez
 rodzaju*. Podsumowanie jest tylko w panelu: nie pokazuje go ani sklep, ani PDF.
 
+## Dodawanie produktów na zakładce Modyfikacja {#adding-products-on-modify}
+
+Każda sekcja zakładki **Modyfikacja** oferty — każda grupa oraz pozycje bez grupy pod tabelą —
+oferuje trzy przyciski: *Dodaj pozycję* (w grupie *Dodaj produkt*: pusta pozycja, w której
+wybiera się produkt), **Dodaj produkty** i *Dodaj separator*. *Dodaj produkty* otwiera przeglądarkę produktów panelu dla tej
+sekcji: całkowita ilość przy każdym wybranym produkcie (domyślnie 1), filtr wartości atrybutów
+oznaczonych jako *Filtrowalny*, widok wszystkiego, co już wybrano, i oznaczenie *brak ustalonej
+ceny*. Produkt, który już jest w ofercie, jest oznaczony i nadal można go wybrać jako kolejną
+pozycję. Zatwierdzenie dodaje po jednej pozycji na wybrany produkt, z jego ilością, w kolejności
+wyboru, na końcu tej sekcji; wcześniej nic nie jest dodawane. Jak przy *Dodaj pozycję*, ilość
+poniżej minimum zamówienia produktu nie jest odrzucana — zapisana rewizja pokazuje przy pozycji
+ostrzeżenie o minimum — a produkt spoza kategorii widoczności administratora jest odrzucany przy
+zapisie i oznaczony przy swojej pozycji.
+
+Tabela pozycji na *Modyfikacji* jest tą samą, którą pokazuje *Przegląd*: produkt, skonfigurowane
+kolumny atrybutów, potem liczby, z kolumną produktu przypiętą z lewej, a na szerszych ekranach
+wartością pozycji z prawej; opis, uwaga klienta i działania pozycji są pod produktem. Podsumowanie
+według rodzaju produktu pod tabelą śledzi ilości i ceny tak, jak je wpisano, jeszcze przed
+zapisem.
+
 ## Podpowiedzi akcesoriów {#accessory-suggestions}
 
 **Akcesoria** produktu są ustalane w katalogu (lista *Akcesoria* na karcie powiązań w edytorze
 produktu; strona *Powiązania produktów* modułu Katalog). To dane administracyjne: klienci nigdy
-ich nie widzą. Dla produktów, które opiekun dodaje do oferty, API panelu zwraca ich akcesoria przez
-jedną ścieżkę; **żaden ekran panelu jeszcze z niej nie korzysta**.
+ich nie widzą. Dla produktów, które opiekun dodaje do oferty, jedna ścieżka API panelu zwraca ich
+akcesoria, a zakładka **Modyfikacja** oferty i ekran **Utwórz zapytanie ofertowe** je proponują.
+
+**Na ekranach.** Gdy produkty zostaną dodane — zatwierdzone w selektorze produktów albo, na
+*Modyfikacji*, wybrane w pozycji dodanej przez *Dodaj pozycję* — panel pod ich sekcją wymienia
+akcesoria, każde raz, z produktami, które je proponują, i z informacją, gdy już jest w ofercie
+(nadal można je dodać ponownie). *Dodaj* wstawia je, z ilością ustawioną obok (domyślnie 1), tuż za
+pozycją pierwszego proponującego produktu, w grupie tej pozycji, także gdy pozycję w międzyczasie
+przeniesiono; jeśli pozycję usunięto — na końcu sekcji. Dla akcesorium dodanego z panelu nie są
+proponowane jego własne akcesoria. *Odrzuć sugestie* zamyka panel: nic nie zostaje dodane bez *Dodaj*.
+Propozycją może być produkt, którego organizacja oferty nie może kupić; listę zawęża tylko
+widoczność produktów samego administratora (poniżej). Bez `catalog:read` panel się nie pokazuje.
+
+**Ścieżka.**
 
 - `POST /api/v1/admin/quote-requests/accessory-suggestions` (`rfqs:handle` **oraz**
   `catalog:read`) z `{ productIds }`, od 1 do 200 identyfikatorów produktów; nieznany klucz daje
@@ -2102,9 +2145,11 @@ sposoby:
 
 - **Przeglądaj produkty** otwiera wspólną przeglądarkę produktów panelu administracyjnego na
   zakładce **Aktywne**: katalog podzielony na strony, z zakładkami statusów i ich licznikami,
-  filtrem typu i wyszukiwaniem po SKU, slugu lub nazwie. Zaznaczenie przetrwa zmianę strony,
-  rozmiaru strony i filtrów, a **Dodaj N** dodaje każdy zaznaczony produkt jako pozycję o ilości 1
-  — najwyżej 200 naraz. Produkty nieaktywne można dodać. Produkty zarchiwizowane nie są oferowane:
+  filtrem typu, filtrem wartości atrybutów oznaczonych jako *Filtrowalny* i wyszukiwaniem po
+  SKU, slugu lub nazwie. Każdy zaznaczony produkt ma całkowitą ilość (domyślnie 1), zaznaczenie —
+  do przejrzenia w jednym widoku — przetrwa zmianę strony, rozmiaru strony i filtrów, a
+  zatwierdzenie dodaje każdy zaznaczony produkt jako pozycję z jego ilością, w kolejności wyboru —
+  najwyżej 200 naraz. Produkty nieaktywne można dodać. Produkty zarchiwizowane nie są oferowane:
   przeglądarka nie ma zakładki Zarchiwizowane, a zakładka **Wszystkie** je pomija. Produkty
   nadrzędne typu grouped i bundle są widoczne z powodem i nie da się ich zaznaczyć. Produkt, który już jest w zapytaniu,
   można dodać ponownie jako osobną pozycję — na przykład, by umieścić go w drugiej grupie.
