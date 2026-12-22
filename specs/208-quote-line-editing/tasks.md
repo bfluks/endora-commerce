@@ -1204,7 +1204,7 @@ Delivery is several build blocks in two remaining upstream PRs (plan § *Deliver
 carries the T076 docs and the T077 changesets for what it ships, and runs T078 on its own package
 filters. Each upstream PR then runs T078 once more on its integration branch.
 
-- [ ] T076 [X] Docs:
+- [x] T076 [X] Docs:
   - `QR/docs/quote_requests.md`: the description, separators, line columns, picker (including variant
     filters and the one-variant rule), accessory suggestions, the kind summary (priced lines), and the
     two settings rows (attribute picker, unavailable entries);
@@ -1222,7 +1222,7 @@ filters. Each upstream PR then runs T078 once more on its integration branch.
   - the Polish materialisations of all four, per `docs/docs/contributing/documentation-i18n.md`
     (`docs/i18n/pl/docusaurus-plugin-content-docs/current/modules/{quote_requests.md,catalog.md,document-templates.md,settings/index.md}`);
   - run `composer:generate` for the module-reference pages.
-- [ ] T077 [X] Changesets, one file per meaning (`specs/conventions/release-intent.md`):
+- [x] T077 [X] Changesets, one file per meaning (`specs/conventions/release-intent.md`):
   - `.changeset/208-contracts-quote-lines.md` (minor: new keys, schemas, history kinds);
   - `.changeset/208-contracts-catalog-accessory.md` (minor: `adminProductLinkKindSchema`,
     `CatalogAccessoryLinkRow`, `listAccessoryLinksBySourceIds`, the list filter). It carries the
@@ -1264,6 +1264,17 @@ filters. Each upstream PR then runs T078 once more on its integration branch.
   The Modify tab, the create screen and the suggestions panel are documented by H2/H3, so both boxes stay
   unticked.
 
+  *Status (I):* done. Every T076 bullet checked against the pages: `catalog.md` (and `catalog/product-links.md`),
+  `document-templates.md` and `settings/index.md` already held theirs, English and Polish; `settings` gained the
+  read-only row when nothing contributes the editor, the source module off included. `quote_requests.md` now
+  describes the create screen as built — the description's own column, each section's *Add products* replacing a
+  group's *Add product*, separators, suggestions, the kind summary, no minimum-order warning, no question before
+  leaving, every line sent, one price re-resolve on a channel change — and both changed Polish pages are re-pinned
+  (`check:docs-translations` findings=0); `composer:generate` changed no tracked file. T077: the changesets released
+  before #2665 (quote-line contracts, document dividers, settings reference in contracts, platform and
+  `mod-settings`) are not written again; `.changeset/208-quote-requests-create-lines.md` is added, and
+  `208-quote-requests-modify-lines.md` and `208-admin-kit-product-browser.md` agree with it.
+
 ### Phase 33 — Static checks and final targeted runs
 
 - [ ] T078 [X] Run and report:
@@ -1288,6 +1299,15 @@ filters. Each upstream PR then runs T078 once more on its integration branch.
   Do not re-record a read size the band accepts (AGENTS.md traps).
 
 **Verification**: every command above exits 0; list each one in the PR.
+
+  *Status (I, on `feat/208-h-quote-screens`):* open. `build:packages`, `typecheck` and `lint` on the listed filters,
+  `check:naming && check:language`, `i18n:hardcoded` and `check:text-budget` exit 0; the four backend unit files
+  pass (459 tests) under `--config vitest.unit.config.ts` — the default config's global setup needs PostgreSQL;
+  `admin/test/modules/quote_requests` passes (68 files, 790 tests). `check:release-intent -- --since 72281c1508`
+  measured `changed=97 violations=0` and flagged nothing under settings, but **refused a verdict** (exit 2): the
+  clone reaches no `v*` tag, and with the fork's `v0.106.0` the base `hookable-action` population is empty. It needs
+  a run against a current release tag. No platform migration or `package.json` moved, so the conditional commands
+  do not apply.
 
 ---
 

@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/208-quote-line-editing`
 **Created**: 2026-12-10
-**Status**: In delivery. Merged: blocks A, B, E, F, R and D1 (#2477); C1, C2, D2 and G (#2665: accessory links, admin attribute filter, line catalogue, suggestions, picker kit). In progress: H1 (the shared quote line pieces and the quote's read view). To do: H2, H3 and I
+**Status**: In review. Merged: blocks A, B, E, F, R and D1 (#2477); C1, C2, D2 and G (#2665: accessory links, admin attribute filter, line catalogue, suggestions, picker kit). Built, in review: H1 (the shared quote line pieces and the quote's read view), H2 (*Modify*), H3 (the create screen) and I (docs, changesets, checks; the release-intent verdict is still to be measured against a current release tag)
 **Input**: A B2B sales representative builds an offer (a quote request) for a customer in the Admin
 UI. The offer already exists as an unshared draft with product search and bulk add
 (`specs/192-quote-request-draft-share/`). The representative needs each offer line to carry more
