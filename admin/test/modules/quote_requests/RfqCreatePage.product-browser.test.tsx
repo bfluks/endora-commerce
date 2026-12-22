@@ -298,6 +298,16 @@ async function openPicker(user: User): Promise<HTMLElement> {
   return dialog;
 }
 
+/**
+ * The browser's confirm: a quote's browser carries quantities (`specs/208-quote-line-editing/`
+ * FR-012), so it counts products ("Add 2 products").
+ */
+const confirmName = (count: number): string =>
+  tr(count === 1 ? 'productBrowser.action.confirmProducts.one' : 'productBrowser.action.confirmProducts.other').replace(
+    '{count}',
+    String(count),
+  );
+
 function rowCheckbox(dialog: HTMLElement, name: string): HTMLInputElement {
   return within(dialog).getByRole('checkbox', { name: `Select ${name}` }) as HTMLInputElement;
 }
@@ -306,7 +316,7 @@ function rowCheckbox(dialog: HTMLElement, name: string): HTMLInputElement {
 async function addThroughPicker(user: User, names: string[]): Promise<void> {
   const dialog = await openPicker(user);
   for (const name of names) await user.click(rowCheckbox(dialog, name));
-  await user.click(within(dialog).getByRole('button', { name: `Add ${names.length}` }));
+  await user.click(within(dialog).getByRole('button', { name: confirmName(names.length) }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 }
 
@@ -373,7 +383,7 @@ describe('RfqCreatePage — Browse products and the quick search (US3)', () => {
 
     await user.click(rowCheckbox(dialog, 'Paused widget'));
     await user.click(rowCheckbox(dialog, 'Old widget'));
-    await user.click(within(dialog).getByRole('button', { name: 'Add 2' }));
+    await user.click(within(dialog).getByRole('button', { name: confirmName(2) }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(lineNames()).toEqual(['Paused widget', 'Old widget']);
   });
@@ -473,7 +483,7 @@ describe('RfqCreatePage — Browse products and the quick search (US3)', () => {
     const dialog = await openPicker(user);
     await user.click(rowCheckbox(dialog, 'Widget 01'));
     await user.click(rowCheckbox(dialog, 'Widget 02'));
-    const add = within(dialog).getByRole('button', { name: 'Add 2' });
+    const add = within(dialog).getByRole('button', { name: confirmName(2) });
     // Both clicks reach the same, not yet re-rendered handlers.
     act(() => {
       add.click();
@@ -585,7 +595,7 @@ describe('RfqCreatePage — Browse products and the quick search (US3)', () => {
     const box = rowCheckbox(dialog, 'Widget 01');
     expect(box.disabled).toBe(false);
     await user.click(box);
-    await user.click(within(dialog).getByRole('button', { name: 'Add 1' }));
+    await user.click(within(dialog).getByRole('button', { name: confirmName(1) }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(lineNames()).toEqual(['Widget 01', 'Widget 01']);
   });
