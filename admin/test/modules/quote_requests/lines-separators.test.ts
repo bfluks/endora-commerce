@@ -113,6 +113,24 @@ describe('208 — draftToBody (editor list → body)', () => {
     expect(body.separators).toEqual([{ title: 'T', groupKey: null, lineIndex: 1 }]);
     expect(body.lines.map((line) => line.groupKey)).toEqual([null, null]);
   });
+
+  // Defect: the screens drop blank lines (no product picked) after building the body, so a separator
+  // after a blank line kept a lineIndex counting it and the server refused it as past the section's end,
+  // or placed it one line too late.
+  it('lineIndex counts only the lines the caller sends', () => {
+    type Draft = Line & { productId: string };
+    const rows: Array<Draft | SeparatorDraft> = [
+      { key: 'a1', groupKey: G1, productId: 'p1' },
+      { key: 'blank', groupKey: G1, productId: '' },
+      { kind: 'separator', key: 'n1', groupKey: G1, title: 'Mid' },
+      { key: 'a2', groupKey: G1, productId: 'p2' },
+      { key: 'blank2', groupKey: G1, productId: '' },
+      { kind: 'separator', key: 'n2', groupKey: G1, title: 'End' },
+    ];
+    const body = draftToBody(rows, { sends: (line) => line.productId !== '' });
+    expect(body.lines.map((line) => line.key)).toEqual(['a1', 'a2']);
+    expect(body.separators.map((separator) => separator.lineIndex)).toEqual([1, 2]);
+  });
 });
 
 describe('208 — separator draft operations', () => {

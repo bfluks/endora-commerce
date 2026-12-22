@@ -92,7 +92,7 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, taxRate, tot
       rfq.items.map((it) => ({
         quantity: it.quantity,
         unitPrice: it.agreedUnitPrice,
-        kindValue: catalog.entryOf(it.productId, it.variantId)?.kindValue ?? null,
+        kindValue: catalog.entryOf(it.productId, it.variantId)?.kindValue,
       })),
     [rfq.items, catalog],
   );

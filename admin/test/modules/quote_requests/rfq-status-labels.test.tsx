@@ -23,7 +23,12 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
   return {
     ...actual,
     apiClient: { get: (...a: unknown[]) => getSpy(...a), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
-    useAuth: () => ({ me: { role: { code: 'platform_admin' } } }),
+    // The real session's value — `hasPermission`, `hasAnyPermission` and the rest, over the codes
+    // `adminSession` grants — with only the role code a platform admin's, which the list reads.
+    useAuth: () => {
+      const auth = actual.useAuth();
+      return { ...auth, me: auth.me ? { ...auth.me, role: { ...auth.me.role, code: 'platform_admin' } } : null };
+    },
     usePageSizePreference: () => ({ pageSize: 20 as const, setPageSize: vi.fn() }),
   };
 });

@@ -18,6 +18,10 @@ import { apiClient, useAuth } from '@endora-commerce/admin-kit/lib';
  * - Lines not saved yet (an addition on *Modify*, the create screen) are read with
  *   `POST line-catalog`, only for product keys not answered yet, in batches of at most 200. That
  *   route needs `catalog:read`; without it the hook does not ask, and those lines read as unanswered.
+ *   The answers hold for one `salesChannelId`: on a change of channel the unsaved lines' entries are
+ *   dropped and asked again, and an answer still in flight for the old channel is ignored.
+ * - `status` is `error` while the GET failed or a POST failed for a line that is still unsaved; a
+ *   failed line removed since leaves nothing to retry, so the error goes with it.
  *
  * The data only decorates the lines. While it loads, or when it fails, `entryOf` answers `null` and
  * the caller still renders every line, price and total. A line the admin may not see arrives as the
@@ -71,27 +75,31 @@ function refsOf(keys: string): LineCatalogLineRef[] {
 }
 
 export function useLineCatalog(options: UseLineCatalogOptions): LineCatalogState {
-  const { quoteRequestId, salesChannelId } = options;
+  const { quoteRequestId } = options;
+  const salesChannelId = options.salesChannelId ?? null;
   const canReadCatalog = useAuth().hasPermission('catalog:read');
   const savedKeys = keySet(options.savedLines);
   const unsavedKeys = keySet(options.unsavedLines);
 
   const [shape, setShape] = useState<Pick<QuoteLineCatalog, 'columns' | 'kind'> | null>(null);
-  const [entries, setEntries] = useState<ReadonlyMap<string, QuoteLineCatalogEntry>>(new Map());
+  /** The GET's entries: the stored lines, in the quote's own channel. */
+  const [savedEntries, setSavedEntries] = useState<ReadonlyMap<string, QuoteLineCatalogEntry>>(new Map());
+  /** The POST's entries, all of one channel: `channel`. */
+  const [unsaved, setUnsaved] = useState<{
+    readonly channel: string | null;
+    readonly entries: ReadonlyMap<string, QuoteLineCatalogEntry>;
+    /** Keys whose last POST failed; an `error` only while one of them is still a line. */
+    readonly failed: ReadonlySet<string>;
+    readonly pending: number;
+  }>(() => ({ channel: salesChannelId, entries: new Map(), failed: new Set(), pending: 0 }));
   const [getState, setGetState] = useState<LineCatalogStatus>(quoteRequestId ? 'loading' : 'ready');
-  const [postState, setPostState] = useState<LineCatalogStatus>('ready');
   const [nonce, setNonce] = useState(0);
-  /** Keys a POST answered or is asking, so a key is asked once. */
+  /** Keys a POST answered or is asking for `askedChannel`, so a key is asked once per channel. */
   const asked = useRef(new Set<string>());
-  const inFlight = useRef(0);
+  const askedChannel = useRef<string | null>(salesChannelId);
 
-  const merge = useCallback((catalog: QuoteLineCatalog, fromQuote: boolean): void => {
+  const mergeShape = useCallback((catalog: QuoteLineCatalog, fromQuote: boolean): void => {
     setShape((current) => (fromQuote || current === null ? { columns: catalog.columns, kind: catalog.kind } : current));
-    setEntries((current) => {
-      const next = new Map(current);
-      for (const [key, entry] of Object.entries(catalog.entries)) next.set(key.toLowerCase(), entry);
-      return next;
-    });
   }, []);
 
   useEffect(() => {
@@ -109,7 +117,8 @@ export function useLineCatalog(options: UseLineCatalogOptions): LineCatalogState
           setGetState('error');
           return;
         }
-        merge(parsed.data, true);
+        mergeShape(parsed.data, true);
+        setSavedEntries((current) => withEntries(current, parsed.data));
         setGetState('ready');
       } catch {
         if (!cancelled) setGetState('error');
@@ -119,55 +128,93 @@ export function useLineCatalog(options: UseLineCatalogOptions): LineCatalogState
       cancelled = true;
     };
     // `savedKeys` re-asks when the stored products change; `nonce` is *Retry*.
-  }, [quoteRequestId, savedKeys, nonce, merge]);
+  }, [quoteRequestId, savedKeys, nonce, mergeShape]);
 
   useEffect(() => {
+    // Another channel: what was answered for the old one (thumbnails, visibility) no longer holds,
+    // and an answer still in flight for it is dropped when it lands.
+    if (askedChannel.current !== salesChannelId) {
+      askedChannel.current = salesChannelId;
+      asked.current = new Set();
+      setUnsaved({ channel: salesChannelId, entries: new Map(), failed: new Set(), pending: 0 });
+    }
     if (!canReadCatalog) return;
     const missing = refsOf(unsavedKeys).filter((ref) => !asked.current.has(keyOf(ref)));
     if (missing.length === 0) return;
-    for (const ref of missing) asked.current.add(keyOf(ref));
-    // Not cancelled on cleanup: an answer only fills the cache, which stays valid whatever renders next.
-    inFlight.current += 1;
-    setPostState('loading');
+    const channel = salesChannelId;
+    const keys = missing.map(keyOf);
+    for (const key of keys) asked.current.add(key);
+    // Not cancelled on cleanup: an answer only fills the cache of its channel, which stays valid.
+    const current = (state: typeof unsaved): boolean => state.channel === channel;
+    setUnsaved((state) =>
+      current(state) ? { ...state, failed: without(state.failed, keys), pending: state.pending + 1 } : state,
+    );
     void (async (): Promise<void> => {
       let failed = false;
       try {
         for (let start = 0; start < missing.length; start += QUOTE_LINE_CATALOG_LINES_MAX) {
           const batch = missing.slice(start, start + QUOTE_LINE_CATALOG_LINES_MAX);
           const res = await apiClient.post<{ data: unknown }>('/api/v1/admin/quote-requests/line-catalog', {
-            ...(salesChannelId ? { salesChannelId } : {}),
+            ...(channel ? { salesChannelId: channel } : {}),
             lines: batch.map((ref) => ({ productId: ref.productId, variantId: ref.variantId ?? null })),
           });
           const parsed = quoteLineCatalogSchema.safeParse(res?.data);
           if (!parsed.success) throw new Error('line catalogue reply');
-          merge(parsed.data, false);
+          if (askedChannel.current !== channel) return;
+          mergeShape(parsed.data, false);
+          setUnsaved((state) => (current(state) ? { ...state, entries: withEntries(state.entries, parsed.data) } : state));
         }
       } catch {
         failed = true;
         // Asked again on *Retry* or when the lines change.
-        for (const ref of missing) asked.current.delete(keyOf(ref));
+        if (askedChannel.current === channel) for (const key of keys) asked.current.delete(key);
       } finally {
-        inFlight.current -= 1;
-        if (failed) setPostState('error');
-        else if (inFlight.current === 0) setPostState((current) => (current === 'error' ? current : 'ready'));
+        setUnsaved((state) =>
+          current(state)
+            ? { ...state, pending: state.pending - 1, failed: failed ? new Set([...state.failed, ...keys]) : state.failed }
+            : state,
+        );
       }
     })();
-  }, [canReadCatalog, unsavedKeys, salesChannelId, nonce, merge]);
+  }, [canReadCatalog, unsavedKeys, salesChannelId, nonce, mergeShape]);
 
   const retry = useCallback((): void => {
-    setPostState((current) => (current === 'error' ? 'ready' : current));
+    setUnsaved((state) => (state.failed.size > 0 ? { ...state, failed: new Set() } : state));
     setNonce((n) => n + 1);
   }, []);
 
   return useMemo<LineCatalogState>(() => {
+    const lines = new Set(unsavedKeys === '' ? [] : unsavedKeys.split(','));
+    // A failure of a line since removed leaves nothing to retry.
+    const postFailed = [...unsaved.failed].some((key) => lines.has(key));
+    const postLoading = unsaved.pending > 0;
     const status: LineCatalogStatus =
-      getState === 'error' || postState === 'error' ? 'error' : getState === 'loading' || postState === 'loading' ? 'loading' : 'ready';
+      getState === 'error' || postFailed ? 'error' : getState === 'loading' || postLoading ? 'loading' : 'ready';
     return {
       status,
       columns: shape?.columns ?? [],
       kind: shape?.kind ?? null,
-      entryOf: (productId, variantId) => entries.get(keyOf({ productId, variantId })) ?? null,
+      entryOf: (productId, variantId) => {
+        const key = keyOf({ productId, variantId });
+        return savedEntries.get(key) ?? unsaved.entries.get(key) ?? null;
+      },
       retry,
     };
-  }, [getState, postState, shape, entries, retry]);
+  }, [getState, unsaved, unsavedKeys, shape, savedEntries, retry]);
+}
+
+function withEntries(
+  current: ReadonlyMap<string, QuoteLineCatalogEntry>,
+  catalog: QuoteLineCatalog,
+): ReadonlyMap<string, QuoteLineCatalogEntry> {
+  const next = new Map(current);
+  for (const [key, entry] of Object.entries(catalog.entries)) next.set(key.toLowerCase(), entry);
+  return next;
+}
+
+function without(set: ReadonlySet<string>, keys: readonly string[]): ReadonlySet<string> {
+  if (!keys.some((key) => set.has(key))) return set;
+  const next = new Set(set);
+  for (const key of keys) next.delete(key);
+  return next;
 }

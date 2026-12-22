@@ -11,6 +11,11 @@ import { kindSummary, type KindSummaryLine } from './kind-summary.js';
  * *Unclassified* last; the total row is the **priced** lines' total, which equals the quote's net
  * only when every line is priced. On *Modify* the caller passes its draft lines, so the summary
  * follows unsaved edits.
+ *
+ * Values are net. A value with no priced line behind it is a dash, not `0.00`, and a note under the
+ * table says how many lines have no agreed price (they add nothing to any value). Lines whose kind is
+ * not known yet (`kindValue: undefined`, see `kind-summary.ts`) show in their own *Not classified
+ * yet* row, never under *Unclassified*.
  */
 export interface KindSummaryProps {
   readonly kind: QuoteLineCatalog['kind'];
@@ -22,43 +27,63 @@ export function KindSummary({ kind, lines, currency }: KindSummaryProps): ReactN
   const t = useTranslation('quote_requests');
   const format = useRfqNumberFormat();
   const summary = useMemo(() => (kind ? kindSummary(lines, kind.options) : null), [kind, lines]);
-  if (!kind || !summary || summary.rows.length === 0) return null;
+  if (!kind || !summary || (summary.rows.length === 0 && summary.notClassifiedYet === null)) return null;
+  const value = (row: { value: string; priced: boolean }): string =>
+    row.priced ? format.money(Number(row.value), currency) : '—';
   return (
-    <table className="mt-4 w-full max-w-xl text-sm" data-kind-summary="">
-      <caption className="mb-2 text-left font-semibold">{t('quoteLines.kindSummary.title')}</caption>
-      <thead>
-        <tr className="border-b border-border text-muted-foreground">
-          <th scope="col" className="p-2 text-left font-medium">
-            {kind.label}
-          </th>
-          <th scope="col" className="p-2 text-right font-medium">
-            {t('quoteLines.kindSummary.quantity')}
-          </th>
-          <th scope="col" className="p-2 text-right font-medium">
-            {t('quoteLines.kindSummary.value')}
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {summary.rows.map((row) => (
-          <tr key={row.kind ?? '\u0000unclassified'} className="border-b border-border">
-            <th scope="row" className="p-2 text-left font-normal">
-              {row.label ?? t('quoteLines.kindSummary.unclassified')}
+    <div className="mt-4 w-full max-w-xl">
+      <table className="w-full text-sm" data-kind-summary="">
+        <caption className="mb-2 text-left font-semibold">{t('quoteLines.kindSummary.title')}</caption>
+        <thead>
+          <tr className="border-b border-border text-muted-foreground">
+            <th scope="col" className="p-2 text-left font-medium">
+              {kind.label}
             </th>
-            <td className="p-2 text-right tabular-nums">{row.quantity}</td>
-            <td className="p-2 text-right tabular-nums">{format.money(Number(row.value), currency)}</td>
+            <th scope="col" className="p-2 text-right font-medium">
+              {t('quoteLines.kindSummary.quantity')}
+            </th>
+            <th scope="col" className="p-2 text-right font-medium">
+              {t('quoteLines.kindSummary.value')}
+            </th>
           </tr>
-        ))}
-      </tbody>
-      <tfoot>
-        <tr>
-          <th scope="row" className="p-2 text-left font-semibold">
-            {t('quoteLines.kindSummary.pricedLinesTotal')}
-          </th>
-          <td className="p-2 text-right font-semibold tabular-nums">{summary.quantity}</td>
-          <td className="p-2 text-right font-semibold tabular-nums">{format.money(Number(summary.pricedValue), currency)}</td>
-        </tr>
-      </tfoot>
-    </table>
+        </thead>
+        <tbody>
+          {summary.rows.map((row) => (
+            <tr key={row.kind ?? '\u0000unclassified'} className="border-b border-border">
+              <th scope="row" className="p-2 text-left font-normal">
+                {row.label ?? t('quoteLines.kindSummary.unclassified')}
+              </th>
+              <td className="p-2 text-right tabular-nums">{row.quantity}</td>
+              <td className="p-2 text-right tabular-nums">{value(row)}</td>
+            </tr>
+          ))}
+          {summary.notClassifiedYet ? (
+            <tr className="border-b border-border text-muted-foreground" data-kind-pending="">
+              <th scope="row" className="p-2 text-left font-normal italic">
+                {t('quoteLines.kindSummary.notClassifiedYet')}
+              </th>
+              <td className="p-2 text-right tabular-nums">{summary.notClassifiedYet.quantity}</td>
+              <td className="p-2 text-right tabular-nums">{value(summary.notClassifiedYet)}</td>
+            </tr>
+          ) : null}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row" className="p-2 text-left font-semibold">
+              {t('quoteLines.kindSummary.pricedLinesTotal')}
+            </th>
+            <td className="p-2 text-right font-semibold tabular-nums">{summary.quantity}</td>
+            <td className="p-2 text-right font-semibold tabular-nums">
+              {value({ value: summary.pricedValue, priced: summary.priced })}
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+      {summary.unpricedLines > 0 ? (
+        <p className="mt-1 text-xs text-muted-foreground" data-kind-unpriced="">
+          {t('quoteLines.kindSummary.unpricedLines', { count: summary.unpricedLines })}
+        </p>
+      ) : null}
+    </div>
   );
 }

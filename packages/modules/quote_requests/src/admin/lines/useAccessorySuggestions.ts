@@ -11,11 +11,11 @@ import { apiClient, useAuth } from '@endora-commerce/admin-kit/lib';
  * to suggest for the batch of products just added to a quote, through
  * `POST /api/v1/admin/quote-requests/accessory-suggestions` (`rfqs:handle` and `catalog:read`).
  *
- * - The caller calls `suggest(batch)` once for each batch it adds — a picker confirm, a single add.
- * - A product the panel itself added (`AccessorySuggestions` reports it through `noteAddedFromPanel`
- *   before calling `onAdd`) is left out of the next `suggest`, so a caller whose one add path asks for
- *   suggestions after every add still stops at one level. That mark is used by the next `suggest` call,
- *   whichever it is.
+ * - The caller calls `suggest(batch)` once for each batch the administrator picks — a picker
+ *   confirm, a single add — and **not** for a line it adds from the panel's *Add*: suggestions go one
+ *   level deep, and asking again would replace the list being worked through. Every batch it does
+ *   pass is asked whole, so a product picked later gets its suggestions even if the panel added it
+ *   before.
  * - Without `catalog:read` the route refuses: the hook asks nothing and stays `idle`.
  * - Only the latest batch counts: a late answer for an older batch, or one arriving after `dismiss`,
  *   is dropped. A failure only sets `error`; it never touches the quote.
@@ -62,8 +62,6 @@ export interface AccessorySuggestionsState {
   retry(): void;
   /** Close the panel; nothing is added, and a pending answer is dropped. */
   dismiss(): void;
-  /** For `AccessorySuggestions`: the next `suggest` leaves this product out. */
-  noteAddedFromPanel(productId: string): void;
 }
 
 const lower = (id: string): string => id.toLowerCase();
@@ -100,7 +98,6 @@ export function useAccessorySuggestions(): AccessorySuggestionsState {
   /** Bumped by every `suggest`, `retry` and `dismiss`: an answer for an older value is dropped. */
   const sequence = useRef(0);
   const batchRef = useRef<readonly AccessorySource[]>([]);
-  const addedFromPanel = useRef(new Set<string>());
 
   useEffect(
     () => (): void => {
@@ -128,16 +125,13 @@ export function useAccessorySuggestions(): AccessorySuggestionsState {
   const suggest = useCallback(
     (batch: readonly AccessorySource[], options?: SuggestOptions): void => {
       if (!enabled) return;
-      const marked = addedFromPanel.current;
-      addedFromPanel.current = new Set();
       const seen = new Set<string>();
       const distinct = batch.filter((source) => {
         const id = lower(source.productId);
-        if (id.length === 0 || marked.has(id) || seen.has(id)) return false;
+        if (id.length === 0 || seen.has(id)) return false;
         seen.add(id);
         return true;
       });
-      // Only accessories added from the panel: one level deep, keep the list being worked through.
       if (distinct.length === 0) return;
       batchRef.current = distinct;
       setScope(options?.scope ?? null);
@@ -157,12 +151,8 @@ export function useAccessorySuggestions(): AccessorySuggestionsState {
     setSuggestions([]);
   }, []);
 
-  const noteAddedFromPanel = useCallback((productId: string): void => {
-    addedFromPanel.current.add(lower(productId));
-  }, []);
-
   return useMemo<AccessorySuggestionsState>(
-    () => ({ enabled, status, suggestions, scope, suggest, retry, dismiss, noteAddedFromPanel }),
-    [enabled, status, suggestions, scope, suggest, retry, dismiss, noteAddedFromPanel],
+    () => ({ enabled, status, suggestions, scope, suggest, retry, dismiss }),
+    [enabled, status, suggestions, scope, suggest, retry, dismiss],
   );
 }

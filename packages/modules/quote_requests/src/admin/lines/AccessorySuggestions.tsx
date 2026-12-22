@@ -1,7 +1,8 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Check, Plus, X } from 'lucide-react';
 import { Button, InlineStatus, Input } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
+import { cn } from '@endora-commerce/admin-kit/lib';
 import type {
   AccessorySource,
   AccessorySuggestionsState,
@@ -19,7 +20,12 @@ import type {
  *   nothing.
  * - An accessory already on the quote — following the caller's current `lines` — is marked in text.
  * - Loading, failure (with *Retry*) and "no accessory" are said in a `role="status"` region that is
- *   mounted while idle, so each is announced. Nothing here takes focus, and a failure blocks nothing.
+ *   mounted while idle, so each is announced. Nothing here takes focus on its own, and a failure
+ *   blocks nothing.
+ * - *Dismiss* removes the button that had focus, so focus moves to `returnFocusRef` (the control
+ *   that added the batch, typically) or, without one, to the panel's own place in the page, so the
+ *   next Tab continues after it rather than from the top of the page.
+ * - A line added through *Add* is the caller's to add **without** calling `suggest` for it.
  * - Without `catalog:read` (`state.enabled` false) it renders nothing.
  */
 export interface AccessoryAddition {
@@ -34,8 +40,10 @@ export interface AccessorySuggestionsProps {
   readonly state: AccessorySuggestionsState;
   /** The quote's current lines (saved and unsaved); a line without a product is ignored. */
   readonly lines: readonly { readonly productId?: string | null | undefined }[];
-  /** Add the accessory as a line. The hook already knows it came from here: do not filter `suggest`. */
+  /** Add the accessory as a line. Do not call `suggest` for it: suggestions go one level deep. */
   readonly onAdd: (addition: AccessoryAddition) => void;
+  /** Where focus goes after *Dismiss*; omitted or unmounted = the panel's place in the page. */
+  readonly returnFocusRef?: RefObject<HTMLElement | null> | undefined;
   /** Show only a batch suggested with this `scope`; omitted = any batch. */
   readonly scope?: string | null | undefined;
   readonly disabled?: boolean;
@@ -47,6 +55,7 @@ export function AccessorySuggestions(props: AccessorySuggestionsProps): ReactNod
   const { state } = props;
   const t = useTranslation('quote_requests');
   const titleId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
   const [added, setAdded] = useState<{ name: string; revision: number } | null>(null);
   const visible = state.status !== 'idle' && (props.scope === undefined || (props.scope ?? null) === state.scope);
 
@@ -70,23 +79,32 @@ export function AccessorySuggestions(props: AccessorySuggestionsProps): ReactNod
     else message = t('quoteLines.accessories.count', { count: state.suggestions.length });
   }
   const announceOnly = visible && state.status === 'ready' && state.suggestions.length > 0;
+  const dismiss = (): void => {
+    state.dismiss();
+    const target = props.returnFocusRef?.current;
+    if (target?.isConnected) target.focus();
+    else rootRef.current?.focus();
+  };
 
   return (
     // One element in every state, the live region always at the same place in it, so React keeps the
     // region mounted from idle to loading and its first message is announced.
     <div
+      ref={rootRef}
+      // A programmatic focus target only (after *Dismiss*), never a Tab stop.
+      tabIndex={-1}
       data-accessory-suggestions=""
       role={visible ? 'region' : undefined}
       aria-labelledby={visible ? titleId : undefined}
       aria-busy={visible && state.status === 'loading' ? true : undefined}
-      className={visible ? 'mt-2 space-y-2 rounded-md border border-border bg-muted/30 p-3' : undefined}
+      className={cn('focus:outline-none', visible && 'mt-2 space-y-2 rounded-md border border-border bg-muted/30 p-3')}
     >
       {visible ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 id={titleId} className="text-sm font-semibold">
             {t('quoteLines.accessories.title')}
           </h3>
-          <Button type="button" variant="ghost" size="sm" onClick={state.dismiss}>
+          <Button type="button" variant="ghost" size="sm" onClick={dismiss}>
             <X className="size-4" aria-hidden="true" />
             {t('quoteLines.accessories.dismiss')}
           </Button>
@@ -114,7 +132,6 @@ export function AccessorySuggestions(props: AccessorySuggestionsProps): ReactNod
               disabled={props.disabled}
               onAdd={(quantity) => {
                 const firstSuggester = suggestion.suggestedBy[0]!;
-                state.noteAddedFromPanel(suggestion.product.id);
                 props.onAdd({ accessory: suggestion.product, quantity, firstSuggester });
                 setAdded((current) => ({ name: suggestion.product.name, revision: (current?.revision ?? 0) + 1 }));
               }}

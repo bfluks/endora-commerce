@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -276,10 +276,31 @@ describe('KindSummary', () => {
       .map((row) => [...row.querySelectorAll('th, td')].map((cell) => cell.textContent));
     expect(rows).toEqual([
       ['Lamps', '1', '5.50 PLN'],
-      ['Cables', '3', '0.00 PLN'],
+      // Only unpriced lines: no figure, rather than a value of nothing.
+      ['Cables', '3', '—'],
       [en('quoteLines.kindSummary.unclassified'), '2', '20.00 PLN'],
       [en('quoteLines.kindSummary.pricedLinesTotal'), '6', '25.50 PLN'],
     ]);
+    expect(screen.getByText(enWith('quoteLines.kindSummary.unpricedLines', { count: 1 }))).toBeInTheDocument();
+  });
+
+  // Defect: on *Modify* a line just added, whose catalogue entry has not answered, was listed under
+  // Unclassified — and always so for an admin without catalog:read.
+  it('lists lines whose kind is not known yet in their own row, not under Unclassified', () => {
+    mount(
+      <KindSummary
+        kind={kind}
+        lines={[
+          { quantity: 1, unitPrice: 5, kindValue: 'lamp' },
+          { quantity: 4, unitPrice: 2, kindValue: undefined },
+        ]}
+        currency="PLN"
+      />,
+    );
+    const table = screen.getByRole('table', { name: en('quoteLines.kindSummary.title') });
+    expect(within(table).queryByRole('rowheader', { name: en('quoteLines.kindSummary.unclassified') })).toBeNull();
+    const pending = within(table).getByRole('rowheader', { name: en('quoteLines.kindSummary.notClassifiedYet') }).closest('tr')!;
+    expect([...pending.querySelectorAll('td')].map((cell) => cell.textContent)).toEqual(['4', '8.00 PLN']);
   });
 });
 
@@ -293,8 +314,15 @@ describe('useLineCatalog', () => {
   function Probe(props: {
     saved: Array<{ productId: string; variantId: string | null; quantity: number }>;
     unsaved: Array<{ productId: string; variantId: string | null }>;
+    quote?: string | null;
+    channel?: string;
   }): ReactNode {
-    latest = useLineCatalog({ quoteRequestId: QUOTE, savedLines: props.saved, unsavedLines: props.unsaved });
+    latest = useLineCatalog({
+      quoteRequestId: props.quote === undefined ? QUOTE : props.quote,
+      savedLines: props.saved,
+      unsavedLines: props.unsaved,
+      salesChannelId: props.channel,
+    });
     return null;
   }
   const P = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -352,6 +380,49 @@ describe('useLineCatalog', () => {
     expect(latest!.entryOf(P(1), null)).toBeNull();
   });
 
+  // Defect: on the create screen the representative changes the sales channel; the unsaved lines kept
+  // the old channel's thumbnails and visibility, never asked again, and a slow answer for the old
+  // channel could land after the new one's.
+  it('asks again on a channel change, and an answer for the old channel is ignored', async () => {
+    const forChannel = (sku: string): QuoteLineCatalogEntry => ({ ...FULL, sku });
+    const slow: Array<(value: unknown) => void> = [];
+    postSpy.mockImplementation((_url: string, body: { salesChannelId?: string }) =>
+      body.salesChannelId === 'ch-a'
+        ? new Promise((resolve) => slow.push(resolve))
+        : Promise.resolve(catalog({ [`${P(1)}:-`]: forChannel('FROM-B') })),
+    );
+    const unsaved = [{ productId: P(1), variantId: null }];
+    const view = mount(<Probe quote={null} saved={[]} unsaved={unsaved} channel="ch-a" />, ['rfqs:handle', 'catalog:read']);
+    await waitFor(() => expect(slow).toHaveLength(1));
+    view.rerender(
+      <MemoryRouter>
+        <Probe quote={null} saved={[]} unsaved={unsaved} channel="ch-b" />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(latest!.entryOf(P(1), null)?.sku).toBe('FROM-B'));
+    expect(postSpy.mock.calls[1]![1]).toEqual({ salesChannelId: 'ch-b', lines: [{ productId: P(1), variantId: null }] });
+    await act(async () => slow[0]!(catalog({ [`${P(1)}:-`]: forChannel('FROM-A') })));
+    expect(latest!.entryOf(P(1), null)?.sku).toBe('FROM-B');
+    expect(latest!.status).toBe('ready');
+  });
+
+  // Defect: a POST failed, the representative removed the failing line, and the screen kept saying
+  // the product details could not be loaded, with a Retry that had nothing left to ask.
+  it('clears a POST failure once the failed line is removed', async () => {
+    postSpy.mockRejectedValue(new Error('network down'));
+    const view = mount(<Probe quote={null} saved={[]} unsaved={[{ productId: P(1), variantId: null }]} />, [
+      'rfqs:handle',
+      'catalog:read',
+    ]);
+    await waitFor(() => expect(latest?.status).toBe('error'));
+    view.rerender(
+      <MemoryRouter>
+        <Probe quote={null} saved={[]} unsaved={[]} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(latest?.status).toBe('ready'));
+  });
+
   it('a failed read reports error, and Retry asks again', async () => {
     getSpy.mockRejectedValueOnce(new Error('network down')).mockResolvedValue(catalog({ [`${PRODUCT}:-`]: FULL }));
     mount(<Probe saved={[{ productId: PRODUCT, variantId: null, quantity: 1 }]} unsaved={[]} />);
@@ -386,21 +457,25 @@ describe('AccessorySuggestions with useAccessorySuggestions (FR-017 – FR-019)'
   const onAdd = vi.fn();
 
   /**
-   * A caller like *Modify* or the create screen: one add path for every new line, which asks for
-   * suggestions for whatever it added — the pitfall the hook has to make harmless for an accessory.
+   * A caller like *Modify* or the create screen: a pick asks for suggestions for what it added; a
+   * line added from the panel does not (the documented contract of `onAdd`).
    */
-  function Editor(props: { initialLines?: Source[]; scope?: string; panelScope?: string }): ReactNode {
+  function Editor(props: { initialLines?: Source[]; scope?: string; panelScope?: string; withReturnFocus?: boolean }): ReactNode {
     const [lines, setLines] = useState<Source[]>(props.initialLines ?? []);
+    const pickRef = useRef<HTMLButtonElement>(null);
     suggestions = useAccessorySuggestions();
-    const addLines = (added: Source[]): void => {
+    const addLines = (added: Source[], fromPanel = false): void => {
       setLines((current) => [...current, ...added]);
-      suggestions!.suggest(added, props.scope === undefined ? undefined : { scope: props.scope });
+      if (!fromPanel) suggestions!.suggest(added, props.scope === undefined ? undefined : { scope: props.scope });
     };
     return (
       <div>
         <input aria-label="caller field" />
-        <button type="button" onClick={() => addLines([LAMP, SHADE])}>
+        <button type="button" ref={pickRef} onClick={() => addLines([LAMP, SHADE])}>
           pick lamp and shade
+        </button>
+        <button type="button" onClick={() => addLines([{ productId: BULB.id, name: BULB.name }])}>
+          pick bulb
         </button>
         <button type="button" onClick={() => addLines([SHADE])}>
           pick shade
@@ -414,9 +489,10 @@ describe('AccessorySuggestions with useAccessorySuggestions (FR-017 – FR-019)'
           state={suggestions}
           lines={lines}
           scope={props.panelScope}
+          returnFocusRef={props.withReturnFocus ? pickRef : undefined}
           onAdd={(addition) => {
             onAdd(addition);
-            addLines([{ productId: addition.accessory.id, name: addition.accessory.name }]);
+            addLines([{ productId: addition.accessory.id, name: addition.accessory.name }], true);
           }}
         />
       </div>
@@ -472,8 +548,44 @@ describe('AccessorySuggestions with useAccessorySuggestions (FR-017 – FR-019)'
     expect(onAdd).toHaveBeenCalledWith({ accessory: BULB, quantity: 3, firstSuggester: SHADE });
   });
 
-  // Defect: an accessory added from the panel goes through the caller's ordinary add path and asks
-  // for its own accessories, replacing the list the representative is working through.
+  // Defect: the hook remembered a product added from the panel and silently left it out of the next
+  // batch, so the representative who later picked that product in the picker got no suggestions for it.
+  it('a product added from the panel and later picked in the picker gets its suggestions', async () => {
+    postSpy.mockResolvedValue(reply([{ product: BULB, suggestedBy: [P(1)] }]));
+    mount(<Editor />, ['rfqs:handle', 'catalog:read']);
+    fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
+    await waitFor(() => expect(within(panel()).getAllByRole('listitem')).toHaveLength(1));
+    fireEvent.click(within(itemOf('Bulb E27')).getByRole('button', { name: enWith('quoteLines.accessories.addNamed', { name: 'Bulb E27' }) }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'pick bulb' }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(2));
+    expect(postSpy.mock.calls[1]).toEqual([ROUTE, { productIds: [BULB.id] }]);
+  });
+
+  // Defect: Dismiss unmounts the button that had focus, and focus falls to the page body, so a
+  // keyboard user starts over from the top of the page.
+  it('after Dismiss, focus goes to the given target, else to the panel’s place in the page', async () => {
+    postSpy.mockResolvedValue(reply([{ product: BULB, suggestedBy: [P(1)] }]));
+    const dismissNow = async (): Promise<void> => {
+      fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
+      await waitFor(() => expect(within(panel()).getAllByRole('listitem')).toHaveLength(1));
+      const button = within(panel()).getByRole('button', { name: en('quoteLines.accessories.dismiss') });
+      button.focus();
+      fireEvent.click(button);
+    };
+    const first = mount(<Editor withReturnFocus />, ['rfqs:handle', 'catalog:read']);
+    await dismissNow();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'pick lamp and shade' }));
+    first.unmount();
+
+    const { container } = mount(<Editor />, ['rfqs:handle', 'catalog:read']);
+    await dismissNow();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(container.querySelector('[data-accessory-suggestions]'));
+  });
+
+  // Defect: an accessory added from the panel asks for its own accessories, replacing the list the
+  // representative is working through (a caller following the `onAdd` contract asks nothing).
   it('an accessory added from the panel asks for no further suggestions, and the list stays', async () => {
     postSpy.mockResolvedValue(reply([{ product: BULB, suggestedBy: [P(1)] }, { product: CABLE, suggestedBy: [P(1)] }]));
     mount(<Editor />, ['rfqs:handle', 'catalog:read']);

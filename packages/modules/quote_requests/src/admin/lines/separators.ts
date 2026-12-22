@@ -109,23 +109,31 @@ export function placeSeparators<L extends EditorLineRef>(
   return rows;
 }
 
-export interface DraftToBodyOptions {
+export interface DraftToBodyOptions<L extends EditorLineRef = EditorLineRef> {
   /**
    * The editor's group keys. A row naming another key reads as ungrouped, as the editor shows it.
    * Absent, every key is taken as it is.
    */
   readonly groupKeys?: readonly string[];
+  /**
+   * Whether a product line is sent. A screen that drops lines before saving (a blank line with no
+   * product picked) must say so here: a line left out is neither in `lines` nor counted in any
+   * separator's `lineIndex`, which counts the **sent** lines, so the server reads it against the
+   * body it actually received. Absent, every product line is sent.
+   */
+  readonly sends?: (line: L) => boolean;
 }
 
 /**
- * The write body of an editor list: its product lines in order, and each separator as
- * `{ id?, title, groupKey, lineIndex }`, `lineIndex` being the number of product lines before it
- * in its own section. Titles are trimmed; their validity is the caller's ({@link separatorTitleError})
+ * The write body of an editor list: its sent product lines in order, and each separator as
+ * `{ id?, title, groupKey, lineIndex }`, `lineIndex` being the number of sent product lines before
+ * it in its own section (see {@link DraftToBodyOptions.sends}). Filter lines out through `sends`,
+ * never from the returned `lines`: that would leave every later `lineIndex` past its line. Titles are trimmed; their validity is the caller's ({@link separatorTitleError})
  * and the server's.
  */
 export function draftToBody<L extends EditorLineRef>(
   rows: ReadonlyArray<EditorRow<L>>,
-  options: DraftToBodyOptions = {},
+  options: DraftToBodyOptions<L> = {},
 ): { lines: L[]; separators: SeparatorInput[] } {
   const known = options.groupKeys ? new Set(options.groupKeys) : null;
   const sectionOf = (groupKey: string | null): string | null =>
@@ -142,7 +150,7 @@ export function draftToBody<L extends EditorLineRef>(
         groupKey: section,
         lineIndex: counts.get(section) ?? 0,
       });
-    } else {
+    } else if (options.sends === undefined || options.sends(row)) {
       lines.push(section === row.groupKey ? row : { ...row, groupKey: section });
       counts.set(section, (counts.get(section) ?? 0) + 1);
     }
