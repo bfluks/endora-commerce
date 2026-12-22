@@ -226,7 +226,7 @@ describe('LineDescriptionField', () => {
 });
 
 describe('SeparatorRow', () => {
-  function Editor(props: { initial: string; showErrors?: boolean }): ReactNode {
+  function Editor(props: { initial: string; showErrors?: boolean; error?: string }): ReactNode {
     const [title, setTitle] = useState(props.initial);
     return (
       <SeparatorRow
@@ -236,9 +236,17 @@ describe('SeparatorRow', () => {
         onRemove={() => undefined}
         handle={<button type="button">drag</button>}
         showErrors={props.showErrors ?? false}
+        {...(props.error !== undefined ? { error: props.error } : {})}
       />
     );
   }
+
+  it('shows the caller’s error (a server refusal of this separator) on the title, over its own rule', () => {
+    mount(<Editor initial="Cables" error="Refused by the server" />);
+    const input = screen.getByRole('textbox', { name: en('quoteLines.separator.titleLabel') });
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAccessibleDescription(expect.stringContaining('Refused by the server'));
+  });
 
   it('checks the title on blur: required, then at most 120 characters', () => {
     mount(<Editor initial="" />);

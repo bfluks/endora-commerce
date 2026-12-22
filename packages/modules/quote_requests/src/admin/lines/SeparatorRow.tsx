@@ -37,6 +37,8 @@ export type SeparatorRowProps =
       readonly moveMenu?: ReactNode;
       readonly hiddenFromCustomer?: boolean;
       /** Show the title's error without a blur, e.g. once a save was attempted. */
+      /** A message for this separator, e.g. the server's refusal of it; wins over the title rule. */
+      readonly error?: string | null | undefined;
       readonly showErrors?: boolean;
       readonly disabled?: boolean;
       readonly id?: string;
@@ -81,11 +83,12 @@ function SeparatorEditor(props: Extract<SeparatorRowProps, { mode: 'edit' }>): R
   const [blurred, setBlurred] = useState(false);
   const rule = blurred || props.showErrors ? separatorTitleError(props.title) : null;
   const error =
-    rule === 'required'
+    props.error ??
+    (rule === 'required'
       ? t('quoteLines.separator.titleRequired')
       : rule === 'tooLong'
         ? t('quoteLines.separator.titleTooLong', { max: SEPARATOR_TITLE_MAX })
-        : null;
+        : null);
   const label = props.title.trim() || t('quoteLines.separator.titleLabel');
   return (
     <div className="flex items-start gap-2 py-1" role="group" aria-label={t('quoteLines.separator.ariaRow', { title: label })}>
