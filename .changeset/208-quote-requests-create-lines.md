@@ -1,0 +1,15 @@
+---
+"@endora-commerce/mod-quote-requests": minor
+---
+
+The *Create quote request* screen edits its lines in the quote line table of the *Overview* and *Modify* tabs: product (thumbnail, name, product code, and the product link with `catalog:read`), a *Description for the customer* column, the attribute columns of `quote_requests.line_attribute_columns`, then quantity, agreed price and the line's actions. The table scrolls sideways with the product column fixed on the left and, from medium widths, the actions on the right. The line identification is read from `POST /api/v1/admin/quote-requests/line-catalog` in the chosen sales channel.
+
+- **Descriptions.** Each line has a *Description for the customer* field, up to 2 000 characters, sent as `lineDescription`. A server refusal at `items[i].lineDescription` is shown on the line it names.
+- **Separators.** *Add separator* in each section, or under the list when there is no group; a separator is a row with a title (1–120 characters), moved by drag, keyboard or *Move to group* like a line, and removed with its delete button. An empty title blocks the create on its row; a refusal at `separators[i]` is shown on that separator. Each `lineIndex` is counted over the lines sent.
+- **Add products with quantities.** Each section's *Add products* replaces the *Add product* a group had: the product browser with a quantity per pick, the attribute filter, already-added products marked and still selectable, and the *no fixed price* marker. Picks join that section in pick order, with their quantities. The *Browse products* button and the quick add above the table keep adding to the ungrouped lines.
+- **Accessory suggestions.** After products are added from a browser or the quick add, a panel under their section lists their accessories (`POST /api/v1/admin/quote-requests/accessory-suggestions`), each once with its suggesting products, marking those already on the request. *Add* puts one, with its quantity, right after the first suggesting product's line, or at the end of the section if that line is gone; nothing is added without *Add*.
+- **Summary by product kind.** When `quote_requests.kind_attribute` names a single-select attribute, a summary under the total, once a sales channel is chosen, gives quantity and net value per kind, following the quantities and prices as typed; a line not answered by the line catalogue yet counts as *Not classified yet*.
+
+The screen still sends every line, shows no minimum-order warning and does not ask before it is left. Changing the sales channel clears each agreed price not typed by hand and resolves it once for the chosen customer; before, the re-read of the customer's contacts on a channel change cleared and asked for those prices a second time, for the same buyer.
+
+The create screen needs the `@endora-commerce/admin-kit` release whose `ProductBrowserDialog` takes `quantities`, `alreadyAddedSelectable` and `attributeFilters`, and whose `LineGroupsEditor` takes `isSpanning`, `renderTable`, `labelRows` and `spanContentClassName`.
