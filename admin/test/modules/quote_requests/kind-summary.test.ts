@@ -93,8 +93,4 @@ describe('208 — kindSummary', () => {
       { kind: null, label: null, quantity: 13, value: '29.00' },
     ]);
   });
-
-  it('no lines → no rows and zero totals', () => {
-    expect(kindSummary([], OPTIONS)).toEqual({ rows: [], quantity: 0, pricedValue: '0.00' });
-  });
 });

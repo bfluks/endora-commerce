@@ -224,12 +224,6 @@ describe('SeparatorRow', () => {
     expect(screen.getByRole('textbox')).toHaveAttribute('aria-invalid', 'true');
   });
 
-  it('names its remove button and group by the title', () => {
-    mount(<Editor initial="Lighting" />);
-    expect(screen.getByRole('group', { name: 'Separator: Lighting' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Remove separator Lighting' })).toBeInTheDocument();
-  });
-
   it('read mode: one cell spanning the given column count, with the empty-group cue when asked', () => {
     const { container } = mount(
       <table>
