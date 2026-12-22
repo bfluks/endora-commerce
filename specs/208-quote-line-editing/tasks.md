@@ -1028,6 +1028,9 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   `pl.json` here (A-15), including `accessories.*` and `picker.*`. H2 and H3 may then land in either
   order and add only the history keys (T071).
 
+  *Status (H1):* everything but `AccessorySuggestions.tsx` and `useAccessorySuggestions.ts` (and their test
+  cases) is built, with every `quoteLines.*` key in both bundles; those two wait for a pending product decision.
+
 **Verification**: T064, T066.
 
 ### Phase 28 — Read view (US1, US2, US5, US6)
