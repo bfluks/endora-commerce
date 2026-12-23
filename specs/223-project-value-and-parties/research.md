@@ -30,100 +30,163 @@ read. *Writing the computed amount into `value_amount`*: breaks FR-004.
 ### The value in effect, and why it cannot leak (FR-010, FR-014)
 
 One pure rule in `P/domain/value-in-effect.ts` and its SQL twin in the same file, held equal by one
-table-driven test, the way `P/domain/visibility-rule.ts` and `visibleProjectSqlFor` are. Input: the
-setting, whether the project is overridden, the stored figure and its source, and two booleans of the
-**reader**: *orders readable* (`orders:read`) and *quotes readable* (`rfqs:handle` **and** Quote
-Requests present). Both exist in `P/services/owner-read-permissions.ts`.
+table-driven test, the way `P/domain/visibility-rule.ts` and `visibleProjectSqlFor` are.
 
-| Setting | Override | Source | Reader may read it | Amount |
+| Setting | Overridden with an amount | Source | The reader | Amount and currency |
 | --- | --- | --- | --- | --- |
 | off | any | any | any | manual |
 | on | yes | any | any | manual |
 | on | no | none | any | none |
-| on | no | orders / quote | yes | computed |
-| on | no | orders / quote | no | **`NULL`**, state *unavailable* |
+| on | no | orders, quote | may read that kind and passes the reach check below | computed |
+| on | no | orders, quote | anybody else | **both `NULL`**, state *unavailable* |
 
-Because the expression itself answers `NULL`, every consumer inherits the rule:
+*May read that kind* is `orders:read`, or `rfqs:handle` while Quote Requests is present
+(`P/services/owner-read-permissions.ts`).
 
-- **Sort and cursor**: `sort_key` is the expression, so unavailable projects sort with the empties,
-  last in both directions. A forged cursor compares against `NULL` and learns nothing.
-- **Every other reader of the amount** (searched by column name) uses the **manual** value and stays as it
-  is: `project-service.ts`, `history-service.ts`, the merge rules and finalize Command, the value-change
-  entity, and the *New project* and history screens. No event, hook or e-mail carries an amount.
-- **Analytics**: sums, averages and the ranking skip them; a second count separates *unavailable* from
-  *no value* (FR-015).
-- **Summaries**: `#summaries` serves the list, global search, the record panels, the Organization's
-  *Projects* section and the top-open figure, so it is changed once.
-- **`projectReadPort`**: `P/services/project-read-port.ts:175` hands out raw `value_amount` today; it
-  must answer the value in effect for the caller. The system actor passes both checks.
+**Reach.** A project is visible only to an administrator who reaches **all** its Organizations
+(`P/services/project-access.ts`, `visibleProjectSqlFor`). A record that still belongs to the Organization
+it was linked for is therefore always within reach. The stored figure can go beyond the reader's reach in two
+ways only, and both are closed **on read**, for readers whose reach is limited:
+
+1. **Our own links changed** (unlink, then the Organization is removed; a merge). Every such write raises
+   `value_revision` in its own transaction (R-2). A limited reader gets the stored figure only while
+   `computed_revision = value_revision`. Until the sweep has run, the value is unavailable to them: normally for
+   seconds, longer during a first backfill, a stopped worker or a failing project.
+2. **A quote was moved to another Organization**
+   (`packages/modules/quote_requests/src/backend/commands/party-commands.ts:157,199`). That write is in another
+   module's transaction. So before the statement runs, the reader's scope is asked about the quotes the stored
+   figures come from (`computed_quote_request_id`): `quoteRequestReadPort.findByIds` answers under the tenant
+   filter, so a quote out of reach is absent, and one whose Organization differs from the link's is dropped too.
+   Only the ids that remain are handed to the expression, which answers `NULL` for any other quote. There is
+   no window: the check does not depend on the event, on the sweep, or on Projects having been on when the
+   quote was moved. If the check cannot be made, the request fails; nothing is shown unchecked.
+
+The list by another sort, the summaries, the detail and the port check the ids of the rows they answer.
+`sort=value` and the money figures of analytics check the quote-based projects the reader may see, in chunks
+of 1 000. An unrestricted reader reaches every record, so nothing is checked for them; they may see the old
+figure until the sweep, which FR-011 allows.
+
+**Orders do not move.** The only writer of an order's Organization is the merge of two Organizations
+(`packages/modules/orders/src/backend/commands/order-merge-reassign.command.ts`), which the link follows. **Sales
+channels do not appear to narrow an administrator**: both entities are `@OrgScoped()`, a tenant context carries
+Organizations only, and a search of `packages/platform`, `orders`, `quote_requests` and `admin_users` found no such
+rule. If one is added, this check must be extended.
+
+*Rejected*: *withholding the amount when the event arrives*: the event follows the commit, can be lost, and
+is not received while Projects is off. *Writing into the project inside the quote's transaction*: needs a
+change in `quote_requests`. *Checking every reader*: cost without a benefit.
+
+**Every consumer inherits the rule**, because the expression itself answers `NULL`:
+
+- **Used once per statement**: `cross join lateral (select … ) v` yields `amount`, `currency` and `state`. The
+  list uses its sort expression four times (`P/services/project-read-service.ts`, `list`); with the lateral
+  the parameters are bound once and every use names `v."amount"`.
+- **Sort and cursor**: `sort_key` is `v."amount"`, so unavailable projects sort with the empties, last in both
+  directions. A forged cursor compares against `NULL` and learns nothing.
+- **Analytics**: sums, averages, the ranking and the grouping by currency skip them; a second count separates
+  *unavailable* from *no value* (FR-015).
+- **Every other reader of the amount** (searched by column name) uses the **manual** value and stays as it is:
+  `project-service.ts`, `history-service.ts`, the merge rules and finalize Command, the value-change entity, and
+  the *New project* and history screens. No event, hook or e-mail carries an amount.
+- **Summaries**: `#summaries` serves the list, global search, the record panels, the Organization's *Projects*
+  section and the top-open figure, so it is changed once.
+- **`projectReadPort`** hands out raw `value_amount` today (`P/services/project-read-port.ts:175`) and must answer
+  the value in effect **for the caller**. A caller in the system scope passes every check and so gets computed
+  amounts; it must not hand them to a person without asking what that person may read. The two consumers,
+  `crm` and `tasks`, do not use the value.
 - **Filters and export**: `ProjectListQuerySchema` (`CT/projects.ts:220`) has no value filter, and
-  `import_export` does not know projects. Neither needs work.
+  `import_export` does not know projects.
 - **History**: the computed amount is never written to an audit state or to `project_value_changes`.
 
-The computed columns are **not** added to `VISIBLE_PROJECT_COLUMNS` (`P/services/project-access.ts`),
-so no existing consumer can pass them on by spreading a row. `P/project-access-seam.test.ts` gains one
-assertion that only the value files name them.
+The computed columns are **not** in `VISIBLE_PROJECT_COLUMNS`, so no consumer can pass them on by spreading a
+row; `P/project-access-seam.test.ts` gains an assertion that only the value files name them.
 
-**Limit.** The check is by *kind* of record, as FR-014 says. If quotes become readable record by
-record, this rule must be revisited.
+### The project's own screen
+
+Computed live, in the reader's scope, from the project's links. A linked record that its owner does not answer,
+or whose Organization is not the link's, does not count (FR-007a). A reader of the project reaches every
+Organization of the project, so a record withheld from them is one that must not count anyway. The live
+figure is thus the same for every reader, and **no fallback to a stored figure exists** (FR-011). What the
+reader may not read by kind is then withheld: if no order counts, a quote is linked, and they may not read
+quotes, the value is unavailable, and the quotes are not even read.
 
 ## R-2 — What triggers a recalculation
 
-**Decision.** A counter on the project says that its figure may be out of date; a sweep recomputes
-what is marked. `value_revision` (starts at 1) is raised by anything that may change the figure;
-`computed_revision` (starts at 0) is the revision the stored figure was computed at. A project is
-**due** while the two differ.
+**Decision.** A counter on the project says that its figure may be out of date; a sweep recomputes what is
+marked. `value_revision` (starts at 1) is raised by anything that may change the figure; `computed_revision`
+(starts at 0) is the revision the stored figure was computed at. A project is **due** while the two differ.
 
 | Change | What raises `value_revision` |
 | --- | --- |
 | A link or unlink, by hand, by a module or by the order join | `link_add` / `link_remove`, in the same transaction |
-| A project merge that moves links | `P/commands/project-merge-reassign.command.ts`, same transaction. It moves links in SQL and announces nothing, so an event cannot cover it |
+| A project merge that moves links | `P/commands/project-merge-reassign.command.ts`, same transaction, both projects. It moves links in SQL and announces nothing |
 | An order's status | subscriber on `order.status_changed.v1` |
 | A quote modified by an operator, approved, canceled, expired | subscriber on `rfq.modified.v1`, `rfq.approved.v1`, `rfq.canceled.v1`, `rfq.expired.v1` |
+| A quote moved to another Organization | subscriber on `rfq.parties_changed.v1` (`CT/quote-requests.ts:2092`) when `changed` holds `branch` |
 | A customer's edit of a pending quote (announced by nothing) | the project's screen: a live figure that differs from the stored one raises it. The hourly check finds it otherwise |
 | A quote becoming *Completed* (announced by nothing) | nothing is needed, see below |
-| The setting turned on | subscriber on `settings.value_changed`: one statement raises it for every project |
-| Projects or Quote Requests switched back on | the hourly check, and the *awaiting* rows (R-4) |
+| Two Organizations merged | `P/commands/project-merge-reassign-organization.command.ts` in its transaction, and again on `organization.merged.v1` for the survivor's projects, see below |
+| The setting turned on; Projects or Quote Requests back on | not the counter: the sweep itself (R-4) |
+
+**Subscribers raise it whatever the setting**, so nothing is missed while automatic values are off. Each is one
+statement that reads nothing back: `update "projects" … where "id" in (select "project_id" from "project_links" where
+"record_kind" = ? and "record_id" = ?)`. A record without a link touches no row, and no system scope is opened.
+
+The raise is **plain SQL** (`set "value_revision" = "value_revision" + 1`), not an entity write: the entity's
+`updated_at` has an update hook, and `version` must not move.
 
 **Three quote events have no contract constant.** Contracts name *created*, *expired*, *shared*,
 *parties_changed*, *assigned*, *resubmitted* and *created_by_admin* (`CT/quote-requests.ts:1294,2015-2127`).
-`rfq.approved.v1`, `rfq.canceled.v1` and `rfq.modified.v1` are string literals at their emitters (`QR/services/rfq-service.ts:1194,1200`,
-`QR/commands/quote-request-admin-commands.ts:298,361,535`). CRM already subscribes with a private
-list (`CRM/index.ts:1810`). Projects does the same: `quote_requests` is **not** touched.
-*Rejected*: adding the constants now, since other open branches edit that module and its contract file.
+`rfq.approved.v1`, `rfq.canceled.v1` and `rfq.modified.v1` are string literals at their emitters
+(`QR/services/rfq-service.ts:1194,1200`, `QR/commands/quote-request-admin-commands.ts:298,361,535`). CRM
+already subscribes with a private list (`CRM/index.ts:1810`). Projects does the same: `quote_requests` is
+**not** touched. *Rejected*: adding the constants now, since other open branches edit that module.
 
-**Resubmitted** makes a **new** request from an ended one (`QR/commands/quote-request-buyer-commands.ts:179`),
-which changes a project only once it is linked, and a link raises the counter. No subscription is needed.
+**Resubmitted** makes a **new** request from an ended one
+(`QR/commands/quote-request-buyer-commands.ts:179`), which changes a project only once it is linked, and a link
+raises the counter. No subscription is needed.
 
-**Completed.** `QR/services/order-completion-reactor.ts` flips the status, sets `convertedOrderId` and
-appends history; it changes no line. Under FR-005 a *Completed* quote is neither canceled nor expired,
-so it keeps counting at the same amount until the order joins, and the join is a link.
-One exception: the reactor can complete a quote that was canceled or expired between placement and
-the reaction. The hourly check and the next open cover it.
+**Completed.** `QR/services/order-completion-reactor.ts` flips the status, sets `convertedOrderId` and appends
+history; it changes no line. Under FR-005 a *Completed* quote keeps counting at the same amount until the
+order joins, and the join is a link. One exception: the reactor can complete a quote that was canceled or
+expired between placement and the reaction. The hourly check and the next open cover it.
 
-**Concurrency.** The records are read **outside** the writing transaction, because a port call inside
-it would take a second connection (CRM's reason). The write is
+**Concurrency.** One statement reads the project's `value_revision` and the database's `clock_timestamp()`;
+**then** the links are read, then the records, all outside the writing transaction, because a port call inside
+it would take a second connection. The write is one statement per batch:
 
 ```sql
-update "projects" set computed_…, "computed_revision" = :read, "computed_at" = now()
- where "id" = :id and "computed_revision" <= :read
+with held as (select "id" from "projects" where "id" = any(:ids) order by "id" for no key update skip locked)
+update "projects" p set computed_…, "computed_revision" = r."revision", "computed_at" = r."read_at"
+  from held join (values …) r on r."id" = held."id"
+ where p."id" = held."id" and p."merged_into_project_id" is null
+   and p."computed_revision" <= r."revision"
+   and (p."computed_at" is null or p."computed_at" <= r."read_at")
 ```
 
-A change after the read has raised `value_revision` past `:read`, so the project stays due and is
-computed again. An older result never overwrites a newer one. No row lock is held while reading.
+- A change after the read has raised `value_revision`, so the project stays due and is computed again.
+- `computed_at` is the moment the read **began**. Two passes at the same revision can read an unannounced
+  change differently; the one that began earlier cannot overwrite the later one.
+- `skip locked` never waits for an editor; a skipped project stays due. Every statement that locks several
+  projects (this one, the raise for a merge) takes them in the order of their ids, as
+  `project-merge-finalize.command.ts` does, so they cannot deadlock.
+- Overlapping passes need no claim: they do some work twice and cannot store a worse figure.
 
 **The write is bookkeeping**: a Command with `skipAudit`; it moves neither `version`,
-`configuration_version` nor `updated_at`, and skips merged projects. An editor's save is therefore
-never refused because a quote changed.
+`configuration_version` nor `updated_at`. An editor's save is never refused because a quote changed.
 
-**Rejected.** *One queue job per change with the project as job id* (CRM's `recalculate-one`): a change
-that arrives while the job runs is dropped as a duplicate, which CRM repairs by looking again up to
-three times. A counter in the row has no such window, survives a flushed Redis, and needs no producer.
-*Recomputing inside the subscriber*: the bus awaits subscribers in turn.
+**Rejected.** *One queue job per change with the project as job id* (CRM's `recalculate-one`): a change that
+arrives while the job runs is dropped as a duplicate, which CRM repairs by looking again up to three times
+(`CRM/services/opportunity-value-service.ts:43`). *Recomputing inside the subscriber*: the bus awaits
+subscribers in turn.
 
-**Cost with the feature off.** Every subscriber asks the setting first, then one `exists` over
-`project_links` outside any scope (`P/services/scheduled-work-probe.ts`), before entering the system
-scope. A shop that does not use automatic values writes no escape-hatch record.
+**Merging two Organizations is not a move (FR-007a)**, but its steps are separate: `orders`, `quote_requests` and
+`projects` each re-point their rows in the `records` phase, in batches, and a step of a module that is off is
+*deferred* until it is back (`packages/platform/src/kernel/merge/runner.ts`). In between, a record and its link name
+different Organizations. So the rule does not leave a record out while either of the two is being merged or was
+merged away; `mergeWriteRefusal('organization', id)` of the platform answers that. The two raises above make the
+sweep look again once the project's own step, and then the whole merge, are done. The check on read (R-1) stays
+strict: a limited reader may get *unavailable* while the merge runs, never an amount.
 
 ## R-3 — An order placed from a linked quote joins the project (FR-018)
 
@@ -145,56 +208,83 @@ quote* carries the reference, except the second one. **Nothing has to change in 
 `quote_requests`.** The orders of the "no" rows are linked by hand. Covering administrator orders
 would mean storing a source on them in `orders`; that is a separate feature (question OQ-1 in plan.md).
 
-**Decision.** Subscribe to `order.created.v1`. If any project has a linked quote (one `exists`), queue
-a job named by the order's id. The job reads the order, asks `LinkService.holderOf('quote_request', …)`
-and calls `LinkService.link` in the system scope.
+**Decision.** The subscriber on `order.created.v1` writes one row to a small table, `project_order_joins`, and
+a scheduled worker makes the link.
 
-- **Never delays or fails the order**: the event is emitted after the commit
-  (`order-service.ts:3307`), and the subscriber only queues. A queue failure is logged in full and
-  swallowed.
-- **Retries** (8 attempts, exponential from 5 s) cover an order not readable yet and a project frozen by
-  a running merge. After a merge `holderOf` answers the survivor.
-- **Final answers, logged at `info`**: the Organization is not on the project, the record is already
-  linked. Both come from the existing checks of `P/services/link-service.ts`.
-- **Once**: completed jobs are kept a day, so a repeated event is the same job. No sweep re-links
-  orders, so one unlinked by hand does not come back.
-- **History**: `history-service.ts` serves `action`, `before` and `after`, not the caller's source. So
-  the link's audited state gains the key `joinedFrom: 'quote_request'` (a code, no quote id), added to
-  `PROJECTS_AUDIT_KEYS`, and the history words it.
+```sql
+insert into "project_order_joins" ("order_id")
+select ? where exists (select 1 from "project_links" l
+    join "project_organizations" po on po."project_id" = l."project_id"
+   where l."record_kind" = 'quote_request' and po."organization_id" = ?)
+on conflict do nothing
+```
 
-**Rejected.** *Retrying in the process* as the completion reactor does: a restart loses the join, and
-nothing else would make it. *Linking inside the placement*: Projects can be off and must never fail an
-order.
+The statement writes and reads nothing back, so it is not a probe. If `check:entry-scope` counts the subscriber as an
+entry without a scope, it and the raises of R-2 get an entry in that check's `NO_SCOPE_NEEDED` with this reason.
+
+The Organization in the event says cheaply whether the order can join anything: most orders write no row. The
+statement answers nothing, so no system scope is opened. Every 20 seconds a scheduled tick takes the unsettled
+rows, reads each order, asks `LinkService.holderOf('quote_request', …)` and calls `LinkService.link` in the
+system scope.
+
+- **Never delays or fails the order**: the event is emitted after the commit (`order-service.ts:3307`); the
+  subscriber makes one short insert and catches and logs a failure. **It does not speak to Redis**, so a
+  Redis that does not answer cannot hold later subscribers.
+- **Recovery is built in**: the row is in PostgreSQL. A restart, a Redis outage or a frozen project loses
+  nothing. A failed attempt is tried again after 1, 5, 15 minutes and then hourly, for 7 days; then the row is
+  settled as `given_up` and logged as an error. **What can still be lost** is the moment between the order's
+  commit and the insert: a process that dies there, or a failed insert. The failed insert is logged with the
+  order's id; such an order is linked by hand.
+- **Final answers, settled and logged at `info`**: linked; no project; the Organization is not on the project;
+  the record is already linked. They come from the existing checks of `P/services/link-service.ts`.
+- **Never again**: a settled row stays, so a repeated event does nothing, and an order somebody unlinked by
+  hand does not come back. No other code looks for orders to link.
+- **History**: `history-service.ts` serves `action`, `before` and `after`, not the caller's source. So the
+  link's audited state gains the key `joinedFrom: 'quote_request'` (a code, no quote id), and the history
+  words it.
+
+**Rejected.** *A queue job per order* (the first version of this plan): an unanswered `add` must not be awaited
+(`packages/modules/quote_requests/src/backend/services/notifications/kick.ts`), and one lost to Redis is made by
+nothing else. *An hourly search for quotes whose `convertedOrderId` is not linked* (`CT/quote-requests.ts:1543`
+publishes it): it would also link orders placed before the quote was linked, or before this feature, and
+orders unlinked by hand, and needs a marker for each. *Retrying in the process*: a restart loses the join.
+*Linking inside the placement*: Projects can be off and must never fail an order.
 
 ## R-4 — Turning the setting on for a shop with many projects (FR-013)
 
 **Decision.** One BullMQ Job Scheduler, `projects-value-sweep`, every 20 seconds, on the model of
-`P/workers/stage-alert-worker.ts`. A tick asks one question outside any scope and enters the system
-scope only when there is work. It takes batches of 200 until none is left or 50 batches are done:
+`P/workers/stage-alert-worker.ts`. A tick asks one question outside any scope and enters the system scope only
+when there is work. It takes batches of 200, in this order, until none is left or 50 batches are done; each
+batch is selected anew, so a fresh change overtakes a running backfill:
 
-1. projects that are **due** (R-2), those computed before first;
+1. **due** projects (R-2), those with `value_revision > 1` first, so never-touched ones wait;
 2. while Quote Requests is present, projects **awaiting** it: source *quote* without an amount;
 3. projects last checked more than an hour ago.
 
-Each batch reads its links in one statement, its orders with one `findByIds`, its quotes with one
-`findByIds` and one `amountsOf`.
+Each batch reads its links in one statement, its orders with one `findByIds`, its quotes with one `findByIds`
+and one `amountsOf`. Projects with `value_retry_at` in the future are left out of every step.
 
-- **Backfill**: column defaults (1 and 0) make every existing project due. No data migration runs, and
-  nothing is computed until the setting is on.
-- **Idempotent**: running it twice writes the same figures. A crash loses at most a batch, still due.
-- **Cost**: 10 000 projects are 50 batches at start, then about 50 batches an hour for the check.
-  This is an estimate, not a measurement.
-- **Back from off**: `ctx.subscribe` does not run while the module is off and nothing is replayed. The
-  hourly check catches up without relying on any activation event. The projects of Quote Requests
-  that lost their figure are recomputed on the first tick after it returns.
-- **A failing project** is logged in full with its id, left due, and its `computed_at` is moved so it
-  does not head every batch.
+- **Backfill**: column defaults (1 and 0) make every existing project due. No data migration runs, and nothing
+  is computed until the setting is on.
+- **Turned off and on again**: announced changes were marked meanwhile, so those projects are due and are taken by
+  the first tick. No event and no extra job is involved. Changes nobody announces wait for the hourly check or the
+  next open, as FR-012 allows.
+- **Back from off**: `ctx.subscribe` does not run while the module is off and nothing is replayed. The hourly
+  check catches up without relying on any activation event: up to an hour, as FR-013 says.
+- **A failing project**: if a batched read fails, the batch is tried project by project. One that fails alone is
+  logged once with the full error and its id, and gets `value_retry_at` 15 minutes ahead, so it is not taken
+  again in the pass, does not flood the log and does not hold the rest back. If **every** project of a batch
+  fails, the owner is down: one log line, the pass ends, nothing is deferred. A success clears the column.
+- **Time limits**: a change is taken within one tick, so the list follows in about 20 seconds plus the batch,
+  within the minute of SC-002. A backlog larger than one pass delays only untouched projects.
+- **Cost**: 50 000 projects are 250 batches, or five ticks at the cap, and the same once an hour. That is
+  arithmetic, not a measurement; T052 measures it.
 
-**While Quote Requests is off**: orders still compute. A project with linked quotes and no counting
-order is stored as *awaiting*, and reads as unavailable to everybody, as the spec asks.
+**While Quote Requests is off**: orders still compute. A project with linked quotes and no counting order is
+stored as *awaiting*, and reads as unavailable to everybody, as the spec asks.
 
-**Rejected.** *A one-off "recalculate all" job*: a second mechanism beside the sweep, and it does not
-cover a module switched back on. *Computing while the setting is off*: work nobody asked for.
+**Rejected.** *Raising the counter of every project, or asking a queue for a recheck, when the setting is turned on*:
+the first locks the whole table inside a subscriber, the second can be lost; neither is needed. *Computing while the setting is off*: work nobody asked for.
 
 ## R-5 — The computation rule (FR-001 – FR-009)
 
@@ -211,6 +301,9 @@ as `bigint` hundredths.
 - **Same moment**: the lower number is earlier. Numbers carry per-channel prefixes and suffixes, so
   they are compared by code with digit runs as numbers (`Intl.Collator('en', { numeric: true })`), then
   by id.
+- **A linked record whose Organization is not the link's** does not count, for orders and quotes alike, even if
+  its new Organization is on the project (FR-007a). The rule is given the link's Organization beside each
+  record and returns the left-out ones with the reason.
 - **A linked record its owner no longer answers** does not count.
 
 *Rejected*: reusing CRM's `value-calculation.ts`. It adds orders and quotes and uses gross, and a module
@@ -222,10 +315,17 @@ may not import another's internals. A shared package for ten lines of addition i
 is written by `projects.project.create` and `projects.project.update` through an optional
 `valueOverride` boolean, under the existing `version`.
 
-- **Database rule**: `check (not value_overridden or value_amount is not null)`. Clearing the value ends
-  the override in the same write, whether the setting is on or off.
+- **Database rule**: `check (not value_overridden or value_amount is not null)`, **with a trigger before it**. The
+  version now deployed clears the value without knowing the flag (`P/services/project-service.ts:665-674`,
+  `P/commands/project-merge-finalize.command.ts:59-62`); the check alone would turn those writes into a `500` during a
+  rolling deployment or after a rollback. A `before insert or update` trigger sets the flag to false whenever the
+  amount is null, and runs before the check. So clearing the value ends the override whoever does it, and an amount
+  written later does not bring the override back (FR-023). *Rejected*: reading a flag without an amount as
+  automatic and keeping it: the next amount written by the deployed version would become an override nobody chose.
 - **`value` alone** changes the manual value only (FR-023). `valueOverride: true` needs an amount in the
   request or stored, else `422 PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT`.
+- **An override can end without a named choice**: by `value: null`, and by a merge that takes an empty value. Both
+  record it, whether the setting is on or off (FR-022).
 - **While the setting is off** a request naming `valueOverride`, either way, answers
   `422 PROJECT_AUTOMATIC_VALUES_OFF`. FR-023 refuses setting one; refusing to end one too keeps FR-024
   simple (nothing about overrides changes while off).
@@ -255,7 +355,9 @@ existing `DictionaryService` with one more definition, and a nullable `role_id` 
   that to `409 PROJECT_DICTIONARY_ENTRY_IN_USE`.
 - **Writing**: `PUT /projects/:id/organizations` and `POST /projects` take an optional `roles` list beside
   `organizationIds`. An Organization not named in `roles` keeps its role (FR-033); `null` clears it.
-  Protected by `configurationVersion`, as the set is today. `projectCommandPort.setOrganizations` stays
+  Protected by `configurationVersion`, as the set is today. `applyOrganizations` opens its Command only when
+  an Organization is added or removed (`P/services/project-service.ts:927`); a change of roles alone must open
+  it too, so that it is held to the version, raises it, and is refused during a merge. `projectCommandPort.setOrganizations` stays
   as it is and so keeps roles.
 - **An archived role** is accepted only where that Organization already holds it on that project, else
   `422 PROJECT_ORGANIZATION_ROLE_INVALID`.
@@ -280,9 +382,19 @@ dictionary and two join tables, `project_close_loss_reasons` and `project_close_
   completed body adds optional `winReasonIds`. Accepting more is compatible. Answers add `lossReasons`
   and `winReasons`; `lossReason` stays and is the first chosen by dictionary `position`, which is fixed
   at creation.
-- **No refinement on the schema**: `P/services/project-command-port.ts` takes
-  `CloseProjectBodySchema.options` and calls `.omit` on them, which a refined schema refuses. "At least
-  one" is checked in the service and answers the same `400 VALIDATION_FAILED` at `lossReasonId` as today.
+- **No refinement on the schema**: `P/services/project-command-port.ts` takes `CloseProjectBodySchema.options` and
+  calls `.omit` on them, which a refined schema refuses. "At least one" is one shared function, asked by the
+  **route**, which answers `400 VALIDATION_FAILED` at `lossReasonId`, and by the **port** after its parse, which
+  answers `422 VALIDATION_FAILED` with the same path. Both are today's answers (`parseOrRefuse`, same file).
+- **`ProjectCloseInput` is written by hand** (`CT/projects.ts:1388`), not derived from the body, and is widened
+  separately.
+- **Reopening clears both sets by a trigger** on `projects`: when `state` becomes `open`, the rows of both join
+  tables go. The version now deployed reopens by clearing only `loss_reason_id`
+  (`P/services/move-service.ts:370`); without the trigger its leftovers would return at the next close. Closing
+  replaces the rows, and reads take them only for a project in the matching state. The module already has a
+  trigger on this table (`projects_open_has_current_stage`, `20261026T144350_projects_init.ts:246`).
+  *Rejected*: deleting in the reopen Command only, for the reason above; comparing `closed_at` on both sides: it
+  works, but leaves stale rows that keep a reason "in use".
 - **Existing rows need no data migration.** Every read takes the join table **union**
   `projects.loss_reason_id`. That keeps old rows, rows closed by the old version during a rolling
   deployment, and rows written by raw SQL (`packages/demo-composition/src/projects.ts:637`, test and
@@ -322,7 +434,9 @@ function takes the strict one of `product-scoped-values.ts`, which refuses a use
 sharing that expression inside the package; the other two are not touched.
 
 **Validation.** One function in contracts, `webAddressHref(value): string | null`: a whole `http` or
-`https` address, no user name or password, no whitespace or backslash, at most 2 048 characters. Used on
+`https` address, no user name or password, no whitespace or backslash, at most 2 048 characters, and **no
+control, format or line-separator character** (`\p{Cc}`, `\p{Cf}`, `\p{Zl}`, `\p{Zp}`): the shared pattern alone accepts
+bidirectional and zero-width characters. Used on
 write **and** again before rendering, so a value stored earlier can never become a `javascript:` link.
 
 - `validateAndMerge` (`CF/services/custom-field-value.service.ts`) runs `coerce` over **every**
@@ -343,6 +457,10 @@ write **and** again before rendering, so a value stored earlier can never become
 | `formatReadValue` in note threads, `ProjectHistory`, CRM cards and lists, quote PDF data | plain text, unchanged |
 | Storefront company page (`customFieldDisplayValue`), customer and API answers | stored text, unchanged (FR-045) |
 
+**A host that is not plain ASCII** may look like another one. It is not refused, as such names are real; the
+link shows the host as the browser parses it (`xn--…`) after the address. All links are drawn by one kit
+component, `WebAddressLink`, which calls `webAddressHref`.
+
 The link uses `target="_blank"` and `rel="noopener noreferrer nofollow"`, as `ReferenceText.tsx:186`.
 The shared panel gives the link to quotes without a change in `quote_requests`.
 
@@ -354,12 +472,6 @@ so at most two project streams run at once.
 
 ## Where the spec and the code disagree
 
-| # | Finding | Handling |
-| --- | --- | --- |
-| S-1 | FR-018 says "an order placed from a quote". The platform names a quote only on the **first** order placed from it, and never on an administrator's or an API order (R-3) | Planned as the platform knows it; the rest is linked by hand. OQ-1 |
-| S-2 | FR-013 gives no time limit. After a module comes back, changes made meanwhile can take up to an hour to reach the list; the project's own screen is right at once | OQ-2 |
-| S-3 | "The one with the lower number counts as earlier": numbers have prefixes per sales channel | Defined in R-5 |
-| S-4 | FR-023 refuses *setting* an override while the setting is off and is silent on *ending* one | Both refused (R-6) |
-| S-5 | "Past history entries keep the name they were recorded under" is not how the history names ids today | Names are stored for roles (R-7). Close reasons keep today's behaviour: the history names their code from the live dictionary |
-| S-6 | A quote's parties can change after it is linked, so its Organization may no longer be on the project. The spec is silent | It keeps counting while linked |
-| S-7 | A linked **opportunity** shows its own value to a holder of `crm:read`, and that value can come from a quote | Existing behaviour of 163; not changed. SC-003 is read without it |
+The findings of the first version (which orders name a quote, the hour after Projects was off, the comparison of
+numbers, ending an override while off, names in history, moved records, a linked opportunity's own value) are
+answered in `spec.md`. The moved record is FR-007a. Open: nothing that changes the plan.

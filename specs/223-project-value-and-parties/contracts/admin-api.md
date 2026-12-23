@@ -43,7 +43,7 @@ Organization on that project. Existing refusals are unchanged (`PROJECT_ORGANIZA
 // ProjectSummarySchema — setting on
 valueBasis?: {
   origin: 'manual' | 'computed';
-  source: 'orders' | 'quote' | null;                    // computed only
+  source: 'orders' | 'quote' | null;                    // computed and not unavailable
   agreement: 'agreed' | 'partial' | 'none' | null;      // source 'quote' and readable
   unavailable: boolean;                                 // true ⇒ value is null
 };
@@ -62,25 +62,30 @@ valueDetail?: {
 
 // ProjectLinkSchema — setting on, link readable
 counted?: ProjectValue;      // it counts, at this net amount
-leftOutForCurrency?: true;
+leftOut?: 'currency' | 'organization_changed';   // linked, but does not count
 ```
 
 The three small sets are exported with the `@extensible unknown values: …` marker from their first
 release.
 
-- `valueDetail` is computed live, in the **caller's** scope, only from kinds the caller may read. If the
-  owner does not answer one of the linked records of those kinds to the caller, the stored figure is shown
-  instead, still under the access rule, and nothing is marked. Otherwise a live figure that differs from the
-  stored one marks the project due. So a narrower reader never sees a low sum and never causes a write.
-- A caller who may read orders but not quotes gets a live figure while an order counts. If the value comes
-  from a quote it is unavailable, and vice versa. A caller without `orders:read` cannot tell live which tier
-  applies, so the stored source decides.
-- `unavailable`: the reader may not read that kind of record, or the source is a quote while Quote
-  Requests is off. Then `value` is `null`, `agreement` is `null` and `leftOut` is empty.
+- `valueDetail` is computed live, in the caller's scope. A linked record its owner does not answer to the caller does
+  not count: whoever sees the project reaches every Organization of it, so such a record has moved or is gone
+  (research R-1). **There is no fallback to the stored figure.** If no order counts, a quote is linked and the caller may
+  not read quotes, the value is unavailable. A live figure that differs from the stored one marks the project due,
+  once, and only when the caller may read both kinds.
+- `unavailable`: the reader may not read that kind of record; or cannot reach the record the figure comes from; or
+  their reach is limited and the project waits for its recalculation (normally seconds); or the source is a quote while Quote
+  Requests is off. Then `value`, `source` and `agreement` are `null` and `leftOut` is empty: neither amount nor
+  **currency** is answered anywhere.
+- A record whose Organization is no longer the link's does not count (FR-007a); a merge of two Organizations is not
+  such a change. On `ProjectLinkSchema` it has
+  `leftOut: 'organization_changed'` for a reader who can see it; for anybody else `available` is `false`, as today.
 - `valueDetail.manual` is a labelled field of its own and is never put in place of an unavailable value.
 - `sort=value`: unavailable and empty values come last in both directions.
 - Analytics envelope: `excluded.valueUnavailable?: number`, beside `noValue`, in the money figures.
 - A merged (archived) project has no computed value.
+- While the setting is `hidden` (PR-4), the generic settings routes answer `404 SETTING_NOT_REGISTERED` for it on read,
+  write and reset, and leave it out of the list (`packages/modules/settings/src/backend/routes.admin.ts:148-164`).
 
 ## 4. Override (PR-6)
 
@@ -110,7 +115,7 @@ Guarded by `version`, as every other field of the project. The merge preview's v
 
 | Request | Answer |
 | --- | --- |
-| lost, neither key | `400 VALIDATION_FAILED` at `lossReasonId`, as today |
+| lost, neither key | route: `400 VALIDATION_FAILED` at `lossReasonId`; `projectCommandPort.close`: `422 VALIDATION_FAILED` at the same path. Both as today |
 | lost, an unknown or archived reason | `422 PROJECT_LOSS_REASON_INVALID`, as today |
 | completed, none named, an active win reason exists | `422 PROJECT_WIN_REASON_REQUIRED` |
 | completed, an unknown or archived win reason | `422 PROJECT_WIN_REASON_INVALID` |
