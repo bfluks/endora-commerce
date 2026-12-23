@@ -81,8 +81,12 @@ export type ProjectCloseHookData = {
   readonly projectId: string;
   readonly state: ProjectOutcome;
   readonly stageId: string;
-  /** The loss reason's code when lost, else `null`. Never the loss comment. */
+  /** The loss reason's code when lost, else `null` — the first of `lossReasonCodes`. Never the loss comment. */
   readonly lossReasonCode: string | null;
+  /** Every loss reason's code, in list order, when lost (`specs/223-project-value-and-parties/` FR-037). */
+  readonly lossReasonCodes?: readonly string[];
+  /** Every win reason's code, in list order, when completed (FR-038); empty when none was named. */
+  readonly winReasonCodes?: readonly string[];
 };
 
 /** `projects.project.reopen` — a closed Project was reopened, back into `stageId`. */

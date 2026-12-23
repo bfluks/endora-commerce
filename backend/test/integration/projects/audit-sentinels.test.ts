@@ -188,7 +188,8 @@ describe('projects — the audit log carries no free text (D-288, #1226)', () =>
       await refresh();
       await ok(
         await callProjects(h, 'POST', `/${project.id}/close`, {
-          payload: { outcome: 'lost', lossReasonId: reasons.other, comment: S.lossComment, version: project.version },
+          // `specs/223-project-value-and-parties/` FR-037: the reasons by the new key.
+          payload: { outcome: 'lost', lossReasonIds: [reasons.other], comment: S.lossComment, version: project.version },
         }),
       );
       await refresh();
@@ -277,6 +278,14 @@ describe('projects — the audit log carries no free text (D-288, #1226)', () =>
       const entry = await entryOf(action);
       expect(Object.keys({ ...entry.stateBefore, ...entry.stateAfter }), action).not.toContain('stageName');
     }
+  });
+
+  it('the close records its reasons by code, the comment by length only (223 FR-037, data-model §7)', async () => {
+    expect((await entryOf('projects.project.close')).stateAfter).toMatchObject({
+      lossReasonCode: 'other',
+      lossReasonCodes: ['other'],
+      lossCommentLength: S.lossComment.length,
+    });
   });
 
   it('the history serves the names from the Project’s own store, as older entries carried them', async () => {

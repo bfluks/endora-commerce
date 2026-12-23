@@ -329,31 +329,31 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 11: backend
 
-- [ ] T060 [S3] Contracts of admin-api.md §5 in `CT/projects.ts`: bodies, detail, event, hook data, two error codes, and
+- [x] T060 [S3] Contracts of admin-api.md §5 in `CT/projects.ts`: bodies, detail, event, hook data, two error codes, and
   `ProjectCloseInput`, **which is written by hand** (`CT/projects.ts:1388`) and widened separately. The `lossReasonId`
   cases of `CT/projects.test.ts` and `BT/contract/projects/projects.contract.test.ts`: the old body and the route's `400`
   for a missing reason answer as today (FR-037, FR-038, FR-040)
-- [ ] T061 [S3] Migration `projects_close_reasons` with its trigger and three entities (DM-5), with their merge declarations; in
+- [x] T061 [S3] Migration `projects_close_reasons` with its trigger and three entities (DM-5), with their merge declarations; in
   `migration.test.ts`: down keeps the single reason and leaves no trigger or function (FR-036, FR-041)
-- [ ] T062 [S3] `P/services/win-reason-service.ts` and routes; loss reasons "in use" also through the join table.
+- [x] T062 [S3] `P/services/win-reason-service.ts` and routes; loss reasons "in use" also through the join table.
   New `BT/contract/projects/win-reasons.contract.test.ts` on `dictionary-contract.ts`; the join-table case in
   `loss-reasons.contract.test.ts` (FR-036)
-- [ ] T063 [S3] `close` in `P/services/move-service.ts`, replacing whatever rows are there; the shared "at least one" check in the
+- [x] T063 [S3] `close` in `P/services/move-service.ts`, replacing whatever rows are there; the shared "at least one" check in the
   route. New `BT/integration/projects/close-reasons.test.ts`: two reasons; old single body; both keys united;
   archived refused; win reason required only while one is active; a refusal leaves the project open; a caller
   without `projects:write` is refused (FR-037, FR-038, FR-040, FR-048)
-- [ ] T064 [S3] Reopening clears both sets; history keeps them. In the T063 file, also **the deployed version's statement**: a raw
+- [x] T064 [S3] Reopening clears both sets; history keeps them. In the T063 file, also **the deployed version's statement**: a raw
   update that reopens and clears only `loss_reason_id`, then a close with another reason, shows, counts and
   stores that one only; the same for a won project. An entry in `audit-sentinels.test.ts` (FR-039)
-- [ ] T065 [S3] `lossReasons` and `winReasons` in `#detail`, as a union with the column and only in the matching state; a row
+- [x] T065 [S3] `lossReasons` and `winReasons` in `#detail`, as a union with the column and only in the matching state; a row
   written by raw SQL still shows its reason (FR-039 – FR-041)
-- [ ] T066 [S3] `byReason` in `analytics-service.ts`; case in `analytics.test.ts`: two reasons on one project, old
+- [x] T066 [S3] `byReason` in `analytics-service.ts`; case in `analytics.test.ts`: two reasons on one project, old
   row counted, shares of all lost (FR-042)
-- [ ] T067 [S3] Event, hook data and command port. Cases in `project-command-port.test.ts`: a lost close without a reason is
+- [x] T067 [S3] Event, hook data and command port. Cases in `project-command-port.test.ts`: a lost close without a reason is
   **still `422`** there; closing as completed is refused when a reason is needed (FR-038, FR-050)
-- [ ] T068 [S3] Merge keeps the survivor's reasons, one case in `project-merge.e2e.test.ts`; off-state case in
+- [x] T068 [S3] Merge keeps the survivor's reasons, one case in `project-merge.e2e.test.ts`; off-state case in
   `off-state.test.ts` (FR-047)
-- [ ] T069 [S3] OpenAPI baseline (FR-050)
+- [x] T069 [S3] OpenAPI baseline (FR-050)
 
 **Verification**: `be` on `migration`, `close-reasons`, `audit-sentinels`, `analytics`, `project-merge.e2e`,
 `off-state` (integration) and `win-reasons.contract`, `loss-reasons.contract`, `project-command-port`,

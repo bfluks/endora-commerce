@@ -55,6 +55,9 @@ import { ProjectComment } from './entities/project-comment.entity.js';
 import { ProjectLink } from './entities/project-link.entity.js';
 import { ProjectLossReason } from './entities/project-loss-reason.entity.js';
 import { ProjectOrganizationRole } from './entities/project-organization-role.entity.js';
+import { ProjectWinReason } from './entities/project-win-reason.entity.js';
+import { ProjectCloseLossReason } from './entities/project-close-loss-reason.entity.js';
+import { ProjectCloseWinReason } from './entities/project-close-win-reason.entity.js';
 import { ProjectMember } from './entities/project-member.entity.js';
 import { ProjectMemberRole } from './entities/project-member-role.entity.js';
 import { ProjectMessageRead } from './entities/project-message-read.entity.js';
@@ -100,6 +103,7 @@ import { createLinkedRecordOwners, type LinkedRecordOwners } from './services/li
 import { ProjectLookupService } from './services/lookup-service.js';
 import { createLossReasonService } from './services/loss-reason-service.js';
 import { createOrganizationRoleService } from './services/organization-role-service.js';
+import { createWinReasonService } from './services/win-reason-service.js';
 import { ProjectMentionService } from './services/mention-service.js';
 import { MoveService } from './services/move-service.js';
 import { createOwnerReadChecks, type OwnerReadChecks } from './services/owner-read-permissions.js';
@@ -165,6 +169,7 @@ interface ProjectsCradle {
   readonly projectsRoleService: DictionaryService;
   readonly projectsLossReasonService: DictionaryService;
   readonly projectsOrganizationRoleService: DictionaryService;
+  readonly projectsWinReasonService: DictionaryService;
   readonly projectsLookupService: ProjectLookupService;
   readonly projectsOwnerReadChecks: OwnerReadChecks;
   readonly projectsLinkedRecordOwners: LinkedRecordOwners;
@@ -375,6 +380,10 @@ export function registerModule(ctx: ModuleContext): void {
     // a Project's Organization, no permission (FR-031).
     projectsOrganizationRoleService: ctx
       .asFunction(({ emFactory, commandBus }: ProjectsCradle) => createOrganizationRoleService({ emFactory, commandBus }))
+      .singleton(),
+    // `specs/223-project-value-and-parties/` FR-036 — win reasons: why a Project was completed.
+    projectsWinReasonService: ctx
+      .asFunction(({ emFactory, commandBus }: ProjectsCradle) => createWinReasonService({ emFactory, commandBus }))
       .singleton(),
   });
   // --- end of Project Roles and loss reasons ------------------------------------------------
@@ -963,6 +972,7 @@ export function registerModule(ctx: ModuleContext): void {
       roleService: cradle.projectsRoleService,
       lossReasonService: cradle.projectsLossReasonService,
       organizationRoleService: cradle.projectsOrganizationRoleService,
+      winReasonService: cradle.projectsWinReasonService,
       requireAdmin: cradle.requireAdmin,
     });
     await registerAnalyticsRoutes(app, {
@@ -1097,13 +1107,16 @@ export function registerModule(ctx: ModuleContext): void {
  * `@RuleScoped` and read only through `ProjectAccess`. `ProjectListSavedView`
  * holds the list's saved views (issue #1734): an administrator's own row,
  * `@GlobalEntity`. `ProjectOrganizationRole` is the list of Organization roles
- * (`specs/223-project-value-and-parties/` data-model §2), configuration.
+ * (`specs/223-project-value-and-parties/` data-model §2), configuration;
+ * `ProjectWinReason` the win reasons, and `ProjectCloseLossReason` and
+ * `ProjectCloseWinReason` the reasons a closed Project holds (data-model §5).
  */
 export const entities = [
   // Configuration (`@GlobalEntity`).
   ProjectRole,
   ProjectLossReason,
   ProjectOrganizationRole,
+  ProjectWinReason,
   ProjectTemplate,
   ProjectTemplateRole,
   ProjectTemplateStage,
@@ -1129,6 +1142,8 @@ export const entities = [
   ProjectAttachment,
   ProjectStageAlertDelivery,
   ProjectValueChange,
+  ProjectCloseLossReason,
+  ProjectCloseWinReason,
 ];
 
 /**

@@ -30,6 +30,7 @@ import type { ProjectAccess } from './project-access.js';
 import { projectRecordOf } from './project-read-port.js';
 import type { ProjectReadService } from './project-read-service.js';
 import type { ProjectService } from './project-service.js';
+import { LOSS_REASON_REQUIRED, namesNoLossReason } from '../domain/close-reasons.js';
 
 /**
  * `projectCommandPort` (`specs/186-aggregate-ports/` US7, issue #1828) — the
@@ -192,6 +193,8 @@ export class ProjectCommandService implements ProjectCommandPort {
   async close(id: string, input: ProjectCloseInput, options: AggregateCommandOptions = {}): Promise<ProjectRecord> {
     const caller = callerOf(options);
     const body = parseOrRefuse(closeInputSchema, input);
+    // `specs/223-project-value-and-parties/` FR-037: a lost close without a reason is still 422 here.
+    if (namesNoLossReason(body)) parseOrRefuse(LOSS_REASON_REQUIRED, body);
     const version = parseOrRefuse(expectedVersionSchema, options.expectedVersion);
     const visible = await this.deps.moves.closeProject(id, { ...body, version }, caller);
     return this.#recordAfterWrite(visible.id);

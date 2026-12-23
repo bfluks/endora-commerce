@@ -18,6 +18,8 @@
   "errors.PROJECT_LOSS_REASON_INVALID": "Wybierz powód utraty z listy.",
   "errors.PROJECT_MEMBER_INVALID": "Członek musi być aktywnym administratorem, a każda rola musi być jedną z używanych ról projektowych.",
   "errors.PROJECT_ORGANIZATION_ROLE_INVALID": "Wybierz rolę organizacji z listy. Zarchiwizowana rola zostaje tylko tam, gdzie organizacja już ją ma.",
+  "errors.PROJECT_WIN_REASON_INVALID": "Wybierz powód wygranej z listy. Powód zarchiwizowany w międzyczasie nie jest już proponowany.",
+  "errors.PROJECT_WIN_REASON_REQUIRED": "Wybierz co najmniej jeden powód wygranej, aby zakończyć projekt.",
   "errors.PROJECT_STAGE_HAS_TASKS": "Ten etap zawiera zadania. Przenieś je lub usuń przed usunięciem etapu.",
   "errors.PROJECT_STAGE_GATE_OPEN_TASKS": "Projekt nie może opuścić tego etapu, dopóki niektóre jego zadania nie są wykonane ani anulowane.",
   "errors.PROJECT_STAGE_TASKS_NOT_RETRYABLE": "Nie ma czego tworzyć ponownie: zadania tego etapu zostały utworzone lub pominięte albo ich tworzenie nie zakończyło się błędem.",

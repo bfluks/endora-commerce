@@ -643,6 +643,42 @@ describe('projectCommandPort — the admin routes’ Commands (#1828)', () => {
     expect(await entries(project.id)).toHaveLength(count);
   });
 
+  it('close (223 FR-037, FR-038): a lost close without a reason is still 422 at lossReasonId; several reasons are taken; completing needs a win reason once one is active', async () => {
+    const [a, b] = await pair();
+    const reasons = await dictionaryIds(h, 'project_loss_reasons');
+    const count = (await entries(a.id)).length;
+    for (const input of [{ outcome: 'lost' as const }, { outcome: 'lost' as const, lossReasonIds: [] }]) {
+      const refused = await refusal(asAdmin(() => port.close(a.id, input)));
+      expect(refused).toMatchObject({ statusCode: 422, code: ERROR_CODES.VALIDATION_FAILED });
+      expect(JSON.stringify(refused.details)).toContain('lossReasonId');
+    }
+    expect(await entries(a.id)).toHaveLength(count);
+    const lost = await asAdmin(() =>
+      port.close(a.id, { outcome: 'lost', lossReasonIds: [reasons['competitor']!.toUpperCase(), reasons['price']!] }),
+    );
+    expect(lost.state).toBe('lost');
+    expect((await getProject(h, a.id)).lossReasons?.map((reason) => reason.id)).toEqual([reasons['price'], reasons['competitor']]);
+
+    const added = await callProjects(h, 'POST', '/win-reasons', { payload: { defaultName: 'Port win', name: { en: 'Port win' } } });
+    expect(added.statusCode, added.body).toBe(201);
+    const winReasonId = (added.json() as { data: { id: string } }).data.id;
+    try {
+      await asAdmin(() => port.moveToStage(b.id, { toStageId: stageNamed(b, 'Build') }));
+      await asAdmin(() => port.moveToStage(b.id, { toStageId: stageNamed(b, 'Handover') }));
+      const before = (await entries(b.id)).length;
+      expect(await refusal(asAdmin(() => port.close(b.id, { outcome: 'completed' })))).toMatchObject({
+        statusCode: 422,
+        code: ERROR_CODES.PROJECT_WIN_REASON_REQUIRED,
+      });
+      expect(await entries(b.id)).toHaveLength(before);
+      const won = await asAdmin(() => port.close(b.id, { outcome: 'completed', winReasonIds: [winReasonId] }));
+      expect(won.state).toBe('completed');
+      expect((await getProject(h, b.id)).winReasons).toEqual([{ id: winReasonId, name: 'Port win' }]);
+    } finally {
+      await callProjects(h, 'POST', `/win-reasons/${winReasonId}/archive`);
+    }
+  });
+
   it('fails closed while projects is off, and nothing is written', async () => {
     const [project] = await pair();
     const count = (await entries(project.id)).length;

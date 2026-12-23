@@ -75,8 +75,11 @@ export const PROJECTS_AUDIT_KEYS: ReadonlySet<string> = new Set([
   'entryId',
   'notes',
   'note',
-  // Closing: the loss reason by code, the comment by length.
+  // Closing: the loss reason by code, the comment by length; every loss and win reason by
+  // code (`specs/223-project-value-and-parties/` FR-037, FR-038, data-model §7).
   'lossReasonCode',
+  'lossReasonCodes',
+  'winReasonCodes',
   'lossCommentLength',
   // Notes and messages: by id, kind and length.
   'commentId',

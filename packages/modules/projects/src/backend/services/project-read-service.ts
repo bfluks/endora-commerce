@@ -504,8 +504,13 @@ export class ProjectReadService {
     return this.#dictionary('project_organization_roles', activeOnly, language);
   }
 
+  /** `GET /projects/win-reasons` (`specs/223-project-value-and-parties/` FR-036) — as the loss reasons. */
+  async winReasons(activeOnly: boolean, language: string): Promise<ProjectLossReason[]> {
+    return this.#dictionary('project_win_reasons', activeOnly, language);
+  }
+
   async #dictionary(
-    table: 'project_roles' | 'project_loss_reasons' | 'project_organization_roles',
+    table: 'project_roles' | 'project_loss_reasons' | 'project_organization_roles' | 'project_win_reasons',
     activeOnly: boolean,
     language: string,
   ): Promise<ProjectRole[]> {
@@ -622,6 +627,7 @@ export class ProjectReadService {
       viewerRows,
       templateRows,
       lossRows,
+      winRows,
       linkRows,
       unread,
       permissions,
@@ -657,10 +663,25 @@ export class ProjectReadService {
               Array<{ id: string; name: string }>
             >)
           : Promise.resolve([]),
-        row.loss_reason_id
+        // `specs/223-project-value-and-parties/` FR-039 – FR-041, research R-8: a lost Project's
+        // reasons are its join rows united with its column — a row closed by the version before
+        // this one, or written by raw SQL, still shows its reason — and only while it is lost.
+        row.state === 'lost'
           ? (em.execute(
-              `select lr."id", lr."name", lr."default_name" from "project_loss_reasons" lr where lr."id" = ?`,
-              [row.loss_reason_id],
+              `select lr."id", lr."name", lr."default_name" from "project_loss_reasons" lr
+                where lr."id" = ?
+                   or lr."id" in (select c."loss_reason_id" from "project_close_loss_reasons" c where c."project_id" = ?)
+                order by lr."position", lr."default_name", lr."id"`,
+              [row.loss_reason_id, row.id],
+            ) as Promise<Array<{ id: string; name: Record<string, string>; default_name: string }>>)
+          : Promise.resolve([]),
+        // A completed Project's win reasons (FR-038, FR-039), and only while it is completed.
+        row.state === 'completed'
+          ? (em.execute(
+              `select wr."id", wr."name", wr."default_name" from "project_win_reasons" wr
+                where wr."id" in (select c."win_reason_id" from "project_close_win_reasons" c where c."project_id" = ?)
+                order by wr."position", wr."default_name", wr."id"`,
+              [row.id],
             ) as Promise<Array<{ id: string; name: Record<string, string>; default_name: string }>>)
           : Promise.resolve([]),
         em.execute(`select count(*)::int as "n" from "project_links" l where l."project_id" = ?`, [row.id]) as Promise<
@@ -692,7 +713,11 @@ export class ProjectReadService {
           (positionOf.get(a.fromStageId) ?? 0) - (positionOf.get(b.fromStageId) ?? 0) ||
           (positionOf.get(a.toStageId) ?? 0) - (positionOf.get(b.toStageId) ?? 0),
       );
-    const loss = lossRows[0];
+    const named = (reason: { id: string; name: Record<string, string>; default_name: string }) => ({
+      id: reason.id,
+      name: pickLocalized(reason.name, language) || reason.default_name,
+    });
+    const lossReasons = lossRows.map(named);
 
     return {
       ...summary!,
@@ -703,7 +728,10 @@ export class ProjectReadService {
       viewers: viewerRows.map((v) => ({ id: v.admin_user_id, name: nameOf(v.admin_user_id) })),
       template: templateRows[0] ? { id: templateRows[0].id, name: templateRows[0].name } : null,
       lostStageId: row.lost_stage_id,
-      lossReason: loss ? { id: loss.id, name: pickLocalized(loss.name, language) || loss.default_name } : null,
+      // The first of the reasons in list order, for a client that reads one (FR-040).
+      lossReason: lossReasons[0] ?? null,
+      lossReasons,
+      winReasons: winRows.map(named),
       lossComment: row.loss_comment,
       stages,
       moves,

@@ -522,4 +522,33 @@ describe('projects — analytics (US10, SC-005)', () => {
       expect(response.statusCode, response.body).toBe(400);
     });
   });
+  describe('losses by reason with several reasons (specs/223-project-value-and-parties/ FR-042)', () => {
+    it('counts a Project once under each of its reasons, an old row by its one reason, each share of all lost', async () => {
+      const organization = await seedCrmOrganization(h.em(), 'analytics-reasons');
+      const lose = async (body: Record<string, unknown>): Promise<string> => {
+        const project = await createProject(h, { title: 'Lost, counted', visibility: 'everyone', organizationIds: [organization] });
+        created.push(project.id);
+        const response = await closeProject(h, project.id, { outcome: 'lost', version: project.version, ...body });
+        expect(response.statusCode, response.body).toBe(200);
+        return project.id;
+      };
+      await lose({ lossReasonIds: [reasons['price'], reasons['competitor']] });
+      await lose({ lossReasonIds: [reasons['price']] });
+      // A row the version before this one wrote: its one reason in the column, no join row.
+      const old = await lose({ lossReasonId: reasons['competitor'] });
+      await h.em().getConnection().execute(`delete from "project_close_loss_reasons" where "project_id" = ?`, [old]);
+
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw' }).format(new Date());
+      const response = await callProjects(h, 'GET', `/analytics/losses?from=${today}&to=${today}&organizationId=${organization}`);
+      expect(response.statusCode, response.body).toBe(200);
+      const answer = ProjectAnalyticsLossesResponseSchema.parse(response.json());
+      expect(answer.projectCount).toBe(3);
+      expect(answer.data.byReason.map((row) => [row.code, row.count, row.share])).toEqual([
+        ['competitor', 2, 2 / 3],
+        ['price', 2, 2 / 3],
+      ]);
+      // Shares of all lost Projects add up to more than 1.
+      expect(answer.data.byReason.reduce((sum, row) => sum + row.share, 0)).toBeGreaterThan(1);
+    });
+  });
 });

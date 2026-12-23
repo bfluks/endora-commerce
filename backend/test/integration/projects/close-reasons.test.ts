@@ -1,0 +1,326 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  ProjectAnalyticsLossesResponseSchema,
+  ProjectDetailResponseSchema,
+  ProjectWinReasonResponseSchema,
+  type ProjectDetail,
+} from '@endora-commerce/contracts';
+import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
+import { seedCrmAdmin, seedCrmOrganization } from '../../helpers/seed-crm.js';
+import {
+  callProjects,
+  closeProject,
+  createProject,
+  deleteProjects,
+  dictionaryIds,
+  errorShape,
+  getProject,
+  moveProjectOk,
+  reopenProject,
+  stageNamed,
+  warsawToday,
+} from './helpers.js';
+
+/**
+ * `specs/223-project-value-and-parties/` FR-037 – FR-040, FR-048 — closing a
+ * Project with several reasons (`POST /projects/:id/close`, contracts/admin-api.md
+ * §5, research R-8), and FR-039 with the deployed version's reopen (T064).
+ *
+ * A lost close names one or more active loss reasons, by `lossReasonId`,
+ * `lossReasonIds` or both (united); a completed close names win reasons, and
+ * must once an active one exists. Every refusal leaves the Project open and
+ * writes nothing. Reopening clears both sets — by a trigger, so also the
+ * reopen of the version deployed before this one — and the trail keeps them.
+ */
+describe('projects — close reasons (223)', () => {
+  let h: BackendServerHandle;
+  let organizationId: string;
+  let reasons: Record<string, string>;
+  const projects: string[] = [];
+  const winReasons: string[] = [];
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+    organizationId = await seedCrmOrganization(h.em(), 'close-reasons');
+    reasons = await dictionaryIds(h, 'project_loss_reasons');
+  });
+
+  afterAll(async () => {
+    await deleteProjects(h, projects);
+    if (winReasons.length > 0) {
+      await h
+        .em()
+        .getConnection()
+        .execute(`delete from "project_win_reasons" where "id" = any(?::uuid[])`, [`{${winReasons.join(',')}}`]);
+    }
+    await teardownBackendServer(h);
+  });
+
+  async function project(title = 'Closed for reasons'): Promise<ProjectDetail> {
+    const made = await createProject(h, { title, visibility: 'everyone', organizationIds: [organizationId] });
+    projects.push(made.id);
+    return made;
+  }
+
+  /** A Project in its last Stage, from which it may be completed. */
+  async function completable(): Promise<ProjectDetail> {
+    const made = await project('To be completed');
+    await moveProjectOk(h, made.id, stageNamed(made, 'Build'), made.version);
+    await moveProjectOk(h, made.id, stageNamed(made, 'Handover'), made.version + 1);
+    return getProject(h, made.id);
+  }
+
+  async function addWinReason(defaultName: string): Promise<string> {
+    const response = await callProjects(h, 'POST', '/win-reasons', { payload: { defaultName, name: { en: defaultName } } });
+    expect(response.statusCode, response.body).toBe(201);
+    const id = ProjectWinReasonResponseSchema.parse(response.json()).data.id;
+    winReasons.push(id);
+    return id;
+  }
+
+  async function archiveWinReasons(): Promise<void> {
+    for (const id of winReasons) await callProjects(h, 'POST', `/win-reasons/${id}/archive`);
+  }
+
+  /** What a refusal must leave as it was: the state, the version, the stored reasons, the trail. */
+  async function state(projectId: string) {
+    const connection = h.em().getConnection();
+    const [row] = (await connection.execute(`select "state", "version", "loss_reason_id" from "projects" where "id" = ?`, [
+      projectId,
+    ])) as Array<Record<string, unknown>>;
+    const loss = await connection.execute(`select "loss_reason_id" from "project_close_loss_reasons" where "project_id" = ?`, [projectId]);
+    const win = await connection.execute(`select "win_reason_id" from "project_close_win_reasons" where "project_id" = ?`, [projectId]);
+    const trail = (await h.auditLogService.query({ objectType: 'project', objectId: projectId })).length;
+    return { row, loss, win, trail };
+  }
+
+  async function storedLossReasons(projectId: string): Promise<string[]> {
+    const rows = (await h
+      .em()
+      .getConnection()
+      .execute(`select "loss_reason_id" from "project_close_loss_reasons" where "project_id" = ? order by 1`, [projectId])) as Array<{
+      loss_reason_id: string;
+    }>;
+    return rows.map((row) => row.loss_reason_id);
+  }
+
+  async function lossCounts(): Promise<Record<string, number>> {
+    const today = warsawToday();
+    const response = await callProjects(h, 'GET', `/analytics/losses?from=${today}&to=${today}&organizationId=${organizationId}`);
+    expect(response.statusCode, response.body).toBe(200);
+    const answer = ProjectAnalyticsLossesResponseSchema.parse(response.json());
+    return Object.fromEntries(answer.data.byReason.map((row) => [row.code, row.count]));
+  }
+
+  const detailOf = (body: string): ProjectDetail => ProjectDetailResponseSchema.parse(JSON.parse(body)).data;
+
+  it('lost for two reasons, named in capitals: both stored lowered, shown in list order, the first as the one reason', async () => {
+    const made = await project();
+    const response = await closeProject(h, made.id, {
+      outcome: 'lost',
+      lossReasonIds: [reasons['competitor']!.toUpperCase(), reasons['price']!],
+      version: made.version,
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const lost = detailOf(response.body);
+    // *Price* is first in the list, so it is the first reason whatever the order sent.
+    expect(lost.lossReasons?.map((reason) => reason.id)).toEqual([reasons['price'], reasons['competitor']]);
+    expect(lost.lossReason?.id).toBe(reasons['price']);
+    expect(await storedLossReasons(made.id)).toEqual([reasons['price'], reasons['competitor']].sort());
+    const [row] = (await h.em().getConnection().execute(`select "loss_reason_id" from "projects" where "id" = ?`, [made.id])) as Array<{
+      loss_reason_id: string;
+    }>;
+    expect(row!.loss_reason_id).toBe(reasons['price']);
+    const [entry] = await h.auditLogService.query({ objectType: 'project', objectId: made.id, action: 'projects.project.close' });
+    expect(entry?.stateAfter).toMatchObject({ lossReasonCode: 'price', lossReasonCodes: ['price', 'competitor'] });
+  });
+
+  it('the old single body closes as before; both keys given are united', async () => {
+    const single = await project();
+    const old = await closeProject(h, single.id, { outcome: 'lost', lossReasonId: reasons['other'], version: single.version });
+    expect(old.statusCode, old.body).toBe(200);
+    expect(detailOf(old.body).lossReasons?.map((reason) => reason.id)).toEqual([reasons['other']]);
+
+    const both = await project();
+    const united = await closeProject(h, both.id, {
+      outcome: 'lost',
+      lossReasonId: reasons['no_decision'],
+      lossReasonIds: [reasons['price'], reasons['no_decision']],
+      version: both.version,
+    });
+    expect(united.statusCode, united.body).toBe(200);
+    expect(detailOf(united.body).lossReasons?.map((reason) => reason.id)).toEqual([reasons['price'], reasons['no_decision']]);
+  });
+
+  it('a lost close naming no reason is refused at lossReasonId, as before — 400, nothing written', async () => {
+    const made = await project();
+    const before = await state(made.id);
+    for (const payload of [{ outcome: 'lost', version: made.version }, { outcome: 'lost', lossReasonIds: [], version: made.version }]) {
+      const response = await closeProject(h, made.id, payload);
+      expect(response.statusCode, response.body).toBe(400);
+      expect(errorShape(response.body)).toMatchObject({ code: 'VALIDATION_FAILED' });
+    }
+    const missing = await closeProject(h, made.id, { outcome: 'lost', version: made.version });
+    expect(JSON.stringify(errorShape(missing.body))).toContain('lossReasonId');
+    expect(await state(made.id)).toEqual(before);
+  });
+
+  it('an archived loss reason among several is refused — 422, the Project stays open and nothing is written', async () => {
+    const made = await project();
+    const response = await callProjects(h, 'POST', '/loss-reasons', { payload: { defaultName: 'Retired reason', name: { en: 'Retired reason' } } });
+    expect(response.statusCode, response.body).toBe(201);
+    const retired = (response.json() as { data: { id: string } }).data.id;
+    try {
+      await callProjects(h, 'POST', `/loss-reasons/${retired}/archive`);
+      const before = await state(made.id);
+      const refused = await closeProject(h, made.id, {
+        outcome: 'lost',
+        lossReasonIds: [reasons['price'], retired],
+        version: made.version,
+      });
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(errorShape(refused.body)).toMatchObject({ code: 'PROJECT_LOSS_REASON_INVALID' });
+      expect(await state(made.id)).toEqual(before);
+    } finally {
+      await h.em().getConnection().execute(`delete from "project_loss_reasons" where "id" = ?`, [retired]);
+    }
+  });
+
+  it('a win reason is required only while one is active; an archived one is refused; a refusal leaves the Project open', async () => {
+    // No active win reason: completing asks for none, as before (FR-038).
+    const plain = await completable();
+    const asBefore = await closeProject(h, plain.id, { outcome: 'completed', version: plain.version });
+    expect(asBefore.statusCode, asBefore.body).toBe(200);
+    expect(detailOf(asBefore.body).winReasons).toEqual([]);
+
+    const price = await addWinReason('Best price');
+    const speed = await addWinReason('Fast delivery');
+    try {
+      const made = await completable();
+      const before = await state(made.id);
+      const none = await closeProject(h, made.id, { outcome: 'completed', version: made.version });
+      expect(none.statusCode, none.body).toBe(422);
+      expect(errorShape(none.body)).toMatchObject({ code: 'PROJECT_WIN_REASON_REQUIRED' });
+      expect(await state(made.id)).toEqual(before);
+
+      await callProjects(h, 'POST', `/win-reasons/${speed}/archive`);
+      const archived = await closeProject(h, made.id, { outcome: 'completed', winReasonIds: [price, speed], version: made.version });
+      expect(archived.statusCode, archived.body).toBe(422);
+      expect(errorShape(archived.body)).toMatchObject({ code: 'PROJECT_WIN_REASON_INVALID' });
+      expect(await state(made.id)).toEqual(before);
+
+      const won = await closeProject(h, made.id, { outcome: 'completed', winReasonIds: [price.toUpperCase()], version: made.version });
+      expect(won.statusCode, won.body).toBe(200);
+      expect(detailOf(won.body).winReasons).toEqual([{ id: price, name: 'Best price' }]);
+      const [entry] = await h.auditLogService.query({ objectType: 'project', objectId: made.id, action: 'projects.project.close' });
+      expect(entry?.stateAfter).toMatchObject({ state: 'completed', winReasonCodes: ['best_price'] });
+    } finally {
+      await archiveWinReasons();
+    }
+  });
+
+  it('a caller without projects:write is refused 403 and nothing is written (FR-048)', async () => {
+    const made = await project();
+    const reader = await seedCrmAdmin(h.em(), 'close-reasons-reader', ['projects:read']);
+    try {
+      const before = await state(made.id);
+      const response = await closeProject(
+        h,
+        made.id,
+        { outcome: 'lost', lossReasonIds: [reasons['price']], version: made.version },
+        reader.cookies,
+      );
+      expect(response.statusCode, response.body).toBe(403);
+      expect(await state(made.id)).toEqual(before);
+    } finally {
+      reader.undo();
+    }
+  });
+
+  it('reopening clears both sets; the trail keeps the reasons it was closed for (FR-039)', async () => {
+    const made = await project();
+    const lost = await closeProject(h, made.id, {
+      outcome: 'lost',
+      lossReasonIds: [reasons['price'], reasons['competitor']],
+      version: made.version,
+    });
+    expect(lost.statusCode, lost.body).toBe(200);
+    const reopened = await reopenProject(h, made.id, detailOf(lost.body).version);
+    expect(reopened.statusCode, reopened.body).toBe(200);
+    const open = detailOf(reopened.body);
+    expect(open).toMatchObject({ state: 'open', lossReason: null, lossReasons: [], winReasons: [] });
+    expect(await storedLossReasons(made.id)).toEqual([]);
+    const [entry] = await h.auditLogService.query({ objectType: 'project', objectId: made.id, action: 'projects.project.close' });
+    expect(entry?.stateAfter).toMatchObject({ lossReasonCodes: ['price', 'competitor'] });
+  });
+
+  it('the deployed version’s reopen, which clears only loss_reason_id: the next close shows, counts and stores its own reason only', async () => {
+    const made = await project('Reopened by the previous version');
+    const lost = await closeProject(h, made.id, {
+      outcome: 'lost',
+      lossReasonIds: [reasons['price'], reasons['competitor']],
+      version: made.version,
+    });
+    expect(lost.statusCode, lost.body).toBe(200);
+    const closedIn = stageNamed(made, 'Design');
+    // The statement the version deployed before this one runs to reopen (`move-service.ts`).
+    await h
+      .em()
+      .getConnection()
+      .execute(
+        `update "projects" set "state" = 'open', "closed_at" = null, "current_stage_id" = ?, "lost_stage_id" = null,
+                "loss_reason_id" = null, "loss_comment" = null, "version" = "version" + 1 where "id" = ?`,
+        [closedIn, made.id],
+      );
+    const before = await lossCounts();
+    const reopened = await getProject(h, made.id);
+    const again = await closeProject(h, made.id, { outcome: 'lost', lossReasonId: reasons['other'], version: reopened.version });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(detailOf(again.body).lossReasons?.map((reason) => reason.id)).toEqual([reasons['other']]);
+    expect(await storedLossReasons(made.id)).toEqual([reasons['other']]);
+    const after = await lossCounts();
+    expect((after['other'] ?? 0) - (before['other'] ?? 0)).toBe(1);
+    expect(after['price'] ?? 0).toBe(before['price'] ?? 0);
+    expect(after['competitor'] ?? 0).toBe(before['competitor'] ?? 0);
+  });
+
+  it('the same for a won Project: reopened by the previous version, its win reasons do not come back', async () => {
+    const price = await addWinReason('Good fit');
+    try {
+      const made = await completable();
+      const won = await closeProject(h, made.id, { outcome: 'completed', winReasonIds: [price], version: made.version });
+      expect(won.statusCode, won.body).toBe(200);
+      await h
+        .em()
+        .getConnection()
+        .execute(
+          `update "projects" set "state" = 'open', "closed_at" = null, "version" = "version" + 1 where "id" = ?`,
+          [made.id],
+        );
+      expect(await h.em().getConnection().execute(`select 1 from "project_close_win_reasons" where "project_id" = ?`, [made.id])).toEqual([]);
+      const lost = await closeProject(h, made.id, { outcome: 'lost', lossReasonId: reasons['price'], version: (await getProject(h, made.id)).version });
+      expect(lost.statusCode, lost.body).toBe(200);
+      expect(detailOf(lost.body)).toMatchObject({ state: 'lost', winReasons: [] });
+    } finally {
+      await archiveWinReasons();
+    }
+  });
+
+  it('a lost row written by raw SQL, with no join rows, still shows and counts its reason (FR-041)', async () => {
+    const made = await project('Written by hand');
+    const before = await lossCounts();
+    await h
+      .em()
+      .getConnection()
+      .execute(
+        `update "projects" set "state" = 'lost', "closed_at" = now(), "lost_stage_id" = "current_stage_id",
+                "loss_reason_id" = ? where "id" = ?`,
+        [reasons['no_decision'], made.id],
+      );
+    const shown = await getProject(h, made.id);
+    expect(shown.lossReasons?.map((reason) => reason.id)).toEqual([reasons['no_decision']]);
+    expect(shown.lossReason?.id).toBe(reasons['no_decision']);
+    const after = await lossCounts();
+    expect((after['no_decision'] ?? 0) - (before['no_decision'] ?? 0)).toBe(1);
+  });
+});

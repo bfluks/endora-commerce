@@ -13,6 +13,7 @@ import { HttpError } from '@endora-commerce/platform/http';
 import { randomUUID } from 'crypto';
 import type { ProjectLossReason } from '../entities/project-loss-reason.entity.js';
 import type { ProjectOrganizationRole } from '../entities/project-organization-role.entity.js';
+import type { ProjectWinReason } from '../entities/project-win-reason.entity.js';
 import type { ProjectRole as ProjectRoleEntity } from '../entities/project-role.entity.js';
 import { isUuid } from './project-access.js';
 
@@ -21,9 +22,9 @@ import { isUuid } from './project-access.js';
  * reasons (`specs/163-projects-and-tasks/`, User Story 4; `data-model.md`
  * §2.1; `contracts/admin-api.md` §2.5), and Organization roles
  * (`specs/223-project-value-and-parties/` FR-026). One shape, one set of
- * writes, so one implementation; `role-service.ts`, `loss-reason-service.ts`
- * and `organization-role-service.ts` say which table it writes and what
- * "in use" means for it.
+ * writes, so one implementation; `role-service.ts`, `loss-reason-service.ts`,
+ * `organization-role-service.ts` and `win-reason-service.ts` (FR-036) say
+ * which table it writes and what "in use" means for it.
  *
  * Every write is one Command (Constitution XIII) with `objectType`
  * `project_role` or `project_loss_reason` and the actions `<prefix>.create`,
@@ -55,13 +56,17 @@ import { isUuid } from './project-access.js';
  * applies. Nothing here grants or withdraws a permission (FR-009).
  */
 
-type DictionaryEntity = typeof ProjectRoleEntity | typeof ProjectLossReason | typeof ProjectOrganizationRole;
+type DictionaryEntity =
+  | typeof ProjectRoleEntity
+  | typeof ProjectLossReason
+  | typeof ProjectOrganizationRole
+  | typeof ProjectWinReason;
 
 export interface DictionaryDefinition {
   entity: DictionaryEntity;
-  table: 'project_roles' | 'project_loss_reasons' | 'project_organization_roles';
-  objectType: 'project_role' | 'project_loss_reason' | 'project_organization_role';
-  actionPrefix: 'projects.role' | 'projects.loss_reason' | 'projects.organization_role';
+  table: 'project_roles' | 'project_loss_reasons' | 'project_organization_roles' | 'project_win_reasons';
+  objectType: 'project_role' | 'project_loss_reason' | 'project_organization_role' | 'project_win_reason';
+  actionPrefix: 'projects.role' | 'projects.loss_reason' | 'projects.organization_role' | 'projects.win_reason';
   /** The code an empty slug falls back to. */
   fallbackCode: string;
   /** Whether a Project or a Template uses row `id` — read on the Command's `em`. */

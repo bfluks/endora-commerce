@@ -463,4 +463,60 @@ describe('projects off-state (Constitution XVII)', () => {
       },
     );
   });
+  describe('win reasons and close reasons (223 FR-047)', () => {
+    const REASONS = `${API}/win-reasons`;
+    let projectId = '';
+    let lossReasons: string[] = [];
+
+    beforeAll(async () => {
+      const rows = (await h
+        .em()
+        .getConnection()
+        .execute(`select "id" from "project_loss_reasons" where "archived_at" is null order by "position" limit 2`)) as Array<{ id: string }>;
+      lossReasons = rows.map((row) => row.id);
+      const project = await createProject(h, { title: 'Close reasons while off', organizationIds: [TEST_ORGANIZATION_ID] });
+      projectId = project.id;
+      const closed = await h.app.inject({
+        method: 'POST',
+        url: `${API}/${projectId}/close`,
+        cookies: admin,
+        payload: { outcome: 'lost', lossReasonIds: lossReasons, version: project.version },
+      });
+      expect(closed.statusCode, closed.body).toBe(200);
+    });
+
+    afterAll(async () => {
+      await deleteProjects(h, [projectId]);
+    });
+
+    it('the list and its writes are absent while off, and restored after', async () => {
+      const write = (method: 'POST' | 'PATCH' | 'DELETE', url: string, payload: unknown = {}) => ({ method, url, cookies: admin, payload });
+      await expectModuleAbsent(h, 'projects', {
+        routes: [
+          { url: REASONS, cookies: admin },
+          write('POST', REASONS, { defaultName: '' }),
+          write('PATCH', `${REASONS}/${ID}`, { defaultName: 'x' }),
+          write('POST', `${REASONS}/${ID}/archive`),
+          write('POST', `${REASONS}/${ID}/restore`),
+          write('DELETE', `${REASONS}/${ID}`, undefined),
+        ],
+        adminPresence: { cookies: admin },
+        settingWrite: { code: 'projects.visibility', value: 'everyone', cookies: admin },
+      });
+    });
+
+    it.each<OffStateAxis>(['deactivated', 'platform-unavailable'])(
+      'a lost Project is not reopened while %s, and its reasons are there after',
+      async (axis) => {
+        await withModuleOff('projects', axis, async () => {
+          const response = await h.app.inject({ method: 'POST', url: `${API}/${projectId}/reopen`, cookies: admin, payload: { version: 1 } });
+          expect(response.statusCode, response.body).toBe(503);
+          expect((response.json() as { error: { code: string } }).error.code).toBe('MODULE_DISABLED');
+        });
+        const back = await h.app.inject({ method: 'GET', url: `${API}/${projectId}`, cookies: admin });
+        expect(back.statusCode, back.body).toBe(200);
+        expect((back.json() as { data: ProjectDetail }).data.lossReasons?.map((reason) => reason.id).sort()).toEqual([...lossReasons].sort());
+      },
+    );
+  });
 });

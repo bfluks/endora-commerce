@@ -317,7 +317,6 @@ describe('§2.2 move, close, reopen', () => {
       comment: 'Went with the competitor',
       version: 4,
     });
-    rejects(projects.CloseProjectBodySchema, { outcome: 'lost', version: 4 });
     rejects(projects.CloseProjectBodySchema, { outcome: 'cancelled', version: 4 });
     rejects(projects.CloseProjectBodySchema, { outcome: 'completed' });
     rejects(projects.CloseProjectBodySchema, {
@@ -326,6 +325,34 @@ describe('§2.2 move, close, reopen', () => {
       comment: 'x'.repeat(2001),
       version: 4,
     });
+  });
+
+  it('close (223 FR-037, FR-038, FR-040): several reasons, each once; the old single body as today', () => {
+    // "At least one loss reason" is asked by the route and the port, not the schema (research R-8).
+    accepts(projects.CloseProjectBodySchema, { outcome: 'lost', version: 4 });
+    accepts(projects.CloseProjectBodySchema, { outcome: 'lost', lossReasonIds: [UUID_A, UUID_B], version: 4 });
+    accepts(projects.CloseProjectBodySchema, { outcome: 'lost', lossReasonId: UUID_A, lossReasonIds: [UUID_A, UUID_B], version: 4 });
+    rejects(projects.CloseProjectBodySchema, { outcome: 'lost', lossReasonIds: [], version: 4 });
+    rejects(projects.CloseProjectBodySchema, { outcome: 'lost', lossReasonIds: [UUID_A, UUID_A.toUpperCase()], version: 4 });
+    rejects(projects.CloseProjectBodySchema, {
+      outcome: 'lost',
+      lossReasonIds: Array.from({ length: 51 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`),
+      version: 4,
+    });
+    accepts(projects.CloseProjectBodySchema, { outcome: 'completed', winReasonIds: [UUID_A, UUID_B], version: 4 });
+    accepts(projects.CloseProjectBodySchema, { outcome: 'completed', winReasonIds: [], version: 4 });
+    rejects(projects.CloseProjectBodySchema, { outcome: 'completed', winReasonIds: [UUID_B, UUID_B], version: 4 });
+    rejects(projects.CloseProjectBodySchema, { outcome: 'completed', lossReasonIds: [UUID_A], version: 4 });
+    rejects(projects.CloseProjectBodySchema, { outcome: 'lost', winReasonIds: [UUID_A], lossReasonId: UUID_A, version: 4 });
+  });
+
+  it('the win reasons list and the close reasons of a Project (223 FR-036, FR-039)', () => {
+    accepts(projects.CreateProjectWinReasonBodySchema, { name: { en: 'Best price' }, defaultName: 'Best price' });
+    rejects(projects.UpdateProjectWinReasonBodySchema, {});
+    expect(projects.ProjectWinReasonSchema).toBe(projects.ProjectLossReasonSchema);
+    const shape = projects.ProjectDetailSchema.shape;
+    expect(shape.lossReasons.safeParse([{ id: UUID_A, name: 'Price' }]).success).toBe(true);
+    expect(shape.winReasons.safeParse(undefined).success).toBe(true);
   });
 
   it('reopen: needs the version', () => {
@@ -564,6 +591,8 @@ describe('ports, events and error codes', () => {
       'PROJECT_RECORD_ALREADY_LINKED',
       'PROJECT_LINK_ORGANIZATION_MISMATCH',
       'PROJECT_NOTE_NOT_AUTHOR',
+      'PROJECT_WIN_REASON_INVALID',
+      'PROJECT_WIN_REASON_REQUIRED',
     ]) {
       expect(projects.PROJECTS_ERROR_CODES).toContain(code);
     }

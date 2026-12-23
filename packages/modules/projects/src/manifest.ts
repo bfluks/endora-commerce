@@ -377,6 +377,9 @@ export const manifest = defineModuleManifest({
     { code: 'PROJECT_MEMBER_INVALID' },
     // `specs/223-project-value-and-parties/` FR-028 — an unknown Organization role, or an archived one not held.
     { code: 'PROJECT_ORGANIZATION_ROLE_INVALID' },
+    // `specs/223-project-value-and-parties/` FR-038 — completing: an unknown or archived win reason, or none while one is active.
+    { code: 'PROJECT_WIN_REASON_INVALID' },
+    { code: 'PROJECT_WIN_REASON_REQUIRED' },
     { code: 'PROJECT_STAGE_HAS_TASKS' },
     { code: 'PROJECT_STAGE_GATE_OPEN_TASKS' },
     { code: 'PROJECT_STAGE_TASKS_NOT_RETRYABLE' },
@@ -630,6 +633,10 @@ export const manifest = defineModuleManifest({
           { entity: 'ProjectStageEntry', property: 'projectId', disposition: 'kept' },
           { entity: 'ProjectStageMove', property: 'projectId', disposition: 'kept' },
           { entity: 'ProjectValueChange', property: 'projectId', disposition: 'kept' },
+          // How each was closed: the survivor keeps its own reasons, the loser its own
+          // (`specs/223-project-value-and-parties/` data-model §8, FR-047).
+          { entity: 'ProjectCloseLossReason', property: 'projectId', disposition: 'kept' },
+          { entity: 'ProjectCloseWinReason', property: 'projectId', disposition: 'kept' },
           // The archived loser's own pointer to its survivor (FR-051).
           { entity: 'Project', property: 'mergedIntoProjectId', disposition: 'kept' },
         ],

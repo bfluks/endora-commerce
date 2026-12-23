@@ -151,6 +151,11 @@ const NOT_A_WRITE: Readonly<Record<string, string>> = {
   'projects.organization_role.delete': 'An Organization role, a dictionary entry.',
   'projects.organization_role.archive': 'An Organization role, a dictionary entry.',
   'projects.organization_role.restore': 'An Organization role, a dictionary entry.',
+  'projects.win_reason.create': 'A win reason, a dictionary entry (223 FR-036).',
+  'projects.win_reason.update': 'A win reason, a dictionary entry (223 FR-036).',
+  'projects.win_reason.delete': 'A win reason, a dictionary entry (223 FR-036).',
+  'projects.win_reason.archive': 'A win reason, a dictionary entry (223 FR-036).',
+  'projects.win_reason.restore': 'A win reason, a dictionary entry (223 FR-036).',
   'projects.stage_alert.claim': 'A Stage deadline alert’s delivery state.',
   'projects.stage_alert.record': 'A Stage deadline alert’s delivery state.',
   'projects.stage_alert.release': 'A Stage deadline alert’s delivery state.',
@@ -462,7 +467,7 @@ describe('the project field set’s writers are complete (D-300.49)', () => {
   });
 
   it('resolves the dictionaries’ template-literal actions through each definition’s prefix, every branch', () => {
-    for (const prefix of ['projects.role', 'projects.loss_reason', 'projects.organization_role']) {
+    for (const prefix of ['projects.role', 'projects.loss_reason', 'projects.organization_role', 'projects.win_reason']) {
       for (const suffix of ['create', 'update', 'delete', 'archive', 'restore']) {
         expect(found.actions.has(`${prefix}.${suffix}`), `${prefix}.${suffix}`).toBe(true);
       }

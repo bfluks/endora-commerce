@@ -1657,6 +1657,10 @@ export const ERROR_CODES = {
   PROJECT_MEMBER_INVALID: 'PROJECT_MEMBER_INVALID',
   /** The Organization role is unknown, or archived and not already held by that Organization on that Project. */
   PROJECT_ORGANIZATION_ROLE_INVALID: 'PROJECT_ORGANIZATION_ROLE_INVALID',
+  /** A win reason named on completing is unknown or archived (`specs/223-project-value-and-parties/` FR-038). */
+  PROJECT_WIN_REASON_INVALID: 'PROJECT_WIN_REASON_INVALID',
+  /** Completing names no win reason while an active one exists (FR-038). */
+  PROJECT_WIN_REASON_REQUIRED: 'PROJECT_WIN_REASON_REQUIRED',
   /** A Stage that holds Tasks cannot be deleted. */
   PROJECT_STAGE_HAS_TASKS: 'PROJECT_STAGE_HAS_TASKS',
   /** The Stage's completion gate is closed; `details.openTaskCount` counts the open Tasks, `details.openTasks` names them to a reader of Tasks. */

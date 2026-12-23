@@ -80,7 +80,9 @@ const SQL_WITHOUT_RULE_SCOPED_TABLES: Readonly<Record<string, string>> = {
  * `ProjectAccess` handed out.
  */
 const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
-  'services/analytics-service.ts': 16,
+  // 17 since `specs/223-project-value-and-parties/` FR-042: the losses by reason also read the
+  // reasons a lost Project holds, only for the lost Projects the figure's own selection let through.
+  'services/analytics-service.ts': 17,
   'services/attachment-service.ts': 5,
   // 12 since issue #1905: `listNotes`, the notes listing of `projectReadPort`, is one statement
   // over `project_comments` joined to `projects p` carrying `visibleProjectSql`, and reads
@@ -88,13 +90,17 @@ const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
   'services/comment-service.ts': 12,
   'services/history-service.ts': 1,
   'services/link-service.ts': 4,
-  'services/loss-reason-service.ts': 1,
-  'services/move-service.ts': 4,
+  // 2 since FR-037: "in use" also asks the reasons a closed Project holds beside its first.
+  'services/loss-reason-service.ts': 2,
+  // 6 since FR-037, FR-038: the close replaces the reasons of the Project it loaded and locked.
+  'services/move-service.ts': 6,
   'services/organization-role-service.ts': 1,
+  'services/win-reason-service.ts': 1,
   'services/project-access.ts': 18,
   'services/project-asset-references.ts': 5,
   'services/project-audit-references.ts': 1,
-  'services/project-read-service.ts': 29,
+  // 31 since FR-039: the detail reads the close reasons of the Project `ProjectAccess` let through.
+  'services/project-read-service.ts': 31,
   // 18 since `specs/223-project-value-and-parties/` FR-028: `organization_role_set` reads and writes
   // the role of one pair of the Project the parent Command loaded through `ProjectAccess` and locked.
   'services/project-service.ts': 18,
@@ -250,6 +256,8 @@ describe('the ProjectAccess seam (R-2)', () => {
     expect(entities.map((e) => e.tableName).sort()).toEqual(
       [
         'project_attachments',
+        'project_close_loss_reasons',
+        'project_close_win_reasons',
         'project_comments',
         'project_links',
         'project_member_roles',

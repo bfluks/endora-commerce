@@ -7,13 +7,16 @@ import { DictionaryService, type DictionaryServiceDeps } from './dictionary-serv
  * five seeded ones and any the operator adds. Closing a Project as lost needs
  * one that is not archived (`move-service.ts`).
  *
- * A reason is **in use** while a Project was lost for it — a reopened Project
- * no longer holds one.
+ * A reason is **in use** while a Project was lost for it — as its first reason
+ * (`projects.loss_reason_id`) or as one of several
+ * (`project_close_loss_reasons`, `specs/223-project-value-and-parties/`
+ * FR-037) — a reopened Project no longer holds one.
  */
 export async function lossReasonInUse(em: EntityManager, id: string): Promise<boolean> {
   const [row] = (await em.execute(
-    `select exists (select 1 from "projects" where "loss_reason_id" = ?) as "used"`,
-    [id],
+    `select (exists (select 1 from "projects" where "loss_reason_id" = ?)
+             or exists (select 1 from "project_close_loss_reasons" where "loss_reason_id" = ?)) as "used"`,
+    [id, id],
   )) as [{ used: boolean }];
   return row.used;
 }

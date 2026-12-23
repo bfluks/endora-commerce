@@ -6,7 +6,10 @@ import {
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
 import { TEST_ADMIN_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
-import { Migration20261223T095355ProjectsOrganizationRoles } from '@endora-commerce/mod-projects/migrations';
+import {
+  Migration20261223T095355ProjectsOrganizationRoles,
+  Migration20261223T134924ProjectsCloseReasons,
+} from '@endora-commerce/mod-projects/migrations';
 
 /**
  * `projects`' init migration, read back from the database it produced
@@ -19,12 +22,15 @@ import { Migration20261223T095355ProjectsOrganizationRoles } from '@endora-comme
  */
 
 /**
- * The 26 tables of the data model: seven of configuration, seventeen of
- * Projects, the list's saved views (issue #1734), and the Organization roles
- * (`specs/223-project-value-and-parties/` data-model §2).
+ * The 29 tables of the data model: seven of configuration, seventeen of
+ * Projects, the list's saved views (issue #1734), the Organization roles
+ * (`specs/223-project-value-and-parties/` data-model §2), and the win reasons
+ * with the two close-reason join tables (data-model §5).
  */
 const TABLES = [
   'project_attachments',
+  'project_close_loss_reasons',
+  'project_close_win_reasons',
   'project_comments',
   'project_links',
   'project_list_saved_views',
@@ -49,6 +55,7 @@ const TABLES = [
   'project_templates',
   'project_value_changes',
   'project_viewers',
+  'project_win_reasons',
   'projects',
 ].sort();
 
@@ -126,7 +133,7 @@ describe('projects init migration', () => {
     return { projectId, stageId };
   }
 
-  it('creates the 26 tables of the data model and no twenty-seventh', async () => {
+  it('creates the 29 tables of the data model and no thirtieth', async () => {
     const found = await rows<{ table_name: string }>(
       `select table_name from information_schema.tables
         where table_schema = current_schema()
@@ -134,7 +141,7 @@ describe('projects init migration', () => {
         order by table_name`,
     );
     expect(found.map((row) => row.table_name)).toEqual(TABLES);
-    expect(TABLES).toHaveLength(26);
+    expect(TABLES).toHaveLength(29);
   });
 
   it('has the columns of `projects`, with their types, nullability and defaults', async () => {
@@ -223,6 +230,8 @@ describe('projects init migration', () => {
     expect(found).toEqual(
       [
         'project_attachments',
+        'project_close_loss_reasons',
+        'project_close_win_reasons',
         'project_comments',
         'project_links',
         'project_members',
@@ -660,6 +669,130 @@ describe('projects init migration', () => {
         expect(await run(`select "organization_id" from "project_links" where "project_id" = ?`, [projectId])).toEqual([
           { organization_id: TEST_ORGANIZATION_ID },
         ]);
+      });
+    });
+  });
+  describe('close reasons (specs/223-project-value-and-parties/ data-model §5)', () => {
+    async function inTransaction(body: (run: (sql: string, params?: unknown[]) => Promise<unknown[]>) => Promise<void>): Promise<void> {
+      const em = h.em().fork();
+      await em.begin();
+      try {
+        await body((sql, params = []) => em.execute(sql, params) as Promise<unknown[]>);
+      } finally {
+        await em.rollback();
+      }
+    }
+
+    async function migrate(run: (sql: string) => Promise<unknown[]>, direction: 'up' | 'down'): Promise<void> {
+      const migration = new (Migration20261223T134924ProjectsCloseReasons as unknown as new (
+        driver: unknown,
+        config: unknown,
+      ) => { up(): Promise<void>; down(): Promise<void>; getQueries(): unknown[] })(h.em().getDriver(), h.em().config);
+      await migration[direction]();
+      for (const query of migration.getQueries()) await run(query as string);
+    }
+
+    async function lose(run: (sql: string, params?: unknown[]) => Promise<unknown[]>, projectId: string, stageId: string, reasonId: string): Promise<void> {
+      await run(
+        `update "projects" set "state" = 'lost', "closed_at" = now(), "loss_reason_id" = ?, "lost_stage_id" = ? where "id" = ?`,
+        [reasonId, stageId, projectId],
+      );
+    }
+
+    /** A statement the schema refuses, inside a savepoint so the transaction goes on. */
+    async function refused(
+      run: (sql: string, params?: unknown[]) => Promise<unknown[]>,
+      sql: string,
+      params: unknown[],
+      pattern: RegExp,
+    ): Promise<void> {
+      await run('savepoint "refused"');
+      await expect(run(sql, params)).rejects.toThrow(pattern);
+      await run('rollback to savepoint "refused"');
+    }
+
+    const seededReasons = (run: (sql: string) => Promise<unknown[]>): Promise<Array<{ id: string }>> =>
+      run(`select "id" from "project_loss_reasons" order by "position" limit 2`) as Promise<Array<{ id: string }>>;
+
+    it('seeds no win reason, keys each reason once per Project and refuses deleting a reason a closed Project holds', async () => {
+      const { projectId, stageId } = await insertProject();
+      await inTransaction(async (run) => {
+        await migrate(run, 'down');
+        await migrate(run, 'up');
+        expect(await run(`select 1 from "project_win_reasons"`)).toEqual([]);
+        const [first, second] = await seededReasons(run);
+        await lose(run, projectId, stageId, first!.id);
+        await run(`insert into "project_close_loss_reasons" ("project_id", "loss_reason_id") values (?, ?), (?, ?)`, [
+          projectId,
+          first!.id,
+          projectId,
+          second!.id,
+        ]);
+        await refused(
+          run,
+          `insert into "project_close_loss_reasons" ("project_id", "loss_reason_id") values (?, ?)`,
+          [projectId, second!.id],
+          /duplicate key|unique/i,
+        );
+        await refused(run, `delete from "project_loss_reasons" where "id" = ?`, [second!.id], /foreign key/i);
+        const [win] = (await run(
+          `insert into "project_win_reasons" ("code", "default_name", "position") values ('best_price_m', 'Best price M', 10) returning "id"`,
+        )) as Array<{ id: string }>;
+        await run(`insert into "project_close_win_reasons" ("project_id", "win_reason_id") values (?, ?)`, [projectId, win!.id]);
+        await refused(run, `delete from "project_win_reasons" where "id" = ?`, [win!.id], /foreign key/i);
+        // Read on the transaction's own connection: the migration holds its tables.
+        const indexes = (await run(
+          `select indexdef from pg_indexes where schemaname = current_schema() and tablename in ('project_close_loss_reasons', 'project_close_win_reasons')`,
+        )) as Array<{ indexdef: string }>;
+        const definitions = indexes.map((row) => row.indexdef);
+        expect(definitions).toEqual(expect.arrayContaining([expect.stringMatching(/\(loss_reason_id\)/), expect.stringMatching(/\(win_reason_id\)/)]));
+        // A Project deleted takes its rows with it.
+        await run(`delete from "projects" where "id" = ?`, [projectId]);
+        expect(await run(`select 1 from "project_close_loss_reasons" where "project_id" = ?`, [projectId])).toEqual([]);
+      });
+    });
+
+    it('reopening clears both sets — also by a statement that knows only loss_reason_id', async () => {
+      const { projectId, stageId } = await insertProject();
+      await inTransaction(async (run) => {
+        const [first, second] = await seededReasons(run);
+        await lose(run, projectId, stageId, first!.id);
+        await run(`insert into "project_close_loss_reasons" ("project_id", "loss_reason_id") values (?, ?), (?, ?)`, [
+          projectId,
+          first!.id,
+          projectId,
+          second!.id,
+        ]);
+        // The reopen of the version deployed before this one.
+        await run(
+          `update "projects" set "state" = 'open', "closed_at" = null, "lost_stage_id" = null, "loss_reason_id" = null, "current_stage_id" = ? where "id" = ?`,
+          [stageId, projectId],
+        );
+        expect(await run(`select 1 from "project_close_loss_reasons" where "project_id" = ?`, [projectId])).toEqual([]);
+        // An update that leaves the state alone clears nothing.
+        await lose(run, projectId, stageId, first!.id);
+        await run(`insert into "project_close_loss_reasons" ("project_id", "loss_reason_id") values (?, ?)`, [projectId, second!.id]);
+        await run(`update "projects" set "title" = 'renamed' where "id" = ?`, [projectId]);
+        expect(await run(`select 1 from "project_close_loss_reasons" where "project_id" = ?`, [projectId])).toHaveLength(1);
+      });
+    });
+
+    it('down keeps each lost Project’s single reason and leaves no table, trigger or function', async () => {
+      const { projectId, stageId } = await insertProject();
+      await inTransaction(async (run) => {
+        const [first, second] = await seededReasons(run);
+        await lose(run, projectId, stageId, first!.id);
+        await run(`insert into "project_close_loss_reasons" ("project_id", "loss_reason_id") values (?, ?)`, [projectId, second!.id]);
+        await migrate(run, 'down');
+        expect(await run(`select "loss_reason_id" from "projects" where "id" = ?`, [projectId])).toEqual([{ loss_reason_id: first!.id }]);
+        expect(
+          await run(
+            `select "table_name" from information_schema.tables where table_schema = current_schema() and table_name in ('project_win_reasons', 'project_close_loss_reasons', 'project_close_win_reasons')`,
+          ),
+        ).toEqual([]);
+        expect(await run(`select 1 from pg_trigger where tgname = 'projects_reopen_clears_close_reasons'`)).toEqual([]);
+        expect(await run(`select 1 from pg_proc where proname = 'projects_reopen_clears_close_reasons'`)).toEqual([]);
+        await migrate(run, 'up');
       });
     });
   });

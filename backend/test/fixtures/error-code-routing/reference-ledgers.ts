@@ -1078,6 +1078,20 @@ export const MINTED_ERROR_CODES: MintedErrorCodes = {
       'that is unknown, or archived and not already held by that Organization on that Project (422). The noun is the ' +
       'Project; the raise site is `ProjectService` of `projects`.',
   },
+  PROJECT_WIN_REASON_INVALID: {
+    to: 'projects',
+    reason:
+      'Minted by `specs/223-project-value-and-parties/` FR-038 (contracts/admin-api.md §5) for a win reason named on ' +
+      'completing a Project that is unknown or archived (422). The noun is the Project; the one raise site is ' +
+      '`MoveService.closeProject` of `projects`.',
+  },
+  PROJECT_WIN_REASON_REQUIRED: {
+    to: 'projects',
+    reason:
+      'Minted by `specs/223-project-value-and-parties/` FR-038 (contracts/admin-api.md §5) for completing a Project ' +
+      'without a win reason while an active one exists (422). The noun is the Project; the one raise site is ' +
+      '`MoveService.closeProject` of `projects`.',
+  },
   TASK_VIEW_NAME_TAKEN: {
     to: 'tasks',
     reason:

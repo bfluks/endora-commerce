@@ -18,8 +18,11 @@ import {
 import { withCallerOptions, type CallerOptions, type CommandBus } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
 import { randomUUID } from 'crypto';
+import { closeReasonIds } from '../domain/close-reasons.js';
 import { enterStage, todayIn } from '../domain/deadline.js';
 import { StageGraph } from '../domain/stage-graph.js';
+import { ProjectCloseLossReason } from '../entities/project-close-loss-reason.entity.js';
+import { ProjectCloseWinReason } from '../entities/project-close-win-reason.entity.js';
 import { ProjectStage } from '../entities/project-stage.entity.js';
 import { ProjectStageEntry } from '../entities/project-stage-entry.entity.js';
 import { ProjectStageMove } from '../entities/project-stage-move.entity.js';
@@ -243,7 +246,9 @@ export class MoveService {
     const stageId = visible.current_stage_id!;
     const { stages } = await this.deps.read.graphOf(visible.id);
     const stage = stages.find((s) => s.id === stageId)!;
-    let lossReasonCode: string | null = null;
+    // `specs/223-project-value-and-parties/` FR-037, FR-038: the reasons named, lowered where
+    // they enter and each once; read and ordered by the list, refused before anything is written.
+    let reasons: CloseReason[] = [];
     if (body.outcome === 'completed') {
       if (!stage.completion_permitted) {
         throw new HttpError(
@@ -253,9 +258,13 @@ export class MoveService {
           { stageId },
         );
       }
+      reasons = await this.#activeWinReasons(this.deps.emFactory(), closeReasonIds(body.winReasonIds));
     } else {
-      lossReasonCode = await this.#activeLossReasonCode(body.lossReasonId);
+      reasons = await this.#activeLossReasons(this.deps.emFactory(), closeReasonIds([body.lossReasonId], body.lossReasonIds));
     }
+    const reasonIds = reasons.map((reason) => reason.id);
+    const reasonCodes = reasons.map((reason) => reason.code);
+    const lossReasonCode = body.outcome === 'lost' ? reasonCodes[0]! : null;
     const kind = body.outcome === 'completed' ? 'close_completed' : 'close_lost';
     // Losing a Project is not gated (FR-012).
     const gateNotes = body.outcome === 'completed' ? await this.deps.stageTasks.gate(visible.id, stage) : [];
@@ -268,6 +277,7 @@ export class MoveService {
       state: body.outcome,
       stageId: closedIn,
       lossReasonCode,
+      ...(body.outcome === 'lost' ? { lossReasonCodes: reasonCodes } : { winReasonCodes: reasonCodes }),
     });
     await this.deps.commandBus.run(withCallerOptions<null>({
       action: 'projects.project.close',
@@ -281,15 +291,30 @@ export class MoveService {
         const current = await em.findOne(ProjectStage, { id: project.currentStageId!, projectId: project.id });
         if (!current) throw projectChanged();
         if (body.outcome === 'completed' && !current.completionPermitted) throw projectChanged();
+        // The reasons again, held `for key share` against an archive or a delete
+        // meanwhile: one archived since the check above is refused as it would have been.
+        const held =
+          body.outcome === 'lost'
+            ? await this.#activeLossReasons(em, reasonIds, true)
+            : await this.#activeWinReasons(em, reasonIds, true);
+        if (held.map((reason) => reason.id).join() !== reasonIds.join()) throw reasonInvalid(body.outcome);
         closedIn = current.id;
         project.state = body.outcome;
         project.closedAt = new Date();
         if (body.outcome === 'lost') {
           project.lostStageId = current.id;
-          project.lossReasonId = body.lossReasonId;
+          // The first chosen in list order, for a reader of the one reason (FR-040).
+          project.lossReasonId = reasonIds[0]!;
           project.lossComment = body.comment?.trim() ? body.comment.trim() : null;
         }
         project.version += 1;
+        // Whatever rows are there are replaced by the chosen set (data-model §5).
+        await em.nativeDelete(ProjectCloseLossReason, { projectId: project.id });
+        await em.nativeDelete(ProjectCloseWinReason, { projectId: project.id });
+        for (const id of reasonIds) {
+          if (body.outcome === 'lost') em.create(ProjectCloseLossReason, { projectId: project.id, lossReasonId: id });
+          else em.create(ProjectCloseWinReason, { projectId: project.id, winReasonId: id });
+        }
         em.create(ProjectStageEntry, {
           projectId: project.id,
           kind,
@@ -308,7 +333,10 @@ export class MoveService {
           after: {
             state: project.state,
             stageId: current.id,
-            ...(lossReasonCode ? { lossReasonCode, lossCommentLength: project.lossComment?.length ?? 0 } : {}),
+            ...(lossReasonCode
+              ? { lossReasonCode, lossReasonCodes: reasonCodes, lossCommentLength: project.lossComment?.length ?? 0 }
+              : {}),
+            ...(body.outcome === 'completed' && reasonCodes.length > 0 ? { winReasonCodes: reasonCodes } : {}),
             version: project.version,
           },
         };
@@ -320,7 +348,8 @@ export class MoveService {
           projectId: visible.id,
           outcome: body.outcome,
           stageId,
-          ...(lossReasonCode ? { lossReasonCode } : {}),
+          ...(lossReasonCode ? { lossReasonCode, lossReasonCodes: reasonCodes } : {}),
+          ...(body.outcome === 'completed' && reasonCodes.length > 0 ? { winReasonCodes: reasonCodes } : {}),
         };
         return { eventName: PROJECTS_EVENTS.PROJECT_CLOSED, payload };
       },
@@ -398,15 +427,76 @@ export class MoveService {
     return visible;
   }
 
-  /** The code of a loss reason that exists and is not archived (FR-005), or 422. */
-  async #activeLossReasonCode(lossReasonId: string): Promise<string> {
-    const rows = (await this.deps.emFactory().execute(
-      `select lr."code" from "project_loss_reasons" lr where lr."id" = ? and lr."archived_at" is null`,
-      [lossReasonId],
-    )) as Array<{ code: string }>;
-    if (!rows[0]) {
-      throw new HttpError(422, ERROR_CODES.PROJECT_LOSS_REASON_INVALID, 'Choose a loss reason that is in use.');
-    }
-    return rows[0].code;
+  /**
+   * The loss reasons named, each existing and not archived (FR-005, FR-037), in
+   * list order — or 422 `PROJECT_LOSS_REASON_INVALID`. At least one: the route
+   * and the port refuse a lost close naming none first (`domain/close-reasons.ts`).
+   */
+  async #activeLossReasons(em: EntityManager, ids: readonly string[], lock = false): Promise<CloseReason[]> {
+    if (ids.length === 0) throw lossReasonRequired();
+    const rows = await activeReasons(em, 'project_loss_reasons', ids, lock);
+    if (rows.length !== ids.length) throw reasonInvalid('lost');
+    return rows;
   }
+
+  /**
+   * The win reasons named, each existing and not archived, in list order
+   * (FR-038). None named is accepted while no win reason is active, as before;
+   * otherwise 422 `PROJECT_WIN_REASON_REQUIRED`. An unknown or archived one is
+   * 422 `PROJECT_WIN_REASON_INVALID`.
+   */
+  async #activeWinReasons(em: EntityManager, ids: readonly string[], lock = false): Promise<CloseReason[]> {
+    if (ids.length === 0) {
+      if (lock) return [];
+      const [row] = (await em.execute(
+        `select exists (select 1 from "project_win_reasons" where "archived_at" is null) as "any"`,
+      )) as Array<{ any: boolean }>;
+      if (row?.any) {
+        throw new HttpError(
+          422,
+          ERROR_CODES.PROJECT_WIN_REASON_REQUIRED,
+          'Choose at least one win reason to complete the project.',
+        );
+      }
+      return [];
+    }
+    const rows = await activeReasons(em, 'project_win_reasons', ids, lock);
+    if (rows.length !== ids.length) throw reasonInvalid('completed');
+    return rows;
+  }
+}
+
+/** A close reason as the close records it: by id, and by code for the trail and the hooks. */
+interface CloseReason {
+  readonly id: string;
+  readonly code: string;
+}
+
+/** The active rows of `table` among `ids`, in list order; `lock` holds them `for key share`. */
+async function activeReasons(
+  em: EntityManager,
+  table: 'project_loss_reasons' | 'project_win_reasons',
+  ids: readonly string[],
+  lock: boolean,
+): Promise<CloseReason[]> {
+  return (await em.execute(
+    `select r."id", r."code" from "${table}" r
+      where r."id" = any(?::uuid[]) and r."archived_at" is null
+      order by r."position", r."default_name", r."id"
+      ${lock ? 'for key share' : ''}`,
+    [`{${ids.join(',')}}`],
+  )) as CloseReason[];
+}
+
+function reasonInvalid(outcome: 'completed' | 'lost'): HttpError {
+  return outcome === 'lost'
+    ? new HttpError(422, ERROR_CODES.PROJECT_LOSS_REASON_INVALID, 'Choose a loss reason that is in use.')
+    : new HttpError(422, ERROR_CODES.PROJECT_WIN_REASON_INVALID, 'Choose a win reason that is in use.');
+}
+
+/** A lost close that reached the service naming no reason: the port's answer (`domain/close-reasons.ts`). */
+function lossReasonRequired(): HttpError {
+  return new HttpError(422, ERROR_CODES.VALIDATION_FAILED, 'The Project write is invalid.', [
+    { path: 'lossReasonId', issue: 'A loss reason is required' },
+  ]);
 }

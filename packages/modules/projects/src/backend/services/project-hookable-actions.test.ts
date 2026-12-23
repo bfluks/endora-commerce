@@ -141,7 +141,7 @@ function harness(hooks: readonly HookRegistration[], options: { state?: Project[
         return [{ organization_id: organizationId }];
       }
       if (sql.includes('from "project_organizations"')) return w.organizationIds.map((id) => ({ organization_id: id }));
-      if (sql.includes('from "project_loss_reasons"')) return [{ code: 'price' }];
+      if (sql.includes('from "project_loss_reasons"')) return [{ id: LOSS_REASON_ID, code: 'price' }];
       return [];
     },
     nativeDelete: async (entity: unknown, where: { organizationId?: string }) => {
@@ -402,7 +402,7 @@ describe('a present hook runs on each declared action, with ids, codes and field
     expectNoValues(recording.calls, h.audits);
   });
 
-  it('projects.project.close — the outcome, the Stage and the loss reason by code, never the comment', async () => {
+  it('projects.project.close — the outcome, the Stage and the loss reasons by code, never the comment', async () => {
     const { recording, hooks } = onEveryAction();
     const h = harness(hooks);
 
@@ -416,7 +416,10 @@ describe('a present hook runs on each declared action, with ids, codes and field
 
     expectDeclared(h.commands, PROJECTS.close);
     expect(recording.calls.map((call) => [call.action, call.data])).toEqual([
-      ['projects.project.close', { projectId: PROJECT_ID, state: 'lost', stageId: STAGE_A, lossReasonCode: 'price' }],
+      [
+        'projects.project.close',
+        { projectId: PROJECT_ID, state: 'lost', stageId: STAGE_A, lossReasonCode: 'price', lossReasonCodes: ['price'] },
+      ],
     ]);
     expectNoValues(recording.calls, h.audits);
   });
@@ -645,7 +648,7 @@ describe('an afterCommit handler is delivered through the outbox', () => {
         objectId: PROJECT_ID,
         organizationId: null,
         hookModule: HOOK_MODULE,
-        data: { projectId: PROJECT_ID, state: 'completed', stageId: STAGE_B, lossReasonCode: null },
+        data: { projectId: PROJECT_ID, state: 'completed', stageId: STAGE_B, lossReasonCode: null, winReasonCodes: [] },
       },
     ]);
     for (const row of h.outbox) expect(JSON.stringify(row['data'])).not.toContain(SENTINEL);

@@ -223,6 +223,11 @@ export class ProjectAnalyticsService {
    * The Projects **lost in the range**: per the Stage they were lost in
    * (ranked, the most frequent first), per loss reason, and the value lost per
    * currency. The Stage is named as it was when the Project was lost.
+   *
+   * `specs/223-project-value-and-parties/` FR-042: a Project counts once under
+   * each of its reasons — its join rows united with its column, so a Project
+   * lost before several reasons existed counts too — and each share is of all
+   * lost Projects, so the shares may add up to more than 1.
    */
   async losses(
     query: ProjectAnalyticsQuery,
@@ -259,9 +264,11 @@ export class ProjectAnalyticsService {
               count(*)::int as "n", null::text as "amount"
          from "lost" l group by lower(l."stage_name")
        union all
-       select 'reason', l."loss_reason_id"::text, null, r."code", r."name", r."default_name", count(*)::int, null
-         from "lost" l join "project_loss_reasons" r on r."id" = l."loss_reason_id"
-        group by l."loss_reason_id", r."code", r."name", r."default_name"
+       select 'reason', r."id"::text, null, r."code", r."name", r."default_name", count(distinct l."id")::int, null
+         from "lost" l join "project_loss_reasons" r
+           on r."id" = l."loss_reason_id"
+           or r."id" in (select c."loss_reason_id" from "project_close_loss_reasons" c where c."project_id" = l."id")
+        group by r."id", r."code", r."name", r."default_name"
        union all
        select 'value', l."value_currency", null, null, null, null, count(*)::int,
               sum(l."value_amount")::numeric(18,2)::text

@@ -14,7 +14,7 @@ import { callProjects, deleteProjects, errorShape, getProject } from '../../inte
  * The shared contract of the configuration dictionaries of `projects` —
  * Project Roles and loss reasons (`specs/163-projects-and-tasks/`, User Story
  * 4; `contracts/admin-api.md` §2.5), and Organization roles
- * (`specs/223-project-value-and-parties/` FR-026). All have one shape
+ * (`specs/223-project-value-and-parties/` FR-026) and win reasons (FR-036). All have one shape
  * (`data-model.md` §2.1) and one set of routes, so one body of cases runs
  * against each, from `roles.contract.test.ts`, `loss-reasons.contract.test.ts`
  * and `organization-roles.contract.test.ts`; what differs — how a Project
@@ -28,12 +28,12 @@ import { callProjects, deleteProjects, errorShape, getProject } from '../../inte
  */
 export interface DictionaryContractSpec {
   /** `/roles`, `/loss-reasons` or `/organization-roles`, under `/api/v1/admin/projects`. */
-  path: '/roles' | '/loss-reasons' | '/organization-roles';
-  table: 'project_roles' | 'project_loss_reasons' | 'project_organization_roles';
+  path: '/roles' | '/loss-reasons' | '/organization-roles' | '/win-reasons';
+  table: 'project_roles' | 'project_loss_reasons' | 'project_organization_roles' | 'project_win_reasons';
   /** The audit `objectType` of the dictionary's Commands. */
-  objectType: 'project_role' | 'project_loss_reason' | 'project_organization_role';
+  objectType: 'project_role' | 'project_loss_reason' | 'project_organization_role' | 'project_win_reason';
   /** The audit action prefix: `<prefix>.create`, `.update`, `.archive`, `.restore`, `.delete`. */
-  actionPrefix: 'projects.role' | 'projects.loss_reason' | 'projects.organization_role';
+  actionPrefix: 'projects.role' | 'projects.loss_reason' | 'projects.organization_role' | 'projects.win_reason';
   /**
    * The seeded rows, in order, with their names in both admin languages — none
    * for a list the platform ships empty (Organization roles); the cases about
@@ -48,6 +48,12 @@ export interface DictionaryContractSpec {
   useAnew: (h: BackendServerHandle, id: string) => Promise<{ response: LightMyRequestResponse; projectId: string }>;
   /** The refusal `useAnew` earns for an archived row. */
   archivedRefusal: string;
+  /**
+   * Another way a Project uses row `id`, which the delete must see as well —
+   * a loss reason a lost Project holds beside its first
+   * (`specs/223-project-value-and-parties/` FR-037); answers the Project's id.
+   */
+  alsoUse?: (h: BackendServerHandle, id: string) => Promise<string>;
 }
 
 type Person = { cookies: { b2b_session: string }; adminUserId: string; undo: () => void };
@@ -333,6 +339,14 @@ export function describeDictionaryContract(spec: DictionaryContractSpec): void {
           expect(response.statusCode, response.body).toBe(409);
           expect(errorShape(response.body)).toMatchObject({ code: 'PROJECT_DICTIONARY_ENTRY_IN_USE' });
         }
+      });
+
+      it.runIf(spec.alsoUse !== undefined)('refuses a row a Project uses only the other way — 409 PROJECT_DICTIONARY_ENTRY_IN_USE', async () => {
+        const row = await add('Second thought');
+        createdProjects.push(await spec.alsoUse!(h, row.id));
+        const response = await callProjects(h, 'DELETE', `${path}/${row.id}`);
+        expect(response.statusCode, response.body).toBe(409);
+        expect(errorShape(response.body)).toMatchObject({ code: 'PROJECT_DICTIONARY_ENTRY_IN_USE' });
       });
 
       it('deletes an operator row nothing uses — 204, gone, audited', async () => {

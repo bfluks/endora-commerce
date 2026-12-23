@@ -9,6 +9,7 @@ import { insertCompanyOrganization } from '../../helpers/organization-merge-conf
 import {
   PROJECTS_ADMIN,
   callProjects,
+  closeProject,
   createProject,
   createStageTask,
   deleteProjectTasks,
@@ -416,6 +417,40 @@ describe('Project merge (US6)', () => {
       expect((await getProject(h, survivor.id)).organizations.map((organization) => organization.id).sort()).toEqual(
         [shared, gained].sort(),
       );
+    });
+  });
+
+  describe('close reasons (specs/223-project-value-and-parties/ FR-047, data-model §8)', () => {
+    it('the survivor keeps its own reasons and the archived loser its own', async () => {
+      const reasons = await dictionaryIds(h, 'project_loss_reasons');
+      const survivor = await project('Reasons P', []);
+      const loser = await project('Reasons Q', []);
+      for (const [made, ids] of [
+        [survivor, [reasons['price'], reasons['competitor']]],
+        [loser, [reasons['no_decision']]],
+      ] as const) {
+        const closed = await closeProject(h, made.id, { outcome: 'lost', lossReasonIds: ids, version: made.version });
+        expect(closed.statusCode, closed.body).toBe(200);
+      }
+      const res = await start(survivor.id, { loserId: loser.id, acknowledgeIrreversible: true });
+      expect(res.statusCode, res.body).toBe(202);
+      await h.recordMergeRuntime.run(res.json().data.id);
+      expect(
+        (await h.app.inject({ method: 'GET', url: `/api/v1/admin/project-merges/${res.json().data.id}`, cookies })).json().data.state,
+      ).toBe('completed');
+      const held = async (projectId: string): Promise<string[]> =>
+        (
+          await sql<Array<{ loss_reason_id: string }>>(
+            `select "loss_reason_id" from "project_close_loss_reasons" where "project_id" = ? order by 1`,
+            [projectId],
+          )
+        ).map((row) => row.loss_reason_id);
+      expect(await held(survivor.id)).toEqual([reasons['price'], reasons['competitor']].sort());
+      expect(await held(loser.id)).toEqual([reasons['no_decision']]);
+      expect((await getProject(h, survivor.id)).lossReasons?.map((reason) => reason.id)).toEqual([
+        reasons['price'],
+        reasons['competitor'],
+      ]);
     });
   });
 
