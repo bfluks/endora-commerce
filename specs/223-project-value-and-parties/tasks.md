@@ -111,7 +111,7 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 3: backend
 
-- [ ] T013 [S2] Migration `projects_order_joins` (DM-1a) and `P/entities/project-order-join.entity.ts`, up and
+- [x] T013 [S2] Migration `projects_order_joins` (DM-1a) and `P/entities/project-order-join.entity.ts`, up and
   down in `BT/integration/projects/migration.test.ts`;
   `P/services/order-project-link-service.ts` with the outcomes and pauses of ports-and-events.md §4, using
   `LinkService.holderOf` and `link`; `link_add` and `link_remove` settle the order's row in their transaction (R-3);
@@ -120,7 +120,7 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   quote moved but the order's Organization is on the project; other Organization; already linked elsewhere; a
   frozen project is tried again and joins; **an order linked and unlinked by hand while its row is unsettled stays out**,
   also when the worker had already read the row (FR-018)
-- [ ] T014 [S2] The insert on `order.created.v1` in `P/index.ts` (one statement, failure caught and logged) and the
+- [x] T014 [S2] The insert on `order.created.v1` in `P/index.ts` (one statement, failure caught and logged) and the
   scheduled `P/workers/order-join-worker.ts` with `ctx.worker` and `onClose`. In the T013 file: a failing insert
   leaves the order placed; an order of an Organization without a linked quote writes no row; a subscriber
   registered after this one runs while Redis does not answer; an idle tick opens no system scope; of two workers on
@@ -128,7 +128,7 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   is given up and logged once. Register the
   probe in `BT/unit/tenancy/scheduled-work-probes.test.ts`, reusing `anyRowExists` of
   `P/services/scheduled-work-probe.ts` unchanged (FR-018)
-- [ ] T015 [S2] Case in `BT/integration/projects/off-state.test.ts`: Projects off, the order is placed and
+- [x] T015 [S2] Case in `BT/integration/projects/off-state.test.ts`: Projects off, the order is placed and
   nothing is linked (FR-047)
 - [ ] T016 [P] [S2] The history's wording in `PA/components/ProjectHistory.tsx` and `PI`; one case in
   `ProjectHistory.test.tsx` (FR-018, FR-049)
