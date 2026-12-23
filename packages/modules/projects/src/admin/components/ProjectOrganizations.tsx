@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type {
   ProjectDetail,
@@ -13,6 +13,12 @@ import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { projectsApi } from '../api.js';
 import { errorMessage } from '../lib/labels.js';
 import { ProjectExtensionsContext } from '../lib/use-project-update.js';
+import {
+  isUnchangedDraft,
+  organizationSetOf,
+  rebaseOrganizationsDraft,
+  type OrganizationsDraft,
+} from '../lib/organizations-draft.js';
 import { OrganizationsLookup, type LookupChoice } from './LookupPickers.js';
 
 /**
@@ -33,26 +39,59 @@ export interface OrganizationRoleOptions {
   readonly roles: readonly ProjectOrganizationRole[];
   readonly loading: boolean;
   readonly failed: boolean;
+  /** Read the roles again — after a refusal says one chosen is no longer offered. */
+  readonly reload?: () => void;
 }
 
 /** Every Organization role, read once — archived ones too, as a Project may still hold one. */
 export function useOrganizationRoleOptions(): OrganizationRoleOptions {
-  const [state, setState] = useState<OrganizationRoleOptions>({
+  const [state, setState] = useState<Omit<OrganizationRoleOptions, 'reload'>>({
     roles: [],
     loading: true,
     failed: false,
   });
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     let live = true;
     projectsApi.listOrganizationRoles().then(
       (roles) => live && setState({ roles, loading: false, failed: false }),
-      () => live && setState({ roles: [], loading: false, failed: true }),
+      // A reread that fails keeps the roles already read.
+      () => live && setState((previous) => (reads > 0 ? previous : { roles: [], loading: false, failed: true })),
     );
     return () => {
       live = false;
     };
-  }, []);
-  return state;
+  }, [reads]);
+  const reload = useCallback(() => setReads((count) => count + 1), []);
+  return { ...state, reload };
+}
+
+/** The refusal of a role that is not offered — one archived since the list was read. */
+export function isOrganizationRoleInvalid(failure: unknown): boolean {
+  return (
+    failure instanceof ApiError &&
+    failure.status === 422 &&
+    failure.envelope.error.code === 'PROJECT_ORGANIZATION_ROLE_INVALID'
+  );
+}
+
+/**
+ * The role an Organization is shown and sent with: the one chosen while it is
+ * still offered to it — an active role, or the archived one it holds — and
+ * none once the list, read again, no longer offers it. While the list is not
+ * read the choice stands as it is.
+ */
+export function offeredRoleId(
+  options: OrganizationRoleOptions,
+  held: ReadonlyMap<string, ProjectOrganizationRoleRef>,
+  organizationId: string,
+  roleId: string | null | undefined,
+): string | null {
+  if (!roleId) return null;
+  if (options.loading || options.failed) return roleId;
+  const offered =
+    options.roles.some((role) => role.id === roleId && role.archivedAt === null) || held.get(organizationId)?.id === roleId;
+  return offered ? roleId : null;
 }
 
 /** Whether a role choice is offered at all: an active role exists, or an Organization holds one. */
@@ -109,7 +148,7 @@ export function OrganizationRoleChoices({
   if (!offersRoleChoice(options, held)) return null;
   const active = options.roles.filter((role) => role.archivedAt === null);
   return (
-    <fieldset className="space-y-2" disabled={disabled}>
+    <fieldset className="min-w-0 space-y-2" disabled={disabled}>
       <legend className="text-xs font-medium text-muted-foreground">{t('organizations.rolesLegend')}</legend>
       <ul className="space-y-2">
         {organizations.map((organization, index) => {
@@ -128,7 +167,7 @@ export function OrganizationRoleChoices({
                 id={id}
                 className="min-h-11 sm:min-h-9"
                 aria-label={t('organizations.roleOf', { name: organization.name })}
-                value={value[organization.id] ?? ''}
+                value={offeredRoleId(options, held, organization.id, value[organization.id]) ?? ''}
                 onChange={(event): void => onChange({ ...value, [organization.id]: event.target.value || null })}
               >
                 <option value="">{t('organizations.noRole')}</option>
@@ -149,14 +188,21 @@ export function OrganizationRoleChoices({
   );
 }
 
-/** FR-032: who will not see the Project once an Organization is added. Names nobody. */
+/**
+ * FR-032: who will not see the Project once an Organization is added. Names
+ * nobody. The live region is mounted before it has text and keeps its place,
+ * so the sentence is announced when an Organization is added (WCAG 4.1.3).
+ */
 export function AddedOrganizationNotice({ shown }: { readonly shown: boolean }): ReactNode {
   const t = useTranslation('projects');
-  if (!shown) return null;
   return (
-    <Alert>
-      <AlertDescription>{t('organizations.addedNotice')}</AlertDescription>
-    </Alert>
+    <div role="status" data-testid="organizations-added-notice">
+      {shown ? (
+        <Alert>
+          <AlertDescription>{t('organizations.addedNotice')}</AlertDescription>
+        </Alert>
+      ) : null}
+    </div>
   );
 }
 
@@ -164,11 +210,6 @@ export function AddedOrganizationNotice({ shown }: { readonly shown: boolean }):
 function roleText(role: ProjectOrganizationRoleRef | null | undefined, t: ReturnType<typeof useTranslation>): string {
   if (!role) return t('organizations.noRole');
   return role.archived ? t('organizations.roleArchived', { role: role.name }) : role.name;
-}
-
-interface Draft {
-  organizations: LookupChoice[];
-  roles: Record<string, string | null>;
 }
 
 function heldRoles(project: ProjectDetail): Map<string, ProjectOrganizationRoleRef> {
@@ -179,25 +220,10 @@ function heldRoles(project: ProjectDetail): Map<string, ProjectOrganizationRoleR
   );
 }
 
-function draftOf(project: ProjectDetail): Draft {
-  return {
-    organizations: project.organizations.map(({ id, name }) => ({ id, name })),
-    roles: Object.fromEntries(
-      project.organizations.map((organization) => [organization.id, organization.role?.id ?? null]),
-    ),
-  };
-}
-
-function sameDraft(a: Draft, b: Draft): boolean {
-  const ids = (draft: Draft): string =>
-    draft.organizations
-      .map((organization) => organization.id)
-      .sort()
-      .join(',');
-  return (
-    ids(a) === ids(b) &&
-    a.organizations.every((organization) => (a.roles[organization.id] ?? null) === (b.roles[organization.id] ?? null))
-  );
+/** The draft an edit opens with: the Project's set as it is, kept as the base the save is held to. */
+function draftOf(project: ProjectDetail): OrganizationsDraft {
+  const base = organizationSetOf(project);
+  return { base, organizations: base.organizations, roles: base.roles };
 }
 
 function isProjectChanged(failure: unknown): boolean {
@@ -225,22 +251,27 @@ export function ProjectOrganizations({ project, onChange }: ProjectOrganizations
   const options = useOrganizationRoleOptions();
   const held = heldRoles(project);
   const label = t('organizations.section');
+  // The open editor's own setter, so a conflict can put the rebased draft on screen.
+  const replaceDraft = useRef<(next: OrganizationsDraft) => void>(() => undefined);
+  // No role is said at an Organization only where the operator keeps Organization roles at all.
+  const saysNoRole = options.loading || options.failed || options.roles.length > 0;
 
-  const save = async (draft: Draft): Promise<void> => {
+  const save = async (draft: OrganizationsDraft): Promise<void> => {
     const organizationIds = draft.organizations.map((organization) => organization.id);
     // A list that could not be read sends no roles: each Organization that stays keeps its own (FR-033).
     const roles: ProjectOrganizationRoleInput[] | undefined = options.failed
       ? undefined
       : organizationIds.map((organizationId) => ({
           organizationId,
-          roleId: draft.roles[organizationId] ?? null,
+          roleId: offeredRoleId(options, held, organizationId, draft.roles[organizationId]),
         }));
     let answer: Awaited<ReturnType<typeof projectsApi.setOrganizations>>;
     try {
+      // Held to the version the draft was opened from, never one that moved under it.
       answer = await projectsApi.setOrganizations(project.id, {
         organizationIds,
         ...(roles ? { roles } : {}),
-        configurationVersion: project.configurationVersion,
+        configurationVersion: draft.base.configurationVersion,
       });
     } catch (failure) {
       if (isProjectChanged(failure)) {
@@ -250,9 +281,21 @@ export function ProjectOrganizations({ project, onChange }: ProjectOrganizations
         } catch {
           throw new Error(errorMessage(failure, t('organizations.saveError')));
         }
+        // Somebody else's set, with only this editor's own changes put onto it.
+        const rebased = rebaseOrganizationsDraft(draft, organizationSetOf(reread));
         onChange(reread);
-        throw new Error(t('inlineEdit.conflict'));
+        replaceDraft.current(rebased.draft);
+        const names = rebased.draft.organizations
+          .filter((organization) => rebased.contested.includes(organization.id))
+          .map((organization) => organization.name);
+        throw new Error(
+          names.length > 0
+            ? t('organizations.conflictContested', { names: names.join(', ') })
+            : t('organizations.conflictMerged'),
+        );
       }
+      // A role archived since the list was read: read it again, so it is no longer offered.
+      if (isOrganizationRoleInvalid(failure)) options.reload?.();
       throw new Error(errorMessage(failure, t('organizations.saveError')));
     }
     if ('outOfReach' in answer) {
@@ -265,11 +308,11 @@ export function ProjectOrganizations({ project, onChange }: ProjectOrganizations
   };
 
   return (
-    <section className="space-y-3" aria-labelledby={`project-organizations-${project.id}`}>
+    <section className="min-w-0 space-y-3" aria-labelledby={`project-organizations-${project.id}`}>
       <h3 id={`project-organizations-${project.id}`} className="text-sm font-semibold">
         {label}
       </h3>
-      <InlineEdit<Draft>
+      <InlineEdit<OrganizationsDraft>
         label={label}
         labelVisible={false}
         group
@@ -282,23 +325,26 @@ export function ProjectOrganizations({ project, onChange }: ProjectOrganizations
               {project.organizations.map((organization) => (
                 <li key={organization.id} className="flex flex-wrap gap-x-2">
                   <span className="font-medium">{organization.name}</span>
-                  <span className="text-muted-foreground">{roleText(organization.role, t)}</span>
+                  {organization.role || saysNoRole ? (
+                    <span className="text-muted-foreground">{roleText(organization.role, t)}</span>
+                  ) : null}
                 </li>
               ))}
             </ul>
           )
         }
-        initial={(): Draft => draftOf(project)}
-        unchanged={(draft): boolean => sameDraft(draft, draftOf(project))}
+        initial={(): OrganizationsDraft => draftOf(project)}
+        unchanged={isUnchangedDraft}
         save={save}
         editor={({ id, labelId, draft, setDraft, busy, errorId, describedBy }): ReactNode => {
-          const known = new Set(project.organizations.map((organization) => organization.id));
+          replaceDraft.current = setDraft;
+          const known = new Set(draft.base.organizations.map((organization) => organization.id));
           return (
-            <div role="group" aria-labelledby={labelId} className="space-y-3">
+            <div role="group" aria-labelledby={labelId} className="min-w-0 space-y-3">
               <OrganizationsLookup
                 id={id}
                 ariaLabel={t('field.organizations')}
-                value={draft.organizations}
+                value={[...draft.organizations]}
                 onChange={(organizations): void => setDraft({ ...draft, organizations })}
                 max={50}
                 disabled={busy}

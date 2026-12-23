@@ -407,3 +407,20 @@ describe('Project change history — names and nested changes (issue #460)', () 
     }
   });
 });
+
+describe('a project merge entry (check, spec 223 review)', () => {
+  it('does not show the raw ids of the records a merge moved', async () => {
+    const moved = ['00000000-0000-4000-8000-0000000007a1', '00000000-0000-4000-8000-0000000007a2'];
+    entries = [
+      entry(1, 'projects.project.merge_reassign', null, {
+        mergeId: '00000000-0000-4000-8000-0000000007f1',
+        loserId: '00000000-0000-4000-8000-0000000007f2',
+        moved: 2,
+        ids: moved,
+      }),
+    ];
+    await renderHistory();
+    const text = entryOf('projects.project.merge_reassign').textContent ?? '';
+    for (const id of moved) expect(text).not.toContain(id);
+  });
+});

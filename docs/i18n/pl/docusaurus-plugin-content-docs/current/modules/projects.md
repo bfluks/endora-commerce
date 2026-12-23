@@ -38,7 +38,7 @@ Projekty są w menu bocznym w sekcji **Projekty i zadania → Projekty**
 (`/projects`), dla administratorów, którzy mogą przeglądać projekty. Ich
 konfiguracja to jedna pozycja tej samej sekcji, **Konfiguracja projektów**, dla
 administratorów, którzy mogą konfigurować projekty: cztery karty, **Szablony**
-(`/projects/settings`), **Role** (`/projects/settings/roles`), **Powody
+(`/projects/settings`), **Role w projekcie** (`/projects/settings/roles`), **Powody
 utraty** (`/projects/settings/loss-reasons`) i **Role organizacji**
 (`/projects/settings/organization-roles`). Dotychczasowe adresy,
 `/projects/templates`, `/projects/roles` i `/projects/loss-reasons`, nadal
@@ -116,15 +116,21 @@ Jego zakładki:
   w miejsce cudzej — bez odświeżania strony. Pole dodane do *Przeglądu* przez
   inny moduł zmienia się tak samo.
   Sekcja **Organizacje** wymienia organizacje projektu, każdą z jej rolą — albo
-  *Bez roli* — i informuje, gdy ta rola jest zarchiwizowana. Administrator,
+  *Bez roli*, chyba że nie ma żadnej roli organizacji — i informuje, gdy ta rola
+  jest zarchiwizowana. Administrator,
   który może tworzyć i prowadzić projekty, zmienia je na miejscu: ołówek
   otwiera cały zestaw, w którym dodaje się organizację przez wyszukiwarkę
   (podpowiada tylko organizacje z Twojego zasięgu), wybiera rolę albo jej brak
   przy każdej i usuwa organizację; **Zapisz** wysyła cały zestaw naraz. Gdy
   tylko dodasz organizację, sekcja informuje, że administratorzy bez dostępu do
   niej nie zobaczą projektu. Odmowa — organizacja, do której wciąż należy
-  podpięty dokument — zachowuje Twoje zmiany i podaje powód; zmiana wprowadzona
-  wcześniej przez kogoś innego jest obsługiwana tak jak przy polach powyżej.
+  podpięty dokument — zachowuje Twoje zmiany i podaje powód; rola zarchiwizowana
+  w międzyczasie nie jest już oferowana. Gdy ktoś inny zmienił projekt
+  wcześniej, sekcja wczytuje go ponownie i nanosi na jego zestaw tylko Twoje
+  zmiany — dodane i usunięte organizacje oraz zmienione role: to, co dodała ta
+  osoba, zostaje, a to, co usunęła, nie wraca, chyba że to Twój dodatek; gdzie
+  rolę tej samej organizacji zmieniła też ta osoba, widać Twoją, z nazwą
+  organizacji, i decyzja należy do Ciebie. Sprawdź i **Zapisz** ponownie.
 - **Etapy** — jeden wiersz na etap, z planowanym czasem trwania, rolami
   odpowiedzialnymi i terminem. *Edytuj* otwiera jeden etap naraz: nazwę, kolor,
   planowany czas trwania, role odpowiedzialne, dni alertów, blokadę zakończenia,
@@ -373,7 +379,7 @@ uprawnieniami oraz reguły z sekcji *Kto widzi projekt*. Bycie członkiem
 projektu, w dowolnej roli, jest jednym ze sposobów, by projekt *widzieć*, ale
 nigdy sposobem, by go zmieniać.
 
-**Role** (`/projects/settings/roles`) wymieniają wszystkie role z nazwą w
+Karta **Role w projekcie** (`/projects/settings/roles`) wymienia wszystkie role z nazwą w
 każdym języku panelu administracyjnego. *Handlowiec* i *Kierownik Projektu* są
 dostępne od początku i oznaczone jako **Wbudowana**.
 

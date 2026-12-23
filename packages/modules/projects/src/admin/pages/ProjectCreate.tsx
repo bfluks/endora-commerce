@@ -6,6 +6,7 @@ import {
   PROJECT_FIELD_SET,
   PROJECT_FORMS,
   type CreateProjectBody,
+  type ProjectOrganizationRoleRef,
   type ProjectRole,
   type ProjectTemplateDetail,
   type ProjectTemplateSummary,
@@ -46,12 +47,16 @@ import { AdminUserLookup, OrganizationsLookup, type LookupChoice } from '../comp
 import {
   AddedOrganizationNotice,
   OrganizationRoleChoices,
+  isOrganizationRoleInvalid,
+  offeredRoleId,
   useOrganizationRoleOptions,
 } from '../components/ProjectOrganizations.js';
 import { VisibilityControl, visibilityBody, type VisibilityValue } from '../components/VisibilityControl.js';
 import { customFieldIssues, NewProjectCustomFields } from '../components/ProjectCustomFields.js';
 
 const LIST_PATH = '/projects';
+/** A Project not yet created holds no role: only the active ones are offered. */
+const NO_ROLES_HELD: ReadonlyMap<string, ProjectOrganizationRoleRef> = new Map();
 
 interface StageRow {
   key: number;
@@ -329,7 +334,8 @@ export function ProjectCreate(): ReactNode {
 
     // A role for each Organization still chosen that was given one; none is no role (FR-029).
     const roles = organizations.flatMap((organization) => {
-      const roleId = organizationRoles[organization.id] ?? null;
+      // A role the list, read again, no longer offers is not sent (FR-029).
+      const roleId = offeredRoleId(organizationRoleOptions, NO_ROLES_HELD, organization.id, organizationRoles[organization.id]);
       return roleId === null ? [] : [{ organizationId: organization.id, roleId }];
     });
     const body: CreateProjectBody = {
@@ -366,6 +372,8 @@ export function ProjectCreate(): ReactNode {
     } catch (failure) {
       // A slot's or a field's refusal, said at the field it names.
       const placed = declared.applyError(failure);
+      // A role archived since the list was read: read it again, so it is no longer offered.
+      if (isOrganizationRoleInvalid(failure)) organizationRoleOptions.reload?.();
       const issues = customFieldIssues(failure);
       setCustomFieldErrors(issues ?? {});
       // The server's sentence, and what it said about each field — shown here

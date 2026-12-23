@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ProjectDetail } from '@endora-commerce/contracts';
 import {
@@ -161,7 +161,56 @@ describe('ProjectOrganizations', () => {
     expect(getSpy).not.toHaveBeenCalledWith(`/api/v1/admin/projects/${PROJECT_ID}`);
   });
 
-  it('somebody else saving first puts the current project on screen, keeps the draft, and the next save is held to the new version', async () => {
+  it('somebody else saving first: rereads, puts only this editor\'s own change onto their set, says so, and saves against the reread version', async () => {
+    // Meanwhile somebody added Beta as installer and removed Gamma; this editor gives Gamma and Acme a role.
+    reread = detail({
+      configurationVersion: 5,
+      organizations: [
+        HELD.organizations[0]!,
+        { id: BETA_ID, name: 'Beta', role: { id: ORGANIZATION_ROLE_INSTALLER, name: 'Installer', archived: false } },
+      ],
+    });
+    const region = await openEditor();
+    await userEvent.selectOptions(
+      await within(region).findByLabelText(en('organizations.roleOf', { name: 'Gamma' })),
+      ORGANIZATION_ROLE_DESIGNER,
+    );
+    await userEvent.selectOptions(within(region).getByLabelText(en('organizations.roleOf', { name: 'Acme' })), ORGANIZATION_ROLE_DESIGNER);
+    putSpy.mockRejectedValueOnce(
+      new ApiError(409, { error: { code: 'PROJECT_CHANGED', message: 'The project has changed.' } }),
+    );
+    await save(region);
+    expect(await within(region).findByText(en('organizations.conflictMerged'))).toBeTruthy();
+    expect(getSpy).toHaveBeenCalledWith(`/api/v1/admin/projects/${PROJECT_ID}`);
+    // Their Organization and its role are on screen; the one they removed is not brought back.
+    expect((within(region).getByLabelText(en('organizations.roleOf', { name: 'Beta' })) as HTMLSelectElement).value).toBe(
+      ORGANIZATION_ROLE_INSTALLER,
+    );
+    expect(within(region).queryByLabelText(en('organizations.roleOf', { name: 'Gamma' }))).toBeNull();
+    expect((within(region).getByLabelText(en('organizations.roleOf', { name: 'Acme' })) as HTMLSelectElement).value).toBe(
+      ORGANIZATION_ROLE_DESIGNER,
+    );
+
+    putSpy.mockResolvedValueOnce({ data: reread });
+    await save(region);
+    expect(putSpy).toHaveBeenLastCalledWith(PUT, {
+      organizationIds: [ORGANIZATION_ID, BETA_ID],
+      roles: [
+        { organizationId: ORGANIZATION_ID, roleId: ORGANIZATION_ROLE_DESIGNER },
+        { organizationId: BETA_ID, roleId: ORGANIZATION_ROLE_INSTALLER },
+      ],
+      configurationVersion: 5,
+    });
+  });
+
+  it('where both changed the same role, shows this editor\'s own value and says the decision is theirs', async () => {
+    reread = detail({
+      configurationVersion: 5,
+      organizations: [
+        HELD.organizations[0]!,
+        { id: GAMMA_ID, name: 'Gamma', role: { id: ORGANIZATION_ROLE_INSTALLER, name: 'Installer', archived: false } },
+      ],
+    });
     const region = await openEditor();
     await userEvent.selectOptions(
       await within(region).findByLabelText(en('organizations.roleOf', { name: 'Gamma' })),
@@ -171,15 +220,124 @@ describe('ProjectOrganizations', () => {
       new ApiError(409, { error: { code: 'PROJECT_CHANGED', message: 'The project has changed.' } }),
     );
     await save(region);
-    expect(await within(region).findByText(en('inlineEdit.conflict'))).toBeTruthy();
-    expect(getSpy).toHaveBeenCalledWith(`/api/v1/admin/projects/${PROJECT_ID}`);
+    expect(await within(region).findByText(en('organizations.conflictContested', { names: 'Gamma' }))).toBeTruthy();
     expect((within(region).getByLabelText(en('organizations.roleOf', { name: 'Gamma' })) as HTMLSelectElement).value).toBe(
       ORGANIZATION_ROLE_DESIGNER,
     );
+  });
 
+  it('a version that moves under the open draft does not move the draft: the save is held to the version it was opened from', async () => {
+    // Another inline save on the Overview, while this editor is open, puts a newer Project on screen.
+    let move: (next: ProjectDetail) => void = () => undefined;
+    function Moving(): ReactElement {
+      const [project, setProject] = useState(HELD);
+      move = setProject;
+      return <ProjectOrganizations project={project} onChange={setProject} />;
+    }
+    renderProjects(<Moving />, { path: `/projects/${PROJECT_ID}` });
+    await userEvent.click(within(section()).getByRole('button', { name: core('common.inlineEdit.edit', { field: en('organizations.section') }) }));
+    const region = section();
+    await userEvent.selectOptions(
+      await within(region).findByLabelText(en('organizations.roleOf', { name: 'Gamma' })),
+      ORGANIZATION_ROLE_DESIGNER,
+    );
+    act(() =>
+      move(
+        detail({
+          ...HELD,
+          configurationVersion: 5,
+          organizations: [
+            ...HELD.organizations,
+            { id: BETA_ID, name: 'Beta', role: { id: ORGANIZATION_ROLE_INSTALLER, name: 'Installer', archived: false } },
+          ],
+        }),
+      ),
+    );
     putSpy.mockResolvedValueOnce({ data: reread });
     await save(region);
-    expect(putSpy).toHaveBeenLastCalledWith(PUT, expect.objectContaining({ configurationVersion: 5 }));
+    expect(putSpy).toHaveBeenCalledWith(PUT, {
+      organizationIds: [ORGANIZATION_ID, GAMMA_ID],
+      roles: [
+        { organizationId: ORGANIZATION_ID, roleId: ORGANIZATION_ROLE_RETIRED },
+        { organizationId: GAMMA_ID, roleId: ORGANIZATION_ROLE_DESIGNER },
+      ],
+      configurationVersion: 4,
+    });
+  });
+
+  it('a role archived meanwhile: the refusal keeps the draft and the roles are read again, so it is no longer offered', async () => {
+    const region = await openEditor();
+    await userEvent.selectOptions(
+      await within(region).findByLabelText(en('organizations.roleOf', { name: 'Gamma' })),
+      ORGANIZATION_ROLE_DESIGNER,
+    );
+    const archivedSince = ORGANIZATION_ROLES.map((role) =>
+      role.id === ORGANIZATION_ROLE_DESIGNER ? { ...role, archivedAt: '2026-12-01T00:00:00.000Z' } : role,
+    );
+    const listed = getSpy.getMockImplementation()!;
+    getSpy.mockImplementation((path: string) =>
+      path === '/api/v1/admin/projects/organization-roles' ? Promise.resolve({ data: archivedSince }) : listed(path),
+    );
+    putSpy.mockRejectedValueOnce(
+      new ApiError(422, { error: { code: 'PROJECT_ORGANIZATION_ROLE_INVALID', message: 'Choose an organization role from the list.' } }),
+    );
+    await save(region);
+    expect(await within(region).findByText('Choose an organization role from the list.')).toBeTruthy();
+    const gamma = within(region).getByLabelText(en('organizations.roleOf', { name: 'Gamma' }));
+    await waitFor(() => expect(within(gamma).queryByRole('option', { name: 'Designer' })).toBeNull());
+    expect(within(gamma).getByRole('option', { name: 'Installer' })).toBeTruthy();
+    // The rest of the draft stays: Acme keeps the archived role it holds.
+    expect((within(region).getByLabelText(en('organizations.roleOf', { name: 'Acme' })) as HTMLSelectElement).value).toBe(
+      ORGANIZATION_ROLE_RETIRED,
+    );
+    expect(getSpy.mock.calls.filter(([path]) => path === '/api/v1/admin/projects/organization-roles')).toHaveLength(2);
+  });
+
+  it('the notice about who will not see the project is said through a live region mounted before it has text', async () => {
+    const region = await openEditor();
+    const live = within(region).getByTestId('organizations-added-notice');
+    expect(live).toHaveAttribute('role', 'status');
+    expect(live.textContent).toBe('');
+    await addBeta(region);
+    expect(within(region).getByTestId('organizations-added-notice')).toBe(live);
+    expect(live.textContent).toBe(en('organizations.addedNotice'));
+  });
+
+  it('adding or removing an Organization gives the focus back to the search field, so Escape still cancels', async () => {
+    const region = await openEditor();
+    const lookup = within(region).getByRole('combobox', { name: en('field.organizations') });
+    await addBeta(region);
+    await waitFor(() => expect(lookup).toHaveFocus());
+    await userEvent.click(within(region).getByRole('button', { name: en('field.organizationsRemove', { name: 'Beta' }) }));
+    await waitFor(() => expect(lookup).toHaveFocus());
+    // The first Escape closes the list the field opens on focus; the next cancels the edit.
+    await userEvent.keyboard('{Escape}');
+    expect(within(region).getByRole('combobox', { name: en('field.organizations') })).toBeTruthy();
+    await userEvent.keyboard('{Escape}');
+    expect(within(region).queryByRole('combobox', { name: en('field.organizations') })).toBeNull();
+  });
+
+  it('says no role at no Organization when the operator keeps no Organization roles at all', async () => {
+    const listed = getSpy.getMockImplementation()!;
+    getSpy.mockImplementation((path: string) =>
+      path === '/api/v1/admin/projects/organization-roles' ? Promise.resolve({ data: [] }) : listed(path),
+    );
+    renderProjects(<Section initial={detail({ organizations: [{ id: GAMMA_ID, name: 'Gamma', role: null }] })} />, {
+      path: `/projects/${PROJECT_ID}`,
+    });
+    const region = section();
+    await waitFor(() => expect(getSpy).toHaveBeenCalledWith('/api/v1/admin/projects/organization-roles'));
+    await waitFor(() => expect(within(region).queryByText(en('organizations.noRole'))).toBeNull());
+    expect(within(region).getByText('Gamma')).toBeTruthy();
+  });
+
+  it('lets a long unbroken name shrink at 320 px rather than push Save, the role choice and the remove button off screen', async () => {
+    const region = await openEditor();
+    const chip = within(region).getByRole('button', { name: en('field.organizationsRemove', { name: 'Gamma' }) }).closest('li')!;
+    expect(chip.className.split(' ')).toEqual(expect.arrayContaining(['min-w-0', 'max-w-full']));
+    expect(within(chip).getByText('Gamma').className.split(' ')).toContain('min-w-0');
+    const choices = within(region).getByRole('group', { name: en('organizations.rolesLegend') });
+    expect(choices.className.split(' ')).toContain('min-w-0');
   });
 
   it('a reader sees each Organization with its role, the archived one said to be archived, and no control', async () => {
@@ -189,7 +347,7 @@ describe('ProjectOrganizations', () => {
     });
     const region = section();
     expect(within(region).getByText(en('organizations.roleArchived', { role: 'Surveyor' }))).toBeTruthy();
-    expect(within(region).getByText(en('organizations.noRole'))).toBeTruthy();
+    expect(await within(region).findByText(en('organizations.noRole'))).toBeTruthy();
     expect(within(region).queryByRole('button')).toBeNull();
   });
 });

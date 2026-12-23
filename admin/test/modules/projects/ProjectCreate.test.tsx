@@ -284,6 +284,42 @@ describe('ProjectCreate', () => {
     expect(body.roles).toEqual(choose ? [{ organizationId: ORGANIZATION_ID, roleId: choose }] : undefined);
   });
 
+  it('a role archived meanwhile: the refusal reads the roles again and keeps the form; the next create sends no such role', async () => {
+    organizationRoles = ORGANIZATION_ROLES;
+    await renderForm();
+    await userEvent.type(screen.getByLabelText(new RegExp(en('field.title'))), 'Fit-out');
+    await userEvent.type(within(stagesSection()).getByLabelText(en('stage.name', { position: 1 })), 'Design');
+    await pick(screen.getByLabelText(en('field.organizations')), 'Acme');
+    const choice = en('organizations.roleOf', { name: 'Acme' });
+    await userEvent.selectOptions(await screen.findByLabelText(choice), ORGANIZATION_ROLE_DESIGNER);
+    organizationRoles = ORGANIZATION_ROLES.map((role) =>
+      role.id === ORGANIZATION_ROLE_DESIGNER ? { ...role, archivedAt: '2026-12-01T00:00:00.000Z' } : role,
+    );
+    postSpy.mockRejectedValueOnce(
+      new ApiError(422, { error: { code: 'PROJECT_ORGANIZATION_ROLE_INVALID', message: 'Choose an organization role from the list.' } }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    await waitFor(() => expect(requested().filter((path) => path === '/api/v1/admin/projects/organization-roles')).toHaveLength(2));
+    await waitFor(() => expect(within(screen.getByLabelText(choice)).queryByRole('option', { name: 'Designer' })).toBeNull());
+    expect((screen.getByLabelText(new RegExp(en('field.title'))) as HTMLInputElement).value).toBe('Fit-out');
+
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(2));
+    expect((postSpy.mock.calls[1] as [string, Record<string, unknown>])[1].roles).toBeUndefined();
+  });
+
+  it('says who will not see the Project through a live region mounted before it has text, and gives the focus back to the field', async () => {
+    await renderForm();
+    const live = screen.getByTestId('organizations-added-notice');
+    expect(live).toHaveAttribute('role', 'status');
+    expect(live.textContent).toBe('');
+    const field = screen.getByLabelText(en('field.organizations'));
+    await pick(field, 'Acme');
+    expect(screen.getByTestId('organizations-added-notice')).toBe(live);
+    expect(live.textContent).toBe(en('organizations.addedNotice'));
+    await waitFor(() => expect(field).toHaveFocus());
+  });
+
   it('starts with the Organization the address names — the Organization screen’s "New project" (T133)', async () => {
     renderProjects(
       <>

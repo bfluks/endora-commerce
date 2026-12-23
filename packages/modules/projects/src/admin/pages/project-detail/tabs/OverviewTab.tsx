@@ -323,7 +323,7 @@ export function OverviewTab({ project, onChange }: ProjectTabProps): ReactNode {
     <div className="space-y-6">
       <div className="grid gap-6 md:grid-cols-2">
         <OverviewFacts project={project} onChange={onChange} />
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           {/* `specs/223-project-value-and-parties/` FR-028, FR-030 — outside the declared form: one Save for the set. */}
           <ProjectOrganizations project={project} onChange={onChange} />
           <section className="space-y-3">

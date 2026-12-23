@@ -66,7 +66,9 @@ const LABELLED_FIELDS: ReadonlySet<string> = new Set([
 ]);
 
 /** Bookkeeping, and the recorded Stage name a Stage's id stands in for. */
-const SILENT_FIELDS: ReadonlySet<string> = new Set(['version', 'descriptionLength', 'stageName']);
+// `ids`: the records a merge moved (`merge_reassign`, `merge.structure`) — bare
+// ids, which the `/Ids?$/` rule below does not catch, and nothing a reader could use.
+const SILENT_FIELDS: ReadonlySet<string> = new Set(['version', 'descriptionLength', 'stageName', 'ids']);
 
 /**
  * The identifiers this screen names (issue #460). Any other key ending `Id` or

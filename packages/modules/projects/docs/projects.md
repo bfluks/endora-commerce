@@ -36,8 +36,8 @@ client*, *No decision* and *Other* — are a list the operator keeps the same wa
 Projects are in the sidebar under **Projects & tasks → Projects** (`/projects`),
 for administrators who may view projects. Their configuration is one entry of
 the same section, **Project configuration**, for administrators who may
-configure projects: four tabs, **Templates** (`/projects/settings`), **Roles**
-(`/projects/settings/roles`), **Loss reasons**
+configure projects: four tabs, **Templates** (`/projects/settings`), **Project
+roles** (`/projects/settings/roles`), **Loss reasons**
 (`/projects/settings/loss-reasons`) and **Organization roles**
 (`/projects/settings/organization-roles`). The addresses used before,
 `/projects/templates`, `/projects/roles` and `/projects/loss-reasons`, still
@@ -112,15 +112,21 @@ Its tabs:
   **Save** again stores your value over theirs — no reload needed. A field
   another module adds to the *Overview* is changed the same way.
   The **Organizations** section lists the project's Organizations, each with
-  the role it holds — or *No role* — and says when that role is archived. An
+  the role it holds — or *No role*, unless no Organization role exists at all —
+  and says when that role is archived. An
   administrator who may create and run projects changes them in place: the
   pencil opens the whole set, where you add an Organization through the search,
   which offers only Organizations you reach, choose a role or none beside each,
   and remove one; **Save** sends the set at once. As soon as an Organization is
   added, the section says that administrators who do not reach it will not see
   the project. A refusal — an Organization a linked record still belongs to —
-  keeps your changes and says why; a change somebody else made first is handled
-  as for the fields above.
+  keeps your changes and says why; a role archived meanwhile is no longer
+  offered. When somebody else changed the project first, the section reads it
+  again and puts only your own changes — what you added, removed or gave
+  another role — onto their set: what they added stays, what they removed is
+  not brought back unless you added it, and where you both changed the same
+  Organization's role yours is shown and named, for you to decide. Check it and
+  **Save** again.
 - **Stages** — one row per stage, with its planned duration, responsible roles
   and deadline. *Edit* opens one stage at a time: its name, colour, planned
   duration, responsible roles, alert days, completion gate, whether the project
@@ -361,7 +367,7 @@ decided by their administrator role and its permissions alone, and by the
 rules of *Who sees a project*. Being a member of a project, whatever the role,
 is one of the ways to *see* it, never a way to change it.
 
-**Roles** (`/projects/settings/roles`) lists every role with its name in each
+**Project roles** (`/projects/settings/roles`) lists every role with its name in each
 language of the Admin UI. *Sales Rep* and *Project Manager* are there from the
 start, marked **Built-in**.
 
