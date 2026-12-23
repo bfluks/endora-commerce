@@ -64,19 +64,25 @@ export async function settleOrderJoin(
 }
 
 /**
- * An order unlinked by hand: its row settled as `by_hand`, **written settled**
- * when the subscriber has not noted the order yet — so its later insert, which
- * does nothing on conflict, finds the order decided (FR-018). Written only for
- * an order whose Organization is on a Project with a linked quote, the
- * subscriber's own condition; any other order is never noted. Inside the
- * caller's transaction, after its Project lock: the row is the last lock taken,
- * as in the scheduled join's link.
+ * An order unlinked by hand: its row settled as `by_hand` (FR-018). Two
+ * statements, inside the caller's transaction, after its Project lock — the row
+ * is the last lock taken, as in the scheduled join's link:
+ *
+ * 1. a row already noted is settled **whatever its quote's state** — the quote
+ *    may have been unlinked since, and linked again later, and the order must
+ *    not come back then;
+ * 2. an order not noted yet is **written settled**, so the subscriber's later
+ *    insert, which does nothing on conflict, finds it decided. Written only for
+ *    an order whose Organization is on a Project with a linked quote, the
+ *    subscriber's own condition; any other order is never noted. Its own
+ *    `on conflict` settles a row the subscriber inserted between the two.
  */
 export async function settleOrderJoinByHand(
   em: Pick<EntityManager, 'execute'>,
   orderId: string,
   organizationId: string,
 ): Promise<void> {
+  if (await settleOrderJoin(em, orderId, 'by_hand')) return;
   await em.execute(
     `insert into "project_order_joins" ("order_id", "settled_at", "outcome")
      select ?::uuid, now(), 'by_hand' where exists (
@@ -218,8 +224,9 @@ export class OrderProjectLinkService {
       if (error instanceof OrderJoinSettledElsewhereError) return;
       if (error instanceof HttpError && error.code === ERROR_CODES.PROJECT_LINK_ORGANIZATION_MISMATCH) {
         // An Organization merge moves the order and the Project's Organizations
-        // in separate steps: between them the mismatch is the merge's, not real.
-        if (projectId !== null && (await this.#mergingOrganization(projectId, order.organizationId))) {
+        // in separate steps: between them, or when the merge completed after
+        // the refusal, the mismatch is the merge's, not real.
+        if (projectId !== null && (await this.#mismatchFromMerge(projectId, order.organizationId))) {
           return this.#putOff(row, now, { reason: 'organization-merging', projectId, organizationId: order.organizationId }, summary);
         }
         return this.#settle(orderId, 'organization_mismatch', { projectId, organizationId: order.organizationId }, summary);
@@ -235,18 +242,27 @@ export class OrderProjectLinkService {
   }
 
   /**
-   * Whether the order's Organization or one of the Project's is frozen by an
-   * Organization merge in progress — the process's freeze set, a map lookup.
+   * Whether a refused link's mismatch may be an Organization merge's rather
+   * than real, re-read after the refusal — then the row is put off, within the
+   * seven days every retry is bounded by:
+   *
+   * - the order's Organization, as this pass read it, or one of the Project's
+   *   is frozen by a merge in progress **or archived by a completed one** —
+   *   any refusal of the process's freeze set, a map lookup;
+   * - the order's Organization is **now** one of the Project's: the merge
+   *   moved the Project's Organizations onto it after the refusal, and the
+   *   next pass links it.
+   *
+   * Neither, and the mismatch is real: settled at once.
    */
-  async #mergingOrganization(projectId: string, orderOrganizationId: string): Promise<boolean> {
-    const frozen = (id: string): boolean =>
-      mergeWriteRefusal('organization', id)?.code === ERROR_CODES.RECORD_MERGE_IN_PROGRESS;
-    if (frozen(orderOrganizationId)) return true;
+  async #mismatchFromMerge(projectId: string, orderOrganizationId: string): Promise<boolean> {
+    const merging = (id: string): boolean => mergeWriteRefusal('organization', id) !== null;
+    if (merging(orderOrganizationId)) return true;
     const rows = (await this.deps.emFactory().execute(
       `select "organization_id" from "project_organizations" where "project_id" = ?`,
       [projectId],
     )) as Array<{ organization_id: string }>;
-    return rows.some((row) => frozen(row.organization_id));
+    return rows.some((row) => row.organization_id === orderOrganizationId || merging(row.organization_id));
   }
 
   async #settle(
