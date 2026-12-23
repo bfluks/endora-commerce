@@ -304,6 +304,9 @@ function MultiLookup(props: MultiLookupProps & { remote: RemoteOptions }): React
   // Choosing blurs the field and a removed chip takes its button with it: either
   // way the focus goes back to the search field once the list is drawn again,
   // so Tab carries on from the field and Escape still reaches the form (WCAG 2.4.3).
+  // The field does not open on focus, so the focus given back opens no list over
+  // the form (at 320 px it would cover it) and the first Escape cancels the edit;
+  // a click, typing and the arrow keys still open it.
   const [refocus, setRefocus] = useState(0);
   useEffect(() => {
     if (refocus > 0) search.current?.focus();
@@ -322,6 +325,7 @@ function MultiLookup(props: MultiLookupProps & { remote: RemoteOptions }): React
         ref={search}
         id={props.id ?? ''}
         ariaLabel={props.ariaLabel}
+        openOnFocus={false}
         options={remote.options.map((option) => ({ ...option, disabled: chosen.has(option.value) }))}
         value={null}
         onChange={choose}

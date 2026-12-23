@@ -84,7 +84,7 @@ export const customFieldWrites = [
     kind: 'create',
     method: 'POST',
     path: '/api/v1/admin/projects',
-    body: 'CreateProjectBodySchema',
+    body: 'CreateProjectRequestBodySchema',
   },
   {
     entityType: 'project',

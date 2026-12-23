@@ -104,10 +104,20 @@ describe('rebaseOrganizationsDraft', () => {
       configurationVersion: 5,
       organizations: [{ id: ACME, name: 'Acme', role: ref(INSTALLER) }],
     });
-    const { draft: next, contested } = rebaseOrganizationsDraft(draft({ roles: { ...OPENED.roles, [GAMMA]: DESIGNER } }), reread);
+    const { draft: next, contested, removed } = rebaseOrganizationsDraft(draft({ roles: { ...OPENED.roles, [GAMMA]: DESIGNER } }), reread);
     expect(next.organizations.map((row) => row.id)).toEqual([ACME]);
     expect(next.roles).toEqual({ [ACME]: INSTALLER });
     expect(contested).toEqual([]);
+    // It is named, so the role this editor chose for it does not vanish unsaid.
+    expect(removed).toEqual([{ id: GAMMA, name: 'Gamma' }]);
+  });
+
+  it('names no removed Organization whose role this editor left as it was', () => {
+    const reread = organizationSetOf({
+      configurationVersion: 5,
+      organizations: [{ id: ACME, name: 'Acme', role: ref(INSTALLER) }],
+    });
+    expect(rebaseOrganizationsDraft(draft({}), reread).removed).toEqual([]);
   });
 
   it('keeps the role somebody else gave an Organization both added, when this editor chose none', () => {

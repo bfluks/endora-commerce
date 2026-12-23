@@ -47,13 +47,19 @@ export interface RebasedOrganizationsDraft {
   readonly draft: OrganizationsDraft;
   /** The Organizations whose role both changed differently: this editor's value is the one shown. */
   readonly contested: readonly string[];
+  /**
+   * The Organizations whose role this editor changed and somebody else removed:
+   * they stay removed, and are named so the role chosen does not vanish unsaid.
+   */
+  readonly removed: readonly OrganizationChoice[];
 }
 
 /**
  * This editor's changes onto `reread`: its additions appended, its removals
  * taken out, and the role it changed kept — everything else as `reread` has
  * it. An Organization somebody else removed stays removed unless this editor
- * added it; adding one without choosing a role changes no role.
+ * added it — one whose role this editor changed is listed in `removed`, to be
+ * named; adding one without choosing a role changes no role.
  */
 export function rebaseOrganizationsDraft(draft: OrganizationsDraft, reread: OrganizationSet): RebasedOrganizationsDraft {
   const opened = new Set(draft.base.organizations.map((row) => row.id));
@@ -77,7 +83,8 @@ export function rebaseOrganizationsDraft(draft: OrganizationsDraft, reread: Orga
     const theirs = now.has(id) ? roleOf(reread, id) : roleOf(draft.base, id);
     if (theirs !== roleOf(draft.base, id) && theirs !== roles[id]) contested.push(id);
   }
-  return { draft: { base: reread, organizations, roles }, contested };
+  const removed = draft.organizations.filter((row) => opened.has(row.id) && !now.has(row.id) && roleChanged(row.id));
+  return { draft: { base: reread, organizations, roles }, contested, removed };
 }
 
 /** Whether the draft is the set it was opened from: the same Organizations, each with the same role. */

@@ -180,7 +180,12 @@ describe('ProjectOrganizations', () => {
       new ApiError(409, { error: { code: 'PROJECT_CHANGED', message: 'The project has changed.' } }),
     );
     await save(region);
-    expect(await within(region).findByText(en('organizations.conflictMerged'))).toBeTruthy();
+    // Gamma, whose role this editor changed, was removed by them: it is named rather than vanishing unsaid.
+    expect(
+      await within(region).findByText(
+        `${en('organizations.conflictMerged')} ${en('organizations.conflictRemoved', { names: 'Gamma' })}`,
+      ),
+    ).toBeTruthy();
     expect(getSpy).toHaveBeenCalledWith(`/api/v1/admin/projects/${PROJECT_ID}`);
     // Their Organization and its role are on screen; the one they removed is not brought back.
     expect((within(region).getByLabelText(en('organizations.roleOf', { name: 'Beta' })) as HTMLSelectElement).value).toBe(
@@ -293,6 +298,75 @@ describe('ProjectOrganizations', () => {
     expect(getSpy.mock.calls.filter(([path]) => path === '/api/v1/admin/projects/organization-roles')).toHaveLength(2);
   });
 
+  it('a role archived meanwhile never clears the role an Organization holds: the choice falls back to it', async () => {
+    const holding = detail({
+      configurationVersion: 4,
+      organizations: [
+        { id: GAMMA_ID, name: 'Gamma', role: { id: ORGANIZATION_ROLE_INSTALLER, name: 'Installer', archived: false } },
+      ],
+    });
+    renderProjects(<Section initial={holding} />, { path: `/projects/${PROJECT_ID}` });
+    await userEvent.click(within(section()).getByRole('button', { name: core('common.inlineEdit.edit', { field: en('organizations.section') }) }));
+    const region = section();
+    await userEvent.selectOptions(
+      await within(region).findByLabelText(en('organizations.roleOf', { name: 'Gamma' })),
+      ORGANIZATION_ROLE_DESIGNER,
+    );
+    const archivedSince = ORGANIZATION_ROLES.map((role) =>
+      role.id === ORGANIZATION_ROLE_DESIGNER ? { ...role, archivedAt: '2026-12-01T00:00:00.000Z' } : role,
+    );
+    const listed = getSpy.getMockImplementation()!;
+    getSpy.mockImplementation((path: string) =>
+      path === '/api/v1/admin/projects/organization-roles' ? Promise.resolve({ data: archivedSince }) : listed(path),
+    );
+    putSpy.mockRejectedValueOnce(
+      new ApiError(422, { error: { code: 'PROJECT_ORGANIZATION_ROLE_INVALID', message: 'Choose an organization role from the list.' } }),
+    );
+    await save(region);
+    expect(await within(region).findByText('Choose an organization role from the list.')).toBeTruthy();
+    const gamma = within(region).getByLabelText(en('organizations.roleOf', { name: 'Gamma' }));
+    await waitFor(() => expect(within(gamma).queryByRole('option', { name: 'Designer' })).toBeNull());
+    expect((gamma as HTMLSelectElement).value).toBe(ORGANIZATION_ROLE_INSTALLER);
+
+    putSpy.mockResolvedValueOnce({ data: holding });
+    await save(region);
+    expect(putSpy).toHaveBeenLastCalledWith(PUT, {
+      organizationIds: [GAMMA_ID],
+      roles: [{ organizationId: GAMMA_ID, roleId: ORGANIZATION_ROLE_INSTALLER }],
+      configurationVersion: 4,
+    });
+  });
+
+  it('somebody else saving first with a role created meanwhile: the roles are read again, so it is shown as it is sent', async () => {
+    const FITTER = '00000000-0000-4000-8000-000000000f24';
+    const created = [...ORGANIZATION_ROLES, { ...ORGANIZATION_ROLES[0]!, id: FITTER, code: 'fitter', label: 'Fitter', defaultName: 'Fitter', name: { en: 'Fitter' }, position: 3 }];
+    reread = detail({
+      configurationVersion: 5,
+      organizations: [
+        ...HELD.organizations,
+        { id: BETA_ID, name: 'Beta', role: { id: FITTER, name: 'Fitter', archived: false } },
+      ],
+    });
+    const region = await openEditor();
+    await userEvent.selectOptions(
+      await within(region).findByLabelText(en('organizations.roleOf', { name: 'Gamma' })),
+      ORGANIZATION_ROLE_DESIGNER,
+    );
+    const listed = getSpy.getMockImplementation()!;
+    getSpy.mockImplementation((path: string) =>
+      path === '/api/v1/admin/projects/organization-roles' ? Promise.resolve({ data: created }) : listed(path),
+    );
+    putSpy.mockRejectedValueOnce(
+      new ApiError(409, { error: { code: 'PROJECT_CHANGED', message: 'The project has changed.' } }),
+    );
+    await save(region);
+    expect(await within(region).findByText(en('organizations.conflictMerged'))).toBeTruthy();
+    const beta = within(region).getByLabelText(en('organizations.roleOf', { name: 'Beta' }));
+    await waitFor(() => expect(within(beta).getByRole('option', { name: 'Fitter' })).toBeTruthy());
+    expect((beta as HTMLSelectElement).value).toBe(FITTER);
+    expect(getSpy.mock.calls.filter(([path]) => path === '/api/v1/admin/projects/organization-roles')).toHaveLength(2);
+  });
+
   it('the notice about who will not see the project is said through a live region mounted before it has text', async () => {
     const region = await openEditor();
     const live = within(region).getByTestId('organizations-added-notice');
@@ -310,11 +384,26 @@ describe('ProjectOrganizations', () => {
     await waitFor(() => expect(lookup).toHaveFocus());
     await userEvent.click(within(region).getByRole('button', { name: en('field.organizationsRemove', { name: 'Beta' }) }));
     await waitFor(() => expect(lookup).toHaveFocus());
-    // The first Escape closes the list the field opens on focus; the next cancels the edit.
-    await userEvent.keyboard('{Escape}');
-    expect(within(region).getByRole('combobox', { name: en('field.organizations') })).toBeTruthy();
+    // The focus comes back without opening the list, which at 320 px would cover the form.
+    expect(lookup).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    // So one Escape cancels the edit.
     await userEvent.keyboard('{Escape}');
     expect(within(region).queryByRole('combobox', { name: en('field.organizations') })).toBeNull();
+  });
+
+  it('the search field still opens by click, by typing and by the arrow keys', async () => {
+    const region = await openEditor();
+    const lookup = within(region).getByRole('combobox', { name: en('field.organizations') });
+    await userEvent.click(lookup);
+    expect(lookup).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.keyboard('{Escape}');
+    expect(lookup).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.keyboard('{ArrowDown}');
+    expect(lookup).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.keyboard('{Escape}');
+    await userEvent.type(lookup, 'Be');
+    expect(lookup).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('says no role at no Organization when the operator keeps no Organization roles at all', async () => {

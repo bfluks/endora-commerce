@@ -77,9 +77,10 @@ export function isOrganizationRoleInvalid(failure: unknown): boolean {
 
 /**
  * The role an Organization is shown and sent with: the one chosen while it is
- * still offered to it — an active role, or the archived one it holds — and
- * none once the list, read again, no longer offers it. While the list is not
- * read the choice stands as it is.
+ * still offered to it — an active role, or the archived one it holds — and,
+ * once the list read again no longer offers it, the role the Organization
+ * holds, or none where it holds none. A role archived meanwhile never clears
+ * the one held. While the list is not read the choice stands as it is.
  */
 export function offeredRoleId(
   options: OrganizationRoleOptions,
@@ -89,9 +90,9 @@ export function offeredRoleId(
 ): string | null {
   if (!roleId) return null;
   if (options.loading || options.failed) return roleId;
-  const offered =
-    options.roles.some((role) => role.id === roleId && role.archivedAt === null) || held.get(organizationId)?.id === roleId;
-  return offered ? roleId : null;
+  const kept = held.get(organizationId)?.id ?? null;
+  const offered = options.roles.some((role) => role.id === roleId && role.archivedAt === null) || kept === roleId;
+  return offered ? roleId : kept;
 }
 
 /** Whether a role choice is offered at all: an active role exists, or an Organization holds one. */
@@ -285,13 +286,21 @@ export function ProjectOrganizations({ project, onChange }: ProjectOrganizations
         const rebased = rebaseOrganizationsDraft(draft, organizationSetOf(reread));
         onChange(reread);
         replaceDraft.current(rebased.draft);
+        // Their set may hold a role created since the list was read: read it again, so it is shown as it is sent.
+        options.reload?.();
         const names = rebased.draft.organizations
           .filter((organization) => rebased.contested.includes(organization.id))
           .map((organization) => organization.name);
-        throw new Error(
+        const merged =
           names.length > 0
             ? t('organizations.conflictContested', { names: names.join(', ') })
-            : t('organizations.conflictMerged'),
+            : t('organizations.conflictMerged');
+        // An Organization whose role this editor changed and they removed is named, never dropped unsaid.
+        const removed = rebased.removed.map((organization) => organization.name);
+        throw new Error(
+          removed.length > 0
+            ? `${merged} ${t('organizations.conflictRemoved', { names: removed.join(', ') })}`
+            : merged,
         );
       }
       // A role archived since the list was read: read it again, so it is no longer offered.

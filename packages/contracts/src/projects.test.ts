@@ -174,6 +174,8 @@ describe('223 §2 Organization roles in POST /projects and PUT /projects/:id/org
   ])('%s', (_case, body, valid) => {
     expect(refinedSet.safeParse(body).success).toBe(valid);
     expect(refinedCreate.safeParse({ title: 'With roles', ...body }).success).toBe(valid);
+    // The body the create route validates with, by the name its custom-field write declares.
+    expect(projects.CreateProjectRequestBodySchema.safeParse({ title: 'With roles', ...body }).success).toBe(valid);
   });
 
   it('names the offending entry of roles', () => {

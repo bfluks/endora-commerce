@@ -58,7 +58,7 @@ const EXPECTED: readonly ExpectedAction[] = [
     route: '/projects/settings/roles',
     permission: 'projects:configure',
     icon: 'Users',
-    label: { en: 'Project roles', pl: 'Role projektowe' },
+    label: { en: 'Project roles', pl: 'Role w projekcie' },
   },
   {
     id: 'open-project-loss-reasons',

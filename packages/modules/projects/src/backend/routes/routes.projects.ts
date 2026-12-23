@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
-  CreateProjectBodySchema,
+  CreateProjectRequestBodySchema,
   ERROR_CODES,
   ExtensionsQuerySchema,
   isCustomFieldFilterUnavailableFailure,
@@ -21,9 +21,10 @@ import type { ProjectService } from '../services/project-service.js';
 /**
  * The two bodies that name Organizations, with the check that every role is
  * given to one of them (`specs/223-project-value-and-parties/` FR-028): 400
- * `VALIDATION_FAILED` at `roles.<n>.organizationId` otherwise.
+ * `VALIDATION_FAILED` at `roles.<n>.organizationId` otherwise. The create's is
+ * the published `CreateProjectRequestBodySchema`, which its custom-field write
+ * declares by name (`check:custom-field-writes`).
  */
-const CREATE_BODY = CreateProjectBodySchema.superRefine(refineProjectOrganizationRoles);
 const SET_ORGANIZATIONS_BODY = SetProjectOrganizationsBodySchema.superRefine(refineProjectOrganizationRoles);
 
 export interface ProjectRoutesDeps {
@@ -113,12 +114,12 @@ export async function registerProjectRoutes(app: FastifyInstance, deps: ProjectR
 
   app.post(
     '/api/v1/admin/projects',
-    { preHandler: requireAdmin('projects:write'), schema: { body: CREATE_BODY } },
+    { preHandler: requireAdmin('projects:write'), schema: { body: CreateProjectRequestBodySchema } },
     async (request, reply) => {
       // `specs/193-admin-form-extensions/` FR-013, D-300.66 — `extensions` is
       // the slot fields' values, handed to `projects.project.create`'s hooks
       // unchanged.
-      const { extensions, ...body } = CREATE_BODY.parse(request.body);
+      const { extensions, ...body } = CreateProjectRequestBodySchema.parse(request.body);
       const created = await projects.create(body, await request.responseLanguage(), extensions === undefined ? {} : { extensions });
       reply.code(201);
       return { data: created };

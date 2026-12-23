@@ -332,6 +332,16 @@ export const CreateProjectBodySchema = z
 export type CreateProjectBody = z.infer<typeof CreateProjectBodySchema>;
 
 /**
+ * The body `POST /projects` validates with: {@link CreateProjectBodySchema}
+ * refined by {@link refineProjectOrganizationRoles}, so every role is given to
+ * one of `organizationIds`. Published by its own name because the route's
+ * custom-field write declares the schema it validates with
+ * (`specs/conventions/custom-field-writes.md`), and a refined object can no
+ * longer be picked from or extended — derive from `CreateProjectBodySchema`.
+ */
+export const CreateProjectRequestBodySchema = CreateProjectBodySchema.superRefine(refineProjectOrganizationRoles);
+
+/**
  * `PATCH /projects/:id`. Organizations and Members have routes of their own;
  * `version` is the optimistic-concurrency token (409 `PROJECT_CHANGED`).
  */

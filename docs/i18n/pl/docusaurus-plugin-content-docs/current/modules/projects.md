@@ -363,7 +363,7 @@ istnieje.
 można zmieniać bez wpływu na oryginał. **Archiwizacja** szablonu usuwa go z
 wyboru dla nowych projektów; szablon zostaje zachowany i można go przywrócić.
 
-## Role projektowe
+## Role w projekcie
 
 **Rola projektowa** mówi, co członek robi w jednym projekcie — *Handlowiec*,
 *Kierownik Projektu* albo własna rola, na przykład *Projektant*, *Instalator*
@@ -404,7 +404,7 @@ dostępne od początku i oznaczone jako **Wbudowana**.
 zostać zamknięty jako utracony; jeden z nich trzeba wybrać przy zamykaniu
 projektu. *Cena*, *Wybór konkurencji*, *Anulowany przez klienta*, *Brak
 decyzji* i *Inny powód* są dostępne od początku i oznaczone jako **Wbudowany**.
-Ekran działa tak samo jak *Role projektowe*: powód dodaje się z nazwą w każdym
+Ekran działa tak samo jak *Role w projekcie*: powód dodaje się z nazwą w każdym
 języku, można zmienić jego nazwę, zarchiwizować go i przywrócić, a usunąć taki,
 z którego nie utracono żadnego projektu. Zarchiwizowany powód nie jest już
 oferowany przy zamykaniu projektu i zostaje w projektach utraconych z jego
@@ -423,7 +423,7 @@ uprawnień, a każda organizacja projektu, z rolą czy bez, liczy się przy tym,
 kto widzi projekt, dokładnie tak jak dotąd (zob. *Kto widzi projekt*).
 
 Ekran **Role organizacji** (`/projects/settings/organization-roles`) działa
-tak samo jak *Role projektowe*: dodajesz rolę z nazwą w każdym języku,
+tak samo jak *Role w projekcie*: dodajesz rolę z nazwą w każdym języku,
 zmieniasz jej nazwę, archiwizujesz ją i przywracasz oraz usuwasz rolę, której
 nie używa żaden projekt. Zarchiwizowana rola nie jest już proponowana;
 organizacja, która ją ma, zachowuje ją — oznaczoną jako zarchiwizowana — dopóki
@@ -489,7 +489,7 @@ włącza ponownie na ekranie **Moduły** panelu administracyjnego
 
 Gdy moduł jest wyłączony:
 
-- pozycje *Projekty*, *Analityka*, *Szablony*, *Role projektowe*, *Powody
+- pozycje *Projekty*, *Analityka*, *Szablony*, *Role w projekcie*, *Powody
   utraty* i *Role organizacji* oraz wszystkie ich ekrany znikają z panelu administracyjnego, podobnie
   jak panel *Projekt* na ekranach zamówień, zapytań ofertowych, szans
   sprzedażowych i zadań, panel *Projekty* na ekranie organizacji, pozycje palety
@@ -526,7 +526,7 @@ sprzed wyłączenia.
 | `projects:merge` | Scalanie zduplikowanego projektu z innym oraz wznawianie i anulowanie takiego scalania (zob. *Scalanie zduplikowanych projektów*). Musisz też widzieć oba projekty i mieć `projects:write`. Wymaga `projects:write`; nie ma go żadna predefiniowana rola. |
 
 Rola projektowa nie jest jednym z tych uprawnień: jej pełnienie nie nadaje
-żadnego uprawnienia (zob. *Role projektowe*).
+żadnego uprawnienia (zob. *Role w projekcie*).
 
 ## Podpinanie dokumentów
 
