@@ -464,6 +464,7 @@
   "merge.flow.startError": "Nie udało się rozpocząć scalania. Spróbuj ponownie.",
   "merge.flow.fieldRefused.title": "Części wartości nie można scalić",
   "merge.flow.fieldRefused.body": "Reguły tego wdrożenia odrzucają wartości, które scalenie zapisałoby w organizacji, która zostaje. Są oznaczone poniżej; zmień je i rozpocznij scalanie ponownie.",
+  "merge.flow.customFieldRefused.body": "Definicje pól dodatkowych odrzucają wartości wybrane z duplikatu. Są oznaczone poniżej; zachowaj wartość organizacji pozostającej albo popraw pole i ponownie rozpocznij scalanie.",
   "merge.flow.fieldRefused.forbidden": "Nie masz uprawnień do zmiany tego pola.",
   "merge.flow.fieldRefused.keepSurvivor": "Zachowaj wartość organizacji, która zostaje",
   "merge.flow.union.label": "E-maile potwierdzeń zamówień (połączone)",

@@ -464,6 +464,7 @@
   "merge.flow.startError": "The merge could not be started. Try again.",
   "merge.flow.fieldRefused.title": "Some values cannot be merged",
   "merge.flow.fieldRefused.body": "This deployment's rules refuse values the merge would write on the surviving organization. They are marked below; change them and start the merge again.",
+  "merge.flow.customFieldRefused.body": "The custom-field definitions refuse values you chose to take from the duplicate. They are marked below; keep the surviving organization's value or fix the field, and start the merge again.",
   "merge.flow.fieldRefused.forbidden": "You do not have permission to change this field.",
   "merge.flow.fieldRefused.keepSurvivor": "Keep the survivor's value",
   "merge.flow.union.label": "Order confirmation e-mails (combined)",

@@ -357,3 +357,24 @@ export function mergeFieldRefusals(
   if (Object.keys(fields).length === 0 && union === null) return null;
   return { fields, union };
 }
+
+/**
+ * The custom-field values the start refused (`CUSTOM_FIELD_VALUE_INVALID`, one
+ * `{ path, issue }` per field — `specs/223-project-value-and-parties/` FR-046,
+ * such as the merged-away record's stored value of a field since marked as a
+ * web address): field key → the refusal, which names the field. Only keys the
+ * review step shows a row for; `null` when none is, so the screen says the
+ * envelope's message where the start failed.
+ */
+export function mergeCustomFieldRefusals(
+  error: { readonly code: string; readonly details?: unknown },
+  offered: ReadonlySet<string>,
+): Readonly<Record<string, string>> | null {
+  if (error.code !== 'CUSTOM_FIELD_VALUE_INVALID' || !Array.isArray(error.details)) return null;
+  const fields: Record<string, string> = {};
+  for (const raw of error.details as readonly { path?: unknown; issue?: unknown }[]) {
+    if (typeof raw.path !== 'string' || !offered.has(raw.path)) continue;
+    fields[raw.path] ??= typeof raw.issue === 'string' ? raw.issue : '';
+  }
+  return Object.keys(fields).length > 0 ? fields : null;
+}
