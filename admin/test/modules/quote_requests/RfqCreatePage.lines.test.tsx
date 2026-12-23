@@ -692,7 +692,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     const quick = screen.getByRole('combobox', { name: core('rfqCreate.items.quickSearch') });
     await user.type(quick, 'Widget 01');
     const option = await screen.findByRole('option', { name: /Widget 01/ });
-    expect(screen.getByRole('listbox').className).toContain('min-w-[min(24rem,calc(100vw-4rem))]');
+    expect(screen.getByRole('listbox').className).toContain('min-w-[min(24rem,calc(100vw-5rem))]');
     expect(within(option).getByText('Widget 01').className).toContain('line-clamp-2');
   });
 

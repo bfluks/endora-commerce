@@ -131,8 +131,11 @@ export type ProductPickerProps =
     });
 
 const SEARCH_DEBOUNCE_MS = 250;
-/** `wideList`: at least 24rem, never past the viewport's width less the page's gutters and the cell's offset. */
-const WIDE_LIST = 'min-w-[min(24rem,calc(100vw-4rem))]';
+/**
+ * `wideList`: at least 24rem, never past the viewport's width less 5rem — the page's gutters and
+ * the cell's offset, so that on a phone the whole list stays inside the line table's scroller.
+ */
+const WIDE_LIST = 'min-w-[min(24rem,calc(100vw-5rem))]';
 const STATUS_LABEL_KEY: Record<AdminProductSummary['status'], string> = {
   active: 'productBrowser.status.active',
   inactive: 'productBrowser.status.inactive',
