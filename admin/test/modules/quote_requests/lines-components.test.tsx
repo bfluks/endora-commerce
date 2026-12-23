@@ -812,4 +812,63 @@ describe('LineTableScroll', () => {
     screen.getByRole('textbox', { name: 'in the table' }).focus();
     expect(writes.length).toBeGreaterThan(0);
   });
+
+  // Defect (third review round): focus given by a mouse press scrolled the page (and the table)
+  // in the middle of the click, so a click near the bottom edge on *Remove* or *Split line*
+  // released over another element and never fired.
+  it('does not scroll for focus given by a pointer press; keyboard and programmatic focus still do', async () => {
+    mount(
+      <LineTableScroll label="Lines">
+        <table>
+          <tbody>
+            <tr>
+              <td>
+                <button type="button" style={{ scrollMarginBottom: '192px' }}>
+                  Remove
+                </button>
+                <input aria-label="quantity" style={{ scrollMarginBottom: '192px' }} />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </LineTableScroll>,
+    );
+    const { writes } = scrollContainer();
+    const scroller = document.scrollingElement ?? document.documentElement;
+    const scrollBy = vi.fn();
+    Object.defineProperty(scroller, 'scrollBy', { configurable: true, value: scrollBy });
+    // jsdom measures every box at 0: the fields sit across the bottom edge of the 768 px window,
+    // as a row near the bottom edge does, and left of the container's (0-wide) visible part.
+    const below = { top: 740, bottom: 772, left: -40, right: -8, width: 32, height: 32, x: -40, y: 740 } as DOMRect;
+    const button = screen.getByRole('button', { name: 'Remove' });
+    const input = screen.getByRole('textbox', { name: 'quantity' });
+    for (const element of [button, input]) element.getBoundingClientRect = (): DOMRect => ({ ...below, toJSON: () => below });
+    const frame = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise((done) => requestAnimationFrame(() => done(undefined)));
+      });
+    };
+
+    fireEvent.pointerDown(button);
+    button.focus();
+    await frame();
+    expect(scrollBy).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+    fireEvent.pointerUp(window);
+    fireEvent.click(button);
+
+    // The keyboard (or a script) moves focus: revealed as before.
+    input.focus();
+    await frame();
+    expect(scrollBy).toHaveBeenCalled();
+    expect(writes.length).toBeGreaterThan(0);
+
+    // A cancelled press clears the flag too.
+    scrollBy.mockClear();
+    fireEvent.pointerDown(input);
+    fireEvent.pointerCancel(window);
+    button.focus();
+    await frame();
+    expect(scrollBy).toHaveBeenCalled();
+  });
 });

@@ -388,9 +388,27 @@ function revealFocusedVertically(container: HTMLElement | null, target: EventTar
  * - `--lines-viewport` (the visible width) and `--lines-end-width` (the sticky total's width, from
  *   the header cell marked `data-sticky-end`), which spanning rows and totals labels stick by;
  * - while it overflows, a focusable, named region with a focus ring, so a keyboard can scroll it.
+ *
+ * Focus is revealed (sideways and vertically) only when the keyboard or a script moves it: never
+ * while a pointer is pressed, which would scroll the target away from the click in progress.
  */
 export function LineTableScroll({ label, children }: { label: string; children: ReactNode }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
+  // Focus given by a pointer press is where the pointer already is: scrolling for it moved the
+  // target from under a click in progress (a press near the bottom edge on *Remove* released over
+  // another element and never fired). Set on press, cleared when the press ends anywhere.
+  const pointerDown = useRef(false);
+  useEffect(() => {
+    const release = (): void => {
+      pointerDown.current = false;
+    };
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    return (): void => {
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+    };
+  }, []);
   const [edges, setEdges] = useState({ overflows: false, start: false, end: false });
   const measure = useCallback((): void => {
     const node = ref.current;
@@ -427,7 +445,12 @@ export function LineTableScroll({ label, children }: { label: string; children: 
           'b2b-table-scroll w-full overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
         )}
         onScroll={measure}
+        onPointerDownCapture={(): void => {
+          pointerDown.current = true;
+        }}
         onFocus={(event): void => {
+          // Keyboard and programmatic focus only (see `pointerDown`).
+          if (pointerDown.current) return;
           revealFocused(ref.current, event.target);
           revealFocusedVertically(ref.current, event.target);
         }}

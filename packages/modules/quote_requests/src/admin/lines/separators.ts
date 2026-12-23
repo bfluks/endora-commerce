@@ -251,3 +251,26 @@ export function readViewSections<T extends ArrangeableLine, S extends PlaceableS
     emptyOfLines: section.lines.length === 0,
   }));
 }
+
+/**
+ * `rows` in the order of `arranged` (the editor's next state), each taking its group from there;
+ * every other field stays `rows`' own. A row the editor does not list keeps its place at the end.
+ * Both editors apply `LineGroupsEditor`'s `onChange` through this, inside a functional update, so
+ * a field written in the same tick as a move (a price answer) is kept.
+ */
+export function arrangedLike<TRow extends { key: string; groupKey: string | null }>(
+  rows: readonly TRow[],
+  arranged: readonly { key: string; groupKey: string | null }[],
+): TRow[] {
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  const placed = new Set<string>();
+  const result: TRow[] = [];
+  for (const { key, groupKey } of arranged) {
+    const row = byKey.get(key);
+    if (!row || placed.has(key)) continue;
+    placed.add(key);
+    result.push(row.groupKey === groupKey ? row : { ...row, groupKey });
+  }
+  for (const row of rows) if (!placed.has(row.key)) result.push(row);
+  return result;
+}

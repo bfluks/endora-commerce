@@ -115,6 +115,7 @@ import { AccessorySuggestions, type AccessoryAddition } from '../lines/Accessory
 import { useAccessorySuggestions, type AccessorySource } from '../lines/useAccessorySuggestions.js';
 import { useLineCatalog } from '../lines/useLineCatalog.js';
 import {
+  arrangedLike,
   draftToBody,
   insertSeparator,
   isSeparatorDraft,
@@ -125,6 +126,7 @@ import {
 } from '../lines/separators.js';
 import {
   FOCUS_CLEARS_STICKY_BARS,
+  LINE_NUMBER_FIELD,
   STICKY_ACTIONS_CELL,
   STICKY_DETAIL_CONTENT,
   STICKY_END_BEFORE_ACTIONS_CELL,
@@ -997,11 +999,15 @@ export function RfqDetail(): ReactNode {
           rounds the strip's corners, but it also clips the Modify tab's
           product-picker dropdown, so the clip is dropped while Modify is open. */}
       <DetailSidebarLayout
+        besideFrom={tab === 'modify' ? '2xl' : 'xl'}
         sidebar={
           sidebarShown && id !== undefined ? (
             // Issue #1452 (UX audit DS-20) — what other modules say about the request, as
             // sections of one card at a sidebar's width; never a card in a card.
-            <aside aria-label={tPdf('detail.sidebar.label')} className="mb-4 min-w-0 2xl:col-start-2 2xl:row-start-1">
+            <aside
+              aria-label={tPdf('detail.sidebar.label')}
+              className={cn('mb-4 min-w-0', SIDEBAR_BESIDE[tab === 'modify' ? '2xl' : 'xl'].sidebar)}
+            >
               <Card>
                 <CardContent className="space-y-(--section-gap)">
                   <AdminZone name="quote_request.detail.sidebar" props={{ quoteRequestId: id }} chrome="section" />
@@ -1012,7 +1018,11 @@ export function RfqDetail(): ReactNode {
         }
       >
         <RecordTabs
-          className={cn('mb-4', tab !== 'modify' && 'overflow-hidden', sidebarShown && 'min-w-0 2xl:col-start-1')}
+          className={cn(
+            'mb-4',
+            tab !== 'modify' && 'overflow-hidden',
+            sidebarShown && cn('min-w-0', SIDEBAR_BESIDE[tab === 'modify' ? '2xl' : 'xl'].tabs),
+          )}
           items={[
             { value: 'overview', label: t('rfq.detail.tabs.overview'), icon: <ClipboardList /> },
             ...(!isTerminal
@@ -2174,6 +2184,9 @@ function ModifyCard({
           labelRows
           reorderUngrouped
           stepMoves
+          // A non-modal line menu: a modal one locked the page's scroll and reset a scrolled page to
+          // the top (contracts/admin-ui.md §3).
+          lineMenuModal={false}
           // Group headings, summaries and footers stay in view while the table scrolls sideways.
           spanContentClassName={SPAN_EDIT_CONTENT}
           isSpanning={isSeparatorDraft}
@@ -2225,7 +2238,9 @@ function ModifyCard({
                 return id ? { key: group.key, id, name: group.name } : { key: group.key, name: group.name };
               }),
             );
-            setRows(next.lines);
+            // Only the order and each row's group are the editor's: applied by key onto the
+            // current rows, so a price answer queued in the same tick is kept.
+            setRows((prev) => arrangedLike(prev, next.lines));
           }}
           renderSummary={(sectionRows): ReactNode => (
             <SectionSummary
@@ -2340,6 +2355,8 @@ function ModifyCard({
                         ariaLabel={tGroups('quoteLines.line.product', { name: lineName(l) })}
                         value={l.productId || null}
                         showNoFixedPriceMarker
+                        // A list wider than the cell, names on two lines: the field shows a name's start only.
+                        wideList
                         invalid={refused}
                         ariaDescribedBy={refused ? refusedId : undefined}
                         onPickProduct={(item): void => {
@@ -2404,7 +2421,7 @@ function ModifyCard({
                     aria-describedby={orig?.minimumWarning ? `rfq-line-${i}-minimum` : undefined}
                     value={l.quantity}
                     onChange={(e): void => updateLine(l.key, { quantity: e.target.value })}
-                    className="w-20 scroll-mb-32 tabular-nums"
+                    className={cn('w-20 scroll-mb-32', LINE_NUMBER_FIELD)}
                   />
                   <MinimumWarningBadge
                     id={`rfq-line-${i}-minimum`}
@@ -2420,7 +2437,7 @@ function ModifyCard({
                     aria-labelledby={`${modifyId}-price rfq-modify-${l.key}-name`}
                     value={l.agreedUnitPrice}
                     onChange={(e): void => updateLine(l.key, { agreedUnitPrice: e.target.value })}
-                    className="w-28 scroll-mb-32 tabular-nums"
+                    className={cn('w-28 scroll-mb-32', LINE_NUMBER_FIELD)}
                   />
                 </TableCell>
                 <TableCell className="align-top">
@@ -2542,17 +2559,35 @@ function ModifyCard({
 }
 
 /**
+ * From which width the detail sidebar stands beside the tabs (spec 208, contracts/admin-ui.md §2a):
+ * on *Modify* from `2xl` (1536 px) only, below which it left the line table too narrow for a line's
+ * product, quantity and agreed price; on every other tab from `xl` (1280 px), as before.
+ */
+const SIDEBAR_BESIDE = {
+  xl: { grid: 'xl:grid-cols-[minmax(0,1fr)_20rem]', tabs: 'xl:col-start-1', sidebar: 'xl:col-start-2 xl:row-start-1' },
+  '2xl': { grid: '2xl:grid-cols-[minmax(0,1fr)_20rem]', tabs: '2xl:col-start-1', sidebar: '2xl:col-start-2 2xl:row-start-1' },
+} as const;
+
+/**
  * The tabs alone, or the tabs and a sidebar beside them (issue #1452, UX audit
  * DS-20) — the grid of the Task detail screen. With no sidebar it adds no element,
  * so the screen is the single column it was. In DOM order the sidebar follows
  * the tabs, so the main content comes first on a narrow screen.
  */
-function DetailSidebarLayout({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }): ReactNode {
+function DetailSidebarLayout({
+  besideFrom,
+  sidebar,
+  children,
+}: {
+  besideFrom: keyof typeof SIDEBAR_BESIDE;
+  sidebar: ReactNode;
+  children: ReactNode;
+}): ReactNode {
   if (sidebar === null) return children;
   return (
-    // Beside the tabs from `2xl` (1536 px) only: below it the sidebar left *Modify*'s line table too
-    // narrow for a line's product, quantity and agreed price (spec 208, contracts/admin-ui.md §2a).
-    <div className="grid items-start gap-x-6 2xl:grid-cols-[minmax(0,1fr)_20rem]">
+    // One grid element whatever the tab: a tab change only changes its classes, so the sidebar
+    // keeps its state and the focus stays where it is.
+    <div className={cn('grid items-start gap-x-6', SIDEBAR_BESIDE[besideFrom].grid)}>
       {children}
       {sidebar}
     </div>

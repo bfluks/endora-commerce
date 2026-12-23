@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@endora-commerce/admin-kit/lib';
 import type { QuoteLineCatalog } from '@endora-commerce/contracts';
@@ -185,7 +185,11 @@ interface Serve {
   unsavedEntries?: Record<string, ReturnType<typeof entry>>;
 }
 
+/** While set, each price answer waits here until called (`null`: answered at once, unpriced). */
+let heldPrices: Array<() => void> | null = null;
+
 function serve(options: Serve = {}): void {
+  heldPrices = null;
   const read = options.quote ?? ((): Record<string, unknown> => quote());
   getSpy.mockImplementation((url: string) => {
     if (url === `/api/v1/admin/quote-requests/${RFQ_ID}`) return Promise.resolve({ data: read() });
@@ -195,6 +199,14 @@ function serve(options: Serve = {}): void {
   postSpy.mockImplementation((url: string, body: Record<string, unknown>) => {
     if (url === RESOLVE_URL) {
       const lines = (body['lines'] as Array<{ key: string }> | undefined) ?? [];
+      if (heldPrices !== null) {
+        const held = heldPrices;
+        return new Promise((answer) => {
+          held.push(() =>
+            answer({ data: lines.map((line) => ({ key: line.key, price: { amount: '10.0000', currency: 'PLN' } })) }),
+          );
+        });
+      }
       return Promise.resolve({ data: lines.map((line) => ({ key: line.key, price: null, explanation: { tier: null, precedenceVersion: 1 } })) });
     }
     if (url === LINE_CATALOG_POST) {
@@ -500,6 +512,27 @@ describe('Modify — Add products (US3, FR-011 – FR-016)', () => {
         'productBrowser.trigger.noPermission',
       );
     }
+  });
+
+  // Defect (third review round): the editor's onChange wrote the rows it was rendered with, so a
+  // price answer applied in the same tick as a move was lost (the create screen was fixed before).
+  it('keeps a price answer that lands in the same tick as a move', async () => {
+    await openModify();
+    heldPrices = [];
+    stubs.picks = PICKS.slice(0, 1);
+    await userEvent.click(bottomButton(en('quoteLines.picker.addProducts')));
+    await userEvent.click(screen.getByRole('button', { name: 'confirm picks' }));
+    await waitFor(() => expect(heldPrices).toHaveLength(1));
+    const handle = within(row('Linen shade')).getByRole('button', { name: en('lineGroups.announce.handle', { name: 'Linen shade' }) });
+    // The answer is applied and, before React renders it, the line is moved up.
+    await act(async () => {
+      heldPrices![0]!();
+      for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
+      fireEvent.keyDown(handle, { key: 'ArrowUp', altKey: true });
+    });
+    const ungrouped = within(section(en('lineGroups.ungrouped'))).getAllByRole('row').map(nameOf).filter((name) => name !== '');
+    expect(ungrouped.indexOf('Linen shade')).toBeLessThan(ungrouped.indexOf('Spare bulb'));
+    expect(agreed(row('Linen shade'))).toHaveValue(10);
   });
 
   it('adds ungrouped picks from the bottom bar to the end of the ungrouped lines', async () => {

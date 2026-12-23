@@ -68,3 +68,11 @@ export const FOCUS_CLEARS_STICKY_BARS =
 
 /** The content of a spanning row: stays at the left edge, at most the visible width. */
 export const STICKY_SPAN_CONTENT = 'sticky left-2 w-fit max-w-[calc(var(--lines-viewport,100%)-1rem)]';
+
+/**
+ * `specs/208-quote-line-editing/` (contracts/admin-ui.md §2a) — a line's quantity and agreed-price
+ * fields on both editors: no number spinners and a narrower inner padding, so a quantity of 99999
+ * and a price of 1234567.89 are readable whole in the `w-20` / `w-28` fields.
+ */
+export const LINE_NUMBER_FIELD =
+  'px-2 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';

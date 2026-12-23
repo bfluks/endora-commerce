@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -124,6 +125,7 @@ async function renderDetail(options: {
     // Spec 208: the Overview reads the line catalogue; answered, so the markup compared below never
     // depends on whether that read has settled yet.
     if (url.endsWith('/line-catalog')) return Promise.resolve({ data: { columns: [], kind: null, entries: {} } });
+    if (url.endsWith('/history')) return Promise.resolve({ data: { entries: [] } });
     if (url.startsWith('/api/v1/admin/quote-requests/')) return Promise.resolve({ data: RFQ });
     return Promise.resolve({ data: [] });
   });
@@ -168,6 +170,33 @@ describe('RfqDetail — the quote_request.detail.sidebar zone', () => {
     // After the tabs in DOM order, so the main content comes first on a narrow screen.
     const tablist = screen.getByRole('tablist');
     expect(tablist.compareDocumentPosition(aside) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  // Defect (spec 208, third review round): the sidebar stood beside the tabs from `2xl` on every
+  // tab, so on *Overview* and *History* it dropped below the content at 1440 px. Beside from `xl`
+  // there, from `2xl` on *Modify* only; the same nodes across a tab change (no remount).
+  it('stands beside the tabs from xl on Overview and History and from 2xl on Modify, without a remount', async () => {
+    await renderDetail({ registry: REGISTRY, permissions: ['rfqs:handle', 'probe:read'], present: ['quote_requests', 'blog'] });
+    const aside = await screen.findByRole('complementary', { name: SIDEBAR_LABEL });
+    await within(aside).findByRole('region', { name: 'Second probe' });
+    const grid = aside.parentElement!;
+    const probe = within(aside).getByText(`first for ${RFQ_ID}`);
+    const beside = (from: 'xl' | '2xl'): void => {
+      const other = from === 'xl' ? '2xl' : 'xl';
+      expect(grid.className).toContain(`${from}:grid-cols-[minmax(0,1fr)_20rem]`);
+      expect(grid.className.split(' ').some((name) => name.startsWith(`${other}:grid-cols`))).toBe(false);
+      expect(aside.className).toContain(`${from}:col-start-2`);
+    };
+    beside('xl');
+    const user = userEvent.setup();
+    const modify = screen.getByRole('tab', { name: CORE_EN['rfq.detail.tabs.modify']! });
+    await user.click(modify);
+    beside('2xl');
+    expect(document.activeElement).toBe(modify);
+    await user.click(screen.getByRole('tab', { name: CORE_EN['rfq.detail.tabs.history']! }));
+    beside('xl');
+    expect(screen.getByRole('complementary', { name: SIDEBAR_LABEL })).toBe(aside);
+    expect(within(aside).getByText(`first for ${RFQ_ID}`)).toBe(probe);
   });
 
   it('passes axe with the sidebar drawn', async () => {

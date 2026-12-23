@@ -68,6 +68,7 @@ import { AccessorySuggestions, type AccessoryAddition } from '../lines/Accessory
 import { useAccessorySuggestions } from '../lines/useAccessorySuggestions.js';
 import { useLineCatalog } from '../lines/useLineCatalog.js';
 import {
+  arrangedLike,
   draftToBody,
   insertSeparator,
   isSeparatorDraft,
@@ -77,6 +78,7 @@ import {
 } from '../lines/separators.js';
 import {
   FOCUS_CLEARS_STICKY_BARS,
+  LINE_NUMBER_FIELD,
   STICKY_ACTIONS_CELL,
   STICKY_DETAIL_CONTENT,
   STICKY_END_BEFORE_ACTIONS_CELL,
@@ -1386,6 +1388,9 @@ export function RfqCreatePage(): ReactNode {
               isSpanning={isSeparatorDraft}
               reorderUngrouped
               stepMoves
+              // A non-modal line menu: a modal one locked the page's scroll and reset a scrolled page to
+              // the top (contracts/admin-ui.md §3).
+              lineMenuModal={false}
               labelRows
               spanContentClassName={STICKY_SPAN_CONTENT}
               renderTable={({ header, body: sections }): ReactNode => (
@@ -1511,7 +1516,9 @@ export function RfqCreatePage(): ReactNode {
                         productId={row.productId}
                         name={row.name}
                         entry={entry}
-                        className="align-top"
+                        // A product column wide enough for a name beside the thumbnail, however many
+                        // attribute columns follow (contracts/admin-ui.md §2a).
+                        className="align-top md:min-w-[16rem]"
                         // The handle with the line's menu under it: the menu does not widen the
                         // sticky actions column (contracts/admin-ui.md §2a).
                         leading={<LineMoveControls handle={slots.handle} menu={slots.moveMenu} />}
@@ -1539,7 +1546,7 @@ export function RfqCreatePage(): ReactNode {
                         <Input
                           id={`${rowId}-qty`}
                           // A refused create focuses this field: it clears the sticky bar (WCAG 2.4.11).
-                          className="w-20 scroll-mb-32"
+                          className={cn('w-20 scroll-mb-32', LINE_NUMBER_FIELD)}
                           type="text"
                           inputMode="numeric"
                           aria-labelledby={`${itemsId}-qty ${rowId}-name`}
@@ -1557,7 +1564,7 @@ export function RfqCreatePage(): ReactNode {
                       <TableCell className="align-top">
                         <Input
                           id={`${rowId}-price`}
-                          className="w-28 scroll-mb-32"
+                          className={cn('w-28 scroll-mb-32', LINE_NUMBER_FIELD)}
                           type="number"
                           min={0}
                           step="0.0001"
@@ -1794,24 +1801,3 @@ export function RfqCreatePage(): ReactNode {
  * the spelling this module's own code and its tests use.
  */
 export default RfqCreatePage;
-
-/**
- * `rows` in the order of `arranged` (the editor's next state), each taking its group from there;
- * every other field stays `rows`' own. A row the editor does not list keeps its place at the end.
- */
-function arrangedLike<TRow extends { key: string; groupKey: string | null }>(
-  rows: readonly TRow[],
-  arranged: readonly { key: string; groupKey: string | null }[],
-): TRow[] {
-  const byKey = new Map(rows.map((row) => [row.key, row]));
-  const placed = new Set<string>();
-  const result: TRow[] = [];
-  for (const { key, groupKey } of arranged) {
-    const row = byKey.get(key);
-    if (!row || placed.has(key)) continue;
-    placed.add(key);
-    result.push(row.groupKey === groupKey ? row : { ...row, groupKey });
-  }
-  for (const row of rows) if (!placed.has(row.key)) result.push(row);
-  return result;
-}
