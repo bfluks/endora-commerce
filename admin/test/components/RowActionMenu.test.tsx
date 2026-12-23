@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { describe, expect, it } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   ConfirmDialog,
@@ -223,5 +223,173 @@ describe('RowActionMenu — touch target (#1567, Fitts)', () => {
     expect(cls).toContain("pointer-coarse:before:content-['']");
     expect(cls).toContain('pointer-coarse:before:absolute');
     expect(cls).toContain('pointer-coarse:before:-inset-1.5');
+  });
+});
+
+/**
+ * Spec 208 (fifth review round). A non-modal menu (`modal={false}`) used to put a transparent
+ * `fixed inset-0` layer over the page while open: it was a hand-rolled overlay, it took the wheel
+ * and touch scroll of an inner scroller, and after a right or middle press (no `click`) it stayed
+ * a second and swallowed the next left click. Now nothing covers the page: capture listeners on
+ * the document take the first press outside, and only it.
+ */
+describe('RowActionMenu — non-modal outside press (208, no overlay)', () => {
+  function Page(props: { onOutside: () => void; onItem?: () => void; modal?: boolean; disabled?: boolean }): React.ReactNode {
+    return (
+      <div>
+        <button type="button" onClick={props.onOutside} onMouseDown={props.onOutside}>
+          Outside
+        </button>
+        <input aria-label="Field" />
+        <RowActionMenu label="Actions for Alpha" modal={props.modal ?? false} disabled={props.disabled ?? false}>
+          <RowActionMenuItem onSelect={props.onItem}>Edit</RowActionMenuItem>
+        </RowActionMenu>
+      </div>
+    );
+  }
+  const press = (target: Element, init: { button?: number; pointerType?: string; click?: boolean }): boolean => {
+    const button = init.button ?? 0;
+    const common = { pointerId: 1, button, pointerType: init.pointerType ?? 'mouse' };
+    const down = fireEvent.pointerDown(target, common);
+    fireEvent.mouseDown(target, { button });
+    fireEvent.pointerUp(target, common);
+    fireEvent.mouseUp(target, { button });
+    if (init.click ?? button === 0) fireEvent.click(target, { button });
+    else if (button === 1) fireEvent(target, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button }));
+    return down;
+  };
+  const open = async (user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> => {
+    const trigger = screen.getByRole('button', { name: 'Actions for Alpha' });
+    await user.click(trigger);
+    await screen.findByRole('menu');
+    return trigger;
+  };
+  const covering = (): Element[] =>
+    Array.from(document.querySelectorAll('.fixed.inset-0, [data-row-action-menu-shield]'));
+
+  it('covers nothing while open: no layer, no scroll lock, no pointer lock', async () => {
+    const user = userEvent.setup();
+    render(<Page onOutside={() => {}} />);
+    await open(user);
+    expect(covering()).toEqual([]);
+    expect(document.body).not.toHaveAttribute('data-scroll-locked');
+    expect(document.body.style.pointerEvents).not.toBe('none');
+    // A wheel over the page is the page's: nothing cancels it.
+    expect(fireEvent.wheel(screen.getByRole('button', { name: 'Outside' }), { deltaY: 100 })).toBe(true);
+  });
+
+  it.each([
+    ['mouse', 0],
+    ['touch', 0],
+    ['pen', 0],
+    ['mouse', 1],
+    ['mouse', 2],
+  ])('the first %s press (button %i) outside only closes the menu and returns focus; the next one works', async (pointerType, button) => {
+    const user = userEvent.setup();
+    let outside = 0;
+    render(<Page onOutside={() => (outside += 1)} />);
+    const trigger = await open(user);
+    const target = screen.getByRole('button', { name: 'Outside' });
+    expect(press(target, { pointerType, button })).toBe(false);
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(outside).toBe(0);
+    // 50 ms later, with no click of the first press ever arriving: the next press is the page's.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(press(target, { pointerType: 'mouse' })).toBe(true);
+    expect(outside).toBe(2);
+  });
+
+  it('a press on the trigger closes the menu without reopening it; a touch scroll (pointercancel) ends the press', async () => {
+    const user = userEvent.setup();
+    let outside = 0;
+    render(<Page onOutside={() => (outside += 1)} />);
+    const trigger = await open(user);
+    press(trigger, {});
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await open(user);
+    const target = screen.getByRole('button', { name: 'Outside' });
+    fireEvent.pointerDown(target, { pointerId: 2, pointerType: 'touch' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.pointerCancel(target, { pointerId: 2, pointerType: 'touch' });
+    fireEvent.click(target);
+    expect(outside).toBe(1);
+  });
+
+  it('a press on a field does not focus it; keeps Escape and the deferred item action', async () => {
+    const user = userEvent.setup();
+    let item = 0;
+    render(<Page onOutside={() => {}} onItem={() => (item += 1)} />);
+    const trigger = await open(user);
+    const field = screen.getByRole('textbox', { name: 'Field' });
+    // Cancelled before the page sees it: no focus moves to the field, no text selection starts.
+    expect(fireEvent.pointerDown(field, { pointerId: 3, pointerType: 'mouse' })).toBe(false);
+    expect(fireEvent.mouseDown(field)).toBe(false);
+    fireEvent.pointerUp(field, { pointerId: 3, pointerType: 'mouse' });
+    fireEvent.click(field);
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+    await open(user);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    await open(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
+    await waitFor(() => expect(item).toBe(1));
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('leaves no document listener behind: after a press, on unmount while open, and while modal', async () => {
+    const user = userEvent.setup();
+    // Capture listeners still registered on the document, by type (a `once` one removes itself).
+    const live = new Map<string, Set<unknown>>();
+    const add = document.addEventListener.bind(document);
+    const remove = document.removeEventListener.bind(document);
+    const isCapture = (options: unknown): boolean =>
+      options === true || (typeof options === 'object' && options !== null && (options as { capture?: boolean }).capture === true);
+    const isOnce = (options: unknown): boolean =>
+      typeof options === 'object' && options !== null && (options as { once?: boolean }).once === true;
+    const spyAdd = vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
+      if (isCapture(options) && !isOnce(options)) live.set(type, (live.get(type) ?? new Set()).add(listener));
+      add(type, listener, options);
+    });
+    const spyRemove = vi.spyOn(document, 'removeEventListener').mockImplementation((type, listener, options) => {
+      if (isCapture(options)) live.get(type)?.delete(listener);
+      remove(type, listener, options);
+    });
+    try {
+      const view = render(<Page onOutside={() => {}} />);
+      await open(user);
+      press(screen.getByRole('button', { name: 'Outside' }), {});
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      await open(user);
+      view.unmount();
+      // Unmounted in the middle of the press that closed it.
+      const again = render(<Page onOutside={() => {}} />);
+      await open(user);
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Outside' }), { pointerId: 4, pointerType: 'mouse' });
+      again.unmount();
+      for (const type of ['pointerdown', 'pointerup', 'click', 'auxclick', 'mousedown', 'contextmenu']) {
+        expect([type, live.get(type)?.size ?? 0]).toEqual([type, 0]);
+      }
+    } finally {
+      spyAdd.mockRestore();
+      spyRemove.mockRestore();
+    }
+  });
+
+  it('the default modal menu is unchanged: it locks the pointer and adds no capture listener', async () => {
+    const user = userEvent.setup();
+    const spyAdd = vi.spyOn(document, 'addEventListener');
+    try {
+      render(<Page onOutside={() => {}} modal />);
+      await open(user);
+      expect(document.body.style.pointerEvents).toBe('none');
+      expect(spyAdd.mock.calls.filter(([type, , options]) => type === 'pointerdown' && options === true)).toEqual([]);
+      await user.keyboard('{Escape}');
+    } finally {
+      spyAdd.mockRestore();
+    }
   });
 });

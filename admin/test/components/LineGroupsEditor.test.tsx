@@ -674,43 +674,43 @@ describe('LineGroupsEditor', () => {
     });
 
     // Defect (fourth review round): a press outside the open non-modal menu also pressed what was
-    // under it — it removed a line, and pressed Save — and left the focus there.
-    it('lineMenuModal={false}: the first press outside lands on a layer that only closes the menu and returns focus', async () => {
+    // under it — it removed a line, and pressed Save — and left the focus there. Fifth review round:
+    // without the transparent layer that first fixed it, which covered the page's inner scroller.
+    it('lineMenuModal={false}: the first press outside only closes the menu and returns focus, with nothing covering the page', async () => {
       const user = userEvent.setup();
       render(<OptInHarness reorderUngrouped stepMoves nonModalMenu />);
-      const shield = (): Element | null => document.querySelector('[data-row-action-menu-shield]');
+      const covering = (): Element[] => Array.from(document.querySelectorAll('.fixed.inset-0, [data-row-action-menu-shield]'));
       const trigger = screen.getByRole('button', { name: 'Move Bolt' });
-      expect(shield()).toBeNull();
+      const handle = screen.getByRole('button', { name: 'Drag Washer' });
       await user.click(trigger);
       await screen.findByRole('menu');
-      const layer = shield();
-      expect(layer).not.toBeNull();
-      expect(layer).toHaveClass('fixed', 'inset-0');
-      expect(layer).toHaveAttribute('aria-hidden', 'true');
-      // The press closes the menu at once; the layer stays until the press has ended, so its
-      // release and click cannot reach what is under it.
-      const down = fireEvent.pointerDown(layer!, { pointerId: 1, button: 0, pointerType: 'mouse' });
+      expect(covering()).toEqual([]);
+      // A press on another line's drag handle: taken before the page sees it, so no drag starts.
+      const down = fireEvent.pointerDown(handle, { pointerId: 1, button: 0, pointerType: 'mouse' });
       expect(down).toBe(false);
       await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-      expect(shield()).not.toBeNull();
       await waitFor(() => expect(document.activeElement).toBe(trigger));
-      fireEvent.pointerUp(shield()!, { pointerId: 1, button: 0, pointerType: 'mouse' });
-      fireEvent.click(shield()!);
-      expect(shield()).toBeNull();
+      expect(fireEvent.mouseDown(handle)).toBe(false);
+      expect(fireEvent.dragStart(handle)).toBe(false);
+      expect(fireEvent.pointerUp(handle, { pointerId: 1, button: 0, pointerType: 'mouse' })).toBe(false);
+      expect(fireEvent.click(handle)).toBe(false);
+      expect(names()).toEqual(['Bolt', 'Nut', 'Washer']);
       expect(document.activeElement).toBe(trigger);
-      // A touch scroll that starts outside: closed at the press, the layer gone on the cancel.
+      // The press has ended: the next one is the page's own.
+      expect(fireEvent.click(handle)).toBe(true);
+      // A touch scroll that starts outside: closed at the press, ended by its cancel.
       await user.click(trigger);
       await screen.findByRole('menu');
-      fireEvent.pointerDown(shield()!, { pointerId: 2, pointerType: 'touch' });
+      fireEvent.pointerDown(handle, { pointerId: 2, pointerType: 'touch' });
       await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-      fireEvent.pointerCancel(shield()!, { pointerId: 2, pointerType: 'touch' });
-      expect(shield()).toBeNull();
-      // Escape and the deferred item action still work, with focus on the trigger.
+      fireEvent.pointerCancel(handle, { pointerId: 2, pointerType: 'touch' });
+      expect(fireEvent.click(handle)).toBe(true);
+      // The deferred item action still works, with focus on the trigger.
       await user.click(trigger);
       await screen.findByRole('menu');
       await user.click(screen.getByRole('menuitem', { name: 'Move down' }));
       await waitFor(() => expect(names()).toEqual(['Nut', 'Bolt', 'Washer']));
-      expect(shield()).toBeNull();
+      expect(covering()).toEqual([]);
     });
 
     it('without lineMenuModal the line menu stays modal, as on the order screens', async () => {
@@ -719,7 +719,7 @@ describe('LineGroupsEditor', () => {
       await user.click(screen.getByRole('button', { name: 'Move Bolt' }));
       await screen.findByRole('menu');
       expect(document.body.style.pointerEvents).toBe('none');
-      expect(document.querySelector('[data-row-action-menu-shield]')).toBeNull();
+      expect(document.querySelectorAll('.fixed.inset-0, [data-row-action-menu-shield]')).toHaveLength(0);
       await user.keyboard('{Escape}');
     });
 
