@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, GripVertical, Trash2 } from 'lucide-react';
 import { LINE_GROUP_LIMITS } from '@endora-commerce/contracts';
 import { Button } from '../../ui/button.js';
@@ -67,7 +67,10 @@ export interface LineGroupsEditorLabels {
 }
 
 export interface LineGroupsEditorLineSlots {
-  /** The line's drag handle; `null` when the line cannot move (read-only, no group). */
+  /**
+   * The line's drag handle; `null` when the line cannot move (read-only, or no group without
+   * `reorderUngrouped`).
+   */
   handle: ReactNode;
   /** The line's *Move to group* menu; `null` when there is nowhere to move it. */
   moveMenu: ReactNode;
@@ -129,6 +132,23 @@ export interface LineGroupsEditorProps<TLine extends LineGroupsEditorLine> {
    * keep it in view while the table scrolls sideways. Absent, no wrapper, as before.
    */
   spanContentClassName?: string;
+  /**
+   * `specs/208-quote-line-editing/` (FR-020, FR-022) — with no group, the bare list's lines are
+   * reorderable too: each gets the same handle (pointer drag, keyboard on the handle, the same
+   * announcements and instructions) and no *Move to group* menu, there being no group to move to.
+   * Absent, a list with no group has no handle, as before.
+   */
+  reorderUngrouped?: boolean;
+  /**
+   * `specs/208-quote-line-editing/` (contracts/admin-ui.md §2a) — table layout: a second row
+   * directly below a line's row, one cell spanning `columnCount`, holding what this returns (e.g. a
+   * field too wide for a column). It belongs to its line: it moves, drags and is deleted with it and
+   * accepts the same drops. It is not named (two rows of one name would be ambiguous): what it holds
+   * names the line, e.g. a field labelled with the line's name. `null` = no
+   * second row for that line; a spanning line never gets one. List layout: rendered in the line's
+   * block, under `renderLine`. Absent, one row per line, as before.
+   */
+  renderLineDetail?: (line: TLine) => ReactNode;
   /** A fresh key for a new group. Defaults to a counter. */
   createGroupKey?: () => string;
   labels: LineGroupsEditorLabels;
@@ -319,21 +339,70 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
       renderLine(line, slots)
     );
 
-  if (!grouped) {
-    const bare = lines.map((line) =>
-      tableLayout ? (
-        <TableRow key={line.key} {...spanningMark(line)} {...rowLabel(line)}>
-          {lineCells(line, { handle: null, moveMenu: null })}
-        </TableRow>
-      ) : (
-        <div key={line.key} {...spanningMark(line)}>
-          {renderLine(line, { handle: null, moveMenu: null })}
-        </div>
-      ),
+  /** A line's handle, while its lines may move. */
+  const handleOf = (line: TLine): ReactNode => (
+    <button
+      {...reorder.getItemHandleProps(line.key)}
+      className="inline-flex h-8 w-6 cursor-grab items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
+    >
+      <GripVertical size={16} aria-hidden="true" />
+    </button>
+  );
+  /** Table layout: the line's second row (`renderLineDetail`), sharing its line's drag and drop. */
+  const detailRow = (detail: ReactNode, itemProps: object): ReactNode =>
+    detail === null || detail === undefined ? null : (
+      <TableRow data-line-detail="" {...itemProps}>
+        <TableCell colSpan={columnCount} className="pt-0">
+          {detail}
+        </TableCell>
+      </TableRow>
     );
+  const detailOf = (line: TLine): ReactNode =>
+    props.renderLineDetail && !spanning(line) ? props.renderLineDetail(line) : null;
+  /** List layout: the line's block content, its detail under it. */
+  const blockOf = (line: TLine, slots: LineGroupsEditorLineSlots): ReactNode => {
+    const detail = detailOf(line);
+    return detail === null || detail === undefined ? (
+      renderLine(line, slots)
+    ) : (
+      <>
+        {renderLine(line, slots)}
+        {detail}
+      </>
+    );
+  };
+
+  if (!grouped) {
+    const movable = props.reorderUngrouped === true && !readOnly;
+    const bare = lines.map((line) => {
+      const slots: LineGroupsEditorLineSlots = { handle: movable ? handleOf(line) : null, moveMenu: null };
+      const itemProps = movable ? reorder.getItemProps(line.key) : {};
+      const target = movable && reorder.dropTarget === line.key;
+      const detail = tableLayout ? detailOf(line) : null;
+      return tableLayout ? (
+        <Fragment key={line.key}>
+          <TableRow
+            {...itemProps}
+            {...spanningMark(line)}
+            {...rowLabel(line)}
+            className={cn(target && 'border-t-2 border-t-ring', detail != null && 'border-b-0')}
+          >
+            {lineCells(line, slots)}
+          </TableRow>
+          {detailRow(detail, itemProps)}
+        </Fragment>
+      ) : (
+        <div key={line.key} {...itemProps} {...spanningMark(line)} className={cn(target && 'border-t-2 border-ring')}>
+          {blockOf(line, slots)}
+        </div>
+      );
+    });
     return (
       <div className={cn('space-y-2', className)}>
-        <ReorderAnnouncer message={reorder.announcement} />
+        <ReorderAnnouncer
+          message={reorder.announcement}
+          {...(labels.instructions !== undefined && movable ? { instructions: labels.instructions, instructionsId } : {})}
+        />
         {tableLayout ? tableOf(<TableBody>{bare}</TableBody>) : bare}
         {addGroupButton}
       </div>
@@ -428,14 +497,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
     const name = getLineLabel(line);
     const targets = sections.filter((candidate) => candidate !== section);
     return {
-      handle: (
-        <button
-          {...reorder.getItemHandleProps(line.key)}
-          className="inline-flex h-8 w-6 cursor-grab items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
-        >
-          <GripVertical size={16} aria-hidden="true" />
-        </button>
-      ),
+      handle: handleOf(line),
       moveMenu: (
         <RowActionMenu label={labels.moveToGroup({ name })} disabled={disabled}>
           {targets.map((target) => (
@@ -483,17 +545,26 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
                   </TableRow>
                 )
               ) : (
-                section.lines.map((line) => (
-                  <TableRow
-                    key={line.key}
-                    {...(readOnly ? {} : reorder.getItemProps(line.key))}
-                    {...spanningMark(line)}
-                    {...rowLabel(line)}
-                    className={cn(reorder.dropTarget === line.key && 'border-t-2 border-t-ring')}
-                  >
-                    {lineCells(line, lineSlots(section, line))}
-                  </TableRow>
-                ))
+                section.lines.map((line) => {
+                  const itemProps = readOnly ? {} : reorder.getItemProps(line.key);
+                  const detail = detailOf(line);
+                  return (
+                    <Fragment key={line.key}>
+                      <TableRow
+                        {...itemProps}
+                        {...spanningMark(line)}
+                        {...rowLabel(line)}
+                        className={cn(
+                          reorder.dropTarget === line.key && 'border-t-2 border-t-ring',
+                          detail != null && 'border-b-0',
+                        )}
+                      >
+                        {lineCells(line, lineSlots(section, line))}
+                      </TableRow>
+                      {detailRow(detail, itemProps)}
+                    </Fragment>
+                  );
+                })
               )}
               {renderSummary ? (
                 <TableRow>
@@ -546,7 +617,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
                   {...spanningMark(line)}
                   className={cn(reorder.dropTarget === line.key && 'border-t-2 border-ring')}
                 >
-                  {renderLine(line, lineSlots(section, line))}
+                  {blockOf(line, lineSlots(section, line))}
                 </div>
               ))}
             </div>

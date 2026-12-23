@@ -445,4 +445,104 @@ describe('LineGroupsEditor', () => {
       ]);
     });
   });
+
+  describe('spec 208 opt-ins: reorderUngrouped, renderLineDetail', () => {
+    function OptInHarness(props: {
+      reorderUngrouped?: boolean;
+      detail?: boolean;
+      onChange?: (next: { groups: LineGroupsEditorGroup[]; lines: Line[] }) => void;
+    }): ReactElement {
+      const [groups, setGroups] = useState<LineGroupsEditorGroup[]>([]);
+      const [lines, setLines] = useState<Line[]>(LINES.map((line) => ({ ...line, groupKey: null })));
+      return (
+        <LineGroupsEditor<Line>
+          layout="table"
+          columnCount={2}
+          labelRows
+          groups={groups}
+          lines={lines}
+          onChange={(next) => {
+            props.onChange?.(next);
+            setGroups(next.groups);
+            setLines(next.lines);
+          }}
+          getLineLabel={(line) => line.name}
+          renderLine={(line, slots) => (
+            <>
+              <td data-line-name>{line.name}</td>
+              <td>
+                {slots.handle}
+                {slots.moveMenu}
+              </td>
+            </>
+          )}
+          {...(props.reorderUngrouped ? { reorderUngrouped: true } : {})}
+          {...(props.detail ? { renderLineDetail: (line: Line) => <p>{`About ${line.name}`}</p> } : {})}
+          labels={LABELS}
+        />
+      );
+    }
+    const names = (): string[] =>
+      screen.getAllByText(/^(Bolt|Nut|Washer)$/, { selector: '[data-line-name]' }).map((cell) => cell.textContent!);
+
+    it('without reorderUngrouped a list with no group has no handle and no menu, as before', () => {
+      render(<OptInHarness />);
+      expect(screen.queryByRole('button', { name: /^Drag / })).toBeNull();
+      expect(screen.queryByRole('button', { name: /to group$/ })).toBeNull();
+    });
+
+    it('with reorderUngrouped the ungrouped lines move by keyboard, announced, with no Move to group menu', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(
+        <StrictMode>
+          <OptInHarness reorderUngrouped onChange={onChange} />
+        </StrictMode>,
+      );
+      expect(screen.queryByRole('button', { name: /to group$/ })).toBeNull();
+      const handle = screen.getByRole('button', { name: 'Drag Washer' });
+      expect(handle).toHaveAccessibleDescription(LABELS.instructions!);
+      handle.focus();
+      await user.keyboard(' ');
+      await user.keyboard('{ArrowUp}');
+      await user.keyboard('{ArrowUp}');
+      await user.keyboard(' ');
+      expect(names()).toEqual(['Washer', 'Bolt', 'Nut']);
+      expect(onChange).toHaveBeenLastCalledWith({
+        groups: [],
+        lines: [
+          { key: 'l3', groupKey: null, name: 'Washer' },
+          { key: 'l1', groupKey: null, name: 'Bolt' },
+          { key: 'l2', groupKey: null, name: 'Nut' },
+        ],
+      });
+      expect(screen.getByRole('status')).toHaveTextContent('Washer dropped');
+    });
+
+    it('renderLineDetail puts a second row under its line, unnamed, that moves with it', async () => {
+      const user = userEvent.setup();
+      render(<OptInHarness reorderUngrouped detail />);
+      const rows = screen.getAllByRole('row');
+      expect(rows.map((row) => [row.getAttribute('aria-label'), row.textContent])).toEqual([
+        ['Bolt', 'Bolt'],
+        [null, 'About Bolt'],
+        ['Nut', 'Nut'],
+        [null, 'About Nut'],
+        ['Washer', 'Washer'],
+        [null, 'About Washer'],
+      ]);
+      const detailCell = within(rows[1]!).getByRole('cell');
+      expect(detailCell).toHaveAttribute('colspan', '2');
+      screen.getByRole('button', { name: 'Drag Bolt' }).focus();
+      await user.keyboard(' {ArrowDown} ');
+      expect(screen.getAllByRole('row').map((row) => row.textContent)).toEqual([
+        'Nut',
+        'About Nut',
+        'Bolt',
+        'About Bolt',
+        'Washer',
+        'About Washer',
+      ]);
+    });
+  });
 });
