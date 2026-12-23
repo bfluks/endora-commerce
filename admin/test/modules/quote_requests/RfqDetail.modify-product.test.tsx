@@ -65,4 +65,22 @@ describe('RfqDetail Modify — a kept line shows its product', () => {
     expect(field).not.toBeNull();
     await waitFor(() => expect(field!.value).toBe('Widget'));
   });
+
+  // Defect (fourth review round): the list opened from a line's product field was partly covered by
+  // the next line's sticky identity cell (`z-10`, later in the page), so options were only partly
+  // clickable. The cell holding an open list rises above every other sticky cell and the save bar
+  // (30), as other lists do, and stays under the top bar (35).
+  it('raises the sticky cell of a product field while its list is open, above the other sticky cells', async () => {
+    renderRfqDetail(RfqDetail);
+    await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
+    const line = await screen.findByRole('row', { name: 'Widget' });
+    const field = line.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    const cell = field.closest('th, td')!;
+    expect(cell.className).toContain('sticky');
+    expect(cell.className).toContain('z-10');
+    // The raise keys on the combobox's own state, so it holds only while the list is open.
+    expect(cell.className).toContain('has-[[role=combobox][aria-expanded=true]]:z-[31]');
+    await userEvent.click(field);
+    await waitFor(() => expect(field).toHaveAttribute('aria-expanded', 'true'));
+  });
 });

@@ -23,9 +23,21 @@ export const LINE_TABLE_SCROLL_GROUP = 'group/lines-scroll';
 
 const OPAQUE_ROW_HOVER = '[tr:hover>&]:bg-[color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))]';
 
-/** The identity column's cells, header included: sticky left at every width, shadow on its right. */
+/**
+ * `specs/208-quote-line-editing/` (fourth review round) — while a combobox inside a sticky cell has
+ * its list open (the *Modify* product field), the cell rises above the other sticky cells (`z-10`),
+ * whose stacking would otherwise paint the next line's identity cell over the list. At 31 it is
+ * above the save bar (30), as every other list of the page is, and under the app's top bar (35).
+ * Only while the list is open: a closed cell keeps the stacking of every other row.
+ */
+const RAISED_WHILE_LIST_OPEN = 'has-[[role=combobox][aria-expanded=true]]:z-[31]';
+
+/**
+ * The identity column's cells, header included: sticky left at every width, shadow on its right,
+ * raised while a list opened from it is open ({@link RAISED_WHILE_LIST_OPEN}).
+ */
 export const STICKY_START_CELL =
-  `sticky left-0 z-10 bg-card ${OPAQUE_ROW_HOVER} ` +
+  `sticky left-0 z-10 ${RAISED_WHILE_LIST_OPEN} bg-card ${OPAQUE_ROW_HOVER} ` +
   'after:pointer-events-none after:absolute after:inset-y-0 after:left-full after:w-3 after:bg-linear-to-r after:from-foreground/10 after:to-transparent after:opacity-0 after:transition-opacity group-data-[overflow-start]/lines-scroll:after:opacity-100';
 
 /** The line total's cells, header and totals included: sticky right from `md`, shadow on its left. */
