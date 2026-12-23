@@ -165,6 +165,10 @@ by value, analytics and the change history.
 4. **Given** a value computed from orders and a viewer who may read orders but not quotes, **Then**
    they see the value.
 5. **Given** a viewer who may not see the project, **Then** nothing of it is shown, as today.
+6. **Given** a project valued by a linked quote, **When** an operator moves that quote to an Organization
+   outside a viewer's reach, **Then** the viewer, who may read quotes in general, is given neither its
+   amount nor its currency anywhere; the quote stops counting and the project is valued by what is left.
+   Somebody who may see the quote reads on *Linked records* that it is left out and why.
 
 ---
 
@@ -298,8 +302,9 @@ web address; people paste the record's address and open it from the project with
   always the same.
 - **A linked quote's Organization and the project.** An Organization cannot leave a project while a record
   linked for it is there (FR-028), so a linked quote never loses its Organization that way. An operator can
-  still move a quote not yet shared with the customer to another Organization. The link then stays and the
-  quote keeps counting until somebody unlinks it. An order placed from it joins only if the order's
+  still move a quote not yet shared with the customer to another Organization. The link then stays, but the
+  quote no longer counts, even if its new Organization is on the project too (FR-007a). It counts again if
+  it is moved back, or unlinked and linked anew. An order placed from it joins only if the order's
   Organization is one of the project's.
 - **A customer edits a pending quote.** The project's screen shows the new amount at once; the list and
   analytics follow when the project is opened or its value is next computed.
@@ -363,6 +368,9 @@ web address; people paste the record's address and open it from the project with
   does.
 - **FR-007**: Every linked order counts except a *Cancelled* one. With only cancelled orders the
   project is valued by its quotes. Returns and refunds do not change the amount an order counts at.
+- **FR-007a**: A linked record whose Organization is no longer the one it was linked for MUST NOT count, as if
+  it were not linked, in FR-005 and FR-007 alike. The link stays. The value MUST be recalculated after
+  such a move, within the time of FR-011. Merging two Organizations is not such a move: the link follows.
 - **FR-008**: An order counts at the net amount of its goods, before an order discount and without
   delivery, payment surcharge or tax.
 - **FR-009**: A computed value has exactly one currency: the latest quote's, or that of the earliest
@@ -372,9 +380,11 @@ web address; people paste the record's address and open it from the project with
   project's data for other modules and API clients, sorted by, and used by every money figure of
   analytics. While automatic values are on, the project MUST say whether its value was entered by hand
   or computed, and if computed, from orders or from a quote.
-- **FR-011**: The project's screen MUST show the value that its links and their records give at that
-  moment. The list, sorting and analytics MUST follow a link, an unlink, a status change of a linked
-  record and an operator's change of a quote within one minute.
+- **FR-011**: The value on the project's screen MUST be current when the project is opened. The list, sorting
+  and analytics MUST follow a link, an unlink, a status change of a linked record and an operator's change
+  of a quote, its Organization included, shortly after: within one minute. The project's screen MUST NOT
+  fall back to a stored figure that comes from records the viewer could not see; the value is then
+  unavailable to them (FR-014).
 - **FR-012**: A change that no module announces (today, a customer's own edit of a pending quote) MUST
   reach the list, sorting and analytics at the latest when the project is next opened or its value is
   next computed, as for a computed opportunity.
@@ -383,16 +393,19 @@ web address; people paste the record's address and open it from the project with
   Projects was off, the list, sorting and analytics may lag by up to an hour; the project's own screen is
   current when opened (*Assumptions*).
 - **FR-014**: A viewer MUST be given a computed value only if they may read records of the kind it was
-  computed from (orders or quotes). Otherwise it is unavailable to them, distinguishable from "no
-  value", and MUST NOT be inferable from sorting, analytics, history, or the data given to another
-  module on their behalf. This follows 163 FR-023. A manual value in effect is shown to everybody who
-  may see the project, as today.
+  computed from (orders or quotes) and can reach the records it comes from. Otherwise it is unavailable
+  to them, distinguishable from "no value", and MUST NOT be inferable from sorting, analytics, history,
+  or the data given to another module on their behalf. While it is unavailable, no surface (project,
+  list, sorting, analytics, module interface) may show its amount or its currency. This follows 163
+  FR-023. A manual value in effect is shown to everybody who may see the project, as today.
 - **FR-015**: A money figure of analytics MUST say how many projects it left out because their value is
   not available to the viewer, apart from those without a value.
 - **FR-016**: A change of the computed value is not an entry in the project's history: the link, the
   unlink or the record's own change is. A change of the manual value stays in history as today.
 - **FR-017**: While automatic values are on, *Linked records* MUST show, for each record the computed
   value comes from, that it counts and the net amount it counts at, to a viewer who may read that record.
+  A record left out because its Organization changed (FR-007a) MUST be shown there as left out, with the
+  reason, to a viewer who may see that record; to anybody else it is unavailable, as today.
 - **FR-018**: An order placed from a quote linked to a project MUST be linked to that project by itself, once,
   when it is placed, if its Organization is one of the project's and it is in no other project. This
   holds whatever the setting and the project's state. The project's history MUST record the link and
