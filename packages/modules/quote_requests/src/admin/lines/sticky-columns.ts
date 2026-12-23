@@ -34,6 +34,24 @@ export const STICKY_END_CELL =
   'after:pointer-events-none after:absolute after:inset-y-0 after:right-full after:w-3 after:bg-linear-to-l after:from-foreground/10 after:to-transparent after:opacity-0 after:transition-opacity md:group-data-[overflow-end]/lines-scroll:after:opacity-100';
 
 /**
+ * `specs/208-quote-line-editing/` (contracts/admin-ui.md §2a) — the editors' last two columns, both
+ * sticky right from `md`: the row actions at the edge ({@link STICKY_ACTIONS_CELL}, its header marked
+ * `data-sticky-actions`, measured as `--lines-actions-width`), and the line total just left of them
+ * ({@link STICKY_END_BEFORE_ACTIONS_CELL}, with the edge shadow).
+ */
+export const STICKY_ACTIONS_CELL = `bg-card md:sticky md:right-0 md:z-10 ${OPAQUE_ROW_HOVER}`;
+
+export const STICKY_END_BEFORE_ACTIONS_CELL =
+  `bg-card md:sticky md:right-[var(--lines-actions-width,0px)] md:z-10 ${OPAQUE_ROW_HOVER} ` +
+  'after:pointer-events-none after:absolute after:inset-y-0 after:right-full after:w-3 after:bg-linear-to-l after:from-foreground/10 after:to-transparent after:opacity-0 after:transition-opacity md:group-data-[overflow-end]/lines-scroll:after:opacity-100';
+
+/**
+ * The detail row of an editor line (its description): stays at the left edge while the table
+ * scrolls sideways, as wide as the visible part of the table.
+ */
+export const STICKY_DETAIL_CONTENT = 'sticky left-2 w-[calc(var(--lines-viewport,100%)-1rem)]';
+
+/**
  * The label of a totals row, inside a cell spanning every column but the total: stays just left of
  * the sticky total (its measured width, `--lines-end-width`) from `md`.
  */

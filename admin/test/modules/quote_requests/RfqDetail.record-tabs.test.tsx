@@ -55,7 +55,8 @@ const CORE_EN = shippedCoreBundle('en').core!;
 const OVERVIEW = CORE_EN['rfq.detail.tabs.overview']!;
 const MODIFY = CORE_EN['rfq.detail.tabs.modify']!;
 const HISTORY = CORE_EN['rfq.detail.tabs.history']!;
-const AGREED_PRICE = CORE_EN['rfq.detail.modify.agreedUnitPrice']!;
+/** The agreed-price field of a line: its column, then the line's name (spec 208). */
+const AGREED_PRICE = new RegExp(`^${CORE_EN['rfq.detail.modify.agreedUnitPrice']!} `);
 
 interface ProbeProps {
   readonly quoteRequestId: string;

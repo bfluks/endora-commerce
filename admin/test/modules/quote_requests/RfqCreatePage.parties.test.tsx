@@ -346,7 +346,11 @@ describe('RfqCreatePage — the customer branch first (199 T044)', () => {
     await addLine();
     expect(saveButton().disabled).toBe(true);
     candidatesFail = false;
-    await userEvent.click(screen.getByRole('button', { name: q('parties.retry') }));
+    // The parties' Retry, not the line catalogue's (whose read this harness leaves unanswered).
+    const retry = screen
+      .getAllByRole('button', { name: q('parties.retry') })
+      .find((button) => button.parentElement?.querySelector('[data-line-catalog-status]') === null)!;
+    await userEvent.click(retry);
     expect(await screen.findByLabelText(q('parties.contact'))).toBeTruthy();
   });
 

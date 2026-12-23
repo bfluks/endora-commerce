@@ -255,10 +255,22 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, taxRate, tot
 function TotalRow(props: { columnCount: number; label: string; amount: string; strong?: boolean }): ReactNode {
   return (
     <tr>
-      <th scope="row" colSpan={props.columnCount - 1} className={cn('text-right', props.strong && 'font-semibold')}>
-        <span className={STICKY_END_LABEL}>{props.label}</span>
+      <th scope="row" colSpan={props.columnCount - 1} className={cn('text-left md:text-right', props.strong && 'font-semibold')}>
+        {/* Below `md` the total is not sticky: the label and its amount stay together at the left edge. */}
+        <span className={cn(STICKY_END_LABEL, 'max-md:sticky max-md:left-2 max-md:whitespace-nowrap')}>
+          {props.label}
+          <span className="tabular-nums md:hidden"> {props.amount}</span>
+        </span>
       </th>
-      <td className={cn('whitespace-nowrap text-right tabular-nums', props.strong && 'font-semibold', STICKY_END_CELL)}>{props.amount}</td>
+      <td
+        className={cn(
+          'hidden whitespace-nowrap text-right tabular-nums md:table-cell',
+          props.strong && 'font-semibold',
+          STICKY_END_CELL,
+        )}
+      >
+        {props.amount}
+      </td>
     </tr>
   );
 }
@@ -269,7 +281,7 @@ function TotalRow(props: { columnCount: number; label: string; amount: string; s
  * focus, while the read it started is loading; when the read answers and the notice goes, focus moves
  * to the notice's place rather than falling to the page.
  */
-function LineCatalogStatus({ status, onRetry }: { status: 'loading' | 'ready' | 'error'; onRetry: () => void }): ReactNode {
+export function LineCatalogStatus({ status, onRetry }: { status: 'loading' | 'ready' | 'error'; onRetry: () => void }): ReactNode {
   const t = useTranslation('quote_requests');
   const rootRef = useRef<HTMLDivElement>(null);
   /** Whether *Retry* has focus: it is unmounted, without a blur, when the read answers. */
@@ -319,6 +331,29 @@ function LineCatalogStatus({ status, onRetry }: { status: 'loading' | 'ready' | 
 }
 
 /**
+ * A field focused inside the scroll container but under a sticky cell — the identity column on the
+ * left, the sticky total and actions on the right from `md` — is scrolled clear of it (WCAG 2.4.11).
+ * The browser's own focus scrolling only brings it inside the container, and a sticky cell covers
+ * part of that. Content of a sticky cell or a sticky spanning row is never moved.
+ */
+function revealFocused(container: HTMLElement | null, target: EventTarget): void {
+  if (!container || !(target instanceof HTMLElement) || target === container) return;
+  const cell = target.closest('td, th');
+  if (target.closest('.sticky') || (cell instanceof HTMLElement && getComputedStyle(cell).position === 'sticky')) return;
+  const box = container.getBoundingClientRect();
+  const field = target.getBoundingClientRect();
+  const stickyWidth = (selector: string): number => {
+    const cell = container.querySelector<HTMLElement>(selector);
+    return cell && getComputedStyle(cell).position === 'sticky' ? cell.getBoundingClientRect().width : 0;
+  };
+  const start = box.left + stickyWidth('thead [data-line-identity], thead th:first-child');
+  const end = box.right - stickyWidth('thead [data-sticky-end]') - stickyWidth('thead [data-sticky-actions]');
+  const margin = 8;
+  if (field.left < start + margin) container.scrollLeft -= start + margin - field.left;
+  else if (field.right > end - margin && field.width < end - start) container.scrollLeft += field.right - (end - margin);
+}
+
+/**
  * The horizontal scroll container of a quote line table (Q-16 / U1), measured on scroll, on resize
  * and on every render:
  *
@@ -342,6 +377,8 @@ export function LineTableScroll({ label, children }: { label: string; children: 
     node.style.setProperty('--lines-viewport', `${node.clientWidth}px`);
     const endCell = node.querySelector<HTMLElement>('[data-sticky-end]');
     node.style.setProperty('--lines-end-width', `${endCell ? endCell.getBoundingClientRect().width : 0}px`);
+    const actionsCell = node.querySelector<HTMLElement>('[data-sticky-actions]');
+    node.style.setProperty('--lines-actions-width', `${actionsCell ? actionsCell.getBoundingClientRect().width : 0}px`);
     setEdges((current) =>
       current.overflows === overflows && current.start === start && current.end === end ? current : { overflows, start, end },
     );
@@ -365,6 +402,7 @@ export function LineTableScroll({ label, children }: { label: string; children: 
           'b2b-table-scroll w-full overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
         )}
         onScroll={measure}
+        onFocus={(event): void => revealFocused(ref.current, event.target)}
         data-overflow-start={edges.start ? '' : undefined}
         data-overflow-end={edges.end ? '' : undefined}
         {...(edges.overflows ? { tabIndex: 0, role: 'region', 'aria-label': label } : {})}

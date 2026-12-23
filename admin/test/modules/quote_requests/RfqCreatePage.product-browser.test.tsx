@@ -59,6 +59,8 @@ const { RfqCreatePage } = await import('../../../../packages/modules/quote_reque
 // ---------------------------------------------------------------- bundle
 
 const REPO_ROOT = resolve(process.cwd(), '..');
+/** The lines section's browser button, named as on *Modify* (spec 208); this harness shows module keys. */
+const ADD_PRODUCTS = 'quote_requests.quoteLines.picker.addProducts';
 const CORE: Record<string, string> = JSON.parse(
   readFileSync(join(REPO_ROOT, 'packages/modules/_i18n/i18n/en.json'), 'utf8'),
 ) as Record<string, string>;
@@ -291,7 +293,7 @@ async function chooseCustomer(user: User, name: string): Promise<void> {
 }
 
 async function openPicker(user: User): Promise<HTMLElement> {
-  await user.click(screen.getByRole('button', { name: tr('productBrowser.trigger') }));
+  await user.click(screen.getByRole('button', { name: ADD_PRODUCTS }));
   const dialog = await screen.findByRole('dialog');
   await waitFor(() => expect(dialog.querySelector('[aria-busy="true"]')).toBeNull());
   await waitFor(() => expect(within(dialog).queryAllByRole('checkbox').length).toBeGreaterThan(1));
@@ -355,7 +357,7 @@ describe('RfqCreatePage — Browse products and the quick search (US3)', () => {
     renderPage();
     expect(screen.getByText(tr('rfqCreate.items.empty'))).toBeInTheDocument();
     expect(screen.queryByLabelText('product-0')).toBeNull();
-    expect(screen.getByRole('button', { name: tr('productBrowser.trigger') })).toBeEnabled();
+    expect(screen.getByRole('button', { name: ADD_PRODUCTS })).toBeEnabled();
     expect(screen.getByRole('combobox', { name: tr('rfqCreate.items.quickSearch') })).toBeInTheDocument();
     await waitForCustomer('Jan Kowalski');
     expect(submitButton()).toBeDisabled();

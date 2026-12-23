@@ -38,6 +38,8 @@ vi.mock('react-router-dom', async () => {
 
 const { RfqCreatePage } = await import('../../../../packages/modules/quote_requests/src/admin/pages/RfqCreatePage');
 
+/** The lines section's browser button, named as on *Modify* (spec 208); this harness shows module keys. */
+const ADD_PRODUCTS = 'quote_requests.quoteLines.picker.addProducts';
 const CORE: Record<string, string> = JSON.parse(
   readFileSync(join(resolve(process.cwd(), '..'), 'packages/modules/_i18n/i18n/en.json'), 'utf8'),
 ) as Record<string, string>;
@@ -65,7 +67,7 @@ describe('RfqCreatePage — product picking permission (FR-013)', () => {
   it('disables Browse products and the quick search, each with the permission hint, without catalog:read', async () => {
     renderPage(['quote_requests:write', 'customers:read']);
 
-    const browse = await screen.findByRole('button', { name: CORE['productBrowser.trigger']! });
+    const browse = await screen.findByRole('button', { name: ADD_PRODUCTS });
     expect(browse).toBeDisabled();
     expect(document.getElementById(browse.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
       CORE['productBrowser.trigger.noPermission'],
@@ -81,7 +83,7 @@ describe('RfqCreatePage — product picking permission (FR-013)', () => {
 
   it('enables both with catalog:read', async () => {
     renderPage(['quote_requests:write', 'customers:read', 'catalog:read']);
-    expect(await screen.findByRole('button', { name: CORE['productBrowser.trigger']! })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: ADD_PRODUCTS })).toBeEnabled();
     expect(screen.getByRole('combobox', { name: CORE['rfqCreate.items.quickSearch']! })).toBeEnabled();
   });
 });

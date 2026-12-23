@@ -191,7 +191,7 @@ describe('RfqCreatePage — the "no fixed price" marker (FR-043)', () => {
   it('shows it in the browser on the marked row', async () => {
     const user = userEvent.setup();
     renderPage();
-    await user.click(screen.getByRole('button', { name: core('productBrowser.trigger') }));
+    await user.click(screen.getByRole('button', { name: bundle('quote_requests', 'en')['quoteLines.picker.addProducts']! }));
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(within(dialog).getByText('Zero widget')).toBeDefined());
     expect(within(within(dialog).getByText('Zero widget').closest('tr')!).getByText(MARKER.en)).toBeDefined();
@@ -275,7 +275,7 @@ describe('RfqCreatePage — the "no fixed price" marker (FR-043)', () => {
     await waitFor(() => expect(saveButton()).toBeEnabled());
     const unmarked = (shareButton() as HTMLButtonElement).disabled;
     expect(unmarked).toBe(true);
-    await user.click(within(lineRow('Plain widget')).getByRole('button', { name: `${core('common.action.delete')} Plain widget` }));
+    await user.click(within(lineRow('Plain widget')).getByRole('button', { name: QUOTE.en['quoteLines.line.remove']!.replace('{name}', 'Plain widget') }));
     await addByQuickSearch(user, 'Zero widget');
     await waitFor(() => expect(saveButton()).toBeEnabled());
     expect((shareButton() as HTMLButtonElement).disabled).toBe(unmarked);

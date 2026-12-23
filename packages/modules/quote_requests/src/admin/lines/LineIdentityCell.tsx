@@ -33,6 +33,8 @@ export interface LineIdentityCellProps {
   readonly entry: QuoteLineCatalogEntry | null;
   /** Replaces the name, e.g. a product picker on an editable line. */
   readonly label?: ReactNode;
+  /** Before the thumbnail, e.g. an editor's drag handle. */
+  readonly leading?: ReactNode;
   readonly children?: ReactNode;
   readonly className?: string;
 }
@@ -52,13 +54,16 @@ export function LineIdentityCell(props: LineIdentityCellProps): ReactNode {
     <th
       scope="row"
       className={cn(
-        'w-36 min-w-36 p-2 text-left align-middle font-normal break-words md:w-auto md:min-w-[14rem]',
+        'w-36 min-w-36 p-2 text-left align-middle font-normal [overflow-wrap:anywhere] md:w-auto md:min-w-[14rem]',
         STICKY_START_CELL,
         props.className,
       )}
       data-line-identity=""
     >
-      <div className="flex items-start gap-2 md:gap-3">
+      {/* Below `md` the thumbnail (and handle) sit above the name, which gets the cell's whole width. */}
+      <div className="flex max-w-[24rem] flex-col items-start gap-1 [overflow-wrap:anywhere] md:flex-row md:gap-3">
+        <div className="flex shrink-0 items-center gap-1">
+        {props.leading}
         {thumbnail ? (
           <img
             src={thumbnail}
@@ -78,7 +83,8 @@ export function LineIdentityCell(props: LineIdentityCellProps): ReactNode {
             <ImageOff className="size-4" aria-hidden="true" />
           </span>
         )}
-        <div className="min-w-0 space-y-0.5">
+        </div>
+        <div className="w-full min-w-0 space-y-0.5 md:w-auto md:flex-1">
           <div className="flex items-start gap-1">
             {props.label ?? (
               <span>

@@ -228,7 +228,7 @@ describe('RfqDetail Modify — a line outside the visibility category (FR-041)',
     patchSpy.mockRejectedValue(refusal([{ path: 'items.1' }]));
     await openModify();
     // Washer's quantity 0 leaves it out of the request: Bolt is items.0, Nut items.1.
-    const washerQty = within(line('Washer')).getByRole('spinbutton', { name: core('rfq.detail.modify.quantity') });
+    const washerQty = within(line('Washer')).getByRole('spinbutton', { name: new RegExp(`^${core('rfq.detail.modify.quantity')} `) });
     await userEvent.clear(washerQty);
     await userEvent.type(washerQty, '0');
     await userEvent.click(saveButton());
@@ -261,7 +261,7 @@ describe('RfqDetail Modify — a line outside the visibility category (FR-041)',
     await userEvent.click(saveButton());
     const note = quote('visibility.line.outside');
     await waitFor(() => expect(within(line('Nut')).getByText(note)).toBeInTheDocument());
-    await userEvent.click(within(line('Nut')).getByRole('button', { name: core('rfq.detail.modify.remove') }));
+    await userEvent.click(within(line('Nut')).getByRole('button', { name: quote('quoteLines.line.remove').replace('{name}', 'Nut') }));
     expect(screen.queryByText(note)).toBeNull();
     expect(saveButton()).toBeEnabled();
   });
@@ -274,7 +274,7 @@ describe('RfqDetail Modify — a line outside the visibility category (FR-041)',
     await waitFor(() => expect(within(line('Nut')).getByText(note)).toBeInTheDocument());
     expect(saveButton()).toBeDisabled();
 
-    const nutQty = within(line('Nut')).getByRole('spinbutton', { name: core('rfq.detail.modify.quantity') });
+    const nutQty = within(line('Nut')).getByRole('spinbutton', { name: new RegExp(`^${core('rfq.detail.modify.quantity')} `) });
     await userEvent.clear(nutQty);
     await userEvent.type(nutQty, '0');
     expect(within(line('Nut')).queryByText(note)).toBeNull();
@@ -306,7 +306,7 @@ describe('RfqDetail Modify — the refusal around the line (review fixes)', () =
     expect(saveButton()).toHaveAccessibleDescription(quote('visibility.refused.hint'));
     expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
 
-    await userEvent.click(within(line('Nut')).getByRole('button', { name: core('rfq.detail.modify.remove') }));
+    await userEvent.click(within(line('Nut')).getByRole('button', { name: quote('quoteLines.line.remove').replace('{name}', 'Nut') }));
     expect(screen.queryByText(SENTENCE)).toBeNull();
     expect(screen.queryByText(quote('visibility.refused.hint'))).toBeNull();
   });
@@ -316,7 +316,7 @@ describe('RfqDetail Modify — the refusal around the line (review fixes)', () =
     await openModify();
     await userEvent.click(saveButton());
     await waitFor(() => expect(screen.getByText('Someone changed it first.')).toBeInTheDocument());
-    await userEvent.click(within(line('Nut')).getByRole('button', { name: core('rfq.detail.modify.remove') }));
+    await userEvent.click(within(line('Nut')).getByRole('button', { name: quote('quoteLines.line.remove').replace('{name}', 'Nut') }));
     expect(screen.getByText('Someone changed it first.')).toBeInTheDocument();
   });
 });

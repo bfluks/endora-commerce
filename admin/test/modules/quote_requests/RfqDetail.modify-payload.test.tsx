@@ -50,7 +50,7 @@ async function openModify(item: ItemOverrides, probe: ProbeAnswer | (() => unkno
   renderRfqDetail(RfqDetail);
   await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
   return (await screen.findByRole('spinbutton', {
-    name: 'rfq.detail.modify.agreedUnitPrice',
+    name: /^rfq\.detail\.modify\.agreedUnitPrice /,
   })) as HTMLInputElement;
 }
 
@@ -98,7 +98,7 @@ describe('RfqDetail Modify — reference, proposal, live difference, payload', (
 
   it('bounds the quantity input at LINE_QUANTITY_MAX, the bound the API refuses past (issue #351)', async () => {
     await openModify({}, 'reject');
-    const quantity = screen.getByRole('spinbutton', { name: /rfq\.detail\.modify\.quantity$/ }) as HTMLInputElement;
+    const quantity = screen.getByRole('spinbutton', { name: /^rfq\.detail\.modify\.quantity / }) as HTMLInputElement;
     expect(quantity.max).toBe(String(LINE_QUANTITY_MAX));
   });
 
@@ -114,7 +114,7 @@ describe('RfqDetail Modify — reference, proposal, live difference, payload', (
     renderRfqDetail(RfqDetail, 'pl');
     await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
     const input = (await screen.findByRole('spinbutton', {
-      name: 'rfq.detail.modify.agreedUnitPrice',
+      name: /^rfq\.detail\.modify\.agreedUnitPrice /,
     })) as HTMLInputElement;
     const line = modifyLine(input);
     // The input keeps a dot: it is a number field, not a display.
@@ -127,7 +127,7 @@ describe('RfqDetail Modify — reference, proposal, live difference, payload', (
   it('names every line group — a stored line by its product, a new one generically (review fix N7)', async () => {
     await openModify({}, 'reject');
     expect(screen.getByRole('row', { name: 'Widget' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'rfq.detail.modify.addLine' }));
+    await userEvent.click(screen.getByRole('button', { name: 'quote_requests.quoteLines.addEmptyLine' }));
     expect(screen.getByRole('row', { name: 'rfq.detail.modify.lineGroup' })).toBeInTheDocument();
   });
 

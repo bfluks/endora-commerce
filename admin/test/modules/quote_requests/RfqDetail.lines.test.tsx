@@ -333,7 +333,7 @@ describe('208 — the quote read view with the line catalogue', () => {
       ['Lamps', '2', '20.00 PLN'],
       ['Cables', '4', '10.00 PLN'],
       [en('quoteLines.kindSummary.unclassified'), '4', '1.00 PLN'],
-      [en('quoteLines.kindSummary.pricedLinesTotal'), '10', '31.00 PLN'],
+      [en('quoteLines.kindSummary.total'), '10', '31.00 PLN'],
     ]);
   });
 
@@ -353,7 +353,9 @@ describe('208 — the quote read view with the line catalogue', () => {
     await shown();
     expect(linesTable().tHead!.rows[0]!.cells).toHaveLength(BASE_COLUMNS);
     expect(within(lineRow('Brass lamp')).getByText('20.00 PLN')).toBeInTheDocument();
-    expect(within(linesTable().tFoot!).getByText('40.00 PLN')).toBeInTheDocument();
+    // The gross is written twice in the DOM since the review round: beside its label below `md`, in the
+    // sticky total cell from `md` (CSS shows one); jsdom applies no CSS, so both are found.
+    expect(within(linesTable().tFoot!).getAllByText('40.00 PLN').length).toBeGreaterThan(0);
     expect(rowSequence()).toContain('s:Cabling');
     expect(screen.queryByRole('table', { name: en('quoteLines.kindSummary.title') })).toBeNull();
   });

@@ -227,12 +227,19 @@ async function openModify(options: Serve = {}, permissions: readonly string[] = 
 const row = (name: string): HTMLElement => screen.getByRole('row', { name });
 const separatorRow = (title: string): HTMLElement => row(en('quoteLines.separator.ariaRow', { title }));
 const section = (name: string): HTMLElement => screen.getByRole('rowgroup', { name });
-const description = (line: HTMLElement): HTMLTextAreaElement =>
-  within(line).getByRole('textbox', { name: en('quoteLines.description.label') }) as HTMLTextAreaElement;
+/** The line's name, as its row is named. */
+const nameOf = (line: HTMLElement): string => line.getAttribute('aria-label') ?? '';
+/** Spec 208 (contracts/admin-ui.md §2a) — the description sits in the row directly below its line's. */
+const description = (line: HTMLElement): HTMLTextAreaElement => {
+  const detail = line.nextElementSibling as HTMLElement;
+  expect(detail).toHaveAttribute('data-line-detail');
+  return within(detail).getByRole('textbox', { name: en('quoteLines.line.descriptionOf', { name: nameOf(line) }) }) as HTMLTextAreaElement;
+};
 const quantity = (line: HTMLElement): HTMLInputElement =>
-  within(line).getByRole('spinbutton', { name: 'rfq.detail.modify.quantity' }) as HTMLInputElement;
+  // Named as on the create screen: the column, then the line (this harness shows core keys).
+  within(line).getByRole('spinbutton', { name: `rfq.detail.modify.quantity ${nameOf(line)}` }) as HTMLInputElement;
 const agreed = (line: HTMLElement): HTMLInputElement =>
-  within(line).getByRole('spinbutton', { name: 'rfq.detail.modify.agreedUnitPrice' }) as HTMLInputElement;
+  within(line).getByRole('spinbutton', { name: `rfq.detail.modify.agreedUnitPrice ${nameOf(line)}` }) as HTMLInputElement;
 const footerButton = (sectionName: string, name: string): HTMLElement => within(section(sectionName)).getByRole('button', { name });
 /** The bottom bar's buttons: the ungrouped section's adds. */
 const bottomButton = (name: string): HTMLElement => {
@@ -313,7 +320,9 @@ describe('Modify — the line description (US1, FR-001 – FR-003)', () => {
     await openModify();
     // A blank line in Hall is shown but not sent, and separators are rows too: sent index 2 is
     // Spare bulb, the fifth row of the editor.
-    await userEvent.click(footerButton('Hall', en('lineGroups.addProduct')));
+    await userEvent.click(footerButton('Hall', en('quoteLines.addEmptyLine')));
+    // The new line's first field, its product, takes the focus.
+    expect(document.activeElement?.id).toMatch(/^rfq-modify-line-\d+-product$/);
     patchSpy.mockRejectedValueOnce(
       new ApiError(400, {
         error: { code: 'VALIDATION_FAILED', message: 'Invalid body.', details: [{ path: 'items.2.lineDescription', issue: 'too long' }] },
@@ -322,6 +331,8 @@ describe('Modify — the line description (US1, FR-001 – FR-003)', () => {
     await save();
     const bulb = description(row('Spare bulb'));
     await waitFor(() => expect(bulb).toHaveAttribute('aria-invalid', 'true'));
+    // The refused field takes the focus (it may be off screen), never the page body.
+    await waitFor(() => expect(bulb).toHaveFocus());
     expect(description(row('Brass lamp'))).not.toHaveAttribute('aria-invalid');
     expect(description(row('Flat cable'))).not.toHaveAttribute('aria-invalid');
   });
@@ -351,7 +362,7 @@ describe('Modify — separators (US5, FR-020 – FR-022)', () => {
 
   it('counts lineIndex over the SENT lines: a blank line before a separator does not shift it', async () => {
     await openModify();
-    await userEvent.click(footerButton('Hall', en('lineGroups.addProduct')));
+    await userEvent.click(footerButton('Hall', en('quoteLines.addEmptyLine')));
     await userEvent.click(footerButton('Hall', en('quoteLines.separator.add')));
     await userEvent.type(within(section('Hall')).getAllByRole('textbox', { name: en('quoteLines.separator.titleLabel') }).at(-1)!, 'Extras');
     const body = await save();
@@ -379,6 +390,8 @@ describe('Modify — separators (US5, FR-020 – FR-022)', () => {
     // Remove *Phase two*.
     await userEvent.click(within(separatorRow('Phase two')).getByRole('button', { name: en('quoteLines.separator.remove', { title: 'Phase two' }) }));
     expect(screen.queryByRole('row', { name: en('quoteLines.separator.ariaRow', { title: 'Phase two' }) })).toBeNull();
+    // Nothing else in its group: focus goes to the group's *Add products*.
+    expect(footerButton('Later phase', en('quoteLines.picker.addProducts'))).toHaveFocus();
     const body = await save();
     expect(body.separators).toEqual([
       { id: SEP.cabling, title: 'Wiring', groupKey: G_HALL, lineIndex: 1 },
@@ -413,6 +426,7 @@ describe('Modify — separators (US5, FR-020 – FR-022)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'rfq.detail.modify.saveRevision' }));
     const field = within(section('Hall')).getAllByRole('textbox', { name: en('quoteLines.separator.titleLabel') }).at(-1)!;
     await waitFor(() => expect(field).toHaveAttribute('aria-invalid', 'true'));
+    await waitFor(() => expect(field).toHaveFocus());
     expect(patchSpy).not.toHaveBeenCalled();
   });
 
@@ -427,6 +441,10 @@ describe('Modify — separators (US5, FR-020 – FR-022)', () => {
     const spares = within(separatorRow('Spares')).getByRole('textbox', { name: en('quoteLines.separator.titleLabel') });
     await waitFor(() => expect(spares).toHaveAttribute('aria-invalid', 'true'));
     expect(within(separatorRow('Cabling')).getByRole('textbox')).not.toHaveAttribute('aria-invalid');
+    // Translated, as on the create screen; never the server's own wording.
+    expect(within(separatorRow('Spares')).getByText(en('quoteLines.separator.refused'))).toBeInTheDocument();
+    expect(within(separatorRow('Spares')).queryByText('Past the section')).toBeNull();
+    await waitFor(() => expect(spares).toHaveFocus());
   });
 
   it('says on an empty group’s separator that the customer does not see it, and only there', async () => {
@@ -574,7 +592,9 @@ describe('Modify — accessory suggestions (US4, FR-017 – FR-019)', () => {
   it('adds to the end of the section when the suggester’s line is gone', async () => {
     await openModify({ accessories: ACCESSORIES });
     await pickInHall([SHADE]);
-    await userEvent.click(within(row('Linen shade')).getByRole('button', { name: 'rfq.detail.modify.remove' }));
+    await userEvent.click(within(row('Linen shade')).getByRole('button', { name: en('quoteLines.line.remove', { name: 'Linen shade' }) }));
+    // The removed line's neighbour in its section (here the previous one) takes the focus.
+    expect(document.activeElement?.id).toBe(`rfq-modify-${LINE.cable}-product`);
     await addAccessory('Cable clip');
     const body = await save();
     expect(names(body)).toEqual([P.lamp, P.cable, P.clip, P.bulb]);
@@ -586,6 +606,8 @@ describe('Modify — accessory suggestions (US4, FR-017 – FR-019)', () => {
     await pickInHall();
     await userEvent.click(within(panel()).getByRole('button', { name: en('quoteLines.accessories.dismiss') }));
     expect(screen.queryByRole('region', { name: en('quoteLines.accessories.title') })).toBeNull();
+    // Focus lands on the section's named *Add products*, not on an unnamed element.
+    expect(footerButton('Hall', en('quoteLines.picker.addProducts'))).toHaveFocus();
     const body = await save();
     expect(names(body)).toEqual([P.lamp, P.cable, P.shade, P.dimmer, P.bulb]);
   });
@@ -603,7 +625,7 @@ describe('Modify — accessory suggestions (US4, FR-017 – FR-019)', () => {
     stubs.pick = { ...DIMMER };
     await userEvent.click(within(row('Spare bulb')).getByRole('button', { name: /^pick / }));
     expect(suggestionCalls()).toEqual([]);
-    await userEvent.click(bottomButton('rfq.detail.modify.addLine'));
+    await userEvent.click(bottomButton(en('quoteLines.addEmptyLine')));
     await userEvent.click(screen.getByRole('button', { name: 'pick null' }));
     await waitFor(() => expect(suggestionCalls()).toEqual([[P.dimmer]]));
   });
@@ -649,6 +671,49 @@ describe('Modify — line catalogue and per-kind summary (US2, US6)', () => {
   });
 });
 
+describe('Modify — a quote without groups (FR-020, FR-022)', () => {
+  /** The same three lines, no group and no separator. */
+  const ungrouped = (): Record<string, unknown> => {
+    const base = quote();
+    return {
+      ...base,
+      itemGroups: [],
+      items: (base['items'] as Array<Record<string, unknown>>).map((item, position) => ({ ...item, groupId: null, position })),
+      separators: [],
+    };
+  };
+
+  // Defect: without a group the rows had no handle, so a new separator stayed last and headed nothing.
+  it('moves a new separator above the first line by keyboard and saves it there; an untouched quote is clean', async () => {
+    await openModify({ quote: ungrouped });
+    expect(screen.queryByTestId('tab-unsaved-dot')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Move .* to group/ })).toBeNull();
+    await userEvent.click(bottomButton(en('quoteLines.separator.add')));
+    // The new separator's title takes the focus.
+    const title = screen.getByRole('textbox', { name: en('quoteLines.separator.titleLabel') });
+    expect(title).toHaveFocus();
+    await userEvent.type(title, 'Lighting');
+    const handle = screen.getByRole('button', {
+      name: en('lineGroups.announce.handle', { name: en('quoteLines.separator.ariaRow', { title: 'Lighting' }) }),
+    });
+    handle.focus();
+    await userEvent.keyboard(' {ArrowUp}{ArrowUp}{ArrowUp} ');
+    const body = await save();
+    expect(names(body)).toEqual([P.lamp, P.cable, P.bulb]);
+    expect(body.separators).toEqual([{ title: 'Lighting', groupKey: null, lineIndex: 0 }]);
+  });
+
+  it('moves a line by keyboard too, and the save sends the new order', async () => {
+    await openModify({ quote: ungrouped });
+    const handle = screen.getByRole('button', { name: en('lineGroups.announce.handle', { name: 'Spare bulb' }) });
+    handle.focus();
+    await userEvent.keyboard('{Alt>}{ArrowUp}{ArrowUp}{/Alt}');
+    expect(screen.getByTestId('tab-unsaved-dot')).toBeInTheDocument();
+    const body = await save();
+    expect(names(body)).toEqual([P.bulb, P.lamp, P.cable]);
+  });
+});
+
 describe('Modify — table layout (U1, U2)', () => {
   it('with 4 attribute columns: identity sticky left, line total sticky right, every spanning row spans them all', async () => {
     await openModify();
@@ -660,12 +725,16 @@ describe('Modify — table layout (U1, U2)', () => {
     const lamp = row('Brass lamp');
     expect(lamp.children).toHaveLength(columns);
     const first = lamp.children[0] as HTMLElement;
-    const last = lamp.children[columns - 1] as HTMLElement;
+    // The line total, then the row's actions: both sticky right from `md` (§2a).
+    const total = lamp.children[columns - 2] as HTMLElement;
+    const actions = lamp.children[columns - 1] as HTMLElement;
     expect(first.className).toMatch(/(^|\s)sticky(\s|$)/);
-    expect(last.className).toMatch(/md:sticky/);
-    expect(last).toHaveTextContent(/20[.,]00/);
+    expect(total.className).toMatch(/md:sticky/);
+    expect(total).toHaveTextContent(/20[.,]00/);
+    expect(actions.className).toMatch(/md:sticky/);
+    expect(within(actions).getByRole('button', { name: en('quoteLines.line.remove', { name: 'Brass lamp' }) })).toBeInTheDocument();
     const spanning = Array.from(table.querySelectorAll('tbody tr')).filter((tr) => tr.children.length === 1);
-    // Group headings, separators, summaries, footers and the empty-group hint.
+    // Group headings, separators, line descriptions, summaries, footers and the empty-group hint.
     expect(spanning.length).toBeGreaterThan(6);
     for (const tr of spanning) expect(tr.children[0]!.getAttribute('colspan'), tr.textContent ?? '').toBe(String(columns));
     // The scroll container is the read view's: the table's own parent, nothing kit-made in between.

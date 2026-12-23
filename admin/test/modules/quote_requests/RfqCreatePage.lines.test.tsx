@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ApiError } from '@endora-commerce/admin-kit/lib';
@@ -145,6 +145,8 @@ let heldCatalog: Array<() => void> = [];
 /** Which batch products suggest the cable. */
 let cableSuggestedBy: string[] = [];
 let createAnswer: (() => Promise<unknown>) | null = null;
+/** While set, price answers are held here, released by the test. */
+let heldPrices: Array<() => void> | null = null;
 
 const posts = (path: string): Array<Record<string, unknown>> =>
   postSpy.mock.calls.filter(([p]) => p === path).map(([, body]) => body as Record<string, unknown>);
@@ -180,6 +182,7 @@ beforeEach(() => {
   heldCatalog = [];
   cableSuggestedBy = [];
   createAnswer = null;
+  heldPrices = null;
   getSpy.mockImplementation((path: string) => {
     if (path === `/api/v1/admin/organizations/${ORGANIZATION_ID}/sales-channels`) {
       return Promise.resolve({
@@ -211,7 +214,12 @@ beforeEach(() => {
     if (path === RESOLVE) {
       // Widget 09 has no price for this buyer (its no-fixed-price mark stays on).
       const unpriced = (body.lines as Array<{ productId: string }>)[0]?.productId === productId(9);
-      return Promise.resolve({ data: [{ key: 'line', price: unpriced ? null : { amount: '10.00', currency: 'PLN', source: 'base' } }] });
+      const answer = { data: [{ key: 'line', price: unpriced ? null : { amount: '10.00', currency: 'PLN', source: 'base' } }] };
+      if (heldPrices) {
+        const held = heldPrices;
+        return new Promise((done) => held.push(() => done(answer)));
+      }
+      return Promise.resolve(answer);
     }
     if (path === CATALOG) {
       const answer = {
@@ -257,7 +265,8 @@ async function pick(user: User, trigger: HTMLElement, picks: Pick[]): Promise<vo
   await user.click(await screen.findByRole('button', { name: 'confirm-picks' }));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'browser' })).toBeNull());
 }
-const browseButton = (): HTMLElement => screen.getByRole('button', { name: core('productBrowser.trigger') });
+// The ungrouped section's *Add products* (the screen's one browser button outside a group).
+const browseButton = (): HTMLElement => screen.getAllByRole('button', { name: qr('quoteLines.picker.addProducts') }).at(-1)!;
 const rowgroup = (name: string): HTMLElement => screen.getByRole('rowgroup', { name });
 const submitButton = (): HTMLElement => screen.getByRole('button', { name: core('rfqCreate.submit') });
 const lineRow = (name: string): HTMLElement => {
@@ -269,8 +278,14 @@ const qtyInput = (name: string): HTMLInputElement =>
   screen.getByRole('textbox', { name: `${core('rfqCreate.field.quantity')} ${name}` }) as HTMLInputElement;
 const priceInput = (name: string): HTMLInputElement =>
   screen.getByRole('spinbutton', { name: `${core('rfqCreate.field.agreedUnitPrice')} ${name}` }) as HTMLInputElement;
+/** A line's second row (spec 208, contracts/admin-ui.md §2a): its description, directly below it. */
+const detailRow = (name: string): HTMLElement => {
+  const next = lineRow(name).nextElementSibling;
+  if (!(next instanceof HTMLElement) || !next.hasAttribute('data-line-detail')) throw new Error(`no detail row for ${name}`);
+  return next;
+};
 const descriptionOf = (name: string): HTMLTextAreaElement =>
-  within(lineRow(name)).getByRole('textbox', { name: qr('quoteLines.description.label') }) as HTMLTextAreaElement;
+  within(detailRow(name)).getByRole('textbox', { name: qr('quoteLines.line.descriptionOf', { name }) }) as HTMLTextAreaElement;
 const separatorTitles = (): HTMLInputElement[] =>
   screen.queryAllByRole('textbox', { name: qr('quoteLines.separator.titleLabel') }) as HTMLInputElement[];
 /** The rows of the table in display order: a line by its name, a separator as `§title`. */
@@ -356,7 +371,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     ]);
     await waitFor(() => expect(within(lineRow('Widget 09')).getByText(core('rfqCreate.line.priceMissing'))).toBeInTheDocument());
     expect(lineRow('Widget 09').querySelector('[data-no-fixed-price]')).not.toBeNull();
-    expect(within(rowgroup('Hall A')).getAllByRole('textbox', { name: /Widget/ }).map((el) => (el as HTMLInputElement).value)).toEqual([
+    expect(within(rowgroup('Hall A')).getAllByRole('textbox', { name: new RegExp(`^${core('rfqCreate.field.quantity')} Widget`) }).map((el) => (el as HTMLInputElement).value)).toEqual([
       '7',
       '2',
     ]);
@@ -428,16 +443,25 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     const spare = separatorTitles().find((input) => input.value === 'Spare parts')!;
     await user.clear(spare);
     await user.type(spare, 'Spares');
-    const handle = screen.getByRole('button', { name: qr('lineGroups.announce.handle', { name: 'Spares' }) });
+    // The separator's handle is named as on *Modify*: "Separator: <title>".
+    const handle = screen.getByRole('button', {
+      name: qr('lineGroups.announce.handle', { name: qr('quoteLines.separator.ariaRow', { title: 'Spares' }) }),
+    });
     handle.focus();
     await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
     expect(displayed()).toEqual(['Widget 02', '§Hall fittings', 'Widget 01', '§Spares', 'Widget 03', '§Remove me']);
 
     // Move "Hall fittings" to Ungrouped through its menu, then remove "Remove me".
-    await user.click(screen.getByRole('button', { name: qr('lineGroups.moveToGroup', { name: 'Hall fittings' }) }));
+    await user.click(
+      screen.getByRole('button', {
+        name: qr('lineGroups.moveToGroup', { name: qr('quoteLines.separator.ariaRow', { title: 'Hall fittings' }) }),
+      }),
+    );
     await user.click(await screen.findByRole('menuitem', { name: qr('lineGroups.ungrouped') }));
     await user.click(screen.getByRole('button', { name: qr('quoteLines.separator.remove', { title: 'Remove me' }) }));
     expect(displayed()).toEqual(['Widget 02', 'Widget 01', '§Spares', 'Widget 03', '§Hall fittings']);
+    // The removed row's next neighbour takes the focus, never the page.
+    expect(separatorTitles().find((input) => input.value === 'Hall fittings')).toHaveFocus();
 
     await save(user);
     const body = createBody();
@@ -455,7 +479,29 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
 
   // Defect: without a group the editor has no section footer, so a separator cannot be added, or
   // one with a blank title is sent and refused.
-  it('adds a separator to an ungrouped list, and holds the save back while its title is blank', async () => {
+  // Defect (review round, F): *Add separator* wrote a whole array built from the last render, so a
+  // price answer applied but not rendered yet was overwritten, and never asked for again.
+  it('keeps a price answer that lands in the same tick as Add separator', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForContact(CUSTOMER.id);
+    heldPrices = [];
+    await pick(user, browseButton(), [product(1)]);
+    await waitFor(() => expect(heldPrices).toHaveLength(1));
+    const addSeparator = screen.getByRole('button', { name: qr('quoteLines.separator.add') });
+    // The answer is applied and, before React renders it, the separator is added.
+    await act(async () => {
+      heldPrices![0]!();
+      for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
+      fireEvent.click(addSeparator);
+    });
+    expect(priceInput('Widget 01')).toHaveValue(10);
+    expect(displayed()).toEqual(['Widget 01', '§']);
+  });
+
+  // Defect (review round): without a group the rows had no handle, so the separator stayed last and
+  // headed nothing.
+  it('adds a separator to an ungrouped list, holds the save back while its title is blank, and moves it above the first line by keyboard', async () => {
     const user = userEvent.setup();
     renderPage();
     await waitForContact(CUSTOMER.id);
@@ -466,12 +512,22 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     expect(submitButton()).toBeDisabled();
     await user.keyboard('Accessories');
     expect(displayed()).toEqual(['Widget 01', 'Widget 02', '§Accessories']);
-    // *Split line* is not offered on a separator.
+    // *Split line* is not offered on a separator, nor *Move to group* while there is no group.
     const separatorRow = separatorTitles()[0]!.closest('tr')!;
     expect(within(separatorRow).queryByRole('button', { name: /split/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /to group/i })).toBeNull();
+
+    screen
+      .getByRole('button', {
+        name: qr('lineGroups.announce.handle', { name: qr('quoteLines.separator.ariaRow', { title: 'Accessories' }) }),
+      })
+      .focus();
+    await user.keyboard(' {ArrowUp}{ArrowUp} ');
+    expect(displayed()).toEqual(['§Accessories', 'Widget 01', 'Widget 02']);
 
     await save(user);
-    expect(createBody().separators).toEqual([{ title: 'Accessories', groupKey: null, lineIndex: 2 }]);
+    expect(createBody().separators).toEqual([{ title: 'Accessories', groupKey: null, lineIndex: 0 }]);
+    expect(createBody().items.map((item) => item.productId)).toEqual([productId(1), productId(2)]);
     expect('groups' in createBody()).toBe(false);
   });
 
@@ -514,18 +570,22 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
       { title: 'Second', groupKey: null, lineIndex: 1 },
     ]);
     const tooLong = qr('quoteLines.description.tooLong', { max: 2000 });
-    expect(within(lineRow('Widget 01')).getByText(tooLong)).toBeInTheDocument();
+    expect(within(detailRow('Widget 01')).getByText(tooLong)).toBeInTheDocument();
     expect(descriptionOf('Widget 01')).toHaveAttribute('aria-invalid', 'true');
-    expect(within(lineRow('Widget 02')).queryByText(tooLong)).toBeNull();
+    expect(within(detailRow('Widget 02')).queryByText(tooLong)).toBeNull();
+    // The first field in error takes the focus (in display order: Hall A, then Ungrouped).
+    await waitFor(() => expect(descriptionOf('Widget 01')).toHaveFocus());
     const titled = (title: string): HTMLInputElement => separatorTitles().find((input) => input.value === title)!;
     expect(titled('First')).toHaveAttribute('aria-invalid', 'true');
-    expect(within(titled('First').closest('tr')!).getByText('The request is not valid.')).toBeInTheDocument();
+    // Translated, never the server's own wording (spec 208 review: the shared `line-refusals` helper).
+    expect(within(titled('First').closest('tr')!).getByText(qr('quoteLines.separator.refused'))).toBeInTheDocument();
+    expect(within(titled('First').closest('tr')!).queryByText('Past the last line of its section.')).toBeNull();
     expect(titled('Hall')).not.toHaveAttribute('aria-invalid');
     expect(titled('Second')).not.toHaveAttribute('aria-invalid');
 
     // Editing the field clears its mark.
     await user.type(descriptionOf('Widget 01'), '!');
-    expect(within(lineRow('Widget 01')).queryByText(tooLong)).toBeNull();
+    expect(within(detailRow('Widget 01')).queryByText(tooLong)).toBeNull();
   });
 
   // Defect: suggestions are asked for the wrong products, not at all, again for a line added from
@@ -593,7 +653,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     await pick(user, browseButton(), [product(1), product(2)]);
     await waitFor(() => expect(posts(SUGGEST)).toHaveLength(2));
     panel = await screen.findByRole('region', { name: qr('quoteLines.accessories.title') });
-    await user.click(screen.getAllByRole('button', { name: new RegExp(core('common.action.delete')) })[1]!);
+    await user.click(screen.getAllByRole('button', { name: qr('quoteLines.line.remove', { name: 'Widget 01' }) })[1]!);
     expect(displayed()).toEqual(['Widget 01', 'Widget 02']);
     await user.click(within(panel).getByRole('button', { name: qr('quoteLines.accessories.addNamed', { name: 'Cable' }) }));
     expect(displayed()).toEqual(['Widget 01', 'Widget 02', 'Cable']);

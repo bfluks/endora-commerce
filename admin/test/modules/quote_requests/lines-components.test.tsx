@@ -316,7 +316,7 @@ describe('KindSummary', () => {
       // Only unpriced lines: no figure, rather than a value of nothing.
       ['Cables', '3', '—'],
       [en('quoteLines.kindSummary.unclassified'), '2', '20.00 PLN'],
-      [en('quoteLines.kindSummary.pricedLinesTotal'), '6', '25.50 PLN'],
+      [en('quoteLines.kindSummary.total'), '6', '25.50 PLN'],
     ]);
     expect(screen.getByText(enWith('quoteLines.kindSummary.unpricedLines', { count: 1 }))).toBeInTheDocument();
   });
@@ -691,6 +691,19 @@ describe('AccessorySuggestions with useAccessorySuggestions (FR-017 – FR-019)'
     expect(postSpy.mock.calls[1]).toEqual([ROUTE, { productIds: [P(1), P(2)] }]);
     expect(status).toHaveTextContent(enWith('quoteLines.accessories.count', { count: 1 }));
     expect(document.activeElement).toBe(field);
+  });
+
+  // Defect (review round): *Retry* unmounts while the panel loads, and the focus it had fell to the page.
+  it('keeps the focus in the panel, on its named region, when Retry is activated from the keyboard', async () => {
+    const failing = deferred<unknown>();
+    postSpy.mockReturnValueOnce(failing.promise).mockReturnValueOnce(new Promise(() => undefined));
+    mount(<Editor />, ['rfqs:handle', 'catalog:read']);
+    fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
+    await act(async () => failing.reject(new Error('down')));
+    const retry = within(panel()).getByRole('button', { name: en('quoteLines.accessories.retry') });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(document.activeElement).toBe(panel());
   });
 
   // Defect: a batch with no accessory leaves the panel silent and blank, so the representative

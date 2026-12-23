@@ -216,7 +216,7 @@ describe('RfqCreatePage — a line outside the visibility category (FR-041)', ()
     await waitFor(() => expect(screen.getByText(quote('visibility.line.outside'))).toBeInTheDocument());
     expect(saveButton()).toBeDisabled();
 
-    await user.click(within(lineRow('Bravo widget')).getByRole('button', { name: `${core('common.action.delete')} Bravo widget` }));
+    await user.click(within(lineRow('Bravo widget')).getByRole('button', { name: QUOTE_EN['quoteLines.line.remove']!.replace('{name}', 'Bravo widget') }));
     expect(screen.queryByText(quote('visibility.line.outside'))).toBeNull();
     await waitFor(() => expect(saveButton()).toBeEnabled());
 
@@ -272,7 +272,7 @@ describe('RfqCreatePage — the refusal around the line (review fixes)', () => {
     expect(document.querySelectorAll(`[aria-describedby~="${hintId}"]`)).toHaveLength(2);
     expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
 
-    await user.click(within(lineRow('Bravo widget')).getByRole('button', { name: `${core('common.action.delete')} Bravo widget` }));
+    await user.click(within(lineRow('Bravo widget')).getByRole('button', { name: QUOTE_EN['quoteLines.line.remove']!.replace('{name}', 'Bravo widget') }));
     expect(screen.queryByText(SENTENCE)).toBeNull();
     expect(screen.queryByText(quote('visibility.refused.hint'))).toBeNull();
   });
@@ -283,7 +283,7 @@ describe('RfqCreatePage — the refusal around the line (review fixes)', () => {
     await readyWithThreeLines(user);
     await user.click(saveButton());
     await waitFor(() => expect(screen.getByText('The server failed.')).toBeInTheDocument());
-    await user.click(within(lineRow('Bravo widget')).getByRole('button', { name: `${core('common.action.delete')} Bravo widget` }));
+    await user.click(within(lineRow('Bravo widget')).getByRole('button', { name: QUOTE_EN['quoteLines.line.remove']!.replace('{name}', 'Bravo widget') }));
     expect(screen.getByText('The server failed.')).toBeInTheDocument();
   });
 });

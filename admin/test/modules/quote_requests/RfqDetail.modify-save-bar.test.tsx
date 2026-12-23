@@ -45,7 +45,7 @@ async function openModify(): Promise<HTMLInputElement> {
   installGet(getSpy, {}, 'reject', postSpy);
   renderRfqDetail(RfqDetail);
   await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
-  return (await screen.findByRole('spinbutton', { name: 'rfq.detail.modify.agreedUnitPrice' })) as HTMLInputElement;
+  return (await screen.findByRole('spinbutton', { name: /^rfq\.detail\.modify\.agreedUnitPrice / })) as HTMLInputElement;
 }
 
 function saveBar(): HTMLElement {
@@ -69,7 +69,7 @@ describe('RfqDetail Modify — Save revision in the sticky bar (DS-19)', () => {
     const save = within(bar).getByRole('button', { name: 'rfq.detail.modify.saveRevision' });
     expect(save).toHaveAccessibleDescription('rfq.detail.modify.notifiesCustomer');
     // "+ Add line" edits the list; it is not one of the bar's actions.
-    expect(within(bar).queryByRole('button', { name: 'rfq.detail.modify.addLine' })).toBeNull();
+    expect(within(bar).queryByRole('button', { name: 'quote_requests.quoteLines.addEmptyLine' })).toBeNull();
   });
 
   it('says "Unsaved changes" in the bar once the draft differs', async () => {
@@ -106,7 +106,7 @@ describe('RfqDetail Modify — Save revision in the sticky bar (DS-19)', () => {
     );
     expect(document.querySelector('[data-slot="alert"]')).toBeNull();
     // The next edit is a new draft: the old "saved" goes.
-    const again = (await screen.findByRole('spinbutton', { name: 'rfq.detail.modify.agreedUnitPrice' })) as HTMLInputElement;
+    const again = (await screen.findByRole('spinbutton', { name: /^rfq\.detail\.modify\.agreedUnitPrice / })) as HTMLInputElement;
     await userEvent.type(again, '5');
     await waitFor(() => expect(within(saveBar()).getByRole('status')).toHaveTextContent(''));
   });

@@ -190,7 +190,7 @@ describe('RfqDetail — the Modify row stays aligned under a minimum warning', (
       expect(cell.className, cell.outerHTML.slice(0, 120)).toMatch(/(^|\s)align-top(\s|$)/);
       expect(cell.className, cell.outerHTML.slice(0, 120)).not.toMatch(/(^|\s)(align-middle|self-center)(\s|$)/);
     }
-    const quantity = within(line).getByRole('spinbutton', { name: tr('en', 'rfq.detail.modify.quantity') });
+    const quantity = within(line).getByRole('spinbutton', { name: new RegExp(`^${tr('en', 'rfq.detail.modify.quantity')} `) });
     expect(quantity.getAttribute('aria-describedby')).toBe('rfq-line-0-minimum');
     expect(document.getElementById('rfq-line-0-minimum')?.textContent).toBe(
       tr('en', 'rfq.detail.minimum.pieces', { minimum: 10 }),

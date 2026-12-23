@@ -18,6 +18,8 @@ export interface LineDescriptionFieldProps {
   readonly error?: string | null | undefined;
   readonly disabled?: boolean;
   readonly id?: string;
+  /** The line's product name (or number): the field's accessible name carries it. */
+  readonly lineName?: string;
 }
 
 /** From this many characters the counter shows. */
@@ -47,6 +49,7 @@ export function LineDescriptionField(props: LineDescriptionFieldProps): ReactNod
         rows={2}
         placeholder={t('quoteLines.description.placeholder')}
         disabled={props.disabled}
+        aria-label={props.lineName !== undefined ? t('quoteLines.line.descriptionOf', { name: props.lineName }) : undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         onChange={(event): void => props.onChange(event.target.value)}

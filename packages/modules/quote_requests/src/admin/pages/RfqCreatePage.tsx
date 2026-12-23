@@ -57,7 +57,7 @@ import { SHARE_FAILED_CODE, shareRefusalOf, type ShareRefusal } from '../share-r
 import { shareConfirmMessage, shareCustomerName } from '../share-confirm.js';
 import type { RfqDetailArrival } from './rfq-page-notice.js';
 import { contactChoosable } from '../parties.js';
-import { LineTableScroll } from '../lines/QuoteLinesReadTable.js';
+import { LineCatalogStatus, LineTableScroll } from '../lines/QuoteLinesReadTable.js';
 import { LineIdentityCell } from '../lines/LineIdentityCell.js';
 import { LineAttributeCells, LineAttributeHeads } from '../lines/LineAttributeCells.js';
 import { LineDescriptionField } from '../lines/LineDescriptionField.js';
@@ -70,12 +70,18 @@ import {
   draftToBody,
   insertSeparator,
   isSeparatorDraft,
-  removeSeparator,
   renameSeparator,
   separatorTitleError,
   type EditorRow,
 } from '../lines/separators.js';
-import { STICKY_END_CELL, STICKY_SPAN_CONTENT, STICKY_START_CELL } from '../lines/sticky-columns.js';
+import {
+  STICKY_ACTIONS_CELL,
+  STICKY_DETAIL_CONTENT,
+  STICKY_END_BEFORE_ACTIONS_CELL,
+  STICKY_SPAN_CONTENT,
+  STICKY_START_CELL,
+} from '../lines/sticky-columns.js';
+import { focusFirstInvalidField, lineRefusalsOf } from '../lines/line-refusals.js';
 import { usePartyCandidates } from '../party-candidates.js';
 import { BranchPicker, ContactSelect, PayerSelect, PayerSummary, type ChosenBranch } from '../components/PartyFields.js';
 import {
@@ -90,7 +96,6 @@ import {
   type OrganizationSalesChannelsResponse,
   isUuidShape,
   QUOTE_LINE_DESCRIPTION_MAX,
-  SEPARATOR_TITLE_MAX,
 } from '@endora-commerce/contracts';
 
 /**
@@ -164,25 +169,6 @@ function withoutKey(map: ReadonlyMap<string, string>, key: string): ReadonlyMap<
   return next;
 }
 
-/**
- * `specs/208-quote-line-editing/` (US1-5, FR-020) — what a refused create (`400`) says about a
- * description or a separator: `details[].path` `items.<i>.lineDescription` names the `i`-th line
- * **sent**, `separators.<i>.<field>` the `i`-th separator sent; never a displayed row.
- */
-function lineFieldRefusalsOf(error: unknown): { descriptions: number[]; separators: Array<{ index: number; field: string }> } {
-  const descriptions: number[] = [];
-  const separators: Array<{ index: number; field: string }> = [];
-  if (!(error instanceof ApiError) || !Array.isArray(error.envelope.error.details)) return { descriptions, separators };
-  for (const entry of error.envelope.error.details as unknown[]) {
-    const path = typeof entry === 'object' && entry !== null ? (entry as { path?: unknown }).path : undefined;
-    if (typeof path !== 'string') continue;
-    const description = /^items\.(\d{1,6})\.lineDescription$/.exec(path);
-    if (description) descriptions.push(Number(description[1]));
-    const separator = /^separators\.(\d{1,6})(?:\.(\w+))?$/.exec(path);
-    if (separator) separators.push({ index: Number(separator[1]), field: separator[2] ?? '' });
-  }
-  return { descriptions, separators };
-}
 
 
 /**
@@ -763,15 +749,20 @@ export function RfqCreatePage(): ReactNode {
    * is gone, at the end of the section the batch went into.
    */
   const addAccessory = ({ accessory, quantity, firstSuggester }: AccessoryAddition): void => {
-    const current = rowsRef.current;
-    const at = current.findIndex((row) => isLine(row) && row.key === firstSuggester.key);
     const scope = suggestions.scope;
-    const groupKey = at >= 0 ? current[at]!.groupKey : scope !== null && groups.some((group) => group.key === scope) ? scope : null;
+    const fallbackGroup = scope !== null && groups.some((group) => group.key === scope) ? scope : null;
     // The suggestion carries no `noFixedPrice`: the line is not marked (the marker refuses nothing).
-    const row = productLine(accessory, groupKey, nextLineKey(), quantity);
-    const next = at >= 0 ? [...current.slice(0, at + 1), row, ...current.slice(at + 1)] : [...current, row];
-    rowsRef.current = next;
-    setRows(next);
+    const row = productLine(accessory, fallbackGroup, nextLineKey(), quantity);
+    // A functional update: a price answer queued but not rendered yet is kept, not overwritten by
+    // an array built from the last render.
+    const place = (prev: readonly Row[]): Row[] => {
+      const at = prev.findIndex((candidate) => isLine(candidate) && candidate.key === firstSuggester.key);
+      return at >= 0
+        ? [...prev.slice(0, at + 1), { ...row, groupKey: prev[at]!.groupKey }, ...prev.slice(at + 1)]
+        : [...prev, row];
+    };
+    rowsRef.current = place(rowsRef.current);
+    setRows(place);
     prefill(row, pricingBuyer);
   };
 
@@ -781,9 +772,9 @@ export function RfqCreatePage(): ReactNode {
   const [focusSeparatorKey, setFocusSeparatorKey] = useState<string | null>(null);
   const addSeparator = (groupKey: string | null): void => {
     const key = `separator-${(separatorCounter.current += 1)}`;
-    const next = insertSeparator(rowsRef.current, { key, groupKey });
-    rowsRef.current = next;
-    setRows(next);
+    // Functional, as `addAccessory`: a queued price answer is not lost.
+    rowsRef.current = insertSeparator(rowsRef.current, { key, groupKey });
+    setRows((prev) => insertSeparator(prev, { key, groupKey }));
     setFocusSeparatorKey(key);
   };
 
@@ -817,11 +808,23 @@ export function RfqCreatePage(): ReactNode {
     setDescriptionErrors((prev) => withoutKey(prev, key));
   };
 
-  const removeLine = (key: string): void => {
+  /**
+   * A line or a separator removed; focus goes to the next row of its section, else the previous
+   * one, else the section's *Add products* (D: focus never falls to the page).
+   */
+  const removeRow = (key: string): void => {
+    const removed = rows.find((r) => r.key === key);
+    if (!removed) return;
+    const section = sectionOf(removed.groupKey);
+    const sectionRows = displayRows.filter((r) => sectionOf(r.groupKey) === section);
+    const at = sectionRows.findIndex((r) => r.key === key);
+    const neighbour = sectionRows[at + 1] ?? sectionRows[at - 1];
+    setFocusAfterRemove(neighbour ? { row: neighbour.key } : { add: section });
     setRows((prev) => prev.filter((r) => r.key !== key));
     queueRef.current?.forget(key);
     markResolving(key, false);
   };
+  const [focusAfterRemove, setFocusAfterRemove] = useState<{ row: string } | { add: string | null } | null>(null);
   // One confirm per opening of the browser (see `appendLines`).
   const browserConfirmed = useRef(false);
   const openBrowser = (target: string | null): void => {
@@ -894,6 +897,50 @@ export function RfqCreatePage(): ReactNode {
   const orderedLines = body.lines.map((row) => parsedByKey.get(row.key)!);
   /** The separators in the order `separators` sends them: a refusal names them by that index. */
   const sentSeparatorKeys = displayRows.filter(isSeparatorDraft).map((row) => row.key);
+  /** The section a row is shown in: its group's key, or `null` (ungrouped). */
+  const sectionOf = (groupKey: string | null): string | null =>
+    groupKey !== null && knownGroups.has(groupKey) ? groupKey : null;
+  /** The first field of a row, focused when it is added or becomes a removed row's neighbour. */
+  const firstFieldIdOf = (key: string): string =>
+    rows.some((row) => row.key === key && isSeparatorDraft(row)) ? `${itemsId}-${key}-title` : `${itemsId}-${key}-qty`;
+  const addProductsIdOf = (section: string | null): string => `${itemsId}-add-products-${section ?? 'ungrouped'}`;
+  const addProductsButtonOf = (section: string | null): HTMLElement | null =>
+    document.getElementById(addProductsIdOf(section))?.querySelector('button') ?? null;
+  /** *Dismiss* in a section's suggestions returns focus to that section's *Add products*. */
+  const addProductsRefOf = (section: string | null): { readonly current: HTMLElement | null } => ({
+    get current(): HTMLElement | null {
+      return addProductsButtonOf(section);
+    },
+  });
+  /**
+   * A section's adds — *Add products* (the browser, its picks landing here) and *Add separator* — and
+   * the accessories suggested for what was just added here. The same names as on *Modify*.
+   */
+  const sectionAdds = (section: string | null): ReactNode => (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-start gap-2">
+        <span id={addProductsIdOf(section)} className="contents">
+          <ProductBrowserTrigger
+            label={tGroups('quoteLines.picker.addProducts')}
+            disabled={busy !== null}
+            onOpen={(): void => openBrowser(section)}
+          />
+        </span>
+        <Button variant="outline" disabled={busy !== null} onClick={(): void => addSeparator(section)}>
+          <Plus aria-hidden="true" />
+          {tGroups('quoteLines.separator.add')}
+        </Button>
+      </div>
+      <AccessorySuggestions
+        state={suggestions}
+        lines={lines}
+        scope={section}
+        disabled={busy !== null}
+        onAdd={addAccessory}
+        returnFocusRef={addProductsRefOf(section)}
+      />
+    </div>
+  );
 
   // `specs/208-quote-line-editing/` (FR-005 – FR-010, FR-027) — every line here is unsaved, so the
   // line catalogue is asked through `POST line-catalog` on the chosen channel; a channel change
@@ -1047,29 +1094,18 @@ export function RfqCreatePage(): ReactNode {
         setError(err instanceof ApiError ? err.envelope.error.message : t('rfqCreate.error'));
         // US1-5 — and a description or a separator it names is marked on its own row, found
         // through the index **sent**, not the row's place on screen.
-        const named = lineFieldRefusalsOf(err);
-        const tooLong = tGroups('quoteLines.description.tooLong', { max: QUOTE_LINE_DESCRIPTION_MAX });
-        setDescriptionErrors(
-          new Map(named.descriptions.flatMap((index) => (sentKeys[index] !== undefined ? [[sentKeys[index], tooLong] as const] : []))),
-        );
-        const envelopeMessage = err instanceof ApiError ? err.envelope.error.message : t('rfqCreate.error');
-        setSeparatorErrors(
-          new Map(
-            named.separators.flatMap(({ index, field }) => {
-              const key = separatorKeys[index];
-              if (key === undefined) return [];
-              const title = field === 'title' ? rows.find((row) => row.key === key) : undefined;
-              const rule = title && isSeparatorDraft(title) ? separatorTitleError(title.title) : null;
-              const message =
-                rule === 'required'
-                  ? tGroups('quoteLines.separator.titleRequired')
-                  : rule === 'tooLong'
-                    ? tGroups('quoteLines.separator.titleTooLong', { max: SEPARATOR_TITLE_MAX })
-                    : envelopeMessage;
-              return [[key, message] as const];
-            }),
-          ),
-        );
+        const named = lineRefusalsOf(err instanceof ApiError ? err.envelope.error.details : undefined, {
+          sentLineKeys: sentKeys,
+          sentSeparatorKeys: separatorKeys,
+          separatorTitleOf: (key) => {
+            const row = rows.find((candidate) => candidate.key === key);
+            return row && isSeparatorDraft(row) ? row.title : undefined;
+          },
+          t: tGroups,
+        });
+        setDescriptionErrors(named.descriptions);
+        setSeparatorErrors(named.separators);
+        if (named.descriptions.size > 0 || named.separators.size > 0) setFocusFirstError((n) => n + 1);
       }
       // Follow-up to #2291 — the payer list went stale between the read and the save (a link
       // revoked meanwhile): read it again, so the operator picks from what is true now. A payer
@@ -1093,6 +1129,27 @@ export function RfqCreatePage(): ReactNode {
     document.getElementById(`${itemsId}-${focusSeparatorKey}-title`)?.focus();
     setFocusSeparatorKey(null);
   }, [focusSeparatorKey, itemsId]);
+
+  // A removed row's neighbour (or its section's *Add products*) takes the focus once it is gone.
+  useEffect(() => {
+    if (focusAfterRemove === null) return;
+    const target =
+      ('row' in focusAfterRemove ? document.getElementById(firstFieldIdOf(focusAfterRemove.row)) : addProductsButtonOf(focusAfterRemove.add)) ??
+      addProductsButtonOf(null);
+    target?.focus();
+    setFocusAfterRemove(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per removal
+  }, [focusAfterRemove]);
+
+  // A refused create (`400` naming a description or a separator) takes the operator to the first
+  // field in error, scrolled into view, once the form is usable again.
+  const linesRegionRef = useRef<HTMLDivElement>(null);
+  const [focusFirstError, setFocusFirstError] = useState(0);
+  useEffect(() => {
+    if (focusFirstError === 0 || busy !== null) return;
+    focusFirstInvalidField(linesRegionRef.current);
+    setFocusFirstError(0);
+  }, [focusFirstError, busy]);
 
   /** *Share with customer* after a create that warned (US2 #8). */
   const shareAfterWarnings = (): Promise<void> => once(shareAfterWarningsNow);
@@ -1260,9 +1317,8 @@ export function RfqCreatePage(): ReactNode {
         <CardHeader>
           <CardTitle>{t('rfqCreate.section.items')}</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent ref={linesRegionRef} className="space-y-3">
           <div className="flex flex-wrap items-end gap-3">
-            <ProductBrowserTrigger onOpen={(): void => openBrowser(null)} />
             <div className="min-w-64 flex-1 space-y-1">
               <Label htmlFor={`${itemsId}-quick-search`}>{t('rfqCreate.items.quickSearch')}</Label>
               <ProductPicker
@@ -1306,13 +1362,16 @@ export function RfqCreatePage(): ReactNode {
           {rows.length === 0 && groups.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('rfqCreate.items.empty')}</p>
           ) : (
-            // `specs/208-quote-line-editing/` (Q-16, U1, U2) — the read view's scroll container and
-            // sticky columns: the product sticky on the left, the line's actions on the right from `md`;
-            // the spanning rows keep their content in view while the table scrolls sideways.
+            // `specs/208-quote-line-editing/` (Q-16, U1, U2; contracts/admin-ui.md §2a) — the product
+            // (handle, thumbnail, name, code, link) sticky on the left, then quantity and agreed price,
+            // the attribute columns, the line total and the row's actions (both sticky right from
+            // `md`); the description in a row of its own under its line. Without a group the lines
+            // and separators still reorder (FR-020, FR-022).
             <LineGroupsEditor<Row>
               layout="table"
               columnCount={columnCount}
               isSpanning={isSeparatorDraft}
+              reorderUngrouped
               labelRows
               spanContentClassName={STICKY_SPAN_CONTENT}
               renderTable={({ header, body: sections }): ReactNode => (
@@ -1329,19 +1388,18 @@ export function RfqCreatePage(): ReactNode {
                   <TableHead scope="col" className={STICKY_START_CELL}>
                     {t('rfqCreate.field.product')}
                   </TableHead>
-                  <TableHead scope="col" className="min-w-[16rem]">
-                    {/* The field carries the visible label; the header names the column. */}
-                    <span className="sr-only">{tGroups('quoteLines.description.label')}</span>
-                  </TableHead>
-                  <LineAttributeHeads columns={catalog.columns} />
                   <TableHead id={`${itemsId}-qty`} scope="col" className="w-28 min-w-24">
                     {t('rfqCreate.field.quantity')}
                   </TableHead>
                   <TableHead id={`${itemsId}-price`} scope="col" className="w-40 min-w-32">
                     {t('rfqCreate.field.agreedUnitPrice')}
                   </TableHead>
-                  <TableHead scope="col" className={cn('w-12', STICKY_END_CELL)} data-sticky-end="">
-                    <span className="sr-only">{t('common.action.delete')}</span>
+                  <LineAttributeHeads columns={catalog.columns} />
+                  <TableHead scope="col" className={cn('text-right', STICKY_END_BEFORE_ACTIONS_CELL)} data-sticky-end="">
+                    {t('rfq.detail.modify.lineTotal')}
+                  </TableHead>
+                  <TableHead scope="col" className={cn('w-20', STICKY_ACTIONS_CELL)} data-sticky-actions="">
+                    <span className="sr-only">{t('rfq.detail.actions')}</span>
                   </TableHead>
                 </TableRow>
               }
@@ -1351,7 +1409,9 @@ export function RfqCreatePage(): ReactNode {
               labels={groupLabels}
               createGroupKey={(): string => `group-${(groupCounter.current += 1)}`}
               getLineLabel={(row): string =>
-                isSeparatorDraft(row) ? row.title.trim() || tGroups('quoteLines.separator.titleLabel') : row.name
+                isSeparatorDraft(row)
+                  ? tGroups('quoteLines.separator.ariaRow', { title: row.title.trim() || tGroups('quoteLines.separator.titleLabel') })
+                  : row.name
               }
               onChange={(next): void => {
                 setGroups(next.groups);
@@ -1376,30 +1436,21 @@ export function RfqCreatePage(): ReactNode {
                   )}
                 />
               )}
-              renderSectionFooter={(section): ReactNode => (
-                // Per section: *Add products* (the browser, its picks landing here), *Add separator*,
-                // and the accessories suggested for what was just added here.
-                <>
-                  <div className="flex flex-wrap items-start gap-2">
-                    <ProductBrowserTrigger
-                      label={tGroups('quoteLines.picker.addProducts')}
+              renderSectionFooter={(section): ReactNode => sectionAdds(section.key)}
+              renderLineDetail={(row): ReactNode =>
+                isSeparatorDraft(row) ? null : (
+                  <div className={STICKY_DETAIL_CONTENT}>
+                    <LineDescriptionField
+                      id={`${itemsId}-${row.key}-description`}
+                      value={row.lineDescription}
+                      onChange={(next): void => setDescription(row.key, next)}
+                      error={descriptionErrors.get(row.key) ?? null}
                       disabled={busy !== null}
-                      onOpen={(): void => openBrowser(section.key)}
+                      lineName={row.name}
                     />
-                    <Button variant="outline" disabled={busy !== null} onClick={(): void => addSeparator(section.key)}>
-                      <Plus aria-hidden="true" />
-                      {tGroups('quoteLines.separator.add')}
-                    </Button>
                   </div>
-                  <AccessorySuggestions
-                    state={suggestions}
-                    lines={lines}
-                    scope={section.key}
-                    disabled={busy !== null}
-                    onAdd={addAccessory}
-                  />
-                </>
-              )}
+                )
+              }
               renderLine={(row, slots): ReactNode => {
                   if (isSeparatorDraft(row)) {
                     const hiddenFromCustomer =
@@ -1414,7 +1465,7 @@ export function RfqCreatePage(): ReactNode {
                             setRows((prev) => renameSeparator(prev, row.key, title));
                             setSeparatorErrors((prev) => withoutKey(prev, row.key));
                           }}
-                          onRemove={(): void => setRows((prev) => removeSeparator(prev, row.key))}
+                          onRemove={(): void => removeRow(row.key)}
                           handle={slots.handle}
                           moveMenu={slots.moveMenu}
                           hiddenFromCustomer={hiddenFromCustomer}
@@ -1437,6 +1488,7 @@ export function RfqCreatePage(): ReactNode {
                     .filter((id): id is string => id !== null)
                     .join(' ');
                   const entry = catalog.entryOf(row.productId, null);
+                  const lineTotal = quantity !== null && price !== null ? Number(lineAmountHalfUp(price, quantity)) : null;
                   return (
                     <>
                       <LineIdentityCell
@@ -1444,6 +1496,7 @@ export function RfqCreatePage(): ReactNode {
                         name={row.name}
                         entry={entry}
                         className="align-top"
+                        leading={slots.handle}
                         label={
                           <div id={`${rowId}-name`} data-line-name className="font-medium">
                             {row.name}
@@ -1464,21 +1517,11 @@ export function RfqCreatePage(): ReactNode {
                           </p>
                         ) : null}
                       </LineIdentityCell>
-                      <TableCell className="min-w-[16rem] align-top">
-                        <LineDescriptionField
-                          id={`${rowId}-description`}
-                          value={row.lineDescription}
-                          onChange={(next): void => setDescription(row.key, next)}
-                          error={descriptionErrors.get(row.key) ?? null}
-                          disabled={busy !== null}
-                        />
-                      </TableCell>
-                      <LineAttributeCells columns={catalog.columns} entry={entry} />
                       <TableCell className="align-top">
                         <Input
                           id={`${rowId}-qty`}
                           // A refused create focuses this field: it clears the sticky bar (WCAG 2.4.11).
-                          className="scroll-mb-32"
+                          className="w-24 scroll-mb-32"
                           type="text"
                           inputMode="numeric"
                           aria-labelledby={`${itemsId}-qty ${rowId}-name`}
@@ -1496,6 +1539,7 @@ export function RfqCreatePage(): ReactNode {
                       <TableCell className="align-top">
                         <Input
                           id={`${rowId}-price`}
+                          className="w-32 scroll-mb-32"
                           type="number"
                           min={0}
                           step="0.0001"
@@ -1518,21 +1562,25 @@ export function RfqCreatePage(): ReactNode {
                           </p>
                         ) : null}
                       </TableCell>
-                      <TableCell className={cn('align-top', STICKY_END_CELL)}>
+                      <LineAttributeCells columns={catalog.columns} entry={entry} />
+                      <TableCell className={cn('align-top text-right', STICKY_END_BEFORE_ACTIONS_CELL)}>
+                        <span className="flex min-h-9 items-center justify-end whitespace-nowrap text-sm font-medium tabular-nums">
+                          {lineTotal !== null ? money(lineTotal) : '—'}
+                        </span>
+                      </TableCell>
+                      <TableCell className={cn('align-top', STICKY_ACTIONS_CELL)}>
                         <div className="flex items-center gap-1">
-                        {slots.handle}
-                        {slots.moveMenu}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-labelledby={`${rowId}-remove ${rowId}-name`}
-                          onClick={(): void => removeLine(row.key)}
-                        >
-                          <Trash2 aria-hidden="true" />
-                          <span id={`${rowId}-remove`} className="sr-only">
-                            {t('common.action.delete')}
-                          </span>
-                        </Button>
+                          {slots.moveMenu}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8"
+                            aria-label={tGroups('quoteLines.line.remove', { name: row.name })}
+                            title={tGroups('quoteLines.line.remove', { name: row.name })}
+                            onClick={(): void => removeRow(row.key)}
+                          >
+                            <Trash2 aria-hidden="true" />
+                          </Button>
                         </div>
                       </TableCell>
                     </>
@@ -1542,15 +1590,10 @@ export function RfqCreatePage(): ReactNode {
           )}
           {groups.length === 0 ? (
             // Without a group the editor is a bare list with no section footer: the ungrouped
-            // section's *Add separator* and its suggestions sit under it.
-            <div className="space-y-2">
-              <Button variant="outline" disabled={busy !== null} onClick={(): void => addSeparator(null)}>
-                <Plus aria-hidden="true" />
-                {tGroups('quoteLines.separator.add')}
-              </Button>
-              <AccessorySuggestions state={suggestions} lines={lines} scope={null} disabled={busy !== null} onAdd={addAccessory} />
-            </div>
+            // section's adds and its suggestions sit under it.
+            sectionAdds(null)
           ) : null}
+          <LineCatalogStatus status={catalog.status} onRetry={catalog.retry} />
           <div className="flex justify-end pt-2 text-sm font-medium">
             {t('rfqCreate.total')}: {money(total)}
           </div>

@@ -8,8 +8,9 @@ import { kindSummary, type KindSummaryLine } from './kind-summary.js';
  * `specs/208-quote-line-editing/` (FR-027, FR-028; R-13; U5) — quantity and value per product kind,
  * under the quote's totals. Hidden while no kind attribute resolves (`kind` `null`: none chosen,
  * deleted, no longer single-select — or the line catalogue has not answered). Kinds in option order,
- * *Unclassified* last; the total row is the **priced** lines' total, which equals the quote's net
- * only when every line is priced. On *Modify* the caller passes its draft lines, so the summary
+ * *Unclassified* last; the total row (*Total*) counts the quantity of every line, priced or not, and
+ * its value is the **priced** lines' total, which equals the quote's net only when every line is
+ * priced. On *Modify* the caller passes its draft lines, so the summary
  * follows unsaved edits.
  *
  * Values are net. A value with no priced line behind it is a dash, not `0.00`, and a note under the
@@ -70,7 +71,7 @@ export function KindSummary({ kind, lines, currency }: KindSummaryProps): ReactN
         <tfoot>
           <tr>
             <th scope="row" className="p-2 text-left font-semibold">
-              {t('quoteLines.kindSummary.pricedLinesTotal')}
+              {t('quoteLines.kindSummary.total')}
             </th>
             <td className="p-2 text-right font-semibold tabular-nums">{summary.quantity}</td>
             <td className="p-2 text-right font-semibold tabular-nums">

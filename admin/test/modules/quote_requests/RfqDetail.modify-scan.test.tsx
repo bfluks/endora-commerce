@@ -79,13 +79,15 @@ describe('RfqDetail Modify — a scannable editor (SALES-16)', () => {
       'rfq.detail.modify.referenceDifference',
       'rfq.detail.reference.column.proposed',
       'rfq.detail.modify.lineTotal',
+      'rfq.detail.actions',
     ]);
   });
 
-  it('names the product picker of a line "Product", visible header or not', async () => {
+  it('names the product picker of a line by the line, visible header or not', async () => {
     const panel = await openModify();
     const line = within(panel).getByRole('row', { name: 'Widget' });
-    expect(within(line).getByRole('button', { name: 'rfq.detail.modify.product' })).toBeInTheDocument();
+    // Spec 208 review: "Product: <name>" (the harness shows the key of the module bundle it does not load).
+    expect(within(line).getByRole('button', { name: 'quote_requests.quoteLines.line.product' })).toBeInTheDocument();
   });
 
   it('shows the reference and the difference of the typed price in one cell', async () => {
@@ -110,7 +112,7 @@ describe('RfqDetail Modify — a scannable editor (SALES-16)', () => {
 
   it('shows the reference alone while no price is typed', async () => {
     const panel = await openModify();
-    const input = within(panel).getByRole('spinbutton', { name: 'rfq.detail.modify.agreedUnitPrice' });
+    const input = within(panel).getByRole('spinbutton', { name: /^rfq\.detail\.modify\.agreedUnitPrice / });
     await userEvent.clear(input);
     const cell = within(panel).getByTestId('rfq-modify-reference');
     expect(cell).toHaveTextContent('120.00 PLN');

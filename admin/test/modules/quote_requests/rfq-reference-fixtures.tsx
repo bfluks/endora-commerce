@@ -32,6 +32,7 @@ export const BUNDLE = passthroughBundle('core', [
   'rfq.detail.column.qty',
   'rfq.detail.column.agreed',
   'rfq.detail.column.lineTotal',
+  'rfq.detail.actions',
   'rfq.detail.reference.column.reference',
   'rfq.detail.reference.column.proposed',
   'rfq.detail.reference.column.difference',

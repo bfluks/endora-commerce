@@ -118,7 +118,17 @@ export function AccessorySuggestions(props: AccessorySuggestionsProps): ReactNod
         {message}
       </InlineStatus>
       {visible && state.status === 'error' ? (
-        <Button type="button" variant="outline" size="sm" onClick={state.retry}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={(event): void => {
+            const hadFocus = document.activeElement === event.currentTarget;
+            state.retry();
+            // The button goes while the panel loads: focus it had stays in the panel, on its named region.
+            if (hadFocus) rootRef.current?.focus();
+          }}
+        >
           {t('quoteLines.accessories.retry')}
         </Button>
       ) : null}
