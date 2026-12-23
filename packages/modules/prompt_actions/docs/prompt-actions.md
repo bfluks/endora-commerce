@@ -1,9 +1,9 @@
 ---
-title: Prompt Actions (AI assistant)
+title: Prompt actions (AI assistant)
 description: Natural-language prompt mode for the admin command palette, with an explicit preview-and-confirm step before any change
 ---
 
-# Prompt Actions (AI assistant)
+# Prompt actions (AI assistant)
 
 The `prompt_actions` module adds a natural-language prompt mode to the admin
 command palette (`⌘K` / `Ctrl+K`). An operator describes what they want in
@@ -49,10 +49,15 @@ missing permissions are reported plainly, and nothing changes.
   strictly as data — a product named like an instruction cannot change the
   assistant's behavior.
 - Every execution writes audit entries: a `prompt_action.execute` summary
-  (with the original prompt, provider and model) plus the underlying
-  modules' own audit rows (e.g. `stock_level.adjust`). Permission refusals
-  are audited as `prompt_action.refused`. Executions also appear on the
-  dashboard's Recent Activity card.
+  plus the underlying modules' own audit rows (e.g. `stock_level.adjust`).
+  When the work is handed to a bulk run, its completion is recorded once as
+  `prompt_action.complete`. Refusals, by the model or because a permission
+  was withdrawn before execution, are recorded as `prompt_action.refused`.
+  These entries name what changed — the status, the changed fields, the
+  number of operations, the tools, the provider and the model — and never
+  record the prompt, an operation's values or the refusal message; those
+  stay on the request. Executions and completions also appear on the
+  dashboard's Recent activity card, titled "prompt action".
 
 ## Configuration (platform administrator)
 
@@ -95,6 +100,15 @@ the same permission as the equivalent manual action (e.g. `catalog:write`
 for a stock change), so the assistant can never exceed what the operator
 could do by hand.
 
+Grant the **Configure the prompt assistant** (`prompt_actions:configure`)
+permission to the roles that choose the assistant's LLM credentials. The
+Settings screen shows `prompt_actions.llm_credentials`, and the generic
+settings routes read and change it, only for a role that holds
+`prompt_actions:configure` **in addition to** `settings:read` (to see it) or
+`settings:write` (to change it). A role with `settings:read` or
+`settings:write` alone does not see the setting. `prompt_actions:configure`
+does not let a role use the assistant; that stays `prompt_actions:use`.
+
 ## Extending the catalogue (module authors)
 
 Modules contribute tools at composition time through the
@@ -127,10 +141,27 @@ automatically.
 |------|------|------------|
 | `catalog.search_products` | resolver | `catalog:read` |
 | `catalog.search_categories` | resolver | `catalog:read` |
-| `inventory.search_warehouses` | resolver | `catalog:read` |
-| `inventory.set_stock_level` | mutation | `catalog:write` |
+| `inventory.search_warehouses` | resolver | `inventory:read` |
+| `inventory.set_stock_level` | mutation | `inventory:write` |
 | `catalog.assign_products_to_category` | mutation | `catalog:write` |
+| `catalog.remove_products_from_category` | mutation | `catalog:write` |
+| `catalog.set_product_status` | mutation | `catalog:write` |
+| `catalog.set_products_visibility` | mutation | `catalog:write` |
+| `catalog.archive_product` | mutation | `catalog:write` |
+| `catalog.restore_product` | mutation | `catalog:write` |
 
 Bulk category assignments above 50 products ride the existing durable
 `catalog.bulk-operation` queue (the same worker that serves the bulk-edit
 screen), so large prompts never block the API process.
+
+**Archiving is not a status.** `catalog.set_product_status` switches products
+on (`active`) or off (`inactive`) and never archives or restores them. Ask the
+assistant to archive or restore instead: `catalog.archive_product` and
+`catalog.restore_product` run the Catalog module's own Archive and Restore
+actions — the same audit entry (`product.archive` / `product.restore`), with
+the admin who confirmed the plan as the actor — and above 50 products they run
+as the bulk Archive / Restore on the same queue, undoable from the bulk
+operation's page. The plan's preview says that only Restore brings an archived
+product back. `catalog.search_products` includes archived products and returns
+`archived` beside `status`, so an archived product can be found to restore it.
+The two tools are offered only where the Catalog module's command bus is wired.

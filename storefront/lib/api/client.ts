@@ -8,7 +8,8 @@
  *     than a refusal here.
  *   - threads the active Sales Channel + locale through every request via
  *     the `X-Sales-Channel` and `Accept-Language` headers, so server-side
- *     tenancy + i18n resolution stays in one place.
+ *     tenancy + i18n resolution stays in one place. A caller that passes no
+ *     channel gets the request's stamped one (`activeChannelHeaders`).
  *   - opts every fetch into Next's native cache machinery; pages choose
  *     `revalidate` per route per Principle VII (SSR for catalog/PDP).
  *
@@ -18,6 +19,8 @@
  */
 
 import { backendBaseUrl } from '../env.mjs';
+import { activeChannelHeaders } from './channel-headers';
+import { withReadTimeout } from './read-timeout';
 
 /**
  * The backend's origin, read per call.
@@ -35,7 +38,11 @@ import { backendBaseUrl } from '../env.mjs';
  */
 
 export interface RequestContext {
-  /** Sales-channel code; backend defaults to the public one when undefined. */
+  /**
+   * Sales-channel code. When undefined, the transport sends the channel
+   * `middleware.ts` stamped on the request being served, and outside a request
+   * none — the backend then resolves its system default.
+   */
   salesChannelCode?: string | undefined;
   /** Effective storefront locale, e.g. `en-US`. */
   locale?: string | undefined;
@@ -71,13 +78,20 @@ export class StorefrontApiError extends Error {
    */
   readonly detail: string;
   readonly requestId?: string;
+  /**
+   * The envelope's `details`, as the backend sent them — what a caller acting on a refusal needs
+   * beyond its code (feature 170: the refused answers of `FORM_SUBMISSION_INVALID`, the reason of
+   * `FORM_NOT_ACCEPTING`). Absent when the envelope carried none.
+   */
+  readonly details?: unknown;
 
-  constructor(status: number, code: string, message: string, requestId?: string) {
+  constructor(status: number, code: string, message: string, requestId?: string, details?: unknown) {
     super(`${code}: ${message}`);
     this.status = status;
     this.code = code;
     this.detail = message;
     if (requestId !== undefined) this.requestId = requestId;
+    if (details !== undefined) this.details = details;
   }
 }
 
@@ -87,10 +101,12 @@ export async function apiGet<T>(
   options: FetchOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (ctx.salesChannelCode) headers['X-Sales-Channel'] = ctx.salesChannelCode;
   if (ctx.locale) headers['Accept-Language'] = ctx.locale;
 
-  const init: RequestInit & { next?: { revalidate?: number | false; tags?: string[] } } = {
+  const init: RequestInit & {
+    headers: Record<string, string>;
+    next?: { revalidate?: number | false; tags?: string[] };
+  } = {
     method: 'GET',
     headers,
   };
@@ -102,7 +118,7 @@ export async function apiGet<T>(
     init.cache = 'no-store';
   }
 
-  return await send<T>(path, init);
+  return await send<T>(path, init, ctx);
 }
 
 /**
@@ -142,10 +158,9 @@ export async function apiGetForViewer<T>(
     Accept: 'application/json',
     Cookie: `b2b_session=${ctx.viewerSession}`,
   };
-  if (ctx.salesChannelCode) headers['X-Sales-Channel'] = ctx.salesChannelCode;
   if (ctx.locale) headers['Accept-Language'] = ctx.locale;
 
-  return await send<T>(path, { method: 'GET', headers, cache: 'no-store' });
+  return await send<T>(path, { method: 'GET', headers, cache: 'no-store' }, ctx);
 }
 
 /**
@@ -160,24 +175,42 @@ export function withoutViewer(ctx: RequestContext): RequestContext {
   return rest;
 }
 
+/**
+ * The one place a read reaches the backend, and so the one place the channel is
+ * added: the caller's `ctx.salesChannelCode`, or the request's stamped channel
+ * when the caller passed none (`activeChannelHeaders`). A read that names no
+ * channel is answered on the system default — a different store, with its own
+ * access rule and prices (`specs/154-sales-channel-access/`).
+ *
+ * For the same reason it is where a read stops waiting (`withReadTimeout`, issue #2916).
+ */
 async function send<T>(
   path: string,
-  init: RequestInit & { next?: { revalidate?: number | false; tags?: string[] } },
+  init: RequestInit & {
+    headers: Record<string, string>;
+    next?: { revalidate?: number | false; tags?: string[] };
+  },
+  ctx: RequestContext,
 ): Promise<T> {
-  const response = await fetch(`${backendBaseUrl()}${path}`, init);
-  if (!response.ok) {
-    const envelope = (await response.json().catch(() => null)) as
-      | { error: { code: string; message: string; requestId?: string } }
-      | null;
-    if (envelope?.error) {
-      throw new StorefrontApiError(
-        response.status,
-        envelope.error.code,
-        envelope.error.message,
-        envelope.error.requestId,
-      );
+  return await withReadTimeout(path, async () => {
+    const response = await fetch(`${backendBaseUrl()}${path}`, {
+      ...init,
+      headers: { ...init.headers, ...(await activeChannelHeaders(ctx)) },
+    });
+    if (!response.ok) {
+      const envelope = (await response.json().catch(() => null)) as
+        | { error: { code: string; message: string; requestId?: string } }
+        | null;
+      if (envelope?.error) {
+        throw new StorefrontApiError(
+          response.status,
+          envelope.error.code,
+          envelope.error.message,
+          envelope.error.requestId,
+        );
+      }
+      throw new StorefrontApiError(response.status, 'INTERNAL', `HTTP ${response.status}`);
     }
-    throw new StorefrontApiError(response.status, 'INTERNAL', `HTTP ${response.status}`);
-  }
-  return (await response.json()) as T;
+    return (await response.json()) as T;
+  });
 }

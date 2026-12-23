@@ -108,7 +108,7 @@ describe('customer_accounts — a mixed-case e-mail can log in', () => {
         acceptedTermsVersion: '1.0.0',
       },
     });
-    expect(registered.statusCode, registered.body).toBe(201);
+    expect(registered.statusCode, registered.body).toBe(202);
 
     const signedIn = await login(typed);
     expect(signedIn.statusCode, signedIn.body).toBe(200);
@@ -186,7 +186,7 @@ describe('customer_accounts — a mixed-case e-mail can log in', () => {
     // The route e-mails the token and returns 202 either way (account-
     // enumeration defence), so the port is the only place the outcome is
     // visible — the same seam `password-set-at.test.ts` reads it through.
-    const { rawToken } = await passwordReset().requestReset(`Reset-Case-${stamp}@Example.PL`);
+    const { rawToken } = await passwordReset().issueResetToken(`Reset-Case-${stamp}@Example.PL`);
     expect(rawToken, 'the request matched the registered account').toBeTruthy();
   });
 

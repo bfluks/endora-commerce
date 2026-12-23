@@ -1,16 +1,24 @@
 import { Cart, CartAuditEntry, CartItem } from '../../helpers/package-entities.js';
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Knex } from '@mikro-orm/postgresql';
 import { setupTestDb, type TestDb } from '../../helpers/test-db.js';
 
 import { AuditLogEntry } from '@endora-commerce/platform/kernel';
 
 import { AuditLogService } from '@endora-commerce/platform/composition';
 
-import { CartAuditService } from '../../../../packages/modules/carts/src/backend/services/cart-audit-service.js';
+// **`dist`** — handed to a `dist` carts service in this file, whose constructor
+// type is the `dist` class (issue #2501).
+import { CartAuditService } from '../../../../packages/modules/carts/dist/backend/services/cart-audit-service.js';
 
-import { CartAbandonmentWorker } from '../../../../packages/modules/carts/src/backend/services/cart-abandonment-worker.js';
+// **`dist`, not `src`** (issue #2501; the `Invoice` precedent in
+// `test/helpers/orders-neighbour-ports.ts`, D-160.6.1). This specifier
+// value-imports `carts`' `Cart` entity, and `CartAuditEntry` is
+// `@TransitivelyScoped('Cart', …)`, so a second, source-evaluated `Cart` class
+// beside the one the ORM registered out of `dist` is an ambiguity
+// `assertTransitiveParentsResolve` refuses at ORM init.
+import { CartAbandonmentWorker } from '../../../../packages/modules/carts/dist/backend/services/cart-abandonment-worker.js';
+import { tapStatements } from '../../helpers/statement-tap.js';
 
 
 /**
@@ -73,7 +81,7 @@ describe('CartAbandonmentWorker.sweep — batching', () => {
     const auditLog = new AuditLogService(emFactory);
     return new CartAbandonmentWorker({
       emFactory,
-      cartAuditService: new CartAuditService(emFactory, auditLog),
+      cartAuditService: new CartAuditService(auditLog),
       resolveInactivityMinutes: () => Promise.resolve(10),
       resolveNotificationRecipient: () => Promise.resolve('abandon@example.com'),
       dispatchNotification: dispatchSpy as unknown as NonNullable<
@@ -115,16 +123,14 @@ describe('CartAbandonmentWorker.sweep — batching', () => {
     const cartCount = 40;
     const batchSize = 10;
     await seedEligibleCarts(cartCount, 2);
-
-    const knex: Knex = db.em().getConnection().getKnex();
     let statements = 0;
     const count = (): void => {
       statements += 1;
     };
 
-    knex.on('query', count);
+    const untap = tapStatements(db.em(), count);
     const result = await buildWorker(batchSize).sweep();
-    knex.off('query', count);
+    untap();
 
     expect(result.abandonedCount).toBe(cartCount);
     // What was measured, before how long it took (issue #140): a sweep that
@@ -140,7 +146,6 @@ describe('CartAbandonmentWorker.sweep — batching', () => {
     // says the same thing on a busy machine as on an idle one.
     const small = 4;
     const large = 40;
-    const knex: Knex = db.em().getConnection().getKnex();
 
     const statementsFor = async (cartCount: number): Promise<number> => {
       await seedEligibleCarts(cartCount, 1);
@@ -148,9 +153,9 @@ describe('CartAbandonmentWorker.sweep — batching', () => {
       const count = (): void => {
         statements += 1;
       };
-      knex.on('query', count);
+      const untap = tapStatements(db.em(), count);
       const result = await buildWorker(cartCount).sweep();
-      knex.off('query', count);
+      untap();
       expect(result.abandonedCount).toBe(cartCount);
       return statements;
     };

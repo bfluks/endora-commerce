@@ -29,6 +29,11 @@ import { Migration20260903T101756InvoicesNamespaceBlockNames } from './20260903T
 import { Migration20260914T133603InvoicesErpImportedSaleDocuments } from './20260914T133603_invoices_erp_imported_sale_documents.js';
 import { Migration20260926T230239InvoicesImportIdentity } from './20260926T230239_invoices_import_identity.js';
 import { Migration20261017T075839InvoicesDropInvoiceTemplates } from './20261017T075839_invoices_drop_invoice_templates.js';
+import { Migration20261024T145631InvoicesVatSummary } from './20261024T145631_invoices_vat_summary.js';
+import { Migration20261108T073244InvoicesInvoiceLineKind } from './20261108T073244_invoices_invoice_line_kind.js';
+import { Migration20261116T204304InvoicesInvoiceLineKindRetained } from './20261116T204304_invoices_invoice_line_kind_retained.js';
+import { Migration20261221T135630InvoicesDebitNotes } from './20261221T135630_invoices_debit_notes.js';
+import { Migration20261222T073820InvoicesCorrectionReason } from './20261222T073820_invoices_correction_reason.js';
 
 export const migrations = [
   Migration20260629T125121InvoicesModule,
@@ -38,6 +43,11 @@ export const migrations = [
   Migration20260914T133603InvoicesErpImportedSaleDocuments,
   Migration20260926T230239InvoicesImportIdentity,
   Migration20261017T075839InvoicesDropInvoiceTemplates,
+  Migration20261024T145631InvoicesVatSummary,
+  Migration20261108T073244InvoicesInvoiceLineKind,
+  Migration20261116T204304InvoicesInvoiceLineKindRetained,
+  Migration20261221T135630InvoicesDebitNotes,
+  Migration20261222T073820InvoicesCorrectionReason,
 ];
 
 export {
@@ -48,4 +58,9 @@ export {
   Migration20260914T133603InvoicesErpImportedSaleDocuments,
   Migration20260926T230239InvoicesImportIdentity,
   Migration20261017T075839InvoicesDropInvoiceTemplates,
+  Migration20261024T145631InvoicesVatSummary,
+  Migration20261108T073244InvoicesInvoiceLineKind,
+  Migration20261116T204304InvoicesInvoiceLineKindRetained,
+  Migration20261221T135630InvoicesDebitNotes,
+  Migration20261222T073820InvoicesCorrectionReason,
 };

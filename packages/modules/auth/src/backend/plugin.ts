@@ -46,10 +46,17 @@ import type { SessionService } from './services/session-service.js';
  * The account behind a customer session, as the request hook needs it.
  * `active` is `false` for an account that is blocked or deleted; `null` stands
  * for an account that does not exist.
+ *
+ * `organizationRoleId` is the member's organization role
+ * (`specs/170-organization-roles/`, research R-15), stamped on the actor so a
+ * permission check needs no read of its own. Optional until `customer_accounts`'
+ * resolver answers it; the actor then carries `null` and the permission port
+ * reads the account itself.
  */
 export type CustomerSessionAccount = {
   readonly organizationId: string | null;
   readonly active: boolean;
+  readonly organizationRoleId?: string | null;
 } | null;
 
 export interface AuthPluginOptions {
@@ -174,15 +181,16 @@ async function authPluginImpl(app: FastifyInstance, opts: AuthPluginOptions): Pr
         request.adminActor = {
           kind: 'admin',
           adminUserId: resolvedAdmin.session.adminUserId,
+          // Issue #349, E-349-1 — so a write whose consequence ends other
+          // sessions, reached through an event, can spare this one.
+          sessionId: resolvedAdmin.session.id,
         };
-        // An administrator's presence, kept as a customer's is below: until
-        // this line `lastSeenAt` held an administrator's sign-in time and
-        // nothing after, so nothing could say whether one is in the Admin UI
-        // (`AuthSessionReadPort.lastSeenByAdminUser`). The same call, with the
-        // same throttle inside the service — one Redis `SET NX` per request,
-        // one row update per session per minute — and fire-and-forget for the
-        // same reason: a presence write never blocks or fails a request.
-        void opts.sessionService.touchLastSeen(resolvedAdmin.session.id).catch(() => undefined);
+        // An administrator's presence (`AuthSessionReadPort.lastSeenByAdminUser`)
+        // needs no call here: `loadSession` refreshes `lastSeenAt` for every
+        // administrator session it admits, with the same throttle as the
+        // customer stamp below — one Redis `SET NX` per request, one row
+        // update per session per minute — because the idle window is measured
+        // from it. A failed refresh does not fail the request.
       }
     }
 
@@ -205,6 +213,7 @@ async function authPluginImpl(app: FastifyInstance, opts: AuthPluginOptions): Pr
             kind: 'customer',
             customerAccountId: session.customerAccountId,
             organizationId: account?.organizationId ?? '',
+            organizationRoleId: account?.organizationRoleId ?? null,
             impersonatorAdminUserId: session.impersonatorAdminUserId ?? null,
           };
         } else if (
@@ -222,6 +231,7 @@ async function authPluginImpl(app: FastifyInstance, opts: AuthPluginOptions): Pr
             kind: 'customer',
             customerAccountId: session.customerAccountId,
             organizationId: account?.organizationId ?? '',
+            organizationRoleId: account?.organizationRoleId ?? null,
             impersonatorAdminUserId: null,
           };
         }

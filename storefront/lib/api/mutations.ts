@@ -3,7 +3,8 @@
  *
  * Mirrors `apiGet` but for POST/PATCH/DELETE. The wrapper:
  *   - threads the active Sales Channel + locale through every request via
- *     the same headers as `apiGet`.
+ *     the same headers as `apiGet` — the caller's channel, or the request's
+ *     stamped one when it passed none (`activeChannelHeaders`).
  *   - forwards the caller's `b2b_session` cookie so authenticated mutations
  *     reach the backend with the right identity.
  *   - returns parsed JSON plus the raw `Set-Cookie` header so server actions
@@ -15,6 +16,8 @@
 import type { RequestContext } from './client';
 import { StorefrontApiError } from './client';
 import { backendBaseUrl } from '../env.mjs';
+import { activeChannelHeaders } from './channel-headers';
+import { withReadTimeout } from './read-timeout';
 
 /**
  * The backend's origin, read per call.
@@ -32,23 +35,30 @@ import { backendBaseUrl } from '../env.mjs';
  */
 
 
+/**
+ * The first three detail entries as a hint after a refusal's message. An entry may name its
+ * `path` alone (`issue` is optional — spec 202's line refusal names only `items.<i>`).
+ */
+export function errorDetailsHint(details: ReadonlyArray<{ path: string; issue?: string }>): string {
+  return details
+    .slice(0, 3)
+    .map((d) => (typeof d.issue === 'string' ? `${d.path || '(root)'}: ${d.issue}` : d.path || '(root)'))
+    .join('; ');
+}
+
 function throwFromErrorEnvelope(status: number, envelope: unknown): never {
   const err = (envelope as { error?: {
     code: string;
     message: string;
     requestId?: string;
-    details?: Array<{ path: string; issue: string }> | Record<string, unknown>;
+    details?: Array<{ path: string; issue?: string }> | Record<string, unknown>;
   } } | null)?.error;
   if (err) {
     let message = err.message;
     if (Array.isArray(err.details) && err.details.length > 0) {
-      const hint = err.details
-        .slice(0, 3)
-        .map((d) => `${d.path || '(root)'}: ${d.issue}`)
-        .join('; ');
-      message = `${message} (${hint})`;
+      message = `${message} (${errorDetailsHint(err.details)})`;
     }
-    throw new StorefrontApiError(status, err.code, message, err.requestId);
+    throw new StorefrontApiError(status, err.code, message, err.requestId, err.details);
   }
   throw new StorefrontApiError(status, 'INTERNAL', `HTTP ${status}`);
 }
@@ -81,7 +91,7 @@ export interface MutateResult<T> {
 export async function apiMutate<T>(opts: MutateOptions): Promise<MutateResult<T>> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (opts.ctx?.salesChannelCode) headers['X-Sales-Channel'] = opts.ctx.salesChannelCode;
+  Object.assign(headers, await activeChannelHeaders(opts.ctx));
   if (opts.ctx?.locale) headers['Accept-Language'] = opts.ctx.locale;
   if (opts.rawCookieHeader) {
     headers['Cookie'] = opts.rawCookieHeader;
@@ -124,24 +134,38 @@ export async function apiGetAuthed<T>(opts: {
   sessionCookie: string;
   ctx?: RequestContext;
 }): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    Cookie: `b2b_session=${opts.sessionCookie}`,
-  };
-  if (opts.ctx?.salesChannelCode) headers['X-Sales-Channel'] = opts.ctx.salesChannelCode;
-  if (opts.ctx?.locale) headers['Accept-Language'] = opts.ctx.locale;
+  return (await apiGetAuthedEnvelope<{ data: T }>(opts)).data;
+}
 
-  const response = await fetch(`${backendBaseUrl()}${opts.path}`, {
-    method: 'GET',
-    headers,
-    cache: 'no-store',
+/**
+ * {@link apiGetAuthed} answering the whole response body rather than its `data` — for a list
+ * whose envelope carries more than `data`, such as a cursor-paged list's `pagination`, which
+ * `apiGetAuthed` drops.
+ */
+export async function apiGetAuthedEnvelope<E extends { data: unknown }>(opts: {
+  path: string;
+  sessionCookie: string;
+  ctx?: RequestContext;
+}): Promise<E> {
+  // A read like those of `client.ts`, so it stops waiting as they do; `apiMutate` never does.
+  return await withReadTimeout(opts.path, async () => {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Cookie: `b2b_session=${opts.sessionCookie}`,
+      ...(await activeChannelHeaders(opts.ctx)),
+    };
+    if (opts.ctx?.locale) headers['Accept-Language'] = opts.ctx.locale;
+    const response = await fetch(`${backendBaseUrl()}${opts.path}`, {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      const envelope = await response.json().catch(() => null);
+      throwFromErrorEnvelope(response.status, envelope);
+    }
+    return (await response.json()) as E;
   });
-  if (!response.ok) {
-    const envelope = await response.json().catch(() => null);
-    throwFromErrorEnvelope(response.status, envelope);
-  }
-  const payload = (await response.json()) as { data: T };
-  return payload.data;
 }
 
 function collectSetCookie(headers: Headers): string[] {

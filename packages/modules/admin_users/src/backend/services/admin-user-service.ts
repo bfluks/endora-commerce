@@ -8,14 +8,23 @@ import {
   type AdminAuthenticationOrigin,
   type AdminAuthenticationThrottlePort,
   type AdminRolePort,
+  type AdminRoleRecord,
   type AuthSessionPort,
+  type MfaAdminEnforcementPort,
   type MfaLoginPort,
+  isUuidShape,
 } from '@endora-commerce/contracts';
+import { escapeLikePattern } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 import { hashPassword, verifyPassword } from '@endora-commerce/platform/kernel';
+import { randomUUID } from 'node:crypto';
 import { AdminUser } from '../entities/admin-user.entity.js';
-import { recordAuditFromContext } from '@endora-commerce/platform/commands';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import type {
+  Command,
+  CommandActor,
+  CommandBus,
+  CommandContext,
+} from '@endora-commerce/platform/commands';
 
 /**
  * AdminUserService (T193 / FR-080..FR-083). Backs the admin panel's
@@ -90,11 +99,17 @@ export interface CreateAdminUserInput {
   adminRoleId?: string | null;
 }
 
-export interface UpdateAdminUserInput {
+export interface UpdateAdminUserInput extends AuthorProfileInput {
   firstName?: string;
   lastName?: string;
   adminRoleId?: string | null;
   status?: 'active' | 'inactive';
+}
+
+/** Feature 171 (US6) — the public author profile; `null` clears a field. */
+export interface AuthorProfileInput {
+  avatarAssetId?: string | null | undefined;
+  bio?: Record<string, string> | null | undefined;
 }
 
 /**
@@ -104,7 +119,7 @@ export interface UpdateAdminUserInput {
  * refusal in {@link AdminUserService.updateSelf} instead of compiling its way
  * past it.
  */
-export interface UpdateOwnAdminUserInput {
+export interface UpdateOwnAdminUserInput extends AuthorProfileInput {
   firstName?: string;
   lastName?: string;
   password?: string;
@@ -215,6 +230,31 @@ export function describeAdministratorsWithoutRole(count: number): string | null 
   );
 }
 
+/**
+ * What an account's create and update history entries record: the role it
+ * holds — so the history shows which role was handed out — beside its status,
+ * e-mail and author profile. An administrator account is a platform-global
+ * record (`specs/conventions/audit-state.md` §5).
+ */
+export function adminUserHistoryState(
+  user: Pick<AdminUser, 'email' | 'status' | 'adminRoleId' | 'avatarAssetId' | 'bio'>,
+): Record<string, unknown> {
+  return {
+    email: user.email,
+    status: user.status,
+    adminRoleId: user.adminRoleId ?? null,
+    avatarAssetId: user.avatarAssetId ?? null,
+    bio: user.bio ?? null,
+  };
+}
+
+/** The actor a run without a bus hands its Command; nothing is recorded on that path. */
+const NO_BUS_ACTOR: CommandActor = {
+  actorAdminUserId: null,
+  impersonatedCustomerAccountId: null,
+  kind: 'system',
+};
+
 export class AdminUserService {
   constructor(
     private readonly emFactory: () => EntityManager,
@@ -230,7 +270,6 @@ export class AdminUserService {
      * belong to `auth`.
      */
     private readonly sessions: AuthSessionPort,
-    private readonly auditLog?: AuditPort,
     /**
      * `mfa`'s login port, resolved lazily and absent while `mfa` is — the same
      * accessor `AdminAuthService` signs in through. A login begun with a
@@ -238,7 +277,148 @@ export class AdminUserService {
      * withdrawn with the password they were issued under.
      */
     private readonly getMfaLoginPort?: () => MfaLoginPort | undefined,
+    /**
+     * Feature 171 (US6) — whether a live library asset has this id. Absent in a
+     * composition without the library, where an avatar cannot be set.
+     */
+    private readonly assetExists?: (assetId: string) => Promise<boolean>,
+    /**
+     * Issue #349 — `mfa`'s answer to a role's two-factor requirement starting
+     * to bind somebody, resolved lazily and absent while `mfa` is. Absent, no
+     * session is ended: sign-in asks for no second factor then (D-96), and the
+     * requirement cannot be turned on.
+     */
+    private readonly getMfaAdminEnforcementPort?: () => MfaAdminEnforcementPort | undefined,
+    /**
+     * The Command Bus every write to an account runs through — its create,
+     * update, password writes and deletion — so each is recorded by the bus,
+     * on the account's own transaction (Constitution XIII). Absent only in a
+     * unit test that composes nothing, where the Command runs on the
+     * factory's EntityManager and records no history entry.
+     */
+    private readonly commandBus?: Pick<CommandBus, 'run'>,
   ) {}
+
+  async #run<T>(command: Command<T>): Promise<T> {
+    if (this.commandBus) return this.commandBus.run(command);
+    return AdminUserService.#runWithoutBus(command, this.emFactory());
+  }
+
+  /** The no-bus path: the Command and its children on one EntityManager, recording nothing. */
+  static async #runWithoutBus<T>(command: Command<T>, em: EntityManager): Promise<T> {
+    const context: CommandContext = {
+      em,
+      actor: NO_BUS_ACTOR,
+      run: (child) => AdminUserService.#runWithoutBus(child, em),
+    };
+    return (await command.run(context)).result;
+  }
+
+  /**
+   * `admin_user.change_password` — the one password write, whoever makes it.
+   * The entry records the account's e-mail and the route taken (`via`), never
+   * the password or its hash. `prepare` runs on the Command's transaction
+   * before the hash is set: the reach check of a peer reset, the rest of the
+   * restore. Not reversible, as the write it replaced was not.
+   */
+  #passwordChange(
+    id: string,
+    passwordHash: string,
+    via: 'self_service' | 'peer_reset' | 'cli',
+    load: (em: EntityManager) => Promise<AdminUser>,
+    prepare: (user: AdminUser) => Promise<void> | void = () => undefined,
+  ): Command<AdminUser> {
+    return {
+      action: 'admin_user.change_password',
+      objectType: 'admin_user',
+      objectId: id,
+      run: async ({ em }) => {
+        const user = await load(em);
+        await prepare(user);
+        user.passwordHash = passwordHash;
+        await em.flush();
+        return { result: user, before: null, after: { email: user.email, via } };
+      },
+    };
+  }
+
+  /**
+   * The ids of the live administrators holding a role — the people a role's
+   * two-factor requirement binds. A deleted account holds no session.
+   */
+  async listLiveIdsByRoleId(adminRoleId: string): Promise<string[]> {
+    const admins = await this.emFactory().find(AdminUser, { adminRoleId, deletedAt: null });
+    return admins.map((admin) => admin.id);
+  }
+
+  /**
+   * Issue #349 — end the sessions a role's holders opened without a second
+   * factor, once the role has started requiring one. Called **after** the role
+   * write is persisted, so a refused or rolled-back write signs nobody out.
+   * Spares the session the change was made from when it is the acting
+   * administrator's own. Answers how many administrators were signed out.
+   */
+  async endUnprotectedSessionsOfRole(
+    role: Pick<AdminRoleRecord, 'id' | 'code'>,
+    context: { actingAdminUserId: string; sessionCookieValue?: string | undefined },
+  ): Promise<number> {
+    const enforcement = this.getMfaAdminEnforcementPort?.();
+    if (!enforcement) return 0;
+    const holders = await this.listLiveIdsByRoleId(role.id);
+    if (holders.length === 0) return 0;
+    const exceptSessionId = await this.#ownSessionId(context.actingAdminUserId, context.sessionCookieValue);
+    return enforcement.endUnprotectedAdminSessions(holders, {
+      trigger: 'role_requirement_enabled',
+      roleCode: role.code,
+      ...(exceptSessionId === undefined ? {} : { exceptSessionId }),
+    });
+  }
+
+  /**
+   * How many of a role's holders have no enrolled second factor — the number
+   * {@link endUnprotectedSessionsOfRole} would sign out — or `null` while `mfa`
+   * is absent, when nothing would be.
+   */
+  async countUnprotectedHoldersOfRole(adminRoleId: string | null): Promise<number | null> {
+    const enforcement = this.getMfaAdminEnforcementPort?.();
+    if (!enforcement) return null;
+    // A role that does not exist yet has no holders.
+    if (adminRoleId === null) return 0;
+    return enforcement.countUnprotected(await this.listLiveIdsByRoleId(adminRoleId));
+  }
+
+  /** Whether a role may start requiring a second factor here: `null` when it may, else why not. */
+  async roleTwoFactorUnavailableReason(): Promise<'mfa_off' | 'encryption_key_missing' | null> {
+    const enforcement = this.getMfaAdminEnforcementPort?.();
+    if (!enforcement) return 'mfa_off';
+    return (await enforcement.canEnforceAdminSecondFactor()) ? null : 'encryption_key_missing';
+  }
+
+  /**
+   * Feature 171 (US6) — the author profile fields of a write, onto the row. An avatar
+   * must name a live library asset; with no library present one cannot be set.
+   */
+  async #applyAuthorProfile(user: AdminUser, input: AuthorProfileInput): Promise<boolean> {
+    let changed = false;
+    if (input.avatarAssetId !== undefined) {
+      if (input.avatarAssetId !== null && !(await this.assetExists?.(input.avatarAssetId))) {
+        throw new HttpError(
+          422,
+          ERROR_CODES.ADMIN_USER_AVATAR_NOT_FOUND,
+          'The avatar is not an asset in the library.',
+          [{ path: 'avatarAssetId', issue: 'no such asset' }],
+        );
+      }
+      user.avatarAssetId = input.avatarAssetId;
+      changed = true;
+    }
+    if (input.bio !== undefined) {
+      const bio = input.bio === null ? null : Object.fromEntries(Object.entries(input.bio).filter(([, text]) => text.trim() !== ''));
+      user.bio = bio !== null && Object.keys(bio).length > 0 ? bio : null;
+      changed = true;
+    }
+    return changed;
+  }
 
   /**
    * Withdraw what the account's credential had already been exchanged for:
@@ -268,12 +448,6 @@ export class AdminUserService {
     });
   }
 
-  #audit(em: EntityManager, action: string, objectId: string, stateBefore: Record<string, unknown> | null, stateAfter: Record<string, unknown> | null): void {
-    if (this.auditLog) {
-      recordAuditFromContext(this.auditLog, em, { action, objectType: 'admin_user', objectId, stateBefore, stateAfter });
-    }
-  }
-
   /**
    * List non-deleted admin users with optional substring search and offset
    * pagination. When `q` is provided, results are ordered by a relevance
@@ -298,35 +472,29 @@ export class AdminUserService {
       const [items, total] = await em.findAndCount(
         AdminUser,
         { deletedAt: null },
-        { orderBy: { email: 'asc' }, offset: page * pageSize, limit: pageSize },
+        { orderBy: { email: 'asc', id: 'asc' }, offset: page * pageSize, limit: pageSize },
       );
       return { items, page, pageSize, total };
     }
 
-    const knex = em.getKnex();
     const needle = trimmedQ.toLowerCase();
-    const prefix = `${needle}%`;
-    const contains = `%${needle}%`;
+    const prefix = `${escapeLikePattern(needle)}%`;
+    const contains = `%${escapeLikePattern(needle)}%`;
+    // `em.execute`, so both reads run on the EntityManager's transaction
+    // context when it has one; every value is a `?` placeholder the ORM escapes.
+    const where = `where "deleted_at" is null
+         and (LOWER("first_name") LIKE ? or LOWER("last_name") LIKE ? or LOWER("email") LIKE ?)`;
+    const whereParams = [contains, contains, contains];
 
-    const baseQuery = knex('admin_users')
-      .whereNull('deleted_at')
-      .andWhere((qb) => {
-        qb.whereRaw('LOWER("first_name") LIKE ?', [contains])
-          .orWhereRaw('LOWER("last_name") LIKE ?', [contains])
-          .orWhereRaw('LOWER("email") LIKE ?', [contains]);
-      });
+    const totalRows = await em.execute<Array<{ count: string | number }>>(
+      `select count(*) as "count" from "admin_users" ${where}`,
+      whereParams,
+    );
+    const total = Number(totalRows[0]?.count ?? 0);
 
-    const totalRow = (await baseQuery
-      .clone()
-      .count<{ count: string | number }>('* as count')
-      .first()) as { count: string | number } | undefined;
-    const total = Number(totalRow?.count ?? 0);
-
-    const idRows = (await baseQuery
-      .clone()
-      .select('id')
-      .orderByRaw(
-        `CASE
+    const idRows = await em.execute<Array<{ id: string }>>(
+      `select "id" from "admin_users" ${where}
+        order by CASE
            WHEN LOWER("first_name") LIKE ? THEN 1
            WHEN LOWER("first_name") LIKE ? THEN 2
            WHEN LOWER("last_name")  LIKE ? THEN 3
@@ -334,11 +502,10 @@ export class AdminUserService {
            WHEN LOWER("email")      LIKE ? THEN 5
            WHEN LOWER("email")      LIKE ? THEN 6
            ELSE 7
-         END ASC, "email" ASC`,
-        [prefix, contains, prefix, contains, prefix, contains],
-      )
-      .offset(page * pageSize)
-      .limit(pageSize)) as Array<{ id: string }>;
+         END ASC, "email" ASC, "id" ASC
+        limit ? offset ?`,
+      [...whereParams, prefix, contains, prefix, contains, prefix, contains, pageSize, page * pageSize],
+    );
 
     const ids = idRows.map((r) => r.id);
     if (ids.length === 0) return { items: [], page, pageSize, total };
@@ -351,6 +518,7 @@ export class AdminUserService {
 
   async getById(id: string): Promise<AdminUser> {
     const em = this.emFactory();
+    if (!isUuidShape(id)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Admin user not found.');
     const row = await em.findOne(AdminUser, { id, deletedAt: null });
     if (!row) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Admin user not found.');
     return row;
@@ -368,58 +536,104 @@ export class AdminUserService {
     return em.find(AdminUser, { id: { $in: unique } });
   }
 
+  /**
+   * `admin_user.create`. The entry's `after` names the role the account is
+   * created with. Not reversible, as the write it replaced was not.
+   */
   async create(input: CreateAdminUserInput, actor: AdminActorAuthority): Promise<AdminUser> {
-    const em = this.emFactory();
     if (!input.adminRoleId) throw adminUserRoleRequiredRefusal();
-    await this.#assertRoleAssignable(input.adminRoleId, actor);
+    const adminRoleId = input.adminRoleId;
+    await this.#assertRoleAssignable(adminRoleId, actor);
     const passwordHash = await hashPassword(input.password);
-    const user = em.create(AdminUser, {
-      email: normalizeEmailAddress(input.email),
-      passwordHash,
-      firstName: input.firstName,
-      lastName: input.lastName,
-      adminRoleId: input.adminRoleId,
-      status: 'active',
+    // The entry names the account by id, so it is given one before the Command runs.
+    const id = randomUUID();
+    return this.#run<AdminUser>({
+      action: 'admin_user.create',
+      objectType: 'admin_user',
+      objectId: id,
+      run: async ({ em }) => {
+        const user = em.create(AdminUser, {
+          id,
+          email: normalizeEmailAddress(input.email),
+          passwordHash,
+          firstName: input.firstName,
+          lastName: input.lastName,
+          adminRoleId,
+          status: 'active',
+        });
+        try {
+          await em.persist(user).flush();
+        } catch (err) {
+          if (err instanceof UniqueConstraintViolationException) {
+            throw new HttpError(
+              409,
+              ERROR_CODES.EMAIL_ALREADY_REGISTERED,
+              'An admin user with that email already exists.',
+            );
+          }
+          throw err;
+        }
+        return { result: user, before: null, after: adminUserHistoryState(user) };
+      },
     });
-    this.#audit(em, 'admin_user.create', user.id, null, { email: user.email });
-    try {
-      await em.persistAndFlush(user);
-    } catch (err) {
-      if (err instanceof UniqueConstraintViolationException) {
-        throw new HttpError(
-          409,
-          ERROR_CODES.EMAIL_ALREADY_REGISTERED,
-          'An admin user with that email already exists.',
-        );
-      }
-      throw err;
-    }
-    return user;
   }
 
   async update(
     id: string,
     input: UpdateAdminUserInput,
     actor: AdminActorAuthority,
+    context: { sessionCookieValue?: string | undefined; actingAdminUserId?: string } = {},
   ): Promise<AdminUser> {
-    const em = this.emFactory();
-    const user = await this.#getByIdOn(em, id);
-    await this.#assertWithinReach(user, actor);
-    if (input.adminRoleId !== undefined) {
-      // `null` used to clear the role. An account always holds one now, so the
-      // only role change is one role for another.
-      if (input.adminRoleId === null) throw adminUserRoleRequiredRefusal();
-      await this.#assertRoleAssignable(input.adminRoleId, actor);
-      user.adminRoleId = input.adminRoleId;
-    }
-    if (input.firstName !== undefined) user.firstName = input.firstName;
-    if (input.lastName !== undefined) user.lastName = input.lastName;
-    if (input.status !== undefined) user.status = input.status;
-    this.#audit(em, 'admin_user.update', user.id, null, { email: user.email, status: user.status });
-    await em.flush();
+    if (!isUuidShape(id)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Admin user not found.');
+    // Set inside the Command, read after it commits.
+    const assigned: { role: AdminRoleRecord | null } = { role: null };
+    // `admin_user.update`: the entry's `before` and `after` name the role the
+    // account held and holds. Not reversible, as the write it replaced was not.
+    const user = await this.#run<AdminUser>({
+      action: 'admin_user.update',
+      objectType: 'admin_user',
+      objectId: id,
+      run: async ({ em }) => {
+        const user = await this.#getByIdOn(em, id);
+        await this.#assertWithinReach(user, actor);
+        const before = adminUserHistoryState(user);
+        if (input.adminRoleId !== undefined) {
+          // `null` used to clear the role. An account always holds one now, so the
+          // only role change is one role for another.
+          if (input.adminRoleId === null) throw adminUserRoleRequiredRefusal();
+          const role = await this.#assertRoleAssignable(input.adminRoleId, actor);
+          if (role.id !== user.adminRoleId) assigned.role = role;
+          user.adminRoleId = input.adminRoleId;
+        }
+        if (input.firstName !== undefined) user.firstName = input.firstName;
+        if (input.lastName !== undefined) user.lastName = input.lastName;
+        if (input.status !== undefined) user.status = input.status;
+        await this.#applyAuthorProfile(user, input);
+        await em.flush();
+        return { result: user, before, after: adminUserHistoryState(user) };
+      },
+    });
     // A deactivated account must not keep answering on the sessions it already
     // holds, nor finish a login it had begun.
     if (input.status === 'inactive') await this.#withdrawCredentials(user.id);
+    // Issue #349 — given a role that requires a second factor, an account with
+    // none keeps no session it opened without one. After the flush, for the
+    // reason `#withdrawCredentials` gives.
+    else if (assigned.role?.requiresTwoFactor) {
+      const assignedRole = assigned.role;
+      const enforcement = this.getMfaAdminEnforcementPort?.();
+      if (enforcement) {
+        const exceptSessionId =
+          context.actingAdminUserId === user.id
+            ? await this.#ownSessionId(user.id, context.sessionCookieValue)
+            : undefined;
+        await enforcement.endUnprotectedAdminSessions([user.id], {
+          trigger: 'role_assigned',
+          roleCode: assignedRole.code,
+          ...(exceptSessionId === undefined ? {} : { exceptSessionId }),
+        });
+      }
+    }
     return user;
   }
 
@@ -462,16 +676,17 @@ export class AdminUserService {
    * The audit trail tells the two halves apart. A password change is an
    * `admin_user.change_password` entry marked `via: 'self_service'` (a peer
    * reset is `via: 'peer_reset'`), and it carries neither password nor hash; a
-   * name change is the `admin_user.update` entry it always was. A request that
-   * does both records both.
+   * name change is the `admin_user.update` entry it always was. Each is a
+   * Command (issue #2474). A request that does both records both: the update
+   * runs the password change as its child, so the two entries and the write
+   * commit in one transaction.
    */
   async updateSelf(
     id: string,
     input: UpdateOwnAdminUserInput,
     context: UpdateOwnAdminUserContext,
   ): Promise<AdminUser> {
-    const em = this.emFactory();
-    const user = await this.#getByIdOn(em, id);
+    const user = await this.#getByIdOn(this.emFactory(), id);
     let passwordHash: string | undefined;
     if (input.password !== undefined) {
       const currentPassword = input.currentPassword;
@@ -494,26 +709,44 @@ export class AdminUserService {
       if (input.password === currentPassword) throw newPasswordUnchangedRefusal();
       passwordHash = await hashPassword(input.password);
     }
-    const editsProfile = input.firstName !== undefined || input.lastName !== undefined;
+    const editsProfile =
+      input.firstName !== undefined ||
+      input.lastName !== undefined ||
+      input.avatarAssetId !== undefined ||
+      input.bio !== undefined;
     const keep =
       passwordHash === undefined
         ? undefined
         : await this.#ownSessionId(user.id, context.sessionCookieValue);
-    if (input.firstName !== undefined) user.firstName = input.firstName;
-    if (input.lastName !== undefined) user.lastName = input.lastName;
-    if (passwordHash !== undefined) {
-      user.passwordHash = passwordHash;
-      this.#audit(em, 'admin_user.change_password', user.id, null, {
-        email: user.email,
-        via: 'self_service',
-      });
-    }
-    if (editsProfile || passwordHash === undefined) {
-      this.#audit(em, 'admin_user.update', user.id, null, { email: user.email, status: user.status });
-    }
-    await em.flush();
-    if (passwordHash !== undefined) await this.#withdrawCredentials(user.id, keep);
-    return user;
+    const load = (em: EntityManager) => this.#getByIdOn(em, id);
+    const passwordChange =
+      passwordHash === undefined ? null : this.#passwordChange(id, passwordHash, 'self_service', load);
+    const updated =
+      passwordChange !== null && !editsProfile
+        ? await this.#run(passwordChange)
+        : await this.#run<AdminUser>({
+            action: 'admin_user.update',
+            objectType: 'admin_user',
+            objectId: id,
+            run: async (ctx) => {
+              if (passwordChange !== null) {
+                // A child Command: its own entry, on this transaction. The bus
+                // always provides `run`; a context without it is refused rather
+                // than leaving the password unchanged.
+                if (!ctx.run) throw new Error('admin_user.update: a password change needs the Command Bus to run it.');
+                await ctx.run(passwordChange);
+              }
+              const row = await load(ctx.em);
+              const before = adminUserHistoryState(row);
+              if (input.firstName !== undefined) row.firstName = input.firstName;
+              if (input.lastName !== undefined) row.lastName = input.lastName;
+              await this.#applyAuthorProfile(row, input);
+              await ctx.em.flush();
+              return { result: row, before, after: adminUserHistoryState(row) };
+            },
+          });
+    if (passwordHash !== undefined) await this.#withdrawCredentials(updated.id, keep);
+    return updated;
   }
 
   /**
@@ -543,9 +776,9 @@ export class AdminUserService {
    *
    * Two things happen, in this order:
    *
-   *  1. the new hash is persisted with an `admin_user.change_password` audit
-   *     row that records the target and the route taken — never the password
-   *     and never its hash, and
+   *  1. the new hash is persisted by the `admin_user.change_password`
+   *     Command, whose audit entry records the target and the route taken —
+   *     never the password and never its hash, and
    *  2. every session the target holds is revoked — including, when an
    *     operator resets their own password here, the one making the request —
    *     and so is every login the target had begun and not finished.
@@ -558,15 +791,19 @@ export class AdminUserService {
     newPassword: string,
     actor: AdminActorAuthority,
   ): Promise<AdminUser> {
-    const em = this.emFactory();
-    const user = await this.#getByIdOn(em, id);
-    await this.#assertWithinReach(user, actor);
-    user.passwordHash = await hashPassword(newPassword);
-    this.#audit(em, 'admin_user.change_password', user.id, null, {
-      email: user.email,
-      via: 'peer_reset',
-    });
-    await em.flush();
+    // Refused before the hash is computed, and again on the Command's
+    // transaction, where the write is decided.
+    await this.#assertWithinReach(await this.#getByIdOn(this.emFactory(), id), actor);
+    const passwordHash = await hashPassword(newPassword);
+    const user = await this.#run(
+      this.#passwordChange(
+        id,
+        passwordHash,
+        'peer_reset',
+        (em) => this.#getByIdOn(em, id),
+        (row) => this.#assertWithinReach(row, actor),
+      ),
+    );
     await this.#withdrawCredentials(user.id);
     return user;
   }
@@ -577,31 +814,40 @@ export class AdminUserService {
    * account back in service — a deactivated or deleted one included.
    *
    * That is a credential change made on somebody else's authority, so it does
-   * what `resetPassword` does: the write carries an
-   * `admin_user.change_password` audit row, marked `via: 'cli'`, and once it
-   * is committed every session the account holds and every login it had begun
-   * is withdrawn. The row has no acting administrator: the command runs from a
-   * shell on the host, outside any request, and no other operator command
-   * records one either.
+   * what `resetPassword` does: the write runs as the
+   * `admin_user.change_password` Command, marked `via: 'cli'`, and once it is
+   * committed every session the account holds and every login it had begun is
+   * withdrawn. The entry has no acting administrator: the host's CLI
+   * dispatcher runs every module command inside a system scope, outside any
+   * request, so the bus records the system actor — as it does for
+   * `orders transition-effects-repair --apply` (issue #2474).
    */
   async restoreFromCli(
     id: string,
     input: { password: string; firstName: string; lastName: string; adminRoleId: string },
   ): Promise<AdminUser> {
-    const em = this.emFactory();
-    const user = await em.findOne(AdminUser, { id });
-    if (!user) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Admin user not found.');
-    user.passwordHash = await hashPassword(input.password);
-    user.firstName = input.firstName;
-    user.lastName = input.lastName;
-    user.adminRoleId = input.adminRoleId;
-    user.status = 'active';
-    user.deletedAt = null;
-    this.#audit(em, 'admin_user.change_password', user.id, null, {
-      email: user.email,
-      via: 'cli',
-    });
-    await em.flush();
+    if (!isUuidShape(id)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Admin user not found.');
+    const passwordHash = await hashPassword(input.password);
+    const user = await this.#run(
+      this.#passwordChange(
+        id,
+        passwordHash,
+        'cli',
+        // A deactivated or deleted account included: putting it back is the point.
+        async (em) => {
+          const row = await em.findOne(AdminUser, { id });
+          if (!row) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Admin user not found.');
+          return row;
+        },
+        (row) => {
+          row.firstName = input.firstName;
+          row.lastName = input.lastName;
+          row.adminRoleId = input.adminRoleId;
+          row.status = 'active';
+          row.deletedAt = null;
+        },
+      ),
+    );
     await this.#withdrawCredentials(user.id);
     return user;
   }
@@ -611,14 +857,24 @@ export class AdminUserService {
     return this.emFactory().count(AdminUser, { adminRoleId: null, deletedAt: null });
   }
 
+  /**
+   * `admin_user.delete` (issue #2474): the entry's `before` names the account
+   * by its e-mail. Not reversible, as the write it replaced was not.
+   */
   async softDelete(id: string, actor: AdminActorAuthority): Promise<void> {
-    const em = this.emFactory();
-    const user = await this.#getByIdOn(em, id);
-    await this.#assertWithinReach(user, actor);
-    user.deletedAt = new Date();
-    user.status = 'inactive';
-    this.#audit(em, 'admin_user.delete', user.id, { email: user.email }, null);
-    await em.flush();
+    const user = await this.#run<AdminUser>({
+      action: 'admin_user.delete',
+      objectType: 'admin_user',
+      objectId: id,
+      run: async ({ em }) => {
+        const row = await this.#getByIdOn(em, id);
+        await this.#assertWithinReach(row, actor);
+        row.deletedAt = new Date();
+        row.status = 'inactive';
+        await em.flush();
+        return { result: row, before: { email: row.email }, after: null };
+      },
+    });
     // A deleted account's sessions, and any login it had begun, go with it.
     await this.#withdrawCredentials(user.id);
   }
@@ -644,6 +900,7 @@ export class AdminUserService {
   }
 
   async #getByIdOn(em: EntityManager, id: string): Promise<AdminUser> {
+    if (!isUuidShape(id)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Admin user not found.');
     const row = await em.findOne(AdminUser, { id, deletedAt: null });
     if (!row) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Admin user not found.');
     return row;
@@ -656,10 +913,11 @@ export class AdminUserService {
    * raise itself, so no `catch` is wanted and none is written: an absent
    * `admin_roles` must refuse the assignment, not let it through unvalidated.
    */
-  async #assertRoleAssignable(id: string, actor: AdminActorAuthority): Promise<void> {
+  async #assertRoleAssignable(id: string, actor: AdminActorAuthority): Promise<AdminRoleRecord> {
     const role = await this.adminRoles.getById(id);
     const missing = permissionsNotHeld(role.permissions, actor.permissions);
     if (missing.length > 0) throw roleGrantExceededRefusal(missing);
+    return role;
   }
 
   /**
