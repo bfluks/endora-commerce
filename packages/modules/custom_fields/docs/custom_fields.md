@@ -153,15 +153,16 @@ opens with one click.
   list of fields for somebody who may only read the project. The link opens in a new tab and does
   not give the other site access to the admin page. When the field can be edited, the box to change
   it stays and the saved address is shown as a link beside it. Elsewhere — notes, history, cards,
-  documents, the storefront and the API — the value is shown as the text it is.
+  documents, the list of an opportunity's fields for somebody who may only read the opportunity,
+  the storefront and the API — the value is shown as the text it is.
 - **What can be saved.** A whole address starting with `http://` or `https://`, of at most 2 048
   characters: no user name or password in it, no spaces or backslashes, and no invisible
   characters, such as one that reverses the direction of the text. Anything else is refused when it
   is saved, at the field, on every record type — including a value a buyer enters in the
-  storefront. An empty value is allowed unless the field is required.
+  storefront, who is told the same rule. An empty value is allowed unless the field is required.
 - **An address with letters outside the Latin alphabet** in its domain (`bücher.example`) is
   accepted. Such a domain can look like another one, so the link is followed by the domain as the
-  browser will visit it (`xn--bcher-kva.example`).
+  browser will visit it (`xn--bcher-kva.example`), as it is for a domain written with `%` codes.
 - **Marking a field already in use** keeps every stored value. A value that is not an address is
   shown as plain text and does not stop anybody saving the record's other fields; it is refused
   only when somebody changes it. A value carried from a quote request, order or opportunity that

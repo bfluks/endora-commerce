@@ -14,7 +14,7 @@ import { HttpError } from '@endora-commerce/platform/http';
 import type { RecordMergeService } from '@endora-commerce/platform/kernel';
 import { Organization } from '../entities/organization.entity.js';
 import { toOrganizationRecord } from '../services/organization-details-port.js';
-import { mergedSurvivorFields, resolvedCustomFieldValues } from '../merge/organization-merge-rules.js';
+import { mergedSurvivorFields, refusedCustomFieldFills, resolvedCustomFieldValues } from '../merge/organization-merge-rules.js';
 import { changedKeys } from '../services/organization-audit-state.js';
 import { taxIdConflictOf } from '../services/tax-id-conflict.js';
 import { taxIdExistsRefusal } from '../services/organization-write.js';
@@ -140,7 +140,8 @@ export function makeMergeFinalizeCommand(deps: MergeFinalizeDeps, input: MergeSt
 
       // Custom fields (FR-031): the resolved bag, validated as an operator's
       // edit of the changed keys would be.
-      const resolved = resolvedCustomFieldValues(survivor, loser, merge.customFieldChoices);
+      const refused = await refusedCustomFieldFills(deps.customFieldValues?.(), survivor, loser);
+      const resolved = resolvedCustomFieldValues(survivor, loser, merge.customFieldChoices, refused);
       const changed = changedKeys(beforeCustom, resolved);
       if (changed.length > 0) {
         const patch = Object.fromEntries(changed.map((key) => [key, resolved[key]]));

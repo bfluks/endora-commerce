@@ -160,16 +160,17 @@ otworzysz ją jednym kliknięciem.
   na liście pól projektu dla osoby, która może projekt tylko przeglądać. Link otwiera się w nowej
   karcie i nie daje drugiej stronie dostępu do strony panelu. Gdy pole można edytować, pole do
   zmiany wartości zostaje, a zapisany adres jest pokazany obok jako link. W innych miejscach —
-  notatkach, historii, kartach, dokumentach, sklepie i API — wartość jest pokazywana jako zwykły
-  tekst.
+  notatkach, historii, kartach, dokumentach, na liście pól szansy sprzedażowej dla osoby, która może
+  szansę tylko przeglądać, w sklepie i API — wartość jest pokazywana jako zwykły tekst.
 - **Co można zapisać.** Pełny adres zaczynający się od `http://` lub `https://`, najwyżej 2 048
   znaków: bez nazwy użytkownika i hasła, bez spacji i ukośników wstecznych oraz bez niewidocznych
   znaków, na przykład takiego, który odwraca kierunek tekstu. Wszystko inne jest odrzucane przy
-  zapisie, przy polu, na każdym typie rekordu — także wartość wpisana przez kupującego w sklepie.
+  zapisie, przy polu, na każdym typie rekordu — także wartość wpisana przez kupującego w sklepie,
+  który dostaje tę samą regułę.
   Pusta wartość jest dozwolona, chyba że pole jest wymagane.
 - **Adres z literami spoza alfabetu łacińskiego** w domenie (`bücher.example`) jest przyjmowany.
   Taka domena może wyglądać jak inna, dlatego za linkiem pokazana jest domena w postaci, w jakiej
-  odwiedzi ją przeglądarka (`xn--bcher-kva.example`).
+  odwiedzi ją przeglądarka (`xn--bcher-kva.example`), tak samo jak dla domeny zapisanej kodami `%`.
 - **Oznaczenie pola, które jest już w użyciu,** zachowuje wszystkie zapisane wartości. Wartość, która
   nie jest adresem, jest pokazywana jako zwykły tekst i nie blokuje zapisu pozostałych pól rekordu;
   jest odrzucana dopiero wtedy, gdy ktoś ją zmieni. Wartość przenoszona z zapytania ofertowego,

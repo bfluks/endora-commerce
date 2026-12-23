@@ -101,6 +101,7 @@
   "customFields.valueError.too_many_keys": "Too many additional fields were sent at once.",
   "customFields.valueError.missing_required": "This field is required.",
   "customFields.valueError.wrong_type": "Enter a valid value.",
+  "customFields.valueError.web_address": "Enter a whole address starting with http:// or https://, with no spaces or user name.",
   "customFields.valueError.out_of_range": "This value is too long.",
   "customFields.valueError.unknown_option": "Choose one of the options.",
   "customFields.valueError.duplicate_option": "Choose each option only once.",

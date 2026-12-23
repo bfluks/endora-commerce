@@ -299,11 +299,13 @@ export const customFieldCarryToSchema = z
 export const WEB_ADDRESS_MAX = 2048;
 
 /**
- * Control, format and line or paragraph separator characters. The shared
- * address pattern refuses whitespace but accepts a bidirectional override or a
- * zero-width character, which can make one address read as another.
+ * Control, format, line or paragraph separator and default-ignorable characters,
+ * anywhere in the address (the path and query included). The shared address
+ * pattern refuses whitespace but accepts a bidirectional override, a zero-width
+ * character, a variation selector or a filler that draws as nothing, which can
+ * make one address read as another.
  */
-const INVISIBLE_OR_CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const INVISIBLE_OR_CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
 /**
  * WHATWG `URL`, which every runtime this file runs in provides (Node and the
@@ -321,7 +323,7 @@ declare const URL: new (input: string) => {
  * The one rule that decides whether a value is a web address (FR-046): the
  * value itself when it is a whole `http` or `https` address of at most
  * {@link WEB_ADDRESS_MAX} characters, with a host, no user name or password, no
- * whitespace or backslash and no control or format character; `null` for
+ * whitespace or backslash and no control, format or default-ignorable character; `null` for
  * anything else, a value that is not a string included.
  *
  * A host outside ASCII is accepted; whoever draws the link shows the host the
@@ -387,7 +389,14 @@ export const customFieldDefinitionSchema = z.object({
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema,
 });
-export type CustomFieldDefinitionDto = z.infer<typeof customFieldDefinitionSchema>;
+/**
+ * A definition as a consumer holds it. `webAddress` is optional here although the schema always
+ * answers it (feature 223): an addition to a published type must not stop a typed overlay, a
+ * fake or a fixture that builds a definition without it from compiling. Absent reads as `false`.
+ */
+export type CustomFieldDefinitionDto = Omit<z.infer<typeof customFieldDefinitionSchema>, 'webAddress'> & {
+  webAddress?: boolean;
+};
 
 /**
  * `GET /api/v1/admin/custom-fields/definitions` — the definitions, optionally of
@@ -396,7 +405,8 @@ export type CustomFieldDefinitionDto = z.infer<typeof customFieldDefinitionSchem
 export const customFieldDefinitionListResponseSchema = z.object({
   data: z.array(customFieldDefinitionSchema),
 });
-export type CustomFieldDefinitionListResponse = z.infer<typeof customFieldDefinitionListResponseSchema>;
+/** The list answer, its definitions typed as {@link CustomFieldDefinitionDto} holds them. */
+export type CustomFieldDefinitionListResponse = { data: CustomFieldDefinitionDto[] };
 
 /** Create a definition. `entityType` + `key` are immutable after create. */
 export const createCustomFieldDefinitionSchema = customFieldDefinitionSchema

@@ -30,6 +30,14 @@ export interface CustomFieldValuesPanelProps {
   /** Current stored values for the host record. */
   values: Record<string, unknown>;
   /**
+   * Feature 223 — the bag the record **holds**, for a host that feeds its unsaved edits back
+   * through `values` (the stored bag with its draft over it). A web-address field links only a
+   * stored value, so it must not follow the text being typed; it follows this bag, which the host
+   * moves when its write (a page Save included) succeeds. `values` when omitted — right for a
+   * host whose `values` is the stored bag.
+   */
+  storedValues?: Record<string, unknown>;
+  /**
    * Persist the edited bag. Host owns the write (its own endpoint). A field the
    * operator cleared is in the bag as `null` (an empty string for text, an
    * empty array for a multiselect) — never `undefined`, which JSON would drop
@@ -185,7 +193,8 @@ function changedOf(bag: Bag, baseline: Bag, keys: ReadonlySet<string>): Bag {
  * **A field marked as a web address** (`specs/223-project-value-and-parties/` FR-045,
  * FR-046). Its value is drawn by {@link WebAddressLink}, the one place a value becomes a link:
  * a `read` value that is an address is a link, and in edit mode the input stays with the
- * **stored** value linked beside it. A changed value that is not an address is refused at the
+ * **stored** value linked beside it — `storedValues`, for a host that feeds its draft back
+ * through `values`, so the link never follows unsaved text. A changed value that is not an address is refused at the
  * field in the reader's language once the input is left, and that sentence takes the place of
  * a host's refusal of the same field; a stored non-address left alone is never refused here,
  * as the server does not refuse it.
@@ -198,6 +207,7 @@ function changedOf(bag: Bag, baseline: Bag, keys: ReadonlySet<string>): Bag {
 export function CustomFieldValuesPanel({
   entityType,
   values,
+  storedValues,
   save,
   onChange,
   fieldErrors,
@@ -424,9 +434,9 @@ export function CustomFieldValuesPanel({
                 ? { onBlur: (): void => setLeft((previous) => new Set(previous).add(d.key)) }
                 : {}),
             })}
-            {d.webAddress === true ? (
+            {d.webAddress === true && webAddressHref((storedValues ?? values)[d.key]) !== null ? (
               <p className="min-w-0 text-sm">
-                <WebAddressLink value={values[d.key]} />
+                <WebAddressLink value={(storedValues ?? values)[d.key]} />
               </p>
             ) : null}
             {fieldError ? (
@@ -606,6 +616,8 @@ function renderInput(
           id={`${prefix}-${def.key}`}
           {...invalid}
           className={def.webAddress === true ? `${inputClass} w-full` : inputClass}
+          // Feature 223 — an address is typed with the URL keyboard, never capitalised or corrected.
+          {...(def.webAddress === true ? { inputMode: 'url' as const, autoCapitalize: 'none', spellCheck: false } : {})}
           value={typeof value === 'string' ? value : ''}
           onChange={(e) => onChange(e.target.value)}
           {...(wiring.onBlur ? { onBlur: wiring.onBlur } : {})}

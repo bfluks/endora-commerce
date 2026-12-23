@@ -973,7 +973,7 @@
   "customFields.value.yes": "Yes",
   "customFields.webAddress.host": "(goes to {host})",
   "customFields.webAddress.opensInNewTab": "(opens in a new tab)",
-  "customFields.webAddress.refused": "Enter a whole address starting with http:// or https://.",
+  "customFields.webAddress.refused": "Enter a whole address starting with http:// or https://, with no spaces or user name.",
   "defaultPreferences.billingAddress": "Default billing address",
   "defaultPreferences.deliveryMethod": "Default delivery method",
   "defaultPreferences.inherit": "— Inherit from organization —",

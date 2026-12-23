@@ -1098,12 +1098,15 @@ describe('CustomFieldValuesPanel — a field marked as a web address (feature 22
     expect(screen.queryByRole('link')).toBeNull();
   });
 
-  it('follows a host outside ASCII with the host the browser visits', async () => {
-    renderRead({ crm_link: 'https://bücher.example/katalog' });
+  it.each([
+    ['outside ASCII', 'https://bücher.example/katalog', /xn--bcher-kva\.example/],
+    ['percent-encoded', 'https://%d0%b0pple.com/login', /xn--pple-43d\.com/],
+  ])('follows a host %s with the host the browser visits, which the link is described by', async (_case, address, visited) => {
+    renderRead({ crm_link: address });
 
     const anchor = await screen.findByRole('link');
-    expect(anchor).toHaveAttribute('href', 'https://bücher.example/katalog');
-    expect(screen.getByText(/xn--bcher-kva\.example/)).toBeTruthy();
+    expect(anchor).toHaveAttribute('href', address);
+    expect(anchor).toHaveAccessibleDescription(visited);
   });
 
   it('keeps the input in edit mode with the stored address linked beside it', async () => {
@@ -1115,6 +1118,38 @@ describe('CustomFieldValuesPanel — a field marked as a web address (feature 22
 
     expect(await screen.findByLabelText('CRM link')).toHaveValue(ADDRESS);
     expect(screen.getByRole('link')).toHaveAttribute('href', ADDRESS);
+  });
+
+  it('links the stored address, not the text being typed, under a host that feeds its edits back', async () => {
+    // As the Organization, customer and category editors do: the host keeps the draft and hands
+    // the panel the stored bag with the draft over it, and a page Save moves the stored bag.
+    function PageHost(): ReactNode {
+      const [stored, setStored] = useState<Record<string, unknown>>({ crm_link: ADDRESS });
+      const [draft, setDraft] = useState<Record<string, unknown>>({});
+      return (
+        <>
+          <CustomFieldValuesPanel
+            entityType="customer"
+            values={{ ...stored, ...draft }}
+            storedValues={stored}
+            onChange={setDraft}
+          />
+          <button type="button" onClick={(): void => { setStored({ ...stored, ...draft }); setDraft({}); }}>
+            Page save
+          </button>
+        </>
+      );
+    }
+    getSpy.mockResolvedValue({ data: [link] });
+    renderWithI18n(<PageHost />, bundle);
+
+    const input = await screen.findByLabelText('CRM link');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'https://typ');
+    expect(screen.getByRole('link')).toHaveAttribute('href', ADDRESS);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Page save' }));
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://typ');
   });
 
   it('says at the field, in the reader\'s language, that a changed value is not an address', async () => {

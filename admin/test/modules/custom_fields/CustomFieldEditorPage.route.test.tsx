@@ -51,7 +51,6 @@ function definition(overrides: Partial<CustomFieldDefinitionDto>): CustomFieldDe
     sortOrder: 0,
     config: {},
     listFilter: false,
-    webAddress: false,
     carryTo: [],
     customerInput: [],
     adminAccess: 'edit',
