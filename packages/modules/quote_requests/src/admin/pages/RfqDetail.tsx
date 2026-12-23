@@ -999,7 +999,7 @@ export function RfqDetail(): ReactNode {
           sidebarShown && id !== undefined ? (
             // Issue #1452 (UX audit DS-20) — what other modules say about the request, as
             // sections of one card at a sidebar's width; never a card in a card.
-            <aside aria-label={tPdf('detail.sidebar.label')} className="mb-4 min-w-0 lg:col-start-2 lg:row-start-1">
+            <aside aria-label={tPdf('detail.sidebar.label')} className="mb-4 min-w-0 xl:col-start-2 xl:row-start-1">
               <Card>
                 <CardContent className="space-y-(--section-gap)">
                   <AdminZone name="quote_request.detail.sidebar" props={{ quoteRequestId: id }} chrome="section" />
@@ -1010,7 +1010,7 @@ export function RfqDetail(): ReactNode {
         }
       >
         <RecordTabs
-          className={cn('mb-4', tab !== 'modify' && 'overflow-hidden', sidebarShown && 'min-w-0 lg:col-start-1')}
+          className={cn('mb-4', tab !== 'modify' && 'overflow-hidden', sidebarShown && 'min-w-0 xl:col-start-1')}
           items={[
             { value: 'overview', label: t('rfq.detail.tabs.overview'), icon: <ClipboardList /> },
             ...(!isTerminal
@@ -2304,10 +2304,17 @@ function ModifyCard({
                   name={lineName(l)}
                   variantLabel={orig?.variantLabel}
                   entry={l.productId ? catalog.entryOf(l.productId, l.variantId) : null}
-                  className="w-48 min-w-48 align-top [&_input]:scroll-mb-32 md:w-auto md:min-w-[20rem]"
+                  className="w-48 min-w-48 align-top [&_input]:scroll-mb-32 md:w-auto md:min-w-[16rem]"
                   leading={slots.handle}
                   label={
-                    <div className="w-full min-w-0 flex-1">
+                    <div className="w-full min-w-0 flex-1 space-y-1">
+                      {/* The name in full, wrapping: the field below can only show its start (§2a). */}
+                      {l.productId ? (
+                        <div data-line-name="" className="font-medium">
+                          {lineName(l)}
+                          {orig?.variantLabel ? <small className="font-normal"> ({orig.variantLabel})</small> : null}
+                        </div>
+                      ) : null}
                       <ProductPicker
                         mode="select"
                         id={`rfq-modify-${l.key}-product`}
@@ -2526,7 +2533,9 @@ function ModifyCard({
 function DetailSidebarLayout({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }): ReactNode {
   if (sidebar === null) return children;
   return (
-    <div className="grid items-start gap-x-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+    // Beside the tabs from `xl` only: below it the sidebar would leave the line table too narrow for
+    // a line's product, quantity and agreed price (spec 208, contracts/admin-ui.md §2a).
+    <div className="grid items-start gap-x-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
       {children}
       {sidebar}
     </div>
