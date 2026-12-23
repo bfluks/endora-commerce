@@ -1,4 +1,16 @@
-import { createContext, useContext, useId, useRef, type MutableRefObject, type ReactNode, type RefObject } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, MoreVertical } from 'lucide-react';
 import { Button } from '../ui/button.js';
 import { cn } from '../lib/utils.js';
@@ -62,11 +74,21 @@ export interface RowActionMenuProps {
   showLabel?: boolean;
   /**
    * `false`: a non-modal menu — it locks neither the page's scroll nor the pointer outside it
-   * (a scroll lock can reset a scrolled page whose root clips horizontally). Escape, an outside
-   * click and the return of focus to the trigger behave as in the modal menu. Default `true`.
+   * (a scroll lock can reset a scrolled page whose root clips horizontally), so opening or closing
+   * it does not move the page. While it is open a transparent layer covers the page under the
+   * panel: the first press outside the panel — mouse, touch or pen, on the trigger itself too —
+   * only closes the menu and returns focus to the trigger; it activates nothing under it (a
+   * button, a link, a field). A wheel or a touch scroll that starts outside still scrolls the page.
+   * Escape, the arrow keys, the deferred item actions and the return of focus to the trigger
+   * behave as in the modal menu. Default `true`: modal, unchanged.
    */
   modal?: boolean;
 }
+
+/** How long the layer of a press that closed a non-modal menu stays after `pointerup`, for its `click`. */
+const SHIELD_CLICK_GRACE_MS = 1000;
+/** The `data-` attribute marking a non-modal menu's outside-press layer. */
+const SHIELD_ATTRIBUTE = 'data-row-action-menu-shield';
 
 export function RowActionMenu({
   label,
@@ -77,8 +99,10 @@ export function RowActionMenu({
   modal = true,
 }: RowActionMenuProps): ReactNode {
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const shield = useOutsidePressShield(!modal);
   return (
-    <DropdownMenu modal={modal}>
+    <>
+    <DropdownMenu modal={modal} {...shield.rootProps}>
       <DropdownMenuTrigger asChild>
         {showLabel ? (
           <Button
@@ -107,9 +131,92 @@ export function RowActionMenu({
           </Button>
         )}
       </DropdownMenuTrigger>
-      <DeferredActionMenuContent triggerRef={triggerRef}>{children}</DeferredActionMenuContent>
+      <DeferredActionMenuContent triggerRef={triggerRef} {...shield.contentProps}>
+        {children}
+      </DeferredActionMenuContent>
     </DropdownMenu>
+    {shield.layer}
+    </>
   );
+}
+
+type OutsideInteraction = { target: EventTarget | null; preventDefault: () => void };
+
+/**
+ * A non-modal menu's outside press (`modal={false}`). Radix closes a non-modal menu on a press
+ * outside it and lets that press through, so the same tap also pressed the button under it, and
+ * leaves the focus where the press put it. Here the menu is controlled, and while it is open a
+ * transparent fixed layer lies under the panel (above the page, its bars included). A press on it
+ * closes the menu at `pointerdown`, the focus going back to the trigger, and the layer stays until
+ * that press has ended — its `click`, a `pointercancel` (a touch scroll), or a short grace after
+ * `pointerup` — so neither its `pointerup` nor its `click` reaches what is under it. The layer takes
+ * no scroll lock and no `touch-action`: a wheel or a touch pan over it scrolls the page as before.
+ * `enabled` false: nothing, and the modal menu keeps its own outside handling.
+ */
+function useOutsidePressShield(enabled: boolean): {
+  rootProps: { open?: boolean; onOpenChange?: (open: boolean) => void };
+  contentProps: { onInteractOutside?: (event: OutsideInteraction) => void };
+  layer: ReactNode;
+} {
+  const [open, setOpen] = useState(false);
+  // The press that closed the menu, until it ends: the layer outlives the menu by that long.
+  const [pressing, setPressing] = useState(false);
+  const grace = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (grace.current !== null) clearTimeout(grace.current);
+    },
+    [],
+  );
+  if (!enabled) return { rootProps: {}, contentProps: {}, layer: null };
+
+  const endPress = (): void => {
+    if (grace.current !== null) clearTimeout(grace.current);
+    grace.current = null;
+    setPressing(false);
+  };
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    // No focus change and no compatibility mouse events: the press is the layer's alone.
+    event.preventDefault();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setPressing(true);
+    // Closed by the caller, not as an outside interaction: Radix then returns focus to the trigger.
+    setOpen(false);
+  };
+  const layer =
+    (open || pressing) && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            {...{ [SHIELD_ATTRIBUTE]: '' }}
+            aria-hidden="true"
+            className="fixed inset-0 z-[49]"
+            onPointerDown={onPointerDown}
+            onMouseDown={(event): void => event.preventDefault()}
+            onPointerUp={(): void => {
+              if (grace.current !== null) clearTimeout(grace.current);
+              grace.current = setTimeout(endPress, SHIELD_CLICK_GRACE_MS);
+            }}
+            onPointerCancel={endPress}
+            onClick={(event): void => {
+              event.preventDefault();
+              event.stopPropagation();
+              endPress();
+            }}
+            onContextMenu={(event): void => event.preventDefault()}
+          />,
+          document.body,
+        )
+      : null;
+  return {
+    rootProps: { open, onOpenChange: setOpen },
+    contentProps: {
+      onInteractOutside: (event): void => {
+        // The layer's own press is handled above: not an outside interaction for Radix.
+        if (event.target instanceof Element && event.target.closest(`[${SHIELD_ATTRIBUTE}]`)) event.preventDefault();
+      },
+    },
+    layer,
+  };
 }
 
 /**
@@ -120,14 +227,18 @@ export function RowActionMenu({
 export function DeferredActionMenuContent({
   triggerRef,
   children,
+  onInteractOutside,
 }: {
   triggerRef: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
+  /** A non-modal `RowActionMenu`'s layer: its own press is not an outside interaction. */
+  onInteractOutside?: ((event: OutsideInteraction) => void) | undefined;
 }): ReactNode {
   const deferred = useRef<(() => void) | null>(null);
   return (
     <DropdownMenuContent
       align="end"
+      {...(onInteractOutside === undefined ? {} : { onInteractOutside })}
       onCloseAutoFocus={(event) => {
         const run = deferred.current;
         if (!run) return;
