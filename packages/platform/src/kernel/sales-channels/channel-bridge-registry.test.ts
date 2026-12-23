@@ -174,6 +174,8 @@ describe('the membership service over an unregistered member (FR-017)', () => {
   const calls: ReadonlyArray<readonly [string, () => Promise<unknown>]> = [
     ['addToChannel', () => service.addToChannel('c', 'cms-page', 'e')],
     ['removeFromChannel', () => service.removeFromChannel('c', 'cms-page', 'e')],
+    ['addManyToChannel', () => service.addManyToChannel('c', 'cms-page', ['e'])],
+    ['removeManyFromChannel', () => service.removeManyFromChannel('c', 'cms-page', ['e'])],
     ['bindToDefaultIfEmpty', () => service.bindToDefaultIfEmpty('cms-page', 'e')],
     ['copyMemberships', () => service.copyMemberships('cms-page', 'a', 'b')],
     ['replaceChannelsForEntity', () => service.replaceChannelsForEntity('cms-page', 'e', ['c'])],
@@ -184,6 +186,7 @@ describe('the membership service over an unregistered member (FR-017)', () => {
       () => service.filterEntityIdsAvailableInChannel('c', 'cms-page', ['e']),
     ],
     ['listChannelsForEntity', () => service.listChannelsForEntity('cms-page', 'e')],
+    ['listChannelIdsForEntity', () => service.listChannelIdsForEntity('cms-page', 'e')],
     ['listEntityIdsForChannel', () => service.listEntityIdsForChannel('c', 'cms-page')],
     // Synchronous — it builds a fragment and reads nothing — so it is wrapped to
     // refuse the way the rest of the table does.

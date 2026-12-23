@@ -108,6 +108,8 @@ w `packages/platform/src/migrations/`. Oba poniższe polecenia wymagają struktu
 piszesz moduł dostarczany jako instalowany pakiet npm, żadne z nich nie jest dla ciebie dostępne:
 przejdź do sekcji
 [Jak utworzyć migrację w pakiecie rozszerzenia](#jak-utworzyć-migrację-w-pakiecie-rozszerzenia).
+Moduł nakładkowy wdrożenia ma własną sekcję:
+[Jak utworzyć migrację w module nakładkowym](#how-to-create-a-migration-in-an-overlay-module).
 
 ```bash
 pnpm --filter backend run migration:new -- --module orders --name placement_intents
@@ -149,9 +151,10 @@ pnpm --filter backend run composer:generate
 Generator przechodzi po katalogu platformy `packages/platform/src/migrations/` i po własnym katalogu `migrations/` każdego modułu,
 odnajdywanym tak samo jak przez generator szkieletu, wyprowadza każdą nazwę klasy z nazwy pliku i
 odrzuca — zamiast pomijać — plik, którego nie potrafi przypisać: nierozpoznany plik `.ts` w katalogu
-migracji, klasę, której plik nie eksportuje, dwa pliki dające tę samą nazwę albo migrację w
-`src/apps/<deployment>/` (moduły nakładkowe nie mogą zawierać migracji, więc zarejestrowanie takiej
-migracji byłoby nową możliwością, a nie skutkiem ubocznym generowania listy).
+migracji, klasę, której plik nie eksportuje, albo dwa pliki dające tę samą nazwę. Migrację w
+`src/apps/<deployment>/` **sprawdza, ale nigdy nie rejestruje**: migracje modułu nakładkowego są
+czytane w czasie działania (zobacz
+[Jak utworzyć migrację w module nakładkowym](#how-to-create-a-migration-in-an-overlay-module)).
 
 **Niezarejestrowana migracja się nie wykona.** Rejestr to lista statycznych importów, a nie wzorzec
 wieloznaczny (wyszukiwanie po wzorcu wymaga dynamicznego `import()` plików `.ts` w czasie
@@ -162,8 +165,12 @@ pliku bez wpisu, wpisu bez pliku, nazwy klasy niezgodnej z nazwą pliku, zadekla
 niezgodnego z katalogiem właściciela, segmentu w nazwie pliku niezgodnego z identyfikatorem modułu,
 nierozpoznanego pliku `.ts` w katalogu `migrations/` i każdego pozostałego pliku z numerem `NNN_`.
 
-`mikro-orm migration:create` / `migration:generate` **nie** są dopuszczalne: zapisują do jednej
-skonfigurowanej ścieżki i nie mogą wiedzieć, do którego modułu należy migracja.
+CLI MikroORM (`@mikro-orm/cli`) **nie** jest zainstalowane, a blok `mikro-orm`, który czytało z
+`backend/package.json`, został usunięty (zgłoszenie #1865). Jego `migration:create` /
+`migration:generate` zapisywały do jednej skonfigurowanej ścieżki i nie mogły wiedzieć, do którego
+modułu należy migracja, dlatego migrację tworzy się poleceniem
+`pnpm --filter backend run migration:new`, a stosuje, wyświetla oczekujące i cofa poleceniami
+`migration:up`, `migration:pending` i `migration:down`.
 
 :::note Pliki pomocnicze
 W katalogu `migrations/` może leżeć plik pomocniczy `.ts`, który nie jest migracją, ale musi być na
@@ -185,9 +192,9 @@ twierdzić, że to wie. Host odnajduje więc migracje pakietu w czasie działani
 `./migrations` pakietu.
 
 **Nie ma do tego generatora szkieletu i nie jest potrzebny.** Poprawną migrację pakietu pisze się
-ręcznie, a cała jej postać mieści się na tej stronie. (`endora new migration` jest planowane jako
-podpolecenie programu `@endora-commerce/cli`; gdy powstanie, będzie generować dokładnie to, co
-opisano poniżej, a ta sekcja będzie do niego odsyłać).
+ręcznie, a cała jej postać mieści się na tej stronie. (`endora new migration` tworzy migracje
+własnych modułów nakładkowych instancji i odrzuca identyfikator pakietu: migracje zainstalowanego
+pakietu należą do jego autora i są dostarczane w eksporcie `./migrations`).
 
 Działający przykład jest w tym repozytorium: **`backend/acceptance/fixture-package/`** —
 syntetyczny pakiet modułu zewnętrznego, budowany i instalowany z archiwum przez testy akceptacyjne
@@ -298,9 +305,15 @@ innego modułu zasila albo poprawia własna migracja tego modułu, hook instalac
 albo port modułu-właściciela podczas startu. Tabele należące do samej platformy nie wymagają
 deklaracji — platforma jest zawsze obecna i nie może wystąpić w tablicy `dependencies`.
 
+**Jest jeden wyjątek i dotyczy pojedynczych kolumn:** moduł, który deklaruje kolumny rozszerzeń w
+rozszerzalnej tabeli gospodarza (zobacz niżej *Deklarowanie kolumn w tabeli rdzenia*), jest
+właścicielem tych kolumn `x_<moduleId>_*`, więc jego własna migracja może je uzupełnić —
+`update "<gospodarz>" set "x_<moduleId>_…" = …`, o ile każda ustawiana kolumna jest jego własna.
+Ustawienie dowolnej innej kolumny gospodarza nadal jest zapisem do tabeli innego modułu.
+
 W tym repozytorium obie reguły egzekwuje `pnpm --filter backend run check:module-boundary`, obok
-opisanego niżej walidatora kluczy obcych. Tak jak w przypadku tablicy `./migrations`, nic w hoście
-nie czyta SQL migracji zainstalowanego pakietu, więc w pakiecie pilnujesz ich samodzielnie.
+opisanego niżej walidatora kluczy obcych. **W przypadku zainstalowanego pakietu regułę zapisu
+egzekwuje sam host, przy `migrate`**: zobacz niżej *Strażnik obcego schematu*.
 
 Nie ma innej dźwigni. Przesunięcie znacznika czasu tego nie zrobi (zobacz niżej), a krawędzi
 kolejności dla pojedynczej migracji nie ma.
@@ -377,16 +390,168 @@ nazewnictwie jak awarię w cudzym sklepie.
 
 ### Co pakiet może zawierać, a czego nie
 
-Pakiet może zawierać encje i migracje. **Moduł nakładkowy wdrożenia** w `backend/src/apps/` nie
-może (generator odrzuca jedno i drugie) — jego rozwiązanie jest zawsze dostępne i kosztuje tylko
-jeden katalog: utwórz tabelę w module rdzenia i odczytuj ją przez port tego modułu. Autor zewnętrzny
-nie ma modułu rdzenia i dlatego odpowiedź jest inna. Zobacz
-`docs/docs/architecture/overlay-pattern.md`.
+Pakiet może zawierać encje i migracje, tak samo jak **moduł nakładkowy wdrożenia** — zobacz
+[Jak utworzyć migrację w module nakładkowym](#how-to-create-a-migration-in-an-overlay-module).
+Żaden z nich nie może zmieniać schematu innego modułu: tego właśnie odmawia opisany niżej strażnik
+obcego schematu.
 
+### Deklarowanie kolumn w tabeli rdzenia
+
+Pakiet, który potrzebuje kilku pól **w** wierszu rdzenia, a nie obok niego, deklaruje je; nigdy nie
+pisze samodzielnie `alter table`. Deklaracja to kod eksportowany z podścieżki `./backend` pakietu
+jako `schemaExtensions`:
+
+```ts
+export const acmeOrganizationColumns = defineColumnExtension({
+  host: 'organizations',
+  module: 'acme_erp',
+  columns: { erpCode: { type: 'varchar', length: 64, nullable: true, index: 'unique' } },
+});
+export const schemaExtensions = [acmeOrganizationColumns];
+```
+
+Na tej podstawie platforma wyprowadza **jeden generowany krok migracji na każdy deklarujący moduł**:
+
+- **Jego nazwa** to `Migration10000101T000000<PrefiksModułu>SchemaExtensions<hash12>`, gdzie
+  `hash12` jest skrótem znormalizowanych deklaracji. Krok oczekuje na wykonanie dokładnie wtedy,
+  gdy deklaracje się zmieniły, a zarezerwowany znacznik czasu jest odrzucany w każdej migracji
+  napisanej przez pakiet.
+- **Wykonuje się na początku bloku modułu deklarującego** — po każdym module, od którego ten moduł
+  zależy, łącznie z gospodarzem, i przed własnymi migracjami modułu, więc mogą one uzupełnić nowe
+  kolumny także na świeżej bazie danych.
+- **Uzgadnia stan wyłącznie addytywnie.** Dodaje brakujące kolumny i indeksy, ponownie dołącza
+  osierocony element o niezmienionej specyfikacji, oznacza jako `orphaned` element, który nie jest
+  już deklarowany, i odrzuca każdą zmianę nieaddytywną (typ, dopuszczalność `null`, wartość
+  domyślna). Każdy element jest zapisywany w rejestrze platformy `schema_extensions`.
+- **Jest weryfikowany.** `migrate up`, `migrate fresh` i `install` cyklu życia wykonują się w jednej
+  transakcji i przed zatwierdzeniem sprawdzają każdą zadeklarowaną kolumnę i indeks, więc
+  przebieg, który którąś utraci, jest wycofywany; start platformy wykonuje to samo sprawdzenie w
+  trybie tylko do odczytu i odmawia uruchomienia przy rozjeździe, podając moduł, kolumnę, tabelę i
+  ostatnią wykonaną migrację właściciela tabeli.
+- **Jego `down()` niczego nie usuwa.** `module:uninstall --hard` modułu deklarującego oznacza jego
+  elementy jako `orphaned` i zachowuje kolumny wraz z wartościami;
+  `module:schema-extensions drop <moduleId> --confirm` usuwa osierocone elementy jako audytowane
+  polecenie. Odinstalowanie gospodarza, gdy moduł deklarujący jest zainstalowany, jest odrzucane
+  (`dependents-block`).
+
+Reguły, typy kolumn i pełny przykład są na stronie
+[Zadeklarowane kolumny rozszerzeń](./schema-extensions.md). Rdzeń dotrzymuje swojej strony
+obietnicy w CI: test integracyjny wykonuje całą kolejność migracji rdzenia z przykładowymi
+kolumnami `x_fixture_*` w każdej otwartej rozszerzalnej tabeli i kończy się błędem, gdy migracja
+rdzenia którąś z nich utraci, a `check:extensible-tables` odrzuca w każdym merge requeście
+migrację właściciela rozszerzalnej tabeli, która ją przebudowuje (`drop table`, `rename to`,
+kopia przez `create table … as select`).
+
+### Deklarowanie tabeli pobocznej przy tabeli rdzenia
+
+Moduł, który trzyma swoje dane **obok** wiersza rdzenia, we własnej tabeli z jednokolumnowym
+kluczem głównym będącym kluczem obcym do identyfikatora tego wiersza, tworzy tę tabelę we
+własnej migracji, jak każdą inną. Dodatkowo wymienia ją w manifeście:
+`extends: [{ entity: 'organizations.Organization', table: '<własna tabela>' }]`. Platforma
+niczego dla niej nie generuje, ale dodaje krok weryfikacji:
+
+- **Wewnątrz transakcji migracji.** `migrate up`, `migrate fresh` i `install` cyklu życia
+  sprawdzają każdą zadeklarowaną tabelę poboczną jednym zapytaniem do katalogu, po migracjach
+  przebiegu i po sprawdzeniu kolumn rozszerzeń. Tabela musi istnieć, jej klucz główny musi być
+  kluczem obcym do klucza głównego gospodarza, a ten klucz musi mieć `on delete cascade`.
+  Naruszenie wycofuje cały przebieg.
+- **Przy starcie.** To samo zapytanie wykonuje się w trybie tylko do odczytu, a naruszenie
+  powstrzymuje start backendu.
+- **Tabele niezadeklarowane.** Zapytanie zgłasza też tabele o takim kształcie, których nikt nie
+  zadeklarował. W tym wydaniu tabela mapowana przez encję modułu daje ostrzeżenie, a w
+  następnym wydaniu zostanie odrzucona.
+
+Klucz obcy nie jest zapisem do obcej tabeli, więc opisany niżej strażnik go przepuszcza.
+Odinstalowanie modułu z `--hard` wykonuje jego własne `down()`, które usuwa jego własną tabelę.
+Reguła to punkt 4b pliku `specs/conventions/module-migrations.md` w repozytorium. Przewodnik z
+działającym modułem jest na stronie [Rozszerzenia przez tabele poboczne](./side-table-extensions.md).
+
+### Strażnik obcego schematu
+
+Każda migracja dostarczana przez zainstalowany pakiet wykonuje się wewnątrz strażnika platformy.
+Strażnik czyta każdą instrukcję, którą migracja przekazuje do `addSql` albo `execute` — fragment
+`raw()` albo builder zapytań po SQL, który generuje, blok `do $$ … $$` i ciało funkcji po ich tekście, a ciąg wykonywany
+przez `execute` w PL/pgSQL jako SQL — i **odrzuca** DDL albo DML na tabeli, której moduł pakietu
+nie jest właścicielem. Odmowa to `foreign-schema-write` z nazwą pakietu, migracji, tabeli i
+instrukcji, a cały przebieg `migrate` jest wycofywany.
+
+Tabela należy do modułu, gdy mapuje ją jedna z jego encji albo tworzy ją jedna z jego migracji i
+nie mapuje jej encja żadnego innego modułu. Dozwolone są ponadto:
+
+- własne tabele platformy i `mikro_orm_migrations`;
+- DDL na tabeli, którą tworzy ta sama migracja — indeks obok jej `create table`, usunięcie w
+  `down()` — **chyba że mapuje ją encja innego modułu**: usunięcie, wyczyszczenie albo
+  `alter … drop` takiej tabeli jest odrzucane zarówno w `up()`, jak i w `down()`. Są dwa wyjątki, oba
+  wyprowadzane: własny most platformy według D-226 (wpisy `bridge`) oraz `down()`, którego właściciel
+  celu nie może być obecny w chwili wykonania — właściciel zależy od piszącego, piszący jest rdzeniem
+  albo oba moduły są niewyłączalne (jeden predykat, wspólny z `foreign-column-ddl.test.ts`,
+  stosowany w czasie działania do każdego autora i zapisywany dla migracji platformy jako wpisy
+  `derived-down`);
+- `update "<gospodarz>" set "x_<moduleId>_…" = …` na gospodarzu, w którym moduł deklaruje kolumny
+  rozszerzeń, o ile każda ustawiana kolumna jest jego własna — czyli jego uzupełnianie danych;
+- zapisy własnych modułów platformy zapisane w rejestrze R2 `check:module-boundary`, dzięki czemu
+  instancja może zainstalować moduły samej platformy jako pakiety. `composer:generate` zapisuje je
+  w `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS` w `@endora-commerce/platform/migrations`, a
+  `overlay:check` pilnuje zgodności tej listy z rejestrem.
+
+`this.getEntityManager()` nie jest obejściem: jego `flush` jest sprawdzany zbiór zmian po zbiorze
+zmian, a skróty `insert*`, `upsert*`, `native*` i `execute` również. Odczyty nigdy nie są
+oceniane.
+
+**Przed aktualizacją do wydania, które odmawia**, operator może zobaczyć, czego by odmówiło. W
+katalogu głównym instancji
+
+```bash
+pnpm run module:schema-extensions audit-packages
+```
+
+wykonuje tę samą klasyfikację na migracjach wszystkich zainstalowanych pakietów, nie wykonując
+żadnej z nich, wypisuje każdą instrukcję, która zostałaby odrzucona, i kończy się kodem 65, gdy
+taka istnieje. W klonie repozytorium Endora Commerce to samo polecenie ma postać
+`pnpm --filter backend run module:schema-extensions audit-packages`.
+
+
+## Jak utworzyć migrację w module nakładkowym {#how-to-create-a-migration-in-an-overlay-module}
+
+Moduł nakładkowy wdrożenia może mieć własne tabele, zarówno w `apps/<deployment>/modules/<id>/`
+instancji, jak i w `backend/src/apps/<deployment>/modules/<id>/` tego repozytorium. Jego migracje to
+jego katalog `migrations/` i na tym kończy się ich rejestrowanie:
+
+- **Wykrywanie** — platforma czyta ten katalog **plik po pliku**, gdy konfiguruje ORM, dla
+  wdrożenia, jako które działa proces. Nie ma `index.ts` ani zatwierdzanego rejestru:
+  `migrations-registry.generated.ts` przy każdej wartości `DEPLOYMENT` obejmuje tylko rdzeń, a
+  `composer:generate` sprawdza migracje nakładki — zgodność nazwy pliku z klasą, nazwę zawężoną do
+  modułu, unikalność obok rdzenia — i żadnej z nich nie emituje. Bez ustawionego `DEPLOYMENT` nie
+  jest czytana żadna migracja nakładki.
+- **Nazewnictwo** — dokładnie reguła opisana wyżej: `<YYYYMMDDTHHmmss>_<module>_<slug>.ts`, jedna
+  eksportowana klasa, której nazwa wynika z nazwy pliku, a jej końcówka zaczyna się od segmentu
+  modułu. Plik, który tej reguły nie spełnia, zatrzymuje czytający go proces, ze wskazaniem pliku.
+- **Kolejność** — `dependencies` w manifeście modułu, jak dla każdego modułu: migracja odwołująca
+  się do tabeli rdzenia wykonuje się po tej, która ją tworzy, gdy moduł zależy od jej właściciela.
+- **Strażnik** — każda migracja nakładki działa w [strażniku obcego
+  schematu](#strażnik-obcego-schematu), z własnymi encjami modułu jako zbiorem tabel, które do
+  niego należą, i **bez** wyjątku: nie obejmuje jej rejestr R2 zapisów własnych modułów platformy.
+- **Odinstalowanie** — `module:uninstall --hard` wycofuje łańcuch migracji modułu; wyłączenie
+  modułu albo miękkie odinstalowanie zachowuje jego tabele.
+
+Aby ją utworzyć:
+
+```bash
+# W instancji, z jej katalogu głównego — we wdrożeniu wybranym w `.env`:
+pnpm exec endora new migration acme_loyalty --name add_tiers
+
+# W klonie repozytorium Endora Commerce:
+pnpm --filter backend run migration:new -- --module acme_loyalty --name add_tiers
+```
+
+Oba nadają nazwę plikowi tą samą implementacją co każdej innej migracji tworzonej z szablonu,
+powyżej `BASELINE_THROUGH`. W tym repozytorium ustawione `DEPLOYMENT` jest jedynym przeszukiwanym
+wdrożeniem, a identyfikator, który występuje w dwóch wdrożeniach, bez niego jest odrzucany.
+`endora new module --entities` tworzy pierwszą migrację modułu nakładkowego w ten sam sposób.
 
 ## Reguły kolejności
 
-`orderMigrations()` (`backend/src/db/migration-order.ts`) to czysta funkcja: te same dane wejściowe,
+`orderMigrations()` (`packages/platform/src/db/migration-order.ts`) to czysta funkcja: te same dane wejściowe,
 ten sam wynik, bez bazy danych, bez zegara, bez środowiska. Wynikowa kolejność to połączenie
 **dwóch bloków**.
 

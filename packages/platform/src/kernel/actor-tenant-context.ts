@@ -75,7 +75,11 @@ import { ModuleDisabledError } from './lifecycle/plugin-helpers.js';
  *
  * System scope is what remains for a request that identifies nobody: anonymous
  * traffic, whose guest-owned rows are scoped by their own token, and an API key
- * bound to no organization, whose surface is global data.
+ * bound to no organization, whose surface is global data. Both are marked at the
+ * request seam, and the tenant predicates report every tenant-scoped read or
+ * write such a request makes without a widening of its own
+ * (`../tenancy/unscoped-request-access.ts`): the work list for giving it a
+ * scope that matches nothing (`specs/203-request-scope-anonymous/`).
  */
 
 /** What the mapping asks of a composition; each answer may be absent. */
@@ -229,9 +233,9 @@ async function adminScopeOrNone(
  * at resolution, before any method runs, and a read made outside would escape
  * the catch. Narrow on purpose: `ModuleDisabledError` and nothing else.
  *
- * It is exported for the test harness, whose mapping is its own and whose admin
- * arm must degrade exactly as this one does; a second hand-written `catch` is
- * how the two come to disagree about which errors are a presence answer.
+ * It was exported for the test harness while that harness wrote an admin arm of
+ * its own; the harness now runs this mapping ({@link tenantContextMappingFor}),
+ * so the one `catch` is this one (`specs/203-request-scope-anonymous/`).
  */
 export async function adminScopeOrUnresolved(
   resolve: () => Promise<AdminScopeInput>,
@@ -287,10 +291,11 @@ export function containerTenantScopeSources(container: KernelContainer): ActorTe
  * Why a context is wider than its actor may hold, or `undefined` when it is not.
  *
  *  - a **customer** may hold `single-org` or `allowed-set` (the roll-up) and
- *    nothing else: `system` and `all` both cross every organization;
+ *    nothing else: `system` and `all` both cross every organization, and
+ *    `excluded-set` (issue #305) crosses every organization but a few;
  *  - an **admin** may hold `all` — that is what a platform administrator is —
- *    or `allowed-set`, and never `system`, which would also drop the admin as
- *    the recorded actor;
+ *    `allowed-set` or `excluded-set` (a sales representative), and never
+ *    `system`, which would also drop the admin as the recorded actor;
  *  - an **API key bound to an organization** is held to the customer's rule. An
  *    unbound key is not an identified tenant and keeps system scope.
  *
@@ -300,7 +305,8 @@ function wideningFor(actor: Actor | undefined, tenant: TenantContext): string | 
   // `null` as well as `undefined`: a composition may decorate the slot and
   // never fill it.
   if (actor === undefined || actor === null) return undefined;
-  const crossesEveryOrganization = tenant.mode === 'system' || tenant.mode === 'all';
+  const crossesEveryOrganization =
+    tenant.mode === 'system' || tenant.mode === 'all' || tenant.mode === 'excluded-set';
   if (actor.kind === 'customer' && crossesEveryOrganization) return 'a customer';
   if (actor.kind === 'admin' && tenant.mode === 'system') return 'an admin';
   if (actor.kind === 'api_key' && actor.organizationId && crossesEveryOrganization) {

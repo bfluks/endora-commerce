@@ -42,6 +42,7 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 | `sales_channels` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `settings` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `taxes` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
+| `product_visibility_rules` | nie | degrades-without `adminProductVisibilityPort` — feedy produktowe są tworzone, duplikowane, rotowane, pobierane i dostarczane jak dotąd; żaden administrator nie dostaje odmowy z powodu swojej widoczności produktów |
 
 ## Uprawnienia
 
@@ -89,4 +90,9 @@ Pakiety tłumaczeń w katalogu `i18n` modułu, po jednym pliku na każdy obsług
 
 ## Polecenia operatora
 
-_Brak._
+Uruchamiaj je w katalogu głównym instancji. W klonie repozytorium Endora Commerce te same
+polecenia mają postać `pnpm --filter backend run cli -- product_feeds <command>`.
+
+| Polecenie | Działanie |
+| --- | --- |
+| `pnpm run cli product_feeds reencrypt-secrets` | Ponownie szyfruje bieżącym kluczem każdy zapisany token feedu. |

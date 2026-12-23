@@ -43,10 +43,14 @@ się wtedy nie zmienia.
 - Wszystko na karcie planu **oblicza serwer** (nazwy, liczby, bieżące wartości). Tekst wygenerowany
   przez model nigdy nie jest wyświetlany, a wyniki narzędzi są traktowane wyłącznie jako dane —
   produkt nazwany jak polecenie nie może zmienić zachowania asystenta.
-- Każde wykonanie zapisuje wpisy audytu: podsumowanie `prompt_action.execute` (z oryginalnym
-  poleceniem, dostawcą i modelem) oraz własne wpisy audytu modułów, które wykonały zmianę (np.
-  `stock_level.adjust`). Odmowy z powodu uprawnień audytuje `prompt_action.refused`. Wykonania
-  pojawiają się też na karcie Recent Activity na pulpicie.
+- Każde wykonanie zapisuje wpisy audytu: podsumowanie `prompt_action.execute` oraz własne wpisy
+  audytu modułów, które wykonały zmianę (np. `stock_level.adjust`). Gdy praca trafia do operacji
+  zbiorczej, jej zakończenie zapisuje się raz jako `prompt_action.complete`. Odmowy — przez model
+  albo z powodu uprawnienia odebranego przed wykonaniem — zapisuje `prompt_action.refused`. Te wpisy
+  nazywają to, co się zmieniło — status, zmienione pola, liczbę operacji, narzędzia, dostawcę i
+  model — i nigdy nie zapisują polecenia, wartości operacji ani treści odmowy; te zostają przy
+  żądaniu. Wykonania i zakończenia pojawiają się też na karcie Recent Activity na pulpicie, pod
+  tytułem „prompt action”.
 
 ## Konfiguracja (administrator platformy)
 
@@ -85,6 +89,14 @@ Każda zaplanowana operacja wymaga dodatkowo tego samego uprawnienia co odpowiad
 ręczna (np. `catalog:write` przy zmianie stanu magazynowego), więc asystent nigdy nie zrobi więcej,
 niż operator mógłby zrobić ręcznie.
 
+Uprawnienie **Configure the prompt assistant** (`prompt_actions:configure`) przyznaj rolom, które
+wybierają dane uwierzytelniające LLM asystenta. Ekran Ustawienia pokazuje
+`prompt_actions.llm_credentials`, a ogólne trasy ustawień odczytują je i zmieniają, tylko dla roli,
+która ma `prompt_actions:configure` **oprócz** `settings:read` (aby je zobaczyć) lub
+`settings:write` (aby je zmienić). Rola mająca tylko `settings:read` lub `settings:write` nie widzi
+tego ustawienia. `prompt_actions:configure` nie pozwala korzystać z asystenta; do tego nadal służy
+`prompt_actions:use`.
+
 ## Rozszerzanie katalogu (dla autorów modułów)
 
 Moduły dodają narzędzia podczas kompozycji przez port `PromptActionToolRegistry` — ten sam wzorzec
@@ -115,10 +127,27 @@ obliczonymi przez serwer; narzędzia wyłączonych modułów automatycznie znika
 |------|------|------------|
 | `catalog.search_products` | wyszukiwanie | `catalog:read` |
 | `catalog.search_categories` | wyszukiwanie | `catalog:read` |
-| `inventory.search_warehouses` | wyszukiwanie | `catalog:read` |
-| `inventory.set_stock_level` | zmiana | `catalog:write` |
+| `inventory.search_warehouses` | wyszukiwanie | `inventory:read` |
+| `inventory.set_stock_level` | zmiana | `inventory:write` |
 | `catalog.assign_products_to_category` | zmiana | `catalog:write` |
+| `catalog.remove_products_from_category` | zmiana | `catalog:write` |
+| `catalog.set_product_status` | zmiana | `catalog:write` |
+| `catalog.set_products_visibility` | zmiana | `catalog:write` |
+| `catalog.archive_product` | zmiana | `catalog:write` |
+| `catalog.restore_product` | zmiana | `catalog:write` |
 
 Masowe przypisania do kategorii obejmujące ponad 50 produktów trafiają do istniejącej kolejki
 `catalog.bulk-operation` (ten sam worker co ekran masowej edycji), więc duże polecenia nigdy nie
 blokują procesu API.
+
+**Archiwizacja to nie status.** `catalog.set_product_status` włącza (`active`) lub wyłącza
+(`inactive`) produkty i nigdy ich nie archiwizuje ani nie przywraca. Aby zarchiwizować lub
+przywrócić produkt, poproś o to asystenta: `catalog.archive_product` i `catalog.restore_product`
+uruchamiają akcje Archiwizuj i Przywróć modułu Catalog — z tym samym wpisem audytu
+(`product.archive` / `product.restore`), a jako wykonawcę zapisują administratora, który
+zatwierdził plan; powyżej 50 produktów działają jako zbiorcze Archiwizuj / Przywróć w tej samej
+kolejce, z możliwością cofnięcia na stronie operacji zbiorczej. Podgląd planu mówi, że produkt
+zarchiwizowany przywraca tylko Przywróć. `catalog.search_products` obejmuje produkty
+zarchiwizowane i zwraca `archived` obok `status`, więc zarchiwizowany produkt da się znaleźć, by
+go przywrócić. Oba narzędzia są dostępne tylko tam, gdzie podłączona jest szyna poleceń modułu
+Catalog.
