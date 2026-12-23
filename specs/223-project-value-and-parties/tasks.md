@@ -83,19 +83,19 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 2: admin, texts, release
 
-- [ ] T006 [P] [S1] The checkbox in `CFA/components/DefinitionForm.tsx`, `DefinitionEditor.tsx` and
+- [x] T006 [P] [S1] The checkbox in `CFA/components/DefinitionForm.tsx`, `DefinitionEditor.tsx` and
   `CFA/lib/definition-draft.ts`; texts in `packages/modules/custom_fields/i18n/`. Test in
   `AT/modules/custom_fields/CustomFieldsPage.editor.test.tsx`: shown for text only, sent on save (FR-044)
-- [ ] T007 [P] [S1] `KIT/components/custom-field-values/WebAddressLink.tsx`, the one renderer, used by
+- [x] T007 [P] [S1] `KIT/components/custom-field-values/WebAddressLink.tsx`, the one renderer, used by
   `CustomFieldValuesPanel.tsx` in read and edit, with the localized refusal and accessible name in
   `packages/modules/_i18n/i18n/{en,pl}.json`. Test in `AT/kit/kit-custom-field-values.test.tsx`: link attributes; a
   stored `javascript:` value and an unmarked field stay text; a look-alike host shows its `xn--` form; refusal at
   the field (FR-045, FR-046)
-- [ ] T008 [S1] `WebAddressLink` in the reader's list of `PA/components/ProjectCustomFields.tsx`; one case in
+- [x] T008 [S1] `WebAddressLink` in the reader's list of `PA/components/ProjectCustomFields.tsx`; one case in
   `AT/modules/projects/custom-fields.test.tsx` (FR-045)
-- [ ] T009 [P] [S1] Docs: `packages/modules/custom_fields/docs/custom_fields.md`, `PLDOC/custom_fields.md`
+- [x] T009 [P] [S1] Docs: `packages/modules/custom_fields/docs/custom_fields.md`, `PLDOC/custom_fields.md`
   and its translation cache (FR-049)
-- [ ] T010 [S1] (release) Changesets `.changeset/223-web-address-<package>.md`: contracts, mod-custom-fields,
+- [x] T010 [S1] (release) Changesets `.changeset/223-web-address-<package>.md`: contracts, mod-custom-fields,
   admin-kit, mod-i18n, mod-projects
 - [ ] T011 [S1] (review) Designer pass: focus, contrast and a 200-character address on a narrow screen
 - [ ] T012 [S1] (review) Fix the findings of both checkpoints

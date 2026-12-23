@@ -33,6 +33,7 @@ const EXISTING: CustomFieldDefinitionDto = {
   sortOrder: 0,
   config: {},
   listFilter: false,
+  webAddress: false,
   carryTo: [],
   customerInput: [],
   adminAccess: 'edit',

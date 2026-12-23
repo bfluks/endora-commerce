@@ -49,6 +49,8 @@
   "customFields.valueType.multiselect": "Wielokrotny wybór",
   "customFields.listFilter.label": "Używaj jako filtra listy",
   "customFields.listFilter.help": "Udostępnia to pole jako filtr na liście tych rekordów w panelu. Zapisane wartości się nie zmieniają.",
+  "customFields.webAddress.label": "Adres internetowy",
+  "customFields.webAddress.help": "Każda wartość jest pokazywana jako link otwierany w nowej karcie. Zapisać można tylko pełny adres zaczynający się od http:// lub https://. Zapisane wartości się nie zmieniają.",
   "customFields.listFilter.yes": "Tak",
   "customFields.error.load": "Nie udało się wczytać pól niestandardowych.",
   "customFields.error.action": "Nie udało się zapisać zmiany.",

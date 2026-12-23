@@ -1059,3 +1059,86 @@ describe('CustomFieldValuesPanel — the labels follow the admin language (issue
     expect(await screen.findByLabelText('Loyalty tier')).toBeTruthy();
   });
 });
+
+describe('CustomFieldValuesPanel — a field marked as a web address (feature 223, FR-045, FR-046)', () => {
+  const WEB_COPY = {
+    newTab: copy('customFields.webAddress.opensInNewTab'),
+    refused: copy('customFields.webAddress.refused'),
+  };
+  const link = definition({
+    id: '00000000-0000-4000-8000-00000000d223',
+    key: 'crm_link',
+    label: { en: 'CRM link' },
+    labelDefault: 'CRM link',
+    webAddress: true,
+  });
+  const ADDRESS = 'https://crm.example.com/accounts/42';
+
+  const renderRead = (values: Record<string, unknown>, defs: Array<Record<string, unknown>> = [link]): void => {
+    getSpy.mockResolvedValue({ data: defs });
+    renderWithI18n(<CustomFieldValuesPanel entityType="customer" values={values} readOnly />, bundle);
+  };
+
+  it('draws a stored address as a link that opens in a new tab without handing over the page', async () => {
+    renderRead({ crm_link: ADDRESS });
+
+    const anchor = await screen.findByRole('link', { name: new RegExp(WEB_COPY.newTab.replace(/[()]/g, '\\$&')) });
+    expect(anchor).toHaveAttribute('href', ADDRESS);
+    expect(anchor).toHaveAttribute('target', '_blank');
+    expect(anchor).toHaveAttribute('rel', 'noopener noreferrer nofollow');
+    expect(anchor).toHaveTextContent(ADDRESS);
+  });
+
+  it('keeps a stored value that is not an address as text, and an unmarked field as text', async () => {
+    const unmarked = definition({ webAddress: false });
+    renderRead({ crm_link: 'javascript:alert(1)', loyalty_tier: ADDRESS }, [link, unmarked]);
+
+    await screen.findByText('javascript:alert(1)');
+    expect(screen.getByText(ADDRESS)).toBeTruthy();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('follows a host outside ASCII with the host the browser visits', async () => {
+    renderRead({ crm_link: 'https://bücher.example/katalog' });
+
+    const anchor = await screen.findByRole('link');
+    expect(anchor).toHaveAttribute('href', 'https://bücher.example/katalog');
+    expect(screen.getByText(/xn--bcher-kva\.example/)).toBeTruthy();
+  });
+
+  it('keeps the input in edit mode with the stored address linked beside it', async () => {
+    getSpy.mockResolvedValue({ data: [link] });
+    renderWithI18n(
+      <CustomFieldValuesPanel entityType="customer" values={{ crm_link: ADDRESS }} save={async (): Promise<void> => {}} />,
+      bundle,
+    );
+
+    expect(await screen.findByLabelText('CRM link')).toHaveValue(ADDRESS);
+    expect(screen.getByRole('link')).toHaveAttribute('href', ADDRESS);
+  });
+
+  it('says at the field, in the reader\'s language, that a changed value is not an address', async () => {
+    getSpy.mockResolvedValue({ data: [link] });
+    renderWithI18n(
+      <CustomFieldValuesPanel entityType="customer" values={{ crm_link: 'see the CRM' }} onChange={(): void => {}} />,
+      bundle,
+    );
+
+    const input = await screen.findByLabelText('CRM link');
+    // The stored non-address is left alone: no refusal until it is changed.
+    await userEvent.click(input);
+    await userEvent.tab();
+    expect(input).not.toHaveAttribute('aria-invalid');
+
+    await userEvent.clear(input);
+    await userEvent.type(input, 'crm.example.com/42');
+    await userEvent.tab();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAccessibleDescription(WEB_COPY.refused);
+
+    await userEvent.clear(input);
+    await userEvent.type(input, ADDRESS);
+    await userEvent.tab();
+    expect(input).not.toHaveAttribute('aria-invalid');
+  });
+});

@@ -39,6 +39,7 @@ function definition(overrides: Partial<CustomFieldDefinitionDto>): CustomFieldDe
     sortOrder: 0,
     config: { hostFlag: true },
     listFilter: false,
+    webAddress: false,
     carryTo: [],
     customerInput: [],
     adminAccess: 'edit',
@@ -296,6 +297,19 @@ describe('CustomFieldsPage — the definition editor', () => {
     expect(client.update).not.toHaveBeenCalled();
     save(editor);
     await waitFor(() => expect(client.update).toHaveBeenCalledWith(REGION.id, { required: true }));
+  });
+
+  it('offers the web-address mark on a text field and sends it on save (feature 223, FR-044)', async () => {
+    const editor = await openEditor('customer', 'tier');
+    fireEvent.click(within(editor).getByRole('checkbox', { name: 'Web address' }));
+    save(editor);
+    await waitFor(() => expect(client.update).toHaveBeenCalledWith(TIER.id, { webAddress: true }));
+  });
+
+  it('offers no web-address mark on a field that is not text (feature 223)', async () => {
+    const editor = await openEditor();
+    expect(within(editor).getByRole('checkbox', { name: 'Required' })).toBeInTheDocument();
+    expect(within(editor).queryByRole('checkbox', { name: 'Web address' })).toBeNull();
   });
 
   it('offers no list-filter toggle for an entity type without the option (US3-2)', async () => {
