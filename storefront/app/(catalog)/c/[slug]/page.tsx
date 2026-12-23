@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import { notFound } from 'next/navigation';
 import { Breadcrumbs } from '../../../../components/Breadcrumbs';
 import { FilterPanel } from '../../../../components/FilterPanel';
 import { ProductGrid } from '../../../../components/ProductGrid';
+import { moduleActionPresence } from '../../../../lib/module-action-presence';
 import { Pagination } from '../../../../components/Pagination';
 import { CatalogToolbar } from '../../../../components/CatalogToolbar';
 import { CategoryContent } from '../../../../components/CategoryContent';
@@ -11,16 +11,23 @@ import { MobileFilterSheet } from '../../../../components/mobile/MobileFilterShe
 import { Hook } from '../../../../components/Hook';
 import { JsonLd } from '../../../../lib/seo/JsonLd';
 import { absoluteUrl } from '../../../../lib/seo/site-url';
-import { canonicalPath } from '../../../../lib/seo/route-seo';
-import { seo } from './seo';
+import { withSeoMetaOverrides } from '../../../../lib/seo/seo-meta-overrides';
+import { getSeoMetaOverrides } from '../../../../lib/api/seo-meta';
 import {
   getCategoryPageContent,
   getCategoryTree,
   getFilters,
   listProducts,
+  resolveCategoryKey,
 } from '../../../../lib/api/catalog';
-import type { CategoryNode, ProductListSort } from '@endora-commerce/contracts';
+import {
+  categoryLogicalPath,
+  type CategoryKeyResolution,
+  type CategoryNode,
+  type ProductListSort,
+} from '@endora-commerce/contracts';
 import { getServerContext } from '../../../../lib/server-context';
+import { notFoundOrRedirect } from '../../../../lib/redirects/lazy-resolve';
 import { tForLocale } from '../../../../lib/i18n/messages';
 import {
   parseCatalogPriceQuery,
@@ -28,6 +35,7 @@ import {
   parseSortParam,
   priceControlsActive,
 } from '../../../../lib/catalog-price-query';
+import { categoryAlternateLanguages, categoryForKey } from './resolution';
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -40,49 +48,104 @@ interface PageProps {
  * facets of one listing, and a crawler that indexed each combination would
  * index the same products dozens of times.
  *
+ * Feature 214 — the key first: a category's key may differ per channel and per
+ * channel language, so the canonical, the `hreflang` alternates and `x-default`
+ * are the resolve's `paths`, built by the backend for the effective key in each
+ * language. A key that redirects has no metadata of its own: the page answers
+ * the redirect, so nothing here is indexed.
+ *
  * A category that does not resolve is `noindex` rather than canonical —
  * `page.tsx` answers it with `notFound()`, and a canonical on a 404 would be a
  * statement about a page nobody may fetch.
+ *
+ * Issue #2688 — the title, description and sharing card take the operator's
+ * SEO overrides for this category in the request language, where `seo` holds
+ * them; every other field, and the whole head while `seo` is off, is the
+ * category's own.
  */
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const { ctx } = await getServerContext();
-  const node = findCategory(await getCategoryTree(ctx), slug);
-  if (!node) return { title: 'Not found', robots: { index: false, follow: false } };
-  return {
+  const { ctx, locale, modules } = await getServerContext();
+  const missing: Metadata = {
+    title: tForLocale(locale)('commerce.listing.categoryNotFound'),
+    robots: { index: false, follow: false },
+  };
+  let resolution: CategoryKeyResolution;
+  try {
+    resolution = await resolveCategoryKey(slug, ctx);
+  } catch {
+    return missing;
+  }
+  if (resolution.kind === 'redirect') return { robots: { index: false, follow: true } };
+  const node = categoryNodeById(await getCategoryTree(ctx), resolution.categoryId);
+  if (!node) return missing;
+  const languages = categoryAlternateLanguages(resolution.paths);
+  const overrides = await getSeoMetaOverrides({ entityType: 'category', entityId: node.id }, ctx, modules);
+  const head = withSeoMetaOverrides({ title: node.name }, overrides, {
     title: node.name,
-    alternates: { canonical: canonicalPath(seo.route, { slug: node.slug }) },
+    url: resolution.paths.canonical,
+  });
+  return {
+    title: head.title,
+    // Only when an override holds one: a `description` key set to `undefined` would replace
+    // the layout's default with nothing (issue #2781).
+    ...(head.description !== undefined ? { description: head.description } : {}),
+    openGraph: head.openGraph,
+    alternates: {
+      canonical: resolution.paths.canonical,
+      ...(languages ? { languages } : {}),
+    },
   };
 }
 
 /**
  * Category landing page. SSR over the catalog listing narrowed by
- * `categorySlug`. The category tree is cached for 5 minutes; mutations
- * in the admin can `revalidateTag('catalog:categories')` to flush.
+ * `categorySlug` — the category's Global key, the only key the listing's
+ * `filter[category]` knows (feature 214, FR-014), whatever key the page was
+ * opened by. The resolve and the tree are cached for 5 minutes; every category
+ * write flushes `catalog:categories`.
  */
 export default async function CategoryPage({ params, searchParams }: PageProps): Promise<ReactNode> {
   const { slug } = await params;
-  const { ctx, locale } = await getServerContext();
+  const { ctx, locale, modules } = await getServerContext();
   const t = tForLocale(locale);
   const sp = await searchParams;
 
-  const [tree, filters] = await Promise.all([getCategoryTree(ctx), getFilters(ctx)]);
-  const node = findCategory(tree, slug);
-  if (!node) notFound();
+  // Feature 214 — the category this key names at this channel and language (or its redirect):
+  // the tree no longer decides which category a key shows. A redirect keeps the request's
+  // filters, sort and cursor; a key of no category falls through to spec 213's redirects.
+  const resolution = await categoryForKey(slug, ctx, sp);
 
   const parsed = parseChromeQuery(sp);
   const priceQuery = parseCatalogPriceQuery(sp);
   const attributeFilters = collectAttributeFilters(sp);
+  const hasAttributeFilters = Object.keys(attributeFilters).length > 0;
+
+  // Issue #1380 — the counts of this category's listing under the selected
+  // filters, not the whole catalogue's. Started before the tree is read: the
+  // read needs the Global key, not the node. The no-op `catch` only keeps a page
+  // that ends early (`notFound()`) from leaving it unhandled; it is awaited
+  // with the listing below, where a failure still fails the page.
+  const filtersRead = getFilters(ctx, {
+    categorySlug: resolution.globalKey,
+    ...(hasAttributeFilters ? { attributeFilters } : {}),
+  });
+  filtersRead.catch(() => undefined);
+
+  const tree = await getCategoryTree(ctx);
+  const node = categoryNodeById(tree, resolution.categoryId);
+  // Spec 213 — a rule only this visitor may follow can still answer the address.
+  if (!node) return notFoundOrRedirect();
 
   // The operator's content belongs to the category's landing view — the first
   // page of the listing. Past it, the visitor is paging through products and
   // the same introduction above every page is what pushes the grid out of
   // sight, so a request carrying a cursor does not read it at all.
-  const [products, pageContent] = await Promise.all([
+  const [products, pageContent, filters] = await Promise.all([
     listProducts(
       {
-        categorySlug: slug,
-        ...(Object.keys(attributeFilters).length > 0 ? { attributeFilters } : {}),
+        categorySlug: resolution.globalKey,
+        ...(hasAttributeFilters ? { attributeFilters } : {}),
         ...(parsed.sort ? { sort: parsed.sort } : {}),
         ...(parsed.limit ? { limit: parsed.limit } : {}),
         ...(parsed.cursor ? { cursor: parsed.cursor } : {}),
@@ -92,11 +155,13 @@ export default async function CategoryPage({ params, searchParams }: PageProps):
       ctx,
     ),
     parsed.cursor ? null : getCategoryPageContent(node.id, ctx),
+    filtersRead,
   ]);
   // FR-023 — the server's answer, never the storefront's guess.
   const priceOrdering = products.capabilities?.priceOrdering === true;
 
-  const basePath = `/c/${node.slug}`;
+  // The page's own address: its effective key here, before the language prefix.
+  const basePath = categoryLogicalPath(resolution.key);
   const activeFilterCount = Object.values(attributeFilters).reduce((n, vs) => n + vs.length, 0);
   const clearParams = new URLSearchParams(
     Object.entries(parsed.baseQuery).filter(([k]) => k !== 'cursor'),
@@ -104,9 +169,10 @@ export default async function CategoryPage({ params, searchParams }: PageProps):
   const clearHref = clearParams.toString() ? `${basePath}?${clearParams.toString()}` : basePath;
   const filterLabels = {
     filters: t('catalog.filters'),
-    clear: 'Wyczyść',
-    applyTemplate: 'Pokaż {count} wyników',
-    close: 'Zamknij',
+    clear: t('commerce.listing.clearFilters'),
+    // The sheet fills `{count}`; the form is chosen here, where the count is known.
+    applyTemplate: t.plural('commerce.listing.showResults', products.data.length, { count: '{count}' }),
+    close: t('commerce.common.close'),
   };
 
   return (
@@ -130,7 +196,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps):
           })),
         }}
       />
-      <Breadcrumbs
+      <Breadcrumbs locale={locale}
         crumbs={[
           { href: '/', label: t('nav.home') },
           { href: '/catalog', label: t('catalog.heading') },
@@ -154,7 +220,9 @@ export default async function CategoryPage({ params, searchParams }: PageProps):
           <div className="industria-catalog__title">
             <div>
               <h1>{node.name}</h1>
-              <p>{node.productCount.toLocaleString('pl-PL')} produktów</p>
+              <p>
+                {t.plural('commerce.listing.productCount', node.productCount)}
+              </p>
             </div>
           </div>
           {/*
@@ -177,6 +245,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps):
               <MobileFilterSheet
                 key="mobile-filter-sheet"
                 resultCount={products.data.length}
+                locale={locale}
                 activeFilterCount={activeFilterCount}
                 clearHref={clearHref}
                 labels={filterLabels}
@@ -199,9 +268,12 @@ export default async function CategoryPage({ params, searchParams }: PageProps):
             locale={locale}
             columns={3}
             view={parsed.view}
+            salesChannelCode={ctx.salesChannelCode}
+            more={products.pagination.hasMore}
+            presence={moduleActionPresence(modules)}
           />
           <Pagination
-            basePath={`/c/${node.slug}`}
+            basePath={basePath}
             baseQuery={parsed.baseQuery}
             nextCursor={products.pagination.cursor}
             hasMore={products.pagination.hasMore}
@@ -214,10 +286,10 @@ export default async function CategoryPage({ params, searchParams }: PageProps):
   );
 }
 
-function findCategory(tree: CategoryNode[], slug: string): CategoryNode | null {
+function categoryNodeById(tree: readonly CategoryNode[], id: string): CategoryNode | null {
   for (const node of tree) {
-    if (node.slug === slug) return node;
-    const child = findCategory(node.children, slug);
+    if (node.id === id) return node;
+    const child = categoryNodeById(node.children, id);
     if (child) return child;
   }
   return null;

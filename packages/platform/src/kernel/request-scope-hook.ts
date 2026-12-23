@@ -6,7 +6,12 @@ import {
   RequestTenantContextCell,
   type TenantContext,
 } from '../tenancy/tenant-context.js';
-import { enterPlatformScope } from './scope.js';
+import { enterPlatformScope, type RequestCaller } from './scope.js';
+import { refuseMergingTenantWrite } from '../tenancy/merge-freeze.js';
+import {
+  markUnscopedRequestContext,
+  type UnscopedRequestReason,
+} from '../tenancy/unscoped-request-access.js';
 
 /**
  * The HTTP entry into `enterPlatformScope` (feature 072, FR-015…FR-021).
@@ -78,6 +83,7 @@ function requestMetaOf(request: FastifyRequest): RequestMeta {
     requestId: request.id ? String(request.id) : null,
     ipAddress: request.ip ?? null,
     userAgent: Array.isArray(userAgent) ? (userAgent[0] ?? null) : (userAgent ?? null),
+    path: typeof request.url === 'string' ? (request.url.split('?')[0] ?? null) : null,
   };
 }
 
@@ -91,6 +97,8 @@ function requestMetaOf(request: FastifyRequest): RequestMeta {
  */
 interface RequestScopeBinding {
   readonly cell: RequestTenantContextCell;
+  /** Issue #2574 — updated with the context, read by the audit writers. */
+  readonly caller: RequestCaller;
   derivedFrom: unknown;
   readonly buildTenantContext: (request: FastifyRequest) => Promise<TenantContext>;
 }
@@ -100,6 +108,49 @@ const bindings = new WeakMap<FastifyRequest, RequestScopeBinding>();
 /** `request.actor`, or `undefined` where no auth plugin decorated one. */
 function actorOf(request: FastifyRequest): unknown {
   return (request as { actor?: unknown }).actor;
+}
+
+/**
+ * Why a request's `system` context belongs to a caller that identifies nobody,
+ * or `undefined` when it does not (`specs/203-request-scope-anonymous/`, stage A).
+ *
+ * No actor at all is a composition with no auth plugin and reads as
+ * unauthenticated. An API key bound to no organization is the other caller the
+ * mapping answers `system` for. Every identified actor is either confined by
+ * the mapping or refused by it (`refusingWiderScopeThanTheActorMayHold`), so it
+ * never reaches here with a `system` context.
+ */
+function unscopedReasonOf(actor: unknown): UnscopedRequestReason | undefined {
+  if (actor === undefined || actor === null) return 'unauthenticated';
+  const { kind, organizationId } = actor as { kind?: unknown; organizationId?: unknown };
+  if (kind === 'anonymous') return 'unauthenticated';
+  if (kind === 'api_key' && (typeof organizationId !== 'string' || organizationId.length === 0)) {
+    return 'unbound-api-key';
+  }
+  return undefined;
+}
+
+/**
+ * Whether the request's actor identifies nobody: no actor, or an anonymous
+ * one (issue #2574). An unbound API key identifies itself, so it is not one.
+ */
+function identifiesNobody(actor: unknown): boolean {
+  return unscopedReasonOf(actor) === 'unauthenticated';
+}
+
+/**
+ * Mark the context the request is about to run in when it is the unrestricted
+ * context of a caller that identifies nobody. It changes no answer: the tenant
+ * predicates only report on a marked context
+ * (`../tenancy/unscoped-request-access.ts`). The route is the pattern the router
+ * matched, never the URL, which carries ids and tokens.
+ */
+function markWhenUnscoped(request: FastifyRequest, tenant: TenantContext): void {
+  if (tenant.mode !== 'system') return;
+  const reason = unscopedReasonOf(actorOf(request));
+  if (reason === undefined) return;
+  const pattern = request.routeOptions?.url;
+  markUnscopedRequestContext(tenant, reason, pattern ? `${request.method} ${pattern}` : '(unmatched)');
 }
 
 /**
@@ -131,8 +182,13 @@ export async function scopeRequestToActor(request: FastifyRequest): Promise<void
   if (binding === undefined) return;
   const actor = actorOf(request);
   if (binding.derivedFrom === actor) return;
-  binding.cell.current = await binding.buildTenantContext(request);
+  const tenant = await binding.buildTenantContext(request);
+  markWhenUnscoped(request, tenant);
+  binding.cell.current = tenant;
+  binding.caller.identifiesNobody = identifiesNobody(actor);
   binding.derivedFrom = actor;
+  // `specs/192-organization-merge/` R-6 seam 1 — the actor is known now.
+  refuseMergingTenantWrite(binding.cell.current, request.method);
 }
 
 export async function registerRequestScopeHook(
@@ -147,9 +203,21 @@ export async function registerRequestScopeHook(
         const derivedFrom = actorOf(request);
         options.buildTenantContext(request).then(
           (tenant) => {
+            // `specs/192-organization-merge/` R-6 seam 1: a customer or bound
+            // API-key request pinned to a merging (or merged) Organization may
+            // read, and is refused on an unsafe method before any handler runs.
+            try {
+              refuseMergingTenantWrite(tenant, request.method);
+            } catch (refusal) {
+              done(refusal as Error);
+              return;
+            }
+            markWhenUnscoped(request, tenant);
             const cell = new RequestTenantContextCell(tenant);
+            const caller: RequestCaller = { identifiesNobody: identifiesNobody(derivedFrom) };
             bindings.set(request, {
               cell,
+              caller,
               derivedFrom,
               buildTenantContext: options.buildTenantContext,
             });
@@ -163,6 +231,7 @@ export async function registerRequestScopeHook(
               {
                 entryPoint: 'http',
                 requestMeta: requestMetaOf(request),
+                requestCaller: caller,
                 requestTenantCell: cell,
               },
             ).catch((err: unknown) => {

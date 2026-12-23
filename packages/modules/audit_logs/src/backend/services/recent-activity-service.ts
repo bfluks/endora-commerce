@@ -1,7 +1,9 @@
-import type {
-  AuditReferenceLabel,
-  AuditReferenceRegistryPort,
-  KnownIconName,
+import {
+  AUDIT_ERASED_MARKER,
+  pickLocalized,
+  type AuditReferenceLabel,
+  type AuditReferenceRegistryPort,
+  type KnownIconName,
 } from '@endora-commerce/contracts';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import { AuditLogEntry } from '@endora-commerce/platform/kernel';
@@ -59,8 +61,13 @@ export interface RecentActivityItem {
    */
   icon: KnownIconName;
   labelKey: string;
+  /**
+   * Who acted, already labelled. For `customer` it is the bare customer label
+   * (issue #741): the card adds the translated "Customer:" prefix, which is
+   * what tells it apart from an admin's name.
+   */
   actorDisplayName: string;
-  actorKind: 'admin' | 'system';
+  actorKind: 'admin' | 'customer' | 'system';
   targetType: string;
   targetId: string;
   targetDisplayName: string;
@@ -76,6 +83,12 @@ export interface RecentActivityResponse {
 export interface ListRecentActivityInput {
   /** Caller-supplied limit. Clamped to [1, 12] server-side. Defaults to 8. */
   limit?: number;
+  /**
+   * Issue #2602 — the language the reader is answered in (`request.responseLanguage()`),
+   * any enabled language. The owners' labels are asked in it, and a per-language
+   * snapshot name is read in it. Absent: English first, as before.
+   */
+  language?: string;
 }
 
 const DEFAULT_LIMIT = 8;
@@ -123,7 +136,7 @@ export class RecentActivityService {
       },
     );
 
-    const enriched = await this.enrich(rows);
+    const enriched = await this.enrich(rows, input.language);
 
     return {
       data: enriched,
@@ -135,7 +148,7 @@ export class RecentActivityService {
    * Bulk-resolve actor + target labels for the given rows in at most one
    * SQL round-trip per object-type bucket. Never N+1.
    */
-  private async enrich(rows: AuditLogEntry[]): Promise<RecentActivityItem[]> {
+  private async enrich(rows: AuditLogEntry[], language: string | undefined): Promise<RecentActivityItem[]> {
     if (rows.length === 0) return [];
 
     // --- Actor labels: this module's own contribution point. ---
@@ -147,10 +160,16 @@ export class RecentActivityService {
     const [customerNames, ...targetBuckets] = await Promise.all([
       this.references.resolve(
         'customer_account',
-        uniqueNonNull(rows.map((r) => r.impersonatedCustomerAccountId ?? null)),
+        uniqueNonNull(
+          rows.flatMap((r) => [
+            r.impersonatedCustomerAccountId ?? null,
+            r.actorCustomerAccountId ?? null,
+          ]),
+        ),
+        language,
       ),
       ...TARGET_REFERENCE_TYPES.map((type) =>
-        this.references.resolve(type, uniqueByType(rows, type)),
+        this.references.resolve(type, uniqueByType(rows, type), language),
       ),
     ]);
 
@@ -162,7 +181,7 @@ export class RecentActivityService {
     }
 
     return rows
-      .map((r) => buildItem(r, this.catalog, { adminNames, customerNames, targets }))
+      .map((r) => buildItem(r, this.catalog, { adminNames, customerNames, targets }, language))
       .filter((item): item is RecentActivityItem => item !== null);
   }
 }
@@ -233,16 +252,26 @@ function buildItem(
   r: AuditLogEntry,
   catalog: RecentActivityCatalog,
   lookups: Lookups,
+  language: string | undefined,
 ): RecentActivityItem | null {
   const action = r.action;
   const descriptor = catalog.descriptorFor(action);
   if (!descriptor) return null;
 
   // --- Actor ---
-  const actorKind: 'admin' | 'system' = r.actorAdminUserId ? 'admin' : 'system';
+  // A customer acting for themselves (feature 170, R-21; issue #741) is its
+  // own kind: the row has no admin id, and reading it as "System" names nobody.
+  const actorKind: RecentActivityItem['actorKind'] = r.actorAdminUserId
+    ? 'admin'
+    : r.actorCustomerAccountId
+      ? 'customer'
+      : 'system';
   let actorDisplayName: string;
   if (r.actorAdminUserId) {
     actorDisplayName = lookups.adminNames.get(r.actorAdminUserId) ?? 'Admin';
+  } else if (r.actorCustomerAccountId) {
+    actorDisplayName =
+      lookups.customerNames.get(r.actorCustomerAccountId)?.label ?? r.actorCustomerAccountId;
   } else {
     actorDisplayName = 'System';
   }
@@ -254,7 +283,7 @@ function buildItem(
   }
 
   // --- Target display + URL ---
-  const { targetDisplayName, targetUrl } = resolveTarget(r, lookups);
+  const { targetDisplayName, targetUrl } = resolveTarget(r, lookups, language);
 
   return {
     id: r.id,
@@ -276,6 +305,7 @@ function buildItem(
 function resolveTarget(
   r: AuditLogEntry,
   lookups: Lookups,
+  language: string | undefined,
 ): { targetDisplayName: string; targetUrl: string | null } {
   const before = (r.stateBefore ?? null) as Record<string, unknown> | null;
   const after = (r.stateAfter ?? null) as Record<string, unknown> | null;
@@ -284,7 +314,7 @@ function resolveTarget(
     case 'product': {
       // The snapshot wins over the live row, and always has: the card reports
       // what the action did, so a rename shows the name the actor typed.
-      const fromSnapshot = pickProductLabel(after) ?? pickProductLabel(before);
+      const fromSnapshot = pickProductLabel(after, language) ?? pickProductLabel(before, language);
       const live = lookups.targets.get(r.objectId);
       return {
         targetDisplayName: fromSnapshot ?? live?.label ?? r.objectId,
@@ -321,8 +351,9 @@ function resolveTarget(
       return { targetDisplayName: display, targetUrl: url };
     }
     case 'prompt_action_request': {
-      // Feature 043 — prompt-assistant execution summary. The snapshot
-      // carries the original prompt; surface a trimmed form of it.
+      // Feature 043 — prompt-assistant entries. Since issue #2474 they record
+      // names only, so a new entry carries no prompt and is titled
+      // 'prompt action'; an entry written before keeps its trimmed prompt.
       const prompt = pickStr(after, 'prompt');
       const display = prompt
         ? prompt.length > 80
@@ -352,30 +383,50 @@ function resolveTarget(
   }
 }
 
-function pickProductLabel(snapshot: Record<string, unknown> | null): string | null {
+function pickProductLabel(snapshot: Record<string, unknown> | null, language: string | undefined): string | null {
   if (!snapshot) return null;
   const name = snapshot['name'];
-  if (typeof name === 'string' && name.length > 0) return name;
+  if (isLabel(name)) return name;
   if (name && typeof name === 'object') {
     const byLang = name as Record<string, unknown>;
-    // Try common language fallbacks before iterating.
+    // Issue #2602 — with a reader, their language: exact tag, same primary
+    // language, English, then any value. Only the labels take part, so an
+    // erased marker is never picked.
+    if (language) {
+      const labels = Object.fromEntries(
+        Object.entries(byLang).filter((entry): entry is [string, string] => isLabel(entry[1])),
+      );
+      const picked = pickLocalized(labels, language);
+      if (picked) return picked;
+    }
+    // Without one, the order the card has always used.
     for (const key of ['en', 'en-US', 'pl', 'pl-PL']) {
       const v = byLang[key];
-      if (typeof v === 'string' && v.length > 0) return v;
+      if (isLabel(v)) return v;
     }
     for (const v of Object.values(byLang)) {
-      if (typeof v === 'string' && v.length > 0) return v;
+      if (isLabel(v)) return v;
     }
   }
   const sku = snapshot['sku'];
-  if (typeof sku === 'string' && sku.length > 0) return sku;
+  if (isLabel(sku)) return sku;
   return null;
 }
 
 function pickStr(snapshot: Record<string, unknown> | null, key: string): string | null {
   if (!snapshot) return null;
   const v = snapshot[key];
-  return typeof v === 'string' && v.length > 0 ? v : null;
+  return isLabel(v) ? v : null;
+}
+
+/**
+ * A snapshot value the card may print. The erased marker (issue #844) is not
+ * one: an anonymised subject's history holds it where a name used to be, and
+ * the card reads it as *absent*, so the label falls back to the owner's live
+ * one or to the id — never "[erased]" on the home screen.
+ */
+function isLabel(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value !== AUDIT_ERASED_MARKER;
 }
 
 function extractSummary(r: AuditLogEntry): Record<string, unknown> | null {
@@ -406,7 +457,8 @@ function extractSummary(r: AuditLogEntry): Record<string, unknown> | null {
   ] as const;
   const out: Record<string, unknown> = {};
   for (const k of keys) {
-    if (k in after) out[k] = (after as Record<string, unknown>)[k];
+    // An erased value (issue #844) is left out, as an absent one is.
+    if (k in after && after[k] !== AUDIT_ERASED_MARKER) out[k] = after[k];
   }
   return Object.keys(out).length > 0 ? out : null;
 }

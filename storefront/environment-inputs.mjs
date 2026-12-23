@@ -43,7 +43,7 @@
  */
 
 /**
- * The twelve variables this storefront reads.
+ * The fourteen variables this storefront reads.
  *
  * Order is the order a prompt asks in: the two addresses without which nothing
  * works, then the shop's own identity, then the knobs.
@@ -122,6 +122,24 @@ export const STOREFRONT_ENVIRONMENT_INPUTS = [
     addressOf: null,
   },
   {
+    name: 'STOREFRONT_COOKIE_SECRET',
+    describes: {
+      en: 'The key this storefront seals second-factor enrolment cookies with — the TOTP secret, the setup ticket and new recovery codes — so the browser holds ciphertext only. It is this storefront\'s alone; generate it with `openssl rand -hex 32`.',
+      pl: 'Klucz, którym ten sklep szyfruje ciasteczka konfiguracji drugiego składnika — sekret TOTP, bilet konfiguracji i nowe kody odzyskiwania — tak że przeglądarka przechowuje wyłącznie szyfrogram. Należy tylko do tego sklepu; wygeneruj go poleceniem `openssl rand -hex 32`.',
+    },
+    // Under `next start` a missing, placeholder or short value refuses to
+    // write an enrolment cookie; `next dev` uses a fixed development key.
+    requirement: { kind: 'requiredWhen', input: 'NODE_ENV', equals: 'production' },
+    secret: true,
+    // Generable, unlike REVALIDATE_SECRET above: only this tree reads it, so
+    // two correct values are interchangeable and `endora new storefront`
+    // writes one into `.env` rather than asking for it.
+    generable: true,
+    owner: { kind: 'application', application: 'storefront' },
+    consumers: ['storefront'],
+    addressOf: null,
+  },
+  {
     name: 'NEXT_PUBLIC_APP_NAME',
     describes: {
       en: "The shop's name, as it appears when a visitor installs this storefront as an app on their phone.",
@@ -132,6 +150,25 @@ export const STOREFRONT_ENVIRONMENT_INPUTS = [
       without: {
         en: 'an installed shortcut carries the platform default rather than the name of this shop.',
         pl: 'zainstalowany skrót ma domyślną nazwę platformy zamiast nazwy tego sklepu.',
+      },
+    },
+    secret: false,
+    generable: false,
+    owner: { kind: 'application', application: 'storefront' },
+    consumers: ['storefront'],
+    addressOf: null,
+  },
+  {
+    name: 'STOREFRONT_GENERATOR_MARKER',
+    describes: {
+      en: 'Whether every page names the platform it runs on, in a generator meta tag and an X-Powered-By header, both saying "Endora Commerce" with no version. Set it to off to send neither. It is read when the storefront is built.',
+      pl: 'Czy każda strona podaje platformę, na której działa, w znaczniku meta generator i nagłówku X-Powered-By, oba z tekstem „Endora Commerce” bez numeru wersji. Ustaw off, aby nie wysyłać żadnego z nich. Wartość jest odczytywana podczas budowania sklepu.',
+    },
+    requirement: {
+      kind: 'optional',
+      without: {
+        en: 'both are sent, which is the default. Technology-detection tools then recognise the shop as Endora Commerce; nothing is sent anywhere by the storefront itself.',
+        pl: 'oba są wysyłane, i to jest ustawienie domyślne. Narzędzia rozpoznające technologie stron widzą wtedy sklep jako Endora Commerce; sam sklep niczego nigdzie nie wysyła.',
       },
     },
     secret: false,

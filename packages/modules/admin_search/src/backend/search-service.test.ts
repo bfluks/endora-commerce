@@ -61,7 +61,15 @@ function build(
   const service = new AdminSearchService({
     registry,
     permissions: { listPermissions: async () => opts.permissions ?? ALL_PERMISSIONS },
-    i18n: { translate },
+    i18n: {
+      translate,
+      translatePlural: async () => {
+        throw new Error('translatePlural is not used here');
+      },
+      translateRich: async () => {
+        throw new Error('translateRich is not used here');
+      },
+    },
     settings: { read: async () => opts.snapshot ?? settings() },
     logger,
     ...(opts.deadlineMs !== undefined ? { deadlineMs: opts.deadlineMs } : {}),
@@ -83,6 +91,27 @@ describe('AdminSearchService.search', () => {
     expect(search).not.toHaveBeenCalled();
     expect(result.data).toEqual({ query: 'ab', groups: [] });
     expect(result.meta).toMatchObject({ belowMinimumLength: true, minimumQueryLength: 3 });
+  });
+
+  it('searches a "#" text by record number alone, however short, skipping types without a selected number', async () => {
+    const orders = vi.fn(async (_input: unknown) => ({ hits: [hit('a')], hasMore: false }));
+    const crm = vi.fn(async () => ({ hits: [], hasMore: false }));
+    const { service } = build(
+      [
+        fakeProvider({ search: orders }),
+        fakeProvider({ entityType: 'crm.opportunity', moduleId: 'crm', requiredPermission: 'crm:read', search: crm }),
+      ],
+      {
+        snapshot: settings({
+          stored: { version: 1, entities: { 'crm.opportunity': { enabled: true, fields: ['organizationName'] } } },
+        }),
+      },
+    );
+    const result = await service.search({ ...request, q: ' #1 ' });
+    expect(orders.mock.calls[0]?.[0]).toMatchObject({ text: '1', likeEscaped: '1', fields: ['number'] });
+    expect(crm).not.toHaveBeenCalled();
+    expect(result.data).toMatchObject({ query: '#1', groups: [{ entityType: 'orders.order' }] });
+    expect(result.meta.belowMinimumLength).toBe(false);
   });
 
   it('runs providers concurrently', async () => {
@@ -198,7 +227,7 @@ describe('AdminSearchService.search', () => {
   });
 
   it('defaults the limit to the setting and clamps it to 25', async () => {
-    const search = vi.fn(async () => ({ hits: [], hasMore: false }));
+    const search = vi.fn(async (_input: unknown) => ({ hits: [], hasMore: false }));
     const { service } = build([fakeProvider({ search })], { snapshot: settings({ resultsPerEntity: 7 }) });
     const first = await service.search({ ...request, q: 'acme' });
     expect(search.mock.calls[0]?.[0]).toMatchObject({ limit: 7 });
@@ -209,7 +238,7 @@ describe('AdminSearchService.search', () => {
   });
 
   it('does not call a type disabled by configuration, and passes the resolved fields', async () => {
-    const orders = vi.fn(async () => ({ hits: [], hasMore: false }));
+    const orders = vi.fn(async (_input: unknown) => ({ hits: [], hasMore: false }));
     const crm = vi.fn(async () => ({ hits: [], hasMore: false }));
     const { service } = build(
       [

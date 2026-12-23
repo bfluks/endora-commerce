@@ -83,8 +83,9 @@
  *     not settings calls at all, which is part of why D-42's check read clean
  *     across all four.
  *
- * Reading `channel.isPublic` (price-visibility) off an already-resolved
- * channel is NOT a violation — it is a property read, neither signal.
+ * Reading a display property (`channel.defaultCurrency`,
+ * `channel.anonymousAccess`) off an already-resolved channel is NOT a
+ * violation — it is a property read, neither signal.
  *
  * ## One analysis, two hosts
  *
@@ -99,6 +100,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import ts from 'typescript';
+import { isUuidShape } from '@endora-commerce/contracts';
 
 /**
  * The whole of `src/` is scanned, not `modules/` plus `kernel/`.
@@ -143,8 +145,6 @@ function isStorefrontSurface(relPath: string): boolean {
 
 const RAW_CHANNEL_SQL = /\bfrom\s+sales_channels\b/i;
 
-/** The shape `sales_channels.id` has. */
-const CHANNEL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
 /**
@@ -169,7 +169,7 @@ function isSettingsReceiver(receiver: string): boolean {
  * here", and that ambiguity is what let `'default'` survive beside it.
  */
 function isNotAChannelId(literal: string): boolean {
-  return !CHANNEL_UUID.test(literal) || literal.toLowerCase() === NIL_UUID;
+  return !isUuidShape(literal) || literal.toLowerCase() === NIL_UUID;
 }
 
 /**
@@ -227,6 +227,28 @@ function isSentHeaderName(node: ts.Node): boolean {
     return false;
   }
   return !isAssignmentTarget(object);
+}
+
+/**
+ * Naming the header in a response's `Vary` is not reading it.
+ *
+ * A route whose answer differs per request channel says so to every cache in
+ * between — `reply.header('Vary', 'X-Sales-Channel')`, the storefront redirect
+ * map (`specs/213-url-redirects/`). The shape exempted is the literal as the
+ * **second** argument of a `.header(…)` or `.setHeader(…)` call whose first
+ * argument is the literal `Vary`, in any case. The name as the value of any
+ * other header, as a header's name, or passed to anything that is not such a
+ * method call is not exempt.
+ */
+function isVaryHeaderValue(node: ts.Node): boolean {
+  const call = node.parent;
+  if (call === undefined || !ts.isCallExpression(call)) return false;
+  if (call.arguments[1] !== node) return false;
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee)) return false;
+  if (callee.name.text !== 'header' && callee.name.text !== 'setHeader') return false;
+  const name = call.arguments[0];
+  return name !== undefined && ts.isStringLiteralLike(name) && name.text.toLowerCase() === 'vary';
 }
 
 /**
@@ -307,7 +329,6 @@ function isChannelIdExpression(text: string): boolean {
   if (/(^|[^a-z0-9_])(sales)?channelid$/i.test(trimmed)) return true;
   return /\??\.id$/.test(trimmed) && /channel|getSystemDefault/i.test(trimmed);
 }
-
 
 export interface Violation {
   file: string; // relative to src/
@@ -459,7 +480,8 @@ export function analyzeSource(source: string, relPath: string): Violation[] {
       ts.isStringLiteralLike(node) &&
       CHANNEL_HEADERS.has(node.text.toLowerCase()) &&
       !isCorsHeaderDeclaration(node) &&
-      !isSentHeaderName(node)
+      !isSentHeaderName(node) &&
+      !isVaryHeaderValue(node)
     ) {
       violations.push({
         file: relPath,
