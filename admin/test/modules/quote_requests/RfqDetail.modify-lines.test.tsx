@@ -383,7 +383,7 @@ describe('Modify — separators (US5, FR-020 – FR-022)', () => {
     // Move *Spares* into Hall (the end of it).
     await userEvent.click(
       within(separatorRow('Spares')).getByRole('button', {
-        name: en('lineGroups.moveToGroup', { name: en('quoteLines.separator.ariaRow', { title: 'Spares' }) }),
+        name: en('lineGroups.moveLine', { name: en('quoteLines.separator.ariaRow', { title: 'Spares' }) }),
       }),
     );
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Hall' }));
@@ -594,7 +594,7 @@ describe('Modify — accessory suggestions (US4, FR-017 – FR-019)', () => {
   it('follows the suggester where it was moved meanwhile', async () => {
     await openModify({ accessories: ACCESSORIES });
     await pickInHall();
-    await userEvent.click(within(row('Linen shade')).getByRole('button', { name: en('lineGroups.moveToGroup', { name: 'Linen shade' }) }));
+    await userEvent.click(within(row('Linen shade')).getByRole('button', { name: en('lineGroups.moveLine', { name: 'Linen shade' }) }));
     await userEvent.click(await screen.findByRole('menuitem', { name: en('lineGroups.ungrouped') }));
     await addAccessory('Cable clip');
     const body = await save();
@@ -724,6 +724,17 @@ describe('Modify — a quote without groups (FR-020, FR-022)', () => {
     expect(screen.getByTestId('tab-unsaved-dot')).toBeInTheDocument();
     const body = await save();
     expect(names(body)).toEqual([P.bulb, P.lamp, P.cable]);
+  });
+
+  // Defect (second review round): dragging was the only pointer way to reorder (WCAG 2.5.7).
+  it('moves a line with Move up / Move down in its menu, the menu in the product cell', async () => {
+    await openModify({ quote: ungrouped });
+    const trigger = within(row('Spare bulb')).getByRole('button', { name: en('lineGroups.moveLine', { name: 'Spare bulb' }) });
+    expect(trigger.closest('th[scope="row"]')).not.toBeNull();
+    await userEvent.click(trigger);
+    await userEvent.click(await screen.findByRole('menuitem', { name: en('lineGroups.moveLineUp') }));
+    const body = await save();
+    expect(names(body)).toEqual([P.lamp, P.bulb, P.cable]);
   });
 });
 

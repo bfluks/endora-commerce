@@ -166,7 +166,7 @@ describe('RfqDetail — Modify with groups (T030)', () => {
     await userEvent.clear(name);
     await userEvent.type(name, 'Hall A');
     await userEvent.click(screen.getByRole('button', { name: 'Delete group Spare' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Move Washer to group' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Move Washer' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Hall A' }));
     const body = await saveBody();
     expect(body.groups).toEqual([{ key: HALL, id: HALL, name: 'Hall A' }]);
@@ -182,7 +182,7 @@ describe('RfqDetail — Modify with groups (T030)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add group' }));
     const fields = screen.getAllByRole('textbox', { name: 'Group name' });
     await userEvent.type(fields[2]!, 'Options');
-    await userEvent.click(screen.getByRole('button', { name: 'Move Bolt to group' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Move Bolt' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Options' }));
     await userEvent.click(within(region('Hall')).getByRole('button', { name: QR_EN['quoteLines.addEmptyLine']! }));
     expect(lineRows(region('Hall'))).toHaveLength(2);

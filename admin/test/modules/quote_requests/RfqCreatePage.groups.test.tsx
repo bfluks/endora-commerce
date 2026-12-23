@@ -167,7 +167,7 @@ describe('RfqCreatePage — groups (T032)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add group' }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Group name' }), 'Hall A');
     // The quick search still adds to Ungrouped; the menu moves Gadget into Hall A.
-    await userEvent.click(screen.getByRole('button', { name: 'Move Gadget to group' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Move Gadget' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Hall A' }));
     // A group's Add products (spec 208) opens the browser and lands its products in that group.
     await userEvent.click(within(rowgroup('Hall A')).getByRole('button', { name: QR_EN['quoteLines.picker.addProducts']! }));
@@ -211,7 +211,7 @@ describe('RfqCreatePage — groups (T032)', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Add group' }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Group name' }), 'Hall A');
-    await userEvent.click(screen.getAllByRole('button', { name: 'Move Widget to group' })[1]!);
+    await userEvent.click(screen.getAllByRole('button', { name: 'Move Widget' })[1]!);
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Hall A' }));
     const hallQuantity = within(rowgroup('Hall A')).getByRole('textbox', { name: 'rfqCreate.field.quantity Widget' });
     await userEvent.clear(hallQuantity);

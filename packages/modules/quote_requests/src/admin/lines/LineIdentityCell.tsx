@@ -35,6 +35,11 @@ export interface LineIdentityCellProps {
   readonly label?: ReactNode;
   /** Before the thumbnail, e.g. an editor's drag handle. */
   readonly leading?: ReactNode;
+  /**
+   * Under the thumbnail and the name, at the cell's full width, e.g. a product picker that would
+   * show only a few characters beside the thumbnail.
+   */
+  readonly below?: ReactNode;
   readonly children?: ReactNode;
   readonly className?: string;
 }
@@ -112,6 +117,22 @@ export function LineIdentityCell(props: LineIdentityCellProps): ReactNode {
           {props.children}
         </div>
       </div>
+      {props.below !== undefined ? <div className="mt-1 w-full min-w-0">{props.below}</div> : null}
     </th>
+  );
+}
+
+/**
+ * An editor line's drag handle with its menu (`LineGroupsEditor`'s `moveMenu`: *Move up* / *Move
+ * down*, *Move to group*) under it, for `LineIdentityCell`'s `leading`: one narrow column, so the
+ * menu widens neither the identity cell nor the sticky actions column (contracts/admin-ui.md §2a).
+ */
+export function LineMoveControls({ handle, menu }: { handle: ReactNode; menu: ReactNode }): ReactNode {
+  if (!handle && !menu) return null;
+  return (
+    <div className="flex flex-col items-center" data-line-move-controls="">
+      {handle}
+      {menu}
+    </div>
   );
 }

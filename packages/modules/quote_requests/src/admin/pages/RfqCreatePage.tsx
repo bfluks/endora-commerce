@@ -58,7 +58,7 @@ import { shareConfirmMessage, shareCustomerName } from '../share-confirm.js';
 import type { RfqDetailArrival } from './rfq-page-notice.js';
 import { contactChoosable } from '../parties.js';
 import { LineCatalogStatus, LineTableScroll } from '../lines/QuoteLinesReadTable.js';
-import { LineIdentityCell } from '../lines/LineIdentityCell.js';
+import { LineIdentityCell, LineMoveControls } from '../lines/LineIdentityCell.js';
 import { LineAttributeCells, LineAttributeHeads } from '../lines/LineAttributeCells.js';
 import { LineDescriptionField } from '../lines/LineDescriptionField.js';
 import { SeparatorRow } from '../lines/SeparatorRow.js';
@@ -1372,6 +1372,7 @@ export function RfqCreatePage(): ReactNode {
               columnCount={columnCount}
               isSpanning={isSeparatorDraft}
               reorderUngrouped
+              stepMoves
               labelRows
               spanContentClassName={STICKY_SPAN_CONTENT}
               renderTable={({ header, body: sections }): ReactNode => (
@@ -1388,17 +1389,17 @@ export function RfqCreatePage(): ReactNode {
                   <TableHead scope="col" className={STICKY_START_CELL}>
                     {t('rfqCreate.field.product')}
                   </TableHead>
-                  <TableHead id={`${itemsId}-qty`} scope="col" className="w-28 min-w-24">
+                  <TableHead id={`${itemsId}-qty`} scope="col" className="w-24 min-w-20">
                     {t('rfqCreate.field.quantity')}
                   </TableHead>
-                  <TableHead id={`${itemsId}-price`} scope="col" className="w-40 min-w-32">
+                  <TableHead id={`${itemsId}-price`} scope="col" className="w-32 min-w-28">
                     {t('rfqCreate.field.agreedUnitPrice')}
                   </TableHead>
                   <LineAttributeHeads columns={catalog.columns} />
                   <TableHead scope="col" className={cn('text-right', STICKY_END_BEFORE_ACTIONS_CELL)} data-sticky-end="">
                     {t('rfq.detail.modify.lineTotal')}
                   </TableHead>
-                  <TableHead scope="col" className={cn('w-20', STICKY_ACTIONS_CELL)} data-sticky-actions="">
+                  <TableHead scope="col" className={cn('w-12', STICKY_ACTIONS_CELL)} data-sticky-actions="">
                     <span className="sr-only">{t('rfq.detail.actions')}</span>
                   </TableHead>
                 </TableRow>
@@ -1498,7 +1499,9 @@ export function RfqCreatePage(): ReactNode {
                         name={row.name}
                         entry={entry}
                         className="align-top"
-                        leading={slots.handle}
+                        // The handle with the line's menu under it: the menu does not widen the
+                        // sticky actions column (contracts/admin-ui.md §2a).
+                        leading={<LineMoveControls handle={slots.handle} menu={slots.moveMenu} />}
                         label={
                           <div id={`${rowId}-name`} data-line-name className="font-medium">
                             {row.name}
@@ -1523,7 +1526,7 @@ export function RfqCreatePage(): ReactNode {
                         <Input
                           id={`${rowId}-qty`}
                           // A refused create focuses this field: it clears the sticky bar (WCAG 2.4.11).
-                          className="w-24 scroll-mb-32"
+                          className="w-20 scroll-mb-32"
                           type="text"
                           inputMode="numeric"
                           aria-labelledby={`${itemsId}-qty ${rowId}-name`}
@@ -1541,7 +1544,7 @@ export function RfqCreatePage(): ReactNode {
                       <TableCell className="align-top">
                         <Input
                           id={`${rowId}-price`}
-                          className="w-32 scroll-mb-32"
+                          className="w-28 scroll-mb-32"
                           type="number"
                           min={0}
                           step="0.0001"
@@ -1572,7 +1575,6 @@ export function RfqCreatePage(): ReactNode {
                       </TableCell>
                       <TableCell className={cn('align-top', STICKY_ACTIONS_CELL)}>
                         <div className="flex items-center gap-1">
-                          {slots.moveMenu}
                           <Button
                             variant="ghost"
                             size="icon"

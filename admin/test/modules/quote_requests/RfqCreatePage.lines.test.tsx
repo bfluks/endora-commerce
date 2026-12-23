@@ -431,7 +431,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     await waitForContact(CUSTOMER.id);
     await pick(user, browseButton(), [product(1), product(2), product(3)]);
     await addGroup(user, 'Hall A');
-    await user.click(screen.getByRole('button', { name: qr('lineGroups.moveToGroup', { name: 'Widget 02' }) }));
+    await user.click(screen.getByRole('button', { name: qr('lineGroups.moveLine', { name: 'Widget 02' }) }));
     await user.click(await screen.findByRole('menuitem', { name: 'Hall A' }));
 
     await addSeparatorIn(user, rowgroup('Hall A'), 'Hall fittings');
@@ -454,7 +454,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     // Move "Hall fittings" to Ungrouped through its menu, then remove "Remove me".
     await user.click(
       screen.getByRole('button', {
-        name: qr('lineGroups.moveToGroup', { name: qr('quoteLines.separator.ariaRow', { title: 'Hall fittings' }) }),
+        name: qr('lineGroups.moveLine', { name: qr('quoteLines.separator.ariaRow', { title: 'Hall fittings' }) }),
       }),
     );
     await user.click(await screen.findByRole('menuitem', { name: qr('lineGroups.ungrouped') }));
@@ -632,7 +632,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     // stays with the section the batch went into, now the Ungrouped section's footer.
     await addGroup(user, 'Hall A');
     for (const name of ['Widget 02', 'Widget 03']) {
-      await user.click(screen.getByRole('button', { name: qr('lineGroups.moveToGroup', { name }) }));
+      await user.click(screen.getByRole('button', { name: qr('lineGroups.moveLine', { name }) }));
       await user.click(await screen.findByRole('menuitem', { name: 'Hall A' }));
     }
     const panel = within(rowgroup(qr('lineGroups.ungrouped'))).getByRole('region', region);

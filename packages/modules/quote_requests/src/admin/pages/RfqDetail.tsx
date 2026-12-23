@@ -105,7 +105,7 @@ import { activeRfqTab } from '../lib/rfq-detail-tabs.js';
 import { QuoteRequestPdfDialog, type QuoteRequestPdfMode } from '../components/QuoteRequestPdfDialog.js';
 import { shareConfirmMessage, shareCustomerName } from '../share-confirm.js';
 import { LineCatalogStatus, LineTableScroll, QuoteLinesReadTable } from '../lines/QuoteLinesReadTable.js';
-import { LineIdentityCell } from '../lines/LineIdentityCell.js';
+import { LineIdentityCell, LineMoveControls } from '../lines/LineIdentityCell.js';
 import { LineAttributeCells, LineAttributeHeads } from '../lines/LineAttributeCells.js';
 import { LineDescriptionField } from '../lines/LineDescriptionField.js';
 import { LineTexts } from '../lines/LineTexts.js';
@@ -1000,7 +1000,7 @@ export function RfqDetail(): ReactNode {
           sidebarShown && id !== undefined ? (
             // Issue #1452 (UX audit DS-20) — what other modules say about the request, as
             // sections of one card at a sidebar's width; never a card in a card.
-            <aside aria-label={tPdf('detail.sidebar.label')} className="mb-4 min-w-0 xl:col-start-2 xl:row-start-1">
+            <aside aria-label={tPdf('detail.sidebar.label')} className="mb-4 min-w-0 2xl:col-start-2 2xl:row-start-1">
               <Card>
                 <CardContent className="space-y-(--section-gap)">
                   <AdminZone name="quote_request.detail.sidebar" props={{ quoteRequestId: id }} chrome="section" />
@@ -1011,7 +1011,7 @@ export function RfqDetail(): ReactNode {
         }
       >
         <RecordTabs
-          className={cn('mb-4', tab !== 'modify' && 'overflow-hidden', sidebarShown && 'min-w-0 xl:col-start-1')}
+          className={cn('mb-4', tab !== 'modify' && 'overflow-hidden', sidebarShown && 'min-w-0 2xl:col-start-1')}
           items={[
             { value: 'overview', label: t('rfq.detail.tabs.overview'), icon: <ClipboardList /> },
             ...(!isTerminal
@@ -2172,6 +2172,7 @@ function ModifyCard({
           columnCount={columnCount}
           labelRows
           reorderUngrouped
+          stepMoves
           // Group headings, summaries and footers stay in view while the table scrolls sideways.
           spanContentClassName={SPAN_EDIT_CONTENT}
           isSpanning={isSeparatorDraft}
@@ -2316,16 +2317,22 @@ function ModifyCard({
                   variantLabel={orig?.variantLabel}
                   entry={l.productId ? catalog.entryOf(l.productId, l.variantId) : null}
                   className="w-48 min-w-48 align-top [&_input]:scroll-mb-32 md:w-auto md:min-w-[16rem]"
-                  leading={slots.handle}
+                  // The handle with the line's menu (*Move up* / *Move down*, *Move to group*) under
+                  // it: the menu does not widen the sticky actions column (§2a).
+                  leading={<LineMoveControls handle={slots.handle} menu={slots.moveMenu} />}
                   label={
-                    <div className="w-full min-w-0 flex-1 space-y-1">
-                      {/* The name in full, wrapping: the field below can only show its start (§2a). */}
-                      {l.productId ? (
-                        <div data-line-name="" className="font-medium">
-                          {lineName(l)}
-                          {orig?.variantLabel ? <small className="font-normal"> ({orig.variantLabel})</small> : null}
-                        </div>
-                      ) : null}
+                    // The name in full, wrapping: the field below can only show its start (§2a).
+                    l.productId ? (
+                      <div data-line-name="" className="min-w-0 flex-1 font-medium">
+                        {lineName(l)}
+                        {orig?.variantLabel ? <small className="font-normal"> ({orig.variantLabel})</small> : null}
+                      </div>
+                    ) : (
+                      <span />
+                    )
+                  }
+                  // The picker at the cell's full width, under the thumbnail and the name.
+                  below={
                       <ProductPicker
                         mode="select"
                         id={`rfq-modify-${l.key}-product`}
@@ -2364,7 +2371,6 @@ function ModifyCard({
                           if (v) prefillAgreed(l.key, { productId: v, variantId: null, quantity: qtyNum });
                         }}
                       />
-                    </div>
                   }
                 >
                   {showsMarker ? <NoFixedPriceMarker className="mt-1" /> : null}
@@ -2397,7 +2403,7 @@ function ModifyCard({
                     aria-describedby={orig?.minimumWarning ? `rfq-line-${i}-minimum` : undefined}
                     value={l.quantity}
                     onChange={(e): void => updateLine(l.key, { quantity: e.target.value })}
-                    className="w-24 scroll-mb-32 tabular-nums"
+                    className="w-20 scroll-mb-32 tabular-nums"
                   />
                   <MinimumWarningBadge
                     id={`rfq-line-${i}-minimum`}
@@ -2413,7 +2419,7 @@ function ModifyCard({
                     aria-labelledby={`${modifyId}-price rfq-modify-${l.key}-name`}
                     value={l.agreedUnitPrice}
                     onChange={(e): void => updateLine(l.key, { agreedUnitPrice: e.target.value })}
-                    className="w-32 scroll-mb-32 tabular-nums"
+                    className="w-28 scroll-mb-32 tabular-nums"
                   />
                 </TableCell>
                 <TableCell className="align-top">
@@ -2439,7 +2445,6 @@ function ModifyCard({
                 </TableCell>
                 <TableCell className={cn('align-top', STICKY_ACTIONS_CELL)}>
                   <div className="flex items-center gap-1">
-                    {slots.moveMenu}
                     {l.productId && canSplitLine(qtyNum) ? (
                       <Button
                         type="button"
@@ -2544,9 +2549,9 @@ function ModifyCard({
 function DetailSidebarLayout({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }): ReactNode {
   if (sidebar === null) return children;
   return (
-    // Beside the tabs from `xl` only: below it the sidebar would leave the line table too narrow for
-    // a line's product, quantity and agreed price (spec 208, contracts/admin-ui.md §2a).
-    <div className="grid items-start gap-x-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+    // Beside the tabs from `2xl` (1536 px) only: below it the sidebar left *Modify*'s line table too
+    // narrow for a line's product, quantity and agreed price (spec 208, contracts/admin-ui.md §2a).
+    <div className="grid items-start gap-x-6 2xl:grid-cols-[minmax(0,1fr)_20rem]">
       {children}
       {sidebar}
     </div>
