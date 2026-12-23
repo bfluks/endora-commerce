@@ -2,6 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import { ERROR_CODES, type OrderReadPort } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 import { rethrowIfModuleDisabled, type PlatformLogger } from '@endora-commerce/platform/kernel';
+import { mergeWriteRefusal } from '@endora-commerce/platform/tenancy';
 import type { ProjectOrderJoinOutcome } from '../entities/project-order-join.entity.js';
 import type { LinkService } from './link-service.js';
 import { anyRowExists } from './scheduled-work-probe.js';
@@ -60,6 +61,32 @@ export async function settleOrderJoin(
     [outcome, orderId],
   )) as unknown[];
   return rows.length > 0;
+}
+
+/**
+ * An order unlinked by hand: its row settled as `by_hand`, **written settled**
+ * when the subscriber has not noted the order yet — so its later insert, which
+ * does nothing on conflict, finds the order decided (FR-018). Written only for
+ * an order whose Organization is on a Project with a linked quote, the
+ * subscriber's own condition; any other order is never noted. Inside the
+ * caller's transaction, after its Project lock: the row is the last lock taken,
+ * as in the scheduled join's link.
+ */
+export async function settleOrderJoinByHand(
+  em: Pick<EntityManager, 'execute'>,
+  orderId: string,
+  organizationId: string,
+): Promise<void> {
+  await em.execute(
+    `insert into "project_order_joins" ("order_id", "settled_at", "outcome")
+     select ?::uuid, now(), 'by_hand' where exists (
+       select 1 from "project_links" l
+         join "project_organizations" po on po."project_id" = l."project_id"
+        where l."record_kind" = 'quote_request' and po."organization_id" = ?::uuid)
+     on conflict ("order_id") do update set "settled_at" = now(), "outcome" = 'by_hand'
+      where "project_order_joins"."settled_at" is null`,
+    [orderId, organizationId],
+  );
 }
 
 /** How long a failing row is tried for before it is given up. */
@@ -190,6 +217,11 @@ export class OrderProjectLinkService {
       rethrowIfModuleDisabled(error);
       if (error instanceof OrderJoinSettledElsewhereError) return;
       if (error instanceof HttpError && error.code === ERROR_CODES.PROJECT_LINK_ORGANIZATION_MISMATCH) {
+        // An Organization merge moves the order and the Project's Organizations
+        // in separate steps: between them the mismatch is the merge's, not real.
+        if (projectId !== null && (await this.#mergingOrganization(projectId, order.organizationId))) {
+          return this.#putOff(row, now, { reason: 'organization-merging', projectId, organizationId: order.organizationId }, summary);
+        }
         return this.#settle(orderId, 'organization_mismatch', { projectId, organizationId: order.organizationId }, summary);
       }
       if (error instanceof HttpError && error.code === ERROR_CODES.PROJECT_RECORD_ALREADY_LINKED) {
@@ -200,6 +232,21 @@ export class OrderProjectLinkService {
     }
     summary.linked += 1;
     this.deps.log.info({ orderId, projectId, outcome: 'linked' }, 'projects: an order joined the project of its quote');
+  }
+
+  /**
+   * Whether the order's Organization or one of the Project's is frozen by an
+   * Organization merge in progress — the process's freeze set, a map lookup.
+   */
+  async #mergingOrganization(projectId: string, orderOrganizationId: string): Promise<boolean> {
+    const frozen = (id: string): boolean =>
+      mergeWriteRefusal('organization', id)?.code === ERROR_CODES.RECORD_MERGE_IN_PROGRESS;
+    if (frozen(orderOrganizationId)) return true;
+    const rows = (await this.deps.emFactory().execute(
+      `select "organization_id" from "project_organizations" where "project_id" = ?`,
+      [projectId],
+    )) as Array<{ organization_id: string }>;
+    return rows.some((row) => frozen(row.organization_id));
   }
 
   async #settle(
