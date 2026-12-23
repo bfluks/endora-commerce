@@ -1139,10 +1139,9 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   keys had already landed with Block A, in the core bundle beside every other history sentence
   (`packages/modules/_i18n/i18n/{en,pl}.json`), so H2 added none; the test passes unchanged. T069/T070:
   the *Modify* editor is the read view's table (`LineGroupsEditor` gained the opt-in `renderTable`,
-  `labelRows` and `spanContentClassName`; `SeparatorRow` an optional `error`). In an ungrouped quote a new
-  separator goes to the end of the lines and is not reordered, as lines there are not; measured in Chromium
-  at 1100 px (4 attribute columns) and 390 px: no page overflow, sticky columns hold, an open product list
-  is not clipped.
+  `labelRows` and `spanContentClassName`; `SeparatorRow` an optional `error`). *Superseded by the review
+  round below:* an ungrouped quote's lines and separators now reorder (`reorderUngrouped`), and the layout
+  changed (§2a).
 
 **Verification**: T069, T071; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqDetail.modify-payload.test.tsx test/modules/quote_requests/RfqDetail.modify-draft.test.tsx test/modules/quote_requests/RfqDetail.modify-save-bar.test.tsx`.
 
@@ -1166,6 +1165,69 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   group, *Add separator* and the suggestions panel sit under the bare list. The agreed-price prefill
   now follows the contact the fields show, so the party re-read on a channel change no longer clears
   and re-asks every price.
+
+  *Status (review fix round, 2026-12-23, on `feat/208-h-quote-screens`):* done, commits `876307e61`,
+  `ecd4b4aac`, `9e130915b`, `b6915a2b8` and the docs commit. What changed, by the reviewers' points:
+  - **A.** `backend/test/helpers/picker-hosts.ts` names `ProductBrowserDialog` for `RfqDetail.tsx`;
+    `admin/test/unit/list-page-adoption.test.ts` lists `RfqCreatePage.tsx` in `NOT_A_LIST` (an entry form; the
+    table is the lines being entered). Both reproduced red before the change; the unit suite is green, the
+    contract twin needs PostgreSQL and was not run here.
+  - **B.** `LineGroupsEditor` opt-in `reorderUngrouped` (kit test: handle, keyboard move, announcement, no
+    *Move to group*, unchanged without the prop). Both screens pass it. Tests: `RfqDetail.modify-lines` *a
+    quote without groups* (new separator focused, moved above the first line by keyboard, body
+    `{ title, groupKey: null, lineIndex: 0 }`, untouched quote clean; a line moved, body in the new order) and
+    `RfqCreatePage.lines` (the ungrouped-separator test extended: moved above the first line, `lineIndex: 0` —
+    its old expectation `lineIndex: 2` belonged to the defect).
+  - **C.** One column order on both editors (contracts/admin-ui.md §2a); the description in a row of its own
+    through the new opt-in `renderLineDetail`; `LineTableScroll` scrolls a focused field clear of the sticky
+    cells; identity cell `overflow-wrap: anywhere`, content capped at 24rem, handle and thumbnail above the
+    name below `md`; *Overview* totals below `md` keep label and amount together at the left edge; the detail
+    sidebar beside the tabs from `xl` only (at 1100 px it left the table 416 px); *Modify* shows the wrapping
+    name above the product field. **Measured** in Chromium against the real admin (vite dev, Playwright fake
+    API; three lines, one with a 32-character unbroken word), 0 and 4 attribute columns, English and Polish —
+    identical in both languages unless noted:
+
+    | Screen | 1440 px | 1100 px | 390 px |
+    | --- | --- | --- | --- |
+    | Overview | product col 298 (0 cols; pl 243) / 224 (4 cols); totals labels and amounts visible | 302 (pl 245) / 224 | page overflow 0; product col 144; net, VAT, gross label and amount visible |
+    | Modify | product col 256; product, quantity, price visible; description 740 | same; description 744 | page overflow 0; product col 192, name 148 wide (wrapping); focused quantity left 233 ≥ sticky edge 226; description 306 |
+    | Create | product col 307 (0 cols; pl 279) / 224 (4 cols); all three visible; description 716 | same as 1440 | page overflow 0; product col 144, name 100 wide (wrapping); focused quantity left 185 ≥ sticky edge 178; description 306 |
+
+    With 4 attribute columns the product column stays at its minimum on every screen (224/256/144), so the
+    32-character word does not widen it.
+  - **D.** A refused save (client or `400`) focuses and scrolls to the first field in error
+    (`focusFirstInvalidField`); removing a row focuses the next row of its section, else the previous one,
+    else the section's *Add products*; *Add separator* / *Add empty line* focus the new row's first field;
+    *Retry* keeps focus on the panel's named region; *Dismiss* focuses the section's *Add products*. Tests:
+    assertions added to the existing `RfqDetail.modify-lines` and `RfqCreatePage.lines` cases, and one new
+    `lines-components` case for *Retry*.
+  - **E.** *Add products* / *Add empty line* / *Add separator* on both screens (the create screen's
+    *Browse products* above the table is gone; its quick add stays); quantity and price named by column and
+    line on both; product field, *Remove*, *Split line* and the description named by the line; the separator
+    handle "… Separator: <title>" on both; the kind summary's total row *Total* / *Razem*
+    (`quoteLines.kindSummary.total` replaces `pricedLinesTotal`); `lines/line-refusals.ts` maps
+    `items.N` / `separators.N` refusals for both pages and translates a separator refusal
+    (`quoteLines.separator.refused`, never the Zod `issue`); `LineCatalogStatus` with *Retry* on both editors;
+    the `SeparatorRow` comment moved.
+  - **F.** `addAccessory` and `addSeparator` use functional updates. Deterministic test in
+    `RfqCreatePage.lines` (*keeps a price answer that lands in the same tick as Add separator*): red with the
+    old array write, green now.
+  - **Existing assertions changed** (lookups, not weakened): locators for the renamed buttons and the
+    line-named fields in 20 test files; `RfqDetail.lines` totals now `getAllByText` (the gross is written
+    beside its label below `md` and in the sticky cell from `md`; CSS shows one, jsdom both);
+    `RfqCreatePage.lines` refused-separator text is the translated sentence instead of the envelope
+    message; `RfqDetail.modify-scan` header list gains the actions column; `RfqCreatePage.parties` picks the
+    parties' *Retry* beside the catalogue's.
+  - **Not changed** (owner decisions): accessory suggestions outside the organisation's assortment, typed
+    texts and prices kept on a buyer change, PDF, backend.
+  - **Checks** (`set -o pipefail`, at most 2 workers), every one exit 0: admin `test/modules/quote_requests`,
+    `test/modules/orders`, `test/components/LineGroupsEditor.test.tsx`, `test/kit/kit-line-groups-spanning.test.tsx`
+    and all of `test/unit` (146 files, 1850 tests); backend `test/unit/admin_roles` under
+    `vitest.unit.config.ts` (84 tests); `typecheck` and `lint` for `admin`, `backend`,
+    `@endora-commerce/admin-kit`, `@endora-commerce/mod-quote-requests`; `check:naming`, `check:language`,
+    `i18n:hardcoded`, `check:text-budget`, `check:docs-translations` (the Polish page re-pinned). Not run here:
+    the contract suite of `picker-permission-requirements` (needs PostgreSQL). The four protected test files
+    were not touched and stayed green where they run (the order screen's product-browser test).
 
 **Verification**: T072; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqCreatePage.product-browser.test.tsx test/modules/quote_requests/RfqCreatePage.groups.test.tsx test/modules/quote_requests/RfqCreatePage.share.test.tsx`;
 `pnpm --filter backend run i18n:hardcoded`.

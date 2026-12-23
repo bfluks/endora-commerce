@@ -17,3 +17,8 @@
 - `renderTable?: ({ header, body }) => ReactNode` — the caller renders the `<table>` in its own container from the editor's `<thead>` and row groups, instead of the kit's `Table` and its scroll wrapper. For a table that scrolls inside a container the caller measures (sticky columns, edge shadows), where a second scroll container would capture the sticky cells.
 - `labelRows?: boolean` — each line's `<tr>` is named by `getLineLabel` (`aria-label`).
 - `spanContentClassName?: string` — a wrapper with this class around the content of the spanning rows the editor renders itself (section heading, empty-group hint, summary, footer), e.g. to keep it in view while the table scrolls sideways.
+
+`LineGroupsEditor` gains two more opt-in props, each inert when absent, so the order screens render and behave as before:
+
+- `reorderUngrouped?: boolean` — with no group, the bare list's lines are reorderable too: each gets the same drag handle (pointer drag, keyboard on the handle, the same announcements and instructions) and no *Move to group* menu, there being no group to move to.
+- `renderLineDetail?: (line) => ReactNode` — table layout: a second row directly below a line's row, one unnamed cell spanning `columnCount`, holding what it returns (`null` = none; a spanning line never gets one). It moves, drags and is removed with its line and accepts the same drops; the line's row drops its bottom border so the two read as one. List layout: rendered in the line's block, under `renderLine`.

@@ -184,7 +184,7 @@ describe('RfqDetail — Modify with groups (T030)', () => {
     await userEvent.type(fields[2]!, 'Options');
     await userEvent.click(screen.getByRole('button', { name: 'Move Bolt to group' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Options' }));
-    await userEvent.click(within(region('Hall')).getByRole('button', { name: QR_EN['quoteLines.addEmptyLine'] }));
+    await userEvent.click(within(region('Hall')).getByRole('button', { name: QR_EN['quoteLines.addEmptyLine']! }));
     expect(lineRows(region('Hall'))).toHaveLength(2);
     const body = await saveBody();
     const groups = body.groups as Array<{ key: string; id?: string; name: string }>;

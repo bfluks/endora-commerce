@@ -641,12 +641,11 @@ organisation in the representative's reach, as editing its lines does.
 - **Reorder groups** by dragging, from the keyboard, or with the *Move group
   up* / *Move group down* buttons. **Ungrouped** is always last and cannot be
   moved, renamed or deleted.
-- A line added with a section's own buttons joins that section: on *Modify*, a
-  group's **Add product** and every section's **Add products**; on *Create quote
-  request*, every section's **Add products**, which there replaces the group's
-  *Add product*. A line added with the create screen's **Browse products** or
-  quick add above the table joins *Ungrouped*; an accessory added from the
-  suggestions goes after the line that suggested it (see *Accessory suggestions*).
+- A line added with a section's own buttons joins that section: every section's
+  **Add products**, and on *Modify* its **Add empty line** too. A line added with
+  the create screen's quick add above the table joins *Ungrouped*; an accessory
+  added from the suggestions goes after the line that suggested it (see
+  *Accessory suggestions*).
 - A group emptied of its lines **stays** until it is deleted, shown as an empty
   drop area (*Drag lines here or use Move to group.*). Empty groups are never
   shown to the customer, printed or carried to an order.
@@ -722,14 +721,18 @@ a line themselves. A separator has no price, quantity or total, so no total, dis
 share check ever counts it.
 
 **Where they are edited.** On a quote's **Modify** tab and the **Create quote request** screen,
-each line carries a *Description for the customer* field, marked as visible to the customer. On
-*Modify* it sits under the product, with the customer's own note beside it, which cannot be edited;
-on the create screen, whose lines have no customer's note, it has a column of its own after the
-product. Each section offers *Add separator*:
-the separator is a row of the line table, with a title field, and moves like a line — drag its
-handle, move it from the keyboard, or use *Move to group* — or is removed with its delete button;
-it offers no *Split line*. An empty title blocks the save and says so on its row, and a save the
-server refuses for a description or a separator is marked on that line or separator. The admin
+each line carries a *Description for the customer* field, marked as visible to the customer, in a
+row of its own directly below its line, as wide as the visible part of the table; it moves and is
+removed with its line. The customer's own note is shown under the product on *Modify* and cannot
+be edited. Each section offers *Add separator*:
+the separator is a row of the line table, with a title field that takes the focus, and moves like
+a line — drag its handle, move it from the keyboard, or use *Move to group* while the quote has a
+group — or is removed with its delete button; it offers no *Split line*. **In a quote without
+groups**, lines and separators reorder too, by their handle and from the keyboard, so a separator
+can be put above the first line; the save sends that order. An empty title blocks the save and says
+so on its row, and a save the server refuses for a description or a separator is marked on that
+line or separator, in the admin's language. A refused save — on the screen or by the server —
+moves the focus to the first field in error, scrolled into view. The admin
 API writes both too — create on behalf (`POST /api/v1/admin/quote-requests`) or modify
 (`PATCH /api/v1/admin/quote-requests/:id`), see *API* below. The quote's *Overview* tab shows
 them: each description under its line, after the customer's note, labelled *Description for
@@ -816,25 +819,32 @@ holds — at most 200 through any write route — and reads the catalogue once p
 the number of lines.
 
 **On the quote screens.** On *Overview*, *Modify* and the *Create quote request* screen each line shows a 40 px thumbnail (a placeholder when the product
-has no image), its name and variant, its product code, and — for an administrator with
-`catalog:read` — a link that opens the product's admin page in a new tab. The configured
-attribute columns follow the product column, in the chosen order, with an empty cell where a
-line has no value. With many columns the table scrolls sideways: the product column stays on the
-left and, on wider screens, the line total on the right, with the net, VAT and gross labels beside
-it, and a shadow at the edge of a fixed column shows there is more; on a phone the line total
-scrolls with the other figures. A keyboard reaches the table and scrolls it with the arrow keys.
+has no image), its name (wrapping; a long unbroken word does not widen the column) and variant,
+its product code, and — for an administrator with `catalog:read` — a link that opens the
+product's admin page in a new tab. On *Overview* the configured attribute columns follow the
+product column, in the chosen order, with an empty cell where a line has no value. On *Modify*
+and the create screen quantity and agreed price come right after the product (on *Modify* then
+reference and difference, and proposal), then the attribute columns, the line total and the
+line's actions. With many columns the table scrolls sideways: the product column stays on the
+left and, on wider screens, the line total (and on the editing screens the actions) on the right,
+and a shadow at the edge of a fixed column shows there is more; on a phone the line total
+scrolls with the other figures, and on *Overview* the net, VAT and gross labels stay beside their
+amounts at the left edge. A field that takes the focus is scrolled clear of the fixed columns. A
+keyboard reaches the table and scrolls it with the arrow keys. On the quote's page the sidebar
+sits beside the tabs on extra-wide screens only, below them otherwise.
 The customer's note is labelled as theirs. A line whose
 product was deleted, or that the administrator may not see, shows the placeholder and the name
 stored on the line, with no code, no values and no link. While the catalogue data loads, or if it
 cannot be read, the lines, prices and totals still show, and a note under the table offers
-*Retry*.
+*Retry* — on *Modify* and the create screen as on *Overview*.
 
 **Summary by product kind.** When `quote_requests.kind_attribute` names a single-select attribute
 that still exists, a table under the quote's totals gives the quantity and value per kind, in the
 attribute's option order, then *Unclassified* for lines with no kind — including a deleted
 product's line and one the administrator may not see. A value is the line's agreed price ×
-quantity; a line without an agreed price counts in quantity only, so the total row is the
-**priced lines total**, which equals the quote's net only when every line is priced. Values are
+quantity; a line without an agreed price counts in quantity only, so the *Total* row counts every
+line's quantity but its value is the priced lines' total, which equals the quote's net only when
+every line is priced. Values are
 net; a kind none of whose lines has an agreed price shows a dash rather than 0.00, and a note under
 the table says how many lines have no agreed price. On *Modify* and the create screen, a line whose
 product data has not loaded yet (or cannot be read without `catalog:read`) is counted in a separate
@@ -844,21 +854,25 @@ is admin-only: neither the storefront nor the PDF shows it.
 ## Adding products on Modify {#adding-products-on-modify}
 
 Each section of a quote's **Modify** tab — every group, and the ungrouped lines below the
-table — offers three adds: *Add line* (*Add product* in a group: a blank line whose product is chosen
-on it), **Add products** and *Add separator*. *Add products* opens the admin's product browser for that
+table — offers three adds, named as on the create screen: **Add products**, *Add empty line* (a
+blank line whose product is chosen on it; its product field takes the focus) and *Add separator*.
+*Add products* opens the admin's product browser for that
 section: a whole-number quantity on each picked product (1 by default), a filter on the values
 of the attributes marked *Filterable*, a view of everything picked so far, and the *no fixed
 price* marker. A product already on the quote is marked and can still be picked, for a further
 line. Confirming adds one line per picked product, with its quantity, in the order picked, at the
-end of that section; nothing is added before. As with *Add line*, a quantity below the product's
+end of that section; nothing is added before. As with *Add empty line*, a quantity below the product's
 minimum order is not refused — the saved revision shows the minimum warning on the line — and a
 product outside the administrator's visibility category is refused at the save, marked on its
 line.
 
-The line table on *Modify* is the one *Overview* shows: product, configured attribute columns,
-then the figures, with the product column fixed on the left and the line total on the right on
-wider screens; the description, the customer's note and the line's actions sit under the
-product. The summary by product kind under it follows the quantities and prices as typed,
+The line table on *Modify* shows the product (handle, thumbnail, name, code, link, the
+customer's note) fixed on the left, then quantity, agreed price, reference and difference,
+proposal, the configured attribute columns, and the line total and the line's actions (*Move to
+group*, *Split line*, *Remove*, each named with the line's product) fixed on the right on wider
+screens; the description sits in a row of its own under the line. Removing a line or a separator
+moves the focus to the next row of its section, else the previous one, else the section's *Add
+products*. The summary by product kind under it follows the quantities and prices as typed,
 before the save.
 
 ## Accessory suggestions {#accessory-suggestions}
@@ -869,7 +883,7 @@ never see them. For the products a representative puts on a quote, one admin rou
 accessories, and the quote's **Modify** tab and the **Create quote request** screen offer them.
 
 **On the screens.** Once products are added — confirmed in the product picker, or, on *Modify*,
-chosen on a line added with *Add line* — a panel under their section lists the accessories, each
+chosen on a line added with *Add empty line* — a panel under their section lists the accessories, each
 once, with the products that suggest it and a note when it is already on the quote (it can still
 be added again). *Add* puts it, with the quantity set beside it (1 by default), right after the
 line of the first product that suggests it, in that line's group, even if the line was moved
@@ -2278,8 +2292,8 @@ The admin screen that drafts a quote request on a customer's behalf
 (`/quote-requests/new`, sent as `POST /api/v1/admin/quote-requests`) adds
 products in two ways:
 
-- **Browse products** opens the admin's shared product browser on the
-  **Active** tab: the catalogue in pages, with status tabs and their counts, a
+- **Add products** — under the lines, and at the end of each group — opens the
+  admin's shared product browser on the **Active** tab: the catalogue in pages, with status tabs and their counts, a
   type filter, a filter on the values of the attributes marked *Filterable* and
   a search by SKU, slug or name. Each ticked product carries a whole-number
   quantity (1 by default), the selection — reviewable on one view — survives
@@ -2289,23 +2303,21 @@ products in two ways:
   and its **All** tab leaves them out. Grouped and bundle parents are listed
   with their reason and cannot be ticked. A product already on the request can be added again, as a
   line of its own — for instance to put it in a second group.
-- **Quick add by name or SKU**, beside it, appends one product under the same
-  rules. An archived product is listed in its results, disabled, with the
+- **Quick add by name or SKU**, above the lines, appends one product under the
+  same rules. An archived product is listed in its results, disabled, with the
   reason *archived*, as on the order create screen.
 
-Both are disabled, each with a hint, for an operator without `catalog:read`,
-and so is each section's **Add products** below.
+Both are disabled, each with a hint, for an operator without `catalog:read`.
 
-Each line shows the product — thumbnail, name, product code and, with
-`catalog:read`, the link to its admin page (see *Line catalogue*) — then its
-*Description for the customer* in a column of its own, the configured attribute
-columns, an editable whole-number quantity, an editable agreed unit price, and
-its drag handle, *Move to group* and remove actions. Lines are grouped and
-separated as on *Modify* (see *Line groups* and *Line descriptions and
-separators*). Each section ends with **Add products**, which opens the same
-browser, with quantities, and adds its picks to that section; it replaces the
-*Add product* a group had on this screen. **Add separator** follows it; without
-a group, *Add separator* sits under the list. Once products are added — from a
+Each line shows the product — drag handle, thumbnail, name, product code and,
+with `catalog:read`, the link to its admin page (see *Line catalogue*) — then an
+editable whole-number quantity, an editable agreed unit price, the configured
+attribute columns, the line total and its *Move to group* and *Remove* actions;
+its *Description for the customer* is in a row of its own below it. Lines are
+grouped and separated as on *Modify* (see *Line groups* and *Line descriptions
+and separators*), and reorder without a group too. Each section ends with **Add
+products**, which opens the same browser, with quantities, and adds its picks to
+that section, then **Add separator**; without a group both sit under the list. Once products are added — from a
 browser or the quick add — the accessories they suggest are listed under their
 section (see *Accessory suggestions*), and the summary by product kind under the
 total follows the quantities and prices as typed.

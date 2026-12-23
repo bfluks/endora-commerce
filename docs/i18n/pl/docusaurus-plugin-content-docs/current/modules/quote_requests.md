@@ -591,12 +591,10 @@ inna edycja pozycji (`409 RFQ_NOT_QUOTED`). Nie dochodzi żadne nowe uprawnienie
 - **Kolejność grup** zmienia się przeciągnięciem, z klawiatury albo przyciskami przesuwania grupy w
   górę i w dół. Sekcja **Bez grupy** jest zawsze ostatnia i nie można jej przesunąć, zmienić jej
   nazwy ani jej usunąć.
-- Pozycja dodana własnymi przyciskami sekcji trafia do tej sekcji: na zakładce *Modyfikacja* —
-  przyciskiem **Dodaj produkt** grupy i przyciskiem **Dodaj produkty** każdej sekcji; na ekranie
-  *Utwórz zapytanie ofertowe* — przyciskiem **Dodaj produkty** każdej sekcji, który zastępuje tam
-  *Dodaj produkt* grupy. Pozycja dodana przyciskiem **Przeglądaj produkty** albo szybkim dodawaniem
-  nad tabelą ekranu tworzenia trafia do sekcji *Bez grupy*; akcesorium dodane z podpowiedzi trafia
-  za pozycję, która je podpowiedziała (zob. *Podpowiedzi akcesoriów*).
+- Pozycja dodana własnymi przyciskami sekcji trafia do tej sekcji: przyciskiem **Dodaj produkty**
+  każdej sekcji, a na zakładce *Modyfikacja* także jej **Dodaj pustą pozycję**. Pozycja dodana
+  szybkim dodawaniem nad tabelą ekranu tworzenia trafia do sekcji *Bez grupy*; akcesorium dodane z
+  podpowiedzi trafia za pozycję, która je podpowiedziała (zob. *Podpowiedzi akcesoriów*).
 - Grupa opróżniona z pozycji **pozostaje**, dopóki nie zostanie usunięta, i jest pokazywana jako
   puste pole upuszczania (*Przeciągnij tu pozycje lub użyj opcji Przenieś do grupy.*). Puste grupy
   nigdy nie są pokazywane klientowi, drukowane ani przenoszone do zamówienia.
@@ -668,15 +666,18 @@ nie ma ceny, ilości ani wartości, więc nie wchodzi do żadnej sumy, rabatu an
 udostępnianiu.
 
 **Gdzie się je edytuje.** Na zakładce **Modyfikacja** oferty i na ekranie **Utwórz zapytanie
-ofertowe** każda pozycja ma pole *Opis dla klienta*, oznaczone jako widoczne dla klienta. Na zakładce
-*Modyfikacja* jest ono pod produktem, a obok niego uwaga klienta, której nie da się zmienić; na
-ekranie tworzenia, gdzie pozycje nie mają uwagi klienta, ma ono własną kolumnę za produktem. Każda
-sekcja oferuje *Dodaj separator*:
-separator jest wierszem tabeli pozycji z polem tytułu i przesuwa się jak pozycja — przez
-przeciągnięcie uchwytu, z klawiatury albo przez *Przenieś do grupy* — a usuwa przyciskiem usuwania;
-nie oferuje *Podziel pozycję*. Pusty tytuł blokuje zapis i mówi o tym w swoim wierszu, a zapis, który
-serwer odrzuca z powodu opisu albo separatora, jest oznaczony przy tej pozycji lub tym
-separatorze. Oba zapisuje też API administracyjne — tworzenie w imieniu klienta
+ofertowe** każda pozycja ma pole *Opis dla klienta*, oznaczone jako widoczne dla klienta, we
+własnym wierszu bezpośrednio pod pozycją, szerokie jak widoczna część tabeli; przesuwa się i usuwa
+razem ze swoją pozycją. Uwaga klienta jest na *Modyfikacji* pokazana pod produktem i nie da się jej
+zmienić. Każda sekcja oferuje *Dodaj separator*:
+separator jest wierszem tabeli pozycji z polem tytułu, które dostaje fokus, i przesuwa się jak
+pozycja — przez przeciągnięcie uchwytu, z klawiatury albo, gdy oferta ma grupę, przez *Przenieś do
+grupy* — a usuwa przyciskiem usuwania; nie oferuje *Podziel pozycję*. **W ofercie bez grup** pozycje
+i separatory też można przestawiać, uchwytem i z klawiatury, więc separator można umieścić nad
+pierwszą pozycją; zapis wysyła tę kolejność. Pusty tytuł blokuje zapis i mówi o tym w swoim
+wierszu, a zapis, który serwer odrzuca z powodu opisu albo separatora, jest oznaczony przy tej
+pozycji lub tym separatorze, w języku panelu. Odrzucony zapis — na ekranie albo przez serwer —
+przenosi fokus do pierwszego pola z błędem i przewija do niego. Oba zapisuje też API administracyjne — tworzenie w imieniu klienta
 (`POST /api/v1/admin/quote-requests`) albo modyfikacja (`PATCH /api/v1/admin/quote-requests/:id`),
 zob. *API* poniżej. Zakładka *Przegląd* oferty je pokazuje: każdy opis pod jego pozycją, po uwadze klienta, z etykietą *Opis dla klienta*, a każdy
 separator jako belkę w jego miejscu. Separator w grupie bez pozycji też jest tam widoczny, ze
@@ -765,25 +766,32 @@ oferty — przez żadną ścieżkę zapisu nie może ich być więcej niż 200 �
 
 **Na ekranach oferty.** Na zakładkach *Przegląd* i *Modyfikacja* oraz na ekranie *Utwórz
 zapytanie ofertowe* każda pozycja pokazuje miniaturę 40 px (zastępczą, gdy produkt nie ma
-obrazu), nazwę i wariant, kod produktu oraz — administratorowi z `catalog:read` — odnośnik, który
-otwiera stronę produktu w panelu w nowej karcie. Skonfigurowane kolumny atrybutów następują po
-kolumnie produktu, w wybranej kolejności, z pustą komórką tam, gdzie pozycja nie ma wartości. Przy
-wielu kolumnach tabela przewija się w poziomie: kolumna produktu zostaje po lewej, a na szerszych
-ekranach wartość pozycji po prawej, z etykietami netto, VAT i brutto obok niej, a cień przy krawędzi
-stałej kolumny pokazuje, że jest więcej; na telefonie wartość pozycji przewija się razem z innymi
-kwotami. Do tabeli można przejść klawiaturą i przewijać ją strzałkami. Uwaga klienta jest
+obrazu), nazwę (zawijaną; długie słowo bez spacji nie poszerza kolumny) i wariant, kod produktu oraz
+— administratorowi z `catalog:read` — odnośnik, który otwiera stronę produktu w panelu w nowej
+karcie. Na *Przeglądzie* skonfigurowane kolumny atrybutów następują po kolumnie produktu, w wybranej
+kolejności, z pustą komórką tam, gdzie pozycja nie ma wartości. Na *Modyfikacji* i na ekranie
+tworzenia zaraz po produkcie są ilość i uzgodniona cena (na *Modyfikacji* potem cena odniesienia i
+różnica oraz propozycja), dalej kolumny atrybutów, wartość pozycji i działania pozycji. Przy wielu
+kolumnach tabela przewija się w poziomie: kolumna produktu zostaje po lewej, a na szerszych ekranach
+wartość pozycji (a na ekranach edycji także działania) po prawej, a cień przy krawędzi stałej
+kolumny pokazuje, że jest więcej; na telefonie wartość pozycji przewija się razem z innymi kwotami, a
+na *Przeglądzie* etykiety netto, VAT i brutto zostają przy swoich kwotach przy lewej krawędzi. Pole,
+które dostaje fokus, jest przewijane spod przypiętych kolumn. Do tabeli można przejść klawiaturą i
+przewijać ją strzałkami. Na stronie oferty panel boczny jest obok zakładek tylko na bardzo szerokich
+ekranach, na pozostałych pod nimi. Uwaga klienta jest
 oznaczona jako jego. Pozycja, której produkt
 usunięto albo której administrator nie może widzieć, pokazuje miniaturę zastępczą i nazwę
 zapisaną w pozycji, bez kodu, wartości i odnośnika. Dopóki dane katalogu się wczytują, albo gdy
 nie da się ich odczytać, pozycje, ceny i sumy nadal są widoczne, a uwaga pod tabelą oferuje
-*Ponów*.
+*Ponów* — na *Modyfikacji* i na ekranie tworzenia tak jak na *Przeglądzie*.
 
 **Podsumowanie według rodzaju produktu.** Gdy `quote_requests.kind_attribute` wskazuje istniejący
 atrybut jednokrotnego wyboru, tabela pod sumami oferty podaje ilość i wartość dla każdego rodzaju,
 w kolejności opcji atrybutu, a na końcu *Bez rodzaju* dla pozycji bez rodzaju — także pozycji
 usuniętego produktu i takiej, której administrator nie może widzieć. Wartość to uzgodniona cena
-pozycji × ilość; pozycja bez uzgodnionej ceny liczy się tylko do ilości, więc wiersz sumy to
-**suma pozycji z ceną**, równa wartości netto oferty tylko wtedy, gdy każda pozycja ma cenę.
+pozycji × ilość; pozycja bez uzgodnionej ceny liczy się tylko do ilości, więc wiersz *Razem* liczy
+ilość każdej pozycji, ale jego wartość to suma pozycji z ceną, równa wartości netto oferty tylko
+wtedy, gdy każda pozycja ma cenę.
 Wartości są netto; rodzaj, w którym żadna pozycja nie ma uzgodnionej ceny, pokazuje kreskę zamiast
 0,00, a uwaga pod tabelą podaje, ile pozycji nie ma uzgodnionej ceny. Na karcie *Modyfikacja* i na
 ekranie tworzenia pozycja, której dane produktu jeszcze się nie wczytały (albo nie da się ich
@@ -793,20 +801,25 @@ rodzaju*. Podsumowanie jest tylko w panelu: nie pokazuje go ani sklep, ani PDF.
 ## Dodawanie produktów na zakładce Modyfikacja {#adding-products-on-modify}
 
 Każda sekcja zakładki **Modyfikacja** oferty — każda grupa oraz pozycje bez grupy pod tabelą —
-oferuje trzy przyciski: *Dodaj pozycję* (w grupie *Dodaj produkt*: pusta pozycja, w której
-wybiera się produkt), **Dodaj produkty** i *Dodaj separator*. *Dodaj produkty* otwiera przeglądarkę produktów panelu dla tej
+oferuje trzy przyciski, nazwane tak jak na ekranie tworzenia: **Dodaj produkty**, *Dodaj pustą
+pozycję* (pusta pozycja, w której wybiera się produkt; jej pole produktu dostaje fokus) i *Dodaj
+separator*. *Dodaj produkty* otwiera przeglądarkę produktów panelu dla tej
 sekcji: całkowita ilość przy każdym wybranym produkcie (domyślnie 1), filtr wartości atrybutów
 oznaczonych jako *Filtrowalny*, widok wszystkiego, co już wybrano, i oznaczenie *brak ustalonej
 ceny*. Produkt, który już jest w ofercie, jest oznaczony i nadal można go wybrać jako kolejną
 pozycję. Zatwierdzenie dodaje po jednej pozycji na wybrany produkt, z jego ilością, w kolejności
-wyboru, na końcu tej sekcji; wcześniej nic nie jest dodawane. Jak przy *Dodaj pozycję*, ilość
+wyboru, na końcu tej sekcji; wcześniej nic nie jest dodawane. Jak przy *Dodaj pustą pozycję*, ilość
 poniżej minimum zamówienia produktu nie jest odrzucana — zapisana rewizja pokazuje przy pozycji
 ostrzeżenie o minimum — a produkt spoza kategorii widoczności administratora jest odrzucany przy
 zapisie i oznaczony przy swojej pozycji.
 
-Tabela pozycji na *Modyfikacji* jest tą samą, którą pokazuje *Przegląd*: produkt, skonfigurowane
-kolumny atrybutów, potem liczby, z kolumną produktu przypiętą z lewej, a na szerszych ekranach
-wartością pozycji z prawej; opis, uwaga klienta i działania pozycji są pod produktem. Podsumowanie
+Tabela pozycji na *Modyfikacji* pokazuje produkt (uchwyt, miniatura, nazwa, kod, odnośnik, uwaga
+klienta) przypięty z lewej, potem ilość, uzgodnioną cenę, cenę odniesienia i różnicę, propozycję,
+skonfigurowane kolumny atrybutów oraz wartość pozycji i jej działania (*Przenieś do grupy*, *Podziel
+pozycję*, *Usuń*, każde nazwane produktem pozycji), na szerszych ekranach przypięte z prawej; opis
+jest we własnym wierszu pod pozycją. Usunięcie pozycji albo separatora przenosi fokus na następny
+wiersz jego sekcji, a gdy go nie ma — na poprzedni, a gdy i tego nie ma — na *Dodaj produkty*
+sekcji. Podsumowanie
 według rodzaju produktu pod tabelą śledzi ilości i ceny tak, jak je wpisano, jeszcze przed
 zapisem.
 
@@ -818,7 +831,7 @@ ich nie widzą. Dla produktów, które opiekun dodaje do oferty, jedna ścieżka
 akcesoria, a zakładka **Modyfikacja** oferty i ekran **Utwórz zapytanie ofertowe** je proponują.
 
 **Na ekranach.** Gdy produkty zostaną dodane — zatwierdzone w selektorze produktów albo, na
-*Modyfikacji*, wybrane w pozycji dodanej przez *Dodaj pozycję* — panel pod ich sekcją wymienia
+*Modyfikacji*, wybrane w pozycji dodanej przez *Dodaj pustą pozycję* — panel pod ich sekcją wymienia
 akcesoria, każde raz, z produktami, które je proponują, i z informacją, gdy już jest w ofercie
 (nadal można je dodać ponownie). *Dodaj* wstawia je, z ilością ustawioną obok (domyślnie 1), tuż za
 pozycją pierwszego proponującego produktu, w grupie tej pozycji, także gdy pozycję w międzyczasie
@@ -2149,8 +2162,8 @@ Ekran panelu administracyjnego, na którym tworzy się zapytanie ofertowe w imie
 (`/quote-requests/new`, wysyłany jako `POST /api/v1/admin/quote-requests`), dodaje produkty na dwa
 sposoby:
 
-- **Przeglądaj produkty** otwiera wspólną przeglądarkę produktów panelu administracyjnego na
-  zakładce **Aktywne**: katalog podzielony na strony, z zakładkami statusów i ich licznikami,
+- **Dodaj produkty** — pod pozycjami i na końcu każdej grupy — otwiera wspólną przeglądarkę
+  produktów panelu administracyjnego na zakładce **Aktywne**: katalog podzielony na strony, z zakładkami statusów i ich licznikami,
   filtrem typu, filtrem wartości atrybutów oznaczonych jako *Filtrowalny* i wyszukiwaniem po
   SKU, slugu lub nazwie. Każdy zaznaczony produkt ma całkowitą ilość (domyślnie 1), zaznaczenie —
   do przejrzenia w jednym widoku — przetrwa zmianę strony, rozmiaru strony i filtrów, a
@@ -2159,22 +2172,21 @@ sposoby:
   przeglądarka nie ma zakładki Zarchiwizowane, a zakładka **Wszystkie** je pomija. Produkty
   nadrzędne typu grouped i bundle są widoczne z powodem i nie da się ich zaznaczyć. Produkt, który już jest w zapytaniu,
   można dodać ponownie jako osobną pozycję — na przykład, by umieścić go w drugiej grupie.
-- **Szybkie dodawanie po nazwie lub SKU**, obok, dopisuje jeden produkt według tych samych zasad.
+- **Szybkie dodawanie po nazwie lub SKU**, nad pozycjami, dopisuje jeden produkt według tych samych zasad.
   Produkt zarchiwizowany pojawia się w wynikach jako nieaktywny, z powodem *zarchiwizowany*, tak
   jak na ekranie tworzenia zamówienia.
 
-Bez uprawnienia `catalog:read` obie te opcje są nieaktywne i każda pokazuje podpowiedź; tak samo
-przycisk **Dodaj produkty** każdej sekcji, opisany niżej.
+Bez uprawnienia `catalog:read` obie te opcje są nieaktywne i każda pokazuje podpowiedź.
 
-Każda pozycja pokazuje produkt — miniaturę, nazwę, kod produktu i, z uprawnieniem `catalog:read`,
-odnośnik do jego strony w panelu (zob. *Katalog pozycji*) — potem *Opis dla klienta* we własnej
-kolumnie, skonfigurowane kolumny atrybutów, edytowalną ilość (liczbę całkowitą), edytowalną
-uzgodnioną cenę jednostkową oraz uchwyt przeciągania, *Przenieś do grupy* i akcję usunięcia.
-Pozycje grupuje się i rozdziela separatorami tak jak na zakładce *Modyfikacja* (zob. *Grupy pozycji*
-i *Opisy pozycji i separatory*). Każda sekcja kończy się przyciskiem **Dodaj produkty**, który
-otwiera tę samą przeglądarkę, z ilościami, i dodaje wybrane produkty do tej sekcji; zastępuje on
-*Dodaj produkt*, który grupa miała na tym ekranie. Za nim jest **Dodaj separator**; bez grup *Dodaj
-separator* jest pod listą. Po dodaniu produktów — z przeglądarki albo szybkim dodawaniem — pod ich
+Każda pozycja pokazuje produkt — uchwyt przeciągania, miniaturę, nazwę, kod produktu i, z
+uprawnieniem `catalog:read`, odnośnik do jego strony w panelu (zob. *Katalog pozycji*) — potem
+edytowalną ilość (liczbę całkowitą), edytowalną uzgodnioną cenę jednostkową, skonfigurowane kolumny
+atrybutów, wartość pozycji oraz działania *Przenieś do grupy* i *Usuń*; jej *Opis dla klienta* jest we
+własnym wierszu pod nią. Pozycje grupuje się i rozdziela separatorami tak jak na zakładce
+*Modyfikacja* (zob. *Grupy pozycji* i *Opisy pozycji i separatory*), a bez grup też można je
+przestawiać. Każda sekcja kończy się przyciskiem **Dodaj produkty**, który otwiera tę samą
+przeglądarkę, z ilościami, i dodaje wybrane produkty do tej sekcji, a potem **Dodaj separator**; bez
+grup oba są pod listą. Po dodaniu produktów — z przeglądarki albo szybkim dodawaniem — pod ich
 sekcją pojawiają się podpowiadane do nich akcesoria (zob. *Podpowiedzi akcesoriów*), a podsumowanie
 według rodzaju produktu pod sumą podąża za wpisanymi ilościami i cenami.
 
