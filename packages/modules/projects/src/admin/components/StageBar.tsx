@@ -90,6 +90,8 @@ export function StageBar(props: StageBarProps): ReactNode {
   // one for completing was disabled during its reads and the browser moved focus to the body.
   const completeButton = useRef<HTMLButtonElement>(null);
   const loseButton = useRef<HTMLButtonElement>(null);
+  // Where focus goes when the window closes and its opener is gone (the Project was closed meanwhile).
+  const barHeading = useRef<HTMLHeadingElement>(null);
   // Bumped when the reminder's link was followed: the Organizations section is scrolled to and
   // its heading focused once it is on screen — at once on Overview, or after that tab has loaded.
   const [revealOrganizations, setRevealOrganizations] = useState(0);
@@ -193,7 +195,7 @@ export function StageBar(props: StageBarProps): ReactNode {
 
   return (
     <section aria-labelledby={headingId} className="space-y-4">
-      <h2 id={headingId} className="text-base font-semibold">
+      <h2 id={headingId} ref={barHeading} tabIndex={-1} className="text-base font-semibold outline-none">
         {t('stageBar.heading')}
       </h2>
 
@@ -363,6 +365,7 @@ export function StageBar(props: StageBarProps): ReactNode {
           outcome={closing}
           reload={reload}
           returnFocusRef={closing === 'completed' ? completeButton : loseButton}
+          fallbackFocusRef={barHeading}
           onClose={(): void => setClosing(null)}
           onShowOrganizations={(): void => {
             setClosing(null);

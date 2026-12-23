@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import en from '../../../../packages/modules/projects/i18n/en.json';
 import pl from '../../../../packages/modules/projects/i18n/pl.json';
@@ -23,7 +25,26 @@ const COMPLETED_KEYS = [
   'winReasons.archivedNote',
   'actions.openProjectWinReasons.description',
   'actions.openProjectWinReasons.keywords',
+  // Where the outcome is permitted, refused or counted (second fix round).
+  'errors.PROJECT_COMPLETION_NOT_PERMITTED',
+  'editor.completionPermitted',
+  'history.field.completionPermitted',
+  'analytics.summary.description',
+  'analytics.summary.completed',
+  'analytics.summary.rate',
+  'analytics.durations.completed',
+  'analytics.managers.title',
+  'analytics.managers.description',
+  'analytics.managers.col.completed',
+  'analytics.managers.empty',
 ];
+
+/** The Polish page of the module, where the analytics rows name the outcome as the screen does. */
+const polishPage = readFileSync(
+  resolve(__dirname, '../../../../docs/i18n/pl/docusaurus-plugin-content-docs/current/modules/projects.md'),
+  'utf8',
+);
+const ANALYTICS_ROWS = ['| **Projekty w okresie**', '| **Średni czas trwania**', '| **Kierownicy projektów z największą liczbą'];
 
 describe('projects — the words for closing a project', () => {
   it.each(COMPLETED_KEYS)('Polish %s names the outcome zrealizowany, never zakończony', (key) => {
@@ -31,6 +52,17 @@ describe('projects — the words for closing a project', () => {
     expect(text, key).toBeTruthy();
     expect(text).toMatch(/zrealizowan/i);
     expect(text).not.toMatch(/zakończ/i);
+  });
+
+  it.each(ANALYTICS_ROWS)('the Polish page row %s names the outcome zrealizowany, never zakończony', (start) => {
+    const row = polishPage.split('\n').find((line) => line.startsWith(start));
+    expect(row, start).toBeTruthy();
+    expect(row).toMatch(/zrealizowan/i);
+    expect(row).not.toMatch(/zakończ/i);
+  });
+
+  it('the Polish page never says a project may be ended (zakończyć) from a stage', () => {
+    expect(polishPage).not.toMatch(/można\s+zakończyć/);
   });
 
   it.each(COMPLETED_KEYS)('English %s keeps completed', (key) => {

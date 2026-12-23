@@ -428,13 +428,18 @@ One window closes a project either way:
   missing, *No organization* where there is none — with a link to the
   *Organizations* section. It is a reminder only: it never stops the close and
   sends no notification. The link closes the window and takes you to the
-  section, on the *Overview* tab, with the focus on its heading.
+  section, on the *Overview* tab, with the focus on its heading. Opened in
+  another tab (Ctrl, Cmd or Shift and a click, or the middle button), it leaves
+  the window and your choices as they are.
 
 If somebody else changed the project while the window was open, the window
 says so and reads the project again; your choices stay, and the next close is
 made on the project as it now is. If that read fails too, the window says so:
 reload the page before you close the project. If somebody else closed the
-project in the meantime, the window says so and no longer offers to confirm.
+project in the meantime, or merged it into another project, the window says so
+and no longer offers to confirm; leaving it puts the focus on the stage bar's
+heading. When a close is refused or fails, the focus moves to what the window
+says.
 A reason archived in the meantime is taken out of your choice and named; the
 others stay. A win reason added in the meantime is shown, and you are asked to
 choose one.

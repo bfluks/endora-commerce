@@ -367,6 +367,56 @@ describe('projects — close reasons (223)', () => {
     }
   });
 
+  it('a plain update archiving a reason waits for a close that has read it under its lock, until the close commits', async () => {
+    const made = await project();
+    const added = await callProjects(h, 'POST', '/loss-reasons', { payload: { defaultName: 'Archived after the read', name: { en: 'Archived after the read' } } });
+    expect(added.statusCode, added.body).toBe(201);
+    const retired = (added.json() as { data: { id: string } }).data.id;
+    const connection = h.em().getConnection();
+    // Whether the plain update of `archived_at` is waiting on a lock now.
+    const archiveWaiting = async (): Promise<boolean> =>
+      ((await connection.execute(
+        `select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'
+            and query like 'update "project_loss_reasons" set "archived_at"%' limit 1`,
+      )) as unknown[]).length > 0;
+    let archived = false;
+    let archiving: Promise<void> | undefined;
+    try {
+      const response = await closeQueuedBehind(
+        // The close's next write after reading the reasons under its lock: held here, so
+        // the close stops with the reason rows read and its transaction open.
+        async (other) => {
+          await other.execute(`lock table "project_close_loss_reasons" in share mode`);
+        },
+        () => closeProject(h, made.id, { outcome: 'lost', lossReasonIds: [retired], version: made.version }),
+        async () => {
+          archiving = connection
+            .execute(`update "project_loss_reasons" set "archived_at" = now() where "id" = ?`, [retired])
+            .then(() => {
+              archived = true;
+            });
+          const deadline = Date.now() + 10_000;
+          while (!(await archiveWaiting())) {
+            // With `for key share` the update does not conflict with the close's read and lands at once.
+            expect(archived, 'the archive landed while the close held the reason').toBe(false);
+            if (Date.now() > deadline) throw new Error('the archive neither waited nor landed');
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+          expect(archived).toBe(false);
+        },
+      );
+      expect(response.statusCode, response.body).toBe(200);
+      await archiving;
+      expect(archived).toBe(true);
+      expect(await storedLossReasons(made.id)).toEqual([retired]);
+    } finally {
+      await archiving?.catch(() => {});
+      // The Project names the reason now: it goes first, then the reason.
+      await deleteProjects(h, [made.id]);
+      await connection.execute(`delete from "project_loss_reasons" where "id" = ?`, [retired]);
+    }
+  });
+
   it('a caller without projects:write is refused 403 and nothing is written (FR-048)', async () => {
     const made = await project();
     const reader = await seedCrmAdmin(h.em(), 'close-reasons-reader', ['projects:read']);

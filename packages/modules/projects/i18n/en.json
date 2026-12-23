@@ -166,6 +166,7 @@
   "close.winReasonNowRequired": "A win reason was added in the meantime, so completing the project now needs one. Choose at least one.",
   "close.changedReadFailed": "Someone else changed this project in the meantime, and it could not be read again. Close this window, reload the page, and check the project before you close it.",
   "close.closedElsewhere": "Someone else closed this project in the meantime. There is nothing left to confirm here.",
+  "close.mergedElsewhere": "Someone else merged this project into another one in the meantime. There is nothing left to confirm here.",
   "close.reminder.title": "Organizations of the project",
   "close.reminder.body": "Check that each organization has its role before closing. This does not stop the close.",
   "close.reminder.none": "No organization",

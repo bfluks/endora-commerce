@@ -376,7 +376,7 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 - [x] T074 [P] [S3] `projects.md`, `PLDOC/projects.md`, cache (FR-049)
 - [x] T075 [S3] (release) Changesets for contracts and mod-projects with *Upgrade note*: a win reason, once created, is required
   from integrations too
-- [ ] T076 [S3] (review) Designer pass: keyboard order, focus on the first error, 20 reasons on a narrow screen (SC-005)
+- [x] T076 [S3] (review) Designer pass: keyboard order, focus on the first error, 20 reasons on a narrow screen (SC-005)
 
 **Verification**: `ad` on the four test files · `chk module-docs` · `be test/contract/projects/palette-actions.test.ts` ·
 `chk admin-surface` · `chk bundle-pairing` · `chk docs-translations` · `chk release-intent`

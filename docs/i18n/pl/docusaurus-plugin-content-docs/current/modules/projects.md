@@ -138,7 +138,7 @@ Jego zakładki:
 - **Etapy** — jeden wiersz na etap, z planowanym czasem trwania, rolami
   odpowiedzialnymi i terminem. *Edytuj* otwiera jeden etap naraz: nazwę, kolor,
   planowany czas trwania, role odpowiedzialne, dni alertów, blokadę zakończenia,
-  informację, czy z danego etapu można zakończyć projekt, oraz termin ustawiony
+  informację, czy z danego etapu można zamknąć projekt jako zrealizowany, oraz termin ustawiony
   ręcznie — wszystko zapisywane jednym przyciskiem *Zapisz* tego etapu; otwarcie
   innego etapu przy niezapisanych zmianach wymaga potwierdzenia. Tutaj dodaje
   się etapy (na końcu), przesuwa je w górę lub w dół i usuwa — usunięcie
@@ -230,8 +230,8 @@ projekt, a każdy członek i każda dopisana osoba musi być aktywnym
 administratorem. Członek może pełnić dowolną liczbę ról, także żadnej.
 
 **Etapy.** Każdy etap ma nazwę, kolor, planowany czas trwania w dniach, role
-odpowiedzialne za niego oraz informację, czy z tego etapu można zakończyć
-projekt. Zakończenie jest dozwolone z ostatniego etapu, chyba że etapy mówią
+odpowiedzialne za niego oraz informację, czy z tego etapu można zamknąć
+projekt jako zrealizowany. Jest to dozwolone z ostatniego etapu, chyba że etapy mówią
 inaczej. Etap przechowuje też to, czy jest **blokadą zakończenia** dla swoich
 zadań, oraz własne **zadania etapu** — jedno i drugie opisano niżej w sekcji
 *Zadania etapów i blokada zakończenia* — a także liczby dni przed terminem, w
@@ -257,7 +257,7 @@ planowany czas trwania — zostaje bez zmian, a pasek etapów informuje, że
 ustawiono go ręcznie. Ponowne wejście do etapu rozpoczyna go od nowa.
 
 **Zamykanie.** Projekt zamyka się jako **zrealizowany** z etapu, z którego
-zakończenie jest dozwolone, albo jako **utracony** z dowolnego etapu — z
+jest to dozwolone, albo jako **utracony** z dowolnego etapu — z
 jednym lub kilkoma powodami utraty z listy i opcjonalnym komentarzem; zapisywany
 jest etap, w którym projekt utracono. Zamknięty projekt można **ponownie
 otworzyć**: wraca do etapu, w którym go zamknięto, a jego wynik i powody zostają
@@ -346,7 +346,7 @@ o który nie można zapytać, nie uznaje się za usunięty.
 *Aranżacja salonu* albo *Roczna umowa ramowa*: domyślny opis, role projektowe
 oraz etapy ze wszystkim, co ma etap projektu — planowanym czasem trwania,
 rolami odpowiedzialnymi, alertami o terminie, blokadą zakończenia, informacją,
-czy z etapu można zakończyć projekt, i zadaniami etapu — a także przebieg
+czy z etapu można zamknąć projekt jako zrealizowany, i zadaniami etapu — a także przebieg
 między nimi. Szablon nie ma organizacji, członków, wartości ani powiązanych
 rekordów.
 
@@ -446,13 +446,17 @@ Jedno okno zamyka projekt w obu przypadkach:
   organizacji*, gdy nie ma żadnej — z odnośnikiem do sekcji *Organizacje*. To
   tylko przypomnienie: nigdy nie blokuje zamknięcia i nie wysyła powiadomienia.
   Odnośnik zamyka okno i przenosi do tej sekcji na karcie *Przegląd*, z fokusem
-  na jej nagłówku.
+  na jej nagłówku. Otwarty w innej karcie (kliknięcie z Ctrl, Cmd lub Shift
+  albo środkowym przyciskiem) zostawia okno i Twoje wybory bez zmian.
 
 Jeśli w czasie, gdy okno było otwarte, ktoś inny zmienił projekt, okno o tym
 mówi i wczytuje projekt ponownie; Twoje wybory zostają, a kolejne zamknięcie
 dotyczy projektu w obecnym stanie. Jeśli i to wczytanie się nie uda, okno o tym
 mówi: odśwież stronę, zanim zamkniesz projekt. Jeśli ktoś inny w międzyczasie
-zamknął projekt, okno o tym mówi i nie proponuje już potwierdzenia. Powód
+zamknął projekt albo scalił go z innym projektem, okno o tym mówi i nie
+proponuje już potwierdzenia; po jego opuszczeniu fokus trafia na nagłówek paska
+etapów. Gdy zamknięcie zostanie odrzucone albo się nie uda, fokus przechodzi na
+komunikat okna. Powód
 zarchiwizowany w międzyczasie zostaje usunięty z wyboru i wymieniony z nazwy;
 pozostałe zostają. Powód wygranej dodany w międzyczasie zostaje pokazany, a
 okno prosi o wybranie powodu.
@@ -857,14 +861,14 @@ jednego **kierownika projektu**.
 
 | Wskaźnik | Co liczy |
 | --- | --- |
-| **Projekty w okresie** | *Otwarte*: projekty utworzone w okresie. *Zakończone* i *utracone*: projekty zamknięte w nim w jeden lub drugi sposób. *Odsetek zakończonych* to zakończone spośród wszystkich zamkniętych — zakończonych i utraconych. |
-| **Średni czas trwania** | Od utworzenia projektu do jego zamknięcia, w dniach, osobno dla zakończonych i dla utraconych — dla projektów zamkniętych w okresie. |
+| **Projekty w okresie** | *Otwarte*: projekty utworzone w okresie. *Zrealizowane* i *utracone*: projekty zamknięte w nim w jeden lub drugi sposób. *Odsetek zrealizowanych* to zrealizowane spośród wszystkich zamkniętych — zrealizowanych i utraconych. |
+| **Średni czas trwania** | Od utworzenia projektu do jego zamknięcia, w dniach, osobno dla zrealizowanych i dla utraconych — dla projektów zamkniętych w okresie. |
 | **Średni czas na etapie** | Jak długo projekty pozostają na każdym etapie, w dniach. Pobyt trwa od wejścia na etap — przy utworzeniu projektu, przeniesieniu na ten etap albo ponownym otwarciu — do następnego przeniesienia albo zamknięcia. Liczone są pobyty rozpoczęte w okresie, które **już się zakończyły**: etap, na którym projekt nadal jest, nie jest jeszcze liczony. |
 | **Na którym etapie projekty są tracone** | Projekty utracone w okresie, według etapu, na którym były w chwili utraty — od najczęstszego, każdy z udziałem we wszystkich utratach. |
 | **Powody utraty** | Te same projekty według powodów wybranych przy zamknięciu, każdy z udziałem. Projekt utracony z kilku powodów liczy się raz przy każdym z nich, a każdy udział jest liczony od wszystkich utraconych projektów, więc udziały mogą w sumie przekroczyć 100%. |
 | **Wartość utraconych projektów** | Ile były warte projekty utracone w okresie, w każdej walucie osobno. |
 | **Średnia wartość projektu** | Średnia wartość projektów utworzonych w okresie, w każdej walucie osobno, i z ilu projektów jest liczona. |
-| **Kierownicy projektów z największą liczbą zakończonych projektów** | Członkowie z rolą *Kierownik Projektu* w projektach zakończonych w okresie, według liczby zakończonych — najwyżej dziesięciu. |
+| **Kierownicy projektów z największą liczbą zrealizowanych projektów** | Członkowie z rolą *Kierownik Projektu* w projektach zrealizowanych w okresie, według liczby zrealizowanych — najwyżej dziesięciu. |
 | **Najcenniejsze otwarte projekty** | Projekty utworzone w okresie, które są nadal otwarte, pięć najcenniejszych w każdej walucie, każdy z odnośnikiem do projektu. |
 
 Każdy wskaźnik:
@@ -983,7 +987,7 @@ odczytaj projekt ponownie.
 | `PUT /api/v1/admin/projects/:id/stages/order` | `projects:write` | Identyfikatory wszystkich etapów w nowej kolejności, z opcjonalnym `configurationVersion`. |
 | `PUT /api/v1/admin/projects/:id/moves` | `projects:write` | Cały przebieg, z opcjonalnym `configurationVersion` → `{ data: { moves, unreachableStageIds, configurationVersion } }` — `configurationVersion`, w którym zapis zostawił projekt. |
 | `POST /api/v1/admin/projects/:id/move` | `projects:write` | `{ toStageId, version }` → `{ data: { project, entry, createdTaskIds, notes } }` — `createdTaskIds` to zadania etapu utworzone przez przejście, `notes` to, co zapisał wpis (`gate_not_applied_tasks_off`, `stage_tasks_skipped`, `tasks_materialize_failed`); `409` `PROJECT_MOVE_NOT_PERMITTED`, `PROJECT_STAGE_GATE_OPEN_TASKS` (`details.openTaskCount`; `details.openTasks`: `{ id, number, title }[]` tylko dla wywołującego z `tasks:read`), `PROJECT_CHANGED` lub `PROJECT_GUARD_REFUSED`. |
-| `POST /api/v1/admin/projects/:id/close` | `projects:write` | `{ outcome: 'completed', winReasonIds?, version }` albo `{ outcome: 'lost', lossReasonId?, lossReasonIds?, comment?, version }` — zamknięcie jako utracony wskazuje co najmniej jeden powód którymkolwiek kluczem, oba są łączone, każdy identyfikator raz (w przeciwnym razie, jak dotąd, `400` `VALIDATION_FAILED` przy `lossReasonId`), łącznie najwyżej 50 (powyżej `400` `VALIDATION_FAILED` przy `lossReasonIds`); `409` `PROJECT_COMPLETION_NOT_PERMITTED` albo, przy zakończeniu, `PROJECT_STAGE_GATE_OPEN_TASKS`; `422` `PROJECT_LOSS_REASON_INVALID`, `PROJECT_WIN_REASON_INVALID` albo `PROJECT_WIN_REASON_REQUIRED` przy zakończeniu bez powodu wygranej, gdy jakiś jest aktywny. `lossReason` w odpowiedzi to pierwszy z `lossReasons` w kolejności listy; `winReasons` wymienia powody zrealizowanego projektu. |
+| `POST /api/v1/admin/projects/:id/close` | `projects:write` | `{ outcome: 'completed', winReasonIds?, version }` albo `{ outcome: 'lost', lossReasonId?, lossReasonIds?, comment?, version }` — zamknięcie jako utracony wskazuje co najmniej jeden powód którymkolwiek kluczem, oba są łączone, każdy identyfikator raz (w przeciwnym razie, jak dotąd, `400` `VALIDATION_FAILED` przy `lossReasonId`), łącznie najwyżej 50 (powyżej `400` `VALIDATION_FAILED` przy `lossReasonIds`); `409` `PROJECT_COMPLETION_NOT_PERMITTED` albo, przy zamknięciu jako zrealizowany, `PROJECT_STAGE_GATE_OPEN_TASKS`; `422` `PROJECT_LOSS_REASON_INVALID`, `PROJECT_WIN_REASON_INVALID` albo `PROJECT_WIN_REASON_REQUIRED` przy zamknięciu jako zrealizowany bez powodu wygranej, gdy jakiś jest aktywny. `lossReason` w odpowiedzi to pierwszy z `lossReasons` w kolejności listy; `winReasons` wymienia powody zrealizowanego projektu. |
 | `POST /api/v1/admin/projects/:id/reopen` | `projects:write` | `{ version }` → powrót do etapu, w którym projekt zamknięto. |
 | `GET /api/v1/admin/projects/:id/stage-history` | `projects:read` | Każde wejście do etapu, zamknięcie i ponowne otwarcie, od najstarszych. |
 | `PUT /api/v1/admin/projects/:id/stages/:stageId/tasks` | `projects:write` | `{ tasks: StageTaskDefinition[], version? }` (najwyżej 100; `version` to wersja etapu), zastępuje zadania etapu → `{ data: ProjectStage }`; `422` dla nieznanej roli odpowiedzialnej. |
@@ -1020,7 +1024,7 @@ odczytaj projekt ponownie.
 | `GET /api/v1/admin/projects/analytics/losses` | `projects:analytics` | `{ byStage: { stageName, count, share }[], byReason: { lossReasonId, code, name, count, share }[], lostValue: { currency, amount }[] }` dla projektów utraconych w okresie; `name` w języku czytelnika. |
 | `GET /api/v1/admin/projects/analytics/value` | `projects:analytics` | `{ average: { currency, amount, count }[] }` dla projektów utworzonych w okresie. |
 | `GET /api/v1/admin/projects/analytics/top-open` | `projects:analytics` | `ProjectSummary[]` — otwarte projekty utworzone w okresie, po pięć w każdej walucie, według waluty, od najcenniejszego. |
-| `GET /api/v1/admin/projects/analytics/managers` | `projects:analytics` | `{ adminUser: { id, name }, completedCount }[]` — osoby z rolą `project_manager` w projektach zakończonych w okresie, najwyżej dziesięć. |
+| `GET /api/v1/admin/projects/analytics/managers` | `projects:analytics` | `{ adminUser: { id, name }, completedCount }[]` — osoby z rolą `project_manager` w projektach zrealizowanych w okresie, najwyżej dziesięć. |
 
 Każda ścieżka analityki przyjmuje `from` i `to` (`YYYY-MM-DD`, oba włącznie,
 dni w strefie czasowej raportów, `analytics.reporting_time_zone`, którą moduł
@@ -1053,7 +1057,7 @@ Po każdym zatwierdzonym zapisie moduł emituje, jeden raz:
 `projects.project.created.v1`, `projects.stage.moved.v1` (z nazwami etapów
 takimi, jakie wtedy były), `projects.project.closed.v1` (z wynikiem, etapem i —
 przy utracie — kodami powodów utraty: `lossReasonCode` pierwszy, `lossReasonCodes`
-wszystkie; przy zakończeniu z powodami — `winReasonCodes`), `projects.project.reopened.v1` oraz
+wszystkie; przy zamknięciu jako zrealizowany z powodami — `winReasonCodes`), `projects.project.reopened.v1` oraz
 `projects.record.linked.v1` / `projects.record.unlinked.v1` (z projektem,
 rodzajem dokumentu i jego identyfikatorem). Podpięcie i odpięcie to audytowane
 polecenia `projects.project.link_add` i `.link_remove`.
@@ -1087,7 +1091,7 @@ oczekujące i nieudane dostarczenia.
 | `projects.project.organization_add` | `PROJECT_HOOKABLE_ACTIONS.organizationAdd` | `PUT /api/v1/admin/projects/:id/organizations`, `projectCommandPort.setOrganizations` | `projectId`, `targetOrganizationId`, `changed` |
 | `projects.project.organization_remove` | `PROJECT_HOOKABLE_ACTIONS.organizationRemove` | `PUT /api/v1/admin/projects/:id/organizations`, `projectCommandPort.setOrganizations` | `projectId`, `targetOrganizationId`, `changed` |
 | `projects.project.stage_move` | `PROJECT_HOOKABLE_ACTIONS.stageMove` | `POST /api/v1/admin/projects/:id/move`, `projectCommandPort.moveToStage` | `projectId`, `fromStageId`, `toStageId` |
-| `projects.project.close` | `PROJECT_HOOKABLE_ACTIONS.close` | `POST /api/v1/admin/projects/:id/close`, `projectCommandPort.close` | `projectId`, `state` (`completed` albo `lost`), `stageId`, `lossReasonCode`, `lossReasonCodes` (utrata) albo `winReasonCodes` (zakończenie) |
+| `projects.project.close` | `PROJECT_HOOKABLE_ACTIONS.close` | `POST /api/v1/admin/projects/:id/close`, `projectCommandPort.close` | `projectId`, `state` (`completed` albo `lost`), `stageId`, `lossReasonCode`, `lossReasonCodes` (utrata) albo `winReasonCodes` (zamknięcie jako zrealizowany) |
 | `projects.project.reopen` | `PROJECT_HOOKABLE_ACTIONS.reopen` | `POST /api/v1/admin/projects/:id/reopen`, `projectCommandPort.reopen` | `projectId`, `stageId`, `previousState` |
 
 Wszystkie osiem oferuje obie fazy, a wiersz kolejki dostarczeń zawiera te same
