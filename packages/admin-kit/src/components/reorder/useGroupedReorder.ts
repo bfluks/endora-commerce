@@ -131,6 +131,11 @@ export interface UseGroupedReorderResult {
   grabbedSectionKey: string | null;
   /** What a pointer drag is over: an item id, or `section:<key>`. */
   dropTarget: string | null;
+  /**
+   * The item a pointer drag is carrying, set just after the drag starts (after the browser took its
+   * drag image) and cleared when it ends; `null` otherwise.
+   */
+  draggingItemId: string | null;
   moveItemBy: (id: string, delta: -1 | 1) => void;
   /** To `index` of `sectionKey` (default: its end). */
   moveItemTo: (id: string, sectionKey: string, index?: number) => void;
@@ -152,6 +157,7 @@ export function useGroupedReorder(options: UseGroupedReorderOptions): UseGrouped
   const [announcement, setAnnouncement] = useState('');
   const [grab, setGrab] = useState<Grab | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
   // A ref, not state: the drop handler of the same gesture must see it at once.
   const dragRef = useRef<Drag | null>(null);
 
@@ -366,6 +372,7 @@ export function useGroupedReorder(options: UseGroupedReorderOptions): UseGrouped
   const endDrag = useCallback((): void => {
     dragRef.current = null;
     setDropTarget(null);
+    setDraggingItemId(null);
   }, []);
 
   /** A drop of the dragged section onto `targetKey`'s place (the last group place for the fixed section). */
@@ -388,6 +395,10 @@ export function useGroupedReorder(options: UseGroupedReorderOptions): UseGrouped
         if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer?.setData?.('text/plain', id);
         dragRef.current = { kind: 'item', id };
+        // A tick later: a render now would restyle the row before the browser took its drag image.
+        setTimeout(() => {
+          if (dragRef.current?.kind === 'item' && dragRef.current.id === id) setDraggingItemId(id);
+        }, 0);
       },
       onDragOver: (event): void => {
         if (disabled || dragRef.current?.kind !== 'item') return;
@@ -478,6 +489,7 @@ export function useGroupedReorder(options: UseGroupedReorderOptions): UseGrouped
     grabbedItemId: grab?.kind === 'item' ? grab.id : null,
     grabbedSectionKey: grab?.kind === 'section' ? grab.key : null,
     dropTarget,
+    draggingItemId,
     moveItemBy: (id, delta) => moveItemBy(id, delta),
     moveItemTo,
     moveSectionBy: (key, delta) => moveSectionBy(key, delta),

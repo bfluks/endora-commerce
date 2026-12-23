@@ -1,6 +1,6 @@
 import { StrictMode, useState, type ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   LineGroupsEditor,
@@ -446,14 +446,22 @@ describe('LineGroupsEditor', () => {
     });
   });
 
-  describe('spec 208 opt-ins: reorderUngrouped, renderLineDetail', () => {
+  describe('spec 208 opt-ins: reorderUngrouped, renderLineDetail, stepMoves', () => {
+    const STEP_LABELS: Partial<LineGroupsEditorLabels> = {
+      moveLine: (c) => `Move ${c.name}`,
+      moveLineUp: 'Move up',
+      moveLineDown: 'Move down',
+      dropAtEnd: 'Drop here to place it last',
+    };
     function OptInHarness(props: {
       reorderUngrouped?: boolean;
       detail?: boolean;
+      stepMoves?: boolean;
+      grouped?: boolean;
       onChange?: (next: { groups: LineGroupsEditorGroup[]; lines: Line[] }) => void;
     }): ReactElement {
-      const [groups, setGroups] = useState<LineGroupsEditorGroup[]>([]);
-      const [lines, setLines] = useState<Line[]>(LINES.map((line) => ({ ...line, groupKey: null })));
+      const [groups, setGroups] = useState<LineGroupsEditorGroup[]>(props.grouped ? GROUPS : []);
+      const [lines, setLines] = useState<Line[]>(props.grouped ? LINES : LINES.map((line) => ({ ...line, groupKey: null })));
       return (
         <LineGroupsEditor<Line>
           layout="table"
@@ -478,7 +486,8 @@ describe('LineGroupsEditor', () => {
           )}
           {...(props.reorderUngrouped ? { reorderUngrouped: true } : {})}
           {...(props.detail ? { renderLineDetail: (line: Line) => <p>{`About ${line.name}`}</p> } : {})}
-          labels={LABELS}
+          {...(props.stepMoves ? { stepMoves: true } : {})}
+          labels={{ ...LABELS, ...STEP_LABELS }}
         />
       );
     }
@@ -543,6 +552,97 @@ describe('LineGroupsEditor', () => {
         'Washer',
         'About Washer',
       ]);
+    });
+
+    const lineRow = (name: string): HTMLElement => screen.getByRole('row', { name });
+    /** Starts a pointer drag on a line's row; the editor marks it a tick later, after the drag image. */
+    async function startDrag(name: string): Promise<void> {
+      fireEvent.dragStart(lineRow(name));
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 0));
+      });
+    }
+
+    // Defect (second review round): without groups a drop always landed *before* the line dropped
+    // on, so no pointer drag could put a line last.
+    it('offers a drop zone after the last line while a line is dragged, and a drop there puts it last', async () => {
+      render(<OptInHarness reorderUngrouped detail />);
+      expect(screen.queryByText('Drop here to place it last')).toBeNull();
+      await startDrag('Bolt');
+      const zone = screen.getByText('Drop here to place it last');
+      fireEvent.dragOver(zone);
+      fireEvent.drop(zone);
+      expect(names()).toEqual(['Nut', 'Washer', 'Bolt']);
+      expect(screen.getByRole('status')).toHaveTextContent('Bolt moved to Ungrouped, 3 of 3');
+      expect(screen.queryByText('Drop here to place it last')).toBeNull();
+    });
+
+    // Defect (second review round): while a line was dragged only its upper row looked dragged.
+    it('shades both rows of the dragged line until the drag ends', async () => {
+      render(<OptInHarness reorderUngrouped detail />);
+      await startDrag('Nut');
+      const main = lineRow('Nut');
+      const detail = main.nextElementSibling as HTMLElement;
+      expect(detail).toHaveTextContent('About Nut');
+      expect(main).toHaveAttribute('data-dragging');
+      expect(detail).toHaveAttribute('data-dragging');
+      expect(lineRow('Bolt')).not.toHaveAttribute('data-dragging');
+      fireEvent.dragEnd(main);
+      expect(lineRow('Nut')).not.toHaveAttribute('data-dragging');
+    });
+
+    // Defect (second review round): dragging was the only pointer way to move a line within its
+    // section (WCAG 2.5.7), on touch too.
+    it('stepMoves: Move up / Move down in the line’s menu without groups, announced, disabled at the ends, focus on the menu', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(<OptInHarness reorderUngrouped stepMoves onChange={onChange} />);
+      await user.click(screen.getByRole('button', { name: 'Move Bolt' }));
+      let menu = await screen.findByRole('menu');
+      expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Move up', 'Move down']);
+      expect(within(menu).getByRole('menuitem', { name: 'Move up' })).toHaveAttribute('aria-disabled', 'true');
+      await user.click(within(menu).getByRole('menuitem', { name: 'Move down' }));
+      expect(names()).toEqual(['Nut', 'Bolt', 'Washer']);
+      expect(screen.getByRole('status')).toHaveTextContent('Bolt moved to Ungrouped, 2 of 3');
+      expect(onChange).toHaveBeenLastCalledWith({
+        groups: [],
+        lines: [
+          { key: 'l2', groupKey: null, name: 'Nut' },
+          { key: 'l1', groupKey: null, name: 'Bolt' },
+          { key: 'l3', groupKey: null, name: 'Washer' },
+        ],
+      });
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 0));
+      });
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move Bolt' }));
+      await user.click(screen.getByRole('button', { name: 'Move Washer' }));
+      menu = await screen.findByRole('menu');
+      expect(within(menu).getByRole('menuitem', { name: 'Move down' })).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    it('stepMoves with groups: the steps cross into the next section, the groups follow in the same menu', async () => {
+      const user = userEvent.setup();
+      render(<OptInHarness stepMoves grouped />);
+      await user.click(screen.getByRole('button', { name: 'Move Nut' }));
+      const menu = await screen.findByRole('menu');
+      expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+        'Move up',
+        'Move down',
+        'Options',
+        'Ungrouped',
+      ]);
+      await user.click(within(menu).getByRole('menuitem', { name: 'Move down' }));
+      expect(within(screen.getByRole('rowgroup', { name: 'Options' })).getByText('Nut')).toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('Nut moved to Options, 1 of 1');
+    });
+
+    it('without stepMoves the grouped menu is Move to group alone, as before', async () => {
+      const user = userEvent.setup();
+      render(<OptInHarness grouped />);
+      await user.click(screen.getByRole('button', { name: 'Move Nut to group' }));
+      const menu = await screen.findByRole('menu');
+      expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Options', 'Ungrouped']);
     });
   });
 });
