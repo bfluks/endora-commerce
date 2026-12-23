@@ -9,6 +9,7 @@ import { Category, Product, QuoteRequest } from '../../helpers/package-entities.
 import { ADMIN_COOKIES } from '../../helpers/test-actors.js';
 import { createCrmOpportunity } from '../../helpers/seed-crm.js';
 import { withSystemScope } from '../../../src/tenancy/escape-hatch.js';
+import { withModulesDeactivated } from '../../helpers/modules-deactivated.js';
 import {
   GS_COOKIES,
   ensureAdminWithRole,
@@ -67,8 +68,8 @@ describe('admin global search — visibility matrix (spec 150, SC-003)', () => {
         ['rfqA', orgA.id, custA.id],
         ['rfqB', orgB.id, custB.id],
       ] as const) {
-        const rfq = em.create(QuoteRequest, { organizationId, customerAccountId, businessId: `ACME${T}-${key}` } as never);
-        await em.persistAndFlush(rfq);
+        const rfq = em.create(QuoteRequest, { organizationId, customerAccountId, currency: 'PLN', businessId: `ACME${T}-${key}` } as never);
+        await em.persist(rfq).flush();
         ids[key] = (rfq as { id: string }).id;
       }
       const product = em.create(Product, {
@@ -76,13 +77,13 @@ describe('admin global search — visibility matrix (spec 150, SC-003)', () => {
         slug: `acme-${T}`,
         type: 'simple',
         status: 'active',
-        name: { 'en-US': 'Anvil' },
-        description: { 'en-US': '' },
+        name: 'Anvil',
+        description: '',
         visibility: 'public',
         attributeValues: {},
       } as never);
       const category = em.create(Category, { name: { 'en-US': `ACME${T} tools` }, slug: `tools-${T}` } as never);
-      await em.persistAndFlush([product, category]);
+      await em.persist([product, category]).flush();
       ids['product'] = (product as { id: string }).id;
       ids['category'] = (category as { id: string }).id;
     });
@@ -106,13 +107,26 @@ describe('admin global search — visibility matrix (spec 150, SC-003)', () => {
     return { b2b_session: cookie };
   }
 
+  /**
+   * Every role here but the platform administrator's is unmapped in `product_visibility_rules`,
+   * and those holding `rfqs:handle` are fail-closed while it is on
+   * (`specs/202-product-visibility-rules/` FR-023): no product would match for them. The test
+   * server switches every composed module on, though that one ships off; this matrix is about
+   * permissions and organization reach, so it reads with the module off, as an installation that
+   * never switched it on does (FR-073, FR-076). The module's own narrowing of this search is held
+   * by its own tests.
+   */
+  const withoutVisibilityRules = <T>(body: () => Promise<T>): Promise<T> => withModulesDeactivated(['product_visibility_rules'], body);
+
   /** Every group's hit ids for `q`, keyed by entity type — what the caller is shown. */
   async function groups(cookies: Record<string, string>): Promise<Record<string, string[]>> {
-    const res = await h.app.inject({
-      method: 'GET',
-      url: `/api/v1/admin/global-search?q=${q}&language=en&limit=25`,
-      cookies,
-    });
+    const res = await withoutVisibilityRules(() =>
+      h.app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/global-search?q=${q}&language=en&limit=25`,
+        cookies,
+      }),
+    );
     expect(res.statusCode).toBe(200);
     const body = res.json() as { data: { groups: Array<{ entityType: string; status: string; hits: Array<{ id: string }> }> } };
     for (const group of body.data.groups) expect(group.status, group.entityType).toBe('ok');
@@ -120,7 +134,9 @@ describe('admin global search — visibility matrix (spec 150, SC-003)', () => {
   }
 
   async function capability(cookies: Record<string, string>): Promise<string[]> {
-    const res = await h.app.inject({ method: 'GET', url: '/api/v1/admin/global-search/capability?language=en', cookies });
+    const res = await withoutVisibilityRules(() =>
+      h.app.inject({ method: 'GET', url: '/api/v1/admin/global-search/capability?language=en', cookies }),
+    );
     expect(res.statusCode).toBe(200);
     return (res.json() as { data: { entityTypes: Array<{ entityType: string }> } }).data.entityTypes.map((e) => e.entityType);
   }
@@ -135,16 +151,21 @@ describe('admin global search — visibility matrix (spec 150, SC-003)', () => {
     expect(found['customers.customer']?.sort()).toEqual([ids['custA'], ids['custB']].sort());
     expect(found['catalog.product']).toEqual([ids['product']]);
     expect(found['catalog.category']).toEqual([ids['category']]);
-    expect(await capability(GS_COOKIES.admin)).toEqual(SEVEN);
+    // Offered besides the seven: the record types later features contribute
+    // (`specs/163-projects-and-tasks/`), which match nothing of this seed.
+    expect(await capability(GS_COOKIES.admin)).toEqual([...SEVEN, 'projects.project', 'tasks.task']);
   });
 
-  it('confines a sales representative to their organization, except Organizations (owner Q2)', async () => {
+  // Issue #305 — one reach rule on every record type: the representative
+  // reaches orgA (theirs) and orgB, which nobody is assigned to. Organizations
+  // are no longer the exception: they follow the same rule as the rest.
+  it('gives a sales representative their organization and every unassigned one, on every record type (#305)', async () => {
     const found = await groups(GS_COOKIES.salesRep);
-    expect(found['orders.order']).toEqual([ids['orderA']]);
-    expect(found['quote_requests.quote_request']).toEqual([ids['rfqA']]);
-    expect(found['crm.opportunity']).toEqual([ids['oppA']]);
-    expect(found['customers.customer']).toEqual([ids['custA']]);
-    // Every organization the Organizations list shows them, the assigned one first.
+    expect(found['orders.order']?.sort()).toEqual([ids['orderA'], ids['orderB']].sort());
+    expect(found['quote_requests.quote_request']?.sort()).toEqual([ids['rfqA'], ids['rfqB']].sort());
+    expect(found['crm.opportunity']?.sort()).toEqual([ids['oppA'], ids['oppB']].sort());
+    expect(found['customers.customer']?.sort()).toEqual([ids['custA'], ids['custB']].sort());
+    // The Organizations list's rows, the assigned one first.
     expect(found['organizations.organization']).toEqual([ids['orgA'], ids['orgB']]);
     expect(found['catalog.product']).toEqual([ids['product']]);
     expect(found['catalog.category']).toEqual([ids['category']]);

@@ -1,16 +1,83 @@
-import { useState, type ReactNode } from 'react';
-import { ApiError } from '@endora-commerce/admin-kit/lib';
-import { Alert, AlertDescription, Button, Card, CardContent, CardHeader, CardTitle, Label, Textarea, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, PageHeader } from '@endora-commerce/admin-kit/ui';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { EyeOff } from 'lucide-react';
+import { ApiError, productVisibilityLineRefusalOf, refusedLineKeys } from '@endora-commerce/admin-kit/lib';
+import { Alert, AlertDescription, AlertTitle, Badge, Button, Card, CardContent, CardHeader, CardTitle, Label, Textarea, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, PageHeader } from '@endora-commerce/admin-kit/ui';
 import { CustomerPicker, OrganizationPicker, FileDropzone } from '@endora-commerce/admin-kit/components';
 import { RouteTabsZone } from '@endora-commerce/admin-kit/zones';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import {
   adminQuickOrderBuild,
   adminQuickOrderImport,
+  type QuickOrderBuildReportLine,
   type QuickOrderBuildResponse,
   type QuickOrderImportResponse,
   type QuickOrderTarget,
+  type RejectedQuickOrderItem,
 } from '../api/quick-order-client.js';
+
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/**
+ * Feature 155 — a rejected row's reason. A buyer-style `below_minimum` row names
+ * the minimum and the file total the verdict used (FR-011 (a)): "below the
+ * minimum" alone would leave the operator to work out by how much.
+ */
+export function rejectionReasonLabel(row: RejectedQuickOrderItem, t: Translate): string {
+  if (row.reason === 'below_minimum' && row.minimum !== undefined && row.productTotal !== undefined) {
+    return t('onBehalf.reason.below_minimumDetail', { minimum: row.minimum, productTotal: row.productTotal });
+  }
+  return t(`onBehalf.reason.${row.reason}`);
+}
+
+/**
+ * Feature 194 — the refusal codes the page has a label of its own for
+ * (`onBehalf.build.refused.<code>`): the basket's write-step refusals. Any other
+ * code reads as `onBehalf.build.refusedGeneric`, never as itself.
+ */
+const LABELLED_REFUSALS: ReadonlySet<string> = new Set([
+  'CART_PRODUCT_QUOTE_ONLY',
+  'CART_PRODUCT_UNPRICED',
+  'CART_LINE_CAP_EXCEEDED',
+  'LINE_QUANTITY_EXCEEDED',
+]);
+
+/**
+ * One line a cart build left out (feature 155, FR-011 (b); feature 194, FR-020).
+ * `below_minimum` names the product and the minimum it missed; the other two
+ * name the line by the SKU the operator imported (`sku`, the preview row the
+ * entry's `index` points at): `product_not_found` with the import's own label
+ * for an unknown SKU, `refused` with the label for its code.
+ */
+export function buildRejectionLabel(line: QuickOrderBuildReportLine, t: Translate, sku: string): string {
+  if (line.reason === 'product_not_found') {
+    return t('onBehalf.build.rejectedLine', {
+      sku,
+      quantity: line.quantity,
+      reason: t('onBehalf.reason.product_not_found'),
+    });
+  }
+  if (line.reason === 'refused') {
+    return t('onBehalf.build.rejectedLine', {
+      sku,
+      quantity: line.quantity,
+      reason: LABELLED_REFUSALS.has(line.code)
+        ? t(`onBehalf.build.refused.${line.code}`)
+        : t('onBehalf.build.refusedGeneric'),
+    });
+  }
+  const key =
+    line.kind === 'pieces'
+      ? 'onBehalf.build.rejectedPieces'
+      : line.packagingUnitName !== undefined
+        ? 'onBehalf.build.rejectedUnits'
+        : 'onBehalf.build.rejectedUnitsUnnamed';
+  return t(key, {
+    product: line.productName,
+    quantity: line.quantity,
+    minimum: line.minimum,
+    ...(line.packagingUnitName !== undefined ? { unit: line.packagingUnitName } : {}),
+  });
+}
 
 /**
  * QuickOrderOnBehalfPage — feature 039 (US1 / FR-008).
@@ -26,8 +93,36 @@ export function QuickOrderOnBehalfPage(): ReactNode {
   const [csv, setCsv] = useState('');
   const [preview, setPreview] = useState<QuickOrderImportResponse | null>(null);
   const [result, setResult] = useState<QuickOrderBuildResponse | null>(null);
+  // Feature 194 — the SKUs the last build sent, in request order: a report entry's `index` names one.
+  const [builtSkus, setBuiltSkus] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * Spec `product-visibility-rules` FR-104 (US5-14, US5-15) — the preview rows a build was refused
+   * for (`PRODUCT_NOT_IN_VISIBILITY_CATEGORY`), by their file line: the refusal's `items.<i>` is the
+   * index in the rows the build sent. The server's sentence is said once, in the page's alert
+   * (`error`). The rows can be changed only in the file, so the builds wait for a new preview.
+   */
+  const [refusedLines, setRefusedLines] = useState<ReadonlySet<string> | null>(null);
+  const refusedHintId = useId();
+  /**
+   * The clicked build button is disabled by the refusal, so the keyboard focus would fall to the
+   * page: it moves to the first marked row's note instead, which says what to do. A one-shot flag
+   * set by the refusal, so nothing else ever pulls the focus back to it.
+   */
+  const firstRefusedRef = useRef<HTMLParagraphElement | null>(null);
+  const [focusRefused, setFocusRefused] = useState(false);
+  useEffect(() => {
+    if (!focusRefused || busy) return;
+    firstRefusedRef.current?.focus();
+    setFocusRefused(false);
+  }, [focusRefused, busy]);
+
+  // Counted off the rows rather than read from `summary.warningCount`, which is
+  // optional: the note then cannot disagree with the badges below it.
+  const warnedCount = preview?.recognized.filter((r) => r.warning).length ?? 0;
+  // FR-104 — a marked row still on the preview holds both builds back: the same lines would be refused again.
+  const heldBack = refusedLines !== null && (preview?.recognized.some((r) => refusedLines.has(String(r.line))) ?? false);
 
   async function runImport(input: {
     csv?: string;
@@ -36,6 +131,7 @@ export function QuickOrderOnBehalfPage(): ReactNode {
     setBusy(true);
     setError(null);
     setResult(null);
+    setRefusedLines(null);
     try {
       setPreview(await adminQuickOrderImport(input));
     } catch (err) {
@@ -53,6 +149,8 @@ export function QuickOrderOnBehalfPage(): ReactNode {
     }
     setBusy(true);
     setError(null);
+    setRefusedLines(null);
+    const sent = preview.recognized;
     try {
       const res = await adminQuickOrderBuild({
         target,
@@ -60,15 +158,24 @@ export function QuickOrderOnBehalfPage(): ReactNode {
           customerAccountId: customerAccountId.trim(),
           organizationId: organizationId.trim(),
         },
-        items: preview.recognized.map((r) => ({
+        items: sent.map((r) => ({
           productId: r.productId,
           variantId: r.variantId,
           quantity: r.quantity,
         })),
       });
+      setBuiltSkus(sent.map((r) => r.sku));
       setResult(res);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : t('onBehalf.error.build'));
+      const refusal = productVisibilityLineRefusalOf(err);
+      if (refusal !== null) {
+        // The server's sentence as it is, once: it names no product, category or price (TM-15).
+        setRefusedLines(refusedLineKeys(refusal, sent.map((r) => String(r.line))));
+        setError(refusal.message);
+        setFocusRefused(true);
+      } else {
+        setError(err instanceof ApiError ? err.message : t('onBehalf.error.build'));
+      }
     } finally {
       setBusy(false);
     }
@@ -78,23 +185,51 @@ export function QuickOrderOnBehalfPage(): ReactNode {
     <div className="space-y-6">
       <PageHeader
         title={t('onBehalf.page.title')}
-        description={t('onBehalf.page.description')}
       />
 
       <RouteTabsZone name="order.entry.tabs" props={{}} className="mb-4" />
 
-      {error ? (
+      {error && refusedLines === null ? (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
+      {/* The visibility refusal moves the focus to the first marked row, whose note is read then:
+          its sentence is announced politely, once, by a region mounted empty from the first render
+          (WCAG 4.1.3); the banner inside it is not a live region of its own. */}
+      <div role="status" data-visibility-refusal-message="">
+        {error && refusedLines !== null ? (
+          <Alert variant="destructive" live="off">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        ) : null}
+      </div>
 
-      {result ? (
-        <Alert>
+      {/* Feature 194 — a cart build that added nothing is not a success to
+          announce: only the list of lines not added below is shown. */}
+      {result && (result.target !== 'cart' || (result.addedCount ?? 0) > 0) ? (
+        <Alert live="polite">
           <AlertDescription>
             {result.target === 'cart'
-              ? t('onBehalf.success.cart', { id: result.cartId ?? '' })
+              ? t('onBehalf.success.cartAdded', { id: result.cartId ?? '', count: result.addedCount ?? 0 })
               : t('onBehalf.success.quoteRequest', { id: result.quoteRequestId ?? '' })}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {/* Feature 155 (FR-011 (b)), feature 194 — the cart was built with every
+          line it could take, and without these, in request order, each with why.
+          Amber, not red: the build succeeded, and the remedy is the operator's
+          (change the quantity or the line, or build a quote request instead). */}
+      {result?.rejected && result.rejected.length > 0 ? (
+        <Alert variant="warning" live="assertive">
+          <AlertTitle>{t('onBehalf.build.rejectedTitle')}</AlertTitle>
+          <AlertDescription>
+            <ul className="list-disc space-y-0.5 pl-5">
+              {result.rejected.map((line) => (
+                <li key={line.index}>{buildRejectionLabel(line, t, builtSkus[line.index] ?? line.productId)}</li>
+              ))}
+            </ul>
           </AlertDescription>
         </Alert>
       ) : null}
@@ -170,6 +305,11 @@ export function QuickOrderOnBehalfPage(): ReactNode {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            {warnedCount > 0 ? (
+              <Alert variant="warning">
+                <AlertDescription>{t('onBehalf.minimum.note', { count: warnedCount })}</AlertDescription>
+              </Alert>
+            ) : null}
             {preview.recognized.length > 0 ? (
               <Table>
                 <TableHeader>
@@ -181,12 +321,50 @@ export function QuickOrderOnBehalfPage(): ReactNode {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {preview.recognized.map((r) => (
+                  {preview.recognized.map((r, index) => (
                     <TableRow key={r.line}>
                       <TableCell>{r.line}</TableCell>
-                      <TableCell>{r.sku}</TableCell>
+                      <TableCell className={refusedLines?.has(String(r.line)) ? 'min-w-48' : undefined}>
+                        <div>{r.sku}</div>
+                        {/* FR-104 — in words with an icon, never by colour alone. */}
+                        {refusedLines?.has(String(r.line)) ? (
+                          <p
+                            data-visibility-refused=""
+                            ref={
+                              preview.recognized.findIndex((row) => refusedLines.has(String(row.line))) === index
+                                ? firstRefusedRef
+                                : undefined
+                            }
+                            tabIndex={-1}
+                            className="mt-1 flex items-start gap-1 text-xs font-medium text-destructive focus:outline-none focus:ring-2 focus:ring-ring"
+                          >
+                            <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {/* The row's context, read with the note when the focus lands on it. */}
+                              <span className="sr-only">
+                                {t('onBehalf.visibility.line.context', { line: r.line, sku: r.sku })}
+                              </span>
+                              {t('onBehalf.visibility.line.outside')}
+                            </span>
+                          </p>
+                        ) : null}
+                      </TableCell>
                       <TableCell>{r.resolvedVariantSku ?? '—'}</TableCell>
-                      <TableCell>{r.quantity}</TableCell>
+                      <TableCell>
+                        <div className="tabular-nums">{r.quantity}</div>
+                        {r.warning ? (
+                          <>
+                            <Badge variant="warning" className="mt-1">
+                              <span>{t('onBehalf.minimum.badge', { minimum: r.warning.minimum })}</span>
+                            </Badge>
+                            {r.warning.productTotal !== r.quantity ? (
+                              <div className="mt-0.5 text-xs text-muted-foreground">
+                                {t('onBehalf.minimum.fileTotal', { productTotal: r.warning.productTotal })}
+                              </div>
+                            ) : null}
+                          </>
+                        ) : null}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -208,7 +386,7 @@ export function QuickOrderOnBehalfPage(): ReactNode {
                   {preview.rejected.map((r) => (
                     <TableRow key={`r-${r.line}`}>
                       <TableCell>{r.line}</TableCell>
-                      <TableCell>{t(`onBehalf.reason.${r.reason}`)}</TableCell>
+                      <TableCell>{rejectionReasonLabel(r, t)}</TableCell>
                       <TableCell>
                         <code>{r.raw}</code>
                       </TableCell>
@@ -219,13 +397,31 @@ export function QuickOrderOnBehalfPage(): ReactNode {
             ) : null}
 
             {preview.recognized.length > 0 ? (
-              <div className="flex gap-2">
-                <Button disabled={busy} onClick={() => void build('cart')}>
-                  {t('onBehalf.action.buildCart')}
-                </Button>
-                <Button variant="outline" disabled={busy} onClick={() => void build('quote_request')}>
-                  {t('onBehalf.action.buildQuoteRequest')}
-                </Button>
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    disabled={busy || heldBack}
+                    aria-describedby={heldBack ? refusedHintId : undefined}
+                    onClick={() => void build('cart')}
+                  >
+                    {t('onBehalf.action.buildCart')}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={busy || heldBack}
+                    aria-describedby={heldBack ? refusedHintId : undefined}
+                    onClick={() => void build('quote_request')}
+                  >
+                    {t('onBehalf.action.buildQuoteRequest')}
+                  </Button>
+                </div>
+                {/* FR-104 — while marked rows are on the preview, why the builds wait: always
+                    visible beside them, and describing them. */}
+                {heldBack ? (
+                  <p id={refusedHintId} className="text-sm text-muted-foreground">
+                    {t('onBehalf.visibility.refused.hint')}
+                  </p>
+                ) : null}
               </div>
             ) : null}
           </CardContent>

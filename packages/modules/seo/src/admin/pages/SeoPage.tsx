@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import type {
-  ResolvedMeta,
-  SeoEntityType,
-  SitemapChannelStatus,
-  UpsertSeoMetaOverrideRequest,
-} from '@endora-commerce/contracts';
-import { ApiError, apiBaseUrl, apiClient, formatDateTime } from '@endora-commerce/admin-kit/lib';
-import { Alert, AlertDescription, Button, Card, CardContent, CardHeader, CardTitle, Input, Label, PageHeader, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@endora-commerce/admin-kit/ui';
-import { CategorySelect, ProductPicker } from '@endora-commerce/admin-kit/components';
-import { useTranslation } from '@endora-commerce/admin-kit/i18n';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import type { SeoEntityType, SitemapChannelStatus } from '@endora-commerce/contracts';
+import { ApiError, apiBaseUrl, apiClient, formatDateTime, useAuth, useModulePresence } from '@endora-commerce/admin-kit/lib';
+import { Alert, AlertDescription, Button, Card, CardContent, CardHeader, CardTitle, InlineStatus, PageHeader, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useInlineStatus } from '@endora-commerce/admin-kit/ui';
+import { CategorySelect, CmsPagePicker, ProductPicker } from '@endora-commerce/admin-kit/components';
+import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
+import { SeoMetaScopeEditor } from './SeoMetaScopeEditor.js';
+import { seoEntityTypeLabels } from '../lib/labels.js';
+import { isUuidShape } from '@endora-commerce/contracts';
 
 interface SitemapListEnvelope {
   data: SitemapChannelStatus[];
@@ -21,29 +20,34 @@ interface RegenerateEnvelope {
     byteSize: number;
   };
 }
-interface MetaEnvelope {
-  data: {
-    resolved: ResolvedMeta;
-    override: {
-      title: string | null;
-      description: string | null;
-      ogTitle: string | null;
-      ogDescription: string | null;
-      ogImageUrl: string | null;
-    } | null;
-  };
-}
 
-const ENTITY_TYPES: SeoEntityType[] = ['product', 'category'];
+/**
+ * Every entity type the meta card can address, each picked by its own picker
+ * (issue #2703): a product from the product picker, a category from the
+ * category select, a CMS page from the CMS page picker. The list is the
+ * label map's, which is typed over the published union, and `EntityPicker`
+ * switches over the same union: a new type is a type error until it has both.
+ *
+ * `cms_page` is offered only while `cms` is present and the administrator can
+ * list its pages (`cms.read`, the gate of the picker's list endpoint): without
+ * `cms` the screen does not offer CMS pages (`specs/217-sitemap-index/`
+ * FR-075, NF-3), and without `cms.read` the picker would answer 403 over an
+ * empty list.
+ */
+const ENTITY_TYPES: readonly SeoEntityType[] = seoEntityTypeLabels.values;
+
+function useOfferedEntityTypes(): readonly SeoEntityType[] {
+  const { isPresent } = useModulePresence();
+  const { hasPermission } = useAuth();
+  const cmsPages = isPresent('cms') && hasPermission('cms.read');
+  return useMemo(() => ENTITY_TYPES.filter((type) => type !== 'cms_page' || cmsPages), [cmsPages]);
+}
 
 export function SeoPage(): ReactNode {
   const t = useTranslation('core');
   return (
     <>
-      <PageHeader
-        title={t('seo.page.title')}
-        description={t('seo.page.description')}
-      />
+      <PageHeader title={t('seo.page.title')} />
       <div className="space-y-4">
         <SitemapCard />
         <MetaEditorCard />
@@ -53,11 +57,14 @@ export function SeoPage(): ReactNode {
 }
 
 function SitemapCard(): ReactNode {
+  const { language } = useTranslationContext();
   const t = useTranslation('core');
   const [rows, setRows] = useState<SitemapChannelStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyChannel, setBusyChannel] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  // A regeneration's result is said in the card header, in a region mounted
+  // before it has text — not a success banner (issue #1499, DEC-12 a).
+  const { props: statusProps, show: showStatus, clear: clearStatus } = useInlineStatus();
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -79,13 +86,13 @@ function SitemapCard(): ReactNode {
   const regenerate = useCallback(
     async (code: string): Promise<void> => {
       setBusyChannel(code);
-      setMessage(null);
+      clearStatus();
       setError(null);
       try {
         const res = await apiClient.post<RegenerateEnvelope>(
           `/api/v1/admin/seo/sitemap/${encodeURIComponent(code)}/regenerate`,
         );
-        setMessage(
+        showStatus(
           t('seo.sitemap.regenerated', {
             code,
             count: res.data.urlCount,
@@ -99,7 +106,7 @@ function SitemapCard(): ReactNode {
         setBusyChannel(null);
       }
     },
-    [refresh, t],
+    [refresh, t, clearStatus, showStatus],
   );
 
   const fetchXml = useCallback(async (code: string): Promise<Blob> => {
@@ -118,6 +125,7 @@ function SitemapCard(): ReactNode {
     async (code: string): Promise<void> => {
       setBusyChannel(code);
       setError(null);
+      clearStatus();
       try {
         const blob = await fetchXml(code);
         const objectUrl = URL.createObjectURL(blob);
@@ -133,13 +141,14 @@ function SitemapCard(): ReactNode {
         setBusyChannel(null);
       }
     },
-    [fetchXml, t],
+    [fetchXml, t, clearStatus],
   );
 
   const download = useCallback(
     async (code: string): Promise<void> => {
       setBusyChannel(code);
       setError(null);
+      clearStatus();
       try {
         const blob = await fetchXml(code);
         const objectUrl = URL.createObjectURL(blob);
@@ -156,23 +165,19 @@ function SitemapCard(): ReactNode {
         setBusyChannel(null);
       }
     },
-    [fetchXml, t],
+    [fetchXml, t, clearStatus],
   );
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0">
         <CardTitle>{t('seo.sitemap.title')}</CardTitle>
+        <InlineStatus {...statusProps} />
       </CardHeader>
       <CardContent className="space-y-3">
         {error ? (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
-        {message ? (
-          <Alert variant="success">
-            <AlertDescription>{message}</AlertDescription>
           </Alert>
         ) : null}
         {loading ? (
@@ -209,7 +214,7 @@ function SitemapCard(): ReactNode {
                       </div>
                     </TableCell>
                     <TableCell>
-                      {row.generatedAt ? formatDateTime(row.generatedAt) : '—'}
+                      {row.generatedAt ? formatDateTime(row.generatedAt, language) : '—'}
                     </TableCell>
                     <TableCell className="text-right">
                       {row.urlCount?.toLocaleString() ?? '—'}
@@ -266,58 +271,40 @@ function SitemapCard(): ReactNode {
   );
 }
 
+function isOfferedType(offered: readonly SeoEntityType[], value: string | null): value is SeoEntityType {
+  return value !== null && (offered as readonly string[]).includes(value);
+}
+
+/** A product, a category and a CMS page are addressed by a UUID; nothing else names one. */
+function isEntityId(value: string | null): value is string {
+  return value !== null && isUuidShape(value);
+}
+
 function MetaEditorCard(): ReactNode {
   const t = useTranslation('core');
-  const [entityType, setEntityType] = useState<SeoEntityType>('product');
-  const [entityId, setEntityId] = useState('');
-  const [locale, setLocale] = useState('en-US');
-  const [meta, setMeta] = useState<MetaEnvelope['data'] | null>(null);
-  const [draft, setDraft] = useState<UpsertSeoMetaOverrideRequest>({ locale: 'en-US' });
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async (): Promise<void> => {
-    if (!entityId.trim()) return;
-    setBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const res = await apiClient.get<MetaEnvelope>(
-        `/api/v1/admin/seo/meta/${entityType}/${entityId}?locale=${encodeURIComponent(locale)}`,
-      );
-      setMeta(res.data);
-      setDraft({
-        locale,
-        title: res.data.override?.title ?? null,
-        description: res.data.override?.description ?? null,
-        ogTitle: res.data.override?.ogTitle ?? null,
-        ogDescription: res.data.override?.ogDescription ?? null,
-        ogImageUrl: res.data.override?.ogImageUrl ?? null,
-      });
-    } catch (err) {
-      setError(err instanceof ApiError ? err.envelope.error.message : t('seo.meta.error.load'));
-      setMeta(null);
-    } finally {
-      setBusy(false);
-    }
-  }, [entityType, entityId, locale, t]);
-
-  const save = useCallback(async (): Promise<void> => {
-    if (!entityId.trim()) return;
-    setBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      await apiClient.put(`/api/v1/admin/seo/meta/${entityType}/${entityId}`, draft);
-      setMessage(t('seo.meta.info.saved'));
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.envelope.error.message : t('seo.meta.error.save'));
-    } finally {
-      setBusy(false);
-    }
-  }, [entityType, entityId, draft, load, t]);
+  const tSeo = useTranslation('seo');
+  const offered = useOfferedEntityTypes();
+  const [chosenType, setEntityType] = useState<SeoEntityType>('product');
+  const [chosenId, setEntityId] = useState('');
+  // A type that stops being offered (`cms` switched off while the screen is open) falls back
+  // to a product with nothing selected rather than editing what is no longer reachable.
+  const chosenOffered = offered.includes(chosenType);
+  const entityType: SeoEntityType = chosenOffered ? chosenType : 'product';
+  const entityId = chosenOffered ? chosenId : '';
+  // Feature 163 (owner decision UX-4 = A) — `?entityType=product&entityId=<id>` opens the
+  // screen on that entity; the product editor's SEO link points here. Read on mount and
+  // on every navigation that changes them; an unknown or unoffered type is ignored, and is
+  // read again once the module presence resolves (it is fail-closed until then). The address is
+  // anybody's to write, so an id that is not a UUID is ignored too and sends nothing —
+  // it would otherwise become a path segment of the editor's admin requests (S-M1).
+  const [searchParams] = useSearchParams();
+  const linkedType = searchParams.get('entityType');
+  const linkedId = searchParams.get('entityId');
+  useEffect(() => {
+    if (!isOfferedType(offered, linkedType) || !isEntityId(linkedId)) return;
+    setEntityType(linkedType);
+    setEntityId(linkedId);
+  }, [offered, linkedType, linkedId]);
 
   return (
     <Card>
@@ -325,165 +312,61 @@ function MetaEditorCard(): ReactNode {
         <CardTitle>{t('seo.meta.title')}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {error ? (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
-        {message ? (
-          <Alert variant="success">
-            <AlertDescription>{message}</AlertDescription>
-          </Alert>
-        ) : null}
-
         <div className="flex flex-wrap items-end gap-2">
           <Select
             className="w-auto"
+            aria-label={tSeo('entityType.label')}
             value={entityType}
             onChange={(e): void => {
               setEntityType(e.target.value as SeoEntityType);
               setEntityId('');
             }}
           >
-            {ENTITY_TYPES.map((et) => (
+            {offered.map((et) => (
               <option key={et} value={et}>
-                {et}
+                {seoEntityTypeLabels.label(tSeo, et)}
               </option>
             ))}
           </Select>
           <div className="w-80">
-            {entityType === 'product' ? (
-              <ProductPicker
-                mode="select"
-                value={entityId || null}
-                onChange={(v): void => setEntityId(v ?? '')}
-                includeArchived
-              />
-            ) : (
-              <CategorySelect
-                value={entityId || null}
-                onChange={(v): void => setEntityId(v ?? '')}
-              />
-            )}
+            <EntityPicker type={entityType} value={entityId} onChange={setEntityId} />
           </div>
-          <Input
-            className="w-24"
-            value={locale}
-            onChange={(e): void => setLocale(e.target.value)}
-            placeholder={t('seo.meta.field.locale')}
-          />
-          <Button
-            variant="outline"
-            onClick={(): void => {
-              void load();
-            }}
-            disabled={busy || !entityId.trim()}
-          >
-            {t('seo.meta.load')}
-          </Button>
         </div>
 
-        {meta ? (
-          <>
-            <Card className="bg-muted/30">
-              <CardHeader>
-                <CardTitle className="text-sm">
-                  {t('seo.meta.resolvedTitle', { source: meta.resolved.source })}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <Table>
-                  <TableBody>
-                    <TableRow>
-                      <TableHead className="w-40">{t('seo.meta.field.title')}</TableHead>
-                      <TableCell>{meta.resolved.title}</TableCell>
-                    </TableRow>
-                    <TableRow>
-                      <TableHead className="w-40">{t('seo.meta.field.description')}</TableHead>
-                      <TableCell>{meta.resolved.description}</TableCell>
-                    </TableRow>
-                    <TableRow>
-                      <TableHead className="w-40">{t('seo.meta.field.ogTitle')}</TableHead>
-                      <TableCell>{meta.resolved.openGraph.title}</TableCell>
-                    </TableRow>
-                    <TableRow>
-                      <TableHead className="w-40">{t('seo.meta.field.ogDescription')}</TableHead>
-                      <TableCell>{meta.resolved.openGraph.description}</TableCell>
-                    </TableRow>
-                    <TableRow>
-                      <TableHead className="w-40">{t('seo.meta.field.ogImage')}</TableHead>
-                      <TableCell className="font-mono text-xs">
-                        {meta.resolved.openGraph.image ?? '—'}
-                      </TableCell>
-                    </TableRow>
-                  </TableBody>
-                </Table>
-              </CardContent>
-            </Card>
-
-            <h3 className="text-sm font-semibold">{t('seo.meta.overrideHeading')}</h3>
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-2">
-                <Label>{t('seo.meta.field.title')}</Label>
-                <Input
-                  value={draft.title ?? ''}
-                  onChange={(e): void =>
-                    setDraft((d) => ({ ...d, title: e.target.value || null }))
-                  }
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>{t('seo.meta.field.description')}</Label>
-                <Input
-                  value={draft.description ?? ''}
-                  onChange={(e): void =>
-                    setDraft((d) => ({ ...d, description: e.target.value || null }))
-                  }
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>{t('seo.meta.field.ogTitle')}</Label>
-                <Input
-                  value={draft.ogTitle ?? ''}
-                  onChange={(e): void =>
-                    setDraft((d) => ({ ...d, ogTitle: e.target.value || null }))
-                  }
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>{t('seo.meta.field.ogDescription')}</Label>
-                <Input
-                  value={draft.ogDescription ?? ''}
-                  onChange={(e): void =>
-                    setDraft((d) => ({ ...d, ogDescription: e.target.value || null }))
-                  }
-                />
-              </div>
-              <div className="space-y-2 md:col-span-2">
-                <Label>{t('seo.meta.field.ogImageUrl')}</Label>
-                <Input
-                  type="url"
-                  value={draft.ogImageUrl ?? ''}
-                  onChange={(e): void =>
-                    setDraft((d) => ({ ...d, ogImageUrl: e.target.value || null }))
-                  }
-                />
-              </div>
-            </div>
-
-            <Button
-              disabled={busy}
-              onClick={(): void => {
-                void save();
-              }}
-            >
-              {busy ? t('seo.meta.saving') : t('seo.meta.saveOverride')}
+        {entityId.trim() && entityType === 'product' ? (
+          // Feature 174 (FR-094): a product's SEO is edited in the product editor, at its scope.
+          <div className="space-y-2" data-testid="seo-product-link">
+            <p className="m-0 text-sm text-muted-foreground">{tSeo('productLink.hint')}</p>
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/catalog/products/${encodeURIComponent(entityId)}?tab=seo`}>
+                {tSeo('productLink.editInEditor')}
+              </Link>
             </Button>
-          </>
+          </div>
+        ) : entityId.trim() && entityType !== 'product' ? (
+          <SeoMetaScopeEditor key={`${entityType}:${entityId}`} entityType={entityType} entityId={entityId} />
         ) : null}
       </CardContent>
     </Card>
   );
+}
+
+/** The id picker of one entity type — exhaustive over the union, so every type has its own. */
+function EntityPicker(props: {
+  readonly type: SeoEntityType;
+  readonly value: string;
+  readonly onChange: (id: string) => void;
+}): ReactNode {
+  const value = props.value || null;
+  const onChange = (v: string | null): void => props.onChange(v ?? '');
+  switch (props.type) {
+    case 'product':
+      return <ProductPicker mode="select" value={value} onChange={onChange} includeArchived />;
+    case 'category':
+      return <CategorySelect value={value} onChange={onChange} />;
+    case 'cms_page':
+      return <CmsPagePicker value={value} onChange={onChange} />;
+  }
 }
 
 function formatBytes(bytes: number): string {

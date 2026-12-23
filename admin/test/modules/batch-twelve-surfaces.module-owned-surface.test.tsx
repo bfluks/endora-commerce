@@ -205,9 +205,9 @@ const SUBJECTS: readonly Subject[] = [
     labelKey: 'nav.invoices.label',
     specifier: '@endora-commerce/mod-invoices/admin',
     section: 'sales',
-    routes: ['/invoices', '/invoices/templates', '/invoices/templates/:id', '/invoices/:id'],
-    // One row, and the templates screens deliberately have none: they are
-    // reached through `InvoiceSectionTabs`, which is this module's own strip.
+    routes: ['/invoices', '/invoices/debit-notes', '/invoices/templates', '/invoices/templates/:id', '/invoices/:id'],
+    // One row, and the debit-notes and templates screens deliberately have
+    // none: they are reached through `InvoiceSectionTabs`, this module's own strip.
     navTargets: ['/invoices'],
     retiredSharedKeys: ['appShell.nav.invoices'],
     zones: [],
@@ -234,7 +234,11 @@ const SUBJECTS: readonly Subject[] = [
     // Feature 146's price-negotiation panels (US4). Their own proof — present,
     // switched off, permission withheld, restored — is
     // `admin/test/modules/quote_requests/negotiation-zones.test.tsx`.
-    zones: ['organization.detail.after', 'customer.detail.after'],
+    // `specs/207-new-quote-entry-points/` US2 — *New quote request* on the
+    // Organization's Sales tab; its proof (present, switched off, permission
+    // withheld, restored) is
+    // `admin/test/modules/quote_requests/organization-new-quote-request.test.tsx`.
+    zones: ['organization.detail.after', 'customer.detail.after', 'organization.detail.sales'],
     locked: false,
   },
 ];
@@ -338,7 +342,7 @@ function renderAt(path: string): RenderResult {
   return renderWithI18n(
     withSession(
       <MemoryRouter initialEntries={[path]}>
-        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} />
+        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} translations={{}} />
       </MemoryRouter>,
       { session: adminSession({ permissions: [...permissions] }) },
     ),

@@ -1,11 +1,15 @@
+import type { ChannelUrlFacts } from '@endora-commerce/contracts';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
   AssetReadPort,
   CustomerAccountReadPort,
   OrderRecord,
+  ReturnCaseCommandPort,
+  ReturnRefundReadPort,
 } from '@endora-commerce/contracts';
 import { SalesChannel } from '@endora-commerce/platform/kernel';
 import type { LoadAssetImage } from '../pdf-components/embed-logo-images.js';
+import type { ReturnRefundsLookup } from './invoice-service.js';
 
 /**
  * The three facts an invoice needs from outside this module
@@ -75,6 +79,27 @@ export function createChannelLanguageResolver(
 }
 
 /**
+ * Feature 167 (OR-14) — a channel's URL-language facts (its languages, default and
+ * *prefix the default language* setting), for links to storefront pages. The kernel
+ * `SalesChannel` row, read as the language resolver above reads it.
+ */
+export function createChannelUrlFactsResolver(
+  emFactory: () => EntityManager,
+): (salesChannelId: string | null) => Promise<ChannelUrlFacts | null> {
+  return async (salesChannelId) => {
+    if (!salesChannelId) return null;
+    const channel = await emFactory().findOne(SalesChannel, { id: salesChannelId });
+    return channel
+      ? {
+          languages: channel.languages,
+          defaultLanguage: channel.defaultLanguage,
+          prefixDefaultLanguage: channel.prefixDefaultLanguage,
+        }
+      : null;
+  };
+}
+
+/**
  * The operator's logo, as bytes pdfmake can inline.
  *
  * Two reads on one port, and the order is the point. `findById` is a metadata
@@ -106,5 +131,43 @@ export function createAssetImageLoader(
     const record = await assets.findById(assetId, { liveOnly: true });
     if (!record || !record.mimeType.startsWith('image/')) return null;
     return assets.openAssetBytes(assetId);
+  };
+}
+
+/**
+ * What an invoice reads of the order's settled return cases, from `returns`
+ * when it is present — a `degrades-without` dependency of this manifest.
+ * With `returns` off nothing can say, so each read answers as for an order
+ * with no case and the port is not resolved: every line is invoiced as
+ * ordered, as before the module existed.
+ *
+ * `isPresent` is the effective-state question, `port` the lazy read port and
+ * `commands` the lazy return case write port, all supplied by
+ * `backend/index.ts`; taking them as functions keeps this testable over a stub
+ * with nothing composed.
+ */
+export function createReturnRefundsLookup(
+  isPresent: (moduleId: string) => boolean,
+  port: () => ReturnRefundReadPort,
+  commands: () => ReturnCaseCommandPort,
+): ReturnRefundsLookup {
+  return {
+    // Issue #428 — what a settled return refunded outside `payments` (a
+    // manual transfer, a credit-limit top-up).
+    refundsFor: async (orderId) => (isPresent('returns') ? port().listForOrder(orderId) : []),
+    // Issue #435 — what of the order came back, so an invoice issued after a
+    // return lists only the kept lines.
+    returnedQuantitiesFor: async (orderId) => (isPresent('returns') ? port().listReturnedQuantities(orderId) : []),
+    // Issue #876 — what of the delivery and the surcharge a consumer's
+    // withdrawal refunded, so the invoice charges only what is left.
+    refundedChargesFor: async (orderId) =>
+      isPresent('returns') ? port().listRefundedCharges(orderId) : { delivery: '0.00', surcharge: '0.00' },
+    // Issue #1364 — the complaint money of each order line, which the invoice
+    // shows as a price reduction of the goods the buyer keeps.
+    priceReductionsFor: async (orderId) => (isPresent('returns') ? port().listPriceReductions(orderId) : []),
+    // Issue #2754 — the corrections the order's complaints wait for, issued
+    // straight after its first VAT invoice. With `returns` off no case waits.
+    issuePendingCorrections: async (orderId) =>
+      isPresent('returns') ? commands().issuePendingCorrectiveInvoices(orderId) : { issued: [], failed: [] },
   };
 }

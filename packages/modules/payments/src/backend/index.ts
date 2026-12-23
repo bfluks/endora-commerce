@@ -4,7 +4,7 @@ import type {
   EmailDefaultsRegistryPort,
   GatewayRefundRegistryPort,
   OrderReadPort,
-  OrderTransitionPort,
+  OrderCommandPort,
   PaymentAdapterRegistryPort,
   PaymentEmailRendererPort,
   PaymentMethodReadPort,
@@ -14,6 +14,7 @@ import type {
   ReceivePaymentPort,
 } from '@endora-commerce/contracts';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { EventBus } from '@endora-commerce/platform/events';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
 import { lazyPort } from '@endora-commerce/platform/kernel';
@@ -21,9 +22,11 @@ import type { OrganizationReadPort } from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import { builtInPaymentAdapters } from './adapters/built-in-adapters.js';
 import { Payment } from './entities/payment.entity.js';
+import { PaymentRefundRecord } from './entities/payment-refund-record.entity.js';
 import {
   ReceivePaymentHandler,
   type OrderPaymentStatusApplyPort,
+  type OrderPaymentSettlementEffectsPort,
   type PaymentEventBus,
 } from './services/receive-payment-handler.js';
 import { PaymentService } from './services/payment-service.js';
@@ -33,6 +36,7 @@ import { PaymentReferenceService } from './services/payment-reference-port.js';
 import { PaymentPlacementApplyService } from './services/payment-placement-apply-port.js';
 import type { PaymentPlacementApplyPort } from '@endora-commerce/mod-orders/ports';
 import { PaymentRefundProvider } from './services/payment-refund.js';
+import { PaymentRefundLedger } from './services/payment-refund-ledger.js';
 import { gatewayRefundRegistry } from './services/registry-singleton.js';
 import { PaymentEmailNotifier } from './services/payment-email-notifier.js';
 import { resolvePaymentEmailRenderer } from './services/payment-email-renderer.js';
@@ -77,6 +81,8 @@ import { PAYMENT_STATUS_CHANGED_DEFAULT } from './email-templates/transactional-
 export interface PaymentsCradle {
   readonly emFactory: () => EntityManager;
   readonly eventBus: EventBus;
+  /** The refund ledger's two writes run through it (issue #1630). */
+  readonly commandBus: CommandBus;
   readonly requireAdmin: RequireAdminFactory;
   /** How this composition authenticates and names the buyer on the retry route. */
   readonly requireCustomer: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
@@ -181,9 +187,6 @@ export function registerModule(ctx: ModuleContext): void {
             // singleton is a gate that keeps answering after an operator
             // switches the owner off.
             paymentService: lazyPort<PaymentService>(ctx, 'paymentService'),
-            // The terminality read (feature 085 Phase D): the same port the
-            // settlement handler writes through, resolved for its read half.
-            orderTransition: lazyPort<OrderTransitionPort>(ctx, 'orderTransitionPort'),
             paymentAdapterRegistry: () =>
               ctx.cradle<PaymentsCradle>().paymentAdapterRegistry,
             // No `catch` around the port call, for the reason `orders` and
@@ -208,15 +211,21 @@ export function registerModule(ctx: ModuleContext): void {
    * `gatewayRefundRegistry` — this module's registry — so a root's instance
    * refunded through a switched-off `payments`. The bridge `returns` receives
    * forwards to this name per settlement, which is where the gate belongs.
+   *
+   * The ledger is this module's own table and Commands (issue #1630): it caps a
+   * gateway refund at what the payment can still refund and replays a refund
+   * already made for the same idempotency key. The bus is read per call, as
+   * `credit_limits` reads it.
    */
   ctx.di.providePort<PaymentRefundPort>(
     'paymentRefundPort',
     ctx
       .asFunction(
-        () =>
+        ({ emFactory }: PaymentsCradle) =>
           new PaymentRefundProvider(
             lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
             lazyPort<PaymentMethodReadPort>(ctx, 'paymentMethodReadPort'),
+            new PaymentRefundLedger(emFactory, () => ctx.cradle<PaymentsCradle>().commandBus),
           ),
       )
       .singleton(),
@@ -353,7 +362,8 @@ export function registerModule(ctx: ModuleContext): void {
    * three of a kind, and the difference is which transaction each runs in:
    * `paymentMethodReadPort` is a read of a row the settlement never writes,
    * `orderPaymentStatusApplyPort` is the co-transactional write above, and
-   * `orderTransitionPort` is called after the commit.
+   * `orderCommandPort` (`orderTransitionPort` until 0.113.0,
+   * `specs/186-aggregate-ports/`) is called after the commit.
    *
    * **`orderTransitionPort` replaces two of the three names this used to take**
    * (feature 085 Phase D). `orderStatusAnnouncePort` goes because the transition
@@ -371,8 +381,9 @@ export function registerModule(ctx: ModuleContext): void {
           new ReceivePaymentHandler(
             emFactory,
             lazyPort<PaymentMethodReadPort>(ctx, 'paymentMethodReadPort'),
-            lazyPort<OrderTransitionPort>(ctx, 'orderTransitionPort'),
+            lazyPort<OrderCommandPort>(ctx, 'orderCommandPort'),
             lazyPort<OrderPaymentStatusApplyPort>(ctx, 'orderPaymentStatusApplyPort'),
+            lazyPort<OrderPaymentSettlementEffectsPort>(ctx, 'orderPaymentSettlementEffectsPort'),
             ctx.log,
             eventBus as PaymentEventBus,
           ),
@@ -477,9 +488,10 @@ export function registerModule(ctx: ModuleContext): void {
  * the package pass of `check-entity-tenant-classification`. A missing array is
  * answered with `[]` — zero entities registered, no error anywhere.
  *
- * One class, and the one that used to cross a boundary: `orders` constructed
- * `Payment` directly until T048, which was the last cross-module entity-class
- * reach in the tree. What crosses now is `PaymentPlacementApplyPort`, and D-168
- * leaves a stranger no supported spelling for the class itself.
+ * `Payment` is the one that used to cross a boundary: `orders` constructed it
+ * directly until T048, which was the last cross-module entity-class reach in
+ * the tree. What crosses now is `PaymentPlacementApplyPort`, and D-168 leaves a
+ * stranger no supported spelling for the class itself. `PaymentRefundRecord`
+ * is the refund ledger's (issue #1630) and never crosses.
  */
-export const entities = [Payment];
+export const entities = [Payment, PaymentRefundRecord];

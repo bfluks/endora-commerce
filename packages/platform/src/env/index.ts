@@ -53,7 +53,7 @@
 import type { EnvironmentInput } from '@endora-commerce/contracts';
 
 /**
- * The 23 inputs the host and the platform read.
+ * The 25 inputs the host and the platform read.
  *
  * Order is the order a prompt asks in: the values without which nothing runs
  * first, then the addresses the platform composes links from, then the knobs.
@@ -97,8 +97,8 @@ export const PLATFORM_ENVIRONMENT_INPUTS: readonly EnvironmentInput[] = [
   {
     name: 'SESSION_COOKIE_SECRET',
     describes: {
-      en: "The key this instance signs session cookies with. Changing it signs every operator and customer out.",
-      pl: 'Klucz, którym ta instancja podpisuje ciasteczka sesji. Zmiana wylogowuje wszystkich operatorów i klientów.',
+      en: "The key this instance signs session cookies with, and seals price-sorted catalogue cursors with. Changing it signs every operator and customer out, and sends a price-sorted catalogue page in flight back to its first page.",
+      pl: 'Klucz, którym ta instancja podpisuje ciasteczka sesji i pieczętuje kursory katalogu sortowanego po cenie. Zmiana wylogowuje wszystkich operatorów i klientów, a otwartą stronę katalogu sortowanego po cenie przenosi z powrotem na pierwszą stronę.',
     },
     requirement: { kind: 'required' },
     secret: true,
@@ -156,6 +156,28 @@ export const PLATFORM_ENVIRONMENT_INPUTS: readonly EnvironmentInput[] = [
     owner: { kind: 'platform' },
     consumers: ['backend'],
     addressOf: 'storefront',
+  },
+  {
+    // Issue #185 — `mfa`'s until a second module needed the admin's address;
+    // its Settings-debt ledger entry said that is when it moves here. Read
+    // once, by `kernel/admin-base-url.ts`, and by every module through it.
+    name: 'ADMIN_BASE_URL',
+    describes: {
+      en: 'Where the admin panel is, as an absolute http(s) address, so that a link this instance mails an administrator opens their own installation.',
+      pl: 'Gdzie znajduje się panel administracyjny, jako bezwzględny adres http(s), aby link wysłany administratorowi otwierał jego własną instalację.',
+    },
+    requirement: {
+      kind: 'optional',
+      without: {
+        en: 'e-mails to administrators carry no link into the admin panel, and a sign-in redirect to the panel carries no absolute address — which matters most when the panel is on a host of its own. A value that is set but malformed refuses the boot.',
+        pl: 'e-maile do administratorów nie zawierają linku do panelu, a przekierowanie logowania do panelu nie zawiera bezwzględnego adresu — co ma największe znaczenie, gdy panel stoi na osobnym hoście. Wartość ustawiona, ale niepoprawna, blokuje start.',
+      },
+    },
+    secret: false,
+    generable: false,
+    owner: { kind: 'platform' },
+    consumers: ['backend'],
+    addressOf: 'admin',
   },
   {
     name: 'REVALIDATE_SECRET',
@@ -227,18 +249,33 @@ export const PLATFORM_ENVIRONMENT_INPUTS: readonly EnvironmentInput[] = [
     addressOf: null,
   },
   {
-    name: 'NEWSLETTER_TOKEN_SECRET',
+    name: 'SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS',
     describes: {
-      en: 'The key newsletter confirmation and unsubscribe links are signed with.',
-      pl: 'Klucz, którym podpisywane są linki potwierdzenia i wypisania z newslettera.',
+      en: 'Keys SETTINGS_SECRET_ENCRYPTION_KEY held before it was changed, comma-separated. Values written under one of them stay readable until they are re-encrypted under the current key.',
+      pl: 'Klucze, które SETTINGS_SECRET_ENCRYPTION_KEY miał przed zmianą, rozdzielone przecinkami. Wartości zapisane pod którymś z nich pozostają czytelne, dopóki nie zostaną ponownie zaszyfrowane bieżącym kluczem.',
     },
     requirement: {
       kind: 'optional',
       without: {
-        en: 'newsletter links are signed with the session key instead, so rotating that key invalidates every outstanding confirmation link.',
-        pl: 'linki newslettera są podpisywane kluczem sesji, więc jego rotacja unieważnia wszystkie niepotwierdzone jeszcze linki.',
+        en: 'only the current key decrypts; leave it empty unless the key has just been changed.',
+        pl: 'odszyfrowuje tylko bieżący klucz; zostaw puste, chyba że klucz został właśnie zmieniony.',
       },
     },
+    secret: true,
+    generable: false,
+    owner: { kind: 'platform' },
+    consumers: ['backend'],
+    addressOf: null,
+  },
+  {
+    name: 'NEWSLETTER_TOKEN_SECRET',
+    describes: {
+      en: 'The key newsletter confirmation and unsubscribe links are signed with. Required in production, where the backend refuses to boot without it; a development run without it signs them with the session key.',
+      pl: 'Klucz, którym podpisywane są linki potwierdzenia i wypisania z newslettera. Wymagany w produkcji, gdzie backend bez niego nie startuje; uruchomienie deweloperskie bez niego podpisuje je kluczem sesji.',
+    },
+    // Required where the boot refuses it (`../kernel/production-secrets.ts`):
+    // production signs with this key and with nothing else.
+    requirement: { kind: 'requiredWhen', input: 'NODE_ENV', equals: 'production' },
     secret: true,
     generable: true,
     owner: { kind: 'platform' },
@@ -450,6 +487,26 @@ export const PLATFORM_ENVIRONMENT_INPUTS: readonly EnvironmentInput[] = [
       without: {
         en: 'The probe reaches for the search engine at the platform’s own address, so a shop that runs it elsewhere is reported degraded while it is working.',
         pl: 'Sonda szuka silnika wyszukiwania pod adresem wbudowanym w platformę, więc sklep, który uruchamia go gdzie indziej, jest raportowany jako niesprawny, choć działa.',
+      },
+    },
+    secret: false,
+    generable: false,
+    owner: { kind: 'platform' },
+    consumers: ['backend'],
+    addressOf: null,
+  },  {
+    // Read by `http/outbound-destination.ts`, the one guard every
+    // operator-configured outbound destination goes through.
+    name: 'OUTBOUND_ALLOWED_CIDRS',
+    describes: {
+      en: 'Networks a webhook, a feed delivery or another configured destination may reach besides public addresses, as IP addresses or CIDR blocks separated by commas, for example 127.0.0.1/32,10.20.0.0/16. For development and for partners on an internal network.',
+      pl: 'Sieci, do których webhook, dostarczanie feedu lub inny skonfigurowany cel może się łączyć poza adresami publicznymi, jako adresy IP lub bloki CIDR rozdzielone przecinkami, na przykład 127.0.0.1/32,10.20.0.0/16. Do pracy deweloperskiej i dla partnerów w sieci wewnętrznej.',
+    },
+    requirement: {
+      kind: 'optional',
+      without: {
+        en: 'a configured destination must resolve to public addresses only; one on localhost or a private network is refused when it is saved and when it is sent to. A malformed entry refuses every outbound request until it is corrected.',
+        pl: 'skonfigurowany cel musi wskazywać wyłącznie adresy publiczne; cel na localhost lub w sieci prywatnej jest odrzucany przy zapisie i przy wysyłce. Niepoprawny wpis blokuje każde żądanie wychodzące, dopóki nie zostanie poprawiony.',
       },
     },
     secret: false,

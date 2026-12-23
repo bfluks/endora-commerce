@@ -6,9 +6,9 @@ import {
   AlertDescription,
   Button,
   Checkbox,
+  DateInput,
   Input,
   Label,
-  Textarea,
 } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { crmCalendarApi } from '../calendar-api.js';
@@ -27,6 +27,7 @@ import {
   type EventFormValues,
 } from '../lib/calendar/event-form.js';
 import { errorMessage } from '../lib/labels.js';
+import { ReferenceField } from './ReferenceField.js';
 import { ModalDialog } from '@endora-commerce/admin-kit/components';
 
 const NAME_MAX_LENGTH = 200;
@@ -129,7 +130,7 @@ export function EventDialog(props: EventDialogProps): ReactNode {
         setErrors({ [field]: `events.error.${rule}` });
       } else {
         setErrors({ form: 'events.error.save' });
-        setServerMessage(errorMessage(failure, t('events.error.save')));
+        setServerMessage(errorMessage(failure, t('events.error.save'), t));
       }
       setBusy(false);
     }
@@ -198,15 +199,14 @@ export function EventDialog(props: EventDialogProps): ReactNode {
         <div className={values.allDay ? 'space-y-1' : 'grid gap-4 sm:grid-cols-3'}>
           <div className="space-y-1">
             <Label htmlFor={`${fieldId}-date`}>{t('events.field.date')}</Label>
-            <Input
+            <DateInput
               id={`${fieldId}-date`}
-              type="date"
               className="h-11 sm:h-9"
               value={values.date}
               required
               aria-invalid={date.invalid}
               aria-describedby={date.invalid ? date.errorId : undefined}
-              onChange={(changed): void => change({ date: changed.target.value })}
+              onChange={(picked): void => change({ date: picked })}
             />
             {fieldError('date')}
           </div>
@@ -252,12 +252,15 @@ export function EventDialog(props: EventDialogProps): ReactNode {
 
         <div className="space-y-1">
           <Label htmlFor={`${fieldId}-description`}>{t('events.field.description')}</Label>
-          <Textarea
+          {/* Formatted text without references: an Event's description is not indexed for them. */}
+          <ReferenceField
             id={`${fieldId}-description`}
             rows={3}
             value={values.description}
             maxLength={DESCRIPTION_MAX_LENGTH}
-            onChange={(changed): void => change({ description: changed.target.value })}
+            organizationId={null}
+            mentions={false}
+            onValueChange={(description): void => change({ description })}
           />
         </div>
 

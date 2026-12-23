@@ -1,14 +1,22 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type {
-  CatalogCategoryReadPort,
-  CatalogProductReadPort,
-  CmsPageReadPort,
-  SeoMetaWritePort,
-  SettingWriteValidatorRegistryPort,
+import {
+  SEO_META_CHANGED_EVENT,
+  URL_REDIRECTS_MAP_COMPILED_EVENT,
+  URL_REDIRECTS_RULES_CHANGED_EVENT,
+  type CatalogCategoryReadPort,
+  type CatalogProductAvailabilityPort,
+  type CatalogProductReadPort,
+  type CatalogProductUrlKeyReadPort,
+  type CmsPageReadPort,
+  type SeoProductMetaPort,
+  type SeoProductMetaWritePort,
+  type SettingWriteValidatorRegistryPort,
+  type UrlRedirectMapPort,
 } from '@endora-commerce/contracts';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import { StorefrontRevalidator } from '@endora-commerce/platform/http';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { lazyPort } from '@endora-commerce/platform/kernel';
+import { effectiveState, lazyPort } from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import { MetaTagResolverService } from './services/meta-tag-resolver.service.js';
@@ -29,6 +37,10 @@ import { registerSeoRoutes, type SeoRouteSettingsPort } from './routes.js';
 import { createCrawlerTextValidator } from './services/crawler-text-validator.js';
 import { SeoMetaOverride } from './entities/seo-meta-override.entity.js';
 import { SitemapCache } from './entities/sitemap-cache.entity.js';
+import { marksSitemapStale } from './services/sitemap-staleness.js';
+import { createSitemapRedirectFilter } from './services/sitemap-redirect-filter.js';
+import { createSeoProductMetaWritePort } from './services/product-meta-write.js';
+import { seoMetaChangedHandler } from './services/storefront-revalidation.js';
 
 /**
  * `seo` — the sitemap that only read its setting in production (feature 072,
@@ -52,13 +64,16 @@ import { SitemapCache } from './entities/sitemap-cache.entity.js';
  * something stable to match — and a module should not have to know which of its
  * callers is a test.
  *
- * `auditLog` stops being optional: SEO overrides are admin writes, and an
- * optional audit sink defaults to not recording.
+ * SEO overrides are admin writes, and since feature 163 they run as Commands on
+ * the container's `commandBus` — one audit entry per request with the full row
+ * before and after — rather than through a hand-held audit sink.
  */
+
 
 export interface SeoCradle {
   readonly emFactory: () => EntityManager;
-  readonly auditLogService: AuditPort;
+  /** Every SEO override write is a Command (feature 163, analyze C1). */
+  readonly commandBus: CommandBus;
   readonly requireAdmin: RequireAdminFactory;
   readonly settingsReadPort: StorefrontAddressSettingsPort;
   /** Composition-specific sitemap tuning; `{}` in production. */
@@ -68,6 +83,8 @@ export interface SeoCradle {
   /** Where a channel's storefront is, and which rung said so. */
   readonly seoStorefrontAddress: StorefrontAddressService;
   readonly seoCrawlerFilePreview: CrawlerFilePreviewService;
+  /** Posts cache tags at the storefront's revalidate endpoint; see its registration. */
+  readonly seoStorefrontRevalidator: StorefrontRevalidator;
 }
 
 export function registerModule(ctx: ModuleContext): void {
@@ -76,16 +93,22 @@ export function registerModule(ctx: ModuleContext): void {
 
     seoMetaResolver: ctx
       .asFunction(
-        ({ emFactory, auditLogService }: SeoCradle) =>
+        ({ emFactory, commandBus }: SeoCradle) =>
           new MetaTagResolverService(
             emFactory,
-            auditLogService,
+            commandBus,
             // Feature 075, Phase C. Never captured: the proxies resolve per
             // call, so a switched-off owner answers 503 `MODULE_DISABLED` at
             // the call rather than through a gate frozen at composition time.
             lazyPort<CatalogProductReadPort>(ctx, 'catalogProductReadPort'),
             lazyPort<CatalogCategoryReadPort>(ctx, 'catalogCategoryReadPort'),
             lazyPort<CmsPageReadPort>(ctx, 'cmsPageReadPort'),
+            // Feature 163 — a channel-scoped override needs the product in the channel (FR-014).
+            lazyPort<SalesChannelMembershipPort>(ctx, 'salesChannelMembershipPort'),
+            // Feature 174 — the derived metadata at (C, L) from the product's effective texts.
+            lazyPort<CatalogProductAvailabilityPort>(ctx, 'catalogProductAvailabilityPort'),
+            // PR #2710 review — the storefront read asks a page's owner is present before its port.
+            (moduleId) => effectiveState.isPresent(moduleId),
           ),
       )
       .singleton(),
@@ -129,32 +152,123 @@ export function registerModule(ctx: ModuleContext): void {
             lazyPort<CatalogProductReadPort>(ctx, 'catalogProductReadPort'),
             lazyPort<CatalogCategoryReadPort>(ctx, 'catalogCategoryReadPort'),
             lazyPort<CmsPageReadPort>(ctx, 'cmsPageReadPort'),
+            // Feature 163 — what is available to a crawler, per channel language.
+            lazyPort<CatalogProductAvailabilityPort>(ctx, 'catalogProductAvailabilityPort'),
+            // Feature 163 — each product's URL key per channel language.
+            lazyPort<CatalogProductUrlKeyReadPort>(ctx, 'catalogProductUrlKeyReadPort'),
             sitemapOptions,
+            // Spec 213 (FR-038, research R-11) — `degrades-without`: presence is asked first and
+            // the port, resolved per call, only when URL redirects is present. Absent, nothing
+            // redirects, so every address is listed.
+            createSitemapRedirectFilter({
+              isPresent: () => effectiveState.isPresent('url_redirects'),
+              redirects: lazyPort<UrlRedirectMapPort>(ctx, 'urlRedirectMapPort'),
+            }),
           ),
+      )
+      .singleton(),
+
+    // Issue #2688 — drops the storefront's cached read of a category's or CMS page's overrides
+    // (`SEO_META_STOREFRONT_CACHE_TAGS`) when they change. A no-op unless `STOREFRONT_BASE_URL`
+    // and `REVALIDATE_SECRET` are configured, and best-effort when they are: an unreachable
+    // storefront is logged and never fails the save. Registered here, like `cms`' and `forms`'
+    // own, because the subscription that drives it belongs in this file.
+    seoStorefrontRevalidator: ctx
+      .asFunction(
+        () =>
+          new StorefrontRevalidator({
+            baseUrl: process.env['STOREFRONT_BASE_URL'],
+            secret: process.env['REVALIDATE_SECRET'],
+          }),
       )
       .singleton(),
   });
 
-  ctx.di.providePort<SeoMetaWritePort>(
-    'seoMetaWritePort',
+  /**
+   * Feature 163 (R13) — product metadata per sales channel × language, for the
+   * product page `catalog` builds. `catalog` declares this edge `degrades-without`
+   * and probes `seo`'s presence before resolving it, so with `seo` off the page
+   * shows its derived metadata.
+   */
+  ctx.di.providePort<SeoProductMetaPort>(
+    'seoProductMetaPort',
     ctx
-      .asFunction(({ seoMetaResolver }: SeoCradle): SeoMetaWritePort => ({
-        async upsertProductMeta(input) {
-          await seoMetaResolver.upsertOverride({
-            entityType: 'product',
-            entityId: input.productId,
-            locale: input.locale,
-            ...(input.title !== undefined ? { title: input.title } : {}),
-            ...(input.description !== undefined ? { description: input.description } : {}),
-          });
-        },
+      .asFunction(({ seoMetaResolver }: SeoCradle): SeoProductMetaPort => ({
+        resolveForProduct: (input) => seoMetaResolver.resolveForProduct(input),
+        readScoped: (productId, scope) => seoMetaResolver.readScoped(productId, scope),
+        listScopesForProduct: (productId) => seoMetaResolver.listScopesForProduct(productId),
       }))
       .singleton(),
   );
 
+  /**
+   * Feature 174 (FR-091, `contracts/seo-ports.md` §2) — product metadata written on the caller's
+   * EntityManager, for `catalog`'s save Command and its duplicate: no audit entry of its own, the
+   * Command that called it records the save (one audit path, Constitution XIII). `catalog`
+   * declares the edge `refuses-without` and resolves it inside the Command only when the save
+   * changes SEO.
+   */
+  ctx.di.providePort<SeoProductMetaWritePort<EntityManager>>(
+    'seoProductMetaWritePort',
+    ctx.asFunction((): SeoProductMetaWritePort<EntityManager> => createSeoProductMetaWritePort()).singleton(),
+  );
+
+  /**
+   * Feature 163 (security review, carry 4) — a sitemap lists what an anonymous
+   * crawler may open now, so a change to that answer marks the cached documents
+   * stale: the scoped status, the publication window (the catalogue's window
+   * sweep emits `publicationWindow` for every bound it crosses), the audience and
+   * the URL keys, and the global status, archive and audience (`marksSitemapStale`,
+   * S-W1). `ctx.subscribe` gates the handler on this module's presence.
+   */
+  ctx.subscribe('product.updated.v1', async (payload) => {
+    const { changedFields } = payload as { changedFields?: readonly string[] };
+    if (!marksSitemapStale(changedFields)) return;
+    await ctx.cradle<SeoCradle>().seoSitemapService.markAllStale();
+  });
+  // S-W1 — an archived product leaves every sitemap (its `product.updated.v1`
+  // `['archivedAt']` does too; this one also covers an emitter that announces only it).
+  ctx.subscribe('product.archived.v1', async () => {
+    await ctx.cradle<SeoCradle>().seoSitemapService.markAllStale();
+  });
+  // Feature 214 (FR-011) — a category URL is its effective key at the channel language: a
+  // Channel or Channel × language key change (`category.url_keys.updated.v1`) and a Global key
+  // change or activation change (`category.updated.v1`, which also carries the upgrade
+  // announcement) both move what a sitemap lists.
+  ctx.subscribe('category.url_keys.updated.v1', async () => {
+    await ctx.cradle<SeoCradle>().seoSitemapService.markAllStale();
+  });
+  ctx.subscribe('category.updated.v1', async () => {
+    await ctx.cradle<SeoCradle>().seoSitemapService.markAllStale();
+  });
+
+  // Spec 213 (FR-039) — a redirect rule changed, or a channel's compiled map did: the addresses a
+  // sitemap may list moved. The map event carries no revision and names no tier, and the
+  // regeneration is lazy and per channel, so every cached document is marked stale.
+  for (const event of [URL_REDIRECTS_RULES_CHANGED_EVENT, URL_REDIRECTS_MAP_COMPILED_EVENT]) {
+    ctx.subscribe(event, async () => {
+      await ctx.cradle<SeoCradle>().seoSitemapService.markAllStale();
+    });
+  }
+
+  /**
+   * Issue #2688 — a category's or CMS page's overrides changed: drop the storefront's cached read
+   * of each. `SEO_META_CHANGED_EVENT` is the one signal for it — the editor's override Commands
+   * emit it on commit, and any other writer of those rows (a bulk import, its undo) announces
+   * through the same event. The handler hands its requests back to the bus, so a write that
+   * dispatches in a bus scope answers once the storefront has been told; the revalidator never
+   * throws and gives up after its timeout. `ctx.subscribe` stops it with the module.
+   */
+  ctx.subscribe(
+    SEO_META_CHANGED_EVENT,
+    seoMetaChangedHandler(() => ctx.cradle<SeoCradle>().seoStorefrontRevalidator),
+  );
+
   ctx.routes(async (app) => {
-    const { seoMetaResolver, seoSitemapService, seoCrawlerFilePreview, requireAdmin } =
+    const { seoMetaResolver, seoSitemapService, seoCrawlerFilePreview, seoStorefrontRevalidator, requireAdmin } =
       ctx.cradle<SeoCradle>();
+    // The route registrar is where `app.log` exists, so the revalidator picks it up here.
+    seoStorefrontRevalidator.setLogger(app.log);
     await registerSeoRoutes(app, {
       metaResolver: seoMetaResolver,
       sitemap: seoSitemapService,

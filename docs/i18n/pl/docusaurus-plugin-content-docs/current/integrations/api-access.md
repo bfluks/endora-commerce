@@ -33,10 +33,10 @@ utworzeniu; przechowywany jest wyłącznie jego skrót SHA-256.
 | | Klucz niepowiązany | Klucz powiązany |
 |---|---|---|
 | Tożsamość | Dane uwierzytelniające platformy (kontekst systemowy) | Działa **w imieniu jednej organizacji**, w jednym przypiętym kanale sprzedaży, przez wskazane techniczne konto klienta |
-| Typowe zastosowanie | Synchronizacja PIM, generowanie feedów | Integracja dystrybutora: katalog z cenami organizacji, składanie zamówień |
-| Odczyty katalogu | Ceny domyślne kanału; kanał z nagłówka `X-Sales-Channel`, hosta albo domyślny | Ceny obowiązujące organizację, dostępność i progi ilościowe; zawsze powiązany kanał |
+| Typowe zastosowanie | Synchronizacja PIM, generowanie feedów, synchronizacja stanów magazynowych z ERP | Integracja dystrybutora: katalog z cenami organizacji, składanie zamówień |
+| Odczyty katalogu | Ceny kanału dla wszystkich (bez organizacji); kanał z nagłówka `X-Sales-Channel`, hosta albo domyślny | Ceny obowiązujące organizację, dostępność i progi ilościowe; zawsze powiązany kanał |
 | Ceny hurtowe / zamówienia | Odmowa (`403 API_KEY_NOT_BOUND`) | Dozwolone z odpowiednim zakresem |
-| Dozwolone zakresy | `catalog:read`, `catalog:write` | `catalog:read`, `orders:read`, `orders:write` (`catalog:write` jest zabronione dla kluczy powiązanych) |
+| Dozwolone zakresy | `catalog:read`, `catalog:write`, `inventory:write` | `catalog:read`, `orders:read`, `orders:write` (`catalog:write` i `inventory:write` są zabronione dla kluczy powiązanych) |
 | Ważność | Opcjonalne `expiresAt` | Opcjonalne `expiresAt` |
 
 Powiązania (organizacja, kanał sprzedaży i techniczne konto klienta) **nie można zmienić** po
@@ -47,10 +47,12 @@ utworzeniu — aby powiązać klucz inaczej, unieważnij go i utwórz nowy. Regu
 
 | Zakres | Klucz niepowiązany | Klucz powiązany |
 |---|---|---|
-| `catalog:read` | Odczyty zewnętrznego API katalogu (ceny domyślne kanału) i odczyty zestawów atrybutów PIM | Odczyty zewnętrznego API katalogu (ceny organizacji) i ceny hurtowe |
+| `catalog:read` | Odczyty zewnętrznego API katalogu (ceny kanału dla wszystkich) i odczyty zestawów atrybutów PIM | Odczyty zewnętrznego API katalogu (ceny organizacji) i ceny hurtowe |
 | `catalog:write` | Zapis produktu w PIM według SKU | Nie można przyznać (reguła tworzenia) |
 | `orders:read` | Nie można przyznać bez powiązania | Lista i szczegóły zamówień przez zewnętrzne API |
 | `orders:write` | Nie można przyznać bez powiązania | Składanie zamówień przez zewnętrzne API |
+| `inventory:write` | Pełna synchronizacja stanów magazynowych (`/api/v1/external/inventory/stock-syncs`) | Nie można przyznać (reguła tworzenia) |
+| `platform.api_description.read` | Opis API (`GET /api/v1/_openapi.json`) | Opis API (`GET /api/v1/_openapi.json`) |
 
 ### Przypięcie kanału (klucze powiązane)
 
@@ -79,15 +81,16 @@ Wymagany zakres: `catalog:read`.
   `categorySlug`, `q` i `changedSince` (ISO 8601). Zwracana deterministycznie z PostgreSQL
   (`x-search-backend: postgres`).
 - `GET /api/v1/external/catalog/products/:idOrSlug` — szczegóły; dla kluczy powiązanych zawierają
-  `priceTiers` (progi ilościowe organizacji).
+  `priceTiers` (drabinę progów ilościowych organizacji: cenę przy każdej ilości, od której zaczyna
+  się próg jednego z cenników, które jej dotyczą).
 - `GET /api/v1/external/catalog/categories` — drzewo kategorii wyznaczonego kanału.
 
 Wywołujący z kluczem powiązanym widzą opublikowany asortyment powiązanego kanału dokładnie tak jak
 storefront; produkty wykluczone z kanału nie występują, a ich adresy szczegółów zwracają `404` — tak
 samo jak dla nieistniejących. Pozycje zwracane dla klucza powiązanego zawierają dodatkowo:
 
-- `price` — cenę jednostkową obowiązującą organizację przy ilości 1, obliczoną tym samym
-  mechanizmem cen co w koszyku (`null`, gdy nie da się jej wyznaczyć);
+- `price` — cenę jednostkową obowiązującą organizację przy ilości 1, obliczoną tą samą wyceną z
+  cenników co w koszyku (`null`, gdy żaden cennik nie wycenia produktu dla tej organizacji);
 - `priceUnavailable: true` — znacznik, gdy nie udało się wyznaczyć ceny organizacji;
 - `availability` — `{ band, inStock }`.
 
@@ -110,11 +113,16 @@ POST /api/v1/external/catalog/prices
 
 Odpowiedź zachowuje kolejność pozycji. Każda pozycja ma albo cenę (`amount`, `currency`, `isSale`,
 `bracketStartQuantity`, `priceListId`), albo `price: null` z `reason` równym
-`sku_not_in_assortment` lub `price_unavailable`. Braki w pojedynczych pozycjach to dane, a nie
+`sku_not_in_assortment` lub `price_unavailable`. `priceListId` to cennik, który wycenił pozycję, a
+`bracketStartQuantity` — ilość, od której zaczyna się jej próg ilościowy; nazwy pól pochodzą sprzed
+obecnych cenników i zostały zachowane dla zgodności. Pozycja wskazuje SKU produktu; SKU wariantu nie
+jest wyszukiwane i daje `sku_not_in_assortment`. Braki w pojedynczych pozycjach to dane, a nie
 błędy — zawsze dostajesz odpowiedź dla całego zestawu. Ponad 200 pozycji to `422 VALIDATION_FAILED`.
 
 Gwarancja: dla dowolnej pary `(sku, quantity)` zwrócona kwota jest równa, co do grosza, kwocie, którą
 koszyk i składanie zamówienia naliczyłyby powiązanej organizacji w powiązanym kanale przy tej ilości.
+Cena jest wyceniana dla organizacji i jej grupy klientów; własna grupa klientów powiązanego konta
+serwisowego, jeśli ją ma, nie jest tu stosowana.
 
 ## Idempotentne składanie zamówień
 
@@ -138,8 +146,20 @@ Idempotency-Key: acme-order-1001
 - Ponowne użycie klucza z **inną** treścią ⇒ `409 IDEMPOTENCY_KEY_REUSED`.
 - Adresy: podaj identyfikatory istniejących adresów organizacji albo obiekty `deliveryAddress` /
   `billingAddress` bezpośrednio w treści.
-- Odrzucenie pojedynczych pozycji daje odpowiedź `422` dla całego zamówienia, z problemem przy
-  każdej pozycji (`SKU_NOT_IN_ASSORTMENT`, `PRICE_UNAVAILABLE`); nic nie zostaje zapisane.
+- Odrzucenie pojedynczych pozycji daje odpowiedź `422 ORDER_INTAKE_LINES_REFUSED` dla całego
+  zamówienia, której `details` to tablica problemów przy każdej pozycji (`{ path, issue, sku }`,
+  `issue` `SKU_NOT_IN_ASSORTMENT` albo `PRICE_UNAVAILABLE`); nic nie zostaje zapisane. Do zgłoszenia
+  #627 kodem było `VALIDATION_FAILED`; tablica się nie zmieniła.
+- Inne przyjmowanie zamówienia dla tego samego klucza wciąż trwa ⇒ `409 ORDER_INTAKE_BUSY`. Ponów
+  żądanie z tym samym `Idempotency-Key`: ponowienie trafi na zamówienie złożone przez to drugie
+  przyjmowanie. Do zgłoszenia #627 była to odpowiedź `409 VALIDATION_FAILED` z `details.code`
+  `intake_busy`, którego już nie ma.
+- Pozycja, której SKU należy do asortymentu kanału, ale której produkt nie jest teraz dostępny dla
+  Twojej organizacji w tym kanale — wyłączony w kanale, zarchiwizowany, poza oknem publikacji albo
+  ograniczony do innych klientów — odrzuca całe zamówienie odpowiedzią `404 PRODUCT_NOT_FOUND`, bez nazwy
+  produktu; nic nie zostaje zapisane. To sprawdzenie następuje po sprawdzeniu pozycji, więc `422`
+  ma pierwszeństwo. Różnica między tymi odpowiedziami jest zamierzona: klucz jest powiązany z jedną
+  organizacją i jednym kanałem — Twoją własną integracją — a numery SKU są zwykle publiczne.
 - Odpowiedź po powodzeniu (`201`) to standardowa struktura zamówienia — taka sama jak w sesjach
   klientów. Zamówienia można śledzić przez `GET /api/v1/external/orders` i
   `GET /api/v1/external/orders/:id` (`orders:read`); identyfikatory spoza zakresu widoczności zwracają
@@ -150,11 +170,134 @@ Idempotency-Key: acme-order-1001
 Klucz powiązany nigdy nie może zrobić więcej niż kupujący z danej organizacji. Zamówienie składa ta
 sama ścieżka kodu domenowego, więc każda reguła działa identycznie: zawieszona organizacja ⇒ `423`;
 metoda płatności albo dostawy spoza listy dozwolonych dla organizacji ⇒ ta sama odmowa co w checkoucie
-klienta (`400 VALIDATION_FAILED`, `error.details.code`
-`payment_method_not_allowed_for_organization` albo
+klienta (`400 ORDER_PAYMENT_METHOD_UNAVAILABLE` albo `400 ORDER_DELIVERY_METHOD_UNAVAILABLE`,
+`error.details.code` `payment_method_not_allowed_for_organization` albo
 `delivery_method_not_allowed_for_organization`); przekroczony limit kredytowy ⇒ ten sam błąd zabezpieczenia limitu; minimalna wartość
 zamówienia, asortyment, strategia magazynowa i automatyczne promocje działają dokładnie tak jak w
 storefroncie. Nie ma parametru, który by to nadpisywał lub omijał.
+
+## Synchronizacja stanów magazynowych {#stock-synchronisation}
+
+Wymagany zakres: `inventory:write`, **tylko klucze niepowiązane**. Administrator może nadać ten zakres
+tylko wtedy, gdy jego własna rola ma `inventory:write`.
+
+ERP, w którym są prawdziwe stany, wysyła je **w całości**: rozpoczyna synchronizację, przesyła stany w
+numerowanych paczkach i ją zatwierdza. Do zatwierdzenia nic się nie zmienia, a zatwierdzenie stosuje
+wszystko w jednej transakcji: każdy wymieniony produkt dostaje swoją ilość, a **każdy pozostały produkt
+magazynu dostaje 0**. Przerwana synchronizacja niczego nie zmienia.
+
+:::warning SKU musi się zgadzać dokładnie
+SKU różniące się od SKU produktu wielkością liter albo spacją — `abc-1` albo `ABC-1 ` zamiast
+`ABC-1` — nie pasuje do żadnego produktu. Trafia do `unknownSkus`, a produkt, którego dotyczyło,
+liczy się jako pominięty, **więc jego stan zostaje ustawiony na 0**. Wysyłaj SKU dokładnie w takiej
+postaci, w jakiej ma je platforma, i sprawdzaj `unknownSkus`.
+:::
+
+```http
+POST /api/v1/external/inventory/stock-syncs
+{ "snapshotAt": "2026-12-22T10:00:00+01:00", "warehouseCode": "main", "sourceSystem": "erp" }
+
+PUT /api/v1/external/inventory/stock-syncs/{syncId}/batches/1
+{ "items": [ { "sku": "SKU-1", "quantity": 50 }, { "sku": "SKU-2", "quantity": 0 } ] }
+
+POST /api/v1/external/inventory/stock-syncs/{syncId}/complete
+{ "batchCount": 5 }
+
+GET /api/v1/external/inventory/stock-syncs/{syncId}
+```
+
+Każda odpowiedź udana ma postać `{ "data": … }`.
+
+### Rozpoczęcie {#start}
+
+| Pole | Typ | |
+| --- | --- | --- |
+| `snapshotAt` | ISO 8601 ze strefą | Wymagane. Chwila, w której ERP **odczytał** stany, a nie chwila wysyłki. Najwyżej 5 minut w przyszłości i później niż ostatnia zatwierdzona synchronizacja magazynu |
+| `warehouseCode` | tekst | Opcjonalne; bez niego magazyn domyślny |
+| `sourceSystem` | klucz systemu | Opcjonalne. Klucz, pod którym integracja przekazująca zamówienia do ERP zapisuje referencje zamówień (małe litery, cyfry, `_`, `-`, `.`, na początku litera, najwyżej 64 znaki). Bez niego żadna rezerwacja zamówienia nie jest zwalniana (zob. *Zamówienia* niżej) |
+
+`201` zwraca `{ syncId, status: "open", snapshotAt, warehouseCode, sourceSystem, expiresAt,
+maxItemsPerBatch: 1000, maxBatches: 1000 }`. Rozpoczęcie synchronizacji **zastępuje** otwartą
+synchronizację tego samego magazynu; poprzednia jest od tej chwili odrzucana. Synchronizacja
+niezatwierdzona w ciągu 60 minut od rozpoczęcia **wygasa** i już nigdy niczego nie zmieni.
+
+### Paczki {#batches}
+
+`batchNumber` to `1`–`1000`; paczka ma `1`–`1000` pozycji. Paczki mogą przychodzić w dowolnej
+kolejności i równolegle. Ponowne wysłanie tego samego numeru **zastępuje** tę paczkę, więc ponowienie
+po przekroczeniu czasu jest bezpieczne.
+
+- `sku` musi być dokładnie równe SKU produktu (bez przycinania spacji i bez ujednolicania wielkości
+  liter). Nieznane SKU — w tym SKU wariantu — nie odrzuca paczki: trafia do `unknownSkus` i jest
+  pomijane.
+- `quantity` to liczba całkowita. Ilość ujemna jest zapisywana jako 0; ułamek daje
+  `400 VALIDATION_FAILED`.
+- To samo SKU dwa razy w paczce albo w dwóch paczkach daje `422 STOCK_SYNC_DUPLICATE_SKU`, z listą
+  SKU w `details.skus`; odrzucona paczka niczego nie zapisuje.
+
+`200` zwraca `{ syncId, batchNumber, received, recognised, unknownSkus }`.
+
+### Zatwierdzenie {#complete}
+
+`batchCount` to liczba wysłanych paczek; muszą to być dokładnie paczki `1..batchCount`.
+
+- Brakująca paczka albo paczka o numerze większym niż `batchCount`: `409 STOCK_SYNC_INCOMPLETE` z
+  `details.missingBatches` i `details.unexpectedBatches`. Nic się nie zmienia, a synchronizacja
+  **pozostaje otwarta**: wyślij brakujące paczki i zatwierdź ponownie.
+- Żadne SKU nie zostało rozpoznane: `422 STOCK_SYNC_EMPTY`, a synchronizacja pozostaje otwarta —
+  pusta albo błędnie zakluczona synchronizacja nigdy nie wyzeruje magazynu.
+- Ponowne zatwierdzenie udanej synchronizacji zwraca to samo podsumowanie i niczego nie stosuje
+  drugi raz.
+- `409 TRANSACTION_CONFLICT` (przeszkodził równoległy zapis) albo odpowiedź `5xx`
+  pozostawia synchronizację otwartą; ponów zatwierdzenie.
+
+`200` zwraca poniższe podsumowanie ze `status: "completed"`.
+
+### Stan i podsumowanie {#status-and-summary}
+
+`GET …/stock-syncs/{syncId}` i zatwierdzenie zwracają:
+
+```json
+{
+  "syncId": "…", "status": "completed", "snapshotAt": "…", "warehouseCode": "main",
+  "sourceSystem": "erp", "startedAt": "…", "expiresAt": "…", "completedAt": "…",
+  "receivedBatches": [1, 2, 3, 4, 5],
+  "counts": { "received": 4980, "recognised": 4975, "unknown": 5, "changed": 312, "zeroed": 7, "releasedAllocations": 3 },
+  "unknownSkus": ["…"]
+}
+```
+
+`status` to `open`, `completed`, `superseded` albo `expired`. `received` liczy przyjęte pozycje,
+`recognised` te, którym odpowiada produkt, a `unknown` pozostałe; `unknownSkus` wymienia najwyżej 100
+z nich, rosnąco. `changed` liczy stany wymienionych produktów, których ilość się zmieniła, `zeroed`
+stany pominiętych produktów, które zmieniły się z niezerowych na 0, a `releasedAllocations` zwolnione
+rezerwacje zamówień (niżej); wszystkie trzy wynoszą 0 do chwili zatwierdzenia.
+
+### Zamówienia {#orders}
+
+Synchronizacja zapisuje tylko ilość na stanie. Zamówienia złożone na platformie nadal są od niej
+odejmowane, więc zamówienie czekające na płatność nie zostanie sprzedane drugi raz. Zamówienie, które
+ERP już ma, jest już uwzględnione w jego stanie; gdy synchronizacja podaje `sourceSystem`,
+zatwierdzenie przestaje odejmować każde zamówienie, którego referencja zewnętrzna z tego systemu ma
+stan `synced` i została zapisana najpóźniej w chwili `snapshotAt`. Zamówienie przyjęte po `snapshotAt`
+pozostaje odjęte do następnej synchronizacji — gdy czas jest niepewny, platforma zaniża stan, nigdy go
+nie zawyża. Anulowanie zamówienia zwolnionego w ten sposób niczego nie oddaje na platformie; ERP
+przywróci tę ilość w kolejnych stanach.
+
+### Odmowy {#refusals}
+
+| Kod | HTTP | Znaczenie |
+| --- | --- | --- |
+| `VALIDATION_FAILED` | 400 | Nieprawidłowa treść albo ścieżka; `details` wymienia każde `{ path, issue }` |
+| `WAREHOUSE_NOT_FOUND` | 404 | Brak magazynu o tym `warehouseCode` |
+| `STOCK_SYNC_NOT_FOUND` | 404 | Nie ma takiej synchronizacji |
+| `STOCK_SYNC_NOT_OPEN` | 409 | Synchronizacja jest `completed`, `superseded` albo `expired` (`details.status`); rozpocznij nową |
+| `STOCK_SYNC_INCOMPLETE` | 409 | Brakuje paczek albo są paczki powyżej `batchCount`; nic się nie zmieniło, synchronizacja pozostaje otwarta |
+| `TRANSACTION_CONFLICT` | 409 | Równoległy zapis zablokował żądanie; nic się nie zmieniło, wyślij je ponownie |
+| `STOCK_SYNC_DUPLICATE_SKU` | 422 | To samo SKU wysłane dwa razy (`details.skus`) |
+| `STOCK_SYNC_EMPTY` | 422 | Nie rozpoznano żadnego SKU; nic się nie zmieniło, synchronizacja pozostaje otwarta |
+| `STOCK_SYNC_SNAPSHOT_INVALID` | 422 | `snapshotAt` jest ponad 5 minut w przyszłości albo nie jest późniejsze niż ostatnia zatwierdzona synchronizacja magazynu |
+| `MODULE_DISABLED` | 503 | Moduł stanów magazynowych albo kluczy API jest wyłączony na platformie |
 
 ## Webhooki (ograniczone do organizacji)
 
@@ -181,7 +324,11 @@ ponawiania opisuje [przegląd integracji](./README.md)). Dla partnerów istotne 
 | `API_KEY_CHANNEL_MISMATCH` | 403 | Klucz powiązany wskazał inny kanał sprzedaży |
 | `IDEMPOTENCY_KEY_REQUIRED` | 422 | Brak `Idempotency-Key` przy składaniu zamówienia |
 | `IDEMPOTENCY_KEY_REUSED` | 409 | Ten sam klucz idempotencji, inna treść |
+| `ORDER_INTAKE_BUSY` | 409 | Trwa inne przyjmowanie zamówienia dla tego klucza; ponów z tym samym `Idempotency-Key` |
+| `ORDER_INTAKE_LINES_REFUSED` | 422 | Odrzucono co najmniej jedną pozycję; `details` podaje problem każdej pozycji |
 | `SKU_NOT_IN_ASSORTMENT` | 422 (dla pozycji) | SKU nie występuje w asortymencie powiązanego kanału |
 | `PRICE_UNAVAILABLE` | 422 (dla pozycji) | Nie da się wyznaczyć ceny dla organizacji |
+| `PRODUCT_NOT_FOUND` | 404 | Produkt z asortymentu nie jest teraz dostępny dla organizacji w kanale |
 | `STOCK_UNAVAILABLE` | 409 | Niewystarczający stan magazynowy przy składaniu zamówienia |
+| `STOCK_SYNC_*` | 404 / 409 / 422 | Odmowy synchronizacji stanów magazynowych — zob. *Synchronizacja stanów magazynowych* |
 | `FORBIDDEN` (`organization_cannot_transact`) | 423 | Organizacja jest zawieszona albo nie może składać zamówień |
