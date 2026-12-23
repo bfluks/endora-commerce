@@ -9,7 +9,8 @@ Texts live in `packages/modules/projects/i18n/{en,pl}.json`, and in the `core` b
   shown for entity types managed by another module.
 - **Values panel**: a read value that is an address is a link with an external-link icon and an
   accessible name saying it opens in a new tab. In edit mode the input stays and the same link is beside
-  it while the **stored** value is an address. Other values are plain text.
+  it while the **stored** value is an address. Other values are plain text. A host with
+  characters outside ASCII is followed by the host as the browser reads it (`xn--…`).
 - A refused value is explained in the reader's language at the field: a whole address starting with
   `http://` or `https://`.
 
@@ -49,9 +50,9 @@ Shown only while automatic values are on; otherwise every screen is as today.
 | Header, left-out orders | their numbers and currency |
 | Header, overridden | the current computed value beside it, or that it is unavailable |
 | List | the value with a mark for *entered by hand*; *Unavailable* in words |
-| *Linked records* | *Counts*, and the net amount, beside the gross total shown today; *Left out: other currency* |
+| *Linked records* | *Counts*, and the net amount, beside the gross total shown today; *Left out: other currency*, *Left out: its Organization changed* |
 | Analytics cards | how many projects were left out as unavailable, apart from those without a value |
-| Settings | the setting; its description says that values entered by hand are kept but not used |
+| Settings | from PR-6: the setting; its description says that values entered by hand are kept but not used unless chosen on the project |
 
 **Override (PR-6)**: a writer opens *Value* in place, chooses *Automatic* or *Entered by hand*, and for
 the second gives amount and currency, prefilled with the kept manual value. *New project* defaults to
