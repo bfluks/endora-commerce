@@ -1289,6 +1289,40 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
     (findings=0, the Polish page re-pinned). The four protected test files were not touched.
   - **Not changed:** backend, PDF, typed texts and prices on a buyer change.
 
+  *Status (third review fix round, 2026-12-23, on `feat/208-h-quote-screens`):* done, commits
+  `752f4e589`, `974d8c7bd`, `7ae496ea4`, `cb17de48d`. Each new test was red before its fix. By point:
+  1. Line menu non-modal (`RowActionMenu` `modal`, `LineGroupsEditor` `lineMenuModal={false}`, both
+     editors). Chromium, wheel-scrolled page, finger tap on *Move*: scroll unchanged on *Modify* and
+     create at 390 and 768 px (1260/900/1200/985 px), menu inside the 800 px window, no scroll lock,
+     Escape returns focus, outside tap closes. Theme not touched.
+  2. `LINE_NUMBER_FIELD` (no spinners, `px-2`) on quantity and price, both editors. Before: price cut
+     14 px (*Modify*) / 5 px (create), quantity 6 px. After, 72 combinations per language (en, pl:
+     1100–1600 px × 0/4 columns × groups × sidebar on *Modify*): scrollWidth ≤ clientWidth for 99999
+     and 1234567.89, product, quantity and price visible at scroll 0, margin to the sticky total
+     min–max *Modify* +14.7 (1100) to +514.7, create +8 (table fits) to +22.7.
+  3. `LineTableScroll` does not reveal focus while a pointer is pressed (both directions). Real 100 ms
+     click on *Remove* and *Split line* near the bottom and top edges at 1280 and 390 px: page and table
+     scroll unchanged during the press, all 8 clicks fired.
+  4. Deleting a group focuses the next group's name, else the previous one, else *Add group* (kit test).
+  5. With `stepMoves`, `directionalDrop`: down after the target, up before it; order screens unchanged
+     (kit test). Real drag in Chromium, *Modify* and create, with and without groups: onto the row
+     below swaps, back up restores.
+  6. `ProductPicker` `wideList` (`Combobox` `listClassName`): list 384 px at 1100 px, names on two lines;
+     at 390 px 42–368 px (the first cap, `100vw - 2rem`, ran 10 px past the window).
+  7. Create product cell `md:min-w-[16rem]`: 256 px with 4 columns, the long name 124 px wide (was 92).
+  8. `arrangedLike` moved to `lines/separators.ts`; *Modify* applies it in a functional update (test
+     *keeps a price answer that lands in the same tick as a move*).
+  9. Sidebar beside the tabs from `xl` on *Overview* / *History*, `2xl` on *Modify*, one grid element.
+     1440 px: beside on *Overview* and *History* (left 1092), below on *Modify*, same `<aside>` node,
+     focus on the tab.
+  10. The i18n changeset names `rfq.detail.modify.addLine` and `rfq.detail.modify.remove`.
+  - **Checks** (`set -o pipefail`, at most 2 workers), every one exit 0: admin `test/modules/quote_requests`,
+    `test/modules/orders`, `test/components`, `test/kit`, `test/unit` (344 files, 3993 tests); `typecheck`
+    and `lint` for `admin`, `@endora-commerce/admin-kit`, `@endora-commerce/mod-quote-requests`;
+    `check:naming`, `check:language`, `i18n:hardcoded`, `check:text-budget`, `check:docs-translations`
+    (Polish page re-pinned). The four protected test files were not touched.
+  - **Not changed:** backend, PDF, `theme.css` (the panel-wide scroll-lock defect is reported separately).
+
 **Verification**: T072; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqCreatePage.product-browser.test.tsx test/modules/quote_requests/RfqCreatePage.groups.test.tsx test/modules/quote_requests/RfqCreatePage.share.test.tsx`;
 `pnpm --filter backend run i18n:hardcoded`.
 
