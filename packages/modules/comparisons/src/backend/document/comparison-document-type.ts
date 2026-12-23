@@ -5,7 +5,7 @@ import { comparisonHeaderBlock } from './blocks/header.js';
 import { comparisonShareLinkBlock } from './blocks/share-link.js';
 import { comparisonTableBlock } from './blocks/table.js';
 import { comparisonBuiltInLayout } from './built-in-layout.js';
-import { sampleComparisonData } from './sample-comparison.js';
+import { sampleComparisonDataIn, type SampleTranslate } from './sample-comparison.js';
 import type { ComparisonPrepared } from './types.js';
 
 export const COMPARISON_DOCUMENT_TYPE = 'comparisons.comparison';
@@ -25,7 +25,11 @@ export const COMPARISON_DOCUMENT_TYPE = 'comparisons.comparison';
  * (FR-035).
  */
 export function createComparisonDocumentType(
-  options: { readonly fetcher?: () => AssetByteFetcher } = {},
+  options: {
+    readonly fetcher?: () => AssetByteFetcher;
+    /** This module's bundle, for the sample's wording in the preview language (issue #2605). */
+    readonly translate?: SampleTranslate;
+  } = {},
 ): DocumentTypeRegistration<ComparisonDocumentData, ComparisonPrepared> {
   const newFetcher = options.fetcher ?? (() => new AssetByteFetcher());
   return {
@@ -58,12 +62,15 @@ export function createComparisonDocumentType(
       const fetcher = newFetcher();
       await Promise.all(
         data.view.products.map(async (product) => {
-          if (!product.primaryAssetUrl) return;
-          images.set(product.id, imageDataUri(await fetcher.fetch(product.primaryAssetUrl)));
+          if (!product.primaryAssetUrl && !product.primaryAssetId) return;
+          images.set(
+            product.id,
+            imageDataUri(await fetcher.fetch(product.primaryAssetUrl ?? '', product.primaryAssetId)),
+          );
         }),
       );
       return { images };
     },
-    sampleData: sampleComparisonData,
+    sampleData: (language) => sampleComparisonDataIn(language, options.translate),
   };
 }

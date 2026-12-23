@@ -29,6 +29,7 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 
 | Moduł | Wiążąca | Co to oznacza |
 | --- | --- | --- |
+| `_i18n` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `admin_roles` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `assets_library` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `auth` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
@@ -39,18 +40,22 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 | `settings` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `transactional_emails` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `invoice_ledger` | nie | degrades-without `invoiceLedgerRoutingPort` — Faktury są nadal wystawiane z numeracją Endory i od razu gotowe; oczekiwanie przewidziane w trybie B jest pomijane. |
+| `payments` | nie | degrades-without `paymentReadPort` — Wystawiona faktura zapisuje jako zapłaconą zapisaną sumę zamówienia, gdy zamówienie jest opłacone, a w przeciwnym razie nic. |
+| `returns` | nie | degrades-without `returnCaseCommandPort` — Po wystawionej fakturze VAT nie następuje żadna faktura korygująca: żadna reklamacja nie może na nią czekać. |
+| `returns` | nie | degrades-without `returnRefundReadPort` — Wystawiona faktura odejmuje od zapłaconej kwoty tylko zwroty zapisane przez moduł płatności; zwrot rozliczony ręcznie albo uznaniem limitu kredytowego nie jest odejmowany. |
 
 ## Uprawnienia
 
 | Kod | Etykieta | Wymaga też |
 | --- | --- | --- |
-| `invoices:read` | View invoices and download invoice PDFs | — |
+| `invoices:read` | View invoices and download invoice PDFs | `customers:read` |
 | `invoices:write` | Issue/correct invoices and configure invoicing | — |
 
 ## Paleta poleceń
 
 | Akcja | Otwiera | Uprawnienie |
 | --- | --- | --- |
+| `open-debit-notes` | `/invoices/debit-notes` | `invoices:read` |
 | `open-invoices` | `/invoices` | `invoices:read` |
 
 ## Ustawienia
@@ -63,6 +68,7 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 | `invoices.email.send_on_issue` | Email invoice on issue | `boolean` |
 | `invoices.enabled` | Invoices enabled | `boolean` |
 | `invoices.numbering.correction.pattern` | Correction numbering pattern | `string` |
+| `invoices.numbering.debit_note.pattern` | Debit note numbering pattern | `string` |
 | `invoices.numbering.invoice.pattern` | Invoice numbering pattern | `string` |
 | `invoices.numbering.proforma.pattern` | Proforma numbering pattern | `string` |
 | `invoices.seller.company_data` | Seller company data | `json` |

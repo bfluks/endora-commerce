@@ -1,15 +1,15 @@
 ---
-title: inventory
+title: Magazyn
 description: Stany magazynowe, rezerwacje, powiadomienia o dostępności
 ---
 
-# `inventory`
+# Magazyn (`inventory`)
 
 Moduł stanów magazynowych w wielu magazynach: dane magazynów, liczniki stanu fizycznego (on-hand) i
 zarezerwowanego (reserved) dla każdej pary `(product, warehouse)`, przypisanie magazynów do kanałów
 sprzedaży, alerty o niskim stanie, przedziały dostępności wyświetlane w sklepie, sprzedaż na
-zamówienie (backorder), produkty bez śledzenia stanu, powiadomienia o dostępności, import CSV oraz
-zapis alokacji `stock_allocations` dla każdej pozycji zamówienia.
+zamówienie (backorder), produkty bez śledzenia stanu, powiadomienia o dostępności, import CSV, pełna synchronizacja
+stanów wysyłana przez ERP oraz zapis alokacji `stock_allocations` dla każdej pozycji zamówienia.
 
 Moduł zastępuje pierwotny model z jednym wspólnym stanem. Migracja
 `20260503T182812_inventory_workflow.ts` zachowuje pierwotną tabelę
@@ -27,13 +27,16 @@ kanał sprzedaży przez nową tabelę `warehouse_channel_assignments`.
 | `InventoryThreshold` | Progi przedziałów dostępności w zakresie `global` / `category` / `product` |
 | `StockAllocation` | Jeden wiersz na parę `(order_item, warehouse)` — skąd realizowana jest pozycja i podstawa zwolnienia rezerwacji |
 | `AvailabilityNotification` | Zapis klienta albo anonimowego adresu e-mail na powiadomienie o ponownej dostępności |
+| `StockSync` | Jedna pełna synchronizacja stanów wysłana przez ERP do jednego magazynu: jej stan, chwila odczytu stanów i — po zakończeniu — co przyjęła i co zmieniła |
+| `StockSyncItem` | Jedna przyjęta pozycja `(sku, quantity)` otwartej synchronizacji; usuwana, gdy synchronizacja się kończy |
 
 ## Ustawienia modułu
 
-Siedem kluczy w grupie `inventory`:
+Dziewięć kluczy w grupie `inventory`:
 
 | Kod | Typ | Wartość domyślna | Uwagi |
 | --- | --- | --- | --- |
+| `inventory.enabled` | boolean | `true` | Włączanie i wyłączanie modułu przez operatora (dla całej platformy); wyłączenie zachowuje każdy magazyn, stan i oczekujące powiadomienie |
 | `inventory.display_mode` | string | `band` | Sposób pokazywania stanu w storefroncie: `exact` / `band` / `available_or_not` |
 | `inventory.fulfilment_strategy` | string | `default_first` | `any` / `default_first` / `lowest_stock_first` / `highest_stock_first` / `defined_order` |
 | `inventory.fulfilment_strategy_warehouse_order` | json | `[]` | Kolejność magazynów dla strategii `defined_order` |
@@ -41,6 +44,7 @@ Siedem kluczy w grupie `inventory`:
 | `inventory.global_threshold_medium` | number | `20` | Od którego ma „średni stan” |
 | `inventory.global_threshold_low` | number | `1` | Od którego ma „niski stan”; poniżej jest niedostępny |
 | `inventory.low_stock_alert_recipient_email` | string | `''` | Gdy puste, używana jest zmienna środowiskowa `INVENTORY_LOW_STOCK_RECIPIENT` |
+| `inventory.allow_negative_stock` | boolean | `false` | Globalna zgoda na zamówienia poniżej stanu, dla kanału sprzedaży: dopóki jest `false`, żaden produkt nie przyjmuje zamówienia poniżej dostępnego stanu, niezależnie od flagi `backorderEnabled` |
 
 ## API publiczne
 
@@ -48,7 +52,7 @@ Trasy administracyjne są chronione przez `inventory:read` (odczyt) i `inventory
 własne kody modułu od 2026-08-29. Wcześniej wszystkie 21 tras wymagało `orders:read` i
 `catalog:write`; zobacz **Uprawnienia** niżej.
 
-Tabela wymienia wszystkie 21 tras administracyjnych. Do 2026-08-29 wymieniała dziesięć i pomijała
+Tabela wymienia wszystkie 22 trasy administracyjne (21 przed odczytem ostatniej synchronizacji z `specs/219-erp-stock-sync/`). Do 2026-08-29 wymieniała dziesięć i pomijała
 zapis progów dla par (produkt, magazyn) oraz obie trasy zachowane dla zgodności wstecznej — to ten
 rodzaj luki, który każda z czterech wcześniejszych poprawek uprawnień znajdowała na stronie modułu.
 
@@ -68,6 +72,7 @@ rodzaj luki, który każda z czterech wcześniejszych poprawek uprawnień znajdo
 | `GET /api/v1/admin/inventory/availability-notifications` | `inventory:read` | Podgląd kolejki powiadomień o ponownej dostępności |
 | `PATCH /api/v1/admin/inventory/availability-notifications/:id` | `inventory:write` | Anulowanie zapisu na powiadomienie |
 | `POST /api/v1/admin/inventory/import` | `inventory:write` | Import stanów z CSV (`?dryRun=true` sprawdza dane bez zapisu) |
+| `GET /api/v1/admin/inventory/stock-syncs/latest` | `inventory:read` | Ostatnia zatwierdzona synchronizacja stanów albo `null` |
 | `PUT /api/v1/admin/inventory` | `inventory:write` | **Wycofywany** zapis w pierwotnym modelu z jednym stanem; deleguje do `StockLevelService.setOnHand` dla magazynu Default |
 | `GET /api/v1/admin/inventory/legacy` | `inventory:read` | **Wycofywana** lista w pierwotnym modelu z jednym stanem |
 
@@ -76,9 +81,21 @@ rodzaj luki, który każda z czterech wcześniejszych poprawek uprawnień znajdo
 | Metoda i ścieżka | Odbiorca | Przeznaczenie |
 | --- | --- | --- |
 | `GET /api/v1/storefront/inventory/display-mode` | anonimowy | Jak kanał sprzedaży żądania pokazuje stan |
-| `GET /api/v1/storefront/inventory/stock/:id` | anonimowy | Stan produktu z łącznym stanem liczonym tylko z magazynów przypisanych do kanału wywołującego (dodatkowo zawężonych do listy dozwolonych magazynów jego organizacji, jeśli jest ustawiona); `404` dla produktu, którego wywołujący nie może zobaczyć |
+| `GET /api/v1/storefront/inventory/stock/:id` | anonimowy | Stan produktu z łącznym stanem liczonym tylko z magazynów przypisanych do kanału wywołującego (dodatkowo zawężonych do listy dozwolonych magazynów jego organizacji, jeśli jest ustawiona); `404` dla produktu, którego wywołujący nie może zobaczyć, oceniane w kanale i języku żądania (tagi `Accept-Language` od największej wagi `q`, każdy dopasowany do języków kanału, w przeciwnym razie język domyślny kanału) |
 | `POST /api/v1/storefront/inventory/notify-when-available` | anonimowy lub zalogowany | Zapisuje adres e-mail podany w treści żądania na powiadomienie o ponownej dostępności |
 | `POST /api/v1/catalog/products/:id/notify-when-available` | zalogowany klient | Zapisuje adres e-mail konta klienta na powiadomienie o ponownej dostępności |
+
+### Trasy dla kluczy API
+
+Wymagają klucza API z zakresem `inventory:write`, który może mieć tylko klucz niepowiązany. Zobacz
+*Synchronizacja stanów z ERP* niżej.
+
+| Metoda i ścieżka | Przeznaczenie |
+| --- | --- |
+| `POST /api/v1/external/inventory/stock-syncs` | Rozpoczęcie synchronizacji |
+| `PUT /api/v1/external/inventory/stock-syncs/:syncId/batches/:batchNumber` | Przyjęcie jednej paczki (zastępuje paczkę wysłaną wcześniej pod tym samym numerem) |
+| `POST /api/v1/external/inventory/stock-syncs/:syncId/complete` | Zastosowanie przyjętych stanów |
+| `GET /api/v1/external/inventory/stock-syncs/:syncId` | Stan i liczniki |
 
 ## Uprawnienia
 
@@ -117,11 +134,11 @@ gdy logi dostępu z produkcji albo właściciel wdrożenia potwierdzą, że nic 
 
 ## Flagi produktu
 
-Pięć nowych pól w `products`, zapisywanych przez `PATCH /api/v1/admin/catalog/products/:id`:
+Pięć nowych pól w `products`, zapisywanych przez `PATCH /api/v1/admin/catalog/products/:id`; zakładka Magazyn edytora produktu przygotowuje je i zapisuje jednym przyciskiem **Zapisz** edytora, w `changes.product` żądania `PUT /api/v1/admin/catalog/products/:id/scoped-values`:
 
 - `manageStock` (domyślnie `true`) — gdy `false`, storefront traktuje produkt jako zawsze dostępny, a
   koszyk i zamówienia w ogóle pomijają rezerwację.
-- `backorderEnabled` (domyślnie `false`) — gdy `true`, checkout przy zerowym stanie jest akceptowany;
+- `backorderEnabled` (domyślnie `false`) — gdy `true`, a `inventory.allow_negative_stock` jest włączone dla kanału, checkout przy zerowym stanie jest akceptowany;
   powstały wiersz `stock_allocations` ma `is_backorder = true`.
 - `lowStockThreshold` — opcjonalna liczba całkowita; gdy null, produkt nie wywołuje alertów o niskim
   stanie.
@@ -153,7 +170,7 @@ Pięć strategii znajduje się w `fulfilment-strategy-resolver.ts`:
 | `highest_stock_first` | Magazyn z największym `available` (remisy według kodu) |
 | `defined_order` | Przechodzi skonfigurowaną listę magazynów w podanej kolejności; wygrywa pierwszy wystarczający |
 
-Gdy `backorderEnabled = true`, każda z pięciu strategii pozwala złożyć zamówienie, a brakująca część
+Gdy `backorderEnabled = true` (i `inventory.allow_negative_stock` jest włączone), każda z pięciu strategii pozwala złożyć zamówienie, a brakująca część
 jest oznaczana jako sprzedaż na zamówienie w magazynie pierwszego wyboru.
 
 Składanie zamówienia zapisuje jeden wiersz `stock_allocations` dla każdej pozycji. Anulowanie
@@ -167,7 +184,7 @@ następna sekcja.
 wierszu `(product_id, variant_id, warehouse_id)`. Magazyn domyślny jest wyznaczany z
 `warehouse_channel_assignments` dla kanału sprzedaży zamówienia. Równoczesne zamówienia są
 wykonywane po kolei; to, które przegra, kończy się `409 STOCK_UNAVAILABLE`, chyba że produkt ma
-`backorderEnabled = true` — wtedy pozycja przechodzi z `is_backorder = true`.
+`backorderEnabled = true`, a `inventory.allow_negative_stock` jest włączone dla kanału — wtedy pozycja przechodzi z `is_backorder = true`.
 
 Zwolnienie jest **działaniem następczym** anulowania. Moduł `orders` zapisuje je w tej samej
 transakcji co status anulowania, podejmuje próbę w tym samym żądaniu i ponawia je w tle, aż się
@@ -188,6 +205,75 @@ Dopóki moduł `inventory` jest wyłączony, nic nie jest zwalniane: wiersze alo
 zostają dokładnie takie, jakie były, oczekiwanie nie liczy się jako nieudana próba, a zwolnienie
 wykonuje się w ciągu minuty od ponownego włączenia modułu.
 
+## Synchronizacja stanów z ERP {#stock-synchronisation-from-an-erp}
+
+ERP, w którym są prawdziwe stany, wysyła je **w całości**, według własnego harmonogramu, a platforma
+ma potem dokładnie te stany. Produkt pominięty przez ERP dostaje 0: brak w pełnej synchronizacji
+oznacza *brak towaru* i nie ma przełącznika, który by to wyłączał. Pełne stany to kilka tysięcy
+pozycji, więc przychodzą w numerowanych paczkach, a nic się nie zmienia, dopóki ERP nie zgłosi końca
+synchronizacji.
+
+**SKU musi się zgadzać dokładnie, więc drobna różnica zeruje produkt.** SKU różniące się od SKU
+produktu wielkością liter albo spacją nie pasuje do żadnego produktu: jest zgłaszane jako nieznane,
+a produkt, którego dotyczyło, liczy się jako pominięty — jego stan zostaje ustawiony na 0.
+
+**Synchronizacja krok po kroku.**
+
+1. `POST /api/v1/external/inventory/stock-syncs` z `snapshotAt` — chwilą, w której ERP **odczytał**
+   stany — i opcjonalnie `warehouseCode` (bez niego magazyn domyślny) oraz `sourceSystem`. Odpowiedź
+   zawiera `syncId`.
+2. `PUT …/stock-syncs/{syncId}/batches/{n}` dla `n` = 1, 2, … z
+   `{ "items": [ { "sku": "…", "quantity": 12 } ] }`, najwyżej 1000 pozycji w paczce i 1000 paczek.
+   Paczki mogą przychodzić w dowolnej kolejności i równolegle. Ponowne wysłanie numeru zastępuje tę
+   paczkę, więc ponowienie po przekroczeniu czasu jest bezpieczne. Każda odpowiedź wymienia SKU, którym
+   nie odpowiada żaden produkt.
+3. `POST …/stock-syncs/{syncId}/complete` z `{ "batchCount": n }`. W jednej transakcji każdy
+   wymieniony produkt dostaje swoją ilość, a każdy inny stan magazynu na poziomie produktu dostaje 0.
+   Ponowne zatwierdzenie zwraca to samo i niczego nie stosuje drugi raz.
+
+**Co jest odrzucane i co wtedy zostaje.** Zatwierdzenie z brakującą paczką albo z paczką o numerze
+większym niż `batchCount` jest odrzucane z `409 STOCK_SYNC_INCOMPLETE`, z numerami tych paczek; nic się
+nie zmienia, a synchronizacja pozostaje otwarta, więc ERP dosyła brakujące paczki i zatwierdza
+ponownie. Synchronizacja, w której nie rozpoznano żadnego produktu, jest odrzucana z
+`422 STOCK_SYNC_EMPTY` — pusta albo błędnie zakluczona synchronizacja nie może wyzerować całego
+magazynu. To samo SKU wysłane dwa razy, w jednej paczce albo w dwóch, jest odrzucane z
+`422 STOCK_SYNC_DUPLICATE_SKU`. Synchronizacja niezatwierdzona w ciągu 60 minut od rozpoczęcia wygasa,
+a rozpoczęcie nowej w tym samym magazynie zastępuje otwartą; w obu przypadkach poprzednia niczego nie
+zmienia i od tej chwili odpowiada `409 STOCK_SYNC_NOT_OPEN`. Wygaśnięcie jest zauważane przy
+następnym użyciu synchronizacji — nie ma timera — a wygasła synchronizacja niczego nie zmienia
+niezależnie od tego, czy ktoś to zauważył.
+
+**Pozycje.** SKU musi być dokładnie równe SKU produktu. Nieznane SKU — w tym SKU wariantu — nie
+odrzuca paczki: jest zgłaszane i pomijane. Ilość ujemna jest zapisywana jako 0; ułamek jest
+odrzucany.
+
+**Zamówienia.** Synchronizacja zapisuje tylko `on_hand`; `reserved` nadal odejmuje zamówienia złożone
+na platformie, więc zamówienie czekające na płatność pozostaje odjęte. Zamówienie, które ERP już ma,
+byłoby wtedy odjęte dwa razy — raz w stanie z ERP i raz w `reserved`. Gdy synchronizacja podaje
+`sourceSystem`, zatwierdzenie zwalnia alokację każdego zamówienia, którego referencja zewnętrzna z
+tego systemu ma stan `synced` i została zapisana najpóźniej w chwili `snapshotAt`. Późniejsze
+zamówienie pozostaje odjęte do następnej synchronizacji: gdy czas jest niepewny, platforma zaniża
+stan, nigdy go nie zawyża. Anulowanie zamówienia zwolnionego w ten sposób niczego nie oddaje na
+platformie; ERP przywróci tę ilość w kolejnych stanach. Bez `sourceSystem` nic nie jest zwalniane.
+Referencje zapisuje integracja przekazująca zamówienia do ERP przez
+`orderCommandPort.setExternalReference`; dopóki żadna tego nie robi, alokacje zostają do anulowania.
+
+**Poza zakresem.** Stany wariantów nie są ani zapisywane, ani zerowane. Synchronizacja częściowa
+(różnicowa) nie istnieje: każda synchronizacja to pełne stany.
+
+**Co jest zapisywane.** Zatwierdzenie, które zmieniło stan albo zwolniło alokację, zapisuje jeden wpis
+audytu, `stock_sync.complete`, z licznikami, bez pozycji, i po zatwierdzeniu transakcji emituje
+`inventory.adjusted.v1` raz dla każdego zmienionego stanu, więc powiadomienia o dostępności i alerty
+o niskim stanie reagują jak na każdą zmianę stanu. Sama synchronizacja zostaje zachowana — jej
+liczniki i najwyżej 100 nieznanych SKU — a ekran Magazyn pokazuje ostatnią zatwierdzoną; zakończone
+synchronizacje starsze niż 30 dni są usuwane, gdy zaczyna się nowa, z wyjątkiem ostatniej
+zatwierdzonej synchronizacji każdego magazynu. Zdarzenia wychodzą po kilka naraz, a zatwierdzenie na
+nie nie czeka; alert o niskim stanie to jeden e-mail na każdy produkt, który przekroczył swój próg,
+więc synchronizacja, która opróżnia wiele takich produktów, wysyła tyle samo alertów.
+
+**Wyłączenie.** Gdy ten moduł albo `api_keys` jest wyłączony, cztery trasy odpowiadają
+`503 MODULE_DISABLED`. Dokładne kształty żądań i odpowiedzi opisuje przewodnik integracji partnerskiej.
+
 ## Powiadomienia o dostępności
 
 Klient zapisuje się przez `POST /api/v1/catalog/products/:id/notify-when-available` (zalogowani
@@ -201,12 +287,49 @@ idempotentny i zwraca istniejący wiersz.
 rozsyłane tylko wtedy, gdy stan *łączny we wszystkich magazynach* zmienia się z 0 na > 0 — uzupełnienie
 jednego magazynu, które nie podnosi stanu łącznego powyżej zera, nigdy nie wywołuje e-maili.
 
+Zanim cokolwiek zostanie wysłane, rozsyłka raz odczytuje produkt i sprawdza jego stan globalny:
+
+- **Usunięty albo nieodnaleziony** — nic nie jest wysyłane, a każdy oczekujący zapis na ten produkt
+  zostaje anulowany. Usunięcia nie da się cofnąć, więc produkt nie wróci.
+- **Zarchiwizowany, wyłączony (`inactive`) albo poza oknem publikacji** — nic nie jest wysyłane, a
+  zapisy pozostają w kolejce. Każdy z tych stanów da się odwrócić (przywrócenie, ponowne włączenie
+  produktu, otwarcie okna), a subskrybent prosił o wiadomość, gdy będzie mógł kupić produkt.
+- **W pozostałych przypadkach** — każdy oczekujący subskrybent dostaje e-mail, a zapis zostaje
+  oznaczony jako powiadomiony.
+
+Sprawdzany jest wyłącznie stan globalny produktu. Nadpisania statusu, okna publikacji czy grupy
+odbiorców dla kanału sprzedaży albo języka nie są brane pod uwagę.
+
+Zapis przechowuje kanał sprzedaży i język, w którym powstał: kanał, na który zostało rozwiązane
+żądanie, oraz język wyznaczony z nagłówka `Accept-Language` spośród języków tego kanału (domyślny
+język kanału, gdy kanał nie obsługuje żadnego z nich). E-mail podaje nazwę produktu taką, jaką
+widział subskrybent — nazwę dla kanału i języka, a gdy jej nie ma, nazwę dla kanału, a w ostateczności
+nazwę globalną. Zapis utworzony, zanim kanał i język były przechowywane, albo zapis, którego kanał
+został później usunięty, dostaje nazwę globalną.
+
+Sama wiadomość to e-mail transakcyjny **Back in stock notification** (`availability_back_in_stock`),
+który operator edytuje w kreatorze e-maili jak każdy inny, i również on jest renderowany w kanale i
+języku zapisu: nadpisanie kanału dla tego języka, a gdy go nie ma, nadpisanie globalne, a w
+ostateczności treść domyślna (angielska i polska). Zapis utworzony, zanim kanał i język były
+przechowywane, albo zapis, którego kanał został później usunięty, jest renderowany w domyślnym kanale
+systemu i w jego domyślnym języku. Operator, który wyłączy ten e-mail, wyłącza go dla wszystkich
+subskrybentów: zapisy zostają zużyte i nic nie jest wysyłane — także żaden tekst zastępczy.
+
+**Znane ograniczenie.** Rozsyłka uruchamia się tylko wtedy, gdy stan rośnie od zera. Jeśli produkt
+zostanie przywrócony albo ponownie włączony, gdy ma już stan, oczekujący subskrybenci dostaną
+powiadomienie dopiero przy następnym wzroście stanu od zera.
+
 ## Alerty o niskim stanie
 
 `LowStockAlertService.attach(eventBus)` nasłuchuje tego samego zdarzenia. Gdy łączny stan spada
 powyżej `lowStockThreshold` produktu do tej wartości albo poniżej, wysyłany jest jeden e-mail do
 odbiorcy z `inventory.low_stock_alert_recipient_email`. Wykrywanie działa dla całej platformy, a nie
 osobno dla kanałów.
+
+Alert jest pisany w domyślnym języku domyślnego kanału systemu. Tego samego języka używa jego
+szablon e-maila transakcyjnego i zwykła wiadomość tekstowa wysyłana, gdy szablon jest
+niedostępny. Zwykły tekst pochodzi z pakietu tłumaczeń tego modułu (`lowStockAlert.email.*`);
+jest po angielsku, gdy język kanału nie jest włączony na ekranie Języki.
 
 ## Uzgadnianie przy starcie
 
@@ -220,3 +343,8 @@ każdy aktywny kanał sprzedaży ma co najmniej jeden przypisany magazyn i dokł
 - `DEFAULT_WAREHOUSE_CODE` = `default`
 
 Obie są eksportowane z `packages/modules/inventory/src/backend/entities/warehouse.entity.ts`.
+
+## Po scaleniu organizacji {#when-organizations-are-merged}
+
+Prośby o powiadomienie o dostępności złożone przez członków duplikatu przechodzą do organizacji,
+która zostaje. Zobacz *Scalanie zduplikowanych organizacji* w dokumentacji modułu Organizacje.

@@ -1,5 +1,5 @@
 import type { DocumentTemplateContent } from '@endora-commerce/contracts';
-import { QUOTE_DOCUMENT_TEXTS, type QuoteDocumentLanguage } from './texts.js';
+import { QUOTE_DOCUMENT_TEXTS, type QuoteDocumentLanguage } from '../../document/texts.js';
 import { QUOTE_LINES_COLLECTION } from './quote-lines.js';
 
 /**
@@ -74,7 +74,12 @@ function treeFor(language: QuoteDocumentLanguage) {
           ],
           detailRow: {
             enabled: true,
-            entries: [{ field: 'lineNote', label: '', visibleWhen: { op: 'has_value' } }],
+            // Spec 208 — the customer's note first, then the representative's
+            // labelled description (contract `document.md` §1).
+            entries: [
+              { field: 'lineNote', label: '', visibleWhen: { op: 'has_value' } },
+              { field: 'lineDescription', label: texts.fields['lineDescription'], visibleWhen: { op: 'has_value' } },
+            ],
             separator: ' · ',
             italics: true,
             fontSize: 7,
