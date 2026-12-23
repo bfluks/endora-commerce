@@ -75,6 +75,12 @@ export interface UseGroupedReorderOptions {
   disabled?: boolean;
   /** Id of the visually-hidden instructions paragraph, for `aria-describedby`. */
   instructionsId?: string;
+  /**
+   * A pointer drop onto a line lands **after** it when the dragged line comes from above it (in
+   * the order of every section), before it when it comes from below — so a drop onto the line
+   * directly below moves the line. Absent, a drop always lands before its target, as before.
+   */
+  directionalDrop?: boolean;
 }
 
 /** The slice of a keyboard event the hook consumes. */
@@ -419,13 +425,17 @@ export function useGroupedReorder(options: UseGroupedReorderOptions): UseGrouped
         const target = locate(id);
         if (!source || !target) return;
         const sameSection = source.sectionIndex === target.sectionIndex;
-        // Inserted before the line it was dropped on, counted without itself.
-        const index = sameSection && source.index < target.index ? target.index - 1 : target.index;
+        const fromAbove =
+          source.sectionIndex < target.sectionIndex || (sameSection && source.index < target.index);
+        // Inserted before the line it was dropped on, counted without itself; with
+        // `directionalDrop`, after it when the line came from above.
+        const before = sameSection && source.index < target.index ? target.index - 1 : target.index;
+        const index = options.directionalDrop === true && fromAbove ? before + 1 : before;
         applyItemMove(drag.id, sections[target.sectionIndex]!.key, index, labels.itemMoved);
       },
       onDragEnd: endDrag,
     }),
-    [disabled, labels, endDrag, locate, applyItemMove, sections],
+    [disabled, labels, endDrag, locate, applyItemMove, sections, options.directionalDrop],
   );
 
   const getSectionProps = useCallback(

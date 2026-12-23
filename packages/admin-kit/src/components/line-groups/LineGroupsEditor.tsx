@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ChevronDown, ChevronUp, GripVertical, Trash2 } from 'lucide-react';
 import { LINE_GROUP_LIMITS } from '@endora-commerce/contracts';
 import { Button } from '../../ui/button.js';
@@ -176,8 +176,19 @@ export interface LineGroupsEditorProps<TLine extends LineGroupsEditorLine> {
    * With `renderLineDetail`, both rows of a line being dragged are shaded (`data-dragging`); and with
    * `reorderUngrouped` and no group, a drop zone after the last line (`labels.dropAtEnd`) shows while
    * a line is dragged, so a pointer can put a line last.
+   *
+   * A pointer drop onto a line lands after it when the line is dragged downwards and before it
+   * when dragged upwards (`useGroupedReorder`'s `directionalDrop`), so a drop onto the line
+   * directly below moves it; the drop mark is drawn on the side the line will land.
    */
   stepMoves?: boolean;
+  /**
+   * `specs/208-quote-line-editing/` — `false` makes each line's menu non-modal: opening it locks
+   * neither the page's scroll nor the pointer outside it, so a page scrolled down does not jump
+   * (a scroll lock on a page whose root clips horizontally reset it to the top). Escape, an
+   * outside click and the return of focus to the trigger work as before. Absent, modal, as before.
+   */
+  lineMenuModal?: boolean;
   /** A fresh key for a new group. Defaults to a counter. */
   createGroupKey?: () => string;
   labels: LineGroupsEditorLabels;
@@ -185,6 +196,8 @@ export interface LineGroupsEditorProps<TLine extends LineGroupsEditorLine> {
 }
 
 const UNGROUPED = '__ungrouped__';
+/** `focusKey` for *Add group* (no group key can collide: keys of groups are the caller's). */
+const ADD_GROUP_FOCUS = '\u0000add-group';
 
 interface Section<TLine> extends LineGroupsEditorSection {
   /** The reorder model's key. */
@@ -292,6 +305,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
     labels: labels.reorder,
     disabled: disabled || readOnly,
     instructionsId,
+    directionalDrop: props.stepMoves === true,
   });
 
   // A step move (`stepMoves`) re-orders the rows: focus stays on the moved line's menu trigger.
@@ -303,12 +317,14 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
     if (trigger && document.activeElement !== trigger) trigger.focus();
   }, [focusMenuKey, lines]);
 
-  // Focus a group's name field once it exists (after *Add group*).
+  // Focus a group's name field once it exists (after *Add group*, or the neighbour of a deleted
+  // group); `ADD_GROUP_FOCUS` is *Add group* itself (the last group deleted).
+  const addGroupRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (focusKey === null) return;
-    const input = nameRefs.current.get(focusKey);
-    if (input) {
-      input.focus();
+    const target = focusKey === ADD_GROUP_FOCUS ? addGroupRef.current : nameRefs.current.get(focusKey);
+    if (target) {
+      target.focus();
       setFocusKey(null);
     }
   }, [focusKey, groups]);
@@ -335,12 +351,18 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
     rest[rest.length - 1] = { ...ungrouped, lines: [...ungrouped.lines, ...deleted.lines] };
     commit(rest);
     reorder.announce(labels.deletedAnnouncement({ name: deleted.name || labels.groupName }));
+    // Focus would fall to `body` with the deleted heading: the next group's name, else the
+    // previous one's, else *Add group*.
+    const groupKeys = groups.map((group) => group.key);
+    const at = groupKeys.indexOf(key);
+    setFocusKey(groupKeys[at + 1] ?? groupKeys[at - 1] ?? ADD_GROUP_FOCUS);
   };
 
   const tableLayout = props.layout === 'table';
   const columnCount = props.columnCount ?? 1;
   const addGroupButton = readOnly ? null : (
     <AddGroupButton
+      buttonRef={addGroupRef}
       label={labels.addGroup}
       onClick={addGroup}
       disabled={disabled || groups.length >= maxGroups}
@@ -405,6 +427,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
         <RowActionMenu
           label={steps && labels.moveLine ? labels.moveLine({ name }) : labels.moveToGroup({ name })}
           disabled={disabled}
+          {...(props.lineMenuModal === false ? { modal: false } : {})}
         >
           {steps ? (
             <>
@@ -426,6 +449,28 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
       </span>
     );
   };
+  /**
+   * Where a line dragged over `line` lands: before it, or (`stepMoves`, dragged downwards) after
+   * it. `null` while it is not the drop target.
+   */
+  const dropSide = (line: TLine): 'before' | 'after' | null => {
+    if (reorder.dropTarget !== line.key) return null;
+    if (props.stepMoves !== true || reorder.draggingItemId === null) return 'before';
+    const flat = sections.flatMap((section) => section.lines.map((candidate) => candidate.key));
+    return flat.indexOf(reorder.draggingItemId) < flat.indexOf(line.key) ? 'after' : 'before';
+  };
+  /** The drop mark on a line's row (table layout): the top edge, or the bottom one of its last row. */
+  const rowDropMark = (line: TLine, hasDetail: boolean, row: 'main' | 'detail'): string | false => {
+    const side = dropSide(line);
+    if (side === 'before') return row === 'main' && 'border-t-2 border-t-ring';
+    if (side === 'after') return (hasDetail ? row === 'detail' : row === 'main') && 'border-b-2 border-b-ring';
+    return false;
+  };
+  /** The drop mark on a line's block (list layout). */
+  const blockDropMark = (line: TLine): string | false => {
+    const side = dropSide(line);
+    return side === 'before' ? 'border-t-2 border-ring' : side === 'after' ? 'border-b-2 border-ring' : false;
+  };
   /** With `renderLineDetail`: both rows (or the block) of the line being dragged are shaded. */
   const draggingMark = (line: TLine): { 'data-dragging'?: '' } =>
     props.renderLineDetail && reorder.draggingItemId === line.key ? { 'data-dragging': '' } : {};
@@ -433,7 +478,12 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
   /** Table layout: the line's second row (`renderLineDetail`), sharing its line's drag and drop. */
   const detailRow = (detail: ReactNode, itemProps: object, line: TLine): ReactNode =>
     detail === null || detail === undefined ? null : (
-      <TableRow data-line-detail="" {...itemProps} {...draggingMark(line)} className={DRAGGING_SHADE}>
+      <TableRow
+        data-line-detail=""
+        {...itemProps}
+        {...draggingMark(line)}
+        className={cn(DRAGGING_SHADE, rowDropMark(line, true, 'detail'))}
+      >
         <TableCell colSpan={columnCount} className="pt-0">
           {detail}
         </TableCell>
@@ -462,7 +512,6 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
         moveMenu: movable ? lineMenu(line, null) : null,
       };
       const itemProps = movable ? reorder.getItemProps(line.key) : {};
-      const target = movable && reorder.dropTarget === line.key;
       const detail = tableLayout ? detailOf(line) : null;
       return tableLayout ? (
         <Fragment key={line.key}>
@@ -471,7 +520,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
             {...spanningMark(line)}
             {...rowLabel(line)}
             {...draggingMark(line)}
-            className={cn(target && 'border-t-2 border-t-ring', detail != null && 'border-b-0', DRAGGING_SHADE)}
+            className={cn(detail != null && 'border-b-0', movable && rowDropMark(line, detail != null, 'main'), DRAGGING_SHADE)}
           >
             {lineCells(line, slots)}
           </TableRow>
@@ -483,7 +532,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
           {...itemProps}
           {...spanningMark(line)}
           {...draggingMark(line)}
-          className={cn(target && 'border-t-2 border-ring', DRAGGING_SHADE)}
+          className={cn(movable && blockDropMark(line), DRAGGING_SHADE)}
         >
           {blockOf(line, slots)}
         </div>
@@ -670,8 +719,8 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
                         {...rowLabel(line)}
                         {...draggingMark(line)}
                         className={cn(
-                          reorder.dropTarget === line.key && 'border-t-2 border-t-ring',
                           detail != null && 'border-b-0',
+                          rowDropMark(line, detail != null, 'main'),
                           DRAGGING_SHADE,
                         )}
                       >
@@ -732,7 +781,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
                   {...(readOnly ? {} : reorder.getItemProps(line.key))}
                   {...spanningMark(line)}
                   {...draggingMark(line)}
-                  className={cn(reorder.dropTarget === line.key && 'border-t-2 border-ring', DRAGGING_SHADE)}
+                  className={cn(blockDropMark(line), DRAGGING_SHADE)}
                 >
                   {blockOf(line, lineSlots(section, line))}
                 </div>
@@ -753,6 +802,7 @@ function toPublic(section: LineGroupsEditorSection): LineGroupsEditorSection {
 }
 
 function AddGroupButton(props: {
+  buttonRef: RefObject<HTMLButtonElement | null>;
   label: string;
   onClick: () => void;
   disabled: boolean;
@@ -762,6 +812,7 @@ function AddGroupButton(props: {
   return (
     <div className="space-y-1">
       <Button
+        ref={props.buttonRef}
         type="button"
         variant="outline"
         size="sm"

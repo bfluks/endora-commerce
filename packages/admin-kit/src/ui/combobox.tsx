@@ -95,6 +95,8 @@ export interface ComboboxProps<T = string> {
    * the matching option's `label`, then to the empty string.
    */
   selectedLabel?: string;
+  /** Extra classes for the open list (e.g. a minimum width wider than the field). */
+  listClassName?: string;
 }
 
 export function defaultComboboxFilter<T>(option: ComboboxOption<T>, normalizedQuery: string): boolean {
@@ -130,6 +132,7 @@ function ComboboxInner<T>(
     onSearchChange,
     manualFilter = false,
     selectedLabel,
+    listClassName,
   }: ComboboxProps<T>,
   ref: React.Ref<HTMLInputElement>,
 ): ReactNode {
@@ -384,6 +387,7 @@ function ComboboxInner<T>(
           role="listbox"
           className={cn(
             'absolute z-50 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-input bg-background p-1 text-sm shadow-md',
+            listClassName,
           )}
         >
           {loading && filtered.length === 0 ? (

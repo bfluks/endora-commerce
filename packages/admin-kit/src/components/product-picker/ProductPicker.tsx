@@ -110,6 +110,12 @@ interface CommonProductPickerProps {
   invalid?: boolean | undefined;
   /** Ids of the elements describing the field (the host's message), as `aria-describedby`. */
   ariaDescribedBy?: string | undefined;
+  /**
+   * `specs/208-quote-line-editing/` — for a field narrower than a product name (a table cell): the
+   * open list is at least 24rem wide, never wider than the viewport, and each name wraps to two
+   * lines instead of being cut to one. Absent, the list is the field's width, as before.
+   */
+  wideList?: boolean | undefined;
 }
 
 export type ProductPickerProps =
@@ -125,6 +131,8 @@ export type ProductPickerProps =
     });
 
 const SEARCH_DEBOUNCE_MS = 250;
+/** `wideList`: at least 24rem, never past the viewport's width less its gutters. */
+const WIDE_LIST = 'min-w-[min(24rem,calc(100vw-2rem))]';
 const STATUS_LABEL_KEY: Record<AdminProductSummary['status'], string> = {
   active: 'productBrowser.status.active',
   inactive: 'productBrowser.status.inactive',
@@ -175,6 +183,7 @@ function ProductPickerBody(props: ProductPickerProps): ReactNode {
     ariaDescribedBy,
     showNoFixedPriceMarker = false,
     invalid = false,
+    wideList = false,
   } = props;
 
   const t = useTranslation('core');
@@ -349,18 +358,20 @@ function ProductPickerBody(props: ProductPickerProps): ReactNode {
   // Only a host that asks gets a custom option: every other picker keeps the Combobox's own.
   const renderOption = useMemo(
     () =>
-      showNoFixedPriceMarker
+      showNoFixedPriceMarker || wideList
         ? (option: ComboboxOption<string>): ReactNode => (
             <div className="min-w-0 flex-1">
-              <div className="truncate">{option.label}</div>
+              <div className={wideList ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate'}>{option.label}</div>
               {option.description ? (
                 <div className="truncate text-xs text-muted-foreground">{option.description}</div>
               ) : null}
-              {productCache.get(option.value)?.noFixedPrice === true ? <NoFixedPriceMarker className="mt-1" /> : null}
+              {showNoFixedPriceMarker && productCache.get(option.value)?.noFixedPrice === true ? (
+                <NoFixedPriceMarker className="mt-1" />
+              ) : null}
             </div>
           )
         : undefined,
-    [showNoFixedPriceMarker, productCache],
+    [showNoFixedPriceMarker, wideList, productCache],
   );
 
   // exactOptionalPropertyTypes: only forward `id`/`ariaLabel` when defined.
@@ -370,6 +381,7 @@ function ProductPickerBody(props: ProductPickerProps): ReactNode {
     ...(ariaDescribedBy !== undefined ? { ariaDescribedBy } : {}),
     ...(renderOption !== undefined ? { renderOption } : {}),
     ...(invalid ? { invalid } : {}),
+    ...(wideList ? { listClassName: WIDE_LIST } : {}),
   };
 
   if (props.mode === 'select') {

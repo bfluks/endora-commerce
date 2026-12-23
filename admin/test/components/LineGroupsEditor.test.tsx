@@ -184,6 +184,21 @@ describe('LineGroupsEditor', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Group Ground floor deleted. Its lines moved to Ungrouped.');
   });
 
+  // Defect (third review round): deleting a group left focus on `body`.
+  it('deleting a group focuses the next group’s name, else the previous one, else Add group', async () => {
+    const user = userEvent.setup();
+    renderEditor({
+      groups: [...GROUPS, { key: 'g3', name: 'Attic' }],
+    });
+    await user.click(screen.getByRole('button', { name: 'Delete group Options' }));
+    expect(document.activeElement).toBe(screen.getAllByRole('textbox', { name: 'Group name' })[1]);
+    expect(document.activeElement).toHaveValue('Attic');
+    await user.click(screen.getByRole('button', { name: 'Delete group Attic' }));
+    expect(document.activeElement).toHaveValue('Ground floor');
+    await user.click(screen.getByRole('button', { name: 'Delete group Ground floor' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add group' }));
+  });
+
   it('an empty group shows the drop hint', () => {
     renderEditor();
     const options = screen.getByRole('region', { name: 'Options' });
@@ -458,6 +473,7 @@ describe('LineGroupsEditor', () => {
       detail?: boolean;
       stepMoves?: boolean;
       grouped?: boolean;
+      nonModalMenu?: boolean;
       onChange?: (next: { groups: LineGroupsEditorGroup[]; lines: Line[] }) => void;
     }): ReactElement {
       const [groups, setGroups] = useState<LineGroupsEditorGroup[]>(props.grouped ? GROUPS : []);
@@ -487,6 +503,7 @@ describe('LineGroupsEditor', () => {
           {...(props.reorderUngrouped ? { reorderUngrouped: true } : {})}
           {...(props.detail ? { renderLineDetail: (line: Line) => <p>{`About ${line.name}`}</p> } : {})}
           {...(props.stepMoves ? { stepMoves: true } : {})}
+          {...(props.nonModalMenu ? { lineMenuModal: false } : {})}
           labels={{ ...LABELS, ...STEP_LABELS }}
         />
       );
@@ -635,6 +652,76 @@ describe('LineGroupsEditor', () => {
       await user.click(within(menu).getByRole('menuitem', { name: 'Move down' }));
       expect(within(screen.getByRole('rowgroup', { name: 'Options' })).getByText('Nut')).toBeInTheDocument();
       expect(screen.getByRole('status')).toHaveTextContent('Nut moved to Options, 1 of 1');
+    });
+
+    // Defect (third review round): the modal line menu locked the page's scroll, and with the
+    // theme's `overflow-x: clip` the page jumped to the top when the menu opened after a scroll.
+    it('lineMenuModal={false}: the line menu locks neither scroll nor pointer, and keeps Escape, outside click and focus return', async () => {
+      const user = userEvent.setup();
+      render(<OptInHarness reorderUngrouped stepMoves nonModalMenu />);
+      const trigger = screen.getByRole('button', { name: 'Move Bolt' });
+      await user.click(trigger);
+      await screen.findByRole('menu');
+      expect(document.body).not.toHaveAttribute('data-scroll-locked');
+      expect(document.body.style.pointerEvents).not.toBe('none');
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+      await user.click(trigger);
+      await screen.findByRole('menu');
+      await user.click(screen.getByText('Washer'));
+      expect(screen.queryByRole('menu')).toBeNull();
+    });
+
+    it('without lineMenuModal the line menu stays modal, as on the order screens', async () => {
+      const user = userEvent.setup();
+      render(<OptInHarness reorderUngrouped stepMoves />);
+      await user.click(screen.getByRole('button', { name: 'Move Bolt' }));
+      await screen.findByRole('menu');
+      expect(document.body.style.pointerEvents).toBe('none');
+      await user.keyboard('{Escape}');
+    });
+
+    /** A pointer drag of one line's row onto another's. */
+    async function dragOnto(from: string, to: string): Promise<void> {
+      await startDrag(from);
+      fireEvent.dragOver(lineRow(to));
+      fireEvent.drop(lineRow(to));
+    }
+
+    // Defect (third review round): a drop landed before its target, so dropping a line on the row
+    // directly below it put it back where it was.
+    it('stepMoves: a line dropped downwards lands after its target, upwards before it, without groups', async () => {
+      render(<OptInHarness reorderUngrouped stepMoves />);
+      await dragOnto('Bolt', 'Nut');
+      expect(names()).toEqual(['Nut', 'Bolt', 'Washer']);
+      await dragOnto('Washer', 'Bolt');
+      expect(names()).toEqual(['Nut', 'Washer', 'Bolt']);
+    });
+
+    it('stepMoves with groups: downwards after the target, also into the next section; upwards before it', async () => {
+      render(<OptInHarness stepMoves grouped />);
+      await dragOnto('Bolt', 'Nut');
+      expect(within(screen.getByRole('rowgroup', { name: 'Ground floor' })).getAllByText(/^(Bolt|Nut)$/).map((c) => c.textContent)).toEqual([
+        'Nut',
+        'Bolt',
+      ]);
+      await dragOnto('Nut', 'Washer');
+      expect(within(screen.getByRole('rowgroup', { name: 'Ungrouped' })).getAllByText(/^(Nut|Washer)$/).map((c) => c.textContent)).toEqual([
+        'Washer',
+        'Nut',
+      ]);
+      await dragOnto('Washer', 'Bolt');
+      expect(within(screen.getByRole('rowgroup', { name: 'Ground floor' })).getAllByText(/^(Bolt|Washer)$/).map((c) => c.textContent)).toEqual([
+        'Washer',
+        'Bolt',
+      ]);
+    });
+
+    it('without stepMoves a drop still lands before its target, as on the order screens', async () => {
+      render(<OptInHarness reorderUngrouped />);
+      await dragOnto('Bolt', 'Nut');
+      expect(names()).toEqual(['Bolt', 'Nut', 'Washer']);
     });
 
     it('without stepMoves the grouped menu is Move to group alone, as before', async () => {

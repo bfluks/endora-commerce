@@ -457,6 +457,27 @@ describe('ProductPicker — rules, alreadyAddedIds, onPickProduct', () => {
     });
   });
 
+  // Defect (spec 208, third review round): in a narrow table cell the list was the field's width
+  // and cut a long name to its first quarter. Opt-in, so every other picker keeps its list.
+  it('wideList: the list is at least 24rem (within the viewport) and names wrap to two lines; absent, as before', async () => {
+    getSpy.mockResolvedValue({ data: ROWS });
+    const user = userEvent.setup();
+    const { unmount } = renderWithI18n(<ProductPicker mode="select" value={null} onChange={vi.fn()} wideList />, CORE);
+    await user.click(screen.getByRole('combobox'));
+    await waitFor(() => expect(screen.getByRole('option', { name: /Plain widget/ })).toBeDefined());
+    expect(screen.getByRole('listbox').className).toContain('min-w-[min(24rem,calc(100vw-2rem))]');
+    const name = within(screen.getByRole('option', { name: /Plain widget/ })).getByText('Plain widget');
+    expect(name.className).toContain('line-clamp-2');
+    expect(name.className).not.toContain('truncate');
+    unmount();
+
+    renderWithI18n(<ProductPicker mode="select" value={null} onChange={vi.fn()} />, CORE);
+    await user.click(screen.getByRole('combobox'));
+    await waitFor(() => expect(screen.getByRole('option', { name: /Plain widget/ })).toBeDefined());
+    expect(screen.getByRole('listbox').className).not.toContain('min-w-');
+    expect(within(screen.getByRole('option', { name: /Plain widget/ })).getByText('Plain widget').className).toContain('truncate');
+  });
+
   it('a host that does not refuse archived products sees them selectable, labelled Archived beside the status', async () => {
     getSpy.mockResolvedValue({ data: ROWS });
     const user = userEvent.setup();

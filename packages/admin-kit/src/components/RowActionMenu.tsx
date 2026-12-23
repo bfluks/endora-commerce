@@ -60,6 +60,12 @@ export interface RowActionMenuProps {
    * the accessible name.
    */
   showLabel?: boolean;
+  /**
+   * `false`: a non-modal menu — it locks neither the page's scroll nor the pointer outside it
+   * (a scroll lock can reset a scrolled page whose root clips horizontally). Escape, an outside
+   * click and the return of focus to the trigger behave as in the modal menu. Default `true`.
+   */
+  modal?: boolean;
 }
 
 export function RowActionMenu({
@@ -68,10 +74,11 @@ export function RowActionMenu({
   disabled = false,
   title,
   showLabel = false,
+  modal = true,
 }: RowActionMenuProps): ReactNode {
   const triggerRef = useRef<HTMLButtonElement>(null);
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={modal}>
       <DropdownMenuTrigger asChild>
         {showLabel ? (
           <Button
