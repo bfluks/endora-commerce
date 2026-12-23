@@ -1339,6 +1339,18 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   4. With `directionalDrop`, a drop on a lower group's heading from above lands first (kit test); body,
      summary, footer and end drop zone unchanged (the heading has its own handler).
 
+  *Status (fifth review fix round, 2026-12-23, on `feat/208-h-quote-screens`):* done; each new test was
+  red before its fix. The non-modal line menu has no layer: capture listeners on the document take the
+  first press outside and end with that press (no-hand-rolled-overlays green, no ledger entry). Chromium,
+  real admin app, fake API, *Modify* and create at 390/768/1024/1366 px: full-screen layers while open
+  1 → 0; wheel and touch scroll in `.b2b-main-scroller` (1024, 1366) with the menu open 0 → 200 px wheel,
+  0 → 228–255 px touch; a left click 50/150/400 ms after a right press, and 50 ms after a middle one,
+  lost → fired; first press outside still fires nothing, focus on the trigger, trigger does not reopen,
+  no scroll jump. *Move to group* left the focus on the body (also at 6f6006c194, before the layer); with
+  `stepMoves` it now returns to the moved line's menu trigger (order screens unchanged). `WIDE_LIST`
+  `100vw - 5rem`: *Modify* at 390 px 42–368 → 42–352 inside the scroller's 357; 384 px at 768 and up;
+  create unchanged in what it cuts (1 of 5 long names on two lines, as before).
+
 **Verification**: T072; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqCreatePage.product-browser.test.tsx test/modules/quote_requests/RfqCreatePage.groups.test.tsx test/modules/quote_requests/RfqCreatePage.share.test.tsx`;
 `pnpm --filter backend run i18n:hardcoded`.
 
