@@ -93,6 +93,9 @@ export function OrganizationMergeFlow(props: OrganizationMergeFlowProps): ReactN
     setStep(2);
     setAcknowledged(false);
     setStartError(null);
+    // The marks of a refused start belong to the pair it was refused for: another duplicate starts clean.
+    setFieldRefusals(null);
+    setCustomFieldRefusals(null);
     void loadPreview(loserId);
     // The duplicate's name, for the sentences that follow; the preview carries values, not names.
     void apiClient

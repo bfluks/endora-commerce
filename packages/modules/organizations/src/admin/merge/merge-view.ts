@@ -40,9 +40,12 @@ export function permissionLabel(t: Translate, code: string): string {
 }
 
 /**
- * A refusal's sentence, in the reader's language. The platform's codes live in
- * the `core` bundle, the host's in `organizations`, and a participant's in its
- * own module's bundle (`details.module`); a code no bundle knows shows as is.
+ * A refusal's sentence, in the reader's language. A code the merge words for
+ * itself is `merge.error.<CODE>` in `organizations` and comes first (a
+ * finalize stopped on `CUSTOM_FIELD_VALUE_INVALID`, whose general sentence is
+ * `custom_fields`'); otherwise the platform's codes live in the `core` bundle,
+ * the host's in `organizations`, and a participant's in its own module's
+ * bundle (`details.module`); a code no bundle knows shows as is.
  */
 export function refusalMessage(t: Translate, refusal: { code: string; details?: Record<string, unknown> | undefined }): string {
   const details = refusal.details ?? {};
@@ -52,6 +55,10 @@ export function refusalMessage(t: Translate, refusal: { code: string; details?: 
     modules: modules.map((id) => moduleName(t, id)).join(', '),
     module: module === null ? '' : moduleName(t, module),
   };
+  // A code the merge words for itself, with what to do about it here — one
+  // whose general sentence (another module's) says nothing of a merge.
+  const own = resolved(t, 'organizations', `merge.error.${refusal.code}`, params);
+  if (own !== null) return own;
   const key = `errors.${refusal.code}`;
   const token = typeof details['code'] === 'string' ? details['code'] : null;
   const scopes = ['core', ...(module === null ? [] : [module]), 'organizations'];

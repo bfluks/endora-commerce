@@ -539,6 +539,7 @@
   "merge.attention.title": "This merge needs attention",
   "merge.attention.body": "A step failed after its retries. Finished steps are kept.",
   "merge.attention.error": "A step failed: {error}",
+  "merge.error.CUSTOM_FIELD_VALUE_INVALID": "A custom field value this merge keeps no longer passes the field's rules: the field or a value changed after the merge started. Correct the value on either organization, or the field's settings, then resume; or cancel the merge.",
   "merge.attention.resumeHint": "Resume runs the remaining steps; finished ones are not repeated.",
   "merge.attention.askHint": "Ask an administrator who can merge organizations to resume it.",
   "merge.cancel.title": "Cancel this merge?",
