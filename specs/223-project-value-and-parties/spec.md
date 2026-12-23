@@ -294,7 +294,7 @@ web address; people paste the record's address and open it from the project with
   or it already is in a project: it is placed as usual, stays unlinked and nothing fails.
 - **A second order from the same quote**, or an order that does not carry the quote's reference (FR-018),
   does not join by itself. Somebody links it by hand, and then it counts.
-- **An order joins once, when it is placed.** Unlinked by hand, it does not come back. Orders placed
+- **An order joins once, shortly after it is placed.** Unlinked by hand, it does not come back. Orders placed
   before the upgrade, before the quote was linked, or while Projects was off are linked by hand.
 - **The two newest quotes were created at the same moment**, or the two earliest orders placed so: the one
   with the lower number counts as earlier. Numbers can carry a prefix, so they are compared the way a
@@ -370,7 +370,9 @@ web address; people paste the record's address and open it from the project with
   project is valued by its quotes. Returns and refunds do not change the amount an order counts at.
 - **FR-007a**: A linked record whose Organization is no longer the one it was linked for MUST NOT count, as if
   it were not linked, in FR-005 and FR-007 alike. The link stays. The value MUST be recalculated after
-  such a move, within the time of FR-011. Merging two Organizations is not such a move: the link follows.
+  such a move, within the time of FR-011. Merging two Organizations is not such a move: the link follows and
+  the record keeps counting. While the merge runs, a viewer whose reach is limited to some Organizations may
+  briefly see the value as unavailable (FR-014).
 - **FR-008**: An order counts at the net amount of its goods, before an order discount and without
   delivery, payment surcharge or tax.
 - **FR-009**: A computed value has exactly one currency: the latest quote's, or that of the earliest
@@ -396,8 +398,11 @@ web address; people paste the record's address and open it from the project with
   computed from (orders or quotes) and can reach the records it comes from. Otherwise it is unavailable
   to them, distinguishable from "no value", and MUST NOT be inferable from sorting, analytics, history,
   or the data given to another module on their behalf. While it is unavailable, no surface (project,
-  list, sorting, analytics, module interface) may show its amount or its currency. This follows 163
-  FR-023. A manual value in effect is shown to everybody who may see the project, as today.
+  list, sorting, analytics, module interface) may show its amount or its currency. A viewer whose reach
+  is limited to some Organizations also sees the value as unavailable in the list, sorting and
+  analytics, and gets it so through the module interface, while the project awaits recalculation; the
+  project's own screen stays correct (FR-011). This follows 163 FR-023. A manual value in effect is
+  shown to everybody who may see the project, as today.
 - **FR-015**: A money figure of analytics MUST say how many projects it left out because their value is
   not available to the viewer, apart from those without a value.
 - **FR-016**: A change of the computed value is not an entry in the project's history: the link, the
@@ -406,15 +411,19 @@ web address; people paste the record's address and open it from the project with
   value comes from, that it counts and the net amount it counts at, to a viewer who may read that record.
   A record left out because its Organization changed (FR-007a) MUST be shown there as left out, with the
   reason, to a viewer who may see that record; to anybody else it is unavailable, as today.
-- **FR-018**: An order placed from a quote linked to a project MUST be linked to that project by itself, once,
-  when it is placed, if its Organization is one of the project's and it is in no other project. This
-  holds whatever the setting and the project's state. The project's history MUST record the link and
-  that it came from the quote. It MUST NOT delay or fail the order. *An order placed from a quote* is one
-  that carries the quote's reference: the customer converts the quote and checks out, directly or after
-  purchase approval. The platform gives the reference to one order per quote, and only while the quote is
-  approved and at least one line is still as agreed. A second order from the same quote, and orders entered
-  by an administrator, sent through the API, reordered or placed with one click, MUST NOT join by
-  themselves; they are linked by hand (*Assumptions*).
+- **FR-018**: An order placed from a quote linked to a project MUST be linked to that project by itself,
+  once, after it is placed, if its Organization is one of the project's and it is in no other project.
+  This holds whatever the setting and the project's state. The project's history MUST record the link
+  and that it came from the quote. It MUST NOT delay or fail the order. The link follows shortly after
+  placement, normally within about 20 seconds; an attempt that fails is repeated for 7 days. If every
+  attempt fails, that is logged and the order is linked by hand; so is one the platform could not note
+  for joining because it stopped at the moment of placement. An order unlinked by hand MUST NOT join
+  again by itself. *An order placed from a quote* is one that carries the quote's reference: the
+  customer converts the quote and checks out, directly or after purchase approval. The platform gives
+  the reference to one order per quote, and only while the quote is approved and at least one line is
+  still as agreed. A second order from the same quote, and orders entered by an administrator, sent
+  through the API, reordered or placed with one click, MUST NOT join by themselves; they are linked by
+  hand (*Assumptions*).
 
 **Override by hand**
 
@@ -488,7 +497,10 @@ web address; people paste the record's address and open it from the project with
   customer or an API client is given the stored value as today.
 - **FR-046**: Only a whole `http` or `https` address may become a link. On every record type, a changed
   value of a marked field that is not one MUST be refused, naming the field; empty stays allowed unless
-  the field is required. A stored value that is not one MUST be shown as plain text.
+  the field is required. A stored value that is not one MUST be shown as plain text. An address with a
+  control or format character (such as one that hides text or reverses its direction) MUST be refused. A
+  host with characters outside ASCII MUST be accepted, and the link then also shows the host as the
+  browser reads it, in its `xn--` form.
 
 **Platform conformity**
 
