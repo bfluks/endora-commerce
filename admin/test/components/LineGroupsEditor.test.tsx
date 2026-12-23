@@ -1,6 +1,6 @@
 import { StrictMode, useState, type ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   LineGroupsEditor,
@@ -673,12 +673,53 @@ describe('LineGroupsEditor', () => {
       expect(screen.queryByRole('menu')).toBeNull();
     });
 
+    // Defect (fourth review round): a press outside the open non-modal menu also pressed what was
+    // under it — it removed a line, and pressed Save — and left the focus there.
+    it('lineMenuModal={false}: the first press outside lands on a layer that only closes the menu and returns focus', async () => {
+      const user = userEvent.setup();
+      render(<OptInHarness reorderUngrouped stepMoves nonModalMenu />);
+      const shield = (): Element | null => document.querySelector('[data-row-action-menu-shield]');
+      const trigger = screen.getByRole('button', { name: 'Move Bolt' });
+      expect(shield()).toBeNull();
+      await user.click(trigger);
+      await screen.findByRole('menu');
+      const layer = shield();
+      expect(layer).not.toBeNull();
+      expect(layer).toHaveClass('fixed', 'inset-0');
+      expect(layer).toHaveAttribute('aria-hidden', 'true');
+      // The press closes the menu at once; the layer stays until the press has ended, so its
+      // release and click cannot reach what is under it.
+      const down = fireEvent.pointerDown(layer!, { pointerId: 1, button: 0, pointerType: 'mouse' });
+      expect(down).toBe(false);
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      expect(shield()).not.toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(trigger));
+      fireEvent.pointerUp(shield()!, { pointerId: 1, button: 0, pointerType: 'mouse' });
+      fireEvent.click(shield()!);
+      expect(shield()).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+      // A touch scroll that starts outside: closed at the press, the layer gone on the cancel.
+      await user.click(trigger);
+      await screen.findByRole('menu');
+      fireEvent.pointerDown(shield()!, { pointerId: 2, pointerType: 'touch' });
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      fireEvent.pointerCancel(shield()!, { pointerId: 2, pointerType: 'touch' });
+      expect(shield()).toBeNull();
+      // Escape and the deferred item action still work, with focus on the trigger.
+      await user.click(trigger);
+      await screen.findByRole('menu');
+      await user.click(screen.getByRole('menuitem', { name: 'Move down' }));
+      await waitFor(() => expect(names()).toEqual(['Nut', 'Bolt', 'Washer']));
+      expect(shield()).toBeNull();
+    });
+
     it('without lineMenuModal the line menu stays modal, as on the order screens', async () => {
       const user = userEvent.setup();
       render(<OptInHarness reorderUngrouped stepMoves />);
       await user.click(screen.getByRole('button', { name: 'Move Bolt' }));
       await screen.findByRole('menu');
       expect(document.body.style.pointerEvents).toBe('none');
+      expect(document.querySelector('[data-row-action-menu-shield]')).toBeNull();
       await user.keyboard('{Escape}');
     });
 
@@ -716,6 +757,40 @@ describe('LineGroupsEditor', () => {
         'Washer',
         'Bolt',
       ]);
+    });
+
+    const sectionNames = (section: string): string[] =>
+      within(screen.getByRole('rowgroup', { name: section }))
+        .queryAllByText(/^(Bolt|Nut|Washer)$/, { selector: '[data-line-name]' })
+        .map((cell) => cell.textContent!);
+    /** A section's heading row: the first row of its row group. */
+    const headingRow = (section: string): HTMLElement =>
+      within(screen.getByRole('rowgroup', { name: section })).getAllByRole('row')[0]!;
+    async function dropOn(from: string, target: HTMLElement): Promise<void> {
+      await startDrag(from);
+      fireEvent.dragOver(target);
+      fireEvent.drop(target);
+    }
+
+    // Defect (fourth review round): a line dragged down onto a lower group's heading was appended at
+    // the group's end, so no single drop could make it the group's first line.
+    it('stepMoves: a line dropped on a lower group’s heading lands first; from below, and on the rest of the section, at the end', async () => {
+      render(<OptInHarness stepMoves grouped />);
+      await dropOn('Bolt', headingRow('Ungrouped'));
+      expect(sectionNames('Ungrouped')).toEqual(['Bolt', 'Washer']);
+      expect(screen.getByRole('status')).toHaveTextContent('Bolt moved to Ungrouped, 1 of 2');
+      // From below, onto a heading: still the end.
+      await dropOn('Washer', headingRow('Ground floor'));
+      expect(sectionNames('Ground floor')).toEqual(['Nut', 'Washer']);
+      // From above, onto the section body rather than its heading: still the end.
+      await dropOn('Nut', screen.getByRole('rowgroup', { name: 'Ungrouped' }));
+      expect(sectionNames('Ungrouped')).toEqual(['Bolt', 'Nut']);
+    });
+
+    it('without stepMoves a drop on a lower group’s heading still lands at its end, as on the order screens', async () => {
+      render(<OptInHarness grouped />);
+      await dropOn('Bolt', headingRow('Ungrouped'));
+      expect(sectionNames('Ungrouped')).toEqual(['Washer', 'Bolt']);
     });
 
     it('without stepMoves a drop still lands before its target, as on the order screens', async () => {

@@ -149,6 +149,14 @@ export interface UseGroupedReorderResult {
   getItemProps: (id: string) => GroupedItemProps;
   getItemHandleProps: (id: string) => GroupedHandleProps;
   getSectionProps: (key: string) => GroupedSectionProps;
+  /**
+   * The drop props of a section's **heading**, for a caller that renders the heading apart from
+   * the rest of the section. With `directionalDrop`, an item dropped there from a section above
+   * lands first in the section, so a line dragged down can become a group's first line in one
+   * drop. Every other drop (an item from the same section or from below, a section) behaves as on
+   * {@link getSectionProps}, which keeps taking the drops on the rest of the section — its end.
+   */
+  getSectionHeadingProps: (key: string) => GroupedSectionProps;
   getSectionHandleProps: (key: string) => GroupedSectionHandleProps;
 }
 
@@ -461,6 +469,36 @@ export function useGroupedReorder(options: UseGroupedReorderOptions): UseGrouped
     [disabled, endDrag, dropSectionOn, moveItemTo],
   );
 
+  const getSectionHeadingProps = useCallback(
+    (key: string): GroupedSectionProps => {
+      const section = getSectionProps(key);
+      return {
+        onDragOver: (event): void => {
+          section.onDragOver(event);
+          // The drop is answered here; the section around the heading must not answer it again.
+          event.stopPropagation?.();
+        },
+        onDragLeave: section.onDragLeave,
+        onDrop: (event): void => {
+          const drag = dragRef.current;
+          event.stopPropagation?.();
+          if (options.directionalDrop === true && !disabled && drag?.kind === 'item') {
+            const source = locate(drag.id);
+            const targetIndex = sections.findIndex((candidate) => candidate.key === key);
+            if (source && targetIndex >= 0 && source.sectionIndex < targetIndex) {
+              event.preventDefault();
+              endDrag();
+              moveItemTo(drag.id, key, 0);
+              return;
+            }
+          }
+          section.onDrop(event);
+        },
+      };
+    },
+    [getSectionProps, options.directionalDrop, disabled, locate, sections, endDrag, moveItemTo],
+  );
+
   const getItemHandleProps = useCallback(
     (id: string): GroupedHandleProps => ({
       type: 'button',
@@ -506,6 +544,7 @@ export function useGroupedReorder(options: UseGroupedReorderOptions): UseGrouped
     getItemProps,
     getItemHandleProps,
     getSectionProps,
+    getSectionHeadingProps,
     getSectionHandleProps,
   };
 }

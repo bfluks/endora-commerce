@@ -185,8 +185,10 @@ export interface LineGroupsEditorProps<TLine extends LineGroupsEditorLine> {
   /**
    * `specs/208-quote-line-editing/` — `false` makes each line's menu non-modal: opening it locks
    * neither the page's scroll nor the pointer outside it, so a page scrolled down does not jump
-   * (a scroll lock on a page whose root clips horizontally reset it to the top). Escape, an
-   * outside click and the return of focus to the trigger work as before. Absent, modal, as before.
+   * (a scroll lock on a page whose root clips horizontally reset it to the top). The first press
+   * outside the open menu, the trigger included, only closes it and returns focus to the trigger:
+   * it activates nothing under it (`RowActionMenu`'s `modal`). Escape, the arrow keys and the
+   * deferred item actions work as before. Absent, modal, as before.
    */
   lineMenuModal?: boolean;
   /** A fresh key for a new group. Defaults to a counter. */
@@ -694,7 +696,10 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
               className={cn(isSectionTarget(section) && 'outline outline-2 outline-ring')}
               {...(readOnly ? {} : reorder.getSectionProps(section.modelKey))}
             >
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
+              <TableRow
+                className="bg-muted/40 hover:bg-muted/40"
+                {...(readOnly ? {} : reorder.getSectionHeadingProps(section.modelKey))}
+              >
                 <TableHead colSpan={columnCount} scope="colgroup" className="h-auto py-2 text-foreground">
                   {spanContent(sectionHeading(section))}
                 </TableHead>
@@ -766,7 +771,9 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
           )}
           {...(readOnly ? {} : reorder.getSectionProps(section.modelKey))}
         >
-          <div className="mb-2">{sectionHeading(section)}</div>
+          <div className="mb-2" {...(readOnly ? {} : reorder.getSectionHeadingProps(section.modelKey))}>
+            {sectionHeading(section)}
+          </div>
           {section.lines.length === 0 ? (
             readOnly ? null : (
               <p className="rounded border border-dashed p-3 text-center text-xs text-muted-foreground">
