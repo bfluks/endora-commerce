@@ -26,6 +26,7 @@ import { ProjectCloseWinReason } from '../entities/project-close-win-reason.enti
 import { ProjectStage } from '../entities/project-stage.entity.js';
 import { ProjectStageEntry } from '../entities/project-stage-entry.entity.js';
 import { ProjectStageMove } from '../entities/project-stage-move.entity.js';
+import { dictionaryLockKey } from './dictionary-service.js';
 import type { ProjectAccess, VisibleProjectRow } from './project-access.js';
 import type { ProjectReadService } from './project-read-service.js';
 import { lockProject, projectChanged } from './project-service.js';
@@ -291,8 +292,9 @@ export class MoveService {
         const current = await em.findOne(ProjectStage, { id: project.currentStageId!, projectId: project.id });
         if (!current) throw projectChanged();
         if (body.outcome === 'completed' && !current.completionPermitted) throw projectChanged();
-        // The reasons again, held `for key share` against an archive or a delete
-        // meanwhile: one archived since the check above is refused as it would have been.
+        // The reasons again, under the Project's lock: one archived since the check above is
+        // refused as it would have been, and for a completion naming none, a win reason
+        // created or restored meanwhile is asked for (`#activeWinReasons`).
         const held =
           body.outcome === 'lost'
             ? await this.#activeLossReasons(em, reasonIds, true)
@@ -444,10 +446,22 @@ export class MoveService {
    * (FR-038). None named is accepted while no win reason is active, as before;
    * otherwise 422 `PROJECT_WIN_REASON_REQUIRED`. An unknown or archived one is
    * 422 `PROJECT_WIN_REASON_INVALID`.
+   *
+   * With `lock` — inside the close's transaction, the Project already locked —
+   * it first takes the win reasons' dictionary lock **shared**: a create, an
+   * archive and a restore take it exclusively (`dictionary-service.ts`), so a
+   * row written by one of them has committed before this reads, or waits until
+   * this close has committed. Lock order: the Project row, then the dictionary
+   * lock, then the reason rows (`for share`); no dictionary write takes a
+   * Project's lock, and every one takes the dictionary lock before a reason
+   * row, so the order cannot cycle. A rename of the default name takes it too
+   * and changes nothing this reads.
    */
   async #activeWinReasons(em: EntityManager, ids: readonly string[], lock = false): Promise<CloseReason[]> {
+    if (lock) {
+      await em.execute('select pg_advisory_xact_lock_shared(hashtextextended(?, 0))', [dictionaryLockKey('project_win_reasons')]);
+    }
     if (ids.length === 0) {
-      if (lock) return [];
       const [row] = (await em.execute(
         `select exists (select 1 from "project_win_reasons" where "archived_at" is null) as "any"`,
       )) as Array<{ any: boolean }>;
@@ -472,7 +486,14 @@ interface CloseReason {
   readonly code: string;
 }
 
-/** The active rows of `table` among `ids`, in list order; `lock` holds them `for key share`. */
+/**
+ * The active rows of `table` among `ids`, in list order. `lock` holds them
+ * `for share` until the close commits: that conflicts with any update of the
+ * row — an archive's, a restore's, a plain `update … set "archived_at"` — so
+ * none of them can land between this read and the close's write. (`for key
+ * share` would not: an update of a non-key column takes `for no key update`,
+ * which it does not conflict with.)
+ */
 async function activeReasons(
   em: EntityManager,
   table: 'project_loss_reasons' | 'project_win_reasons',
@@ -483,7 +504,7 @@ async function activeReasons(
     `select r."id", r."code" from "${table}" r
       where r."id" = any(?::uuid[]) and r."archived_at" is null
       order by r."position", r."default_name", r."id"
-      ${lock ? 'for key share' : ''}`,
+      ${lock ? 'for share' : ''}`,
     [`{${ids.join(',')}}`],
   )) as CloseReason[];
 }

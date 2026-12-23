@@ -12,7 +12,7 @@ import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { MoveService } from '../services/move-service.js';
 import type { ProjectReadService } from '../services/project-read-service.js';
 import type { StageService } from '../services/stage-service.js';
-import { LOSS_REASON_REQUIRED, namesNoLossReason } from '../domain/close-reasons.js';
+import { CLOSE_REASONS_WITHIN_MAX, LOSS_REASON_REQUIRED, lostCloseReasons, namesNoLossReason } from '../domain/close-reasons.js';
 
 export interface StageRoutesDeps {
   projectReadService: ProjectReadService;
@@ -103,6 +103,8 @@ export async function registerStageRoutes(app: FastifyInstance, deps: StageRoute
       // `specs/223-project-value-and-parties/` FR-037, FR-040: a lost close names a reason by
       // either key — refused as a body without `lossReasonId` always was (400 at that path).
       if (namesNoLossReason(body)) LOSS_REASON_REQUIRED.parse(body);
+      // …and at most the limit of them once both keys are united.
+      CLOSE_REASONS_WITHIN_MAX.parse(lostCloseReasons(body));
       return { data: await moves.close(request.params.id, body, await request.responseLanguage()) };
     },
   );

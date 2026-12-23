@@ -110,7 +110,7 @@ Guarded by `version`, as every other field of the project. The merge preview's v
 
 | Body | Accepts |
 | --- | --- |
-| lost | `lossReasonId?`, `lossReasonIds?` (1 – 50, each once), `comment?`. Both given: the two are united |
+| lost | `lossReasonId?`, `lossReasonIds?` (1 – 50, each once), `comment?`. Both given: the two are united, and the union is at most 50 too — more is `400 VALIDATION_FAILED` at `lossReasonIds` on the route and `422` at the same path on `projectCommandPort.close` |
 | completed | `winReasonIds?` (up to 50, each once) |
 
 | Request | Answer |

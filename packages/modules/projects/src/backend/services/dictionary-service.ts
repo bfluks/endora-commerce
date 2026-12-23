@@ -32,7 +32,8 @@ import { isUuid } from './project-access.js';
  * before the Command; the delete checks again inside it, on the locked row.
  *
  * **Concurrency (issue #453).** A create and a rename take the dictionary's
- * advisory lock (`projects.dictionary:<table>`) first inside their Command,
+ * advisory lock (`projects.dictionary:<table>`) first inside their Command —
+ * an archive and a restore too, before they lock the row —
  * and only then check the name — and, for a create, pick the code and read the
  * next position. Two creates of one name therefore answer `201` and
  * `409 nameTaken`, never a collision on the code's unique index and never a
@@ -55,6 +56,15 @@ import { isUuid } from './project-access.js';
  * Configuration is platform-wide (`@GlobalEntity`), so no Organization reach
  * applies. Nothing here grants or withdraws a permission (FR-009).
  */
+
+/**
+ * The key of a dictionary's advisory lock (`pg_advisory_xact_lock(hashtextextended(key, 0))`):
+ * taken exclusively by its create, rename, archive and restore, and shared by a completion that
+ * asks whether a win reason is active (`move-service.ts`).
+ */
+export function dictionaryLockKey(table: DictionaryDefinition['table']): string {
+  return `projects.dictionary:${table}`;
+}
 
 type DictionaryEntity =
   | typeof ProjectRoleEntity
@@ -236,7 +246,12 @@ export class DictionaryService {
       objectType,
       objectId: id,
       run: async ({ em: tx }) => {
-        const row = await this.#find(tx as EntityManager, id, true);
+        const scoped = tx as EntityManager;
+        // The dictionary's turn, then the row — the order a create and a rename take. A
+        // completion naming no win reason holds the same turn shared while it asks whether one
+        // is active (`move-service.ts`), so a restore is seen by it or waits for it.
+        await this.#lockDictionary(scoped);
+        const row = await this.#find(scoped, id, true);
         if (!row) throw notFound();
         const wasArchived = row.archivedAt != null;
         if (wasArchived === archived) return { result: null, skipAudit: true };
@@ -267,9 +282,7 @@ export class DictionaryService {
 
   /** The dictionary's advisory lock, held until the Command's transaction ends. */
   async #lockDictionary(em: EntityManager): Promise<void> {
-    await em.execute('select pg_advisory_xact_lock(hashtextextended(?, 0))', [
-      `projects.dictionary:${this.definition.table}`,
-    ]);
+    await em.execute('select pg_advisory_xact_lock(hashtextextended(?, 0))', [dictionaryLockKey(this.definition.table)]);
   }
 
   async #find(em: EntityManager, id: string, lock = false): Promise<Row | null> {

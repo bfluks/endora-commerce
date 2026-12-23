@@ -8,6 +8,7 @@ import {
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
 import { seedCrmAdmin } from '../../helpers/seed-crm.js';
+import { tapStatements } from '../../helpers/statement-tap.js';
 import { callProjects, deleteProjects, errorShape, getProject } from '../../integration/projects/helpers.js';
 
 /**
@@ -344,9 +345,21 @@ export function describeDictionaryContract(spec: DictionaryContractSpec): void {
       it.runIf(spec.alsoUse !== undefined)('refuses a row a Project uses only the other way — 409 PROJECT_DICTIONARY_ENTRY_IN_USE', async () => {
         const row = await add('Second thought');
         createdProjects.push(await spec.alsoUse!(h, row.id));
-        const response = await callProjects(h, 'DELETE', `${path}/${row.id}`);
+        // The service's own question answers it: no delete reaches the table, so the foreign
+        // key, which would give the same answer, is not what refused it.
+        const deletes: string[] = [];
+        const untap = tapStatements(h.em(), (statement) => {
+          if (/^\s*delete\s+from\s+"/i.test(statement.sql) && statement.sql.includes(`"${spec.table}"`)) deletes.push(statement.sql);
+        });
+        let response;
+        try {
+          response = await callProjects(h, 'DELETE', `${path}/${row.id}`);
+        } finally {
+          untap();
+        }
         expect(response.statusCode, response.body).toBe(409);
         expect(errorShape(response.body)).toMatchObject({ code: 'PROJECT_DICTIONARY_ENTRY_IN_USE' });
+        expect(deletes).toEqual([]);
       });
 
       it('deletes an operator row nothing uses — 204, gone, audited', async () => {

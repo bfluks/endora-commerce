@@ -114,6 +114,50 @@ describe('projects — close reasons (223)', () => {
 
   const detailOf = (body: string): ProjectDetail => ProjectDetailResponseSchema.parse(JSON.parse(body)).data;
 
+  /** Until a statement of this database waits on a lock — a row lock or an advisory one. */
+  async function waitForLockWaiter(): Promise<void> {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const rows = (await h
+        .em()
+        .getConnection()
+        .execute(`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' limit 1`)) as unknown[];
+      if (rows.length > 0) return;
+      if (Date.now() > deadline) throw new Error('no statement came to wait on the lock');
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  /**
+   * A close queued behind a second connection: `hold` runs on that connection inside a
+   * transaction, the close is sent and seen waiting, `meanwhile` runs, and the second
+   * connection commits. Answers the close's response.
+   */
+  async function closeQueuedBehind(
+    hold: (other: ReturnType<typeof h.em>) => Promise<void>,
+    close: () => ReturnType<typeof closeProject>,
+    meanwhile: () => Promise<void> = async () => {},
+  ): ReturnType<typeof closeProject> {
+    const other = h.em().fork();
+    await other.begin();
+    let settled = false;
+    try {
+      await hold(other);
+      const closing = close();
+      await waitForLockWaiter();
+      await meanwhile();
+      await other.commit();
+      settled = true;
+      return await closing;
+    } finally {
+      if (!settled) await other.rollback();
+    }
+  }
+
+  const holdProject = (projectId: string) => async (other: ReturnType<typeof h.em>) => {
+    await other.execute(`select 1 from "projects" where "id" = ? for update`, [projectId]);
+  };
+
   it('lost for two reasons, named in capitals: both stored lowered, shown in list order, the first as the one reason', async () => {
     const made = await project();
     const response = await closeProject(h, made.id, {
@@ -216,6 +260,110 @@ describe('projects — close reasons (223)', () => {
       expect(entry?.stateAfter).toMatchObject({ state: 'completed', winReasonCodes: ['best_price'] });
     } finally {
       await archiveWinReasons();
+    }
+  });
+
+  it('the first win reason created while a completion waits for the Project is required — 422, nothing written (FR-038)', async () => {
+    const made = await completable();
+    const before = await state(made.id);
+    try {
+      const response = await closeQueuedBehind(
+        holdProject(made.id),
+        () => closeProject(h, made.id, { outcome: 'completed', version: made.version }),
+        async () => void (await addWinReason('Arrived meanwhile')),
+      );
+      expect(response.statusCode, response.body).toBe(422);
+      expect(errorShape(response.body)).toMatchObject({ code: 'PROJECT_WIN_REASON_REQUIRED' });
+      expect(await state(made.id)).toEqual(before);
+    } finally {
+      await archiveWinReasons();
+    }
+  });
+
+  it('a win reason restored while a completion waits for the Project is required — 422, nothing written', async () => {
+    const restored = await addWinReason('Restored meanwhile');
+    await archiveWinReasons();
+    const made = await completable();
+    const before = await state(made.id);
+    try {
+      const response = await closeQueuedBehind(
+        holdProject(made.id),
+        () => closeProject(h, made.id, { outcome: 'completed', version: made.version }),
+        async () => {
+          const answer = await callProjects(h, 'POST', `/win-reasons/${restored}/restore`);
+          expect(answer.statusCode, answer.body).toBe(200);
+        },
+      );
+      expect(response.statusCode, response.body).toBe(422);
+      expect(errorShape(response.body)).toMatchObject({ code: 'PROJECT_WIN_REASON_REQUIRED' });
+      expect(await state(made.id)).toEqual(before);
+    } finally {
+      await archiveWinReasons();
+    }
+  });
+
+  it('a completion naming none waits for a write of the win reasons holding the list, and then sees its row — 422', async () => {
+    const restored = await addWinReason('Restored under the list lock');
+    await archiveWinReasons();
+    const made = await completable();
+    const before = await state(made.id);
+    try {
+      // A restore as the dictionary writes it, played by hand: the list's lock first, then the row.
+      const response = await closeQueuedBehind(
+        async (other) => {
+          await other.execute('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['projects.dictionary:project_win_reasons']);
+          await other.execute(`update "project_win_reasons" set "archived_at" = null where "id" = ?`, [restored]);
+        },
+        () => closeProject(h, made.id, { outcome: 'completed', version: made.version }),
+      );
+      expect(response.statusCode, response.body).toBe(422);
+      expect(errorShape(response.body)).toMatchObject({ code: 'PROJECT_WIN_REASON_REQUIRED' });
+      expect(await state(made.id)).toEqual(before);
+    } finally {
+      await archiveWinReasons();
+    }
+  });
+
+  it('a restore of a win reason waits for the completion holding the list', async () => {
+    const restored = await addWinReason('Restore that waits');
+    await archiveWinReasons();
+    const other = h.em().fork();
+    await other.begin();
+    let settled = false;
+    try {
+      // What a completion holds inside its transaction, held by hand.
+      await other.execute('select pg_advisory_xact_lock_shared(hashtextextended(?, 0))', ['projects.dictionary:project_win_reasons']);
+      const restoring = callProjects(h, 'POST', `/win-reasons/${restored}/restore`);
+      await waitForLockWaiter();
+      await other.commit();
+      settled = true;
+      const answer = await restoring;
+      expect(answer.statusCode, answer.body).toBe(200);
+    } finally {
+      if (!settled) await other.rollback();
+      await archiveWinReasons();
+    }
+  });
+
+  it('a loss reason archived by a plain update between the first check and the write is refused — 422, nothing written', async () => {
+    const made = await project();
+    const before = await state(made.id);
+    const added = await callProjects(h, 'POST', '/loss-reasons', { payload: { defaultName: 'Archived meanwhile', name: { en: 'Archived meanwhile' } } });
+    expect(added.statusCode, added.body).toBe(201);
+    const retired = (added.json() as { data: { id: string } }).data.id;
+    try {
+      const response = await closeQueuedBehind(
+        holdProject(made.id),
+        () => closeProject(h, made.id, { outcome: 'lost', lossReasonIds: [reasons['price']!, retired], version: made.version }),
+        async () => {
+          await h.em().getConnection().execute(`update "project_loss_reasons" set "archived_at" = now() where "id" = ?`, [retired]);
+        },
+      );
+      expect(response.statusCode, response.body).toBe(422);
+      expect(errorShape(response.body)).toMatchObject({ code: 'PROJECT_LOSS_REASON_INVALID' });
+      expect(await state(made.id)).toEqual(before);
+    } finally {
+      await h.em().getConnection().execute(`delete from "project_loss_reasons" where "id" = ?`, [retired]);
     }
   });
 

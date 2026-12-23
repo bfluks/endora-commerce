@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   ERROR_CODES,
@@ -652,6 +653,11 @@ describe('projectCommandPort — the admin routes’ Commands (#1828)', () => {
       expect(refused).toMatchObject({ statusCode: 422, code: ERROR_CODES.VALIDATION_FAILED });
       expect(JSON.stringify(refused.details)).toContain('lossReasonId');
     }
+    // At most 50 once lossReasonId is counted with lossReasonIds — as the route refuses it.
+    const fifty = Array.from({ length: 50 }, () => randomUUID());
+    const tooMany = await refusal(asAdmin(() => port.close(a.id, { outcome: 'lost', lossReasonId: reasons['price']!, lossReasonIds: fifty })));
+    expect(tooMany).toMatchObject({ statusCode: 422, code: ERROR_CODES.VALIDATION_FAILED });
+    expect(JSON.stringify(tooMany.details)).toContain('lossReasonIds');
     expect(await entries(a.id)).toHaveLength(count);
     const lost = await asAdmin(() =>
       port.close(a.id, { outcome: 'lost', lossReasonIds: [reasons['competitor']!.toUpperCase(), reasons['price']!] }),
