@@ -586,8 +586,11 @@ inna edycja pozycji (`409 RFQ_NOT_QUOTED`). Nie dochodzi żadne nowe uprawnienie
 - **Przeniesienie pozycji** do innej grupy albo na wybrane miejsce we własnej: przeciągnięciem za
   uchwyt, z klawiatury — fokus na uchwycie, Spacja lub Enter, przesuwanie strzałkami (za ostatnią
   pozycją grupy pozycja wchodzi do następnej sekcji), Spacja lub Enter, aby upuścić, Escape, aby
-  anulować — albo menu **Przenieś do grupy** pozycji, które nie wymaga przeciągania. Każde
-  przeniesienie jest ogłaszane czytnikom ekranu.
+  anulować — albo menu pozycji pod jej uchwytem, które nie wymaga przeciągania: **Przenieś wyżej** i
+  **Przenieś niżej** (krok za krawędź grupy wchodzi do sąsiedniej sekcji; nieaktywne na pierwszym i
+  ostatnim miejscu), a po nich grupy, do których można ją przenieść. Każde przeniesienie jest
+  ogłaszane czytnikom ekranu. Bez grup podczas przeciągania pozycji za ostatnią pozycją pojawia się
+  pole upuszczania, więc pozycję można upuścić na końcu.
 - **Kolejność grup** zmienia się przeciągnięciem, z klawiatury albo przyciskami przesuwania grupy w
   górę i w dół. Sekcja **Bez grupy** jest zawsze ostatnia i nie można jej przesunąć, zmienić jej
   nazwy ani jej usunąć.
@@ -600,7 +603,7 @@ inna edycja pozycji (`409 RFQ_NOT_QUOTED`). Nie dochodzi żadne nowe uprawnienie
   nigdy nie są pokazywane klientowi, drukowane ani przenoszone do zamówienia.
 - **Jeden produkt w kilku pozycjach.** Ten sam produkt może być w kilku pozycjach — w różnych
   grupach albo dwa razy w jednej: *5 sztuk w Hali A, 3 w Hali B*. W zakładce *Modyfikacja* przycisk
-  **Podziel pozycję** (obok *Przenieś do grupy*, przy pozycji o ilości 2 lub większej) pyta o ilość
+  **Podziel pozycję** (obok *Usuń*, przy pozycji o ilości 2 lub większej) pyta o ilość
   do przeniesienia na nową pozycję (od 1 do ilości pozycji minus 1) i o grupę nowej pozycji —
   domyślnie tę samą — po czym dodaje pozycję tego samego produktu, wariantu, jednostki opakowania,
   uzgodnionej ceny i propozycji klienta, zmniejszając pierwotną. Na ekranie tworzenia zapytania
@@ -671,10 +674,10 @@ własnym wierszu bezpośrednio pod pozycją, szerokie jak widoczna część tabe
 razem ze swoją pozycją. Uwaga klienta jest na *Modyfikacji* pokazana pod produktem i nie da się jej
 zmienić. Każda sekcja oferuje *Dodaj separator*:
 separator jest wierszem tabeli pozycji z polem tytułu, które dostaje fokus, i przesuwa się jak
-pozycja — przez przeciągnięcie uchwytu, z klawiatury albo, gdy oferta ma grupę, przez *Przenieś do
-grupy* — a usuwa przyciskiem usuwania; nie oferuje *Podziel pozycję*. **W ofercie bez grup** pozycje
-i separatory też można przestawiać, uchwytem i z klawiatury, więc separator można umieścić nad
-pierwszą pozycją; zapis wysyła tę kolejność. Pusty tytuł blokuje zapis i mówi o tym w swoim
+pozycja — przez przeciągnięcie uchwytu, z klawiatury albo przez swoje menu (*Przenieś wyżej*,
+*Przenieś niżej* oraz grupy, gdy oferta je ma) — a usuwa przyciskiem usuwania; nie oferuje *Podziel
+pozycję*. **W ofercie bez grup** pozycje i separatory też można przestawiać, uchwytem, z klawiatury
+oraz przez *Przenieś wyżej* / *Przenieś niżej*, więc separator można umieścić nad pierwszą pozycją; zapis wysyła tę kolejność. Pusty tytuł blokuje zapis i mówi o tym w swoim
 wierszu, a zapis, który serwer odrzuca z powodu opisu albo separatora, jest oznaczony przy tej
 pozycji lub tym separatorze, w języku panelu. Odrzucony zapis — na ekranie albo przez serwer —
 przenosi fokus do pierwszego pola z błędem i przewija do niego. Oba zapisuje też API administracyjne — tworzenie w imieniu klienta
@@ -808,15 +811,18 @@ sekcji: całkowita ilość przy każdym wybranym produkcie (domyślnie 1), filtr
 oznaczonych jako *Filtrowalny*, widok wszystkiego, co już wybrano, i oznaczenie *brak ustalonej
 ceny*. Produkt, który już jest w ofercie, jest oznaczony i nadal można go wybrać jako kolejną
 pozycję. Zatwierdzenie dodaje po jednej pozycji na wybrany produkt, z jego ilością, w kolejności
-wyboru, na końcu tej sekcji; wcześniej nic nie jest dodawane. Jak przy *Dodaj pustą pozycję*, ilość
+wyboru, na końcu tej sekcji; wcześniej nic nie jest dodawane. Bez `catalog:read` przycisk *Dodaj
+produkty* jest nieaktywny, z tą samą podpowiedzią co na ekranie tworzenia. Jak przy *Dodaj pustą
+pozycję*, ilość
 poniżej minimum zamówienia produktu nie jest odrzucana — zapisana rewizja pokazuje przy pozycji
 ostrzeżenie o minimum — a produkt spoza kategorii widoczności administratora jest odrzucany przy
 zapisie i oznaczony przy swojej pozycji.
 
-Tabela pozycji na *Modyfikacji* pokazuje produkt (uchwyt, miniatura, nazwa, kod, odnośnik, uwaga
-klienta) przypięty z lewej, potem ilość, uzgodnioną cenę, cenę odniesienia i różnicę, propozycję,
-skonfigurowane kolumny atrybutów oraz wartość pozycji i jej działania (*Przenieś do grupy*, *Podziel
-pozycję*, *Usuń*, każde nazwane produktem pozycji), na szerszych ekranach przypięte z prawej; opis
+Tabela pozycji na *Modyfikacji* pokazuje produkt (uchwyt z menu pozycji — *Przenieś wyżej*,
+*Przenieś niżej*, *Przenieś do grupy* — pod nim, miniatura, nazwa, pole produktu na całą szerokość
+komórki, kod, odnośnik, uwaga klienta) przypięty z lewej, potem ilość, uzgodnioną cenę, cenę
+odniesienia i różnicę, propozycję, skonfigurowane kolumny atrybutów oraz wartość pozycji i jej
+działania (*Podziel pozycję*, *Usuń*, każde nazwane produktem pozycji), na szerszych ekranach przypięte z prawej; opis
 jest we własnym wierszu pod pozycją. Usunięcie pozycji albo separatora przenosi fokus na następny
 wiersz jego sekcji, a gdy go nie ma — na poprzedni, a gdy i tego nie ma — na *Dodaj produkty*
 sekcji. Podsumowanie
@@ -836,7 +842,9 @@ akcesoria, każde raz, z produktami, które je proponują, i z informacją, gdy 
 (nadal można je dodać ponownie). *Dodaj* wstawia je, z ilością ustawioną obok (domyślnie 1), tuż za
 pozycją pierwszego proponującego produktu, w grupie tej pozycji, także gdy pozycję w międzyczasie
 przeniesiono; jeśli pozycję usunięto — na końcu sekcji. Dla akcesorium dodanego z panelu nie są
-proponowane jego własne akcesoria. *Odrzuć sugestie* zamyka panel: nic nie zostaje dodane bez *Dodaj*.
+proponowane jego własne akcesoria. Gdy dodane właśnie produkty nie mają akcesoriów, nic się nie
+pokazuje (czytnik ekranu słyszy, że ich nie ma). *Odrzuć sugestie* zamyka panel: nic nie zostaje
+dodane bez *Dodaj*.
 Propozycją może być produkt, którego organizacja oferty nie może kupić; listę zawęża tylko
 widoczność produktów samego administratora (poniżej). Bez `catalog:read` panel się nie pokazuje.
 
@@ -2178,10 +2186,11 @@ sposoby:
 
 Bez uprawnienia `catalog:read` obie te opcje są nieaktywne i każda pokazuje podpowiedź.
 
-Każda pozycja pokazuje produkt — uchwyt przeciągania, miniaturę, nazwę, kod produktu i, z
-uprawnieniem `catalog:read`, odnośnik do jego strony w panelu (zob. *Katalog pozycji*) — potem
-edytowalną ilość (liczbę całkowitą), edytowalną uzgodnioną cenę jednostkową, skonfigurowane kolumny
-atrybutów, wartość pozycji oraz działania *Przenieś do grupy* i *Usuń*; jej *Opis dla klienta* jest we
+Każda pozycja pokazuje produkt — uchwyt przeciągania z menu pozycji (*Przenieś wyżej*, *Przenieś
+niżej*, *Przenieś do grupy*) pod nim, miniaturę, nazwę, kod produktu i, z uprawnieniem
+`catalog:read`, odnośnik do jego strony w panelu (zob. *Katalog pozycji*) — potem edytowalną ilość
+(liczbę całkowitą), edytowalną uzgodnioną cenę jednostkową, skonfigurowane kolumny atrybutów, wartość
+pozycji oraz działanie *Usuń*; jej *Opis dla klienta* jest we
 własnym wierszu pod nią. Pozycje grupuje się i rozdziela separatorami tak jak na zakładce
 *Modyfikacja* (zob. *Grupy pozycji* i *Opisy pozycji i separatory*), a bez grup też można je
 przestawiać. Każda sekcja kończy się przyciskiem **Dodaj produkty**, który otwiera tę samą

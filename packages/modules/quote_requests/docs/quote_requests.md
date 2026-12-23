@@ -636,8 +636,11 @@ organisation in the representative's reach, as editing its lines does.
   dragging its handle, from the keyboard — focus the handle, press Space or
   Enter, move with the arrow keys (past a group's last line the line enters the
   next section), Space or Enter to drop, Escape to cancel — or with the line's
-  **Move to group** menu, which needs no dragging. Every move is announced to
-  screen readers.
+  menu, under its handle, which needs no dragging: **Move up** and **Move down**
+  (a step past a group's edge enters the next section; disabled at the first and
+  last place), then the groups to move it to. Every move is announced to screen
+  readers. Without a group, a drop area after the last line appears while a line
+  is dragged, so a line can be dropped last.
 - **Reorder groups** by dragging, from the keyboard, or with the *Move group
   up* / *Move group down* buttons. **Ungrouped** is always last and cannot be
   moved, renamed or deleted.
@@ -651,7 +654,7 @@ organisation in the representative's reach, as editing its lines does.
   shown to the customer, printed or carried to an order.
 - **One product on several lines.** The same product may sit on several lines —
   in different groups, or twice in one: *5 pieces in Hall A, 3 in Hall B*. On
-  the *Modify* tab, **Split line** (the button beside *Move to group*, on a line
+  the *Modify* tab, **Split line** (the button beside *Remove*, on a line
   of quantity 2 or more) asks for the quantity to move to a new line (from 1 to
   the line's quantity minus 1) and the new line's group — the line's own by
   default — and adds a line of the same product, variant, packaging unit, agreed
@@ -726,10 +729,11 @@ row of its own directly below its line, as wide as the visible part of the table
 removed with its line. The customer's own note is shown under the product on *Modify* and cannot
 be edited. Each section offers *Add separator*:
 the separator is a row of the line table, with a title field that takes the focus, and moves like
-a line — drag its handle, move it from the keyboard, or use *Move to group* while the quote has a
-group — or is removed with its delete button; it offers no *Split line*. **In a quote without
-groups**, lines and separators reorder too, by their handle and from the keyboard, so a separator
-can be put above the first line; the save sends that order. An empty title blocks the save and says
+a line — drag its handle, move it from the keyboard, or use its menu (*Move up*, *Move down*, and the
+groups while the quote has one) — or is removed with its delete button; it offers no *Split line*.
+**In a quote without groups**, lines and separators reorder too, by their handle, from the keyboard
+and with *Move up* / *Move down*, so a separator can be put above the first line; the save sends that
+order. An empty title blocks the save and says
 so on its row, and a save the server refuses for a description or a separator is marked on that
 line or separator, in the admin's language. A refused save — on the screen or by the server —
 moves the focus to the first field in error, scrolled into view. The admin
@@ -861,16 +865,17 @@ section: a whole-number quantity on each picked product (1 by default), a filter
 of the attributes marked *Filterable*, a view of everything picked so far, and the *no fixed
 price* marker. A product already on the quote is marked and can still be picked, for a further
 line. Confirming adds one line per picked product, with its quantity, in the order picked, at the
-end of that section; nothing is added before. As with *Add empty line*, a quantity below the product's
+end of that section; nothing is added before. Without `catalog:read`, *Add products* is disabled
+with the same hint as on the create screen. As with *Add empty line*, a quantity below the product's
 minimum order is not refused — the saved revision shows the minimum warning on the line — and a
 product outside the administrator's visibility category is refused at the save, marked on its
 line.
 
-The line table on *Modify* shows the product (handle, thumbnail, name, code, link, the
-customer's note) fixed on the left, then quantity, agreed price, reference and difference,
-proposal, the configured attribute columns, and the line total and the line's actions (*Move to
-group*, *Split line*, *Remove*, each named with the line's product) fixed on the right on wider
-screens; the description sits in a row of its own under the line. Removing a line or a separator
+The line table on *Modify* shows the product (handle with the line's menu — *Move up*, *Move
+down*, *Move to group* — under it, thumbnail, name, the product field at the cell's full width, code,
+link, the customer's note) fixed on the left, then quantity, agreed price, reference and difference,
+proposal, the configured attribute columns, and the line total and the line's actions (*Split line*,
+*Remove*, each named with the line's product) fixed on the right on wider screens; the description sits in a row of its own under the line. Removing a line or a separator
 moves the focus to the next row of its section, else the previous one, else the section's *Add
 products*. The summary by product kind under it follows the quantities and prices as typed,
 before the save.
@@ -888,8 +893,9 @@ once, with the products that suggest it and a note when it is already on the quo
 be added again). *Add* puts it, with the quantity set beside it (1 by default), right after the
 line of the first product that suggests it, in that line's group, even if the line was moved
 since; if that line was removed, at the end of the section. An accessory added from the panel is
-not asked for accessories of its own. *Dismiss suggestions* closes the panel: nothing is ever added without
-*Add*. A suggestion may be a product the quote's organisation cannot buy; only the
+not asked for accessories of its own. When the products just added have no accessory, nothing is
+shown (a screen reader hears that there is none). *Dismiss suggestions* closes the panel: nothing is
+ever added without *Add*. A suggestion may be a product the quote's organisation cannot buy; only the
 administrator's own product visibility narrows the list (below). Without `catalog:read` no panel
 is shown.
 
@@ -2309,10 +2315,11 @@ products in two ways:
 
 Both are disabled, each with a hint, for an operator without `catalog:read`.
 
-Each line shows the product — drag handle, thumbnail, name, product code and,
-with `catalog:read`, the link to its admin page (see *Line catalogue*) — then an
+Each line shows the product — drag handle with the line's menu (*Move up*,
+*Move down*, *Move to group*) under it, thumbnail, name, product code and, with
+`catalog:read`, the link to its admin page (see *Line catalogue*) — then an
 editable whole-number quantity, an editable agreed unit price, the configured
-attribute columns, the line total and its *Move to group* and *Remove* actions;
+attribute columns, the line total and its *Remove* action;
 its *Description for the customer* is in a row of its own below it. Lines are
 grouped and separated as on *Modify* (see *Line groups* and *Line descriptions
 and separators*), and reorder without a group too. Each section ends with **Add

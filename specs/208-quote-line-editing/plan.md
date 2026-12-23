@@ -318,8 +318,9 @@ runs T078 on its own filters, and keeps the module off-state green for what it a
 - **Q-14.** The columns setting's description warns that every quote handler sees the values (T036).
 - **Q-15.** References are stored by key, and a re-created key re-binds. The former hole S-2 is closed as
   an owner decision.
-- **Q-16.** There is no column cap beyond the 50-entry schema limit. The tables keep identity and line
-  total sticky, and the setting hints above 4 entries (contracts/admin-ui.md §2a; T027, T067, T069).
+- **Q-16.** There is no column cap beyond the 50-entry schema limit. The tables keep identity sticky,
+  and the line total from 768 px (`md`) up; the setting's description always says that more than 4
+  entries make the table scroll horizontally (contracts/admin-ui.md §2a; T027, T067, T069).
 - **S11, customer revision comparison.** `RfqService` `diffRevisions` (`rfq-service.ts` ~L939, ~L1619)
   is unchanged. The customer's revision comparison does **not** show separator or description diffs:
   they appear in the admin history only (R-4).

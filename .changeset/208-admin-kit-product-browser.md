@@ -22,3 +22,11 @@
 
 - `reorderUngrouped?: boolean` — with no group, the bare list's lines are reorderable too: each gets the same drag handle (pointer drag, keyboard on the handle, the same announcements and instructions) and no *Move to group* menu, there being no group to move to.
 - `renderLineDetail?: (line) => ReactNode` — table layout: a second row directly below a line's row, one unnamed cell spanning `columnCount`, holding what it returns (`null` = none; a spanning line never gets one). It moves, drags and is removed with its line and accepts the same drops; the line's row drops its bottom border so the two read as one. List layout: rendered in the line's block, under `renderLine`.
+
+`LineGroupsEditor` gains one more opt-in prop and four optional labels, inert when absent:
+
+- `stepMoves?: boolean` — a single-pointer alternative to dragging (WCAG 2.5.7), touch included: each line's menu (`moveMenu`) offers *Move up* and *Move down* (`labels.moveLineUp` / `labels.moveLineDown`; the trigger is named by `labels.moveLine`), with and without groups, before the groups to move to. A step crosses into the neighbouring section as the keyboard move does, is announced as it is, is disabled at the list's ends and leaves focus on the line's menu trigger. Without groups it needs `reorderUngrouped`.
+- With `reorderUngrouped` and no group, a drop zone after the last line (`labels.dropAtEnd`) shows while a line is dragged, so a pointer drag can put a line last (a drop on a line still lands before it).
+- With `renderLineDetail`, both rows of the line being dragged are shaded (`data-dragging`).
+
+`useGroupedReorder` also returns `draggingItemId`: the item a pointer drag carries, set just after the drag starts and cleared when it ends.

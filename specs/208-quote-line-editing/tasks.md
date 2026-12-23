@@ -1229,6 +1229,66 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
     the contract suite of `picker-permission-requirements` (needs PostgreSQL). The four protected test files
     were not touched and stayed green where they run (the order screen's product-browser test).
 
+  *Status (second and last review fix round, 2026-12-23, on `feat/208-h-quote-screens`):* done, commits
+  `f8ede919a`, `4f2f8632a`, `2e7366968`, `1fd09ff71`, `ba518f47a` and the docs commit. By point:
+  - **A1.** The line menu (*Move up* / *Move down*, *Move to group*) sits under the drag handle in the
+    product cell (`LineMoveControls`), so the sticky actions column holds *Split line* and *Remove* only;
+    quantity `w-20`, price `w-28` on both editors (create headers `w-24` / `w-32`, actions `w-12`); the
+    detail sidebar beside the tabs from `2xl` (1536 px) only. **Measured** (Chromium, real admin app, fake
+    API, all 96 combinations of 1100/1280/1366/1440 px × 0/4 attribute columns × 0/2 groups × sidebar
+    content on/off (*Modify*) × en/pl × both screens): product, quantity and agreed price fully visible at
+    scroll 0 in every one; margin between the price field and the sticky total, min–max: create +8 (0
+    columns, the table fits) to +147.6 (4 columns) at every width; *Modify* +107.6 at 1100, +250.1–287.6
+    at 1280, +254.4–373.6 at 1366, +272.8–447.6 at 1440. At 1600 px, sidebar beside the tabs, 4 columns,
+    groups: +263.6, all three visible.
+  - **A2.** *Modify*'s product picker sits under thumbnail and name at the cell's full width
+    (`LineIdentityCell` `below`): 240 px wide at every width (was about 7 characters).
+  - **B1.** `FOCUS_CLEARS_STICKY_BARS` (scroll margin 80 px top, 192 px bottom, 112 px from `lg`) on both
+    editors' line regions, and `LineTableScroll` scrolls the page by that margin when the browser does not
+    (a description inside its sticky wrapper did not move). Measured at 390 px, both screens, with and
+    without groups: after deleting the separator the focused field sits at y 348–384 (create, no groups),
+    108–144 (create, groups), 467–503 (*Modify*), header bottom 56, save bar top 767 / 723; a handle, the
+    line menu, the product link, a description, a quantity and a separator title, each parked under the
+    save bar and under the header and focused by Tab, land clear of both bars (48 of 48).
+  - **B2.** `revealFocused` returns unless the container contains the target. Test: `lines-components`
+    *does not scroll for focus inside a portal* (red before).
+  - **C1.** With `reorderUngrouped` and no group, a drop zone after the last line while a line is dragged
+    (`labels.dropAtEnd`). Grouped lists: each section's summary and footer rows already take a drop at the
+    section's end, so nothing changed there and the order screens are as they were. Real pointer drag in
+    Chromium of the first line to the last place: *Modify* and create, with and without groups, all four
+    end with it last. Kit test red before.
+  - **C2.** `LineGroupsEditor` opt-in `stepMoves`: *Move up* / *Move down* in the line menu (trigger "Move
+    <line>"), with and without groups, announced as the keyboard move, disabled at the ends, focus back on
+    the trigger. Both quote screens pass it; the order screens do not. Kit tests red before; *Modify* test
+    *moves a line with Move up / Move down in its menu*. Existing lookups of "Move <line> to group" in 9
+    places now look up "Move <line>" (the menu's new name), assertions unchanged.
+  - **C3.** With `renderLineDetail`, both rows of the dragged line carry `data-dragging` and are shaded
+    (`useGroupedReorder.draggingItemId`, set a tick after the drag starts). Kit test red before; 2 rows
+    shaded in the Chromium drag.
+  - **C4.** The create screen applies the editor's order and groups by key onto the current rows
+    (`arrangedLike`). Test *keeps a price answer that lands in the same tick as a move* (red before).
+  - **D1.** *Modify*'s *Add products* is disabled without `catalog:read`, described by
+    `productBrowser.trigger.noPermission`. Test red before.
+  - **D2.** A batch with no accessory renders no panel; the status region says "none" to a screen reader
+    only. The old test *says so when the batch has no accessory* asserted the defect (a visible sentence)
+    and is replaced by *shows nothing visible … and only announces it*.
+  - **D3.** contracts/admin-ui.md now says the create screen has no *Add empty line* (a create line always
+    has a product; the quick add above the table types one in). The review-round note above ("*Add empty
+    line* … on both screens") was wrong on that point. No feature added.
+  - **D4.** Removed `lineGroups.addProduct` (quote_requests; orders keeps its own), `rfq.detail.modify.addLine`
+    and `rfq.detail.modify.remove` (core), both languages, and `removeSeparator` with its test lines. No
+    reader left; `specs/conventions/module-i18n.md` asks for deleting a cut key from both bundles.
+  - **E.** spec FR-019 and contracts §3 state the 2026-12-22 decision; SC-007, FR-006, US2 scenario 9 and
+    Q-16 (and plan.md's Q-16 line) say the line total stays visible from 768 px up and that the >4-column
+    hint is a permanent part of the setting's description; follow-ups below; T078 recorded.
+  - **Checks** (`set -o pipefail`, at most 2 workers), every one exit 0: admin `test/modules/quote_requests`,
+    `test/modules/orders`, `test/components`, `test/kit`, `test/unit` (343 files, 3978 tests); backend
+    `test/unit/admin_roles` under `vitest.unit.config.ts` (5 files, 84 tests); `typecheck` and `lint` for
+    `admin`, `backend`, `@endora-commerce/admin-kit`, `@endora-commerce/mod-quote-requests`;
+    `check:naming`, `check:language`, `i18n:hardcoded`, `check:text-budget`, `check:docs-translations`
+    (findings=0, the Polish page re-pinned). The four protected test files were not touched.
+  - **Not changed:** backend, PDF, typed texts and prices on a buyer change.
+
 **Verification**: T072; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqCreatePage.product-browser.test.tsx test/modules/quote_requests/RfqCreatePage.groups.test.tsx test/modules/quote_requests/RfqCreatePage.share.test.tsx`;
 `pnpm --filter backend run i18n:hardcoded`.
 
@@ -1339,7 +1399,7 @@ filters. Each upstream PR then runs T078 once more on its integration branch.
 
 ### Phase 33 — Static checks and final targeted runs
 
-- [ ] T078 [X] Run and report:
+- [x] T078 [X] Run and report:
   - `pnpm run build:packages`;
   - `pnpm -r --filter @endora-commerce/contracts --filter @endora-commerce/platform --filter @endora-commerce/admin-kit --filter @endora-commerce/mod-settings --filter @endora-commerce/mod-quote-requests --filter @endora-commerce/mod-catalog --filter @endora-commerce/mod-document-templates --filter admin --filter storefront --filter backend run typecheck`;
   - the same filters with `lint`;
@@ -1362,7 +1422,11 @@ filters. Each upstream PR then runs T078 once more on its integration branch.
 
 **Verification**: every command above exits 0; list each one in the PR.
 
-  *Status (I, on `feat/208-h-quote-screens`):* open. `build:packages`, `typecheck` and `lint` on the listed filters,
+  *Status (second review fix round, 2026-12-23):* done. `check:release-intent -- --since origin/master` was
+  run by the coordinator in a full clone on `c73d19b5ae` against `v0.116.0`: exit 0, `violations=0` in both
+  halves. The other commands above exit 0 on `feat/208-h-quote-screens` (see the H3 status note).
+
+  *Status (I, on `feat/208-h-quote-screens`):* superseded by the note above; was open. `build:packages`, `typecheck` and `lint` on the listed filters,
   `check:naming && check:language`, `i18n:hardcoded` and `check:text-budget` exit 0; the four backend unit files
   pass (459 tests) under `--config vitest.unit.config.ts` — the default config's global setup needs PostgreSQL;
   `admin/test/modules/quote_requests` passes (68 files, 790 tests). `check:release-intent -- --since 72281c1508`
@@ -1370,6 +1434,13 @@ filters. Each upstream PR then runs T078 once more on its integration branch.
   clone reaches no `v*` tag, and with the fork's `v0.106.0` the base `hookable-action` population is empty. It needs
   a run against a current release tag. No platform migration or `package.json` moved, so the conditional commands
   do not apply.
+
+### Follow-ups — open, outside this PR
+
+- [ ] The customer's revision comparison does not show description or separator changes (plan.md S11):
+  they appear in the admin history only.
+- [ ] A customer's API edit that removes one of two identical lines can keep the other line's
+  description.
 
 ---
 

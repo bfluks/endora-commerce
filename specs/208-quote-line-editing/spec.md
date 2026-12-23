@@ -131,8 +131,9 @@ Measured at `origin/master` `6f182daa57`. Module paths are relative to
   re-created under the same key, the setting re-binds to it. Accepted as a decision.
 - Q-16: How many attribute columns may be chosen? → A: No product cap; only the settings value
   schema's technical limit of 50 entries applies. The admin line table keeps the product identity
-  column and the line total visible while scrolling horizontally, and the setting shows a soft hint
-  when more than 4 columns are chosen ("the table will scroll horizontally").
+  column visible while scrolling horizontally, and from 768 px (`md`) up the line total too; the
+  setting's description always says that more than 4 columns make the table scroll horizontally (a
+  permanent part of the description, not a conditional hint).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -214,8 +215,9 @@ products that have, and lack, those values, and follow a line's link to the prod
 8. **Given** a shared quote, **When** the customer opens the offer or the PDF, **Then** neither
    shows a thumbnail, as today.
 9. **Given** more attribute columns are chosen than fit the screen, **When** the representative
-   scrolls the admin line table horizontally, **Then** the product identity column and the line
-   total stay visible.
+   scrolls the admin line table horizontally, **Then** the product identity column stays visible, and
+   from 768 px (`md`) up the line total too; below 768 px the line total scrolls with the figures
+   (contracts/admin-ui.md §2a).
 
 ---
 
@@ -456,9 +458,10 @@ quote total, then open the offer and the PDF and see no summary.
   attribute of the catalogue, and the setting's description warns that every admin who handles quotes
   sees the chosen attributes' values on quote lines, including admins without catalogue access.
   There is no product limit on the number of chosen columns, only the settings value schema's limit
-  of 50 entries; the setting shows a soft hint when more than 4 are chosen ("the table will scroll
-  horizontally"), and the admin line table keeps the product identity column and the line total
-  visible while scrolling horizontally. An admin who may change
+  of 50 entries; the setting's description always carries the hint that more than 4 columns make the
+  table scroll horizontally (a permanent part of the description, not a message shown on the fifth
+  choice), and the admin line table keeps the product identity column visible while scrolling
+  horizontally, and from 768 px (`md`) up the line total too (contracts/admin-ui.md §2a). An admin who may change
   settings but may not view the catalogue's attributes sees the current choice as a read-only count
   with the reason, cannot change it, and the stored values are kept.
 - **FR-007**: A chosen attribute column MUST show the line product's (or variant's) current value
@@ -509,7 +512,11 @@ quote total, then open the offer and the PDF and see no summary.
 - **FR-019**: Accessories already on the quote MUST be marked as such; inactive accessories or ones
   the admin catalogue would not show (including products hidden from the admin's role) MUST NOT be
   suggested; a product hidden from the admin's role MUST yield no suggestions; suggestions MUST be
-  one level deep.
+  one level deep. Per the decision of 2026-12-22, suggestions on the create screen and on *Modify* are
+  narrowed **only** by the administrator's own product visibility — not by what the quote's
+  organisation may buy (no organisation or channel assortment filter) — and carry no label saying so:
+  the same rule as an administrator's quote creation, where the administrator may add any product they
+  can see.
 
 #### Separators
 
@@ -607,8 +614,9 @@ quote total, then open the offer and the PDF and see no summary.
 - **SC-005**: Adding a suggested accessory takes one action from the suggestion.
 - **SC-006**: A representative reaches the product page of a line whose product they may see in one
   action from any admin quote screen.
-- **SC-007**: With any number of attribute columns chosen, the product identity column and the line
-  total of the admin line table stay visible while scrolling horizontally.
+- **SC-007**: With any number of attribute columns chosen, the product identity column of the admin
+  line table stays visible while scrolling horizontally, and from 768 px (`md`) up the line total does
+  too; below 768 px the line total scrolls with the figures (contracts/admin-ui.md §2a).
 
 ## Assumptions
 

@@ -63,7 +63,7 @@ export interface SettingsSettingInputZoneProps {
 | Screen | Changes |
 | --- | --- |
 | `RfqDetail.tsx` read view (L1118–1248) | The inline table body moves to `QuoteLinesReadTable` in `lines/`. Columns: identity (thumbnail, name, code, link), configured attribute columns, then today's columns. Separators interleaved as `SeparatorRow`. `LineTexts` under each line. The no-fixed-price marker stays on the line as today. `KindSummary` under the totals. |
-| `RfqDetail.tsx` `ModifyCard` | `renderLine` uses `LineIdentityCell`, `LineAttributeCells` and `LineDescriptionField`. The `LineGroupsEditor` line list carries separators as lines of kind `separator` (see §3). Per section footer: *Add products* (dialog with `quantities`, `attributeFilters`, `alreadyAddedSelectable`, `showNoFixedPriceMarker`), *Add empty line* and *Add separator* — the same names as on the create screen. `KindSummary` follows the draft. Body adds `lineDescription` and `separators`. `AccessorySuggestions` after any add. |
+| `RfqDetail.tsx` `ModifyCard` | `renderLine` uses `LineIdentityCell`, `LineAttributeCells` and `LineDescriptionField`. The `LineGroupsEditor` line list carries separators as lines of kind `separator` (see §3). Per section footer: *Add products* (dialog with `quantities`, `attributeFilters`, `alreadyAddedSelectable`, `showNoFixedPriceMarker`), *Add empty line* and *Add separator* — *Add products* and *Add separator* are named as on the create screen, which has no *Add empty line*: a create line always has a product, and its quick add above the table is the way to type one in. `KindSummary` follows the draft. Body adds `lineDescription` and `separators`. `AccessorySuggestions` after any add. |
 | `RfqCreatePage.tsx` | Same `renderLine` pieces, description field, separators, dialog flags, quantities from the picker, suggestions, kind summary. One browser button per section, *Add products* (no second, differently named button above the table); the quick add stays above the table. |
 | Product editor (catalog) | `accessory` link sub-table (contracts/catalog.md §1.2). |
 | Generic Settings screen | Two rows from the manifest, each edited through `settings.setting.input` → `AttributeReferenceInput` (Q-11). An entry that has become unavailable stays listed and marked until it is removed. |
@@ -95,10 +95,11 @@ export interface SettingsSettingInputZoneProps {
   sticks just left of the sticky amount, so net, VAT and gross labels are never off-screen beside their
   amounts, however many attribute columns there are.
 - **Editor column order (review round, *Modify* and the create screen alike).** Product cell — drag
-  handle, thumbnail, wrapping name (on *Modify* above the product field), code, link — sticky left;
-  then quantity and agreed price; then reference/difference and proposed where the screen has them
-  (*Modify*); then the attribute columns; then the line total and the row's actions (*Move to group*,
-  *Split line*, *Remove*), both sticky right from `md` (`STICKY_END_BEFORE_ACTIONS_CELL`,
+  handle with the line's menu (*Move up* / *Move down*, *Move to group*) under it, thumbnail, wrapping
+  name, code, link, and on *Modify* the product field under them at the cell's full width — sticky
+  left; then quantity (`w-20`) and agreed price (`w-28`); then reference/difference and proposed where
+  the screen has them (*Modify*); then the attribute columns; then the line total and the row's actions
+  (*Split line*, *Remove*), both sticky right from `md` (`STICKY_END_BEFORE_ACTIONS_CELL`,
   `STICKY_ACTIONS_CELL`; the actions header is marked `data-sticky-actions` and measured as
   `--lines-actions-width`). The *Overview* keeps its column order.
 - **The description row.** Each line's *Description for the customer* is a row of its own directly
@@ -114,10 +115,19 @@ export interface SettingsSettingInputZoneProps {
   spanning row is never moved.
 - **Totals below `md` (*Overview*).** Each totals label and its amount stay together at the left edge;
   from `md` the label sticks beside the sticky amount as before.
-- **Detail sidebar.** On the quote's page the sidebar sits beside the tabs from `xl` only, so at
-  1100 px the *Modify* table keeps a line's product, quantity and agreed price in view.
-- **Measured** (Chromium, real admin app, fake API; 0 and 4 attribute columns, English and Polish): at
-  1440 and 1100 px product, quantity and agreed price fully visible on *Modify* and the create screen;
+- **Detail sidebar.** On the quote's page the sidebar sits beside the tabs from `2xl` (1536 px) only;
+  below it stacks under them, so from 1100 to 1440 px the *Modify* table keeps a line's product,
+  quantity and agreed price in view (second review round: beside the tabs from `xl` it covered the
+  price at 1280 and 1366 px).
+- **Focus under the sticky bars.** On both editors the region holding the lines and their adds sets a
+  `scroll-margin` on everything focusable in it (`FOCUS_CLEARS_STICKY_BARS`: 80 px top for the 56 px
+  app bar, 192 px bottom for the save bar fixed below 1024 px, 112 px from 1024 px), and
+  `LineTableScroll` scrolls the page by that margin when the browser does not (a field inside a sticky
+  wrapper, e.g. the description).
+- **Measured** (Chromium, real admin app, fake API; 0 and 4 attribute columns, English and Polish; second
+  review round: also 1280 and 1366 px, with and without groups, with and without sidebar content): at
+  every width from 1100 to 1440 px product, quantity and agreed price fully visible on *Modify* and the
+  create screen;
   at 390 px no page-level horizontal scroll, a focused quantity clear of the sticky product cell, the
   description 306 px wide, and every *Overview* totals label and amount visible. Numbers in tasks.md
   (T070/T073 status).
@@ -144,6 +154,15 @@ announcements, with no *Move to group* menu while there is no group. Off by defa
 screens render and behave as before; *Modify* and the create screen pass it. The save sends the new
 order (`items` order and each separator's `lineIndex`), and an unchanged quote is not dirty.
 
+**Single-pointer moves and the last place (second review round, WCAG 2.5.7).** The opt-in `stepMoves`
+puts *Move up* / *Move down* in each line's menu, with and without groups, before the groups to move to;
+a step is announced as the keyboard move, disabled at the list's ends, and focus stays on the menu
+trigger (named "Move <line>"). With `reorderUngrouped` and no group, a drop zone after the last line
+shows while a line is dragged, so a pointer can put a line last (a drop on a line lands before it).
+With groups each section's summary and footer rows already take a drop at the section's end, so the
+grouped list is unchanged. With `renderLineDetail` both rows of the dragged line are shaded. Both quote
+editors pass `stepMoves`; the order screens pass none of these and are unchanged.
+
 **A second row per line.** The opt-in `renderLineDetail` (table layout) renders a row under a line,
 one unnamed cell spanning `columnCount`, sharing the line's drag and drop; a spanning line gets none.
 The quote editors put the description there (§2a).
@@ -164,6 +183,14 @@ pages; the server's own `issue` is never shown.
 separator → `{ id?, title, groupKey, lineIndex = number of product lines before it in its section }`.
 
 `SplitLineDialog` is not offered on a separator row.
+
+**Accessory suggestions (decision of 2026-12-22).** On the create screen and on *Modify* the suggestions
+are narrowed only by the administrator's own product visibility (what `catalog:read` and their role's
+visibility rules let them see), not by what the quote's organisation may buy — no organisation or
+channel assortment filter — and they carry no label saying so: the same rule as an administrator's
+quote creation (spec FR-019). A batch with no accessory shows nothing (US4 scenario 5): no panel, the
+"no accessory" sentence for a screen reader only; loading, failure with *Retry*, and a non-empty list
+show as before.
 
 ## 4. Storefront
 
