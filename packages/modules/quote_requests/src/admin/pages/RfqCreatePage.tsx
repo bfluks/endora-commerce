@@ -1347,6 +1347,8 @@ export function RfqCreatePage(): ReactNode {
                 includeArchived
                 placeholder={t('rfqCreate.placeholder.product')}
                 showNoFixedPriceMarker
+                // A list wider than a phone's field, names on two lines, as Modify's product field.
+                wideList
               />
             </div>
           </div>

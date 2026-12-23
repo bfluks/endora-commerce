@@ -683,6 +683,19 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     expect(displayed()).toEqual(['Widget 01', 'Widget 02', 'Cable']);
   });
 
+  // Defect (fourth review round): at 390 px the quick search's list was the field's width and cut
+  // product names; it asks for the picker's wide list, as Modify's product field does.
+  it('opens the quick search on the picker’s wide list: at least 24rem within the viewport, names on two lines', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForContact(CUSTOMER.id);
+    const quick = screen.getByRole('combobox', { name: core('rfqCreate.items.quickSearch') });
+    await user.type(quick, 'Widget 01');
+    const option = await screen.findByRole('option', { name: /Widget 01/ });
+    expect(screen.getByRole('listbox').className).toContain('min-w-[min(24rem,calc(100vw-4rem))]');
+    expect(within(option).getByText('Widget 01').className).toContain('line-clamp-2');
+  });
+
   // Defect: the catalogue is asked without the chosen channel, or not asked again when the
   // channel changes, so thumbnails and visibility answer another channel.
   it('reads the line catalogue for the unsaved lines on the chosen channel, and again after a channel change (FR-005)', async () => {
