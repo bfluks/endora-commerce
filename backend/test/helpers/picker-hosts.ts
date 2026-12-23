@@ -272,7 +272,7 @@ export const PICKER_HOSTS: readonly PickerHost[] = [
   {
     file: 'packages/modules/quote_requests/src/admin/pages/RfqDetail.tsx',
     codes: ['rfqs:handle'],
-    pickers: ['ProductPicker'],
+    pickers: ['ProductPicker', 'ProductBrowserDialog'],
   },
   {
     file: 'packages/modules/quote_requests/src/admin/pages/RfqCreatePage.tsx',

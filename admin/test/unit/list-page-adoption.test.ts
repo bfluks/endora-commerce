@@ -82,6 +82,8 @@ const NOT_A_LIST: Record<string, string> = {
   'packages/modules/product_feeds/src/admin/pages/ProductFeedDetailPage.tsx': "one feed's detail and its deliveries",
   'packages/modules/promotions/src/admin/pages/PromotionEditPage.tsx': "a promotion's editor",
   'packages/modules/quick_order/src/admin/pages/QuickOrderOnBehalfPage.tsx': 'an order-entry form; the table is the lines being entered',
+  'packages/modules/quote_requests/src/admin/pages/RfqCreatePage.tsx':
+    'an entry form for a new quote request; the table is the lines being entered',
   'packages/modules/quote_requests/src/admin/pages/RfqDetail.tsx': "one quote request's detail; the table is its lines",
   'packages/modules/returns/src/admin/pages/ReturnDetail.tsx': "one return's detail; the table is its lines",
   'packages/modules/returns/src/admin/pages/ReturnStatusesConfigPage.tsx':
