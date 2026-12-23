@@ -124,6 +124,7 @@ import {
   type EditorRow,
 } from '../lines/separators.js';
 import {
+  FOCUS_CLEARS_STICKY_BARS,
   STICKY_ACTIONS_CELL,
   STICKY_DETAIL_CONTENT,
   STICKY_END_BEFORE_ACTIONS_CELL,
@@ -2161,7 +2162,7 @@ function ModifyCard({
         </div>
       </EditorSection>
       <EditorSection title={t('rfq.detail.modify.section.lines')} contentClassName="space-y-3">
-        <div ref={linesRegionRef} className="space-y-3">
+        <div ref={linesRegionRef} className={cn('space-y-3', FOCUS_CLEARS_STICKY_BARS)}>
         {/* Spec 208 (contracts/admin-ui.md §2a) — the product (handle, thumbnail, name, code, link)
             sticky on the left, then quantity, agreed price, reference and difference, proposed, the
             attribute columns, the line total and the row's actions (both sticky right from `md`);

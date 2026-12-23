@@ -356,6 +356,29 @@ function revealFocused(container: HTMLElement | null, target: EventTarget): void
 }
 
 /**
+ * A field focused inside a sticky wrapper — the description row's content sticks to the left edge —
+ * is not scrolled into view by the browser, so it could stay under the app's top bar or the save bar
+ * (WCAG 2.4.11). After the browser's own focus scrolling, the page is scrolled so the field clears
+ * its own `scroll-margin` top and bottom (`FOCUS_CLEARS_STICKY_BARS` on the editors' line region).
+ */
+function revealFocusedVertically(container: HTMLElement | null, target: EventTarget): void {
+  if (!container || !(target instanceof HTMLElement) || !container.contains(target)) return;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== target) return;
+    const style = getComputedStyle(target);
+    const top = parseFloat(style.scrollMarginTop) || 0;
+    const bottom = parseFloat(style.scrollMarginBottom) || 0;
+    if (top === 0 && bottom === 0) return;
+    const box = target.getBoundingClientRect();
+    const scroller = document.scrollingElement ?? document.documentElement;
+    if (box.top < top) scroller.scrollBy(0, box.top - top);
+    else if (box.bottom > window.innerHeight - bottom && box.height < window.innerHeight - top - bottom) {
+      scroller.scrollBy(0, box.bottom - (window.innerHeight - bottom));
+    }
+  });
+}
+
+/**
  * The horizontal scroll container of a quote line table (Q-16 / U1), measured on scroll, on resize
  * and on every render:
  *
@@ -404,7 +427,10 @@ export function LineTableScroll({ label, children }: { label: string; children: 
           'b2b-table-scroll w-full overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
         )}
         onScroll={measure}
-        onFocus={(event): void => revealFocused(ref.current, event.target)}
+        onFocus={(event): void => {
+          revealFocused(ref.current, event.target);
+          revealFocusedVertically(ref.current, event.target);
+        }}
         data-overflow-start={edges.start ? '' : undefined}
         data-overflow-end={edges.end ? '' : undefined}
         {...(edges.overflows ? { tabIndex: 0, role: 'region', 'aria-label': label } : {})}

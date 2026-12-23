@@ -57,5 +57,14 @@ export const STICKY_DETAIL_CONTENT = 'sticky left-2 w-[calc(var(--lines-viewport
  */
 export const STICKY_END_LABEL = 'inline-block md:sticky md:right-[calc(var(--lines-end-width,0px)+0.5rem)]';
 
+/**
+ * `specs/208-quote-line-editing/` (WCAG 2.4.11) — on the region holding an editor's lines and adds:
+ * whatever takes the focus there (a field, a handle, a separator's title, a link, a description, a
+ * button) is scrolled clear of the app's sticky top bar (56 px) and of the save bar fixed to the
+ * bottom below 1024 px (taller on a phone, where its note wraps) or sticky from 1024 px.
+ */
+export const FOCUS_CLEARS_STICKY_BARS =
+  '[&_:is(input,textarea,button,a,[tabindex])]:scroll-mt-20 [&_:is(input,textarea,button,a,[tabindex])]:scroll-mb-48 lg:[&_:is(input,textarea,button,a,[tabindex])]:scroll-mb-28';
+
 /** The content of a spanning row: stays at the left edge, at most the visible width. */
 export const STICKY_SPAN_CONTENT = 'sticky left-2 w-fit max-w-[calc(var(--lines-viewport,100%)-1rem)]';

@@ -75,6 +75,7 @@ import {
   type EditorRow,
 } from '../lines/separators.js';
 import {
+  FOCUS_CLEARS_STICKY_BARS,
   STICKY_ACTIONS_CELL,
   STICKY_DETAIL_CONTENT,
   STICKY_END_BEFORE_ACTIONS_CELL,
@@ -1317,7 +1318,7 @@ export function RfqCreatePage(): ReactNode {
         <CardHeader>
           <CardTitle>{t('rfqCreate.section.items')}</CardTitle>
         </CardHeader>
-        <CardContent ref={linesRegionRef} className="space-y-3">
+        <CardContent ref={linesRegionRef} className={cn('space-y-3', FOCUS_CLEARS_STICKY_BARS)}>
           <div className="flex flex-wrap items-end gap-3">
             <div className="min-w-64 flex-1 space-y-1">
               <Label htmlFor={`${itemsId}-quick-search`}>{t('rfqCreate.items.quickSearch')}</Label>
