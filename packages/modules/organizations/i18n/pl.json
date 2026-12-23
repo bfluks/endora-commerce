@@ -539,7 +539,7 @@
   "merge.attention.title": "To scalanie wymaga uwagi",
   "merge.attention.body": "Krok nie powiódł się mimo ponownych prób. Ukończone kroki pozostają.",
   "merge.attention.error": "Krok nie powiódł się: {error}",
-  "merge.error.CUSTOM_FIELD_VALUE_INVALID": "Wartość pola niestandardowego, którą to scalenie zachowuje, nie spełnia już reguł pola: pole lub wartość zmieniły się po rozpoczęciu scalenia. Popraw wartość w jednej z organizacji albo ustawienia pola, a potem wznów scalenie; możesz też je anulować.",
+  "merge.error.CUSTOM_FIELD_VALUE_INVALID": "Wartość pola niestandardowego, którą to scalenie zachowuje, nie spełnia już reguł pola: pole lub wartość zmieniły się po rozpoczęciu scalenia. Zmień ustawienia pola tak, aby wartość je spełniała, a potem wznów scalenie; samą wartość poprawisz po jego zakończeniu.",
   "merge.attention.resumeHint": "Wznowienie wykona pozostałe kroki; ukończone nie zostaną powtórzone.",
   "merge.attention.askHint": "Poproś administratora z uprawnieniem do scalania organizacji o wznowienie.",
   "merge.cancel.title": "Anulować to scalanie?",
