@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { isoDateTimeSchema, uuidSchema } from './common.js';
+import { twoDecimalAmountString } from './money-input.js';
+import { paginationSchema } from './pagination.js';
 
 /**
  * Invoices (FR-080 + feature 047-invoices-module). Produces proforma, VAT
@@ -12,6 +14,29 @@ import { isoDateTimeSchema, uuidSchema } from './common.js';
 
 export const invoiceKindSchema = z.enum(['proforma', 'invoice', 'correction', 'wz']);
 export type InvoiceKind = z.infer<typeof invoiceKindSchema>;
+
+/**
+ * Issue #2820 — what caused a corrective invoice: goods returned (`return`), a
+ * complaint settled with a price reduction (`complaint`), a parcel refused and
+ * never delivered (`refused_parcel`), or more than one of them (`mixed`, such
+ * as a line returned in full after a complaint).
+ */
+export const correctionCauseSchema = z.enum(['return', 'complaint', 'refused_parcel', 'mixed']);
+/** The values of {@link CorrectionCause}. */
+export const CORRECTION_CAUSES = correctionCauseSchema.options;
+/**
+ * What caused a corrective invoice ({@link correctionCauseSchema}). `null` on a
+ * correction issued before 0.117.0, which stored none.
+ *
+ * @extensible unknown values: treat the correction as mixed and read its correctionReason.
+ */
+export type CorrectionCause = z.infer<typeof correctionCauseSchema>;
+
+/**
+ * Issue #2820 — the longest document-level correction reason: the length a
+ * structured e-invoice carries a correction's reason in.
+ */
+export const CORRECTION_REASON_MAX_LENGTH = 256;
 
 /** Whether a row was issued by the platform or imported from an ERP connector. */
 export const invoiceOriginSchema = z.enum(['platform', 'erp_import']);
@@ -84,16 +109,65 @@ export const invoiceBuyerSchema = z.object({
 });
 export type InvoiceBuyer = z.infer<typeof invoiceBuyerSchema>;
 
+/**
+ * What an invoice line is, as the `invoices` module stores it
+ * (`invoice_lines.line_kind`, issue #904). A `price_reduction` lowers the value
+ * of goods the buyer keeps: on a proforma, a complaint refunded before it was
+ * issued (issue #1364); a VAT invoice carries none (issue #2754). A `retained`
+ * line is an amount withheld on a return (issue #854) and names no order item.
+ */
+export const invoiceLineKindSchema = z.enum([
+  'goods',
+  'delivery',
+  'payment_surcharge',
+  'discount',
+  'price_reduction',
+  'retained',
+]);
+export type InvoiceLineKind = z.infer<typeof invoiceLineKindSchema>;
+
 /** One immutable invoice line, snapshotted from the order at issuance. */
 export const invoiceLineSchema = z.object({
   ordinal: z.number().int().positive(),
   name: z.string().max(512),
   unit: z.string().max(32),
+  /**
+   * On a correction or a proforma, a line with quantity 0 and a non-zero
+   * `netValue` is a price reduction of goods listed on that document or on the
+   * original it corrects: their value changed, not their quantity (issue
+   * #885). On a proforma it is negative and taxed at the goods' rate: a
+   * complaint refunded before the proforma was issued (issue #1364). A VAT
+   * invoice never carries one: a complaint refunded before the first invoice
+   * is documented by a corrective invoice issued straight after it (issue
+   * #2754). Read its value from `netValue` / `grossValue`; `unitNetPrice` is
+   * informational.
+   */
   quantity: z.number().finite(),
   unitNetPrice: z.number().finite(),
   taxRate: z.number().finite().describe('Fractional VAT rate, e.g. 0.23 for 23%'),
   netValue: z.number().finite(),
   grossValue: z.number().finite(),
+  /**
+   * Issue #2663 — the order line this line was issued from, or `null` when it
+   * names none (delivery, payment surcharge, discount, a `retained` amount).
+   * A `price_reduction` line names, through `orderItemId`, the goods line it
+   * reduces: the goods line with the same `orderItemId`, on the same document
+   * or, for a correction, on the original it corrects. A correction's price
+   * reduction (quantity 0, see `quantity`) names its goods line the same way,
+   * though its `lineKind` is `null`. Match on `orderItemId` rather than on
+   * `name`, which a translation override can change. Optional: a producer
+   * outside the `invoices` module may leave it out.
+   */
+  orderItemId: uuidSchema.nullable().optional(),
+  /**
+   * Issue #2663 — the line's stored kind ({@link invoiceLineKindSchema}).
+   * `null` for a line issued before kinds were recorded (issue #904) and for a
+   * correction's goods, price-reduction and discount lines, which are told
+   * apart as before: by `orderItemId`, `quantity` and the sign of `netValue`.
+   * A correction's credited delivery or payment surcharge carries its kind.
+   * Optional, like `orderItemId`.
+   */
+  lineKind: invoiceLineKindSchema.nullable().optional(),
 });
 export type InvoiceLine = z.infer<typeof invoiceLineSchema>;
 
@@ -122,7 +196,10 @@ export const invoiceSchema = z.object({
   taxTotal: z.number().finite(),
   grossTotal: z.number().finite(),
   paidTotal: z.number().finite(),
+  /** What is still to pay: `max(0, grossTotal − paidTotal)` — never negative (issue #428). */
   amountDue: z.number().finite(),
+  /** What was paid above the gross: `max(0, paidTotal − grossTotal)` (issue #428). */
+  overpayment: z.number().finite(),
   /** Legacy alias of grossTotal kept for back-compat with the original schema. */
   total: z.number().finite(),
   originalInvoiceId: uuidSchema.nullable(),
@@ -140,8 +217,69 @@ export const invoiceDetailSchema = invoiceSchema.extend({
   vatSummary: z.array(vatSummaryRowSchema),
   seller: sellerCompanyDataSchema,
   buyer: invoiceBuyerSchema,
+  /**
+   * Issue #2820 — on a correction, why it corrects, as one text in the
+   * document's language ({@link CORRECTION_REASON_MAX_LENGTH} characters at
+   * most). Every correction issued from 0.117.0 on has one; `null` only on
+   * any other kind and on a correction issued before 0.117.0.
+   */
+  correctionReason: z.string().max(CORRECTION_REASON_MAX_LENGTH).nullable().optional(),
+  /** Issue #2820 — on a correction, what caused it; `null` as `correctionReason` is. */
+  correctionCause: correctionCauseSchema.nullable().optional(),
 });
 export type InvoiceDetail = z.infer<typeof invoiceDetailSchema>;
+
+/**
+ * One row of `GET /api/v1/admin/invoices` (issue #599). A platform invoice
+ * carries its order; an ERP-imported sale document may have none, and then
+ * `orderId` and `orderBusinessId` are both `null`.
+ */
+export const adminInvoiceListItemSchema = z.object({
+  id: uuidSchema,
+  orderId: uuidSchema.nullable(),
+  /** Human-readable order business id (e.g. `ORD-…`); null without an order or when it is gone. */
+  orderBusinessId: z.string().nullable(),
+  salesChannelId: uuidSchema.nullable(),
+  kind: invoiceKindSchema,
+  number: z.string(),
+  issuedAt: isoDateTimeSchema,
+  currency: z.string().length(3),
+  /** The gross total. */
+  total: z.number().finite(),
+  status: invoiceStatusSchema,
+  /** `status === 'ready'`: the PDF can be downloaded. */
+  pdfReady: z.boolean(),
+  createdAt: isoDateTimeSchema,
+  updatedAt: isoDateTimeSchema,
+});
+export type AdminInvoiceListItem = z.infer<typeof adminInvoiceListItemSchema>;
+
+export const adminInvoiceListResponseSchema = z.object({
+  data: z.array(adminInvoiceListItemSchema),
+  pagination: paginationSchema,
+});
+export type AdminInvoiceListResponse = z.infer<typeof adminInvoiceListResponseSchema>;
+
+/**
+ * One row of `GET /api/v1/orders/:id/invoices` — a `ready` invoice of an order
+ * the buyer may read (issue #599). `downloadHref` is the API path of its PDF.
+ */
+export const orderInvoiceListItemSchema = z.object({
+  id: uuidSchema,
+  kind: invoiceKindSchema,
+  number: z.string(),
+  issuedAt: isoDateTimeSchema,
+  currency: z.string().length(3),
+  /** The gross total. */
+  total: z.number().finite(),
+  downloadHref: z.string(),
+});
+export type OrderInvoiceListItem = z.infer<typeof orderInvoiceListItemSchema>;
+
+export const orderInvoiceListResponseSchema = z.object({
+  data: z.array(orderInvoiceListItemSchema),
+});
+export type OrderInvoiceListResponse = z.infer<typeof orderInvoiceListResponseSchema>;
 
 /**
  * What `invoices` hands the document render port
@@ -251,8 +389,26 @@ export type IssueInvoiceEmailOutcome = z.infer<typeof issueInvoiceEmailOutcomeSc
 export const issueInvoiceResponseSchema = z.object({
   data: invoiceDetailSchema,
   email: issueInvoiceEmailOutcomeSchema,
+  /**
+   * Issue #2754 — on a VAT invoice, the corrections issued straight after it
+   * for the order's complaints settled before it, and those that could not be
+   * issued, each by its return case. A failed one never invalidates the
+   * invoice: it rides alongside the 201, as `email` does, and the operator
+   * issues it from the return case. Absent on a proforma, and when `returns`
+   * is off. A failure that belongs to no one case — the call into `returns`
+   * itself refused, `MODULE_DISABLED` when `returns` was switched off in
+   * between — is one entry with `returnCaseId: null`: the invoice still stands.
+   */
+  corrections: z
+    .object({
+      issued: z.array(z.object({ returnCaseId: uuidSchema, invoiceId: uuidSchema, number: z.string() })),
+      failed: z.array(z.object({ returnCaseId: uuidSchema.nullable(), code: z.string() })),
+    })
+    .optional(),
 });
 export type IssueInvoiceResponse = z.infer<typeof issueInvoiceResponseSchema>;
+/** The corrections an issued VAT invoice reports (issue #2754). */
+export type IssuedInvoiceCorrections = NonNullable<IssueInvoiceResponse['corrections']>;
 
 // ---------------------------------------------------------------------------
 // --- ports -----------------------------------------------------------------
@@ -271,6 +427,12 @@ export interface InvoiceRecord {
   orderId: string | null;
   salesChannelId: string | null;
   kind: InvoiceKind;
+  /**
+   * Issued by the platform, or imported from an ERP connector (feature 119).
+   * Issue #2819 — `returns` makes a correction mandatory only after a VAT
+   * invoice the platform issued.
+   */
+  origin: InvoiceOrigin;
   number: string;
   issuedAt: Date;
   /** ISO date (no time) — the tax point, which is not the issue timestamp. */
@@ -284,6 +446,15 @@ export interface InvoiceRecord {
   paidTotal: string;
   /** Set on a `correction`: the document this one credits. */
   originalInvoiceId: string | null;
+  /**
+   * Issue #2820 — on a `correction`, why it corrects: one text in the
+   * document's language, {@link CORRECTION_REASON_MAX_LENGTH} characters at
+   * most. Every correction issued from 0.117.0 on has one; `null` only on
+   * any other kind and on a correction issued before 0.117.0.
+   */
+  correctionReason?: string | null;
+  /** Issue #2820 — on a `correction`, what caused it; `null` as `correctionReason` is. */
+  correctionCause?: CorrectionCause | null;
   templateId: string | null;
   ksefReferenceNumber: string | null;
   ksefProcessedAt: Date | null;
@@ -349,6 +520,18 @@ export interface InvoicePdfLine {
  * of Node types — it is imported by the admin SPA and the storefront too.
  */
 export interface InvoicePdfPort {
+  /**
+   * The PDF of one issued document, rendered from its invoice template — the
+   * same path the admin and the per-invoice customer downloads take
+   * (issue #1341). Rejects when no document has that id.
+   */
+  renderInvoice(invoiceId: string): Promise<Uint8Array>;
+  /**
+   * A stub one-page PDF carrying the number and the total only. No route
+   * serves it since issue #1341; `renderInvoice` takes an issued invoice id.
+   *
+   * @deprecated since 0.114.0; use {@link InvoicePdfPort.renderInvoice} instead.
+   */
   renderMinimal(params: { invoiceNumber: string; total: string; currency: string }): Uint8Array;
   renderBulk(invoices: readonly InvoicePdfLine[]): Uint8Array;
 }
@@ -440,6 +623,16 @@ export const invoiceCorrectedEventSchema = z.object({
   originalInvoiceId: z.string().uuid().nullable(),
   orderId: z.string().uuid(),
   salesChannelId: z.string().uuid().nullable(),
+  /**
+   * Issue #2820 — why the correction corrects, as one text in the document's
+   * language, {@link CORRECTION_REASON_MAX_LENGTH} characters at most: what a
+   * structured e-invoice states as the correction's reason. Absent from a
+   * payload emitted before 0.117.0; every correction issued from then on
+   * carries one.
+   */
+  correctionReason: z.string().max(CORRECTION_REASON_MAX_LENGTH).nullable().optional(),
+  /** Issue #2820 — what caused the correction. Absent from a payload emitted before 0.117.0. */
+  correctionCause: correctionCauseSchema.nullable().optional(),
 });
 export type InvoiceCorrectedEvent = z.infer<typeof invoiceCorrectedEventSchema>;
 
@@ -595,10 +788,12 @@ export const erpSaleDocumentUpsertInputSchema = z.object({
   saleDate: z.string().nullable().optional(),
   paymentDueDate: z.string().nullable().optional(),
   paymentMethod: z.string().max(64).nullable().optional(),
-  netTotal: z.string().nullable().optional(),
-  taxTotal: z.string().nullable().optional(),
-  grossTotal: z.string(),
-  paidTotal: z.string().optional(),
+  // An integration's amounts: decimal strings with at most two places (issue #417),
+  // trimmed first — surrounding whitespace was accepted before and is stored trimmed.
+  netTotal: twoDecimalAmountString(z.string().trim()).nullable().optional(),
+  taxTotal: twoDecimalAmountString(z.string().trim()).nullable().optional(),
+  grossTotal: twoDecimalAmountString(z.string().trim()),
+  paidTotal: twoDecimalAmountString(z.string().trim()).optional(),
   buyerSnapshot: invoiceBuyerSchema.nullable().optional(),
   attachments: z.array(erpSaleDocumentAttachmentInputSchema).optional(),
 });
@@ -632,6 +827,12 @@ export const erpSaleDocumentListItemSchema = z.object({
   attachments: z.array(erpSaleDocumentAttachmentListItemSchema),
 });
 export type ErpSaleDocumentListItem = z.infer<typeof erpSaleDocumentListItemSchema>;
+
+/** `GET /api/v1/account/organization/invoices` — the Organization's ERP-imported sale documents (issue #599). */
+export const erpSaleDocumentListResponseSchema = z.object({
+  data: z.array(erpSaleDocumentListItemSchema),
+});
+export type ErpSaleDocumentListResponse = z.infer<typeof erpSaleDocumentListResponseSchema>;
 
 /**
  * Container name: `erpSaleDocumentWritePort`. Owner: `invoices`.

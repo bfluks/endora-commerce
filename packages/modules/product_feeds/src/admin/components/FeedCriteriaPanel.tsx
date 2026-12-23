@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ProductSelectionRule } from '@endora-commerce/contracts';
 import { Alert, AlertDescription } from '@endora-commerce/admin-kit/ui';
-import { RuleBuilder, adminLanguageToLocale, type RuleAttributeField, type RuleBuilderBuiltinField, type RuleFieldOptions } from '@endora-commerce/admin-kit/components';
-import { ApiError, apiClient } from '@endora-commerce/admin-kit/lib';
-import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
+import { RuleBuilder, type RuleAttributeField, type RuleBuilderBuiltinField, type RuleFieldOptions } from '@endora-commerce/admin-kit/components';
+import { ApiError, apiClient, useAdminName } from '@endora-commerce/admin-kit/lib';
+import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { productFeedsClient, type SelectionPreview } from '../api.js';
 
 /**
@@ -37,6 +37,8 @@ interface AdminAttributeOption {
   key: string;
   label: Record<string, string>;
   labelDefault: string;
+  /** The API form of the attribute's value type. */
+  type?: string;
 }
 
 export interface FeedCriteriaPanelProps {
@@ -51,8 +53,8 @@ export interface FeedCriteriaPanelProps {
 export function FeedCriteriaPanel(props: FeedCriteriaPanelProps): ReactNode {
   const { salesChannelId, value, onChange, disabled = false } = props;
   const t = useTranslation('product_feeds');
-  const { language } = useTranslationContext();
-  const locale = adminLanguageToLocale(language);
+  // A category's or attribute's name in the admin language, any enabled one (#2597).
+  const adminName = useAdminName();
 
   const [categories, setCategories] = useState<AdminCategoryOption[]>([]);
   const [attributes, setAttributes] = useState<AdminAttributeOption[]>([]);
@@ -64,12 +66,6 @@ export function FeedCriteriaPanel(props: FeedCriteriaPanelProps): ReactNode {
   // Monotonic request id: the only defence against a slow first request landing
   // after a fast second one and showing a number the rule no longer produces.
   const requestRef = useRef(0);
-
-  const localized = useCallback(
-    (map: Record<string, string>, fallback: string): string =>
-      map[locale]?.trim() || Object.values(map).find((v) => v.trim() !== '') || fallback,
-    [locale],
-  );
 
   useEffect(() => {
     let cancelled = false;
@@ -161,23 +157,26 @@ export function FeedCriteriaPanel(props: FeedCriteriaPanelProps): ReactNode {
 
   const attributeFields = useMemo<RuleAttributeField[]>(
     () =>
-      attributes.map((attribute) => ({
-        attributeKey: attribute.key,
-        label: localized(attribute.label, attribute.labelDefault || attribute.key),
-      })),
-    [attributes, localized],
+      attributes
+        // Feature 172 (FR-044) — a Page Builder content attribute holds a
+        // document, which no selection rule can compare.
+        .filter((attribute) => attribute.type !== 'page_builder')
+        .map((attribute) => ({
+          attributeKey: attribute.key,
+          label: adminName(attribute.label, attribute.key, attribute.labelDefault),
+        })),
+    [adminName, attributes],
   );
 
   const fieldOptions = useMemo<RuleFieldOptions>(
     () => ({
       category: categories.map((category) => ({
         value: category.id,
-        label: localized(category.name, category.slug),
+        label: adminName(category.name, category.slug),
       })),
       status: [
         { value: 'active', label: 'active' },
         { value: 'inactive', label: 'inactive' },
-        { value: 'draft', label: 'draft' },
       ],
       productType: ['simple', 'configurable', 'grouped', 'bundle', 'virtual'].map((type) => ({
         value: type,
@@ -188,7 +187,7 @@ export function FeedCriteriaPanel(props: FeedCriteriaPanelProps): ReactNode {
         { value: 'out_of_stock', label: t('feeds.criteria.stock.outOfStock') },
       ],
     }),
-    [categories, localized, t],
+    [adminName, categories, t],
   );
 
   const zeroMatch = !counting && countError === null && preview?.matchedCount === 0;
@@ -214,7 +213,7 @@ export function FeedCriteriaPanel(props: FeedCriteriaPanelProps): ReactNode {
 
       <div aria-live="polite" className="text-sm text-muted-foreground">
         {counting ? (
-          <span className="b2b-help">{t('feeds.criteria.counting')}</span>
+          <span>{t('feeds.criteria.counting')}</span>
         ) : countError !== null ? (
           <span className="text-destructive">{countError}</span>
         ) : preview ? (

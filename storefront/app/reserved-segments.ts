@@ -62,6 +62,11 @@ export const RESERVED_TOP_LEVEL_SEGMENTS: readonly string[] = [
   'catalog',
   'checkout',
   'compare',
+  // Feature 169 — `app/forms/contact/route.ts`, the contact form's handler; feature 170 —
+  // `app/forms/submit/route.ts`, the `forms.Form` block's handler.
+  'forms',
+  // Spec 213 — `app/gone/page.tsx`, the page a URL redirect rule answering 410 renders.
+  'gone',
   'invitations',
   'kontakt',
   'llms.txt',
@@ -72,7 +77,9 @@ export const RESERVED_TOP_LEVEL_SEGMENTS: readonly string[] = [
   'orders',
   'organization',
   'p',
+  'paid-orders',
   'password-reset',
+  'payers',
   'preferences',
   'pwa',
   'quick-order',
@@ -87,4 +94,31 @@ export const RESERVED_TOP_LEVEL_SEGMENTS: readonly string[] = [
   'session-expired',
   'shopping-lists',
   'verify',
+];
+
+/**
+ * The top-level segments that are **language-neutral** (`specs/167-storefront-locale-path/`
+ * `contracts/url-shape.md` §4, OR-8): never prefixed with a language, never redirected
+ * for one, and given no language headers by the middleware. Every entry is a reserved
+ * segment (a unit test holds it).
+ *
+ * - `api` — route handlers (cache revalidation and the like), not pages;
+ * - `pwa` — the service worker's files;
+ * - `offline` — the static offline page, precached at one address;
+ * - `service-unavailable` — the outage rewrite target, never linked;
+ * - `gone` — the rewrite target of a URL redirect rule answering 410 (spec 213), never linked;
+ * - the files served at the root (`robots.txt`, `llms.txt`, `manifest.webmanifest`).
+ *
+ * Route handlers in the page namespace (`/newsletter/subscribe`, `/session-expired`)
+ * are deliberately **not** here: they are reached from a page and keep its prefix.
+ */
+export const LANGUAGE_NEUTRAL_SEGMENTS: readonly string[] = [
+  'api',
+  'gone',
+  'pwa',
+  'offline',
+  'service-unavailable',
+  'robots.txt',
+  'llms.txt',
+  'manifest.webmanifest',
 ];

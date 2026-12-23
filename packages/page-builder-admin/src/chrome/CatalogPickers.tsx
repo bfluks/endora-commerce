@@ -2,12 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import type { Field } from '@puckeditor/core';
-import { PB_DATA_METADATA } from '@endora-commerce/page-builder-core';
+import { PB_DATA_METADATA, PB_FIELD_INPUT_CLASS, useContentLocale } from '@endora-commerce/page-builder-core';
+import { pickLocalized } from '@endora-commerce/contracts';
 import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import { apiClient, normalize } from '@endora-commerce/admin-kit/lib';
 import { Button } from '@endora-commerce/admin-kit/ui';
+import { ModalDialog } from '@endora-commerce/admin-kit/components';
+import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
 
-const inputClassName = '_Input-input_bsxfo_26';
+/** The page builder's field input class (feature 163, T116: Puck's own class name went stale in 0.23). */
+const inputClassName = PB_FIELD_INPUT_CLASS;
 /** Match shadcn Button `h-9` — Puck's input padding is taller by default. */
 const pickerInputClassName = `${inputClassName} !box-border !h-9 !min-h-9 !py-0 !px-3 !text-sm leading-9`;
 const pickerButtonClass = 'h-9 shrink-0 px-3';
@@ -35,7 +39,8 @@ function slugsKey(slugs: string[]): string {
 interface AdminProduct {
   id: string;
   slug: string;
-  name: Record<string, string> | string;
+  /** Feature 174 (FR-031) — the Global name; the admin list answers no per-language map. */
+  name: string;
   sku: string;
   status?: string;
 }
@@ -48,12 +53,22 @@ interface AdminCategory {
   sortOrder: number;
 }
 
-function pickName(name: Record<string, string> | string, fallback: string): string {
+/**
+ * A category's name in the language being edited: categories keep their per-language map (feature
+ * 174, `contracts/readers.md` "Not readers"); a product's name is one Global string, read as it is.
+ * Issue #2602 — `pickLocalized`'s order (exact, primary, English, any name), not Polish first.
+ */
+function pickCategoryName(name: Record<string, string> | string, fallback: string, language: string): string {
   if (typeof name === 'string') return name || fallback;
-  return name['pl-PL'] ?? name['en-US'] ?? Object.values(name)[0] ?? fallback;
+  return pickLocalized(name, language) || fallback;
 }
 
-function flattenCategories(categories: AdminCategory[]): { slug: string; label: string }[] {
+/** Feature 174 (FR-031) — the product's Global name, else the fallback. */
+function productTitle(name: string, fallback: string): string {
+  return name || fallback;
+}
+
+function flattenCategories(categories: AdminCategory[], language: string): { slug: string; label: string }[] {
   const byParent = new Map<string | null, AdminCategory[]>();
   for (const cat of categories) {
     const key = cat.parentCategoryId;
@@ -66,7 +81,7 @@ function flattenCategories(categories: AdminCategory[]): { slug: string; label: 
     return nodes.flatMap((cat) => {
       const prefix = level > 0 ? `${'—'.repeat(level)} ` : '';
       return [
-        { slug: cat.slug, label: `${prefix}${pickName(cat.name, cat.slug)}` },
+        { slug: cat.slug, label: `${prefix}${pickCategoryName(cat.name, cat.slug, language)}` },
         ...walk(cat.id, level + 1),
       ];
     });
@@ -74,9 +89,15 @@ function flattenCategories(categories: AdminCategory[]): { slug: string; label: 
   return walk(null, 0);
 }
 
+/**
+ * The categories as options, named in the language being edited (the builder names it through
+ * `PageBuilderContentLocaleProvider`); outside a builder, in the admin's (issue #2602).
+ */
 function useCategoryOptions(): { categories: { slug: string; label: string }[]; loading: boolean } {
-  const [categories, setCategories] = useState<{ slug: string; label: string }[]>([]);
+  const [rows, setRows] = useState<AdminCategory[]>([]);
   const [loading, setLoading] = useState(true);
+  const { language: adminLanguage } = useTranslationContext();
+  const language = useContentLocale() ?? adminLanguage;
 
   useEffect(() => {
     let cancelled = false;
@@ -84,7 +105,7 @@ function useCategoryOptions(): { categories: { slug: string; label: string }[]; 
       setLoading(true);
       try {
         const res = await apiClient.get<{ data: AdminCategory[] }>('/api/v1/admin/catalog/categories');
-        if (!cancelled) setCategories(flattenCategories(res.data));
+        if (!cancelled) setRows(res.data);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -94,9 +115,16 @@ function useCategoryOptions(): { categories: { slug: string; label: string }[]; 
     };
   }, []);
 
+  const categories = useMemo(() => flattenCategories(rows, language), [rows, language]);
   return { categories, loading };
 }
 
+/**
+ * A catalogue search in the kit's `ModalDialog`, on the `overlay` layer above the
+ * fullscreen builder: focus trapped, Escape closes it, focus returns to the
+ * field's button (issue #1493, UX audit CONTENT-03). Each search draws its own
+ * Cancel / Apply row, so the shell adds no second close button.
+ */
 function ModalShell({
   title,
   onClose,
@@ -106,35 +134,10 @@ function ModalShell({
   onClose: () => void;
   children: React.ReactNode;
 }): ReactElement {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return (): void => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   return (
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-      onClick={onClose}
-    >
-      <div
-        className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border bg-background shadow-lg"
-        onClick={(e): void => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
-          <h2 className="text-base font-semibold">{title}</h2>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-            Close
-          </Button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
-      </div>
-    </div>
+    <ModalDialog layer="overlay" title={title} onClose={onClose} widthClassName="max-w-2xl">
+      {children}
+    </ModalDialog>
   );
 }
 
@@ -151,8 +154,9 @@ function ProductSearchModal({
   onClose: () => void;
   onApply: (slugs: string[]) => void;
 }): ReactElement | null {
+  const t = useTranslation('core');
   const [query, setQuery] = useState('');
-  const [status, setStatus] = useState<'all' | 'active' | 'draft' | 'inactive'>('active');
+  const [status, setStatus] = useState<'all' | 'active' | 'inactive'>('active');
   const [page, setPage] = useState(0);
   const [products, setProducts] = useState<AdminProduct[]>([]);
   const [total, setTotal] = useState(0);
@@ -208,41 +212,43 @@ function ProductSearchModal({
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
 
   return (
-    <ModalShell title="Select products" onClose={onClose}>
+    <ModalShell title={t('pageBuilder.catalogPicker.selectProducts')} onClose={onClose}>
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2">
           <div className="relative min-w-[12rem] flex-1">
-            <Search className="pointer-events-none absolute left-2 top-2.5 h-4 w-4 opacity-50" />
+            <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-2.5 h-4 w-4 opacity-50" />
             <input
+              type="text"
               className={`${inputClassName} pl-8`}
+              aria-label={t('pageBuilder.catalogPicker.searchProducts')}
               value={query}
               onChange={(e): void => {
                 setQuery(e.target.value);
                 setPage(0);
               }}
-              placeholder="Search by name, SKU or slug…"
+              placeholder={`${t('pageBuilder.catalogPicker.searchProducts')}…`}
             />
           </div>
           <select
             className={inputClassName}
+            aria-label={t('pageBuilder.catalogPicker.statusLabel')}
             value={status}
             onChange={(e): void => {
               setStatus(e.target.value as typeof status);
               setPage(0);
             }}
           >
-            <option value="all">All statuses</option>
-            <option value="active">Active</option>
-            <option value="draft">Draft</option>
-            <option value="inactive">Inactive</option>
+            <option value="all">{t('pageBuilder.catalogPicker.status.all')}</option>
+            <option value="active">{t('pageBuilder.catalogPicker.status.active')}</option>
+            <option value="inactive">{t('pageBuilder.catalogPicker.status.inactive')}</option>
           </select>
         </div>
 
-        <div className="rounded-md border">
+        <div className="rounded-md border" aria-busy={loading}>
           {loading ? (
-            <p className="p-4 text-sm text-muted-foreground">Loading…</p>
+            <p className="p-4 text-sm text-muted-foreground">{t('common.state.loading')}</p>
           ) : products.length === 0 ? (
-            <p className="p-4 text-sm text-muted-foreground">No products found.</p>
+            <p className="p-4 text-sm text-muted-foreground">{t('pageBuilder.catalogPicker.noProducts')}</p>
           ) : (
             <ul className="divide-y">
               {products.map((product) => {
@@ -259,7 +265,7 @@ function ProductSearchModal({
                       />
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-medium">
-                          {pickName(product.name, product.slug)}
+                          {productTitle(product.name, product.slug)}
                         </span>
                         <span className="block font-mono text-xs text-muted-foreground">
                           {product.sku} · {product.slug}
@@ -275,11 +281,12 @@ function ProductSearchModal({
 
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">
-            {draft.length} selected · page {page + 1} / {pageCount}
+            {t('pageBuilder.catalogPicker.selectedCount', { count: draft.length })} ·{' '}
+            {t('common.pagination.pageXofY', { page: page + 1, total: pageCount })}
           </span>
           <div className="flex gap-2">
             <Button type="button" variant="outline" size="sm" disabled={page <= 0} onClick={(): void => setPage((p) => p - 1)}>
-              Previous
+              {t('common.pagination.previous')}
             </Button>
             <Button
               type="button"
@@ -288,14 +295,14 @@ function ProductSearchModal({
               disabled={page + 1 >= pageCount}
               onClick={(): void => setPage((p) => p + 1)}
             >
-              Next
+              {t('common.pagination.next')}
             </Button>
           </div>
         </div>
 
         <div className="flex justify-end gap-2 border-t pt-3">
           <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
+            {t('common.action.cancel')}
           </Button>
           {multiple ? (
             <Button
@@ -305,7 +312,7 @@ function ProductSearchModal({
                 onClose();
               }}
             >
-              Apply selection
+              {t('pageBuilder.catalogPicker.applySelection')}
             </Button>
           ) : null}
         </div>
@@ -327,6 +334,7 @@ function CategorySearchModal({
   onClose: () => void;
   onApply: (slugs: string[]) => void;
 }): ReactElement | null {
+  const t = useTranslation('core');
   const { categories, loading } = useCategoryOptions();
   const [query, setQuery] = useState('');
   const [draft, setDraft] = useState<string[]>(selectedSlugs);
@@ -359,19 +367,24 @@ function CategorySearchModal({
   };
 
   return (
-    <ModalShell title={multiple ? 'Select categories' : 'Select category'} onClose={onClose}>
+    <ModalShell
+      title={multiple ? t('pageBuilder.catalogPicker.selectCategories') : t('pageBuilder.catalogPicker.selectCategory')}
+      onClose={onClose}
+    >
       <div className="space-y-3">
         <input
+          type="text"
           className={inputClassName}
+          aria-label={t('pageBuilder.catalogPicker.filterCategories')}
           value={query}
           onChange={(e): void => setQuery(e.target.value)}
-          placeholder="Filter categories…"
+          placeholder={`${t('pageBuilder.catalogPicker.filterCategories')}…`}
         />
-        <div className="max-h-80 overflow-y-auto rounded-md border">
+        <div className="max-h-80 overflow-y-auto rounded-md border" aria-busy={loading}>
           {loading ? (
-            <p className="p-4 text-sm text-muted-foreground">Loading…</p>
+            <p className="p-4 text-sm text-muted-foreground">{t('common.state.loading')}</p>
           ) : filtered.length === 0 ? (
-            <p className="p-4 text-sm text-muted-foreground">No categories found.</p>
+            <p className="p-4 text-sm text-muted-foreground">{t('pageBuilder.catalogPicker.noCategories')}</p>
           ) : (
             <ul className="divide-y">
               {filtered.map((cat) => {
@@ -395,7 +408,7 @@ function CategorySearchModal({
         </div>
         <div className="flex justify-end gap-2 border-t pt-3">
           <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
+            {t('common.action.cancel')}
           </Button>
           {multiple ? (
             <Button
@@ -405,7 +418,7 @@ function CategorySearchModal({
                 onClose();
               }}
             >
-              Apply
+              {t('pageBuilder.catalogPicker.apply')}
             </Button>
           ) : null}
         </div>
@@ -496,7 +509,7 @@ function ProductSlugsFieldControl({
         const next: Record<string, string> = {};
         for (const product of res.data) {
           if (selected.includes(product.slug)) {
-            next[product.slug] = `${pickName(product.name, product.slug)} (${product.sku})`;
+            next[product.slug] = `${productTitle(product.name, product.slug)} (${product.sku})`;
           }
         }
         for (const slug of selected) {
@@ -590,7 +603,7 @@ function CategorySlugsFieldControl({
   );
 }
 
-function SingleCategoryFieldControl({
+export function SingleCategoryFieldControl({
   value,
   onChange,
   readOnly,
@@ -639,7 +652,7 @@ function SingleCategoryFieldControl({
   );
 }
 
-function SingleProductFieldControl({
+export function SingleProductFieldControl({
   value,
   onChange,
   readOnly,
@@ -671,7 +684,7 @@ function SingleProductFieldControl({
         const product = res.data.find((p) => p.slug === selected);
         if (!cancelled) {
           setSelectedLabel(
-            product ? `${pickName(product.name, product.slug)} (${product.sku})` : selected,
+            product ? `${productTitle(product.name, product.slug)} (${product.sku})` : selected,
           );
         }
       } catch {

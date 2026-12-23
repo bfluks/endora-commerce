@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ReactElement } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { AdminCrawlerFilePreview, AdminZoneProps } from '@endora-commerce/contracts';
 import { composeCrawlerFile } from '@endora-commerce/contracts';
@@ -151,6 +151,21 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
+/**
+ * The contributions' chunks, loaded before any test waits on the DOM (issue #1416).
+ *
+ * `AdminZone` renders each one through `React.lazy` with a `null` fallback, and under vitest a
+ * chunk is vite-node transforming its module graph on demand, a cost the browser does not have.
+ * On a loaded runner the first rendering test spent its whole wait budget on that transform and
+ * failed with the preview still asking. Awaiting each contribution's own factory puts the module
+ * in the cache the lazy component imports from, so every wait below covers the preview's render
+ * and its reads, and nothing else.
+ */
+beforeAll(async () => {
+  const zones = (seo.contributions.zones ?? []).filter((entry) => entry.zone === 'settings.setting.after');
+  await Promise.all(zones.map((entry) => entry.component()));
+});
+
 /** The one block: the file. */
 const file = (container: HTMLElement): HTMLElement | null => part(container, 'file');
 const heading = (name: string): HTMLElement => screen.getByRole('heading', { name, level: 2 });
@@ -183,7 +198,10 @@ describe('seo declares its contributions beside its settings', () => {
   });
 
   it('every contribution is narrowed to one setting: none renders beside a setting of another module', () => {
-    for (const entry of seo.contributions.zones ?? []) {
+    // Only the Settings screen's zone: the product editor's SEO link (feature 163) is not a setting row.
+    const settingRows = (seo.contributions.zones ?? []).filter((entry) => entry.zone === 'settings.setting.after');
+    expect(settingRows.length).toBeGreaterThan(0);
+    for (const entry of settingRows) {
       expect(typeof entry.match?.['settingCode']).toBe('string');
     }
   });
@@ -430,7 +448,7 @@ describe('the robots.txt preview', () => {
     const warning = notice(container, 'storefront-outdated') as HTMLElement;
     // It says what is known — not confirmed — rather than what is inferred.
     expect(warning.textContent).toContain('did not confirm');
-    expect(warning.textContent).toContain('may run an older version');
+    expect(warning.textContent).toContain('may need an update');
     const block = file(container) as HTMLElement;
     expect(block.textContent).toBe(BASE);
     expect(warning.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { Download, Upload } from 'lucide-react';
-import { ApiError, apiBaseUrl, apiClient } from '@endora-commerce/admin-kit/lib';
+import type { BulkImportWarning, ImportProfile } from '@endora-commerce/contracts';
+import { ApiError, apiBaseUrl, apiClient, useAuth } from '@endora-commerce/admin-kit/lib';
 import {
   Alert,
   AlertDescription,
@@ -10,14 +11,22 @@ import {
   CardHeader,
   CardTitle,
   PageHeader,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
+  InlineStatus,
+  useInlineStatus,
 } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
+import { listProductProfiles } from '../components/import-profiles-api.js';
+import { ImportProfilesSection, type ImportProfilesSectionHandle } from '../components/ImportProfilesSection.js';
+import { ImportWarningsList, RefusedCellsTable, RowErrorsTable, type RefusedCell } from '../components/ImportReportLists.js';
+import { importOutcome } from '../lib/import-report.js';
+import { ProductsImport, type ProductsImportProps } from '../components/ProductsImport.js';
+import { UrlRedirectsImport } from '../components/UrlRedirectsImport.js';
+
+/**
+ * Entities whose import is a step flow of its own — a dry run first, then "Apply" — rather than
+ * the one-step upload: products (feature 174) and URL redirects (spec 213).
+ */
+const STEPPED_IMPORTS: ReadonlySet<string> = new Set(['products', 'url-redirects']);
 
 /**
  * The import/export centre — the first admin screen that lives in the module
@@ -87,11 +96,50 @@ export default function ImportExportPage(): ReactNode {
     void load();
   }, [load]);
 
+  // Feature 174 (`contracts/import-profiles-and-csv.md` §4) — the profiles the products import
+  // requires. Every profile route is gated `catalog:write`, so an operator without it neither
+  // sees the section nor asks for the list.
+  const canManageProfiles = useAuth().hasPermission('catalog:write');
+  const [profiles, setProfiles] = useState<ImportProfile[]>([]);
+  const [profilesLoading, setProfilesLoading] = useState(canManageProfiles);
+  const [profilesError, setProfilesError] = useState(false);
+
+  const loadProfiles = useCallback(async (): Promise<void> => {
+    setProfilesLoading(true);
+    setProfilesError(false);
+    try {
+      setProfiles(await listProductProfiles());
+    } catch {
+      setProfilesError(true);
+    } finally {
+      setProfilesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (canManageProfiles) void loadProfiles();
+  }, [canManageProfiles, loadProfiles]);
+
+  // Issue #1528 (Proximity): the products import reaches the profiles section, which sits below
+  // every entity card, collapsed, through these two.
+  const profilesSection = useRef<ImportProfilesSectionHandle>(null);
+  const profileLinks: ProfileLinks | undefined = canManageProfiles
+    ? {
+        profilesError,
+        onRetryProfiles: (): void => {
+          void loadProfiles();
+        },
+        onManageProfiles: (): void => profilesSection.current?.reveal(),
+        onCreateProfile: (): void => profilesSection.current?.create(),
+      }
+    : undefined;
+
   return (
     <>
       <PageHeader
         title={t('page.title')}
         description={t('page.description')}
+        help={t('page.help')}
       />
       {loadError ? (
         <Alert variant="destructive">
@@ -106,20 +154,69 @@ export default function ImportExportPage(): ReactNode {
       ) : null}
       <div className="space-y-4">
         {entities.map((entity) => (
-          <EntityCard key={entity.name} entity={entity} />
+          <EntityCard
+            key={entity.name}
+            entity={entity}
+            profiles={profiles}
+            profilesLoading={profilesLoading}
+            profileLinks={profileLinks}
+          />
         ))}
+        {canManageProfiles ? (
+          <ImportProfilesSection
+            ref={profilesSection}
+            profiles={profiles}
+            loading={profilesLoading}
+            loadError={profilesError}
+            onChanged={(): void => {
+              void loadProfiles();
+            }}
+          />
+        ) : null}
       </div>
     </>
   );
 }
 
-function EntityCard({ entity }: { entity: EntityConfig }): ReactNode {
+/**
+ * What a one-step import answers (`ImportReport` of the service): the count, the rows that rolled
+ * the file back, and — `specs/214-category-url-keys/` — the cells refused while the rest of their
+ * row applied and the run's warnings. Every list is optional but `errors`: an entity that has none
+ * of them leaves them out.
+ */
+interface OneStepImportReport {
+  imported: number;
+  errors: Array<{ rowNumber: number; reason: string }>;
+  fieldErrors?: RefusedCell[];
+  warnings?: BulkImportWarning[];
+}
+
+type ProfileLinks = Pick<
+  ProductsImportProps,
+  'profilesError' | 'onRetryProfiles' | 'onManageProfiles' | 'onCreateProfile'
+>;
+
+function EntityCard({
+  entity,
+  profiles,
+  profilesLoading,
+  profileLinks,
+}: {
+  entity: EntityConfig;
+  profiles: ImportProfile[];
+  profilesLoading: boolean;
+  profileLinks: ProfileLinks | undefined;
+}): ReactNode {
   const t = useTranslation('import_export');
   const [importing, setImporting] = useState(false);
+  // A whole-file success is the result of the action: it goes beside the trigger (DEC-12 a). A
+  // rolled-back file is a refusal and stays a warning banner, with its row errors. Every outcome is
+  // announced once, by the status region mounted before it had text: for a rolled-back file it
+  // carries the banner's sentence unseen, and the banner announces nothing.
+  const status = useInlineStatus();
+  const { show: showStatus, clear: clearStatus } = status;
   const [importMessage, setImportMessage] = useState<string | null>(null);
-  const [importErrors, setImportErrors] = useState<Array<{ rowNumber: number; reason: string }>>(
-    [],
-  );
+  const [report, setReport] = useState<OneStepImportReport | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
   const onFileChange = useCallback(
@@ -129,35 +226,50 @@ function EntityCard({ entity }: { entity: EntityConfig }): ReactNode {
       if (!file) return;
 
       setImporting(true);
+      clearStatus();
       setImportMessage(null);
-      setImportErrors([]);
+      setReport(null);
       setImportError(null);
       try {
         const csv = await file.text();
-        const res = await apiClient.post<{
-          data: { imported: number; errors: Array<{ rowNumber: number; reason: string }> };
-        }>(`/api/v1/admin/import/${entity.name}`, csv, {
+        const res = await apiClient.post<{ data: OneStepImportReport }>(`/api/v1/admin/import/${entity.name}`, csv, {
           headers: { 'Content-Type': 'text/csv' },
         });
-        if (res.data.errors.length === 0) {
-          setImportMessage(t('imported', { count: res.data.imported }));
-        } else {
-          setImportMessage(t('rolledBack', { count: res.data.errors.length }));
-          setImportErrors(res.data.errors);
+        const data = res.data;
+        const warnings = data.warnings?.length ?? 0;
+        // Spec 214 — the sentence beside the trigger says which of the four outcomes this was; the
+        // lists below it say which rows.
+        switch (importOutcome(data)) {
+          case 'rolledBack': {
+            const message = t('rolledBack', { count: data.errors.length });
+            setImportMessage(message);
+            showStatus(message, 'warning');
+            break;
+          }
+          case 'partial':
+            showStatus(t('importedPartial', { count: data.imported, refused: data.fieldErrors?.length ?? 0 }), 'warning');
+            break;
+          case 'empty':
+            showStatus(t('importedNone'), 'info');
+            break;
+          case 'imported':
+            showStatus(warnings > 0 ? t('importedWithWarnings', { count: data.imported, warnings }) : t('imported', { count: data.imported }));
+            break;
         }
+        setReport(data);
       } catch (err) {
         setImportError(err instanceof ApiError ? err.envelope.error.message : t('error.import'));
       } finally {
         setImporting(false);
       }
     },
-    [entity.name, t],
+    [entity.name, t, showStatus, clearStatus],
   );
 
   const exportHref = `${apiBaseUrl}/api/v1/admin/export/${entity.name}.csv`;
 
   return (
-    <Card>
+    <Card data-entity={entity.name}>
       <CardHeader>
         {/* The label is a translation of the slug the server named; an entity
             with no key of its own renders the raw key rather than disappearing. */}
@@ -177,7 +289,7 @@ function EntityCard({ entity }: { entity: EntityConfig }): ReactNode {
             <span className="text-xs text-muted-foreground">
               {t('importNotSupported')}
             </span>
-          ) : entity.canImport ? (
+          ) : entity.canImport && !STEPPED_IMPORTS.has(entity.name) ? (
             <Button
               asChild
               size="sm"
@@ -199,7 +311,17 @@ function EntityCard({ entity }: { entity: EntityConfig }): ReactNode {
               </label>
             </Button>
           ) : null}
+          {/* Mounted before it has text, so the result is announced (WCAG 2.2 SC 4.1.3). */}
+          <InlineStatus {...status.props} visuallyHidden={importMessage !== null} data-testid="entity-import-status" />
         </div>
+
+        {/* Feature 174 — products import through a required profile and a dry run first. */}
+        {entity.name === 'products' && entity.importHeader && entity.canImport ? (
+          <ProductsImport profiles={profiles} profilesLoading={profilesLoading} {...profileLinks} />
+        ) : null}
+
+        {/* Spec 213 — URL redirects: checked first; a refused row does not stop the run. */}
+        {entity.name === 'url-redirects' && entity.importHeader && entity.canImport ? <UrlRedirectsImport /> : null}
 
         {entity.importHeader && entity.canImport ? (
           <p className="text-xs text-muted-foreground">
@@ -217,28 +339,13 @@ function EntityCard({ entity }: { entity: EntityConfig }): ReactNode {
           </Alert>
         ) : null}
         {importMessage ? (
-          <Alert variant={importErrors.length > 0 ? 'warning' : 'success'}>
+          <Alert variant="warning" live="off">
             <AlertDescription>{importMessage}</AlertDescription>
           </Alert>
         ) : null}
-        {importErrors.length > 0 ? (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t('column.rowNumber')}</TableHead>
-                <TableHead>{t('column.reason')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {importErrors.map((err) => (
-                <TableRow key={`${err.rowNumber}-${err.reason}`}>
-                  <TableCell>{err.rowNumber}</TableCell>
-                  <TableCell>{err.reason}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        ) : null}
+        {report !== null ? <RowErrorsTable errors={report.errors} /> : null}
+        {report !== null ? <RefusedCellsTable fieldErrors={report.fieldErrors ?? []} /> : null}
+        {report !== null ? <ImportWarningsList warnings={report.warnings ?? []} /> : null}
       </CardContent>
     </Card>
   );

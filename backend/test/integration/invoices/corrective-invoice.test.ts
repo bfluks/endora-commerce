@@ -29,6 +29,7 @@ import {
  * assertion these tests were always making; before the move it was true for free.
  */
 import { CorrectiveInvoiceProvider } from '../../../../packages/modules/invoices/dist/backend/services/corrective-invoice.js';
+import { invoicesTestCommandBus } from '../../helpers/invoices-command-bus.js';
 
 import {
   InvoiceNumberGenerator,
@@ -79,6 +80,7 @@ describe('invoices — corrective invoice from a return (US3)', () => {
     provider = new CorrectiveInvoiceProvider(
       h.em,
       () => new InvoiceNumberGenerator(createSettingsPatternResolver(h.settings.settingsService)),
+      invoicesTestCommandBus(h),
     );
   });
   afterAll(async () => {
@@ -149,6 +151,29 @@ describe('invoices — corrective invoice from a return (US3)', () => {
     });
     const corr = await h.em().findOneOrFail(Invoice, { id: result.invoiceId });
     expect(Number(corr.total)).toBe(6648.15); // original gross, not 999999
+  });
+
+  it('does not count a cancelled correction against the cap (#417, review of PR #423)', async () => {
+    const { orderId, itemIds } = await issueBaseInvoice();
+    const first = await issuedCorrection({
+      orderId,
+      lines: [{ orderItemId: itemIds[0], productName: 'Everything', quantity: 1, amount: 999999 }],
+      total: 999999,
+      currency: 'PLN',
+    });
+    const em = h.em().fork();
+    const cancelled = await em.findOneOrFail(Invoice, { id: first.invoiceId });
+    cancelled.status = 'cancelled';
+    await em.flush();
+    const second = await issuedCorrection({
+      orderId,
+      lines: [{ orderItemId: itemIds[0], productName: 'Everything', quantity: 1, amount: 1107 }],
+      total: 1107,
+      currency: 'PLN',
+    });
+    const corr = await h.em().fork().findOneOrFail(Invoice, { id: second.invoiceId });
+    // Counted, the cancelled 6648.15 would leave nothing to credit.
+    expect([corr.total, corr.netTotal, corr.taxTotal]).toEqual(['1107.00', '900.00', '207.00']);
   });
 
   /**
@@ -312,7 +337,8 @@ describe('invoices — corrective invoice from a return (US3)', () => {
       }),
     ).rejects.toMatchObject({
       statusCode: 422,
-      details: { code: 'correction_currency_mismatch', originalCurrency: 'PLN', requestedCurrency: 'EUR' },
+      code: 'INVOICE_CORRECTION_CURRENCY_MISMATCH',
+      details: { invoiceCurrency: 'PLN', requestedCurrency: 'EUR' },
     });
 
     // The refusal is at the seam: no document, and no correction number drawn.

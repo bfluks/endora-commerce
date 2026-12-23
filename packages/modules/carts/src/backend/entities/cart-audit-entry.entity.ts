@@ -1,5 +1,6 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property } from '@mikro-orm/core';
-import { GlobalEntity } from '@endora-commerce/platform/tenancy';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property } from '@mikro-orm/decorators/legacy';
+import { TransitivelyScoped } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
 /**
@@ -11,8 +12,16 @@ import { randomUUID } from 'crypto';
  * audit timeline stays whole. Splitting the two tables keeps the cart UI
  * tight (typed `from_state` / `to_state` / `metadata`) without bloating
  * the generic audit feed.
+ *
+ * Classified `@TransitivelyScoped('Cart', 'cartId')` (issue #2501): a row
+ * has no tenant column of its own and belongs to exactly one
+ * `@CustomerScoped` cart, so its tenant is the cart's. The classification
+ * attaches no query filter: every read loads the cart through the scoped
+ * path first (`CartAdminService.getAudit` refuses a cart outside the
+ * caller's scope with the unknown-cart 404) and reads entries by that
+ * cart's id only.
  */
-@GlobalEntity()
+@TransitivelyScoped('Cart', 'cartId')
 @Entity({ tableName: 'cart_audit_entries' })
 export class CartAuditEntry {
   [OptionalProps]?:
@@ -89,7 +98,8 @@ export type CartAuditAction =
   | 'line_added'
   | 'line_removed'
   | 'line_qty_changed'
-  | 'cart_merged_from_anon';
+  | 'cart_merged_from_anon'
+  | 'lines_restored_from_rejection';
 
 export const CART_AUDIT_ACTIONS: readonly CartAuditAction[] = [
   'status_changed',
@@ -110,4 +120,5 @@ export const CART_AUDIT_ACTIONS: readonly CartAuditAction[] = [
   'line_removed',
   'line_qty_changed',
   'cart_merged_from_anon',
+  'lines_restored_from_rejection',
 ] as const;

@@ -1,20 +1,27 @@
 ---
-title: import_export
+title: Import / eksport
 description: Import i eksport CSV do masowej edycji encji
 ---
 
-# `import_export`
+# Import / eksport (`import_export`)
 
 Import i eksport CSV do masowej edycji danych. Moduł ma własny, niewielki koder i dekoder RFC 4180
-(bez nowej zależności) oraz rejestr adapterów dla poszczególnych encji.
+(bez nowej zależności), rejestr adapterów dla poszczególnych encji oraz **profile importu**, według
+których import produktów mapuje języki źródłowe.
 
 ## API publiczne
 
-| Metoda i ścieżka | Kto | Przeznaczenie |
+| Metoda + ścieżka | Odbiorca | Cel |
 | --- | --- | --- |
-| `GET /api/v1/admin/import-export/entities` | administrator (dowolne uprawnienie encji z tabeli niżej) | Encje, z których może korzystać wywołujący, z polami `canExport` / `canImport` |
-| `GET /api/v1/admin/export/:entity.csv` | administrator (uprawnienie eksportu encji) | Pobranie CSV strumieniowo, z nagłówkami pliku do pobrania |
-| `POST /api/v1/admin/import/:entity` | administrator (uprawnienie importu encji) | Zastosowanie treści `text/csv` w jednej transakcji |
+| `GET /api/v1/admin/import-export/entities` | administrator (dowolne uprawnienie encji z tabeli poniżej) | Encje dostępne dla wywołującego, z `canExport` / `canImport` |
+| `GET /api/v1/admin/export/:entity.csv` | administrator (uprawnienie eksportu encji) | Strumieniowe pobranie CSV z nagłówkami załącznika |
+| `POST /api/v1/admin/import/:entity` | administrator (uprawnienie importu encji) | Zastosowanie treści `text/csv` (plik produktów najwyżej 10 MiB, plik przekierowań URL najwyżej 20 MiB; pozostałe encje domyślny limit serwera) |
+| `GET /api/v1/admin/import-export/profiles?entity=products` | administrator (`catalog:write`) | Lista profili importu |
+| `GET /api/v1/admin/import-export/profiles/:id` | administrator (`catalog:write`) | Jeden profil importu |
+| `POST /api/v1/admin/import-export/profiles` | administrator (`catalog:write`) | Utworzenie profilu importu |
+| `PATCH /api/v1/admin/import-export/profiles/:id` | administrator (`catalog:write`) | Zmiana profilu importu |
+| `DELETE /api/v1/admin/import-export/profiles/:id` | administrator (`catalog:write`) | Usunięcie profilu importu |
+| `GET /api/v1/admin/import-export/channel-targets` | administrator (`catalog:write`) | Kanały, do których profil może zapisywać: tylko identyfikator, kod, nazwa w każdym języku i języki |
 
 ## Obsługiwane encje
 
@@ -25,52 +32,256 @@ do których ma uprawnienie.
 
 | Encja | Eksport | Import | Uprawnienie eksportu | Uprawnienie importu | Uwagi |
 | --- | --- | --- | --- | --- | --- |
-| `products` | ✓ | ✓ | `catalog:read` | `catalog:write` | Wielojęzyczne `name` / `description` są sprowadzane do jednego języka (`en-US`); `type` produktu nie można zmienić po utworzeniu |
-| `categories` | ✓ | ✓ | `catalog:read` | `catalog:write` | Kategorie nadrzędne są wskazywane przez `parent_slug`; wiersze kategorii nadrzędnych muszą występować przed podrzędnymi |
+| `products` | ✓ | ✓ | `catalog:read` | `catalog:write` | Kolumny globalne, kanału oraz kanału i języka; import wymaga profilu i zapisuje produkty pojedynczo; `type` produktu nie można zmienić po utworzeniu |
+| `categories` | ✓ | ✓ | `catalog:read` | `catalog:write` | Wiersze dopasowywane po `id`, a bez niego po `slug`; klucze URL dla każdego kanału sprzedaży i języka; kategorie nadrzędne są wskazywane przez `parent_slug`; wiersze kategorii nadrzędnych muszą występować przed podrzędnymi |
 | `stock` | ✓ | ✓ | `inventory:read` | `inventory:write` | Operatorzy zmieniają tylko `on_hand`; rezerwacje są tylko do odczytu |
 | `customers` | ✓ | — | `customers:read` | — | Import celowo nieobsługiwany — masowe tworzenie kont wymaga historii haseł, której nie da się przekazać w pliku CSV |
 | `orders` | ✓ | — | `orders:read` | — | Zamówienia powstają w procesie checkoutu; import historycznych zamówień ominąłby stany magazynowe, płatności i limity kredytowe |
+| `url-redirects` | ✓ | ✓ | `url_redirects:read` | `url_redirects:write` | Dostępna, gdy `url_redirects` jest włączony; najpierw sprawdzenie, a odrzucony wiersz nie zatrzymuje pozostałych (niżej) |
 
-Przedstawiciel handlowy ograniczony do przypisanych organizacji eksportuje tylko klientów
-i zamówienia tych organizacji — te same wiersze, które widzi na listach klientów i zamówień.
+Import encji, którą można tylko eksportować, daje odpowiedź `405 IMPORT_NOT_SUPPORTED` z
+`details.entity`, a operator czyta komunikat we własnym języku. Uprawnienie jest sprawdzane
+najpierw, więc wywołujący, który w ogóle nie może korzystać z encji, dostaje odmowę `403`. Do
+zgłoszenia #644 kodem odpowiedzi był `405 VALIDATION_FAILED`.
 
-## Jak działa import
+Przedstawiciel handlowy eksportuje tylko klientów i zamówienia organizacji, do których sięga —
+przypisanych do niego i każdej organizacji, do której nie jest przypisany żaden przedstawiciel —
+te same wiersze, które widzi na listach klientów i zamówień.
 
-Każdy import działa w jednej transakcji MikroORM. Jeśli choć jeden wiersz nie przejdzie walidacji,
-cała operacja jest wycofywana, a odpowiedź zawiera raport błędów z numerami wierszy (liczonymi od 1,
-bez wiersza nagłówka, tak jak w arkuszach kalkulacyjnych). Dzięki temu ponowne przesłanie pliku po
-poprawce daje przewidywalny wynik.
+Arkusz klientów ma kolumny `email`, `organization_name`, `first_name`, `last_name`,
+`organization_role_name`, `organization_role_kind`, `email_verified_at` i `last_login_at`.
+`organization_role_name` to nazwa roli, którą konto ma w swojej organizacji (angielska etykieta
+dla ról predefiniowanych *Administrator* i *Member*, własna nazwa roli niestandardowej).
+`organization_role_kind` przyjmuje wartość `administrator`, `member` lub `custom`. Zastępują one
+kolumnę `role` (`organization_admin` / `regular_user`) z wcześniejszych wersji.
+
+## Jak działa import (każda encja poza produktami i przekierowaniami URL)
+
+Import działa w jednej transakcji. Jeśli którykolwiek wiersz nie przejdzie walidacji, cała paczka
+jest wycofywana, a odpowiedź podaje błędy według numerów wierszy (wiersz nagłówka to wiersz 1),
+tak jak pokazują je arkusze kalkulacyjne. Dzięki temu ponowne wgranie poprawionego pliku daje
+przewidywalny wynik.
+
+Po imporcie ekran mówi, co się stało: plik zaimportowano, zaimportowano go z ostrzeżeniami,
+zaimportowano go, ale część komórek odrzucono, plik nie miał wierszy z danymi albo import wycofano.
+Pod spodem wymienia odrzucone wiersze, odrzucone komórki (`fieldErrors`) i ostrzeżenia, każde z tym
+samym numerem wiersza. Odrzucona komórka, na przykład klucz URL kategorii używany przez inną
+kategorię, nie zatrzymuje reszty wiersza. Ostrzeżenie, na przykład klucz URL, który jest też starym
+adresem przekierowania URL, niczego nie odrzuca.
+
+## Plik kategorii
+
+| Kolumna | Eksport | Import | Znaczenie |
+| --- | --- | --- | --- |
+| `id` | zawsze, jako pierwsza | opcjonalna | Wiersz z `id` jest dopasowywany po nim, a `id` musi wskazywać istniejącą kategorię (nieznane `id` to błąd wiersza). Wiersz bez `id` jest dopasowywany po `slug`. |
+| `slug` | tak | wymagana albo `urlKey` | **Globalny klucz URL** kategorii. W wierszu z `id` inna wartość zmienia globalny klucz. Jest porównywany po normalizacji (Unicode NFC, małe litery), więc `Buty` wskazuje kategorię `buty`. |
+| `urlKey` | — | alias `slug` | Plik zawierający jednocześnie `slug` i `urlKey` jest odrzucany w całości. |
+| `parent_slug` | tak | wymagana | Globalny klucz kategorii nadrzędnej; pusta wartość oznacza kategorię główną. |
+| `sort_order`, `name_en`, `is_active` | tak | jak dotąd | — |
+| `urlKey@<channel code>` | po jednej dla każdego kanału sprzedaży | opcjonalna | Klucz **kanału**, na przykład `urlKey@pl_retail`. |
+| `urlKey@<channel code>/<language>` | po jednej dla każdego języka kanału | opcjonalna | Klucz **kanału i języka**, na przykład `urlKey@pl_retail/en-US`. |
+
+Eksport podaje kolumny kluczy w kolejności kodów kanałów: kolumna kanału, a po niej kolumny jego
+języków. Komórka zawiera własny klucz kategorii w danym zakresie i jest pusta tam, gdzie kategoria
+dziedziczy, więc import niezmienionego pliku z eksportu nie zapisuje żadnego klucza i niczego nie
+zmienia. Kody kanałów i języki w nagłówku są porównywane bez względu na wielkość liter.
+
+| Komórka klucza | Skutek |
+| --- | --- |
+| klucz | Ustawia klucz, zapisany małymi literami: słowa z małych liter połączone łącznikami, najwyżej 160 znaków. |
+| `INHERIT` (dokładnie, cała komórka) | Usuwa własny klucz; zakres znów używa klucza poziomu wyżej. |
+| pusta | Bez zmian. |
+| `NULL` | Błąd wiersza: klucz nigdy nie jest pusty. |
+
+| Co | Wynik |
+| --- | --- |
+| Nieznany kod kanału, język, którego kanał nie oferuje, ten sam zakres podany dwa razy, `slug` razem z `urlKey` | Cały plik jest odrzucany (`400 VALIDATION_FAILED`); nic nie zostaje zaimportowane. |
+| Nieznane `id` lub `parent_slug`; `NULL` albo niepoprawny klucz w komórce klucza; `slug`, który nie jest poprawnym kluczem; nowa kategoria z globalnym kluczem, który ma już inna kategoria (`CATEGORY_SLUG_TAKEN`) | Błąd wiersza: plik niczego nie zapisuje. |
+| Klucz kanału lub kanału i języka, który ma już inna kategoria (`CATEGORY_URL_KEY_TAKEN`); zmiana globalnego klucza na klucz, który ma już inna kategoria (`CATEGORY_SLUG_TAKEN`); każdy nowy klucz ponad 1 000. w pliku (`limit_reached`) | Odrzucona komórka w `fieldErrors`: ten klucz nie zostaje zapisany, a reszta wiersza i pliku zostaje zaimportowana. |
+
+Nowe kategorie powstają, zanim zostaną zastosowane zmiany kluczy z pliku, więc nowa kategoria nie
+może przejąć globalnego klucza, który zwalnia zmiana w tym samym pliku. Taką zmianę zaimportuj jako
+dwa pliki.
+
+**Duży plik zajmuje klucze kategorii na czas importu.** Plik, który zapisuje więcej niż 64 klucze,
+rezerwuje wszystkie klucze URL kategorii na cały czas importu, zamiast po jednym kluczu. W tym czasie
+każdy zapis, który zmienia klucz kategorii, czeka na niego do 30 sekund: zapis edytora kategorii
+zmieniający klucz URL albo klucz kanału, utworzenie lub usunięcie kategorii, nowy klucz zapisywany
+przez integrację i mniejszy plik kategorii. Zapis, który nie zmienia żadnego klucza, na przykład nowa
+nazwa, nie czeka. Zapis, który po 30 sekundach nadal czeka, jest odrzucany z
+`409 CATEGORY_URL_KEYS_IMPORT_IN_PROGRESS` i niczego nie zapisuje; panel informuje, że trwa import
+pliku kategorii, a zapis można powtórzyć po jego zakończeniu. Mniejszy plik, który po 30 sekundach
+nadal czeka, jest odrzucany w całości z `409 CATEGORIES_IMPORT_IN_PROGRESS`: nic nie zostaje
+zaimportowane i nie ma raportu.
+
+Duży plik również czeka, do 30 sekund, na inny duży plik albo na zapis zmian kluczy. Duży plik, który
+w tym czasie nie może się rozpocząć, jest odrzucany w całości z `409 CATEGORIES_IMPORT_IN_PROGRESS`:
+nic nie zostaje zaimportowane i nie ma raportu, jak przy każdym innym odrzuceniu całego pliku.
+Zaimportuj go ponownie za chwilę, a duże pliki kategorii importuj po jednym.
+
+Plik, który zmienia klucze kategorii, gdy trwa inny zapis tej kategorii albo tego samego klucza,
+czeka na niego do 5 sekund. Plik, który nadal czeka, jest odrzucany w całości z
+`409 CATEGORY_URL_KEY_WRITE_CONTENDED`: nic nie zostaje zaimportowane i nie ma raportu. Zaimportuj go
+ponownie za chwilę.
+
+Import jest jedną zmianą zapisaną w dzienniku audytu (`catalog.categories.import`); jej wpis liczy
+zapisane i odrzucone klucze. Każda kategoria, której klucze się zmieniły, jest ogłaszana raz, więc
+sklep, menu i mapy witryny przejmują jej nowe adresy.
+
+## Import przekierowań URL
+
+Plik i jego wiersze opisuje strona modułu *Przekierowania URL*. Dwie rzeczy różnią się
+tu od pozostałych encji. Ekran zawsze najpierw sprawdza plik
+(`POST /api/v1/admin/import/url-redirects?dryRun=true`) i pokazuje raport, zanim *Zastosuj* wyśle
+ten sam plik ponownie; *Kieruj łańcuchy na stronę docelową* wysyła z oboma `flattenChains=true`, a
+nazwa pliku trafia jako `fileName`. Poza tym odrzucony wiersz nie zatrzymuje importu:
+`url_redirects` stosuje przyjęte wiersze jako jedną zmianę, więc `errors` w raporcie pozostaje
+puste, a odpowiedź zawiera `summary` (utworzone, zmienione, bez zmian, usunięte, pominięte,
+odrzucone), `rows` (każdy wiersz, który nie jest zwykłym utworzeniem, po numerze wiersza, z kodem,
+szczegółami i zdaniem, a każde ostrzeżenie z kodem i zdaniem w `warningMessages` — zdania w języku,
+w którym odpowiadane jest żądanie, kody takie same w każdym języku), `rowsTruncated` ponad 5 000
+wymienionych wierszy oraz `importId` dla
+zastosowanego pliku, który cofa się na ekranie *Importy* przekierowań URL. Eksport przyjmuje filtry
+listy reguł `channelId`, `languageCode`, `origin` i `enabled`, a liczbę pominiętych reguł podaje w
+nagłówku `X-Export-Omitted-Not-Visible`.
+
+## Import produktów
+
+### Profile importu
+
+Import produktów zawsze korzysta z **profilu importu**:
+`POST /api/v1/admin/import/products?profileId=<uuid>`. Bez profilu odpowiedź to
+`422 IMPORT_PROFILE_REQUIRED`; nieznany identyfikator to `404 IMPORT_PROFILE_NOT_FOUND`.
+
+Profil określa:
+
+- `sourceLanguageForGlobal` — język pliku, którego wartości stają się wartością **globalną**
+  (na przykład `en_US`), albo `null`, gdy żaden język nie zapisuje wartości globalnej;
+- `localeMapping` — dla każdego języka źródłowego (i opcjonalnie kanału źródłowego) pary kanał
+  sprzedaży i język, do których zapisuje.
+
+Profil jest odczytywany raz na początku przebiegu, więc jego zmiana w trakcie przebiegu nie wpływa
+na ten przebieg. Nazwy profili są unikalne bez względu na wielkość liter
+(`409 IMPORT_PROFILE_NAME_TAKEN`). W panelu administracyjnym sekcja **Profile importu** na ekranie
+Import / eksport pozwala przeglądać, tworzyć, edytować i usuwać profile; widzą ją tylko operatorzy
+z uprawnieniem `catalog:write`. Sekcja jest domyślnie zwinięta. Link **Zarządzaj profilami** przy
+imporcie produktów ją rozwija, a gdy nie ma jeszcze żadnego profilu, **Utwórz profil** od razu
+otwiera okno tworzenia.
+
+### Najpierw import próbny
+
+`&dryRun=true` analizuje, mapuje i waliduje cały plik, łącznie z kontrolami katalogu, i niczego nie
+zapisuje. Ekran panelu prowadzi przez trzy ponumerowane kroki (*Profil*, *Sprawdzenie pliku*,
+*Zastosowanie*) i pokazuje nad nimi „Krok n z 3”. Zawsze najpierw wykonuje import próbny i przed
+**Zastosuj import** pokazuje:
+
+- liczbę wierszy, które zostałyby zaimportowane i odrzucone;
+- dla każdej kolumny liczbę komórek `NULL` i `INHERIT`;
+- jedno ostrzeżenie na każdy język źródłowy, którego profil nie mapuje, z liczbą produktów, których
+  dotyczy;
+- odrzucone wiersze i odrzucone komórki.
+
+Import próbny stosuje też reguły pól wdrożenia (zgłoszenie #2156). Wiersz odrzucony przez regułę
+jest zgłaszany dokładnie tak, jak zgłasza go import, a ekran wymienia każdą odrzuconą kolumnę ze
+zdaniem reguły. Niektóre kontrole działają dopiero podczas importu, więc wiersz, który przejdzie
+sprawdzenie, może zostać wtedy odrzucony: kontrole zapisu wykonywane przez inne moduły oraz
+sprawdzenie, czy klucz URL jest wolny (zajęty klucz jest odrzucany z `URL_KEY_TAKEN`). Ekran mówi o
+tym obok wyniku sprawdzenia.
+
+### Jedna transakcja na produkt
+
+Każdy wiersz produktu jest zapisywany we własnej transakcji. Odrzucony wiersz nie cofa pozostałych
+wierszy, a odrzucona komórka nie cofa reszty swojego wiersza. Ponowne uruchomienie tego samego pliku
+jest bezpieczne: zapisuje te same wartości jeszcze raz.
+
+Import, który coś zapisał (nie próbny), prosi `catalog` przez `catalogBulkImportPort` o odświeżenie
+w tle statystyk bazy danych dla tabel produktów mniej więcej minutę później (kolejka
+`catalog.table-maintenance`, issue #409), dzięki czemu lista produktów w panelu pozostaje szybka
+zaraz po dużym imporcie. Import ani na to nie czeka, ani nie kończy się z tego powodu błędem.
+
+### Kolumny
+
+| Kolumna | Znaczenie |
+| --- | --- |
+| `sku` | Klucz produktu (wymagany). |
+| `id`, `slug`, `type` | Zapisywane przez eksport, pomijane przez import. |
+| `visibility` | Tylko poziom globalny. |
+| `name`, `description`, `urlKey`, `status`, `minOrderQuantity`, `returnable`, `attribute:<key>` | Wartość **globalna**. |
+| `<field>@<channel code>` | Wartość **kanału**, na przykład `name@pl_b2b_vip`. |
+| `<field>@<channel code>/<language>` | Wartość **kanału i języka**, na przykład `description@pl_retail/en-US`. Nie dotyczy `minOrderQuantity` ani `returnable`, które nie mają tego poziomu. |
+| `<field>[<locale>]`, `<field>[<locale>\|<source channel>]` | Wartość języka źródłowego, zapisywana tam, dokąd profil mapuje ten język. |
+
+`minOrderQuantity` to liczba, `returnable` to `true` albo `false`, a atrybut wielokrotnego wyboru
+podaje wartości opcji rozdzielone znakiem `|`.
+
+Atrybut z treścią Page Builder edytuje się wyłącznie na ekranie treści produktu, dlatego nigdy nie
+jest eksportowany, a niepusta komórka w jego kolumnie `attribute:<key>` jest odrzucana dla tej komórki
+(`content_attribute`); reszta wiersza jest importowana.
+
+Nagłówek niepasujący do żadnej z tych reguł, dwa nagłówki wskazujące tę samą kolumnę, nieznany kod
+kanału albo język, którego kanał nie oferuje, powodują odrzucenie **całego pliku**
+(`400 VALIDATION_FAILED`, nic nie zostaje zaimportowane). Plik jest odrzucany także powyżej
+50 000 wierszy lub 500 kolumn. Kolumna ceny jest odrzucana: ceny ustawia się w cennikach.
+
+**Aktualizacja pliku z kolumnami dla języków.** Przed funkcją 174 plik produktów miał osobną
+kolumnę dla każdego języka, na przykład `name_en` albo `description_pl`. Takie nagłówki powodują
+teraz odrzucenie całego pliku. Zmień nazwę każdego z nich na zakres, który ma zapisywać: `name_en`
+staje się `name@<channel>/en-US` dla każdego kanału sprzedającego po angielsku albo `name[en_US]`
+z profilem, który mapuje `en_US`.
+
+### Wartości komórek
+
+| Komórka | Znaczenie |
+| --- | --- |
+| pusta | Bez zmian. |
+| `NULL` (dokładnie, cała komórka) | Celowo puste. Dla `minOrderQuantity`: brak minimum. Dla atrybutu wielokrotnego wyboru: nic nie jest wybrane. |
+| `INHERIT` (dokładnie, cała komórka) | Usuń własną wartość i użyj wartości z poziomu wyżej. |
+| `\NULL`, `\INHERIT` | Teksty `NULL` i `INHERIT`. |
+| cokolwiek innego | Wartość. |
+
+Tokeny są pisane wielkimi literami i muszą wypełniać całą komórkę: `null` albo ` NULL ` to zwykły
+tekst. `NULL` w polu wymaganym (`name`, `urlKey`, wymagany atrybut), `NULL` w `status`,
+`visibility` lub `returnable` oraz `INHERIT` w kolumnie globalnej są odrzucane dla tej komórki.
+
+**Ochrona przed formułami.** Arkusze kalkulacyjne wykonują komórkę zaczynającą się od `=`, `+`,
+`-`, `@`, tabulatora albo znaku powrotu karetki jako formułę. Dlatego eksport poprzedza taki tekst
+znakiem `'`, a import usuwa dokładnie jeden początkowy `'` z kolumny tekstowej. Kolumny wyboru
+i wielokrotnego wyboru są tu traktowane jak tekstowe: wartości ich opcji mogą pochodzić z PIM.
+Kolumny liczbowe i logiczne nigdy nie są zmieniane.
+
+### Raport
+
+```json
+{
+  "data": {
+    "imported": 2,
+    "dryRun": true,
+    "errors": [{ "rowNumber": 4, "reason": "unknown sku: SKU-XYZ" }],
+    "fieldErrors": [{ "rowNumber": 3, "column": "name@pl_b2b_vip", "code": "required_empty" }],
+    "cellCounts": [{ "column": "description@pl_retail/pl-PL", "null": 3, "inherit": 1 }],
+    "warnings": [{ "kind": "unmapped_locale", "locale": "fr_FR", "sourceChannel": null, "products": 7 }]
+  }
+}
+```
+
+Raport wymienia najwyżej 1 000 błędów wierszy i 1 000 odrzuconych komórek. Gdy jest ich więcej,
+zawiera też `"truncated": { "errors": <wszystkie błędy wierszy>, "fieldErrors": <wszystkie odrzucone komórki> }`;
+popraw wymienione i sprawdź plik ponownie.
+
+### Eksport
+
+`GET /api/v1/admin/export/products.csv` nie korzysta z profilu. Zapisuje kolumny globalne oraz
+jedną kolumnę `<field>@<channel>` lub `<field>@<channel>/<language>` wszędzie tam, gdzie którykolwiek
+produkt ma własną wartość. Produkt, który w tym miejscu dziedziczy, dostaje `INHERIT`, celowo pusta
+wartość to `NULL`, a tekst równy tokenowi jest poprzedzany znakiem ucieczki. Import niezmienionego
+pliku z eksportu nie zapisuje niczego nowego.
 
 ```http
-POST /api/v1/admin/import/products
+POST /api/v1/admin/import/products?profileId=7c2e…&dryRun=true
 Content-Type: text/csv
 
-sku,status,visibility,name_en,description_en
-SKU-001,active,public,Updated name,Updated description.
-```
-
-Odpowiedź:
-
-```json
-{
-  "data": {
-    "imported": 1,
-    "errors": []
-  }
-}
-```
-
-Gdy wiersz się nie powiedzie (np. nieznane SKU):
-
-```json
-{
-  "data": {
-    "imported": 0,
-    "errors": [
-      { "rowNumber": 3, "reason": "unknown sku: SKU-XYZ" }
-    ]
-  }
-}
+sku,name,name@pl_b2b_vip/pl-PL,description@pl_retail,minOrderQuantity
+SKU-001,Drill X,Wiertarka X,NULL,5
 ```
 
 ## Punkty rozszerzenia
