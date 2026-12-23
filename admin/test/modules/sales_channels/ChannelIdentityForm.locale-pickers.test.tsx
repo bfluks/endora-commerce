@@ -3,9 +3,10 @@ import { join, resolve } from 'node:path';
 import type { ReactElement, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import type { SalesChannelDetail } from '@endora-commerce/contracts';
-import { TranslationProvider } from '../../../../packages/admin-shell/src/i18n/TranslationProvider';
-import type { Bundle } from '../../../../packages/admin-shell/src/i18n/types';
+import { TranslationProvider } from '@endora-commerce/admin-kit/i18n';
+import type { Bundle } from '@endora-commerce/admin-kit/i18n';
 
 /**
  * The language and currency controls of the Sales Channel create / edit form.
@@ -117,6 +118,8 @@ function channel(overrides: Partial<SalesChannelDetail> = {}): SalesChannelDetai
     code: 'pl_retail',
     name: { 'en-US': 'PL retail' },
     active: true,
+    anonymousAccess: true,
+    prefixDefaultLanguage: true,
     systemDefault: false,
     defaultLanguage: 'pl-PL',
     defaultCurrency: 'PLN',
@@ -144,7 +147,8 @@ async function renderForm(
   const language = props.language ?? 'en';
   const wrapper = ({ children }: { children: ReactNode }): ReactElement => (
     <TranslationProvider language={language} initialBundle={bundle(language)}>
-      <>{children}</>
+      {/* The form links to *Pricing settings* (issue #492). */}
+      <MemoryRouter>{children}</MemoryRouter>
     </TranslationProvider>
   );
   const { container } = render(
@@ -451,21 +455,36 @@ describe('the submitted value', () => {
     expect(submitted).toEqual([
       {
         code: 'pl_retail',
-        name: 'PL retail',
+        // Every stored language, as a map (#2601).
+        name: { 'en-US': 'PL retail' },
         themeCode: '',
         languages: ['pl-PL', 'en-US'],
         defaultLanguage: 'pl-PL',
         currencies: ['PLN', 'EUR'],
         defaultCurrency: 'PLN',
         active: true,
+        anonymousAccess: true,
+        prefixDefaultLanguage: true,
       },
     ]);
+  });
+
+  it('names the channel in each of its languages and keeps a stored one it no longer sells in (#2601)', async () => {
+    const { submitted } = await renderForm({
+      initial: channel({ languages: ['pl-PL', 'de-DE'], name: { 'en-US': 'PL retail', 'pl-PL': 'Detal PL' } }),
+    });
+    expect((field('sc-name-pl-PL') as HTMLInputElement).value).toBe('Detal PL');
+    // A language the channel no longer sells in stays editable: an administrator reads the name in theirs.
+    expect((field('sc-name-en-US') as HTMLInputElement).readOnly).toBe(false);
+    fireEvent.change(field('sc-name-de-DE'), { target: { value: 'Einzelhandel' } });
+    submit();
+    expect(submitted[0]!.name).toEqual({ 'en-US': 'PL retail', 'pl-PL': 'Detal PL', 'de-DE': 'Einzelhandel' });
   });
 
   it('starts a new channel from a valid pair of defaults', async () => {
     const { submitted } = await renderForm();
     fireEvent.change(field('sc-code'), { target: { value: 'new-one' } });
-    fireEvent.change(field('sc-name'), { target: { value: 'New one' } });
+    fireEvent.change(field('sc-name-en-US'), { target: { value: 'New one' } });
     expect(submitButton('Create channel').disabled).toBe(false);
     submit();
     expect(submitted[0]!.languages).toEqual(['en-US']);
@@ -488,13 +507,15 @@ describe('the Dictionary request', () => {
     const submitted: FormValue[] = [];
     render(
       <TranslationProvider language="en" initialBundle={bundle('en')}>
-        <ChannelIdentityForm
-          mode="edit"
-          initial={channel()}
-          onSubmit={(value: FormValue) => {
-            submitted.push(value);
-          }}
-        />
+        <MemoryRouter>
+          <ChannelIdentityForm
+            mode="edit"
+            initial={channel()}
+            onSubmit={(value: FormValue) => {
+              submitted.push(value);
+            }}
+          />
+        </MemoryRouter>
       </TranslationProvider>,
     );
     expect(field('sc-languages').getAttribute('aria-busy')).toBe('true');
@@ -543,14 +564,12 @@ describe('the pickers ship both shipped languages', () => {
       'identity.languages.placeholder',
       'identity.languages.noMatches',
       'identity.languages.required',
-      'identity.languages.help',
       'identity.defaultLanguage.label',
       'identity.defaultLanguage.required',
       'identity.currencies.label',
       'identity.currencies.placeholder',
       'identity.currencies.noMatches',
       'identity.currencies.required',
-      'identity.currencies.help',
       'identity.defaultCurrency.label',
       'identity.defaultCurrency.required',
       'identity.pickOption',

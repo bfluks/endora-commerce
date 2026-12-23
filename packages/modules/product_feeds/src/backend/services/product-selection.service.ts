@@ -4,6 +4,7 @@ import type {
   CatalogProductRecord,
   ProductSelectionRule,
 } from '@endora-commerce/contracts';
+import type { ProductFeedVisibilityNarrower } from '../product-visibility-refusal.js';
 import {
   collectSelectionCategoryIds,
   compileSelectionRule,
@@ -99,16 +100,22 @@ export type SelectionAvailabilityPort = (
   salesChannelId: string,
 ) => Promise<Map<string, { inStock: boolean }>>;
 
-/** Net unit price per product, in the feed's currency and price basis. */
+/** Net unit price per product, in the feed's currency and price basis, as a decimal string. */
 export type SelectionPricePort = (input: {
   productIds: string[];
   salesChannelId: string;
   currencyCode: string;
   priceListId: string | null;
-}) => Promise<Map<string, number>>;
+}) => Promise<Map<string, string>>;
 
 export interface SelectionScope {
   salesChannelId: string;
+  /**
+   * Feature 163 — the feed's language. The eligibility floor is effective
+   * availability at (channel, this language) for the anonymous reader, now;
+   * `catalog` resolves it against the channel's languages (absent = default).
+   */
+  languageCode?: string | null;
   selectionRule: ProductSelectionRule;
   /**
    * Needed only by a rule with a price criterion. Absent ⇒ such a rule matches
@@ -141,9 +148,20 @@ export class ProductSelectionService {
    * Every product id the channel carries. Throws rather than returning an empty
    * set for an unresolvable channel: "no members" and "no such channel" must
    * not look the same to the caller (FR-027).
+   *
+   * Spec 202 FR-106 — `narrower` (required; `null` narrows nothing) drops the ids
+   * the acting administrator may not see from each membership page, one
+   * `visible` read per page, before the scan. It is asked outside the membership
+   * `try`: a visibility read that fails is that failure, not an unavailable
+   * channel, and it is not caught (TM-22). The paging follows the ids read, not
+   * the ids kept.
    */
-  private async channelProductIds(salesChannelId: string): Promise<string[]> {
+  private async channelProductIds(
+    salesChannelId: string,
+    narrower: ProductFeedVisibilityNarrower | null,
+  ): Promise<string[]> {
     const ids: string[] = [];
+    let read = 0;
     let page = 0;
     for (;;) {
       let result: { entityIds: string[]; total: number };
@@ -160,8 +178,15 @@ export class ProductSelectionService {
         // produce nothing, never everything (FR-027).
         throw new ChannelUnavailableError(salesChannelId);
       }
-      ids.push(...result.entityIds);
-      if (ids.length >= result.total || result.entityIds.length === 0) break;
+      read += result.entityIds.length;
+      if (narrower === null) {
+        ids.push(...result.entityIds);
+      } else if (result.entityIds.length > 0) {
+        const visible = (await narrower.visible({ productIds: result.entityIds })).productIds;
+        const shown = new Set([...visible].map((id) => id.toLowerCase()));
+        ids.push(...result.entityIds.filter((id) => shown.has(id.toLowerCase())));
+      }
+      if (read >= result.total || result.entityIds.length === 0) break;
       page += 1;
     }
     return ids;
@@ -174,12 +199,24 @@ export class ProductSelectionService {
    * `AsyncGenerator` rather than an array on purpose: the generation pipeline
    * consumes ids one page at a time, so a 100k-product channel never
    * materialises as one list of ids either.
+   *
+   * The run's only entry, and never narrowed: a feed's runs and file are the
+   * same whoever looks at the feed (spec 202 FR-087). The previews read through
+   * `#iterate` with the acting administrator's narrower instead.
    */
   async *iterateProductIds(scope: SelectionScope): AsyncGenerator<string[]> {
+    yield* this.#iterate(scope, null);
+  }
+
+  /** {@link iterateProductIds}' walk; `narrower` is required, `null` narrows nothing (FR-106). */
+  async *#iterate(
+    scope: SelectionScope,
+    narrower: ProductFeedVisibilityNarrower | null,
+  ): AsyncGenerator<string[]> {
     // Bound as a local so the channel this query set is scoped by is visible in
     // the same scope as the query itself (Principle XII's accessor clause).
     const { salesChannelId } = scope;
-    const channelIds = await this.channelProductIds(salesChannelId);
+    const channelIds = await this.channelProductIds(salesChannelId, narrower);
     if (channelIds.length === 0) return;
 
     const compiled = await this.compile(scope.selectionRule);
@@ -194,6 +231,8 @@ export class ProductSelectionService {
         filter: compiled.filter,
         afterId: cursor,
         limit: ID_PAGE_SIZE,
+        // Feature 163 — the floor is availability where the feed sells.
+        scope: { channelId: salesChannelId, languageTag: scope.languageCode ?? null },
       });
       if (rows.length === 0) return;
       const matched = await this.refine(compiled, rows, scope);
@@ -212,20 +251,27 @@ export class ProductSelectionService {
    * SQL. A rule with a stock or price criterion walks the same two-stage path
    * the run does, so the number the operator sees before saving is the number
    * the next run considers, not an optimistic approximation.
+   *
+   * Spec 202 FR-106 — `narrower` (required; `null` narrows nothing) counts only
+   * the products the acting administrator may see, on both paths.
    */
-  async countProductIds(scope: SelectionScope): Promise<number> {
+  async countProductIds(
+    scope: SelectionScope,
+    narrower: ProductFeedVisibilityNarrower | null,
+  ): Promise<number> {
     const { salesChannelId } = scope;
     const compiled = await this.compile(scope.selectionRule);
     if (compiled.evaluate === null) {
-      const channelIds = await this.channelProductIds(salesChannelId);
+      const channelIds = await this.channelProductIds(salesChannelId, narrower);
       if (channelIds.length === 0) return 0;
       return this.deps.productFilter.countSellable({
         productIds: channelIds,
         filter: compiled.filter,
+        scope: { channelId: salesChannelId, languageTag: scope.languageCode ?? null },
       });
     }
     let total = 0;
-    for await (const page of this.iterateProductIds(scope)) total += page.length;
+    for await (const page of this.#iterate(scope, narrower)) total += page.length;
     return total;
   }
 
@@ -240,14 +286,18 @@ export class ProductSelectionService {
     await this.compile(rule);
   }
 
-  /** A handful of matched products, so the operator can sanity-check the rule (FR-028). */
+  /**
+   * A handful of matched products, so the operator can sanity-check the rule (FR-028).
+   * Spec 202 FR-106 — only products `narrower` lets through (`null` narrows nothing).
+   */
   async sampleProducts(
     scope: SelectionScope,
     limit: number,
-  ): Promise<Array<{ id: string; sku: string; name: Record<string, string> }>> {
+    narrower: ProductFeedVisibilityNarrower | null,
+  ): Promise<Array<{ id: string; sku: string; name: string }>> {
     if (limit <= 0) return [];
     const ids: string[] = [];
-    for await (const page of this.iterateProductIds(scope)) {
+    for await (const page of this.#iterate(scope, narrower)) {
       ids.push(...page);
       if (ids.length >= limit) break;
     }
@@ -307,7 +357,7 @@ export class ProductSelectionService {
             currencyCode: scope.currencyCode,
             priceListId: scope.priceListId ?? null,
           })
-        : new Map<string, number>();
+        : new Map<string, string>();
 
     const matched: string[] = [];
     for (const row of rows) {

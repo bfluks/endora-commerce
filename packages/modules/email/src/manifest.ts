@@ -11,6 +11,8 @@ import { defineModuleManifest } from '@endora-commerce/contracts';
 export const manifest = defineModuleManifest({
   id: 'email',
   name: 'Email',
+  // Issue #1809 — the module's name, description and lock reason in Polish for Platform → Modules.
+  i18n: { bundlesDir: 'i18n' },
   description:
     'Mailer abstraction with Console / SMTP drivers for transactional email.',
   version: '1.0.0',
@@ -32,8 +34,8 @@ export const manifest = defineModuleManifest({
       requirement: {
         kind: 'optional',
         without: {
-          en: 'There is no way to stop a development instance from attempting real delivery to real addresses.',
-          pl: 'Nie ma jak powstrzymać instancji deweloperskiej przed próbą wysyłki na prawdziwe adresy.',
+          en: 'There is no way to stop a development instance from attempting real delivery to real addresses. In production, with no SMTP connection either, the backend refuses to boot: `console` is how a production instance writes mail to the log on purpose.',
+          pl: 'Nie ma jak powstrzymać instancji deweloperskiej przed próbą wysyłki na prawdziwe adresy. Na produkcji, gdy nie ma też połączenia SMTP, backend odmawia startu: `console` to sposób, by instancja produkcyjna celowo zapisywała pocztę do logu.',
         },
       },
       secret: false,
@@ -51,8 +53,8 @@ export const manifest = defineModuleManifest({
       requirement: {
         kind: 'optional',
         without: {
-          en: 'The connection has to be assembled from the separate host, port, user and password variables instead.',
-          pl: 'Połączenie trzeba wtedy złożyć z osobnych zmiennych: hosta, portu, użytkownika i hasła.',
+          en: 'The connection has to be assembled from the separate host, port, user and password variables instead. In production, with neither and no `MAIL_DRIVER=console`, the backend refuses to boot.',
+          pl: 'Połączenie trzeba wtedy złożyć z osobnych zmiennych: hosta, portu, użytkownika i hasła. Na produkcji, bez żadnego z nich i bez `MAIL_DRIVER=console`, backend odmawia startu.',
         },
       },
       secret: true,
@@ -70,8 +72,8 @@ export const manifest = defineModuleManifest({
       requirement: {
         kind: 'optional',
         without: {
-          en: 'No connection can be assembled from the separate fields, so nothing is delivered unless `SMTP_URL` carries the whole connection.',
-          pl: 'Z osobnych pól nie da się złożyć połączenia, więc nic nie zostanie dostarczone, o ile `SMTP_URL` nie zawiera całego połączenia.',
+          en: 'No connection can be assembled from the separate fields, so nothing is delivered unless `SMTP_URL` carries the whole connection. In production, with neither and no `MAIL_DRIVER=console`, the backend refuses to boot.',
+          pl: 'Z osobnych pól nie da się złożyć połączenia, więc nic nie zostanie dostarczone, o ile `SMTP_URL` nie zawiera całego połączenia. Na produkcji, bez żadnego z nich i bez `MAIL_DRIVER=console`, backend odmawia startu.',
         },
       },
       secret: false,
@@ -89,8 +91,8 @@ export const manifest = defineModuleManifest({
       requirement: {
         kind: 'optional',
         without: {
-          en: 'No connection can be assembled from the separate fields, so nothing is delivered unless `SMTP_URL` carries the whole connection.',
-          pl: 'Z osobnych pól nie da się złożyć połączenia, więc nic nie zostanie dostarczone, o ile `SMTP_URL` nie zawiera całego połączenia.',
+          en: 'No connection can be assembled from the separate fields, so nothing is delivered unless `SMTP_URL` carries the whole connection. In production, with neither and no `MAIL_DRIVER=console`, the backend refuses to boot.',
+          pl: 'Z osobnych pól nie da się złożyć połączenia, więc nic nie zostanie dostarczone, o ile `SMTP_URL` nie zawiera całego połączenia. Na produkcji, bez żadnego z nich i bez `MAIL_DRIVER=console`, backend odmawia startu.',
         },
       },
       secret: false,
@@ -188,5 +190,25 @@ export const manifest = defineModuleManifest({
     reason:
       'The outbound transport every message leaves through. A business configures a driver; ' +
       'it does not switch the transport off.',
+  },
+  // `specs/192-organization-merge/` (issue #2136) — a delivery record is a log:
+  // one naming a merged-away Project (`documentType = 'project'`, the projects
+  // stage alerts) stays as sent, like the command outbox. A participation of
+  // `kept` alone writes nothing: no phase, no step, no participant.
+  merge: {
+    participates: [
+      {
+        host: 'project',
+        key: 'delivery-documents',
+        references: [
+          {
+            entity: 'EmailDelivery',
+            property: 'documentId',
+            polymorphic: { discriminator: 'documentType', value: 'project' },
+            disposition: 'kept',
+          },
+        ],
+      },
+    ],
   },
 });

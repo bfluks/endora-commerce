@@ -49,6 +49,7 @@ import {
   type ModuleIdClaimOrigin,
 } from './services/module-id-claims.js';
 import { platformResidentManifestEntries } from './resident.js';
+import { resolveEntityExtensions } from '../kernel/entity-extensions/declarations.js';
 
 /**
  * One entry of the host's generated manifest index, as this derivation reads it.
@@ -381,5 +382,63 @@ export async function resolveManifestEntries(
       ...optionalExports(found),
     });
   }
-  return [...byId.values()];
+  const resolved = [...byId.values()];
+  // `specs/187-side-table-extensions/` FR-002 – FR-005 — the static side-table
+  // rules (E2 – E4) need the whole composition: which hosts exist, who owns
+  // them, and each declaring module's dependency closure. Asked here, over the
+  // resolved set, so the lifecycle, boot and every `module:*` command refuse a
+  // bad declaration before acting on it, whichever source it came from. A
+  // composition that declares nothing reads only the absent fields.
+  assertEntityExtensionsOf(resolved);
+  // `specs/206-module-translation-overrides/` FR-005 — after the side-table
+  // rules, over the same resolved set, for the same reason: every path that
+  // composes or acts on modules refuses the declaration before using it.
+  assertTranslationOverridesOffered(resolved);
+  return resolved;
+}
+
+/**
+ * Raised when a module that is not an overlay declares `i18n.overridesDir`.
+ *
+ * Rewording another module's keys from a data file is a per-deployment
+ * customisation (Principle XV). A core module or an installed package doing it
+ * is one module rewording another with nothing declaring the coupling — the
+ * line `ctx.di.decorate` draws across owners — so the refusal carries the
+ * decoration refusal's shape of name.
+ */
+export class TranslationOverridesNotOfferedError extends Error {
+  readonly code = 'I18N_OVERRIDES_NOT_OFFERED';
+
+  constructor(readonly offenders: readonly { readonly id: string; readonly origin: string }[]) {
+    super(
+      `[i18n] i18n.overridesDir is offered to overlay modules only; declared by ` +
+        offenders.map((offender) => `"${offender.id}" (${offender.origin})`).join(', ') +
+        `. Move the override files into a per-deployment overlay module, or drop the declaration.`,
+    );
+    this.name = 'TranslationOverridesNotOfferedError';
+  }
+}
+
+/** Every non-overlay module declaring `i18n.overridesDir`, refused at once. */
+export function assertTranslationOverridesOffered(entries: readonly RegisteredManifestEntry[]): void {
+  const offenders = entries
+    .filter((entry) => entry.origin !== 'overlay')
+    .filter((entry) => {
+      const i18n = entry.manifest.i18n as { readonly overridesDir?: unknown } | undefined;
+      return i18n?.overridesDir !== undefined;
+    })
+    .map((entry) => ({ id: entry.manifest.id, origin: entry.origin }));
+  if (offenders.length > 0) throw new TranslationOverridesNotOfferedError(offenders);
+}
+
+/** E1 – E5 over a resolved manifest set; throws `EntityExtensionInvalidError`. */
+export function assertEntityExtensionsOf(entries: readonly RegisteredManifestEntry[]): void {
+  resolveEntityExtensions(
+    entries.map((entry) => ({
+      moduleId: entry.manifest.id,
+      origin: entry.origin,
+      dependencies: entry.manifest.dependencies ?? [],
+      extends: entry.manifest.extends,
+    })),
+  );
 }
