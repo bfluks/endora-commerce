@@ -74,8 +74,14 @@ describe('projects — an order placed from a linked quote joins the project (22
       h.eventBus.emit('order.created.v1' as never, { eventId: randomUUID(), occurredAt: new Date().toISOString(), orderId, organizationId } as never);
     });
 
+  /**
+   * A clock a second past the database's: a row is due from the `now()` that wrote it, in
+   * microseconds, and a JavaScript `Date` taken in the same millisecond would be before it.
+   */
+  const soon = (): Date => new Date(Date.now() + 1000);
+
   /** One tick of the composed consumer, outside any tenant context, at `now`. */
-  const tick = (now?: Date): Promise<void> =>
+  const tick = (now: Date = soon()): Promise<void> =>
     runWithoutTenantContext(() => h.container.resolve<(now?: Date) => Promise<void>>('projectsOrderJoinJob')(now));
 
   const composed = () => h.container.resolve<OrderProjectLinkService>('projectsOrderProjectLinkService');
@@ -238,7 +244,7 @@ describe('projects — an order placed from a linked quote joins the project (22
       const { project, quoteId } = await projectWithLinkedQuote('Frozen for a while');
       const orderId = await notedOrder(quoteId);
       mergeFreezeState.freeze('project', project.id, randomUUID());
-      const now = new Date();
+      const now = soon();
       await tick(now);
       expect(await holderOfOrder(orderId)).toEqual([]);
       const putOff = await joinRow(orderId);
@@ -299,7 +305,7 @@ describe('projects — an order placed from a linked quote joins the project (22
           link: (...args) => links.link(...args),
         },
       });
-      await pass(service, new Date());
+      await pass(service, soon());
       expect(await holderOfOrder(orderId)).toEqual([]);
       expect((await joinRow(orderId))?.outcome).toBe('by_hand');
       expect((await orderLinkAudit(project.id, orderId)).map((row) => row.actorAdminUserId)).toEqual([expect.any(String)]);
@@ -320,7 +326,7 @@ describe('projects — an order placed from a linked quote joins the project (22
         },
         link: (...args) => links.link(...args),
       };
-      const now = new Date();
+      const now = soon();
       await Promise.all([pass(serviceWith({ links: wrapped }).service, now), pass(serviceWith({ links: wrapped }).service, now)]);
       expect(await holderOfOrder(orderId)).toEqual([project.id]);
       expect(await joinRow(orderId)).toMatchObject({ outcome: 'linked', attempts: 0 });
@@ -341,7 +347,7 @@ describe('projects — an order placed from a linked quote joins the project (22
           return [];
         },
       });
-      const now = new Date();
+      const now = soon();
       const late = new Date(now.getTime() + 30_000);
       await Promise.all([
         pass(serviceWith({ orders: unreadable(async () => undefined) }).service, now).then(() => firstDone()),
@@ -407,7 +413,7 @@ describe('projects — an order placed from a linked quote joins the project (22
       const log = { info: () => undefined, error: () => undefined };
       await runWithoutTenantContext(() => runOrderJoinJob({ joins, isPresent: () => true, log }));
       expect(passes).toBe(0);
-      await sql(`insert into "project_order_joins" ("order_id") values (?)`, [randomUUID()]);
+      await sql(`insert into "project_order_joins" ("order_id", "next_attempt_at") values (?, now() - interval '1 minute')`, [randomUUID()]);
       await runWithoutTenantContext(() => runOrderJoinJob({ joins, isPresent: () => true, log }));
       expect(passes).toBe(1);
     });
