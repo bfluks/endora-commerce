@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ProjectOrganizationRoleResponseSchema,
   ProjectListResponseSchema,
+  RecordHistoryPageSchema,
   type ProjectCommandPort,
   type ProjectDetail,
 } from '@endora-commerce/contracts';
@@ -185,6 +186,60 @@ describe('projects — Organization roles on a Project (223)', () => {
     });
     expect(again.statusCode, again.body).toBe(200);
     expect(await state(project.id)).toEqual(after);
+  });
+
+  /**
+   * The schema takes an id in either case and compares Organizations without
+   * it; the stored set, the roles and the role's name in the history must not
+   * depend on the case a client wrote an id in.
+   */
+  it.each([
+    {
+      label: 'create: a role for an Organization written in capitals',
+      given: () => ({ ids: [orgA, orgB], roles: { [orgA.toUpperCase()]: designer } }),
+      put: null,
+      expected: () => ({ [orgA]: designer, [orgB]: null }),
+      named: () => orgA,
+    },
+    {
+      label: 'set: the Organizations written in capitals, no roles',
+      given: () => ({ ids: [orgA, orgB], roles: { [orgA]: designer } }),
+      put: () => ({ organizationIds: [orgA.toUpperCase(), orgB.toUpperCase()] }),
+      expected: () => ({ [orgA]: designer, [orgB]: null }),
+      named: null,
+    },
+    {
+      label: 'set: `null` for an Organization written in capitals',
+      given: () => ({ ids: [orgA, orgB], roles: { [orgA]: designer } }),
+      put: () => ({ organizationIds: [orgA, orgB], roles: [{ organizationId: orgA.toUpperCase(), roleId: null }] }),
+      expected: () => ({ [orgA]: null, [orgB]: null }),
+      named: null,
+    },
+    {
+      label: 'set: a role written in capitals',
+      given: () => ({ ids: [orgA, orgB], roles: {} }),
+      put: () => ({ organizationIds: [orgA, orgB], roles: [{ organizationId: orgB, roleId: installer.toUpperCase() }] }),
+      expected: () => ({ [orgA]: null, [orgB]: installer }),
+      named: () => orgB,
+    },
+  ])('ids in capitals mean the same Organizations and roles — $label', async ({ given, put, expected, named }) => {
+    const start = given();
+    const project = await projectWith(start.ids, start.roles);
+    if (put) {
+      const response = await setOrganizations(project.id, put());
+      expect(response.statusCode, response.body).toBe(200);
+    }
+    expect(await stored(project.id)).toEqual(expected());
+    if (!named) return;
+    const history = await callProjects(h, 'GET', `/${project.id}/history?limit=50`);
+    expect(history.statusCode, history.body).toBe(200);
+    const entries = RecordHistoryPageSchema.parse(history.json()).data;
+    const organizationId = named();
+    const roleName = expect.objectContaining({ defaultName: expect.any(String) });
+    const create = entries.find((entry) => entry.action === 'projects.project.create');
+    const change = entries.find((entry) => entry.action === 'projects.project.organization_role_set');
+    if (put) expect(change?.after).toMatchObject({ organizationId, organizationRole: roleName });
+    else expect((create?.after as { organizationRoles?: unknown }).organizationRoles).toEqual({ [organizationId]: roleName });
   });
 
   it('an archived role stays where it is held and is given nowhere else; an unknown one is refused — 422, nothing written', async () => {

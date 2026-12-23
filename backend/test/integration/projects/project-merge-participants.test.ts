@@ -5,7 +5,7 @@ import { insertCompanyOrganization, mergeSql, seedRows } from '../../helpers/org
 import type { MergeStepInput } from '@endora-commerce/contracts';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import { withSystemScope } from '@endora-commerce/platform/tenancy';
-import { expectComposedProjectParticipant, mergeProject } from '../../helpers/project-merge-participants.js';
+import { expectComposedProjectParticipant, mergeProject, organizationRoleHistory } from '../../helpers/project-merge-participants.js';
 import { makeProjectMergeStructureCommand } from '../../../../packages/modules/projects/src/backend/commands/project-merge-structure.command.js';
 
 /**
@@ -129,7 +129,8 @@ describe('Project merge — the projects records step', () => {
    * (`projects.project.merge.structure`): an Organization both Projects name keeps
    * the survivor's role, and an empty one is filled from the duplicate's; one only
    * the duplicate names joins with its role. Batches of one, until a batch moves
-   * nothing; a run after that changes nothing. The Stage map is handed in as
+   * nothing; a run after that changes nothing. Each role the survivor comes to
+   * hold is one entry in its history with the role's name (FR-034). The Stage map is handed in as
    * written already, so the step does its sets only.
    */
   it('the structure step carries the duplicate’s roles without replacing the survivor’s (FR-035)', async () => {
@@ -179,6 +180,12 @@ describe('Project merge — the projects records step', () => {
       [joined]: carried,
     });
     expect((await batch()).moved).toBe(0);
+    // FR-034: each role the survivor's Organizations came to hold is in its history once, named as
+    // it was then; the role the survivor kept is not, and the batch that found nothing added nothing.
+    const carriedName = `Carried ${carried.slice(0, 8)}`;
+    expect(await organizationRoleHistory(h, survivorId)).toEqual(
+      [filled, joined].sort().map((organizationId) => ({ organizationId, before: null, after: carried, name: carriedName })),
+    );
     await mergeSql(h, `delete from "projects" where "id" in (?, ?)`, [survivorId, loserId]);
     await mergeSql(h, `delete from "project_organization_roles" where "id" in (?, ?)`, [kept, carried]);
   });

@@ -36,7 +36,8 @@ import { ProjectStageEntry } from '../entities/project-stage-entry.entity.js';
 import { ProjectStageMove } from '../entities/project-stage-move.entity.js';
 import { ProjectStageTask } from '../entities/project-stage-task.entity.js';
 import { ProjectValueChange, type ProjectValueState } from '../entities/project-value-change.entity.js';
-import { projectSnapshot, recordChildValueChange } from './project-audit-state.js';
+import { projectSnapshot } from './project-audit-state.js';
+import { organizationRoleChangeState, organizationRoleNames, type OrganizationRoleNames } from './organization-role-history.js';
 import { ProjectViewer } from '../entities/project-viewer.entity.js';
 import { isDeepStrictEqual } from 'node:util';
 import { newlyMentioned, type ProjectMentionService, type SavedProjectMentions } from './mention-service.js';
@@ -375,7 +376,12 @@ export class ProjectService {
    * is refused 403 before anything is read (R-22.2); it runs under
    * `withSystemScopeActingFor` instead.
    */
-  async createProject(body: CreateProjectBody, caller: CallerOptions = {}): Promise<string> {
+  async createProject(given: CreateProjectBody, caller: CallerOptions = {}): Promise<string> {
+    const body: CreateProjectBody = {
+      ...given,
+      organizationIds: lowerIds(given.organizationIds),
+      ...(given.roles === undefined ? {} : { roles: lowerRoles(given.roles) }),
+    };
     if (actingAdminUserId() === null) {
       throw new HttpError(
         403,
@@ -944,11 +950,14 @@ export class ProjectService {
    */
   async applyOrganizations(
     id: string,
-    organizationIds: readonly string[],
+    givenOrganizationIds: readonly string[],
     token?: ConfigurationToken,
     caller: CallerOptions = {},
-    roles: readonly ProjectOrganizationRoleInput[] = [],
+    givenRoles: readonly ProjectOrganizationRoleInput[] = [],
   ): Promise<VisibleProjectRow> {
+    // The schema takes an id in either case; the stored ids are lower case.
+    const organizationIds = lowerIds(givenOrganizationIds);
+    const roles = lowerRoles(givenRoles);
     const visible = await this.deps.access.loadVisible(id);
     const version = heldConfigurationVersion(visible, token);
     assertConfigurationReadAt(visible, version);
@@ -1228,8 +1237,21 @@ function organizationRoleInvalid(): HttpError {
   );
 }
 
-/** An Organization role's names, as the Project's history keeps them (FR-034). */
-type OrganizationRoleNames = { name: Record<string, string>; defaultName: string };
+/**
+ * Ids as the database writes them. The contracts take a UUID in either case and
+ * compare Organizations without it; every comparison here is of strings, so the
+ * ids are lowered once where a set or a role enters the service.
+ */
+function lowerIds(ids: readonly string[]): string[] {
+  return ids.map((id) => id.toLowerCase());
+}
+
+function lowerRoles(roles: readonly ProjectOrganizationRoleInput[]): ProjectOrganizationRoleInput[] {
+  return roles.map((role) => ({
+    organizationId: role.organizationId.toLowerCase(),
+    roleId: role.roleId === null ? null : role.roleId.toLowerCase(),
+  }));
+}
 
 /**
  * The roles `roleIds` names, each existing and not archived — what may be
@@ -1285,29 +1307,20 @@ async function setOrganizationRole(
   if (!row) throw projectChanged();
   if (row.role_id === change.roleId) return { result: null, skipAudit: true };
   const given = await lockOrganizationRolesOffered(em, change.roleId === null ? [] : [change.roleId]);
-  const [previous] =
-    row.role_id === null
-      ? []
-      : ((await em.execute(
-          `select r."name", r."default_name" from "project_organization_roles" r where r."id" = ?`,
-          [row.role_id],
-        )) as Array<{ name: Record<string, string>; default_name: string }>);
+  // The role held is only named: it is referenced, so it cannot be deleted under the write.
+  const held = await organizationRoleNames(em, [row.role_id]);
   await em.execute(
     `update "project_organizations" set "role_id" = ? where "project_id" = ? and "organization_id" = ?`,
     [change.roleId, projectId, change.organizationId],
   );
-  const named = (names: OrganizationRoleNames | undefined) => names ?? null;
   return {
     result: null,
-    before: { organizationId: change.organizationId, roleId: row.role_id },
-    after: {
-      organizationId: change.organizationId,
-      roleId: change.roleId,
-      ...recordChildValueChange(em, projectId, {
-        before: { organizationRole: previous ? { name: previous.name, defaultName: previous.default_name } : null },
-        after: { organizationRole: named(change.roleId === null ? undefined : given.get(change.roleId)) },
-      }),
-    },
+    ...organizationRoleChangeState(
+      em,
+      projectId,
+      { organizationId: change.organizationId, before: row.role_id, after: change.roleId },
+      new Map([...held, ...given]),
+    ),
   };
 }
 

@@ -7,6 +7,7 @@ import {
   expectOrganizationParticipantConforms,
   insertOrganizationPair,
 } from '../../helpers/organization-merge-conformance.js';
+import { organizationRoleHistory } from '../../helpers/project-merge-participants.js';
 import { ProjectsOrganizationMergeParticipant } from '../../../../packages/modules/projects/src/backend/merge/organization-merge-participant.js';
 
 /**
@@ -118,7 +119,7 @@ describe('Organization merge — the projects participant', () => {
    * on a Project both take part in, or takes the loser's when it has none; on a
    * Project only the loser takes part in it takes the loser's. In batches of one,
    * so the union is repeated while the loser's links move and must not change
-   * what it set.
+   * what it set — nor record the change a second time (FR-034).
    */
   it('carries the loser’s role to the survivor without replacing the survivor’s own (FR-035)', async () => {
     const ids = await insertOrganizationPair(h);
@@ -172,5 +173,11 @@ describe('Organization merge — the projects participant', () => {
     expect(await roleOf(byCase.bothHaveOne)).toEqual([[ids.survivorId, kept]]);
     expect(await roleOf(byCase.onlyLoserHasOne)).toEqual([[ids.survivorId, carried]]);
     expect(await roleOf(byCase.onlyLoserTakesPart)).toEqual([[ids.survivorId, carried]]);
+    // FR-034: where the role the survivor holds changed, the Project's history names it once,
+    // through every repeated batch; where the survivor kept its own, nothing is recorded.
+    const changed = [{ organizationId: ids.survivorId, before: null, after: carried, name: `Carried ${carried.slice(0, 8)}` }];
+    expect(await organizationRoleHistory(h, byCase.bothHaveOne)).toEqual([]);
+    expect(await organizationRoleHistory(h, byCase.onlyLoserHasOne)).toEqual(changed);
+    expect(await organizationRoleHistory(h, byCase.onlyLoserTakesPart)).toEqual(changed);
   });
 });

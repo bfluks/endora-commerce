@@ -57,6 +57,9 @@ const SQL_WITHOUT_RULE_SCOPED_TABLES: Readonly<Record<string, string>> = {
   'services/dictionary-service.ts':
     'Project Roles and loss reasons — global dictionaries (`@GlobalEntity`); whether one is in use is asked of ' +
     '`role-service` / `loss-reason-service`.',
+  'services/organization-role-history.ts':
+    'The names of Organization roles, a global dictionary (`@GlobalEntity`), as a change of role records them — ' +
+    'no row of any Project.',
   'services/project-number.ts': 'Draws the next Project number from its sequence — no row of any Project.',
   'services/project-list-view-service.ts':
     "An administrator's saved list views (`@GlobalEntity`, issue #1734): the per-owner advisory lock and the " +
