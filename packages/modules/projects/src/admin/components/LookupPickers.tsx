@@ -335,7 +335,7 @@ function MultiLookup(props: MultiLookupProps & { remote: RemoteOptions }): React
               <span className="max-w-[16rem] truncate">{row.name}</span>
               <button
                 type="button"
-                className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full sm:min-h-8 sm:min-w-8 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label={props.removeLabel(row.name)}
                 disabled={props.disabled ?? false}
                 onClick={(): void => props.onChange(value.filter((other) => other.id !== row.id))}

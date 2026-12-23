@@ -500,6 +500,18 @@ export const manifest = defineModuleManifest({
       keywordsKey: 'actions.openProjectLossReasons.keywords',
       weight: 345,
     },
+    // `specs/223-project-value-and-parties/` FR-026, FR-049 — the Organization roles tab.
+    {
+      id: 'open-project-organization-roles',
+      labelKey: 'actions.openProjectOrganizationRoles.label',
+      descriptionKey: 'actions.openProjectOrganizationRoles.description',
+      icon: 'Building2',
+      targetRoute: '/projects/settings/organization-roles',
+      requiredPermission: 'projects:configure',
+      keywords: ['project', 'organization', 'roles', 'partner'],
+      keywordsKey: 'actions.openProjectOrganizationRoles.keywords',
+      weight: 348,
+    },
     // `specs/192-organization-merge/` US6, FR-082 (Principle XVI) — the merge
     // flow's screen and the merges list, both under `projects:merge`, the code
     // every merge write and the list enforce.

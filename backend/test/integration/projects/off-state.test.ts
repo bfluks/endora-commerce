@@ -190,6 +190,8 @@ describe('projects off-state (Constitution XVII)', () => {
       'open-project-analytics',
       'open-project-loss-reasons',
       'open-project-merges',
+      // `specs/223-project-value-and-parties/` FR-047, FR-049.
+      'open-project-organization-roles',
       'open-project-roles',
       'open-project-templates',
       'open-projects',

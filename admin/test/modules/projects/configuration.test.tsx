@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { en, renderProjects } from './projects-fixtures';
 
@@ -12,6 +13,7 @@ import { en, renderProjects } from './projects-fixtures';
  */
 
 const getSpy = vi.fn();
+const postSpy = vi.fn();
 
 vi.mock('@endora-commerce/admin-kit/lib', async () => {
   const actual = await vi.importActual<typeof import('@endora-commerce/admin-kit/lib')>(
@@ -19,7 +21,13 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
   );
   return {
     ...actual,
-    apiClient: { get: (...args: unknown[]) => getSpy(...args), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+    apiClient: {
+      get: (...args: unknown[]) => getSpy(...args),
+      post: (...args: unknown[]) => postSpy(...args),
+      put: vi.fn(),
+      patch: vi.fn(),
+      delete: vi.fn(),
+    },
   };
 });
 
@@ -28,6 +36,7 @@ const { manifest } = await import('../../../../packages/modules/projects/src/man
 const { TemplatesList } = await import('../../../../packages/modules/projects/src/admin/pages/TemplatesList');
 const { RolesPage } = await import('../../../../packages/modules/projects/src/admin/pages/RolesPage');
 const { LossReasonsPage } = await import('../../../../packages/modules/projects/src/admin/pages/LossReasonsPage');
+const { OrganizationRolesPage } = await import('../../../../packages/modules/projects/src/admin/pages/OrganizationRolesPage');
 const { ProjectConfigurationRedirect } = await import(
   '../../../../packages/modules/projects/src/admin/pages/ProjectConfigurationRedirect'
 );
@@ -37,6 +46,7 @@ const CONFIGURATION = '/projects/settings';
 
 beforeEach(() => {
   getSpy.mockReset();
+  postSpy.mockReset();
   getSpy.mockImplementation(() => new Promise(() => {}));
 });
 
@@ -62,6 +72,7 @@ describe('Project configuration — one sidebar row', () => {
       `${CONFIGURATION}/templates/:id`,
       `${CONFIGURATION}/roles`,
       `${CONFIGURATION}/loss-reasons`,
+      `${CONFIGURATION}/organization-roles`,
     ]);
   });
 
@@ -72,6 +83,7 @@ describe('Project configuration — one sidebar row', () => {
       'open-project-templates': CONFIGURATION,
       'open-project-roles': `${CONFIGURATION}/roles`,
       'open-project-loss-reasons': `${CONFIGURATION}/loss-reasons`,
+      'open-project-organization-roles': `${CONFIGURATION}/organization-roles`,
     });
     for (const target of Object.values(targets)) expect(paths.has(target)).toBe(true);
   });
@@ -110,17 +122,46 @@ describe('Project configuration — the tab strip', () => {
     [CONFIGURATION, () => <TemplatesList />, 'configuration.tab.templates'],
     [`${CONFIGURATION}/roles`, () => <RolesPage />, 'configuration.tab.roles'],
     [`${CONFIGURATION}/loss-reasons`, () => <LossReasonsPage />, 'configuration.tab.lossReasons'],
+    [`${CONFIGURATION}/organization-roles`, () => <OrganizationRolesPage />, 'configuration.tab.organizationRoles'],
   ];
 
-  it.each(screens)('%s shows all three tabs with its own selected', (path, ui, labelKey) => {
+  it.each(screens)('%s shows every tab with its own selected', (path, ui, labelKey) => {
     renderProjects(ui(), { permissions: CONFIGURER, path });
     const tabs = within(screen.getByRole('tablist')).getAllByRole('tab');
     expect(tabs.map((tab) => [tab.textContent, tab.getAttribute('href')])).toEqual([
       [en('configuration.tab.templates'), CONFIGURATION],
       [en('configuration.tab.roles'), `${CONFIGURATION}/roles`],
       [en('configuration.tab.lossReasons'), `${CONFIGURATION}/loss-reasons`],
+      [en('configuration.tab.organizationRoles'), `${CONFIGURATION}/organization-roles`],
     ]);
     const selected = tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true');
     expect(selected.map((tab) => tab.textContent)).toEqual([en(labelKey)]);
+  });
+});
+
+/**
+ * `specs/223-project-value-and-parties/` FR-026, FR-027 — the Organization roles
+ * tab keeps its own list, which starts empty: the empty state says what a role
+ * is for and adds the first one there.
+ */
+describe('Project configuration — the Organization roles', () => {
+  const API = '/api/v1/admin/projects/organization-roles';
+
+  it('reads its own list and adds the first role to it, not to another dictionary', async () => {
+    getSpy.mockImplementation(async () => ({ data: [] }));
+    postSpy.mockImplementation(async (_path: string, body: { defaultName: string; name: Record<string, string> }) => ({
+      data: { id: '00000000-0000-4000-8000-0000000223a1', code: 'installer', label: body.defaultName, isSystem: false, archivedAt: null, position: 10, ...body },
+    }));
+    renderProjects(<OrganizationRolesPage />, { permissions: CONFIGURER, path: `${CONFIGURATION}/organization-roles` });
+    expect(await screen.findByText(en('organizationRoles.empty.description'))).toBeTruthy();
+    expect(getSpy).toHaveBeenCalledWith(`${API}?active=true`);
+
+    await userEvent.click(screen.getByRole('button', { name: en('organizationRoles.add') }));
+    const dialog = await screen.findByRole('dialog', { name: en('organizationRoles.addTitle') });
+    await userEvent.type(within(dialog).getByLabelText(en('dictionary.field.name', { language: 'English' })), 'Installer');
+    await userEvent.type(within(dialog).getByLabelText(en('dictionary.field.name', { language: 'Polish' })), 'Wykonawca');
+    await userEvent.click(within(dialog).getByRole('button', { name: en('dictionary.save') }));
+    expect(postSpy).toHaveBeenCalledWith(API, { defaultName: 'Installer', name: { en: 'Installer', pl: 'Wykonawca' } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });

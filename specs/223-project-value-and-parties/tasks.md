@@ -190,11 +190,11 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 6: admin, texts, release
 
-- [ ] T030 [P] [S3] `PA/pages/OrganizationRolesPage.tsx`, the tab, the path and the palette action in
+- [x] T030 [P] [S3] `PA/pages/OrganizationRolesPage.tsx`, the tab, the path and the palette action in
   `packages/modules/projects/src/manifest.ts`. A case in `configuration.test.tsx`; the screen and the action
   absent in `AT/modules/projects/off-state.test.tsx`; the entry in
   `BT/contract/projects/palette-actions.test.ts` (FR-026, FR-047, FR-049)
-- [ ] T031 [S3] `PA/components/ProjectOrganizations.tsx` on `OverviewTab.tsx`, outside the declared form. New
+- [x] T031 [S3] `PA/components/ProjectOrganizations.tsx` on `OverviewTab.tsx`, outside the declared form. New
   `AT/modules/projects/ProjectOrganizations.test.tsx`: add, set a role, remove, notice, refusal keeps the
   draft, stale version, reader sees no controls (FR-028, FR-030, FR-032)
 - [ ] T032 [S3] Role choice and notice in `PA/pages/ProjectCreate.tsx`; case in `ProjectCreate.test.tsx`: no
