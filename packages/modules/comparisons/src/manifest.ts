@@ -53,7 +53,7 @@ const settings = defineModuleSettingsManifest({
 /** Module-lifecycle manifest (feature 018). */
 export const manifest = defineModuleManifest({
   id: 'comparisons',
-  name: 'Compare Products',
+  name: 'Compare products',
   description:
     'Customer-facing product comparison feature with shareable links and PDF export.',
   version: '1.0.0',
@@ -71,7 +71,18 @@ export const manifest = defineModuleManifest({
   // resolved for whoever is looking, and the engine selects a group-targeted
   // price list by the buyer's customer group, which is a field on the
   // organisation row.
+  //
+  // `assets_library` joined when the comparison PDF began reading a library
+  // image by its asset id through `assetReadPort` rather than fetching its
+  // storage URL. The module is non-deactivatable, so the edge owes no degrade
+  // classification.
+  //
+  // `_i18n` joined with issue #2605: the document editor's sample comparison
+  // names its products and rows from this module's bundle in the preview
+  // language, through `adminI18nService`. It is non-deactivatable too.
   dependencies: [
+    '_i18n',
+    'assets_library',
     'catalog',
     'customer_accounts',
     'organizations',
@@ -178,7 +189,8 @@ export const manifest = defineModuleManifest({
       icon: 'Scale',
       targetRoute: '/comparisons',
       requiredPermission: 'comparisons:read',
-      keywords: ['compare', 'comparison', 'comparisons', 'porównanie', 'porównania'],
+      keywords: ['compare', 'comparison', 'comparisons'],
+      keywordsKey: 'actions.openComparisons.keywords',
       weight: 600,
     },
   ],
@@ -343,6 +355,20 @@ export const manifest = defineModuleManifest({
   blockCategories: [
     { key: 'comparison', titleKey: 'blocks.category.comparison', contexts: ['document'], weight: 20 },
   ],
+  /**
+   * `specs/192-organization-merge/` T051 — in an Organization merge the loser's comparisons move to
+   * the survivor (`participant-dispositions.md` §A).
+   */
+  merge: {
+    participates: [
+      {
+        host: 'organization',
+        key: 'comparisons',
+        phase: 'records',
+        references: [{ entity: 'Comparison', property: 'organizationId', disposition: 're_point' }],
+      },
+    ],
+  },
 });
 
 /** Legacy export retained for backward compatibility. */

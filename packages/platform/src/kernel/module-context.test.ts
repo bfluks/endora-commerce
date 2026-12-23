@@ -1,17 +1,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  GUARD_SEAM_REGISTRATIONS,
+  definePolicyPoint,
+  guardSeamReplacementFor,
+  toPolicyPointDeclaration,
+} from '@endora-commerce/contracts';
+import { z } from 'zod';
 import Fastify from 'fastify';
 import type { Worker } from 'bullmq';
+import { CommandMiddlewareOriginError } from '../commands/middleware/errors.js';
+import { CommandMiddlewareRegistry } from '../commands/middleware/registry.js';
+import { composeModules } from './compose.js';
+import { PolicyRegistry } from './policies/registry.js';
 import { registerErrorEnvelope } from '../http/error-envelope.js';
 import { EventBus } from '../events/index.js';
 import { registryCache } from './lifecycle/registry-cache.js';
 import { createRootContainer, registerValues } from './container.js';
 import {
+  createDecorationLedger,
   createModuleContext,
   createModuleRegistrationSink,
   createRegistrationOwnership,
   DuplicateRegistrationError,
   ForeignDecorationError,
   ForeignRegistrationError,
+  GuardSeamDecorationError,
   type ModuleContext,
   type ModuleRegistrationSink,
 } from './module-context.js';
@@ -260,39 +273,64 @@ describe('ModuleContext — decoration is owner-scoped (issue #203)', () => {
     expect(container.resolve<string>('pricingService')).toBe('acme:core');
   });
 
-  it("lets a deployment's overlay module decorate a name no module owns", () => {
+  it("refuses a deployment's overlay module a guard seam, and lets it decorate any other name no module owns", () => {
     // The half of the exemption nothing asserted, and the load-bearing one
     // (D-156.4). The case above proves an overlay may wrap a *core module's*
     // registration, which is the act `ForeignDecorationError`'s doc argues
     // for. But `overlay` is a per-module boolean and the check is
     // name-unscoped, so the exemption also covers the root-registered set no
-    // module claimed — `commandBus`, `auditLogService`, `eventBus`,
-    // `emFactory` — which the same doc calls the highest-value targets in the
-    // platform. The doc said one thing and the code did another; D-156.11
-    // records the code as correct.
+    // module claimed. D-156.11 recorded that as correct, and it still is for
+    // every root-supplied name but four.
     //
-    // Pinned rather than left merely true. A deployment owns its instance and
-    // is not the stranger this guard defends against, so the exemption stays —
-    // and a later reader narrowing the condition to match the older prose
-    // should meet a red test carrying the reason, not a silent behaviour
-    // change. It is also the measurement behind D-156.4: because the flag
-    // reaches this set, it can never be the vehicle for granting an installed
-    // *package* decoration.
+    // 189 (D-296, narrowing D-156.4): the four guard seams — `commandBus`,
+    // `auditLogService`, `eventBus`, `emFactory` — are the exception. Their wrap
+    // was deprecated in 0.113.0 and is refused with `GuardSeamDecorationError`
+    // since 0.114.0, before anything is recorded, so the container keeps the
+    // root's own registration. Command middleware and command hooks are the
+    // declared replacements (`guardSeamReplacementFor`).
+    //
+    // `redis` holds the other side: a deployment owns its instance and is not
+    // the stranger this guard defends against, so its overlay may still wrap a
+    // root-supplied name outside the four. A later reader widening the refusal
+    // to every unowned name should meet a red test carrying the reason. It is
+    // also the measurement behind D-156.4: because the flag reaches this set,
+    // it can never be the vehicle for granting an installed *package*
+    // decoration.
     const container = createRootContainer();
     const ownership = createRegistrationOwnership();
-    registerValues(container, { commandBus: { run: (): string => 'audited' } });
+    registerValues(container, {
+      commandBus: { run: (): string => 'audited' },
+      redis: { get: (): string => 'cached' },
+    });
 
-    // The discrimination: an ordinary module is refused the same name, so this
-    // asserts the exemption rather than the guard being absent.
+    // The discrimination: an ordinary module is refused both names with the
+    // foreign-owner error, so the overlay cases assert the exemption and its
+    // narrowing rather than the guard being absent.
     const core = contextsSharing(container, ownership, 'promotions').ctx;
     expect(() => core.di.decorate('commandBus', (inner) => inner)).toThrow(ForeignDecorationError);
+    expect(() => core.di.decorate('redis', (inner) => inner)).toThrow(ForeignDecorationError);
 
     const client = contextsSharing(container, ownership, 'acme_audit', { overlay: true }).ctx;
-    client.di.decorate<{ run: () => string }>('commandBus', (inner) => ({
-      run: () => `acme:${inner.run()}`,
-    }));
+    let thrown: unknown;
+    try {
+      client.di.decorate<{ run: () => string }>('commandBus', (inner) => ({
+        run: () => `acme:${inner.run()}`,
+      }));
+    } catch (err) {
+      thrown = err;
+    }
 
-    expect(container.resolve<{ run: () => string }>('commandBus').run()).toBe('acme:audited');
+    expect(thrown).toBeInstanceOf(GuardSeamDecorationError);
+    expect((thrown as GuardSeamDecorationError).registrationName).toBe('commandBus');
+    expect((thrown as GuardSeamDecorationError).moduleId).toBe('acme_audit');
+    expect((thrown as Error).message).toContain(guardSeamReplacementFor('commandBus'));
+    // Left unwrapped: the refusal comes before the inner resolver is parked.
+    expect(container.resolve<{ run: () => string }>('commandBus').run()).toBe('audited');
+
+    client.di.decorate<{ get: () => string }>('redis', (inner) => ({
+      get: () => `acme:${inner.get()}`,
+    }));
+    expect(container.resolve<{ get: () => string }>('redis').get()).toBe('acme:cached');
   });
 });
 
@@ -615,5 +653,309 @@ describe('ModuleContext — subscribe delegates to subscribeForModule', () => {
     bus.emit('fixture.happened', { eventId: '2', occurredAt: 'now' });
     await Promise.resolve();
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ModuleContext.commandMiddleware (189 T015, FR-002)', () => {
+  const quiet = { info: () => {}, warn: () => {}, error: () => {} };
+  function context(registry?: CommandMiddlewareRegistry): ModuleContext {
+    return createModuleContext({
+      module: { id: 'acme_hold', version: '1.0.0' },
+      container: createRootContainer(),
+      eventBus: new EventBus(),
+      sink: createModuleRegistrationSink(),
+      log: quiet,
+      ...(registry ? { commandMiddlewareRegistry: registry } : {}),
+    });
+  }
+
+  it("stamps the registering module's id, never one the entry names", () => {
+    const registry = new CommandMiddlewareRegistry({ log: quiet });
+    context(registry).commandMiddleware([
+      { id: 'hold', phase: 'admit', admit: () => undefined, moduleId: 'someone_else' } as never,
+    ]);
+    registry.seal({
+      declarations: [{ moduleId: 'acme_hold', id: 'hold', phase: 'admit', actions: '*' }],
+      moduleDependencies: {},
+      origins: { acme_hold: 'deployment' },
+    });
+    expect(registry.plan().map((entry) => `${entry.moduleId}#${entry.id}`)).toEqual(['acme_hold#hold']);
+  });
+
+  it('refuses a registration once the registry is sealed', () => {
+    const registry = new CommandMiddlewareRegistry({ log: quiet });
+    registry.seal({ declarations: [], moduleDependencies: {}, origins: {} });
+    expect(() => context(registry).commandMiddleware([{ id: 'hold', phase: 'observe', observe: () => undefined }])).toThrow(
+      /sealed[\s\S]*acme_hold/,
+    );
+  });
+
+  it('refuses outright in a composition that mounts no registry', () => {
+    expect(() => context().commandMiddleware([{ id: 'hold', phase: 'observe', observe: () => undefined }])).toThrow(
+      /acme_hold[\s\S]*command-middleware registry/,
+    );
+  });
+});
+
+/**
+ * 189 T070, flipped by T080 (FR-052, FR-053) — the refusal at the context, where `decorate`
+ * applies at once.
+ *
+ * D-296 narrows D-156.4 for the four guard seams only: since 0.114.0 an overlay's wrap of one is
+ * refused with `GuardSeamDecorationError` before anything is recorded, naming the
+ * `guardSeamReplacementFor` text, and the container keeps the root's registration. A wrap of any
+ * other root-supplied name, or of a module's registration, is unchanged and silent.
+ */
+describe('ModuleContext — an overlay may not decorate a guard seam (189 T080)', () => {
+  function overlayContext(options: {
+    container: ReturnType<typeof createRootContainer>;
+    ownership: ReturnType<typeof createRegistrationOwnership>;
+    decorations: ReturnType<typeof createDecorationLedger>;
+    moduleId: string;
+    overlay?: boolean;
+    installedPackageModuleIds?: ReadonlySet<string>;
+    warn?: (fields: unknown, msg?: string) => void;
+  }): ModuleContext {
+    return createModuleContext({
+      module: { id: options.moduleId, version: '1.0.0' },
+      container: options.container,
+      eventBus: new EventBus(),
+      sink: createModuleRegistrationSink(),
+      log: { info: () => {}, warn: options.warn ?? (() => {}), error: () => {} },
+      ownership: options.ownership,
+      decorations: options.decorations,
+      ...(options.installedPackageModuleIds === undefined
+        ? {}
+        : { installedPackageModuleIds: options.installedPackageModuleIds }),
+      ...(options.overlay === undefined ? {} : { overlay: options.overlay }),
+    });
+  }
+
+  function fixture(): {
+    container: ReturnType<typeof createRootContainer>;
+    ownership: ReturnType<typeof createRegistrationOwnership>;
+    decorations: ReturnType<typeof createDecorationLedger>;
+  } {
+    const container = createRootContainer();
+    registerValues(container, {
+      commandBus: 'bus',
+      auditLogService: 'audit',
+      eventBus: 'events',
+      emFactory: 'em',
+      redis: 'redis',
+    });
+    return { container, ownership: createRegistrationOwnership(), decorations: createDecorationLedger() };
+  }
+
+  it.each(GUARD_SEAM_REGISTRATIONS)(
+    'refuses an overlay wrap of %s, naming the replacement and leaving the container unwrapped',
+    (name) => {
+      const shared = fixture();
+      const warn = vi.fn();
+      const client = overlayContext({ ...shared, moduleId: 'acme_audit', overlay: true, warn });
+
+      let thrown: unknown;
+      try {
+        client.di.decorate<string>(name, (inner) => `acme:${inner}`);
+      } catch (err) {
+        thrown = err;
+      }
+
+      expect(thrown).toBeInstanceOf(GuardSeamDecorationError);
+      expect(thrown).toMatchObject({ registrationName: name, moduleId: 'acme_audit' });
+      const message = (thrown as Error).message;
+      expect(message).toContain("overlay module 'acme_audit' cannot decorate");
+      expect(message).toContain(`'${name}'`);
+      expect(message).toContain('D-296');
+      expect(message).toContain(guardSeamReplacementFor(name));
+      expect(message).toContain('docs/docs/architecture/customisation-ladder.md');
+      // Thrown before anything is recorded or registered: no ledger entry, no
+      // parked inner resolver, the root's own value, and no deprecation warning.
+      expect(shared.decorations.entries).toEqual([]);
+      expect(shared.container.resolve<string>(name)).toBe(
+        { commandBus: 'bus', auditLogService: 'audit', eventBus: 'events', emFactory: 'em' }[name],
+      );
+      expect(Object.keys(shared.container.registrations).some((key) => key.includes('$undecorated$'))).toBe(
+        false,
+      );
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps an overlay wrap of `redis` silent and unflagged', () => {
+    const shared = fixture();
+    const warn = vi.fn();
+    overlayContext({ ...shared, moduleId: 'acme_cache', overlay: true, warn }).di.decorate<string>(
+      'redis',
+      (inner) => `acme:${inner}`,
+    );
+
+    expect(shared.container.resolve<string>('redis')).toBe('acme:redis');
+    expect(warn).not.toHaveBeenCalled();
+    expect('deprecated' in (shared.decorations.entries[0] as object)).toBe(false);
+  });
+
+  it("keeps an overlay wrap of a workspace module's or another overlay's registration silent", () => {
+    const shared = fixture();
+    const warn = vi.fn();
+    const core = overlayContext({ ...shared, moduleId: 'price_lists' });
+    core.di.register({ pricingService: core.asValue('core') });
+    const sibling = overlayContext({ ...shared, moduleId: 'acme_base', overlay: true });
+    sibling.di.register({ acmeLabel: sibling.asValue('acme') });
+
+    const client = overlayContext({ ...shared, moduleId: 'acme_pricing', overlay: true, warn });
+    client.di.decorate<string>('pricingService', (inner) => `acme:${inner}`);
+    client.di.decorate<string>('acmeLabel', (inner) => `acme:${inner}`);
+
+    expect(shared.container.resolve<string>('pricingService')).toBe('acme:core');
+    expect(shared.container.resolve<string>('acmeLabel')).toBe('acme:acme');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('still refuses a core module a guard seam, warning nothing', () => {
+    const shared = fixture();
+    const warn = vi.fn();
+    const core = overlayContext({ ...shared, moduleId: 'promotions', warn });
+
+    expect(() => core.di.decorate('commandBus', (inner) => inner)).toThrow(ForeignDecorationError);
+    expect(warn).not.toHaveBeenCalled();
+    expect(shared.decorations.entries).toEqual([]);
+  });
+
+  it("still refuses an installed package's registration first", () => {
+    const shared = fixture();
+    const warn = vi.fn();
+    const pkg = overlayContext({ ...shared, moduleId: 'crm' });
+    pkg.di.register({ greeter: pkg.asValue('package') });
+    const client = overlayContext({
+      ...shared,
+      moduleId: 'acme_overlay',
+      overlay: true,
+      installedPackageModuleIds: new Set(['crm']),
+      warn,
+    });
+
+    expect(() => client.di.decorate('greeter', (inner) => inner)).toThrow(/crm/);
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * `specs/188-policy-points/` T068 (FR-025, 189 `contracts/module-origin.md`
+ * §5): a policy grant is a permission for one point and nothing else. A
+ * package granted for a point still cannot decorate, still cannot contribute
+ * an `admit` middleware, and its `observe` middleware still runs with origin
+ * `package`, which is what the bus redacts on.
+ */
+describe('a policy grant raises nothing else (188 T068, FR-025)', () => {
+  const POINT = definePolicyPoint({
+    id: 'widgets.vote',
+    combiner: 'commutative',
+    input: z.object({}),
+    verdict: z.object({ ok: z.boolean() }),
+    decision: z.boolean(),
+    combine: (outcomes) => outcomes.every((o) => o.verdict.ok),
+    defaultReasonCodes: [],
+  });
+  const REASON = 'Lets the vendor package take part in the widget vote for this test.';
+  const silent = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+  function composeWithGrant(packageBody: (ctx: ModuleContext) => void, middleware?: CommandMiddlewareRegistry) {
+    return composeModules(
+      [
+        {
+          id: 'widgets',
+          version: '1.0.0',
+          registerModule: (ctx) => {
+            ctx.di.register({ greeter: ctx.asValue('core') });
+            ctx.policyPoint(POINT, { default: () => ({ ok: true }) });
+          },
+        },
+        {
+          id: 'vendor_pkg',
+          version: '1.0.0',
+          installedPackage: true,
+          origin: 'package',
+          installedPackageName: '@vendor/pkg',
+          registerModule: (ctx) => {
+            ctx.policyParticipants([{ id: 'vote', point: POINT, decide: () => ({ ok: true }) }]);
+            packageBody(ctx);
+          },
+        },
+      ],
+      {
+        container: createRootContainer(),
+        eventBus: new EventBus(),
+        log: silent,
+        policyRegistry: new PolicyRegistry(),
+        policies: {
+          policyPoints: [{ moduleId: 'widgets', ...toPolicyPointDeclaration(POINT) }],
+          policyContributions: [{ moduleId: 'vendor_pkg', point: POINT.id, id: 'vote', reasonCodes: [], reason: REASON }],
+          moduleDependencies: { vendor_pkg: ['widgets'] },
+          policyParticipantGrants: { [POINT.id]: [{ moduleId: 'vendor_pkg', packageName: '@vendor/pkg', reason: REASON }] },
+        },
+        ...(middleware === undefined
+          ? {}
+          : {
+              commandMiddlewareRegistry: middleware,
+              commandMiddleware: {
+                declarations: [
+                  { moduleId: 'vendor_pkg', id: 'gate', phase: 'admit' as const, actions: '*' as const },
+                ],
+                moduleDependencies: {},
+              },
+            }),
+      },
+    );
+  }
+
+  it('composes a granted package, which still cannot decorate a core registration', () => {
+    expect(() => composeWithGrant((ctx) => ctx.di.decorate('greeter', (inner) => inner))).toThrow(ForeignDecorationError);
+    expect(() => composeWithGrant(() => undefined)).not.toThrow();
+  });
+
+  it('still refuses a granted package an admit middleware, and keeps its middleware origin package', () => {
+    expect(() =>
+      composeWithGrant(
+        (ctx) => ctx.commandMiddleware([{ id: 'gate', phase: 'admit', admit: () => undefined }]),
+        new CommandMiddlewareRegistry(),
+      ),
+    ).toThrow(CommandMiddlewareOriginError);
+
+    const observe = new CommandMiddlewareRegistry();
+    composeModules(
+      [
+        { id: 'widgets', version: '1.0.0', registerModule: (ctx) => ctx.policyPoint(POINT, { default: () => ({ ok: true }) }) },
+        {
+          id: 'vendor_pkg',
+          version: '1.0.0',
+          installedPackage: true,
+          origin: 'package',
+          installedPackageName: '@vendor/pkg',
+          registerModule: (ctx) => {
+            ctx.policyParticipants([{ id: 'vote', point: POINT, decide: () => ({ ok: true }) }]);
+            ctx.commandMiddleware([{ id: 'watch', phase: 'observe', observe: () => undefined }]);
+          },
+        },
+      ],
+      {
+        container: createRootContainer(),
+        eventBus: new EventBus(),
+        log: silent,
+        policyRegistry: new PolicyRegistry(),
+        policies: {
+          policyPoints: [{ moduleId: 'widgets', ...toPolicyPointDeclaration(POINT) }],
+          policyContributions: [{ moduleId: 'vendor_pkg', point: POINT.id, id: 'vote', reasonCodes: [], reason: REASON }],
+          moduleDependencies: {},
+          policyParticipantGrants: { [POINT.id]: [{ moduleId: 'vendor_pkg', packageName: '@vendor/pkg', reason: REASON }] },
+        },
+        commandMiddlewareRegistry: observe,
+        commandMiddleware: {
+          declarations: [{ moduleId: 'vendor_pkg', id: 'watch', phase: 'observe', actions: '*' }],
+          moduleDependencies: {},
+        },
+      },
+    );
+    expect(observe.plan().map((entry) => [entry.moduleId, entry.origin])).toEqual([['vendor_pkg', 'package']]);
   });
 });

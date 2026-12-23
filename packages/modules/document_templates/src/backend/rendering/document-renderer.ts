@@ -3,7 +3,12 @@ import {
   CORE_BLOCK_NAMES,
   ERROR_CODES,
   ITEMS_TABLE_BLOCK_NAME,
+  documentItemDividerSchema,
+  isValidSectionPartition,
+  itemsTableGroupingMode,
   type DocumentItem,
+  type DocumentItemDivider,
+  type DocumentItemSection,
   type DocumentValue,
   type CoreBlockName,
   type DocumentBlockRenderer,
@@ -11,6 +16,7 @@ import {
   type DocumentRenderInput,
   type DocumentRenderPort,
   type DocumentRenderResult,
+  type DocumentSectionTexts,
   type DocumentTemplateChoices,
   type DocumentTypeRegistration,
 } from '@endora-commerce/contracts';
@@ -21,6 +27,7 @@ import type { BlockDeclarations } from '../services/block-declarations.js';
 import type { LayoutCandidate, TemplateResolver } from '../services/template-resolver.js';
 import { CORE_BLOCK_RENDERERS } from './core-blocks.js';
 import { collectImageAssetIds, loadAssetImages, type AssetBytesReader } from './embed-asset-images.js';
+import { documentSectionTextsIn, type DocumentTemplatesTranslator } from './facility-texts.js';
 import { numberItems, renderItemsTable } from './items-table.js';
 import { interpolateMergeFields, type MergeFieldValues } from './merge-fields.js';
 import { resolveRootProps, usableWidth } from './page.js';
@@ -52,6 +59,11 @@ export interface DocumentRendererDeps {
   readonly resolver: TemplateResolver;
   readonly declarations: BlockDeclarations;
   readonly assets: AssetBytesReader;
+  /**
+   * This module's bundle, for the Line items table's own texts in the
+   * document's language (issue #2582). Absent: the built-in English/Polish table.
+   */
+  readonly translator?: DocumentTemplatesTranslator;
   readonly now?: () => Date;
   readonly log?: (message: string, context: Record<string, unknown>) => void;
 }
@@ -240,12 +252,13 @@ export class DocumentRenderer implements DocumentRenderPort {
       ? await registration.prepareRender(input.data, {
           placedBlocks: placed ? new Set(placed.map((node) => node.type)) : null,
           preview,
+          language,
         })
       : undefined;
 
     const variables: MergeFieldValues = {
       date: new Intl.DateTimeFormat(language, { dateStyle: 'long' }).format(this.now()),
-      ...(registration.resolveVariables?.(input.data, context) ?? {}),
+      ...(registration.resolveVariables?.(input.data, context, prepared) ?? {}),
     };
     const interpolate = (text: string): string => interpolateMergeFields(text, variables);
 
@@ -266,23 +279,75 @@ export class DocumentRenderer implements DocumentRenderPort {
         ),
         Promise.all(
           tableKeys.map(
-            async (key) => [key, await this.deps.registry.catalogue(input.documentType, key, language)] as const,
+            async (key) =>
+              [key, await this.deps.registry.catalogue(input.documentType, key, language, input.salesChannelId)] as const,
           ),
         ).then((entries) => new Map<string, CollectionCatalogue>(entries)),
       ]);
-      // `items()` and `summary()` once per collection per render; a throw is
-      // the block's failure, so it is read inside `renderBlock`.
-      const lines = new Map<string, { items: DocumentItem[]; summary: Readonly<Record<string, DocumentValue>> }>();
+      // `items()`, `summary()` and `sections()` once per collection per
+      // render; a throw from the first two is the block's failure, so they are
+      // read inside `renderBlock`. Sections never fail a document (feature 159).
+      const lines = new Map<
+        string,
+        {
+          items: DocumentItem[];
+          summary: Readonly<Record<string, DocumentValue>>;
+          sections?: readonly DocumentItemSection[];
+          dividers?: readonly DocumentItemDivider[];
+        }
+      >();
       const linesOf = (key: string) => {
         let found = lines.get(key);
         if (!found) {
           const collection = registration.collections?.find((candidate) => candidate.key === key);
-          found = collection
-            ? { items: numberItems(collection.items(input.data)), summary: collection.summary?.(input.data) ?? {} }
-            : { items: [], summary: {} };
+          if (collection) {
+            const items = numberItems(collection.items(input.data));
+            const summary = collection.summary?.(input.data) ?? {};
+            const sections = this.sectionsOf(registration.code, collection, input.data, items.length);
+            const dividers = this.dividersOf(registration.code, collection, input.data);
+            found = { items, summary, ...(sections ? { sections } : {}), ...(dividers.length > 0 ? { dividers } : {}) };
+          } else {
+            found = { items: [], summary: {} };
+          }
           lines.set(key, found);
         }
         return found;
+      };
+      // Issue #2582 — a table's section heading and item count, read from this
+      // module's bundle before the table is drawn, once per collection, at the
+      // document's channel.
+      const sectionTexts = new Map<string, Promise<DocumentSectionTexts>>();
+      const sectionTextsOf = (key: string, sections: readonly DocumentItemSection[]): Promise<DocumentSectionTexts> => {
+        let found = sectionTexts.get(key);
+        if (!found) {
+          found = documentSectionTextsIn(
+            this.deps.translator,
+            language,
+            sections.map((section) => section.itemIndexes.length),
+            { channel: input.salesChannelId },
+          );
+          sectionTexts.set(key, found);
+        }
+        return found;
+      };
+      const itemsTable = async (props: Record<string, unknown>) => {
+        const collection = collectionOf(props);
+        const lines = linesOf(collection);
+        // Only a table that prints the document's groups prints these texts.
+        const texts =
+          itemsTableGroupingMode(props['grouping']) === 'sections' &&
+          lines.sections?.some((section) => section.kind === 'group')
+            ? await sectionTextsOf(collection, lines.sections)
+            : undefined;
+        return renderItemsTable({
+          props,
+          catalogue: catalogues.get(collection) ?? { fields: [], summaryFields: [] },
+          ...lines,
+          ...(texts ? { sectionTexts: texts } : {}),
+          language,
+          context,
+          interpolate,
+        });
       };
       content = [];
       for (const node of placed) {
@@ -290,14 +355,7 @@ export class DocumentRenderer implements DocumentRenderPort {
         content.push(
           await this.renderBlock(registration, node.type, chosen, () =>
             node.type === ITEMS_TABLE_BLOCK_NAME
-              ? renderItemsTable({
-                  props,
-                  catalogue: catalogues.get(collectionOf(props)) ?? { fields: [], summaryFields: [] },
-                  ...linesOf(collectionOf(props)),
-                  language,
-                  context,
-                  interpolate,
-                })
+              ? itemsTable(props)
               : CORE.has(node.type)
               ? CORE_BLOCK_RENDERERS[node.type as CoreBlockName]({ props, interpolate, images, context })
               : blocks.get(node.type)!.render({
@@ -345,6 +403,67 @@ export class DocumentRenderer implements DocumentRenderPort {
       language,
       requestedTemplateMissing,
     };
+  }
+
+  /**
+   * `specs/208-quote-line-editing/` — a collection's divider rows. Like the
+   * sections they never fail a document: a host that throws is logged and
+   * prints none, and a divider that does not parse is left out.
+   */
+  private dividersOf<TData>(
+    documentType: string,
+    collection: NonNullable<AnyRegistration['collections']>[number],
+    data: TData,
+  ): readonly DocumentItemDivider[] {
+    if (!collection.dividers) return [];
+    try {
+      return collection.dividers(data).filter((divider) => documentItemDividerSchema.safeParse(divider).success);
+    } catch (error) {
+      rethrowIfModuleDisabled(error);
+      this.log('[document_templates] a collection’s dividers could not be read; the table prints none', {
+        documentType,
+        collection: collection.key,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return [];
+    }
+  }
+
+  /**
+   * Feature 159 — a collection's sections, checked once per render
+   * (`specs/159-quote-request-item-groups/contracts/document-sections.md` §1).
+   * A host that throws, or answers a partition that does not cover its lines,
+   * is logged once and its tables print flat: the document never fails for it.
+   */
+  private sectionsOf<TData>(
+    documentType: string,
+    collection: NonNullable<AnyRegistration['collections']>[number],
+    data: TData,
+    itemCount: number,
+  ): readonly DocumentItemSection[] | undefined {
+    if (!collection.sections) return undefined;
+    let sections: readonly DocumentItemSection[];
+    try {
+      sections = collection.sections(data);
+    } catch (error) {
+      rethrowIfModuleDisabled(error);
+      this.log('[document_templates] a collection’s sections could not be read; the table prints flat', {
+        documentType,
+        collection: collection.key,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+    if (!isValidSectionPartition(sections, itemCount)) {
+      this.log('[document_templates] a collection’s sections do not partition its lines; the table prints flat', {
+        documentType,
+        collection: collection.key,
+        sectionCount: sections.length,
+        itemCount,
+      });
+      return undefined;
+    }
+    return sections;
   }
 
   private async renderBlock(

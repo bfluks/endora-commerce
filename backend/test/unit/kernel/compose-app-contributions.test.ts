@@ -121,8 +121,9 @@ function contributedNames(path: string): string[] {
  * registration lazily, which is what every port read in a composition does.
  */
 const PLATFORM_CONTRIBUTIONS: readonly string[] = [
-  // T118b — the nine actor-shaped names. They answer *who is asking?* off
-  // `request.actor` and nothing else, and they stayed behind through T118 for a
+  // T118b — the actor-shaped names (nine until issue #2474 removed
+  // `inventory`'s). They answer *who is asking?* off `request.actor` and
+  // nothing else, and they stayed behind through T118 for a
   // reason that was never about their value expressions: the
   // `declare module 'fastify'` block that puts `actor` on `FastifyRequest` was
   // `auth`'s, so a platform file reading it depended on a module. The block is
@@ -135,7 +136,6 @@ const PLATFORM_CONTRIBUTIONS: readonly string[] = [
   'customerAccountIdResolver',
   'customerActorResolver',
   'customerContextResolver',
-  'inventoryAdminAuditContext',
   'priceListsAdminAuditContext',
   // T118's twenty.
   'blogStorefrontDeps',
@@ -173,7 +173,12 @@ const PLATFORM_CONTRIBUTIONS: readonly string[] = [
   'modulePresenceProbe',
   'priceListsEnableStatusSweeper',
   'pwaRunWorkers',
+  'salesChannelAccessCache',
+  'salesChannelAccessPort',
   'salesChannelBridgeRegistry',
+  // Spec 202 (R-10) — the membership-governor contribution point, a sub-kernel object like the
+  // bridge registry above.
+  'salesChannelMembershipGovernors',
   'salesChannelCodeIdPort',
   'salesChannelMembershipPort',
   'salesChannelResolutionPort',
@@ -367,7 +372,21 @@ describe('T118 — the contribution wiring is the platform’s and the values ar
     // contributes nothing prints the QR too. It is deliberately not added to
     // the two-way list above: the name no longer exists anywhere, and a free
     // test is no place to keep a departing module's name alive.
-    expect(deployment.size + PLATFORM_CONTRIBUTIONS.length).toBe(43);
+    //
+    // **43 -> 45, measured on this tree by `specs/154-sales-channel-access/`.**
+    // `salesChannelAccessPort` and `salesChannelAccessCache` arrived, both
+    // composed off `composeSalesChannelsKernel` and contributed by the platform,
+    // so the whole of the change falls on `PLATFORM_CONTRIBUTIONS`' side, as
+    // feature 120's registry did.
+    //
+    // **45 -> 46, measured on this tree by `specs/202-product-visibility-rules/` T063.**
+    // `salesChannelMembershipGovernors` arrived, composed off `composeSalesChannelsKernel` and
+    // contributed by the platform, so the change falls on `PLATFORM_CONTRIBUTIONS`' side.
+    //
+    // **46 -> 45, measured on this tree by issue #2474.** `inventoryAdminAuditContext`
+    // left the platform and went nowhere: every inventory admin write is a
+    // Command, and the Command Bus names the actor, so nothing read it.
+    expect(deployment.size + PLATFORM_CONTRIBUTIONS.length).toBe(45);
   });
 
   it('contributes before the caller’s callback, so a deployment can still override', () => {

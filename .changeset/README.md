@@ -147,11 +147,25 @@ package's manifest, an added `## <version>` CHANGELOG section, or both. A branch
 changeset files and produced neither is refused, and an added changeset, empty or not,
 reclassifies nothing.
 
+**Before publishing, six gates are green on the release commit**: `pack-gate`, `boot-gate`,
+`build:docs`, `acceptance:instance`, `acceptance:package-schema` and
+`acceptance:storefront-scaffold`. `pack-gate` runs on every push to `master`. The other five
+run only on a push that touches their paths, so look at the release commit's checks and start
+by hand each one that is missing, while `master` still points at that commit:
+
+```bash
+gh workflow run boot-gate.yml --ref master   # build-docs.yml, acceptance-instance.yml,
+                                             # acceptance-package-schema.yml,
+                                             # acceptance-storefront-scaffold.yml
+```
+
 **Publishing is a CI workflow, not a script here.** `publish:packages`
 (`.github/workflows/publish.yml`, `workflow_dispatch` only, in the `npm-publish` environment,
 which carries the credentials and the required reviewer) runs `changeset publish` against the
 registry `ENDORA_NPM_REGISTRY` names, with npm provenance and with the token as an environment
-reference in an `.npmrc` written outside the checkout. It derives the scope from
+reference in an `.npmrc` written outside the checkout. The packages it publishes are built by
+`publish:build`, a job that never sees the token; the publish job installs without install
+scripts and sets the token on the publish step alone. It derives the scope from
 `--print-publish-scope`, refuses an unset registry or token rather than falling through to
 `registry.npmjs.org` or publishing anonymously, refuses a registry/licence pair or a D-267
 exemption that public npmjs cannot take, and refuses a run whose publish plan turns out to be
