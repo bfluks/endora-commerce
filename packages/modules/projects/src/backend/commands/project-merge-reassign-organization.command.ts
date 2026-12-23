@@ -10,7 +10,10 @@ import type { Command } from '@endora-commerce/platform/commands';
  * the loser takes part in, in Project order:
  *
  *  1. the survivor becomes one of the Project's Organizations, unless it is
- *     already (union: insert on conflict do nothing);
+ *     already (union), with the loser's role there; a survivor already on the
+ *     Project keeps its own role, or takes the loser's when it has none
+ *     (`specs/223-project-value-and-parties/` FR-035). Repeated by every batch
+ *     until the loser's row goes, and changing nothing the second time;
  *  2. the Project's records linked under the loser are re-pointed at the
  *     survivor — `project_links` holds a foreign key into
  *     `project_organizations`, so the twin must exist first and the loser's
@@ -62,8 +65,11 @@ export function makeProjectMergeReassignOrganizationCommand(
       for (const { project_id: projectId } of projects) {
         if (budget <= 0) break;
         await em.execute(
-          `insert into "project_organizations" ("project_id", "organization_id") values (?, ?) on conflict do nothing`,
-          [projectId, input.survivorId],
+          `insert into "project_organizations" ("project_id", "organization_id", "role_id")
+             select ?, ?, l."role_id" from "project_organizations" l where l."project_id" = ? and l."organization_id" = ?
+           on conflict ("project_id", "organization_id")
+             do update set "role_id" = coalesce("project_organizations"."role_id", excluded."role_id")`,
+          [projectId, input.survivorId, projectId, input.loserId],
         );
         const links = await em.execute<Array<{ id: string }>>(
           `update "project_links" set "organization_id" = ? where "id" = any(array(` +

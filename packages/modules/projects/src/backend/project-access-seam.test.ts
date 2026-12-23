@@ -92,7 +92,9 @@ const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
   'services/project-asset-references.ts': 5,
   'services/project-audit-references.ts': 1,
   'services/project-read-service.ts': 29,
-  'services/project-service.ts': 16,
+  // 18 since `specs/223-project-value-and-parties/` FR-028: `organization_role_set` reads and writes
+  // the role of one pair of the Project the parent Command loaded through `ProjectAccess` and locked.
+  'services/project-service.ts': 18,
   'services/record-project-service.ts': 1,
   'services/role-service.ts': 3,
   // 13 since issue #462: `interruptedClaims` (the probe's row source) and `expire` (its update) read

@@ -12,7 +12,11 @@ import type { RecordMergeService } from '@endora-commerce/platform/kernel';
  *  1. **Organizations** first: a linked record moves in the `records` phase
  *     after this one, and its foreign key needs its Organization on the
  *     survivor (FR-091 — "Organizations a linked record needs are added before
- *     the link moves").
+ *     the link moves"). An Organization joins with the role it holds on the
+ *     loser; one both hold keeps the survivor's role, and a survivor's empty
+ *     role is filled from the loser's (`specs/223-project-value-and-parties/`
+ *     FR-035) — a statement of its own, as the row is there and would not be
+ *     counted missing.
  *  2. **Members**: a person who is a Member of both keeps the survivor's Roles
  *     (the survivor's role on conflict); one who is not gets a Member row on the
  *     survivor with the loser's Roles.
@@ -120,8 +124,8 @@ export function makeProjectMergeStructureCommand(
 
       // 1. Organizations (union).
       const organizations = await em.execute<Array<{ organization_id: string }>>(
-        `insert into "project_organizations" ("project_id", "organization_id")
-           select ?, l."organization_id" from "project_organizations" l
+        `insert into "project_organizations" ("project_id", "organization_id", "role_id")
+           select ?, l."organization_id", l."role_id" from "project_organizations" l
             where l."project_id" = ? and not exists (
               select 1 from "project_organizations" s where s."project_id" = ? and s."organization_id" = l."organization_id")
             order by l."organization_id" limit ?
@@ -130,6 +134,25 @@ export function makeProjectMergeStructureCommand(
       );
       for (const row of organizations) ids.push(row.organization_id);
       budget -= organizations.length;
+
+      // 1b. Roles the survivor lacks on an Organization both hold (FR-035).
+      if (budget > 0) {
+        const filled = await em.execute<Array<{ organization_id: string }>>(
+          `update "project_organizations" s set "role_id" = l."role_id"
+             from "project_organizations" l
+            where s."project_id" = ? and l."project_id" = ? and l."organization_id" = s."organization_id"
+              and s."role_id" is null and l."role_id" is not null
+              and s."organization_id" = any(array(
+                select s2."organization_id" from "project_organizations" s2
+                  join "project_organizations" l2 on l2."project_id" = ? and l2."organization_id" = s2."organization_id"
+                 where s2."project_id" = ? and s2."role_id" is null and l2."role_id" is not null
+                 order by s2."organization_id" limit ?))
+           returning s."organization_id"`,
+          [survivorId, loserId, loserId, survivorId, budget],
+        );
+        for (const row of filled) ids.push(row.organization_id);
+        budget -= filled.length;
+      }
 
       // 2. Members (union; the survivor's Roles on conflict).
       if (budget > 0) {

@@ -106,6 +106,7 @@ const LEDGERED: Readonly<Record<string, { readonly writes: readonly string[]; re
 const NOT_A_WRITE: Readonly<Record<string, string>> = {
   'projects.project.custom_fields_update': 'Writes the custom-field bag, which is no key of the set (D0); no route hands it `extensions`, so it is no writer (D-300.64).',
   'projects.project.member_set': 'The Members and their Roles, a list of records with a route of its own.',
+  'projects.project.organization_role_set': 'An Organization’s role on the Project (223 FR-028), a column of the pair and no field of the set.',
   'projects.project.delete': 'Removes the Project; writes no value.',
   'projects.project.stage_move': 'Moves the current Stage, which is the workflow’s and no field of the set.',
   'projects.project.close': 'Sets the outcome, the workflow’s and no field of the set.',
