@@ -1,32 +1,54 @@
-import { randomUUID } from 'node:crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
-import { UniqueConstraintViolationException } from '@mikro-orm/core';
 import {
   ERROR_CODES,
   isCustomFieldValidationFailure,
   type CategoryContentEnvelope,
+  type CategoryCreatedEvent,
+  type CategoryDeletedEvent,
+  type CategoryInventoryThresholdPatch,
+  type CategoryUrlKeysResponse,
+  type CategoryUrlKeysUpdatedEvent,
+  type CategoryUrlKeyWrite,
   type CreateCategoryRequest,
+  type CustomFieldMerge,
   type CustomFieldValuePort,
   type UpdateCategoryInput,
+  type UpdateCategoryRequest,
+  isUuidShape,
+  normaliseCategoryUrlKey,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 import type { EventBase, EventBus } from '@endora-commerce/platform/events';
-import type { CommandBus, CommandEvent } from '@endora-commerce/platform/commands';
+import { withCallerOptions, type CallerOptions, type Command, type CommandBus, type UndoResult } from '@endora-commerce/platform/commands';
 import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import { Category } from '../entities/category.entity.js';
-
-/** Result of a category write closure: the entity + its audit snapshot. */
-interface CategoryWrite {
-  result: Category;
-  before: Record<string, unknown> | null;
-  after: Record<string, unknown> | null;
-  skipAudit?: boolean;
-  /**
-   * Feature 068 — domain event dispatched once the write commits (dropped on
-   * rollback), in the shape the Command Bus expects.
-   */
-  event?: CommandEvent;
-}
+import {
+  makeCreateCategoryCommand,
+  makeDeleteCategoryCommand,
+  makeDisableFormerSpellingCommand,
+  makeSetCategoryContentCommand,
+  makeSetCategoryInventoryThresholdsCommand,
+  makeSetCategoryUrlKeysCommand,
+  makeUndoDisableFormerSpellingCommand,
+  makeUpdateCategoryCommand,
+  type CategoryCustomFieldPatchMerge,
+  type DisableFormerSpellingResult,
+  type CategoryEventEmitter,
+  type CategoryKeyWriteOptions,
+  type SetCategoryUrlKeysResult,
+  channelUrlKeyWrites,
+} from '../commands/category.commands.js';
+import { CategoryUrlKeyService } from './category-url-key.service.js';
+import {
+  confirmedShadowsRecord,
+  findRedirectShadows,
+  newlyLiveCategoryAddresses,
+  withShadowWarnings,
+  type CategoryRedirectShadow,
+  type RedirectShadowSource,
+} from './category-redirect-shadows.js';
+import { withDeferredCategoryRevalidation, type CategoryRevalidator } from './category-revalidation-batch.js';
+import type { LinkableAssetReader } from './linkable-asset.js';
 
 /**
  * Feature 068 — events this service publishes.
@@ -39,6 +61,18 @@ interface CategoryWrite {
 export interface CategoryEvents extends Record<string, EventBase> {
   'category.updated.v1': EventBase & { categoryId: string };
   /**
+   * A category was created (issue #1971). The storefront's category cache is
+   * flushed on it; no product is in a new category yet, so search ignores it.
+   * Payload: `categoryCreatedEventSchema` in `@endora-commerce/contracts`.
+   */
+  'category.created.v1': EventBase & CategoryCreatedEvent;
+  /**
+   * A category was soft-deleted (issue #1971). The storefront's category cache
+   * is flushed on it, and search re-indexes the category's products, whose
+   * documents carry its slug. Payload: `categoryDeletedEventSchema`.
+   */
+  'category.deleted.v1': EventBase & CategoryDeletedEvent;
+  /**
    * The category's page content changed and nothing else did.
    *
    * A separate event rather than a second cause of `category.updated.v1`,
@@ -48,40 +82,16 @@ export interface CategoryEvents extends Record<string, EventBase> {
    * storefront's category cache and should not re-index a branch.
    */
   'category.content.updated.v1': EventBase & { categoryId: string };
+  /**
+   * Feature 214 — a key write changed one of the category's URL keys (its Global key, or a Channel
+   * or Channel × language key). A Global key change also announces `category.updated.v1`; a change
+   * of the scoped keys alone announces only this one, which re-indexes no product. Payload:
+   * `categoryUrlKeysUpdatedEventSchema`.
+   */
+  'category.url_keys.updated.v1': EventBase & CategoryUrlKeysUpdatedEvent;
 }
 
 export type CategoryEventBus = EventBus<CategoryEvents>;
-
-function categoryUpdatedEvent(
-  categoryId: string,
-): CommandEvent<CategoryEvents['category.updated.v1']> {
-  return {
-    eventName: 'category.updated.v1',
-    payload: {
-      eventId: randomUUID(),
-      occurredAt: new Date().toISOString(),
-      categoryId,
-    },
-  };
-}
-
-function categoryContentUpdatedEvent(
-  categoryId: string,
-): CommandEvent<CategoryEvents['category.content.updated.v1']> {
-  return {
-    eventName: 'category.content.updated.v1',
-    payload: {
-      eventId: randomUUID(),
-      occurredAt: new Date().toISOString(),
-      categoryId,
-    },
-  };
-}
-
-/** The languages an envelope carries — what the audit row records of it. */
-function contentLanguagesOf(content: CategoryContentEnvelope): string[] {
-  return Object.keys(content?.languages ?? {}).sort();
-}
 
 /**
  * CategoryAdminService (T090). Backs the admin Categories tree editor.
@@ -90,6 +100,10 @@ function contentLanguagesOf(content: CategoryContentEnvelope): string[] {
  *   - parent must exist (or be null for a root)
  *   - moving a category MUST NOT create a cycle — when reparenting, walk
  *     up the new parent's chain and refuse if the moved id appears.
+ *
+ * Both are enforced by the Commands in `../commands/category.commands.ts`,
+ * which this service runs for the admin routes and for
+ * `catalogCategoryCommandPort` alike (`specs/186-aggregate-ports/` US8).
  *
  * Soft delete (`deletedAt`) is used so categorised products keep their
  * historical reference; the public catalog filters them out.
@@ -102,6 +116,21 @@ function contentLanguagesOf(content: CategoryContentEnvelope): string[] {
  * port takes it — and aliased back here so the two cannot drift.
  */
 export type { UpdateCategoryInput };
+
+/**
+ * Feature 214 — {@link UpdateCategoryInput} with the admin request's key fields: `channelUrlKeys`
+ * (the Channel and Channel × language keys) and `confirmRedirectShadows` (ruling OQ-4a).
+ */
+export type UpdateCategoryWrite = UpdateCategoryInput & Pick<UpdateCategoryRequest, 'channelUrlKeys' | 'confirmRedirectShadows'>;
+
+/**
+ * The admin routes' options for a create or update: the Command's key options, and — ruling OQ-4a —
+ * the interactive redirect-shadow check with the keys the operator confirmed. Absent (the command
+ * port's `create` and `update`), no shadow is asked about.
+ */
+export interface CategoryAdminWriteOptions extends CategoryKeyWriteOptions {
+  readonly redirectShadows?: { readonly confirmed: readonly string[] } | undefined;
+}
 
 export class CategoryAdminService {
   constructor(
@@ -124,13 +153,87 @@ export class CategoryAdminService {
      * command's event itself, on commit.
      */
     private readonly events?: CategoryEventBus,
+    /**
+     * Feature 166 (FR-006) — `assets_library`'s read port, asked before a main
+     * image is linked. A write that names a new image without it fails closed.
+     */
+    private readonly assets?: LinkableAssetReader,
+    /**
+     * Feature 214 — the storefront's category revalidator: every write runs in a deferred
+     * revalidation scope, so the `catalog:categories` posts its events' subscribers request are
+     * posted once (a Global key change announces two events). Absent, each subscriber posts at once.
+     */
+    private readonly categoryRevalidator?: CategoryRevalidator,
+    /**
+     * Feature 214, ruling OQ-4a — `url_redirects`' rule read behind the redirect-shadow check, asked
+     * only while that module is present. Absent, no key write asks or warns.
+     */
+    private readonly redirectShadows?: RedirectShadowSource,
   ) {}
 
+  /**
+   * Ruling OQ-4a (research R-19) — the pre-flight before a key write's Command: the URL redirects
+   * rules at the addresses the write makes newly live, `[]` while `url_redirects` is absent (the
+   * port then is not resolved and nothing is read). A write the Command refuses (an unknown
+   * category, a key outside the grammar) asks nothing: the Command answers it.
+   */
+  async #shadowsOf(categoryId: string | null, writes: readonly CategoryUrlKeyWrite[], slug?: string): Promise<CategoryRedirectShadow[]> {
+    const source = this.redirectShadows;
+    if (source === undefined || !source.isPresent()) return [];
+    const preview = await this.#urlKeys.preview(this.emFactory(), categoryId, writes, slug);
+    if (preview === null) return [];
+    return findRedirectShadows(source, categoryId, newlyLiveCategoryAddresses(preview.before, preview.after, preview.channels));
+  }
+
+  /**
+   * The admin routes' interactive check (ruling OQ-4a): `409 CATEGORY_URL_KEY_SHADOWS_REDIRECT`
+   * naming every shadow whose key is not in the confirmed list; otherwise the Command's options with
+   * the confirmed shadows its audit entry records. Without `redirectShadows` it asks nothing.
+   */
+  async #confirmShadows(
+    categoryId: string | null,
+    writes: readonly CategoryUrlKeyWrite[],
+    slug: string | undefined,
+    options: CategoryAdminWriteOptions | undefined,
+  ): Promise<CategoryKeyWriteOptions | undefined> {
+    if (options?.redirectShadows === undefined) return options;
+    const { redirectShadows, ...keyOptions } = options;
+    const shadows = await this.#shadowsOf(categoryId, writes, slug);
+    if (shadows.length === 0) return keyOptions;
+    const confirmed = new Set(redirectShadows.confirmed.map((key) => normaliseCategoryUrlKey(key)));
+    const unconfirmed = shadows.filter((shadow) => !confirmed.has(shadow.key));
+    if (unconfirmed.length > 0) {
+      throw new HttpError(
+        409,
+        ERROR_CODES.CATEGORY_URL_KEY_SHADOWS_REDIRECT,
+        'A URL redirects rule starts at an address this save gives the category. Check the addresses and confirm to save.',
+        { shadows: unconfirmed },
+      );
+    }
+    return { ...keyOptions, confirmedRedirectShadows: confirmedShadowsRecord(shadows) };
+  }
+
+  /** Feature 214 — the one category URL-key writer (stateless). */
+  readonly #urlKeys = new CategoryUrlKeyService();
+
+  /**
+   * Feature 214 — a Command's second event (`category.url_keys.updated.v1` beside
+   * `category.updated.v1` or `category.created.v1`). Emitted inside the Command's `run`, so the
+   * Command Bus's scope buffers it to the commit and drops it on rollback.
+   */
+  readonly #emit: CategoryEventEmitter = (event) => {
+    this.events?.emit(event.eventName as keyof CategoryEvents & string, event.payload as CategoryEvents[keyof CategoryEvents & string]);
+  };
+
+  #requireAssets(): LinkableAssetReader {
+    if (!this.assets) {
+      throw new Error('CategoryAdminService: the asset read port is not wired — a main image cannot be linked.');
+    }
+    return this.assets;
+  }
+
   /** Validate + merge a custom-field patch, mapping validation errors to HTTP 422. */
-  async #mergeCustomFields(
-    current: Record<string, unknown>,
-    patch: Record<string, unknown>,
-  ): Promise<Record<string, unknown>> {
+  readonly #mergeCustomFields: CategoryCustomFieldPatchMerge = async (current, patch) => {
     if (!this.customFieldValues) return current;
     try {
       return await this.customFieldValues.validateAndMerge('category', current ?? {}, patch);
@@ -150,50 +253,34 @@ export class CategoryAdminService {
       }
       throw err;
     }
-  }
+  };
 
   /**
-   * Feature 054 — run a category write through the Command Bus (co-transactional
-   * audit) or a plain forked em (bus-less tests). `write` performs the mutation
-   * on the given em and returns the entity + before/after snapshot.
+   * Runs one of the Category Commands (`../commands/category.commands.ts`)
+   * through the Command Bus — co-transactional audit, the event on commit —
+   * with the port caller's `source` and `extensions` added when there are any
+   * (`specs/186-aggregate-ports/` US8). Without a bus (narrow unit tests) the
+   * Command's `run` executes on a plain forked em and its event is emitted
+   * directly; nothing is audited then.
    */
-  async #audited(
-    action: string,
-    objectId: string,
-    write: (em: EntityManager) => Promise<CategoryWrite>,
-  ): Promise<Category> {
-    if (this.commandBus) {
-      // The event is declared per run, so `event()` can hand the bus whatever
-      // the closure produced. Captured here rather than on the entity because
-      // the bus dispatches it after the transaction commits.
-      let declared: CommandEvent | undefined;
-      return this.commandBus.run({
-        action,
-        objectType: 'category',
-        objectId,
-        run: async ({ em }) => {
-          const w = await write(em);
-          declared = w.event;
-          return {
-            result: w.result,
-            before: w.before,
-            after: w.after,
-            ...(w.skipAudit ? { skipAudit: true } : {}),
-          };
-        },
-        event: () => declared,
-      });
-    }
+  async #run<T>(command: Command<T>, caller: CallerOptions = {}): Promise<T> {
+    if (!this.categoryRevalidator) return this.#runCommand(command, caller);
+    return withDeferredCategoryRevalidation(this.categoryRevalidator, () => this.#runCommand(command, caller));
+  }
+
+  async #runCommand<T>(command: Command<T>, caller: CallerOptions): Promise<T> {
+    if (this.commandBus) return this.commandBus.run(withCallerOptions(command, caller));
     const em = this.emFactory();
-    const w = await write(em);
-    await em.flush(); // no-op when the closure already flushed (create/update)
-    if (w.event) {
+    const outcome = await command.run({ em, actor: NO_BUS_ACTOR });
+    await em.flush(); // no-op when the Command already flushed
+    const event = command.event?.(outcome.result);
+    if (event) {
       this.events?.emit(
-        w.event.eventName as keyof CategoryEvents & string,
-        w.event.payload as CategoryEvents[keyof CategoryEvents & string],
+        event.eventName as keyof CategoryEvents & string,
+        event.payload as CategoryEvents[keyof CategoryEvents & string],
       );
     }
-    return w.result;
+    return outcome.result;
   }
 
   async listAll(): Promise<Category[]> {
@@ -205,124 +292,105 @@ export class CategoryAdminService {
     );
   }
 
-  async create(input: CreateCategoryRequest): Promise<Category> {
-    const id = randomUUID();
-    const cat = await this.#audited('category.create', id, async (em) => {
-      if (input.parentCategoryId) await this.#assertParentExists(em, input.parentCategoryId);
-      const created = em.create(Category, {
-        id,
-        ...(input.parentCategoryId !== undefined
-          ? { parentCategoryId: input.parentCategoryId }
-          : {}),
-        name: input.name,
-        slug: input.slug,
-        sortOrder: input.sortOrder ?? 0,
-        // Feature 068 — omitted means active (the column default).
-        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
-      });
-      try {
-        await em.flush();
-      } catch (err) {
-        if (err instanceof UniqueConstraintViolationException) {
-          throw new HttpError(
-            409,
-            ERROR_CODES.VALIDATION_FAILED,
-            `Slug "${input.slug}" already exists under this parent.`,
-          );
-        }
-        throw err;
-      }
-      return {
-        result: created,
-        before: null,
-        after: {
-          name: created.name,
-          slug: created.slug,
-          parentCategoryId: created.parentCategoryId ?? null,
-          sortOrder: created.sortOrder,
-          isActive: created.isActive,
+  /**
+   * `category.create` (`POST …/categories`, `catalogCategoryCommandPort.create`).
+   * Feature 005 / FR-011 — the Command binds the category to Default inside its
+   * own transaction (issue #1970).
+   */
+  async create(input: CreateCategoryRequest, caller?: CallerOptions, options?: CategoryAdminWriteOptions): Promise<Category> {
+    const keyOptions = await this.#confirmShadows(null, channelUrlKeyWrites(input.channelUrlKeys), input.slug, options);
+    return this.#run(
+      makeCreateCategoryCommand(
+        {
+          mergeCustomFields: this.#mergeCustomFields,
+          salesChannelMembership: this.salesChannelMembership,
+          urlKeys: this.#urlKeys,
+          emit: this.#emit,
         },
-      };
-    });
-    // Feature 005 / FR-011 — bind to Default unless this category was
-    // already given memberships through some other path.
-    if (this.salesChannelMembership) {
-      await this.salesChannelMembership.bindToDefaultIfEmpty('category', cat.id);
-    }
-    return cat;
+        input,
+        keyOptions,
+      ),
+      caller,
+    );
   }
 
-  async update(id: string, input: UpdateCategoryInput): Promise<Category> {
-    return this.#audited('category.update', id, async (em) => {
-      const cat = await em.findOne(Category, { id, deletedAt: null });
-      if (!cat) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Category not found.');
-      const before = {
-        name: cat.name,
-        slug: cat.slug,
-        parentCategoryId: cat.parentCategoryId ?? null,
-        sortOrder: cat.sortOrder,
-        isActive: cat.isActive,
-      };
-      if (input.parentCategoryId !== undefined) {
-        if (input.parentCategoryId !== null) {
-          await this.#assertParentExists(em, input.parentCategoryId);
-          await this.#assertNoCycle(em, id, input.parentCategoryId);
-        }
-        cat.parentCategoryId = input.parentCategoryId;
-      }
-      if (input.name !== undefined) cat.name = input.name;
-      if (input.slug !== undefined) cat.slug = input.slug;
-      if (input.sortOrder !== undefined) cat.sortOrder = input.sortOrder;
-      if (input.isActive !== undefined) cat.isActive = input.isActive;
-      if (input.mainImageAssetId !== undefined) cat.mainImageAssetId = input.mainImageAssetId;
-      if (input.customFieldValues !== undefined) {
-        cat.customFieldValues = await this.#mergeCustomFields(cat.customFieldValues ?? {}, input.customFieldValues);
-      }
-      try {
-        await em.flush();
-      } catch (err) {
-        if (err instanceof UniqueConstraintViolationException) {
-          throw new HttpError(
-            409,
-            ERROR_CODES.VALIDATION_FAILED,
-            'Another category already uses this slug under that parent.',
-          );
-        }
-        throw err;
-      }
-      return {
-        result: cat,
-        before,
-        after: {
-          name: cat.name,
-          slug: cat.slug,
-          parentCategoryId: cat.parentCategoryId ?? null,
-          sortOrder: cat.sortOrder,
-          isActive: cat.isActive,
+  /**
+   * `category.update` (`PATCH …/categories/:id`, and the port's `update` and
+   * `move`). `customFieldValues` is a patch validated with the administrator's
+   * rules.
+   */
+  async update(id: string, input: UpdateCategoryWrite, caller?: CallerOptions, options?: CategoryAdminWriteOptions): Promise<Category> {
+    const { customFieldValues, ...patch } = input;
+    const keyed = patch.slug !== undefined || patch.channelUrlKeys !== undefined;
+    const keyWrites: CategoryUrlKeyWrite[] = [
+      ...(patch.slug !== undefined ? [{ channelId: null, languageCode: null, key: patch.slug }] : []),
+      ...channelUrlKeyWrites(patch.channelUrlKeys),
+    ];
+    const keyOptions = keyed ? await this.#confirmShadows(id, keyWrites, undefined, options) : withoutShadowCheck(options);
+    return this.#run(
+      makeUpdateCategoryCommand(
+        { linkableAssets: () => this.#requireAssets(), urlKeys: this.#urlKeys, emit: this.#emit },
+        {
+          categoryId: id,
+          patch,
+          ...(customFieldValues !== undefined
+            ? { customFields: (current: Record<string, unknown>) => this.#mergeCustomFields(current, customFieldValues) }
+            : {}),
         },
-        // Feature 068 — the subtree's products carry this category's slug and
-        // (through the activation flag) their reachability, so every update
-        // has to reach the search index.
-        event: categoryUpdatedEvent(cat.id),
-      };
-    });
+        keyOptions,
+      ),
+      caller,
+    );
   }
 
-  async softDelete(id: string): Promise<void> {
-    await this.#audited('category.delete', id, async (em) => {
-      const cat = await em.findOne(Category, { id, deletedAt: null });
-      if (!cat) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Category not found.');
-      const childCount = await em.count(Category, { parentCategoryId: id, deletedAt: null });
-      if (childCount > 0) {
-        throw new HttpError(
-          409,
-          ERROR_CODES.VALIDATION_FAILED,
-          `Cannot delete: ${childCount} child category(ies) still attached. Move or delete them first.`,
-        );
-      }
-      cat.deletedAt = new Date();
-      return { result: cat, before: { name: cat.name, slug: cat.slug }, after: { deletedAt: cat.deletedAt } };
-    });
+  /**
+   * Feature 214 — `category.url_keys.set` (`catalogCategoryCommandPort.setUrlKeys`): the keys at the
+   * scopes named, in the writer's integration mode; one outcome per write. Ruling OQ-4a — never a
+   * refusal for a URL redirects rule at a new address: the written key's outcome carries a
+   * `shadows_redirect` warning per rule, found before the Command.
+   */
+  async setUrlKeys(id: string, writes: readonly CategoryUrlKeyWrite[], caller?: CallerOptions): Promise<SetCategoryUrlKeysResult> {
+    const shadows = await this.#shadowsOf(id, writes);
+    const result = await this.#run(makeSetCategoryUrlKeysCommand({ urlKeys: this.#urlKeys, emit: this.#emit }, { categoryId: id, writes }), caller);
+    return shadows.length === 0 ? result : { ...result, outcomes: withShadowWarnings(result.outcomes, shadows) };
+  }
+
+  /**
+   * Feature 214 — `category.former_spelling.disable` (`POST …/:id/former-spellings/:renameId/disable`,
+   * `contracts/admin-api.md` §3a). The result carries the revert record its undo takes.
+   */
+  async disableFormerSpelling(id: string, renameId: string): Promise<DisableFormerSpellingResult> {
+    return this.#run(makeDisableFormerSpellingCommand({ categoryId: id, renameId }));
+  }
+
+  /** Feature 214 — the undo of {@link disableFormerSpelling}, from the revert record it kept in the row. */
+  async undoDisableFormerSpelling(id: string, renameId: string): Promise<UndoResult> {
+    return this.#run(makeUndoDisableFormerSpellingCommand({ categoryId: id, renameId }));
+  }
+
+  /** Feature 214 — `GET …/categories/:id/url-keys` (`contracts/admin-api.md` §2). */
+  async readUrlKeys(id: string): Promise<CategoryUrlKeysResponse['data']> {
+    return this.#urlKeys.read(this.emFactory(), id);
+  }
+
+  /**
+   * `category.update` with the custom-field bag only, the caller's merge in
+   * place of the admin's validated patch (`catalogCategoryCommandPort.setCustomFieldValues`,
+   * research R-20.2). The caller validates inside `merge`.
+   */
+  async setCustomFieldValues(id: string, merge: CustomFieldMerge, caller?: CallerOptions): Promise<Category> {
+    return this.#run(
+      makeUpdateCategoryCommand(
+        { linkableAssets: () => this.#requireAssets(), urlKeys: this.#urlKeys, emit: this.#emit },
+        { categoryId: id, patch: {}, customFields: merge },
+      ),
+      caller,
+    );
+  }
+
+  /** `category.delete` (`DELETE …/categories/:id`, `catalogCategoryCommandPort.delete`). */
+  async softDelete(id: string, caller?: CallerOptions): Promise<void> {
+    await this.#run(makeDeleteCategoryCommand({ categoryId: id }, { urlKeys: this.#urlKeys }), caller);
   }
 
   /**
@@ -333,6 +401,7 @@ export class CategoryAdminService {
    * other read of this entity leaves the document in the database.
    */
   async getContent(id: string): Promise<CategoryContentEnvelope> {
+    if (!isUuidShape(id)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Category not found.');
     const cat = await this.emFactory().findOne(
       Category,
       { id, deletedAt: null },
@@ -356,77 +425,43 @@ export class CategoryAdminService {
     id: string,
     content: CategoryContentEnvelope,
   ): Promise<CategoryContentEnvelope> {
-    const cat = await this.#audited('category.content.update', id, async (em) => {
-      const found = await em.findOne(
-        Category,
-        { id, deletedAt: null },
-        { populate: ['content'] },
-      );
-      if (!found) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Category not found.');
-      const before = { contentLanguages: contentLanguagesOf(found.content ?? null) };
-      found.content = content;
-      await em.flush();
-      return {
-        result: found,
-        before,
-        after: { contentLanguages: contentLanguagesOf(content) },
-        event: categoryContentUpdatedEvent(found.id),
-      };
-    });
+    const cat = await this.#run(makeSetCategoryContentCommand({ contentAssets: this.assets }, { categoryId: id, content }));
     return cat.content ?? null;
   }
 
   /**
-   * Set the inventory display-band thresholds on a category (feature 075,
-   * Phase C — published as `catalogCategoryWritePort.setInventoryThresholds`).
+   * Set the inventory display-band thresholds on a category — the Command
+   * `category.inventory_thresholds.set` (`specs/186-aggregate-ports/` US8,
+   * research R-20.3), run by `catalogCategoryCommandPort.setInventoryThresholds`
+   * for `inventory`'s threshold admin.
    *
    * `inventory` owns the meaning of these three columns and stored them here
-   * because the storefront resolver reads them alongside the category row. It
-   * wrote them by importing `Category`; this is the same write, on this side of
-   * the boundary, and deliberately the same write and no more: no Command, no
-   * `category.updated.v1`, no `category.update` audit row. The caller records
-   * one `low_stock_threshold.update` summary row for the whole patch, and
-   * routing this through {@link update} would give an operator reading a
-   * category's history a second, differently-named entry for the same act.
+   * because the storefront resolver reads them alongside the category row.
+   * Deliberately not {@link update}: no `category.updated.v1` (nothing on a
+   * product document changes) and no `category.update` entry, whose state
+   * would read as a rename. The entry is this action's own, with the three
+   * columns before and after; `inventory`'s `low_stock_threshold.update`
+   * summary no longer counts the category half.
    */
   async setInventoryThresholds(
     id: string,
-    patch: { high?: number | null; medium?: number | null; low?: number | null },
-  ): Promise<void> {
-    // command-coverage-ignore: three threshold columns on a category row, audited
-    // by the caller as one `low_stock_threshold.update` summary — see the doc
-    // comment above and `ThresholdAdminService.patch`.
-    const em = this.emFactory();
-    const cat = await em.findOne(Category, { id, deletedAt: null });
-    if (!cat) throw new HttpError(404, ERROR_CODES.NOT_FOUND, `Category ${id} not found`);
-    if (patch.high !== undefined) cat.inventoryThresholdHigh = patch.high;
-    if (patch.medium !== undefined) cat.inventoryThresholdMedium = patch.medium;
-    if (patch.low !== undefined) cat.inventoryThresholdLow = patch.low;
-    await em.flush();
-  }
-
-  async #assertParentExists(em: EntityManager, parentId: string): Promise<void> {
-    const exists = await em.count(Category, { id: parentId, deletedAt: null });
-    if (exists === 0) {
-      throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Parent category not found.');
-    }
-  }
-
-  async #assertNoCycle(em: EntityManager, movedId: string, newParentId: string): Promise<void> {
-    let cursor: string | null = newParentId;
-    const seen = new Set<string>();
-    while (cursor) {
-      if (cursor === movedId) {
-        throw new HttpError(
-          409,
-          ERROR_CODES.VALIDATION_FAILED,
-          'Cannot move category beneath one of its descendants.',
-        );
-      }
-      if (seen.has(cursor)) break; // defensive guard against pre-existing cycles
-      seen.add(cursor);
-      const parent: Category | null = await em.findOne(Category, { id: cursor });
-      cursor = parent?.parentCategoryId ?? null;
-    }
+    patch: CategoryInventoryThresholdPatch,
+    caller?: CallerOptions,
+  ): Promise<Category> {
+    return this.#run(makeSetCategoryInventoryThresholdsCommand({ categoryId: id, patch }), caller);
   }
 }
+
+/** The Command's key options without the admin's shadow check: a write that names no key asks nothing. */
+function withoutShadowCheck(options: CategoryAdminWriteOptions | undefined): CategoryKeyWriteOptions | undefined {
+  if (options === undefined) return undefined;
+  const { redirectShadows: _ignored, ...keyOptions } = options;
+  return keyOptions;
+}
+
+/** The actor a no-bus run hands its Command; nothing is audited on that path. */
+const NO_BUS_ACTOR = {
+  actorAdminUserId: null,
+  impersonatedCustomerAccountId: null,
+  kind: 'system',
+} as const;

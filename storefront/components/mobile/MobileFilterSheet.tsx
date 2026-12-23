@@ -1,8 +1,9 @@
 'use client';
 
-import Link from 'next/link';
 import { useRef, useState, type ReactNode } from 'react';
 import { BottomSheet } from './BottomSheet';
+import { LocalizedLink } from '../../lib/i18n/localized-link';
+import { formatCount } from '../../lib/orderMinimum';
 
 /**
  * Feature 044 / US2 — mobile filter entry (Industria Mobile design §03).
@@ -15,9 +16,16 @@ import { BottomSheet } from './BottomSheet';
  *
  * Shown only on phones; the trigger is `md:hidden`.
  */
+/** The apply button's label: `template` with `{count}` written in the page's locale (issue #2604). */
+export function mobileFilterApplyLabel(template: string, count: number, locale: string): string {
+  return template.replace('{count}', formatCount(count, locale));
+}
+
 export function MobileFilterSheet(props: {
   /** Current matching-result count, surfaced on the apply button. */
   resultCount: number;
+  /** The page's locale, which the count is written in (issue #2604). */
+  locale: string;
   /** Number of currently-applied filter values (badge on the trigger). */
   activeFilterCount: number;
   /** Href that clears all filters (keeps sort/limit). */
@@ -44,10 +52,7 @@ export function MobileFilterSheet(props: {
     setOpen(false);
   };
 
-  const applyLabel = props.labels.applyTemplate.replace(
-    '{count}',
-    props.resultCount.toLocaleString('pl-PL'),
-  );
+  const applyLabel = mobileFilterApplyLabel(props.labels.applyTemplate, props.resultCount, props.locale);
 
   return (
     <div className="md:hidden">
@@ -72,14 +77,14 @@ export function MobileFilterSheet(props: {
         closeLabel={props.labels.close}
         footer={
           <div className="flex w-full gap-2">
-            <Link
+            <LocalizedLink
               href={props.clearHref}
               className="btn btn--outline"
               style={{ flex: '0 0 38%' }}
               onClick={() => setOpen(false)}
             >
               {props.labels.clear}
-            </Link>
+            </LocalizedLink>
             <button
               type="button"
               className="btn btn--dark justify-center"

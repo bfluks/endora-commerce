@@ -54,6 +54,63 @@ export function valueSchemaForType(t: SettingValueType): z.ZodType<unknown> {
   }
 }
 
+/** The longest key a reference setting's value may hold. */
+export const REFERENCE_KEY_MAX_LENGTH = 200;
+/** The most entries a reference `string_list` setting's value may hold. */
+export const REFERENCE_LIST_MAX_ENTRIES = 50;
+
+/**
+ * A key as it is stored: what the operator chose, so never padded and never
+ * blank. Whitespace around a key would make two spellings of one record.
+ */
+const referenceKeySchema = z
+  .string()
+  .max(REFERENCE_KEY_MAX_LENGTH)
+  .refine((key) => key.trim() === key, { message: 'A key has no leading or trailing whitespace.' });
+
+/**
+ * An ordered list of distinct, non-empty keys. A duplicate is refused and named
+ * at its own position, because the list is an order the operator chose and a
+ * repeated key has no place in it.
+ */
+const referenceListSchema = z
+  .array(referenceKeySchema.refine((key) => key !== '', { message: 'A key is not empty.' }))
+  .max(REFERENCE_LIST_MAX_ENTRIES)
+  .superRefine((keys, ctx) => {
+    const seen = new Set<string>();
+    keys.forEach((key, index) => {
+      if (seen.has(key)) {
+        ctx.addIssue({ code: 'custom', path: [index], message: `Duplicate key "${key}".` });
+      }
+      seen.add(key);
+    });
+  });
+
+/**
+ * The write schema of one declared setting: {@link valueSchemaForType}, narrowed
+ * for a **reference setting** — a `string` or `string_list` whose manifest
+ * declares `referenceSource` (`specs/208-quote-line-editing/` Q-11, Q-17). Its
+ * value names records of another module by their stable key: a `string` holds
+ * one key of at most 200 characters (`''` = none), and a `string_list` an
+ * ordered list of at most 50 distinct, non-empty keys. A key is never padded
+ * with whitespace, nor whitespace only.
+ */
+export function valueSchemaForSetting(setting: {
+  readonly valueType: SettingValueType;
+  readonly referenceSource?: string | null;
+}): z.ZodType<unknown> {
+  if (setting.referenceSource) {
+    if (setting.valueType === 'string') return referenceKeySchema;
+    if (setting.valueType === 'string_list') return referenceListSchema;
+  }
+  return valueSchemaForType(setting.valueType);
+}
+
+/** `<module>.<kind>`, e.g. `catalog.attribute`. */
+const referenceSourceRe = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
+
+const isReferenceCarrier = (t: SettingValueType): boolean => t === 'string' || t === 'string_list';
+
 // ---------------------------------------------------------------------------
 // (2) Module manifest
 // ---------------------------------------------------------------------------
@@ -82,6 +139,14 @@ export const GroupManifestEntrySchema = z.object({
   isSystemProtected: z.boolean().optional(),
 });
 export type GroupManifestEntry = z.infer<typeof GroupManifestEntrySchema>;
+
+/**
+ * The declared default of every surface flag, pinned by `SettingManifestEntrySchema`, and so the
+ * value a flag is judged by wherever it is unknown (maintainer review of `specs/209-quote-led-crm/`,
+ * 2026-12-12): a surface conditioned on `equals: false` behaves as before the flag existed, and one
+ * conditioned on `equals: true` stays hidden until the flag is known to be on.
+ */
+export const SURFACE_FLAG_DEFAULT = false;
 
 export const SettingManifestEntrySchema = z
   .object({
@@ -122,6 +187,22 @@ export const SettingManifestEntrySchema = z
      */
     configurationType: z.string().min(1).optional(),
     /**
+     * `specs/208-quote-line-editing/` (Q-11, Q-17) — makes a `string` or
+     * `string_list` setting a **reference setting**: its value names records of
+     * another module by their stable key, and `referenceSource` names that
+     * source as `<module>.<kind>` (e.g. `'catalog.attribute'`). A `string` holds
+     * one key (`''` = none); a `string_list` an ordered list of distinct keys.
+     * Only valid with those two value types. The admin edits the value through
+     * the `settings.setting.input` zone, which the source module contributes
+     * to; `settings` never reads meaning into the source.
+     */
+    referenceSource: z.string().regex(referenceSourceRe).max(64).optional(),
+    /**
+     * An opaque narrowing the source's control interprets (e.g.
+     * `'single_select'`). Only valid together with `referenceSource`.
+     */
+    referenceFilter: z.string().min(1).max(64).optional(),
+    /**
      * When true, the setting is registered and remains fully readable/writable
      * through its owning module's dedicated surface (e.g. the PWA settings
      * page), but is excluded from the generic admin Settings screen so it is
@@ -137,6 +218,39 @@ export const SettingManifestEntrySchema = z
      * single-line field every `string` setting had before the flag existed.
      */
     multiline: z.boolean().optional(),
+    /**
+     * A permission code the generic Settings routes require, **in addition to**
+     * `settings:read`, to read this setting: `GET /api/v1/admin/settings/:code`
+     * answers 403 without it, and the list leaves the setting out. Name a code
+     * the owning module already enforces on its own surface for the same
+     * setting. Nothing is inferred: absent, `settings:read` alone is enough.
+     *
+     * A code the permission catalogue does not know refuses the boot.
+     */
+    readPermission: z.string().min(1).optional(),
+    /**
+     * A permission code the generic Settings routes require, **in addition to**
+     * `settings:write`, to change this setting: `PUT …/:code/value` and
+     * `DELETE …/:code/values` answer 403 without it, and the list returns the
+     * setting with `editable: false`. Reading it is decided by
+     * {@link readPermission} alone. Absent, `settings:write` alone is enough.
+     *
+     * A code the permission catalogue does not know refuses the boot.
+     */
+    writePermission: z.string().min(1).optional(),
+    /**
+     * `specs/209-quote-led-crm/` R-11 — publish this setting's **global** value to every admin
+     * session as a surface flag, so a nav entry, palette action, zone or record-tab contribution
+     * can be shown or hidden by it (`whenSetting`). Booleans only. The value travels on the
+     * authenticated presence payload (`AdminModulePresenceResponse.surfaceFlags`), so declare it
+     * only for a setting every administrator may know the value of. A display rule only: the
+     * routes behind a conditioned surface still enforce the setting themselves.
+     *
+     * Its `defaultValue` must be `false` ({@link SURFACE_FLAG_DEFAULT}): a session that does not
+     * know the flag — no payload yet, a failed read, a backend that predates flags — judges a
+     * condition on it by that default, so a surface flag names what an operator switches **on**.
+     */
+    surfaceFlag: z.boolean().optional(),
   })
   .refine((s) => s.valueType !== 'secret' || s.defaultValue === '', {
     message:
@@ -152,6 +266,14 @@ export const SettingManifestEntrySchema = z
       "configurationType is required for valueType 'credential_ref' and forbidden otherwise.",
     path: ['configurationType'],
   })
+  .refine((s) => s.referenceSource === undefined || isReferenceCarrier(s.valueType), {
+    message: "referenceSource is only supported for valueType 'string' and 'string_list'.",
+    path: ['referenceSource'],
+  })
+  .refine((s) => s.referenceFilter === undefined || s.referenceSource !== undefined, {
+    message: 'referenceFilter is only supported together with referenceSource.',
+    path: ['referenceFilter'],
+  })
   .refine(
     (s) =>
       s.enumOptions === undefined ||
@@ -164,6 +286,16 @@ export const SettingManifestEntrySchema = z
   .refine((s) => s.multiline !== true || (s.valueType === 'string' && s.enumOptions === undefined), {
     message: "multiline is only supported for valueType 'string' without enumOptions.",
     path: ['multiline'],
+  })
+  .refine((s) => s.surfaceFlag !== true || s.valueType === 'boolean', {
+    message: "surfaceFlag is only supported for valueType 'boolean'.",
+    path: ['surfaceFlag'],
+  })
+  .refine((s) => s.surfaceFlag !== true || s.valueType !== 'boolean' || s.defaultValue === SURFACE_FLAG_DEFAULT, {
+    message:
+      'A surfaceFlag setting must declare defaultValue: false — a session that does not know the flag judges ' +
+      'every whenSetting on it by that default.',
+    path: ['defaultValue'],
   });
 export type SettingManifestEntry = z.infer<typeof SettingManifestEntrySchema>;
 
@@ -173,6 +305,127 @@ export const ModuleSettingsManifestSchema = z.object({
   settings: z.array(SettingManifestEntrySchema).default([]),
 });
 export type ModuleSettingsManifest = z.infer<typeof ModuleSettingsManifestSchema>;
+
+// ---------------------------------------------------------------------------
+// Surface flags — `specs/209-quote-led-crm/` R-11
+// ---------------------------------------------------------------------------
+
+/**
+ * The surface flags an admin session reads: setting code → global value, for the settings
+ * declared `surfaceFlag: true` by a present module and only those. A flag the record lacks
+ * (undeclared, owner absent, read failed) — or a session with no record at all (presence not
+ * loaded or failed, a backend that predates flags) — reads as its declared default,
+ * {@link SURFACE_FLAG_DEFAULT}, on the admin and in the palette alike.
+ */
+export const SurfaceFlagsSchema = z.record(z.string().regex(settingCodeRe), z.boolean());
+export type SurfaceFlags = z.infer<typeof SurfaceFlagsSchema>;
+
+/**
+ * A condition on one surface flag — `whenSetting` on a nav entry, a palette action, a zone or
+ * record-tab contribution. The surface is visible while the flag's value — its declared default,
+ * `false`, when the flag is unknown — equals `equals`.
+ */
+export const SurfaceSettingConditionSchema = z
+  .object({
+    code: z.string().regex(settingCodeRe),
+    equals: z.boolean(),
+  })
+  .strict();
+export type SurfaceSettingCondition = z.infer<typeof SurfaceSettingConditionSchema>;
+
+/** The part of a module manifest {@link declaredSurfaceFlags} reads. */
+export interface SurfaceFlagManifestSource {
+  readonly id: string;
+  readonly settings?:
+    | { readonly settings: readonly Pick<SettingManifestEntry, 'code' | 'valueType' | 'surfaceFlag'>[] }
+    | undefined;
+}
+
+/** Every setting declared `surfaceFlag: true` (booleans only), as code → declaring module. */
+export function declaredSurfaceFlags(
+  manifests: readonly SurfaceFlagManifestSource[],
+): ReadonlyMap<string, string> {
+  const declared = new Map<string, string>();
+  for (const manifest of manifests) {
+    for (const setting of manifest.settings?.settings ?? []) {
+      if (setting.surfaceFlag === true && setting.valueType === 'boolean') declared.set(setting.code, manifest.id);
+    }
+  }
+  return declared;
+}
+
+/**
+ * Does `condition` hold under `flags`? The flag's value is compared with `equals`; a flag `flags`
+ * does not carry — or no `flags` at all — reads as {@link SURFACE_FLAG_DEFAULT}. `flags` is the
+ * record the presence payload carries or a reader of it. The one predicate: the palette's server
+ * filter (`admin_actions`) and the admin's `useSurfaceVisibility` both call it.
+ */
+export function surfaceConditionHolds(
+  condition: SurfaceSettingCondition | null | undefined,
+  flags: Readonly<SurfaceFlags> | ((code: string) => boolean | undefined) | null | undefined,
+): boolean {
+  if (condition == null) return true;
+  return surfaceFlagValue(condition.code, flags) === condition.equals;
+}
+
+function surfaceFlagValue(
+  code: string,
+  flags: Readonly<SurfaceFlags> | ((code: string) => boolean | undefined) | null | undefined,
+): boolean {
+  if (flags == null) return SURFACE_FLAG_DEFAULT;
+  if (typeof flags === 'function') return flags(code) ?? SURFACE_FLAG_DEFAULT;
+  return Object.prototype.hasOwnProperty.call(flags, code) ? (flags[code] ?? SURFACE_FLAG_DEFAULT) : SURFACE_FLAG_DEFAULT;
+}
+
+/**
+ * The declared surface flags' current global values, read per call — the same reading the
+ * module-presence payload serves the admin (`specs/209-quote-led-crm/` R-11). Registered by
+ * `_lifecycle`. A flag whose read failed is left out (logged by the provider), so a condition
+ * on it is judged by the flag's declared default.
+ *
+ * Container name: `surfaceFlagsReadPort`. Owner: `_lifecycle`.
+ */
+export interface SurfaceFlagsReadPort {
+  read(): Promise<SurfaceFlags>;
+}
+
+/** One `whenSetting` written somewhere, and where — for the refusal's message. */
+export interface SurfaceConditionUse {
+  readonly code: string;
+  /** Who wrote it: `<module> <surface kind> <id or route>`, or `<file>:<line>`. */
+  readonly site: string;
+}
+
+export interface WhenSettingRefusal {
+  readonly kind: 'whenSetting-undeclared';
+  readonly code: string;
+  readonly site: string;
+  readonly message: string;
+}
+
+/**
+ * Refuse a `whenSetting` naming a setting no manifest declares `surfaceFlag: true`. The payload
+ * never carries such a flag, so the condition would be judged by the default for ever — the
+ * surface always shown or never, whatever the setting says, silently; the composition refuses
+ * it instead.
+ */
+export function refuseUndeclaredWhenSettings(
+  uses: readonly SurfaceConditionUse[],
+  declared: ReadonlySet<string> | ReadonlyMap<string, string>,
+): WhenSettingRefusal[] {
+  return uses
+    .filter((use) => !declared.has(use.code))
+    .map((use) => ({
+      kind: 'whenSetting-undeclared' as const,
+      code: use.code,
+      site: use.site,
+      message:
+        `${use.site} is conditioned on the setting '${use.code}', which no module declares as a ` +
+        'boolean with surfaceFlag: true; the payload never carries it, so the surface would follow its default ' +
+        "(false) for ever. Declare the flag in " +
+        "the owning module's settings manifest, or remove the condition.",
+    }));
+}
 
 /**
  * Identity-with-validation helper for module authors. Modules export a single
@@ -202,6 +455,35 @@ export const SettingValueByChannelSchema = z.object({
   updatedAt: z.iso.datetime(),
 });
 
+/**
+ * Issue #930 — the module that declared a setting says that what is stored is
+ * not what is in force, so the Settings screen does not show a setting as "on"
+ * while it does nothing. `code` is a token the screen looks up in the owner's
+ * bundle (`settingLabels.<setting code>.notice.<code>`); `message` is the
+ * English sentence it falls back to.
+ */
+export const SettingNoticeSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+});
+export type SettingNotice = z.infer<typeof SettingNoticeSchema>;
+
+/**
+ * Issue #349, E-349-1 — the module that declared a setting says what writing
+ * `whenValue` would do, so the Settings screen asks before it saves that value:
+ * switching `mfa.admin.totp_enforced` on signs out every administrator without
+ * a second factor. `code` is a token the screen looks up in the owner's bundle
+ * (`settingLabels.<setting code>.confirmation.<code>`), interpolated with
+ * `params`; `message` is the English sentence it falls back to.
+ */
+export const SettingWriteConfirmationSchema = z.object({
+  whenValue: z.unknown(),
+  code: z.string().min(1),
+  message: z.string().min(1),
+  params: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+});
+export type SettingWriteConfirmation = z.infer<typeof SettingWriteConfirmationSchema>;
+
 export const SettingDtoSchema = z.object({
   id: z.uuid(),
   code: z.string(),
@@ -222,6 +504,15 @@ export const SettingDtoSchema = z.object({
    * picker by this. Null/absent for every other value type.
    */
   configurationType: z.string().nullish(),
+  /**
+   * `specs/208-quote-line-editing/` (Q-11, Q-17) — for a reference setting (a
+   * `string` or `string_list` whose manifest declares it), the source its keys
+   * name (e.g. `'catalog.attribute'`); the admin mounts the
+   * `settings.setting.input` zone with it. Null/absent for every other setting.
+   */
+  referenceSource: z.string().nullish(),
+  /** For a reference setting, the narrowing its source's control applies. Null/absent otherwise. */
+  referenceFilter: z.string().nullish(),
   /**
    * `true` for a `string` setting its manifest declares `multiline`: the admin
    * renders a multi-line field and preserves line breaks. Absent or `false`
@@ -269,6 +560,24 @@ export const SettingDtoSchema = z.object({
    * setting the ordinary write path refuses (the audited Command owns it).
    */
   activationControl: z.boolean().optional(),
+  /**
+   * The owning module's permission code the caller lacks to change this
+   * setting (its manifest's `writePermission`). Present only then, and
+   * `editable` is `false` with it; the Settings screen names the code so the
+   * operator knows what to grant.
+   */
+  missingWritePermission: z.string().optional(),
+  /**
+   * Issue #930 — present only while the owning module says the stored value is
+   * not in force (see {@link SettingNoticeSchema}). Absent otherwise.
+   */
+  notice: SettingNoticeSchema.optional(),
+  /**
+   * Issue #349, E-349-1 — present only while the owning module asks for a
+   * confirmation before a write of `whenValue` (see
+   * {@link SettingWriteConfirmationSchema}). Absent otherwise.
+   */
+  confirmation: SettingWriteConfirmationSchema.optional(),
 });
 export type SettingDto = z.infer<typeof SettingDtoSchema>;
 
@@ -286,6 +595,28 @@ export type SettingGroupDto = z.infer<typeof SettingGroupDtoSchema>;
 export const SettingsListResponseSchema = z.object({
   groups: z.array(SettingGroupDtoSchema),
 });
+export type SettingsListResponse = z.infer<typeof SettingsListResponseSchema>;
+
+/**
+ * A setting group without its settings — the reply to `POST
+ * /api/v1/admin/settings/groups` and `PATCH /api/v1/admin/settings/groups/:code`
+ * (issue #599).
+ */
+export const SettingGroupSummaryDtoSchema = SettingGroupDtoSchema.omit({ settings: true });
+export type SettingGroupSummaryDto = z.infer<typeof SettingGroupSummaryDtoSchema>;
+
+/** One row of `GET /api/v1/admin/settings/groups`: the group, how many settings it holds, and when it last changed. */
+export const SettingGroupRowDtoSchema = SettingGroupSummaryDtoSchema.extend({
+  settingCount: z.number().int().nonnegative(),
+  updatedAt: z.iso.datetime(),
+});
+export type SettingGroupRowDto = z.infer<typeof SettingGroupRowDtoSchema>;
+
+/** `GET /api/v1/admin/settings/groups` — every group, without its settings (issue #599). */
+export const SettingGroupRowsResponseSchema = z.object({
+  groups: z.array(SettingGroupRowDtoSchema),
+});
+export type SettingGroupRowsResponse = z.infer<typeof SettingGroupRowsResponseSchema>;
 
 export const SettingsListQuerySchema = z.object({
   groupCode: z.string().optional(),
@@ -325,6 +656,7 @@ export const GroupUpdateRequestSchema = z.object({
 });
 
 export const SettingDetailResponseSchema = SettingDtoSchema;
+export type SettingDetailResponse = z.infer<typeof SettingDetailResponseSchema>;
 
 // ---------------------------------------------------------------------------
 // (4) Storefront shop-information surface
@@ -333,9 +665,9 @@ export const SettingDetailResponseSchema = SettingDtoSchema;
 /**
  * Public shop / company contact information resolved for the active sales
  * channel. Backs the storefront footer, the 404 "need help?" block and the
- * contact form. Every field is a string; an unset (or not-yet-registered)
- * setting resolves to an empty string so the storefront can decide what to
- * render. The contact-form recipient list is intentionally omitted — it is
+ * contact form. Every text field is a string; an unset (or not-yet-registered)
+ * setting resolves to an empty string (`logoUrl` to `null`, `socialProfiles`
+ * to `[]`) so the storefront can decide what to render. The contact-form recipient list is intentionally omitted — it is
  * an internal routing concern, not public information.
  */
 export const ShopInfoSchema = z.object({
@@ -344,6 +676,13 @@ export const ShopInfoSchema = z.object({
   contactEmail: z.string(),
   supportEmail: z.string(),
   phone: z.string(),
+  /**
+   * The public URL of the asset `shop.logo_asset_id` names, or `null` while it
+   * is unset or unresolvable (feature 163, FR-035).
+   */
+  logoUrl: z.string().nullable(),
+  /** `shop.social_profiles` — `https:` URLs only, for `sameAs` (feature 163, FR-035). */
+  socialProfiles: z.array(z.string()),
 });
 export type ShopInfo = z.infer<typeof ShopInfoSchema>;
 
@@ -412,6 +751,45 @@ export const HomepageConfigResponseSchema = z.object({ data: HomepageConfigSchem
 export type HomepageConfigResponse = z.infer<typeof HomepageConfigResponseSchema>;
 
 // ---------------------------------------------------------------------------
+// Time-zone names, and the reporting time zone (owner decisions 2026-10-27, #465)
+// ---------------------------------------------------------------------------
+
+/**
+ * The reporting time zone: the calendar in which a report counts a day, a
+ * month or any other range of days. A setting of the `analytics` module, so
+ * that no single reporting module owns it — Projects and CRM analytics read
+ * it (#474). An IANA name; default `UTC`. Read it through
+ * {@link ReportingTimeZonePort}, never by code: `analytics` can be switched
+ * off, and a reader then counts in `UTC`.
+ */
+export const ANALYTICS_REPORTING_TIME_ZONE_SETTING = 'analytics.reporting_time_zone';
+
+/**
+ * Container name: `reportingTimeZonePort`. Owner: `analytics`. Gated — a
+ * reader decides `analytics`' presence first and counts in `UTC` without it
+ * (a `degrades-without` edge).
+ */
+export interface ReportingTimeZonePort {
+  /** `analytics.reporting_time_zone`, platform-wide. */
+  timeZone(): Promise<string>;
+}
+
+let knownTimeZones: Set<string> | null = null;
+
+/**
+ * Whether `value` is a time zone the runtime knows — an IANA name from
+ * `Intl.supportedValuesOf('timeZone')`, or `UTC`. A time-zone setting is held
+ * to this on write, because a zone the runtime does not know makes every
+ * calendar computation in it throw.
+ */
+export function isIanaTimeZone(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0) return false;
+  if (value === 'UTC') return true;
+  knownTimeZones ??= new Set(Intl.supportedValuesOf('timeZone'));
+  return knownTimeZones.has(value);
+}
+
+// ---------------------------------------------------------------------------
 // --- ports -----------------------------------------------------------------
 //
 // The in-process **write** surface `settings` publishes (feature 075, Phase P).
@@ -440,6 +818,12 @@ export interface SettingsAdminAuditContext {
  */
 export interface SettingsSetValueResult {
   affectedChannelIds: string[];
+  newVersion: string;
+}
+
+/** What a per-channel reset did: the channels whose own value it removed. */
+export interface SettingsResetValuesResult {
+  resetChannelIds: string[];
   newVersion: string;
 }
 
@@ -475,6 +859,17 @@ export interface SettingsAdminPort {
     expectedVersion: string | null,
     actor: SettingsAdminAuditContext,
   ): Promise<SettingsSetValueResult>;
+  /**
+   * Removes the named channels' own value, so they inherit the platform-wide
+   * value again (issue #1588). The platform-wide value is never touched — that
+   * is a different operation, and an empty subset is refused rather than read
+   * as "all channels".
+   */
+  resetValuesForSubset(
+    code: string,
+    channelCodes: string[],
+    actor: SettingsAdminAuditContext,
+  ): Promise<SettingsResetValuesResult>;
 }
 
 // ---------------------------------------------------------------------------
@@ -517,10 +912,29 @@ export interface SettingWriteValidationInput {
    * this.
    */
   readonly proposedValue: unknown;
+  /**
+   * Every value the setting holds **before** the write: the platform-wide
+   * value in force (the stored global value, else the manifest default) and
+   * each channel's own row. A rule about what a write newly introduces — an
+   * asset id the caller may not see (issue #544) — reads this, so re-saving a
+   * value already stored is not judged as adding it. `settings` always sends
+   * it; absent reads as "nothing is stored".
+   */
+  readonly currentValues?: readonly unknown[];
   /** Every sales channel in the platform, active or not, with its post-write value. */
   readonly projection: readonly SettingWriteChannelProjection[];
   /** Channel ids the write targets; empty for a platform-wide (`scope: 'all'`) write. */
   readonly targetedChannelIds: readonly string[];
+  /**
+   * The write's own transaction, handed **only** to a validator that declares
+   * `transactional: true`: a MikroORM `EntityManager`, typed `unknown` here because contracts take
+   * no ORM dependency. Such a validator runs inside the Command that stores the value, so a
+   * transaction-scoped lock it takes on `em` (`pg_advisory_xact_lock`) is held until the value
+   * commits, and its reads see what the write sees (`specs/213-url-redirects/` T136, review N6:
+   * `url_redirects.case_sensitive` against a concurrent rule save). Absent for every other
+   * validator, which runs before the Command and reads on its own.
+   */
+  readonly em?: unknown;
 }
 
 export interface SettingWriteValidator {
@@ -533,8 +947,86 @@ export interface SettingWriteValidator {
    * every future debugging session ask.
    */
   readonly codes: readonly string[];
+  /**
+   * Opt in to running inside the write's transaction (`SettingWriteValidationInput.em`). Leave it
+   * unset unless the rule needs a lock held until the value commits: a transactional validator
+   * holds the write's transaction and its connection for as long as it runs, so one that resolves
+   * a host or reads on another connection must not set it. Unset, the validator runs before the
+   * Command, as it always has.
+   */
+  readonly transactional?: boolean;
   /** Throws an `HttpError` to refuse. Resolving is acceptance. */
   validate(input: SettingWriteValidationInput): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Read notices, contributed by the owning module (issue #930)
+// ---------------------------------------------------------------------------
+
+export interface SettingNoticeInput {
+  readonly code: string;
+  /** The module that declared the setting. */
+  readonly ownerModuleId: string;
+  /**
+   * The platform-wide value in force before any per-channel row: the stored
+   * global value, else the manifest default. `null` for a `secret` setting,
+   * whose value never leaves `settings`.
+   */
+  readonly value: unknown;
+}
+
+export interface SettingNoticeProvider {
+  /** The module contributing the provider — used for the presence filter. */
+  readonly contributorModuleId: string;
+  /** Exact setting codes, for the reason {@link SettingWriteValidator.codes} gives. */
+  readonly codes: readonly string[];
+  /** A notice to show beside the setting, or `null` when there is nothing to say. */
+  notice(input: SettingNoticeInput): Promise<SettingNotice | null>;
+  /**
+   * Issue #349, E-349-1 — what to ask before a write, given the value in force
+   * now, or `null` when there is nothing to ask. Optional: most providers only
+   * comment on what is stored.
+   */
+  confirmation?(input: SettingNoticeInput): Promise<SettingWriteConfirmation | null>;
+}
+
+/**
+ * Container name: `settingNoticeRegistry`. Owner: `settings`. A contribution
+ * seam like {@link SettingWriteValidatorRegistryPort}: pushed into once from a
+ * boot hook, and filtered by contributor presence.
+ */
+export interface SettingNoticeRegistryPort {
+  register(provider: SettingNoticeProvider): void;
+  /** Providers for `code`, filtered by contributor presence. */
+  forCode(code: string): readonly SettingNoticeProvider[];
+  /** The first notice a present provider gives for the setting, or `null`. */
+  noticeFor(input: SettingNoticeInput): Promise<SettingNotice | null>;
+  /** The first write confirmation a present provider gives for the setting, or `null`. */
+  confirmationFor(input: SettingNoticeInput): Promise<SettingWriteConfirmation | null>;
+}
+
+/**
+ * The payload `settings` emits as `settings.value_changed`, after a value
+ * write or reset has committed. In-process and best-effort, like every
+ * EventBus event.
+ */
+export interface SettingsValueChangedPayload {
+  readonly eventId: string;
+  readonly occurredAt: string;
+  readonly settingCode: string;
+  /** Channels whose own row the write set or reset; empty for a platform-wide write. */
+  readonly salesChannelIds: readonly string[];
+  /** Whether the platform-wide value was set or reset. */
+  readonly globalValueUpdated: boolean;
+  readonly valueType: string;
+  /**
+   * Issue #349, E-349-1 — the administrator who made the write, and the id of
+   * the session they made it from, so a consequence that ends other sessions
+   * can spare that one. `null` / absent for a write with no administrator
+   * behind it (a boot reconciler, a seed).
+   */
+  readonly actorAdminUserId?: string | null;
+  readonly actorSessionId?: string | null;
 }
 
 /**

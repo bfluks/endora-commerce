@@ -1,3 +1,4 @@
+import type { ChannelUrlFacts } from '@endora-commerce/contracts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
@@ -7,19 +8,30 @@ import type {
   InvoiceAttachmentFetchPort,
   OrderReadPort,
   OrderRecord,
+  OrganizationPermissionPort,
   TransactionalEmailSender,
 } from '@endora-commerce/contracts';
-import { InvoiceService, type InvoiceAuditRecorder } from './services/invoice-service.js';
+import {
+  InvoiceService,
+  type CapturedPaymentsLookup,
+  type InvoiceCommandRunner,
+  type ReturnRefundsLookup,
+} from './services/invoice-service.js';
 import type { LedgerNumberingLookup } from './services/vendor-number-hold.js';
 import type { AuditPort } from '@endora-commerce/platform/kernel';
 import type { LoadAssetImage } from './pdf-components/embed-logo-images.js';
 import { InvoiceNumberGenerator, createSettingsPatternResolver } from './services/invoice-number-generator.js';
+import { DebitNoteService } from './services/debit-note-service.js';
+import { INVOICE_RENDER_LANGUAGE } from './document/invoice-document-type.js';
+import { supportedLanguageOf } from '@endora-commerce/contracts';
 import { SellerSettingsResolver, type SettingsReader } from './services/seller-settings.js';
 import { InvoiceEmailDispatcher } from './services/invoice-email-dispatch.js';
 import { createAutoIssueReactor } from './services/auto-issue-reactor.js';
+import { createOrderReturnsLock } from './services/order-returns-lock.js';
 import { registerInvoicesAdminRoutes } from './routes.admin.js';
 import { registerInvoicesCustomerRoutes } from './routes.customer.js';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
+import type { InvoicesTranslate } from './invoices-prose.js';
 
 /**
  * The attach function this module hands its composition root.
@@ -52,6 +64,18 @@ export interface InvoicesModuleOptions {
    * switched off.
    */
   orderReadPort: OrderReadPort;
+  /**
+   * `organizations`' permission port — whether a buyer holds
+   * `orders.view_organization`, which widens the ERP-imported sale documents
+   * they read from their own orders' to the Organization's.
+   */
+  organizationPermissions: OrganizationPermissionPort;
+  /**
+   * This module's bundle, for the names of the lines an invoice itemises
+   * beside the products, written in the invoice's language when it is issued
+   * (issue #95). Absent, they are written in English.
+   */
+  translate?: InvoicesTranslate;
   assetReadPort: AssetReadPort;
   assetsLibrary: AssetsLibraryPort;
   saleDocumentAttachments: InvoiceAttachmentFetchPort;
@@ -81,10 +105,15 @@ export interface InvoicesModuleOptions {
   resolveRecipientEmail: (order: OrderRecord) => Promise<string | null>;
   /** US5 — channel default language (BCP-47). */
   resolveLanguage: (salesChannelId: string | null) => Promise<string>;
+  /** Feature 167 (OR-14) — a channel's URL-language facts, for the e-mail's order-page link. */
+  channelUrlFactsFor?: (salesChannelId: string | null) => Promise<ChannelUrlFacts | null>;
   /** Feature 059 — emits `invoice.issued.v1` / `invoice.corrected.v1`. */
   eventBus?: InvoicesEventBus;
-  /** FR-035 — audit-log recorder for issuance / correction. */
-  audit?: InvoiceAuditRecorder;
+  /**
+   * Runs issuance as the `invoice.issued` Command (issue #2474); the bus
+   * records its one audit entry (FR-035).
+   */
+  commandBus: InvoiceCommandRunner;
   /** Feature 054 — the full audit sink (co-transactional). */
   auditLog?: AuditPort;
   /**
@@ -95,6 +124,10 @@ export interface InvoicesModuleOptions {
   loadAssetImage: LoadAssetImage;
   /** Mode B wait. Absent ledger degrades to today's ready path. */
   ledgerRouting?: LedgerNumberingLookup;
+  /** What was captured for an order — `null` when `payments` is absent (issue #417). */
+  capturedPayments?: CapturedPaymentsLookup;
+  /** What the order's settled returns refunded — empty when `returns` is absent (issue #428). */
+  returnRefunds?: ReturnRefundsLookup;
   /**
    * `document_templates`' render port — every invoice PDF is produced through
    * it since `specs/152-compare-pdf-template/` (the download, the regenerate,
@@ -110,6 +143,8 @@ export interface InvoicesModuleHandle {
   invoiceService: InvoiceService;
   numberGenerator: InvoiceNumberGenerator;
   emailDispatcher: InvoiceEmailDispatcher;
+  /** Issue #2787 (PR 3) — the debit notes; published as `debitNotePort`. */
+  debitNoteService: DebitNoteService;
   /**
    * The logo loader this module resolved for itself (T118c).
    *
@@ -136,7 +171,7 @@ export function invoicesModule(options: InvoicesModuleOptions): {
     options.orderReadPort,
     numberGenerator,
     sellerSettings,
-    options.audit,
+    options.commandBus,
     options.eventBus?.emit
       ? {
           emit: (eventName: string, payload: Record<string, unknown>) =>
@@ -147,6 +182,10 @@ export function invoicesModule(options: InvoicesModuleOptions): {
       await emailOnReadyHolder.dispatch?.(invoiceId);
     },
     options.ledgerRouting,
+    options.capturedPayments,
+    options.returnRefunds,
+    { translate: options.translate },
+    createOrderReturnsLock(options.emFactory),
   );
   // T118c — built unconditionally. The three inputs used to be optional bridge
   // members, so a composition that supplied two of the three got no dispatcher
@@ -161,6 +200,7 @@ export function invoicesModule(options: InvoicesModuleOptions): {
     getSender: options.getTransactionalEmailSender,
     resolveRecipientEmail: options.resolveRecipientEmail,
     resolveLanguage: options.resolveLanguage,
+    ...(options.channelUrlFactsFor ? { channelUrlFactsFor: options.channelUrlFactsFor } : {}),
   });
   emailOnReadyHolder.dispatch = async (invoiceId) => {
     await emailDispatcher.dispatch(invoiceId);
@@ -175,11 +215,25 @@ export function invoicesModule(options: InvoicesModuleOptions): {
     emailDispatcher,
   });
 
+  // Issue #2787 (PR 3) — the debit notes damages withheld on returns are
+  // documented by: numbered by the same generator, its lines named in the
+  // document's language.
+  const lineLanguage = supportedLanguageOf(INVOICE_RENDER_LANGUAGE);
+  const debitNoteService = new DebitNoteService({
+    emFactory: options.emFactory,
+    orders: options.orderReadPort,
+    numbers: () => numberGenerator,
+    sellerSettings,
+    commandBus: options.commandBus,
+    lineProse: { translate: options.translate, language: lineLanguage },
+  });
+
   const handle: InvoicesModuleHandle = {
     autoIssueReactor,
     invoiceService,
     numberGenerator,
     emailDispatcher,
+    debitNoteService,
     loadAssetImage: options.loadAssetImage,
   };
 
@@ -192,6 +246,8 @@ export function invoicesModule(options: InvoicesModuleOptions): {
       documents: options.documents,
       emailDispatcher,
       resolveAdminUserId: options.resolveAdminUserId,
+      debitNotes: debitNoteService,
+      debitNoteProse: { translate: options.translate, language: lineLanguage },
     });
     await registerInvoicesCustomerRoutes(app, {
       emFactory: options.emFactory,
@@ -200,6 +256,7 @@ export function invoicesModule(options: InvoicesModuleOptions): {
       saleDocumentAttachments: options.saleDocumentAttachments,
       requireCustomer: options.requireCustomer,
       resolveCustomerContext: options.resolveCustomerContext,
+      organizationPermissions: options.organizationPermissions,
       invoiceService,
       documents: options.documents,
     });

@@ -1,3 +1,5 @@
+import { pickOperatorText } from '@endora-commerce/contracts';
+
 /**
  * Return/complaint status graph — pure domain (feature 046, US3).
  *
@@ -27,17 +29,30 @@ export interface ReturnStatusDef {
   weight: number;
   /** Badge colour as a `#rrggbb` hex value. */
   color: string;
+  /**
+   * `specs/180-off-platform-complaints/` FR-A30 — a transition into this status
+   * e-mails the filing customer. Absent reads as `false` (the shipped defaults).
+   */
+  notifyCustomerOnEntry?: boolean;
 }
 
 /**
- * Resolve a status's display label for a viewer's active language, falling back
- * to the language-independent default name, then the code.
+ * The statuses whose entry sends a dedicated e-mail of its own, so they never send
+ * the status e-mail (`specs/180-off-platform-complaints/` FR-A32, research R-7).
+ */
+export const DEDICATED_EMAIL_STATUSES: ReadonlySet<string> = new Set(['authorized', 'rejected']);
+
+/**
+ * Resolve a status's display label for a reader's language, any enabled translation language
+ * (issue #2557), in `pickOperatorText`'s order: the exact key (`pl-PL`), then a label of its
+ * primary language (`pl`), then the language-independent default name, then the English label,
+ * then the code. Blank labels are skipped.
  */
 export function resolveReturnStatusName(
   def: { name: Record<string, string>; defaultName?: string | null; code: string },
   language: string,
 ): string {
-  return def.name[language] ?? (def.defaultName || undefined) ?? def.code;
+  return pickOperatorText(def.name, language, def.defaultName) || def.code;
 }
 
 export interface ReturnTransitionDef {

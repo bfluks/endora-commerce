@@ -2,10 +2,12 @@
 
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
+  type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
@@ -16,6 +18,8 @@ import {
   type SuggestResponse,
 } from '../lib/api/search';
 import { toAbsoluteAssetUrl } from '../lib/asset-url';
+import { formatMoney as formatUnitPrice } from '../lib/i18n/money';
+import { LocalizedAnchor } from '../lib/i18n/localized-link';
 
 /**
  * SearchAutocomplete — feature 006 / US1 / T015.
@@ -28,11 +32,23 @@ import { toAbsoluteAssetUrl } from '../lib/asset-url';
  * mounts, the static `<input name="q">` keeps working, and the form
  * submits to `/search?q=…` natively (Constitution VII).
  *
- * Keyboard model: Arrow up/down moves selection; Enter on a selected
- * suggestion navigates to its product (and on no selection, falls
- * through to the form's native submit which lands on `/search?q=…`);
- * Escape closes the popup and returns focus to the input; clicking
- * outside the component hides the popup.
+ * Keyboard model: Arrow up/down moves selection through the suggestions
+ * and then the "see all results" row; Enter on a selected row opens it
+ * (and on no selection, falls through to the form's native submit which
+ * lands on `/search?q=…`); Escape closes the popup and leaves the text
+ * and the focus in the input; the popup also closes when focus leaves
+ * the input.
+ *
+ * Announced as a WAI-ARIA combobox (issue #2781): the input names the
+ * listbox it controls (`aria-controls`) and, while focus stays in the
+ * input, the highlighted suggestion (`aria-activedescendant`).
+ *
+ * The listbox holds options and nothing else (issue #2843), and each
+ * option **is** a link rather than holding one: a link inside an option
+ * is read out twice and is a second tab stop. Being real links, the rows
+ * leave clicks, new tabs and the link menu to the browser. "Search is
+ * unavailable" is not a choice, so it is a status message outside the
+ * listbox, in a region that is mounted before it has anything to say.
  */
 
 const DEBOUNCE_MS = 200;
@@ -46,8 +62,11 @@ export interface SearchAutocompleteProps {
   initialLimit?: number;
   /** Minimum-query-length default until the first response echoes the resolved value. */
   initialMinimumQueryLength?: number;
-  /** Forwarded as `X-Sales-Channel`. */
-  salesChannelCode?: string;
+  /**
+   * Forwarded as `X-Sales-Channel`. Required, so the layout cannot forget it: a
+   * query that names no channel is answered on the system default.
+   */
+  salesChannelCode: string | undefined;
   /** Translated placeholder + button label (matches the server-rendered fallback). */
   placeholder: string;
   searchActionLabel: string;
@@ -56,6 +75,10 @@ export interface SearchAutocompleteProps {
    * `priceDisplayMode` is `none` (price hidden for this customer).
    */
   requestQuoteLabel: string;
+  /** Feature 161 (FR-026) — translated "List price" / "Your price" for a
+   *  suggestion whose buyer price is below the catalogue price. */
+  listPriceLabel: string;
+  yourPriceLabel: string;
   /**
    * Translated "see all results" link label. Kept as a plain string so
    * the prop is serialisable across the Server → Client component
@@ -81,13 +104,17 @@ export function SearchAutocomplete(props: SearchAutocompleteProps): ReactNode {
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [open, setOpen] = useState(false);
   /**
-   * Platform-aware modifier label for the keyboard hint. Initial value
-   * matches the SSR-rendered `⌘K` so hydration stays stable; the
-   * effect below corrects it to `Ctrl K` on non-Apple platforms.
+   * Platform-aware keyboard hint: `⌘K` on Apple platforms, `Ctrl K`
+   * elsewhere. Initial value matches the SSR-rendered `⌘K` so hydration
+   * stays stable; the effect below corrects it on non-Apple platforms. Key
+   * caps are not translated, and are written inside the `<kbd>` below.
    */
-  const [modifierLabel, setModifierLabel] = useState<'⌘K' | 'Ctrl K'>('⌘K');
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [appleKeyboard, setAppleKeyboard] = useState(true);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listboxId = useId();
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const activeOptionRef = useRef<HTMLAnchorElement | null>(null);
+  const optionId = (index: number): string => `${listboxId}-option-${index}`;
 
   const minimumQueryLength =
     response?.meta.minimumQueryLength ?? props.initialMinimumQueryLength ?? 3;
@@ -109,9 +136,7 @@ export function SearchAutocomplete(props: SearchAutocompleteProps): ReactNode {
             apiBaseUrl: props.apiBaseUrl,
             q: trimmed,
             ...(props.initialLimit !== undefined ? { limit: props.initialLimit } : {}),
-            ...(props.salesChannelCode !== undefined
-              ? { salesChannelCode: props.salesChannelCode }
-              : {}),
+            salesChannelCode: props.salesChannelCode,
             signal: ac.signal,
           });
           setResponse(next);
@@ -151,18 +176,6 @@ export function SearchAutocomplete(props: SearchAutocompleteProps): ReactNode {
     props.salesChannelCode,
   ]);
 
-  // Hide popup on outside click.
-  useEffect(() => {
-    function handle(e: MouseEvent): void {
-      if (!containerRef.current) return;
-      if (!containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', handle);
-    return () => document.removeEventListener('mousedown', handle);
-  }, []);
-
   // Platform detection + global Cmd/Ctrl+K shortcut to focus the search.
   // Active only when the caller opted into the keyboard hint UI, since
   // a non-visible binding would surprise users (no discoverable cue).
@@ -175,7 +188,7 @@ export function SearchAutocomplete(props: SearchAutocompleteProps): ReactNode {
         ? ''
         : navigator.platform || navigator.userAgent;
     const isApple = /Mac|iPhone|iPad|iPod/i.test(platform);
-    setModifierLabel(isApple ? '⌘K' : 'Ctrl K');
+    setAppleKeyboard(isApple);
 
     function onKey(e: globalThis.KeyboardEvent): void {
       if (e.repeat) return;
@@ -194,41 +207,84 @@ export function SearchAutocomplete(props: SearchAutocompleteProps): ReactNode {
   }, [props.showKeyboardHint]);
 
   const showPopup = useMemo<boolean>(() => {
-    if (!open) return false;
-    if (unavailable) return true;
-    if (response && response.data.length > 0) return true;
-    return false;
-  }, [open, unavailable, response]);
+    return open && response !== null && response.data.length > 0;
+  }, [open, response]);
+
+  // Where each option leads: the suggested products, then "see all results".
+  const targets = useMemo<readonly string[]>(
+    () => [
+      ...(response?.data ?? []).map((p) => `/p/${encodeURIComponent(p.slug)}`),
+      `/search?q=${encodeURIComponent(value.trim())}`,
+    ],
+    [response, value],
+  );
+  const seeAllIndex = targets.length - 1;
+
+  // The list scrolls, and focus never enters it, so nothing else brings the row into view.
+  useEffect(() => {
+    if (activeIndex >= 0) activeOptionRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex]);
 
   function onChange(e: ChangeEvent<HTMLInputElement>): void {
     setValue(e.target.value);
     setOpen(true);
+    // The rows still shown answer the previous text: Enter now means the text as typed.
+    setActiveIndex(-1);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>): void {
+    if (e.key === 'Escape') {
+      // A search field clears itself on Escape; the first one only closes the popup.
+      if (showPopup || (open && unavailable)) e.preventDefault();
+      setOpen(false);
+      setActiveIndex(-1);
+      return;
+    }
     if (!response || response.data.length === 0) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveIndex((i) => Math.min(response.data.length - 1, i + 1));
+      setActiveIndex((i) => Math.min(seeAllIndex, i + 1));
       setOpen(true);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActiveIndex((i) => Math.max(-1, i - 1));
-    } else if (e.key === 'Enter' && activeIndex >= 0) {
-      const hit = response.data[activeIndex];
-      if (hit) {
-        e.preventDefault();
-        window.location.href = `/p/${encodeURIComponent(hit.slug)}`;
-      }
-    } else if (e.key === 'Escape') {
-      setOpen(false);
-      setActiveIndex(-1);
-      inputRef.current?.blur();
+    } else if (e.key === 'Enter' && showPopup && activeIndex >= 0) {
+      e.preventDefault();
+      activeOptionRef.current?.click();
     }
   }
 
+  /** The arrow keys are handled in the field, so that is where focus belongs. */
+  const focusField = (): void => inputRef.current?.focus();
+
+  /** Closes the popup, unless focus only moves between the field and its rows. */
+  function onBlur(e: FocusEvent<HTMLElement>): void {
+    if (e.relatedTarget && e.relatedTarget === inputRef.current) return;
+    if (listRef.current?.contains(e.relatedTarget)) return;
+    setOpen(false);
+    setActiveIndex(-1);
+  }
+
+  /** What every row of the listbox carries. */
+  const option = (index: number) => ({
+    id: optionId(index),
+    href: targets[index]!,
+    tabIndex: -1,
+    role: 'option' as const,
+    'aria-selected': index === activeIndex,
+    ref: index === activeIndex ? activeOptionRef : null,
+  });
+  const optionClass = (index: number): string =>
+    `px-3 py-2 text-[13px] ${index === activeIndex ? 'bg-surface-alt' : 'hover:bg-surface-alt'}`;
+
+  // The highlighted suggestion, or no attribute at all while nothing is highlighted. Read
+  // before the `return`: a conditional inside the rendered tree is what check:rsc-discipline
+  // reads as a render gate, and this one gates nothing.
+  const activeDescendant =
+    showPopup && activeIndex >= 0 ? optionId(activeIndex) : undefined;
+
   return (
-    <div ref={containerRef} className="b2b-search-autocomplete">
+    <div className="b2b-search-autocomplete">
       <input
         ref={inputRef}
         type="search"
@@ -236,83 +292,87 @@ export function SearchAutocomplete(props: SearchAutocompleteProps): ReactNode {
         value={value}
         onChange={onChange}
         onFocus={(): void => setOpen(true)}
+        onBlur={onBlur}
         onKeyDown={onKeyDown}
         placeholder={props.placeholder}
+        role="combobox"
         aria-label={props.searchActionLabel}
         aria-autocomplete="list"
         aria-expanded={showPopup}
+        aria-controls={listboxId}
+        aria-activedescendant={activeDescendant}
         autoComplete="off"
       />
       {props.showKeyboardHint ? (
         <kbd className="industria-search__kbd" aria-hidden="true">
-          {modifierLabel}
+          {appleKeyboard ? <>⌘K</> : <>Ctrl K</>}
         </kbd>
       ) : null}
       <button type="submit" className="industria-search__cta">
         {props.searchActionLabel}
       </button>
       {showPopup ? (
-        <ul
-          className="absolute left-0 right-0 top-full z-50 m-0 mt-1 max-h-[400px] list-none overflow-auto rounded-md border border-line bg-surface py-1 shadow-lg"
+        <div
+          className="absolute left-0 right-0 top-full z-50 mt-1 max-h-[400px] overflow-auto rounded-md border border-line bg-surface py-1 shadow-lg"
+          id={listboxId}
           role="listbox"
           aria-label={props.searchActionLabel}
+          ref={listRef}
+          // A pressed row takes the focus and gives it back on release. Refusing it, or giving
+          // it back during the press, would stop the browser from dragging the link.
+          onBlur={onBlur}
+          onMouseUp={focusField}
+          onContextMenu={focusField}
+          onDragEnd={focusField}
+          onMouseDown={(e): void => {
+            if (!(e.target as Element).closest('a')) e.preventDefault();
+          }}
         >
-          {unavailable ? (
-            <li className="px-3 py-2 text-[13px] text-muted" aria-disabled="true">
-              {props.unavailableLabel}
-            </li>
-          ) : (
-            <>
-              {response?.data.map((p, i) => (
-                <li
-                  key={p.id}
-                  role="option"
-                  aria-selected={i === activeIndex}
-                  className={`text-[13px] ${
-                    i === activeIndex ? 'bg-surface-alt' : 'hover:bg-surface-alt'
-                  }`}
-                >
-                  <a
-                    href={`/p/${encodeURIComponent(p.slug)}`}
-                    className="flex items-center gap-3 px-3 py-2"
-                  >
-                    <span className="flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded border border-line bg-surface-alt">
-                      {p.primaryAssetUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={toAbsoluteAssetUrl(p.primaryAssetUrl)}
-                          alt=""
-                          loading="lazy"
-                          className="max-h-full max-w-full object-contain"
-                        />
-                      ) : (
-                        <span
-                          className="h-1/2 w-1/2 rounded-sm opacity-40 bg-[repeating-linear-gradient(45deg,var(--ink-200),var(--ink-200)_4px,transparent_4px,transparent_8px)]"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-medium text-fg">{p.name}</span>
-                      <span className="truncate font-mono text-[11px] text-muted">
-                        {p.sku}
-                      </span>
-                    </span>
-                    <span className="flex-none whitespace-nowrap text-right">
-                      {renderSuggestionPrice(p, props.locale, props.requestQuoteLabel)}
-                    </span>
-                  </a>
-                </li>
-              ))}
-              <li className="text-[13px] font-medium text-accent [&>a]:block [&>a]:px-3 [&>a]:py-2 hover:bg-surface-alt">
-                <a href={`/search?q=${encodeURIComponent(value.trim())}`}>
-                  {props.seeAllResultsLabel}
-                </a>
-              </li>
-            </>
-          )}
-        </ul>
+          {response?.data.map((p, i) => (
+            <LocalizedAnchor key={p.id} {...option(i)} className={`flex items-center gap-3 ${optionClass(i)}`}>
+              <span className="flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded border border-line bg-surface-alt">
+                {p.primaryAssetUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={toAbsoluteAssetUrl(p.primaryAssetUrl)}
+                    alt=""
+                    loading="lazy"
+                    className="max-h-full max-w-full object-contain"
+                  />
+                ) : (
+                  <span
+                    className="h-1/2 w-1/2 rounded-sm opacity-40 bg-[repeating-linear-gradient(45deg,var(--ink-200),var(--ink-200)_4px,transparent_4px,transparent_8px)]"
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate font-medium text-fg">{p.name}</span>
+                <span className="truncate font-mono text-[11px] text-muted">
+                  {p.sku}
+                </span>
+              </span>
+              <span className="flex-none whitespace-nowrap text-right">
+                {renderSuggestionPrice(p, props.locale, {
+                  requestQuote: props.requestQuoteLabel,
+                  listPrice: props.listPriceLabel,
+                  yourPrice: props.yourPriceLabel,
+                })}
+              </span>
+            </LocalizedAnchor>
+          ))}
+          <LocalizedAnchor {...option(seeAllIndex)} className={`block font-medium text-accent-text ${optionClass(seeAllIndex)}`}>
+            {props.seeAllResultsLabel}
+          </LocalizedAnchor>
+        </div>
       ) : null}
+      <div role="status">
+        {open && unavailable ? (
+          <p className="absolute left-0 right-0 top-full z-50 m-0 mt-1 rounded-md border border-line bg-surface px-3 py-3 text-[13px] text-muted shadow-lg">
+            {props.unavailableLabel}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -325,12 +385,17 @@ export function SearchAutocomplete(props: SearchAutocompleteProps): ReactNode {
  *   - a resolved sale price → show it, with the base price struck through.
  *   - otherwise → the resolved base price, falling back to the legacy
  *     `ProductSummary.price` projection when the resolver wasn't wired.
+ *   - `listPrice` present (feature 161, FR-026) → the catalogue price above
+ *     the buyer's, both labelled; whether it is present is the backend's call.
+ *
+ * Exported for the server-rendered tests (`test/catalog/list-price-pair.test.tsx`).
  */
-function renderSuggestionPrice(
+export function renderSuggestionPrice(
   p: SearchSuggestItem,
   locale: string,
-  requestQuoteLabel: string,
+  labels: { requestQuote: string; listPrice: string; yourPrice: string },
 ): ReactNode {
+  const requestQuoteLabel = labels.requestQuote;
   if (p.priceDisplayMode === 'none') {
     return (
       <span className="text-[11px] font-medium text-muted">{requestQuoteLabel}</span>
@@ -346,6 +411,22 @@ function renderSuggestionPrice(
     ? formatMoney(p.salePrice.amount, p.salePrice.currency, locale)
     : null;
 
+  const list = p.listPrice ? formatMoney(p.listPrice.amount, p.listPrice.currency, locale) : null;
+
+  if (sale && list) {
+    // Owner ruling 2026-10-23: the list price struck through and the sale as
+    // "Your price" — the buyer's regular price is not a third number.
+    return (
+      <span className="flex flex-col items-end leading-tight">
+        <span className="font-mono text-[11px] text-muted">
+          {labels.listPrice} <s>{list}</s>
+        </span>
+        <span className="font-mono text-[13px] font-semibold text-fg">
+          <span className="text-[10px] font-normal text-muted">{labels.yourPrice}</span> {sale}
+        </span>
+      </span>
+    );
+  }
   if (sale) {
     return (
       <span className="flex flex-col items-end leading-tight">
@@ -356,26 +437,27 @@ function renderSuggestionPrice(
       </span>
     );
   }
+  if (base && list) {
+    return (
+      <span className="flex flex-col items-end leading-tight">
+        <span className="font-mono text-[11px] text-muted">
+          {labels.listPrice} {list}
+        </span>
+        <span className="font-mono text-[13px] font-semibold text-fg">
+          <span className="text-[10px] font-normal text-muted">{labels.yourPrice}</span> {base}
+        </span>
+      </span>
+    );
+  }
   if (base) {
     return <span className="font-mono text-[13px] font-semibold text-fg">{base}</span>;
   }
   return <span className="text-[11px] font-medium text-muted">{requestQuoteLabel}</span>;
 }
 
-function formatMoney(
-  amount: string | number,
-  currency: string,
-  locale: string,
-): string {
+/** A suggestion's price is a unit price: its significant places, up to four (owner ruling of 2026-10-25). */
+function formatMoney(amount: string | number, currency: string, locale: string): string {
   const value = typeof amount === 'string' ? Number(amount) : amount;
   if (!Number.isFinite(value)) return '';
-  try {
-    return new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency,
-      minimumFractionDigits: 2,
-    }).format(value);
-  } catch {
-    return `${value.toFixed(2)} ${currency}`;
-  }
+  return formatUnitPrice(value, currency, locale, { unitPrice: true });
 }

@@ -29,7 +29,7 @@ import {
  * `transitive-parent-resolution.test.ts`, which makes no claim about the real
  * platform.
  */
-/** The nine child tables of a Sales Opportunity, each scoped through it. */
+/** The eleven child tables of a Sales Opportunity, each scoped through it. */
 const CRM_OPPORTUNITY_CHILDREN = [
   'CrmOpportunityAttachment',
   'CrmOpportunityComment',
@@ -39,6 +39,10 @@ const CRM_OPPORTUNITY_CHILDREN = [
   'CrmOpportunityReference',
   'CrmOpportunityStatusHistory',
   'CrmOpportunityTag',
+  // Issue #470 — the values the platform audit log no longer carries.
+  'CrmOpportunityValueChange',
+  // `specs/209-quote-led-crm/` — what each quote trigger did to the Opportunity.
+  'CrmQuoteTriggerOutcome',
   'CrmStatusPropagation',
 ] as const;
 
@@ -100,12 +104,104 @@ describe('the committed platform’s transitive tenancy chains', () => {
     // `transitive-parent-module-ownership.test.ts` holds. The row follows the
     // account rather than copying an organization id that would go stale when
     // the account moves (research R10).
-    expect(transitive.map((meta) => meta.className).sort()).toEqual([
-      ...CRM_OPPORTUNITY_CHILDREN,
-      'Invoice',
-      'InvoiceExternalAttachment',
-      'QuoteRequestAccountPolicy',
-    ]);
+    // **Two more since `specs/159-quote-request-item-groups/`** (research R-7):
+    // `QuoteRequestItemGroup` -> `QuoteRequest` and `OrderItemGroup` -> `Order`,
+    // each a named group of its document's lines, one hop to a parent owned by
+    // the same module — the shape of the CRM children.
+    // **One more since `specs/170-forms-module/`** (research § Principle XI
+    // review): `FormEntryNote` -> `FormEntry`, an employee's note on a form
+    // entry, one hop to a parent owned by the same module — and the first chain
+    // here whose terminus is `customer`-scoped rather than `org`-scoped.
+    // **One more since `specs/196-newsletter-consents/`** (research R-3):
+    // `NewsletterSubscriberConsent` -> `NewsletterSubscriber`, the consents a
+    // subscriber gave, one hop to a `customer`-scoped parent owned by the same
+    // module, so an Organization merge that re-points the subscriber moves them.
+    // **Four more since issue #2501**: the record-history stores —
+    // `CartAuditEntry` -> `Cart`, `QuoteRequestEvent` and `QuoteRequestRevision`
+    // -> `QuoteRequest`, `OrderComment` -> `Order` — each a record's own
+    // history, one hop to a parent owned by the same module. They were
+    // `@GlobalEntity`, which said "no tenant" of rows that have one.
+    // **Eight more since issue #2537**: the child rows of the same records —
+    // `CartItem` -> `Cart`, `QuoteRequestItem` -> `QuoteRequest`, `OrderItem`
+    // and `OrderAppliedPromotion` -> `Order`, and `ReturnCaseComment`,
+    // `ReturnCaseItem`, `Refund` and `ReturnShipment` -> `ReturnCase` — each one
+    // hop to a parent owned by the same module. `ReturnCase` is a chain parent
+    // for the first time; a guest case (`specs/181-guest-complaints/`) has a
+    // null organization, and its rows follow it there.
+    // **One more since `specs/208-quote-line-editing/`** (data-model §1.2):
+    // `QuoteRequestSeparator` -> `QuoteRequest`, a titled heading row among a
+    // quote's lines, one hop to a parent owned by the same module, as the groups.
+    // **One more since issue #2787 (PR 3)**: `DebitNote` -> `Order`, the note
+    // documenting damages withheld on a return, scoped by the order it bills as
+    // an `Invoice` is — one hop to a parent owned by `orders`, a hard dependency
+    // of `invoices`. Its lines are `@GlobalEntity` children read through it.
+    expect(transitive.map((meta) => meta.className).sort()).toEqual(
+      [
+        ...CRM_OPPORTUNITY_CHILDREN,
+        'CartAuditEntry',
+        'CartItem',
+        'DebitNote',
+        'FormEntryNote',
+        'Invoice',
+        'InvoiceExternalAttachment',
+        'NewsletterSubscriberConsent',
+        'OrderAppliedPromotion',
+        'OrderComment',
+        'OrderItem',
+        'OrderItemGroup',
+        'QuoteRequestAccountPolicy',
+        'QuoteRequestEvent',
+        'QuoteRequestItem',
+        'QuoteRequestItemGroup',
+        'QuoteRequestRevision',
+        'QuoteRequestSeparator',
+        'Refund',
+        'ReturnCaseComment',
+        'ReturnCaseItem',
+        'ReturnShipment',
+      ].sort(),
+    );
+    const cartAuditEntry = transitive.find((meta) => meta.className === 'CartAuditEntry');
+    expect(cartAuditEntry).toMatchObject({ parentClassName: 'Cart', fk: 'cartId' });
+    expect(resolveTransitiveParent(cartAuditEntry!)).toMatchObject({ className: 'Cart', scope: 'customer' });
+    const cartItem = transitive.find((meta) => meta.className === 'CartItem');
+    expect(cartItem).toMatchObject({ parentClassName: 'Cart', fk: 'cartId' });
+    expect(resolveTransitiveParent(cartItem!)).toMatchObject({ className: 'Cart', scope: 'customer' });
+    for (const [className, parentClassName, fk] of [
+      ['QuoteRequestItemGroup', 'QuoteRequest', 'quoteRequestId'],
+      ['QuoteRequestEvent', 'QuoteRequest', 'quoteRequestId'],
+      ['QuoteRequestRevision', 'QuoteRequest', 'quoteRequestId'],
+      ['QuoteRequestSeparator', 'QuoteRequest', 'quoteRequestId'],
+      ['OrderItemGroup', 'Order', 'orderId'],
+      ['OrderComment', 'Order', 'orderId'],
+      ['QuoteRequestItem', 'QuoteRequest', 'quoteRequestId'],
+      ['OrderItem', 'Order', 'orderId'],
+      ['OrderAppliedPromotion', 'Order', 'orderId'],
+      ['ReturnCaseComment', 'ReturnCase', 'returnCaseId'],
+      ['ReturnCaseItem', 'ReturnCase', 'returnCaseId'],
+      ['Refund', 'ReturnCase', 'returnCaseId'],
+      ['ReturnShipment', 'ReturnCase', 'returnCaseId'],
+    ] as const) {
+      const group = transitive.find((meta) => meta.className === className);
+      expect(group, className).toMatchObject({ parentClassName, fk });
+      expect(resolveTransitiveParent(group!), className).toMatchObject({
+        className: parentClassName,
+        scope: 'org',
+        key: 'organizationId',
+      });
+    }
+    const debitNote = transitive.find((meta) => meta.className === 'DebitNote');
+    expect(debitNote).toMatchObject({ parentClassName: 'Order', fk: 'orderId' });
+    expect(resolveTransitiveParent(debitNote!)).toMatchObject({ className: 'Order', scope: 'org', key: 'organizationId' });
+    const subscriberConsent = transitive.find((meta) => meta.className === 'NewsletterSubscriberConsent');
+    expect(subscriberConsent).toMatchObject({ parentClassName: 'NewsletterSubscriber', fk: 'subscriberId' });
+    expect(resolveTransitiveParent(subscriberConsent!)).toMatchObject({
+      className: 'NewsletterSubscriber',
+      scope: 'customer',
+    });
+    const formEntryNote = transitive.find((meta) => meta.className === 'FormEntryNote');
+    expect(formEntryNote).toMatchObject({ parentClassName: 'FormEntry', fk: 'entryId' });
+    expect(resolveTransitiveParent(formEntryNote!)).toMatchObject({ className: 'FormEntry', scope: 'customer' });
     const accountPolicy = transitive.find((meta) => meta.className === 'QuoteRequestAccountPolicy');
     expect(accountPolicy).toMatchObject({ parentClassName: 'CustomerAccount', fk: 'customerAccountId' });
     expect(resolveTransitiveParent(accountPolicy!)).toMatchObject({

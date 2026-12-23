@@ -78,7 +78,7 @@ export function buildRecentActivityResponseSchema(catalog: RecentActivityCatalog
     icon: KnownIconNameSchema,
     labelKey: z.string().min(1),
     actorDisplayName: z.string().min(1),
-    actorKind: z.enum(['admin', 'system']),
+    actorKind: z.enum(['admin', 'customer', 'system']),
     targetType: z.string().min(1),
     targetId: z.string().min(1),
     targetDisplayName: z.string().min(1),
@@ -113,19 +113,15 @@ export async function registerRecentActivityRoutes(
   app.get(
     '/api/v1/admin/audit-log/recent-activity',
     { preHandler: requireAdmin('audit_log:read') },
-    async (request, reply) => {
-      const parsed = querySchema.safeParse(request.query ?? {});
-      if (!parsed.success) {
-        return reply.status(400).send({
-          error: {
-            code: 'validation_error',
-            message: 'Invalid query parameters',
-            details: parsed.error.flatten(),
-          },
-        });
-      }
-      const input: { limit?: number } = {};
-      if (parsed.data.limit !== undefined) input.limit = parsed.data.limit;
+    async (request) => {
+      // A failed parse throws a ZodError, which the platform's error envelope
+      // answers as `400 VALIDATION_FAILED` like every other route (issue #1339).
+      const query = querySchema.parse(request.query ?? {});
+      const input: { limit?: number; language: string } = {
+        // Issue #2602 — the rows are named in the language the reader is answered in.
+        language: await request.responseLanguage(),
+      };
+      if (query.limit !== undefined) input.limit = query.limit;
       return recentActivityService.list(input);
     },
   );
