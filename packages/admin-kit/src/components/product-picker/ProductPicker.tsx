@@ -16,9 +16,11 @@ import { ApiError, apiClient, useAuth } from '../../lib/index.js';
 import { useTranslation } from '../../i18n/useTranslation.js';
 import { Badge } from '../../ui/badge.js';
 import { Combobox, type ComboboxOption } from '../../ui/combobox.js';
+import { NoFixedPriceMarker } from '../product-browser/NoFixedPriceMarker.js';
 import { productDisplayName } from '../product-browser/product-line.js';
 import {
   NO_PRODUCT_IDS,
+  isProductArchived,
   productSelectability,
   productSelectabilityReasonKey,
   type ProductBrowserRules,
@@ -65,6 +67,13 @@ import type { ProductBrowserItem } from '../product-browser/types.js';
  * that code. A consumer passing none of these renders exactly as before and reads
  * no session at all — which is why the gate is a separate component rather than a
  * conditional hook.
+ *
+ * **`specs/202-product-visibility-rules/` adds three more, all additive.** With
+ * `showNoFixedPriceMarker` an option whose row the list answered with `noFixedPrice: true`
+ * carries the kit's "no fixed price" marker under its SKU — only the quote screens ask for it
+ * (FR-043, RQ-2: never order create), and without the prop the options render as before.
+ * `invalid` and `ariaDescribedBy` let a host tie a mark on the line the picker belongs to (a
+ * refused quote line) to the field, as `aria-invalid` and `aria-describedby`.
  */
 
 type AdminProductSummary = ProductBrowserItem;
@@ -95,6 +104,18 @@ interface CommonProductPickerProps {
   id?: string | undefined;
   ariaLabel?: string | undefined;
   pageSize?: number | undefined;
+  /** Show the "no fixed price" marker on an option whose row carries `noFixedPrice` (FR-043). */
+  showNoFixedPriceMarker?: boolean | undefined;
+  /** The field fails the host's check: `aria-invalid` on it. The message is the host's. */
+  invalid?: boolean | undefined;
+  /** Ids of the elements describing the field (the host's message), as `aria-describedby`. */
+  ariaDescribedBy?: string | undefined;
+  /**
+   * `specs/208-quote-line-editing/` — for a field narrower than a product name (a table cell): the
+   * open list is at least 24rem wide, never wider than the viewport, and each name wraps to two
+   * lines instead of being cut to one. Absent, the list is the field's width, as before.
+   */
+  wideList?: boolean | undefined;
 }
 
 export type ProductPickerProps =
@@ -110,8 +131,12 @@ export type ProductPickerProps =
     });
 
 const SEARCH_DEBOUNCE_MS = 250;
+/**
+ * `wideList`: at least 24rem, never past the viewport's width less 5rem — the page's gutters and
+ * the cell's offset, so that on a phone the whole list stays inside the line table's scroller.
+ */
+const WIDE_LIST = 'min-w-[min(24rem,calc(100vw-5rem))]';
 const STATUS_LABEL_KEY: Record<AdminProductSummary['status'], string> = {
-  draft: 'productBrowser.status.draft',
   active: 'productBrowser.status.active',
   inactive: 'productBrowser.status.inactive',
 };
@@ -134,7 +159,11 @@ function PermissionGatedProductPicker(props: ProductPickerProps): ReactNode {
   if (hasPermission('catalog:read')) return <ProductPickerBody {...props} />;
   return (
     <div className="space-y-1">
-      <ProductPickerBody {...props} disabled ariaDescribedBy={hintId} />
+      <ProductPickerBody
+        {...props}
+        disabled
+        ariaDescribedBy={props.ariaDescribedBy ? `${props.ariaDescribedBy} ${hintId}` : hintId}
+      />
       <p id={hintId} className="text-xs text-muted-foreground">
         {t('productBrowser.trigger.noPermission')}
       </p>
@@ -142,9 +171,7 @@ function PermissionGatedProductPicker(props: ProductPickerProps): ReactNode {
   );
 }
 
-function ProductPickerBody(
-  props: ProductPickerProps & { ariaDescribedBy?: string | undefined },
-): ReactNode {
+function ProductPickerBody(props: ProductPickerProps): ReactNode {
   const {
     excludeIds,
     includeArchived = false,
@@ -157,6 +184,9 @@ function ProductPickerBody(
     alreadyAddedIds,
     onPickProduct,
     ariaDescribedBy,
+    showNoFixedPriceMarker = false,
+    invalid = false,
+    wideList = false,
   } = props;
 
   const t = useTranslation('core');
@@ -313,7 +343,9 @@ function ProductPickerBody(
       }
       const statusSuffix =
         product.status === 'active' ? '' : ` · ${t(STATUS_LABEL_KEY[product.status])}`;
-      return { ...opt, description: `${product.sku}${statusSuffix}` };
+      // Archived is its own fact beside the status.
+      const archivedSuffix = isProductArchived(product) ? ` · ${t('productBrowser.status.archived')}` : '';
+      return { ...opt, description: `${product.sku}${statusSuffix}${archivedSuffix}` };
     });
   }, [options, excludeSet, rules, productCache, alreadyAddedSet, t]);
 
@@ -326,11 +358,33 @@ function ProductPickerBody(
   const emptyMessage =
     error ?? (searching ? t('productPicker.searching') : t('productPicker.empty'));
 
+  // Only a host that asks gets a custom option: every other picker keeps the Combobox's own.
+  const renderOption = useMemo(
+    () =>
+      showNoFixedPriceMarker || wideList
+        ? (option: ComboboxOption<string>): ReactNode => (
+            <div className="min-w-0 flex-1">
+              <div className={wideList ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate'}>{option.label}</div>
+              {option.description ? (
+                <div className="truncate text-xs text-muted-foreground">{option.description}</div>
+              ) : null}
+              {showNoFixedPriceMarker && productCache.get(option.value)?.noFixedPrice === true ? (
+                <NoFixedPriceMarker className="mt-1" />
+              ) : null}
+            </div>
+          )
+        : undefined,
+    [showNoFixedPriceMarker, wideList, productCache],
+  );
+
   // exactOptionalPropertyTypes: only forward `id`/`ariaLabel` when defined.
   const optionalProps = {
     ...(id !== undefined ? { id } : {}),
     ...(ariaLabel !== undefined ? { ariaLabel } : {}),
     ...(ariaDescribedBy !== undefined ? { ariaDescribedBy } : {}),
+    ...(renderOption !== undefined ? { renderOption } : {}),
+    ...(invalid ? { invalid } : {}),
+    ...(wideList ? { listClassName: WIDE_LIST } : {}),
   };
 
   if (props.mode === 'select') {

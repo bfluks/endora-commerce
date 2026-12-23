@@ -19,7 +19,7 @@ import { EnumOrderStatusRegistry } from '../../../../packages/modules/payment_me
 import { builtInPaymentAdapters } from '../../../../packages/modules/payments/src/backend/adapters/built-in-adapters.js';
 import { StockAllocation } from '../../helpers/package-entities.js';
 import { StockLevel } from '../../helpers/package-entities.js';
-import { orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
+import { orderPlacementCommandBus, orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
 import { Order } from '../../helpers/package-entities.js';
 
 /**
@@ -67,6 +67,7 @@ describe('placeOrder — the stock reservation apply port, against a live transa
     const registry = new PaymentAdapterRegistry();
     for (const a of builtInPaymentAdapters()) registry.register(a, 'payments');
     return new OrderService(h.em, new EventBus() as OrderEventBus, undefined, undefined, undefined, {
+      commandBus: orderPlacementCommandBus(h),
       neighbours: { ...orderServiceNeighbours(h.em), ...over },
       resolveTaxRate: async () => 0.23,
       paymentAdapters: () => registry,
@@ -146,6 +147,7 @@ describe('placeOrder — the stock reservation apply port, against a live transa
         stockRead: real.stockRead,
         planning: real.planning,
         reservationApply: {
+          lockStockForPlacement: (em, input) => real.reservationApply.lockStockForPlacement(em, input),
           lockAvailabilityForPlacement: (em, input) =>
             real.reservationApply.lockAvailabilityForPlacement(em, input),
           reserveForPlacement: (em, input) => real.reservationApply.reserveForPlacement(em, input),
@@ -279,6 +281,38 @@ describe('placeOrder — the stock reservation apply port, against a live transa
       }
       // The managed row the snapshot was derived from is a different object:
       // a hand-back would make these the same reference.
+      const managed = await tx.find(StockLevel, { productId: SEED_PRODUCT_101_ID });
+      for (const row of snapshot) {
+        for (const m of managed) expect(row as unknown).not.toBe(m);
+      }
+    });
+  });
+
+  /** The same, for the basket-wide read placement takes since issue #2898. */
+  it('answers the basket-wide locked availability with records, not the managed stock rows', async () => {
+    const real = orderServiceNeighbours(h.em).inventory();
+    if (real === null) throw new Error('the rig must hand back a live `inventory` here');
+
+    const channelRows = (await h.em().getConnection().execute(
+      `select "id" from "sales_channels" where "system_default" = true limit 1`,
+    )) as Array<{ id: string }>;
+    const warehouses = await real.stockRead.listChannelWarehouses(channelRows[0]!.id);
+    expect(warehouses.length).toBeGreaterThan(0);
+
+    await h.em().transactional(async (tx) => {
+      const snapshot = await real.reservationApply.lockStockForPlacement(tx as EntityManager, {
+        lines: [
+          { productId: SEED_PRODUCT_101_ID, variantId: null },
+          { productId: SEED_PRODUCT_101_ID, variantId: null },
+        ],
+        warehouseIds: warehouses.map((w) => w.warehouseId),
+      });
+      // A line named twice is answered once, per warehouse.
+      expect(snapshot.length).toBe(warehouses.length);
+      for (const row of snapshot) {
+        expect(row).not.toBeInstanceOf(StockLevel);
+        expect(Object.keys(row).sort()).toEqual(['available', 'productId', 'variantId', 'warehouseId']);
+      }
       const managed = await tx.find(StockLevel, { productId: SEED_PRODUCT_101_ID });
       for (const row of snapshot) {
         for (const m of managed) expect(row as unknown).not.toBe(m);

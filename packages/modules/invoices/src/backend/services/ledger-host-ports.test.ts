@@ -28,8 +28,12 @@ function fakeEm(store: { invoice: Invoice | null; byNumber?: Invoice | null }) {
       }
       return store.invoice?.id === where.id ? store.invoice : null;
     },
-    async persistAndFlush() {
-      return undefined;
+    persist() {
+      return {
+        flush: async () => {
+          return undefined;
+        },
+      };
     },
   };
   return () => em as never;
@@ -40,6 +44,8 @@ function service(store: { invoice: Invoice | null; byNumber?: Invoice | null }) 
     fakeEm(store),
     { findById: async () => null } as never,
     {} as never,
+    {} as never,
+    // Nothing here issues a document, so nothing runs a Command.
     {} as never,
   );
 }

@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { zoneComponent, type AdminContributions } from '@endora-commerce/admin-kit/contributions';
 import { renderWithI18n } from '../../helpers/render-with-i18n';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
+import { markup } from '../../helpers/react-ids';
 
 /**
  * `quote_request.detail.after` — the stack of panels a quote request's screen
@@ -109,6 +110,9 @@ async function renderDetail(options: {
     if (url === '/api/v1/admin/custom-fields/definitions?entityType=quote_request') {
       return Promise.resolve({ data: [] });
     }
+    // Spec 208: the Overview reads the line catalogue; answered, so the markup compared below never
+    // depends on whether that read has settled yet.
+    if (url.endsWith('/line-catalog')) return Promise.resolve({ data: { columns: [], kind: null, entries: {} } });
     if (url.startsWith('/api/v1/admin/quote-requests/')) return Promise.resolve({ data: RFQ });
     return Promise.resolve({ data: [] });
   });
@@ -128,12 +132,8 @@ async function renderDetail(options: {
     { core: CORE_EN },
   );
   await waitFor(() => expect(screen.getAllByRole('tab').length).toBeGreaterThan(0));
+  await waitFor(() => expect(container.querySelector('[data-line-catalog-status]')?.textContent ?? '').toBe(''));
   return container;
-}
-
-/** The screen's markup with React's per-render ids taken out, so two renders compare. */
-function markup(container: HTMLElement): string {
-  return container.innerHTML.replace(/(id|for|aria-[a-z]+)="(:r[0-9a-z]+:|«r[0-9a-z]+»)"/g, '$1="_"');
 }
 
 beforeEach(() => {
@@ -199,7 +199,7 @@ describe('RfqDetail — the quote_request.detail.after zone', () => {
       resolve(process.cwd(), '../packages/modules/quote_requests/src/admin/pages/RfqDetail.tsx'),
       'utf8',
     );
-    expect(source).toContain('<AdminZone name="quote_request.detail.after" props={{ quoteRequestId: id }} />');
+    expect(source).toContain('<AdminZone name="quote_request.detail.after" props={{ quoteRequestId: id }} chrome="card" />');
     expect(source).not.toMatch(/mod-crm|crm:|opportunit/i);
     const manifest = readFileSync(
       resolve(process.cwd(), '../packages/modules/quote_requests/package.json'),

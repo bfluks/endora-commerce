@@ -15,10 +15,12 @@ import {
   Download,
   Edit,
   Eraser,
+  FileCheck,
   FilePlus,
   FileDown,
   FileText,
   FileUp,
+  Flag,
   FolderPlus,
   Image as ImageIcon,
   Inbox,
@@ -28,6 +30,7 @@ import {
   LayoutDashboard,
   LineChart,
   ListChecks,
+  Megaphone,
   Menu,
   Newspaper,
   Package,
@@ -38,6 +41,8 @@ import {
   Plus,
   PlusCircle,
   PlusSquare,
+  Puzzle,
+  Signpost,
   Receipt,
   Rss,
   Scale,
@@ -47,6 +52,7 @@ import {
   ShoppingCart,
   Smartphone,
   Sparkles,
+  Star,
   Store,
   Tag,
   TrendingDown,
@@ -167,6 +173,22 @@ const ICON_MAP: Record<KnownIconName, LucideIcon> = {
   // `specs/143-crm-sales-opportunities/` (US22) — the same, for `crm`'s
   // Calendar sidebar entry and palette action.
   CalendarDays,
+  // `specs/180-off-platform-complaints/` (US7) — the same, for `returns`'
+  // *Return and complaint terms* palette action.
+  FileCheck,
+  // `specs/193-admin-form-extensions/` (issue #2113) — `_lifecycle`'s *Form
+  // extensions* entry and action, distinct from *Form layout*'s `ClipboardList`.
+  Puzzle,
+  // `specs/213-url-redirects/` (research R-17) — `url_redirects`' palette actions
+  // and sidebar entry.
+  Signpost,
+  // `specs/212-staff-announcements/` — `staff_announcements`' sidebar entries and
+  // palette actions. No glyph on the list says "announcement".
+  Megaphone,
+  // `specs/215-product-reviews/` — the same, for `product_reviews`' sidebar entries and palette
+  // actions: the moderation queue and the reported reviews.
+  Star,
+  Flag,
 };
 
 export function resolveIcon(name: string): LucideIcon {

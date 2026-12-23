@@ -1,4 +1,5 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property } from '@mikro-orm/decorators/legacy';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
@@ -36,6 +37,7 @@ export class WebhookDelivery {
   @Index()
   eventId!: string;
 
+  // merge-participation: no-host-reference — `eventId` identifies the delivered event, not a record
   @Property({ type: 'string', length: 64 })
   @Index()
   eventType!: string;

@@ -1,6 +1,8 @@
-import { storefrontQuoteRequestNegotiationSchema } from '@endora-commerce/contracts';
+import { storefrontQuoteRequestNegotiationSchema, type QuoteRequestParties } from '@endora-commerce/contracts';
 import { apiGetAuthed, apiMutate } from './mutations';
 import { backendBaseUrl } from '../env.mjs';
+import { activeChannelHeaders } from './channel-headers';
+import { withReadTimeout } from './read-timeout';
 
 /**
  * Storefront Quote Requests bindings — feature 008 workflow.
@@ -35,10 +37,32 @@ export interface RfqItem {
   desiredUnitPrice: number | null;
   agreedUnitPrice: number | null;
   lineNote: string | null;
+  /** Spec 208 — the representative's description; absent on an older backend. */
+  lineDescription?: string | null;
   lineCurrency: string;
   discountPercent: number | null;
   /** VAT rate (fraction, e.g. 0.23) applied to this line's net price. */
   taxRate?: number;
+  /** Feature 159 — the line's group (`itemGroups[].id`), `null` = ungrouped. */
+  groupId?: string | null;
+  /** Feature 159 — order within the line's section. */
+  position?: number;
+}
+
+/** Feature 159 — a group of a quote's lines, as the customer reply carries it (non-empty ones only). */
+export interface RfqItemGroup {
+  id: string;
+  name: string;
+  position: number;
+}
+
+/** Spec 208 — a separator: a titled band before the `lineIndex`-th line of its group's section. */
+export interface RfqSeparator {
+  id: string;
+  title: string;
+  groupId: string | null;
+  lineIndex: number;
+  ordinal: number;
 }
 
 export interface RfqEvent {
@@ -57,14 +81,17 @@ export type RfqDiffEntry =
       kind: 'line_added';
       productId: string;
       productName: string;
+      /** Feature 159 — present only for a product on several lines; `null` = ungrouped. */
+      groupName?: string | null;
       quantity: number;
       agreedUnitPrice: number | null;
     }
-  | { kind: 'line_removed'; productId: string; productName: string }
+  | { kind: 'line_removed'; productId: string; productName: string; groupName?: string | null }
   | {
       kind: 'line_quantity';
       productId: string;
       productName: string;
+      groupName?: string | null;
       before: number;
       after: number;
     }
@@ -72,9 +99,12 @@ export type RfqDiffEntry =
       kind: 'line_agreed_unit_price';
       productId: string;
       productName: string;
+      groupName?: string | null;
       before: number | null;
       after: number | null;
-    };
+    }
+  /** Feature 159 — the arrangement of the lines changed; names nothing. */
+  | { kind: 'grouping' };
 
 export interface RfqComparison {
   diff: RfqDiffEntry[];
@@ -93,6 +123,11 @@ export interface RfqDetail {
   lastCustomerSeenRevisionNumber: number;
   headerNote: string | null;
   cancellationReason: string | null;
+  /** Feature 159 — the groups holding a line, in order; absent on an older backend. */
+  itemGroups?: RfqItemGroup[];
+  /** Spec 208 — the representative's separators among the lines; absent on an older backend. */
+  separators?: RfqSeparator[];
+  /** In display order. */
   items: RfqItem[];
   events: RfqEvent[];
   comparisonAgainstLastSeen: RfqComparison | null;
@@ -105,6 +140,18 @@ export interface RfqDetail {
   convertedOrderId: string | null;
   /** Flat VAT rate (fraction) applied to this quote's net prices. */
   taxRate?: number;
+  /** `specs/199-quote-request-parties/` (FR-023) — the document currency; absent on an older backend. */
+  currency?: string;
+  /**
+   * `specs/199-quote-request-parties/` (FR-024) — the name of the store the quote is ordered in, for
+   * the refused-conversion sentence; `null` = none or unnamed; absent on an older backend.
+   */
+  salesChannelName?: string | null;
+  /**
+   * `specs/199-quote-request-parties/` (FR-007) — branch, contact and, once fixed, payer; absent on
+   * an older backend.
+   */
+  parties?: Pick<QuoteRequestParties, 'branch' | 'payer' | 'contact'>;
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -282,14 +329,15 @@ export async function getStorefrontQuoteRequestSettings(): Promise<{
 }> {
   const baseUrl = backendBaseUrl();
   try {
-    const res = await fetch(`${baseUrl}/api/v1/storefront/settings/quote-requests`, {
-      cache: 'no-store',
+    const path = '/api/v1/storefront/settings/quote-requests';
+    return await withReadTimeout(path, async () => {
+      const res = await fetch(`${baseUrl}${path}`, { headers: await activeChannelHeaders(), cache: 'no-store' });
+      if (!res.ok) return { showAddToQuoteOnCard: true, showAddToQuoteOnPdp: true };
+      const body = (await res.json()) as {
+        data: { showAddToQuoteOnCard: boolean; showAddToQuoteOnPdp: boolean };
+      };
+      return body.data;
     });
-    if (!res.ok) return { showAddToQuoteOnCard: true, showAddToQuoteOnPdp: true };
-    const body = (await res.json()) as {
-      data: { showAddToQuoteOnCard: boolean; showAddToQuoteOnPdp: boolean };
-    };
-    return body.data;
   } catch {
     return { showAddToQuoteOnCard: true, showAddToQuoteOnPdp: true };
   }

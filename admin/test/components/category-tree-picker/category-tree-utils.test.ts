@@ -7,7 +7,7 @@ import {
   flattenCategoryTree,
   pickCategoryDisplayName,
   type CategoryTreePickerCategory,
-} from '../../../../packages/admin-shell/src/components/category-tree-picker/category-tree-utils';
+} from '@endora-commerce/admin-kit/components';
 
 const SAMPLE: CategoryTreePickerCategory[] = [
   {
@@ -66,6 +66,16 @@ describe('category-tree-utils', () => {
     expect(filtered[0]?.category.id).toBe('root-a');
     expect(filtered[0]?.children).toHaveLength(1);
     expect(filtered[0]?.children[0]?.category.id).toBe('child-y');
+  });
+
+  it('filterCategoryTree matches the name in any admin language (#2597)', () => {
+    const tree = buildCategoryTree([
+      { id: 'screws', parentCategoryId: null, name: { 'en-US': 'Screws', 'de-DE': 'Schrauben' }, slug: 'screws', sortOrder: 1 },
+      { id: 'nails', parentCategoryId: null, name: { 'pl-PL': 'Gwoździe' }, slug: 'nails', sortOrder: 2 },
+    ]);
+    expect(filterCategoryTree(tree, 'schrau', 'de').map((n) => n.category.id)).toEqual(['screws']);
+    expect(filterCategoryTree(tree, 'screws', 'de')).toEqual([]);
+    expect(filterCategoryTree(tree, 'gwozdz', 'de').map((n) => n.category.id)).toEqual(['nails']);
   });
 
   it('filterCategoryTree with empty query returns full tree', () => {

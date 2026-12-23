@@ -7,12 +7,25 @@ export interface CmsProductSummary {
   primaryAssetUrl: string | null;
   price: { amount: number; currency: string } | null;
   stockLevel: number | null;
+  /**
+   * A plain-text excerpt of the product's description in the request
+   * language, at most 160 characters, cut at a word boundary (feature 163,
+   * R-16); `null` when the product has no description. Absent from an older
+   * backend.
+   */
+  summary?: string | null | undefined;
 }
 
 export interface CmsCategoryNode {
   id: string;
   name: string;
+  /** The Global key — what a block's stored selection names. */
   slug: string;
+  /**
+   * The category's effective URL key at the request's channel and language (feature 214); its link
+   * is `categoryLogicalPath(urlKey)`. Absent from an older backend.
+   */
+  urlKey?: string | undefined;
   sortOrder: number;
   productCount: number;
   children: CmsCategoryNode[];

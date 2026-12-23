@@ -10,7 +10,7 @@ import { defineModuleManifest } from '@endora-commerce/contracts';
  */
 export const manifest = defineModuleManifest({
   id: 'credit_limits',
-  name: 'Credit Limits',
+  name: 'Credit limits',
   description:
     'Per-organization credit limits and credit-check enforcement at checkout.',
   version: '1.0.0',
@@ -76,7 +76,8 @@ export const manifest = defineModuleManifest({
       icon: 'CreditCard',
       targetRoute: '/credit-limits',
       requiredPermission: 'credit_limits:manage',
-      keywords: ['credit', 'limit', 'limits', 'balance', 'terms', 'limity kredytowe', 'saldo'],
+      keywords: ['credit', 'limit', 'limits', 'balance', 'terms'],
+      keywordsKey: 'actions.openCreditLimits.keywords',
       weight: 400,
     },
   ],
@@ -110,6 +111,17 @@ export const manifest = defineModuleManifest({
    */
   i18n: { bundlesDir: 'i18n' },
   docs: { dir: 'docs' },
+  // `credit_limits:manage` is a core `PERMISSION_CATALOGUE` row naming this
+  // module as its owner; re-declaring it adds what only this module can state
+  // (D-175, issue #177): the screen picks the organization with the shared
+  // organization picker, which lists through `customers:read`.
+  permissions: [
+    {
+      code: 'credit_limits:manage',
+      label: 'Grant + adjust credit limits',
+      requires: ['customers:read'],
+    },
+  ],
   /**
    * The credit-limit refusals — D-129's remaining sweep, Tier B
    * (`specs/090-module-owned-error-codes/d129-sweep.md` §5.2, Appendix A;
@@ -154,4 +166,30 @@ export const manifest = defineModuleManifest({
     { code: 'CREDIT_LIMIT_NOT_GRANTED' },
     { code: 'LIMIT_INSUFFICIENT' },
   ],
+  /**
+   * `specs/192-organization-merge/` T046 (OQ-8) — an Organization merge keeps
+   * the survivor's credit limit, or gives it the loser's when it has none, in
+   * the `configuration` phase; the loser's reservations and return top-ups
+   * follow the survivor in `records`, which may exceed its limit — the preview
+   * warns (`contracts/participant-dispositions.md` §A).
+   */
+  merge: {
+    participates: [
+      {
+        host: 'organization',
+        key: 'credit-limit',
+        phase: 'configuration',
+        references: [{ entity: 'CreditLimit', property: 'organizationId', disposition: 'survivor_wins_fill_gaps' }],
+      },
+      {
+        host: 'organization',
+        key: 'credit-exposure',
+        phase: 'records',
+        references: [
+          { entity: 'CreditLimitReservation', property: 'reservingOrganizationId', disposition: 're_point' },
+          { entity: 'CreditLimitReturnTopup', property: 'organizationId', disposition: 're_point' },
+        ],
+      },
+    ],
+  },
 });

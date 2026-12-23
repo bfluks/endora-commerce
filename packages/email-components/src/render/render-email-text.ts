@@ -7,7 +7,8 @@ import {
   renderContributedBlock,
   type EmailBlockRenderingOptions,
 } from './block-renderers.js';
-import { renderEmailHtml } from './render-email-html.js';
+import { footerLegalPlainText, guardLoneVariableHref, renderEmailHtml } from './render-email-html.js';
+import type { EmailOrderLabelOverrides } from './order-labels.js';
 import { emailHtmlToPlainText } from './sanitize-email-html.js';
 
 export interface RenderEmailTextEmbeds {
@@ -22,6 +23,8 @@ export interface RenderEmailTextOptions extends EmailBlockRenderingOptions {
   language?: string;
   /** Handed to contributed renderers whose text is derived from their HTML. */
   accentColor?: string;
+  /** Handed to the HTML a contributed block's slots are drawn with (issue #2457). */
+  orderLabels?: EmailOrderLabelOverrides;
 }
 
 interface PuckNode {
@@ -36,6 +39,7 @@ interface Ctx {
   tree: PuckDataTree;
   language: string;
   accent: string;
+  orderLabels: EmailOrderLabelOverrides;
   contributed: EmailBlockRenderingOptions;
 }
 
@@ -73,13 +77,14 @@ function renderNode(node: PuckNode, ctx: Ctx): string {
     case 'transactional_emails.EmailHeading':
     case 'transactional_emails.EmailText':
     case 'transactional_emails.EmailCallout':
-    case 'transactional_emails.EmailFooterLegal':
       return `${str(p, 'text')}\n`;
+    case 'transactional_emails.EmailFooterLegal':
+      return `${footerLegalPlainText(str(p, 'text'))}\n`;
     case 'transactional_emails.EmailRichText':
       return `${emailHtmlToPlainText(str(p, 'html'))}\n`;
     case 'transactional_emails.EmailButton': {
       const href = str(p, 'href');
-      return `${str(p, 'label', 'Button')}${href ? `: ${href}` : ''}\n`;
+      return guardLoneVariableHref(href, `${str(p, 'label', 'Button')}${href ? `: ${href}` : ''}\n`);
     }
     case 'transactional_emails.EmailImage':
     case 'transactional_emails.EmailLogo': {
@@ -210,6 +215,7 @@ function renderNode(node: PuckNode, ctx: Ctx): string {
                 maxDepth: ctx.maxDepth,
                 language: ctx.language,
                 accentColor: ctx.accent,
+                orderLabels: ctx.orderLabels,
                 ...ctx.contributed,
               },
             ),
@@ -241,6 +247,7 @@ export function renderEmailText(
     tree: safeTree,
     language: opts.language ?? 'en-US',
     accent: opts.accentColor ?? '#1f2937',
+    orderLabels: opts.orderLabels ?? {},
     contributed: {
       ...(opts.blockRenderers ? { blockRenderers: opts.blockRenderers } : {}),
       ...(opts.onBlockError ? { onBlockError: opts.onBlockError } : {}),
