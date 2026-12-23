@@ -1,6 +1,7 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   pickOperatorText,
+  webAddressHref,
   type CustomFieldCustomerDescription,
   type CustomFieldInputSurface,
   type CustomFieldValidationError as CustomFieldValidationErrorDto,
@@ -111,6 +112,8 @@ export class CustomFieldValueService {
       const result = coerce(definition.valueType, raw, options);
       if ('code' in result) {
         errors.push({ field: key, code: result.code, message: result.message });
+      } else if (inPatch && refusedAsWebAddress(definition, result.value, currentBag[key])) {
+        errors.push({ field: key, code: 'wrong_type', message: webAddressMessage(key) });
       } else {
         merged[key] = result.value;
       }
@@ -203,7 +206,8 @@ export class CustomFieldValueService {
     for (const { definition, options } of open) {
       const key = definition.key;
       if (!Object.prototype.hasOwnProperty.call(supplied, key)) continue;
-      const judged = judgeBuyerValue(definition, options, supplied[key]);
+      const stored = Object.prototype.hasOwnProperty.call(currentBag, key) ? currentBag[key] : undefined;
+      const judged = judgeBuyerValue(definition, options, supplied[key], stored);
       if ('code' in judged) errors.push({ field: key, code: judged.code, message: BUYER_MESSAGES[judged.code] });
       else if (judged.empty) delete merged[key];
       else merged[key] = judged.value;
@@ -385,16 +389,38 @@ function notOpenRefusals(keys: readonly string[], open: CachedDefinition[]): Cus
 }
 
 /**
+ * Whether a value of a field marked as a web address is refused
+ * (`specs/223-project-value-and-parties/` FR-046, research R-9): it is not one
+ * and it differs from the value stored. A value stored before the field was
+ * marked, or sent back unchanged, never blocks a write of the record.
+ */
+function refusedAsWebAddress(
+  definition: CachedDefinition['definition'],
+  value: unknown,
+  stored: unknown,
+): boolean {
+  return definition.webAddress === true && value !== stored && webAddressHref(value) === null;
+}
+
+/** The administrator's refusal of a value that is not a web address; it names the field. */
+function webAddressMessage(key: string): string {
+  return `Field "${key}" must be a whole web address starting with http:// or https://.`;
+}
+
+/**
  * One value a BUYER supplied for an open definition: a string is trimmed and a
  * whitespace-only one is empty; an empty value is `missing_required` for a
  * required field and `{ empty: true }` otherwise; text over 1 000 characters is
- * `out_of_range`; anything else goes through {@link coerce}. The refusal carries
- * only the code — the caller words it, since `coerce`'s sentence echoes the value.
+ * `out_of_range`; anything else goes through {@link coerce}, and a field marked
+ * as a web address then refuses a value that is not one unless it equals
+ * `stored` (feature 223). The refusal carries only the code — the caller words
+ * it, since `coerce`'s sentence echoes the value.
  */
 function judgeBuyerValue(
   definition: CachedDefinition['definition'],
   options: CachedDefinition['options'],
   given: unknown,
+  stored?: unknown,
 ): { empty: true } | { empty: false; value: unknown } | { code: CustomFieldValidationErrorDto['code'] } {
   const raw = typeof given === 'string' ? given.trim() : given;
   if (isEmpty(raw)) return definition.required ? { code: 'missing_required' } : { empty: true };
@@ -402,7 +428,9 @@ function judgeBuyerValue(
     return { code: 'out_of_range' };
   }
   const result = coerce(definition.valueType, raw, options);
-  return 'code' in result ? { code: result.code } : { empty: false, value: result.value };
+  if ('code' in result) return { code: result.code };
+  if (refusedAsWebAddress(definition, result.value, stored)) return { code: 'wrong_type' };
+  return { empty: false, value: result.value };
 }
 
 /**

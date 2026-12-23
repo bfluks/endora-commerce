@@ -76,6 +76,12 @@ function toHttp(err: unknown): never {
           reason: err.code,
           ...err.details,
         });
+      // `specs/223-project-value-and-parties/` contracts/admin-api.md §1 — a
+      // malformed request, refused at the member that asked for it.
+      case 'web_address_unsupported':
+        throw new HttpError(400, ERROR_CODES.VALIDATION_FAILED, err.message, [
+          { path: 'webAddress', issue: err.message },
+        ]);
       default:
         throw new HttpError(422, ERROR_CODES.CUSTOM_FIELD_DEFINITION_INVALID, err.message);
     }
@@ -142,6 +148,7 @@ function serialize({ definition, options }: CachedDefinition): CustomFieldDefini
     sortOrder: definition.sortOrder,
     config: definition.config,
     listFilter: definition.listFilter,
+    webAddress: definition.webAddress ?? false,
     // Feature 162 — a carry to a type whose owner module is off is not
     // offered; the row keeps it, and serves it again with the owner.
     carryTo: definition.carryTo.filter((target) => isEntityTypeServed(target)),

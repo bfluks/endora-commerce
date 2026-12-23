@@ -56,24 +56,24 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 1: backend
 
-- [ ] T001 [S1] `webAddressHref` (sharing the expression of `CT/product-scoped-values.ts:81`), `WEB_ADDRESS_MAX`, and
+- [x] T001 [S1] `webAddressHref` (sharing the expression of `CT/product-scoped-values.ts:81`), `WEB_ADDRESS_MAX`, and
   `webAddress` on the definition, create and update schemas in `CT/custom-fields.ts`. Table in
   `CT/custom-fields.test.ts`: accepted addresses, one with a non-ASCII host among them; refused `javascript:`,
   `data:`, relative, user name, backslash, whitespace, too long, a bidirectional override, a zero-width and a
   control character; an update without the key leaves it absent (FR-044, FR-046)
-- [ ] T002 [S1] Migration `custom_fields_definition_web_address` (DM-1) and the column on
+- [x] T002 [S1] Migration `custom_fields_definition_web_address` (DM-1) and the column on
   `CF/entities/custom-field-definition.entity.ts`; regenerate the registry (FR-044)
-- [ ] T003 [S1] Carry the mark through `CF/services/custom-field-definition-apply.ts`,
+- [x] T003 [S1] Carry the mark through `CF/services/custom-field-definition-apply.ts`,
   `custom-field-definition.service.ts`, `custom-field-definitions-cache.ts`, `custom-field-read-port.ts`,
   `CF/commands/definition-commands.ts` and the serializer in `CF/routes.admin.ts`; refused on another type.
   Test: new `BT/contract/custom_fields/definition-web-address.contract.test.ts`: create, mark later, unmark,
   refusal, stored values unchanged (FR-044)
-- [ ] T004 [S1] Check changed values in `validateAndMerge` and both buyer paths of
+- [x] T004 [S1] Check changed values in `validateAndMerge` and both buyer paths of
   `CF/services/custom-field-value.service.ts`; skip a carried non-address in `custom-field-carry.service.ts`.
   Cases in `BT/integration/custom_fields/value-matrix.test.ts`: changed non-address refused by name; old
   non-address kept while another field is saved; empty allowed; buyer path; one carry case in
   `carry-port.test.ts` (FR-046)
-- [ ] T005 [S1] Update the OpenAPI baseline (`BT/fixtures/openapi-baseline.json`) (FR-050)
+- [x] T005 [S1] Update the OpenAPI baseline (`BT/fixtures/openapi-baseline.json`) (FR-050)
 
 **Verification**: `ct src/custom-fields.test.ts` · `be test/contract/custom_fields/definition-web-address.contract.test.ts`
 · `be test/integration/custom_fields/value-matrix.test.ts` · `be test/integration/custom_fields/carry-port.test.ts`
