@@ -21,7 +21,12 @@ import type { OwnerReadCheck, OwnerReadChecks } from './owner-read-permissions.j
 import { isUuid, type ProjectAccess } from './project-access.js';
 import { personName } from './project-read-service.js';
 import { lockProject } from './project-service.js';
-import { OrderJoinSettledElsewhereError, settleOrderJoin, type OrderJoinSource } from './order-project-link-service.js';
+import {
+  OrderJoinSettledElsewhereError,
+  settleOrderJoin,
+  settleOrderJoinByHand,
+  type OrderJoinSource,
+} from './order-project-link-service.js';
 
 /**
  * The records linked to a Project — Orders, Quote Requests and Opportunities
@@ -232,8 +237,11 @@ export class LinkService {
         const link = await em.findOne(ProjectLinkEntity, { id: linkId, projectId: project.id });
         if (!link) throw linkNotFound();
         removed = { recordKind: link.recordKind, recordId: link.recordId };
-        // An order unlinked by hand does not join again by itself (FR-018).
-        if (link.recordKind === 'order') await settleOrderJoin(em as EntityManager, link.recordId, 'by_hand');
+        // An order unlinked by hand does not join again by itself (FR-018) —
+        // also when the subscriber has not noted it yet.
+        if (link.recordKind === 'order') {
+          await settleOrderJoinByHand(em as EntityManager, link.recordId, link.organizationId);
+        }
         const before = {
           linkId: link.id,
           recordKind: link.recordKind,

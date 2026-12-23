@@ -257,6 +257,41 @@ describe('projects — an order placed from a linked quote joins the project (22
       expect((await joinRow(orderId))?.outcome).toBe('linked');
     });
 
+    describe('an Organization merge between its steps: the order and the project’s Organizations move separately', () => {
+      it.each([
+        ['the project still has the frozen loser, the order is on the survivor already', 'project', true],
+        ['the order is still on the frozen loser, the project has the survivor already', 'order', true],
+        ['(control) a real mismatch while an Organization of neither is frozen is settled at once', 'neither', false],
+      ] as const)('%s', async (_case, loserOn, putOff) => {
+        const loser = await seedCrmOrganization(h.em(), `order joins merge loser ${loserOn}`);
+        const survivor = await seedCrmOrganization(h.em(), `order joins merge survivor ${loserOn}`);
+        const projectOrganizations = { project: [loser], order: [survivor], neither: [] }[loserOn];
+        const { project, quoteId } = await projectWithLinkedQuote(`Merging, ${loserOn}`, [TEST_ORGANIZATION_ID, ...projectOrganizations]);
+        const order = await seedCrmOrder(h.em(), { organizationId: loserOn === 'order' ? loser : survivor, sourceQuoteRequestId: quoteId });
+        await sql(`insert into "project_order_joins" ("order_id") values (?)`, [order.id]);
+        mergeFreezeState.freeze('organization', loser, randomUUID());
+        const now = soon();
+        await tick(now);
+        expect(await holderOfOrder(order.id)).toEqual([]);
+        if (!putOff) {
+          expect(await joinRow(order.id)).toMatchObject({ outcome: 'organization_mismatch', attempts: 0 });
+          return;
+        }
+        expect(await joinRow(order.id)).toMatchObject({ outcome: null, attempts: 1, next_attempt_at: now.getTime() + MINUTE });
+
+        // The merge completes: both sides are on the survivor.
+        mergeFreezeState.unfreeze('organization', loser);
+        if (loserOn === 'project') {
+          await sql(`insert into "project_organizations" ("project_id", "organization_id") values (?, ?)`, [project.id, survivor]);
+        } else {
+          await sql(`update "orders" set "organization_id" = ? where "id" = ?`, [survivor, order.id]);
+        }
+        await tick(new Date(now.getTime() + MINUTE));
+        expect(await holderOfOrder(order.id)).toEqual([project.id]);
+        expect((await joinRow(order.id))?.outcome).toBe('linked');
+      });
+    });
+
     it('a row that still fails after 7 days is given up and logged once', async () => {
       const orderId = randomUUID();
       // Noted, but its order is never readable.
@@ -286,6 +321,31 @@ describe('projects — an order placed from a linked quote joins the project (22
       await tick();
       expect(await holderOfOrder(orderId)).toEqual([]);
       expect((await joinRow(orderId))?.outcome).toBe('by_hand');
+    });
+
+    it('an order linked and unlinked by hand after it committed but before it was noted does not join', async () => {
+      const { project, quoteId } = await projectWithLinkedQuote('Linked and unlinked before noted');
+      const order = await seedCrmOrder(h.em(), { sourceQuoteRequestId: quoteId });
+      const added = await callProjects(h, 'POST', `/${project.id}/links`, { payload: { kind: 'order', recordId: order.id } });
+      expect(added.statusCode, added.body).toBe(201);
+      const linkId = (added.json() as { data: { id: string } }).data.id;
+      expect((await callProjects(h, 'DELETE', `/${project.id}/links/${linkId}`)).statusCode).toBe(204);
+      await announce(order.id, TEST_ORGANIZATION_ID);
+      await tick();
+      expect(await holderOfOrder(order.id)).toEqual([]);
+      expect((await joinRow(order.id))?.outcome).toBe('by_hand');
+    });
+
+    it('an order of an Organization on no project with a linked quote, unlinked by hand, leaves no row', async () => {
+      const alone = await seedCrmOrganization(h.em(), 'order joins, unlinked, no quote anywhere');
+      const project = await createProject(h, { title: 'No linked quote', organizationIds: [alone], visibility: 'everyone' });
+      created.push(project.id);
+      const order = await seedCrmOrder(h.em(), { organizationId: alone });
+      const added = await callProjects(h, 'POST', `/${project.id}/links`, { payload: { kind: 'order', recordId: order.id } });
+      expect(added.statusCode, added.body).toBe(201);
+      const linkId = (added.json() as { data: { id: string } }).data.id;
+      expect((await callProjects(h, 'DELETE', `/${project.id}/links/${linkId}`)).statusCode).toBe(204);
+      expect(await joinRow(order.id)).toBeNull();
     });
 
     it('also when the pass had read the row before the hand-made link and unlink: its link is rolled back', async () => {
