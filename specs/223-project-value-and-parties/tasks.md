@@ -130,11 +130,11 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   `P/services/scheduled-work-probe.ts` unchanged (FR-018)
 - [x] T015 [S2] Case in `BT/integration/projects/off-state.test.ts`: Projects off, the order is placed and
   nothing is linked (FR-047)
-- [ ] T016 [P] [S2] The history's wording in `PA/components/ProjectHistory.tsx` and `PI`; one case in
+- [x] T016 [P] [S2] The history's wording in `PA/components/ProjectHistory.tsx` and `PI`; one case in
   `ProjectHistory.test.tsx` (FR-018, FR-049)
-- [ ] T017 [P] [S2] `packages/modules/projects/docs/projects.md`, `PLDOC/projects.md`, cache: which orders join
+- [x] T017 [P] [S2] `packages/modules/projects/docs/projects.md`, `PLDOC/projects.md`, cache: which orders join
   and which do not (R-3)
-- [ ] T018 [S2] (release) Changeset for mod-projects with *Upgrade note* (behaviour is on for everybody)
+- [x] T018 [S2] (release) Changeset for mod-projects with *Upgrade note* (behaviour is on for everybody)
 
 **Verification**: `be test/integration/projects/order-from-quote-request.test.ts` ·
 `be test/integration/projects/off-state.test.ts` · `be test/integration/projects/migration.test.ts` ·
