@@ -846,5 +846,13 @@
   "organizations.rolesLoading": "Wczytywanie ról organizacji…",
   "organizations.rolesUnavailable": "Nie udało się wczytać ról organizacji, więc teraz nie można wybrać roli. Role już przypisane pozostają bez zmian.",
   "organizations.addedNotice": "Administratorzy bez dostępu do dodanej organizacji nie zobaczą tego projektu.",
-  "organizations.saveError": "Nie udało się zapisać organizacji. Spróbuj ponownie."
+  "organizations.saveError": "Nie udało się zapisać organizacji. Spróbuj ponownie.",
+  "organizationPanel.role": "Rola: {role}",
+  "organizationPanel.noRole": "Bez roli",
+  "auditLog.projects.project.organization_role_set": "Zmieniono rolę organizacji",
+  "history.field.organizationRole": "Rola",
+  "history.field.organizationRoles": "Role organizacji",
+  "history.organizationRoles.given": "{organization}: {role}",
+  "history.lead.organization": "Organizacja: {organization}",
+  "history.lead.organizationOutOfReach": "Organizacja, do której nie masz dostępu"
 }

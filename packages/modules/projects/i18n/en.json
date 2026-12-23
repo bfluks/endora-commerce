@@ -846,5 +846,13 @@
   "organizations.rolesLoading": "Loading the organization roles…",
   "organizations.rolesUnavailable": "The organization roles could not be loaded, so no role can be chosen now. Roles already held stay as they are.",
   "organizations.addedNotice": "Administrators who do not have access to an added organization will not see this project.",
-  "organizations.saveError": "The organizations could not be saved. Try again."
+  "organizations.saveError": "The organizations could not be saved. Try again.",
+  "organizationPanel.role": "Role: {role}",
+  "organizationPanel.noRole": "No role",
+  "auditLog.projects.project.organization_role_set": "Organization role changed",
+  "history.field.organizationRole": "Role",
+  "history.field.organizationRoles": "Organization roles",
+  "history.organizationRoles.given": "{organization}: {role}",
+  "history.lead.organization": "Organization: {organization}",
+  "history.lead.organizationOutOfReach": "An organization outside your access"
 }

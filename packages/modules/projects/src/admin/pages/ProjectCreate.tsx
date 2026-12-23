@@ -43,6 +43,11 @@ import { useProjectReferences } from '../lib/references.js';
 import { stageColorAt } from '../lib/stage-colors.js';
 import { StageDot } from '../components/StageDot.js';
 import { AdminUserLookup, OrganizationsLookup, type LookupChoice } from '../components/LookupPickers.js';
+import {
+  AddedOrganizationNotice,
+  OrganizationRoleChoices,
+  useOrganizationRoleOptions,
+} from '../components/ProjectOrganizations.js';
 import { VisibilityControl, visibilityBody, type VisibilityValue } from '../components/VisibilityControl.js';
 import { customFieldIssues, NewProjectCustomFields } from '../components/ProjectCustomFields.js';
 
@@ -125,6 +130,9 @@ export function ProjectCreate(): ReactNode {
   // Before there is a Project: people who may read Projects, and Tasks — no
   // Orders or Quote Requests, which are those of a Project's Organizations.
   const [organizations, setOrganizations] = useState<LookupChoice[]>([]);
+  // `specs/223-project-value-and-parties/` FR-028 — the role chosen beside each Organization.
+  const [organizationRoles, setOrganizationRoles] = useState<Record<string, string | null>>({});
+  const organizationRoleOptions = useOrganizationRoleOptions();
   // Before the Project exists, `@@` offers the Orders and Quote Requests of the
   // Organizations chosen on this form.
   const references = useProjectReferences({
@@ -319,9 +327,15 @@ export function ProjectCreate(): ReactNode {
     // The slots' values; every core field is the page's own to send.
     const { extensions } = declared.submission();
 
+    // A role for each Organization still chosen that was given one; none is no role (FR-029).
+    const roles = organizations.flatMap((organization) => {
+      const roleId = organizationRoles[organization.id] ?? null;
+      return roleId === null ? [] : [{ organizationId: organization.id, roleId }];
+    });
     const body: CreateProjectBody = {
       title: trimmedTitle,
       organizationIds: organizations.map((organization) => organization.id),
+      ...(roles.length > 0 ? { roles } : {}),
       ...visibilityBody(visibility),
       // From a Template the Stages are its own; without one, the ones typed here.
       ...(template
@@ -476,18 +490,28 @@ export function ProjectCreate(): ReactNode {
             {...(organizations.length === 0 ? { hint: t('create.internalNote') } : {})}
           >
             {(control): ReactNode => (
-              <OrganizationsLookup
-                id={control.id}
-                ariaLabel={p.labelOverride ?? t('field.organizations')}
-                value={organizations}
-                onChange={setOrganizations}
-                max={50}
-                placeholder={t('field.organizationsPlaceholder')}
-                removeLabel={(name): string => t('field.organizationsRemove', { name })}
-                describedBy={control['aria-describedby']}
-                invalid={control['aria-invalid'] === true}
-                ariaRequired={control['aria-required'] === true}
-              />
+              <div className="space-y-3">
+                <OrganizationsLookup
+                  id={control.id}
+                  ariaLabel={p.labelOverride ?? t('field.organizations')}
+                  value={organizations}
+                  onChange={setOrganizations}
+                  max={50}
+                  placeholder={t('field.organizationsPlaceholder')}
+                  removeLabel={(name): string => t('field.organizationsRemove', { name })}
+                  describedBy={control['aria-describedby']}
+                  invalid={control['aria-invalid'] === true}
+                  ariaRequired={control['aria-required'] === true}
+                />
+                {/* FR-032 — who will not see the Project; FR-028 — a role beside each, while one is offered. */}
+                <AddedOrganizationNotice shown={organizations.length > 0} />
+                <OrganizationRoleChoices
+                  organizations={organizations}
+                  value={organizationRoles}
+                  onChange={setOrganizationRoles}
+                  options={organizationRoleOptions}
+                />
+              </div>
             )}
           </FormField>
         ),

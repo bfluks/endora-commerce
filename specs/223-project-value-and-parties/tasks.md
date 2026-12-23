@@ -197,12 +197,12 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 - [x] T031 [S3] `PA/components/ProjectOrganizations.tsx` on `OverviewTab.tsx`, outside the declared form. New
   `AT/modules/projects/ProjectOrganizations.test.tsx`: add, set a role, remove, notice, refusal keeps the
   draft, stale version, reader sees no controls (FR-028, FR-030, FR-032)
-- [ ] T032 [S3] Role choice and notice in `PA/pages/ProjectCreate.tsx`; case in `ProjectCreate.test.tsx`: no
+- [x] T032 [S3] Role choice and notice in `PA/pages/ProjectCreate.tsx`; case in `ProjectCreate.test.tsx`: no
   choice while no role is active, body sent (FR-028, FR-032)
-- [ ] T033 [P] [S3] The role in `PA/zones/OrganizationProjects.tsx`; case in its test (FR-030, SC-004)
-- [ ] T034 [P] [S3] History wording in `ProjectHistory.tsx`; `PI` (FR-034, FR-049)
-- [ ] T035 [P] [S3] `projects.md`, `PLDOC/projects.md`, cache (FR-049)
-- [ ] T036 [S3] (release) Changesets for contracts and mod-projects
+- [x] T033 [P] [S3] The role in `PA/zones/OrganizationProjects.tsx`; case in its test (FR-030, SC-004)
+- [x] T034 [P] [S3] History wording in `ProjectHistory.tsx`; `PI` (FR-034, FR-049)
+- [x] T035 [P] [S3] `projects.md`, `PLDOC/projects.md`, cache (FR-049)
+- [x] T036 [S3] (release) Changesets for contracts and mod-projects
 
 **Verification**: `ad` on the six test files · `chk module-docs` · `be test/contract/projects/palette-actions.test.ts` ·
 `chk admin-surface` · `chk admin-forms` · `chk bundle-pairing` · `chk docs-translations` · `chk release-intent`

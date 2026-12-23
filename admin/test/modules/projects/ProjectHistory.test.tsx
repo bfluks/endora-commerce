@@ -333,6 +333,46 @@ describe('Project change history — names and nested changes (issue #460)', () 
     }
   });
 
+  // `specs/223-project-value-and-parties/` FR-034: a role by the names stored with the entry — never
+  // today's dictionary — in the reader's language, and an Organization out of reach named by nobody.
+  it('says which Organization’s role changed, from what to what, by the names it had then', async () => {
+    const stored = (en: string, pl: string) => ({ name: { en, pl }, defaultName: en });
+    const OTHER = '00000000-0000-4000-8000-0000000000a9';
+    entries = [
+      // First: the screen waits for the first entry's heading, which must be one.
+      entry(3, 'projects.project.create', null, {
+        title: 'Warehouse fit-out',
+        organizationIds: [ORGANIZATION_ID],
+        organizationRoles: { [ORGANIZATION_ID]: stored('Installer', 'Wykonawca') },
+      }),
+      entry(
+        1,
+        'projects.project.organization_role_set',
+        { organizationId: ORGANIZATION_ID, roleId: OTHER, organizationRole: stored('Designer', 'Projektant') },
+        { organizationId: ORGANIZATION_ID, roleId: null, organizationRole: null },
+      ),
+      entry(
+        2,
+        'projects.project.organization_role_set',
+        { organizationId: null, roleId: null, organizationRole: null },
+        { organizationId: null, roleId: null, organizationRole: null },
+      ),
+    ];
+    await renderHistory('pl');
+    const [change, hidden] = screen
+      .getAllByRole('heading', { name: pl('auditLog.projects.project.organization_role_set') })
+      .map((heading) => heading.closest('li') as HTMLElement);
+    expect(change).toHaveTextContent(pl('history.lead.organization').replace('{organization}', 'Acme'));
+    expect(within(change!).getByText('Projektant')).toBeInTheDocument();
+    expect(within(change!).getByText(pl('organizations.noRole'))).toBeInTheDocument();
+    expect(hidden).toHaveTextContent(pl('history.lead.organizationOutOfReach'));
+    const create = entryOf('projects.project.create', pl);
+    expect(create).toHaveTextContent(
+      pl('history.organizationRoles.given').replace('{organization}', 'Acme').replace('{role}', 'Wykonawca'),
+    );
+    for (const shown of [change!, create]) expect(shown).not.toHaveTextContent(ORGANIZATION_ID);
+  });
+
   it('ships every new sentence in both languages', () => {
     const keys = [
       'history.field.members',
