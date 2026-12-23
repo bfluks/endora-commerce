@@ -146,12 +146,12 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 4: backend, the list
 
-- [ ] T019 [S3] Contracts of admin-api.md §2 in `CT/projects.ts` with the error code
+- [x] T019 [S3] Contracts of admin-api.md §2 in `CT/projects.ts` with the error code
   (FR-026, FR-029, FR-033)
-- [ ] T020 [S3] Migration `projects_organization_roles` (DM-2), `P/entities/project-organization-role.entity.ts`,
+- [x] T020 [S3] Migration `projects_organization_roles` (DM-2), `P/entities/project-organization-role.entity.ts`,
   `roleId` on `P/entities/project-organization.entity.ts`. In `BT/integration/projects/migration.test.ts`: up, down
   and up keep Organizations and links; the list is empty (FR-027)
-- [ ] T021 [S3] `P/services/organization-role-service.ts`, the widened unions of `dictionary-service.ts`, the
+- [x] T021 [S3] `P/services/organization-role-service.ts`, the widened unions of `dictionary-service.ts`, the
   routes and the `projects:read` list; a foreign-key refusal becomes "in use". Test: new
   `BT/contract/projects/organization-roles.contract.test.ts` on `dictionary-contract.ts`; a table entry in
   `dictionary-concurrency.test.ts` (FR-026, FR-048)
