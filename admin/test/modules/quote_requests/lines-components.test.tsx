@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -40,6 +41,7 @@ const { useAccessorySuggestions } = await import(
   '../../../../packages/modules/quote_requests/src/admin/lines/useAccessorySuggestions'
 );
 const { AccessorySuggestions } = await import('../../../../packages/modules/quote_requests/src/admin/lines/AccessorySuggestions');
+const { LineTableScroll } = await import('../../../../packages/modules/quote_requests/src/admin/lines/QuoteLinesReadTable');
 
 const BUNDLE_EN = JSON.parse(
   readFileSync(resolve(process.cwd(), '../packages/modules/quote_requests/i18n/en.json'), 'utf8'),
@@ -706,14 +708,19 @@ describe('AccessorySuggestions with useAccessorySuggestions (FR-017 – FR-019)'
     expect(document.activeElement).toBe(panel());
   });
 
-  // Defect: a batch with no accessory leaves the panel silent and blank, so the representative
-  // cannot tell "none" from "still loading".
-  it('says so when the batch has no accessory', async () => {
+  // Defect: a batch with no accessory showed an empty panel (title, *Dismiss*, a sentence), where
+  // US4 scenario 5 shows no suggestion at all. Nothing is visible; the status region, mounted while
+  // loading was announced, says "none" to a screen reader only, so "none" is not "still loading".
+  it('shows nothing visible when the batch has no accessory, and only announces it', async () => {
     postSpy.mockResolvedValue(reply([]));
     mount(<Editor />, ['rfqs:handle', 'catalog:read']);
     fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(en('quoteLines.accessories.empty')));
-    expect(within(panel()).queryAllByRole('listitem')).toHaveLength(0);
+    expect(screen.getByRole('status')).toHaveClass('sr-only');
+    expect(screen.queryByRole('region', { name: en('quoteLines.accessories.title') })).toBeNull();
+    expect(screen.queryByRole('heading', { name: en('quoteLines.accessories.title') })).toBeNull();
+    expect(screen.queryByRole('button', { name: en('quoteLines.accessories.dismiss') })).toBeNull();
+    expect(document.querySelector('[data-accessory-suggestions]')?.className ?? '').not.toMatch(/\bborder\b/);
   });
 
   // Defect: without catalog:read the route answers 403 and the panel shows an error after every add.
@@ -761,5 +768,48 @@ describe('AccessorySuggestions with useAccessorySuggestions (FR-017 – FR-019)'
     fireEvent.click(screen.getByRole('button', { name: 'pick lamp and shade' }));
     await waitFor(() => expect(suggestions?.status).toBe('ready'));
     expect(screen.queryByRole('region', { name: en('quoteLines.accessories.title') })).toBeNull();
+  });
+});
+
+describe('LineTableScroll', () => {
+  /** The scroll container with a recorded `scrollLeft` (jsdom does not scroll). */
+  function scrollContainer(): { node: HTMLElement; writes: number[] } {
+    const node = document.querySelector<HTMLElement>('.b2b-table-scroll')!;
+    const writes: number[] = [];
+    let left = 120;
+    Object.defineProperty(node, 'scrollLeft', {
+      configurable: true,
+      get: () => left,
+      set: (value: number) => {
+        writes.push(value);
+        left = value;
+      },
+    });
+    return { node, writes };
+  }
+
+  // Defect: focus inside a portal rendered from a cell — the *Move to group* menu — bubbles through
+  // React to the container, and the container scrolled sideways for an element that is not in it.
+  it('does not scroll for focus inside a portal opened from the table', () => {
+    mount(
+      <LineTableScroll label="Lines">
+        <table>
+          <tbody>
+            <tr>
+              <td>
+                <input aria-label="in the table" />
+                {createPortal(<button type="button">in a menu</button>, document.body)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </LineTableScroll>,
+    );
+    const { writes } = scrollContainer();
+    screen.getByRole('button', { name: 'in a menu' }).focus();
+    expect(writes).toEqual([]);
+    // A field of the table itself is still revealed (jsdom measures every box at 0, left of the margin).
+    screen.getByRole('textbox', { name: 'in the table' }).focus();
+    expect(writes.length).toBeGreaterThan(0);
   });
 });

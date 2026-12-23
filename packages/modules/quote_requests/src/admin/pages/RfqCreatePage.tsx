@@ -1415,8 +1415,10 @@ export function RfqCreatePage(): ReactNode {
               }
               onChange={(next): void => {
                 setGroups(next.groups);
-                rowsRef.current = next.lines;
-                setRows(next.lines);
+                // Only the order and each row's group are the editor's: applied by key onto the
+                // current rows, so a price answer queued in the same tick is kept.
+                rowsRef.current = arrangedLike(rowsRef.current, next.lines);
+                setRows((prev) => arrangedLike(prev, next.lines));
               }}
               renderSummary={(sectionRows): ReactNode => (
                 <SectionSummary
@@ -1777,3 +1779,24 @@ export function RfqCreatePage(): ReactNode {
  * the spelling this module's own code and its tests use.
  */
 export default RfqCreatePage;
+
+/**
+ * `rows` in the order of `arranged` (the editor's next state), each taking its group from there;
+ * every other field stays `rows`' own. A row the editor does not list keeps its place at the end.
+ */
+function arrangedLike<TRow extends { key: string; groupKey: string | null }>(
+  rows: readonly TRow[],
+  arranged: readonly { key: string; groupKey: string | null }[],
+): TRow[] {
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  const placed = new Set<string>();
+  const result: TRow[] = [];
+  for (const { key, groupKey } of arranged) {
+    const row = byKey.get(key);
+    if (!row || placed.has(key)) continue;
+    placed.add(key);
+    result.push(row.groupKey === groupKey ? row : { ...row, groupKey });
+  }
+  for (const row of rows) if (!placed.has(row.key)) result.push(row);
+  return result;
+}

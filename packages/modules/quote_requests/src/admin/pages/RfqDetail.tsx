@@ -30,6 +30,7 @@ import {
   productVisibilityLineRefusalOf,
   readReturnTo,
   refusedLineKeys,
+  useAuth,
   useDetailResource,
   useModulePresence,
 } from '@endora-commerce/admin-kit/lib';
@@ -1452,6 +1453,8 @@ function ModifyCard({
   const t = useTranslation('core');
   const tGroups = useTranslation('quote_requests');
   const modifyId = useId();
+  // The product browser's one gate, said as the shared `ProductBrowserTrigger` says it (as on create).
+  const canBrowseProducts = useAuth().hasPermission('catalog:read');
   const groupLabels = useQuoteLineGroupLabels();
   const splitLabels = useQuoteSplitLineLabels();
   const summaryText = useSectionSummaryText();
@@ -2039,16 +2042,24 @@ function ModifyCard({
   const sectionAdds = (groupKey: string | null): ReactNode => (
     <div className="space-y-1">
       <div className="flex flex-wrap gap-2">
-        <Button
-          id={addProductsIdOf(groupKey)}
-          variant={groupKey === null ? 'outline' : 'ghost'}
-          size="sm"
-          disabled={busy}
-          onClick={(): void => openBrowser(groupKey)}
-        >
-          <PackageSearch aria-hidden="true" />
-          {tGroups('quoteLines.picker.addProducts')}
-        </Button>
+        <span className="inline-flex flex-col items-start gap-1">
+          <Button
+            id={addProductsIdOf(groupKey)}
+            variant={groupKey === null ? 'outline' : 'ghost'}
+            size="sm"
+            disabled={busy || !canBrowseProducts}
+            aria-describedby={canBrowseProducts ? undefined : `${addProductsIdOf(groupKey)}-reason`}
+            onClick={(): void => openBrowser(groupKey)}
+          >
+            <PackageSearch aria-hidden="true" />
+            {tGroups('quoteLines.picker.addProducts')}
+          </Button>
+          {canBrowseProducts ? null : (
+            <span id={`${addProductsIdOf(groupKey)}-reason`} className="text-xs text-muted-foreground">
+              {t('productBrowser.trigger.noPermission')}
+            </span>
+          )}
+        </span>
         <Button variant={groupKey === null ? 'outline' : 'ghost'} size="sm" disabled={busy} onClick={(): void => addLine(groupKey)}>
           <Plus aria-hidden="true" />
           {tGroups('quoteLines.addEmptyLine')}

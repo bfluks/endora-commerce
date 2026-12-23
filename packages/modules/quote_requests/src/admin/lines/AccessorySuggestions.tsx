@@ -20,7 +20,8 @@ import type {
  *   nothing.
  * - An accessory already on the quote — following the caller's current `lines` — is marked in text.
  * - Loading, failure (with *Retry*) and "no accessory" are said in a `role="status"` region that is
- *   mounted while idle, so each is announced. Nothing here takes focus on its own, and a failure
+ *   mounted while idle, so each is announced. A batch with no accessory shows nothing (US4 scenario 5):
+ *   no panel, the sentence for a screen reader only. Nothing here takes focus on its own, and a failure
  *   blocks nothing.
  * - *Dismiss* removes the button that had focus, so focus moves to `returnFocusRef` (the control
  *   that added the batch, typically) or, without one, to the panel's own place in the page, so the
@@ -57,7 +58,11 @@ export function AccessorySuggestions(props: AccessorySuggestionsProps): ReactNod
   const titleId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const [added, setAdded] = useState<{ name: string; revision: number } | null>(null);
-  const visible = state.status !== 'idle' && (props.scope === undefined || (props.scope ?? null) === state.scope);
+  const inScope = state.status !== 'idle' && (props.scope === undefined || (props.scope ?? null) === state.scope);
+  // US4 scenario 5: a batch with no accessory shows no suggestion — no panel at all. Only the status
+  // region, mounted while it loaded, says "none" to a screen reader.
+  const none = inScope && state.status === 'ready' && state.suggestions.length === 0;
+  const visible = inScope && !none;
 
   // A new batch replaces the "added" announcement of the previous one.
   useEffect(() => {
@@ -71,10 +76,10 @@ export function AccessorySuggestions(props: AccessorySuggestionsProps): ReactNod
   );
 
   let message: string | null = null;
-  if (visible) {
+  if (none) message = t('quoteLines.accessories.empty');
+  else if (visible) {
     if (state.status === 'loading') message = t('quoteLines.accessories.loading');
     else if (state.status === 'error') message = t('quoteLines.accessories.unavailable');
-    else if (state.suggestions.length === 0) message = t('quoteLines.accessories.empty');
     else if (added) message = t('quoteLines.accessories.added', { name: added.name });
     else message = t('quoteLines.accessories.count', { count: state.suggestions.length });
   }

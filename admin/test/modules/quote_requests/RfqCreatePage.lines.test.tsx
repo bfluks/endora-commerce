@@ -499,6 +499,30 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     expect(displayed()).toEqual(['Widget 01', '§']);
   });
 
+  // Defect (second review round): the editor's onChange wrote its whole array of rows, the one it
+  // rendered with, so a price answer applied in the same tick as a move was overwritten.
+  it('keeps a price answer that lands in the same tick as a move', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForContact(CUSTOMER.id);
+    heldPrices = [];
+    await pick(user, browseButton(), [product(1), product(2)]);
+    await waitFor(() => expect(heldPrices).toHaveLength(2));
+    await act(async () => {
+      heldPrices![1]!();
+      for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
+    });
+    const handle = screen.getByRole('button', { name: qr('lineGroups.announce.handle', { name: 'Widget 01' }) });
+    // The first line's answer is applied and, before React renders it, the line is moved down.
+    await act(async () => {
+      heldPrices![0]!();
+      for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
+      fireEvent.keyDown(handle, { key: 'ArrowDown', altKey: true });
+    });
+    expect(displayed()).toEqual(['Widget 02', 'Widget 01']);
+    expect(priceInput('Widget 01')).toHaveValue(10);
+  });
+
   // Defect (review round): without a group the rows had no handle, so the separator stayed last and
   // headed nothing.
   it('adds a separator to an ungrouped list, holds the save back while its title is blank, and moves it above the first line by keyboard', async () => {

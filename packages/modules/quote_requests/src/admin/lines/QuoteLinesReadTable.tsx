@@ -338,6 +338,8 @@ export function LineCatalogStatus({ status, onRetry }: { status: 'loading' | 're
  */
 function revealFocused(container: HTMLElement | null, target: EventTarget): void {
   if (!container || !(target instanceof HTMLElement) || target === container) return;
+  // Focus bubbles through React from a portal (the *Move to group* menu): not this table's field.
+  if (!container.contains(target)) return;
   const cell = target.closest('td, th');
   if (target.closest('.sticky') || (cell instanceof HTMLElement && getComputedStyle(cell).position === 'sticky')) return;
   const box = container.getBoundingClientRect();

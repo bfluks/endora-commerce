@@ -93,7 +93,7 @@ function en(key: string, values: Record<string, string | number> = {}): string {
   if (value === undefined) throw new Error(`no quote_requests key ${key}`);
   return value.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? `{${name}}`));
 }
-const EXTRA_CORE = ['productBrowser.marker.noFixedPrice', 'rfq.detail.minimum.pieces', 'rfq.detail.modify.remove'];
+const EXTRA_CORE = ['productBrowser.marker.noFixedPrice', 'productBrowser.trigger.noPermission', 'rfq.detail.minimum.pieces', 'rfq.detail.modify.remove'];
 const SCREEN_BUNDLE = {
   ...BUNDLE,
   core: { ...BUNDLE['core'], ...Object.fromEntries(EXTRA_CORE.map((key) => [key, key])) },
@@ -487,6 +487,19 @@ describe('Modify — Add products (US3, FR-011 – FR-016)', () => {
       [25, G_HALL, undefined],
       [1, G_HALL, undefined],
     ]);
+  });
+
+  // Defect (second review round): without `catalog:read` *Modify*'s *Add products* stayed live and
+  // opened a browser that cannot list; the create screen disables it and says why.
+  it('without catalog:read disables every Add products with the shared permission reason', async () => {
+    await openModify({}, ['rfqs:handle']);
+    const adds = [footerButton('Hall', en('quoteLines.picker.addProducts')), bottomButton(en('quoteLines.picker.addProducts'))];
+    for (const add of adds) {
+      expect(add).toBeDisabled();
+      expect(document.getElementById(add.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+        'productBrowser.trigger.noPermission',
+      );
+    }
   });
 
   it('adds ungrouped picks from the bottom bar to the end of the ungrouped lines', async () => {
