@@ -1,16 +1,25 @@
 import type { CSSProperties, ReactNode } from 'react';
 import {
   DOCUMENT_POSITION_FIELD,
+  documentCellLink,
+  documentSectionTexts,
   documentValueHasValue,
   evaluateDocumentCondition,
   formatDocumentValue,
+  isValidSectionPartition,
+  itemsTableGroupingMode,
+  placeDocumentDividers,
   resolveDocumentAlign,
   sumDocumentValues,
   type DocumentFieldDefinition,
   type DocumentItem,
+  type DocumentItemDivider,
+  type DocumentItemSection,
+  type DocumentSectionTexts,
+  type DocumentValue,
   type DocumentValueFormat,
 } from '@endora-commerce/contracts';
-import { useTranslation } from '@endora-commerce/admin-kit/i18n';
+import { useTranslation, useTranslationIn, type TranslateIn } from '@endora-commerce/admin-kit/i18n';
 import { useCollection, useDocumentLanguage } from './collections-context.js';
 import { asList, asRecord, opOf, text, type Entry } from './shared.js';
 
@@ -23,8 +32,19 @@ import { asList, asRecord, opOf, text, type Entry } from './shared.js';
  * Pagination is not imitated. A column its rule hides on this sample is drawn
  * faded with a caption, so it can still be found and selected.
  *
+ * Feature 159: with *Document's groups* (the default) and a sample holding
+ * groups, the sample's sections are drawn as the PDF prints them — a heading
+ * row, the rows, the table's totals rows over the section's totals.
+ *
+ * Issue #1904 — a column printed as a link draws its linked values in the
+ * PDF's link colour, the address on hover; not an anchor, so a click on the
+ * canvas still selects the block rather than leaving the editor.
+ *
  * Inline styles, as every document canvas renderer: the canvas is an iframe.
  */
+
+/** The renderer's link colour (`items-table.ts`). */
+const LINK_COLOR = '#1d4ed8';
 
 type Props = Record<string, unknown>;
 
@@ -37,6 +57,34 @@ const numOf = (value: unknown, fallback: number): number => {
 const flagOf = (value: unknown, fallback: boolean): boolean =>
   value === true || value === 'true' ? true : value === false || value === 'false' ? false : fallback;
 
+/**
+ * The section heading and item count as the PDF prints them for `language`:
+ * the bundle's wording through {@link useTranslationIn} once that language's
+ * bundle answers, the built-in English/Polish table until then — and where the
+ * bundle has no word. The table is the PDF's own last answer too, so a bundle
+ * the editor cannot read never leaves the canvas in another language than the
+ * PDF. The count is written as the layout's language writes a number, as the
+ * renderer does.
+ */
+function layoutSectionTexts(inLayout: TranslateIn, language: string): DocumentSectionTexts {
+  const builtIn = documentSectionTexts(language);
+  if (!inLayout.ready) return builtIn;
+  const otherItems = inLayout('itemsTable.otherItems');
+  return {
+    otherItems: otherItems === 'document_templates.itemsTable.otherItems' ? builtIn.otherItems : otherItems,
+    itemCount(count) {
+      let formatted = String(count);
+      try {
+        formatted = new Intl.NumberFormat(language || 'en-US').format(count);
+      } catch {
+        // A language code Intl does not accept: the plain number.
+      }
+      const sentence = inLayout.plural('itemsTable.itemCount', count, { count: formatted });
+      return sentence === 'document_templates.itemsTable.itemCount' ? builtIn.itemCount(count) : sentence;
+    },
+  };
+}
+
 function formatOf(column: Entry, field: DocumentFieldDefinition | undefined): DocumentValueFormat {
   return { ...((field?.defaultFormat ?? {}) as DocumentValueFormat), ...(asRecord(column['format']) as DocumentValueFormat) };
 }
@@ -44,6 +92,9 @@ function formatOf(column: Entry, field: DocumentFieldDefinition | undefined): Do
 export function ItemsTableCanvas(props: Props): ReactNode {
   const t = useTranslation('document_templates');
   const language = useDocumentLanguage();
+  // Issue #2582 — the table's own texts in the layout's language, from the same
+  // bundle keys the PDF reads them from (`facility-texts.ts`).
+  const inLayout = useTranslationIn('document_templates', language);
   const collection = useCollection(props['collection']);
   const fontSize = numOf(props['fontSize'], 9) + 2;
   const border = colorOf(props['borderColor'], '#cbd5e1');
@@ -71,10 +122,19 @@ export function ItemsTableCanvas(props: Props): ReactNode {
   if (columns.length === 0 || items.length === 0) {
     return <p style={wrapper}>{text(props['emptyText'])}</p>;
   }
-  const cell = (entry: (typeof columns)[number], item: DocumentItem): string => {
+  const cell = (entry: (typeof columns)[number], item: DocumentItem): ReactNode => {
     if (!entry.field) return text(entry.column['emptyText']);
     const value = item.values[entry.path];
-    return documentValueHasValue(value) ? formatDocumentValue(value, formatOf(entry.column, entry.field), language) : text(entry.column['emptyText']);
+    if (!documentValueHasValue(value)) return text(entry.column['emptyText']);
+    const formatted = formatDocumentValue(value, formatOf(entry.column, entry.field), language);
+    const url = documentCellLink(entry.column['link'], entry.field, item);
+    return url ? (
+      <span data-link="true" title={url} style={{ color: LINK_COLOR }}>
+        {formatted}
+      </span>
+    ) : (
+      formatted
+    );
   };
   const alignOf = (entry: (typeof columns)[number]) =>
     resolveDocumentAlign(
@@ -100,51 +160,122 @@ export function ItemsTableCanvas(props: Props): ReactNode {
       })
       .join(text(detail['separator'], ' · '));
 
-  const grouping = props['grouping'] ? asRecord(props['grouping']) : null;
-  const groupField = grouping ? text(grouping['field']) : '';
-  const groups = new Map<string, DocumentItem[]>();
-  for (const item of items) {
-    const value = groupField ? item.values[groupField] : null;
-    const key = groupField ? (documentValueHasValue(value) ? formatDocumentValue(value, {}, language) : text(grouping?.['emptyLabel'])) : '';
-    groups.set(key, [...(groups.get(key) ?? []), item]);
-  }
+  const totalsOf = (summary: Readonly<Record<string, DocumentValue>>) =>
+    asList(props['totals']).flatMap((entry) => {
+      const path = text(entry['field']);
+      const field = summaryByPath.get(path);
+      const value = field ? summary[path] : null;
+      const op = opOf(entry['visibleWhen'], 'has_value');
+      const shown = op === 'always' || (op !== 'never' && field !== undefined && documentValueHasValue(value));
+      if (!shown) return [];
+      return [
+        {
+          label: text(entry['label']).trim() || field?.label || '',
+          value: formatDocumentValue(value, (field?.defaultFormat ?? {}) as DocumentValueFormat, language),
+          emphasis: flagOf(entry['emphasis'], false),
+        },
+      ];
+    });
+
   const span = columns.length;
   let rowIndex = 0;
   const rows: ReactNode[] = [];
-  for (const [key, members] of groups) {
-    if (groupField) {
+  const pushItem = (item: DocumentItem): void => {
+    const n = rowIndex;
+    rowIndex += 1;
+    const position = String(item.values[DOCUMENT_POSITION_FIELD] && (item.values[DOCUMENT_POSITION_FIELD] as { value: number }).value);
+    rows.push(
+      <tr key={`r:${position}:${n}`} style={stripe && n % 2 === 1 ? { background: stripe } : undefined}>
+        {columns.map((entry, c) => (
+          <td key={c} style={cellStyle(entry.hidden, alignOf(entry))}>
+            {cell(entry, item)}
+          </td>
+        ))}
+      </tr>,
+    );
+    const extra = detailOn ? detailText(item) : '';
+    if (extra) {
       rows.push(
-        <tr key={`g:${key}`}>
-          <td colSpan={span} style={{ ...cellStyle(false, 'left'), fontWeight: 700, background: headerBackground }}>
-            {key}
+        <tr key={`d:${position}:${n}`}>
+          <td colSpan={span} style={{ ...cellStyle(false, 'left'), fontStyle: 'italic', color: '#475569', fontSize: fontSize - 1 }}>
+            {extra}
           </td>
         </tr>,
       );
     }
-    for (const item of members) {
-      const n = rowIndex;
-      rowIndex += 1;
-      const position = String(item.values[DOCUMENT_POSITION_FIELD] && (item.values[DOCUMENT_POSITION_FIELD] as { value: number }).value);
-      rows.push(
-        <tr key={`r:${position}:${n}`} style={stripe && n % 2 === 1 ? { background: stripe } : undefined}>
-          {columns.map((entry, c) => (
-            <td key={c} style={cellStyle(entry.hidden, alignOf(entry))}>
-              {cell(entry, item)}
-            </td>
-          ))}
-        </tr>,
-      );
-      const extra = detailOn ? detailText(item) : '';
-      if (extra) {
+  };
+  const headingRow = (key: string, label: string): ReactNode => (
+    <tr key={`g:${key}`}>
+      <td colSpan={span} style={{ ...cellStyle(false, 'left'), fontWeight: 700, background: headerBackground }}>
+        {label}
+      </td>
+    </tr>
+  );
+
+  // Spec 208 — the sample's divider rows, drawn by the renderer's rule: in the
+  // sections and flat modes, never when the table groups by a field; the label
+  // as written, never interpolated.
+  const sampleDividers = collection.sampleDividers ?? [];
+  const dividerRow = (divider: DocumentItemDivider): ReactNode => (
+    <tr key={`sep:${divider.key}`} data-divider={divider.key}>
+      <td colSpan={span} style={{ ...cellStyle(false, 'left'), fontWeight: 700 }}>
+        {divider.label}
+      </td>
+    </tr>
+  );
+  const pushRun = (indexes: readonly number[], section?: DocumentItemSection) => {
+    const placed = placeDocumentDividers(sampleDividers, { itemCount: items.length, ...(section ? { section } : {}) });
+    for (const index of indexes) {
+      for (const divider of placed.before.get(index) ?? []) rows.push(dividerRow(divider));
+      pushItem(items[index]!);
+    }
+    for (const divider of placed.end) rows.push(dividerRow(divider));
+  };
+
+  const groupingMode = itemsTableGroupingMode(props['grouping']);
+  const grouping = props['grouping'] ? asRecord(props['grouping']) : null;
+  const sampleSections = collection.sampleSections ?? [];
+  const drawSections =
+    groupingMode === 'sections' &&
+    sampleSections.some((section) => section.kind === 'group') &&
+    isValidSectionPartition(sampleSections, items.length);
+  const groupField = grouping && groupingMode === 'field' ? text(grouping['field']) : '';
+  const groups = new Map<string, DocumentItem[]>();
+  for (const item of drawSections ? [] : items) {
+    const value = groupField ? item.values[groupField] : null;
+    const key = groupField ? (documentValueHasValue(value) ? formatDocumentValue(value, {}, language) : text(grouping?.['emptyLabel'])) : '';
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  if (drawSections) {
+    const texts = layoutSectionTexts(inLayout, language);
+    const otherItems = text(grouping?.['otherItemsLabel']).trim() || texts.otherItems;
+    const showItemCount = flagOf(grouping?.['showItemCount'], true);
+    for (const section of sampleSections) {
+      const name = section.kind === 'group' ? (section.label ?? '') : otherItems;
+      rows.push(headingRow(section.key, showItemCount ? `${name} · ${texts.itemCount(section.itemIndexes.length)}` : name));
+      pushRun(section.itemIndexes, section);
+      totalsOf(section.summary).forEach((row, i) => {
         rows.push(
-          <tr key={`d:${position}:${n}`}>
-            <td colSpan={span} style={{ ...cellStyle(false, 'left'), fontStyle: 'italic', color: '#475569', fontSize: fontSize - 1 }}>
-              {extra}
-            </td>
+          <tr key={`st:${section.key}:${i}`}>
+            {span >= 2 ? (
+              <>
+                <td colSpan={span - 1} style={cellStyle(false, 'right')}>
+                  {row.label}
+                </td>
+                <td style={cellStyle(false, 'right')}>{row.value}</td>
+              </>
+            ) : (
+              <td style={cellStyle(false, 'right')}>{[row.label, row.value].filter(Boolean).join(' ')}</td>
+            )}
           </tr>,
         );
-      }
+      });
     }
+  }
+  if (!drawSections && !groupField) pushRun(items.map((_, index) => index));
+  for (const [key, members] of groupField ? groups : new Map<string, DocumentItem[]>()) {
+    if (groupField) rows.push(headingRow(key, key));
+    for (const item of members) pushItem(item);
     const subtotalField = grouping ? text(grouping['subtotalField']) : '';
     if (groupField && subtotalField) {
       const sum = sumDocumentValues(members.map((item) => item.values[subtotalField]));
@@ -160,21 +291,7 @@ export function ItemsTableCanvas(props: Props): ReactNode {
     }
   }
 
-  const totals = asList(props['totals']).flatMap((entry) => {
-    const path = text(entry['field']);
-    const field = summaryByPath.get(path);
-    const value = field ? collection.sampleSummary[path] : null;
-    const op = opOf(entry['visibleWhen'], 'has_value');
-    const shown = op === 'always' || (op !== 'never' && field !== undefined && documentValueHasValue(value));
-    if (!shown) return [];
-    return [
-      {
-        label: text(entry['label']).trim() || field?.label || '',
-        value: formatDocumentValue(value, (field?.defaultFormat ?? {}) as DocumentValueFormat, language),
-        emphasis: flagOf(entry['emphasis'], false),
-      },
-    ];
-  });
+  const totals = totalsOf(collection.sampleSummary);
 
   return (
     <div style={wrapper}>

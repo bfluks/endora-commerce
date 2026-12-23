@@ -6,9 +6,14 @@
 // (`pnpm --filter backend run dev`) and production both go through this.
 
 import { buildServer } from '@endora-commerce/platform/composition';
-import { parseTrustedProxy, type TrustedProxy } from '@endora-commerce/platform/composition';
 import { composeApp, resolveSessionCookieSecret } from './composition.js';
-import { deploymentRoot } from './overlay/overlay-roots.js';
+import { deploymentRoot, deploymentSourceRoot } from './overlay/overlay-roots.js';
+
+/** The sources the compiled overlays are judged against (#1848, FR-016); none under `tsx`'s. */
+const sourceRoot = (): { deploymentSourceRoot?: string } => {
+  const root = deploymentSourceRoot();
+  return root === undefined ? {} : { deploymentSourceRoot: root };
+};
 
 async function main(): Promise<void> {
   const port = Number(process.env['PORT'] ?? 3001);
@@ -24,22 +29,10 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // Issue #220 — behind a reverse proxy, `request.ip` is the proxy unless this
-  // deployment says which hop it trusts. Parsed here rather than in
-  // http/server.ts because that is a platform root and takes its configuration
-  // by injection (D-52/D-53). Refused early and loudly: a value we cannot make
-  // sense of means the operator believes client IPs are being resolved when
-  // they are not.
-  let trustedProxy: TrustedProxy | undefined;
-  try {
-    trustedProxy = parseTrustedProxy({
-      hops: process.env['TRUSTED_PROXY_HOPS'],
-      addresses: process.env['TRUSTED_PROXY_ADDRESSES'],
-    });
-  } catch (err) {
-    console.error(`[boot] ${(err as Error).message}`);
-    process.exit(1);
-  }
+  // Issue #220 — which proxy hop is believed about the client address is read by
+  // `buildServer` itself, from TRUSTED_PROXY_HOPS / TRUSTED_PROXY_ADDRESSES, so
+  // nothing is passed for it below; a value it cannot parse fails the build
+  // and the boot with it. `check:trusted-proxy-entries` keeps it that way.
 
   // composeApp() wires every module and instantiates services eagerly (cipher
   // keys, registries, queue consumers). A misconfiguration (bad secret, missing
@@ -47,7 +40,7 @@ async function main(): Promise<void> {
   // as an unhandled rejection with no context. Catch it and fail loud + clean.
   let composition: Awaited<ReturnType<typeof composeApp>>;
   try {
-    composition = await composeApp({ deploymentRoot: deploymentRoot() });
+    composition = await composeApp({ deploymentRoot: deploymentRoot(), ...sourceRoot() });
   } catch (err) {
     console.error(
       '[boot] composeApp() failed — the backend cannot start. ' +
@@ -82,7 +75,6 @@ async function main(): Promise<void> {
       modules: composition.modules,
       errorEnvelope: composition.errorEnvelope,
       apiInterceptors: composition.apiInterceptors,
-      ...(trustedProxy === undefined ? {} : { trustedProxy }),
       ...(disableRateLimit ? { disableRateLimit: true } : {}),
       ...(rateLimitMax && Number.isFinite(rateLimitMax) ? { rateLimitMax } : {}),
     });

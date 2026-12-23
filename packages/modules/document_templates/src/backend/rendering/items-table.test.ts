@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { DocumentFieldDefinition, DocumentItem, DocumentRenderContext, DocumentValue } from '@endora-commerce/contracts';
+import type {
+  DocumentFieldDefinition,
+  DocumentItem,
+  DocumentItemSection,
+  DocumentRenderContext,
+  DocumentValue,
+} from '@endora-commerce/contracts';
 import { numberItems, renderItemsTable, type ItemsTableInput } from './items-table.js';
 
 /**
@@ -213,6 +219,54 @@ describe('renderItemsTable — columns (FR-032–FR-037)', () => {
   });
 });
 
+describe('renderItemsTable — a column printed as a link (issue #1904)', () => {
+  const LINKED_FIELDS: DocumentFieldDefinition[] = [
+    field('name', { linkPath: 'url' }),
+    field('url'),
+    field('sku'),
+  ];
+  const LINKED = items([
+    { name: text('Bolt'), url: text('https://shop.example.com/p/bolt'), sku: text('B-1') },
+    { name: text('Nut'), url: null, sku: text('N-1') },
+    { name: text('Washer'), url: text('javascript:alert(1)'), sku: text('W-1') },
+  ]);
+  const renderLinked = (columns: Record<string, unknown>[]) =>
+    tableOf(render({ columns }, { catalogue: { fields: LINKED_FIELDS, summaryFields: [] }, items: LINKED }));
+  type LinkCell = Cell & { link?: string; color?: string };
+
+  it('links the value to the page its field declares, line by line; a line without an address prints plain text', () => {
+    const body = renderLinked([column('c1', 'name', { link: true })]).table.body as LinkCell[][];
+    expect(body[1]![0]).toMatchObject({ text: 'Bolt', link: 'https://shop.example.com/p/bolt', color: '#1d4ed8' });
+    expect(body[2]![0]!.link).toBeUndefined();
+    expect(body[2]![0]!.color).toBeUndefined();
+    expect(body[3]![0]!.link).toBeUndefined();
+    // The header is never a link.
+    expect(body[0]![0]!.link).toBeUndefined();
+  });
+
+  it('is off by default, and reads the option as Puck stores it', () => {
+    const off = renderLinked([column('c1', 'name')]).table.body as LinkCell[][];
+    expect(off.flat().some((cell) => 'link' in cell)).toBe(false);
+    const stored = renderLinked([column('c1', 'name', { link: 'true' })]).table.body as LinkCell[][];
+    expect(stored[1]![0]!.link).toBe('https://shop.example.com/p/bolt');
+  });
+
+  it('a field that declares no URL field never links, whatever the option says', () => {
+    const body = renderLinked([column('c1', 'sku', { link: true })]).table.body as LinkCell[][];
+    expect(body.flat().some((cell) => 'link' in cell)).toBe(false);
+  });
+
+  it('a line whose value is empty prints the empty text, unlinked', () => {
+    const body = tableOf(
+      render(
+        { columns: [column('c1', 'name', { link: true, emptyText: '—' })] },
+        { catalogue: { fields: LINKED_FIELDS, summaryFields: [] }, items: items([{ name: null, url: text('https://shop.example.com/p/x') }]) },
+      ),
+    ).table.body as LinkCell[][];
+    expect(body[1]![0]).toEqual({ text: '—', alignment: 'left' });
+  });
+});
+
 describe('renderItemsTable — detail row (FR-040)', () => {
   const detailRow = {
     enabled: true,
@@ -235,6 +289,13 @@ describe('renderItemsTable — detail row (FR-040)', () => {
     expect(body[6]![0]!.text).toBe('Acme');
     const noBrand = items([{ name: text('x'), note: null, brand: null }]);
     expect(tableOf(render({ columns: [column('c1', 'name')], detailRow }, { items: noBrand })).table.body).toHaveLength(2);
+  });
+
+  it('prints a value holding markup and merge fields literally, never interpolated (208 S9)', () => {
+    const typed = '<script>x</script> {{customerName}} {{who}}';
+    const row = { ...detailRow, entries: [{ field: 'note', label: 'Description', visibleWhen: { op: 'has_value' } }] };
+    const table = tableOf(render({ columns: [column('c1', 'name')], detailRow: row }, { items: items([{ name: text('x'), note: text(typed) }]) }));
+    expect(table.table.body[2]![0]!.text).toBe(`Description: ${typed}`);
   });
 
   it('is off unless enabled', () => {
@@ -339,5 +400,853 @@ describe('renderItemsTable — preview samples', () => {
     expect(rowTexts(table.table.body).map((row) => row[0])).toEqual(['L:attributes.colour', 'Example', 'Example', 'Example']);
     const real = tableOf(render({ columns: [column('c1', 'attributes.colour')] }, { catalogue: { fields, summaryFields: [] } }));
     expect(rowTexts(real.table.body).map((row) => row[0])).toEqual(['L:attributes.colour', '', '', '']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Feature 159 — the document's groups (`specs/159-quote-request-item-groups/contracts/document-sections.md` §3)
+// ---------------------------------------------------------------------------
+
+/**
+ * The flat definitions the table printed before feature 159, recorded from the
+ * pre-feature renderer (`FLAT_153`, at the end of this file). A document
+ * with no group must print them byte for byte (SC-004) whatever the table's
+ * grouping says and whether or not the type declares sections.
+ */
+const FLAT_CASES: Record<string, Record<string, unknown>> = {
+  bare: { columns: [column('c1', 'row.number'), column('c2', 'name'), column('c3', 'price')], grouping: null },
+  styled: {
+    columns: [column('c1', 'name', { width: 'fill' }), column('c2', 'discount', { visibleWhen: { op: 'any_has_value' } }), column('c3', 'price', { width: 80 })],
+    headerBackground: '#eeeeee',
+    stripedRows: true,
+    stripeColor: '#fafafa',
+    fontSize: 10,
+    borderColor: '#123456',
+    marginBottom: 20,
+  },
+  detailAndTotals: {
+    columns: [column('c1', 'row.number'), column('c2', 'name'), column('c3', 'price')],
+    detailRow: { enabled: true, entries: [{ field: 'note', label: 'Note', visibleWhen: { op: 'has_value' } }, { field: 'brand', label: '' }] },
+    totals: [
+      { field: 'net', label: 'Net', visibleWhen: { op: 'has_value' }, emphasis: true },
+      { field: 'discounts', label: 'Discounts', visibleWhen: { op: 'has_value' } },
+    ],
+    grouping: null,
+    emptyText: 'No lines',
+  },
+  byField: {
+    columns: [column('c1', 'row.number'), column('c2', 'name'), column('c3', 'price')],
+    grouping: { field: 'brand', emptyLabel: 'Other', subtotalField: 'price', subtotalLabel: 'Subtotal' },
+    totals: [{ field: 'net', label: '', visibleWhen: { op: 'always' } }],
+  },
+};
+const asJson = (node: unknown): unknown => JSON.parse(JSON.stringify(node));
+const recorded = (): Record<string, unknown> => FLAT_153;
+
+const priced = (amount: number | null): Record<string, DocumentValue> => ({ net: amount === null ? null : money(amount), discounts: null });
+const GROUPED: DocumentItemSection[] = [
+  { key: 'g-a', kind: 'group', label: 'Hall A', itemIndexes: [0, 1], summary: priced(12.5) },
+  { key: 'ungrouped', kind: 'ungrouped', label: null, itemIndexes: [2], summary: priced(null) },
+];
+const ONLY_UNGROUPED: DocumentItemSection[] = [{ key: 'ungrouped', kind: 'ungrouped', label: null, itemIndexes: [0, 1, 2], summary: priced(17.5) }];
+
+describe('renderItemsTable — a document without groups prints as before (159 SC-004)', () => {
+  it.each(Object.keys(FLAT_CASES))('%s: byte-identical to the pre-feature definition', (name) => {
+    const expected = recorded()[name];
+    const props = FLAT_CASES[name]!;
+    expect(asJson(render(props))).toEqual(expected);
+    expect(asJson(render(props, { sections: [] }))).toEqual(expected);
+    expect(asJson(render(props, { sections: ONLY_UNGROUPED }))).toEqual(expected);
+  });
+
+  it('null, absent and an explicit sections mode all print flat when no section is a group', () => {
+    const base = FLAT_CASES['detailAndTotals']!;
+    const expected = recorded()['detailAndTotals'];
+    const { grouping: _grouping, ...absent } = base;
+    expect(asJson(render(absent, { sections: ONLY_UNGROUPED }))).toEqual(expected);
+    expect(asJson(render({ ...base, grouping: { by: 'sections', otherItemsLabel: 'Rest', showItemCount: true } }, { sections: ONLY_UNGROUPED }))).toEqual(expected);
+  });
+});
+
+describe('renderItemsTable — sections (159 FR-042, FR-043)', () => {
+  const props = {
+    columns: [column('c1', 'row.number'), column('c2', 'name'), column('c3', 'price')],
+    totals: [
+      { field: 'net', label: 'Net', visibleWhen: { op: 'has_value' }, emphasis: true },
+      { field: 'discounts', label: '', visibleWhen: { op: 'always' } },
+      { field: 'net', label: 'Hidden', visibleWhen: { op: 'never' } },
+    ],
+    grouping: null,
+    headerBackground: '#eeeeee',
+  };
+
+  it('prints a heading, the rows and the table’s totals rows per section, Other items last, positions continuous', () => {
+    const node = render(props, { sections: GROUPED });
+    const table = tableOf(node);
+    expect(rowTexts(table.table.body)).toEqual([
+      ['L:row.number', 'L:name', 'L:price'],
+      ['Hall A · 2 items', '', ''],
+      ['1', 'Bolt', 'PLN\u00a010.00'],
+      ['2', 'Nut', 'PLN\u00a02.50'],
+      ['Net', '', 'PLN\u00a012.50'],
+      ['L:discounts', '', ''],
+      ['Other items · 1 item', '', ''],
+      ['3', 'Washer', ''],
+      ['L:discounts', '', ''],
+    ]);
+    expect(table.table.body[1]![0]).toMatchObject({ colSpan: 3, bold: true, fillColor: '#eeeeee' });
+    expect(table.table.body[4]![0]).toMatchObject({ colSpan: 2, alignment: 'right' });
+    expect(table.table.body[4]![0]!.bold).toBeUndefined();
+    expect(table.table.body[4]![2]).toMatchObject({ alignment: 'right' });
+    // The document's totals still follow, from the document's summary.
+    const totals = node.stack[1] as { columns: [unknown, { table: { body: Cell[][] } }] };
+    expect(rowTexts(totals.columns[1].table.body)[0]).toEqual(['Net', 'PLN\u00a017.50']);
+  });
+
+  it('the Other items heading: the template’s text, interpolated; the count can be switched off', () => {
+    const table = tableOf(
+      render({ ...props, totals: [], grouping: { by: 'sections', otherItemsLabel: 'Rest for {{who}}', showItemCount: false } }, { sections: GROUPED }),
+    );
+    expect(rowTexts(table.table.body).map((row) => row[0])).toEqual(['L:row.number', 'Hall A', '1', '2', 'Rest for Anna', '3']);
+  });
+
+  it('Polish: Pozostałe pozycje and the plural forms of the count', () => {
+    const many = numberItems(Array.from({ length: 6 }, (_, i) => ({ values: { name: text(`n${i}`) } })));
+    const sections: DocumentItemSection[] = [
+      { key: 'a', kind: 'group', label: 'Hala A', itemIndexes: [0], summary: {} },
+      { key: 'b', kind: 'group', label: 'Hala B', itemIndexes: [1, 2, 3, 4, 5], summary: {} },
+    ];
+    const table = tableOf(render({ columns: [column('c1', 'name')] }, { items: many, sections, language: 'pl-PL' }));
+    expect(rowTexts(table.table.body).filter((row) => row[0]!.startsWith('Hala'))).toEqual([['Hala A · 1 pozycja'], ['Hala B · 5 pozycji']]);
+    const withRest = tableOf(
+      render(
+        { columns: [column('c1', 'name')] },
+        { items: many.slice(0, 4), sections: [sections[0]!, { key: 'ungrouped', kind: 'ungrouped', label: null, itemIndexes: [1, 2, 3], summary: {} }], language: 'pl-PL' },
+      ),
+    );
+    expect(rowTexts(withRest.table.body).at(1 + 1 + 1)).toEqual(['Pozostałe pozycje · 3 pozycje']);
+  });
+
+  it('issue #2582 — a German document prints the texts preloaded from the bundle', () => {
+    const many = numberItems(Array.from({ length: 4 }, (_, i) => ({ values: { name: text(`n${i}`) } })));
+    const sections: DocumentItemSection[] = [
+      { key: 'a', kind: 'group', label: 'Halle A', itemIndexes: [0], summary: {} },
+      { key: 'ungrouped', kind: 'ungrouped', label: null, itemIndexes: [1, 2, 3], summary: {} },
+    ];
+    const sectionTexts = {
+      otherItems: 'Weitere Positionen',
+      itemCount: (count: number) => (count === 1 ? `${count} Position` : `${count} Positionen`),
+    };
+    const table = tableOf(
+      render({ columns: [column('c1', 'name')] }, { items: many, sections, language: 'de-DE', sectionTexts }),
+    );
+    expect(rowTexts(table.table.body).filter((row) => row.length === 1 && !row[0]!.startsWith('n'))).toEqual([
+      ['L:name'],
+      ['Halle A · 1 Position'],
+      ['Weitere Positionen · 3 Positionen'],
+    ]);
+  });
+
+  it('striping continues across sections; detail rows stay with their line', () => {
+    const table = tableOf(
+      render(
+        { ...props, totals: [], stripedRows: true, stripeColor: '#fafafa', detailRow: { enabled: true, entries: [{ field: 'note', label: '' }] } },
+        { sections: GROUPED },
+      ),
+    );
+    const body = table.table.body;
+    expect(rowTexts(body).map((row) => row[0])).toEqual(['L:row.number', 'Hall A · 2 items', '1', 'Urgent', '2', 'Other items · 1 item', '3']);
+    expect([body[2]![0]!.fillColor, body[4]![0]!.fillColor, body[6]![0]!.fillColor]).toEqual([undefined, '#fafafa', undefined]);
+  });
+
+  it('no totals rows: no subtotal rows', () => {
+    const table = tableOf(render({ ...props, totals: undefined }, { sections: GROUPED }));
+    expect(table.table.body).toHaveLength(1 + 1 + 2 + 1 + 1);
+  });
+
+  it('a one-column table prints the subtotal label and value in one right-aligned cell', () => {
+    const table = tableOf(render({ ...props, columns: [column('c2', 'name')] }, { sections: GROUPED }));
+    expect(table.table.body[4]).toEqual([{ text: 'Net PLN\u00a012.50', alignment: 'right' }]);
+  });
+
+  it('No grouping prints flat although the document has groups', () => {
+    const flat = asJson(render({ ...props, grouping: null }));
+    expect(asJson(render({ ...props, grouping: { by: 'none' } }, { sections: GROUPED }))).toEqual(flat);
+  });
+
+  it('grouping by a field ignores the document’s groups, exactly as 153', () => {
+    const expected = recorded()['byField'];
+    expect(asJson(render(FLAT_CASES['byField']!, { sections: GROUPED }))).toEqual(expected);
+    expect(asJson(render({ ...FLAT_CASES['byField']!, grouping: { by: 'field', ...(FLAT_CASES['byField']!['grouping'] as object) } }, { sections: GROUPED }))).toEqual(expected);
+  });
+
+  it('a partition the table cannot use prints flat', () => {
+    const flat = asJson(render(props));
+    const broken: DocumentItemSection[] = [
+      { key: 'g-a', kind: 'group', label: 'Hall A', itemIndexes: [0, 2], summary: {} },
+      { key: 'ungrouped', kind: 'ungrouped', label: null, itemIndexes: [1], summary: {} },
+    ];
+    expect(asJson(render(props, { sections: broken }))).toEqual(flat);
+    expect(asJson(render(props, { sections: [GROUPED[0]!] }))).toEqual(flat);
+  });
+
+  it('a group heading is the administrator’s name, never interpolated or translated', () => {
+    const sections: DocumentItemSection[] = [{ ...GROUPED[0]!, label: '{{who}} floor', itemIndexes: [0, 1, 2] }];
+    const table = tableOf(render({ ...props, totals: [] }, { sections }));
+    expect(table.table.body[1]![0]!.text).toBe('{{who}} floor · 3 items');
+  });
+});
+
+/**
+ * `FLAT_CASES` as the Line items table rendered them before feature 159 —
+ * recorded once from the renderer as 153 left it, as JSON (the table `layout`
+ * functions do not serialise; their code is unchanged). Never re-record this
+ * to make a test pass: a difference here is a change to every ungrouped PDF.
+ */
+const FLAT_153: Record<string, unknown> = {
+  "bare": {
+    "stack": [
+      {
+        "table": {
+          "headerRows": 1,
+          "dontBreakRows": true,
+          "widths": [
+            "auto",
+            "auto",
+            "auto"
+          ],
+          "body": [
+            [
+              {
+                "text": "L:row.number",
+                "bold": true,
+                "alignment": "right",
+                "fillColor": "#f1f5f9"
+              },
+              {
+                "text": "L:name",
+                "bold": true,
+                "alignment": "left",
+                "fillColor": "#f1f5f9"
+              },
+              {
+                "text": "L:price",
+                "bold": true,
+                "alignment": "right",
+                "fillColor": "#f1f5f9"
+              }
+            ],
+            [
+              {
+                "text": "1",
+                "alignment": "right"
+              },
+              {
+                "text": "Bolt",
+                "alignment": "left"
+              },
+              {
+                "text": "PLN 10.00",
+                "alignment": "right"
+              }
+            ],
+            [
+              {
+                "text": "2",
+                "alignment": "right"
+              },
+              {
+                "text": "Nut",
+                "alignment": "left"
+              },
+              {
+                "text": "PLN 2.50",
+                "alignment": "right"
+              }
+            ],
+            [
+              {
+                "text": "3",
+                "alignment": "right"
+              },
+              {
+                "text": "Washer",
+                "alignment": "left"
+              },
+              {
+                "text": "",
+                "alignment": "right"
+              }
+            ]
+          ]
+        },
+        "fontSize": 9,
+        "layout": {}
+      }
+    ],
+    "margin": [
+      0,
+      0,
+      0,
+      12
+    ]
+  },
+  "styled": {
+    "stack": [
+      {
+        "table": {
+          "headerRows": 1,
+          "dontBreakRows": true,
+          "widths": [
+            "*",
+            "auto",
+            80
+          ],
+          "body": [
+            [
+              {
+                "text": "L:name",
+                "bold": true,
+                "alignment": "left",
+                "fillColor": "#eeeeee"
+              },
+              {
+                "text": "L:discount",
+                "bold": true,
+                "alignment": "right",
+                "fillColor": "#eeeeee"
+              },
+              {
+                "text": "L:price",
+                "bold": true,
+                "alignment": "right",
+                "fillColor": "#eeeeee"
+              }
+            ],
+            [
+              {
+                "text": "Bolt",
+                "alignment": "left"
+              },
+              {
+                "text": "",
+                "alignment": "right"
+              },
+              {
+                "text": "PLN 10.00",
+                "alignment": "right"
+              }
+            ],
+            [
+              {
+                "text": "Nut",
+                "alignment": "left",
+                "fillColor": "#fafafa"
+              },
+              {
+                "text": "12.5 %",
+                "alignment": "right",
+                "fillColor": "#fafafa"
+              },
+              {
+                "text": "PLN 2.50",
+                "alignment": "right",
+                "fillColor": "#fafafa"
+              }
+            ],
+            [
+              {
+                "text": "Washer",
+                "alignment": "left"
+              },
+              {
+                "text": "",
+                "alignment": "right"
+              },
+              {
+                "text": "",
+                "alignment": "right"
+              }
+            ]
+          ]
+        },
+        "fontSize": 10,
+        "layout": {}
+      }
+    ],
+    "margin": [
+      0,
+      0,
+      0,
+      20
+    ]
+  },
+  "detailAndTotals": {
+    "stack": [
+      {
+        "table": {
+          "headerRows": 1,
+          "dontBreakRows": true,
+          "widths": [
+            "auto",
+            "auto",
+            "auto"
+          ],
+          "body": [
+            [
+              {
+                "text": "L:row.number",
+                "bold": true,
+                "alignment": "right",
+                "fillColor": "#f1f5f9"
+              },
+              {
+                "text": "L:name",
+                "bold": true,
+                "alignment": "left",
+                "fillColor": "#f1f5f9"
+              },
+              {
+                "text": "L:price",
+                "bold": true,
+                "alignment": "right",
+                "fillColor": "#f1f5f9"
+              }
+            ],
+            [
+              {
+                "text": "1",
+                "alignment": "right"
+              },
+              {
+                "text": "Bolt",
+                "alignment": "left"
+              },
+              {
+                "text": "PLN 10.00",
+                "alignment": "right"
+              }
+            ],
+            [
+              {
+                "text": "Note: Urgent · Acme",
+                "colSpan": 3,
+                "italics": true,
+                "fontSize": 8,
+                "color": "#475569"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "2",
+                "alignment": "right"
+              },
+              {
+                "text": "Nut",
+                "alignment": "left"
+              },
+              {
+                "text": "PLN 2.50",
+                "alignment": "right"
+              }
+            ],
+            [
+              {
+                "text": "Bolts Inc",
+                "colSpan": 3,
+                "italics": true,
+                "fontSize": 8,
+                "color": "#475569"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "3",
+                "alignment": "right"
+              },
+              {
+                "text": "Washer",
+                "alignment": "left"
+              },
+              {
+                "text": "",
+                "alignment": "right"
+              }
+            ],
+            [
+              {
+                "text": "Acme",
+                "colSpan": 3,
+                "italics": true,
+                "fontSize": 8,
+                "color": "#475569"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ]
+          ]
+        },
+        "fontSize": 9,
+        "layout": {}
+      },
+      {
+        "unbreakable": true,
+        "margin": [
+          0,
+          6,
+          0,
+          0
+        ],
+        "columns": [
+          {
+            "width": "*",
+            "text": ""
+          },
+          {
+            "width": "auto",
+            "table": {
+              "widths": [
+                "auto",
+                "auto"
+              ],
+              "body": [
+                [
+                  {
+                    "text": "Net",
+                    "alignment": "right",
+                    "bold": true,
+                    "border": [
+                      false,
+                      true,
+                      false,
+                      false
+                    ]
+                  },
+                  {
+                    "text": "PLN 17.50",
+                    "alignment": "right",
+                    "bold": true,
+                    "border": [
+                      false,
+                      true,
+                      false,
+                      false
+                    ]
+                  }
+                ]
+              ]
+            },
+            "layout": {}
+          }
+        ]
+      }
+    ],
+    "margin": [
+      0,
+      0,
+      0,
+      12
+    ]
+  },
+  "byField": {
+    "stack": [
+      {
+        "table": {
+          "headerRows": 1,
+          "dontBreakRows": true,
+          "widths": [
+            "auto",
+            "auto",
+            "auto"
+          ],
+          "body": [
+            [
+              {
+                "text": "L:row.number",
+                "bold": true,
+                "alignment": "right",
+                "fillColor": "#f1f5f9"
+              },
+              {
+                "text": "L:name",
+                "bold": true,
+                "alignment": "left",
+                "fillColor": "#f1f5f9"
+              },
+              {
+                "text": "L:price",
+                "bold": true,
+                "alignment": "right",
+                "fillColor": "#f1f5f9"
+              }
+            ],
+            [
+              {
+                "text": "Acme",
+                "colSpan": 3,
+                "bold": true,
+                "fillColor": "#f1f5f9"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "1",
+                "alignment": "right"
+              },
+              {
+                "text": "Bolt",
+                "alignment": "left"
+              },
+              {
+                "text": "PLN 10.00",
+                "alignment": "right"
+              }
+            ],
+            [
+              {
+                "text": "3",
+                "alignment": "right"
+              },
+              {
+                "text": "Washer",
+                "alignment": "left"
+              },
+              {
+                "text": "",
+                "alignment": "right"
+              }
+            ],
+            [
+              {
+                "text": "Subtotal",
+                "colSpan": 2,
+                "bold": true,
+                "alignment": "right"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": "PLN 10.00",
+                "bold": true,
+                "alignment": "right"
+              }
+            ],
+            [
+              {
+                "text": "Bolts Inc",
+                "colSpan": 3,
+                "bold": true,
+                "fillColor": "#f1f5f9"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": ""
+              }
+            ],
+            [
+              {
+                "text": "2",
+                "alignment": "right"
+              },
+              {
+                "text": "Nut",
+                "alignment": "left"
+              },
+              {
+                "text": "PLN 2.50",
+                "alignment": "right"
+              }
+            ],
+            [
+              {
+                "text": "Subtotal",
+                "colSpan": 2,
+                "bold": true,
+                "alignment": "right"
+              },
+              {
+                "text": ""
+              },
+              {
+                "text": "PLN 2.50",
+                "bold": true,
+                "alignment": "right"
+              }
+            ]
+          ]
+        },
+        "fontSize": 9,
+        "layout": {}
+      },
+      {
+        "unbreakable": true,
+        "margin": [
+          0,
+          6,
+          0,
+          0
+        ],
+        "columns": [
+          {
+            "width": "*",
+            "text": ""
+          },
+          {
+            "width": "auto",
+            "table": {
+              "widths": [
+                "auto",
+                "auto"
+              ],
+              "body": [
+                [
+                  {
+                    "text": "L:net",
+                    "alignment": "right",
+                    "border": [
+                      false,
+                      false,
+                      false,
+                      false
+                    ]
+                  },
+                  {
+                    "text": "PLN 17.50",
+                    "alignment": "right",
+                    "border": [
+                      false,
+                      false,
+                      false,
+                      false
+                    ]
+                  }
+                ]
+              ]
+            },
+            "layout": {}
+          }
+        ]
+      }
+    ],
+    "margin": [
+      0,
+      0,
+      0,
+      12
+    ]
+  }
+};
+
+// ---------------------------------------------------------------------------
+// `specs/208-quote-line-editing/` T048 — divider rows (contract `document.md` §2)
+// ---------------------------------------------------------------------------
+
+describe('renderItemsTable — dividers (208 FR-023)', () => {
+  const divider = (key: string, beforeItemIndex: number, sectionKey = 'ungrouped', label = `Div ${key}`) => ({
+    key,
+    label,
+    sectionKey,
+    beforeItemIndex,
+  });
+  const props = {
+    columns: [column('c1', 'row.number'), column('c2', 'name'), column('c3', 'price')],
+    totals: [{ field: 'net', label: 'Net', visibleWhen: { op: 'has_value' } }],
+    grouping: null,
+    headerBackground: '#eeeeee',
+  };
+
+  it('sections: before an item, at a section’s end before its totals, and in the ungrouped section', () => {
+    const table = tableOf(
+      render(props, {
+        sections: GROUPED,
+        dividers: [divider('a', 0, 'g-a'), divider('b', 2, 'g-a'), divider('c', 2), divider('d', 3)],
+      }),
+    );
+    expect(rowTexts(table.table.body)).toEqual([
+      ['L:row.number', 'L:name', 'L:price'],
+      ['Hall A · 2 items', '', ''],
+      ['Div a', '', ''],
+      ['1', 'Bolt', 'PLN 10.00'],
+      ['2', 'Nut', 'PLN 2.50'],
+      ['Div b', '', ''],
+      ['Net', '', 'PLN 12.50'],
+      ['Other items · 1 item', '', ''],
+      ['Div c', '', ''],
+      ['3', 'Washer', ''],
+      ['Div d', '', ''],
+    ]);
+    // A heading, lighter than a group's: bold, across the row, no fill.
+    expect(table.table.body[2]![0]).toEqual({ text: 'Div a', colSpan: 3, bold: true });
+  });
+
+  it('flat: global order, including a trailing divider', () => {
+    const table = tableOf(
+      render({ ...props, grouping: { by: 'none' } }, {
+        sections: GROUPED,
+        dividers: [divider('a', 0, 'g-a'), divider('c', 2), divider('d', 3)],
+      }),
+    );
+    expect(rowTexts(table.table.body).map((row) => row[0])).toEqual(['L:row.number', 'Div a', '1', '2', 'Div c', '3', 'Div d']);
+    const noSections = tableOf(render(props, { dividers: [divider('x', 1), divider('y', 3)] }));
+    expect(rowTexts(noSections.table.body).map((row) => row[0])).toEqual(['L:row.number', '1', 'Div x', '2', '3', 'Div y']);
+  });
+
+  it('field grouping (by an attribute and by sku): no divider row', () => {
+    for (const fieldPath of ['attributes.colour', 'sku']) {
+      const grouped = { ...FLAT_CASES['byField']!, grouping: { by: 'field', field: fieldPath, emptyLabel: 'Other' } };
+      expect(asJson(render(grouped, { dividers: [divider('a', 0), divider('b', 3)] }))).toEqual(asJson(render(grouped)));
+    }
+    expect(asJson(render(FLAT_CASES['byField']!, { sections: GROUPED, dividers: [divider('a', 0, 'g-a')] }))).toEqual(
+      recorded()['byField'],
+    );
+  });
+
+  it('row numbers, the item count, stripes, subtotals and totals are unchanged by dividers', () => {
+    const striped = { ...props, stripedRows: true, stripeColor: '#fafafa' };
+    const plain = tableOf(render(striped, { sections: GROUPED }));
+    const marked = tableOf(render(striped, { sections: GROUPED, dividers: [divider('a', 0, 'g-a'), divider('b', 1, 'g-a'), divider('c', 3)] }));
+    const withoutDividers = marked.table.body.filter((row) => !String(row[0]?.text ?? '').startsWith('Div '));
+    expect(asJson(withoutDividers)).toEqual(asJson(plain.table.body));
+    const node = render(props, { sections: GROUPED, dividers: [divider('a', 0, 'g-a')] });
+    const totals = node.stack[1] as { columns: [unknown, { table: { body: Cell[][] } }] };
+    expect(rowTexts(totals.columns[1].table.body)[0]).toEqual(['Net', 'PLN 17.50']);
+  });
+
+  it('a registration without dividers renders exactly as before', () => {
+    for (const name of Object.keys(FLAT_CASES)) {
+      expect(asJson(render(FLAT_CASES[name]!, { dividers: [] }))).toEqual(recorded()[name]);
+    }
+    expect(asJson(render(props, { sections: GROUPED, dividers: [] }))).toEqual(asJson(render(props, { sections: GROUPED })));
+  });
+
+  it('a divider label is printed literally, never interpolated (S9)', () => {
+    const label = '{{who}} {{customerName}} <script>x</script>';
+    const table = tableOf(render(props, { dividers: [divider('a', 0, 'ungrouped', label)] }));
+    expect(table.table.body[1]![0]!.text).toBe(label);
   });
 });

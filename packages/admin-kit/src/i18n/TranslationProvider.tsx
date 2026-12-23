@@ -21,17 +21,23 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { hasMessageTags } from '@endora-commerce/contracts';
 import type {
   Bundle,
   GetBundlesResponse,
-  SupportedAdminLanguage,
+  ResolveOutcome,
+  TranslationLanguage,
 } from './types.js';
 import { getBundles } from './language-storage.js';
-import { resolve } from './resolver.js';
+import { renderPlainText, resolvePlural, resolveTemplate } from './resolver.js';
+import { renderRichText, type RichTranslationOptions } from './rich.js';
 
 export interface TranslationProviderProps {
-  /** Current language; flips when the user changes their preference. */
-  language: SupportedAdminLanguage;
+  /**
+   * Current language — any enabled translation language (`en`, `pl`, `de`…,
+   * spec 206); flips when the user changes their preference.
+   */
+  language: TranslationLanguage;
   /**
    * Optional pre-supplied bundle. When provided the provider skips its
    * boot fetch and uses this value (used by interaction tests and by
@@ -44,11 +50,43 @@ export interface TranslationProviderProps {
 }
 
 interface TranslationContextValue {
-  language: SupportedAdminLanguage;
+  language: TranslationLanguage;
   bundle: Bundle;
   fallbackBundle: Bundle | undefined;
-  /** Translate a key under a module-scoped namespace (defaults to `core`). */
+  /**
+   * Whether the provider has settled its first bundle (issues #1431, #1485).
+   *
+   * `false` from mount until the first fetch for the current language either
+   * lands or fails; `true` from the start when an `initialBundle` was supplied.
+   * Until then every `t()` answers with the raw `scope.key` placeholder, so a
+   * consumer that renders copy — the shell above all — holds its tree behind a
+   * loading frame while this is `false`.
+   *
+   * It never returns to `false`: a later language flip keeps the previous
+   * bundle on screen until the new one arrives, which is the "keep the previous
+   * screen" half of the same rule. A failed fetch settles it too, so a broken
+   * bundle endpoint degrades to raw keys rather than to a frame that never ends.
+   */
+  ready: boolean;
+  /**
+   * Translate a key under a module-scoped namespace (defaults to `core`), as
+   * plain text. A key whose text has formatting tags answers its words with the
+   * tags dropped (and warns once in development) — render it with `tRich`.
+   */
   t(scope: string, key: string, params?: Record<string, string | number>): string;
+  /**
+   * A counted sentence from the plural group `key.<category>` (spec 206,
+   * FR-015): the group of the first language that has it — the reader's, then
+   * English — with the form selected by that language's rules. `count` is
+   * offered as a placeholder; pass your own `count` value to format it.
+   */
+  tPlural(scope: string, key: string, count: number, params?: Record<string, string | number>): string;
+  /**
+   * A formatted message as React elements (spec 206, FR-039): `<b>` →
+   * `<strong>`, `<i>` → `<em>`, `<link:name>` → `links[name](children)`.
+   * Never HTML: values and text are React text nodes.
+   */
+  tRich(scope: string, key: string, options?: RichTranslationOptions): ReactNode;
 }
 
 const TranslationContext = createContext<TranslationContextValue | null>(null);
@@ -101,9 +139,10 @@ export function TranslationProvider(props: TranslationProviderProps): ReactNode 
   const [fallbackBundle, setFallbackBundle] = useState<Bundle | undefined>(
     initialFallbackBundle,
   );
-  const lastFetchedRef = useRef<SupportedAdminLanguage | null>(
+  const lastFetchedRef = useRef<TranslationLanguage | null>(
     initialBundle ? language : null,
   );
+  const [ready, setReady] = useState<boolean>(initialBundle !== undefined);
 
   // Fetch the requested-language bundle whenever the language prop flips
   // (or on first mount when no initialBundle was supplied).
@@ -115,6 +154,7 @@ export function TranslationProvider(props: TranslationProviderProps): ReactNode 
         const res: GetBundlesResponse = await getBundles(language);
         if (cancelled) return;
         setBundle(res.bundles);
+        setReady(true);
         lastFetchedRef.current = language;
         // Pre-fetch EN once for cross-language fallback (FR-013) — only
         // when the user has chosen a non-English language and we don't
@@ -126,6 +166,10 @@ export function TranslationProvider(props: TranslationProviderProps): ReactNode 
       } catch (err) {
         // Logging only; the provider keeps the prior bundle so the UI
         // stays usable. The toast is the consumer's responsibility.
+        // A fetch that failed after this language's bundle had landed (the EN
+        // fallback) leaves `ready` as it was; one that never landed settles it,
+        // so the consumer's loading frame cannot outlive the failure.
+        if (!cancelled) setReady(true);
         if (import.meta.env.DEV) {
           // The subject is the language whose bundle could not be fetched, so a
           // second language failing is still reported; the same one failing on
@@ -143,34 +187,91 @@ export function TranslationProvider(props: TranslationProviderProps): ReactNode 
     };
   }, [language, fallbackBundle]);
 
+  // The development diagnostic for a key that did not resolve in the reader's
+  // language. The subject is the key in this language, and the outcome is part
+  // of it: a key that stops resolving from `en` and starts resolving to a
+  // placeholder is a different fact, and says so.
+  //
+  // An English fallback is reported once per language, naming the first key: a
+  // language no module ships (spec 206) falls back on nearly every key, and one
+  // line per key would be thousands saying the same thing. A placeholder — a key
+  // no language has — stays one line per key, because each is its own defect.
+  const reportFallback = useCallback(
+    (scope: string, key: string, outcome: ResolveOutcome): void => {
+      if (!import.meta.env.DEV || outcome === 'requested') return;
+      if (outcome === 'en') {
+        warnOncePerSubject(
+          `fallback-en:${language}`,
+          `[i18n] ${language}: keys without a ${language} text fall back to English (first: ${scope}.${key})`,
+        );
+        return;
+      }
+      warnOncePerSubject(
+        `missing:${language}:${scope}.${key}:placeholder`,
+        `[i18n] missing ${language}: ${scope}.${key} → fell back to placeholder`,
+      );
+    },
+    [language],
+  );
+
   const t = useCallback(
     (scope: string, key: string, params?: Record<string, string | number>): string => {
-      const result = resolve({
+      const { template, outcome } = resolveTemplate({
         scope,
         key,
         language,
         bundle,
         ...(fallbackBundle !== undefined ? { fallbackBundle } : {}),
-        ...(params ? { params } : {}),
       });
-      if (import.meta.env.DEV && result.outcome !== 'requested') {
-        const target = result.outcome === 'en' ? 'en' : 'placeholder';
-        // The subject is the key in this language, and the outcome is part of it:
-        // a key that stops resolving from `en` and starts resolving to a
-        // placeholder is a different fact, and says so.
+      reportFallback(scope, key, outcome);
+      if (template === undefined) return `${scope}.${key}`;
+      // `includes` keeps the second parse out of the common, untagged path.
+      if (import.meta.env.DEV && template.includes('<') && hasMessageTags(template)) {
         warnOncePerSubject(
-          `missing:${language}:${scope}.${key}:${target}`,
-          `[i18n] missing ${language}: ${scope}.${key} → fell back to ${target}`,
+          `tagged:${scope}.${key}`,
+          `[i18n] ${scope}.${key} has formatting tags; plain t() dropped them — render it with tRich()`,
         );
       }
+      return renderPlainText(template, params);
+    },
+    [language, bundle, fallbackBundle, reportFallback],
+  );
+
+  const tPlural = useCallback(
+    (scope: string, key: string, count: number, params?: Record<string, string | number>): string => {
+      const result = resolvePlural({
+        scope,
+        key,
+        language,
+        bundle,
+        count,
+        ...(fallbackBundle !== undefined ? { fallbackBundle } : {}),
+        ...(params ? { params } : {}),
+      });
+      reportFallback(scope, key, result.outcome);
       return result.value;
     },
-    [language, bundle, fallbackBundle],
+    [language, bundle, fallbackBundle, reportFallback],
+  );
+
+  const tRich = useCallback(
+    (scope: string, key: string, options?: RichTranslationOptions): ReactNode => {
+      const { template, outcome } = resolveTemplate({
+        scope,
+        key,
+        language,
+        bundle,
+        ...(fallbackBundle !== undefined ? { fallbackBundle } : {}),
+      });
+      reportFallback(scope, key, outcome);
+      return template === undefined ? `${scope}.${key}` : renderRichText(template, options);
+    },
+    [language, bundle, fallbackBundle, reportFallback],
   );
 
   const value = useMemo<TranslationContextValue>(
-    () => ({ language, bundle, fallbackBundle, t }),
-    [language, bundle, fallbackBundle, t],
+    () => ({ language, bundle, fallbackBundle, ready, t, tPlural, tRich }),
+    [language, bundle, fallbackBundle, ready, t, tPlural, tRich],
   );
 
   return (

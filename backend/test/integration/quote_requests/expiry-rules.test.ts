@@ -6,6 +6,7 @@ import {
   teardownBackendServer,
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
+import { shareQuoteRequestForTest } from '../../helpers/quote-request-share.js';
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 import { TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { QuoteRequest } from '../../helpers/package-entities.js';
@@ -40,12 +41,23 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
     reachedBatchLimit: boolean;
   }
   interface WorkerDeps {
-    notificationService: { enqueue: (...args: never[]) => Promise<number> };
+    notificationService: { record: (...args: never[]) => Promise<number> };
     batchSize?: number;
     onRequestFailed?: (rfqId: string, error: unknown) => void;
   }
   interface ServiceWithEm {
     deps: { emFactory: () => EntityManager };
+  }
+  /**
+   * The admin service's operator writes are Commands since issue #1824, and the
+   * buyer's answer to an offer since issue #2474: they run on the Command Bus's
+   * transactional EntityManager, not on `emFactory`'s.
+   */
+  interface CommandRunner {
+    run<T>(command: { run: (ctx: { em: EntityManager }) => Promise<T> }): Promise<T>;
+  }
+  interface AdminServiceWithBus {
+    deps: { commandBus: CommandRunner };
   }
   const handle = () =>
     (
@@ -53,8 +65,8 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
         quoteRequests: {
           handle(): {
             expiryWorker: { sweep(now?: Date): Promise<Sweep>; hasExpirable(now?: Date): Promise<boolean>; deps: WorkerDeps };
-            rfqService: ServiceWithEm;
-            adminService: ServiceWithEm;
+            rfqService: ServiceWithEm & AdminServiceWithBus;
+            adminService: AdminServiceWithBus;
           };
         };
       }
@@ -103,7 +115,11 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
       },
     });
     expect(response.statusCode, response.body).toBe(201);
-    return (response.json() as { data: { id: string } }).data.id;
+    const id = (response.json() as { data: { id: string } }).data.id;
+    // `specs/192-quote-request-draft-share/` — only a shared quote expires; the
+    // share writes the date from the days.
+    await shareQuoteRequestForTest(h.app, id);
+    return id;
   };
 
   /** Nothing has happened to the request for `days`. */
@@ -288,13 +304,12 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
       const channel = em.create(SalesChannel, {
         code: `qr-expiry-${Date.now()}`,
         name: { 'en-US': 'QR expiry probe' },
-        isPublic: true,
         defaultLanguage: 'en-US',
         defaultCurrency: 'PLN',
         languages: ['en-US'],
         currencies: ['PLN'],
       });
-      await em.persistAndFlush(channel);
+      await em.persist(channel).flush();
       otherChannel = { id: channel.id, code: channel.code };
     });
 
@@ -439,6 +454,42 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
       };
     };
 
+    /**
+     * {@link duringNext} for a write that runs as a Command (issues #1824,
+     * #2474): `inject` runs inside the next Command's own `em.find` —
+     * between its reading the request and its taking the row — or its own
+     * `em.flush`, while it holds the row.
+     */
+    const duringNextCommand = (
+      service: AdminServiceWithBus,
+      method: 'find' | 'flush',
+      inject: () => Promise<void>,
+    ): (() => void) => {
+      const original = service.deps.commandBus;
+      let done = false;
+      service.deps.commandBus = {
+        run: (command) =>
+          original.run({
+            ...command,
+            run: (ctx) => {
+              const target = ctx.em as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+              const real = target[method]!.bind(ctx.em);
+              target[method] = async (...args: unknown[]) => {
+                if (!done) {
+                  done = true;
+                  await inject();
+                }
+                return real(...args);
+              };
+              return command.run(ctx);
+            },
+          }),
+      };
+      return () => {
+        service.deps.commandBus = original;
+      };
+    };
+
     it('sweep first: the buyer’s accept is refused with a conflict, and the request is Expired and nothing else', async () => {
       const id = await createdFromAdmin();
       await quietFor(id, EXPIRY_DAYS + 1);
@@ -470,7 +521,7 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
       const id = await submitted();
       await quote(id);
       await quietFor(id, EXPIRY_DAYS + 1);
-      const restore = duringNext(handle().adminService, 'find', async () => {
+      const restore = duringNextCommand(handle().adminService, 'find', async () => {
         await worker().sweep();
       });
       try {
@@ -495,7 +546,7 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
       const versionBefore = (await row(id)).version;
       let swept: Sweep | undefined;
       // The accept holds the row and is about to write it when the sweep runs.
-      const restore = duringNext(handle().rfqService, 'flush', async () => {
+      const restore = duringNextCommand(handle().rfqService, 'flush', async () => {
         swept = await worker().sweep();
       });
       try {
@@ -524,10 +575,18 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
       await quietFor(older, EXPIRY_DAYS + 0.5);
       await quietFor(younger, EXPIRY_DAYS + 0.25);
       const deps = worker().deps;
-      const original = deps.notificationService.enqueue;
+      const original = deps.notificationService.record;
       let accepted: number | undefined;
-      deps.notificationService.enqueue = (async (...args: never[]) => {
-        if (accepted === undefined) accepted = (await accept(younger)).statusCode;
+      let accepting = false;
+      deps.notificationService.record = (async (...args: never[]) => {
+        // The recording step is shared, and the accept records inside its own
+        // row lock (`specs/179-rfq-and-customer-notifications/` WP-04): only the
+        // sweep's call starts the accept, and only once.
+        const input = (args as unknown as [unknown, { change: string }])[1];
+        if (input.change === 'expired' && !accepting) {
+          accepting = true;
+          accepted = (await accept(younger)).statusCode;
+        }
         return original.apply(deps.notificationService, args);
       }) as never;
       try {
@@ -536,7 +595,7 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
         expect(result).toMatchObject({ expiredCount: 1, failedCount: 0 });
         expect(announced).toEqual([older]);
       } finally {
-        deps.notificationService.enqueue = original;
+        deps.notificationService.record = original;
       }
       expect(await statusOf(older)).toBe('Expired');
       const final = await row(younger);
@@ -559,10 +618,10 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
     await quietFor(healthy, EXPIRY_DAYS + 0.1);
 
     const deps = worker().deps;
-    const original = deps.notificationService.enqueue;
-    deps.notificationService.enqueue = (async (...args: never[]) => {
-      const input = (args as unknown as Array<{ quoteRequestId: string }>)[0]!;
-      if (input.quoteRequestId !== healthy) throw new Error('expiry rules test: this request always fails');
+    const original = deps.notificationService.record;
+    deps.notificationService.record = (async (...args: never[]) => {
+      const input = (args as unknown as [unknown, { rfq: { id: string } }])[1];
+      if (input.rfq.id !== healthy) throw new Error('expiry rules test: this request always fails');
       return original.apply(deps.notificationService, args);
     }) as never;
     deps.batchSize = 2;
@@ -581,7 +640,7 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
       expect(await worker().hasExpirable(later)).toBe(true);
       expect(await worker().sweep(later)).toMatchObject({ expiredCount: 0, failedCount: 2 });
     } finally {
-      deps.notificationService.enqueue = original;
+      deps.notificationService.record = original;
       delete deps.batchSize;
       delete deps.onRequestFailed;
     }

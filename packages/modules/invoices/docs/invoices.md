@@ -1,34 +1,406 @@
 ---
-title: invoices
-description: PDF invoice / proforma generation + asset linkage
+title: Invoices
+description: VAT invoices, proformas and corrective invoices issued against orders, with PDFs rendered from document templates
 ---
 
-# `invoices`
+# Invoices (`invoices`)
 
-Generates proforma and final invoice PDFs, registers them under the
-`assets` module, and links them from the originating Order.
+Issues VAT invoices, proformas and corrective invoices against an Order, and
+renders their PDFs on demand from the invoice document template. ERP-imported
+sale documents (`origin: erp_import`, including `wz` dispatch notes) are listed
+beside them.
 
 ## Public surface
 
-Admin list is gated by `orders:read`.
+Admin routes are gated by the module's own codes: `invoices:read` for reading
+and downloading, `invoices:write` for issuing, regenerating and e-mailing.
 
 | Verb + Path | Audience | Purpose |
 | --- | --- | --- |
-| `GET /api/v1/orders/:id/invoice` | customer | Download invoice PDF (404 `INVOICE_NOT_READY` until status='ready'; binary Content-Type once ready). Admin uses the same endpoint via the storefront origin to re-download. |
-| `GET /api/v1/admin/invoices` | admin | List all invoices with `filter[status]` / `filter[orderId]`; default limit 50, capped at 200 |
+| `GET /api/v1/admin/invoices` | admin (`invoices:read`) | List with `filter[status]`, `filter[kind]`, `filter[orderId]`, `filter[orderNumber]`, `filter[salesChannelId]`, `filter[issuedFrom]` / `filter[issuedTo]`, `filter[totalMin]` / `filter[totalMax]`; default limit 50, capped at 200; newest first, paged by the opaque `pagination.cursor` passed back as `?cursor=` |
+| `GET /api/v1/admin/invoices/:id` | admin (`invoices:read`) | Invoice detail |
+| `GET /api/v1/admin/invoices/:id/pdf` | admin (`invoices:read`) | Download the PDF, rendered on demand |
+| `POST /api/v1/admin/orders/:orderId/invoices` | admin (`invoices:write`) | Issue a VAT invoice or a proforma (`kind`, optional `saleDate`, `paymentDueDate`); `201` with the invoice and the e-mail outcome |
+| `POST /api/v1/admin/invoices/:id/regenerate-pdf` | admin (`invoices:write`) | Re-run the render to surface a template error; stores nothing |
+| `POST /api/v1/admin/invoices/:id/send-email` | admin (`invoices:write`) | (Re)send the invoice e-mail, optionally choosing `mode` (`attachment` / `link`) |
+| `GET /api/v1/admin/debit-notes` | admin (`invoices:read`) | List the debit notes, with `filter[orderId]` and `filter[returnCaseId]`; default limit 50, capped at 200; newest first, paged by `pagination.cursor` (see *Debit notes*) |
+| `GET /api/v1/admin/debit-notes/:id` | admin (`invoices:read`) | Debit note detail |
+| `GET /api/v1/admin/debit-notes/:id/pdf` | admin (`invoices:read`) | Download the debit note's PDF, rendered on demand |
+| `GET /api/v1/orders/:id/invoices` | customer | The ready invoices of an order the customer may see |
+| `GET /api/v1/orders/:id/invoices/:invoiceId/pdf` | customer | Download one of them; `404 NOT_FOUND` until it is `ready` |
+| `GET /api/v1/account/organization/invoices` | customer | The Organization's ERP-imported sale documents, with their attachments |
+| `GET /api/v1/orders/:id/invoice` | customer | Single-invoice download, registered by `orders`: the order's newest `ready` document of kind `invoice`, rendered from the invoice template. A proforma or a correction is never served here, so `404 INVOICE_NOT_READY` until an invoice is `ready`. Every other document is at `…/invoices/:invoiceId/pdf` |
 
 ## Generation flow
 
-`invoice-service.ts#generate()` runs after `order.confirmed`: pulls the
-Order + items + buyer Address snapshot, renders a PDF via a small,
-dependency-light renderer, persists the bytes through the `assets` module,
-and writes the asset id back onto the Order. Failures emit
-`invoice.generation_failed.v1` for an admin retry queue.
+An invoice is issued by an operator, or automatically: when an order reaches
+the status named in `invoices.auto_issue.trigger_status` (empty by default,
+which means manual issuance only), the subscriber on `order.status_changed.v1`
+(`services/auto-issue-reactor.ts`) issues one VAT invoice per order. It is
+idempotent and best-effort: a failed automatic attempt is logged and leaves
+manual issuance available. Issuance snapshots the order's lines into
+`invoice_lines`, draws the number and emits `invoice.issued.v1` (a correction
+emits `invoice.corrected.v1`). With `invoices.email.send_on_issue` on (off by
+default) the invoice e-mail goes out, carrying the PDF as an attachment or a
+link to the customer panel (`invoices.email.delivery_mode`, default
+`attachment`). The PDF is not stored: every download is rendered from the
+document template (see *PDF templates*).
+
+### Unit prices and line values
+
+An invoice line carries the order line's **unit net price at up to four decimal places**
+(`invoice_lines.unit_net_price`, `numeric(14,4)`), and its net value is the unit price × the
+quantity rounded half-up to two places once — the order line's own net. The PDF's *Cena netto*
+column shows the unit price with its significant places, up to four (0,0125), and two when the third
+and fourth are zero; the value columns and the totals show two. A Polish invoice may state a unit
+price this precisely: the VAT Act names the unit net price without fixing its decimal places.
+
+### What a VAT invoice records as paid, and when it is not issued
+
+A VAT invoice records as paid what was received for the order and kept:
+each captured payment attempt, less everything refunded. An order recorded as
+paid with nothing captured (a confirmed bank transfer), or with `payments`
+absent, was received in its stored total. An order on credit terms is unpaid by
+arrangement when it is invoiced, and nothing of it is counted as paid.
+
+Every refund counts once, whichever way it was made:
+
+- a refund through the payment gateway, as `payments` recorded it;
+- a return settled with a **refund by bank transfer** (any order not paid
+  through a gateway — the operator makes the transfer) or with a **credit to
+  the credit limit**, as the return recorded it. A refund still waiting for a
+  person to make it is not counted;
+- an order an operator marked as **refunded** was refunded everything that was
+  received for it: its whole total when nothing was captured, and what was
+  captured otherwise — a refund settled by hand, for example after the gateway
+  reported an amount the payment could not record. The mark is never added to
+  refunds already recorded: a gateway refund on the payment counts once.
+
+With the `returns` module switched off, only the refunds `payments` recorded
+are deducted.
+
+An order **refunded in full before it was invoiced** — the refunds equal what
+was received and cover the whole order total — is not invoiced: there is no
+sale left to document. Issuing answers `422 INVOICE_ORDER_REFUNDED` and draws
+no number; automatic issuance skips the order and logs the reason. An order
+refunded only in part is invoiced, with what was kept as paid. The refunds of
+returns and complaints settled before the invoice do not count here: their
+corrections, issued straight after the invoice, document them (below).
+
+The order's **first VAT invoice documents the sale as it was delivered**
+(accountant's ruling of 2026-12-20, issue #2787): every order line at its
+ordered quantity, the whole order discount, the delivery and the payment
+surcharge, whatever came back before the invoice. The tax point was the
+delivery, so a **return settled before the invoice** — kind *return*, settled
+with a refund or a credit, whether or not the money has been paid out yet — is
+documented by a corrective invoice issued straight after it, one per return
+case, as for a return settled after the invoice (*Corrective invoices*, below).
+An order returned in full before it was invoiced is invoiced in full and
+corrected to zero, or to what was withheld as a fee. The invoice does not deduct such a
+return's refund from what was paid: the correction accounts for it, and an
+operator's *refunded* mark does not count it either. A replacement and a repair
+change nothing. With the `returns` module switched off, no correction follows.
+Invoices issued before 0.117.0 listed only the lines the buyer kept and are not
+changed.
+
+A **parcel refused and never delivered** is the exception (issue #2787). An
+operator marks such a return case *Parcel refused — never delivered* before
+settling it (see *Returns*). Goods that never reached the buyer were never
+sold, so the first VAT invoice leaves the refused quantities off, with the
+discount they carried and the delivery and surcharge the refusal refunded, and
+no corrective invoice follows for them: the case's correction is *not due*, and
+its refund counts as refunded on the invoice like any other. With no supply
+there is no fee to charge, so a refused parcel withholds only
+damages, documented on a debit note (see *Debit notes*), and the VAT invoice
+charges nothing for it. Only refused cases are composed
+this way; every other return is still corrected after the invoice. An order
+whose every parcel was refused has no sale to invoice: issuing answers
+`422 INVOICE_ORDER_REFUNDED` with `details.reason` `returned_in_full`. When the
+order already has its VAT invoice, the refusal is corrected like any return,
+named as a refusal (*Corrective invoices*, below).
+
+A **proforma** is a request for payment, not a VAT document, and still lists
+only what the buyer kept: each order line at its ordered quantity less what the
+order's settled returns took back, a line returned in full left off, the
+delivery and the surcharge less what a consumer's withdrawal refunded of them,
+and the kept goods' share of the discount. It is not refused for an order
+refunded in full.
+
+An **amount withheld on a return** — the operator approved less than the
+default refund — is a fee or damages, as the operator declares it on the
+return line (see *Returns*). A **fee** is part of the goods'
+price, at their VAT rate (owner ruling of 2026-11-07): a fee included in the
+sale. On a VAT invoice it simply stays charged, since the return's correction
+credits only what was refunded, and the correction's line names it, gross:
+*Returned goods (return RMA-… of 2026-12-11; 2.30 PLN gross withheld:
+opened packaging): product* on an English invoice, the basis being the
+operator's reason (*return-related fee* on a line settled before 0.117.0). What a return's refund was lowered by
+because a complaint had already refunded part of the line (the line ceiling) is
+the complaint's money, not a fee, and is not named. A proforma charges a
+withheld amount on a line of its own, *Retained on return: product*
+(`line_kind: retained`), at that line's VAT rate; its net is what makes the
+rate's VAT row the kept goods' gross plus that amount, under the same per-rate
+method. The withheld amount carries no share of the order discount: the returned
+goods take their whole share back. **Damages** are outside VAT: the correction
+credits the returned goods in full, as if nothing were withheld, and a debit
+note documents the amount (below).
+
+### Debit notes
+
+A debit note (*nota księgowa*) documents damages, or a contractual penalty,
+withheld on a return line, since 0.117.0 (issue #2787). It is not a VAT
+document: it carries no VAT rate, net or VAT summary, and it is never an
+invoice. The `returns` module asks for one when a settlement withholds damages,
+through `debitNotePort`, and this module checks it before any money moves and
+issues it after the refund and the correction. One note per return case, one
+line per order line, each naming the case's RMA number, the product and the
+operator's reason; on a refused parcel
+*Odszkodowanie za nieodebranie przesyłki — zwrot RMA-…: product*. A note issued
+after the customer's data was erased has no reason left, and its line states
+*związane ze zwrotem towaru* (`debitNote.reasonGeneric`) instead. The note records the seller and the buyer as
+on the order, the order's number, the case, the day it was settled, and the VAT
+invoice and corrective invoice of the order when they exist; a note issued
+before the first VAT invoice names neither. It states that it was settled by
+set-off against the refund.
+
+- **Paid.** The buyer paid the damages and did not get them back, yet they are
+  not paid toward the order's VAT documents: a VAT invoice records as paid what
+  was received less what was refunded less the damages of the order's returns
+  (accountant's ruling of 2026-12-21). So the invoice less its corrections
+  is what the buyer paid, less the refunds, less the damages.
+- **Refused.** A note with no line, or a line of no amount, is refused with
+  `422 DEBIT_NOTE_EMPTY` (`details.returnCaseId`); a seller with no company data
+  with the invoice's own refusal. Before settlement either refusal stops the
+  settlement, and nothing is issued.
+- **Read.** **Invoices → Debit notes** lists them, newest first, with the
+  case, the order and the amount, and downloads each PDF; the command palette
+  opens the list (*Debit notes*). A holder of `invoices:read` sees the notes of
+  the orders within their reach, as for invoices. The return case links its
+  note. The note is never in the invoice list, the order's documents or the
+  storefront, and no reader of invoices, such as `invoiceReadPort`, lists it.
+- **No event.** Issuing a note emits nothing: nothing downstream of invoices,
+  a ledger or e-invoicing, may take it for an invoice.
+- **PDF.** A fixed layout, printed in Polish and drawn on demand; no document
+  template applies.
+
+A **complaint refunded before the order was invoiced** is a price reduction
+granted after delivery. The VAT invoice charges the goods at full value, and
+the complaint's corrective invoice is issued straight after it, as for a
+complaint settled after the invoice (*Corrective invoices*, below): it
+references the invoice, carries the invoice's sale date and reduces the goods at
+their VAT rate. It counts every complaint settled with a refund or a credit,
+whether or not the money has been paid out yet; a complaint not settled yet,
+rejected, cancelled, replaced or repaired changes nothing. The invoice does not
+deduct such a complaint's refund from what was paid: the correction accounts for
+it. On a gateway order that holds whatever state the refund is in, and only up to
+what the gateway recorded beyond the order's other refunds: a refund the
+gateway has not reported yet, or one paid out later by hand through it, is never
+deducted twice nor shown as an overpayment. A complaint settled before 0.116.0,
+whose case says no corrective invoice was due, counts the same way. For example, of 3 × 10.00 and 1 × 20.00 net at 23 % (61.50 paid) a complaint
+refunds 12.30 on the first line: the invoice is 61.50, paid 61.50, and the
+correction issued straight after it credits 10.00 net and 2.30 VAT.
+
+Issuing the invoice answers what became of those corrections: `corrections` in
+the response lists each one `issued` (its case, invoice id and number) and each
+one `failed` (its case and the refusal's error code). A correction that cannot be
+issued leaves the invoice issued, and so does any other error after the invoice
+is saved: the issue still answers `201` and still sends the invoice's e-mail,
+with one `failed` entry whose case is `null` when the error belongs to no one
+case — `MODULE_DISABLED` when `returns` was switched off in between. The complaint's refund then records the
+corrective invoice as failed, and an operator with `returns:write` issues it from
+the case once the cause is fixed (*Issue corrective invoice*). Until the invoice
+exists, the case says that its correction is waiting for it.
+
+A **proforma** issued after such a complaint shows it as a price reduction on a
+line of its own, *Obniżka ceny (reklamacja): product*
+(`line_kind: price_reduction`). The line has quantity 0, the product's VAT rate
+and unit, and a negative value: the complaint money, its net worked out so that
+the rate's VAT row is the kept goods' gross less that money, under the same
+per-rate method. Its unit price is that net spread over the units kept, for
+information only. It carries no share of the order discount. Per order line,
+what a return withheld and what a complaint refunded are netted into one line:
+*Retained on return* when more was withheld, the price reduction when more was
+refunded, and no line when they cancel. A refund still waiting for a person is
+taken off the proforma before it is deducted from what was paid, so until it is
+paid the proforma shows it as an overpayment.
+
+### Corrective invoices
+
+A return or a complaint settled with a refund or a credit **after** the order
+was invoiced gets a corrective invoice (`kind: correction`), one per case. It
+credits gross amounts, at the VAT rate of the invoice line it corrects, and never
+more than is left of the invoice. A replacement or a repair moves no money and
+issues no correction.
+
+Since 0.117.0 (issue #2819) that correction is **mandatory** after a VAT invoice
+this module issued (`origin: platform`): the *Returns* settlement cannot switch
+it off, and refuses `createCorrectiveInvoice: false` with
+`422 VALIDATION_FAILED`, `details.code` `corrective_invoice_required` (art.
+106j(1) of the Polish VAT Act: an issued invoice whose taxable amount goes down
+is corrected). An ERP-imported invoice (`origin: erp_import`) is corrected where
+it was issued, so the operator's choice stays there. A VAT invoice this module
+issued is never edited or cancelled in place: no route or Command changes its
+lines, its amounts or its number once it is `ready`, and a correction is the
+only way its value changes. `invoiceReadPort` records carry `origin`, so a module that reads
+them can tell the two apart.
+
+**A return** credits the goods that came back. Its line names the return and
+the day it was settled in the shop's time zone (`returns.time_zone`), never the
+day the goods were received: *Zwrot towaru (zwrot RMA-… z dnia 2026-12-11):
+product*, and, when something was withheld, the fee and its basis, gross (see
+above). When a line came back in full before the first invoice after a
+complaint on it, the return case that completes the line issues one correction
+crediting its refund and the complaint money together, named *Zwrot towaru po
+reklamacji (reklamacja RMA-… uzgodniona 2026-12-03; zwrot RMA-… z dnia
+2026-12-11): product*; that complaint gets no correction of its own for the
+line. A **parcel refused and never delivered**, settled after the invoice,
+zeroes its goods the same way, and its line names the refusal, never a receipt
+of the goods: *Delivery refused (return RMA-… of 2026-12-12): product* on an
+English invoice, and its Polish equivalent, which states a refusal to accept
+the parcel, on a Polish one (`lines.deliveryRefused`), the date again the day
+the case was settled in `returns.time_zone`. On an invoice issued under the
+per-rate VAT method, the correction is worked out from what the invoice keeps:
+
+- When the case refunds its default amount, the invoice keeps, at each rate,
+  exactly the VAT on the sum of the nets of the kept quantities: the same
+  figures an invoice issued after the return would show. For example, returning
+  one unit of 3 × 10.01 net at 23 % (36.94 gross) refunds 12.32, and the
+  correction credits 10.01 net and 2.31 VAT, which leaves 20.02 net and 4.60 VAT.
+- When the operator approved a lower amount, the invoice keeps the rest of the
+  gross at that rate, split into net and VAT by the same rule. For a few amounts
+  no net gives that gross exactly (6.00 of 12.32 at 23 %, for example). The
+  correction itself then follows the rule, and what the invoice keeps may differ
+  from it by 0.01 at that rate until the next correction. The money is always
+  exact.
+- The returned goods' whole share of the order discount is credited back on a
+  0 % line, whatever amount was approved, and the goods are credited at the
+  approved amount plus that share. What was withheld stays on the invoice at the
+  goods' VAT rate, as an invoice issued after the return shows it. For example,
+  on 3 × 10.01 at 23 % less a 6.94 discount, approving 5.00 for one unit credits
+  5.94 net and 1.37 VAT at 23 % and −2.31 at 0 %, a total of 5.00, and leaves
+  24.09 net and 5.54 VAT at 23 % and −4.63 at 0 %. Corrections issued before
+  0.116.0 credited a share in proportion to the amount approved and are not
+  changed.
+- The delivery and the payment surcharge are credited only on a consumer's
+  withdrawal: the return that completes the withdrawal from a B2C order. Each is
+  credited on a line of its own (`lineKind` `delivery` or `payment_surcharge`),
+  named like the invoice's line and at its VAT rate (0 % today), for the amount
+  the settlement refunded. After a full withdrawal the invoice nets to zero. A
+  correction that would credit more of a charge than the invoice still charges
+  for it is refused with `422 INVOICE_CORRECTION_EXCEEDS_CHARGE_REMAINING`
+  (`details.code` is the charge, `delivery` or `payment_surcharge`, with
+  `remaining` and `currency`), before any money moves.
+  Business customers' returns never credit them.
+
+**A complaint** settled with money is a **price reduction**: the buyer keeps the
+goods, so their price is reduced and no quantity comes back. The correction's
+line is named
+*Uznana reklamacja (RMA-… uzgodniona 2026-12-10) – obniżka ceny: product*
+on a Polish invoice and
+*Accepted complaint (RMA-… agreed 2026-12-10) – price reduction: product*
+on an English one, with the day the complaint was settled, and has quantity 0. The correction is
+recorded in the VAT period in which it is issued; the date the complaint was
+accepted is printed in its reason. Its net value is the reduction, and its unit
+price is the reduction spread over the units still on the invoice. It credits no
+discount, because the discount stays with the kept goods, and it does not lower
+the quantity a later return of the same line is credited from. For an
+integration that reads invoice lines: on a correction or a proforma, a line with
+quantity 0 and a non-zero net value is a price reduction, and its value is its
+net and gross values. A VAT invoice never carries one.
+
+**The reason and the cause.** A correction issued from 0.117.0 on states, once for
+the whole document, why it corrects and what caused it:
+
+- `correctionReason` — the reason of its lines without the product, from the same
+  wording and in the invoice's language:
+  *Zwrot towaru (zwrot RMA-… z dnia 2026-12-11)* for a return,
+  *Uznana reklamacja (RMA-… uzgodniona 2026-12-10) – obniżka ceny* for a complaint. Lines that state different reasons (a fee withheld on
+  one of them, say) give each reason once, joined with `; `. The text is at most 256
+  characters, the length a structured e-invoice carries a correction's reason in. A
+  longer one first lists fewer of the complaints a returned line folds in, ending the
+  list with `…`, and always keeps the return and its day. Still too long, it keeps as
+  many whole reasons as fit and ends with `; …`, so a reason is never cut in the
+  middle. A correction that credits only the delivery or the surcharge states its
+  return. A caller that sends no return day gets the same wording without the day,
+  such as *Zwrot towaru (zwrot RMA-…)*, so every correction issued from 0.117.0 on
+  has a reason. A fee is stated in the generic wording, *…; 2.00 PLN gross
+  withheld: return-related fee)* on an English invoice, even when the line names it with the
+  reason the operator typed: that free text stays on the line, never in the
+  reason or the event. Damages withheld on a return name nothing here, since the
+  correction credits the goods in full: the reason is the return's, or the
+  refusal's, and the cause `return` or `refused_parcel`.
+- `correctionCause` — `return`, `complaint`, `refused_parcel`, or `mixed` when more than
+  one applies, such as a line returned in full after the complaints it folds in. More
+  values may be added later. A consumer that meets a value it does not know treats the
+  correction as `mixed` and reads its reason.
+
+The PDF prints the reason right under the title, as *Przyczyna korekty: …* on a
+Polish invoice (`pdf.label.correctionReason`). Both fields are on the admin invoice
+detail, on the `invoiceReadPort` record, and on the `invoice.corrected.v1` payload,
+for an e-invoicing producer to read. A correction issued before 0.117.0, and every
+other kind of invoice, has `null` in both, and nothing is filled in afterwards.
+
+A correction that would credit more goods at one VAT rate than the invoice still
+charges at that rate is refused with
+`422 INVOICE_CORRECTION_EXCEEDS_RATE_REMAINING` (`details`: `taxRate`,
+`vatRatePercent`, `remaining`, `currency`), before any money moves.
+
+The other refusals of issuance and correction (issue #633; each was
+`VALIDATION_FAILED` before):
+
+| Refusal | Code | `details` |
+| --- | --- | --- |
+| The seller's VAT number and company data are not configured | `422 INVOICE_SELLER_DATA_MISSING` | `setting` |
+| A correction in another currency than the corrected invoice's | `422 INVOICE_CORRECTION_CURRENCY_MISMATCH` | `requestedCurrency`, `invoiceCurrency`, `originalInvoiceId` |
+| A correction total above what its lines and charges credit, or (`details.code: below_charges`) below the charges alone | `400 INVOICE_CORRECTION_TOTAL_EXCEEDS_LINES` | `total`, `linesTotal`, `currency` |
+| A correction with no line and no charge, which would credit nothing (issue #2787); no number is drawn, whoever asks | `422 INVOICE_CORRECTION_EMPTY` | `originalInvoiceId` |
+
+The **amount due** is the gross less what was paid, and never negative. When
+more was paid than the gross, the amount due is 0 and the invoice states the
+difference as the **overpayment** (`overpayment` in the API, the
+*Overpayment* row on the admin screen, *Nadpłata* on the PDF — the label is a
+setting of the totals block, and the row can be hidden there).
+
+## Orders paid by a related payer {#orders-paid-by-a-related-payer}
+
+An order placed with a related payer (the *Related payers* module) carries the payer's billing
+snapshot, so its invoice is issued to the payer. The invoice ledger records it under the payer —
+`payerOrganizationId ?? organizationId` — and the admin invoice list's reach and its
+*Billed organization* filter use the same expression, so such an invoice is listed under the payer and not
+under the buyer. The payer downloads it through its read-only view of the order.
 
 ## Entities
 
-`Invoice` (number, issued/dated timestamps, asset reference,
-`type ∈ {proforma, final}`).
+`Invoice` (number, `kind ∈ {invoice, proforma, correction, wz}`,
+`status ∈ {pending, ready, cancelled}`, `origin ∈ {platform, erp_import}`,
+issued/sale/due dates, currency and totals; immutable once `ready`, changed only
+by a correction).
+
+`DebitNote` and `DebitNoteLine` (a debit note and its lines, immutable once
+issued; see *Debit notes*).
+
+`InvoiceLine` (an immutable snapshot of one line at issuance). Its `lineKind`
+says what the line is: `goods`, `delivery`, `payment_surcharge`, `discount`,
+`retained` (an amount withheld on a return) on an invoice or a proforma, or
+`price_reduction` (a complaint refunded before the proforma) on a proforma. Every line of a
+document issued from this release records it, the 0 % delivery and surcharge
+lines included; it changes no amount. A line issued before, and a correction's
+goods, price-reduction and discount lines, carry `null` and are told apart as
+before, by whether they name an order line, by their quantity and by their
+sign. A correction's credited delivery or surcharge carries `delivery` or
+`payment_surcharge`.
+
+The invoice detail (`InvoiceDetail` in `@endora-commerce/contracts`, returned by
+`GET /api/v1/admin/invoices/:id` and handed to the PDF render) publishes both
+stored fields on every line of an invoice, a proforma and a correction:
+`orderItemId` (the order line the invoice line was issued from, or `null`) and
+`lineKind` (the kind above, or `null`). A price reduction names, through
+`orderItemId`, the goods line it reduces: the goods line with the same
+`orderItemId` on the same proforma or, for a correction, on the original. A
+consumer of the detail, such as an e-invoice serializer or an ERP export,
+matches the two on `orderItemId` rather than on the line's name, which a
+translation override can change. Both fields are optional in the schema, so a
+producer outside this module may leave them out.
 
 ## Numbering
 
@@ -47,6 +419,10 @@ document kind and scopable per sales channel:
 | VAT invoice | `invoices.numbering.invoice.pattern` | `FV {seq}/{channel}/{YYYY}` |
 | Proforma | `invoices.numbering.proforma.pattern` | `PRO {seq}/{channel}/{YYYY}` |
 | Correction | `invoices.numbering.correction.pattern` | `KOR {seq}/{channel}/{YYYY}` |
+| Debit note | `invoices.numbering.debit_note.pattern` | `NK {seq}/{channel}/{YYYY}` |
+
+The system-default channel's debit notes start as `NK {seq}/{YYYY}`, as its
+invoices keep their historical shape.
 
 ### Tokens
 
@@ -87,6 +463,29 @@ A deployment that is already configured into a collision is reported at boot,
 once per colliding pair, and is **not** blocked: a fixable invoicing
 misconfiguration must not become a storefront outage.
 
+## In the audit log
+
+Issuing an invoice and issuing a correction are each one entry in the
+platform-wide audit log (`invoice.issued`, `invoice.corrected`). That log is read
+by everybody holding `audit_log:read` whatever Organizations they may see, so an
+entry names the document and holds no amount: its number, kind, order, sales
+channel and — for a correction — the original invoice, how many lines reduced a
+price and which kinds of charges were credited (`chargeKinds`). The totals are on
+the invoice itself. Entries recorded before this change keep the amounts they
+were written with.
+
+Each document is issued as a Command, so its entry is written in the same
+transaction as the document, its lines and its number: an issued document always
+has its entry, and a refused issuance leaves neither. The entry names the operator
+in scope: the one who issued the invoice, the one who settled the return a
+correction belongs to, or the one whose order status change triggered automatic
+issuance. Issuance with no operator in scope, such as a status change made by a
+background job, records the entry with no operator.
+
+Issuing a debit note is one entry, `debit_note.issued`, naming the note's
+number, order, return case and sales channel and how many lines it has, never an
+amount or a reason.
+
 ## Extension points
 
 - **Numbering scheme** — `services/invoice-number-generator.ts` renders the
@@ -110,6 +509,11 @@ produced from the default invoice template of the invoice's sales channel,
 else the default for all channels, else the built-in invoice layout. Invoice
 PDFs are printed in Polish.
 
+The logo block prints an image picked from the assets library. A PDF loads
+nothing from a web address: a template that names its logo by URL is refused
+when it is saved, and one stored before that prints without a logo until the
+image is picked from the library.
+
 The KSeF number is printed exactly once: by a placed block that prints it, or
 otherwise by the header.
 
@@ -118,3 +522,9 @@ is withdrawn; invoice templates are managed through
 `/api/v1/admin/document-templates`. Invoicing cannot be switched on without
 Document templates, and Document templates cannot be switched off while
 invoicing is on.
+
+## When organizations are merged {#when-organizations-are-merged}
+
+The duplicate's invoices move to the organization that stays. The issued document, with the
+buyer's name, tax ID and address as printed, does not change. See *Merging duplicate
+organizations* in the Organizations documentation.
