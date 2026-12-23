@@ -9,7 +9,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import { AdminUser } from '../../../../packages/modules/admin_users/src/backend/entities/admin-user.entity.js';
 import type { AdminRolePort, AuthSessionPort } from '@endora-commerce/contracts';
 import { describe, expect, it } from 'vitest';
-import type { AuditLogService } from '@endora-commerce/platform/composition';
+import type { Command, CommandBus, CommandContext } from '@endora-commerce/platform/commands';
 import { hashPassword, verifyPassword } from '@endora-commerce/platform/kernel';
 import { AdminUserService } from '../../../../packages/modules/admin_users/src/backend/services/admin-user-service.js';
 
@@ -20,8 +20,8 @@ import { AdminUserService } from '../../../../packages/modules/admin_users/src/b
  *      so no session can be obtained with the old password after the
  *      revocation — revoking first left a sign-in between the two steps
  *      holding a session nothing would revoke;
- *   2. the audit row names the action and the route taken and carries neither
- *      the password nor its hash;
+ *   2. the write runs as a Command whose audit entry names the action and the
+ *      route taken and carries neither the password nor its hash;
  *   3. nothing catches a refusal from `auth` — the reset reports the failure
  *      instead of a success it did not achieve.
  */
@@ -41,7 +41,7 @@ interface AuditRecord {
 
 async function makeAdmin(): Promise<AdminUser> {
   return {
-    id: 'a-1',
+    id: '00000000-0000-4000-8000-781000000105',
     email: 'operator@example.test',
     firstName: 'Ada',
     lastName: 'Operator',
@@ -72,12 +72,28 @@ function tracingEm(
   return () => em;
 }
 
-function recordingAuditLog(entries: AuditRecord[]): AuditLogService {
+/** Records what the Command Bus would: one entry per Command, on the stub's `em`. */
+function recordingCommandBus(em: () => EntityManager, entries: AuditRecord[]): Pick<CommandBus, 'run'> {
   return {
-    recordWithin: (_em: EntityManager, input: AuditRecord) => {
-      entries.push(input);
+    run: async function run<T>(command: Command<T>): Promise<T> {
+      const ctx: CommandContext = {
+        em: em(),
+        actor: { actorAdminUserId: null, impersonatedCustomerAccountId: null, kind: 'admin' },
+        run,
+      };
+      const outcome = await command.run(ctx);
+      if (!outcome.skipAudit) {
+        entries.push({
+          action: command.action,
+          objectType: command.objectType,
+          objectId: command.objectId,
+          stateBefore: outcome.before ?? null,
+          stateAfter: outcome.after ?? null,
+        });
+      }
+      return outcome.result;
     },
-  } as unknown as AuditLogService;
+  };
 }
 
 const rolePort = {} as unknown as AdminRolePort;
@@ -93,16 +109,20 @@ describe('admin_users — peer password reset', () => {
       },
     } as unknown as AuthSessionPort;
 
+    const em = tracingEm(admin, steps);
     const service = new AdminUserService(
-      tracingEm(admin, steps),
+      em,
       rolePort,
       sessions,
-      recordingAuditLog(entries),
+      undefined,
+      undefined,
+      undefined,
+      recordingCommandBus(em, entries),
     );
 
-    const updated = await service.resetPassword('a-1', NEW_PASSWORD, FULL_ACCESS);
+    const updated = await service.resetPassword('00000000-0000-4000-8000-781000000105', NEW_PASSWORD, FULL_ACCESS);
 
-    expect(steps).toEqual(['flush', 'revoke:a-1']);
+    expect(steps).toEqual(['flush', 'revoke:00000000-0000-4000-8000-781000000105']);
     expect(await verifyPassword(updated.passwordHash, NEW_PASSWORD)).toBe(true);
     expect(await verifyPassword(updated.passwordHash, OLD_PASSWORD)).toBe(false);
   });
@@ -115,19 +135,23 @@ describe('admin_users — peer password reset', () => {
       destroyAllForAdmin: async () => {},
     } as unknown as AuthSessionPort;
 
+    const em = tracingEm(admin, steps);
     const service = new AdminUserService(
-      tracingEm(admin, steps),
+      em,
       rolePort,
       sessions,
-      recordingAuditLog(entries),
+      undefined,
+      undefined,
+      undefined,
+      recordingCommandBus(em, entries),
     );
-    const updated = await service.resetPassword('a-1', NEW_PASSWORD, FULL_ACCESS);
+    const updated = await service.resetPassword('00000000-0000-4000-8000-781000000105', NEW_PASSWORD, FULL_ACCESS);
 
     expect(entries).toHaveLength(1);
     const entry = entries[0]!;
     expect(entry.action).toBe('admin_user.change_password');
     expect(entry.objectType).toBe('admin_user');
-    expect(entry.objectId).toBe('a-1');
+    expect(entry.objectId).toBe('00000000-0000-4000-8000-781000000105');
     expect(entry.stateAfter).toMatchObject({ via: 'peer_reset' });
 
     const serialised = JSON.stringify(entry);
@@ -148,14 +172,18 @@ describe('admin_users — peer password reset', () => {
       },
     } as unknown as AuthSessionPort;
 
+    const em = tracingEm(admin, steps);
     const service = new AdminUserService(
-      tracingEm(admin, steps),
+      em,
       rolePort,
       sessions,
-      recordingAuditLog(entries),
+      undefined,
+      undefined,
+      undefined,
+      recordingCommandBus(em, entries),
     );
 
-    await expect(service.resetPassword('a-1', NEW_PASSWORD, FULL_ACCESS)).rejects.toThrow('MODULE_DISABLED');
+    await expect(service.resetPassword('00000000-0000-4000-8000-781000000105', NEW_PASSWORD, FULL_ACCESS)).rejects.toThrow('MODULE_DISABLED');
     // The new password is in force by then: the write precedes the revocation
     // on purpose, and the caller is told the reset did not complete.
     expect(admin.passwordHash).not.toBe(originalHash);
@@ -171,11 +199,15 @@ describe('admin_users — peer password reset', () => {
       },
     } as unknown as AuthSessionPort;
 
+    const em = tracingEm(null, steps);
     const service = new AdminUserService(
-      tracingEm(null, steps),
+      em,
       rolePort,
       sessions,
-      recordingAuditLog([]),
+      undefined,
+      undefined,
+      undefined,
+      recordingCommandBus(em, []),
     );
 
     await expect(service.resetPassword('a-missing', NEW_PASSWORD, FULL_ACCESS)).rejects.toThrow(

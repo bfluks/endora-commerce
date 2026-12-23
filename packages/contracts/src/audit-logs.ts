@@ -1,6 +1,19 @@
 import { z } from 'zod';
 
 /**
+ * The value an erased audit-snapshot field holds (issue #844).
+ *
+ * When a customer is anonymised, the platform rewrites the audit history of
+ * that subject in place: every key is kept, so a diff still says *which* fields
+ * changed, and every personal value becomes this marker. It is the **stored**
+ * value — the raw JSON, the CLI and an export print it as is — and a reader
+ * that shows it to a person translates it (the admin audit viewer draws
+ * `auditLog.erased`). Only a value equal to the marker is one: a string that
+ * merely starts with it is ordinary data.
+ */
+export const AUDIT_ERASED_MARKER = '[erased]';
+
+/**
  * Audit-log reference labels — "what is this row about, and where does it live?"
  * (feature 075, D-87 drain).
  *
@@ -67,7 +80,13 @@ export interface AuditReferenceResolver {
    * type; two modules may not claim the same one.
    */
   readonly referenceType: string;
-  resolve(ids: readonly string[]): Promise<AuditReferenceLabel[]>;
+  /**
+   * `language` (issue #2602) is the language the reader is answered in, any
+   * enabled translation language; absent when the caller has no reader. A
+   * resolver naming its rows per language reads it, and one that does not may
+   * leave it out of its signature.
+   */
+  resolve(ids: readonly string[], language?: string): Promise<AuditReferenceLabel[]>;
 }
 
 /**
@@ -103,10 +122,14 @@ export interface AuditReferenceRegistryPort {
    * Labels for these ids of this type, keyed by id. Ids the owner has no row for
    * are absent from the map, and so is every id of a type whose contributor is
    * not effectively present.
+   *
+   * `language` (issue #2602) is handed to the contributor's resolver
+   * unchanged: on a request, `await request.responseLanguage()`.
    */
   resolve(
     referenceType: string,
     ids: readonly string[],
+    language?: string,
   ): Promise<ReadonlyMap<string, AuditReferenceLabel>>;
 }
 

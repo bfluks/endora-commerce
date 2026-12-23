@@ -1,12 +1,14 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property } from '@mikro-orm/decorators/legacy';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
 /**
  * Link between a platform account and an external provider identity
- * (Google / Microsoft) — feature 042. Resolution is by the provider's
- * verified primary email; the `providerSubject` (`sub` claim) is the stable
- * provider-side id. Uniqueness constraints (declared in migration 067):
+ * (Google / Microsoft) — feature 042. A customer sign-in resolves by
+ * (`provider`, `providerSubject`): the `sub` claim is the stable provider-side
+ * id, and the e-mail address is only recorded. Uniqueness constraints
+ * (declared in migration 067):
  *   - (provider, provider_subject): one platform account per IdP identity;
  *   - (subject_type, subject_id, provider): one link per provider per account.
  */
@@ -18,6 +20,7 @@ export class MfaSocialIdentity {
   @PrimaryKey({ type: 'uuid' })
   id: string = randomUUID();
 
+  // merge-participation: no-host-reference — names a customer or an admin account, never an Organization or a Project
   @Property({ type: 'string', length: 16 })
   subjectType!: string;
 
@@ -32,7 +35,7 @@ export class MfaSocialIdentity {
   @Property({ type: 'string', length: 255 })
   providerSubject!: string;
 
-  /** Verified email at link time (used for resolution). */
+  /** The e-mail address the provider reported at the last link or sign-in. */
   @Property({ type: 'string', length: 320 })
   @Index()
   email!: string;

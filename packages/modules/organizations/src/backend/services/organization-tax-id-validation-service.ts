@@ -1,12 +1,15 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import { Organization } from '../entities/organization.entity.js';
-import { recordAuditFromContext } from '@endora-commerce/platform/commands';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import type { Command } from '@endora-commerce/platform/commands';
+import { makeRecordTaxIdValidationCommand } from '../commands/organization-tax-id-validation.command.js';
 import {
   OrganizationTaxIdValidation,
   type ReturnedAddress,
 } from '../entities/organization-tax-id-validation.entity.js';
 import type { VatValidator, VatValidationResult } from './vat-validator-port.js';
+import { ERROR_CODES, isUuidShape } from '@endora-commerce/contracts';
+import { HttpError } from '@endora-commerce/platform/http';
+import type { OrganizationEventBus } from './registration-service.js';
 
 /**
  * Owns the tax-ID validation flow (feature 026 US7).
@@ -24,7 +27,9 @@ import type { VatValidator, VatValidationResult } from './vat-validator-port.js'
  *
  * Output:
  *  - Always persists one `OrganizationTaxIdValidation` row, regardless of
- *    outcome. Provider outages produce `deferred` rows that the admin
+ *    outcome, as the `organization.tax_id_validation` Command (issue #2470):
+ *    the row, the Organization's summary and its one audit entry commit
+ *    together. Provider outages produce `deferred` rows that the admin
  *    can retry. The Organization itself NEVER fails its save because of
  *    a validation outage.
  */
@@ -50,8 +55,15 @@ export interface OrganizationTaxIdValidationServiceDeps {
   vies?: VatValidator;
   /** Ministerstwo Finansów adapter — production wires `new MinisterstwoFinansowClient()`. */
   mfPl?: VatValidator;
-  /** Feature 054 — audits the validation write co-transactionally when provided. */
-  auditLog?: AuditPort;
+  /** Runs the validation's write, `organization.tax_id_validation` (constitution XIII). */
+  commandBus: { run<T>(command: Command<T>): Promise<T> };
+  /**
+   * `specs/188-policy-points/` FR-036 — where
+   * `organization.tax_id_validation.resolved.v1` goes when a pending
+   * Organization's `deferred` lookup resolves, so the moderation policy is
+   * evaluated again. Absent, nothing is emitted.
+   */
+  events?: Pick<OrganizationEventBus, 'emit'>;
 }
 
 export class OrganizationTaxIdValidationService {
@@ -61,6 +73,7 @@ export class OrganizationTaxIdValidationService {
     organizationId: string,
     options: { limit?: number } = {},
   ): Promise<OrganizationTaxIdValidation[]> {
+    if (!isUuidShape(organizationId)) return [];
     const em = this.deps.emFactory();
     return em.find(
       OrganizationTaxIdValidation,
@@ -79,55 +92,49 @@ export class OrganizationTaxIdValidationService {
       deletedAt: null,
     });
 
-    const providerKind = this.pickProvider(org.taxId, input.providerHint ?? 'auto');
-    const result: VatValidationResult = await this.runProvider(providerKind, org.taxId);
-
-    const record = em.create(OrganizationTaxIdValidation, {
-      organizationId,
-      provider: providerKind,
-      outcome: result.outcome,
-      taxIdValue: org.taxId,
-      legalNameReturned: result.legalName,
-      addressReturned: result.address,
-      errorKind: result.errorKind,
-      requestedByAdminUserId: input.actorAdminUserId ?? null,
-    });
-    await em.persistAndFlush(record);
-
-    // Stamp the org's "last validation" summary fields regardless of
-    // outcome — the admin panel reads `vatValidatedAt`, `vatValidationProvider`,
-    // and `vatValidationOutcome` directly off the Organization.
-    org.vatValidatedAt = new Date();
-    org.vatValidationProvider = providerKind;
-    org.vatValidationOutcome = result.outcome;
-
-    let appliedOrg: TriggerValidationResult['organization'] = null;
-    if (input.applyAutoFill && result.outcome === 'validated' && result.legalName) {
-      org.legalName = result.legalName;
+    // `specs/177-tax-id-scope/` FR-006 — a personal organization has no tax ID,
+    // so there is nothing to validate: refused before any provider is called
+    // and before any history row is written.
+    const taxId = org.taxId;
+    if (taxId == null) {
+      throw new HttpError(422, ERROR_CODES.VALIDATION_FAILED, 'This organization has no tax ID.');
     }
-    if (this.deps.auditLog) {
-      recordAuditFromContext(this.deps.auditLog, em, {
-        action: 'organization.tax_id_validation',
-        objectType: 'organization',
-        objectId: org.id,
-        stateBefore: null,
-        stateAfter: {
-          provider: providerKind,
-          outcome: result.outcome,
-          appliedAutoFill: input.applyAutoFill && result.outcome === 'validated' && !!result.legalName,
-        },
+
+    // The provider is asked before the write's transaction opens; the Command
+    // reads the outcome before this attempt (`specs/188-policy-points/` R-16)
+    // on its own transaction, before it overwrites it.
+    const providerKind = this.pickProvider(taxId, input.providerHint ?? 'auto');
+    const result: VatValidationResult = await this.runProvider(providerKind, taxId);
+
+    const written = await this.deps.commandBus.run(
+      makeRecordTaxIdValidationCommand({
+        organizationId,
+        provider: providerKind,
+        taxId,
+        result,
+        applyAutoFill: input.applyAutoFill === true,
+        actorAdminUserId: input.actorAdminUserId ?? null,
+      }),
+    );
+    // `specs/188-policy-points/` FR-036, research R-16 — a deferred lookup of a
+    // pending Organization resolved: the moderation policy is evaluated again
+    // by this module's subscriber. After the commit, so it never announces an
+    // outcome that was not stored; ids and codes only.
+    if (
+      this.deps.events &&
+      written.previousOutcome === 'deferred' &&
+      result.outcome !== 'deferred' &&
+      written.status === 'pending_verification'
+    ) {
+      this.deps.events.emit('organization.tax_id_validation.resolved.v1', {
+        eventId: crypto.randomUUID(),
+        occurredAt: new Date().toISOString(),
+        organizationId,
+        outcome: result.outcome,
       });
     }
-    await em.flush();
-    if (input.applyAutoFill && result.outcome === 'validated' && result.legalName) {
-      appliedOrg = {
-        id: org.id,
-        legalName: org.legalName ?? null,
-        version: org.version,
-      };
-    }
 
-    return { record, organization: appliedOrg };
+    return { record: written.record, organization: written.organization };
   }
 
   private pickProvider(
