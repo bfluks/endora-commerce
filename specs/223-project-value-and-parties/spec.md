@@ -2,7 +2,8 @@
 
 **Feature Branch**: `feat/223-project-value-and-parties`
 **Created**: 2026-12-22
-**Status**: Draft — clarified 2026-12-23 (§ *Clarifications*); no open question
+**Status**: Draft — clarified 2026-12-23 (§ *Clarifications*); two assumptions await the owner's
+confirmation (§ *Assumptions*, FR-013 and FR-018)
 **Input**: An operator that sells by projects needs four things from the Projects module: a project
 value computed from its linked quotes and orders; the role each Organization plays in a project
 (designer, installer, distributor and the like), shown on the project and on the Organization;
@@ -287,10 +288,19 @@ web address; people paste the record's address and open it from the project with
   the project keeps the quote's amount: a *Completed* quote counts.
 - **An order placed from a linked quote cannot join** because its Organization is not one of the project's
   or it already is in a project: it is placed as usual, stays unlinked and nothing fails.
+- **A second order from the same quote**, or an order that does not carry the quote's reference (FR-018),
+  does not join by itself. Somebody links it by hand, and then it counts.
 - **An order joins once, when it is placed.** Unlinked by hand, it does not come back. Orders placed
   before the upgrade, before the quote was linked, or while Projects was off are linked by hand.
 - **The two newest quotes were created at the same moment**, or the two earliest orders placed so: the one
-  with the lower number counts as earlier.
+  with the lower number counts as earlier. Numbers can carry a prefix, so they are compared the way a
+  person reads them (9 before 10); if they still tie, the record's internal id decides, so the answer is
+  always the same.
+- **A linked quote's Organization and the project.** An Organization cannot leave a project while a record
+  linked for it is there (FR-028), so a linked quote never loses its Organization that way. An operator can
+  still move a quote not yet shared with the customer to another Organization. The link then stays and the
+  quote keeps counting until somebody unlinks it. An order placed from it joins only if the order's
+  Organization is one of the project's.
 - **A customer edits a pending quote.** The project's screen shows the new amount at once; the list and
   analytics follow when the project is opened or its value is next computed.
 - **Goods are returned or an order is refunded.** The order's amount does not change, so neither does
@@ -306,7 +316,7 @@ web address; people paste the record's address and open it from the project with
 - **Automatic values are turned off.** Every project shows its manual value, an overridden one the amount
   of its override. Overrides are remembered and hold again when the setting is turned back on.
 - **The manual value of an overridden project is cleared.** An override needs an amount, so the project
-  returns to automatic.
+  returns to automatic, also when it is cleared while automatic values are off.
 - **An internal or empty project is overridden.** Allowed: the override needs no linked record.
 - **A closed project is overridden**, or returned to automatic: allowed, as editing its value is today.
 - **Projects is switched off and on again.** Values follow what happened meanwhile, without anybody
@@ -325,6 +335,8 @@ web address; people paste the record's address and open it from the project with
 - **The last active win reason is archived.** Completing stops asking.
 - **An Organization role is renamed.** Every project shows the new name; past history entries keep
   the name they were recorded under.
+- **A close reason is renamed.** Past history entries show its present name, as loss reasons do today:
+  history names a close reason from the live list.
 - **A customer** sees nothing of this on the storefront.
 
 ## Requirements *(mandatory)*
@@ -367,7 +379,9 @@ web address; people paste the record's address and open it from the project with
   reach the list, sorting and analytics at the latest when the project is next opened or its value is
   next computed, as for a computed opportunity.
 - **FR-013**: After the operator turns automatic values on, and after Projects or Quote Requests is
-  switched on again, every affected project MUST be brought up to date without being opened.
+  switched on again, every affected project MUST be brought up to date without being opened. After
+  Projects was off, the list, sorting and analytics may lag by up to an hour; the project's own screen is
+  current when opened (*Assumptions*).
 - **FR-014**: A viewer MUST be given a computed value only if they may read records of the kind it was
   computed from (orders or quotes). Otherwise it is unavailable to them, distinguishable from "no
   value", and MUST NOT be inferable from sorting, analytics, history, or the data given to another
@@ -382,7 +396,12 @@ web address; people paste the record's address and open it from the project with
 - **FR-018**: An order placed from a quote linked to a project MUST be linked to that project by itself, once,
   when it is placed, if its Organization is one of the project's and it is in no other project. This
   holds whatever the setting and the project's state. The project's history MUST record the link and
-  that it came from the quote. It MUST NOT delay or fail the order.
+  that it came from the quote. It MUST NOT delay or fail the order. *An order placed from a quote* is one
+  that carries the quote's reference: the customer converts the quote and checks out, directly or after
+  purchase approval. The platform gives the reference to one order per quote, and only while the quote is
+  approved and at least one line is still as agreed. A second order from the same quote, and orders entered
+  by an administrator, sent through the API, reordered or placed with one click, MUST NOT join by
+  themselves; they are linked by hand (*Assumptions*).
 
 **Override by hand**
 
@@ -394,10 +413,11 @@ web address; people paste the record's address and open it from the project with
 - **FR-021**: Sorting and analytics MUST treat an overridden project like any other with a value.
 - **FR-022**: Setting, changing and ending an override MUST each be an entry in the project's history with
   who, when and the manual value before and after. History MUST NOT hold the computed amount.
-- **FR-023**: An override MUST be an explicit choice in a request too, and is refused while automatic
-  values are off. A request that writes only `value`, as today, MUST succeed and change the manual
-  value: in effect on an overridden project, kept but not in effect on an automatic one. Clearing it on
-  an overridden project returns that project to automatic. The answer MUST carry the value in effect.
+- **FR-023**: An override MUST be an explicit choice in a request too. While automatic values are off, a
+  request that sets an override or returns a project to automatic MUST be refused. A request that writes
+  only `value`, as today, MUST succeed and change the manual value: in effect on an overridden project,
+  kept but not in effect on an automatic one. Clearing it on an overridden project returns that project
+  to automatic, whatever the setting. The answer MUST carry the value in effect.
 - **FR-024**: Turning automatic values off MUST keep every override and turning them on again MUST
   restore it.
 - **FR-025**: A project merge MUST leave the survivor automatic or overridden as it was, and MUST offer
@@ -422,7 +442,8 @@ web address; people paste the record's address and open it from the project with
   that administrators who do not reach it will not see the project; the notice names nobody.
 - **FR-033**: Existing requests that name a project's Organizations without roles MUST be accepted
   unchanged and MUST NOT clear the role of an Organization that stays.
-- **FR-034**: Every change of an Organization's role MUST be recorded in the project's history.
+- **FR-034**: Every change of an Organization's role MUST be recorded in the project's history, with the
+  role's name as it was at that moment.
 - **FR-035**: Merging projects and merging Organizations MUST carry the roles as *Edge Cases* says.
 
 **C. Close reasons and reminder**
@@ -435,7 +456,7 @@ web address; people paste the record's address and open it from the project with
   several, each once, on the screen and through the API alike. While there is no active win reason it
   MUST ask for none and accept a request as today.
 - **FR-039**: The project MUST show all its close reasons. Reopening MUST clear them and history MUST
-  keep them.
+  keep them, named from the live list as a loss reason is today.
 - **FR-040**: A client that closes a project as lost with one reason as today MUST succeed, and one
   that reads the single loss reason MUST still find one: the first of the chosen, in list order.
 - **FR-041**: Loss reasons already recorded MUST be kept.
@@ -487,7 +508,9 @@ web address; people paste the record's address and open it from the project with
 - **SC-002**: After a link, an unlink or a status change, the list shows the new value within one
   minute, in 100 % of a test run of 100 changes.
 - **SC-003**: A viewer without the permission to read quotes cannot obtain the amount of a linked quote
-  through any of: project, list, sorting, analytics, history, module interface.
+  through any of: project, list, sorting, analytics, history, module interface. This does not cover a linked
+  opportunity's own value, which can come from a quote and which CRM already shows to whoever may read
+  opportunities; this feature does not change it.
 - **SC-004**: From an Organization's screen, a user sees in which role it takes part in each listed
   project without opening the project.
 - **SC-005**: A project can be closed with two reasons in under 30 seconds.
@@ -517,6 +540,14 @@ web address; people paste the record's address and open it from the project with
 
 ## Assumptions
 
+- Only an order that carries the quote's reference joins a project by itself; a second order from the quote
+  and administrator, API, reorder and one-click orders are linked by hand (FR-018). This is the recommended
+  answer to a question put to the owner, whose confirmation is awaited. The alternative is a separate
+  feature that lets any order name its quote.
+- After Projects was switched off and on again, the list, sorting and analytics may lag by up to an hour,
+  while the project's own screen is current when opened (FR-013). This too is the recommended answer to a
+  question put to the owner, whose confirmation is awaited. The alternative is a more frequent check, at
+  the cost of more load.
 - "One currency per project" is the operator's way of working, not something the platform enforces
   today; the platform must still behave when a record breaks it (FR-009).
 - A closed project's value keeps following its records, as a closed opportunity's does. A figure frozen
