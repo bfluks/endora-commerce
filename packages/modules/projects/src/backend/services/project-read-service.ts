@@ -13,6 +13,7 @@ import {
   type ProjectListQuery,
   type ProjectListResponse,
   type ProjectLossReason,
+  type ProjectOrganizationRole,
   type ProjectRole,
   type ProjectStage,
   type ProjectStageEntry,
@@ -488,8 +489,13 @@ export class ProjectReadService {
     return this.#dictionary('project_loss_reasons', activeOnly, language);
   }
 
+  /** `GET /projects/organization-roles` (`specs/223-project-value-and-parties/` FR-026) — as the two above. */
+  async organizationRoles(activeOnly: boolean, language: string): Promise<ProjectOrganizationRole[]> {
+    return this.#dictionary('project_organization_roles', activeOnly, language);
+  }
+
   async #dictionary(
-    table: 'project_roles' | 'project_loss_reasons',
+    table: 'project_roles' | 'project_loss_reasons' | 'project_organization_roles',
     activeOnly: boolean,
     language: string,
   ): Promise<ProjectRole[]> {

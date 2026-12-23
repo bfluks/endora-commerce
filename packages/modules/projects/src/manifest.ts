@@ -375,6 +375,8 @@ export const manifest = defineModuleManifest({
     { code: 'PROJECT_COMPLETION_NOT_PERMITTED' },
     { code: 'PROJECT_LOSS_REASON_INVALID' },
     { code: 'PROJECT_MEMBER_INVALID' },
+    // `specs/223-project-value-and-parties/` FR-028 — an unknown Organization role, or an archived one not held.
+    { code: 'PROJECT_ORGANIZATION_ROLE_INVALID' },
     { code: 'PROJECT_STAGE_HAS_TASKS' },
     { code: 'PROJECT_STAGE_GATE_OPEN_TASKS' },
     { code: 'PROJECT_STAGE_TASKS_NOT_RETRYABLE' },
