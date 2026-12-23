@@ -515,6 +515,18 @@ export const manifest = defineModuleManifest({
       keywordsKey: 'actions.openProjectOrganizationRoles.keywords',
       weight: 348,
     },
+    // `specs/223-project-value-and-parties/` FR-036, FR-049 — the win reasons tab.
+    {
+      id: 'open-project-win-reasons',
+      labelKey: 'actions.openProjectWinReasons.label',
+      descriptionKey: 'actions.openProjectWinReasons.description',
+      icon: 'ClipboardCheck',
+      targetRoute: '/projects/settings/win-reasons',
+      requiredPermission: 'projects:configure',
+      keywords: ['project', 'win', 'reasons', 'completed'],
+      keywordsKey: 'actions.openProjectWinReasons.keywords',
+      weight: 349,
+    },
     // `specs/192-organization-merge/` US6, FR-082 (Principle XVI) — the merge
     // flow's screen and the merges list, both under `projects:merge`, the code
     // every merge write and the list enforce.

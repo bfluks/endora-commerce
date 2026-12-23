@@ -356,7 +356,7 @@ describe('no new permission, no new palette action (FR-020, FR-022)', () => {
     ]);
   });
 
-  it('declares the palette actions it declared before this feature, and the one spec 223 adds', () => {
+  it('declares the palette actions it declared before this feature, and the two spec 223 adds', () => {
     expect(manifest.actions?.map((action) => action.id)).toEqual([
       'open-projects',
       'new-project',
@@ -366,6 +366,7 @@ describe('no new permission, no new palette action (FR-020, FR-022)', () => {
       'open-project-loss-reasons',
       // `specs/223-project-value-and-parties/` FR-026: the Organization roles screen.
       'open-project-organization-roles',
+      'open-project-win-reasons',
       'merge-projects',
       'open-project-merges',
     ]);

@@ -194,6 +194,7 @@ describe('projects off-state (Constitution XVII)', () => {
       'open-project-organization-roles',
       'open-project-roles',
       'open-project-templates',
+      'open-project-win-reasons',
       'open-projects',
     ];
     const capability = async (): Promise<string[]> => {

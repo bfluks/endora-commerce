@@ -37,6 +37,7 @@ const { TemplatesList } = await import('../../../../packages/modules/projects/sr
 const { RolesPage } = await import('../../../../packages/modules/projects/src/admin/pages/RolesPage');
 const { LossReasonsPage } = await import('../../../../packages/modules/projects/src/admin/pages/LossReasonsPage');
 const { OrganizationRolesPage } = await import('../../../../packages/modules/projects/src/admin/pages/OrganizationRolesPage');
+const { WinReasonsPage } = await import('../../../../packages/modules/projects/src/admin/pages/WinReasonsPage');
 const { ProjectConfigurationRedirect } = await import(
   '../../../../packages/modules/projects/src/admin/pages/ProjectConfigurationRedirect'
 );
@@ -73,6 +74,7 @@ describe('Project configuration — one sidebar row', () => {
       `${CONFIGURATION}/roles`,
       `${CONFIGURATION}/loss-reasons`,
       `${CONFIGURATION}/organization-roles`,
+      `${CONFIGURATION}/win-reasons`,
     ]);
   });
 
@@ -84,6 +86,7 @@ describe('Project configuration — one sidebar row', () => {
       'open-project-roles': `${CONFIGURATION}/roles`,
       'open-project-loss-reasons': `${CONFIGURATION}/loss-reasons`,
       'open-project-organization-roles': `${CONFIGURATION}/organization-roles`,
+      'open-project-win-reasons': `${CONFIGURATION}/win-reasons`,
     });
     for (const target of Object.values(targets)) expect(paths.has(target)).toBe(true);
   });
@@ -123,6 +126,7 @@ describe('Project configuration — the tab strip', () => {
     [`${CONFIGURATION}/roles`, () => <RolesPage />, 'configuration.tab.roles'],
     [`${CONFIGURATION}/loss-reasons`, () => <LossReasonsPage />, 'configuration.tab.lossReasons'],
     [`${CONFIGURATION}/organization-roles`, () => <OrganizationRolesPage />, 'configuration.tab.organizationRoles'],
+    [`${CONFIGURATION}/win-reasons`, () => <WinReasonsPage />, 'configuration.tab.winReasons'],
   ];
 
   it.each(screens)('%s shows every tab with its own selected', (path, ui, labelKey) => {
@@ -133,6 +137,7 @@ describe('Project configuration — the tab strip', () => {
       [en('configuration.tab.roles'), `${CONFIGURATION}/roles`],
       [en('configuration.tab.lossReasons'), `${CONFIGURATION}/loss-reasons`],
       [en('configuration.tab.organizationRoles'), `${CONFIGURATION}/organization-roles`],
+      [en('configuration.tab.winReasons'), `${CONFIGURATION}/win-reasons`],
     ]);
     const selected = tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true');
     expect(selected.map((tab) => tab.textContent)).toEqual([en(labelKey)]);
@@ -162,6 +167,35 @@ describe('Project configuration — the Organization roles', () => {
     await userEvent.type(within(dialog).getByLabelText(en('dictionary.field.name', { language: 'Polish' })), 'Wykonawca');
     await userEvent.click(within(dialog).getByRole('button', { name: en('dictionary.save') }));
     expect(postSpy).toHaveBeenCalledWith(API, { defaultName: 'Installer', name: { en: 'Installer', pl: 'Wykonawca' } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+});
+
+/**
+ * `specs/223-project-value-and-parties/` FR-036, `contracts/admin-surfaces.md` §2
+ * — the win reasons tab keeps its own list, which starts empty: the empty state
+ * says what a reason is for and that completing a project will then need one,
+ * from integrations too.
+ */
+describe('Project configuration — the win reasons', () => {
+  const API = '/api/v1/admin/projects/win-reasons';
+
+  it('reads its own list, says what changes once a reason exists, and adds the first one to it', async () => {
+    getSpy.mockImplementation(async () => ({ data: [] }));
+    postSpy.mockImplementation(async (_path: string, body: { defaultName: string; name: Record<string, string> }) => ({
+      data: { id: '00000000-0000-4000-8000-0000000223b1', code: 'best_price', label: body.defaultName, isSystem: false, archivedAt: null, position: 10, ...body },
+    }));
+    renderProjects(<WinReasonsPage />, { permissions: CONFIGURER, path: `${CONFIGURATION}/win-reasons` });
+    expect(await screen.findByText(en('winReasons.empty.description'))).toBeTruthy();
+    expect(en('winReasons.empty.description')).toMatch(/integration/i);
+    expect(getSpy).toHaveBeenCalledWith(`${API}?active=true`);
+
+    await userEvent.click(screen.getByRole('button', { name: en('winReasons.add') }));
+    const dialog = await screen.findByRole('dialog', { name: en('winReasons.addTitle') });
+    await userEvent.type(within(dialog).getByLabelText(en('dictionary.field.name', { language: 'English' })), 'Best price');
+    await userEvent.type(within(dialog).getByLabelText(en('dictionary.field.name', { language: 'Polish' })), 'Najlepsza cena');
+    await userEvent.click(within(dialog).getByRole('button', { name: en('dictionary.save') }));
+    expect(postSpy).toHaveBeenCalledWith(API, { defaultName: 'Best price', name: { en: 'Best price', pl: 'Najlepsza cena' } });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });

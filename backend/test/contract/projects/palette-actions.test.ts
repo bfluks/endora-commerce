@@ -75,6 +75,14 @@ const EXPECTED: readonly ExpectedAction[] = [
     icon: 'Building2',
     label: { en: 'Project organization roles', pl: 'Role organizacji w projektach' },
   },
+  // `specs/223-project-value-and-parties/` FR-036, FR-049 — the win reasons.
+  {
+    id: 'open-project-win-reasons',
+    route: '/projects/settings/win-reasons',
+    permission: 'projects:configure',
+    icon: 'ClipboardCheck',
+    label: { en: 'Project win reasons', pl: 'Powody wygranej projektów' },
+  },
   // `specs/192-organization-merge/` US6, FR-082 — the merge flow and the merges list.
   {
     id: 'merge-projects',
@@ -103,7 +111,7 @@ describe('projects palette actions (163 FR-041, T130)', () => {
     await teardownBackendServer(h);
   });
 
-  it('declares the four actions of §4, the two of issue #516, the two of the Project merge and the Organization roles', () => {
+  it('declares the four actions of §4, the two of issue #516, the two of the Project merge, the Organization roles and the win reasons', () => {
     expectDeclared('projects', EXPECTED);
   });
 
@@ -115,19 +123,20 @@ describe('projects palette actions (163 FR-041, T130)', () => {
     const result = actionRouteFindings('projects');
     expect(result.violations).toEqual([]);
     expect(result.stale).toEqual([]);
-    // The Templates, Roles, Loss-reasons and Organization roles screens are
-    // `projects:configure` in the admin, while the list each lands on is
-    // read-gated: other project screens read it to offer its entries. The
-    // check's ledger records those four disagreements, and only them.
+    // The Templates, Roles, Loss-reasons, Organization roles and win reasons
+    // screens are `projects:configure` in the admin, while the list each lands
+    // on is read-gated: other project screens read it to offer its entries. The
+    // check's ledger records those five disagreements, and only them.
     expect(result.ledgered.map((finding) => finding.actionId).sort()).toEqual([
       'open-project-loss-reasons',
       'open-project-organization-roles',
       'open-project-roles',
       'open-project-templates',
+      'open-project-win-reasons',
     ]);
   });
 
-  it('serves the nine, labelled in English and Polish', async () => {
+  it('serves the ten, labelled in English and Polish', async () => {
     await expectLabels(h, 'projects', EXPECTED);
   });
 });

@@ -203,6 +203,12 @@ export const ACTION_PERMISSION_DISAGREEMENTS: Readonly<Record<string, string>> =
     'GET /api/v1/admin/projects/organization-roles is `projects:read` because the project screens ' +
     'read the dictionary to offer its active entries and name the roles held. Same shape as ' +
     '`projects:open-project-templates`; retire it on the same answer.',
+  'projects:open-project-win-reasons':
+    '"Project win reasons" (`specs/223-project-value-and-parties/` FR-036) declares ' +
+    '`projects:configure`, the code the /projects/settings/win-reasons screen is gated on; ' +
+    'GET /api/v1/admin/projects/win-reasons is `projects:read` because the closing window reads ' +
+    'the dictionary to offer its active entries and the history names the reasons held. Same shape as ' +
+    '`projects:open-project-templates`; retire it on the same answer.',
   'newsletter:open-newsletter-provider':
     '"Newsletter sending provider" (issue #516) declares `newsletter:write`, the code the ' +
     '/newsletter/provider screen, its save (PUT) and its test send (POST …/provider/test) are ' +

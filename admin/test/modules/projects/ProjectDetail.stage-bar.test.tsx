@@ -5,12 +5,15 @@ import type { ProjectDetail } from '@endora-commerce/contracts';
 import { setMobileViewport } from '../../setup';
 import {
   LOSS_REASONS,
+  ORGANIZATION_ROLES,
   PROJECT_ID,
   REASON_PRICE,
   ROLES,
   STAGE_BUILD,
   STAGE_DESIGN,
   STAGE_HANDOVER,
+  WIN_REASONS,
+  WIN_REASON_SPEED,
   detail,
   en,
   renderProjects,
@@ -72,14 +75,20 @@ const { ProjectDetail: ProjectDetailPage } = await import(
 const DETAIL_PATH = `/api/v1/admin/projects/${PROJECT_ID}`;
 
 let current: ProjectDetail = detail();
+let winReasons: typeof WIN_REASONS = [];
+let organizationRoles: typeof ORGANIZATION_ROLES = [];
 
 beforeEach(() => {
   setMobileViewport(false);
   for (const spy of [getSpy, postSpy, putSpy, patchSpy, deleteSpy]) spy.mockReset();
   current = detail();
+  winReasons = [];
+  organizationRoles = [];
   getSpy.mockImplementation((path: string) => {
     if (path === DETAIL_PATH) return Promise.resolve({ data: current });
     if (path === '/api/v1/admin/projects/loss-reasons?active=true') return Promise.resolve({ data: LOSS_REASONS });
+    if (path === '/api/v1/admin/projects/win-reasons?active=true') return Promise.resolve({ data: winReasons });
+    if (path === '/api/v1/admin/projects/organization-roles?active=true') return Promise.resolve({ data: organizationRoles });
     if (path === '/api/v1/admin/projects/roles') return Promise.resolve({ data: ROLES });
     if (path === `${DETAIL_PATH}/stage-history`) return Promise.resolve({ data: [] });
     return Promise.reject(new Error(`unexpected GET ${path}`));
@@ -155,7 +164,7 @@ describe('ProjectDetail — the Stage bar', () => {
     expect(within(bar()).getByRole('button', { name: en('stageBar.lose') })).toBeTruthy();
   });
 
-  it('completes the Project from a Stage that permits it', async () => {
+  it('completes the Project from a Stage that permits it, without a window when there is nothing to ask', async () => {
     current = detail({
       currentStage: { id: STAGE_HANDOVER, name: 'Handover', color: '#10b981', deadlineOn: null, overdue: false },
     });
@@ -164,29 +173,170 @@ describe('ProjectDetail — the Stage bar', () => {
     });
     await renderPage();
     await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
-    expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, { outcome: 'completed', version: 3 });
+    await waitFor(() => expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, { outcome: 'completed', version: 3 }));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(await within(bar()).findByRole('button', { name: en('stageBar.reopen') })).toBeTruthy();
   });
 
-  it('will not close a Project as lost without a loss reason', async () => {
+  it('will not close a Project as lost without a loss reason, and sends the several chosen in list order', async () => {
     postSpy.mockResolvedValue({ data: { ...current, state: 'lost', closedAt: '2026-10-26T10:00:00.000Z', version: 4 } });
     await renderPage();
     await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
     const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const group = await within(dialog).findByRole('group', { name: new RegExp(en('close.reasons')) });
     await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
     expect(within(dialog).getByText(en('close.reasonRequired'))).toBeTruthy();
+    // The first reason takes the focus, so the error is where the keyboard is.
+    expect(within(group).getByRole('checkbox', { name: 'Price' })).toHaveFocus();
     expect(postSpy).not.toHaveBeenCalled();
 
-    await userEvent.selectOptions(await within(dialog).findByLabelText(new RegExp(en('close.reason'))), REASON_PRICE);
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Chose a competitor' }));
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Price' }));
     await userEvent.type(within(dialog).getByLabelText(en('close.comment')), 'Over budget');
     await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
     expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, {
       outcome: 'lost',
-      lossReasonId: REASON_PRICE,
+      lossReasonIds: [REASON_PRICE, LOSS_REASONS[1]!.id],
       comment: 'Over budget',
       version: 3,
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('completing asks for a win reason once one is active, and sends the chosen ones', async () => {
+    current = detail({
+      currentStage: { id: STAGE_HANDOVER, name: 'Handover', color: '#10b981', deadlineOn: null, overdue: false },
+    });
+    winReasons = WIN_REASONS;
+    postSpy.mockResolvedValue({ data: { ...current, state: 'completed', closedAt: '2026-10-26T10:00:00.000Z', version: 4 } });
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    const group = await within(dialog).findByRole('group', { name: new RegExp(en('close.winReasons')) });
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirmCompleted') }));
+    expect(within(dialog).getByText(en('close.winReasonRequired'))).toBeTruthy();
+    expect(postSpy).not.toHaveBeenCalled();
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Fast delivery' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirmCompleted') }));
+    expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, {
+      outcome: 'completed',
+      winReasonIds: [WIN_REASON_SPEED],
+      version: 3,
+    });
+    // No reminder: no Organization role is active.
+    expect(within(dialog).queryByText(en('close.reminder.title'))).toBeNull();
+  });
+
+  it('while an Organization role is active, reminds of the Organizations with their roles and never blocks', async () => {
+    current = detail({
+      currentStage: { id: STAGE_HANDOVER, name: 'Handover', color: '#10b981', deadlineOn: null, overdue: false },
+      organizations: [
+        { id: '00000000-0000-4000-8000-0000000000b1', name: 'Acme', role: { id: ORGANIZATION_ROLES[1]!.id, name: 'Installer', archived: false } },
+        { id: '00000000-0000-4000-8000-0000000000b2', name: 'Beta', role: null },
+      ],
+    });
+    organizationRoles = ORGANIZATION_ROLES;
+    postSpy.mockResolvedValue({ data: { ...current, state: 'completed', closedAt: '2026-10-26T10:00:00.000Z', version: 4 } });
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
+    // No win reason to choose, yet the window opens to remind.
+    const dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    const reminder = await within(dialog).findByRole('region', { name: en('close.reminder.title') });
+    expect(within(reminder).getByText('Installer')).toBeTruthy();
+    expect(within(reminder).getByText(en('organizations.noRole'))).toBeTruthy();
+    expect(within(reminder).getByRole('link', { name: en('close.reminder.link') })).toBeTruthy();
+    const confirm = within(dialog).getByRole('button', { name: en('close.confirmCompleted') });
+    expect(confirm).toBeEnabled();
+    await userEvent.click(confirm);
+    expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, { outcome: 'completed', version: 3 });
+  });
+
+  it('says No organization in the reminder of a Project without one', async () => {
+    current = detail({ organizations: [] });
+    organizationRoles = ORGANIZATION_ROLES;
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const reminder = await within(dialog).findByRole('region', { name: en('close.reminder.title') });
+    expect(within(reminder).getByText(en('close.reminder.none'))).toBeTruthy();
+  });
+
+  it('reasons that fail to load are said, and the server decides', async () => {
+    current = detail({
+      currentStage: { id: STAGE_HANDOVER, name: 'Handover', color: '#10b981', deadlineOn: null, overdue: false },
+    });
+    const listed = getSpy.getMockImplementation()!;
+    getSpy.mockImplementation((path: string) =>
+      path === '/api/v1/admin/projects/win-reasons?active=true' ? Promise.reject(new Error('down')) : listed(path),
+    );
+    postSpy.mockRejectedValueOnce(
+      new ApiError(422, { error: { code: 'PROJECT_WIN_REASON_REQUIRED', message: 'Choose at least one win reason to complete the project.' } }),
+    );
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    expect(await within(dialog).findByText(en('close.winReasonsError'))).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirmCompleted') }));
+    expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, { outcome: 'completed', version: 3 });
+    expect(await within(dialog).findByText('Choose at least one win reason to complete the project.')).toBeTruthy();
+  });
+
+  it('a reason archived meanwhile is read again, taken out and named; the other choices stay', async () => {
+    current = detail({
+      currentStage: { id: STAGE_HANDOVER, name: 'Handover', color: '#10b981', deadlineOn: null, overdue: false },
+    });
+    winReasons = WIN_REASONS;
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    const group = await within(dialog).findByRole('group', { name: new RegExp(en('close.winReasons')) });
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Best price' }));
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Fast delivery' }));
+    winReasons = WIN_REASONS.filter((reason) => reason.id !== WIN_REASON_SPEED);
+    postSpy.mockRejectedValueOnce(
+      new ApiError(422, { error: { code: 'PROJECT_WIN_REASON_INVALID', message: 'Choose a win reason from the list.' } }),
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirmCompleted') }));
+    expect(await within(dialog).findByText(en('close.reasonArchived', { names: 'Fast delivery' }))).toBeTruthy();
+    await waitFor(() => expect(within(group).queryByRole('checkbox', { name: 'Fast delivery' })).toBeNull());
+    expect(within(group).getByRole('checkbox', { name: 'Best price' })).toBeChecked();
+  });
+
+  it('a conflict says so and reads the Project again; the next close is held to the version read', async () => {
+    postSpy.mockRejectedValueOnce(
+      new ApiError(409, { error: { code: 'PROJECT_CHANGED', message: 'The project has changed.' } }),
+    );
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const group = await within(dialog).findByRole('group', { name: new RegExp(en('close.reasons')) });
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Price' }));
+    current = detail({ version: 7 });
+    const readsBefore = getSpy.mock.calls.filter(([path]) => path === DETAIL_PATH).length;
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
+    expect(postSpy).toHaveBeenLastCalledWith(`${DETAIL_PATH}/close`, { outcome: 'lost', lossReasonIds: [REASON_PRICE], version: 3 });
+    expect(await within(dialog).findByText(en('close.changed'))).toBeTruthy();
+    await waitFor(() => expect(getSpy.mock.calls.filter(([path]) => path === DETAIL_PATH).length).toBe(readsBefore + 1));
+    // The choice made stays; the next close is held to the version now on screen.
+    expect(within(group).getByRole('checkbox', { name: 'Price' })).toBeChecked();
+    postSpy.mockResolvedValueOnce({ data: { ...current, state: 'lost', closedAt: '2026-10-26T10:00:00.000Z', version: 8 } });
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
+    expect(postSpy).toHaveBeenLastCalledWith(`${DETAIL_PATH}/close`, { outcome: 'lost', lossReasonIds: [REASON_PRICE], version: 7 });
+  });
+
+  it('shows every reason a closed Project was closed for', async () => {
+    current = detail({
+      state: 'lost',
+      closedAt: '2026-10-25T10:00:00.000Z',
+      lostStageId: STAGE_DESIGN,
+      lossReason: { id: REASON_PRICE, name: 'Price' },
+      lossReasons: [
+        { id: REASON_PRICE, name: 'Price' },
+        { id: LOSS_REASONS[1]!.id, name: 'Chose a competitor' },
+      ],
+    });
+    await renderPage();
+    expect(within(bar()).getByText(en('stageBar.lossReason', { reason: 'Price, Chose a competitor' }))).toBeTruthy();
   });
 
   it('reopens a closed Project', async () => {

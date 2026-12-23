@@ -224,6 +224,15 @@ export const LOSS_REASONS: ProjectLossReason[] = [
   dictionaryEntry('00000000-0000-4000-8000-000000000e12', 'competitor', 'Chose a competitor', 1),
 ];
 
+/** `specs/223-project-value-and-parties/` FR-036 — win reasons: two offered. */
+export const WIN_REASON_PRICE = '00000000-0000-4000-8000-000000000f31';
+export const WIN_REASON_SPEED = '00000000-0000-4000-8000-000000000f32';
+
+export const WIN_REASONS: ProjectLossReason[] = [
+  { ...dictionaryEntry(WIN_REASON_PRICE, 'best_price', 'Best price', 0), isSystem: false },
+  { ...dictionaryEntry(WIN_REASON_SPEED, 'fast_delivery', 'Fast delivery', 1), isSystem: false },
+];
+
 /** `specs/223-project-value-and-parties/` — Organization roles: two offered, one archived. */
 export const ORGANIZATION_ROLE_DESIGNER = '00000000-0000-4000-8000-000000000f21';
 export const ORGANIZATION_ROLE_INSTALLER = '00000000-0000-4000-8000-000000000f22';

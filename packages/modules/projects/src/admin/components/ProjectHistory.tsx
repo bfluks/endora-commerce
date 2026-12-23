@@ -48,6 +48,9 @@ const LABELLED_FIELDS: ReadonlySet<string> = new Set([
   'tasks',
   'notes',
   'lossReasonCode',
+  // `specs/223-project-value-and-parties/` FR-039 — every reason a close recorded, by code.
+  'lossReasonCodes',
+  'winReasonCodes',
   'lossCommentLength',
   'name',
   'color',
@@ -206,11 +209,15 @@ export function projectHistoryChanges(entry: { before: unknown; after: unknown }
     ['string', 'number', 'boolean'].includes(typeof value) ||
     (Array.isArray(value) && value.every((item) => ['string', 'number'].includes(typeof item)));
   const aboutOneStage = stageOfEntry(entry) !== null;
+  // `specs/223-project-value-and-parties/` FR-039: a close that records every reason names its
+  // first again for older readers; the screen shows the list once.
+  const allReasons = asState(entry.after)?.['lossReasonCodes'] !== undefined;
   return recordHistoryChanges({
     before: withValueJoined(withCustomFieldsSpread(entry.before)),
     after: withValueJoined(withCustomFieldsSpread(entry.after)),
   })
     .filter((change) => !isSilent(change.field))
+    .filter((change) => !(allReasons && change.field === 'lossReasonCode'))
     .filter((change) => !(aboutOneStage && change.field === 'stageId'))
     .filter(
       (change) =>
@@ -336,8 +343,8 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
     };
   }, [wantsRoles]);
 
-  // Loss reasons by code, the way a close records one. Read once an entry names one.
-  const wantsLossReasons = carries('lossReasonCode');
+  // Loss reasons by code, the way a close records them. Read once an entry names one.
+  const wantsLossReasons = carries('lossReasonCode') || carries('lossReasonCodes');
   const [lossReasons, setLossReasons] = useState<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
     if (!wantsLossReasons) return undefined;
@@ -354,6 +361,26 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
       alive = false;
     };
   }, [wantsLossReasons]);
+
+  // Win reasons by code (`specs/223-project-value-and-parties/` FR-039), named from the live list
+  // as a loss reason is. Read once an entry names one.
+  const wantsWinReasons = carries('winReasonCodes');
+  const [winReasons, setWinReasons] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    if (!wantsWinReasons) return undefined;
+    let alive = true;
+    projectsApi
+      .listWinReasons()
+      .then((reasons) => {
+        if (alive) setWinReasons(new Map(reasons.map((reason) => [reason.code, reason.label])));
+      })
+      .catch(() => {
+        if (alive) setWinReasons(new Map());
+      });
+    return (): void => {
+      alive = false;
+    };
+  }, [wantsWinReasons]);
 
   /** Everybody this screen can name: whoever acted, then the Project's own people. */
   const people = useMemo(() => {
@@ -457,6 +484,14 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
         return raw === 'message' || raw === 'note' ? t(`history.value.kind.${raw}`) : humaniseKey(String(raw));
       case 'lossReasonCode':
         return lossReasons.get(String(raw)) ?? humaniseKey(String(raw));
+      case 'lossReasonCodes':
+        return Array.isArray(raw) && raw.length > 0
+          ? raw.map((code) => lossReasons.get(String(code)) ?? humaniseKey(String(code))).join(', ')
+          : NO_VALUE;
+      case 'winReasonCodes':
+        return Array.isArray(raw) && raw.length > 0
+          ? raw.map((code) => winReasons.get(String(code)) ?? humaniseKey(String(code))).join(', ')
+          : NO_VALUE;
       case 'state':
         return t(`state.${String(raw)}`);
       case 'visibility':

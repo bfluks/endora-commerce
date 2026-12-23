@@ -7,7 +7,7 @@ import { Alert, AlertDescription, Button } from '@endora-commerce/admin-kit/ui';
 import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { projectsApi } from '../api.js';
 import { calendarDateLabel, errorMessage } from '../lib/labels.js';
-import { CloseProjectDialog } from './CloseProjectDialog.js';
+import { CloseProjectDialog, type CloseOutcome } from './CloseProjectDialog.js';
 import { StageDot } from './StageDot.js';
 
 type OpenTask = NonNullable<ProjectStageGateOpenTasksDetails['openTasks']>[number];
@@ -58,8 +58,10 @@ export interface StageBarProps {
  * and the word, not the colour alone — with its deadline, and "overdue" in
  * words when it has passed. **Only what can happen next is offered**: a button
  * per move the Project's workflow permits out of its current Stage, "Close as
- * completed" where that Stage permits completion, "Close as lost" through a
- * dialog that requires a reason, and "Reopen" on a closed Project.
+ * completed" where that Stage permits completion — through the closing window
+ * when there are win reasons to choose or Organization roles to be reminded
+ * of — "Close as lost" through the window, which requires a reason, and
+ * "Reopen" on a closed Project.
  *
  * Every write names the `version` the screen read; a 409 is shown in the
  * server's own words — a guard's reason included — and the Project is read
@@ -78,7 +80,8 @@ export function StageBar(props: StageBarProps): ReactNode {
   const [openTasks, setOpenTasks] = useState<OpenTask[]>([]);
   const [openTaskCount, setOpenTaskCount] = useState(0);
   const [notice, setNotice] = useState('');
-  const [closingAsLost, setClosingAsLost] = useState(false);
+  // The closing window and the outcome it is for (`specs/223-project-value-and-parties/` FR-037, FR-038, FR-043).
+  const [closing, setClosing] = useState<CloseOutcome | null>(null);
 
   const canWrite = project.permissions.canWrite;
   const open = project.state === 'open';
@@ -117,12 +120,34 @@ export function StageBar(props: StageBarProps): ReactNode {
       () => t('stageBar.moved', { stage: stage.name }),
     );
 
-  const complete = (): Promise<void> =>
-    run(
+  /**
+   * Completing opens the window only when there is something to ask or say —
+   * an active win reason, or an active Organization role for the reminder
+   * (`contracts/admin-surfaces.md` §5); a list that cannot be read opens it
+   * too, so it can say so. Otherwise the Project is completed as before.
+   */
+  const complete = async (): Promise<void> => {
+    setBusy('complete');
+    const [winReasons, organizationRoles] = await Promise.allSettled([
+      projectsApi.listWinReasons({ active: true }),
+      projectsApi.listOrganizationRoles({ active: true }),
+    ]);
+    setBusy(null);
+    const nothingToAsk =
+      winReasons.status === 'fulfilled' &&
+      winReasons.value.length === 0 &&
+      organizationRoles.status === 'fulfilled' &&
+      organizationRoles.value.length === 0;
+    if (!nothingToAsk) {
+      setClosing('completed');
+      return;
+    }
+    await run(
       'complete',
       () => projectsApi.close(project.id, { outcome: 'completed', version: project.version }),
       () => t('stageBar.closedNotice'),
     );
+  };
 
   const reopen = (): Promise<void> =>
     run(
@@ -181,8 +206,18 @@ export function StageBar(props: StageBarProps): ReactNode {
               stage: current?.name ?? '',
             })}
           </p>
-          {project.lossReason ? (
-            <p className="text-muted-foreground">{t('stageBar.lossReason', { reason: project.lossReason.name })}</p>
+          {/* Every reason it was closed for, in list order (FR-039); the one reason of an older answer. */}
+          {(project.lossReasons ?? (project.lossReason ? [project.lossReason] : [])).length > 0 ? (
+            <p className="text-muted-foreground [overflow-wrap:anywhere]">
+              {t('stageBar.lossReason', {
+                reason: (project.lossReasons ?? [project.lossReason!]).map((reason) => reason.name).join(', '),
+              })}
+            </p>
+          ) : null}
+          {(project.winReasons ?? []).length > 0 ? (
+            <p className="text-muted-foreground [overflow-wrap:anywhere]">
+              {t('stageBar.winReason', { reason: project.winReasons!.map((reason) => reason.name).join(', ') })}
+            </p>
           ) : null}
           {project.lossComment ? <p className="whitespace-pre-wrap text-muted-foreground">{project.lossComment}</p> : null}
         </div>
@@ -238,7 +273,7 @@ export function StageBar(props: StageBarProps): ReactNode {
               variant="outline"
               className={`${buttonClass} text-destructive hover:text-destructive`}
               disabled={busy !== null}
-              onClick={(): void => setClosingAsLost(true)}
+              onClick={(): void => setClosing('lost')}
             >
               <CircleX aria-hidden="true" />
               {t('stageBar.lose')}
@@ -287,13 +322,14 @@ export function StageBar(props: StageBarProps): ReactNode {
         {notice}
       </p>
 
-      {closingAsLost ? (
+      {closing ? (
         <CloseProjectDialog
           project={project}
+          outcome={closing}
           reload={reload}
-          onClose={(): void => setClosingAsLost(false)}
+          onClose={(): void => setClosing(null)}
           onClosed={(closed): void => {
-            setClosingAsLost(false);
+            setClosing(null);
             onChange(closed);
             setNotice(t('stageBar.closedNotice'));
           }}

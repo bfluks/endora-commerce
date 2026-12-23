@@ -265,6 +265,9 @@ describe('the Project analytics screen', () => {
     const price = (await within(reasons).findByText('Price')).closest('tr') as HTMLElement;
     expect(price).toHaveTextContent(/8.*53%/);
     expect(within(reasons).getByText('Chose a competitor').closest('tr')).toHaveTextContent(/7.*47%/);
+    // `specs/223-project-value-and-parties/` FR-042: a project counts under each of its reasons.
+    expect(within(reasons).getByText(en('analytics.lossReasons.sharesNote'))).toBeInTheDocument();
+    expect(en('analytics.lossReasons.sharesNote')).toMatch(/100\s?%/);
 
     const lostValue = card('analytics.lostValue.title');
     expect(within(lostValue).getByText('EUR').closest('tr')).toHaveTextContent(money(1500, 'EUR'));

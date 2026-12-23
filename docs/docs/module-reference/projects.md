@@ -74,6 +74,7 @@ An operator switches this module on and off on **/platform/modules**. The choice
 | `open-project-organization-roles` | `/projects/settings/organization-roles` | `projects:configure` |
 | `open-project-roles` | `/projects/settings/roles` | `projects:configure` |
 | `open-project-templates` | `/projects/settings` | `projects:configure` |
+| `open-project-win-reasons` | `/projects/settings/win-reasons` | `projects:configure` |
 | `open-projects` | `/projects` | `projects:read` |
 
 ## Settings

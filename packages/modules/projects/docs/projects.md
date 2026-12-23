@@ -36,10 +36,11 @@ client*, *No decision* and *Other* — are a list the operator keeps the same wa
 Projects are in the sidebar under **Projects & tasks → Projects** (`/projects`),
 for administrators who may view projects. Their configuration is one entry of
 the same section, **Project configuration**, for administrators who may
-configure projects: four tabs, **Templates** (`/projects/settings`), **Project
+configure projects: five tabs, **Templates** (`/projects/settings`), **Project
 roles** (`/projects/settings/roles`), **Loss reasons**
-(`/projects/settings/loss-reasons`) and **Organization roles**
-(`/projects/settings/organization-roles`). The addresses used before,
+(`/projects/settings/loss-reasons`), **Organization roles**
+(`/projects/settings/organization-roles`) and **Win reasons**
+(`/projects/settings/win-reasons`). The addresses used before,
 `/projects/templates`, `/projects/roles` and `/projects/loss-reasons`, still
 open the same tabs. **Analytics** (`/projects/analytics`) is
 there too, for administrators who may view project analytics (see
@@ -88,9 +89,11 @@ fields, where the operator has defined any (see *Custom fields*).
 Below them is the **stage bar**: every stage in order, the current one marked,
 its deadline, and only what the project may do next — a button for each move
 its workflow permits, *Close as completed* where the current stage permits
-completion, and *Close as lost*, which asks for a loss reason and an optional
-comment. A closed project says when and in which stage it ended and offers
-*Reopen*. When somebody else changed the project in the meantime, or another
+completion, and *Close as lost*, which asks for one or more loss reasons and an
+optional comment. *Close as completed* asks for win reasons once the operator
+keeps any, and otherwise completes the project at once (see *Closing a
+project*). A closed project says when and in which stage it ended, with every
+reason it was closed for, and offers *Reopen*. When somebody else changed the project in the meantime, or another
 module refuses the change, the screen says why and shows the project as it is
 now; when a completion gate refuses it, the open tasks it names are listed, each
 a link to the task.
@@ -246,10 +249,10 @@ returns the stage to its start plus its planned duration — is kept, and the
 stage bar says it was set by hand. Entering a stage again starts it again.
 
 **Closing.** A project is closed as **completed** from a stage that permits
-completion, or as **lost** from any stage — with a loss reason from the list
-and an optional comment; the stage it was lost in is recorded. A closed project
-can be **reopened**: it returns to the stage it was closed in and its outcome
-is cleared.
+completion, or as **lost** from any stage — with one or more loss reasons from
+the list and an optional comment; the stage it was lost in is recorded. A closed
+project can be **reopened**: it returns to the stage it was closed in and its
+outcome and reasons are cleared; the change history keeps them.
 
 **Two people at once.** Every move, close, reopen and edit names the version of
 the project it was made on. If somebody else changed the project in the
@@ -388,13 +391,52 @@ start, marked **Built-in**.
 ## Loss reasons
 
 **Loss reasons** (`/projects/settings/loss-reasons`) are the reasons a project can be
-closed as lost, one of which must be chosen when someone closes one: *Price*,
+closed as lost, at least one of which must be chosen when someone closes one: *Price*,
 *Chose a competitor*, *Cancelled by the client*, *No decision* and *Other* are
 there from the start, marked **Built-in**. The screen works exactly as
 *Project roles*: add a reason with its name in each language, rename, archive
 and restore it, and delete one no project was lost for. An archived reason is
 no longer offered when a project is closed, and stays on the projects lost for
 it.
+
+## Win reasons
+
+**Win reasons** (`/projects/settings/win-reasons`) are the reasons a project
+was completed — *Best price*, *Fast delivery*, *Existing customer*. The list
+starts empty: none is shipped. The screen works exactly as *Loss reasons*: add a
+reason with its name in each language, rename, archive and restore it, and
+delete one no project was completed for. An archived reason is no longer
+offered, and stays on the projects completed for it.
+
+**Once one win reason is active, completing a project requires at least one —
+from integrations too.** While the list is empty, or every reason in it is
+archived, a project is completed as before, without a reason. An integration
+that completes projects through the API or `projectCommandPort` then has to
+send `winReasonIds`, or it is refused (`422 PROJECT_WIN_REASON_REQUIRED`).
+
+## Closing a project
+
+One window closes a project either way:
+
+- **Lost**: the active loss reasons as a list of checkboxes, at least one, and
+  an optional comment.
+- **Completed**: the active win reasons, at least one while any is active. When
+  there is nothing to choose and no reminder to give, *Close as completed*
+  completes the project at once, without the window.
+- **Reminder**: while at least one Organization role is active, the window lists
+  the project's Organizations with their roles — *No role* where one is
+  missing, *No organization* where there is none — with a link to the
+  *Organizations* section. It is a reminder only: it never stops the close and
+  sends no notification.
+
+If somebody else changed the project while the window was open, the window
+says so and reads the project again; your choices stay, and the next close is
+made on the project as it now is. A reason archived in the meantime is taken
+out of your choice and named; the others stay. If the reasons cannot be loaded
+the window says so, and the server decides.
+
+The project's screen and its *Change history* show every reason it was closed
+for, named from the current list.
 
 ## Organization roles
 
@@ -473,8 +515,8 @@ off, and back on, on the **Modules** screen of the Admin UI
 
 While it is off:
 
-- the *Projects*, *Analytics*, *Templates*, *Project roles*, *Loss reasons* and
-  *Organization roles* entries and every one of their screens are gone from the Admin UI, and so are
+- the *Projects*, *Analytics*, *Templates*, *Project roles*, *Loss reasons*,
+  *Organization roles* and *Win reasons* entries and every one of their screens are gone from the Admin UI, and so are
   the *Project* panel on Order, Quote Request, Opportunity and Task screens, the
   *Projects* panel on the Organization screen, the command-palette actions and
   projects in the global search;
@@ -505,7 +547,7 @@ on again.
 | `projects:read` | View projects — the list, a single project and its stage history — subject to the two rules of *Who sees a project*; also the names the list's filters and the forms' pickers choose from (Organizations within your reach, administrators). |
 | `projects:write` | Create, edit and delete projects; set their Organizations, members, stages and workflow; move, close and reopen them; link and unlink records — a record of a kind also needs the permission to view that kind (see *Linking records*); with `tasks:write`, add a task to a project, take one out of it or delete one of its tasks. Requires `projects:read`. |
 | `projects:see_all` | See every project within your reach, whatever the module setting and each project's own choice (see *Who sees a project*). Requires `projects:read`; it never widens Organization reach. |
-| `projects:configure` | Create, edit, duplicate, archive and restore templates; add, rename, archive, restore and delete project roles, loss reasons and Organization roles. Requires `projects:read`; anybody who may view projects can read the templates, roles and loss reasons, to use them on a project. |
+| `projects:configure` | Create, edit, duplicate, archive and restore templates; add, rename, archive, restore and delete project roles, loss reasons, Organization roles and win reasons. Requires `projects:read`; anybody who may view projects can read the templates, roles and loss reasons, to use them on a project. |
 | `projects:analytics` | View project analytics (see *Analytics*) — every figure over the projects you may see. Requires `projects:read`. |
 | `projects:merge` | Merge a duplicate project into another one, and resume or cancel such a merge (see *Merging duplicate projects*). You must also see both projects and hold `projects:write`. Requires `projects:write`; no predefined role holds it. |
 
@@ -778,7 +820,7 @@ of one **Organization**, and those one **project manager** runs.
 | **Average duration** | From a project's creation to its closing, in days, for completed and for lost projects apart — over the projects closed in the range. |
 | **Average time in a stage** | How long projects stay in each stage, in days. A stay runs from entering the stage — when the project is created, moved there or reopened — to the next move or the close. It counts the stays that began in the range and **have ended**: a stage a project is still in is not counted yet. |
 | **Where projects are lost** | The projects lost in the range, by the stage they were in when they were lost — the most frequent first, each with its share of all the losses. |
-| **Loss reasons** | The same projects by the reason chosen when they were closed, each with its share. |
+| **Loss reasons** | The same projects by the reasons chosen when they were closed, each with its share. A project lost for several reasons counts once under each, and each share is of all lost projects, so the shares can add up to more than 100 %. |
 | **Value of lost projects** | What the projects lost in the range were worth, per currency. |
 | **Average project value** | The average value of the projects created in the range, per currency, and how many it is over. |
 | **Project managers with the most completed projects** | The members holding the *Project Manager* role on the projects completed in the range, by how many they completed — at most ten. |
@@ -896,7 +938,7 @@ project `version`. Re-read the project after a `409`.
 | `PUT /api/v1/admin/projects/:id/stages/order` | `projects:write` | Every stage id, in the new order, with an optional `configurationVersion`. |
 | `PUT /api/v1/admin/projects/:id/moves` | `projects:write` | The whole workflow, with an optional `configurationVersion` → `{ data: { moves, unreachableStageIds, configurationVersion } }` — the `configurationVersion` the write left the project at. |
 | `POST /api/v1/admin/projects/:id/move` | `projects:write` | `{ toStageId, version }` → `{ data: { project, entry, createdTaskIds, notes } }` — `createdTaskIds` are the stage tasks the move created, `notes` what the entry recorded (`gate_not_applied_tasks_off`, `stage_tasks_skipped`, `tasks_materialize_failed`); `409` `PROJECT_MOVE_NOT_PERMITTED`, `PROJECT_STAGE_GATE_OPEN_TASKS` (`details.openTaskCount`; `details.openTasks`: `{ id, number, title }[]` only for a caller holding `tasks:read`), `PROJECT_CHANGED` or `PROJECT_GUARD_REFUSED`. |
-| `POST /api/v1/admin/projects/:id/close` | `projects:write` | `{ outcome: 'completed', version }` or `{ outcome: 'lost', lossReasonId, comment?, version }`; `409` `PROJECT_COMPLETION_NOT_PERMITTED` or, when completing, `PROJECT_STAGE_GATE_OPEN_TASKS`; `422` `PROJECT_LOSS_REASON_INVALID`. |
+| `POST /api/v1/admin/projects/:id/close` | `projects:write` | `{ outcome: 'completed', winReasonIds?, version }` or `{ outcome: 'lost', lossReasonId?, lossReasonIds?, comment?, version }` — a lost close names at least one reason by either key, both are united, each id once (`400` `VALIDATION_FAILED` at `lossReasonId` otherwise, as before); `409` `PROJECT_COMPLETION_NOT_PERMITTED` or, when completing, `PROJECT_STAGE_GATE_OPEN_TASKS`; `422` `PROJECT_LOSS_REASON_INVALID`, `PROJECT_WIN_REASON_INVALID`, or `PROJECT_WIN_REASON_REQUIRED` when completing without a win reason while one is active. The answer's `lossReason` is the first of `lossReasons` in list order; `winReasons` lists a completed project's. |
 | `POST /api/v1/admin/projects/:id/reopen` | `projects:write` | `{ version }` → back into the stage it was closed in. |
 | `GET /api/v1/admin/projects/:id/stage-history` | `projects:read` | Every entry, close and reopen, oldest first. |
 | `PUT /api/v1/admin/projects/:id/stages/:stageId/tasks` | `projects:write` | `{ tasks: StageTaskDefinition[], version? }` (at most 100; `version` is the stage's), replacing the stage's stage tasks → `{ data: ProjectStage }`; `422` for an unknown responsible role. |
@@ -917,11 +959,11 @@ project `version`. Re-read the project after a `409`.
 | `GET /api/v1/admin/projects/:id/history` | `projects:read` | `RecordHistoryPage` — the audit trail of the project, newest first, `limit` and an opaque `cursor`, reaching back 499 entries (`truncated` on the last page past that). A write that changed the title, the value or custom fields is served with them before and after — `title`, `valueAmount` (two places, as the project stores it) / `valueCurrency` and `customFieldValues` of the changed fields, from the project's own `project_value_changes` — while its audit entry names them only (`changedFields` / `changedCustomFields`, and `valueChangeId`, which the response leaves out). The same store keeps what the audit entries of a project's children name by id or position only: a stage's `name` (served on `projects.project.stage_create`, `stage_update` — when it changed — and `stage_delete`), a stage's task titles (served as `title` on each of `tasks`, by position, when they changed) and an attachment's `fileName` (`projects.project.attachment_add`). Custom fields, by value or by name, only for a holder of `custom_fields:read`; no Organization out of the reader's reach, nor the record of a link that named one. |
 | `GET /api/v1/admin/projects/lookups/mentionable` | `projects:write` | `?projectId=&q=` → `{ data: { id, name, email }[] }` — active administrators holding `projects:read` who may see the project (without `projectId`, every holder of `projects:read`); at most 20. |
 | `GET /api/v1/admin/projects/lookups/documents` | `projects:write` | `?projectId=&q=` → `RecordDocumentLookupResponse` (`{ groups: { kind, items }[] }`, not wrapped in `data`) — the `@@` list, the schema CRM's `GET /crm/lookups/documents` answers; a group only with its read code and its module on, at most 10 per group. Before a project exists, `organizationIds` (repeatable) names the Organizations whose Orders and Quote Requests are offered — only those within the caller's reach count, an Organization out of reach is left out without a word; beside a `projectId` it is ignored. |
-| `GET /api/v1/admin/projects/roles`, `…/loss-reasons`, `…/organization-roles` | `projects:read` | The dictionaries, with `label` in the reader's language; `active=true` leaves archived rows out. |
-| `POST /api/v1/admin/projects/roles`, `…/loss-reasons`, `…/organization-roles` | `projects:configure` | `{ defaultName, name }` (`name`: a name per language) → `201` `{ data }`. The `code` is derived from `defaultName` — `_`-separated, with `_2`, `_3`… when another row holds it — and never changes. `409` `PROJECT_DICTIONARY_NAME_TAKEN` for a default name another row of the same dictionary has, whatever its case — also when two such creates arrive at the same moment: one is added, the other gets the `409`, never a second row. |
-| `PATCH /api/v1/admin/projects/roles/:id`, `…/loss-reasons/:id`, `…/organization-roles/:id` | `projects:configure` | `defaultName` and/or `name`, which replaces the names per language → `{ data }`; `404` `PROJECT_DICTIONARY_ENTRY_NOT_FOUND`, `409` `PROJECT_DICTIONARY_NAME_TAKEN`. |
-| `POST …/roles/:id/archive`, `…/restore` (and the same under `loss-reasons` and `organization-roles`) | `projects:configure` | `{ data }`. |
-| `DELETE /api/v1/admin/projects/roles/:id`, `…/loss-reasons/:id`, `…/organization-roles/:id` | `projects:configure` | `204`; `409` `PROJECT_DICTIONARY_ENTRY_SYSTEM` for a built-in row, `409` `PROJECT_DICTIONARY_ENTRY_IN_USE` for one a project or a template uses. A role delete and a write that names the role (a stage, a stage's tasks, a template, a new project or a project's members) never both go through: whichever comes second waits for the first, so either the write lands and the delete answers `409` `PROJECT_DICTIONARY_ENTRY_IN_USE`, or the delete lands and the write answers `422` — `PROJECT_MEMBER_INVALID` for a member's role, `VALIDATION_FAILED` otherwise. |
+| `GET /api/v1/admin/projects/roles`, `…/loss-reasons`, `…/organization-roles`, `…/win-reasons` | `projects:read` | The dictionaries, with `label` in the reader's language; `active=true` leaves archived rows out. |
+| `POST /api/v1/admin/projects/roles`, `…/loss-reasons`, `…/organization-roles`, `…/win-reasons` | `projects:configure` | `{ defaultName, name }` (`name`: a name per language) → `201` `{ data }`. The `code` is derived from `defaultName` — `_`-separated, with `_2`, `_3`… when another row holds it — and never changes. `409` `PROJECT_DICTIONARY_NAME_TAKEN` for a default name another row of the same dictionary has, whatever its case — also when two such creates arrive at the same moment: one is added, the other gets the `409`, never a second row. |
+| `PATCH /api/v1/admin/projects/roles/:id`, `…/loss-reasons/:id`, `…/organization-roles/:id`, `…/win-reasons/:id` | `projects:configure` | `defaultName` and/or `name`, which replaces the names per language → `{ data }`; `404` `PROJECT_DICTIONARY_ENTRY_NOT_FOUND`, `409` `PROJECT_DICTIONARY_NAME_TAKEN`. |
+| `POST …/roles/:id/archive`, `…/restore` (and the same under `loss-reasons`, `organization-roles` and `win-reasons`) | `projects:configure` | `{ data }`. |
+| `DELETE /api/v1/admin/projects/roles/:id`, `…/loss-reasons/:id`, `…/organization-roles/:id`, `…/win-reasons/:id` | `projects:configure` | `204`; `409` `PROJECT_DICTIONARY_ENTRY_SYSTEM` for a built-in row, `409` `PROJECT_DICTIONARY_ENTRY_IN_USE` for one a project or a template uses. A role delete and a write that names the role (a stage, a stage's tasks, a template, a new project or a project's members) never both go through: whichever comes second waits for the first, so either the write lands and the delete answers `409` `PROJECT_DICTIONARY_ENTRY_IN_USE`, or the delete lands and the write answers `422` — `PROJECT_MEMBER_INVALID` for a member's role, `VALIDATION_FAILED` otherwise. |
 | `GET /api/v1/admin/projects/templates` | `projects:read` | `{ data: ProjectTemplateSummary[] }` by name; `active=true` leaves archived templates out. |
 | `GET /api/v1/admin/projects/templates/:id` | `projects:read` | `{ data: ProjectTemplateDetail }`, or `404` `PROJECT_TEMPLATE_NOT_FOUND`. |
 | `POST /api/v1/admin/projects/templates`, `PUT …/templates/:id` | `projects:configure` | The whole template in one body (`ProjectTemplateBody`: name, description, `roleIds`, `stages` each with a `key` and its `tasks`, `moves` naming stages by key — left out, each stage moves to the next) → `201` / `200` `{ data: ProjectTemplateDetail }`. A key that is the id of one of the template's stages keeps that stage's id. An archived role the template does not already hold is `422` `PROJECT_TEMPLATE_ROLE_ARCHIVED` (`details`: `roleId`; `VALIDATION_FAILED` until issue #634). |
@@ -964,7 +1006,8 @@ module is switched off is skipped.
 After each committed write the module emits, once:
 `projects.project.created.v1`, `projects.stage.moved.v1` (with the stage names
 as they were), `projects.project.closed.v1` (with the outcome, the stage and,
-when lost, the loss reason's code), `projects.project.reopened.v1`, and
+when lost, the loss reasons' codes — `lossReasonCode` the first, `lossReasonCodes`
+all; when completed with reasons, `winReasonCodes`), `projects.project.reopened.v1`, and
 `projects.record.linked.v1` / `projects.record.unlinked.v1` (with the project,
 the record's kind and its id). A link and an unlink are the audited commands
 `projects.project.link_add` and `.link_remove`.
@@ -972,7 +1015,8 @@ the record's kind and its id). A link and an unlink are the audited commands
 Every change to a project role or a loss reason is one audited command —
 `projects.role.create`, `.update`, `.archive`, `.restore`, `.delete` with
 `objectType: 'project_role'`, and the same under `projects.loss_reason.*` with
-`objectType: 'project_loss_reason'`.
+`objectType: 'project_loss_reason'` and `projects.win_reason.*` with
+`objectType: 'project_win_reason'`.
 
 ### Hookable actions
 
@@ -996,7 +1040,7 @@ hooks registered on it and the outbox rows waiting or failed.
 | `projects.project.organization_add` | `PROJECT_HOOKABLE_ACTIONS.organizationAdd` | `PUT /api/v1/admin/projects/:id/organizations`, `projectCommandPort.setOrganizations` | `projectId`, `targetOrganizationId`, `changed` |
 | `projects.project.organization_remove` | `PROJECT_HOOKABLE_ACTIONS.organizationRemove` | `PUT /api/v1/admin/projects/:id/organizations`, `projectCommandPort.setOrganizations` | `projectId`, `targetOrganizationId`, `changed` |
 | `projects.project.stage_move` | `PROJECT_HOOKABLE_ACTIONS.stageMove` | `POST /api/v1/admin/projects/:id/move`, `projectCommandPort.moveToStage` | `projectId`, `fromStageId`, `toStageId` |
-| `projects.project.close` | `PROJECT_HOOKABLE_ACTIONS.close` | `POST /api/v1/admin/projects/:id/close`, `projectCommandPort.close` | `projectId`, `state` (`completed` or `lost`), `stageId`, `lossReasonCode` |
+| `projects.project.close` | `PROJECT_HOOKABLE_ACTIONS.close` | `POST /api/v1/admin/projects/:id/close`, `projectCommandPort.close` | `projectId`, `state` (`completed` or `lost`), `stageId`, `lossReasonCode`, `lossReasonCodes` (lost) or `winReasonCodes` (completed) |
 | `projects.project.reopen` | `PROJECT_HOOKABLE_ACTIONS.reopen` | `POST /api/v1/admin/projects/:id/reopen`, `projectCommandPort.reopen` | `projectId`, `stageId`, `previousState` |
 
 All eight offer both phases, and the outbox row carries the same data as the
@@ -1081,7 +1125,7 @@ hookable — a hook registered on one of these actions is refused at startup:
   `.note_update`, `.note_delete`, `.message_add`, `.attachment_add`,
   `.attachment_remove`;
 - configuration: `projects.template.*`, `projects.role.*`,
-  `projects.loss_reason.*`;
+  `projects.loss_reason.*`, `projects.organization_role.*`, `projects.win_reason.*`;
 - the deadline-alert bookkeeping: `projects.stage_alert.*`.
 
 ### The `project` Task context
@@ -1358,7 +1402,7 @@ that follows the write are the same:
 | `setOrganizations(id, { organizationIds }, options?)` | `projects.project.organization_add`, `.organization_remove` | `PUT /api/v1/admin/projects/:id/organizations` |
 | `setMembers(id, { members }, options?)` | `projects.project.member_set` | `PUT /api/v1/admin/projects/:id/members` |
 | `moveToStage(id, { toStageId }, options?)` | `projects.project.stage_move` | `POST /api/v1/admin/projects/:id/move` |
-| `close(id, { outcome, lossReasonId?, comment? }, options?)` | `projects.project.close` | `POST /api/v1/admin/projects/:id/close` |
+| `close(id, { outcome, lossReasonId?, lossReasonIds?, comment?, winReasonIds? }, options?)` | `projects.project.close` | `POST /api/v1/admin/projects/:id/close` |
 | `reopen(id, options?)` | `projects.project.reopen` | `POST /api/v1/admin/projects/:id/reopen` |
 | `link(id, { kind, recordId }, options?)` | `projects.project.link_add` | `POST /api/v1/admin/projects/:id/links` |
 | `unlink(id, linkId, options?)` | `projects.project.link_remove` | `DELETE /api/v1/admin/projects/:id/links/:linkId` |

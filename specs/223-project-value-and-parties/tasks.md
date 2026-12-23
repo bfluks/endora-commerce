@@ -365,16 +365,16 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 12: admin, texts, release
 
-- [ ] T070 [P] [S3] `PA/pages/WinReasonsPage.tsx`, tab, path, palette action; cases in `configuration.test.tsx`,
+- [x] T070 [P] [S3] `PA/pages/WinReasonsPage.tsx`, tab, path, palette action; cases in `configuration.test.tsx`,
   `AT/modules/projects/off-state.test.tsx` and `palette-actions.test.ts` (FR-036, FR-047, FR-049)
-- [ ] T071 [S3] `CloseProjectDialog.tsx` for both outcomes with the reminder, opened from `StageBar.tsx`. Cases in
+- [x] T071 [S3] `CloseProjectDialog.tsx` for both outcomes with the reminder, opened from `StageBar.tsx`. Cases in
   `ProjectDetail.stage-bar.test.tsx`: several reasons sent; completing without a window when there is
   nothing to ask; reminder lists roles and never blocks; reasons that fail to load (FR-037, FR-038, FR-043)
-- [ ] T072 [S3] All reasons on the project's screen and in `ProjectHistory.tsx`; case in `ProjectHistory.test.tsx`
+- [x] T072 [S3] All reasons on the project's screen and in `ProjectHistory.tsx`; case in `ProjectHistory.test.tsx`
   (FR-039)
-- [ ] T073 [P] [S3] The note on shares in the losses card of `PA/pages/analytics/cards.tsx`; `PI` (FR-042, FR-049)
-- [ ] T074 [P] [S3] `projects.md`, `PLDOC/projects.md`, cache (FR-049)
-- [ ] T075 [S3] (release) Changesets for contracts and mod-projects with *Upgrade note*: a win reason, once created, is required
+- [x] T073 [P] [S3] The note on shares in the losses card of `PA/pages/analytics/cards.tsx`; `PI` (FR-042, FR-049)
+- [x] T074 [P] [S3] `projects.md`, `PLDOC/projects.md`, cache (FR-049)
+- [x] T075 [S3] (release) Changesets for contracts and mod-projects with *Upgrade note*: a win reason, once created, is required
   from integrations too
 - [ ] T076 [S3] (review) Designer pass: keyboard order, focus on the first error, 20 reasons on a narrow screen (SC-005)
 

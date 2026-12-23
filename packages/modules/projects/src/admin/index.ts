@@ -19,6 +19,7 @@ import {
   PROJECT_CONFIGURATION_PATH,
   PROJECT_LOSS_REASONS_PATH,
   PROJECT_ORGANIZATION_ROLES_PATH,
+  PROJECT_WIN_REASONS_PATH,
   PROJECT_ROLES_PATH,
   PROJECT_TEMPLATE_NEW_PATH,
   PROJECT_TEMPLATES_PATH,
@@ -93,6 +94,12 @@ export const contributions: AdminContributions = {
     {
       path: PROJECT_ORGANIZATION_ROLES_PATH,
       component: () => import('./pages/OrganizationRolesPage.js'),
+      requiredPermission: CONFIGURE_PERMISSION,
+    },
+    // `specs/223-project-value-and-parties/` FR-036 — the win reasons.
+    {
+      path: PROJECT_WIN_REASONS_PATH,
+      component: () => import('./pages/WinReasonsPage.js'),
       requiredPermission: CONFIGURE_PERMISSION,
     },
     // The same screens' addresses before #1557, kept as redirects for

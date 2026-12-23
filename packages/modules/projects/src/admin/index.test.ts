@@ -32,6 +32,7 @@ describe('projects admin contributions', () => {
       ['/projects/settings/roles', 'projects:configure'],
       ['/projects/settings/loss-reasons', 'projects:configure'],
       ['/projects/settings/organization-roles', 'projects:configure'],
+      ['/projects/settings/win-reasons', 'projects:configure'],
       // Their addresses before #1557, redirects now.
       ['/projects/templates', 'projects:configure'],
       ['/projects/templates/new', 'projects:configure'],

@@ -5,6 +5,7 @@ import { setMobileViewport } from '../../setup';
 import {
   ADMIN_ID,
   LOSS_REASONS,
+  WIN_REASONS,
   ORGANIZATION_ID,
   PROJECT_ID,
   ROLES,
@@ -97,6 +98,7 @@ beforeEach(() => {
     }
     if (path.startsWith('/api/v1/admin/projects/roles')) return Promise.resolve({ data: ROLES });
     if (path.startsWith('/api/v1/admin/projects/loss-reasons')) return Promise.resolve({ data: LOSS_REASONS });
+    if (path.startsWith('/api/v1/admin/projects/win-reasons')) return Promise.resolve({ data: WIN_REASONS });
     return Promise.reject(new Error(`unexpected GET ${path}`));
   });
 });
@@ -283,6 +285,39 @@ describe('Project change history — names and nested changes (issue #460)', () 
     expect(within(close).getByText(pl('history.lead.stage').replace('{stage}', 'Build'))).toBeInTheDocument();
   });
 
+  it('names every loss and win reason a close recorded, from the live lists, never by code (223 FR-039)', async () => {
+    entries = [
+      entry(1, 'projects.project.close', { state: 'open', version: 4 }, {
+        state: 'lost',
+        stageId: STAGE_BUILD,
+        lossReasonCode: 'price',
+        lossReasonCodes: ['price', 'competitor'],
+        lossCommentLength: 0,
+        version: 5,
+      }),
+      entry(2, 'projects.project.close', { state: 'open', version: 6 }, {
+        state: 'completed',
+        stageId: STAGE_BUILD,
+        winReasonCodes: ['best_price', 'fast_delivery'],
+        version: 7,
+      }),
+    ];
+    renderProjects(<ProjectHistory project={project()} />);
+    const closes = (await screen.findAllByRole('heading', { name: en('auditLog.projects.project.close') }))
+      .map((heading) => heading.closest('li') as HTMLElement);
+    const lost = closes.find((item) => item.textContent?.includes(en('history.field.lossReasonCodes')));
+    const won = closes.find((item) => item.textContent?.includes(en('history.field.winReasonCodes')));
+    expect(lost).toBeDefined();
+    expect(won).toBeDefined();
+    expect(await within(lost!).findByText('Price, Chose a competitor')).toBeInTheDocument();
+    expect(await within(won!).findByText('Best price, Fast delivery')).toBeInTheDocument();
+    // The first reason, kept for older readers, is not a second row.
+    expect(within(lost!).queryByText(en('history.field.lossReasonCode'))).toBeNull();
+    for (const code of ['competitor', 'best_price', 'fast_delivery']) {
+      expect(document.body).not.toHaveTextContent(new RegExp(`\\b${code}\\b`));
+    }
+  });
+
   it('names Stages, tasks and files from the Project and the stored values in entries written since #1226', async () => {
     // Since #1226 the audit log names a Stage by id and a task by position; the
     // server puts back the names its own store kept (a Stage's name, a task's
@@ -383,6 +418,8 @@ describe('Project change history — names and nested changes (issue #460)', () 
       'history.field.tasks',
       'history.field.notes',
       'history.field.lossReasonCode',
+      'history.field.lossReasonCodes',
+      'history.field.winReasonCodes',
       'history.field.plannedDurationDays',
       'history.field.responsibleRoleIds',
       'history.field.completionGate',

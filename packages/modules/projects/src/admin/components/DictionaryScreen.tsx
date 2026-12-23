@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Building2, Plus, ThumbsDown, UsersRound } from 'lucide-react';
+import { Building2, Plus, ThumbsDown, ThumbsUp, UsersRound } from 'lucide-react';
 import {
   LANGUAGE_FALLBACK,
   PROJECT_DICTIONARY_NAME_MAX,
@@ -24,14 +24,15 @@ import { projectsApi, type ProjectDictionaryKind } from '../api.js';
 import { errorMessage } from '../lib/labels.js';
 import { ProjectConfigurationTabs } from './ProjectConfigurationTabs.js';
 
-/** A Project Role, a loss reason or an Organization role — one shape (`contracts/src/projects.ts`). */
+/** A Project Role, a loss reason, an Organization role or a win reason — one shape (`contracts/src/projects.ts`). */
 type Entry = ProjectRole;
 
 /** The i18n key prefix of each dictionary's own sentences. */
-const PREFIX: Record<ProjectDictionaryKind, 'roles' | 'lossReasons' | 'organizationRoles'> = {
+const PREFIX: Record<ProjectDictionaryKind, 'roles' | 'lossReasons' | 'organizationRoles' | 'winReasons'> = {
   roles: 'roles',
   'loss-reasons': 'lossReasons',
   'organization-roles': 'organizationRoles',
+  'win-reasons': 'winReasons',
 };
 
 /**
@@ -44,17 +45,23 @@ const DESCRIPTION: Record<ProjectDictionaryKind, 'roles.description' | 'organiza
   roles: 'roles.description',
   'loss-reasons': null,
   'organization-roles': 'organizationRoles.description',
+  'win-reasons': null,
 };
 
 /**
  * What the empty list is for and what changes once an entry exists, where the
  * title alone does not say it (`specs/223-project-value-and-parties/`
- * `contracts/admin-surfaces.md` §2): the Organization roles start empty (FR-027).
+ * `contracts/admin-surfaces.md` §2): the Organization roles start empty (FR-027),
+ * and so do the win reasons, which completing then requires (FR-036, FR-038).
  */
-const EMPTY_DESCRIPTION: Record<ProjectDictionaryKind, 'organizationRoles.empty.description' | null> = {
+const EMPTY_DESCRIPTION: Record<
+  ProjectDictionaryKind,
+  'organizationRoles.empty.description' | 'winReasons.empty.description' | null
+> = {
   roles: null,
   'loss-reasons': null,
   'organization-roles': 'organizationRoles.empty.description',
+  'win-reasons': 'winReasons.empty.description',
 };
 
 /** The decorative icon of each dictionary's empty state. */
@@ -62,6 +69,7 @@ const EMPTY_ICON: Record<ProjectDictionaryKind, ReactNode> = {
   roles: <UsersRound size={20} />,
   'loss-reasons': <ThumbsDown size={20} />,
   'organization-roles': <Building2 size={20} />,
+  'win-reasons': <ThumbsUp size={20} />,
 };
 
 /** Each dictionary's list, read whole. */
@@ -69,6 +77,7 @@ const LIST: Record<ProjectDictionaryKind, (options: { active: boolean }) => Prom
   roles: (options) => projectsApi.listRoles(options),
   'loss-reasons': (options) => projectsApi.listLossReasons(options),
   'organization-roles': (options) => projectsApi.listOrganizationRoles(options),
+  'win-reasons': (options) => projectsApi.listWinReasons(options),
 };
 
 /** The fallback language first: its name is the row's default name, so it is the one required. */
