@@ -465,7 +465,7 @@ describe('ProductPicker — rules, alreadyAddedIds, onPickProduct', () => {
     const { unmount } = renderWithI18n(<ProductPicker mode="select" value={null} onChange={vi.fn()} wideList />, CORE);
     await user.click(screen.getByRole('combobox'));
     await waitFor(() => expect(screen.getByRole('option', { name: /Plain widget/ })).toBeDefined());
-    expect(screen.getByRole('listbox').className).toContain('min-w-[min(24rem,calc(100vw-2rem))]');
+    expect(screen.getByRole('listbox').className).toContain('min-w-[min(24rem,calc(100vw-4rem))]');
     const name = within(screen.getByRole('option', { name: /Plain widget/ })).getByText('Plain widget');
     expect(name.className).toContain('line-clamp-2');
     expect(name.className).not.toContain('truncate');

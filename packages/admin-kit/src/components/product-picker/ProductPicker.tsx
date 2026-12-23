@@ -131,8 +131,8 @@ export type ProductPickerProps =
     });
 
 const SEARCH_DEBOUNCE_MS = 250;
-/** `wideList`: at least 24rem, never past the viewport's width less its gutters. */
-const WIDE_LIST = 'min-w-[min(24rem,calc(100vw-2rem))]';
+/** `wideList`: at least 24rem, never past the viewport's width less the page's gutters and the cell's offset. */
+const WIDE_LIST = 'min-w-[min(24rem,calc(100vw-4rem))]';
 const STATUS_LABEL_KEY: Record<AdminProductSummary['status'], string> = {
   active: 'productBrowser.status.active',
   inactive: 'productBrowser.status.inactive',
