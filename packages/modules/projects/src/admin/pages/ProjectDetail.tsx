@@ -139,7 +139,8 @@ export function ProjectDetail(): ReactNode {
    */
   const [extensionsFailed, setExtensionsFailed] = useState(false);
 
-  const reload = useCallback(async (): Promise<void> => {
+  /** Read the Project again; answers whether this read succeeded (the closing window says so). */
+  const reload = useCallback(async (): Promise<boolean> => {
     const current = ++sequence.current;
     const withExtensions = extensionModules.current !== '';
     setError(null);
@@ -149,11 +150,13 @@ export function ProjectDetail(): ReactNode {
         setProject(loaded);
         if (withExtensions) setExtensionsFailed(false);
       }
+      return true;
     } catch (failure) {
       if (current === sequence.current) {
         setError(errorMessage(failure, t('detail.error')));
         if (withExtensions) setExtensionsFailed(true);
       }
+      return false;
     } finally {
       if (current === sequence.current) setLoading(false);
     }
@@ -172,6 +175,11 @@ export function ProjectDetail(): ReactNode {
         : next,
     );
   }, []);
+
+  /** The same read for the tabs, which only wait for it. */
+  const reloadTab = useCallback(async (): Promise<void> => {
+    await reload();
+  }, [reload]);
 
   /** A slot module that became present (or left) after the read: read again with the modules the form renders now. */
   const onExtensionModules = useCallback(
@@ -402,7 +410,7 @@ export function ProjectDetail(): ReactNode {
                   </p>
                 }
               >
-                <TabComponent key={project.id} project={project} onChange={accept} reload={reload} />
+                <TabComponent key={project.id} project={project} onChange={accept} reload={reloadTab} />
               </Suspense>
             ) : (
               // A contributed tab (spec 197 RT10 item 5): its panel, in the zone's error boundary,

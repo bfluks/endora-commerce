@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CircleCheck, CircleX, RotateCcw } from 'lucide-react';
 import type { ProjectDetail, ProjectStage, ProjectStageGateOpenTasksDetails } from '@endora-commerce/contracts';
@@ -46,9 +46,13 @@ export interface StageBarProps {
   project: ProjectDetail;
   /** Put the server's newer answer on screen. */
   onChange: (project: ProjectDetail) => void;
-  /** Read the Project again, after a refusal that says it has changed. */
-  reload: () => Promise<void>;
+  /** Read the Project again, after a refusal that says it has changed; `false` when that read failed. */
+  reload: () => Promise<boolean | void>;
 }
+
+/** How long the Organizations section is waited for after the reminder's link — a tab may still be loading. */
+const REVEAL_WAIT_MS = 3000;
+const REVEAL_STEP_MS = 25;
 
 /**
  * Where a Project is among its Stages, and what it may do next
@@ -82,6 +86,35 @@ export function StageBar(props: StageBarProps): ReactNode {
   const [notice, setNotice] = useState('');
   // The closing window and the outcome it is for (`specs/223-project-value-and-parties/` FR-037, FR-038, FR-043).
   const [closing, setClosing] = useState<CloseOutcome | null>(null);
+  // The buttons that open the window: focus goes back to them when it closes, even when the
+  // one for completing was disabled during its reads and the browser moved focus to the body.
+  const completeButton = useRef<HTMLButtonElement>(null);
+  const loseButton = useRef<HTMLButtonElement>(null);
+  // Bumped when the reminder's link was followed: the Organizations section is scrolled to and
+  // its heading focused once it is on screen — at once on Overview, or after that tab has loaded.
+  const [revealOrganizations, setRevealOrganizations] = useState(0);
+
+  useEffect(() => {
+    if (revealOrganizations === 0) return undefined;
+    const id = `project-organizations-${project.id}`;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let waited = 0;
+    const attempt = (): void => {
+      const heading = document.getElementById(id);
+      if (heading) {
+        heading.scrollIntoView({ block: 'start' });
+        heading.focus({ preventScroll: true });
+        return;
+      }
+      waited += REVEAL_STEP_MS;
+      if (waited <= REVEAL_WAIT_MS) timer = setTimeout(attempt, REVEAL_STEP_MS);
+    };
+    // Runs after the window's own clean-up has returned focus to its opener, so this wins.
+    attempt();
+    return (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [revealOrganizations, project.id]);
 
   const canWrite = project.permissions.canWrite;
   const open = project.state === 'open';
@@ -258,6 +291,7 @@ export function StageBar(props: StageBarProps): ReactNode {
           <div className="flex flex-wrap gap-2 border-t pt-3">
             {current?.completionPermitted ? (
               <Button
+                ref={completeButton}
                 type="button"
                 className={buttonClass}
                 disabled={busy !== null}
@@ -269,6 +303,7 @@ export function StageBar(props: StageBarProps): ReactNode {
               </Button>
             ) : null}
             <Button
+              ref={loseButton}
               type="button"
               variant="outline"
               className={`${buttonClass} text-destructive hover:text-destructive`}
@@ -327,7 +362,12 @@ export function StageBar(props: StageBarProps): ReactNode {
           project={project}
           outcome={closing}
           reload={reload}
+          returnFocusRef={closing === 'completed' ? completeButton : loseButton}
           onClose={(): void => setClosing(null)}
+          onShowOrganizations={(): void => {
+            setClosing(null);
+            setRevealOrganizations((count) => count + 1);
+          }}
           onClosed={(closed): void => {
             setClosing(null);
             onChange(closed);

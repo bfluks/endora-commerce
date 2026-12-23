@@ -427,13 +427,23 @@ One window closes a project either way:
   the project's Organizations with their roles — *No role* where one is
   missing, *No organization* where there is none — with a link to the
   *Organizations* section. It is a reminder only: it never stops the close and
-  sends no notification.
+  sends no notification. The link closes the window and takes you to the
+  section, on the *Overview* tab, with the focus on its heading.
 
 If somebody else changed the project while the window was open, the window
 says so and reads the project again; your choices stay, and the next close is
-made on the project as it now is. A reason archived in the meantime is taken
-out of your choice and named; the others stay. If the reasons cannot be loaded
-the window says so, and the server decides.
+made on the project as it now is. If that read fails too, the window says so:
+reload the page before you close the project. If somebody else closed the
+project in the meantime, the window says so and no longer offers to confirm.
+A reason archived in the meantime is taken out of your choice and named; the
+others stay. A win reason added in the meantime is shown, and you are asked to
+choose one.
+
+The reasons are loaded when the window opens. Until they are, a project cannot
+be closed as lost; if they cannot be loaded, the window says so and offers *Try
+again*. Completing may still be confirmed then: if a win reason is required,
+the project is not completed and the window says so. When no loss reason is in
+use at all, the window says that one has to be added or restored first.
 
 The project's screen and its *Change history* show every reason it was closed
 for, named from the current list.
@@ -820,7 +830,7 @@ of one **Organization**, and those one **project manager** runs.
 | **Average duration** | From a project's creation to its closing, in days, for completed and for lost projects apart — over the projects closed in the range. |
 | **Average time in a stage** | How long projects stay in each stage, in days. A stay runs from entering the stage — when the project is created, moved there or reopened — to the next move or the close. It counts the stays that began in the range and **have ended**: a stage a project is still in is not counted yet. |
 | **Where projects are lost** | The projects lost in the range, by the stage they were in when they were lost — the most frequent first, each with its share of all the losses. |
-| **Loss reasons** | The same projects by the reasons chosen when they were closed, each with its share. A project lost for several reasons counts once under each, and each share is of all lost projects, so the shares can add up to more than 100 %. |
+| **Loss reasons** | The same projects by the reasons chosen when they were closed, each with its share. A project lost for several reasons counts once under each, and each share is of all lost projects, so the shares can add up to more than 100%. |
 | **Value of lost projects** | What the projects lost in the range were worth, per currency. |
 | **Average project value** | The average value of the projects created in the range, per currency, and how many it is over. |
 | **Project managers with the most completed projects** | The members holding the *Project Manager* role on the projects completed in the range, by how many they completed — at most ten. |

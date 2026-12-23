@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import type { ProjectDetail, ProjectLossReason, ProjectWinReason } from '@endora-commerce/contracts';
 import { ApiError } from '@endora-commerce/admin-kit/lib';
@@ -17,14 +17,29 @@ export interface CloseProjectDialogProps {
   onClose: () => void;
   /** The Project was closed: the server's answer. */
   onClosed: (project: ProjectDetail) => void;
-  /** Read the Project again, after a refusal that says it has changed. */
-  reload: () => Promise<void>;
+  /**
+   * Read the Project again, after a refusal that says it has changed. `false`
+   * when that read failed, which the window says; `void` is taken as read.
+   */
+  reload: () => Promise<boolean | void>;
+  /** The control focus returns to when the window closes — the button that opened it. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
+  /**
+   * The reminder's link was followed: the window closes, and the caller takes
+   * the operator to the Project's Organizations. Without it the link only closes.
+   */
+  onShowOrganizations?: () => void;
 }
 
 type Reason = ProjectLossReason | ProjectWinReason;
 
 /** A list as the window reads it: not yet, read, or not readable. */
 type Loaded<T> = { readonly state: 'loading' } | { readonly state: 'ready'; readonly rows: readonly T[] } | { readonly state: 'failed' };
+
+/** The refusal of a completion naming no win reason while one is active — one added since the window read the list. */
+function isWinReasonRequired(failure: unknown): boolean {
+  return failure instanceof ApiError && failure.status === 422 && failure.envelope.error.code === 'PROJECT_WIN_REASON_REQUIRED';
+}
 
 /** The refusal of a reason archived since the window read the list. */
 function isReasonInvalid(failure: unknown): boolean {
@@ -53,12 +68,24 @@ function isReasonInvalid(failure: unknown): boolean {
  *
  * The draft keeps the `version` the window was opened from. A refusal saying
  * the Project changed reads it again and says so before the next close is
- * held to the version read — never silently. A reason archived meanwhile is
- * read again: it is taken out of the draft and named, and every other choice
- * stays. A list that cannot be read is said, and the server decides.
+ * held to the version read — never silently; a re-read that fails is said as
+ * such, and a Project somebody else closed meanwhile is said and the confirm
+ * is no longer offered. A reason archived meanwhile is read again: it is taken
+ * out of the draft and named, and every other choice stays. A win reason added
+ * meanwhile (`PROJECT_WIN_REASON_REQUIRED`) is read again, shown and focused.
+ *
+ * A lost close needs the list read and a choice in it: while it loads the
+ * confirm waits, after a failure the window offers *Try again*, and with no
+ * active loss reason at all it says so. A completion whose list failed may
+ * still be sent — the server says whether a win reason is required.
+ *
+ * Focus starts at the top of the window — its opening sentence — so a phone
+ * opens on the text, not scrolled to Comment; when the list arrives the first
+ * reason takes it, unless the operator has moved it meanwhile. It returns to
+ * the button that opened the window (`returnFocusRef`).
  */
 export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
-  const { project, onClose, onClosed, reload } = props;
+  const { project, onClose, onClosed, reload, returnFocusRef, onShowOrganizations } = props;
   const outcome: CloseOutcome = props.outcome ?? 'lost';
   const lost = outcome === 'lost';
   const t = useTranslation('projects');
@@ -66,7 +93,12 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
   const groupId = useId();
   const commentId = useId();
   const firstReason = useRef<HTMLInputElement>(null);
+  const intro = useRef<HTMLParagraphElement>(null);
   const [reasons, setReasons] = useState<Loaded<Reason>>({ state: 'loading' });
+  // Bumped whenever the first reason should take the focus once it is rendered.
+  const [focusFirst, setFocusFirst] = useState(0);
+  // A win reason added since the list was read: the group's own error says why.
+  const [requiredNow, setRequiredNow] = useState(false);
   const [rolesActive, setRolesActive] = useState<boolean | 'failed' | null>(null);
   const [chosen, setChosen] = useState<readonly string[]>([]);
   const [comment, setComment] = useState('');
@@ -84,20 +116,41 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
     [lost],
   );
 
+  const alive = useRef(true);
   useEffect(() => {
-    let alive = true;
-    readReasons().then(
-      (rows) => alive && setReasons({ state: 'ready', rows }),
-      () => alive && setReasons({ state: 'failed' }),
-    );
-    projectsApi.listOrganizationRoles({ active: true }).then(
-      (roles) => alive && setRolesActive(roles.length > 0),
-      () => alive && setRolesActive('failed'),
-    );
+    alive.current = true;
     return (): void => {
-      alive = false;
+      alive.current = false;
     };
+  }, []);
+
+  /** Read the list; the first reason takes the focus if it is still at the top of the window. */
+  const loadReasons = useCallback((): void => {
+    setReasons({ state: 'loading' });
+    readReasons().then(
+      (rows) => {
+        if (!alive.current) return;
+        setReasons({ state: 'ready', rows });
+        if (document.activeElement === intro.current || !document.activeElement || document.activeElement === document.body) {
+          setFocusFirst((count) => count + 1);
+        }
+      },
+      () => alive.current && setReasons({ state: 'failed' }),
+    );
   }, [readReasons]);
+
+  useEffect(() => {
+    loadReasons();
+    projectsApi.listOrganizationRoles({ active: true }).then(
+      (roles) => alive.current && setRolesActive(roles.length > 0),
+      () => alive.current && setRolesActive('failed'),
+    );
+  }, [loadReasons]);
+
+  // After the render that drew the group (and its error), so the error is there when focus lands.
+  useEffect(() => {
+    if (focusFirst > 0) firstReason.current?.focus();
+  }, [focusFirst]);
 
   // Somebody else's change was read again after the window said so: the next close is held to it.
   useEffect(() => {
@@ -109,10 +162,15 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
 
   const rows = reasons.state === 'ready' ? reasons.rows : [];
   const required = lost || rows.length > 0;
+  // Somebody else closed the Project meanwhile (read again after a refusal): nothing left to confirm.
+  const closedElsewhere = project.state !== 'open';
+  // A lost close is sent only from a list read, with a reason in it to choose.
+  const cannotSend = closedElsewhere || (lost && (reasons.state !== 'ready' || rows.length === 0));
 
   const toggle = (id: string, on: boolean): void => {
     setChosen((previous) => (on ? [...previous, id] : previous.filter((other) => other !== id)));
     setMissingReason(false);
+    setRequiredNow(false);
   };
 
   /** The reasons read again after a refusal: an archived one leaves the draft, named; the rest stay. */
@@ -123,6 +181,7 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
     } catch {
       return;
     }
+    if (!alive.current) return;
     const offered = new Set(fresh.map((reason) => reason.id));
     const gone = rows.filter((reason) => chosen.includes(reason.id) && !offered.has(reason.id));
     setReasons({ state: 'ready', rows: fresh });
@@ -130,10 +189,29 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
     if (gone.length > 0) setNotice(t('close.reasonArchived', { names: gone.map((reason) => reason.label).join(', ') }));
   };
 
+  /** The win reasons read again after `PROJECT_WIN_REASON_REQUIRED`: the group is shown, said and focused. */
+  const requireWinReason = async (): Promise<void> => {
+    let fresh: readonly Reason[];
+    try {
+      fresh = await readReasons();
+    } catch {
+      if (alive.current) setReasons({ state: 'failed' });
+      return;
+    }
+    if (!alive.current) return;
+    setReasons({ state: 'ready', rows: fresh });
+    if (fresh.length === 0) return;
+    setError(null);
+    setRequiredNow(true);
+    setFocusFirst((count) => count + 1);
+  };
+
   const submit = async (): Promise<void> => {
+    if (cannotSend) return;
     if (required && reasons.state === 'ready' && chosen.length === 0) {
       setMissingReason(true);
-      firstReason.current?.focus();
+      // Focus moves once the error is rendered (the effect above), so it is announced with it.
+      setFocusFirst((count) => count + 1);
       return;
     }
     setBusy(true);
@@ -155,15 +233,21 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
       );
       onClosed(closed);
     } catch (failure) {
+      if (!alive.current) return;
       setBusy(false);
       if (failure instanceof ApiError && failure.status === 409 && failure.envelope.error.code === 'PROJECT_CHANGED') {
         setConflict(true);
         setError(t('close.changed'));
-        void reload();
+        const read = await reload();
+        if (read === false && alive.current) {
+          setConflict(false);
+          setError(t('close.changedReadFailed'));
+        }
         return;
       }
       setError(errorMessage(failure, t('stageBar.error')));
       if (isReasonInvalid(failure)) void reread();
+      if (!lost && isWinReasonRequired(failure)) void requireWinReason();
       if (failure instanceof ApiError && failure.status === 409) void reload();
     }
   };
@@ -171,6 +255,8 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
   const stageName = project.currentStage?.name ?? '';
   const legendKey = lost ? 'close.reasons' : 'close.winReasons';
   const errorId = `${groupId}-error`;
+  const hintId = `${groupId}-hint`;
+  const groupError = requiredNow ? t('close.winReasonNowRequired') : missingReason ? t(lost ? 'close.reasonRequired' : 'close.winReasonRequired') : null;
   const showReminder = rolesActive === true || rolesActive === 'failed';
 
   return (
@@ -178,39 +264,57 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
       title={t(lost ? 'close.title' : 'close.titleCompleted')}
       busy={busy}
       onClose={onClose}
+      initialFocusRef={intro}
+      {...(returnFocusRef ? { finalFocusRef: returnFocusRef } : {})}
       footer={
         <>
           <Button variant="outline" className="min-h-11 sm:min-h-9" disabled={busy} onClick={onClose}>
             {tCore('common.action.cancel')}
           </Button>
-          <Button
-            variant={lost ? 'destructive' : 'default'}
-            className="min-h-11 sm:min-h-9"
-            disabled={busy}
-            aria-busy={busy}
-            onClick={(): void => void submit()}
-          >
-            {t(lost ? 'close.confirm' : 'close.confirmCompleted')}
-          </Button>
+          {closedElsewhere ? null : (
+            <Button
+              variant={lost ? 'destructive' : 'default'}
+              className="min-h-11 sm:min-h-9"
+              disabled={busy || cannotSend}
+              aria-busy={busy}
+              onClick={(): void => void submit()}
+            >
+              {t(lost ? 'close.confirm' : 'close.confirmCompleted')}
+            </Button>
+          )}
         </>
       }
     >
       <div className="min-w-0 space-y-4">
-        <p className="text-sm [overflow-wrap:anywhere]">{t(lost ? 'close.body' : 'close.bodyCompleted', { stage: stageName })}</p>
+        {/* The window's top: focused on open, so a phone shows the text first. */}
+        <p ref={intro} tabIndex={-1} className="text-sm outline-none [overflow-wrap:anywhere]">
+          {t(lost ? 'close.body' : 'close.bodyCompleted', { stage: stageName })}
+        </p>
 
-        {reasons.state === 'failed' ? (
-          <p role="alert" className="text-sm text-destructive">
-            {t(lost ? 'close.reasonsError' : 'close.winReasonsError')}
-          </p>
+        {closedElsewhere ? (
+          <Alert>
+            <AlertDescription className="[overflow-wrap:anywhere]">{t('close.closedElsewhere')}</AlertDescription>
+          </Alert>
+        ) : reasons.state === 'failed' ? (
+          <div role="alert" className="space-y-2 text-sm text-destructive">
+            <p>{t(lost ? 'close.reasonsError' : 'close.winReasonsError')}</p>
+            <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={busy} onClick={loadReasons}>
+              {t('close.retryReasons')}
+            </Button>
+          </div>
         ) : reasons.state === 'loading' ? (
           <p role="status" className="text-sm text-muted-foreground">
             {t('close.reasonsLoading')}
           </p>
+        ) : rows.length === 0 && lost ? (
+          <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">
+            {t('close.noLossReasons')}
+          </p>
         ) : rows.length > 0 ? (
           <fieldset
             className="min-w-0 space-y-1"
-            aria-describedby={missingReason ? errorId : undefined}
-            aria-invalid={missingReason || undefined}
+            aria-describedby={[required ? hintId : null, groupError ? errorId : null].filter(Boolean).join(' ') || undefined}
+            aria-invalid={groupError ? true : undefined}
           >
             <legend className="text-sm font-medium">
               {t(legendKey)}
@@ -220,6 +324,11 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
                 </span>
               ) : null}
             </legend>
+            {required ? (
+              <p id={hintId} className="text-xs text-muted-foreground">
+                {t('close.reasonsRequiredHint')}
+              </p>
+            ) : null}
             <ul className="max-h-72 space-y-0.5 overflow-y-auto">
               {rows.map((reason, index) => {
                 const id = `${groupId}-${reason.id}`;
@@ -231,6 +340,8 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
                         ref={index === 0 ? firstReason : undefined}
                         checked={chosen.includes(reason.id)}
                         disabled={busy}
+                        aria-invalid={index === 0 && groupError ? true : undefined}
+                        aria-describedby={index === 0 && groupError ? errorId : undefined}
                         onChange={(event): void => toggle(reason.id, event.target.checked)}
                       />
                       <span className="min-w-0 [overflow-wrap:anywhere]">{reason.label}</span>
@@ -239,9 +350,9 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
                 );
               })}
             </ul>
-            {missingReason ? (
+            {groupError ? (
               <p id={errorId} className="text-xs text-destructive">
-                {t(lost ? 'close.reasonRequired' : 'close.winReasonRequired')}
+                {groupError}
               </p>
             ) : null}
           </fieldset>
@@ -287,7 +398,7 @@ export function CloseProjectDialog(props: CloseProjectDialogProps): ReactNode {
             <Link
               to={`/projects/${project.id}?tab=overview#project-organizations-${project.id}`}
               className="inline-flex min-h-11 items-center underline underline-offset-4 sm:min-h-9"
-              onClick={onClose}
+              onClick={onShowOrganizations ?? onClose}
             >
               {t('close.reminder.link')}
             </Link>

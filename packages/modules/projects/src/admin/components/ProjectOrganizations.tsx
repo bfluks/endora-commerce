@@ -318,7 +318,8 @@ export function ProjectOrganizations({ project, onChange }: ProjectOrganizations
 
   return (
     <section className="min-w-0 space-y-3" aria-labelledby={`project-organizations-${project.id}`}>
-      <h3 id={`project-organizations-${project.id}`} className="text-sm font-semibold">
+      {/* Focusable by script: the closing window's reminder brings the operator here (223 FR-043). */}
+      <h3 id={`project-organizations-${project.id}`} tabIndex={-1} className="scroll-mt-4 text-sm font-semibold outline-none">
         {label}
       </h3>
       <InlineEdit<OrganizationsDraft>

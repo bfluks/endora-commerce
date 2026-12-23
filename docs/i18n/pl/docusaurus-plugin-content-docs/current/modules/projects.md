@@ -91,10 +91,10 @@ operator jakieś zdefiniował (zob. *Pola niestandardowe*).
 nimi jest **pasek etapów**: wszystkie etapy w kolejności, z zaznaczonym
 bieżącym, jego termin i tylko to, co projekt może zrobić dalej — przycisk dla
 każdego przejścia dozwolonego przez jego przebieg, *Zamknij jako zrealizowany*
-tam, gdzie bieżący etap pozwala zakończyć projekt, oraz *Zamknij jako
+tam, gdzie bieżący etap pozwala zamknąć projekt jako zrealizowany, oraz *Zamknij jako
 utracony*, który pyta o jeden lub kilka powodów utraty i opcjonalny komentarz.
 *Zamknij jako zrealizowany* pyta o powody wygranej, gdy operator prowadzi ich
-listę, a w przeciwnym razie od razu kończy projekt (zob. *Zamykanie projektu*).
+listę, a w przeciwnym razie od razu zamyka projekt jako zrealizowany (zob. *Zamykanie projektu*).
 Zamknięty projekt mówi, kiedy i w którym etapie się zakończył, z każdym powodem
 zamknięcia, i pozwala go *Otworzyć ponownie*.
 Gdy w międzyczasie ktoś inny zmienił projekt albo inny moduł odrzuci zmianę,
@@ -425,10 +425,11 @@ można zmienić jego nazwę, zarchiwizować go i przywrócić, a usunąć taki, 
 którego nie zrealizowano żadnego projektu. Zarchiwizowany powód nie jest już
 oferowany i zostaje w projektach zrealizowanych z jego powodu.
 
-**Gdy jest choć jeden aktywny powód wygranej, zakończenie projektu wymaga co
-najmniej jednego — także w integracjach.** Dopóki lista jest pusta albo każdy
-powód jest zarchiwizowany, projekt kończy się jak dotąd, bez powodu. Integracja,
-która kończy projekty przez API lub `projectCommandPort`, musi wtedy wysyłać
+**Gdy jest choć jeden aktywny powód wygranej, zamknięcie projektu jako
+zrealizowanego wymaga co najmniej jednego — także w integracjach.** Dopóki lista
+jest pusta albo każdy powód jest zarchiwizowany, projekt zamyka się jako
+zrealizowany jak dotąd, bez powodu. Integracja, która zamyka projekty jako
+zrealizowane przez API lub `projectCommandPort`, musi wtedy wysyłać
 `winReasonIds`, inaczej zostanie odrzucona (`422 PROJECT_WIN_REASON_REQUIRED`).
 
 ## Zamykanie projektu
@@ -439,17 +440,29 @@ Jedno okno zamyka projekt w obu przypadkach:
   i opcjonalny komentarz.
 - **Zrealizowany**: aktywne powody wygranej, co najmniej jeden, gdy jakiś jest
   aktywny. Gdy nie ma czego wybrać ani o czym przypomnieć, *Zamknij jako
-  zrealizowany* kończy projekt od razu, bez okna.
+  zrealizowany* zamyka projekt od razu, bez okna.
 - **Przypomnienie**: gdy jest choć jedna aktywna rola organizacji, okno wymienia
   organizacje projektu z ich rolami — *Bez roli*, gdzie jej brak, *Brak
   organizacji*, gdy nie ma żadnej — z odnośnikiem do sekcji *Organizacje*. To
   tylko przypomnienie: nigdy nie blokuje zamknięcia i nie wysyła powiadomienia.
+  Odnośnik zamyka okno i przenosi do tej sekcji na karcie *Przegląd*, z fokusem
+  na jej nagłówku.
 
 Jeśli w czasie, gdy okno było otwarte, ktoś inny zmienił projekt, okno o tym
 mówi i wczytuje projekt ponownie; Twoje wybory zostają, a kolejne zamknięcie
-dotyczy projektu w obecnym stanie. Powód zarchiwizowany w międzyczasie zostaje
-usunięty z wyboru i wymieniony z nazwy; pozostałe zostają. Jeśli nie udało się
-wczytać powodów, okno o tym mówi, a decyduje serwer.
+dotyczy projektu w obecnym stanie. Jeśli i to wczytanie się nie uda, okno o tym
+mówi: odśwież stronę, zanim zamkniesz projekt. Jeśli ktoś inny w międzyczasie
+zamknął projekt, okno o tym mówi i nie proponuje już potwierdzenia. Powód
+zarchiwizowany w międzyczasie zostaje usunięty z wyboru i wymieniony z nazwy;
+pozostałe zostają. Powód wygranej dodany w międzyczasie zostaje pokazany, a
+okno prosi o wybranie powodu.
+
+Powody są wczytywane przy otwarciu okna. Zanim się wczytają, projektu nie można
+zamknąć jako utraconego; jeśli nie udało się ich wczytać, okno o tym mówi i
+proponuje *Spróbuj ponownie*. Zamknięcie jako zrealizowany można wtedy mimo to
+potwierdzić: jeśli powód wygranej jest wymagany, projekt nie zostanie zamknięty,
+a okno o tym poinformuje. Gdy żaden powód utraty nie jest używany, okno mówi, że
+najpierw trzeba go dodać albo przywrócić.
 
 Ekran projektu i jego *Historia zmian* pokazują każdy powód zamknięcia, nazwany
 według bieżącej listy.
@@ -848,7 +861,7 @@ jednego **kierownika projektu**.
 | **Średni czas trwania** | Od utworzenia projektu do jego zamknięcia, w dniach, osobno dla zakończonych i dla utraconych — dla projektów zamkniętych w okresie. |
 | **Średni czas na etapie** | Jak długo projekty pozostają na każdym etapie, w dniach. Pobyt trwa od wejścia na etap — przy utworzeniu projektu, przeniesieniu na ten etap albo ponownym otwarciu — do następnego przeniesienia albo zamknięcia. Liczone są pobyty rozpoczęte w okresie, które **już się zakończyły**: etap, na którym projekt nadal jest, nie jest jeszcze liczony. |
 | **Na którym etapie projekty są tracone** | Projekty utracone w okresie, według etapu, na którym były w chwili utraty — od najczęstszego, każdy z udziałem we wszystkich utratach. |
-| **Powody utraty** | Te same projekty według powodów wybranych przy zamknięciu, każdy z udziałem. Projekt utracony z kilku powodów liczy się raz przy każdym z nich, a każdy udział jest liczony od wszystkich utraconych projektów, więc udziały mogą w sumie przekroczyć 100 %. |
+| **Powody utraty** | Te same projekty według powodów wybranych przy zamknięciu, każdy z udziałem. Projekt utracony z kilku powodów liczy się raz przy każdym z nich, a każdy udział jest liczony od wszystkich utraconych projektów, więc udziały mogą w sumie przekroczyć 100%. |
 | **Wartość utraconych projektów** | Ile były warte projekty utracone w okresie, w każdej walucie osobno. |
 | **Średnia wartość projektu** | Średnia wartość projektów utworzonych w okresie, w każdej walucie osobno, i z ilu projektów jest liczona. |
 | **Kierownicy projektów z największą liczbą zakończonych projektów** | Członkowie z rolą *Kierownik Projektu* w projektach zakończonych w okresie, według liczby zakończonych — najwyżej dziesięciu. |
