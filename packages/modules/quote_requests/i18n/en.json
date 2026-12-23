@@ -177,7 +177,6 @@
   "lineGroups.moveUp": "Move group {name} up",
   "lineGroups.moveDown": "Move group {name} down",
   "lineGroups.limitReached": "A document can have at most {max} groups.",
-  "lineGroups.addProduct": "Add product",
   "lineGroups.split.action": "Split line: {name}",
   "lineGroups.split.title": "Split line: {name}",
   "lineGroups.split.quantity": "Quantity for the new line",

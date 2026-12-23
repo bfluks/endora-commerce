@@ -93,7 +93,7 @@ function en(key: string, values: Record<string, string | number> = {}): string {
   if (value === undefined) throw new Error(`no quote_requests key ${key}`);
   return value.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? `{${name}}`));
 }
-const EXTRA_CORE = ['productBrowser.marker.noFixedPrice', 'productBrowser.trigger.noPermission', 'rfq.detail.minimum.pieces', 'rfq.detail.modify.remove'];
+const EXTRA_CORE = ['productBrowser.marker.noFixedPrice', 'productBrowser.trigger.noPermission', 'rfq.detail.minimum.pieces'];
 const SCREEN_BUNDLE = {
   ...BUNDLE,
   core: { ...BUNDLE['core'], ...Object.fromEntries(EXTRA_CORE.map((key) => [key, key])) },

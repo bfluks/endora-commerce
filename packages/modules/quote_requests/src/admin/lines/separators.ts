@@ -205,13 +205,6 @@ export function moveSeparator<L extends EditorLineRef>(
   );
 }
 
-export function removeSeparator<L extends EditorLineRef>(
-  rows: ReadonlyArray<EditorRow<L>>,
-  key: string,
-): Array<EditorRow<L>> {
-  return rows.filter((row) => !(isSeparatorDraft(row) && row.key === key));
-}
-
 /** The title rule of `separatorInputSchema`: 1–120 characters after trimming. */
 export function separatorTitleError(title: string): 'required' | 'tooLong' | null {
   const trimmed = title.trim();

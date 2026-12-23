@@ -7,7 +7,6 @@ import {
   moveSeparator,
   placeSeparators,
   readViewSections,
-  removeSeparator,
   renameSeparator,
   separatorTitleError,
   type SeparatorDraft,
@@ -150,7 +149,7 @@ describe('208 — separator draft operations', () => {
     expect(draftToBody(atEnd).separators).toEqual([{ title: '', groupKey: G1, lineIndex: 2 }]);
   });
 
-  it('rename, move to another section and remove touch only the separator named', () => {
+  it('rename and move to another section touch only the separator named', () => {
     const withSep = insertSeparator(base, { key: 'n1', groupKey: G1, beforeKey: 'a1', title: 'Old' });
     const renamed = renameSeparator(withSep, 'n1', 'New');
     expect(renamed.find(isSeparatorDraft)).toMatchObject({ key: 'n1', title: 'New' });
@@ -159,10 +158,7 @@ describe('208 — separator draft operations', () => {
     expect(keys(moved)).toEqual(['a1', 'a2', 'u1', 'n1']);
     expect(draftToBody(moved).separators).toEqual([{ title: 'New', groupKey: null, lineIndex: 1 }]);
 
-    const removed = removeSeparator(moved, 'n1');
-    expect(removed).toEqual(base);
     // A product line's key is never treated as a separator.
-    expect(removeSeparator(base, 'a1')).toEqual(base);
     expect(renameSeparator(base, 'a1', 'X')).toEqual(base);
   });
 

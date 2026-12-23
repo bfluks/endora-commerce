@@ -44,7 +44,6 @@ export const BUNDLE = passthroughBundle('core', [
   'rfq.detail.modify.notifiesCustomer',
   'rfq.detail.modify.agreedUnitPrice',
   'rfq.detail.approve',
-  'rfq.detail.modify.addLine',
   'rfq.detail.modify.lineGroup',
   'rfq.detail.modify.product',
   'rfq.detail.modify.quantity',
