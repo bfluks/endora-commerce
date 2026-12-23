@@ -582,14 +582,17 @@ inna edycja pozycji (`409 RFQ_NOT_QUOTED`). Nie dochodzi żadne nowe uprawnienie
   zapis.
 - **Zmiana nazwy** grupy odbywa się w polu jej nazwy, **usunięcie** — jej przyciskiem usuwania.
   Usunięcie grupy nigdy nie usuwa pozycji: jej pozycje przechodzą, w swojej kolejności, do sekcji
-  **Bez grupy**.
+  **Bez grupy**. Fokus przechodzi na nazwę następnej grupy, a gdy jej nie ma — poprzedniej, a gdy i
+  tej nie ma — na **Dodaj grupę**.
 - **Przeniesienie pozycji** do innej grupy albo na wybrane miejsce we własnej: przeciągnięciem za
   uchwyt, z klawiatury — fokus na uchwycie, Spacja lub Enter, przesuwanie strzałkami (za ostatnią
   pozycją grupy pozycja wchodzi do następnej sekcji), Spacja lub Enter, aby upuścić, Escape, aby
   anulować — albo menu pozycji pod jej uchwytem, które nie wymaga przeciągania: **Przenieś wyżej** i
   **Przenieś niżej** (krok za krawędź grupy wchodzi do sąsiedniej sekcji; nieaktywne na pierwszym i
   ostatnim miejscu), a po nich grupy, do których można ją przenieść. Każde przeniesienie jest
-  ogłaszane czytnikom ekranu. Bez grup podczas przeciągania pozycji za ostatnią pozycją pojawia się
+  ogłaszane czytnikom ekranu. Pozycja upuszczona na pozycję niżej trafia za nią, na pozycję wyżej —
+  przed nią, więc upuszczenie pozycji na sąsiadkę poniżej zamienia je miejscami. Bez grup podczas
+  przeciągania pozycji za ostatnią pozycją pojawia się
   pole upuszczania, więc pozycję można upuścić na końcu.
 - **Kolejność grup** zmienia się przeciągnięciem, z klawiatury albo przyciskami przesuwania grupy w
   górę i w dół. Sekcja **Bez grupy** jest zawsze ostatnia i nie można jej przesunąć, zmienić jej
@@ -780,8 +783,10 @@ wartość pozycji (a na ekranach edycji także działania) po prawej, a cień pr
 kolumny pokazuje, że jest więcej; na telefonie wartość pozycji przewija się razem z innymi kwotami, a
 na *Przeglądzie* etykiety netto, VAT i brutto zostają przy swoich kwotach przy lewej krawędzi. Pole,
 które dostaje fokus, jest przewijane spod przypiętych kolumn. Do tabeli można przejść klawiaturą i
-przewijać ją strzałkami. Na stronie oferty panel boczny jest obok zakładek tylko na bardzo szerokich
-ekranach, na pozostałych pod nimi. Uwaga klienta jest
+przewijać ją strzałkami; kliknięcie nigdy nie przewija strony ani tabeli spod wskaźnika. Na stronie
+oferty panel boczny jest obok zakładek na szerokich ekranach na *Przeglądzie* i w *Historii*, a na
+*Modyfikacji* tylko na bardzo szerokich, na pozostałych pod nimi. Ilość i uzgodniona cena pokazują
+duże liczby w całości (ilość 99999, cenę 1234567,89). Uwaga klienta jest
 oznaczona jako jego. Pozycja, której produkt
 usunięto albo której administrator nie może widzieć, pokazuje miniaturę zastępczą i nazwę
 zapisaną w pozycji, bez kodu, wartości i odnośnika. Dopóki dane katalogu się wczytują, albo gdy
@@ -820,7 +825,8 @@ zapisie i oznaczony przy swojej pozycji.
 
 Tabela pozycji na *Modyfikacji* pokazuje produkt (uchwyt z menu pozycji — *Przenieś wyżej*,
 *Przenieś niżej*, *Przenieś do grupy* — pod nim, miniatura, nazwa, pole produktu na całą szerokość
-komórki, kod, odnośnik, uwaga klienta) przypięty z lewej, potem ilość, uzgodnioną cenę, cenę
+komórki, kod, odnośnik, uwaga klienta; lista pola produktu jest szersza niż komórka i pokazuje nazwy
+w dwóch wierszach) przypięty z lewej, potem ilość, uzgodnioną cenę, cenę
 odniesienia i różnicę, propozycję, skonfigurowane kolumny atrybutów oraz wartość pozycji i jej
 działania (*Podziel pozycję*, *Usuń*, każde nazwane produktem pozycji), na szerszych ekranach przypięte z prawej; opis
 jest we własnym wierszu pod pozycją. Usunięcie pozycji albo separatora przenosi fokus na następny

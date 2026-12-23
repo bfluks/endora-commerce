@@ -631,7 +631,8 @@ organisation in the representative's reach, as editing its lines does.
   empty name reads *Enter a group name.* and blocks the save.
 - **Rename** a group in its name field; **delete** it with its delete button.
   Deleting a group never deletes a line: its lines move to the **Ungrouped**
-  section, in their order.
+  section, in their order. The focus moves to the next group's name, else the
+  previous group's, else **Add group**.
 - **Move a line** to another group, or to a chosen place in its own, by
   dragging its handle, from the keyboard — focus the handle, press Space or
   Enter, move with the arrow keys (past a group's last line the line enters the
@@ -639,7 +640,9 @@ organisation in the representative's reach, as editing its lines does.
   menu, under its handle, which needs no dragging: **Move up** and **Move down**
   (a step past a group's edge enters the next section; disabled at the first and
   last place), then the groups to move it to. Every move is announced to screen
-  readers. Without a group, a drop area after the last line appears while a line
+  readers. A line dropped on a line below it lands after that line, on a line
+  above it before that line, so dropping a line on its neighbour below swaps the
+  two. Without a group, a drop area after the last line appears while a line
   is dragged, so a line can be dropped last.
 - **Reorder groups** by dragging, from the keyboard, or with the *Move group
   up* / *Move group down* buttons. **Ungrouped** is always last and cannot be
@@ -834,8 +837,10 @@ left and, on wider screens, the line total (and on the editing screens the actio
 and a shadow at the edge of a fixed column shows there is more; on a phone the line total
 scrolls with the other figures, and on *Overview* the net, VAT and gross labels stay beside their
 amounts at the left edge. A field that takes the focus is scrolled clear of the fixed columns. A
-keyboard reaches the table and scrolls it with the arrow keys. On the quote's page the sidebar
-sits beside the tabs on extra-wide screens only, below them otherwise.
+keyboard reaches the table and scrolls it with the arrow keys; a click never scrolls the page or
+the table under the pointer. On the quote's page the sidebar sits beside the tabs on wide screens
+on *Overview* and *History*, and on extra-wide screens only on *Modify*, below them otherwise.
+Quantity and agreed price show large figures whole (a quantity of 99999, a price of 1234567.89).
 The customer's note is labelled as theirs. A line whose
 product was deleted, or that the administrator may not see, shows the placeholder and the name
 stored on the line, with no code, no values and no link. While the catalogue data loads, or if it
@@ -873,7 +878,8 @@ line.
 
 The line table on *Modify* shows the product (handle with the line's menu — *Move up*, *Move
 down*, *Move to group* — under it, thumbnail, name, the product field at the cell's full width, code,
-link, the customer's note) fixed on the left, then quantity, agreed price, reference and difference,
+link, the customer's note; the product field's list is wider than the cell and shows names on two
+lines) fixed on the left, then quantity, agreed price, reference and difference,
 proposal, the configured attribute columns, and the line total and the line's actions (*Split line*,
 *Remove*, each named with the line's product) fixed on the right on wider screens; the description sits in a row of its own under the line. Removing a line or a separator
 moves the focus to the next row of its section, else the previous one, else the section's *Add

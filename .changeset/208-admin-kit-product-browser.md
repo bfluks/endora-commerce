@@ -26,7 +26,13 @@
 `LineGroupsEditor` gains one more opt-in prop and four optional labels, inert when absent:
 
 - `stepMoves?: boolean` — a single-pointer alternative to dragging (WCAG 2.5.7), touch included: each line's menu (`moveMenu`) offers *Move up* and *Move down* (`labels.moveLineUp` / `labels.moveLineDown`; the trigger is named by `labels.moveLine`), with and without groups, before the groups to move to. A step crosses into the neighbouring section as the keyboard move does, is announced as it is, is disabled at the list's ends and leaves focus on the line's menu trigger. Without groups it needs `reorderUngrouped`.
-- With `reorderUngrouped` and no group, a drop zone after the last line (`labels.dropAtEnd`) shows while a line is dragged, so a pointer drag can put a line last (a drop on a line still lands before it).
+- With `reorderUngrouped` and no group, a drop zone after the last line (`labels.dropAtEnd`) shows while a line is dragged, so a pointer drag can put a line last (with `stepMoves` a drop on a line lands after it when the line is dragged downwards and before it when dragged upwards; the drop mark shows that side. Without `stepMoves` a drop still lands before it).
 - With `renderLineDetail`, both rows of the line being dragged are shaded (`data-dragging`).
 
 `useGroupedReorder` also returns `draggingItemId`: the item a pointer drag carries, set just after the drag starts and cleared when it ends.
+
+`LineGroupsEditor` also takes `lineMenuModal?: boolean`: `false` makes each line's menu non-modal, so opening it locks neither the page's scroll nor the pointer outside it (a scrolled page no longer jumps to the top); Escape, an outside click and the return of focus to the trigger are unchanged. `RowActionMenu` takes the matching `modal?: boolean` (default `true`). Deleting a group now focuses the next group's name, else the previous group's, else *Add group*, instead of leaving the focus on the page body.
+
+`ProductPicker` takes `wideList?: boolean`: the open list is at least 24rem wide (never wider than the viewport less its gutters) and each name wraps to two lines instead of being cut. `Combobox` takes the matching `listClassName?: string`. Without them both render as before.
+
+`useGroupedReorder` takes `directionalDrop?: boolean` (the drop side described above; `LineGroupsEditor` sets it with `stepMoves`).

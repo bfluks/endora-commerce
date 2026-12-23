@@ -115,10 +115,21 @@ export interface SettingsSettingInputZoneProps {
   spanning row is never moved.
 - **Totals below `md` (*Overview*).** Each totals label and its amount stay together at the left edge;
   from `md` the label sticks beside the sticky amount as before.
-- **Detail sidebar.** On the quote's page the sidebar sits beside the tabs from `2xl` (1536 px) only;
-  below it stacks under them, so from 1100 to 1440 px the *Modify* table keeps a line's product,
-  quantity and agreed price in view (second review round: beside the tabs from `xl` it covered the
-  price at 1280 and 1366 px).
+- **Detail sidebar.** On *Modify* the sidebar sits beside the tabs from `2xl` (1536 px) only; below
+  it stacks under them, so from 1100 to 1440 px the *Modify* table keeps a line's product, quantity
+  and agreed price in view (second review round: beside the tabs from `xl` it covered the price at
+  1280 and 1366 px). On *Overview* and *History* it sits beside them from `xl` (1280 px), as before
+  208 (third review round). One grid element serves every tab, so a tab change only changes its
+  classes: the sidebar is not remounted and the focus stays on the tab.
+- **Figures.** Quantity (`w-20`) and agreed price (`w-28`) on both editors have no number spinners
+  and a `px-2` padding (`LINE_NUMBER_FIELD`), so a quantity of 99999 and a price of 1234567.89 are
+  readable whole. The create screen's product cell is at least 16rem from `md`, as on *Modify*.
+- **Product field (*Modify*).** The picker asks for `wideList`: its open list is at least 24rem wide,
+  at most the viewport less 4rem, and each name wraps to two lines.
+- **Focus and the pointer.** `LineTableScroll` reveals a focused field (sideways and vertically) only
+  for keyboard and programmatic focus; while a pointer is pressed (from `pointerdown` in the table
+  to `pointerup` / `pointercancel` anywhere) focus is not followed by any scroll, so a click near the
+  window's edge is not moved away from the pointer before it lands.
 - **Focus under the sticky bars.** On both editors the region holding the lines and their adds sets a
   `scroll-margin` on everything focusable in it (`FOCUS_CLEARS_STICKY_BARS`: 80 px top for the 56 px
   app bar, 192 px bottom for the save bar fixed below 1024 px, 112 px from 1024 px), and
@@ -162,6 +173,18 @@ shows while a line is dragged, so a pointer can put a line last (a drop on a lin
 With groups each section's summary and footer rows already take a drop at the section's end, so the
 grouped list is unchanged. With `renderLineDetail` both rows of the dragged line are shaded. Both quote
 editors pass `stepMoves`; the order screens pass none of these and are unchanged.
+
+**Drop side and the line menu (third review round).** With `stepMoves` a pointer drop on a line
+lands after it when the line is dragged downwards (in the order of every section) and before it when
+dragged upwards (`useGroupedReorder`'s `directionalDrop`); the drop mark is drawn on that side, under
+the line's description row when it has one. So a drop on the row directly below moves the line,
+grouped or not. With `lineMenuModal={false}` each line's menu is non-modal: it locks neither the
+page's scroll nor the pointer outside it (a modal menu's scroll lock, with the theme's
+`overflow-x: clip`, reset a scrolled page to the top), and keeps Escape, the outside click and the
+return of focus to its trigger. Both quote editors pass it; the order screens do not.
+
+**Deleting a group** focuses the next group's name field, else the previous group's, else *Add
+group*.
 
 **A second row per line.** The opt-in `renderLineDetail` (table layout) renders a row under a line,
 one unnamed cell spanning `columnCount`, sharing the line's drag and drop; a spanning line gets none.
