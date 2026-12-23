@@ -713,6 +713,18 @@ describe('LineGroupsEditor', () => {
       expect(covering()).toEqual([]);
     });
 
+    // Fifth review round: *Move to group* rebuilt the moved line's row in its new section and left
+    // the focus on the page body; with `stepMoves` it returns to that line's menu trigger.
+    it('stepMoves: Move to group returns the focus to the moved line\'s menu trigger', async () => {
+      const user = userEvent.setup();
+      render(<OptInHarness stepMoves grouped nonModalMenu />);
+      await user.click(screen.getByRole('button', { name: 'Move Nut' }));
+      const menu = await screen.findByRole('menu');
+      await user.click(within(menu).getByRole('menuitem', { name: 'Options' }));
+      expect(within(screen.getByRole('rowgroup', { name: 'Options' })).getByText('Nut')).toBeInTheDocument();
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move Nut' })));
+    });
+
     it('without lineMenuModal the line menu stays modal, as on the order screens', async () => {
       const user = userEvent.setup();
       render(<OptInHarness reorderUngrouped stepMoves />);

@@ -310,7 +310,8 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
     directionalDrop: props.stepMoves === true,
   });
 
-  // A step move (`stepMoves`) re-orders the rows: focus stays on the moved line's menu trigger.
+  // A step move or a *Move to group* (`stepMoves`) re-orders the rows: focus stays on, or returns
+  // to, the moved line's menu trigger.
   const [focusMenuKey, setFocusMenuKey] = useState<string | null>(null);
   useEffect(() => {
     if (focusMenuKey === null) return;
@@ -443,7 +444,15 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
             </>
           ) : null}
           {(targets ?? []).map((target) => (
-            <RowActionMenuItem key={target.modelKey} onSelect={(): void => reorder.moveItemTo(line.key, target.modelKey)}>
+            <RowActionMenuItem
+              key={target.modelKey}
+              onSelect={(): void => {
+                reorder.moveItemTo(line.key, target.modelKey);
+                // With `stepMoves` the moved line's row is rebuilt in its new section: its menu
+                // trigger takes the focus back, as after a step (the order screens keep theirs).
+                if (steps) setFocusMenuKey(line.key);
+              }}
+            >
               {target.kind === 'group' ? target.name || labels.groupName : labels.ungrouped}
             </RowActionMenuItem>
           ))}
