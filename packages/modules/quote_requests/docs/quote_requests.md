@@ -643,8 +643,10 @@ organisation in the representative's reach, as editing its lines does.
   last place), then the groups to move it to. Every move is announced to screen
   readers. A line dropped on a line below it lands after that line, on a line
   above it before that line, so dropping a line on its neighbour below swaps the
-  two. Without a group, a drop area after the last line appears while a line
-  is dragged, so a line can be dropped last.
+  two; dropped on the heading of a group below, it becomes that group's first
+  line. Without a group, a drop area after the last line appears while a line
+  is dragged, so a line can be dropped last. A click or tap outside the open
+  menu only closes it and returns to its trigger; it presses nothing under it.
 - **Reorder groups** by dragging, from the keyboard, or with the *Move group
   up* / *Move group down* buttons. **Ungrouped** is always last and cannot be
   moved, renamed or deleted.

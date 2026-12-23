@@ -1323,6 +1323,22 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
     (Polish page re-pinned). The four protected test files were not touched.
   - **Not changed:** backend, PDF, `theme.css` (the panel-wide scroll-lock defect is reported separately).
 
+  *Status (fourth review fix round, 2026-12-23, on `feat/208-h-quote-screens`):* done; each new test was
+  red before its fix. Chromium, real admin app, fake API:
+  1. The sticky product cell holding an open product list rises to z 31 while a combobox in it is
+     expanded (above the save bar like other lists, under the top bar). *Modify*, 390/768/1366 px, with and
+     without groups, first/middle/last line: option hit points 132/153 before, 153/153 after; top bar over
+     the open cell in every case; closed cell back at `z-10`.
+  2. Non-modal line menu: a transparent layer under the open menu. Mouse, touch and pen, 390/768/1366 px:
+     a press on *Remove* removed a line 9/9 before, 0/9 after; on *Save revision* sent a save 9/9 before,
+     0/9 after; focus back on the trigger 36/36 after (lost on Remove/Save/drag/scroll before); a press on
+     the trigger closes without reopening; a touch scroll from outside still scrolls the page; no scroll
+     change on open/close; Escape, arrow keys and *Move down* as before.
+  3. Create quick add `wideList`: at 390 px names cut 6/6 before, 0/6 after; list 33–359 px at 390 px and
+     440–1174 px at 1366 px, no page scroll.
+  4. With `directionalDrop`, a drop on a lower group's heading from above lands first (kit test); body,
+     summary, footer and end drop zone unchanged (the heading has its own handler).
+
 **Verification**: T072; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqCreatePage.product-browser.test.tsx test/modules/quote_requests/RfqCreatePage.groups.test.tsx test/modules/quote_requests/RfqCreatePage.share.test.tsx`;
 `pnpm --filter backend run i18n:hardcoded`.
 

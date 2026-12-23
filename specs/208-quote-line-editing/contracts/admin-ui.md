@@ -125,7 +125,12 @@ export interface SettingsSettingInputZoneProps {
   and a `px-2` padding (`LINE_NUMBER_FIELD`), so a quantity of 99999 and a price of 1234567.89 are
   readable whole. The create screen's product cell is at least 16rem from `md`, as on *Modify*.
 - **Product field (*Modify*).** The picker asks for `wideList`: its open list is at least 24rem wide,
-  at most the viewport less 4rem, and each name wraps to two lines.
+  at most the viewport less 4rem, and each name wraps to two lines. While its list is open the sticky
+  product cell holding it rises from `z-10` to 31 (only while a combobox in it is expanded), so the
+  next lines' sticky cells, separators, group headings and description rows do not cover the list; like
+  the page's other lists it is above the save bar (30), and it stays under the app's top bar (35)
+  (fourth review round). The create screen's
+  quick add asks for `wideList` too.
 - **Focus and the pointer.** `LineTableScroll` reveals a focused field (sideways and vertically) only
   for keyboard and programmatic focus; while a pointer is pressed (from `pointerdown` in the table
   to `pointerup` / `pointercancel` anywhere) focus is not followed by any scroll, so a click near the
@@ -178,10 +183,16 @@ editors pass `stepMoves`; the order screens pass none of these and are unchanged
 lands after it when the line is dragged downwards (in the order of every section) and before it when
 dragged upwards (`useGroupedReorder`'s `directionalDrop`); the drop mark is drawn on that side, under
 the line's description row when it has one. So a drop on the row directly below moves the line,
-grouped or not. With `lineMenuModal={false}` each line's menu is non-modal: it locks neither the
+grouped or not. A pointer drop on a lower group's heading from a section above makes the line that
+group's first line; a drop on a heading from below, on the rest of a section, or on the end drop zone
+lands at the end, as before (fourth review round; `useGroupedReorder`'s `getSectionHeadingProps`).
+With `lineMenuModal={false}` each line's menu is non-modal: it locks neither the
 page's scroll nor the pointer outside it (a modal menu's scroll lock, with the theme's
-`overflow-x: clip`, reset a scrolled page to the top), and keeps Escape, the outside click and the
-return of focus to its trigger. Both quote editors pass it; the order screens do not.
+`overflow-x: clip`, reset a scrolled page to the top), and keeps Escape, the arrow keys, the deferred
+item actions and the return of focus to its trigger. While it is open a transparent fixed layer lies
+under the panel: the first press outside it (mouse, touch or pen, the trigger included) only closes
+the menu and returns focus to the trigger, activating nothing under it; a wheel or touch scroll still
+scrolls the page (fourth review round). Both quote editors pass it; the order screens do not.
 
 **Deleting a group** focuses the next group's name field, else the previous group's, else *Add
 group*.

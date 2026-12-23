@@ -592,9 +592,11 @@ inna edycja pozycji (`409 RFQ_NOT_QUOTED`). Nie dochodzi żadne nowe uprawnienie
   **Przenieś niżej** (krok za krawędź grupy wchodzi do sąsiedniej sekcji; nieaktywne na pierwszym i
   ostatnim miejscu), a po nich grupy, do których można ją przenieść. Każde przeniesienie jest
   ogłaszane czytnikom ekranu. Pozycja upuszczona na pozycję niżej trafia za nią, na pozycję wyżej —
-  przed nią, więc upuszczenie pozycji na sąsiadkę poniżej zamienia je miejscami. Bez grup podczas
+  przed nią, więc upuszczenie pozycji na sąsiadkę poniżej zamienia je miejscami; upuszczona na
+  nagłówek grupy niżej staje się pierwszą pozycją tej grupy. Bez grup podczas
   przeciągania pozycji za ostatnią pozycją pojawia się
-  pole upuszczania, więc pozycję można upuścić na końcu.
+  pole upuszczania, więc pozycję można upuścić na końcu. Kliknięcie lub dotknięcie poza otwartym
+  menu tylko je zamyka i wraca do jego przycisku; nie naciska niczego pod spodem.
 - **Kolejność grup** zmienia się przeciągnięciem, z klawiatury albo przyciskami przesuwania grupy w
   górę i w dół. Sekcja **Bez grupy** jest zawsze ostatnia i nie można jej przesunąć, zmienić jej
   nazwy ani jej usunąć.
