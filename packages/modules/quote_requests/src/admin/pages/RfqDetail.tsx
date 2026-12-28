@@ -133,6 +133,7 @@ import {
   STICKY_ACTIONS_CELL,
   STICKY_DETAIL_CONTENT,
   STICKY_END_BEFORE_ACTIONS_CELL,
+  STICKY_SPAN_EDIT_CONTENT,
   STICKY_START_CELL,
 } from '../lines/sticky-columns.js';
 import { focusFirstInvalidField, lineRefusalsOf } from '../lines/line-refusals.js';
@@ -1542,12 +1543,6 @@ const MODIFY_PRODUCT_RULES: ProductBrowserRules = {
 /** Identity, quantity, agreed price, reference and difference, proposed, line total, actions. */
 const MODIFY_BASE_COLUMNS = 7;
 
-/**
- * The content of a spanning editor row (group heading, separator, summary, adds): kept at the left
- * edge while the table scrolls sideways, as wide as the visible part allows (contracts/admin-ui.md
- * §2a). Wider than `STICKY_SPAN_CONTENT`'s `w-fit`, so a title or a group name field has room.
- */
-const SPAN_EDIT_CONTENT = 'sticky left-2 w-[min(40rem,calc(var(--lines-viewport,100%)-1rem))]';
 
 function ModifyCard({
   rfq,
@@ -2312,7 +2307,7 @@ function ModifyCard({
           // the top (contracts/admin-ui.md §3).
           lineMenuModal={false}
           // Group headings, summaries and footers stay in view while the table scrolls sideways.
-          spanContentClassName={SPAN_EDIT_CONTENT}
+          spanContentClassName={STICKY_SPAN_EDIT_CONTENT}
           isSpanning={isSeparatorDraft}
           tableHeader={
             <TableRow className="hover:bg-transparent">
@@ -2411,7 +2406,7 @@ function ModifyCard({
               // Spec 208 (FR-020 – FR-022) — one spanning cell: title, handle, *Move to group*,
               // *Remove*; no *Split line*, no figures.
               return (
-                <div className={cn(SPAN_EDIT_CONTENT, 'px-2')}>
+                <div className={cn(STICKY_SPAN_EDIT_CONTENT, 'px-2')}>
                   <SeparatorRow
                     mode="edit"
                     id={`rfq-modify-${row.key}-title`}

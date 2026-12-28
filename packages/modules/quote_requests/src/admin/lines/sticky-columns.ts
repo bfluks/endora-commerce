@@ -23,6 +23,8 @@ export const LINE_TABLE_SCROLL_GROUP = 'group/lines-scroll';
 
 const OPAQUE_ROW_HOVER = '[tr:hover>&]:bg-[color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))]';
 
+const OPAQUE = 'bg-card';
+
 /**
  * `specs/208-quote-line-editing/` (fourth review round) — while a combobox inside a sticky cell has
  * its list open (the *Modify* product field), the cell rises above the other sticky cells (`z-10`),
@@ -37,12 +39,12 @@ const RAISED_WHILE_LIST_OPEN = 'has-[[role=combobox][aria-expanded=true]]:z-[31]
  * raised while a list opened from it is open ({@link RAISED_WHILE_LIST_OPEN}).
  */
 export const STICKY_START_CELL =
-  `sticky left-0 z-10 ${RAISED_WHILE_LIST_OPEN} bg-card ${OPAQUE_ROW_HOVER} ` +
+  `sticky left-0 z-10 ${RAISED_WHILE_LIST_OPEN} ${OPAQUE} ${OPAQUE_ROW_HOVER} ` +
   'after:pointer-events-none after:absolute after:inset-y-0 after:left-full after:w-3 after:bg-linear-to-r after:from-foreground/10 after:to-transparent after:opacity-0 after:transition-opacity group-data-[overflow-start]/lines-scroll:after:opacity-100';
 
 /** The line total's cells, header and totals included: sticky right from `md`, shadow on its left. */
 export const STICKY_END_CELL =
-  `bg-card md:sticky md:right-0 md:z-10 ${OPAQUE_ROW_HOVER} ` +
+  `${OPAQUE} md:sticky md:right-0 md:z-10 ${OPAQUE_ROW_HOVER} ` +
   'after:pointer-events-none after:absolute after:inset-y-0 after:right-full after:w-3 after:bg-linear-to-l after:from-foreground/10 after:to-transparent after:opacity-0 after:transition-opacity md:group-data-[overflow-end]/lines-scroll:after:opacity-100';
 
 /**
@@ -51,10 +53,10 @@ export const STICKY_END_CELL =
  * `data-sticky-actions`, measured as `--lines-actions-width`), and the line total just left of them
  * ({@link STICKY_END_BEFORE_ACTIONS_CELL}, with the edge shadow).
  */
-export const STICKY_ACTIONS_CELL = `bg-card md:sticky md:right-0 md:z-10 ${OPAQUE_ROW_HOVER}`;
+export const STICKY_ACTIONS_CELL = `${OPAQUE} md:sticky md:right-0 md:z-10 ${OPAQUE_ROW_HOVER}`;
 
 export const STICKY_END_BEFORE_ACTIONS_CELL =
-  `bg-card md:sticky md:right-[var(--lines-actions-width,0px)] md:z-10 ${OPAQUE_ROW_HOVER} ` +
+  `${OPAQUE} md:sticky md:right-[var(--lines-actions-width,0px)] md:z-10 ${OPAQUE_ROW_HOVER} ` +
   'after:pointer-events-none after:absolute after:inset-y-0 after:right-full after:w-3 after:bg-linear-to-l after:from-foreground/10 after:to-transparent after:opacity-0 after:transition-opacity md:group-data-[overflow-end]/lines-scroll:after:opacity-100';
 
 /**
@@ -80,6 +82,16 @@ export const FOCUS_CLEARS_STICKY_BARS =
 
 /** The content of a spanning row: stays at the left edge, at most the visible width. */
 export const STICKY_SPAN_CONTENT = 'sticky left-2 w-fit max-w-[calc(var(--lines-viewport,100%)-1rem)]';
+
+/**
+ * `specs/208-quote-line-editing/` (sixth review round) — the content of a spanning **editor** row on
+ * both editors (group heading, separator, section summary and adds): kept at the left edge while the
+ * table scrolls sideways, 40rem wide so a group name or a separator title has room, and never wider
+ * than the visible part of the table (`--lines-viewport`, measured by `LineTableScroll`), so it stays
+ * whole in view at 390 px. `STICKY_SPAN_CONTENT`'s `w-fit` left the create screen's fields at about
+ * 236 px against *Modify*'s 488 px.
+ */
+export const STICKY_SPAN_EDIT_CONTENT = 'sticky left-2 w-[min(40rem,calc(var(--lines-viewport,100%)-1rem))]';
 
 /**
  * `specs/208-quote-line-editing/` (contracts/admin-ui.md §2a) — a line's quantity and agreed-price

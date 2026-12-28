@@ -872,3 +872,17 @@ describe('LineTableScroll', () => {
     expect(scrollBy).toHaveBeenCalled();
   });
 });
+
+describe('sticky-columns (sixth review round)', () => {
+  // Defect: the create screen's group name and separator title were `w-fit` (about 210–236 px from
+  // 768 to 1366 px) against about 460–488 px on Modify, which had its own class.
+  it('gives both editors’ spanning rows one class: comfortable, and never wider than the visible table', async () => {
+    const columns = await import('../../../../packages/modules/quote_requests/src/admin/lines/sticky-columns');
+    expect(columns.STICKY_SPAN_EDIT_CONTENT).toBe('sticky left-2 w-[min(40rem,calc(var(--lines-viewport,100%)-1rem))]');
+    for (const page of ['RfqCreatePage.tsx', 'RfqDetail.tsx']) {
+      const source = readFileSync(resolve(process.cwd(), `../packages/modules/quote_requests/src/admin/pages/${page}`), 'utf8');
+      expect(source, page).not.toMatch(/spanContentClassName=\{STICKY_SPAN_CONTENT\}|cn\('px-2', STICKY_SPAN_CONTENT\)|const SPAN_EDIT_CONTENT/);
+      expect(source.match(/STICKY_SPAN_EDIT_CONTENT/g)?.length ?? 0, page).toBeGreaterThanOrEqual(3);
+    }
+  });
+});

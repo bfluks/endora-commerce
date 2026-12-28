@@ -89,7 +89,7 @@ import {
   STICKY_ACTIONS_CELL,
   STICKY_DETAIL_CONTENT,
   STICKY_END_BEFORE_ACTIONS_CELL,
-  STICKY_SPAN_CONTENT,
+  STICKY_SPAN_EDIT_CONTENT,
   STICKY_START_CELL,
 } from '../lines/sticky-columns.js';
 import { focusFirstInvalidField, lineRefusalsOf } from '../lines/line-refusals.js';
@@ -1702,7 +1702,7 @@ export function RfqCreatePage(): ReactNode {
               // the top (contracts/admin-ui.md §3).
               lineMenuModal={false}
               labelRows
-              spanContentClassName={STICKY_SPAN_CONTENT}
+              spanContentClassName={STICKY_SPAN_EDIT_CONTENT}
               renderTable={({ header, body: sections }): ReactNode => (
                 <LineTableScroll label={tGroups('quoteLines.table.scrollRegion')}>
                   <table data-quote-lines="" className="w-full caption-bottom text-sm">
@@ -1793,7 +1793,7 @@ export function RfqCreatePage(): ReactNode {
                     const hiddenFromCustomer =
                       row.groupKey !== null && knownGroups.has(row.groupKey) && !lines.some((line) => line.groupKey === row.groupKey);
                     return (
-                      <div className={cn('px-2', STICKY_SPAN_CONTENT)}>
+                      <div className={cn('px-2', STICKY_SPAN_EDIT_CONTENT)}>
                         <SeparatorRow
                           mode="edit"
                           id={`${itemsId}-${row.key}-title`}
