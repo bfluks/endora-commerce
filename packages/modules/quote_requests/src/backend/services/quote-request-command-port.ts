@@ -29,6 +29,8 @@ import {
   type QuoteRequestOperator,
 } from '../commands/quote-request-admin-commands.js';
 import type { QuoteRequestDocumentService } from '../document/document-service.js';
+import type { QuoteRequest } from '../entities/quote-request.entity.js';
+import type { DeclineReasonDirectory } from './decline-reason-names.js';
 import { toQuoteRequestRecord } from './quote-request-read-port.js';
 import type { RfqAdminService } from './rfq-admin-service.js';
 
@@ -68,6 +70,11 @@ export interface QuoteRequestCommandServiceDeps {
   readonly documents: () => Pick<QuoteRequestDocumentService, 'send'>;
   /** Who the ambient tenant context says is writing. Throws with no tenant context. */
   readonly operator: () => Promise<QuoteRequestOperator>;
+  /**
+   * `specs/225-quote-decline-reasons/` (events-and-ports.md §2) — the decline reasons of `ids`, from
+   * the live list, archived ones included: what a *Canceled* quote's record carries.
+   */
+  readonly declineReasons: (ids: readonly (string | null | undefined)[]) => Promise<DeclineReasonDirectory>;
 }
 
 /** `assign`'s input: the route's body, where a `null` id clears the assignee. */
@@ -88,7 +95,7 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
     const rfq = await admin.runWrite(makeCreateOnBehalfCommand(admin.commandDeps, { ...write, body, allowEmptyPayer: true }), {
       notifies: false,
     });
-    return toQuoteRequestRecord(rfq);
+    return this.#record(rfq);
   }
 
   async update(
@@ -104,7 +111,7 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
       makeModifyQuoteRequestCommand(admin.commandDeps, { ...write, quoteRequestId: id, body }),
       { notifies: true },
     );
-    return toQuoteRequestRecord(rfq);
+    return this.#record(rfq);
   }
 
   async setCustomFieldValues(
@@ -125,7 +132,7 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
       }),
       { notifies: false },
     );
-    return toQuoteRequestRecord(rfq);
+    return this.#record(rfq);
   }
 
   async assign(
@@ -141,7 +148,7 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
       makeAssignQuoteRequestCommand(admin.commandDeps, { ...write, quoteRequestId: id, adminUserId }),
       { notifies: false },
     );
-    return toQuoteRequestRecord(rfq);
+    return this.#record(rfq);
   }
 
   async approve(
@@ -157,7 +164,7 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
       makeApproveQuoteRequestCommand(admin.commandDeps, { ...write, quoteRequestId: id, note }),
       { notifies: true },
     );
-    return toQuoteRequestRecord(rfq);
+    return this.#record(rfq);
   }
 
   /**
@@ -186,7 +193,7 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
       }),
       { notifies: true },
     );
-    return toQuoteRequestRecord(rfq);
+    return this.#record(rfq);
   }
 
   async sendDocument(
@@ -199,6 +206,13 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
     // Sending never touches the offer: no version to compare.
     const { source, extensions } = this.#options(operator, options);
     return this.deps.documents().send(operator, id, body, { source, extensions });
+  }
+
+  /** The record a write answers: a *Canceled* quote's with its decline reason, `null` for none. */
+  async #record(rfq: QuoteRequest): Promise<QuoteRequestRecord> {
+    if (rfq.status !== 'Canceled') return toQuoteRequestRecord(rfq);
+    const reasons = await this.deps.declineReasons([rfq.declineReasonId]);
+    return toQuoteRequestRecord(rfq, undefined, reasons.recordById(rfq.declineReasonId));
   }
 
   /**

@@ -33,7 +33,6 @@ import { formatQuoteDate } from '../../document/blocks/types.js';
 import { QuoteRequest } from '../../entities/quote-request.entity.js';
 import { QuoteRequestItem } from '../../entities/quote-request-item.entity.js';
 import { QuoteDeclineReason } from '../../entities/quote-decline-reason.entity.js';
-import { declineReasonName } from '../decline-reason-service.js';
 import { QuoteRequestRevision } from '../../entities/quote-request-revision.entity.js';
 import type { ChannelAdapter, DeliveryContext, DeliveryOutcome } from './delivery-service.js';
 import type { QuoteRequestNotificationChange, QuoteRequestNotificationChannel } from './notification-matrix.js';
@@ -359,7 +358,7 @@ export function createChannelAdapters(deps: ChannelAdapterDeps): Record<Delivere
       // `specs/225-quote-decline-reasons/` (FR-022, research R-08) — the reason's live name in the
       // e-mail's language, then the comment, in the one variable every template, edited ones
       // included, already prints. Escaped in HTML by the template engine, raw in text.
-      reason: composedDeclineReason(declineReason ? declineReasonName(declineReason, language) : '', comment),
+      reason: composedDeclineReason(declineReason ? pickOperatorText(declineReason.name, language, declineReason.defaultName) : '', comment),
       validUntil: formatQuoteDate(rfq.expiresAt?.toISOString() ?? null, language, timeZone),
     };
   };
