@@ -137,6 +137,38 @@ function uuids(ids: Iterable<string>): string {
   return `{${[...ids].join(',')}}`;
 }
 
+type OrderOfPort = Awaited<ReturnType<OrderReadPort['findByIds']>>[number];
+type QuoteOfPort = Awaited<ReturnType<QuoteRequestReadPort['findByIds']>>[number];
+
+/** An order its owner answered, as the rule reads it, beside the Organization its link names — for the sweep and the live figure alike. */
+function orderValueRecord(order: OrderOfPort, linkOrganizationId: string): ValueRecord {
+  return {
+    kind: 'order',
+    id: order.id,
+    number: order.businessId,
+    organizationId: order.organizationId,
+    linkOrganizationId,
+    status: order.status,
+    subtotal: order.subtotal,
+    currency: order.currency,
+    placedAt: new Date(order.placedAt),
+  };
+}
+
+/** A quote its owner answered, with its published amount, as the rule reads it — for the sweep and the live figure alike. */
+function quoteValueRecord(quote: QuoteOfPort, linkOrganizationId: string, amount: QuoteRequestAmount | null): ValueRecord {
+  return {
+    kind: 'quote_request',
+    id: quote.id,
+    number: quote.businessId,
+    organizationId: quote.organizationId,
+    linkOrganizationId,
+    status: quote.status,
+    createdAt: new Date(quote.createdAt),
+    amount,
+  };
+}
+
 export class ProjectValueService {
   constructor(private readonly deps: ProjectValueServiceDeps) {}
 
@@ -353,17 +385,7 @@ export class ProjectValueService {
         // A record its owner no longer answers does not count.
         if (!order) continue;
         seen.add(order.organizationId);
-        records.push({
-          kind: 'order',
-          id: order.id,
-          number: order.businessId,
-          organizationId: order.organizationId,
-          linkOrganizationId: link.organization_id,
-          status: order.status,
-          subtotal: order.subtotal,
-          currency: order.currency,
-          placedAt: new Date(order.placedAt),
-        });
+        records.push(orderValueRecord(order, link.organization_id));
       } else if (link.record_kind === 'quote_request') {
         if (!quotesPresent) {
           records.push({ kind: 'quote_request_unavailable', id: link.record_id });
@@ -372,16 +394,7 @@ export class ProjectValueService {
         const quote = quoteById.get(link.record_id);
         if (!quote) continue;
         seen.add(quote.organizationId);
-        records.push({
-          kind: 'quote_request',
-          id: quote.id,
-          number: quote.businessId,
-          organizationId: quote.organizationId,
-          linkOrganizationId: link.organization_id,
-          status: quote.status,
-          createdAt: new Date(quote.createdAt),
-          amount: amounts.get(quote.id) ?? null,
-        });
+        records.push(quoteValueRecord(quote, link.organization_id, amounts.get(quote.id) ?? null));
       }
     }
 
@@ -682,17 +695,7 @@ export class ProjectValueReads {
         // A record its owner answers to nobody is gone and does not count.
         if (!order) continue;
         organizations.add(order.organizationId);
-        orderRecords.push({
-          kind: 'order',
-          id: order.id,
-          number: order.businessId,
-          organizationId: order.organizationId,
-          linkOrganizationId: link.organization_id,
-          status: order.status,
-          subtotal: order.subtotal,
-          currency: order.currency,
-          placedAt: new Date(order.placedAt),
-        });
+        orderRecords.push(orderValueRecord(order, link.organization_id));
       }
     }
 
@@ -730,16 +733,7 @@ export class ProjectValueReads {
           const quote = quotes.get(link.record_id);
           if (!quote) continue;
           organizations.add(quote.organizationId);
-          quoteRecords.push({
-            kind: 'quote_request',
-            id: quote.id,
-            number: quote.businessId,
-            organizationId: quote.organizationId,
-            linkOrganizationId: link.organization_id,
-            status: quote.status,
-            createdAt: new Date(quote.createdAt),
-            amount: amounts.get(quote.id) ?? null,
-          });
+          quoteRecords.push(quoteValueRecord(quote, link.organization_id, amounts.get(quote.id) ?? null));
         }
         figure = computeProjectValue({ records: [...orderRecords, ...quoteRecords], mergingOrganizationIds: merging() });
       }
