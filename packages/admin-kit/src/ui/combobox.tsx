@@ -311,7 +311,18 @@ function ComboboxInner<T>(
           : t('common.combobox.resultCount', { count: filtered.length });
 
   return (
-    <div ref={containerRef} className={cn('relative w-full', className)}>
+    <div
+      ref={containerRef}
+      className={cn('relative w-full', className)}
+      onBlur={(e): void => {
+        // The focus leaving the component by any route — Tab or Shift+Tab, a click on another
+        // field, or onwards from the list itself after a press on its scrollbar — closes the
+        // listbox; moving within it (input, list) does not. Without this a form tabbed through
+        // left every listbox it had passed standing open over the fields below.
+        if (containerRef.current?.contains(e.relatedTarget)) return;
+        closeMenu();
+      }}
+    >
       <div className="relative">
         <input
           ref={setRefs}
@@ -342,15 +353,6 @@ function ComboboxInner<T>(
           }}
           onFocus={openMenu}
           onClick={openMenu}
-          onBlur={(e): void => {
-            // Focus moving on — Tab, or a click that lands on another field —
-            // closes the listbox. Options and the clear button keep focus in
-            // the input (`preventDefault` on mousedown), so they never get
-            // here; without this a form tabbed through left every listbox it
-            // had passed standing open over the fields below.
-            if (containerRef.current?.contains(e.relatedTarget)) return;
-            closeMenu();
-          }}
           onKeyDown={onKeyDown}
           className={cn(
             'flex h-9 w-full rounded-md border border-input bg-transparent pl-3 pr-16 py-1 text-sm shadow-sm transition-colors',
@@ -395,6 +397,14 @@ function ComboboxInner<T>(
           ref={listboxRef}
           id={listboxId}
           role="listbox"
+          // `specs/208-quote-line-editing/` (sixth review round; WCAG 2.4.11) — Chromium makes a
+          // scroller with no tabindex a tab stop: Tab from the input then landed on the list and
+          // the next Tab left it standing open over the focused control. Out of the tab order, a
+          // Tab goes to the next control and the component's blur closes the list. A press on the
+          // list (its scrollbar, or between options) keeps the focus in the input, as an option's
+          // does; dragging the scrollbar and wheel or touch scrolling still scroll it.
+          tabIndex={-1}
+          onMouseDown={(e): void => e.preventDefault()}
           className={cn(
             'absolute z-50 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-input bg-background p-1 text-sm shadow-md',
             listClassName,
