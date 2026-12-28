@@ -19,6 +19,8 @@ describe('quote_requests — decline reasons (migration)', () => {
   let db: TestDb;
   let url: string;
   const clients: Client[] = [];
+  /** Every decline reason a case inserted, so a revert removes those and no other row. */
+  const madeReasons: string[] = [];
 
   beforeAll(async () => {
     db = await setupMigratorTestDb();
@@ -46,6 +48,17 @@ describe('quote_requests — decline reasons (migration)', () => {
     return subject.getQueries().map((query) => String(query));
   }
 
+  /** `down()` as the migrator runs it: its own statements and the queued ones, in one transaction. */
+  async function revert(): Promise<void> {
+    const driver = db.orm.em.getDriver();
+    await driver.getConnection().transactional(async (trx) => {
+      const subject = migration();
+      subject.setTransactionContext(trx);
+      await subject.down();
+      for (const query of subject.getQueries()) await driver.execute(String(query), [], 'run', trx);
+    });
+  }
+
   async function inTransaction(client: Client, statements: readonly string[]): Promise<void> {
     await client.query('begin');
     try {
@@ -68,9 +81,11 @@ describe('quote_requests — decline reasons (migration)', () => {
   async function reverted(): Promise<Client> {
     const client = await connect();
     if (await applied(client)) {
-      await client.query(`update "quote_requests" set "decline_reason_id" = null where "decline_reason_id" is not null`);
-      await client.query(`delete from "quote_decline_reasons"`);
-      await inTransaction(client, await queries('down'));
+      await client.query(`update "quote_requests" set "decline_reason_id" = null where "decline_reason_id" = any($1::uuid[])`, [
+        madeReasons,
+      ]);
+      await client.query(`delete from "quote_decline_reasons" where "id" = any($1::uuid[])`, [madeReasons]);
+      await revert();
     }
     return client;
   }
@@ -149,6 +164,7 @@ describe('quote_requests — decline reasons (migration)', () => {
     ]);
 
     const reason = randomUUID();
+    madeReasons.push(reason);
     await client.query(
       `insert into "quote_decline_reasons" ("id", "code", "default_name", "position", "created_at", "updated_at")
        values ($1, 'price', 'Price', 10, now(), now())`,
@@ -279,6 +295,7 @@ describe('quote_requests — decline reasons (migration)', () => {
     const client = await reverted();
     await inTransaction(client, await queries('up'));
     const reason = randomUUID();
+    madeReasons.push(reason);
     await client.query(
       `insert into "quote_decline_reasons" ("id", "code", "default_name", "position", "created_at", "updated_at")
        values ($1, 'price', 'Price', 10, now(), now())`,
@@ -287,13 +304,36 @@ describe('quote_requests — decline reasons (migration)', () => {
     const quote = await insertQuote(client);
     await client.query(`update "quote_requests" set "decline_reason_id" = $2 where "id" = $1`, [quote, reason]);
 
-    await expect(queries('down')).rejects.toThrow(/declineReasons: 1, quotesWithReason: 1/);
+    await expect(revert()).rejects.toThrow(/declineReasons: 1, quotesWithReason: 1/);
     expect(await applied(client)).toBe(true);
     await client.query(`update "quote_requests" set "decline_reason_id" = null where "id" = $1`, [quote]);
-    await expect(queries('down')).rejects.toThrow(/declineReasons: 1(?!, quotesWithReason)/);
+    await expect(revert()).rejects.toThrow(/declineReasons: 1(?!, quotesWithReason)/);
 
     await client.query(`delete from "quote_decline_reasons" where "id" = $1`, [reason]);
-    await inTransaction(client, await queries('down'));
+
+    // A reason stored while down() starts: down() waits for it before counting, and refuses.
+    const late = randomUUID();
+    madeReasons.push(late);
+    const storing = await connect();
+    await storing.query('begin');
+    await storing.query(
+      `insert into "quote_decline_reasons" ("id", "code", "default_name", "position", "created_at", "updated_at")
+       values ($1, 'late', 'Late', 30, now(), now())`,
+      [late],
+    );
+    const reverting = revert();
+    const settled = reverting.then(
+      () => undefined,
+      () => undefined,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await storing.query('commit');
+    await expect(reverting).rejects.toThrow(/declineReasons: 1(?!, quotesWithReason)/);
+    await settled;
+    expect(await applied(client)).toBe(true);
+    await client.query(`delete from "quote_decline_reasons" where "id" = $1`, [late]);
+
+    await revert();
     expect(await applied(client)).toBe(false);
     const { rows } = await client.query<{ n: number }>(
       `select count(*)::int as n from information_schema.columns

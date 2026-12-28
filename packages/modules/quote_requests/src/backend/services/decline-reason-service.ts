@@ -3,6 +3,7 @@ import { LockMode, type EntityManager } from '@mikro-orm/postgresql';
 import {
   ERROR_CODES,
   isUuidShape,
+  pickOperatorText,
   slugify,
   type CreateQuoteDeclineReason,
   type QuoteDeclineReason as QuoteDeclineReasonDto,
@@ -15,34 +16,13 @@ import { QuoteDeclineReason } from '../entities/quote-decline-reason.entity.js';
 import { lockDeclineReasonList } from './decline-reason-check.js';
 
 /**
- * The list of decline reasons (`specs/225-quote-decline-reasons/` FR-001 – FR-005, research R-02).
+ * The list of decline reasons (`specs/225-quote-decline-reasons/` FR-001 – FR-005, research R-02):
+ * the behaviour of the projects module's loss reasons, not their code.
  *
- * It copies the **behaviour** of the projects module's loss reasons, not their code — a module never
- * imports another's internals:
- *
- * - the **code** is derived from the default name when a reason is added (`slugify`, `_`, a numeric
- *   suffix past the codes already held) and never changes (FR-003);
- * - no two reasons share a **default name**, whatever its case and whether one is archived
- *   (`409 RFQ_DECLINE_REASON_NAME_TAKEN`; the unique index on `lower(default_name)` backs it);
- * - **archived** reasons stay on the quotes that name them and are no longer offered;
- * - **archive and restore** write nothing, and record nothing, when nothing changes;
- * - **delete** is refused while a quote names the reason (`409 RFQ_DECLINE_REASON_IN_USE`), checked
- *   again inside the Command;
- * - **position** is the last one plus 10: the order of adding (FR-005).
- *
- * Every write is one Command (Principle XIII), action `quote_request.decline_reason.<verb>`, object
- * `quote_decline_reason`, and **every** write takes the list's advisory lock exclusively before it
- * reads anything (`decline-reason-check.ts`), so a decline judged under the shared lock sees the
- * list before or after it, never halfway. The audit state is what an operator configured — code,
- * names, archived, position — which `specs/conventions/audit-state.md` §5 allows for platform-wide
- * configuration.
- *
- * **In use** is asked past the tenant filter and the visibility setting: raw SQL, which neither
- * reaches. A reason named only by quotes the list manager may not see is still in use, and the
- * foreign key would refuse the delete anyway — as a 500 (research R-03). The refusal names no quote
- * and no number (R-15).
- *
- * The list ships empty (FR-004) and is platform-wide: no Organization reach applies to it.
+ * Every write takes the list's lock exclusively before it reads anything (`decline-reason-check.ts`).
+ * **In use** is asked in raw SQL, past the tenant filter and the visibility setting: a reason named
+ * only by quotes the caller may not see is still in use, and the foreign key would otherwise refuse
+ * the delete as a 500 (R-03). The refusal names no quote and no number (R-15).
  */
 
 /** Room for a `_NN` suffix under the 64 characters of the code's check. */
@@ -78,28 +58,6 @@ function snapshot(row: QuoteDeclineReason): Record<string, unknown> {
     archived: row.archivedAt != null,
     position: row.position,
   };
-}
-
-/**
- * A reason's name in `language`: its own name in that language, or in a variant of it, else the
- * default name — never a third language (customer-api.md §1: "names in the response language, else
- * the default name").
- */
-export function declineReasonName(
-  reason: { readonly defaultName: string; readonly name: Readonly<Record<string, string>> | null },
-  language: string | null | undefined,
-): string {
-  const names = reason.name ?? {};
-  if (language) {
-    const exact = names[language];
-    if (exact) return exact;
-    const primary = language.split('-', 1)[0]!.toLowerCase();
-    for (const [key, value] of Object.entries(names)) {
-      const lowered = key.toLowerCase();
-      if (value && (lowered === primary || lowered.startsWith(`${primary}-`))) return value;
-    }
-  }
-  return reason.defaultName;
 }
 
 export class DeclineReasonService {
@@ -283,7 +241,7 @@ export class DeclineReasonService {
       code: row.code,
       defaultName: row.defaultName,
       name: row.name ?? {},
-      label: declineReasonName(row, language),
+      label: pickOperatorText(row.name, language, row.defaultName),
       archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
       position: row.position,
     };
