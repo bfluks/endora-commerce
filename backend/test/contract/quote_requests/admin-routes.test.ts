@@ -412,6 +412,35 @@ describe('Admin Quote Requests routes (US2)', () => {
       });
     });
 
+    it("answers an operator whose saved language is Polish with the reason's Polish name, in the list, the detail and the list of reasons", async () => {
+      const quote = await createPendingRfq();
+      const cancelled = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/quote-requests/${quote.id}/cancel`,
+        cookies: ADMIN,
+        payload: { reasonCode: 'price_too_high' },
+      });
+      expect(cancelled.statusCode, cancelled.body).toBe(200);
+      const setLanguage = (preferredLanguage: string) =>
+        h.app.inject({ method: 'PATCH', url: '/api/v1/admin/me/preferred-language', cookies: ADMIN, payload: { preferredLanguage } });
+      const me = (await h.app.inject({ method: 'GET', url: '/api/v1/admin/me', cookies: ADMIN })).json() as { data?: { preferredLanguage?: string | null } };
+      expect((await setLanguage('pl')).statusCode).toBe(200);
+      try {
+        for (const row of [await listed(quote.id), await detail(quote.id)]) {
+          expect(row).toMatchObject({ declineReason: { code: 'price_too_high', name: 'Za wysoka cena' }, canceledBy: 'admin' });
+        }
+        const reasons = await h.app.inject({ method: 'GET', url: '/api/v1/admin/quote-requests/decline-reasons', cookies: ADMIN });
+        expect((reasons.json() as { data: Array<{ code: string; label: string }> }).data.map((r) => [r.code, r.label])).toEqual([
+          ['price_too_high', 'Za wysoka cena'],
+          ['old_reason', 'Old reason'],
+        ]);
+      } finally {
+        await setLanguage(me.data?.preferredLanguage ?? 'en');
+      }
+      // The control: the same reads in English name it by its default name.
+      expect(await detail(quote.id)).toMatchObject({ declineReason: { code: 'price_too_high', name: 'Price too high' } });
+    });
+
     it('a cancelled quote whose closer is not recorded names nobody, and no reason', async () => {
       const quote = await createPendingRfq();
       await sql(`update "quote_requests" set "status" = 'Canceled', "canceled_at" = now(), "canceled_by" = null where "id" = ?`, [quote.id]);

@@ -150,9 +150,13 @@ function context(
   const em = {
     persisted: [] as unknown[],
     count: vi.fn(async () => 3),
-    findOne: vi.fn(async (entity: unknown) => {
+    findOne: vi.fn(async (entity: unknown, where?: unknown) => {
       if (entity === QuoteRequest) return overrides.previous ?? null;
-      if (entity === QuoteDeclineReason) return overrides.declineReason ?? null;
+      // The list answers by code, as the table does: a reason found by anything else is not found.
+      if (entity === QuoteDeclineReason) {
+        const reason = overrides.declineReason ?? null;
+        return reason && (where as { code?: unknown } | undefined)?.code === reason.code ? reason : null;
+      }
       if (entity === QuoteRequestRevision) {
         return overrides.revision === null
           ? null
@@ -514,6 +518,18 @@ describe('customer_email (FR-020 – FR-022, FR-024, T042)', () => {
       const d = deps();
       await createChannelAdapters(d.value).customer_email.deliver(rejected(payload, reason));
       expect(d.sent[0]).toMatchObject({ language: 'pl-PL', variables: { reason: expected } });
+    });
+
+    it('finds the reason by the code the entry stores and prints its live name, a rename included', async () => {
+      const live = Object.assign(new QuoteDeclineReason(), { ...PRICE, name: { ...PRICE.name } });
+      const d = deps();
+      const first = rejected({ reason: null, declineReasonCode: 'price_too_high' }, live);
+      await createChannelAdapters(d.value).customer_email.deliver(first);
+      expect(first.em.findOne).toHaveBeenCalledWith(QuoteDeclineReason, { code: 'price_too_high' });
+
+      live.name = { pl: 'Cena za wysoka' };
+      await createChannelAdapters(d.value).customer_email.deliver(rejected({ reason: null, declineReasonCode: 'price_too_high' }, live));
+      expect(d.sent.map((sent) => sent.variables['reason'])).toEqual(['Za wysoka cena', 'Cena za wysoka']);
     });
 
     it('HTML in a comment is escaped where the default template prints the reason', async () => {

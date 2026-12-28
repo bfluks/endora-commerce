@@ -700,5 +700,41 @@ describe('Customer Quote Requests routes (US1)', () => {
       expect(JSON.stringify(body)).not.toContain('00000000-0000-4000-8000-000000022501');
       expect(quoteRequestSchema.safeParse(body).success).toBe(true);
     });
+
+    it("the customer's list names a declined quote's reason in their language and its closer; an open row carries neither", async () => {
+      const create = async () => {
+        const res = await h.app.inject({
+          method: 'POST',
+          url: '/api/v1/quote-requests',
+          cookies: CUSTOMER,
+          payload: { items: [{ productId: SEED_PRODUCT_101_ID, quantity: 1 }] },
+        });
+        expect(res.statusCode, res.body).toBe(201);
+        return (res.json() as { data: { id: string; currentRevisionNumber: number } }).data;
+      };
+      const open = await create();
+      const declined = await create();
+      const rejected = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/quote-requests/${declined.id}/reject-revision`,
+        cookies: CUSTOMER,
+        payload: { expectedRevisionNumber: declined.currentRevisionNumber, reasonCode: 'price_too_high' },
+      });
+      expect(rejected.statusCode, rejected.body).toBe(200);
+
+      const list = await h.app.inject({ method: 'GET', url: '/api/v1/quote-requests', cookies: CUSTOMER, headers: { 'accept-language': 'pl' } });
+      expect(list.statusCode, list.body).toBe(200);
+      const rows = (list.json() as { data: Array<Record<string, unknown> & { id: string }> }).data;
+      expect(rows.find((row) => row.id === declined.id)).toMatchObject({
+        status: 'Canceled',
+        declineReason: { code: 'price_too_high', name: 'Za wysoka cena' },
+        canceledBy: 'customer',
+      });
+      const openRow = rows.find((row) => row.id === open.id);
+      expect(openRow).toBeDefined();
+      expect(openRow).not.toHaveProperty('declineReason');
+      expect(openRow).not.toHaveProperty('canceledBy');
+      expect(list.body).not.toContain('00000000-0000-4000-8000-000000022501');
+    });
   });
 });
