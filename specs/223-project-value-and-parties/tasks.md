@@ -412,26 +412,26 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 13: backend
 
-- [ ] T077 [S2] `valueOverride` in the create and update bodies and two error codes in `CT/projects.ts` (FR-023)
-- [ ] T078 [S2] Migration `projects_value_override` with its check and trigger, and the entity column (DM-4); down keeps the amount
+- [x] T077 [S2] `valueOverride` in the create and update bodies and two error codes in `CT/projects.ts` (FR-023)
+- [x] T078 [S2] Migration `projects_value_override` with its check and trigger, and the entity column (DM-4); down keeps the amount
   and leaves no function, in `migration.test.ts`; the override rows of the table in `value-in-effect.test.ts`. **The
   deployed version's statements**, raw: clearing the value of an overridden project, and a merge that does so,
   succeed and leave it automatic; an amount written after that does not override (FR-021, FR-023 – FR-025)
-- [ ] T079 [S2] `createProject` and `updateProject` in `P/services/project-service.ts`. New
+- [x] T079 [S2] `createProject` and `updateProject` in `P/services/project-service.ts`. New
   `BT/integration/projects/value-override.test.ts`: the table of admin-api.md §4, on the route and for create on the
   port; a closed project; a stale version; a caller without `projects:write`; off then on again.
   With `own`, an overridden project whose computed value comes from a hidden quote: the value in effect is the manual one, the computed one is
   unavailable without amount or currency, and no link carries `counted`. A writer who may not read the source, and one from
   whom the quote is hidden, returns a project to automatic: the answer carries no computed amount or currency
   (FR-014, FR-019, FR-020, FR-023, FR-024, FR-048)
-- [ ] T080 [S2] History for an override set (also with an unchanged amount), changed and ended, without the computed amount. **Ended**
+- [x] T080 [S2] History for an override set (also with an unchanged amount), changed and ended, without the computed amount. **Ended**
   covers the explicit choice, `value: null` and a merge, the last two **also while the setting is off**; cases in
   `history.test.ts`, key in `PROJECTS_AUDIT_KEYS`. The service sets the flag to false itself and never relies on the
   trigger, which records nothing (FR-022)
-- [ ] T081 [S2] `P/commands/project-merge-finalize.command.ts` and the preview in `P/merge/project-merge-rules.ts`: manual values only,
+- [x] T081 [S2] `P/commands/project-merge-finalize.command.ts` and the preview in `P/merge/project-merge-rules.ts`: manual values only,
   survivor's mode kept, an empty choice sets the flag to false in the Command itself, and `value_overridden` joins the audited snapshot
   there; cases in `project-merge.e2e.test.ts` (FR-022, FR-025)
-- [ ] T082 [S2] **Reveal the setting**: remove `hidden` from the manifest. Cases in `value-override.test.ts`: it is listed and saved with
+- [x] T082 [S2] **Reveal the setting**: remove `hidden` from the manifest. Cases in `value-override.test.ts`: it is listed and saved with
   `settings:write`, refused without it, and not editable while Projects is off. OpenAPI baseline
   (FR-003, FR-047, FR-048, FR-050)
 
