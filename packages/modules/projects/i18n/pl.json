@@ -129,6 +129,7 @@
   "value.unavailable": "Niedostępna",
   "value.unavailableHint": "Ta wartość jest obliczana z powiązanych dokumentów, które nie są teraz dla Ciebie dostępne.",
   "value.leftOut": "Nie wliczono zamówień w innej walucie: {orders}",
+  "value.leftOutMore": "Nie wliczono zamówień w innej walucie: {orders}; pozostałe takie zamówienia, oznaczone w Powiązanych dokumentach: {count}",
   "value.manualKept": "Wpisana ręcznie, nieużywana: {value}",
   "detail.sidebar.label": "Powiązane działania",
   "stageBar.heading": "Etapy",

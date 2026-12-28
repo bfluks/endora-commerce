@@ -116,6 +116,14 @@ async function renderHeader(project: ProjectDetail, language: 'en' | 'pl' = 'en'
   await screen.findByRole('heading', { name: /Warehouse fit-out/ });
 }
 
+/** `count` counting orders left out for their currency, numbered from ORD-0001. */
+function leftOutOrders(count: number): ProjectValueDetail['computed']['leftOut'] {
+  return Array.from({ length: count }, (_, index) => {
+    const n = String(index + 1).padStart(4, '0');
+    return { recordId: `00000000-0000-4000-8000-00000000${n}`, number: `ORD-${n}`, amount: '1.00', currency: 'EUR' };
+  });
+}
+
 /** A text as the queries match it: money is formatted with non-breaking spaces, the DOM's text is normalised. */
 const spaced = (text: string): string => text.replace(/\s+/g, ' ');
 
@@ -199,6 +207,20 @@ describe('ProjectDetail — the value in the header (223 T054)', () => {
       absent: (): string[] => [],
     },
     {
+      case: 'from orders with three left out: each is named',
+      project: computedProject({ value: { amount: '100.00', currency: 'PLN' }, source: 'orders', leftOut: leftOutOrders(3) }),
+      shown: (): string[] => [en('value.leftOut', { orders: 'ORD-0001 (EUR), ORD-0002 (EUR), ORD-0003 (EUR)' })],
+      absent: (): string[] => [],
+    },
+    {
+      case: 'from orders with twenty left out: three are named, then how many more',
+      project: computedProject({ value: { amount: '100.00', currency: 'PLN' }, source: 'orders', leftOut: leftOutOrders(20) }),
+      shown: (): string[] => [
+        en('value.leftOutMore', { orders: 'ORD-0001 (EUR), ORD-0002 (EUR), ORD-0003 (EUR)', count: 17 }),
+      ],
+      absent: (): string[] => [en('value.leftOut', { orders: 'ORD-0001 (EUR), ORD-0002 (EUR), ORD-0003 (EUR)' })],
+    },
+    {
       case: 'without a value',
       project: computedProject({}),
       shown: (): string[] => [en('detail.noValue')],
@@ -233,6 +255,17 @@ describe('ProjectDetail — the value in the header (223 T054)', () => {
     // Money is formatted in the language the screen was rendered in, so the expectations are read after it.
     for (const text of shown()) expect(screen.getByText(spaced(text))).toBeInTheDocument();
     for (const text of absent()) expect(screen.queryByText(spaced(text))).toBeNull();
+  });
+
+  it('says in Polish how many more orders were left out, in a form that needs no plural', async () => {
+    await renderHeader(
+      computedProject({ value: { amount: '100.00', currency: 'PLN' }, source: 'orders', leftOut: leftOutOrders(20) }),
+      'pl',
+    );
+    const expected = pl('value.leftOutMore')
+      .replace('{orders}', 'ORD-0001 (EUR), ORD-0002 (EUR), ORD-0003 (EUR)')
+      .replace('{count}', '17');
+    expect(screen.getByText(expected)).toBeInTheDocument();
   });
 
   it('says Unavailable in words, unlike No value, with a hint a keyboard reaches, and no amount, source or order', async () => {
