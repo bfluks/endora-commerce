@@ -78,7 +78,7 @@ const settings = defineModuleSettingsManifest({
       code: PROJECTS_SETTING_CODES.AUTOMATIC_VALUES,
       name: 'Automatic project values',
       description:
-        'Shows each Project the value of its linked orders, or of its latest quote when no order counts, instead of the value entered by hand. Values entered by hand are never changed or cleared: they are in effect again when this is turned off.',
+        'Uses the value of linked orders, or of the latest quote, instead of the value entered by hand, which is kept.',
       groupCode: 'projects',
       valueType: 'boolean',
       defaultValue: false,
