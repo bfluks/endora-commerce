@@ -516,7 +516,8 @@ card moves to the first stage, then the second. Decline; the card is lost and na
 - **SC-003**: For any period, the report's total, the quotes whose closer is unknown included, equals the
   number of shared *Canceled* quotes in the list for that period.
 - **SC-004**: After an upgrade with an empty list, every existing API test of declining, cancelling and
-  listing quotes passes unchanged.
+  listing quotes passes unchanged. The one exception is a decline's audit expectation, which may gain
+  `hasReason` (FR-060); the requests the tests send and the replies they expect stay unchanged.
 - **SC-005**: Every free-text reason stored before the upgrade is readable where it was before.
 - **SC-006**: In tests of a decline or change request against a concurrent revision, cancel, expiry,
   acceptance and replacement, no run leaves a closed or accepted quote marked as being changed, or an
