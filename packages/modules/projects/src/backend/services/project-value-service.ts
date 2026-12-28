@@ -1,5 +1,11 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type { OrderReadPort, ProjectRecordKind, ProjectValueBasis, QuoteRequestReadPort } from '@endora-commerce/contracts';
+import type {
+  OrderReadPort,
+  ProjectRecordKind,
+  ProjectValueBasis,
+  QuoteRequestAmount,
+  QuoteRequestReadPort,
+} from '@endora-commerce/contracts';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import { rethrowIfModuleDisabled, type PlatformLogger, type SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { mergeWriteRefusal } from '@endora-commerce/platform/tenancy';
@@ -488,10 +494,36 @@ export interface ProjectValueReadsDeps {
   access: Pick<ProjectAccess, 'currentViewer'>;
   mayRead: Pick<OwnerReadChecks, 'orders' | 'quoteRequests'>;
   quotesPresent: () => boolean;
-  /** `quote_requests`' read port, asked in the reader's own scope. */
-  quoteRequests: Pick<QuoteRequestReadPort, 'findByIds'>;
+  /** `orders`' read port — the live figure of a Project's screen. */
+  orders: Pick<OrderReadPort, 'findByIds'>;
+  /** `quote_requests`' read port, asked in the reader's own scope — and, for the live figure, once more in the system scope. */
+  quoteRequests: Pick<QuoteRequestReadPort, 'findByIds' | 'amountsOf'>;
   settings: Pick<SettingsReadPort, 'get'>;
+  /**
+   * The platform's `withSystemScope`. It wraps **only** the second read of the live figure —
+   * the ports' `findByIds` and `amountsOf` — never a check, the rule or the verdict: inside
+   * it the actor is the system, whom every check answers yes.
+   */
+  systemScope: <T>(reason: string, fn: () => Promise<T>) => Promise<T>;
 }
+
+/**
+ * The live figure of one Project for its screen (research R-1, *The project's own screen*):
+ * the rule over every linked record that counts, and whether it may be answered to the reader.
+ */
+export interface LiveValue {
+  /** The rule's figure; `null` when it was not computed (quotes decide and the reader may not read them). */
+  figure: ComputedProjectValue | null;
+  /** Step 4: the figure is complete and comes only from records the reader was answered, of a kind they may read. */
+  available: boolean;
+  /** The records the reader's own reads answered, as `kind:id`. */
+  answered: ReadonlySet<string>;
+}
+
+/** The fixed reason of the second read — it names no record (research R-1). */
+export const LIVE_VALUE_SYSTEM_READ_REASON = 'projects: linked records not answered to the reader, for the value only (223 R-1)';
+
+type LinkedRecord = { record_kind: ProjectRecordKind; record_id: string; organization_id: string };
 
 /** The computed columns, over `projects p` and the link `l` of the quote the figure comes from. */
 export const STORED_COMPUTED_COLUMNS = `p."id", p."computed_amount"::text as "computed_amount", p."computed_currency",
@@ -610,6 +642,136 @@ export class ProjectValueReads {
     return answers;
   }
 
+  /**
+   * The live figure of a Project a read path let through, in the four steps of research R-1:
+   *
+   * 1. orders, in the reader's scope;
+   * 2. quotes, only if no order counts and a quote is linked — and only for a reader who may
+   *    read quotes while Quote Requests is present, else the value is unavailable unread;
+   * 3. once more, per kind and in the system scope, the records the owner did not answer:
+   *    orders for a reader of limited reach, quotes for a reader who is checked. Only if
+   *    something was not answered; what comes back goes into the rule and nowhere else;
+   * 4. the verdict: unavailable if a record the figure comes from was answered only in step 3,
+   *    or the reader may not read its kind.
+   *
+   * A figure that is available and differs from the stored one marks the Project due — once,
+   * while it is not due already; never because of a record the reader was not answered.
+   */
+  async live(context: ValueReadContext, projectId: string): Promise<LiveValue> {
+    const links = (await this.deps.emFactory().execute(
+      `select "record_kind", "record_id", "organization_id" from "project_links" where "project_id" = ?`,
+      [projectId],
+    )) as LinkedRecord[];
+    const answered = new Set<string>();
+    const secondRead = new Set<string>();
+    const organizations = new Set(links.map((link) => link.organization_id));
+    const orderLinks = links.filter((link) => link.record_kind === 'order');
+    const quoteLinks = links.filter((link) => link.record_kind === 'quote_request');
+
+    const orderRecords: ValueRecord[] = [];
+    if (orderLinks.length > 0) {
+      const found = new Map((await this.deps.orders.findByIds(orderLinks.map((l) => l.record_id))).map((o) => [o.id, o]));
+      for (const id of found.keys()) answered.add(`order:${id}`);
+      const missing = orderLinks.map((l) => l.record_id).filter((id) => !found.has(id));
+      if (missing.length > 0 && context.reader.limitedReach) {
+        const more = await this.deps.systemScope(LIVE_VALUE_SYSTEM_READ_REASON, () => this.deps.orders.findByIds(missing));
+        for (const order of more) {
+          found.set(order.id, order);
+          secondRead.add(`order:${order.id}`);
+        }
+      }
+      for (const link of orderLinks) {
+        const order = found.get(link.record_id);
+        // A record its owner answers to nobody is gone and does not count.
+        if (!order) continue;
+        organizations.add(order.organizationId);
+        orderRecords.push({
+          kind: 'order',
+          id: order.id,
+          number: order.businessId,
+          organizationId: order.organizationId,
+          linkOrganizationId: link.organization_id,
+          status: order.status,
+          subtotal: order.subtotal,
+          currency: order.currency,
+          placedAt: new Date(order.placedAt),
+        });
+      }
+    }
+
+    const merging = (): string[] => [...organizations].filter((id) => mergeWriteRefusal('organization', id) !== null);
+    let figure: ComputedProjectValue | null = computeProjectValue({ records: orderRecords, mergingOrganizationIds: merging() });
+    if (figure.source !== 'orders' && quoteLinks.length > 0) {
+      if (!this.deps.quotesPresent()) {
+        // Awaiting Quote Requests: the rule answers a quote without an amount, unavailable to everybody.
+        figure = computeProjectValue({
+          records: [...orderRecords, ...quoteLinks.map((l): ValueRecord => ({ kind: 'quote_request_unavailable', id: l.record_id }))],
+          mergingOrganizationIds: merging(),
+        });
+      } else if (!context.reader.mayReadQuotes) {
+        figure = null;
+      } else {
+        const ids = quoteLinks.map((l) => l.record_id);
+        const quotes = new Map((await this.deps.quoteRequests.findByIds(ids)).map((q) => [q.id, q]));
+        const amounts = quotes.size > 0 ? await this.deps.quoteRequests.amountsOf([...quotes.keys()]) : new Map<string, QuoteRequestAmount>();
+        for (const id of quotes.keys()) answered.add(`quote_request:${id}`);
+        const missing = ids.filter((id) => !quotes.has(id));
+        if (missing.length > 0 && context.checksQuotes) {
+          const [more, moreAmounts] = await this.deps.systemScope(LIVE_VALUE_SYSTEM_READ_REASON, async () => {
+            const read = await this.deps.quoteRequests.findByIds(missing);
+            return [read, read.length > 0 ? await this.deps.quoteRequests.amountsOf(read.map((q) => q.id)) : new Map<string, QuoteRequestAmount>()] as const;
+          });
+          for (const quote of more) {
+            quotes.set(quote.id, quote);
+            secondRead.add(`quote_request:${quote.id}`);
+            const amount = moreAmounts.get(quote.id);
+            if (amount) amounts.set(quote.id, amount);
+          }
+        }
+        const quoteRecords: ValueRecord[] = [];
+        for (const link of quoteLinks) {
+          const quote = quotes.get(link.record_id);
+          if (!quote) continue;
+          organizations.add(quote.organizationId);
+          quoteRecords.push({
+            kind: 'quote_request',
+            id: quote.id,
+            number: quote.businessId,
+            organizationId: quote.organizationId,
+            linkOrganizationId: link.organization_id,
+            status: quote.status,
+            createdAt: new Date(quote.createdAt),
+            amount: amounts.get(quote.id) ?? null,
+          });
+        }
+        figure = computeProjectValue({ records: [...orderRecords, ...quoteRecords], mergingOrganizationIds: merging() });
+      }
+    }
+
+    const available = verdict(figure, secondRead, context.reader);
+    if (available && figure !== null) await this.#markIfDifferent(projectId, figure);
+    return { figure, available, answered };
+  }
+
+  /** A figure the reader may be given that differs from the stored one makes the Project due, once. */
+  async #markIfDifferent(projectId: string, figure: ComputedProjectValue): Promise<void> {
+    const stored = (await this.storedOf([projectId])).get(projectId);
+    if (!stored || stored.merged) return;
+    const same =
+      stored.computedSource === figure.source &&
+      stored.computedAmount === figure.amount &&
+      stored.computedCurrency === figure.currency &&
+      stored.computedAgreement === figure.agreement &&
+      stored.computedQuoteRequestId === figure.quoteRequestId;
+    if (same) return;
+    // command-coverage-ignore: bookkeeping in plain SQL, as every raise of the counter (research R-2) — no business state, no audit.
+    await this.deps.emFactory().execute(
+      `update "projects" set "value_revision" = "value_revision" + 1
+        where "id" = ? and "value_revision" = "computed_revision" and "merged_into_project_id" is null`,
+      [projectId],
+    );
+  }
+
   /** The computed columns of Projects a read path handed over, by id. */
   async storedOf(ids: readonly string[]): Promise<Map<string, StoredComputed>> {
     if (ids.length === 0) return new Map();
@@ -634,6 +796,19 @@ export class ProjectValueReads {
       ]),
     );
   }
+}
+
+/**
+ * Step 4 of research R-1: the figure may be answered only if it is complete — every record it
+ * comes from answered to the reader in their own scope — and of a kind they may read.
+ */
+function verdict(figure: ComputedProjectValue | null, secondRead: ReadonlySet<string>, reader: ValueReadContext['reader']): boolean {
+  if (figure === null) return false;
+  if (figure.source === null) return true;
+  if (figure.source === 'quote' && (figure.amount === null || figure.quoteRequestId === null)) return false;
+  const from = figure.source === 'orders' ? figure.counted.map((record) => `order:${record.recordId}`) : [`quote_request:${figure.quoteRequestId}`];
+  if (from.some((key) => secondRead.has(key))) return false;
+  return figure.source === 'orders' ? reader.mayReadOrders : reader.mayReadQuotes;
 }
 
 /** The reader while automatic values are off: the rule answers the manual value. */

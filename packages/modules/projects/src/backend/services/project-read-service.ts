@@ -26,7 +26,7 @@ import { z } from 'zod';
 import type { ProjectAdminSearchQuery } from '../admin-search-provider.js';
 import { StageGraph } from '../domain/stage-graph.js';
 import type { ProjectReferenceService } from './reference-service.js';
-import { valueBasisOf, type ProjectValueReads, type ValueReadContext } from './project-value-service.js';
+import { valueBasisOf, type LiveValue, type ProjectValueReads, type ValueReadContext } from './project-value-service.js';
 import type { ValueInEffect } from '../domain/value-in-effect.js';
 import {
   actingAdminUserId,
@@ -131,6 +131,44 @@ function isActive(person: AdminUserRecord | undefined): boolean {
   return person !== undefined && person.status === 'active' && person.deletedAt === null;
 }
 
+/**
+ * The project's screen while automatic values are on: `value`, `valueBasis` and `valueDetail` from
+ * the live figure (research R-1, *The project's own screen*). While it is unavailable to the
+ * reader, neither amount, currency, source, agreement nor a left-out order is answered. A merged
+ * Project has no computed value.
+ */
+function liveValueFields(row: VisibleProjectRow, live: LiveValue | null): Pick<ProjectDetail, 'value' | 'valueBasis' | 'valueDetail'> {
+  const manual = row.value_amount !== null && row.value_currency !== null ? { amount: row.value_amount, currency: row.value_currency } : null;
+  const figure = live?.figure ?? null;
+  if (live === null || figure === null || !live.available) {
+    const none = live === null || (figure !== null && figure.source === null);
+    return {
+      value: null,
+      valueBasis: { origin: 'computed', source: null, agreement: null, unavailable: !none },
+      valueDetail: { manual, computed: { value: null, source: null, agreement: null, unavailable: !none, leftOut: [] } },
+    };
+  }
+  const value = figure.amount !== null && figure.currency !== null ? { amount: figure.amount, currency: figure.currency } : null;
+  const agreement = figure.source === 'quote' ? figure.agreement : null;
+  return {
+    value,
+    valueBasis: { origin: 'computed', source: figure.source, agreement, unavailable: false },
+    valueDetail: {
+      manual,
+      computed: {
+        value,
+        source: figure.source,
+        agreement,
+        unavailable: false,
+        // FR-009: named only to a reader who may read orders, and only one their own read answered.
+        leftOut: figure.leftOut
+          .filter((record) => record.kind === 'order' && record.reason === 'currency' && live.answered.has(`order:${record.recordId}`))
+          .map((record) => ({ recordId: record.recordId, number: record.number, amount: record.amount ?? '', currency: record.currency ?? '' })),
+      },
+    },
+  };
+}
+
 /** A row whose computed columns could not be read answers nothing: unavailable, never the manual figure. */
 const NOT_ANSWERED: ValueInEffect = { amount: null, currency: null, state: 'unavailable', source: null, agreement: null };
 
@@ -165,7 +203,7 @@ export interface ProjectReadServiceDeps {
   emFactory: () => EntityManager;
   access: ProjectAccess;
   /** The value in effect for the reader (`specs/223-project-value-and-parties/` research R-1). */
-  values: Pick<ProjectValueReads, 'context' | 'ofRows' | 'sqlFor'>;
+  values: Pick<ProjectValueReads, 'context' | 'ofRows' | 'sqlFor' | 'live'>;
   /** `organizations`' read port — lazy, resolved per call. */
   organizations: OrganizationDetailsPort;
   /** `admin_users`' read port — lazy, resolved per call. */
@@ -641,6 +679,7 @@ export class ProjectReadService {
   async #detail(row: VisibleProjectRow, language: string): Promise<ProjectDetail> {
     const em = this.deps.emFactory();
     const reader = actingAdminUserId();
+    const valueContext = await this.deps.values.context();
     const [
       [summary],
       stages,
@@ -655,8 +694,10 @@ export class ProjectReadService {
       permissions,
       references,
       customFieldValues,
+      live,
     ] = await Promise.all([
-        this.#summaries([row]),
+        // The value of the screen is the live one below; the summary's would be read for nothing.
+        this.#summaries([row], null),
         this.#stages(row.id),
         em.execute(
           `select m."from_stage_id", m."to_stage_id" from "project_stage_moves" m where m."project_id" = ?`,
@@ -698,6 +739,8 @@ export class ProjectReadService {
         this.deps.access.callerPermissions(),
         this.deps.references.resolve(row.description),
         this.deps.customFields.project('project', row.custom_field_values ?? {}),
+        // The project's own screen: computed live from its links, never the stored figure (FR-011).
+        valueContext && !row.merged_into_project_id ? this.deps.values.live(valueContext, row.id) : Promise.resolve(null),
       ]);
 
     const personIds = [...new Set([...memberRows.map((m) => m.admin_user_id), ...viewerRows.map((v) => v.admin_user_id)])];
@@ -724,6 +767,7 @@ export class ProjectReadService {
 
     return {
       ...summary!,
+      ...(valueContext ? liveValueFields(row, live) : {}),
       description: row.description,
       references,
       startOn: row.start_on,

@@ -45,7 +45,7 @@ import {
   type SchemaExtensionReads,
   type SettingsReadPort,
 } from '@endora-commerce/platform/kernel';
-import { withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
+import { withSystemScope, withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
 import { z } from 'zod';
 import { PROJECTS_SETTING_CODES } from '../manifest.js';
 import { createProjectAdminSearchProvider } from './admin-search-provider.js';
@@ -293,8 +293,10 @@ export function registerModule(ctx: ModuleContext): void {
             access: projectsAccess,
             mayRead: projectsOwnerReadChecks,
             quotesPresent: () => effectiveState.isPresent('quote_requests'),
+            orders: lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
             quoteRequests: lazyPort<QuoteRequestReadPort>(ctx, 'quoteRequestReadPort'),
             settings: lazyPort<SettingsReadPort>(ctx, 'settingsReadPort'),
+            systemScope: withSystemScope,
           }),
       )
       .singleton(),

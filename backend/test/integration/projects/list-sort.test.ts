@@ -6,8 +6,8 @@ import {
   teardownBackendServer,
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
-import { OTHER_TEST_ORGANIZATION_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
-import { seedCrmOrder, seedCrmSalesRep, setCrmSetting, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
+import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { seedCrmOrder, seedCrmOrganization, seedCrmSalesRep, setCrmSetting, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
 import {
   callProjects,
   createProject,
@@ -149,6 +149,9 @@ describe('projects — list sorted by value and by deadline', () => {
 describe('projects — list sorted by the computed value (223)', () => {
   let h: BackendServerHandle;
   const marker = `Value-${randomUUID().slice(0, 8)}`;
+  /** An Organization in somebody else's book: out of a representative's reach. */
+  let elsewhereId: string | undefined;
+  const elsewhere = async (): Promise<string> => (elsewhereId ??= await seedCrmOrganization(h.em().fork(), '223 elsewhere'));
   const ids: string[] = [];
   const quoteIds: string[] = [];
   const undo: Array<() => void> = [];
@@ -264,7 +267,7 @@ describe('projects — list sorted by the computed value (223)', () => {
         case: 'of limited reach, the quotes just moved out of it',
         reader: () => rep,
         around: async (body) => {
-          await sql(`update "quote_requests" set "organization_id" = ? where "id" = any(?::uuid[])`, [OTHER_TEST_ORGANIZATION_ID, `{${quoteIds.join(',')}}`]);
+          await sql(`update "quote_requests" set "organization_id" = ? where "id" = any(?::uuid[])`, [await elsewhere(), `{${quoteIds.join(',')}}`]);
           try {
             await body();
           } finally {

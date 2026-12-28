@@ -7,7 +7,14 @@ import { enterSystemScope } from '@endora-commerce/platform/kernel';
 import { attachEscapeHatchAuditWriter } from '@endora-commerce/platform/lifecycle';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { TEST_ADMIN_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
-import { seedCrmAdmin, seedCrmOrder, seedCrmOrganization, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
+import {
+  seedCrmAdmin,
+  seedCrmOrder,
+  seedCrmOrganization,
+  seedCrmSalesRep,
+  setCrmSetting,
+  submitCrmQuoteRequest,
+} from '../../helpers/seed-crm.js';
 import { mergeFreezeState } from '../../../../packages/platform/dist/tenancy/merge-freeze.js';
 import { runWithoutTenantContext } from '../../../src/tenancy/tenant-context.js';
 import { makeProjectMergeReassignCommand } from '../../../../packages/modules/projects/src/backend/commands/project-merge-reassign.command.js';
@@ -17,7 +24,15 @@ import {
   VALUE_RETRY_FAILED_MS,
   VALUE_RETRY_OWNER_DOWN_MS,
 } from '../../../../packages/modules/projects/src/backend/services/project-value-service.js';
-import { callProjects, createProject, deleteProjects, setAutomaticValues } from './helpers.js';
+import {
+  PROJECTS_ADMIN,
+  callProjects,
+  createProject,
+  deleteProjects,
+  getProject,
+  seedFullReachAdmin,
+  setAutomaticValues,
+} from './helpers.js';
 
 /**
  * `specs/223-project-value-and-parties/` FR-004, FR-007a, FR-011 – FR-013, FR-016, research R-2 and
@@ -601,6 +616,213 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
         expect(row.computed_revision).toBe(row.value_revision);
       }
       for (const id of backlog.slice(0, 5)) expect(await due(id)).toBe(false);
+    });
+  });
+
+  describe('the live value of the project’s screen (T049)', () => {
+  /** An Organization in somebody else's book: out of a representative's reach. */
+  let elsewhereId: string | undefined;
+  const elsewhere = async (): Promise<string> => (elsewhereId ??= await seedCrmOrganization(h.em().fork(), '223 elsewhere'));
+    const undo: Array<() => void> = [];
+    let rep: { cookies: { b2b_session: string } };
+    let noQuotes: { cookies: { b2b_session: string } };
+    let narrowed: { cookies: { b2b_session: string }; adminUserId: string };
+
+    beforeAll(async () => {
+      const seeded = [
+        (rep = await seedCrmSalesRep(h.em().fork(), [TEST_ORGANIZATION_ID], ['projects:read', 'orders:read', 'rfqs:read'])),
+        (noQuotes = await seedFullReachAdmin(h, 'live-no-quotes', ['projects:read', 'orders:read'])),
+        (narrowed = await seedFullReachAdmin(h, 'live-narrowed', ['projects:read', 'orders:read', 'rfqs:read'])),
+      ] as Array<{ undo: () => void }>;
+      for (const each of seeded) undo.push(each.undo);
+    });
+
+    afterAll(async () => {
+      await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
+      for (const each of undo) each();
+    });
+
+    const computedAs = async (projectId: string, cookies?: Record<string, string>) =>
+      (await getProject(h, projectId, cookies)).valueDetail!.computed;
+    const UNAVAILABLE = { value: null, source: null, agreement: null, unavailable: true, leftOut: [] };
+
+    /** A quote of 7 lines at `price`, created a second after the previous one. */
+    async function quoteAt(price: number, createdAt: Date) {
+      const quote = await submitCrmQuoteRequest(h, { desiredUnitPrice: price });
+      await sql(`update "quote_requests" set "created_at" = ? where "id" = ?`, [createdAt, quote.id]);
+      return quote;
+    }
+
+    /** A project with an older quote (7 × 12) and a newer one (7 × 31), settled: it stores the newer one. */
+    async function projectWithTwoQuotes(title: string) {
+      const made = await project(title);
+      const older = await quoteAt(12, new Date(Date.UTC(2026, 0, 1)));
+      const newer = await quoteAt(31, new Date(Date.UTC(2026, 0, 2)));
+      await link(made.id, 'quote_request', older.id);
+      await link(made.id, 'quote_request', newer.id);
+      await settle();
+      expect((await stored(made.id)).computed_amount).toBe('217.00');
+      return { project: made, older, newer };
+    }
+
+    const OLDER = { value: { amount: '84.00', currency: 'PLN' }, source: 'quote', agreement: 'none', unavailable: false, leftOut: [] };
+    const NEWER = { ...OLDER, value: { amount: '217.00', currency: 'PLN' } };
+
+    it('is current before the sweep has run', async () => {
+      const made = await project('Opened before the sweep');
+      await link(made.id, 'order', (await seedCrmOrder(h.em())).id);
+      expect(await computedAs(made.id)).toEqual({ value: { amount: '100.00', currency: 'PLN' }, source: 'orders', agreement: null, unavailable: false, leftOut: [] });
+    });
+
+    it('marks the project due once when its live figure differs from the stored one', async () => {
+      const { project: made, quoteId } = await projectWithQuote('Edited by its customer, then opened');
+      await settle();
+      await sql(`update "quote_request_items" set "desired_unit_price" = 20 where "quote_request_id" = ?`, [quoteId]);
+      const before = (await stored(made.id)).value_revision;
+      expect((await computedAs(made.id)).value).toEqual({ amount: '140.00', currency: 'PLN' });
+      await computedAs(made.id);
+      expect((await stored(made.id)).value_revision).toBe(before + 1);
+    });
+
+    it('after a quote moved out of a limited reader’s reach, gives them the value without it, never the stored one', async () => {
+      const { project: made, newer } = await projectWithTwoQuotes('The newer quote moves');
+      await sql(`update "quote_requests" set "organization_id" = ? where "id" = ?`, [await elsewhere(), newer.id]);
+      expect(await computedAs(made.id, rep.cookies)).toEqual(OLDER);
+    });
+
+    it('gives a reader who holds neither rfqs:read nor rfqs:handle no amount, currency, agreement or left-out order', async () => {
+      const { project: made } = await projectWithQuote('Valued by its quote');
+      await settle();
+      const detail = await getProject(h, made.id, noQuotes.cookies);
+      expect(detail.valueDetail!.computed).toEqual(UNAVAILABLE);
+      expect({ value: detail.value, valueBasis: detail.valueBasis }).toEqual({
+        value: null,
+        valueBasis: { origin: 'computed', source: null, agreement: null, unavailable: true },
+      });
+    });
+
+    describe('while two Organizations are being merged', () => {
+      it.each(['before', 'after'] as const)(
+        '%s the projects step, a limited reader from whom an order the sum comes from is withheld gets unavailable, and nothing is marked due',
+        async (step) => {
+          const em = h.em().fork();
+          const loser = await seedCrmOrganization(em, '223 merged away');
+          const survivor = await seedCrmOrganization(em, '223 survivor');
+          const made = await project('Valued during a merge', [loser]);
+          const staying = await seedCrmOrder(h.em(), { organizationId: loser });
+          const moving = await seedCrmOrder(h.em(), { organizationId: loser });
+          await link(made.id, 'order', staying.id);
+          await link(made.id, 'order', moving.id);
+          await settle();
+          const reader = await seedCrmSalesRep(h.em().fork(), [step === 'before' ? loser : survivor], ['projects:read', 'orders:read']);
+          undo.push(reader.undo);
+          mergeFreezeState.freeze('organization', loser, randomUUID());
+          if (step === 'before') {
+            // The orders step has re-pointed one order, in its first batch; the links still name the loser.
+            await sql(`update "orders" set "organization_id" = ? where "id" = ?`, [survivor, moving.id]);
+          } else {
+            // The projects step has re-pointed the links; the orders step has re-pointed one order so far.
+            await sql(`insert into "project_organizations" ("project_id", "organization_id") values (?, ?)`, [made.id, survivor]);
+            await sql(`update "project_links" set "organization_id" = ? where "project_id" = ?`, [survivor, made.id]);
+            await sql(`delete from "project_organizations" where "project_id" = ? and "organization_id" = ?`, [made.id, loser]);
+            await sql(`update "orders" set "organization_id" = ? where "id" = ?`, [survivor, staying.id]);
+          }
+          const before = await stored(made.id);
+          expect(await computedAs(made.id, reader.cookies)).toEqual(UNAVAILABLE);
+          expect((await stored(made.id)).value_revision).toBe(before.value_revision);
+        },
+      );
+    });
+
+    describe('for an administrator of full reach while quote_requests.visibility is own', () => {
+      const assign = (quoteId: string, adminUserId: string | null) =>
+        sql(`update "quote_requests" set "assigned_admin_user_id" = ? where "id" = ?`, [adminUserId, quoteId]);
+
+      beforeAll(async () => {
+        await setCrmSetting(h, 'quote_requests.visibility', 'own');
+      });
+
+      afterAll(async () => {
+        await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
+      });
+
+      it('the newest quote hidden and an older one seen give unavailable, not the older amount, and say nothing of the hidden one', async () => {
+        const { project: made, older, newer } = await projectWithTwoQuotes('The newer quote is hidden');
+        // A number nothing else in the answer could contain by chance.
+        const hiddenNumber = `RFQ-HIDDEN-${randomUUID().slice(0, 8)}`;
+        await sql(`update "quote_requests" set "business_id" = ? where "id" = ?`, [hiddenNumber, newer.id]);
+        await assign(older.id, narrowed.adminUserId);
+        const before = (await stored(made.id)).value_revision;
+        const response = await callProjects(h, 'GET', `/${made.id}`, { cookies: narrowed.cookies });
+        expect(response.statusCode, response.body).toBe(200);
+        expect((response.json() as { data: { valueDetail: unknown } }).data.valueDetail).toEqual({ manual: null, computed: UNAVAILABLE });
+        expect(response.body).not.toContain('217');
+        expect(response.body).not.toContain(hiddenNumber);
+        expect(response.body).not.toContain(newer.id);
+        expect((await stored(made.id)).value_revision).toBe(before);
+      });
+
+      it('the hidden newest quote deleted instead gives the older amount', async () => {
+        const { project: made, older, newer } = await projectWithTwoQuotes('The newer quote is deleted');
+        await assign(older.id, narrowed.adminUserId);
+        await sql(`delete from "quote_requests" where "id" = ?`, [newer.id]);
+        expect(await computedAs(made.id, narrowed.cookies)).toEqual(OLDER);
+      });
+
+      it.each([
+        { case: 'an older quote hidden', older: 'Pending' },
+        { case: 'an older canceled quote hidden', older: 'Canceled' },
+      ])('$case leaves the value as it is', async ({ older: status }) => {
+        const { project: made, older, newer } = await projectWithTwoQuotes(`Hidden behind: ${status}`);
+        await sql(`update "quote_requests" set "status" = ? where "id" = ?`, [status, older.id]);
+        await assign(newer.id, narrowed.adminUserId);
+        expect(await computedAs(made.id, narrowed.cookies)).toEqual(NEWER);
+      });
+
+      it('a counting order gives the orders’ sum whatever quote is hidden', async () => {
+        const { project: made } = await projectWithTwoQuotes('Orders count over hidden quotes');
+        await link(made.id, 'order', (await seedCrmOrder(h.em())).id);
+        expect(await computedAs(made.id, narrowed.cookies)).toEqual({ value: { amount: '100.00', currency: 'PLN' }, source: 'orders', agreement: null, unavailable: false, leftOut: [] });
+      });
+    });
+
+    describe('the second read', () => {
+      let writer: ReturnType<typeof attachEscapeHatchAuditWriter>;
+      const scopes = async () => {
+        await writer.flush();
+        const [row] = await sql<{ n: string }>(
+          `select coalesce(sum(("state_after"->>'occurrences')::int), 0)::text as "n" from "audit_log_entries"
+            where "action" = 'tenant.escape_hatch' and "state_after"->>'reason' like 'projects: linked records%'`,
+        );
+        return Number(row!.n);
+      };
+
+      beforeAll(() => {
+        writer = attachEscapeHatchAuditWriter({ em: () => h.orm.em.fork() as EntityManager, flushIntervalMs: 3_600_000, log: () => undefined });
+      });
+
+      afterAll(async () => {
+        await writer.detach();
+      });
+
+      it.each([
+        { case: 'an open that gets every linked record', reader: () => rep.cookies, deleteNewer: false },
+        { case: 'an open at full reach under everyone, a quote deleted', reader: () => PROJECTS_ADMIN, deleteNewer: true },
+      ])('is not entered by $case', async ({ reader, deleteNewer }) => {
+        const { project: made, newer } = await projectWithTwoQuotes('Read once');
+        if (deleteNewer) await sql(`delete from "quote_requests" where "id" = ?`, [newer.id]);
+        const before = await scopes();
+        await computedAs(made.id, reader());
+        expect(await scopes()).toBe(before);
+      });
+
+      it('is entered once for a quote withheld from a limited reader', async () => {
+        const { project: made, newer } = await projectWithTwoQuotes('Read twice');
+        await sql(`update "quote_requests" set "organization_id" = ? where "id" = ?`, [await elsewhere(), newer.id]);
+        const before = await scopes();
+        await computedAs(made.id, rep.cookies);
+        expect(await scopes()).toBe(before + 1);
+      });
     });
   });
 

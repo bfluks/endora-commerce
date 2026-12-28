@@ -11,7 +11,7 @@ import {
   ProjectTemplateResponseSchema,
   type ProjectDetail,
 } from '@endora-commerce/contracts';
-import { OTHER_TEST_ORGANIZATION_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import {
   setupBackendServer,
   teardownBackendServer,
@@ -547,6 +547,9 @@ describe('projects — analytics (US10, SC-005)', () => {
 describe('projects — analytics over the computed value (223)', () => {
   let h: BackendServerHandle;
   const RANGE_2013 = 'from=2013-01-01&to=2013-12-31';
+  /** An Organization in somebody else's book: out of a representative's reach. */
+  let elsewhereId: string | undefined;
+  const elsewhere = async (): Promise<string> => (elsewhereId ??= await seedCrmOrganization(h.em().fork(), '223 elsewhere'));
   const created: string[] = [];
   const undo: Array<() => void> = [];
   type Reader = { cookies: { b2b_session: string } };
@@ -686,7 +689,7 @@ describe('projects — analytics over the computed value (223)', () => {
       case: 'a reader of limited reach, two quotes just moved out of it',
       reader: () => rep.cookies,
       around: async (body: () => Promise<void>) => {
-        await sql(`update "quote_requests" set "organization_id" = ? where "id" = any(?::uuid[])`, [OTHER_TEST_ORGANIZATION_ID, `{${moving.join(',')}}`]);
+        await sql(`update "quote_requests" set "organization_id" = ? where "id" = any(?::uuid[])`, [await elsewhere(), `{${moving.join(',')}}`]);
         try {
           await body();
         } finally {

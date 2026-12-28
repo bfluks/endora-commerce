@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProjectListResponseSchema } from '@endora-commerce/contracts';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
-import { OTHER_TEST_ORGANIZATION_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { seedCrmOrder, seedCrmOrganization, seedCrmSalesRep, setCrmSetting, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
 import { withModuleOff } from '../../helpers/off-state.js';
 import {
@@ -35,6 +35,9 @@ describe('projects — the value in effect for the reader (223 R-1)', () => {
 
   const sql = async <T>(query: string, params: unknown[] = []): Promise<T[]> =>
     (await h.em().fork().getConnection().execute(query, params)) as T[];
+  /** An Organization in somebody else's book: out of a representative's reach. */
+  let elsewhereId: string | undefined;
+  const elsewhere = async (): Promise<string> => (elsewhereId ??= await seedCrmOrganization(h.em().fork(), '223 elsewhere'));
 
   describe('the rule and its SQL twin', () => {
     const QUOTE = randomUUID();
@@ -177,7 +180,7 @@ describe('projects — the value in effect for the reader (223 R-1)', () => {
       await sweepValues(h);
       expect(await valueAs(projectId, rep.cookies)).toEqual(FROM_QUOTE);
       await during(async () => {
-        await sql(`update "quote_requests" set "organization_id" = ? where "id" = ?`, [OTHER_TEST_ORGANIZATION_ID, quoteId]);
+        await sql(`update "quote_requests" set "organization_id" = ? where "id" = ?`, [await elsewhere(), quoteId]);
       });
       expect(await valueAs(projectId, rep.cookies)).toEqual(UNAVAILABLE);
     });
