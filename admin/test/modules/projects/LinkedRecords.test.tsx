@@ -39,6 +39,7 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
 });
 
 const { ApiError } = await import('@endora-commerce/admin-kit/lib');
+const { valueLabel } = await import('../../../../packages/modules/projects/src/admin/lib/labels');
 const { LinkedRecordsTab } = await import(
   '../../../../packages/modules/projects/src/admin/pages/project-detail/tabs/LinkedRecordsTab'
 );
@@ -231,6 +232,44 @@ describe('Linked records', () => {
     await renderTab({ project: project({ organizations: [] }) });
     expect(screen.getByText(en('links.internal'))).toBeInTheDocument();
     expect(screen.queryByLabelText(en('links.add.record.order'))).toBeNull();
+  });
+});
+
+/**
+ * `specs/223-project-value-and-parties/` FR-017 (task T056) — while automatic values are on, a link
+ * the value comes from says that it counts and at which net amount, beside the gross total shown
+ * before; one that is linked and does not count says why. Without those fields nothing new is shown.
+ */
+describe('Linked records — what counts towards the computed value', () => {
+  const order = (id: string, number: string, extra: Partial<ProjectLink>): ProjectLink =>
+    link({ id, kind: 'order', recordId: id, available: true, number, status: 'new', amount: '123.00', currency: 'PLN', href: `/orders/${id}`, ...extra });
+
+  it.each([
+    { case: 'counts, at its net amount beside the gross total', extra: { counted: { amount: '100.00', currency: 'PLN' } }, says: 'counted' },
+    { case: 'left out for its currency', extra: { leftOut: 'currency' as const }, says: 'links.leftOut.currency' },
+    { case: 'left out because its organization changed', extra: { leftOut: 'organization_changed' as const }, says: 'links.leftOut.organization_changed' },
+    { case: 'left out for a reason this screen does not know', extra: { leftOut: 'merged' as unknown as 'currency' }, says: 'links.notCounted' },
+    { case: 'with automatic values off: as before', extra: {}, says: null },
+  ])('a linked order $case', async ({ extra, says }) => {
+    links = [order('00000000-0000-4000-8000-0000000001b1', 'ORD-2001', extra)];
+    await renderTab();
+    const row = within(group('order')).getByRole('link', { name: 'ORD-2001' }).closest('li') as HTMLElement;
+    // The gross total of today stays, whatever counts.
+    expect(row.textContent?.replace(/\s+/g, ' ')).toContain(valueLabel({ amount: '123.00', currency: 'PLN' }).replace(/\s+/g, ' '));
+    const added = ['links.leftOut.currency', 'links.leftOut.organization_changed', 'links.notCounted'];
+    // The words before the amount: "Counts:".
+    const counts = en('links.counts', { amount: '\u0000' }).split('\u0000')[0]!.trim();
+    if (says === 'counted') {
+      expect(row.textContent?.replace(/\s+/g, ' ')).toContain(
+        en('links.counts', { amount: valueLabel({ amount: '100.00', currency: 'PLN' }) }).replace(/\s+/g, ' '),
+      );
+    } else {
+      expect(row.textContent).not.toContain(counts);
+    }
+    for (const key of added) {
+      if (key === says) expect(within(row).getByText(en(key))).toBeInTheDocument();
+      else expect(within(row).queryByText(en(key))).toBeNull();
+    }
   });
 });
 

@@ -15,7 +15,7 @@ import {
 } from '@endora-commerce/admin-kit/ui';
 import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { projectsApi } from '../api.js';
-import { errorMessage, NO_VALUE } from '../lib/labels.js';
+import { errorMessage, NO_VALUE, valueLabel } from '../lib/labels.js';
 import { useRemoteOptions } from './LookupPickers.js';
 import { CreatedQuoteRequestNotice, NewQuoteRequestButton } from './NewQuoteRequestFromProject.js';
 
@@ -241,6 +241,18 @@ function LinkGroup(props: LinkGroupProps): ReactNode {
                       <Badge variant="outline" className="font-normal">
                         {t(link.agreement === 'partial' ? 'links.partiallyAgreed' : 'links.notYetAgreed')}
                       </Badge>
+                    ) : null}
+                    {/* `specs/223-project-value-and-parties/` FR-017 — answered only while automatic values are on. */}
+                    {link.counted ? (
+                      <span className="tabular-nums">{t('links.counts', { amount: valueLabel(link.counted) })}</span>
+                    ) : null}
+                    {link.leftOut ? (
+                      <span className="text-muted-foreground">
+                        {link.leftOut === 'currency' || link.leftOut === 'organization_changed'
+                          ? t(`links.leftOut.${link.leftOut}`)
+                          : // A reason this screen does not know yet: not counted, without a reason.
+                            t('links.notCounted')}
+                      </span>
                     ) : null}
                   </>
                 ) : (
