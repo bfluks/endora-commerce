@@ -555,6 +555,122 @@ from (
 where q.id = c.quote_request_id and c.closer is not null and q.canceled_by is null and q.status = 'Canceled';
 ```
 
+## Change requests {#change-requests}
+
+A customer who received an offer can **ask for a change** instead of accepting or declining it, with
+a comment saying what should change. The quote then reads **being changed** until the seller answers.
+Being changed is not a status: the quote stays *Pending* or *Created from admin*, and the replies say
+`beingChanged: true` beside the status.
+
+**In this release** the storefront offers no button for it yet; an API client can ask through the
+route below. Operators see the request in the quote list (the *Being changed* badge), in the history
+(the entry *Change requested* with the comment) and by the admin bell.
+
+### Asking {#change-requests-asking}
+
+`POST /api/v1/quote-requests/:id/request-change`, body `{ expectedRevisionNumber, comment }`, strict.
+The comment is trimmed and must be 1–2000 characters, else `400 VALIDATION_FAILED`. The same people
+who may accept or decline the offer may ask, and it answers `200` with the quote. It is limited to 30
+requests a minute per caller and quote (`429 RATE_LIMITED`).
+
+The refusals come in this order:
+
+| Refusal | When |
+| --- | --- |
+| `404` | the id is unknown, malformed, of another Organization or not shared with the customer — one body for all |
+| `409 RFQ_SUPERSEDED` | the quote was replaced by a newer one |
+| `409 RFQ_CHANGE_ALREADY_REQUESTED` | a change is already requested and the seller has not answered |
+| `409 RFQ_NO_OFFER_TO_CHANGE` | no offer awaits the customer: the quote is closed, accepted, or a request the seller has not answered |
+| `409 VERSION_CONFLICT` | the offer was revised since the customer read it |
+
+An offer past its validity date can still be asked about. One request at a time: the next one is
+possible after the seller's answer, and every request stays in the history.
+
+### While a quote is being changed {#change-requests-state}
+
+- The customer **cannot accept** it: `POST …/accept-revision` answers `409 RFQ_BEING_CHANGED`, for a
+  quote of either origin, although its revision has not changed. Declining stays possible.
+- `awaitingCustomerRevisionAcceptance` is `false`, so a reader that knows nothing of change requests
+  offers no *Accept* either.
+- The customer cannot edit the quote's lines.
+- The validity date and automatic expiry run on: the request counts as activity, so the expiry clock
+  restarts from it, and a validity date ahead protects the quote as before.
+
+### How it ends {#change-requests-answer}
+
+| What happens | Result |
+| --- | --- |
+| An operator saves a revision | the offer awaits the customer again |
+| A quote based on this one is shared and keeps it open, by an operator who may see it | the offer awaits the customer again, on its unchanged terms |
+| The same share by an operator who may not see it | the share succeeds; this quote is untouched and stays being changed |
+| The quote is approved, cancelled, declined, expires, is superseded or completed by an order | the quote is closed or accepted, and never reads as being changed |
+| The customer uses *Submit again* | nothing: a new request is created, this one stays being changed |
+
+**An operator's save that states a version is refused after a change request arrived.** The Admin UI
+always sends `If-Match`, so an operator who was editing when the request came in gets
+`409 VERSION_CONFLICT` and sees the comment first. **In the API, `If-Match` stays optional: a save
+without it is accepted and counts as the seller's answer.**
+
+### Where it is shown {#change-requests-reads}
+
+| Reader | What it gets |
+| --- | --- |
+| Admin list and detail, customer list and detail | `beingChanged: boolean` |
+| Admin detail | `changeRequest: { comment, requestedAt, requestedBy: { displayName } } \| null`, only while being changed |
+| Customer detail | `changeRequest: { comment, requestedAt } \| null`, only while being changed |
+| Admin history | the entry kind `change_requested`, with the comment in `note` |
+| Customer history (`events`) | the event type `change-requested`, with the comment in `payload.note` |
+| `quoteRequestReadPort` (`QuoteRequestRecord`) | `beingChanged` and `changeRequestNumber` (0 = never); never the comment |
+
+### Notifications {#change-requests-notifications}
+
+A change request is told like a customer's decline: the customer side by e-mail, the members other
+than the one who asked by the notification centre and push, and operators by the admin bell; no
+operator e-mail. The e-mail **Change requested (customer)** (`quote_request_customer_change_requested`)
+has its own editable template with the variables of the other customer e-mails, `actor.name` and
+`comment`. The comment is in that e-mail only; the bell, the centre and push name the quote's number.
+With the admin bell switched off the request is still stored.
+
+### For developers {#change-requests-api}
+
+- New in-process events, not offered to webhooks: `rfq.change_requested.v1`
+  (`rfqId`, `organizationId`, `customerAccountId`, `revisionNumber`, `changeRequestNumber`) and
+  `rfq.change_answered.v1` (`rfqId`, `organizationId`, `changeRequestNumber`,
+  `answeredByQuoteRequestId`), the latter only for a keep-open share. A revision that answers is
+  announced by `rfq.modified.v1`. No payload holds the comment.
+- New Commands, audited: `quote_request.request_change` and, as a child of the share,
+  `quote_request.end_change_request`. Their audit entries hold `changeRequestNumber`, the revision and
+  the version, never the comment.
+- The history entry kind `change_requested` and the event type `change-requested` are new members of
+  `QuoteRequestHistoryEntryKind` and `RfqEventType`, which are now marked as sets that grow: show an
+  unknown value as it stands.
+- Error codes `RFQ_NO_OFFER_TO_CHANGE`, `RFQ_CHANGE_ALREADY_REQUESTED` and `RFQ_BEING_CHANGED` (409).
+
+### Upgrading {#change-requests-upgrade}
+
+The migration adds `quote_requests.change_requested_at` and `quote_requests.change_request_number`,
+widens the event-type check of `quote_request_events` to `change-requested`, and adds a partial index.
+Nothing is backfilled and no process needs to stop. From its first `alter table` to the commit of the
+migration batch it holds an `ACCESS EXCLUSIVE` lock on `quote_requests` and `quote_request_events`;
+the work under it is the index build, about 30 ms with 200 000 quotes. Its 3-second `lock_timeout`
+limits the wait for the locks: on a busy table it fails after 3 seconds, changes nothing, and can be
+run again.
+
+**Rolling back the code** is possible, with two consequences until this release runs again: the
+previous release does not refuse an acceptance, so **a customer can accept a quote that is being
+changed**; and a revision it saves does not end the change request. Once only this release runs, put
+the second right with this statement; it changes only the rows that need it, and running it again
+changes nothing:
+
+```sql
+update quote_requests set change_requested_at = null
+where change_requested_at is not null and awaiting_customer_revision_acceptance
+  and status in ('Pending', 'Created from admin');
+```
+
+A keep-open share made by the previous release leaves the older quote being changed; an operator
+answers it with a revision. Rolling back the migration is refused while a change request is stored.
+
 ## Parties: branch, contact and payer {#parties}
 
 `specs/199-quote-request-parties/`. Every quote names three parties:
