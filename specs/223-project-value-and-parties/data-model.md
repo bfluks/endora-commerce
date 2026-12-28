@@ -46,7 +46,7 @@ New columns on `projects`:
 | `computed_currency` | `char(3) null` | its currency |
 | `computed_source` | `text null` | `orders`, `quote`, or `null` for nothing to compute from |
 | `computed_agreement` | `text null` | the quote's published agreement: `agreed`, `partial`, `none` |
-| `computed_quote_request_id` | `uuid null` | the quote the figure comes from; the reach check of research R-1 asks for it |
+| `computed_quote_request_id` | `uuid null` | the quote the figure comes from; the check on read of research R-1 asks whether the reader sees it. Never answered to anybody |
 | `computed_at` | `timestamptz null` | when the last stored read **began** |
 | `value_retry_at` | `timestamptz null` | set after a failure: not tried before |
 | `value_revision` | `integer not null default 1` | raised by whatever may change the figure |

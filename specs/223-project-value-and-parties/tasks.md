@@ -1,7 +1,7 @@
 # Tasks: Project value from quotes and orders, Organization roles, close reasons
 
 **Input**: `spec.md`, `plan.md`, `research.md` (R-n), `data-model.md` (DM-n), `contracts/`.
-**Measured against**: `origin/master` `ecac54ebae`.
+**Measured against**: `origin/master` `ecac54ebae`; T046 – T059 and T077 – T088 again against `abf51565ba`.
 
 **Tests are required** (Constitution III). In each task the failing test comes first. Each behaviour is
 proved once, at the layer named.
@@ -271,32 +271,45 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 ### Phase 9: reading it
 
 - [ ] T046 [S2] `P/domain/value-in-effect.ts`: the rule and its SQL twin as a lateral that yields amount, currency and state;
-  the reach check for limited readers in `project-value-service.ts` (research R-1). New
+  the check on read in `project-value-service.ts` for the readers of the table *Who is checked* (research R-1), with
+  `P/domain/quote-visibility-setting.ts` on the model of the same file in `crm`. New
   `BT/integration/projects/value-in-effect.test.ts`: one table that runs both, amount **and currency** `NULL` when
   unavailable; then, with a reader of narrowed reach and **no event delivered and no sweep run**: a quote moved out
   of reach, a quote moved while Projects was off, and an unlinked order whose Organization left the project are
-  unavailable at once, while a permitted quote is shown (FR-003, FR-007a, FR-010, FR-014)
+  unavailable at once, while a permitted quote is shown. Then an administrator of **full reach** without `rfqs:see_all`, with
+  `quote_requests.visibility` set to `own`: a value from a quote they do not see is unavailable, is shown once they are
+  assigned to it, and is unavailable again after it is assigned to somebody else; one from orders is shown; a setting that cannot be read fails the
+  request. With `everyone` the same administrator's list causes **no call** of `quoteRequestReadPort` (FR-003, FR-007a, FR-010, FR-014)
 - [ ] T047 [S2] List, sort and cursor, summaries in `project-read-service.ts`, over the lateral. Cases in `list-sort.test.ts`: by
-  computed value; a reader without `rfqs:handle`, and one who cannot reach a just moved quote, get the same order
-  whatever the hidden amounts are; paging across the empties (FR-010, FR-014)
+  computed value; a reader who holds neither `rfqs:read` nor `rfqs:handle`, one who cannot reach a just moved quote, and one from
+  whom the quote is hidden (`own`) get the same order whatever the hidden amounts are; a reader with `rfqs:read` alone gets the
+  values; paging across the empties; one request asks the port about a quote once (FR-010, FR-014)
 - [ ] T048 [S2] Every amount and the grouping by currency in `analytics-service.ts`, and `valueUnavailable`. Cases in
-  `analytics.test.ts`: totals, currencies and ranking of a permitted reader, of one without the permission and of one
-  who cannot reach a moved quote; the two counts apart; on the seeded set of SC-001 (50 projects) the project,
+  `analytics.test.ts`: totals, currencies and ranking of a permitted reader, of one without the permission, of one
+  who cannot reach a moved quote and of one from whom a quote is hidden (`own`); the two counts apart; on the seeded set of SC-001 (50 projects) the project,
   the list and analytics give the same figures (FR-010, FR-014, FR-015, SC-001)
-- [ ] T049 [S2] The live detail: `valueDetail` in `#detail`; a difference marks the project due, once. Cases in the T041 file: live
+- [ ] T049 [S2] The live detail: `valueDetail` in `#detail`, in the four steps of research R-1 (*The project's own screen*); a difference marks the
+  project due, once. Cases in the T041 file: live
   before the sweep ran; after a quote is moved out of reach the reader gets the value without it, never the
-  stored one; a reader without `rfqs:handle` gets neither amount, currency, agreement nor left-out orders;
-  **while two Organizations are being merged**, before and after the projects step, a limited reader from whom a linked
-  record is withheld gets *unavailable*, not a lower value, and nothing is marked due (FR-007a, FR-011, FR-012, FR-014, FR-020)
-- [ ] T050 [S2] `counted` and `leftOut` in `P/services/linked-records.ts`; cases in `links.test.ts`: other currency; Organization
-  changed, for a reader who sees the record and for one who does not; no new statement per link in
-  `links-batched-reads.test.ts` (FR-017)
+  stored one; a reader who holds neither `rfqs:read` nor `rfqs:handle` gets neither amount, currency, agreement nor left-out orders;
+  **while two Organizations are being merged**, before and after the projects step, a limited reader from whom a
+  record the value comes from is withheld gets *unavailable*, not a lower value, and nothing is marked due. **With `own`**, for an
+  administrator of full reach: the newest quote hidden and an older one seen gives *unavailable*, not the older amount, nothing is marked
+  due, and the hidden amount, currency and number are nowhere in the answer; the hidden quote deleted instead gives the older amount; a hidden older or canceled quote leaves the
+  value as it is; a counting order gives the orders' sum. An open that gets every linked record enters no system scope (FR-007a, FR-011, FR-012, FR-014, FR-020)
+- [ ] T050 [S2] `counted` and `leftOut` from the evaluation of T049, put on the links in `#render` of `P/services/link-service.ts` (`amount` in
+  `P/services/linked-records.ts` stays the gross total); cases in `links.test.ts`: other currency; Organization
+  changed, for a reader who sees the record and for one who does not; **a hidden quote (`own`)**: its link equals one to a deleted
+  quote, with and without a counting order, and the older quote the reader sees does not carry `counted`; no new statement per link in
+  `links-batched-reads.test.ts` (FR-014, FR-017)
 - [ ] T051 [S2] `P/services/project-read-port.ts` answers the value in effect of the caller; its documentation in `CT/projects.ts`
   says what a system caller gets. Case in `project-read-port.contract.test.ts`: a permitted, a restricted and a
-  system caller; the column-name assertion in `P/project-access-seam.test.ts` (FR-010, FR-014, SC-003)
-- [ ] T052 [S2] `BT/perf/projects/list.perf.test.ts`: 1 000 projects by computed value under 2 s; a detail with 200 links; a
-  limited reader sorting by value over **50 000** quote-based projects under 5 s. If only that fails, stop and propose a
-  port method that answers just id and Organization; it would touch `quote_requests` and is not part of this plan. New
+  system caller, and a system scope acting for an administrator from whom the quote is hidden (`own`), who gets no amount; the column-name assertion in `P/project-access-seam.test.ts` (FR-010, FR-014, SC-003)
+- [ ] T052 [S2] `BT/perf/projects/list.perf.test.ts`: 1 000 projects by computed value under 2 s, with `quote_requests.visibility` at
+  `everyone` and at `own`; a detail with 200 links; sorting by value over **50 000** quote-based projects under 5 s, for a
+  limited reader and, with `own`, for an administrator of full reach without `rfqs:see_all` who sees half of the quotes.
+  The money figures in `analytics.perf.test.ts` for the same administrator at 1 000 projects, under its 2 s. If only the 50 000 fail, stop and propose a
+  port method that answers just id and Organization of the quotes the caller sees; it would touch `quote_requests` and is not part of this plan. New
   `BT/perf/projects/value-sweep.perf.test.ts`, **50 000 projects and 500 000 links**: a backfill, a full hourly check, one tick with 100 changes during the backfill, and the dead rows and index size of `projects` after
   three full checks. Accepted when the hourly check ends in 10 minutes, the 100 changes in one minute, and, with
   autovacuum on, the table and its indexes stay under twice their first size. If only the last fails, move the
@@ -309,9 +322,9 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 **Verification**: `be` on `value-in-effect`, `list-sort`, `analytics`, `computed-value`, `links`,
 `links-batched-reads` (integration) and `project-read-port.contract`, `projects.contract`,
 `openapi-baseline` (contract) · `prj src/backend/project-access-seam.test.ts` ·
-`PERF_RUN=true` with `be test/perf/projects/list.perf.test.ts` and `be test/perf/projects/value-sweep.perf.test.ts` · `chk port-shape` · `chk port-dependencies`
+`PERF_RUN=true` with `be` on `list.perf.test.ts`, `analytics.perf.test.ts` and `value-sweep.perf.test.ts` in `test/perf/projects/` · `chk port-shape` · `chk port-dependencies`
 
-**Review checkpoint 6**: code, **security** (SC-003 and the reach check of R-1 on every path) and database (indexes, sweep statements).
+**Review checkpoint 6**: code, **security** (SC-003, the check on read of R-1 on every path, and what the system-scope read of T049 lets out) and database (indexes, sweep statements).
 
 ### Phase 10: admin, texts, release
 
@@ -432,7 +445,7 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   `ProjectsList.test.tsx` and `project-merge.test.tsx` (FR-020, FR-025)
 - [ ] T086 [P] [S2] History wording in `ProjectHistory.tsx`; `PI` (FR-022, FR-049)
 - [ ] T087 [P] [S2] `projects.md`, `PLDOC/projects.md`, cache: the setting, how a value is computed, what counts and what is left
-  out, *unavailable*, and the override (FR-049)
+  out, *unavailable* (also for a quote hidden by the setting of Quote Requests), and the override (FR-049)
 - [ ] T088 [S2] (release) Changesets for contracts and mod-projects with *Upgrade note*: the setting, off by default, and that values
   entered by hand stop being shown while it is on, unless chosen on the project
 

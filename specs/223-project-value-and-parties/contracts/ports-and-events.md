@@ -6,8 +6,13 @@
 | --- | --- | --- |
 | `orders` | `orderReadPort.findByIds`, `findById`; `order.created.v1`, `order.status_changed.v1` | cannot be off |
 | `quote_requests` | `quoteRequestReadPort.findByIds`, `amountsOf`; `rfq.modified.v1`, `rfq.approved.v1`, `rfq.canceled.v1`, `rfq.expired.v1`, `rfq.parties_changed.v1` | presence is asked first; computed values from quotes are unavailable |
-| `settings` | the setting | cannot be off |
+| `settings` | the setting; `quote_requests.visibility`, by the code and schema contracts publish, only while Quote Requests is present (research R-1) | cannot be off |
 | `organizations` | `organization.merged.v1` | cannot be off |
+
+**Who asks `quoteRequestReadPort`** matters, since it hides quotes from an administrator while `quote_requests.visibility` is
+`own`. The sweep asks in the system scope, so the stored figure counts every quote. A read asks in the reader's scope,
+and asks again in the system scope only for a linked quote that was not answered; that answer decides whether the value is
+*unavailable* and is never passed on.
 
 The existing `degrades-without` entry for `quoteRequestReadPort` in the projects manifest gains one
 sentence on computed values in `whenAbsent` and `reason`. No new edge. The quote event names are string

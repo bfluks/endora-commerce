@@ -1,7 +1,9 @@
 # Research: Project value from quotes and orders, Organization roles, close reasons
 
 **Feature**: [spec.md](./spec.md) · **Measured against**: `origin/master` `ecac54ebae`, by reading the
-code. Nothing was built or run. Every decision is *decision → rationale → rejected*.
+code. Nothing was built or run. Every decision is *decision → rationale → rejected*. R-1, R-2 and R-5 were
+measured again on 2026-12-28 against `abf51565ba`, after `quote_requests` gained a visibility setting
+(`specs/222-quote-request-visibility/`), the status *Superseded* (`specs/219-quote-base-document/`) and `rfqs:read`.
 
 Shorthand: `P/` = `packages/modules/projects/src/backend/`, `CT/` = `packages/contracts/src/`,
 `ORD/` = `packages/modules/orders/src/backend/`, `QR/` = `packages/modules/quote_requests/src/backend/`,
@@ -37,44 +39,83 @@ table-driven test, the way `P/domain/visibility-rule.ts` and `visibleProjectSqlF
 | off | any | any | any | manual |
 | on | yes | any | any | manual |
 | on | no | none | any | none |
-| on | no | orders, quote | may read that kind and passes the reach check below | computed |
+| on | no | orders, quote | may read that kind and passes the check on read below | computed |
 | on | no | orders, quote | anybody else | **both `NULL`**, state *unavailable* |
 
-*May read that kind* is `orders:read`, or `rfqs:handle` while Quote Requests is present
-(`P/services/owner-read-permissions.ts`).
+*May read that kind* is `orders:read`, or `rfqs:read` **or** `rfqs:handle` while Quote Requests is present: the
+checks `orders` and `quoteRequests` of `P/services/owner-read-permissions.ts`. `linkQuoteRequests` there is for
+linking only; no read of a value asks it.
 
-**Reach.** A project is visible only to an administrator who reaches **all** its Organizations
+**The check on read.** A project is visible only to an administrator who reaches **all** its Organizations
 (`P/services/project-access.ts`, `visibleProjectSqlFor`). A record that still belongs to the Organization
-it was linked for is therefore always within reach. The stored figure can go beyond the reader's reach in two
-ways only, and both are closed **on read**, for readers whose reach is limited:
+it was linked for is therefore always within their reach. The stored figure can still come from a record the reader
+may not see, in three ways only. All three are closed **on read**:
 
 1. **Our own links changed** (unlink, then the Organization is removed; a merge). Every such write raises
-   `value_revision` in its own transaction (R-2). A limited reader gets the stored figure only while
+   `value_revision` in its own transaction (R-2). A reader **of limited reach** gets the stored figure only while
    `computed_revision = value_revision`. Until the sweep has run, the value is unavailable to them: normally for
    seconds, longer during a first backfill, a stopped worker or a failing project.
-2. **A quote was moved to another Organization**
-   (`packages/modules/quote_requests/src/backend/commands/party-commands.ts:157,199`). That write is in another
-   module's transaction. So before the statement runs, the reader's scope is asked about the quotes the stored
-   figures come from (`computed_quote_request_id`): `quoteRequestReadPort.findByIds` answers under the tenant
-   filter, so a quote out of reach is absent, and one whose Organization differs from the link's is dropped too.
-   Only the ids that remain are handed to the expression, which answers `NULL` for any other quote. There is
-   no window: the check does not depend on the event, on the sweep, or on Projects having been on when the
-   quote was moved. If the check cannot be made, the request fails; nothing is shown unchecked.
+2. **A quote was moved to another Organization** (`QR/commands/party-commands.ts:217`). That write is in another
+   module's transaction.
+3. **Quote Requests hides the quote.** While `quote_requests.visibility` is `own`, an administrator without
+   `rfqs:see_all` sees only quotes they raised, are assigned to, or whose Organization they are assigned to
+   (`QR/services/quote-visibility.ts`). This narrows an administrator of **full** reach too, and an assignment
+   can change it at any moment.
+
+**One question answers 2 and 3.** Before the statement runs, the quotes the stored figures come from
+(`computed_quote_request_id`) are asked for in the reader's own scope: `quoteRequestReadPort.findByIds` applies the
+tenant filter and the visibility rule, so a quote out of reach and a hidden one are both absent. One whose
+Organization differs from the link's is dropped too. Only the ids that remain are handed to the expression, which
+answers `NULL` for any other quote. There is no window: the check does not depend on an event, on the sweep, or on
+Projects having been on. If the check cannot be made, the request fails; nothing is shown unchecked.
+
+**Who is checked.**
+
+| Reader | Setting `everyone` | Setting `own` |
+| --- | --- | --- |
+| System actor | nothing | nothing: the port does not narrow it |
+| Administrator of limited reach | 1, 2 | 1, 2, 3 |
+| Administrator of full reach, also one a system scope acts for (`withSystemScopeActingFor`) | **nothing** | 3 |
+
+The setting is read as `crm` reads it (`CRM/domain/quote-visibility-setting.ts`): `settingsReadPort` with the code and
+schema that contracts publish (`CT/quote-requests.ts:1703`), only while Quote Requests is present, and only for an
+administrator of full reach who may read quotes. The read is cached by the platform, so under `everyone` nobody pays for a read
+of quotes they did not pay for before. A setting that cannot be read, or holds an unknown value, fails the request.
+Projects asks only **whether** the rule is on. **Which** quotes it hides is always the port's answer, so there is no
+copy of the rule here to fall behind. For a reader of full reach, 1 is not needed: an older figure that comes from
+orders, or from a quote they see, shows them nothing they may not see. They may get it until the sweep, which FR-011 allows.
 
 The list by another sort, the summaries, the detail and the port check the ids of the rows they answer.
-`sort=value` and the money figures of analytics check the quote-based projects the reader may see, in chunks
-of 1 000. An unrestricted reader reaches every record, so nothing is checked for them; they may see the old
-figure until the sweep, which FR-011 allows.
+`sort=value` and the money figures of analytics check the quote-based projects the reader may see and the filters
+select, in chunks of 1 000. One request asks about a quote once: a list sorted by value hands its answer on to the
+summaries of the page.
 
-**Orders do not move.** The only writer of an order's Organization is the merge of two Organizations
-(`packages/modules/orders/src/backend/commands/order-merge-reassign.command.ts`), which the link follows. **Sales
-channels do not appear to narrow an administrator**: both entities are `@OrgScoped()`, a tenant context carries
-Organizations only, and a search of `packages/platform`, `orders`, `quote_requests` and `admin_users` found no such
-rule. If one is added, this check must be extended.
+**What the port lacks**, precisely: a way to ask *is this caller narrowed at all*, and one that answers only the ids of the
+quotes the caller sees, without loading the records. The published setting replaces the first, except that a holder of
+`rfqs:see_all` pays for a check that finds nothing. The second is a matter of speed only: `findByIds` loads the whole records
+and the history entries of the canceled ones, and decides the caller's rule anew (setting, permission, assigned Organizations) on
+each call, so 50 000 quotes mean 50 such calls. T052 measures it. **Nothing changes in `quote_requests`.**
+
+**What stays visible, by the rule itself.** *Unavailable* says that the value comes from a record the reader does
+not see, and *Linked records* already shows such a link as unavailable. A hidden quote that is **not** the one that counts
+(older, ended, without a price) leaves the value as it is for everybody. So the reader can conclude that it does not
+count, but learns no amount, currency or status.
+
+**Orders: nothing similar.** `orders` has no such setting or permission. `Order` is `@OrgScoped()`
+(`ORD/entities/order.entity.ts:35`), and `orderReadPort.findByIds` applies the tenant filter only
+(`ORD/services/order-read-port.ts`). Between `ecac54ebae` and `abf51565ba` that file gained lines and fields, no
+condition, and `packages/platform/src/tenancy` changed in a comment only. The one new refusal of an administrator,
+in `orderCommandPort.place`, concerns placing. **Orders do not move** either: the only writer of an order's Organization is the merge of
+two Organizations (`ORD/commands/order-merge-reassign.command.ts`), which the link follows. **Sales
+channels do not narrow an administrator**: a tenant context carries Organizations only. If `orders` gets a rule of its own, a
+stored sum has no single record to ask about, and this check must be extended first.
 
 *Rejected*: *withholding the amount when the event arrives*: the event follows the commit, can be lost, and
 is not received while Projects is off. *Writing into the project inside the quote's transaction*: needs a
-change in `quote_requests`. *Checking every reader*: cost without a benefit.
+change in `quote_requests`. *Checking every reader whatever the setting*: cost without a benefit.
+*Passing over holders of `rfqs:see_all` here*: it would copy half of another module's rule, and would show too much if that
+module ever changed who is exempt. *Withholding the value whenever any linked quote is hidden*: the list knows only the quote the figure comes from, so
+the list and the project's screen would disagree.
 
 **Every consumer inherits the rule**, because the expression itself answers `NULL`:
 
@@ -92,8 +133,8 @@ change in `quote_requests`. *Checking every reader*: cost without a benefit.
   section and the top-open figure, so it is changed once.
 - **`projectReadPort`** hands out raw `value_amount` today (`P/services/project-read-port.ts:175`) and must answer
   the value in effect **for the caller**. A caller in the system scope passes every check and so gets computed
-  amounts; it must not hand them to a person without asking what that person may read. The two consumers,
-  `crm` and `tasks`, do not use the value.
+  amounts; it must not hand them to a person without asking what that person may read. A caller under
+  `withSystemScopeActingFor` is answered as that administrator. The two consumers, `crm` and `tasks`, do not use the value.
 - **Filters and export**: `ProjectListQuerySchema` (`CT/projects.ts:220`) has no value filter, and
   `import_export` does not know projects.
 - **History**: the computed amount is never written to an audit state or to `project_value_changes`.
@@ -103,22 +144,52 @@ row; `P/project-access-seam.test.ts` gains an assertion that only the value file
 
 ### The project's own screen
 
-Computed live, in the reader's scope, from the project's links. A linked record that its owner does not answer,
-or whose Organization is not the link's, does not count (FR-007a). A reader of the project reaches every
-Organization of the project, so a record withheld from them is one that must not count anyway. The live
-figure is thus the same for every reader, and **no fallback to a stored figure exists** (FR-011). What the
-reader may not read by kind is then withheld: if no order counts, a quote is linked, and they may not read
-quotes, the value is unavailable, and the quotes are not even read.
+Computed live from the project's links, with **no fallback to a stored figure** (FR-011). The figure is the project's own:
+the same for every reader. What differs is whether it is answered to them.
 
-**One exception: a running merge of two Organizations.** Its steps move records and links separately, so a record may
-already be out of a limited reader's reach although it still counts; leaving it out would show a wrong, lower value.
-So, for a limited reader, when an owner does not answer a linked record, the service asks for that record once more in
-the system scope and takes from it **only the Organization's id**. If `mergeWriteRefusal('organization', id)` answers for
-that Organization or for the link's, the value is *unavailable*, and the project is not marked due. Otherwise the record
-has moved or is gone and does not count. If every record is answered, the value is complete and is shown, merge or
-not. Asking only about the project's Organizations is not enough: once the projects step has run, the project names the
-surviving one, and only the record still names the other. `hasFrozen()` would answer more cheaply, but the platform does
-not export it (`packages/platform/src/tenancy/index.ts:92`).
+A record a reader does not get is not always one that must not count. It can be:
+
+| The record is | Seen by the reader | Counts |
+| --- | --- | --- |
+| gone | no | no |
+| moved to another Organization (FR-007a) | only if they reach the new one | no |
+| a quote hidden by `quote_requests.visibility` | no | **yes** |
+| in a running merge of two Organizations, whose steps move records and links separately | not always, for a limited reach | **yes** |
+
+Leaving out one of the last two would show a lower or an older figure. So the steps are:
+
+1. **Orders first**, in the reader's scope; one that is not answered to a reader of limited reach goes through step 3 at once.
+   If an order counts, orders decide, and no quote is read for the value: a hidden quote changes nothing in it.
+2. **Quotes only if no order counts and a quote is linked**; without one there is no value, for anybody. If the reader may not
+   read quotes, or Quote Requests is off, the value is unavailable and the quotes are not even read.
+3. **Ask once more**, once per kind and in `withSystemScope`, for the records the owner did not answer. Orders: only for a
+   reader of limited reach. Quotes: also for an administrator of full reach under `own`. Only if something was not
+   answered; an ordinary open enters no system scope. What comes back is put to the same pure rule (R-5) beside the records
+   read in the reader's scope. The rule leaves out what has moved and knows a merge
+   (`mergeWriteRefusal('organization', id)`, asked about the record's Organization and the link's). A record not
+   answered here either is gone.
+4. **The verdict.** If a record the figure **comes from** was answered only in step 3, or the reader may not read its kind
+   (orders decide and they lack `orders:read`), the value is *unavailable*: no amount, currency, source or agreement, and no left-out orders. Otherwise the figure is complete and is shown. This is
+   the condition the list applies to `computed_quote_request_id`, so the two agree.
+
+What step 3 reads (Organization, status, creation time, number, amount) goes into the rule and nowhere else: not into the
+answer, a log line or an error. The platform writes an audit record each time the scope is entered; its reason is a fixed text
+and names no record. An order that is left out for its currency is named only if step 1 answered it.
+
+**Marking due.** The figure of the rule, never a reader's partial one, is compared with the stored one, and the project is
+marked only if the value is available to the reader. So nothing is marked because of a hidden quote.
+
+**Linked records use the same evaluation.** `counted` is set from the verdict: while the value is unavailable, no
+link carries `counted`, so an older quote the reader does see is not shown as the one that counts. A hidden quote is
+answered `available: false`, without `counted` or `leftOut`, exactly as a deleted one, also when orders count.
+
+*Rejected*: *taking only the Organization's id in step 3* (the earlier version): it tells hidden from moved from gone, but not
+whether the hidden quote is the one that counts, which needs its status, creation time and price. *Asking the stored
+`computed_quote_request_id` instead*: it can be older than the links. *Reading everything in the system scope first*: opens and
+audits a system scope at every open; `crm` asks second for the same reason (`#evaluate` in
+`CRM/services/opportunity-value-service.ts`).
+`hasFrozen()` would tell more cheaply whether a merge runs, but the platform does not export it
+(`packages/platform/src/tenancy/index.ts`).
 
 ## R-2 — What triggers a recalculation
 
@@ -132,7 +203,9 @@ marked. `value_revision` (starts at 1) is raised by anything that may change the
 | A project merge that moves links | `P/commands/project-merge-reassign.command.ts`, same transaction, both projects. It moves links in SQL and announces nothing |
 | An order's status | subscriber on `order.status_changed.v1` |
 | A quote modified by an operator, approved, canceled, expired | subscriber on `rfq.modified.v1`, `rfq.approved.v1`, `rfq.canceled.v1`, `rfq.expired.v1` |
-| A quote moved to another Organization | subscriber on `rfq.parties_changed.v1` (`CT/quote-requests.ts:2092`) when `changed` holds `branch` |
+| A quote moved to another Organization | subscriber on `rfq.parties_changed.v1` (`CT/quote-requests.ts:2323`) when `changed` holds `branch` |
+| A quote assigned to somebody else; `quote_requests.visibility` or a permission changed | nothing: the figure is the same, and who may see it is asked at each read (R-1) |
+| A quote closed as *Superseded* | nothing while such a quote counts as FR-005 is written; `rfq.superseded.v1` if the owner decides otherwise (plan.md, OQ-3) |
 | A customer's edit of a pending quote (announced by nothing) | the project's screen: a live figure that differs from the stored one raises it. The hourly check finds it otherwise |
 | A quote becoming *Completed* (announced by nothing) | nothing is needed, see below |
 | Two Organizations merged | `P/commands/project-merge-reassign-organization.command.ts` in its transaction, and again on `organization.merged.v1` for the survivor's projects, see below |
@@ -145,15 +218,18 @@ statement that reads nothing back: `update "projects" … where "id" in (select 
 The raise is **plain SQL** (`set "value_revision" = "value_revision" + 1`), not an entity write: the entity's
 `updated_at` has an update hook, and `version` must not move.
 
-**Three quote events have no contract constant.** Contracts name *created*, *expired*, *shared*,
-*parties_changed*, *assigned*, *resubmitted* and *created_by_admin* (`CT/quote-requests.ts:1294,2015-2127`).
+**Three quote events have no contract constant.** Contracts name *created*, *expired*, *shared*, *superseded*,
+*parties_changed*, *assigned*, *resubmitted* and *created_by_admin* (`CT/quote-requests.ts:1474,2224-2358`).
 `rfq.approved.v1`, `rfq.canceled.v1` and `rfq.modified.v1` are string literals at their emitters
-(`QR/services/rfq-service.ts:1194,1200`, `QR/commands/quote-request-admin-commands.ts:298,361,535`). CRM
-already subscribes with a private list (`CRM/index.ts:1810`). Projects does the same: `quote_requests` is
+(`QR/services/rfq-service.ts:1224,1230`, `QR/commands/quote-request-admin-commands.ts:304,369,544`). CRM
+already subscribes with a private list (`CRM/index.ts:1830`). Projects does the same: `quote_requests` is
 **not** touched. *Rejected*: adding the constants now, since other open branches edit that module.
 
+**The sweep reads in the system scope**, which `quote_requests.visibility` does not narrow, as the port asks of a module that
+stores a figure (`CT/quote-requests.ts:1838-1844`). So the stored figure counts every linked quote.
+
 **Resubmitted** makes a **new** request from an ended one
-(`QR/commands/quote-request-buyer-commands.ts:179`), which changes a project only once it is linked, and a link
+(`QR/commands/quote-request-buyer-commands.ts:181`), which changes a project only once it is linked, and a link
 raises the counter. No subscription is needed.
 
 **Completed.** `QR/services/order-completion-reactor.ts` flips the status, sets `convertedOrderId` and appends
@@ -311,13 +387,17 @@ the first locks the whole table inside a subscriber, the second can be lost; nei
 Pure function `computeProjectValue` in `P/domain/computed-value.ts`; amounts are decimal strings added
 as `bigint` hundredths.
 
-- **Orders**: every linked order whose `status` is not `ORDER_STATUS_CANCELLED` (`CT/orders.ts:1327`).
+- **Orders**: every linked order whose `status` is not `ORDER_STATUS_CANCELLED` (`CT/orders.ts:1373`).
   The amount is `OrderRecord.subtotal`: the sum of line nets before the discount, delivery and
-  surcharge (`ORD/services/order-money.ts:58-68`: `subtotal: vat.net` over the lines alone; those three are
-  added to the total only), which is FR-008.
+  surcharge (`ORD/services/order-money.ts:107`, `subtotal: moneySum(nets)`; stored at `ORD/services/order-service.ts:3101`),
+  which is FR-008. Since a discount lowers the VAT it has a net of its own, `discountNet`, beside the subtotal and not in it.
+  `subtotalGross` and the lines' `discountNet` are not used.
 - **Currency**: that of the earliest `placedAt`. Orders in another currency are returned as left out.
 - **Quotes**: latest `createdAt` among those neither *Canceled* nor *Expired*, else among all; quotes
-  whose published `amount` is `null` are removed first (FR-006). `agreement` is carried as published.
+  whose published `amount` is `null` are removed first (FR-006). `agreement` is carried as published. The status
+  *Superseded* came after this rule was agreed; as FR-005 is written it counts like an open one (plan.md, OQ-3).
+- **What it answers** names the records the figure comes from: the id of the quote, or of each counting order. The verdict of R-1,
+  `counted` and `computed_quote_request_id` need them.
 - **Same moment**: the lower number is earlier. Numbers carry per-channel prefixes and suffixes, so
   they are compared by code with digit runs as numbers (`Intl.Collator('en', { numeric: true })`), then
   by id.
@@ -496,4 +576,5 @@ so at most two project streams run at once.
 
 The findings of the first version (which orders name a quote, the hour after Projects was off, the comparison of
 numbers, ending an override while off, names in history, moved records, a linked opportunity's own value) are
-answered in `spec.md`. The moved record is FR-007a. Open: nothing that changes the plan.
+answered in `spec.md`. The moved record is FR-007a, the hidden quote FR-014. Open: FR-005 was agreed before the quote
+status *Superseded* existed (plan.md, OQ-3).

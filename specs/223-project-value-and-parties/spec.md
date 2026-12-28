@@ -2,8 +2,8 @@
 
 **Feature Branch**: `feat/223-project-value-and-parties`
 **Created**: 2026-12-22
-**Status**: Draft — clarified 2026-12-23 (§ *Clarifications*); two assumptions await the owner's
-confirmation (§ *Assumptions*, FR-013 and FR-018)
+**Status**: Draft — clarified 2026-12-23 (§ *Clarifications*); one assumption awaits the owner's
+confirmation (§ *Assumptions*, FR-018)
 **Input**: An operator that sells by projects needs four things from the Projects module: a project
 value computed from its linked quotes and orders; the role each Organization plays in a project
 (designer, installer, distributor and the like), shown on the project and on the Organization;
@@ -169,6 +169,9 @@ by value, analytics and the change history.
    outside a viewer's reach, **Then** the viewer, who may read quotes in general, is given neither its
    amount nor its currency anywhere; the quote stops counting and the project is valued by what is left.
    Somebody who may see the quote reads on *Linked records* that it is left out and why.
+7. **Given** a project valued by a quote that Quote Requests hides from an administrator (its setting lets them see only
+   their own), **When** they see the project anywhere, **Then** the value is unavailable to them, also if they see an older
+   linked quote; **given** the project has a counting order they may read, **Then** they see the value.
 
 ---
 
@@ -402,7 +405,11 @@ web address; people paste the record's address and open it from the project with
   is limited to some Organizations also sees the value as unavailable in the list, sorting and
   analytics, and gets it so through the module interface, while the project awaits recalculation; the
   project's own screen stays correct (FR-011). This follows 163 FR-023. A manual value in effect is
-  shown to everybody who may see the project, as today.
+  shown to everybody who may see the project, as today. A quote that Quote Requests hides from an administrator
+  (`specs/222-quote-request-visibility/`) is one they cannot reach, even if they reach its Organization. If the value comes
+  from it, the value MUST be unavailable to them, never a lower or another figure, and MUST NOT be marked for
+  recalculation because of it. Nothing shown about a hidden quote may say more than that a linked record is
+  unavailable, also when orders count. The stored value MUST count every linked quote, whoever may see it.
 - **FR-015**: A money figure of analytics MUST say how many projects it left out because their value is
   not available to the viewer, apart from those without a value.
 - **FR-016**: A change of the computed value is not an entry in the project's history: the link, the
@@ -570,9 +577,8 @@ web address; people paste the record's address and open it from the project with
   answer to a question put to the owner, whose confirmation is awaited. The alternative is a separate
   feature that lets any order name its quote.
 - After Projects was switched off and on again, the list, sorting and analytics may lag by up to an hour,
-  while the project's own screen is current when opened (FR-013). This too is the recommended answer to a
-  question put to the owner, whose confirmation is awaited. The alternative is a more frequent check, at
-  the cost of more load.
+  while the project's own screen is current when opened (FR-013). Accepted by the owner on 2026-12-28. The
+  alternative was a more frequent check, at the cost of more load.
 - "One currency per project" is the operator's way of working, not something the platform enforces
   today; the platform must still behave when a record breaks it (FR-009).
 - A closed project's value keeps following its records, as a closed opportunity's does. A figure frozen
@@ -582,7 +588,9 @@ web address; people paste the record's address and open it from the project with
 - Sorting by value compares amounts regardless of currency, as today.
 - Turning automatic values on can leave a project that has only a manual value without a value in effect.
   This follows from an override being a person's explicit choice; showing the manual value as an
-  estimate was offered and not chosen. Such a project can be overridden.
+  estimate was offered and not chosen. Such a project can be overridden. Accepted by the owner on
+  2026-12-28: an amount typed before the setting is turned on does not act as an override, and applies
+  again when the setting is turned off.
 - Existing custom field types (text, number, yes/no, date, one or several choices) show a value as
   plain text; none can be a link. A deployment could do it without this feature by adding a panel of
   its own to the project's screen that reads a text field and renders the link, for that screen only.
@@ -631,7 +639,7 @@ web address; people paste the record's address and open it from the project with
 
 - **Orders** — always present; amounts, statuses, the quote an order was placed from, announcements of
   placement and status changes.
-- **Quote Requests** — can be switched off; the published amount and statuses.
+- **Quote Requests** — can be switched off; the published amount and statuses; its setting for who sees a quote.
 - **Custom fields** — always present; part D only.
 - **Record merge** (`specs/192-organization-merge/`) — roles and reasons join its rules for projects
   and Organizations.

@@ -1,7 +1,7 @@
 # Implementation Plan: Project value from quotes and orders, Organization roles, close reasons
 
 **Branch**: `feat/223-project-value-and-parties` | **Spec**: [spec.md](./spec.md) | **Measured against**:
-`origin/master` `ecac54ebae`
+`origin/master` `ecac54ebae`; reading a value was measured again on 2026-12-28 against `abf51565ba`
 
 **Artifacts**: [research.md](./research.md) (R-n, evidence, rejected alternatives),
 [data-model.md](./data-model.md), [contracts/admin-api.md](./contracts/admin-api.md),
@@ -14,7 +14,8 @@ Four separable parts, all in `projects` except the last:
 
 - **A, value**: with a new setting on, a project's value comes from its orders, else its latest quote. The
   figure is stored on the project, kept fresh by a sweep over a revision counter, and read through one
-  SQL expression that is `NULL` for a viewer who may not read its source. It can be overridden by hand.
+  SQL expression that is `NULL` for a viewer who may not read its source, or from whom Quote Requests hides the
+  quote it comes from. It can be overridden by hand.
   An order placed from a linked quote joins the project.
 - **B, Organization roles**: a third dictionary and one nullable column on `project_organizations`.
 - **C, close reasons**: a win-reason dictionary and two join tables; the single loss reason stays.
@@ -44,7 +45,7 @@ the list within a minute (SC-002).
 | VIII English (NN) | Pass | Code and specs in English; UI texts in both bundles |
 | IX UI reuse | Pass | `DictionaryScreen`, `CloseProjectDialog`, `InlineEdit`, the kit's values panel |
 | X Background jobs | Pass | Two BullMQ schedulers; no `setInterval`; idempotent |
-| XI Tenancy (NN) | Pass | Rule-scoped entities; system scope only in workers and subscribers, after a presence and work check |
+| XI Tenancy (NN) | Pass | Rule-scoped entities; system scope in workers and subscribers, after a presence and work check, and in **one read of a request**: the project's screen and its linked records ask again, through the audited `withSystemScope`, for a linked record not answered to the reader. Only the verdict leaves that scope, never the record (R-1) |
 | XII Channel scoping (NN) | Not applicable | Projects are not channel-scoped; order numbers are compared across channels (R-5) |
 | XIII Command Bus (NN) | Pass | Every business write is a Command; storing a figure is one with `skipAudit`. The counter raises and the order-join rows written by subscribers are bookkeeping in plain SQL, each marked `command-coverage-ignore` with its reason |
 | XIV Custom fields | Pass | The mark is a definition attribute, not an interpretation of `config` |
@@ -58,7 +59,7 @@ Re-checked after design: no violation.
 
 | # | Decision | Reason |
 | --- | --- | --- |
-| R-1 | Stored figure; one *value in effect* expression; a limited reader's reach to its quote is checked at each read | SQL must sort and add; one expression cannot forget the access rule; only a check on read leaves no window |
+| R-1 | Stored figure; one *value in effect* expression; whether the reader sees its quote is asked of the owner's port at each read, for a limited reach always and for everybody else while `quote_requests.visibility` is `own` | SQL must sort and add; one expression cannot forget the access rule; only a check on read leaves no window; with `everyone` it costs one cached setting read |
 | R-2 | Revision counter on the row, not a job per change | no lost update when a change arrives during a computation |
 | R-3 | Order join from a small table filled on `order.created.v1` | cannot delay or fail an order; needs no Redis; recovery without a second mechanism |
 | R-4 | One 20-second sweep is trigger, backfill and catch-up | one mechanism; idempotent; nothing to run by hand |
@@ -78,7 +79,9 @@ Re-checked after design: no violation.
 | A process dies between an order's commit and the subscriber's insert | that order does not join; linked by hand |
 | One project cannot be computed | logged once with the full error; tried again after 15 minutes, or after one if its owner looks down; the pass goes on |
 | A quote is moved to another Organization | from that moment a reader who cannot reach it gets *unavailable*; everybody gets the new figure within a minute |
-| The worker is stopped, or a first backfill runs | the list keeps the last figure for unrestricted readers; limited readers get *unavailable* for projects not yet recomputed; the project's own screen is right for all |
+| A quote is assigned to somebody else, or `quote_requests.visibility` changes to `own` | from the next read whoever no longer sees the quote gets *unavailable*; the stored figure does not change |
+| `quote_requests.visibility` cannot be read | the request of an administrator who may read quotes fails; nothing is shown unchecked |
+| The worker is stopped, or a first backfill runs | the list keeps the last figure for readers of full reach, if they see the quote it comes from; limited readers get *unavailable* for projects not yet recomputed; the project's own screen is right for all |
 | Two processes sweep at once | same figures; a read that began earlier cannot replace a later one |
 
 **Observability**: each pass with work logs counts (computed, changed, failed) and its duration; each join
@@ -96,7 +99,7 @@ reason somewhere. `down()` losses are in data-model.md.
 packages/contracts/src/{projects,custom-fields}.ts
 packages/modules/projects/src/
   manifest.ts
-  backend/domain/{computed-value,value-in-effect}.ts            new
+  backend/domain/{computed-value,value-in-effect,quote-visibility-setting}.ts            new
   backend/entities/project-{order-join,organization-role,win-reason,close-loss-reason,close-win-reason}.entity.ts   new
   backend/services/{project-value-service,project-value-events,order-project-link-service}.ts            new
   backend/services/{organization-role-service,win-reason-service}.ts                                     new
@@ -143,9 +146,8 @@ override, removes the flag and carries the upgrade note.
 | OpenAPI baseline, `migrations-registry.generated.ts` | all | regenerate after a rebase, never merge by hand |
 | `docs/projects.md` and its Polish copy | 2 – 6 | one section per part |
 
-`quote_requests` is untouched, so branches of features 208, 219 and 222 cannot conflict there. They may
-touch the admin kit and `contracts`; this feature edits neither `quote-requests.ts` nor a component they are
-known to add.
+`quote_requests` is untouched, so branches that edit it cannot conflict there. Features 219 and 222 are in `master`; what they
+change for this feature is in research R-1, R-2 and R-5.
 
 **Upgrade note**: carried in each pull request's changeset under *Upgrade note*. PR-2 needs one (orders now
 join projects by themselves, in any setting), PR-6 (the setting and what happens to entered values),
@@ -158,7 +160,8 @@ PR-5 (a win reason, once created, is required from integrations too).
 | A sweep in `projects` | catch-up, backfill and the one-minute limit | event handlers alone miss unannounced changes and everything while a module was off |
 | A table for orders waiting to join | a lost join is made by nothing else | a queue job is lost with Redis; in-process retry dies with the process |
 | Two triggers on `projects` | the deployed version reopens and clears values without knowing the new columns | doing it in the new code only leaves stale reasons and unchosen overrides |
-| A reach check before sorting by value | FR-014 allows no window after a quote is moved | acting on the event leaves one, and misses a move made while Projects is off |
+| A check of the quotes before sorting by value | FR-014 allows no window after a quote is moved, or hidden from the reader | acting on the event leaves one, and misses a move made while Projects is off; a stored figure cannot know who reads it |
+| A second read in the system scope on the project's screen | a hidden quote answers as a deleted one, but only the first still counts | leaving it out shows a lower or an older figure; withholding the value for any hidden quote disagrees with the list |
 | Two join tables | several reasons with a foreign key | an array column has no reference check |
 
 ## Risks
@@ -168,7 +171,9 @@ PR-5 (a win reason, once created, is required from integrations too).
 | The amount of a quote leaks through a reader added later | one expression; computed columns outside `VISIBLE_PROJECT_COLUMNS`; a test that only the value files name them; security review of PR-4 |
 | The project's screen loads every linked record at each open | reads are batched; a project with 200 links is in the performance test |
 | The sweep loads a very large shop each hour | batches of 200, a cap per tick; T052 measures 50 000 projects and 500 000 links before merge |
-| `sort=value` is slower for a limited reader with very many quote-based projects | the check costs one read of quotes per 1 000 such projects; T052 measures 50 000 with a limit of 5 s; unrestricted readers and other sorts are not affected. Fallback only: a port method that answers just id and Organization, which would touch `quote_requests` |
+| `sort=value` and the money figures of analytics are slower with very many quote-based projects, for a limited reader and, while `quote_requests.visibility` is `own`, for **every** administrator, holders of `rfqs:see_all` too | the check costs one port read per 1 000 such projects; T052 measures sorting 50 000 with a limit of 5 s for both readers, and analytics at 1 000; with `everyone` a reader of full reach is not affected, and other sorts never are. Fallback only: a port method that answers just id and Organization of the quotes the caller sees, which would touch `quote_requests` |
+| The system-scope read leaks what it reads | its result goes only into the pure rule; T049 looks for the hidden amount, currency and number in the whole answer; security review of PR-4 |
+| `orders` gets a visibility rule of its own | none exists today (research R-1); a stored sum has no single record to ask about, so R-1 must be extended first |
 | A limited reader sees *unavailable* after each change of a linked record until the sweep, normally for seconds | accepted: the alternative is a window |
 | An integration completes projects, then someone adds a win reason | said on the screen, in the docs and in the upgrade note |
 
@@ -177,7 +182,12 @@ PR-5 (a win reason, once created, is required from integrations too).
 | # | Question | Options | Recommended |
 | --- | --- | --- | --- |
 | OQ-1 | Should orders the platform does not tie to the quote (a second order from it, or one entered by an administrator or an API client) also join? | A: no, link by hand. B: yes, as a separate feature that lets an order name its quote | A |
-| OQ-2 | After Projects was off, may the list lag by up to an hour? The project's own screen is right at once | A: accept. B: shorter check, more load | A |
+| OQ-2 | After Projects was off, may the list lag by up to an hour? The project's own screen is right at once | A: accept. B: shorter check, more load | A. **Accepted by the owner on 2026-12-28** |
+| OQ-3 | A quote can now be closed as *Superseded*: a newer quote made from it was shared in its place. FR-005 was agreed before this status existed and names only *Canceled* and *Expired*. Does a superseded quote count as ended too? It matters when the newer quote is later canceled or expires, or is not linked to the project | A: yes, as ended: it counts only if every linked quote has ended. B: no, FR-005 as written: it counts like an open quote | A: contracts tell a module to treat the status as closed |
 
-The plan is written for A in both, as is `spec.md` (*Assumptions*). An answer B to OQ-1 is a separate feature; B to OQ-2
-changes one constant.
+OQ-1 is unconfirmed. The plan is written for A in OQ-1 and OQ-2, as is `spec.md` (*Assumptions*). An answer B to OQ-1 is a
+separate feature. **OQ-3 is open, and until it is answered FR-005 holds as written (B).** An answer A adds *Superseded* to FR-005 and to the
+rule and its table (T037), and `rfq.superseded.v1` to the subscribers (T043).
+
+Also accepted by the owner on 2026-12-28: an amount typed before automatic values are turned on does not act as an
+override, and applies again when the setting is turned off (`spec.md`, *Assumptions*).

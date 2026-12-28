@@ -68,19 +68,22 @@ leftOut?: 'currency' | 'organization_changed';   // linked, but does not count
 The three small sets are exported with the `@extensible unknown values: …` marker from their first
 release.
 
-- `valueDetail` is computed live, in the caller's scope. A linked record its owner does not answer to the caller does
-  not count: whoever sees the project reaches every Organization of it, so such a record has moved or is gone
-  (research R-1). While that record's or its link's Organization is being merged, the value is unavailable instead.
+- `valueDetail` is computed live, over every linked record that counts. If the figure comes from a record the caller does not
+  get, because Quote Requests hides it or two Organizations are being merged, the value is unavailable, never a figure
+  without that record (research R-1). A record that has moved or is gone does not count.
   **There is no fallback to the stored figure.** If no order counts, a quote is linked and the caller may
   not read quotes, the value is unavailable. A live figure that differs from the stored one marks the project due,
-  once, and only when the caller may read both kinds.
-- `unavailable`: the reader may not read that kind of record; or cannot reach the record the figure comes from; or
+  once, and only when the caller may read both kinds and the value is available to them.
+- `unavailable`: the reader may not read that kind of record; or cannot reach the record the figure comes from; or Quote
+  Requests hides it from them (`quote_requests.visibility`); or
   their reach is limited and the project waits for its recalculation (normally seconds); or the source is a quote while Quote
   Requests is off. Then `value`, `source` and `agreement` are `null` and `leftOut` is empty: neither amount nor
   **currency** is answered anywhere.
 - A record whose Organization is no longer the link's does not count (FR-007a); a merge of two Organizations is not
   such a change. On `ProjectLinkSchema` it has
   `leftOut: 'organization_changed'` for a reader who can see it; for anybody else `available` is `false`, as today.
+- A link to a hidden quote is `available: false` without `counted` or `leftOut`, the same as one to a deleted quote, also when
+  orders count. While the value is unavailable to the reader, no link carries `counted`.
 - `valueDetail.manual` is a labelled field of its own and is never put in place of an unavailable value.
 - `sort=value`: unavailable and empty values come last in both directions.
 - Analytics envelope: `excluded.valueUnavailable?: number`, beside `noValue`, in the money figures.
