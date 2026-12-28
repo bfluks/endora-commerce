@@ -8,7 +8,8 @@
  * - The edge shadow sits at the **inner** edge of a sticky cell, where content slides under it, and
  *   shows only while content is off-screen on that side (`data-overflow-start` / `-end` on the
  *   scroll container, the `lines-scroll` group).
- * - A sticky cell is opaque: the card's background token, and on row hover the opaque mix of the
+ * - A sticky cell is opaque (its background clipped to its padding box, so the collapsed row divider
+ *   runs through): the card's background token, and on row hover the opaque mix of the
  *   row's hover colour (`bg-muted/50`) over the card, so nothing scrolled beneath shows through.
  *   Both are semantic tokens, so a theme that redefines them (a dark one) follows.
  * - A spanning row (group heading, separator, section summary) keeps its content in view while the
@@ -23,7 +24,15 @@ export const LINE_TABLE_SCROLL_GROUP = 'group/lines-scroll';
 
 const OPAQUE_ROW_HOVER = '[tr:hover>&]:bg-[color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))]';
 
-const OPAQUE = 'bg-card';
+/**
+ * `specs/208-quote-line-editing/` (sixth review round) — a sticky cell's background, at rest and on
+ * hover, stops at its padding box. The table is `border-collapse`: each cell's box holds its half
+ * of the collapsed row divider, and an engine that paints a positioned cell above the table's
+ * collapsed borders let the opaque background cover the 1 px divider under every sticky cell.
+ * Clipped, the divider runs through at every width and while the table scrolls sideways; an engine
+ * that already paints the border on top draws the same single line.
+ */
+const OPAQUE = 'bg-card bg-clip-padding';
 
 /**
  * `specs/208-quote-line-editing/` (fourth review round) — while a combobox inside a sticky cell has

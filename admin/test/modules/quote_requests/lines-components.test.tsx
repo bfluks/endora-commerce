@@ -874,6 +874,16 @@ describe('LineTableScroll', () => {
 });
 
 describe('sticky-columns (sixth review round)', () => {
+  // Defect: the table is border-collapse, so an engine that paints a positioned cell over the
+  // collapsed borders (its background reaching under its half of the border) broke every 1 px row
+  // divider under the sticky, opaque cells, at rest, on hover and while scrolled sideways.
+  it('clips every sticky cell’s background, hover included, to its padding box, so the row dividers run through', async () => {
+    const columns = await import('../../../../packages/modules/quote_requests/src/admin/lines/sticky-columns');
+    for (const name of ['STICKY_START_CELL', 'STICKY_END_CELL', 'STICKY_ACTIONS_CELL', 'STICKY_END_BEFORE_ACTIONS_CELL'] as const) {
+      expect(columns[name].split(/\s+/), name).toContain('bg-clip-padding');
+    }
+  });
+
   // Defect: the create screen's group name and separator title were `w-fit` (about 210–236 px from
   // 768 to 1366 px) against about 460–488 px on Modify, which had its own class.
   it('gives both editors’ spanning rows one class: comfortable, and never wider than the visible table', async () => {
