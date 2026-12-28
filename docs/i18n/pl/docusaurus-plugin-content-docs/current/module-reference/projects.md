@@ -80,6 +80,7 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 | Kod | Nazwa | Typ |
 | --- | --- | --- |
 | `projects.alerts_time_zone` | Time zone of Stage dates and deadline alerts | `string` |
+| `projects.automatic_values` | Automatic project values | `boolean` |
 | `projects.enabled` | Projects enabled | `boolean` |
 | `projects.visibility` | Who sees a Project | `string` |
 

@@ -156,6 +156,72 @@ export const ProjectValueSchema = z
   .strict();
 export type ProjectValue = z.infer<typeof ProjectValueSchema>;
 
+// ---------------------------------------------------------------------------
+// The computed value (`specs/223-project-value-and-parties/` admin-api.md §3)
+// ---------------------------------------------------------------------------
+
+export const projectValueOriginSchema = z.enum(['manual', 'computed']);
+/**
+ * Whether the value in effect was entered by hand or computed from the linked records (FR-010).
+ *
+ * @extensible unknown values: show the value without saying where it comes from.
+ */
+export type ProjectValueOrigin = z.infer<typeof projectValueOriginSchema>;
+
+export const projectValueSourceSchema = z.enum(['orders', 'quote']);
+/**
+ * What a computed value was computed from: the counting orders, or the latest quote (FR-001).
+ *
+ * @extensible unknown values: show the value without naming its source.
+ */
+export type ProjectValueSource = z.infer<typeof projectValueSourceSchema>;
+
+export const projectLinkLeftOutReasonSchema = z.enum(['currency', 'organization_changed']);
+/**
+ * Why a linked record does not count towards the computed value although it is linked: its
+ * currency is not the value's (FR-009), or its Organization is no longer the link's (FR-007a).
+ *
+ * @extensible unknown values: show the record as not counted, without a reason.
+ */
+export type ProjectLinkLeftOutReason = z.infer<typeof projectLinkLeftOutReasonSchema>;
+
+/** How far a quote's lines are agreed, as `quote_requests` publishes it (`quoteRequestAmountSchema`). */
+const projectValueAgreementSchema = z.enum(['agreed', 'partial', 'none']);
+
+/**
+ * Where the value in effect comes from, for the reader — present while automatic values are on
+ * (FR-010, FR-014). `unavailable: true` means the reader may not be given the computed value:
+ * `value` is then `null`, and `source` and `agreement` are `null` too.
+ */
+export const ProjectValueBasisSchema = z.object({
+  origin: projectValueOriginSchema,
+  /** Computed and not unavailable: what it was computed from; `null` for nothing to compute from. */
+  source: projectValueSourceSchema.nullable(),
+  /** Source `quote` and readable: the quote's published agreement. */
+  agreement: projectValueAgreementSchema.nullable(),
+  unavailable: z.boolean(),
+});
+export type ProjectValueBasis = z.infer<typeof ProjectValueBasisSchema>;
+
+/**
+ * The project screen's value, computed live in the reader's scope — present while automatic
+ * values are on. `manual` is a labelled field of its own and never stands in for an unavailable
+ * computed value. While `computed.unavailable`, neither amount nor currency is answered and
+ * `leftOut` is empty.
+ */
+export const ProjectValueDetailSchema = z.object({
+  manual: ProjectValueSchema.nullable(),
+  computed: z.object({
+    value: ProjectValueSchema.nullable(),
+    source: projectValueSourceSchema.nullable(),
+    agreement: projectValueAgreementSchema.nullable(),
+    unavailable: z.boolean(),
+    /** Counting orders in another currency than the value's (FR-009). */
+    leftOut: z.array(z.object({ recordId: uuid, number: z.string(), amount: z.string(), currency: z.string() })),
+  }),
+});
+export type ProjectValueDetail = z.infer<typeof ProjectValueDetailSchema>;
+
 /** Deadline alerts: whole days before the deadline, 1–365, each once (FR-010). */
 export const alertOffsetsDaysSchema = z
   .array(z.number().int().min(PROJECT_ALERT_OFFSET_MIN_DAYS).max(PROJECT_ALERT_OFFSET_MAX_DAYS))
@@ -698,7 +764,10 @@ export const ProjectSummarySchema = z.object({
   state: projectStateSchema,
   currentStage: ProjectCurrentStageSchema.nullable(),
   organizations: z.array(z.object({ id: uuid, name: z.string() })),
+  /** The value in effect for the reader (FR-010); `null` also while `valueBasis.unavailable`. */
   value: ProjectValueSchema.nullable(),
+  /** `specs/223-project-value-and-parties/` — present while automatic values are on. */
+  valueBasis: ProjectValueBasisSchema.optional(),
   projectManagers: z.array(personSchema),
   createdAt: isoTimestampSchema,
   closedAt: isoTimestampSchema.nullable(),
@@ -786,6 +855,8 @@ export const ProjectDetailSchema = ProjectSummarySchema.extend({
    * Project it holds nothing for. A module not served there is absent.
    */
   extensions: ExtensionAttributesSchema.optional(),
+  /** `specs/223-project-value-and-parties/` — present while automatic values are on. */
+  valueDetail: ProjectValueDetailSchema.optional(),
 });
 export type ProjectDetail = z.infer<typeof ProjectDetailSchema>;
 
@@ -850,6 +921,12 @@ export const ProjectLinkSchema = z.object({
    */
   agreement: z.enum(['agreed', 'partial', 'none']).optional(),
   href: z.string().optional(),
+  /**
+   * `specs/223-project-value-and-parties/` FR-017 — while automatic values are on and the link is
+   * available: the net amount the record counts at, or why it does not count although linked.
+   */
+  counted: ProjectValueSchema.optional(),
+  leftOut: projectLinkLeftOutReasonSchema.optional(),
   linkedBy: personSchema.nullable(),
   linkedAt: isoTimestampSchema,
 });
@@ -992,7 +1069,14 @@ export function projectAnalyticsEnvelope<T extends z.ZodTypeAny>(data: T) {
     from: z.string(),
     to: z.string(),
     projectCount: z.number().int().nonnegative(),
-    excluded: z.object({ noValue: z.number().int().nonnegative() }),
+    excluded: z.object({
+      noValue: z.number().int().nonnegative(),
+      /**
+       * `specs/223-project-value-and-parties/` FR-015 — in the money figures, the Projects left
+       * out because their value is not available to the reader, apart from those without one.
+       */
+      valueUnavailable: z.number().int().nonnegative().optional(),
+    }),
     timeZone: z.string().min(1).optional(),
     data,
   });
@@ -1207,6 +1291,11 @@ export interface ProjectRecord {
   organizationIds: string[];
   valueAmount: string | null;
   valueCurrency: string | null;
+  /**
+   * `specs/223-project-value-and-parties/` — where `valueAmount` comes from, present while
+   * automatic values are on ({@link ProjectValueBasis}).
+   */
+  valueBasis?: ProjectValueBasis;
   templateId: string | null;
   closedAt: Date | null;
   createdAt: Date;

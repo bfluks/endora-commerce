@@ -582,3 +582,47 @@ describe('linked records — issue #456, how far a Quote Request is agreed', () 
     rejects(projects.ProjectLinkSchema, { ...link, agreement: 'some' });
   });
 });
+
+describe('223 §3 the value in effect and where it comes from', () => {
+  it('names the three small sets and nothing else', () => {
+    expect(projects.projectValueOriginSchema.options).toEqual(['manual', 'computed']);
+    expect(projects.projectValueSourceSchema.options).toEqual(['orders', 'quote']);
+    expect(projects.projectLinkLeftOutReasonSchema.options).toEqual(['currency', 'organization_changed']);
+  });
+
+  it('a basis says the origin, the source, the agreement and whether it is unavailable', () => {
+    accepts(projects.ProjectValueBasisSchema, { origin: 'computed', source: 'quote', agreement: 'partial', unavailable: false });
+    accepts(projects.ProjectValueBasisSchema, { origin: 'computed', source: null, agreement: null, unavailable: true });
+    rejects(projects.ProjectValueBasisSchema, { origin: 'computed', source: 'opportunity', agreement: null, unavailable: false });
+    rejects(projects.ProjectValueBasisSchema, { origin: 'manual', source: null, agreement: null });
+  });
+
+  it('the detail keeps the manual value apart from the computed one and names left-out orders', () => {
+    accepts(projects.ProjectValueDetailSchema, {
+      manual: { amount: '10.00', currency: 'PLN' },
+      computed: {
+        value: { amount: '6.00', currency: 'PLN' },
+        source: 'orders',
+        agreement: null,
+        unavailable: false,
+        leftOut: [{ recordId: UUID_A, number: 'ZAM/1', amount: '7.00', currency: 'EUR' }],
+      },
+    });
+    rejects(projects.ProjectValueDetailSchema, {
+      manual: null,
+      computed: { value: null, source: null, agreement: null, unavailable: true },
+    });
+  });
+
+  it('the new fields are optional, so an answer of the setting off parses as before', () => {
+    const link = { id: UUID_A, kind: 'order', recordId: UUID_B, available: true, linkedBy: null, linkedAt: '2026-12-01T10:00:00.000Z' };
+    accepts(projects.ProjectLinkSchema, link);
+    accepts(projects.ProjectLinkSchema, { ...link, counted: { amount: '3.00', currency: 'PLN' } });
+    accepts(projects.ProjectLinkSchema, { ...link, leftOut: 'organization_changed' });
+    rejects(projects.ProjectLinkSchema, { ...link, leftOut: 'cancelled' });
+    const envelope = projects.projectAnalyticsEnvelope(projects.ProjectAnalyticsValueSchema);
+    const figure = { from: '2026-01-01', to: '2026-12-31', projectCount: 1, data: { average: [] } };
+    accepts(envelope, { ...figure, excluded: { noValue: 0 } });
+    accepts(envelope, { ...figure, excluded: { noValue: 0, valueUnavailable: 2 } });
+  });
+});

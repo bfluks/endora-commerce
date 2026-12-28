@@ -219,17 +219,17 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 7: the rules, pure
 
-- [ ] T037 [S2] `P/domain/computed-value.ts` with `computed-value.test.ts`, one table over FR-001 – FR-009: both tiers,
+- [x] T037 [S2] `P/domain/computed-value.ts` with `computed-value.test.ts`, one table over FR-001 – FR-009: both tiers,
   cancelled, no counting order, all quotes ended, quote without a price, currency left out, equal moments with
   numbers 9 and 10, opportunity ignored, exact cents, **an order and a quote whose Organization is not the
   link's**, also when it is another one of the project, but still counted while one of the two is being merged
   (FR-001, FR-002, FR-005 – FR-009, FR-007a, SC-001)
-- [ ] T038 [S2] Contracts of admin-api.md §3 in `CT/projects.ts`; the optional basis on `ProjectRecord`
+- [x] T038 [S2] Contracts of admin-api.md §3 in `CT/projects.ts`; the optional basis on `ProjectRecord`
   (FR-010, FR-015, FR-017, FR-050)
-- [ ] T039 [S2] The setting in `packages/modules/projects/src/manifest.ts`, **`hidden: true`** until T082, its texts in `PI`,
+- [x] T039 [S2] The setting in `packages/modules/projects/src/manifest.ts`, **`hidden: true`** until T082, its texts in `PI`,
   and a cached reader in `P/index.ts`. One case in `BT/contract/projects/projects.contract.test.ts`: the generic
   settings routes answer `404` for it on read and write (FR-003)
-- [ ] T040 [S2] Migration `projects_computed_value` and entity columns (DM-3); in `migration.test.ts`: existing
+- [x] T040 [S2] Migration `projects_computed_value` and entity columns (DM-3); in `migration.test.ts`: existing
   projects are due, their manual values are unchanged, down and up (FR-004)
 
 **Verification**: `prj src/backend/domain/computed-value.test.ts` ·

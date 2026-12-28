@@ -80,6 +80,7 @@ An operator switches this module on and off on **/platform/modules**. The choice
 | Code | Name | Type |
 | --- | --- | --- |
 | `projects.alerts_time_zone` | Time zone of Stage dates and deadline alerts | `string` |
+| `projects.automatic_values` | Automatic project values | `boolean` |
 | `projects.enabled` | Projects enabled | `boolean` |
 | `projects.visibility` | Who sees a Project | `string` |
 

@@ -38,6 +38,8 @@
   "settingLabels.projects.visibility.options.members": "Członkowie i osoby dopisane",
   "settingLabels.projects.alerts_time_zone.name": "Strefa czasowa dat etapów i powiadomień o terminach",
   "settingLabels.projects.alerts_time_zone.description": "Strefa czasowa IANA (np. Europe/Warsaw) „dzisiaj” w projektach: start etapu, terminy, alerty od 8:00.",
+  "settingLabels.projects.automatic_values.name": "Automatyczne wartości projektów",
+  "settingLabels.projects.automatic_values.description": "Pokazuje w każdym projekcie wartość podpiętych zamówień, a gdy żadne zamówienie się nie liczy — ostatniego zapytania ofertowego, zamiast wartości wpisanej ręcznie. Wartości wpisane ręcznie nigdy nie są zmieniane ani czyszczone: obowiązują ponownie po wyłączeniu tego ustawienia.",
   "nav.projects.label": "Projekty",
   "state.open": "Otwarty",
   "state.completed": "Zrealizowany",

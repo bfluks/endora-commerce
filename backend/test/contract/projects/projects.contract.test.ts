@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   ProjectDetailResponseSchema,
   ProjectListResponseSchema,
@@ -26,6 +27,7 @@ import {
   errorShape,
   getProject,
   plusDays,
+  PROJECTS_ADMIN,
   stageNamed,
   warsawToday,
   withTasksOff,
@@ -653,6 +655,28 @@ describe('projects (contract) — §2.1 Projects, §2.2 Stages and moves', () =>
         ]);
         expect((await callProjects(h, 'GET', `/${randomUUID()}/stage-history`)).statusCode).toBe(404);
       }));
+  });
+
+  describe('the setting of automatic values (223 FR-003), hidden until it is offered', () => {
+    it('the generic settings routes answer 404 for it on read, write and reset', async () => {
+      const url = '/api/v1/admin/settings/projects.automatic_values';
+      const answers = [
+        await h.app.inject({ method: 'GET', url, cookies: PROJECTS_ADMIN }),
+        await h.app.inject({ method: 'PUT', url: `${url}/value`, cookies: PROJECTS_ADMIN, payload: { scope: 'all', value: true } }),
+        await h.app.inject({ method: 'DELETE', url: `${url}/values`, cookies: PROJECTS_ADMIN }),
+      ];
+      for (const answer of answers) {
+        expect(answer.statusCode, answer.body).toBe(404);
+        expect((answer.json() as { error: { code: string } }).error.code).toBe('SETTING_NOT_REGISTERED');
+      }
+      // The answer an unknown code gets too: the setting is registered, off, and kept by its module.
+      const settings = h.container.resolve('settingsReadPort') as {
+        get<T>(code: string, salesChannelId: null, schema: z.ZodType<T>): Promise<T>;
+      };
+      await expect(settings.get('projects.automatic_values', null, z.boolean())).resolves.toBe(false);
+      const listed = await h.app.inject({ method: 'GET', url: '/api/v1/admin/settings?groupCode=projects', cookies: PROJECTS_ADMIN });
+      expect(listed.body).not.toContain('projects.automatic_values');
+    });
   });
 
   describe('GET /projects/roles and /projects/loss-reasons', () => {

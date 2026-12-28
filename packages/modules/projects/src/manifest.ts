@@ -25,6 +25,7 @@ export const PROJECTS_SETTING_CODES = {
   ENABLED: 'projects.enabled',
   VISIBILITY: 'projects.visibility',
   ALERTS_TIME_ZONE: 'projects.alerts_time_zone',
+  AUTOMATIC_VALUES: 'projects.automatic_values',
 } as const;
 
 const settings = defineModuleSettingsManifest({
@@ -69,6 +70,19 @@ const settings = defineModuleSettingsManifest({
       groupCode: 'projects',
       valueType: 'string',
       defaultValue: 'Europe/Warsaw',
+    },
+    {
+      // `specs/223-project-value-and-parties/` FR-003, FR-004. Off: every Project's
+      // manual value is in effect. Hidden until the screen that explains it and the
+      // override by hand ship (T082): the generic settings routes do not serve it.
+      code: PROJECTS_SETTING_CODES.AUTOMATIC_VALUES,
+      name: 'Automatic project values',
+      description:
+        'Shows each Project the value of its linked orders, or of its latest quote when no order counts, instead of the value entered by hand. Values entered by hand are never changed or cleared: they are in effect again when this is turned off.',
+      groupCode: 'projects',
+      valueType: 'boolean',
+      defaultValue: false,
+      hidden: true,
     },
   ],
 });

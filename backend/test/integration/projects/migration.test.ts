@@ -170,6 +170,16 @@ describe('projects init migration', () => {
       { column_name: 'merged_into_project_id', data_type: 'uuid', is_nullable: 'YES', column_default: null },
       { column_name: 'merged_at', data_type: 'timestamp with time zone', is_nullable: 'YES', column_default: null },
       { column_name: 'merge_id', data_type: 'uuid', is_nullable: 'YES', column_default: null },
+      // `specs/223-project-value-and-parties/` DM-3 — the stored computed value (`…_projects_computed_value`).
+      { column_name: 'computed_amount', data_type: 'numeric', is_nullable: 'YES', column_default: null },
+      { column_name: 'computed_currency', data_type: 'character', is_nullable: 'YES', column_default: null },
+      { column_name: 'computed_source', data_type: 'text', is_nullable: 'YES', column_default: null },
+      { column_name: 'computed_agreement', data_type: 'text', is_nullable: 'YES', column_default: null },
+      { column_name: 'computed_quote_request_id', data_type: 'uuid', is_nullable: 'YES', column_default: null },
+      { column_name: 'computed_at', data_type: 'timestamp with time zone', is_nullable: 'YES', column_default: null },
+      { column_name: 'value_retry_at', data_type: 'timestamp with time zone', is_nullable: 'YES', column_default: null },
+      { column_name: 'value_revision', data_type: 'integer', is_nullable: 'NO', column_default: '1' },
+      { column_name: 'computed_revision', data_type: 'integer', is_nullable: 'NO', column_default: '0' },
     ]);
     const amount = await rows<{ numeric_precision: number; numeric_scale: number }>(
       `select numeric_precision, numeric_scale from information_schema.columns
@@ -614,6 +624,83 @@ describe('projects init migration', () => {
       await replay('up');
       expect(await rows(`select 1 from "project_order_joins"`)).toEqual([]);
       expect(await rows(`select 1 from "project_links" where "record_id" = ?`, [orderId])).toHaveLength(1);
+    });
+  });
+
+  describe('the stored computed value (223 DM-3)', () => {
+    const replay = async (direction: 'up' | 'down') => {
+      const Migration = migrations.find((candidate) => /ProjectsComputedValue$/.test(candidate.name));
+      expect(Migration).toBeDefined();
+      const migration = new Migration!(h.orm.em.getDriver(), h.orm.config);
+      await migration[direction]();
+      for (const query of migration.getQueries()) await h.orm.em.getConnection().execute(query as string);
+      migration.reset();
+    };
+    const computed = (projectId: string, set: string) => rows(`update "projects" set ${set} where "id" = '${projectId}'`);
+
+    it('is the latest migration of the module', () => {
+      expect(migrations.at(-1)?.name).toMatch(/ProjectsComputedValue$/);
+    });
+
+    it('holds amount, currency, source, agreement and the quote together', async () => {
+      const { projectId } = await insertProject();
+      await expect(computed(projectId, `"computed_source" = 'orders', "computed_amount" = 10, "computed_currency" = 'PLN'`)).resolves.toBeDefined();
+      await expect(
+        computed(projectId, `"computed_source" = 'quote', "computed_amount" = 5, "computed_currency" = 'EUR', "computed_agreement" = 'partial', "computed_quote_request_id" = gen_random_uuid()`),
+      ).resolves.toBeDefined();
+      // Awaiting: from a quote, no amount, no quote named.
+      await expect(
+        computed(projectId, `"computed_source" = 'quote', "computed_amount" = null, "computed_currency" = null, "computed_agreement" = null, "computed_quote_request_id" = null`),
+      ).resolves.toBeDefined();
+      await expect(computed(projectId, `"computed_source" = null`)).resolves.toBeDefined();
+      const refused: Array<[string, RegExp]> = [
+        [`"computed_source" = 'opportunity'`, /projects_computed_source/],
+        [`"computed_source" = 'orders', "computed_amount" = 1, "computed_currency" = 'PLN', "computed_agreement" = 'maybe'`, /projects_computed_agreement/],
+        [`"computed_source" = 'orders', "computed_amount" = 1, "computed_currency" = null`, /projects_computed_amount_with_currency/],
+        [`"computed_source" = null, "computed_amount" = 1, "computed_currency" = 'PLN'`, /projects_computed_amount_needs_source/],
+        [`"computed_source" = 'orders', "computed_amount" = null, "computed_currency" = null`, /projects_computed_orders_have_amount/],
+        [`"computed_source" = 'orders', "computed_amount" = 1, "computed_currency" = 'PLN', "computed_agreement" = 'agreed'`, /projects_computed_agreement_of_quote/],
+        [`"computed_source" = 'quote', "computed_amount" = 1, "computed_currency" = 'EUR', "computed_quote_request_id" = null`, /projects_computed_quote_named/],
+        [`"computed_source" = 'quote', "computed_amount" = null, "computed_currency" = null, "computed_quote_request_id" = gen_random_uuid()`, /projects_computed_quote_named/],
+      ];
+      for (const [set, constraint] of refused) {
+        await expect(computed(projectId, `"computed_source" = null, "computed_amount" = null, "computed_currency" = null, "computed_agreement" = null, "computed_quote_request_id" = null`)).resolves.toBeDefined();
+        await expect(computed(projectId, set), set).rejects.toThrow(constraint);
+      }
+    });
+
+    it('indexes the due, the awaiting and the least recently checked Projects, merged ones left out', async () => {
+      const definitions = await indexDefinitions('projects');
+      expectIndex(definitions, /\(\(\(value_revision > 1\)\) DESC, id\) WHERE \(\(computed_revision <> value_revision\) AND \(merged_into_project_id IS NULL\)\)$/);
+      expectIndex(definitions, /\(id\) WHERE \(\(computed_source = 'quote'::text\) AND \(computed_amount IS NULL\) AND \(merged_into_project_id IS NULL\)\)$/);
+      expectIndex(definitions, /\(computed_at NULLS FIRST\) WHERE \(merged_into_project_id IS NULL\)$/);
+    });
+
+    it('existing Projects are due and keep their manual values, down and up again', async () => {
+      const { projectId } = await insertProject({ value_amount: '1234.56', value_currency: `'EUR'` });
+      await replay('down');
+      const dropped = await rows(
+        `select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'projects' and column_name like 'computed\\_%'`,
+      );
+      expect(dropped).toEqual([]);
+      await replay('up');
+      expect(
+        await rows(
+          `select "value_amount", "value_currency", "value_revision", "computed_revision", "computed_source", "computed_at", "version"
+             from "projects" where "id" = ?`,
+          [projectId],
+        ),
+      ).toEqual([
+        {
+          value_amount: '1234.56',
+          value_currency: 'EUR',
+          value_revision: 1,
+          computed_revision: 0,
+          computed_source: null,
+          computed_at: null,
+          version: 1,
+        },
+      ]);
     });
   });
 

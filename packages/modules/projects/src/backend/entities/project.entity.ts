@@ -45,6 +45,15 @@ export class Project {
     | 'mergedIntoProjectId'
     | 'mergedAt'
     | 'mergeId'
+    | 'computedAmount'
+    | 'computedCurrency'
+    | 'computedSource'
+    | 'computedAgreement'
+    | 'computedQuoteRequestId'
+    | 'computedAt'
+    | 'valueRetryAt'
+    | 'valueRevision'
+    | 'computedRevision'
     | 'createdAt'
     | 'updatedAt';
 
@@ -133,6 +142,45 @@ export class Project {
 
   @Property({ type: 'uuid', nullable: true })
   mergeId?: string | null;
+
+  /**
+   * The stored computed value (`specs/223-project-value-and-parties/` DM-3,
+   * research R-1, R-2). Written by the value sweep alone, and the revision
+   * raised by the writers of R-2, **always in plain SQL**: neither moves
+   * `version`, `configurationVersion` nor `updatedAt`, and none of them is read
+   * through a spread row — they are not in `VISIBLE_PROJECT_COLUMNS`. Source
+   * `quote` without an amount is the *awaiting* state.
+   */
+  @Property({ type: 'decimal', columnType: 'numeric(18,2)', nullable: true })
+  computedAmount?: string | null;
+
+  @Property({ type: 'character', columnType: 'char(3)', nullable: true })
+  computedCurrency?: string | null;
+
+  @Property({ type: 'text', nullable: true })
+  computedSource?: 'orders' | 'quote' | null;
+
+  @Property({ type: 'text', nullable: true })
+  computedAgreement?: 'agreed' | 'partial' | 'none' | null;
+
+  /** The quote the stored figure comes from; the reach check of research R-1 asks for it. */
+  @Property({ type: 'uuid', nullable: true })
+  computedQuoteRequestId?: string | null;
+
+  /** When the stored read began. */
+  @Property({ type: 'datetime', nullable: true })
+  computedAt?: Date | null;
+
+  /** After a failure: not tried before this moment. */
+  @Property({ type: 'datetime', nullable: true })
+  valueRetryAt?: Date | null;
+
+  /** Raised by whatever may change the figure; the Project is due while it differs from `computedRevision`. */
+  @Property({ type: 'integer' })
+  valueRevision: number = 1;
+
+  @Property({ type: 'integer' })
+  computedRevision: number = 0;
 
   @Property({ type: 'datetime', onCreate: () => new Date() })
   createdAt: Date = new Date();

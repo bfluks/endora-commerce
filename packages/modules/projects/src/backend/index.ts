@@ -46,6 +46,8 @@ import {
   type SettingsReadPort,
 } from '@endora-commerce/platform/kernel';
 import { withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
+import { z } from 'zod';
+import { PROJECTS_SETTING_CODES } from '../manifest.js';
 import { createProjectAdminSearchProvider } from './admin-search-provider.js';
 import { projectFieldSetRegistration } from './forms/project-field-set.js';
 import { STAGE_ALERT_DEFAULT, STAGE_ALERT_EMAIL_CODE } from './email-templates/stage-alert-defaults.js';
@@ -163,6 +165,7 @@ interface ProjectsCradle {
   readonly projectsStageTaskService: StageTaskService;
   readonly projectsTemplateService: TemplateService;
   readonly projectsTranslate: ProjectsTranslate;
+  readonly projectsAutomaticValues: AutomaticValuesReader;
   readonly projectsRoleService: DictionaryService;
   readonly projectsLossReasonService: DictionaryService;
   readonly projectsLookupService: ProjectLookupService;
@@ -201,6 +204,13 @@ interface StageAlertsCradle {
   /** The connection a module may build a queue on; undefined where a composition wants none. */
   readonly moduleQueueRedis: Redis | undefined;
 }
+
+/**
+ * Whether automatic values are on (`specs/223-project-value-and-parties/` FR-003). Read through
+ * the settings store, whose cache answers every call after the first and is dropped when the
+ * setting is written, so a caller asks per pass rather than keeping the answer.
+ */
+type AutomaticValuesReader = () => Promise<boolean>;
 
 /** `_i18n`'s resolver over this module's own bundles. */
 type ProjectsTranslate = (
@@ -246,6 +256,18 @@ export function registerModule(ctx: ModuleContext): void {
       .singleton(),
   });
   // --- end of Wording ------------------------------------------------------------
+
+  // --- Automatic values (`specs/223-project-value-and-parties/` FR-003) ------------
+  // The setting is `hidden` until the override by hand ships: only this module reads it.
+  ctx.di.register({
+    projectsAutomaticValues: ctx
+      .asFunction((): AutomaticValuesReader => {
+        const settings = lazyPort<SettingsReadPort>(ctx, 'settingsReadPort');
+        return () => settings.get(PROJECTS_SETTING_CODES.AUTOMATIC_VALUES, null, z.boolean());
+      })
+      .singleton(),
+  });
+  // --- end of Automatic values -------------------------------------------------------
 
   // --- Projects (read side) ------------------------------------------------------
   ctx.di.register({
