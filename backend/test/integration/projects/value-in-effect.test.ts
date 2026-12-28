@@ -205,11 +205,11 @@ describe('projects — the value in effect for the reader (223 R-1)', () => {
   });
 
   describe('an administrator of full reach without rfqs:see_all, while quote_requests.visibility is own', () => {
-    let reader: { cookies: { b2b_session: string }; adminUserId: string };
+    let reader: { cookies: { b2b_session: string }; adminUserId: string; undo: () => void };
 
     beforeAll(async () => {
       reader = await seedFullReachAdmin(h, 'full-reach', ['projects:read', 'orders:read', 'rfqs:read']);
-      undo.push((reader as { undo: () => void }).undo);
+      undo.push(reader.undo);
       await setCrmSetting(h, 'quote_requests.visibility', 'own');
     });
 

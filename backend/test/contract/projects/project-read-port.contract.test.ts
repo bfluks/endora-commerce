@@ -172,7 +172,7 @@ describe('projects (contract) — projectReadPort', () => {
     let restricted: Person;
     const FROM_QUOTE = { valueAmount: '84.00', valueCurrency: 'PLN', valueBasis: { origin: 'computed', source: 'quote', agreement: 'none', unavailable: false } };
     const UNAVAILABLE = { valueAmount: null, valueCurrency: null, valueBasis: { origin: 'computed', source: null, agreement: null, unavailable: true } };
-    const valueOf = (record: ProjectRecord | null) => ({ valueAmount: record?.valueAmount, valueCurrency: record?.valueCurrency, valueBasis: record?.valueBasis });
+    const valueInEffectOf = (record: ProjectRecord | null) => ({ valueAmount: record?.valueAmount, valueCurrency: record?.valueCurrency, valueBasis: record?.valueBasis });
 
     beforeAll(async () => {
       await setAutomaticValues(h, true);
@@ -197,14 +197,14 @@ describe('projects (contract) — projectReadPort', () => {
       { case: 'an administrator who may not', call: () => as(restricted.adminUserId, () => port().findById(project.id)), expected: () => UNAVAILABLE },
       { case: 'the system', call: () => enterSystemScope('223: a system caller of the port', () => port().findById(project.id)), expected: () => FROM_QUOTE },
     ])('answers $case', async ({ call, expected }) => {
-      expect(valueOf(await call())).toEqual(expected());
+      expect(valueInEffectOf(await call())).toEqual(expected());
     });
 
     it('answers a system scope acting for an administrator from whom the quote is hidden as that administrator: no amount', async () => {
       await setCrmSetting(h, 'quote_requests.visibility', 'own');
       try {
         const record = await withSystemScopeActingFor(permitted.adminUserId, '223: acting for an administrator', () => port().findById(project.id));
-        expect(valueOf(record)).toEqual(UNAVAILABLE);
+        expect(valueInEffectOf(record)).toEqual(UNAVAILABLE);
       } finally {
         await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
       }

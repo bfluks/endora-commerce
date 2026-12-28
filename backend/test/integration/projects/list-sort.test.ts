@@ -187,7 +187,7 @@ describe('projects — list sorted by the computed value (223)', () => {
 
   /** Keyed rows by amount, highest first, then every other row newest first. */
   function expected(amounts: Record<number, string>, given: (kind: (typeof plan)[number]) => boolean): string[] {
-    const keyed = plan.map((kind, index) => index).filter((index) => plan[index] !== 'none' && given(plan[index]!));
+    const keyed = plan.map((_, index) => index).filter((index) => plan[index] !== 'none' && given(plan[index]!));
     keyed.sort((a, b) => Number(amounts[b]) - Number(amounts[a]));
     const rest = plan.map((_, index) => index).filter((index) => !keyed.includes(index)).reverse();
     return [...keyed, ...rest].map((index) => ids[index]!);

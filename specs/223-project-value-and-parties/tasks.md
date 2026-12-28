@@ -270,7 +270,7 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 9: reading it
 
-- [ ] T046 [S2] `P/domain/value-in-effect.ts`: the rule and its SQL twin as a lateral that yields amount, currency and state;
+- [x] T046 [S2] `P/domain/value-in-effect.ts`: the rule and its SQL twin as a lateral that yields amount, currency and state;
   the check on read in `project-value-service.ts` for the readers of the table *Who is checked* (research R-1), with
   `P/domain/quote-visibility-setting.ts` on the model of the same file in `crm`. New
   `BT/integration/projects/value-in-effect.test.ts`: one table that runs both, amount **and currency** `NULL` when
@@ -279,17 +279,17 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   unavailable at once, while a permitted quote is shown. Then an administrator of **full reach** without `rfqs:see_all`, with
   `quote_requests.visibility` set to `own`: a value from a quote they do not see is unavailable, is shown once they are
   assigned to it, and is unavailable again after it is assigned to somebody else; one from orders is shown (FR-003, FR-007a, FR-010, FR-014)
-- [ ] T047 [S2] List, sort and cursor, summaries in `project-read-service.ts`, over the lateral. Cases in `list-sort.test.ts`: by
+- [x] T047 [S2] List, sort and cursor, summaries in `project-read-service.ts`, over the lateral. Cases in `list-sort.test.ts`: by
   computed value; a reader who holds neither `rfqs:read` nor `rfqs:handle`, one who cannot reach a just moved quote, and one from
   whom the quote is hidden (`own`) get the same order whatever the hidden amounts are; a reader with `rfqs:read` alone gets the
   values; paging across the empties; one request asks the port about a quote once. Under the default sort the row of the reader from whom
   the quote is hidden has `value`, `source` and `agreement` null and `unavailable` true. For an administrator of full reach:
   with `everyone` the list causes **no call** of `quoteRequestReadPort`; a visibility setting that cannot be read fails the request (FR-010, FR-014)
-- [ ] T048 [S2] Every amount and the grouping by currency in `analytics-service.ts`, and `valueUnavailable`. Cases in
+- [x] T048 [S2] Every amount and the grouping by currency in `analytics-service.ts`, and `valueUnavailable`. Cases in
   `analytics.test.ts`: totals, currencies and ranking of a permitted reader, of one without the permission, of one
   who cannot reach a moved quote and of one from whom a quote is hidden (`own`); the two counts apart; on the seeded set of SC-001 (50 projects) the project,
   the list and analytics give the same figures (FR-010, FR-014, FR-015, SC-001)
-- [ ] T049 [S2] The live detail: `valueDetail` in `#detail`, in the four steps of research R-1 (*The project's own screen*); a difference marks the
+- [x] T049 [S2] The live detail: `valueDetail` in `#detail`, in the four steps of research R-1 (*The project's own screen*); a difference marks the
   project due, once. Cases in the T041 file: live
   before the sweep ran; after a quote is moved out of reach the reader gets the value without it, never the
   stored one; a reader who holds neither `rfqs:read` nor `rfqs:handle` gets neither amount, currency, agreement nor left-out orders;
@@ -299,16 +299,16 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   due, and the hidden amount, currency and number are nowhere in the answer, and the amount and number in no log line; the hidden quote deleted instead gives the older amount; a hidden older or canceled quote leaves the
   value as it is; a counting order gives the orders' sum. An open that gets every linked record enters no system scope,
   nor does one at full reach with `everyone` and a deleted quote (FR-007a, FR-011, FR-012, FR-014, FR-020)
-- [ ] T050 [S2] `counted` and `leftOut` from the evaluation of T049, put on the links in `#render` of `P/services/link-service.ts` (`amount` in
+- [x] T050 [S2] `counted` and `leftOut` from the evaluation of T049, put on the links in `#render` of `P/services/link-service.ts` (`amount` in
   `P/services/linked-records.ts` stays the gross total); cases in `links.test.ts`: other currency; Organization
   changed, for a reader who sees the record and for one who does not; **a hidden quote (`own`)**: its link equals one to a deleted
   quote, with and without a counting order, and the older quote the reader sees does not carry `counted`; during a merge that withholds a counting
   order, an order in another currency the reader sees carries neither `counted` nor `leftOut`; no new statement per link in
   `links-batched-reads.test.ts` (FR-014, FR-017)
-- [ ] T051 [S2] `P/services/project-read-port.ts` answers the value in effect of the caller; its documentation in `CT/projects.ts`
+- [x] T051 [S2] `P/services/project-read-port.ts` answers the value in effect of the caller; its documentation in `CT/projects.ts`
   says what a system caller gets. Case in `project-read-port.contract.test.ts`: a permitted, a restricted and a
   system caller, and a system scope acting for an administrator from whom the quote is hidden (`own`), who gets no amount; the column-name assertion in `P/project-access-seam.test.ts` (FR-010, FR-014, SC-003)
-- [ ] T052 [S2] `BT/perf/projects/list.perf.test.ts`: 1 000 projects by computed value under 2 s, with `quote_requests.visibility` at
+- [x] T052 [S2] `BT/perf/projects/list.perf.test.ts`: 1 000 projects by computed value under 2 s, with `quote_requests.visibility` at
   `everyone` and at `own`; a detail with 200 links; sorting by value over **50 000** quote-based projects under 5 s, for a
   limited reader and, with `own`, for an administrator of full reach without `rfqs:see_all` who sees half of the quotes.
   The money figures in `analytics.perf.test.ts` for the same administrator at 1 000 projects, under its 2 s. If only the 50 000 fail, stop and propose a
@@ -319,7 +319,7 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   computed columns to a table of their own, one row per project. Run
   against `pnpm run dev:infra:test`, as CI does not run it for a pull request; the pull request states the machine
   and the measured numbers. Not met: stop and report before merging (SC-002, SC-007)
-- [ ] T053 [S2] OpenAPI baseline; the manifest's degradation text; answers with the setting off are equal to
+- [x] T053 [S2] OpenAPI baseline; the manifest's degradation text; answers with the setting off are equal to
   today's, one case in `projects.contract.test.ts` (FR-050, SC-006)
 
 **Verification**: `be` on `value-in-effect`, `list-sort`, `analytics`, `computed-value`, `links`,
