@@ -15,6 +15,11 @@ import type { QuoteRequest } from '../entities/quote-request.entity.js';
  */
 export interface QuoteReader {
   readonly audience: 'admin' | 'customer';
+  /**
+   * `specs/225-quote-decline-reasons/` — the language the reply is answered in: a decline reason is
+   * named in it, else by its default name. Absent: the default name.
+   */
+  readonly language?: string | undefined;
   /** The quotes among `ids` this reader may open, by the rule of its own detail route. One read. */
   visibleAmong(em: EntityManager, ids: readonly string[]): Promise<readonly QuoteRequest[]>;
 }

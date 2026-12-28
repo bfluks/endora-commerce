@@ -49,6 +49,7 @@ const ORG = randomUUID();
 const CUSTOMER = randomUUID();
 const OPPORTUNITY = randomUUID();
 const GROUP = randomUUID();
+const REASON_ID = randomUUID();
 
 const S = {
   customField: 'S470-CF',
@@ -249,10 +250,10 @@ describe('quote_requests audit state carries names, never values (#470)', () => 
     expectOnlyAllowedKeys(h.entries);
   });
 
-  it('quote_request.cancel — whether a reason was given, never the reason', () => {
-    const entries = [{ action: 'quote_request.cancel', stateBefore: null, stateAfter: cancelAuditState(S.reason) }];
+  it('quote_request.cancel — whether a comment was given and the reason\'s code, never the comment', () => {
+    const entries = [{ action: 'quote_request.cancel', stateBefore: null, stateAfter: cancelAuditState(S.reason, 'price_too_high') }];
     expectNoAuditValues(entries, SENTINELS);
-    expect(entries[0]?.stateAfter).toEqual({ status: 'Canceled', hasReason: true });
+    expect(entries[0]?.stateAfter).toEqual({ status: 'Canceled', hasReason: true, declineReasonCode: 'price_too_high' });
     expect(cancelAuditState(undefined)).toEqual({ status: 'Canceled', hasReason: false });
     expectOnlyAllowedKeys(entries);
   });
@@ -462,6 +463,9 @@ describe('quote_requests buyer and basket Commands carry names, never values (#2
   class CommandEm extends FakeEm {
     async execute(sql: string): Promise<Row[]> {
       const quote = this.table('QuoteRequest')[0] as unknown as QuoteRequest;
+      // `specs/225-quote-decline-reasons/` — the list's lock, and the named reason, active.
+      if (sql.includes('pg_advisory_xact_lock')) return [];
+      if (sql.includes('"quote_decline_reasons"')) return [{ id: REASON_ID, archived: false }];
       if (sql.includes('"version"')) return [{ version: quote.version, status: quote.status }];
       return sql.includes('"status"') ? [{ status: quote.status }] : [{ awaiting: quote.awaitingCustomerRevisionAcceptance }];
     }
@@ -546,9 +550,49 @@ describe('quote_requests buyer and basket Commands carry names, never values (#2
     );
     expectNoAuditValues(h.entries, SENTINELS);
     expect(h.entries.map((e) => [e.action, e.stateAfter])).toEqual([
-      ['quote_request.respond_to_revision', { decision, status: decision === 'accept' ? 'Approved' : 'Canceled', revisionNumber: 2 }],
+      [
+        'quote_request.respond_to_revision',
+        decision === 'accept'
+          ? { decision, status: 'Approved', revisionNumber: 2 }
+          : { decision, status: 'Canceled', revisionNumber: 2, hasReason: true },
+      ],
     ]);
     expectOnlyAllowedKeys(h.entries);
+  });
+
+  it('spec 225 — a decline naming a reason records its code and that a comment was given; the history keeps the comment', async () => {
+    const h = commandHarness();
+    const appended: Array<Record<string, unknown>> = [];
+    await asAdmin(() =>
+      h.commandBus.run(
+        makeBuyerRespondToRevisionCommand(
+          {
+            eventService: { append: async (input) => (appended.push(input.payload), { id: randomUUID() }) as never },
+            notificationService: { record: async () => 0 },
+          },
+          {
+            quoteRequest: { id: h.quote.id, version: h.quote.version },
+            customerAccountId: CUSTOMER,
+            decision: 'reject',
+            reason: S.reason,
+            reasonCode: 'price_too_high',
+            revisionNumber: 2,
+            now: new Date(),
+          },
+        ),
+      ),
+    );
+    expectNoAuditValues(h.entries, [...SENTINELS, REASON_ID]);
+    expect(h.entries.map((e) => e.stateAfter)).toEqual([
+      { decision: 'reject', status: 'Canceled', revisionNumber: 2, hasReason: true, declineReasonCode: 'price_too_high' },
+    ]);
+    expectOnlyAllowedKeys(h.entries);
+    // The comment and the code stay where the quote's own readers find them.
+    expect(appended).toEqual([
+      { type: 'customer-rejected-revision', revisionNumber: 2, reason: S.reason, declineReasonCode: 'price_too_high' },
+      { type: 'canceled', canceledBy: 'customer', reason: S.reason, declineReasonCode: 'price_too_high' },
+    ]);
+    expect(h.quote).toMatchObject({ canceledBy: 'customer', declineReasonId: REASON_ID, cancellationReason: S.reason });
   });
 
   it('quote_request.convert_to_order and .prepare_customer_basket — the basket, never the customer', async () => {

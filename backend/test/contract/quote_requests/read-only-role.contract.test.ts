@@ -64,6 +64,8 @@ describe('quote requests — the read-only role (issue #3238)', () => {
   it('answers every reading GET to the read-only role as it answers the handler', async () => {
     const reads = [
       `${QR}/custom-field-filters`,
+      // `specs/225-quote-decline-reasons/` T012 — the list of decline reasons.
+      `${QR}/decline-reasons`,
       `${QR}?page=1&pageSize=25`,
       `${QR}/${quoteId}`,
       `${QR}/${quoteId}/derivation-draft`,

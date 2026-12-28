@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { QuoteRequestReadPort } from '@endora-commerce/contracts';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
@@ -103,5 +103,55 @@ describe('quote request read port — sharedAt and canceledBy', () => {
     const shared = await draft();
     await share(shared);
     await expectAllReads(shared, { sharedAt: 'set', canceledBy: null });
+  });
+  /**
+   * `specs/225-quote-decline-reasons/` T012 (events-and-ports.md §1, §2; FR-023) — the record names
+   * the reason with every name, and `rfq.canceled.v1` carries its code beside the comment, from both
+   * emitters; `null` without one.
+   */
+  it('a decline and a cancel with a reason: the record names it, rfq.canceled.v1 carries its code; without one, null', async () => {
+    const sql = (statement: string, params: unknown[] = []) => h.em().fork().getConnection().execute(statement, params);
+    await sql(
+      `insert into "quote_decline_reasons" ("id", "code", "default_name", "name", "position", "created_at", "updated_at")
+       values ('00000000-0000-4000-8000-000000022521', 'price_too_high', 'Price too high', '{"pl":"Za wysoka cena"}', 10, now(), now())`,
+    );
+    const emitted: Array<{ rfqId: string; reason: string | null; reasonCode: string | null }> = [];
+    const off = h.eventBus.on('rfq.canceled.v1' as never, (event: unknown) => {
+      emitted.push(event as (typeof emitted)[number]);
+    });
+    try {
+      const declined = await draft();
+      await share(declined);
+      const detail = await h.app.inject({ method: 'GET', url: `/api/v1/quote-requests/${declined}`, cookies: CUSTOMER });
+      const revision = (detail.json() as { data: { currentRevisionNumber: number } }).data.currentRevisionNumber;
+      const res = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/quote-requests/${declined}/reject-revision`,
+        cookies: CUSTOMER,
+        payload: { expectedRevisionNumber: revision, reasonCode: 'price_too_high', reason: 'Too dear' },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const cancelled = await draft();
+      await share(cancelled);
+      const canceledRes = await h.app.inject({ method: 'POST', url: `${QR}/${cancelled}/cancel`, cookies: ADMIN, payload: { reasonCode: 'price_too_high' } });
+      expect(canceledRes.statusCode, canceledRes.body).toBe(200);
+      const plain = await draft();
+      await adminCancel(plain);
+
+      const reason = { code: 'price_too_high', defaultName: 'Price too high', name: { pl: 'Za wysoka cena' } };
+      expect(await readPort().findById(declined)).toMatchObject({ canceledBy: 'customer', declineReason: reason });
+      expect(await readPort().findById(cancelled)).toMatchObject({ canceledBy: 'admin', declineReason: reason });
+      expect(await readPort().findById(plain)).toMatchObject({ canceledBy: 'admin', declineReason: null });
+      await vi.waitFor(() => expect(emitted).toHaveLength(3));
+      expect(emitted.map(({ rfqId, reason: comment, reasonCode }) => ({ rfqId, comment, reasonCode }))).toEqual([
+        { rfqId: declined, comment: 'Too dear', reasonCode: 'price_too_high' },
+        { rfqId: cancelled, comment: null, reasonCode: 'price_too_high' },
+        { rfqId: plain, comment: null, reasonCode: null },
+      ]);
+    } finally {
+      off?.();
+      await sql(`update "quote_requests" set "decline_reason_id" = null where "decline_reason_id" is not null`);
+      await sql(`delete from "quote_decline_reasons"`);
+    }
   });
 });

@@ -173,7 +173,8 @@ describe('the buyer’s writes run as Commands (#2474)', () => {
         objectType: 'quote_request',
         objectId: RFQ_ID,
         before: null,
-        after: { decision, status, revisionNumber: 2 },
+        // `specs/225-quote-decline-reasons/` (FR-060) — a decline also says whether a comment was given.
+        after: decision === 'reject' ? { decision, status, revisionNumber: 2, hasReason: true } : { decision, status, revisionNumber: 2 },
       },
     ]);
     expect(rfq.status).toBe(status);

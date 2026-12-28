@@ -16,6 +16,11 @@ import { QuoteRequest } from '../../entities/quote-request.entity.js';
 import { QuoteRequestEvent } from '../../entities/quote-request-event.entity.js';
 import { QuoteRequestNotification } from '../../entities/quote-request-notification.entity.js';
 import { QuoteRequestRevision } from '../../entities/quote-request-revision.entity.js';
+import { QuoteDeclineReason } from '../../entities/quote-decline-reason.entity.js';
+import { renderDirectives } from '@endora-commerce/email-components/directives/directive-engine';
+import { renderEmailHtml } from '@endora-commerce/email-components/render/render-email-html';
+import type { PuckDataTree } from '@endora-commerce/email-components/schema/envelope';
+import { QUOTE_NOTIFICATION_EMAIL_DEFAULTS } from '../../email-templates/quote-notification-defaults.js';
 import {
   BELL_CHANGES,
   CENTRE_CHANGES,
@@ -120,6 +125,8 @@ function context(
     recipientId?: string;
     previous?: QuoteRequest | null;
     revision?: Partial<QuoteRequestRevision> | null;
+    /** `specs/225-quote-decline-reasons/` — the reason the event's `declineReasonCode` names. */
+    declineReason?: QuoteDeclineReason | null;
   } = {},
 ): DeliveryContext & { em: { persisted: unknown[] } } {
   const record = Object.assign(new QuoteRequestNotification(), {
@@ -145,6 +152,7 @@ function context(
     count: vi.fn(async () => 3),
     findOne: vi.fn(async (entity: unknown) => {
       if (entity === QuoteRequest) return overrides.previous ?? null;
+      if (entity === QuoteDeclineReason) return overrides.declineReason ?? null;
       if (entity === QuoteRequestRevision) {
         return overrides.revision === null
           ? null
@@ -487,6 +495,39 @@ describe('customer_email (FR-020 – FR-022, FR-024, T042)', () => {
     expect(d.sent[0]!.variables).toMatchObject({ actor: { name: 'Anna Buyer' }, reason: 'Too expensive' });
     expect(d.sent[1]!.variables).toMatchObject({ actor: { name: 'Anna Buyer' }, quote: { previousNumber: 'QR-000150' } });
     expect(d.sent[2]!.variables).toMatchObject({ quote: { revisionNumber: '4' } });
+  });
+
+  describe('spec 225 — the e-mail\'s reason is the reason\'s name, then the comment (FR-022, R-08)', () => {
+    const PRICE = Object.assign(new QuoteDeclineReason(), {
+      code: 'price_too_high',
+      defaultName: 'Price too high',
+      name: { pl: 'Za wysoka cena' },
+    });
+    const rejected = (payload: Record<string, unknown>, declineReason: QuoteDeclineReason | null) =>
+      context('offer_rejected', 'customer_email', { event: { payload: { type: 'canceled', canceledBy: 'customer', ...payload } }, declineReason });
+
+    it.each([
+      ['name and comment', { reason: 'Too slow', declineReasonCode: 'price_too_high' }, PRICE, 'Za wysoka cena – Too slow'],
+      ['the name alone', { reason: null, declineReasonCode: 'price_too_high' }, PRICE, 'Za wysoka cena'],
+      ['the comment alone', { reason: 'Too slow' }, null, 'Too slow'],
+    ] as const)('%s, in the recipient\'s language', async (_what, payload, reason, expected) => {
+      const d = deps();
+      await createChannelAdapters(d.value).customer_email.deliver(rejected(payload, reason));
+      expect(d.sent[0]).toMatchObject({ language: 'pl-PL', variables: { reason: expected } });
+    });
+
+    it('HTML in a comment is escaped where the default template prints the reason', async () => {
+      const d = deps();
+      await createChannelAdapters(d.value).customer_email.deliver(
+        rejected({ reason: '<img src=x onerror=alert(1)>', declineReasonCode: 'price_too_high' }, PRICE),
+      );
+      const { code, language, variables } = d.sent[0]!;
+      const template = QUOTE_NOTIFICATION_EMAIL_DEFAULTS[code as keyof typeof QUOTE_NOTIFICATION_EMAIL_DEFAULTS];
+      const content = (template.defaultContent['languages'] as Record<string, PuckDataTree>)[language]!;
+      const html = renderDirectives(renderEmailHtml(content), variables, { escape: true });
+      expect(html).toContain('Za wysoka cena – &lt;img src=x onerror=alert(1)&gt;');
+      expect(html).not.toContain('<img src=x');
+    });
   });
 
   it('a member who may open the request is written to under their own name', async () => {

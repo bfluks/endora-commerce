@@ -5993,6 +5993,15 @@
         }
       }
     },
+    "/api/v1/admin/organizations/{id}/history": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/organizations/{id}/impersonate": {
       "post": {
         "responses": {
@@ -8299,6 +8308,15 @@
         }
       }
     },
+    "/api/v1/admin/quote-requests/decline-reasons": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/quote-requests/line-catalog": {
       "post": {
         "responses": {
@@ -10209,6 +10227,15 @@
         }
       }
     },
+    "/api/v1/admin/url-redirects/rules/bulk/validate": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/url-redirects/rules/check-url": {
       "post": {
         "responses": {
@@ -12086,6 +12113,15 @@
         }
       },
       "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/quote-requests/decline-reasons": {
+      "get": {
         "responses": {
           "200": {
             "description": "OK"

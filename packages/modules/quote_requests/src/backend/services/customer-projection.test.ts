@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CUSTOMER_ITEM_KEYS, customerChainEvents, customerEventPayload, customerEventsOf, pickKeys } from './customer-projection.js';
 import { customerSeparators } from './quote-separators.js';
+import { DeclineReasonDirectory, quoteClosureFields } from './decline-reason-names.js';
+import { QuoteDeclineReason } from '../entities/quote-decline-reason.entity.js';
 
 /** Feature 153 (owner answer Q4) — a quote PDF's delivery is the administrators' record, never the customer's. */
 describe('customerEventsOf', () => {
@@ -202,5 +204,41 @@ describe('219 — the chain in the customer history (FR-021, FR-022, FR-058; T01
     const out = customerChainEvents(events, { base: null, derived: [], readable: new Map(), firstVisibleAt: new Date(at(1)) });
     expect(out).toEqual([{ ...events[0]!.reply, relatedQuote: null }]);
     expect(JSON.stringify(out)).not.toContain(B.id);
+  });
+});
+
+/** `specs/225-quote-decline-reasons/` T010 (customer-api.md §5, OQ-2, DR-18) — the reason and the closer a customer reads. */
+describe('225 — a closed quote\'s reason and closer in a customer reply', () => {
+  const REASON_ID = '00000000-0000-4000-8000-000000000225';
+  const reasons = new DeclineReasonDirectory([
+    Object.assign(new QuoteDeclineReason(), { id: REASON_ID, code: 'delivery_time', defaultName: 'Delivery time', name: { pl: 'Termin dostawy' } }),
+  ]);
+
+  it("an operator's cancel entry names its reason in the reader's language, by code and name, never by id", () => {
+    const payload = { type: 'canceled', canceledBy: 'admin', reason: 'We stopped the line', declineReasonCode: 'delivery_time' };
+    expect(customerEventPayload(payload, new Map(), reasons.refsByCode('pl-PL'))).toEqual({
+      type: 'canceled',
+      canceledBy: 'admin',
+      reason: 'We stopped the line',
+      declineReason: { code: 'delivery_time', name: 'Termin dostawy' },
+    });
+    // A language with no name of its own reads the default name, never a third language.
+    expect(customerEventPayload(payload, new Map(), reasons.refsByCode('de'))['declineReason']).toEqual({
+      code: 'delivery_time',
+      name: 'Delivery time',
+    });
+  });
+
+  it('a quote whose closer is not recorded names nobody, and an open quote carries neither field', () => {
+    expect(quoteClosureFields({ status: 'Canceled', canceledBy: null, declineReasonId: null }, reasons, 'en')).toEqual({
+      declineReason: null,
+      canceledBy: null,
+    });
+    expect(quoteClosureFields({ status: 'Canceled', canceledBy: 'admin', declineReasonId: REASON_ID }, reasons, 'pl')).toEqual({
+      declineReason: { code: 'delivery_time', name: 'Termin dostawy' },
+      canceledBy: 'admin',
+    });
+    // After an order completes a declined quote the column stays; the reply no longer names it.
+    expect(quoteClosureFields({ status: 'Completed', canceledBy: 'customer', declineReasonId: REASON_ID }, reasons, 'en')).toEqual({});
   });
 });

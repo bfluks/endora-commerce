@@ -66,3 +66,56 @@ describe('listOpenForOrganizations — Superseded is not open', () => {
     expect(statuses).not.toContain('Superseded');
   });
 });
+
+/**
+ * `specs/225-quote-decline-reasons/` T010 (events-and-ports.md §2, research R-06, DR-18) — who
+ * closed a quote: the `canceled_by` column first; for a null, the latest `canceled` entry by the rule
+ * of data-model §5. An entry that names nobody records nobody: never `admin`.
+ */
+describe('225 — canceledBy and declineReason on the record', () => {
+  const REASON_ID = '00000000-0000-4000-8000-000000000225';
+  const ADMIN = '00000000-0000-4000-8000-0000000000a1';
+  const CUSTOMER = '00000000-0000-4000-8000-0000000000c1';
+  type Entry = { payload: Record<string, unknown>; actorAdminUserId?: string | null; actorCustomerAccountId?: string | null };
+
+  async function recordOf(stored: Partial<QuoteRequest>, entries: readonly Entry[]) {
+    const id = '00000000-0000-4000-8000-000000000010';
+    const row = quote({ id, status: 'Canceled', canceledAt: new Date('2026-12-01T00:00:00Z'), ...stored });
+    const em = {
+      find: async (entity: { name: string }) => {
+        if (entity.name === 'QuoteRequest') return [row];
+        if (entity.name === 'QuoteRequestEvent') {
+          return entries.map((entry) => ({ quoteRequestId: id, actorAdminUserId: null, actorCustomerAccountId: null, ...entry }));
+        }
+        if (entity.name === 'QuoteDeclineReason') {
+          return [{ id: REASON_ID, code: 'price_too_high', defaultName: 'Price too high', name: { pl: 'Za wysoka cena' } }];
+        }
+        return [];
+      },
+    };
+    const port = new QuoteRequestReadService((() => em) as never, async (key: string) => key, { current: async () => null, sees: async () => true });
+    return (await port.findByIds([id]))[0]!;
+  }
+
+  it.each([
+    ['the column, whatever the entry says', { canceledBy: 'customer' }, [{ payload: { canceledBy: 'admin' } }], 'customer'],
+    ["the entry's own canceledBy", {}, [{ payload: { canceledBy: 'admin' } }], 'admin'],
+    ['a customer actor', {}, [{ payload: {}, actorCustomerAccountId: CUSTOMER }], 'customer'],
+    ['an administrator actor', {}, [{ payload: { canceledBy: 'system' }, actorAdminUserId: ADMIN }], 'admin'],
+    ['an entry that names nobody', {}, [{ payload: { reason: null } }], null],
+    ['the latest of two entries, which names nobody', {}, [{ payload: { canceledBy: 'admin' } }, { payload: {} }], null],
+    ['no entry at all', {}, [], null],
+  ] as const)('%s', async (_what, stored, entries, expected) => {
+    expect((await recordOf(stored as Partial<QuoteRequest>, entries)).canceledBy).toBe(expected);
+  });
+
+  it('names the reason of a cancelled quote with every name, and none once an order completed it', async () => {
+    expect((await recordOf({ declineReasonId: REASON_ID }, [])).declineReason).toEqual({
+      code: 'price_too_high',
+      defaultName: 'Price too high',
+      name: { pl: 'Za wysoka cena' },
+    });
+    expect((await recordOf({ declineReasonId: null }, [])).declineReason).toBeNull();
+    expect((await recordOf({ status: 'Completed', declineReasonId: REASON_ID }, [])).declineReason).toBeNull();
+  });
+});

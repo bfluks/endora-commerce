@@ -523,6 +523,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     register: async (app: FastifyInstance): Promise<void> => {
       await registerQuoteRequestsCustomerRoutes(app, {
         rfqService,
+        declineReasons,
         requireCustomer: options.requireCustomer,
         resolveCustomerContext: options.resolveCustomerContext,
         organizationPermissions: options.organizationPermissions,
@@ -539,6 +540,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
         statusName: (status, language) => quoteRequestStatusName(options.delivery.translate, status, language),
         lineCatalog: options.lineCatalog,
         accessorySuggestions: options.accessorySuggestions,
+        declineReasons,
       });
       // D-166 — this module's one endpoint of the sales-rep pair, in this
       // module's own file. It used to `import()` `organizations`' route file
