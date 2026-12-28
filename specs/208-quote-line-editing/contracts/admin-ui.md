@@ -80,7 +80,10 @@ export interface SettingsSettingInputZoneProps {
   160 px. The classes live in `QR/src/admin/lines/sticky-columns.ts`, shared by the read view, *Modify*
   and the create screen.
 - Sticky cells are opaque on the card's background token (`bg-card`), and on row hover take the opaque
-  mix of the row's hover colour over the card, so nothing scrolled beneath shows through.
+  mix of the row's hover colour over the card, so nothing scrolled beneath shows through. Both
+  backgrounds stop at the cell's padding box (`bg-clip-padding`, sixth review round): the table is
+  `border-collapse`, and a browser that paints a positioned cell over the collapsed borders would
+  otherwise hide the 1 px row dividers under every sticky cell.
 - Each attribute column has `min-w-[8rem]`. The table sits in an `overflow-x-auto` container
   (`LineTableScroll`). The scroll affordance is an edge shadow at the **inner** edge of each sticky
   column, where content slides under it, shown while content is off-screen on that side; below `md` the
@@ -91,7 +94,10 @@ export interface SettingsSettingInputZoneProps {
   (`<th scope="row">`); a group heading and a separator are heading cells with `scope="rowgroup"`; each
   totals label is `<th scope="row">`.
 - Group headings, separators and section summaries keep their content in view while the table scrolls
-  sideways (an inner wrapper sticky on the left, at most the visible width). From `md`, each totals label
+  sideways (an inner wrapper sticky on the left, at most the visible width). On both editors that
+  wrapper is `STICKY_SPAN_EDIT_CONTENT`: 40rem, never wider than the visible part of the table, so a
+  group name or separator title is 488 px wide from 768 px on either screen and stays whole in view at
+  390 px (sixth review round; the create screen's `w-fit` left it about 236 px). From `md`, each totals label
   sticks just left of the sticky amount, so net, VAT and gross labels are never off-screen beside their
   amounts, however many attribute columns there are.
 - **Editor column order (review round, *Modify* and the create screen alike).** Product cell — drag
@@ -213,8 +219,13 @@ first field in error. The suggestions panel's *Retry* keeps focus in the panel (
 *Dismiss* returns it to the section's *Add products*.
 
 **Names and refusals.** Quantity and agreed price are named by their column and the line's name (or
-number) on both screens; the product field, *Remove* and *Split line* carry it too; a separator's
-handle reads "… Separator: <title>" on both. A refusal's `items.N.lineDescription` and `separators.N`
+number) on both screens; the product field, *Remove* and *Split line* carry it too. A separator's
+handle reads "Reorder separator “<title>”" and its menu "Move separator “<title>”" (Polish "Zmień
+położenie separatora „…”", "Przenieś separator „…”"), through `LineGroupsEditor`'s
+`getLineMoveLabels`; its row and its move announcements name it "Separator “<title>”" (sixth review
+round). On the create screen a line carried from a base quote shows its variant beside the name and
+the customer's note under *Customer's note:* (`LineTexts`), as *Overview* does, and every name that
+carries the product (link, quantity, price, description, move, *Remove*) carries the variant too. A refusal's `items.N.lineDescription` and `separators.N`
 paths are mapped to rows and translated messages by one helper, `lines/line-refusals.ts`, used by both
 pages; the server's own `issue` is never shown.
 

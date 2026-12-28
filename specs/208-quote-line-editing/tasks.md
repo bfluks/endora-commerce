@@ -1364,6 +1364,31 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   *Overview* with the 208 table (the `GET :id/line-catalog` answers either code). The settings were already
   un-hidden on this branch; the columns setting's warning now names everyone who may open a quote.
 
+  *Status (sixth review fix round, 2026-12-28, on `feat/208-h-quote-screens`):* done; each new test was
+  red before its fix. Chromium, real admin app, fake API, 390/768/1024/1366 px:
+  1. Both editors' spanning rows use `STICKY_SPAN_EDIT_CONTENT` (40rem, at most the visible table): the
+     create screen's group name 236 → 488 px and separator title 236 → 480 px from 768 to 1366 px, as on
+     *Modify*; at 390 px 194/146 px, whole in view, unchanged.
+  2. Sticky cells clip their background to the padding box (`bg-clip-padding`). Chromium paints the
+     collapsed borders above positioned cells, so it showed no gap before either (every divider scanned
+     across the full width, light and a token-redefined dark theme, at rest, on hover and scrolled
+     sideways; DPR 1 on every screen and width, DPR 1.25/1.5/2 on samples; the gaps seen at DPR 1.25 are
+     in unsticky columns); after, the same counts at DPR 1 and 2 and no doubled line. The fix is for
+     engines that paint the positioned cell on top (not available here: no Firefox or WebKit).
+  3. A carried line shows its variant beside the name, the note under *Customer's note:* (`LineTexts`),
+     and names link, quantity, price, description, move and *Remove* with the variant.
+  4. `Combobox`: list `tabindex=-1`, a press on it keeps the focus in the input, the component's blur
+     closes it. Tab from an open scrolling list: focus on the list 8/8 → 0/8, list still open after the
+     next Tab 8/8 → 0/8 (covering the focused control 4/8 → 0/8); scrollbar drag 0 → 273 px and wheel
+     scroll keep it open.
+  5. Separator handle *Reorder separator “X”*, menu *Move separator “X”* (PL *Zmień położenie separatora
+     „X”*, *Przenieś separator „X”*) through the kit's new `getLineMoveLabels`; announcements name
+     *Separator “X”*, and the Polish first/last-place sentences put the name last.
+  6. Changesets `208-quote-requests-review-round-six.md` (incl. `lineGroups.addProduct` removed; nothing
+     reads it, `orders` keeps its own), `208-admin-kit-line-move-labels.md`, `208-admin-kit-combobox-focus.md`.
+  7. `quote_requests.kind_attribute`'s description (EN, PL, manifest, module page, re-pinned) says every
+     administrator who may open a quote sees its values in the summary.
+
 **Verification**: T072; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqCreatePage.product-browser.test.tsx test/modules/quote_requests/RfqCreatePage.groups.test.tsx test/modules/quote_requests/RfqCreatePage.share.test.tsx`;
 `pnpm --filter backend run i18n:hardcoded`.
 
