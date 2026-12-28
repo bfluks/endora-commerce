@@ -440,6 +440,107 @@ czy obie oferty są mu udostępnione.
 - **Projekty wyłączone**: nowa oferta powstaje bez projektu oferty bazowej i nie zostaje z nim
   powiązana później.
 
+## Powody odrzucenia {#decline-reasons}
+
+Klient, który odrzuca ofertę, i operator, który anuluje ofertę, mogą wskazać **powód** z jednej listy
+prowadzonej dla całej platformy. Komentarz, który zawsze mogli wpisać, pozostaje obok niego.
+
+**W tym wydaniu** lista istnieje, ale żaden ekran ani API nie pozwala jeszcze jej uzupełnić, więc jest
+pusta i dla nikogo nic się nie zmienia: żaden powód nie jest proponowany ani wymagany. Ekran do
+zarządzania listą pojawi się w kolejnym wydaniu, razem z oknami, które proponują powody.
+
+### Wskazanie powodu {#decline-reasons-naming}
+
+| Zapis | Treść żądania |
+| --- | --- |
+| `POST /api/v1/quote-requests/:id/reject-revision` | `{ expectedRevisionNumber, reason?, reasonCode? }` |
+| `POST /api/v1/admin/quote-requests/:id/cancel` | `{ reason?, reasonCode? }` |
+| `quoteRequestCommandPort.cancel(id, { reason, reasonCode? })` | anulowanie przez inny moduł |
+
+`reason` pozostaje komentarzem, do 2000 znaków. `reasonCode` wskazuje powód jego stałym kodem i musi
+pasować do `^[a-z0-9_]{1,64}$`, w przeciwnym razie odpowiedź to `400 VALIDATION_FAILED`. To, kto i kiedy
+może odrzucić lub anulować ofertę, się nie zmienia: klient nadal może wycofać zapytanie, na które nikt
+nie odpowiedział, i odrzucić ofertę po terminie ważności.
+
+Odmowy mają jedną kolejność, więc ktoś, kto nie może zobaczyć oferty, nie dowiaduje się niczego ani
+o niej, ani o liście:
+
+1. `404` z treścią jak dla nieznanego identyfikatora — dla identyfikatora nieznanego, niepoprawnego,
+   innej organizacji, nieudostępnionego klientowi albo (dla operatora) poza jego zasięgiem lub ukrytego
+   przez [`quote_requests.visibility`](#who-sees-a-quote-request);
+2. odmowy samej oferty: `409 RFQ_SUPERSEDED`, status (`409 RFQ_NOT_QUOTED`), wersja lub numer wersji
+   oferty, który odczytał wywołujący;
+3. powód: `422 RFQ_DECLINE_REASON_UNAVAILABLE`, gdy wskazany powód nie istnieje lub jest
+   zarchiwizowany. `422 RFQ_DECLINE_REASON_REQUIRED` istnieje na czas, gdy powód stanie się wymagany;
+   w tym wydaniu żadna ścieżka go nie wymaga.
+
+Wygaśnięcie, zastąpienie i scalenie organizacji nigdy nie pytają o powód ani go nie zapisują. Port
+poleceń nigdy go nie wymaga.
+
+### Kto zamknął ofertę {#decline-reasons-closer}
+
+Oferta w statusie *Canceled* zapisuje, kto ją zamknął: `customer` (odrzuciła ją strona klienta) lub
+`admin` (anulował ją operator). Aktualizacja uzupełnia to dla ofert zamkniętych wcześniej, na podstawie
+ich historii. Bardzo stara oferta, której historia nikogo nie wskazuje, pozostaje **bez zapisu**: każda
+odpowiedź i port odczytu zwracają dla niej `null` i niczego nie zgadują.
+
+### Gdzie widać powód {#decline-reasons-reads}
+
+| Odbiorca | Co otrzymuje |
+| --- | --- |
+| Lista i szczegóły w panelu administracyjnym, lista i szczegóły klienta | `declineReason: { code, name } \| null` oraz `canceledBy: 'customer' \| 'admin' \| null`, tylko gdy oferta ma status *Canceled*; w pozostałych przypadkach obu kluczy brak |
+| Historia w panelu administracyjnym (`GET …/:id/history`) | `declineReason` we wpisie `canceled` lub `rejected_by_customer`; `reason` pozostaje komentarzem. Panel administracyjny pokazuje powód nad komentarzem |
+| Historia klienta (`events`) | `payload.declineReason: { code, name }` w zdarzeniach `canceled` i `customer-rejected-revision`, niezależnie od tego, kto zamknął ofertę |
+| `GET /api/v1/admin/quote-requests/decline-reasons[?active=true]` | lista w kolejności dodawania, z powodami zarchiwizowanymi, chyba że `active=true`; `rfqs:read` lub `rfqs:handle` |
+| `GET /api/v1/quote-requests/decline-reasons` | `{ data: [{ code, name }] }`, aktywne powody w kolejności listy; tylko zalogowani klienci, w przeciwnym razie `401`. Pusta lista = o nic się nie pyta |
+| E-maile *Oferta odrzucona* i *Oferta anulowana* | zmienna `reason` zawiera `<nazwa powodu> – <komentarz>` albo to z nich, co istnieje, więc szablony już zmienione przez operatora pokazują nazwę bez żadnej zmiany |
+
+Powód jest nazywany według bieżącej listy, w języku odbiorcy, a w razie braku nazwą domyślną: zmiana
+nazwy widać też na starych ofertach, a powód zarchiwizowany zachowuje nazwę tam, gdzie go użyto.
+
+### Dla programistów {#decline-reasons-api}
+
+- `rfq.canceled.v1` (wewnątrz procesu) otrzymuje `reasonCode: string | null` obok `reason`, czyli
+  komentarza, z obu miejsc, które je emitują. Żaden z tych tekstów nie trafia do innych zdarzeń.
+- `QuoteRequestRecord` (`quoteRequestReadPort`) otrzymuje `declineReason: { code, defaultName, name } | null`,
+  gdy oferta ma status *Canceled*. Jego `canceledBy` jest teraz odczytywane z oferty, a dla oferty
+  zamkniętej przez wcześniejsze wydanie z jej ostatniego wpisu `canceled` w historii: z `canceledBy`
+  wpisu, a w razie jego braku z rodzaju autora. **Wpis, który nikogo nie wskazuje, daje teraz `null`**;
+  wcześniej dawał `admin`.
+- `quoteRequestCommandPort.cancel` przyjmuje opcjonalny `reasonCode`.
+- Wpisy audytu `quote_request.cancel` i `quote_request.respond_to_revision` zawierają kod powodu
+  (`declineReasonCode`), gdy go wskazano, oraz informację, czy podano komentarz (`hasReason`); nigdy
+  komentarza ani nazwy powodu.
+- Kody błędów: `RFQ_DECLINE_REASON_REQUIRED` i `RFQ_DECLINE_REASON_UNAVAILABLE` (422),
+  `RFQ_DECLINE_REASON_NOT_FOUND` (404), `RFQ_DECLINE_REASON_NAME_TAKEN` i `RFQ_DECLINE_REASON_IN_USE`
+  (409).
+
+### Aktualizacja {#decline-reasons-upgrade}
+
+Migracja dodaje pustą tabelę `quote_decline_reasons` oraz kolumny `quote_requests.decline_reason_id`
+i `quote_requests.canceled_by` i uzupełnia `canceled_by` dla zamkniętych ofert. Jest addytywna:
+żaden proces nie musi być zatrzymany. Przy obciążonej tabeli kończy się błędem po 3 sekundach i niczego
+nie zmienia; uruchom ją ponownie.
+
+Proces poprzedniego wydania, który działa dalej po migracji (wdrożenie stopniowe albo wycofanie kodu),
+zamyka oferty bez `canceled_by`. Port odczytu odczytuje je poprawnie z historii. Gdy działa już tylko to
+wydanie, popraw kolumnę tym poleceniem. Zmienia ono tylko wiersze, które tego wymagają, a ponowne
+uruchomienie niczego nie zmienia:
+
+```sql
+update quote_requests q set canceled_by = c.closer
+from (
+  select distinct on (e.quote_request_id) e.quote_request_id,
+    case when e.payload->>'canceledBy' in ('customer', 'admin') then e.payload->>'canceledBy'
+         when e.actor_admin_user_id is not null then 'admin'
+         when e.actor_customer_account_id is not null then 'customer' end as closer
+  from quote_request_events e join quote_requests x on x.id = e.quote_request_id
+  where e.event_type = 'canceled' and x.status = 'Canceled' and x.canceled_by is null
+  order by e.quote_request_id, e.created_at desc, e.id desc
+) c
+where q.id = c.quote_request_id and c.closer is not null and q.canceled_by is null and q.status = 'Canceled';
+```
+
 ## Strony oferty: oddział, osoba kontaktowa i płatnik {#parties}
 
 `specs/199-quote-request-parties/`. Każda oferta wskazuje trzy strony:
