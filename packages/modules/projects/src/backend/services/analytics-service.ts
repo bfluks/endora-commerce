@@ -17,6 +17,8 @@ import type { z } from 'zod';
 import { analyticsRange, completionRate, secondsToDays, shareOf } from '../domain/analytics-range.js';
 import { VISIBLE_PROJECT_COLUMNS, type ProjectAccess, type SqlFragment, type VisibleProjectRow } from './project-access.js';
 import { personName, type ProjectReadService } from './project-read-service.js';
+import type { ProjectValueReads, ValueReadContext } from './project-value-service.js';
+import type { ValueSql } from '../domain/value-in-effect.js';
 
 /** The seeded Role whose holders are a Project's Project Managers. */
 const PROJECT_MANAGER_ROLE = 'project_manager';
@@ -34,8 +36,12 @@ export interface AnalyticsFigure<T> {
   to: string;
   /** The Projects the range and the filters select for this figure, as the reader may see them. */
   projectCount: number;
-  /** Of those, the ones without a value — left out of every amount the figure shows. */
-  excluded: { noValue: number };
+  /**
+   * Of those, the ones without a value — left out of every amount the figure shows — and, in a
+   * money figure while automatic values are on, apart from them, the ones whose value is not
+   * available to the reader (`specs/223-project-value-and-parties/` FR-015).
+   */
+  excluded: { noValue: number; valueUnavailable?: number };
   /** The time zone the range's days were counted in — the reporting time zone, `UTC` without `analytics` (#475). */
   timeZone: string;
   data: T;
@@ -45,6 +51,8 @@ export interface ProjectAnalyticsServiceDeps {
   emFactory: () => EntityManager;
   access: ProjectAccess;
   read: ProjectReadService;
+  /** The value in effect for the reader (`specs/223-project-value-and-parties/` research R-1). */
+  values: Pick<ProjectValueReads, 'context' | 'sqlFor'>;
   /** The calendar every range is counted in (`reporting-time-zone.ts`; `UTC` without `analytics`). */
   reportingTimeZone: () => Promise<string>;
   /** `admin_users`' port — lazy, resolved per call. */
@@ -88,7 +96,10 @@ const IN_RANGE = (column: string) => `p."${column}" >= ? and p."${column}" < ?`;
  * Managers; for time in a Stage, the stays begun in it.
  *
  * **Money is never added across currencies**; a Project without a value is
- * left out of every amount and counted in `excluded.noValue`.
+ * left out of every amount and counted in `excluded.noValue`. Every amount is
+ * the value in effect for the reader (`specs/223-project-value-and-parties/`
+ * research R-1): while automatic values are on, one whose value the reader may
+ * not be given is left out too and counted apart, in `excluded.valueUnavailable`.
  *
  * **Stages are grouped by name** (`lower(trim(name))`), as they were when
  * entered or lost in — Stages belong to one Project each, so their ids never
@@ -231,8 +242,11 @@ export class ProjectAnalyticsService {
     const timeZone = await this.deps.reportingTimeZone();
     const selection = await this.#selection(query, timeZone);
     if (!selection) return this.#figure(query, timeZone, 0, 0, { byStage: [], byReason: [], lostValue: [] });
+    const lostWhere = `p."state" = 'lost' and ${IN_RANGE('closed_at')}${selection.where.sql}`;
+    const lostParams = [...this.#range(selection, 1), ...selection.where.params];
+    const money = await this.#money(lostWhere, lostParams);
     const rows = await this.#rows<{
-      grouping: 'stage' | 'reason' | 'value';
+      grouping: 'stage' | 'reason' | 'value' | 'unavailable';
       group_key: string | null;
       label: string | null;
       reason_code: string | null;
@@ -242,7 +256,8 @@ export class ProjectAnalyticsService {
       amount: string | null;
     }>(
       `with "lost" as (
-         select p."id", p."loss_reason_id", p."value_amount", p."value_currency",
+         select p."id", p."loss_reason_id", ${money.value.amount} as "value_amount", ${money.value.currency} as "value_currency",
+                ${money.value.state} as "value_state",
                 trim(coalesce(
                   (select e."from_stage_name" from "project_stage_entries" e
                     where e."project_id" = p."id" and e."kind" = 'close_lost'
@@ -250,8 +265,8 @@ export class ProjectAnalyticsService {
                   (select s."name" from "project_stages" s where s."id" = p."lost_stage_id"),
                   ''
                 )) as "stage_name"
-           from "projects" p
-          where p."state" = 'lost' and ${IN_RANGE('closed_at')}${selection.where.sql}
+           from "projects" p${money.value.join}
+          where ${lostWhere}
        )
        select 'stage' as "grouping", lower(l."stage_name") as "group_key",
               mode() within group (order by l."stage_name") as "label",
@@ -266,8 +281,15 @@ export class ProjectAnalyticsService {
        select 'value', l."value_currency", null, null, null, null, count(*)::int,
               sum(l."value_amount")::numeric(18,2)::text
          from "lost" l where l."value_amount" is not null
-        group by l."value_currency"`,
-      [...this.#range(selection, 1), ...selection.where.params],
+        group by l."value_currency"${
+          money.context
+            ? `
+       union all
+       select 'unavailable', null, null, null, null, null, count(*)::int, null
+         from "lost" l where l."value_state" = 'unavailable'`
+            : ''
+        }`,
+      [...money.value.params, ...lostParams],
     );
     const stages = rows.filter((row) => row.grouping === 'stage');
     const total = stages.reduce((sum, row) => sum + Number(row.n), 0);
@@ -289,7 +311,8 @@ export class ProjectAnalyticsService {
     const lostValue: ProjectCurrencyAmount[] = values
       .map((row) => ({ currency: row.group_key ?? '', amount: row.amount ?? '0.00' }))
       .sort((a, b) => a.currency.localeCompare(b.currency));
-    return this.#figure(query, timeZone, total, total - valued, { byStage, byReason, lostValue });
+    const unavailable = Number(rows.find((row) => row.grouping === 'unavailable')?.n ?? 0);
+    return this.#figure(query, timeZone, total, total - valued - unavailable, { byStage, byReason, lostValue }, money.context ? unavailable : undefined);
   }
 
   /** The average value of the Projects **created in the range**, per currency. */
@@ -297,24 +320,36 @@ export class ProjectAnalyticsService {
     const timeZone = await this.deps.reportingTimeZone();
     const selection = await this.#selection(query, timeZone);
     if (!selection) return this.#figure(query, timeZone, 0, 0, { average: [] });
+    const createdWhere = `${IN_RANGE('created_at')}${selection.where.sql}`;
+    const createdParams = [...this.#range(selection, 1), ...selection.where.params];
+    const money = await this.#money(createdWhere, createdParams);
     // The group without a currency is the Projects without a value (a value
-    // and its currency are set together, `projects_value_check`).
-    const rows = await this.#rows<{ currency: string | null; count: number; average: string | null }>(
-      `select p."value_currency" as "currency", count(*)::int as "count",
-              avg(p."value_amount")::numeric(18,2)::text as "average"
-         from "projects" p
-        where ${IN_RANGE('created_at')}${selection.where.sql}
-        group by p."value_currency"
-        order by p."value_currency" nulls last`,
-      [...this.#range(selection, 1), ...selection.where.params],
+    // and its currency are set together, `projects_value_check`) — and, apart
+    // from them, those whose value is not available to the reader.
+    const rows = await this.#rows<{ currency: string | null; unavailable: boolean; count: number; average: string | null }>(
+      `select ${money.value.currency} as "currency", (${money.value.state} = 'unavailable') as "unavailable", count(*)::int as "count",
+              avg(${money.value.amount})::numeric(18,2)::text as "average"
+         from "projects" p${money.value.join}
+        where ${createdWhere}
+        group by 1, 2
+        order by 1 nulls last, 2`,
+      [...money.value.params, ...createdParams],
     );
     const projectCount = rows.reduce((sum, row) => sum + Number(row.count), 0);
-    const noValue = Number(rows.find((row) => row.currency === null)?.count ?? 0);
-    return this.#figure(query, timeZone, projectCount, noValue, {
-      average: rows
-        .filter((row) => row.currency !== null)
-        .map((row) => ({ currency: row.currency!, amount: row.average ?? '0.00', count: Number(row.count) })),
-    });
+    const noValue = Number(rows.find((row) => row.currency === null && !row.unavailable)?.count ?? 0);
+    const unavailable = Number(rows.find((row) => row.unavailable)?.count ?? 0);
+    return this.#figure(
+      query,
+      timeZone,
+      projectCount,
+      noValue,
+      {
+        average: rows
+          .filter((row) => row.currency !== null)
+          .map((row) => ({ currency: row.currency!, amount: row.average ?? '0.00', count: Number(row.count) })),
+      },
+      money.context ? unavailable : undefined,
+    );
   }
 
   /**
@@ -325,27 +360,40 @@ export class ProjectAnalyticsService {
     const timeZone = await this.deps.reportingTimeZone();
     const selection = await this.#selection(query, timeZone);
     if (!selection) return this.#figure(query, timeZone, 0, 0, []);
+    const openWhere = `p."state" = 'open' and ${IN_RANGE('created_at')}${selection.where.sql}`;
+    const openParams = [...this.#range(selection, 1), ...selection.where.params];
+    const money = await this.#money(openWhere, openParams);
     // One row at least — the counts — whatever is ranked.
-    const rows = await this.#rows<VisibleProjectRow & { total: number; no_value: number }>(
+    const rows = await this.#rows<VisibleProjectRow & { total: number; no_value: number; unavailable: number }>(
       `with "candidates" as (
-         select ${VISIBLE_PROJECT_COLUMNS},
+         select ${VISIBLE_PROJECT_COLUMNS}, ${money.value.amount} as "in_effect_amount",
+                ${money.value.currency} as "in_effect_currency", ${money.value.state} as "in_effect_state",
                 row_number() over (
-                  partition by p."value_currency" order by p."value_amount" desc, p."number" asc
+                  partition by ${money.value.currency} order by ${money.value.amount} desc, p."number" asc
                 ) as "position"
-           from "projects" p
-          where p."state" = 'open' and ${IN_RANGE('created_at')}${selection.where.sql}
+           from "projects" p${money.value.join}
+          where ${openWhere}
        )
-       select c.*, t."total", t."no_value"
-         from (select count(*)::int as "total", count(*) filter (where "value_amount" is null)::int as "no_value"
+       select c.*, t."total", t."no_value", t."unavailable"
+         from (select count(*)::int as "total",
+                      count(*) filter (where "in_effect_amount" is null and "in_effect_state" <> 'unavailable')::int as "no_value",
+                      count(*) filter (where "in_effect_state" = 'unavailable')::int as "unavailable"
                  from "candidates") t
-         left join "candidates" c on c."value_amount" is not null and c."position" <= ?
-        order by c."value_currency" asc, c."position" asc`,
-      [...this.#range(selection, 1), ...selection.where.params, TOP_OPEN_PER_CURRENCY],
+         left join "candidates" c on c."in_effect_amount" is not null and c."position" <= ?
+        order by c."in_effect_currency" asc, c."position" asc`,
+      [...money.value.params, ...openParams, TOP_OPEN_PER_CURRENCY],
     );
     const projectCount = Number(rows[0]?.total ?? 0);
     const noValue = Number(rows[0]?.no_value ?? 0);
     const ranked = rows.filter((row) => row.id !== null);
-    return this.#figure(query, timeZone, projectCount, noValue, await this.deps.read.summaries(ranked));
+    return this.#figure(
+      query,
+      timeZone,
+      projectCount,
+      noValue,
+      await this.deps.read.summaries(ranked, money.context),
+      money.context ? Number(rows[0]?.unavailable ?? 0) : undefined,
+    );
   }
 
   /**
@@ -444,8 +492,26 @@ export class ProjectAnalyticsService {
     projectCount: number,
     noValue: number,
     data: T,
+    valueUnavailable?: number,
   ): AnalyticsFigure<T> {
-    return { from: query.from, to: query.to, projectCount, excluded: { noValue }, timeZone, data };
+    return {
+      from: query.from,
+      to: query.to,
+      projectCount,
+      excluded: valueUnavailable === undefined ? { noValue } : { noValue, valueUnavailable },
+      timeZone,
+      data,
+    };
+  }
+
+  /**
+   * The value in effect for the reader over the Projects a money figure selects (research R-1):
+   * its quotes checked in the reader's scope first, in chunks. While automatic values are off,
+   * the manual columns and no read.
+   */
+  async #money(where: string, params: readonly unknown[]): Promise<{ context: ValueReadContext | null; value: ValueSql }> {
+    const context = await this.deps.values.context();
+    return { context, value: await this.deps.values.sqlFor(context, where, params) };
   }
 
   async #rows<T>(sql: string, params: unknown[]): Promise<T[]> {

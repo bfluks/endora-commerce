@@ -468,8 +468,8 @@ export class ProjectReadService {
    * The summaries of Projects a statement carrying `visibleProjectSql` selected
    * — the most valuable open Projects of analytics (User Story 10) — in order.
    */
-  async summaries(rows: readonly VisibleProjectRow[]): Promise<ProjectSummary[]> {
-    return this.#summaries(rows);
+  async summaries(rows: readonly VisibleProjectRow[], valueContext?: ValueReadContext | null): Promise<ProjectSummary[]> {
+    return this.#summaries(rows, valueContext);
   }
 
   /** The Project a write that began with `loadVisible` has just changed. */

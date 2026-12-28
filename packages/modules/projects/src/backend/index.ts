@@ -1041,11 +1041,12 @@ export function registerModule(ctx: ModuleContext): void {
   ctx.di.register({
     projectsAnalyticsService: ctx
       .asFunction(
-        ({ emFactory, projectsAccess, projectsReadService }: ProjectsCradle) =>
+        ({ emFactory, projectsAccess, projectsReadService, projectsValueReads }: ProjectsCradle) =>
           new ProjectAnalyticsService({
             emFactory,
             access: projectsAccess,
             read: projectsReadService,
+            values: projectsValueReads,
             adminUsers: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
             // `analytics`' reporting time zone, or UTC while it is off (`degrades-without`).
             reportingTimeZone: reportingTimeZoneOf({

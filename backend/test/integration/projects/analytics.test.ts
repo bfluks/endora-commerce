@@ -7,15 +7,24 @@ import {
   ProjectAnalyticsTimeInStageResponseSchema,
   ProjectAnalyticsTopOpenResponseSchema,
   ProjectAnalyticsValueResponseSchema,
+  ProjectListResponseSchema,
   ProjectTemplateResponseSchema,
   type ProjectDetail,
 } from '@endora-commerce/contracts';
+import { OTHER_TEST_ORGANIZATION_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import {
   setupBackendServer,
   teardownBackendServer,
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
-import { seedCrmAdmin, seedCrmOrganization, seedCrmSalesRep } from '../../helpers/seed-crm.js';
+import {
+  seedCrmAdmin,
+  seedCrmOrder,
+  seedCrmOrganization,
+  seedCrmSalesRep,
+  setCrmSetting,
+  submitCrmQuoteRequest,
+} from '../../helpers/seed-crm.js';
 import {
   PROJECTS_ADMIN,
   THREE_STAGES,
@@ -24,8 +33,12 @@ import {
   createProject,
   deleteProjects,
   dictionaryIds,
+  getProject,
   moveProjectOk,
+  seedFullReachAdmin,
+  setAutomaticValues,
   stageNamed,
+  sweepValues,
 } from './helpers.js';
 
 /**
@@ -521,5 +534,286 @@ describe('projects — analytics (US10, SC-005)', () => {
       const response = await callProjects(h, 'GET', `/analytics/${name}?from=2011-02-01&to=2011-01-01`);
       expect(response.statusCode, response.body).toBe(400);
     });
+  });
+});
+
+/**
+ * `specs/223-project-value-and-parties/` FR-010, FR-014, FR-015, SC-001 — every money figure counts
+ * the **value in effect for the reader**. A value the reader may not be given is left out of every
+ * amount, currency and ranking and counted apart from the Projects without a value. The figures
+ * below are computed by hand from the table in `beforeAll`; the stored figures are written after
+ * the sweep so the amounts are round, while the records behind them are real.
+ */
+describe('projects — analytics over the computed value (223)', () => {
+  let h: BackendServerHandle;
+  const RANGE_2013 = 'from=2013-01-01&to=2013-12-31';
+  const created: string[] = [];
+  const undo: Array<() => void> = [];
+  type Reader = { cookies: { b2b_session: string } };
+  let noQuotes: Reader;
+  let narrowed: Reader;
+  let rep: Reader;
+  /** The quotes the rows C and G come from: moved out of the representative's reach in their case. */
+  const moving: string[] = [];
+
+  /**
+   * Created 2013-03-01 + index days; open unless lost. The figure each stores:
+   *
+   * | Row | State | Source | Amount |
+   * | --- | --- | --- | --- |
+   * | A | open | orders | 300.00 PLN |
+   * | B | open | orders | 50.00 EUR |
+   * | C | open | quote (moves) | 1000.00 PLN |
+   * | D | open | quote | 20.00 EUR |
+   * | E | open | none | — |
+   * | F | lost | orders | 70.00 PLN |
+   * | G | lost | quote (moves) | 400.00 PLN |
+   */
+  const ROWS = [
+    { key: 'A', state: 'open', source: 'orders', amount: '300.00', currency: 'PLN' },
+    { key: 'B', state: 'open', source: 'orders', amount: '50.00', currency: 'EUR' },
+    { key: 'C', state: 'open', source: 'quote', amount: '1000.00', currency: 'PLN', moves: true },
+    { key: 'D', state: 'open', source: 'quote', amount: '20.00', currency: 'EUR' },
+    { key: 'E', state: 'open', source: null, amount: null, currency: null },
+    { key: 'F', state: 'lost', source: 'orders', amount: '70.00', currency: 'PLN' },
+    { key: 'G', state: 'lost', source: 'quote', amount: '400.00', currency: 'PLN', moves: true },
+  ] as const;
+  const idOf = new Map<string, string>();
+
+  const sql = (query: string, params: unknown[] = []) => h.em().fork().getConnection().execute(query, params);
+
+  async function figure(name: string, cookies: { b2b_session: string }): Promise<unknown> {
+    const response = await callProjects(h, 'GET', `/analytics/${name}?${RANGE_2013}`, { cookies });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json();
+  }
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+    await setAutomaticValues(h, true);
+    for (const [index, row] of ROWS.entries()) {
+      const project = await createProject(h, { title: `Analytics value ${row.key}`, organizationIds: [TEST_ORGANIZATION_ID], visibility: 'everyone' });
+      created.push(project.id);
+      idOf.set(row.key, project.id);
+      if (row.source !== null) {
+        const recordId = row.source === 'orders' ? (await seedCrmOrder(h.em())).id : (await submitCrmQuoteRequest(h)).id;
+        if ('moves' in row) moving.push(recordId);
+        const linked = await callProjects(h, 'POST', `/${project.id}/links`, {
+          payload: { kind: row.source === 'orders' ? 'order' : 'quote_request', recordId },
+        });
+        expect(linked.statusCode, linked.body).toBe(201);
+      }
+      const createdAt = new Date(Date.UTC(2013, 2, 1 + index));
+      await sql(`update "projects" set "created_at" = ? where "id" = ?`, [createdAt, project.id]);
+      if (row.state === 'lost') {
+        await sql(
+          `update "projects" set "state" = 'lost', "closed_at" = ?, "lost_stage_id" = "current_stage_id",
+                  "loss_reason_id" = (select "id" from "project_loss_reasons" order by "position" limit 1)
+            where "id" = ?`,
+          [new Date(Date.UTC(2013, 5, 1 + index)), project.id],
+        );
+      }
+    }
+    await sweepValues(h);
+    for (const row of ROWS) {
+      if (row.amount === null) continue;
+      await sql(`update "projects" set "computed_amount" = ?, "computed_currency" = ? where "id" = ?`, [row.amount, row.currency, idOf.get(row.key)]);
+    }
+    const seeded = [
+      (noQuotes = await seedFullReachAdmin(h, 'analytics-no-quotes', ['projects:read', 'projects:analytics', 'orders:read'])),
+      (narrowed = await seedFullReachAdmin(h, 'analytics-narrowed', ['projects:read', 'projects:analytics', 'orders:read', 'rfqs:read'])),
+      (rep = await seedCrmSalesRep(h.em().fork(), [TEST_ORGANIZATION_ID], ['projects:read', 'projects:analytics', 'orders:read', 'rfqs:read'])),
+    ] as Array<{ undo: () => void }>;
+    for (const each of seeded) undo.push(each.undo);
+  });
+
+  afterAll(async () => {
+    await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
+    await setAutomaticValues(h, false);
+    for (const each of undo) each();
+    await deleteProjects(h, created);
+    await teardownBackendServer(h);
+  });
+
+  /** What one reader gets of the three money figures. */
+  async function moneyFigures(cookies: { b2b_session: string }) {
+    const value = ProjectAnalyticsValueResponseSchema.parse(await figure('value', cookies));
+    const topOpen = ProjectAnalyticsTopOpenResponseSchema.parse(await figure('top-open', cookies));
+    const losses = ProjectAnalyticsLossesResponseSchema.parse(await figure('losses', cookies));
+    const keyOf = new Map([...idOf].map(([key, id]) => [id, key]));
+    return {
+      average: value.data.average,
+      averageExcluded: value.excluded,
+      ranking: topOpen.data.map((summary) => `${keyOf.get(summary.id)} ${summary.value?.amount ?? '-'} ${summary.value?.currency ?? '-'}`),
+      rankingExcluded: topOpen.excluded,
+      lostValue: losses.data.lostValue,
+      lossesExcluded: losses.excluded,
+    };
+  }
+
+  // The average is over every row created in the range, the lost ones included.
+  const WITHOUT_QUOTES = {
+    average: [
+      { currency: 'EUR', amount: '50.00', count: 1 },
+      { currency: 'PLN', amount: '185.00', count: 2 },
+    ],
+    averageExcluded: { noValue: 1, valueUnavailable: 3 },
+    ranking: ['B 50.00 EUR', 'A 300.00 PLN'],
+    rankingExcluded: { noValue: 1, valueUnavailable: 2 },
+    lostValue: [{ currency: 'PLN', amount: '70.00' }],
+    lossesExcluded: { noValue: 0, valueUnavailable: 1 },
+  };
+
+  it.each([
+    {
+      case: 'a reader of orders and quotes',
+      reader: () => PROJECTS_ADMIN,
+      around: (body: () => Promise<void>) => body(),
+      expected: {
+        average: [
+          { currency: 'EUR', amount: '35.00', count: 2 },
+          { currency: 'PLN', amount: '442.50', count: 4 },
+        ],
+        averageExcluded: { noValue: 1, valueUnavailable: 0 },
+        ranking: ['B 50.00 EUR', 'D 20.00 EUR', 'C 1000.00 PLN', 'A 300.00 PLN'],
+        rankingExcluded: { noValue: 1, valueUnavailable: 0 },
+        lostValue: [{ currency: 'PLN', amount: '470.00' }],
+        lossesExcluded: { noValue: 0, valueUnavailable: 0 },
+      },
+    },
+    { case: 'a reader without rfqs:read or rfqs:handle', reader: () => noQuotes.cookies, around: (body: () => Promise<void>) => body(), expected: WITHOUT_QUOTES },
+    {
+      case: 'a reader of limited reach, two quotes just moved out of it',
+      reader: () => rep.cookies,
+      around: async (body: () => Promise<void>) => {
+        await sql(`update "quote_requests" set "organization_id" = ? where "id" = any(?::uuid[])`, [OTHER_TEST_ORGANIZATION_ID, `{${moving.join(',')}}`]);
+        try {
+          await body();
+        } finally {
+          await sql(`update "quote_requests" set "organization_id" = ? where "id" = any(?::uuid[])`, [TEST_ORGANIZATION_ID, `{${moving.join(',')}}`]);
+        }
+      },
+      expected: {
+        average: [
+          { currency: 'EUR', amount: '35.00', count: 2 },
+          { currency: 'PLN', amount: '185.00', count: 2 },
+        ],
+        averageExcluded: { noValue: 1, valueUnavailable: 2 },
+        ranking: ['B 50.00 EUR', 'D 20.00 EUR', 'A 300.00 PLN'],
+        rankingExcluded: { noValue: 1, valueUnavailable: 1 },
+        lostValue: [{ currency: 'PLN', amount: '70.00' }],
+        lossesExcluded: { noValue: 0, valueUnavailable: 1 },
+      },
+    },
+    {
+      case: 'a reader from whom quote_requests.visibility hides every quote (own)',
+      reader: () => narrowed.cookies,
+      around: async (body: () => Promise<void>) => {
+        await setCrmSetting(h, 'quote_requests.visibility', 'own');
+        try {
+          await body();
+        } finally {
+          await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
+        }
+      },
+      expected: WITHOUT_QUOTES,
+    },
+  ])('totals, currencies and ranking of $case', async ({ reader, around, expected }) => {
+    await around(async () => {
+      expect(await moneyFigures(reader())).toEqual(expected);
+    });
+  });
+
+  it('a figure that is not about money says nothing of unavailable values', async () => {
+    const answer = ProjectAnalyticsSummaryResponseSchema.parse(await figure('summary', noQuotes.cookies));
+    expect(answer.excluded).toEqual({ noValue: 0 });
+  });
+});
+
+/**
+ * `specs/223-project-value-and-parties/` SC-001 — on fifty Projects linked to orders and quotes in
+ * every combination, the list, the project and analytics give the figures computed here by hand.
+ */
+describe('projects — fifty projects valued alike everywhere (223 SC-001)', () => {
+  let h: BackendServerHandle;
+  const RANGE_2014 = 'from=2014-01-01&to=2014-12-31';
+  const marker = `SC001-${Date.now().toString(36)}`;
+  const created: string[] = [];
+  /** By hand: each Project's computed value, from the plan of `beforeAll`. */
+  const expected = new Map<string, { amount: string; currency: string } | null>();
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+    await setAutomaticValues(h, true);
+    const em = h.em();
+    for (let index = 0; index < 50; index += 1) {
+      const project = await createProject(h, { title: `${marker} ${index}`, organizationIds: [TEST_ORGANIZATION_ID], visibility: 'everyone' });
+      created.push(project.id);
+      const link = async (kind: 'order' | 'quote_request', recordId: string) => {
+        const response = await callProjects(h, 'POST', `/${project.id}/links`, { payload: { kind, recordId } });
+        expect(response.statusCode, response.body).toBe(201);
+      };
+      // Every order is 100.00 net; a quote of 7 × (10 + index mod 5) at its desired price.
+      switch (index % 5) {
+        case 0:
+          expected.set(project.id, null);
+          break;
+        case 1:
+          await link('order', (await seedCrmOrder(em)).id);
+          expected.set(project.id, { amount: '100.00', currency: 'PLN' });
+          break;
+        case 2:
+          await link('order', (await seedCrmOrder(em)).id);
+          await link('order', (await seedCrmOrder(em)).id);
+          // Placed later, in another currency: left out (FR-009).
+          await link('order', (await seedCrmOrder(em, { currency: 'EUR' })).id);
+          expected.set(project.id, { amount: '200.00', currency: 'PLN' });
+          break;
+        case 3: {
+          const price = 10 + (index % 7);
+          await link('quote_request', (await submitCrmQuoteRequest(h, { desiredUnitPrice: price })).id);
+          expected.set(project.id, { amount: `${7 * price}.00`, currency: 'PLN' });
+          break;
+        }
+        default:
+          // Orders win over a quote (FR-001); a cancelled one does not count (FR-007).
+          await link('quote_request', (await submitCrmQuoteRequest(h)).id);
+          await link('order', (await seedCrmOrder(em)).id);
+          await link('order', (await seedCrmOrder(em, { status: 'cancelled' })).id);
+          expected.set(project.id, { amount: '100.00', currency: 'PLN' });
+      }
+      await em.getConnection().execute(`update "projects" set "created_at" = ? where "id" = ?`, [new Date(Date.UTC(2014, 3, 1, 0, index)), project.id]);
+    }
+    await sweepValues(h);
+  });
+
+  afterAll(async () => {
+    await setAutomaticValues(h, false);
+    await deleteProjects(h, created);
+    await teardownBackendServer(h);
+  });
+
+  it('the list and the project give the values computed by hand', async () => {
+    const response = await callProjects(h, 'GET', `?q=${marker}&limit=100`);
+    expect(response.statusCode, response.body).toBe(200);
+    const listed = new Map(ProjectListResponseSchema.parse(response.json()).items.map((item) => [item.id, item.value]));
+    expect(listed).toEqual(expected);
+    for (const id of created.slice(0, 10)) expect((await getProject(h, id)).value).toEqual(expected.get(id));
+  });
+
+  it('analytics averages and ranks the same values', async () => {
+    const values = [...expected.values()].filter((value): value is { amount: string; currency: string } => value !== null);
+    // In cents, rounded half up as `numeric` rounds.
+    const sum = values.reduce((total, value) => total + Math.round(Number(value.amount) * 100), 0);
+    const averageCents = Math.floor((2 * sum + values.length) / (2 * values.length));
+    const average = `${Math.floor(averageCents / 100)}.${String(averageCents % 100).padStart(2, '0')}`;
+    const value = ProjectAnalyticsValueResponseSchema.parse(
+      (await callProjects(h, 'GET', `/analytics/value?${RANGE_2014}`)).json(),
+    );
+    expect(value.data.average).toEqual([{ currency: 'PLN', amount: average, count: values.length }]);
+    expect(value.excluded).toEqual({ noValue: 10, valueUnavailable: 0 });
+    const top = ProjectAnalyticsTopOpenResponseSchema.parse((await callProjects(h, 'GET', `/analytics/top-open?${RANGE_2014}`)).json());
+    const highest = [...values.map((each) => Number(each.amount))].sort((a, b) => b - a).slice(0, 5);
+    expect(top.data.map((summary) => Number(summary.value!.amount))).toEqual(highest);
   });
 });
