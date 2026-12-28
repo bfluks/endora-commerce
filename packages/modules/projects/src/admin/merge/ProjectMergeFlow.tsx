@@ -391,6 +391,10 @@ function PreviewReview(props: PreviewReviewProps): ReactNode {
                 loserName={props.loserName}
                 value={props.fieldChoices[field.code] ?? field.default}
                 onChange={(choice): void => props.onFieldChoice(field.code, choice)}
+                // `specs/223-project-value-and-parties/` FR-025 — said only while automatic values are on.
+                {...(field.inEffect === undefined
+                  ? {}
+                  : { note: own(field.inEffect ? 'merge.value.inEffect' : 'merge.value.notInEffect', { name: props.survivorName }) })}
               />
             ))}
             {preview.customFields.map((field) => (
@@ -425,9 +429,12 @@ function ValueChoice(props: {
   loserName: string;
   value: RecordMergeChoice;
   onChange: (choice: RecordMergeChoice) => void;
+  /** A sentence under the choices that describes them: whether the value kept will be in effect. */
+  note?: string;
 }): ReactNode {
   const own = useTranslation('projects');
   const labelId = useId();
+  const noteId = `${labelId}-note`;
   const option = (choice: RecordMergeChoice, from: string, text: string | null): ReactNode => (
     <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border px-3 py-2 text-sm has-[:checked]:border-primary">
       <input
@@ -448,10 +455,20 @@ function ValueChoice(props: {
       <p id={labelId} className="text-sm font-medium">
         {props.label}
       </p>
-      <div role="radiogroup" aria-labelledby={labelId} className="grid gap-2 sm:grid-cols-2">
+      <div
+        role="radiogroup"
+        aria-labelledby={labelId}
+        {...(props.note === undefined ? {} : { 'aria-describedby': noteId })}
+        className="grid gap-2 sm:grid-cols-2"
+      >
         {option('survivor', own('merge.value.from', { name: props.survivorName }), props.survivor)}
         {option('loser', own('merge.value.from', { name: props.loserName }), props.loser)}
       </div>
+      {props.note === undefined ? null : (
+        <p id={noteId} className="text-xs text-muted-foreground">
+          {props.note}
+        </p>
+      )}
     </div>
   );
 }

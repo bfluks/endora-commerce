@@ -182,6 +182,23 @@ describe('the Project merge flow', () => {
     expect(onStarted).toHaveBeenCalledWith(expect.objectContaining({ id: MERGE }));
   });
 
+  // `specs/223-project-value-and-parties/` FR-025 — the value offered is the manual one; while automatic values are on, the preview says whether it is in effect.
+  it.each([
+    { case: 'overridden: the value kept is in effect', inEffect: true as boolean | undefined, note: 'merge.value.inEffect' },
+    { case: 'automatic: the value kept is stored, not in effect', inEffect: false as boolean | undefined, note: 'merge.value.notInEffect' },
+    { case: 'automatic values off: nothing is said', inEffect: undefined, note: null },
+  ])('says under the value whether the survivor’s manual value is in effect — $case', async ({ inEffect, note }) => {
+    const value = { code: 'value', survivor: { amount: '10.00', currency: 'PLN' }, loser: { amount: '20.00', currency: 'PLN' }, default: 'survivor' as const };
+    postSpy.mockResolvedValueOnce({ data: preview({ fields: [inEffect === undefined ? value : { ...value, inEffect }] }) });
+    const user = userEvent.setup();
+    renderFlow();
+    await pickDuplicate(user);
+    const group = await screen.findByRole('radiogroup', { name: EN['merge.field.value']! });
+    const texts = [EN['merge.value.inEffect']!, EN['merge.value.notInEffect']!].map((text) => text.replace('{name}', 'PRJ-000001 Tender'));
+    if (note === null) for (const text of texts) expect(screen.queryByText(text)).toBeNull();
+    else expect(group).toHaveAccessibleDescription(EN[note]!.replace('{name}', 'PRJ-000001 Tender'));
+  });
+
   it('names the Organizations gaining access and starts only once that is confirmed apart (FR-090)', async () => {
     const gained = { id: '00000000-0000-4000-8000-000000192d09', name: 'Acme Builders' };
     postSpy.mockResolvedValueOnce({ data: preview({ organizationsGainingAccess: [gained] }) });

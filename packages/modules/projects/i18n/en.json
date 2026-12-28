@@ -773,6 +773,8 @@
   "merge.preview.values.hint": "Choose the value to keep. Empty values take the other project's.",
   "merge.preview.values.none": "Both projects hold the same values.",
   "merge.value.from": "From {name}",
+  "merge.value.inEffect": "{name} uses its value entered by hand, so the value kept here is the one in effect.",
+  "merge.value.notInEffect": "{name} has an automatic value, so the value kept here is stored but not in effect.",
   "merge.value.empty": "Not set",
   "merge.value.yes": "Yes",
   "merge.value.no": "No",

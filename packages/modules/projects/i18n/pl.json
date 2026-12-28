@@ -773,6 +773,8 @@
   "merge.preview.values.hint": "Wybierz wartość do zachowania. Puste wartości przyjmą wartość drugiego projektu.",
   "merge.preview.values.none": "Oba projekty mają te same wartości.",
   "merge.value.from": "Z {name}",
+  "merge.value.inEffect": "Projekt {name} używa wartości wpisanej ręcznie, więc zachowana tu wartość będzie obowiązywać.",
+  "merge.value.notInEffect": "Projekt {name} ma wartość automatyczną, więc zachowana tu wartość zostanie zapisana, ale nie będzie obowiązywać.",
   "merge.value.empty": "Nie ustawiono",
   "merge.value.yes": "Tak",
   "merge.value.no": "Nie",
