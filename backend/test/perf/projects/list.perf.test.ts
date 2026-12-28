@@ -1,4 +1,4 @@
-// perf-weight: fast — about 25 s locally (2026-10-27: seeding 1 000 Projects with their Stages, Organizations and Members, then 9 × 21 list reads); not yet timed on the CI runner.
+// perf-weight: fast — about 25 s locally (2026-10-27: seeding 1 000 Projects with their Stages, Organizations and Members, then 9 × 21 list reads), and the computed value (223 T052) adds 1 000 quote-based Projects and a screen of 200 quotes; not yet timed on the CI runner.
 import type { EntityManager } from '@mikro-orm/postgresql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -6,8 +6,10 @@ import {
   teardownBackendServer,
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
-import { TEST_ADMIN_ID } from '../../helpers/test-actors.js';
-import { seedCrmAdmin, seedCrmOrganization } from '../../helpers/seed-crm.js';
+import { TEST_ADMIN_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { seedCrmAdmin, seedCrmOrganization, seedCrmSalesRep, setCrmSetting, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
+import { cloneIdSql, cloneRows, deleteSeeded, seedProjects } from '../../helpers/project-value-perf-seed.js';
+import { setAutomaticValues } from '../../integration/projects/helpers.js';
 
 /**
  * `specs/163-projects-and-tasks/` T137 — SC-008: the Projects list, filtered
@@ -183,4 +185,112 @@ describe.skipIf(!shouldRun)('projects — the list at 1 000 Projects (T137, SC-0
     );
     for (const name of Object.keys(reads)) expect(measured[name], name).toBeLessThan(p95Budget);
   }, 600_000);
+});
+
+/**
+ * `specs/223-project-value-and-parties/` T052 — the list sorted by the computed value, checked on
+ * read (research R-1): at 1 000 quote-based Projects under 2 s with `quote_requests.visibility` at
+ * `everyone` and at `own`, and a Project's screen with 200 linked quotes. The 50 000 Projects are
+ * `value-sweep.perf.test.ts`'s, a heavy file, so this one stays fast.
+ *
+ * Tuning knobs (env): PERF_RUN; PERF_PROJECTS_VALUE_SMALL (1 000); PERF_ITERATIONS (20);
+ * PERF_PROJECTS_LIST_P95_MS (2 000).
+ */
+describe.skipIf(!shouldRun)('projects — the list by computed value (223 T052)', () => {
+  const small = Number(process.env['PERF_PROJECTS_VALUE_SMALL'] ?? '1000');
+  const SETS = {
+    small: { projects: 'PRJ-VPS-', quotes: 'QR-VPS-', seed: 'vps', count: small },
+    detail: { projects: 'PRJ-VPD-', quotes: 'QR-VPD-', seed: 'vpd', count: 200 },
+  } as const;
+  let h: BackendServerHandle;
+  let narrowed: { cookies: { b2b_session: string }; adminUserId: string; undo: () => void };
+  let rep: { cookies: { b2b_session: string }; adminUserId: string; undo: () => void };
+  let detailId = '';
+
+  const sql = (query: string, params: unknown[] = []) => h.em().getConnection().execute(query, params);
+
+  /** `set.count` quote-based Projects, each linked to its own quote and storing its figure as current. */
+  async function seedSet(set: (typeof SETS)[keyof typeof SETS], templateId: string, projects: number): Promise<void> {
+    const em = h.em().fork();
+    await seedProjects(em, { count: projects, seed: `${set.seed}-p`, numberPrefix: set.projects, organizationSql: `'${TEST_ORGANIZATION_ID}'::uuid` });
+    await cloneRows(em, {
+      table: 'quote_requests',
+      templateId,
+      count: set.count,
+      seed: `${set.seed}-q`,
+      numberPrefix: set.quotes,
+      // Half of them the narrowed administrator's: assigned to them.
+      overrides: {
+        assigned_admin_user_id: `case when g % 2 = 0 then '${narrowed.adminUserId}'::uuid end`,
+        created_at: `now() - make_interval(mins => g)`,
+      },
+    });
+    await sql(
+      `insert into "project_links" ("project_id", "record_kind", "record_id", "organization_id")
+       select ${cloneIdSql(`${set.seed}-p`, projects === 1 ? '1' : 'g')}, 'quote_request', ${cloneIdSql(`${set.seed}-q`)}, ?
+         from generate_series(1, ?) g`,
+      [TEST_ORGANIZATION_ID, set.count],
+    );
+    await sql(
+      `update "projects" p set "computed_source" = 'quote', "computed_currency" = 'PLN', "computed_agreement" = 'none',
+              "computed_amount" = (substring(p."number" from '\\d+$')::int * 10)::numeric,
+              "computed_quote_request_id" = ${cloneIdSql(`${set.seed}-q`, `substring(p."number" from '\\d+$')::int`)},
+              "computed_revision" = p."value_revision", "computed_at" = now()
+        where p."number" like ?`,
+      [`${set.projects}%`],
+    );
+  }
+
+  async function measure(label: string, url: string, cookies: Record<string, string>, runs: number): Promise<number> {
+    const samples: number[] = [];
+    for (let run = 0; run <= runs; run += 1) {
+      const started = performance.now();
+      const response = await h.app.inject({ method: 'GET', url, cookies });
+      const elapsed = performance.now() - started;
+      expect(response.statusCode, `${label}: ${response.body.slice(0, 300)}`).toBe(200);
+      if (run > 0) samples.push(elapsed);
+    }
+    return p95(samples);
+  }
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+    narrowed = await seedCrmAdmin(h.em(), 'perf-value-narrowed', ['projects:read', 'orders:read', 'rfqs:read']);
+    rep = await seedCrmSalesRep(h.em().fork(), [TEST_ORGANIZATION_ID], ['projects:read', 'orders:read', 'rfqs:read']);
+    const template = (await submitCrmQuoteRequest(h)).id;
+    await seedSet(SETS.small, template, SETS.small.count);
+    await seedSet(SETS.detail, template, 1);
+    detailId = ((await sql(`select "id" from "projects" where "number" = ?`, [`${SETS.detail.projects}1`])) as Array<{ id: string }>)[0]!.id;
+    await sql(`analyze "projects", "project_links", "quote_requests", "quote_request_items"`);
+    await setAutomaticValues(h, true);
+  }, 1_800_000);
+
+  afterAll(async () => {
+    await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
+    await setAutomaticValues(h, false);
+    const em = h.em().fork();
+    for (const set of Object.values(SETS)) await deleteSeeded(em, { projects: set.projects, quotes: set.quotes });
+    narrowed.undo();
+    rep.undo();
+    await teardownBackendServer(h);
+  }, 1_800_000);
+
+  it(`${small} quote-based Projects by value, under everyone and own, and a screen with 200 linked quotes: < ${p95Budget} ms p95`, async () => {
+    const list = `/api/v1/admin/projects?limit=50&sort=value&order=desc&q=${SETS.small.projects}`;
+    const measured: Record<string, number> = {};
+    measured['everyone, full reach'] = await measure('everyone', list, narrowed.cookies, iterations);
+    measured['everyone, limited reach'] = await measure('limited', list, rep.cookies, iterations);
+    await setCrmSetting(h, 'quote_requests.visibility', 'own');
+    try {
+      measured['own, full reach seeing half'] = await measure('own', list, narrowed.cookies, iterations);
+      measured['screen, 200 quotes, own'] = await measure('detail', `/api/v1/admin/projects/${detailId}`, narrowed.cookies, iterations);
+      measured['links, 200 quotes, own'] = await measure('links', `/api/v1/admin/projects/${detailId}/links`, narrowed.cookies, iterations);
+    } finally {
+      await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
+    }
+    // eslint-disable-next-line no-console -- the measurement is the output (T052).
+    console.log(`[perf] projects by computed value, ${small} Projects: ` + Object.entries(measured).map(([k, v]) => `${k} p95 ${v.toFixed(0)} ms`).join('; '));
+    for (const [name, value] of Object.entries(measured)) expect(value, name).toBeLessThan(p95Budget);
+  }, 1_800_000);
+
 });

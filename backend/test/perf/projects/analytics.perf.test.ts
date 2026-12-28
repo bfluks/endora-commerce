@@ -6,8 +6,10 @@ import {
   teardownBackendServer,
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
-import { TEST_ADMIN_ID } from '../../helpers/test-actors.js';
-import { seedCrmAdmin } from '../../helpers/seed-crm.js';
+import { TEST_ADMIN_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { seedCrmAdmin, setCrmSetting, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
+import { cloneIdSql, cloneRows, deleteSeeded, seedProjects } from '../../helpers/project-value-perf-seed.js';
+import { setAutomaticValues } from '../../integration/projects/helpers.js';
 
 /**
  * `specs/163-projects-and-tasks/` T129 — plan *Performance Goals*: each
@@ -172,4 +174,89 @@ describe.skipIf(!shouldRun)('projects — analytics at 1 000 Projects (T129)', (
     );
     for (const figure of FIGURES) expect(measured[figure], figure).toBeLessThan(p95Budget);
   }, 600_000);
+});
+
+/**
+ * `specs/223-project-value-and-parties/` T052 — the money figures over the computed value at
+ * 1 000 quote-based Projects, a third of them lost, for an administrator of full reach without
+ * `rfqs:see_all` while `quote_requests.visibility` is `own` and they see half of the quotes: each
+ * figure asks `quote_requests` about every quote it sums, in chunks of 1 000. Under the 2 s above.
+ *
+ * Tuning knobs (env): PERF_RUN; PERF_PROJECTS_ANALYTICS_PROJECTS (1 000); PERF_ITERATIONS (20);
+ * PERF_PROJECTS_ANALYTICS_P95_MS (2 000).
+ */
+describe.skipIf(!shouldRun)('projects — analytics over the computed value (223 T052)', () => {
+  const VALUE_PREFIX = 'PRJ-VAPERF-';
+  const QUOTE_PREFIX = 'QR-VAPERF-';
+  const MONEY = ['value', 'top-open', 'losses'] as const;
+  let h: BackendServerHandle;
+  let narrowed: { cookies: { b2b_session: string }; adminUserId: string; undo: () => void };
+
+  const sql = (query: string, params: unknown[] = []) => h.em().getConnection().execute(query, params);
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+    narrowed = await seedCrmAdmin(h.em(), 'perf-value-analytics', ['projects:read', 'projects:analytics', 'orders:read', 'rfqs:read']);
+    const template = (await submitCrmQuoteRequest(h)).id;
+    const em = h.em().fork();
+    await seedProjects(em, { count: projectCount, seed: 'vap-p', numberPrefix: VALUE_PREFIX, organizationSql: `'${TEST_ORGANIZATION_ID}'::uuid` });
+    await cloneRows(em, {
+      table: 'quote_requests',
+      templateId: template,
+      count: projectCount,
+      seed: 'vap-q',
+      numberPrefix: QUOTE_PREFIX,
+      overrides: { assigned_admin_user_id: `case when g % 2 = 0 then '${narrowed.adminUserId}'::uuid end` },
+    });
+    await sql(
+      `insert into "project_links" ("project_id", "record_kind", "record_id", "organization_id")
+       select ${cloneIdSql('vap-p')}, 'quote_request', ${cloneIdSql('vap-q')}, ? from generate_series(1, ?) g`,
+      [TEST_ORGANIZATION_ID, projectCount],
+    );
+    await sql(
+      `update "projects" p set "computed_source" = 'quote', "computed_currency" = case when substring(p."number" from '\\d+$')::int % 5 = 0 then 'EUR' else 'PLN' end,
+              "computed_agreement" = 'none', "computed_amount" = (substring(p."number" from '\\d+$')::int * 10)::numeric,
+              "computed_quote_request_id" = ${cloneIdSql('vap-q', `substring(p."number" from '\\d+$')::int`)},
+              "computed_revision" = p."value_revision", "computed_at" = now()
+        where p."number" like ?`,
+      [`${VALUE_PREFIX}%`],
+    );
+    await sql(
+      `update "projects" p set "state" = 'lost', "closed_at" = p."created_at" + interval '1 day', "lost_stage_id" = p."current_stage_id",
+              "loss_reason_id" = (select r."id" from "project_loss_reasons" r where r."code" = 'price')
+        where p."number" like ? and substring(p."number" from '\\d+$')::int % 3 = 0`,
+      [`${VALUE_PREFIX}%`],
+    );
+    await sql(`analyze "projects", "project_links", "quote_requests"`);
+    await setAutomaticValues(h, true);
+    await setCrmSetting(h, 'quote_requests.visibility', 'own');
+  }, 1_800_000);
+
+  afterAll(async () => {
+    await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
+    await setAutomaticValues(h, false);
+    await deleteSeeded(h.em().fork(), { projects: VALUE_PREFIX, quotes: QUOTE_PREFIX });
+    narrowed.undo();
+    await teardownBackendServer(h);
+  }, 1_800_000);
+
+  it(`the money figures, for an administrator seeing half of the quotes under own: < ${p95Budget} ms p95`, async () => {
+    const range = `from=${day(-400)}&to=${day(1)}`;
+    const measured: Record<string, number> = {};
+    for (const figure of MONEY) {
+      const samples: number[] = [];
+      for (let run = 0; run <= iterations; run += 1) {
+        const started = performance.now();
+        const response = await h.app.inject({ method: 'GET', url: `/api/v1/admin/projects/analytics/${figure}?${range}`, cookies: narrowed.cookies });
+        const elapsed = performance.now() - started;
+        expect(response.statusCode, response.body).toBe(200);
+        if (run === 0) expect((response.json() as { excluded: { valueUnavailable?: number } }).excluded.valueUnavailable).toBeGreaterThan(0);
+        if (run > 0) samples.push(elapsed);
+      }
+      measured[figure] = p95(samples);
+    }
+    // eslint-disable-next-line no-console -- the measurement is the output (T052).
+    console.log(`[perf] projects analytics over the computed value, ${projectCount} Projects, own: ` + MONEY.map((f) => `${f} p95 ${measured[f]!.toFixed(0)} ms`).join('; '));
+    for (const figure of MONEY) expect(measured[figure], figure).toBeLessThan(p95Budget);
+  }, 1_800_000);
 });
