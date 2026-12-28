@@ -3,7 +3,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { PROJECT_ACCESS_READERS } from './services/project-access.js';
+import { PROJECT_ACCESS_READERS, VISIBLE_PROJECT_COLUMNS } from './services/project-access.js';
 
 /**
  * The `ProjectAccess` seam (`specs/163-projects-and-tasks/research.md` R-2).
@@ -103,7 +103,7 @@ const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
   'services/project-value-events.ts': 5,
   // Research R-2, R-4: the probe's three row sources, the selection of a batch, its revisions, its links,
   // the store of its figures, the put-off, and the raise the link and merge Commands call.
-  'services/project-value-service.ts': 11,
+  'services/project-value-service.ts': 16,
   'services/project-service.ts': 16,
   'services/record-project-service.ts': 1,
   'services/role-service.ts': 3,
@@ -327,6 +327,33 @@ describe('the ProjectAccess seam (R-2)', () => {
       counted[file] = readsIn(parse(join(BACKEND, file)), entities).length;
     }
     expect(counted).toEqual(RULE_SCOPED_READ_LEDGER);
+  });
+
+  /**
+   * `specs/223-project-value-and-parties/` research R-1 — the stored computed figure may come from a
+   * record the reader may not see, so only the value in effect may hand it on: it is not among the
+   * columns every read path selects, and no file but the value files names it.
+   */
+  describe('the computed columns', () => {
+    const COMPUTED = /\b(computed_amount|computed_currency|computed_source|computed_agreement|computed_quote_request_id)\b/;
+    const VALUE_FILES = ['domain/value-in-effect.ts', 'services/project-value-service.ts'];
+
+    function sources(dir: string): string[] {
+      return readdirSync(dir).flatMap((name) => {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) return sources(path);
+        return name.endsWith('.ts') && !name.endsWith('.test.ts') ? [relative(BACKEND, path).split(sep).join('/')] : [];
+      });
+    }
+
+    it('are not among the columns a read path selects, so no row spread can pass them on', () => {
+      expect(VISIBLE_PROJECT_COLUMNS).not.toMatch(COMPUTED);
+    });
+
+    it('are named by the value files alone', () => {
+      const naming = sources(BACKEND).filter((file) => COMPUTED.test(readFileSync(join(BACKEND, file), 'utf8')));
+      expect(naming.sort()).toEqual(VALUE_FILES);
+    });
   });
 
   describe('the detector itself', () => {

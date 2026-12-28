@@ -1289,7 +1289,17 @@ export interface ProjectRecord {
   currentStageId: string | null;
   currentStageName: string | null;
   organizationIds: string[];
+  /**
+   * The value in effect **for the caller** (`specs/223-project-value-and-parties/` FR-010, FR-014):
+   * the manual value while automatic values are off; while they are on, the computed one only if
+   * the caller may read the kind of record it comes from and reaches that record — otherwise
+   * `null`, with `valueBasis.unavailable`. An administrator, also one a system scope acts for
+   * (`withSystemScopeActingFor`), is answered as that administrator. **A caller in the system
+   * scope passes every check and so gets computed amounts**: it must not hand them to a person
+   * without asking what that person may read.
+   */
   valueAmount: string | null;
+  /** The currency of {@link valueAmount}; `null` exactly when it is. */
   valueCurrency: string | null;
   /**
    * `specs/223-project-value-and-parties/` — where `valueAmount` comes from, present while

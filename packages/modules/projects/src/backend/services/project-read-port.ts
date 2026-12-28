@@ -172,8 +172,12 @@ export async function projectRecordOf(
     currentStageId: row.current_stage_id,
     currentStageName: summary.currentStage?.name ?? null,
     organizationIds: summary.organizations.map((organization) => organization.id),
-    valueAmount: row.value_amount,
-    valueCurrency: row.value_currency,
+    // The value in effect for the caller (`specs/223-project-value-and-parties/` research R-1): the
+    // summary's, checked on read as every reading path's is — the manual value while automatic
+    // values are off. A caller in the system scope passes every check, so it gets computed amounts.
+    valueAmount: summary.value?.amount ?? null,
+    valueCurrency: summary.value?.currency ?? null,
+    ...(summary.valueBasis ? { valueBasis: summary.valueBasis } : {}),
     templateId: row.template_id,
     closedAt: row.closed_at === null ? null : new Date(row.closed_at),
     createdAt: new Date(row.created_at),

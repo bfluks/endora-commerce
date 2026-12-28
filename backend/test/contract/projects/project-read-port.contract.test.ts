@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ProjectDetail, ProjectReadPort } from '@endora-commerce/contracts';
-import { ModuleDisabledError } from '@endora-commerce/platform/kernel';
+import type { ProjectDetail, ProjectReadPort, ProjectRecord } from '@endora-commerce/contracts';
+import { enterSystemScope, ModuleDisabledError } from '@endora-commerce/platform/kernel';
+import { withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
+import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { resolveTenantContext } from '@endora-commerce/platform/composition';
 import { runWithTenantContext } from '../../../src/tenancy/tenant-context.js';
 import {
@@ -9,13 +11,15 @@ import {
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
 import { withModuleOff } from '../../helpers/off-state.js';
-import { seedCrmAdmin, seedCrmOrder, seedCrmOrganization } from '../../helpers/seed-crm.js';
+import { seedCrmAdmin, seedCrmOrder, seedCrmOrganization, setCrmSetting, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
 import {
   callProjects,
   createProject,
   deleteProjects,
+  setAutomaticValues,
   setProjectsVisibility,
   stageNamed,
+  sweepValues,
 } from '../../integration/projects/helpers.js';
 
 /**
@@ -154,5 +158,56 @@ describe('projects (contract) — projectReadPort', () => {
       await expect(as(member.adminUserId, async () => port().findById(open.id))).rejects.toBeInstanceOf(ModuleDisabledError);
     });
     expect((await as(member.adminUserId, () => port().findById(open.id)))?.id).toBe(open.id);
+  });
+
+  /**
+   * `specs/223-project-value-and-parties/` FR-010, FR-014, SC-003 — while automatic values are on,
+   * `valueAmount` is the value in effect for the caller: the system passes every check, an
+   * administrator a system scope acts for is answered as that administrator.
+   */
+  describe('the value in effect for the caller (223)', () => {
+    let project: ProjectDetail;
+    let quoteId = '';
+    let permitted: Person;
+    let restricted: Person;
+    const FROM_QUOTE = { valueAmount: '84.00', valueCurrency: 'PLN', valueBasis: { origin: 'computed', source: 'quote', agreement: 'none', unavailable: false } };
+    const UNAVAILABLE = { valueAmount: null, valueCurrency: null, valueBasis: { origin: 'computed', source: null, agreement: null, unavailable: true } };
+    const valueOf = (record: ProjectRecord | null) => ({ valueAmount: record?.valueAmount, valueCurrency: record?.valueCurrency, valueBasis: record?.valueBasis });
+
+    beforeAll(async () => {
+      await setAutomaticValues(h, true);
+      permitted = await seedCrmAdmin(h.em(), 'port-permitted', ['projects:read', 'rfqs:read']);
+      restricted = await seedCrmAdmin(h.em(), 'port-restricted', ['projects:read']);
+      project = await createProject(h, { title: 'Read port valued by a quote', visibility: 'everyone', organizationIds: [TEST_ORGANIZATION_ID] });
+      created.push(project.id);
+      quoteId = (await submitCrmQuoteRequest(h)).id;
+      const linked = await callProjects(h, 'POST', `/${project.id}/links`, { payload: { kind: 'quote_request', recordId: quoteId } });
+      expect(linked.statusCode, linked.body).toBe(201);
+      await sweepValues(h);
+    });
+
+    afterAll(async () => {
+      await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
+      await setAutomaticValues(h, false);
+      for (const person of [permitted, restricted]) person?.undo();
+    });
+
+    it.each([
+      { case: 'an administrator who may read quotes', call: () => as(permitted.adminUserId, () => port().findById(project.id)), expected: () => FROM_QUOTE },
+      { case: 'an administrator who may not', call: () => as(restricted.adminUserId, () => port().findById(project.id)), expected: () => UNAVAILABLE },
+      { case: 'the system', call: () => enterSystemScope('223: a system caller of the port', () => port().findById(project.id)), expected: () => FROM_QUOTE },
+    ])('answers $case', async ({ call, expected }) => {
+      expect(valueOf(await call())).toEqual(expected());
+    });
+
+    it('answers a system scope acting for an administrator from whom the quote is hidden as that administrator: no amount', async () => {
+      await setCrmSetting(h, 'quote_requests.visibility', 'own');
+      try {
+        const record = await withSystemScopeActingFor(permitted.adminUserId, '223: acting for an administrator', () => port().findById(project.id));
+        expect(valueOf(record)).toEqual(UNAVAILABLE);
+      } finally {
+        await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
+      }
+    });
   });
 });
