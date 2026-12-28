@@ -59,7 +59,8 @@ import { anyRowExists } from './scheduled-work-probe.js';
  * database refuses is put off for {@link VALUE_RETRY_FAILED_MS} and logged once with its
  * full error. A put-off locks as the store does, skipping a row an editor holds: that
  * Project keeps the moment it had and is not taken again in the pass. The pass always goes
- * on to its next batch and step.
+ * on to its next batch and step, and asks before each batch whether Projects is still
+ * present: switched off meanwhile, it stops.
  */
 
 export const VALUE_SWEEP_BATCH = 200;
@@ -100,6 +101,12 @@ export interface ProjectValueServiceDeps {
   /** `quote_requests`' read port — asked only while {@link quotesPresent} answers yes. */
   quoteRequests: Pick<QuoteRequestReadPort, 'findByIds' | 'amountsOf'>;
   quotesPresent: () => boolean;
+  /**
+   * Whether this module is present — the platform's answer, asked before each batch: a pass
+   * can run for many batches, and one that began before Projects was switched off must not
+   * go on writing after it.
+   */
+  isPresent: () => boolean;
   log: Pick<PlatformLogger, 'info' | 'error'>;
 }
 
@@ -156,6 +163,7 @@ export class ProjectValueService {
   async pass(now: Date = new Date()): Promise<ValueSweepSummary> {
     const state: PassState = { ownerDown: false, settled: new Set(), summary: { batches: 0, stored: 0, skipped: 0, putOff: 0 } };
     while (state.summary.batches < VALUE_SWEEP_MAX_BATCHES) {
+      if (!this.deps.isPresent()) break;
       const batch = await this.#nextBatch(now, state);
       if (batch === null) break;
       state.summary.batches += 1;

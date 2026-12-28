@@ -626,6 +626,7 @@ export function registerModule(ctx: ModuleContext): void {
             orders: lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
             quoteRequests: lazyPort<QuoteRequestReadPort>(ctx, 'quoteRequestReadPort'),
             quotesPresent: () => effectiveState.isPresent('quote_requests'),
+            isPresent: () => effectiveState.isPresent('projects'),
             log: ctx.log,
           }),
       )

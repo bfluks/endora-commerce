@@ -92,6 +92,7 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
     overrides: {
       orders?: Pick<OrderReadPort, 'findByIds'>;
       quoteRequests?: Pick<QuoteRequestReadPort, 'findByIds' | 'amountsOf'>;
+      isPresent?: () => boolean;
     } = {},
   ) {
     const errors: Array<{ context: Record<string, unknown>; message: string }> = [];
@@ -101,6 +102,7 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
       orders: overrides.orders ?? h.container.resolve<OrderReadPort>('orderReadPort'),
       quoteRequests: overrides.quoteRequests ?? h.container.resolve<QuoteRequestReadPort>('quoteRequestReadPort'),
       quotesPresent: () => true,
+      isPresent: overrides.isPresent ?? (() => true),
       log: {
         info: () => undefined,
         error: (context: object, message?: string) => void errors.push({ context: context as Record<string, unknown>, message: message ?? '' }),
@@ -565,6 +567,22 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
       expect(retryAt(await stored(held.project.id))).toBeNull();
       // The batch, then each project alone: the held one is not selected again in that pass.
       expect(reads).toBe(3);
+    });
+
+    it('stops before the next batch once Projects is switched off', async () => {
+      await settle();
+      const first = await projectWithOrder('Due before Projects is switched off');
+      const later = await projectWithQuote('Old when Projects is switched off');
+      await settle();
+      await sql(`update "projects" set "value_revision" = "value_revision" + 1 where "id" = ?`, [first.project.id]);
+      await sql(`update "projects" set "computed_at" = now() - interval '2 hours', "computed_amount" = '1.00' where "id" = ?`, [later.project.id]);
+      let asked = 0;
+      // Present for the first batch, switched off before the second.
+      const { pass } = sweepWith({ isPresent: () => (asked += 1) === 1 });
+      const summary = await pass();
+      expect(summary.batches).toBe(1);
+      expect(await due(first.project.id)).toBe(false);
+      expect((await stored(later.project.id)).computed_amount).toBe('1.00');
     });
 
     it('100 link, unlink and status changes made during a backfill are all stored after one tick (SC-002)', async () => {
