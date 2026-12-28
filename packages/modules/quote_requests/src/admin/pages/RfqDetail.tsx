@@ -2070,13 +2070,22 @@ function ModifyCard({
       t('rfq.detail.modify.lineGroup', { number: lines.indexOf(l) + 1 });
   };
 
+  /**
+   * A line's accessible name: with its variant while it still is the stored product, so two variants
+   * of one product differ (contracts/admin-ui.md §2a).
+   */
+  const lineLabel = (l: ModifyLineDraft): string => {
+    const variant = modifyLineView(l).orig?.variantLabel;
+    return variant ? `${lineName(l)} (${variant})` : lineName(l);
+  };
+
   // Feature 159 (research N-33) — the open split, and where its new line may go.
   const splitLine = splitting !== null ? lines.find((l) => l.key === splitting) : undefined;
   /** The label of a row: a line by its name, a separator as "Separator “<title>”". */
   const rowLabel = (row: ModifyRow): string =>
     isSeparatorDraft(row)
       ? tGroups('quoteLines.separator.ariaRow', { title: row.title.trim() || tGroups('quoteLines.separator.titleLabel') })
-      : lineName(row);
+      : lineLabel(row);
   const separatorMoveLabels = useSeparatorMoveLabels<ModifyRow>();
   const knownGroupKeys = new Set(groups.map((group) => group.key));
   const confirmSplit = (split: { quantity: number; targetKey: string | null }): void => {
@@ -2392,7 +2401,7 @@ function ModifyCard({
                   value={row.lineDescription}
                   error={fieldErrors.get(row.key) ?? null}
                   disabled={busy}
-                  lineName={lineName(row)}
+                  lineName={lineLabel(row)}
                   onChange={(next): void => {
                     updateLine(row.key, { lineDescription: next });
                     clearFieldError(row.key);
@@ -2474,7 +2483,7 @@ function ModifyCard({
                       <ProductPicker
                         mode="select"
                         id={`rfq-modify-${l.key}-product`}
-                        ariaLabel={tGroups('quoteLines.line.product', { name: lineName(l) })}
+                        ariaLabel={tGroups('quoteLines.line.product', { name: lineLabel(l) })}
                         value={l.productId || null}
                         showNoFixedPriceMarker
                         // A list wider than the cell, names on two lines: the field shows a name's start only.
@@ -2530,7 +2539,7 @@ function ModifyCard({
                   </div>
                   {/* The line's name, for the accessible names of its fields. */}
                   <span id={`rfq-modify-${l.key}-name`} hidden>
-                    {lineName(l)}
+                    {lineLabel(l)}
                   </span>
                 </LineIdentityCell>
                 <TableCell className="align-top">
@@ -2591,8 +2600,8 @@ function ModifyCard({
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8"
-                        aria-label={splitLabels.action({ name: lineName(l) })}
-                        title={splitLabels.action({ name: lineName(l) })}
+                        aria-label={splitLabels.action({ name: lineLabel(l) })}
+                        title={splitLabels.action({ name: lineLabel(l) })}
                         disabled={busy}
                         onClick={(): void => setSplitting(l.key)}
                       >
@@ -2604,8 +2613,8 @@ function ModifyCard({
                       variant="ghost"
                       size="icon"
                       className="h-8 w-8"
-                      aria-label={tGroups('quoteLines.line.remove', { name: lineName(l) })}
-                      title={tGroups('quoteLines.line.remove', { name: lineName(l) })}
+                      aria-label={tGroups('quoteLines.line.remove', { name: lineLabel(l) })}
+                      title={tGroups('quoteLines.line.remove', { name: lineLabel(l) })}
                       disabled={busy}
                       onClick={(): void => removeRow(l.key)}
                     >
@@ -2636,7 +2645,7 @@ function ModifyCard({
         />
         {splitLine ? (
           <SplitLineDialog
-            lineName={lineName(splitLine)}
+            lineName={lineLabel(splitLine)}
             quantity={Number(splitLine.quantity)}
             targets={[
               ...groups.map((group) => ({ key: group.key, name: group.name.trim() || groupLabels.groupName })),

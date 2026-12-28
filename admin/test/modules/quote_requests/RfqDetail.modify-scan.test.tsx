@@ -65,12 +65,12 @@ describe('RfqDetail Modify — a scannable editor (SALES-16)', () => {
     expect(within(panel).queryByText('rfq.detail.modify.title')).toBeNull();
     expect(within(panel).getByRole('region', { name: 'rfq.detail.modify.section.terms' })).toBeInTheDocument();
     const lines = within(panel).getByRole('region', { name: 'rfq.detail.modify.section.lines' });
-    expect(within(lines).getByRole('row', { name: 'Widget' })).toBeInTheDocument();
+    expect(within(lines).getByRole('row', { name: 'Widget (Blue)' })).toBeInTheDocument();
   });
 
   it('heads the line table: Product, quantity, agreed price, reference and difference in one, proposed, total', async () => {
     const panel = await openModify();
-    const head = within(panel).getByRole('row', { name: 'Widget' }).closest('table')!.querySelector('thead')!;
+    const head = within(panel).getByRole('row', { name: 'Widget (Blue)' }).closest('table')!.querySelector('thead')!;
     // No attribute column is configured here (the line catalogue answers nothing).
     expect(within(head).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
       'rfq.detail.modify.product',
@@ -85,7 +85,7 @@ describe('RfqDetail Modify — a scannable editor (SALES-16)', () => {
 
   it('names the product picker of a line by the line, visible header or not', async () => {
     const panel = await openModify();
-    const line = within(panel).getByRole('row', { name: 'Widget' });
+    const line = within(panel).getByRole('row', { name: 'Widget (Blue)' });
     // Spec 208 review: "Product: <name>" (the harness shows the key of the module bundle it does not load).
     expect(within(line).getByRole('button', { name: 'quote_requests.quoteLines.line.product' })).toBeInTheDocument();
   });

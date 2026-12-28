@@ -809,3 +809,36 @@ describe('Modify — table layout (U1, U2)', () => {
     expect(table.parentElement!.className).toContain('group/lines-scroll');
   });
 });
+
+describe('RfqDetail Modify — two variants of one product (contracts/admin-ui.md §2a)', () => {
+  it('names every control of a line with its variant', async () => {
+    const [lamp] = quote()['items'] as Array<Record<string, unknown>>;
+    const items = [
+      { ...lamp, groupId: null, variantId: uuid(21), variantLabel: 'Red' },
+      { ...lamp, id: LINE.cable, groupId: null, position: 1, variantId: uuid(22), variantLabel: 'Blue' },
+    ];
+    serve({ quote: () => quote({ items }) });
+    renderRfqDetail(RfqDetail, 'en', SCREEN_BUNDLE, ['rfqs:handle', 'catalog:read']);
+    await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
+
+    for (const name of ['Brass lamp (Red)', 'Brass lamp (Blue)']) {
+      const line = await screen.findByRole('row', { name });
+      expect(quantity(line)).toHaveValue(2);
+      expect(agreed(line)).toHaveValue(10);
+      expect(description(line)).toHaveValue('Brass finish');
+      expect(within(line).getByRole('button', { name: en('quoteLines.line.remove', { name }) })).toBeInTheDocument();
+      expect(within(line).getByRole('button', { name: en('lineGroups.announce.handle', { name }) })).toBeInTheDocument();
+    }
+  });
+});
+
+describe('Polish move announcements', () => {
+  it('never open a sentence with the row name: a separator is named in lower case', () => {
+    const pl = JSON.parse(
+      readFileSync(resolve(process.cwd(), '../packages/modules/quote_requests/i18n/pl.json'), 'utf8'),
+    ) as Record<string, string>;
+    const announcements = Object.entries(pl).filter(([key]) => key.startsWith('lineGroups.announce.'));
+    expect(announcements.length).toBeGreaterThan(0);
+    expect(announcements.filter(([, text]) => /(^|[.!?] )\{name\}/.test(text))).toEqual([]);
+  });
+});

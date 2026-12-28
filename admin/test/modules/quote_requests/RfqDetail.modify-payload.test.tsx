@@ -126,7 +126,7 @@ describe('RfqDetail Modify — reference, proposal, live difference, payload', (
 
   it('names every line group — a stored line by its product, a new one generically (review fix N7)', async () => {
     await openModify({}, 'reject');
-    expect(screen.getByRole('row', { name: 'Widget' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'Widget (Blue)' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'quote_requests.quoteLines.addEmptyLine' }));
     expect(screen.getByRole('row', { name: 'rfq.detail.modify.lineGroup' })).toBeInTheDocument();
   });

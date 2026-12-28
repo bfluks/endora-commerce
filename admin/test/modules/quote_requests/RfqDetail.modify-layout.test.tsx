@@ -67,7 +67,7 @@ beforeEach(() => {
 describe('RfqDetail Modify — the line table cannot push its card (issue #2002)', () => {
   it('puts the table in its own horizontal scroll container, with nothing in between', async () => {
     const panel = await openModify();
-    const line = within(panel).getByRole('row', { name: 'Widget' });
+    const line = within(panel).getByRole('row', { name: 'Widget (Blue)' });
     const table = line.closest('table')!;
     // The measured container of the read view: a second wrapper would scroll instead, and the
     // sticky product cell would stick to it.
@@ -78,7 +78,7 @@ describe('RfqDetail Modify — the line table cannot push its card (issue #2002)
 
   it('heads every cell of a line with a column header, whatever the width', async () => {
     const panel = await openModify();
-    const line = within(panel).getByRole('row', { name: 'Widget' });
+    const line = within(panel).getByRole('row', { name: 'Widget (Blue)' });
     const heads = within(line.closest('table')!.querySelector('thead')!).getAllByRole('columnheader');
     expect(line.children).toHaveLength(heads.length);
     // The product cell heads its row, so a screen reader names each figure by the line.

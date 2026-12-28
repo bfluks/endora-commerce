@@ -112,7 +112,7 @@ async function overviewRow(): Promise<HTMLElement> {
 async function modifyLine(language: Language): Promise<HTMLElement> {
   await screen.findByText('Widget');
   fireEvent.click(screen.getByRole('tab', { name: tr(language, 'rfq.detail.tabs.modify') }));
-  return screen.findByRole('row', { name: 'Widget' });
+  return screen.findByRole('row', { name: 'Widget (Blue)' });
 }
 
 beforeEach(() => {

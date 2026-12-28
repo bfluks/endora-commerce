@@ -225,7 +225,7 @@ położenie separatora „…”", "Przenieś separator „…”"), through `Li
 `getLineMoveLabels`; its row and its move announcements name it "Separator “<title>”" (sixth review
 round). On the create screen a line carried from a base quote shows its variant beside the name and
 the customer's note under *Customer's note:* (`LineTexts`), as *Overview* does, and every name that
-carries the product (link, quantity, price, description, move, *Remove*) carries the variant too. A refusal's `items.N.lineDescription` and `separators.N`
+carries the product (link, quantity, price, description, move, *Remove*) carries the variant too. *Modify* names its stored lines the same way. A refusal's `items.N.lineDescription` and `separators.N`
 paths are mapped to rows and translated messages by one helper, `lines/line-refusals.ts`, used by both
 pages; the server's own `issue` is never shown.
 

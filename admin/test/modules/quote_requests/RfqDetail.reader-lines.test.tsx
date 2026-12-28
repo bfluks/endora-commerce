@@ -83,9 +83,10 @@ describe('Overview — a role with rfqs:read alone and the 208 read table', () =
   it('reads the lines through the line catalogue GET and shows the 208 table, offering no write', async () => {
     renderRfqDetail(RfqDetail, 'en', BUNDLES, ['rfqs:read']);
     const table = (await screen.findByText('Brass lamp')).closest('table') as HTMLTableElement;
-    expect(getSpy).toHaveBeenCalledWith(`/api/v1/admin/quote-requests/${RFQ_ID}/line-catalog`);
     // The catalogue's code and attribute column, the description and the separator band.
     expect(await within(table).findByText('LMP-01')).toBeInTheDocument();
+    // Asserted once its answer is on screen: the read starts after the table's first render.
+    expect(getSpy).toHaveBeenCalledWith(`/api/v1/admin/quote-requests/${RFQ_ID}/line-catalog`);
     expect(within(table).getByRole('columnheader', { name: 'Finish' })).toBeInTheDocument();
     expect(within(table).getByText('Brass')).toBeInTheDocument();
     expect(table).toHaveTextContent('Polished by hand');

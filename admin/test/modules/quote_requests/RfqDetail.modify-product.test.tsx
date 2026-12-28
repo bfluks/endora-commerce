@@ -60,7 +60,7 @@ describe('RfqDetail Modify — a kept line shows its product', () => {
   it('fills the product field of a kept line without any interaction', async () => {
     renderRfqDetail(RfqDetail);
     await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
-    const line = await screen.findByRole('row', { name: 'Widget' });
+    const line = await screen.findByRole('row', { name: 'Widget (Blue)' });
     const field = line.querySelector<HTMLInputElement>('input[role="combobox"]');
     expect(field).not.toBeNull();
     await waitFor(() => expect(field!.value).toBe('Widget'));
@@ -73,7 +73,7 @@ describe('RfqDetail Modify — a kept line shows its product', () => {
   it('raises the sticky cell of a product field while its list is open, above the other sticky cells', async () => {
     renderRfqDetail(RfqDetail);
     await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
-    const line = await screen.findByRole('row', { name: 'Widget' });
+    const line = await screen.findByRole('row', { name: 'Widget (Blue)' });
     const field = line.querySelector<HTMLInputElement>('input[role="combobox"]')!;
     const cell = field.closest('th, td')!;
     expect(cell.className).toContain('sticky');

@@ -204,7 +204,7 @@
   "lineGroups.announce.grabbed": "Podniesiono {name} w sekcji {section}, pozycja {index} z {total}.",
   "lineGroups.announce.moved": "Przeniesiono {name} do sekcji {section}, pozycja {index} z {total}.",
   "lineGroups.announce.dropped": "Upuszczono {name} w sekcji {section}, pozycja {index} z {total}.",
-  "lineGroups.announce.cancelled": "Anulowano przenoszenie. {name} wraca do sekcji {section}, pozycja {index} z {total}.",
+  "lineGroups.announce.cancelled": "Anulowano przenoszenie: {name} wraca do sekcji {section}, pozycja {index} z {total}.",
   "lineGroups.announce.groupGrabbed": "Podniesiono grupę {name}, pozycja {index} z {total}.",
   "lineGroups.announce.groupMoved": "Przeniesiono grupę {name} na pozycję {index} z {total}.",
   "lineGroups.announce.groupDropped": "Upuszczono grupę {name} na pozycji {index} z {total}.",
