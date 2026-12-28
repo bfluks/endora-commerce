@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { OrderReadPort, QuoteRequestReadPort } from '@endora-commerce/contracts';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import { enterSystemScope } from '@endora-commerce/platform/kernel';
@@ -761,6 +761,23 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
       const { project: made, newer } = await projectWithTwoQuotes('The newer quote moves');
       await sql(`update "quote_requests" set "organization_id" = ? where "id" = ?`, [await elsewhere(), newer.id]);
       expect(await computedAs(made.id, rep.cookies)).toEqual(OLDER);
+    });
+
+    it('takes a quote Quote Requests stops answering between its two reads as unanswered, never as one without a price', async () => {
+      const { project: made, newer } = await projectWithTwoQuotes('The newer quote goes out of reach between two reads');
+      const quotes = h.container.resolve<QuoteRequestReadPort>('quoteRequestReadPort');
+      const amountsOf = quotes.amountsOf.bind(quotes);
+      // The reader's own amounts no longer answer the newer quote; the second read, in the system scope, still finds it.
+      const between = vi.spyOn(quotes, 'amountsOf').mockImplementationOnce(async (ids) => {
+        const amounts = await amountsOf(ids);
+        amounts.delete(newer.id);
+        return amounts;
+      });
+      try {
+        expect(await computedAs(made.id, rep.cookies)).toEqual(UNAVAILABLE);
+      } finally {
+        between.mockRestore();
+      }
     });
 
     it('gives a reader who holds neither rfqs:read nor rfqs:handle no amount, currency, agreement or left-out order', async () => {

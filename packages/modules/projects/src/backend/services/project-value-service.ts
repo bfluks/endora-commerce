@@ -714,6 +714,10 @@ export class ProjectValueReads {
         const ids = quoteLinks.map((l) => l.record_id);
         const quotes = new Map((await this.deps.quoteRequests.findByIds(ids)).map((q) => [q.id, q]));
         const amounts = quotes.size > 0 ? await this.deps.quoteRequests.amountsOf([...quotes.keys()]) : new Map<string, QuoteRequestAmount>();
+        // A quote its owner stopped answering between the two reads (hidden, moved or deleted meanwhile) is
+        // unanswered, as the sweep's rule takes a record its owner does not answer — never one without a price,
+        // which would pass it over and could show an older figure as available.
+        for (const id of [...quotes.keys()]) if (!amounts.has(id)) quotes.delete(id);
         for (const id of quotes.keys()) answered.add(`quote_request:${id}`);
         const missing = ids.filter((id) => !quotes.has(id));
         if (missing.length > 0 && context.checksQuotes) {
@@ -722,10 +726,12 @@ export class ProjectValueReads {
             return [read, read.length > 0 ? await this.deps.quoteRequests.amountsOf(read.map((q) => q.id)) : new Map<string, QuoteRequestAmount>()] as const;
           });
           for (const quote of more) {
+            const amount = moreAmounts.get(quote.id);
+            // Not answered here either: gone.
+            if (!amount) continue;
             quotes.set(quote.id, quote);
             secondRead.add(`quote_request:${quote.id}`);
-            const amount = moreAmounts.get(quote.id);
-            if (amount) amounts.set(quote.id, amount);
+            amounts.set(quote.id, amount);
           }
         }
         const quoteRecords: ValueRecord[] = [];
