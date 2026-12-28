@@ -102,8 +102,9 @@ const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
   // naming `projects` and the link or Organization table it selects the Projects by.
   'services/project-value-events.ts': 5,
   // Research R-2, R-4: the probe's three row sources, the selection of a batch, its revisions, its links,
-  // the store of its figures, the put-off, and the raise the link and merge Commands call.
-  'services/project-value-service.ts': 16,
+  // the store of its figures, the put-off — which locks its rows as the store does and answers the ones it
+  // put off — and the raise the link and merge Commands call.
+  'services/project-value-service.ts': 17,
   'services/project-service.ts': 16,
   'services/record-project-service.ts': 1,
   'services/role-service.ts': 3,
