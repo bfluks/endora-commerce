@@ -508,6 +508,10 @@ nazwy widać też na starych ofertach, a powód zarchiwizowany zachowuje nazwę 
   wpisu, a w razie jego braku z rodzaju autora. **Wpis, który nikogo nie wskazuje, daje teraz `null`**;
   wcześniej dawał `admin`.
 - `quoteRequestCommandPort.cancel` przyjmuje opcjonalny `reasonCode`.
+- **CRM**, dla oferty, której zamykającego nigdy nie zapisano: szansa sprzedaży przechodzi tym samym
+  wyzwalaczem co dotąd (`canceled`, a dla nieudostępnionego szkicu `draft_discarded`), a komentarz
+  anulowania nadal jest przy niej zapisywany, ale jego tekst **nie jest już publikowany** w zdarzeniach
+  CRM: anulowanie, o którym nie wiadomo, że wykonał je operator, jest traktowane jak anulowanie klienta.
 - Wpisy audytu `quote_request.cancel` i `quote_request.respond_to_revision` zawierają kod powodu
   (`declineReasonCode`), gdy go wskazano, oraz informację, czy podano komentarz (`hasReason`); nigdy
   komentarza ani nazwy powodu.
@@ -519,13 +523,20 @@ nazwy widać też na starych ofertach, a powód zarchiwizowany zachowuje nazwę 
 
 Migracja dodaje pustą tabelę `quote_decline_reasons` oraz kolumny `quote_requests.decline_reason_id`
 i `quote_requests.canceled_by` i uzupełnia `canceled_by` dla zamkniętych ofert. Jest addytywna:
-żaden proces nie musi być zatrzymany. Przy obciążonej tabeli kończy się błędem po 3 sekundach i niczego
-nie zmienia; uruchom ją ponownie.
+żaden proces nie musi być zatrzymany.
+
+Od swojego `alter table` do zatwierdzenia partii migracji trzyma blokadę `ACCESS EXCLUSIVE` na
+`quote_requests`, więc strony ofert i zapisy w tym czasie czekają: około 1,6 s przy 200 000 ofert, z
+których 30 000 jest anulowanych, i dłużej, im więcej jest ofert anulowanych. Jej `lock_timeout`
+wynoszący 3 sekundy ogranicza tylko czekanie na tę blokadę: przy obciążonej tabeli kończy się błędem po
+3 sekundach i niczego nie zmienia; uruchom ją ponownie.
 
 Proces poprzedniego wydania, który działa dalej po migracji (wdrożenie stopniowe albo wycofanie kodu),
-zamyka oferty bez `canceled_by`. Port odczytu odczytuje je poprawnie z historii. Gdy działa już tylko to
-wydanie, popraw kolumnę tym poleceniem. Zmienia ono tylko wiersze, które tego wymagają, a ponowne
-uruchomienie niczego nie zmienia:
+zamyka oferty bez `canceled_by`. Port odczytu odczytuje je poprawnie z historii, ale dopóki nie
+zostanie uruchomione poniższe polecenie, odpowiedzi panelu administracyjnego i klienta nie wskazują
+zamykającego (`canceledBy: null`) dla ofert zamkniętych przez poprzednie wydanie, gdy działały oba.
+Gdy działa już tylko to wydanie, popraw kolumnę tym poleceniem. Zmienia ono tylko wiersze, które tego
+wymagają, a ponowne uruchomienie niczego nie zmienia:
 
 ```sql
 update quote_requests q set canceled_by = c.closer

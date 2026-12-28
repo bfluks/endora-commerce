@@ -511,6 +511,10 @@ shows on old quotes too, and an archived reason keeps its name where it was used
   before this one from its latest `canceled` history entry: the entry's `canceledBy`, else the kind of
   its actor. **An entry that names nobody now reads `null`**; it used to read `admin`.
 - `quoteRequestCommandPort.cancel` takes an optional `reasonCode`.
+- **CRM**, for a quote whose closer was never recorded: the opportunity moves on the same trigger as
+  before (`canceled`, or `draft_discarded` for an unshared draft), and the cancellation comment is
+  still stored on it, but its text is **no longer published** in CRM's events: a cancellation not
+  known to be an operator's is treated as the customer's.
 - The audit entries of `quote_request.cancel` and `quote_request.respond_to_revision` name the reason's
   code (`declineReasonCode`) when one was named, and whether a comment was given (`hasReason`); never
   the comment or the reason's name.
@@ -522,12 +526,19 @@ shows on old quotes too, and an archived reason keeps its name where it was used
 
 The migration adds the table `quote_decline_reasons`, empty, and the columns
 `quote_requests.decline_reason_id` and `quote_requests.canceled_by`, and fills `canceled_by` for
-closed quotes. It is additive: no process needs to stop. On a busy table it fails after 3 seconds
-and changes nothing; run it again.
+closed quotes. It is additive: no process needs to stop.
+
+From its `alter table` to the commit of the migration batch it holds an `ACCESS EXCLUSIVE` lock on
+`quote_requests`, so quote pages and writes wait meanwhile: about 1.6 s with 200 000 quotes of which
+30 000 are cancelled, and longer the more cancelled quotes there are. Its 3-second `lock_timeout`
+limits only the wait for that lock: on a busy table it fails after 3 seconds and changes nothing;
+run it again.
 
 A process of the previous release that keeps running after the migration (a rolling deploy, or a code
-rollback) closes quotes without `canceled_by`. The read port reads them correctly from their history.
-Once only this release runs, put the column right with this statement. It changes only the rows that
+rollback) closes quotes without `canceled_by`. The read port reads them correctly from their history,
+but until the statement below runs, the admin and customer replies show no closer
+(`canceledBy: null`) for the quotes the previous release closed while both ran. Once only this
+release runs, put the column right with this statement. It changes only the rows that
 need it, and running it again changes nothing:
 
 ```sql
