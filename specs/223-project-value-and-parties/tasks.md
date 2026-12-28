@@ -331,14 +331,14 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 10: admin, texts, release
 
-- [ ] T054 [S2] `PA/components/ProjectValueFact.tsx` in the header of `ProjectDetail.tsx`. New
+- [x] T054 [S2] `PA/components/ProjectValueFact.tsx` in the header of `ProjectDetail.tsx`. New
   `AT/modules/projects/ProjectValue.test.tsx`: origin, agreement, left-out orders, unavailable differs from no
   value, nothing new while the setting is off (FR-010, FR-014)
-- [ ] T055 [P] [S2] `PA/pages/ProjectsList.tsx`; case in `ProjectsList.test.tsx` (FR-010, FR-014)
-- [ ] T056 [P] [S2] `PA/components/LinkedRecords.tsx`; case in `LinkedRecords.test.tsx` (FR-017)
-- [ ] T057 [P] [S2] `PA/pages/analytics/cards.tsx`; case in `AnalyticsPage.test.tsx` (FR-015)
-- [ ] T058 [P] [S2] `PI` for T054 – T057. The module page says nothing yet: the setting is hidden (FR-049)
-- [ ] T059 [S2] (release) Changesets for contracts and mod-projects. They say that the setting is not offered yet; the
+- [x] T055 [P] [S2] `PA/pages/ProjectsList.tsx`; case in `ProjectsList.test.tsx` (FR-010, FR-014)
+- [x] T056 [P] [S2] `PA/components/LinkedRecords.tsx`; case in `LinkedRecords.test.tsx` (FR-017)
+- [x] T057 [P] [S2] `PA/pages/analytics/cards.tsx`; case in `AnalyticsPage.test.tsx` (FR-015)
+- [x] T058 [P] [S2] `PI` for T054 – T057. The module page says nothing yet: the setting is hidden (FR-049)
+- [x] T059 [S2] (release) Changesets for contracts and mod-projects. They say that the setting is not offered yet; the
   *Upgrade note* comes with PR-6
 
 **Verification**: `ad` on the four test files · `chk bundle-pairing` · `chk module-docs` · `chk docs-translations` ·
