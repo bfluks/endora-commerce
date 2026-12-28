@@ -863,6 +863,8 @@ export function makeModifyQuoteRequestCommand(
 
       rfq.currentRevisionNumber += 1;
       rfq.awaitingCustomerRevisionAcceptance = true;
+      // `specs/225-quote-decline-reasons/` (FR-032, FR-037) — a revision answers a change request.
+      rfq.changeRequestedAt = null;
       rfq.assignedAdminUserId = operator.adminUserId ?? rfq.assignedAdminUserId ?? null;
       if (body.expiresInDays !== undefined && !rfq.sharedWithCustomer) {
         // `specs/192-quote-request-draft-share/` (research R-10) — the days are

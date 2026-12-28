@@ -7,6 +7,7 @@ import {
   type ProductAudience,
   type QuoteRequest as RfqDto,
   type QuoteRequestSummary,
+  type QuoteChangeRequest,
   type CreateQuoteRequest,
   type PatchQuoteRequest,
   type ResubmitQuoteRequest,
@@ -103,6 +104,8 @@ import {
 } from './customer-projection.js';
 import { assertDraftOpenForCustomer, submissionRecordProposals } from './draft-guard.js';
 import { assertNotSuperseded } from './superseded-guard.js';
+import { beingChangedRefusal, changeRequestRefusal, isBeingChanged } from './change-request-state.js';
+import { makeRequestChangeCommand } from '../commands/change-request-command.js';
 import {
   carriesPackagingReference,
   packagingMismatchError,
@@ -630,6 +633,7 @@ export class RfqService {
           vat: vatByRfq.get(rfq.id)!,
         }),
         ...quoteClosureFields(rfq, declineReasons, ctx.language),
+        beingChanged: isBeingChanged(rfq),
       };
     });
   }
@@ -1197,6 +1201,31 @@ export class RfqService {
     return this.respondToRevision(rfqId, ctx, expectedRevisionNumber, 'reject', reason, decline);
   }
 
+  /**
+   * `specs/225-quote-decline-reasons/` (FR-030, FR-031; research R-05) — the buyer asks for a change
+   * to the offer, with a comment. The same finder and people as an answer to the offer. Refusals in
+   * order: not found, superseded, already requested, no offer awaiting, then the revision read; a
+   * lapsed validity date refuses nothing. The Command judges them again on the locked row.
+   */
+  async requestChange(rfqId: string, ctx: CustomerContext, expectedRevisionNumber: number, comment: string): Promise<RfqDto> {
+    const em = this.deps.emFactory();
+    const rfq = await this.findVisibleForCustomer(em, rfqId, ctx, { contactAcrossSubtree: true });
+    assertNotSuperseded(rfq);
+    const refusal = changeRequestRefusal(rfq);
+    if (refusal) throw refusal;
+    if (rfq.currentRevisionNumber !== expectedRevisionNumber) {
+      throw new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'Quote Request was revised again — refresh and try again.');
+    }
+    const changed = await this.deps.commandBus.run(
+      makeRequestChangeCommand(
+        { eventService: this.deps.eventService, notificationService: this.deps.notificationService },
+        { quoteRequest: rfq, customerAccountId: ctx.customerAccountId, comment, now: new Date() },
+      ),
+    );
+    this.kickNotificationDelivery();
+    return this.serializeFull(this.deps.emFactory(), changed, this.customerReader(ctx));
+  }
+
   private async respondToRevision(
     rfqId: string,
     ctx: CustomerContext,
@@ -1209,6 +1238,10 @@ export class RfqService {
     const rfq = await this.findVisibleForCustomer(em, rfqId, ctx, { contactAcrossSubtree: true });
     // `specs/219-quote-base-document/` (FR-054) — after visibility, before the status.
     assertNotSuperseded(rfq);
+    // `specs/225-quote-decline-reasons/` (FR-033, research R-05) — after not found and superseded,
+    // before every other rule of acceptance: a quote being changed cannot be accepted.
+    const beingChanged = decision === 'accept' ? beingChangedRefusal(rfq) : undefined;
+    if (beingChanged) throw beingChanged;
 
     if (rfq.status !== 'Pending' && rfq.status !== 'Created from admin') {
       throw new HttpError(409, ERROR_CODES.RFQ_NOT_QUOTED, 'Quote Request is not awaiting your decision.');
@@ -1716,6 +1749,25 @@ export class RfqService {
    * that reader may open them (`base-quote-chain.ts`). A projection cannot be built without saying
    * for whom.
    */
+  /**
+   * The unanswered change request of a quote being changed: its latest `change-requested` entry,
+   * `null` otherwise. Who asked is named to an operator only.
+   */
+  async #changeRequestOf(
+    rfq: QuoteRequest,
+    events: readonly QuoteRequestEvent[],
+    forAdmin: boolean,
+  ): Promise<QuoteChangeRequest | null> {
+    if (!isBeingChanged(rfq)) return null;
+    const latest = events.filter((event) => event.eventType === 'change-requested').at(-1);
+    if (!latest) return null;
+    const note = (latest.payload as Record<string, unknown>)['note'];
+    const reply: QuoteChangeRequest = { comment: typeof note === 'string' ? note : '', requestedAt: latest.createdAt.toISOString() };
+    if (!forAdmin) return reply;
+    const asker = latest.actorCustomerAccountId ? await this.deps.customerAccounts.findById(latest.actorCustomerAccountId) : null;
+    return { ...reply, requestedBy: { displayName: asker ? customerDisplayName(asker) : null } };
+  }
+
   async serializeFull(em: EntityManager, rfq: QuoteRequest, reader: QuoteReader): Promise<RfqDto> {
     const includeFullActorIdentity = reader.audience === 'admin';
     // Feature 159 (FR-011) — the lines in display order; this read had no
@@ -1801,6 +1853,9 @@ export class RfqService {
       cancellationReason: rfq.cancellationReason ?? null,
       // `specs/225-quote-decline-reasons/` (FR-020, FR-021) — only while *Canceled*.
       ...quoteClosureFields(rfq, declineReasons, reader.language),
+      // `specs/225-quote-decline-reasons/` (FR-030, FR-034) — the state, and its unanswered request.
+      beingChanged: isBeingChanged(rfq),
+      changeRequest: await this.#changeRequestOf(rfq, events, forAdmin),
       customFieldValues: await this.customFieldValuesFor(rfq, includeFullActorIdentity),
       // Feature 159 — the admin editor needs every group, empty ones included;
       // a customer is shown only the groups holding a line (D2, FR-034).

@@ -58,7 +58,7 @@ import { contactEligibility, type QuoteRootOf } from '../recipient-eligibility.j
  */
 
 /** The bell rings for the changes the matrix gives the operator side's bell (rule: customer-side changes). */
-export const BELL_CHANGES = ['submitted', 'resubmitted', 'offer_accepted', 'offer_rejected', 'expired'] as const;
+export const BELL_CHANGES = ['submitted', 'resubmitted', 'offer_accepted', 'offer_rejected', 'expired', 'change_requested'] as const;
 export type BellChange = (typeof BELL_CHANGES)[number];
 
 /**
@@ -75,6 +75,7 @@ const BELL_SENTENCES: Readonly<Record<BellChange, (number: string) => string>> =
   offer_accepted: (number) => `The offer on quote request ${number} was accepted`,
   offer_rejected: (number) => `The offer on quote request ${number} was rejected`,
   expired: (number) => `Quote request ${number} expired`,
+  change_requested: (number) => `A change was requested to the offer on quote request ${number}`,
 };
 
 /**
@@ -111,6 +112,7 @@ const CENTRE_SENTENCES: Readonly<Record<QuoteRequestNotificationChange, (number:
   approved: (number) => `Quote request ${number} was approved`,
   canceled: (number) => `Quote request ${number} was canceled`,
   variant_completed: (number) => `Quote request ${number} has been completed by the seller`,
+  change_requested: (number) => `A change was requested to the offer for quote request ${number}`,
 };
 
 /** The changes the centre has a sentence for — every one the matrix writes a `customer_in_app` record for. */
@@ -360,6 +362,9 @@ export function createChannelAdapters(deps: ChannelAdapterDeps): Record<Delivere
       // included, already prints. Escaped in HTML by the template engine, raw in text.
       reason: composedDeclineReason(declineReason ? pickOperatorText(declineReason.name, language, declineReason.defaultName) : '', comment),
       validUntil: formatQuoteDate(rfq.expiresAt?.toISOString() ?? null, language, timeZone),
+      // `specs/225-quote-decline-reasons/` (FR-035, R-10) — the change request's comment, for its
+      // e-mail alone: escaped in HTML by the template engine, in no subject, bell, centre or push.
+      comment: sourceEvent.eventType === 'change-requested' && typeof payload['note'] === 'string' ? payload['note'] : '',
     };
   };
 
@@ -497,6 +502,7 @@ export function createChannelAdapters(deps: ChannelAdapterDeps): Record<Delivere
             organization: { name: known.organizationName },
             channel: { name: known.channelName },
             reason: known.reason,
+            comment: known.comment,
           },
         });
       },

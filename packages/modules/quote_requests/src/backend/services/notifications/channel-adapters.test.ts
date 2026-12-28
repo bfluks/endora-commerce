@@ -546,6 +546,40 @@ describe('customer_email (FR-020 – FR-022, FR-024, T042)', () => {
     });
   });
 
+  describe('spec 225 — a change request: its comment in the e-mail only (FR-035, R-10)', () => {
+    const COMMENT = '<b>S225-CHANGE</b> two deliveries';
+    const changeRequested = (channel: 'customer_email' | 'customer_in_app' | 'customer_push' | 'admin_in_app') =>
+      context('change_requested', channel, {
+        event: { payload: { type: 'change-requested', note: COMMENT, revisionNumber: 2, changeRequestNumber: 1 } },
+      });
+
+    it('the e-mail carries the comment as `comment`, escaped where its default template prints it, and no reason', async () => {
+      const d = deps();
+      await createChannelAdapters(d.value).customer_email.deliver(changeRequested('customer_email'));
+      const { code, language, variables } = d.sent[0]!;
+      expect(code).toBe('quote_request_customer_change_requested');
+      expect(variables).toMatchObject({ comment: COMMENT, reason: '', actor: { name: 'Anna Buyer' } });
+      const template = QUOTE_NOTIFICATION_EMAIL_DEFAULTS[code as keyof typeof QUOTE_NOTIFICATION_EMAIL_DEFAULTS];
+      const content = (template.defaultContent['languages'] as Record<string, PuckDataTree>)[language]!;
+      const html = renderDirectives(renderEmailHtml(content), variables, { escape: true });
+      expect(html).toContain('&lt;b&gt;S225-CHANGE&lt;/b&gt; two deliveries');
+      expect(html).not.toContain('<b>S225-CHANGE');
+    });
+
+    it('the bell, the centre and the push name the quote by number and never carry the comment', async () => {
+      const d = deps();
+      const adapters = createChannelAdapters(d.value);
+      expect(await adapters.admin_in_app.deliver(changeRequested('admin_in_app'))).toEqual({ status: 'sent' });
+      expect(await adapters.customer_in_app.deliver(changeRequested('customer_in_app'))).toEqual({ status: 'sent' });
+      expect(await adapters.customer_push.deliver(changeRequested('customer_push'))).toEqual({ status: 'sent' });
+      expect(d.bellInputs[0]!.input).toMatchObject({ kind: 'quote_requests.change_requested', titleMessage: { params: { number: 'QR-000153' } } });
+      expect(d.centreInputs).toHaveLength(1);
+      expect(d.pushInputs).toHaveLength(1);
+      const told = JSON.stringify([d.bellInputs.map((b) => b.input), d.centreInputs.map((c) => c.input), d.pushInputs]);
+      expect(told).not.toContain('S225-CHANGE');
+    });
+  });
+
   it('a member who may open the request is written to under their own name', async () => {
     const d = deps();
     await createChannelAdapters(d.value).customer_email.deliver(
