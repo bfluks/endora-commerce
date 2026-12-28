@@ -474,6 +474,7 @@ describe('LineGroupsEditor', () => {
       stepMoves?: boolean;
       grouped?: boolean;
       nonModalMenu?: boolean;
+      moveLabels?: (line: Line) => { handle: string; menu: string } | null;
       onChange?: (next: { groups: LineGroupsEditorGroup[]; lines: Line[] }) => void;
     }): ReactElement {
       const [groups, setGroups] = useState<LineGroupsEditorGroup[]>(props.grouped ? GROUPS : []);
@@ -504,6 +505,7 @@ describe('LineGroupsEditor', () => {
           {...(props.detail ? { renderLineDetail: (line: Line) => <p>{`About ${line.name}`}</p> } : {})}
           {...(props.stepMoves ? { stepMoves: true } : {})}
           {...(props.nonModalMenu ? { lineMenuModal: false } : {})}
+          {...(props.moveLabels ? { getLineMoveLabels: props.moveLabels } : {})}
           labels={{ ...LABELS, ...STEP_LABELS }}
         />
       );
@@ -610,6 +612,26 @@ describe('LineGroupsEditor', () => {
 
     // Defect (second review round): dragging was the only pointer way to move a line within its
     // section (WCAG 2.5.7), on touch too.
+    // Sixth review round: a caller names a line's handle and menu trigger itself when the generic
+    // labels around `getLineLabel` would not read naturally (a quote's separator).
+    it('getLineMoveLabels names a line’s handle and menu trigger; null keeps the labels; announcements keep getLineLabel', async () => {
+      const user = userEvent.setup();
+      render(
+        <OptInHarness
+          reorderUngrouped
+          stepMoves
+          moveLabels={(line) => (line.name === 'Nut' ? { handle: 'Reorder the nut', menu: 'Move the nut' } : null)}
+        />,
+      );
+      expect(screen.getByRole('button', { name: 'Reorder the nut' })).toHaveAccessibleDescription(LABELS.instructions!);
+      expect(screen.getByRole('button', { name: 'Move the nut' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Drag Bolt' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Move Bolt' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Move the nut' }));
+      await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Move down' }));
+      expect(screen.getByRole('status')).toHaveTextContent('Nut moved to Ungrouped, 3 of 3');
+    });
+
     it('stepMoves: Move up / Move down in the line’s menu without groups, announced, disabled at the ends, focus on the menu', async () => {
       const user = userEvent.setup();
       const onChange = vi.fn();

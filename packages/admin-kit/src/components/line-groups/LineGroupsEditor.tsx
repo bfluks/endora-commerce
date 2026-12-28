@@ -99,6 +99,13 @@ export interface LineGroupsEditorProps<TLine extends LineGroupsEditorLine> {
   /** The whole next state; `lines` in the new display order. */
   onChange: (next: { groups: LineGroupsEditorGroup[]; lines: TLine[] }) => void;
   getLineLabel: (line: TLine) => string;
+  /**
+   * `specs/208-quote-line-editing/` (sixth review round) — the names of a line's handle and of its
+   * menu trigger, when the labels composed around {@link getLineLabel} (`labels.reorder.itemHandle`,
+   * `labels.moveLine` / `labels.moveToGroup`) would not read naturally for it, e.g. a spanning row of
+   * another kind. `null`, or the prop absent, keeps those labels. Announcements keep `getLineLabel`.
+   */
+  getLineMoveLabels?: (line: TLine) => { readonly handle: string; readonly menu: string } | null;
   renderLine: (line: TLine, slots: LineGroupsEditorLineSlots) => ReactNode;
   /** A section's summary, from its own lines. Not called for the bare list. */
   renderSummary?: (lines: readonly TLine[], section: LineGroupsEditorSection) => ReactNode;
@@ -403,14 +410,18 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
     );
 
   /** A line's handle, while its lines may move. */
-  const handleOf = (line: TLine): ReactNode => (
-    <button
-      {...reorder.getItemHandleProps(line.key)}
-      className="inline-flex h-8 w-6 cursor-grab items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
-    >
-      <GripVertical size={16} aria-hidden="true" />
-    </button>
-  );
+  const handleOf = (line: TLine): ReactNode => {
+    const named = props.getLineMoveLabels?.(line)?.handle;
+    return (
+      <button
+        {...reorder.getItemHandleProps(line.key)}
+        {...(named !== undefined ? { 'aria-label': named } : {})}
+        className="inline-flex h-8 w-6 cursor-grab items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
+      >
+        <GripVertical size={16} aria-hidden="true" />
+      </button>
+    );
+  };
   /**
    * A line's menu: *Move up* / *Move down* with `stepMoves`, then the other sections to move it to
    * (`null` without groups). `null` when it would be empty.
@@ -428,7 +439,10 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
     return (
       <span data-line-menu={line.key} className="contents">
         <RowActionMenu
-          label={steps && labels.moveLine ? labels.moveLine({ name }) : labels.moveToGroup({ name })}
+          label={
+            props.getLineMoveLabels?.(line)?.menu ??
+            (steps && labels.moveLine ? labels.moveLine({ name }) : labels.moveToGroup({ name }))
+          }
           disabled={disabled}
           {...(props.lineMenuModal === false ? { modal: false } : {})}
         >
