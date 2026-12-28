@@ -186,6 +186,17 @@ describe('projects — the value in effect for the reader (223 R-1)', () => {
       expect(await valueAs(projectId, rep.cookies)).toEqual(UNAVAILABLE);
     });
 
+    it('loses at once a quote moved to another Organization the reader still reaches (FR-007a)', async () => {
+      const alsoReached = await seedCrmOrganization(h.em().fork(), '223 also reached');
+      const wide = await seedCrmSalesRep(h.em().fork(), [TEST_ORGANIZATION_ID, alsoReached], ['projects:read', 'orders:read', 'rfqs:read']);
+      undo.push(wide.undo);
+      const { projectId, quoteId } = await projectWithQuote('A quote that moves within reach');
+      await sweepValues(h);
+      expect(await valueAs(projectId, wide.cookies)).toEqual(FROM_QUOTE);
+      await sql(`update "quote_requests" set "organization_id" = ? where "id" = ?`, [alsoReached, quoteId]);
+      expect(await valueAs(projectId, wide.cookies)).toEqual(UNAVAILABLE);
+    });
+
     it('loses at once a sum of orders whose order was unlinked and whose Organization left the project', async () => {
       const leaving = await seedCrmOrganization(h.em().fork(), '223 leaving');
       const made = await project('Two Organizations', [TEST_ORGANIZATION_ID, leaving]);
