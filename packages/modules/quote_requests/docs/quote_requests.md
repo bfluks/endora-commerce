@@ -255,6 +255,10 @@ and leaving the screen records nothing on the base quote.
   new quote captures reference prices of its own, so its shown discount can differ from the base
   quote's for the same agreed price. A sales channel in another currency clears the copied prices,
   and the screen says so.
+- **On the screen**: each copied line shows its variant, packaging and the customer's note
+  read-only under the product. Your description is the line's own *Description for the customer*
+  field and the separators are rows of the line table, so you edit, move and remove them as on any
+  quote; a description left blank is not saved.
 - **Assigned to you**, as the representative who created it.
 - **The base quote's project.** When the base quote is in a project, the new quote joins it if you
   may link it there; the Projects module's page describes the rule. Otherwise the quote is created

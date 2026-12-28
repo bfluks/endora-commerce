@@ -244,6 +244,10 @@ zapisywane, dopóki nie zapiszesz, a wyjście z ekranu niczego nie zapisuje przy
   zapisuje własne ceny referencyjne, więc jej pokazany rabat może się różnić od rabatu oferty
   bazowej przy tej samej uzgodnionej cenie. Kanał sprzedaży w innej walucie czyści skopiowane ceny,
   a ekran o tym informuje.
+- **Na ekranie**: każda skopiowana pozycja pokazuje pod produktem swój wariant, opakowanie i notatkę
+  klienta, tylko do odczytu. Twój opis jest własnym polem pozycji *Opis dla klienta*, a separatory
+  są wierszami tabeli pozycji, więc edytujesz, przenosisz i usuwasz je jak w każdej ofercie; pusty
+  opis nie jest zapisywany.
 - **Przypisana do Ciebie** jako opiekuna, który ją utworzył.
 - **Projekt oferty bazowej.** Gdy oferta bazowa należy do projektu, nowa oferta dołącza do niego,
   jeśli możesz ją tam powiązać; regułę opisuje strona modułu Projekty. W przeciwnym razie oferta
