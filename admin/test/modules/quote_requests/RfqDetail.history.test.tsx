@@ -433,6 +433,23 @@ describe.each<Language>(['en', 'pl'])('RfqHistory — %s', (language) => {
     expect(container.textContent).not.toMatch(/owner.unreachable/i);
   });
 
+  it('puts a decline reason above the comment, and leaves an entry without a reason as it was (spec 225, T010)', async () => {
+    answerHistory({
+      truncated: false,
+      entries: [
+        entry('rejected_by_customer', CUSTOMER, { reason: `${XSS} too slow`, declineReason: { code: 'price', name: 'Price too high' } }),
+        entry('canceled', REP, { reason: 'Customer withdrew', declineReason: null }),
+      ],
+    });
+    const { container } = renderHistory(language);
+    const named = await screen.findByText(trModule(language, 'history.declineReason', { name: 'Price too high' }));
+    const comment = screen.getByText(trModule(language, 'history.declineComment', { text: `${XSS} too slow` }));
+    expect(named.compareDocumentPosition(comment) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Without a reason: the comment under the sentence it always had.
+    expect(screen.getByText(tr(language, 'reason', { text: 'Customer withdrew' }))).toBeInTheDocument();
+    expect(container.querySelector('script, img')).toBeNull();
+  });
+
   it('ships a reason sentence for every reason a carry can be skipped by (162)', () => {
     for (const code of customFieldCarrySkipReasonSchema.options) {
       expect(MODULE_ENTRIES[language][`history.carryReason.${code}`], code).toBeTruthy();

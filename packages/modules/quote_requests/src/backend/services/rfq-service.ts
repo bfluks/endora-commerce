@@ -48,6 +48,7 @@ import {
 import type { AssigneeEligibility } from './assignee-eligibility.js';
 import { readQuoteVat, type QuoteVat, type QuoteVatDeps, type QuoteVatSource } from './quote-vat.js';
 import { readRowUnderLock } from './transition-lock.js';
+import { declineReasonCodesOf, loadDeclineReasons, quoteClosureFields } from './decline-reason-names.js';
 import { QuoteRequest } from '../entities/quote-request.entity.js';
 import { QuoteRequestItem } from '../entities/quote-request-item.entity.js';
 import { QuoteRequestEvent } from '../entities/quote-request-event.entity.js';
@@ -142,7 +143,9 @@ export interface RfqEvents extends Record<string, EventBase> {
   // `specs/192-quote-request-draft-share/` — the operator's cancel and modify
   // emit these for unshared quotes too: a customer-facing subscriber must check
   // `sharedWithCustomer` before telling anyone.
-  'rfq.canceled.v1': EventBase & { rfqId: string; reason: string | null };
+  // `specs/225-quote-decline-reasons/` (events-and-ports.md §1) — `reason` is the comment,
+  // `reasonCode` the decline reason's code, `null` for none.
+  'rfq.canceled.v1': EventBase & { rfqId: string; reason: string | null; reasonCode: string | null };
   'rfq.modified.v1': EventBase & { rfqId: string; revisionNumber: number };
 }
 export type RfqEventBus = EventBus<RfqEvents>;
@@ -160,6 +163,20 @@ export interface CustomerContext {
   customerAccountId: string;
   organizationId: string;
   organizationRoleId?: string | null;
+  /**
+   * `specs/225-quote-decline-reasons/` — the language the reply is answered in
+   * (`request.responseLanguage()`): a decline reason is named in it, else by its default name.
+   */
+  language?: string | undefined;
+}
+
+/**
+ * `specs/225-quote-decline-reasons/` — what a decline or cancel says about its reason: the code it
+ * names, and whether its path requires one while the list has an active reason (research R-03).
+ */
+export interface DeclineInput {
+  readonly reasonCode?: string | undefined;
+  readonly requireDeclineReason: boolean;
 }
 
 export interface RfqServiceDeps {
@@ -597,7 +614,7 @@ export class RfqService {
       current: await em.count(QuoteRequest, { ...where, ...current }),
       closed: await em.count(QuoteRequest, { ...where, ...closed }),
     };
-    return { data: await this.#summariesOf(em, { ...where, ...(section === 'closed' ? closed : current) }), counts };
+    return { data: await this.#summariesOf(em, { ...where, ...(section === 'closed' ? closed : current) }, ctx.language), counts };
   }
 
   /**
@@ -618,7 +635,7 @@ export class RfqService {
   }
 
   async #listSummaries(ctx: CustomerContext, seesOrganization: boolean): Promise<QuoteRequestSummary[]> {
-    return this.#summariesOf(this.deps.emFactory(), await this.#customerListWhere(ctx, seesOrganization));
+    return this.#summariesOf(this.deps.emFactory(), await this.#customerListWhere(ctx, seesOrganization), ctx.language);
   }
 
   async #customerListWhere(ctx: CustomerContext, seesOrganization: boolean) {
@@ -637,7 +654,11 @@ export class RfqService {
     };
   }
 
-  async #summariesOf(em: EntityManager, where: FilterQuery<QuoteRequest>): Promise<QuoteRequestSummary[]> {
+  async #summariesOf(
+    em: EntityManager,
+    where: FilterQuery<QuoteRequest>,
+    language: CustomerContext['language'],
+  ): Promise<QuoteRequestSummary[]> {
     const rfqs = await em.find(QuoteRequest, where, { orderBy: customerListOrder() });
     if (rfqs.length === 0) return [];
 
@@ -652,13 +673,20 @@ export class RfqService {
 
     // The present rates once per Organization, the products and the ordered quotes' order lines in one read each.
     const vatByRfq = await this.vatOfQuotes(rfqs, (id) => (itemsByRfq.get(id) ?? []).map((it) => it.productId));
+    // `specs/225-quote-decline-reasons/` — the reasons of the cancelled rows, from the live list.
+    const declineReasons = await loadDeclineReasons(em, {
+      ids: rfqs.filter((rfq) => rfq.status === 'Canceled').map((rfq) => rfq.declineReasonId),
+    });
     return rfqs.map((rfq) => {
       const rfqItems = itemsByRfq.get(rfq.id) ?? [];
       const requester = requesterById.get(rfq.customerAccountId);
-      return summarize(rfq, rfqItems, {
-        requesterDisplayName: requester ? customerDisplayName(requester) : null,
-        vat: vatByRfq.get(rfq.id)!,
-      });
+      return {
+        ...summarize(rfq, rfqItems, {
+          requesterDisplayName: requester ? customerDisplayName(requester) : null,
+          vat: vatByRfq.get(rfq.id)!,
+        }),
+        ...quoteClosureFields(rfq, declineReasons, language),
+      };
     });
   }
 
@@ -1223,13 +1251,19 @@ export class RfqService {
     return this.respondToRevision(rfqId, ctx, expectedRevisionNumber, 'accept');
   }
 
+  /**
+   * `specs/225-quote-decline-reasons/` — `decline.reasonCode` names the reason (FR-011);
+   * `decline.requireDeclineReason` is the HTTP path's flag (research R-03), off until the
+   * storefront offers the reasons.
+   */
   async rejectRevision(
     rfqId: string,
     ctx: CustomerContext,
     expectedRevisionNumber: number,
     reason: string | undefined,
+    decline: DeclineInput = { requireDeclineReason: false },
   ): Promise<RfqDto> {
-    return this.respondToRevision(rfqId, ctx, expectedRevisionNumber, 'reject', reason);
+    return this.respondToRevision(rfqId, ctx, expectedRevisionNumber, 'reject', reason, decline);
   }
 
   private async respondToRevision(
@@ -1238,6 +1272,7 @@ export class RfqService {
     expectedRevisionNumber: number,
     decision: 'accept' | 'reject',
     reason?: string,
+    decline: DeclineInput = { requireDeclineReason: false },
   ): Promise<RfqDto> {
     const em = this.deps.emFactory();
     const rfq = await this.findVisibleForCustomer(em, rfqId, ctx, { contactAcrossSubtree: true });
@@ -1307,6 +1342,8 @@ export class RfqService {
           customerAccountId: ctx.customerAccountId,
           decision,
           reason,
+          reasonCode: decline.reasonCode ?? null,
+          requireDeclineReason: decline.requireDeclineReason,
           revisionNumber: rfq.currentRevisionNumber,
           now,
         },
@@ -1326,6 +1363,8 @@ export class RfqService {
         occurredAt: now.toISOString(),
         rfqId: rfq.id,
         reason: reason ?? null,
+        // The Command stored exactly the code it was given, or refused.
+        reasonCode: decline.reasonCode ?? null,
       });
     }
 
@@ -1645,7 +1684,7 @@ export class RfqService {
 
   /** `specs/219-quote-base-document/` — this customer as a reader of related quotes (`base-quote-chain.ts`). */
   customerReader(ctx: CustomerContext): QuoteReader {
-    return { audience: 'customer', visibleAmong: (em, ids) => this.visibleForCustomer(em, ids, ctx) };
+    return { audience: 'customer', language: ctx.language, visibleAmong: (em, ids) => this.visibleForCustomer(em, ids, ctx) };
   }
 
   /**
@@ -1760,6 +1799,12 @@ export class RfqService {
       { orderBy: { createdAt: 'asc' } },
     );
     const forAdmin = includeFullActorIdentity;
+    // `specs/225-quote-decline-reasons/` — the quote's reason and the ones its entries name, live.
+    const declineReasons = await loadDeclineReasons(em, {
+      ids: rfq.status === 'Canceled' ? [rfq.declineReasonId] : [],
+      codes: declineReasonCodesOf(events),
+    });
+    const customerReasonNames = forAdmin ? new Map() : declineReasons.refsByCode(reader.language);
     // `specs/219-quote-base-document/` T011 — the chain and the quotes the payloads name, in one batch.
     const chain = await readQuoteChainWith(em, reader, rfq, relatedQuoteIdsOf(events));
     const submittedProposals = forAdmin
@@ -1823,6 +1868,8 @@ export class RfqService {
       lastCustomerSeenRevisionNumber: rfq.lastCustomerSeenRevisionNumber,
       headerNote: rfq.headerNote ?? null,
       cancellationReason: rfq.cancellationReason ?? null,
+      // `specs/225-quote-decline-reasons/` (FR-020, FR-021) — only while *Canceled*.
+      ...quoteClosureFields(rfq, declineReasons, reader.language),
       customFieldValues: await this.customFieldValuesFor(rfq, includeFullActorIdentity),
       // Feature 159 — the admin editor needs every group, empty ones included;
       // a customer is shown only the groups holding a line (D2, FR-034).
@@ -1888,7 +1935,10 @@ export class RfqService {
         : // `specs/219-quote-base-document/` T013 — the chain as this customer may see it.
           customerChainEvents(
             customerEventsOf(events, rfq.sharedAt ?? null).map((e) => ({
-              reply: { ...pickKeys(eventReply(e), CUSTOMER_EVENT_KEYS), payload: customerEventPayload(e.payload, chain.readable) },
+              reply: {
+                ...pickKeys(eventReply(e), CUSTOMER_EVENT_KEYS),
+                payload: customerEventPayload(e.payload, chain.readable, customerReasonNames),
+              },
               stored: e.payload,
             })),
             {

@@ -21,6 +21,7 @@ import {
 } from '@endora-commerce/contracts';
 import type { RfqService, CustomerContext } from './services/rfq-service.js';
 import { QUOTE_REQUEST_CUSTOMER_BODY_LIMIT, quoteRequestBodyTooLarge } from './request-body-limits.js';
+import type { DeclineReasonService } from './services/decline-reason-service.js';
 import { HttpError } from '@endora-commerce/platform/http';
 import { getResolvedChannel } from '@endora-commerce/platform/kernel';
 
@@ -83,6 +84,8 @@ export interface CustomerContextResolver {
 
 export interface QuoteRequestsCustomerDeps {
   rfqService: RfqService;
+  /** `specs/225-quote-decline-reasons/` — the active reasons a customer is offered. */
+  declineReasons: Pick<DeclineReasonService, 'listForCustomer'>;
   requireCustomer: RequireCustomerGuard;
   resolveCustomerContext: CustomerContextResolver;
   /**
@@ -114,8 +117,16 @@ export async function registerQuoteRequestsCustomerRoutes(
   app: FastifyInstance,
   deps: QuoteRequestsCustomerDeps,
 ): Promise<void> {
-  const { rfqService, requireCustomer, resolveCustomerContext } = deps;
+  const { rfqService, requireCustomer, declineReasons } = deps;
   const { assertOrganizationCanTransact, organizationPermissions } = deps;
+  /**
+   * The caller, with the language the reply is answered in: a decline reason is named in it,
+   * else by its default name (`specs/225-quote-decline-reasons/` FR-021, FR-025).
+   */
+  const resolveCustomerContext = async (request: FastifyRequest): Promise<CustomerContext> => ({
+    ...(await deps.resolveCustomerContext(request)),
+    language: await request.responseLanguage(),
+  });
 
   // `specs/170-organization-roles/` FR-040 (`contracts/storefront-api.md` §5).
   // Declared after `requireCustomer`, so an anonymous visitor is still 401;
@@ -159,6 +170,13 @@ export async function registerQuoteRequestsCustomerRoutes(
       return { data, pagination, counts };
     },
   );
+
+  // GET /api/v1/quote-requests/decline-reasons — `specs/225-quote-decline-reasons/`
+  // (customer-api.md §1, FR-005, FR-064): the active reasons in list order, named in the response
+  // language, else by the default name; signed-in customers only. Before `/:id`.
+  app.get('/api/v1/quote-requests/decline-reasons', { preHandler: requireCustomer }, async (request) => ({
+    data: await declineReasons.listForCustomer(await request.responseLanguage()),
+  }));
 
   // GET /api/v1/quote-requests/:id — detail
   app.get<{ Params: { id: string } }>(
@@ -256,6 +274,9 @@ export async function registerQuoteRequestsCustomerRoutes(
         ctx,
         body.expectedRevisionNumber,
         body.reason,
+        // `specs/225-quote-decline-reasons/` (research R-03) — a named reason is judged; one is
+        // not required on this path until the storefront offers the reasons (PR 4).
+        { reasonCode: body.reasonCode, requireDeclineReason: false },
       );
       setEtag(reply, rfq.version);
       return { data: rfq };

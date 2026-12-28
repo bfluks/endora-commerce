@@ -29,12 +29,14 @@ import {
   updateQuoteRequestSavedViewRequestSchema,
   type AdminQuoteRequestListPagination,
   type TranslationLanguage,
+  adminQuoteDeclineReasonListQuerySchema,
 } from '@endora-commerce/contracts';
 import { savedViewActor } from './saved-view-actor.js';
 import { QUOTE_REQUEST_ADMIN_BODY_LIMIT, quoteRequestBodyTooLarge } from './request-body-limits.js';
 import { RfqAdminService, type AdminContext } from './services/rfq-admin-service.js';
 import type { LineCatalog } from './services/line-catalog.js';
 import type { AccessorySuggestions } from './services/accessory-suggestions.js';
+import type { DeclineReasonService } from './services/decline-reason-service.js';
 import type { QuoteRequestListViewService } from './services/quote-request-list-view-service.js';
 import {
   getResolvedChannel,
@@ -61,6 +63,8 @@ export interface QuoteRequestsAdminDeps {
   lineCatalog: LineCatalog;
   /** `specs/208-quote-line-editing/` (R-10) — the accessory suggestions route's read. */
   accessorySuggestions: AccessorySuggestions;
+  /** `specs/225-quote-decline-reasons/` — the list of decline reasons. */
+  declineReasons: Pick<DeclineReasonService, 'list'>;
 }
 
 /** The list's one query member with a schema: the custom-field filters (feature 157). */
@@ -82,7 +86,15 @@ export async function registerQuoteRequestsAdminRoutes(
   app: FastifyInstance,
   deps: QuoteRequestsAdminDeps,
 ): Promise<void> {
-  const { adminService, requireAdmin, requireAdminAny, resolveAdminContext, listViewService, statusName, lineCatalog, accessorySuggestions } = deps;
+  const { adminService, requireAdmin, requireAdminAny, listViewService, statusName, lineCatalog, accessorySuggestions, declineReasons } = deps;
+  /**
+   * The operator, with the language the reply is answered in: a decline reason is named in it,
+   * else by its default name (`specs/225-quote-decline-reasons/` FR-020, FR-025).
+   */
+  const resolveAdminContext = async (request: FastifyRequest): Promise<AdminContext> => ({
+    ...(await deps.resolveAdminContext(request)),
+    language: await request.responseLanguage(),
+  });
   /** Every write, and the three `GET`s that serve only the create screen. */
   const guard = requireAdmin('rfqs:handle');
   /**
@@ -91,6 +103,14 @@ export async function registerQuoteRequestsAdminRoutes(
    * below stay on {@link guard}.
    */
   const read = requireAdminAny(['rfqs:read', 'rfqs:handle']);
+
+  // `specs/225-quote-decline-reasons/` (admin-api.md §1, FR-005) — the list of decline reasons in
+  // the order of adding; `?active=true` leaves the archived ones out. Readable with `rfqs:read` or
+  // `rfqs:handle`; the writes come with their own permission (PR 5). Before `/:id`.
+  app.get('/api/v1/admin/quote-requests/decline-reasons', { preHandler: read }, async (request) => {
+    const { active } = adminQuoteDeclineReasonListQuerySchema.parse(request.query ?? {});
+    return { data: await declineReasons.list(await request.responseLanguage(), { activeOnly: active === 'true' }) };
+  });
 
   // `specs/157-custom-fields-list-filters/` — the custom fields the list offers as filters.
   app.get('/api/v1/admin/quote-requests/custom-field-filters', { preHandler: read }, async () => ({
@@ -431,7 +451,12 @@ export async function registerQuoteRequestsAdminRoutes(
       const ctx = await resolveAdminContext(request);
       const body = adminCancelQuoteRequestSchema.parse(request.body ?? {});
       const expectedVersion = parseIfMatch(request);
-      const rfq = await adminService.cancel(ctx, request.params.id, expectedVersion, body.reason);
+      // `specs/225-quote-decline-reasons/` (research R-03) — a named reason is judged; one is not
+      // required on this path until the admin cancel window offers the reasons (PR 8).
+      const rfq = await adminService.cancel(ctx, request.params.id, expectedVersion, body.reason, {
+        reasonCode: body.reasonCode,
+        requireDeclineReason: false,
+      });
       setEtag(reply, rfq.version);
       return { data: rfq };
     },

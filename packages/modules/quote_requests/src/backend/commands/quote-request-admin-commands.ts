@@ -60,6 +60,7 @@ import type { RfqRevisionService } from '../services/rfq-revision-service.js';
 import type { RfqService } from '../services/rfq-service.js';
 import { lockUnchangedRow, readRowUnderLock } from '../services/transition-lock.js';
 import { assertNotSuperseded } from '../services/superseded-guard.js';
+import { judgeDeclineReason, type ChosenDeclineReason } from '../services/decline-reason-check.js';
 import { normaliseShareValidityDays, operatorQuoteStartsUnshared } from '../services/operator-quote-sharing.js';
 import type { QuoteLineVisibility } from '../services/admin-product-visibility.js';
 
@@ -361,20 +362,33 @@ export function makeApproveQuoteRequestCommand(
 
 /**
  * `quote_request.cancel` — a `Pending` or `Created from admin` request. The
- * reason is stored on the request and its `canceled` history entry; the audit
- * entry says only whether one was given (D-288).
+ * comment is stored on the request and its `canceled` history entry; the audit
+ * entry says only whether one was given (D-288), and the reason's code.
+ *
+ * `specs/225-quote-decline-reasons/` (FR-010, FR-011, FR-014, FR-015; research R-03, R-05) — a
+ * reason named by `reasonCode` must be active, judged under the list's lock after the quote's own
+ * refusals and before its row lock (`decline-reason-check.ts`). `requireDeclineReason` is the HTTP
+ * path's flag: it asks for a reason while the list has an active one, and never for an unshared
+ * draft, which no customer saw (FR-014). The command port never sets it (FR-015). The quote records
+ * the reason and `canceled_by = 'admin'`.
  */
 export function makeCancelQuoteRequestCommand(
   deps: QuoteRequestAdminCommandDeps,
-  input: QuoteRequestWriteOptions & { quoteRequestId: string; reason?: string | undefined },
+  input: QuoteRequestWriteOptions & {
+    quoteRequestId: string;
+    reason?: string | undefined;
+    reasonCode?: string | null | undefined;
+    requireDeclineReason?: boolean | undefined;
+  },
 ): Command<QuoteRequest> {
   const reason = input.reason;
+  let chosen: ChosenDeclineReason | null = null;
   return {
     action: 'quote_request.cancel',
     objectType: 'quote_request',
     objectId: input.quoteRequestId,
     ...callerOptionsOf(input),
-    event: (rfq) => event('rfq.canceled.v1', { rfqId: rfq.id, reason: reason ?? null }),
+    event: (rfq) => event('rfq.canceled.v1', { rfqId: rfq.id, reason: reason ?? null, reasonCode: chosen?.code ?? null }),
     run: async ({ em }) => {
       const { operator } = input;
       const rfq = await findVisible(em, deps, operator, input.quoteRequestId);
@@ -383,10 +397,17 @@ export function makeCancelQuoteRequestCommand(
         throw new HttpError(409, ERROR_CODES.RFQ_NOT_QUOTED, 'Quote Request cannot be canceled in its current state.');
       }
       assertVersion(rfq, input.expectedVersion);
+      chosen = await judgeDeclineReason(em, {
+        reasonCode: input.reasonCode,
+        required: input.requireDeclineReason === true && rfq.sharedWithCustomer,
+      });
+      // Its version is the one judged above, so superseded, status and version still hold.
       await lockUnchangedRow(em, rfq, { refuseSuperseded: true });
 
       rfq.status = 'Canceled';
       rfq.canceledAt = new Date();
+      rfq.canceledBy = 'admin';
+      rfq.declineReasonId = chosen?.id ?? null;
       rfq.awaitingCustomerRevisionAcceptance = false;
       if (reason) rfq.cancellationReason = reason;
       rfq.assignedAdminUserId = operator.adminUserId ?? rfq.assignedAdminUserId ?? null;
@@ -398,7 +419,12 @@ export function makeCancelQuoteRequestCommand(
           quoteRequestId: rfq.id,
           eventType: 'canceled',
           actor: { adminUserId: operator.adminUserId, roleLabel: operator.roleLabel },
-          payload: { type: 'canceled', canceledBy: 'admin', reason: reason ?? null },
+          payload: {
+            type: 'canceled',
+            canceledBy: 'admin',
+            reason: reason ?? null,
+            ...(chosen ? { declineReasonCode: chosen.code } : {}),
+          },
         },
         em,
       );
@@ -410,7 +436,7 @@ export function makeCancelQuoteRequestCommand(
         await deps.notificationService.record(em, { change: 'canceled', sourceEvent: evt, rfq, actor: null });
       }
 
-      return { result: rfq, before: null, after: cancelAuditState(reason) };
+      return { result: rfq, before: null, after: cancelAuditState(reason, chosen?.code ?? null) };
     },
   };
 }

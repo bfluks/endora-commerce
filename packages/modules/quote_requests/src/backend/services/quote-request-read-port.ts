@@ -1,5 +1,6 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
+  QuoteDeclineReasonRecord,
   EntityExtensionReadOptions,
   QuoteRequestAmount,
   QuoteRequestLineRecord,
@@ -15,6 +16,7 @@ import { QuoteRequestItem } from '../entities/quote-request-item.entity.js';
 import { QuoteRequestEvent } from '../entities/quote-request-event.entity.js';
 import { loadArrangedQuoteLines, toLineGroup } from './line-order.js';
 import { quoteRequestAmount } from './quote-amount.js';
+import { loadDeclineReasons } from './decline-reason-names.js';
 import { quoteInScope, quoteVisibilityWhere, type QuoteVisibility } from './quote-visibility.js';
 import { quoteRequestStatusName, type QuoteRequestsTranslate } from './quote-request-status-name.js';
 
@@ -178,29 +180,38 @@ export class QuoteRequestReadService implements QuoteRequestReadPort {
   }
 
   /**
-   * `specs/209-quote-led-crm/` T017 — the records, with who cancelled each cancelled one, read
-   * from its `canceled` history entry in one statement. Both cancel paths write the entry with
-   * `canceledBy` in its payload (the customer's rejection, the operator's cancel — of a shared
-   * quote or an unshared draft alike); an entry without it falls back to its actor.
+   * `specs/209-quote-led-crm/` T017 — the records, with who cancelled each cancelled one.
+   *
+   * `specs/225-quote-decline-reasons/` (research R-06, DR-18; data-model §5) — read from the
+   * quote's `canceled_by` column first. For a quote the column leaves null — closed by a release
+   * before it, and not repaired yet — from its **latest** `canceled` history entry by the one rule
+   * of the migration and the repair statement: the payload's `canceledBy` when it is `customer` or
+   * `admin`; else `admin` for an administrator actor, `customer` for a customer actor; **else
+   * `null`**. An entry that names nobody records nobody: it no longer reads as `admin`. Its reason,
+   * while *Canceled*, comes from the live list with every name (events-and-ports.md §2).
    */
   async #records(em: EntityManager, quotes: readonly QuoteRequest[]): Promise<QuoteRequestRecord[]> {
-    const canceled = quotes.filter((quote) => quote.canceledAt != null).map((quote) => quote.id);
-    const by = new Map<string, 'customer' | 'admin'>();
-    if (canceled.length > 0) {
+    const unrecorded = quotes.filter((quote) => quote.canceledAt != null && quote.canceledBy == null).map((quote) => quote.id);
+    const fromHistory = new Map<string, 'customer' | 'admin' | null>();
+    if (unrecorded.length > 0) {
       const entries = await em.find(
         QuoteRequestEvent,
-        { quoteRequestId: { $in: canceled }, eventType: 'canceled' },
-        { orderBy: { createdAt: 'asc' } },
+        { quoteRequestId: { $in: unrecorded }, eventType: 'canceled' },
+        { orderBy: { createdAt: 'asc', id: 'asc' } },
       );
-      for (const entry of entries) {
-        const declared = entry.payload['canceledBy'];
-        by.set(
-          entry.quoteRequestId,
-          declared === 'customer' || declared === 'admin' ? declared : entry.actorCustomerAccountId ? 'customer' : 'admin',
-        );
-      }
+      // In order, so the latest entry of each quote is the one kept.
+      for (const entry of entries) fromHistory.set(entry.quoteRequestId, closerOfCanceledEntry(entry));
     }
-    return quotes.map((quote) => toQuoteRequestRecord(quote, quote.canceledAt != null ? (by.get(quote.id) ?? null) : null));
+    const reasons = await loadDeclineReasons(em, {
+      ids: quotes.filter((quote) => quote.status === 'Canceled').map((quote) => quote.declineReasonId),
+    });
+    return quotes.map((quote) =>
+      toQuoteRequestRecord(
+        quote,
+        quote.canceledAt == null ? null : (quote.canceledBy ?? fromHistory.get(quote.id) ?? null),
+        quote.status === 'Canceled' ? reasons.recordById(quote.declineReasonId) : null,
+      ),
+    );
   }
 
   async #attachOne(
@@ -235,13 +246,32 @@ export class QuoteRequestReadService implements QuoteRequestReadPort {
 }
 
 /**
- * The published row. `canceledBy` is the caller's to resolve (it lives on the history entry);
- * a caller that did not resolve it leaves it out rather than answering a wrong `null`.
+ * `specs/225-quote-decline-reasons/` (data-model §5) — who closed a quote by its `canceled` entry:
+ * the payload's valid `canceledBy`, else the kind of its actor, else nobody.
+ */
+export function closerOfCanceledEntry(
+  entry: Pick<QuoteRequestEvent, 'payload' | 'actorAdminUserId' | 'actorCustomerAccountId'>,
+): 'customer' | 'admin' | null {
+  const declared = (entry.payload as Record<string, unknown> | null)?.['canceledBy'];
+  if (declared === 'customer' || declared === 'admin') return declared;
+  if (entry.actorAdminUserId) return 'admin';
+  if (entry.actorCustomerAccountId) return 'customer';
+  return null;
+}
+
+/**
+ * The published row. `canceledBy` and `declineReason` are the caller's to resolve; a caller that
+ * did not resolve one leaves it out rather than answering a wrong `null` — except where the row
+ * answers it alone: a quote never cancelled was closed by nobody and with no reason, and a quote
+ * whose `canceled_by` column is set names that closer (`specs/225-quote-decline-reasons/`).
  */
 export function toQuoteRequestRecord(
   quote: QuoteRequest,
   canceledBy?: 'customer' | 'admin' | null,
+  declineReason?: QuoteDeclineReasonRecord | null,
 ): QuoteRequestRecord {
+  const closer = canceledBy !== undefined ? canceledBy : quote.canceledAt == null ? null : (quote.canceledBy ?? undefined);
+  const reason = declineReason !== undefined ? declineReason : quote.status !== 'Canceled' ? null : undefined;
   return {
     id: quote.id,
     businessId: quote.businessId,
@@ -268,7 +298,8 @@ export function toQuoteRequestRecord(
     payerOrganizationId: quote.payerOrganizationId ?? null,
     payerFixedAt: quote.payerFixedAt ?? null,
     sharedAt: quote.sharedAt ?? null,
-    ...(canceledBy !== undefined ? { canceledBy } : quote.canceledAt == null ? { canceledBy: null } : {}),
+    ...(closer !== undefined ? { canceledBy: closer } : {}),
+    ...(reason !== undefined ? { declineReason: reason } : {}),
     currency: quote.currency,
     version: quote.version,
     createdAt: quote.createdAt,

@@ -21,6 +21,7 @@ import {
   type AdminUserRecord,
   type CustomerAccountRecord,
   type QuoteRequestHistoryActor,
+  type QuoteDeclineReasonRef,
   type QuoteRequestDelivery,
   type QuoteRequestHistoryChange,
   type QuoteRequestHistoryEntry,
@@ -77,6 +78,11 @@ export interface HistoryDirectory {
    * party entries name; one missing here is named `null`.
    */
   parties?: ReadonlyMap<string, string>;
+  /**
+   * `specs/225-quote-decline-reasons/` (admin-api.md §3) — code → the reason a decline or cancel
+   * entry names, in the reader's language, from the live list. One missing here is named `null`.
+   */
+  declineReasons?: ReadonlyMap<string, QuoteDeclineReasonRef>;
 }
 
 /**
@@ -363,6 +369,9 @@ function toEntry(
           : null,
     reason:
       kind === 'canceled' || kind === 'rejected_by_customer' ? firstString(group, 'reason') : null,
+    ...(kind === 'canceled' || kind === 'rejected_by_customer'
+      ? { declineReason: ctx.directory.declineReasons?.get(firstString(group, 'declineReasonCode') ?? '') ?? null }
+      : {}),
     changes: kind === 'modified' ? changesOf(first, ctx) : kind === 'variant_completed' ? movedValidity(first) : null,
     // `specs/219-quote-base-document/` (admin-api.md §6) — the source's id only when readable.
     relatedQuoteRequestId:

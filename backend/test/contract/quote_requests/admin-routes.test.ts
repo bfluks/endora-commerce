@@ -344,4 +344,80 @@ describe('Admin Quote Requests routes (US2)', () => {
       expect(item?.['customerProposedUnitPrice']).toBe(8);
     });
   });
+  /**
+   * `specs/225-quote-decline-reasons/` T012 (admin-api.md §1, §3; FR-005, FR-020, FR-025, DR-18) — the
+   * list of reasons, and a cancelled quote's reason and closer in the list, the detail and the
+   * history. The list is written directly: no write route exists in this release.
+   */
+  describe('225 — decline reasons', () => {
+    const ADMIN = { b2b_session: 'stub-admin-session' };
+    const sql = (statement: string, params: unknown[] = []) => h.em().fork().getConnection().execute(statement, params);
+    const listed = async (id: string) => {
+      const res = await h.app.inject({ method: 'GET', url: '/api/v1/admin/quote-requests?pageSize=200', cookies: ADMIN });
+      return (res.json() as { data: Array<Record<string, unknown> & { id: string }> }).data.find((row) => row.id === id);
+    };
+    const detail = async (id: string) =>
+      ((await h.app.inject({ method: 'GET', url: `/api/v1/admin/quote-requests/${id}`, cookies: ADMIN })).json() as { data: Record<string, unknown> }).data;
+
+    beforeAll(async () => {
+      await sql(
+        `insert into "quote_decline_reasons" ("id", "code", "default_name", "name", "position", "archived_at", "created_at", "updated_at") values
+           ('00000000-0000-4000-8000-000000022511', 'price_too_high', 'Price too high', '{"pl":"Za wysoka cena"}', 10, null, now(), now()),
+           ('00000000-0000-4000-8000-000000022512', 'old_reason', 'Old reason', '{}', 20, now(), now(), now())`,
+      );
+    });
+    afterAll(async () => {
+      await sql(`update "quote_requests" set "decline_reason_id" = null where "decline_reason_id" is not null`);
+      await sql(`delete from "quote_decline_reasons"`);
+    });
+
+    it('lists every reason in the order of adding, and the active ones on request', async () => {
+      const all = await h.app.inject({ method: 'GET', url: '/api/v1/admin/quote-requests/decline-reasons', cookies: ADMIN });
+      expect(all.statusCode, all.body).toBe(200);
+      expect((all.json() as { data: Array<{ code: string; label: string; archivedAt: string | null }> }).data.map((r) => [r.code, r.label, r.archivedAt === null])).toEqual([
+        ['price_too_high', 'Price too high', true],
+        ['old_reason', 'Old reason', false],
+      ]);
+      const active = await h.app.inject({ method: 'GET', url: '/api/v1/admin/quote-requests/decline-reasons?active=true', cookies: ADMIN });
+      expect((active.json() as { data: Array<{ code: string }> }).data.map((r) => r.code)).toEqual(['price_too_high']);
+    });
+
+    it('a cancelled quote names its reason and closer in the list, the detail and the history; an open one carries neither', async () => {
+      const open = await createPendingRfq();
+      const closed = await createPendingRfq();
+      const res = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/quote-requests/${closed.id}/cancel`,
+        cookies: ADMIN,
+        payload: { reasonCode: 'price_too_high', reason: 'Volume too small' },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect((res.json() as { data: Record<string, unknown> }).data).toMatchObject({
+        declineReason: { code: 'price_too_high', name: 'Price too high' },
+        canceledBy: 'admin',
+        cancellationReason: 'Volume too small',
+      });
+      for (const row of [await listed(closed.id), await detail(closed.id)]) {
+        expect(row).toMatchObject({ declineReason: { code: 'price_too_high', name: 'Price too high' }, canceledBy: 'admin' });
+      }
+      for (const row of [await listed(open.id), await detail(open.id)]) {
+        expect(row).not.toHaveProperty('declineReason');
+        expect(row).not.toHaveProperty('canceledBy');
+      }
+      const history = await h.app.inject({ method: 'GET', url: `/api/v1/admin/quote-requests/${closed.id}/history`, cookies: ADMIN });
+      const entries = (history.json() as { data: { entries: Array<{ kind: string; reason: string | null; declineReason?: unknown }> } }).data.entries;
+      expect(entries.find((entry) => entry.kind === 'canceled')).toMatchObject({
+        reason: 'Volume too small',
+        declineReason: { code: 'price_too_high', name: 'Price too high' },
+      });
+    });
+
+    it('a cancelled quote whose closer is not recorded names nobody, and no reason', async () => {
+      const quote = await createPendingRfq();
+      await sql(`update "quote_requests" set "status" = 'Canceled', "canceled_at" = now(), "canceled_by" = null where "id" = ?`, [quote.id]);
+      for (const row of [await listed(quote.id), await detail(quote.id)]) {
+        expect(row).toMatchObject({ status: 'Canceled', declineReason: null, canceledBy: null });
+      }
+    });
+  });
 });
