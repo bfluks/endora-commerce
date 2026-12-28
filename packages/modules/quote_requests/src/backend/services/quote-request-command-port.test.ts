@@ -33,6 +33,7 @@ function port() {
     documents: () => ({ send: vi.fn() }) as never,
     operator: async () => ({ kind: 'system', adminUserId: null, roleLabel: 'System' }),
     declineReasons: async () => new DeclineReasonDirectory([]),
+    closerFromHistory: async () => null,
   });
   return { service, runWrite };
 }
@@ -85,13 +86,15 @@ describe('quoteRequestCommandPort — the caller is decided first (spec 202, FR-
       throw refused();
     });
     const declineReasons = vi.fn(async () => new DeclineReasonDirectory([]));
-    const service = new QuoteRequestCommandService({ admin, documents, operator, declineReasons });
+    const closerFromHistory = vi.fn(async () => null);
+    const service = new QuoteRequestCommandService({ admin, documents, operator, declineReasons, closerFromHistory });
 
     await expect(call(service)).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
     expect(operator).toHaveBeenCalledTimes(1);
     expect(admin).not.toHaveBeenCalled();
     expect(documents).not.toHaveBeenCalled();
     expect(declineReasons).not.toHaveBeenCalled();
+    expect(closerFromHistory).not.toHaveBeenCalled();
   });
 });
 
@@ -110,27 +113,29 @@ describe('quoteRequestCommandPort — the decline reason on the record (225)', (
     name: { pl: 'Za wysoka cena' },
   });
 
-  function portOver(quote: QuoteRequest) {
+  function portOver(quote: QuoteRequest, historyCloser: 'customer' | 'admin' | null = null) {
     const declineReasons = vi.fn(async (ids: readonly (string | null | undefined)[]) =>
       new DeclineReasonDirectory(ids.includes(REASON_ID) ? [reason] : []),
     );
+    const closerFromHistory = vi.fn(async () => historyCloser);
     const service = new QuoteRequestCommandService({
       admin: () => ({ commandDeps: {} as never, runWrite: vi.fn(async () => quote) as never }),
       documents: () => ({ send: vi.fn() }) as never,
       operator: async () => ({ kind: 'system', adminUserId: null, roleLabel: 'System' }),
       declineReasons,
+      closerFromHistory,
     });
-    return { service, declineReasons };
+    return { service, declineReasons, closerFromHistory };
   }
 
-  const quoteIn = (status: string, declineReasonId: string | null) =>
+  const quoteIn = (status: string, declineReasonId: string | null, canceledBy: 'customer' | 'admin' | null = 'admin') =>
     Object.assign(new QuoteRequest(), {
       id: ID,
       organizationId: ORG,
       customerAccountId: CUSTOMER,
       status,
       canceledAt: status === 'Canceled' ? new Date() : null,
-      canceledBy: status === 'Canceled' ? 'admin' : null,
+      canceledBy: status === 'Canceled' ? canceledBy : null,
       declineReasonId,
       sharedWithCustomer: true,
     });
@@ -162,5 +167,23 @@ describe('quoteRequestCommandPort — the decline reason on the record (225)', (
     const { service, declineReasons } = portOver(quoteIn('Pending', null));
     expect(await call(service)).toMatchObject({ declineReason: null });
     expect(declineReasons).not.toHaveBeenCalled();
+  });
+
+  it.each(writes)('%s answers a Canceled quote of an empty column with the closer its history names', async (_name, call) => {
+    const { service, closerFromHistory } = portOver(quoteIn('Canceled', null, null), 'customer');
+    expect(await call(service)).toMatchObject({ status: 'Canceled', canceledBy: 'customer' });
+    expect(closerFromHistory).toHaveBeenCalledWith(ID);
+  });
+
+  it.each(writes)('%s answers canceledBy null, not absent, when the history names nobody', async (_name, call) => {
+    const { service } = portOver(quoteIn('Canceled', null, null), null);
+    const record = (await call(service)) as Record<string, unknown>;
+    expect(record).toHaveProperty('canceledBy', null);
+  });
+
+  it.each(writes)('%s reads no history for a Canceled quote whose column names its closer', async (_name, call) => {
+    const { service, closerFromHistory } = portOver(quoteIn('Canceled', null, 'admin'), 'customer');
+    expect(await call(service)).toMatchObject({ canceledBy: 'admin' });
+    expect(closerFromHistory).not.toHaveBeenCalled();
   });
 });
