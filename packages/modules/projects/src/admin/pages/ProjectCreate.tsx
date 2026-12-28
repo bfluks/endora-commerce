@@ -135,6 +135,15 @@ export function ProjectCreate(): ReactNode {
   const [visibility, setVisibility] = useState<VisibilityValue>({ visibility: 'inherit', viewers: [] });
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('');
+  /**
+   * `specs/223-project-value-and-parties/` FR-019 — while automatic values are on, the Project is
+   * automatic unless *Entered by hand* is chosen, and only then is an amount asked for: one typed
+   * on an automatic Project would be kept but not in effect, and the form must not suggest otherwise.
+   * Off, unknown or unreadable, the value is asked for as it always was.
+   */
+  const [automaticValues, setAutomaticValues] = useState(false);
+  const [valueMode, setValueMode] = useState<'automatic' | 'manual'>('automatic');
+  const valueByHand = !automaticValues || valueMode === 'manual';
   const [startOn, setStartOn] = useState('');
   const [stages, setStages] = useState<StageRow[]>(() => [{ key: 0, name: '', color: stageColorAt(0), duration: '0' }]);
   const [members, setMembers] = useState<MemberRow[]>([]);
@@ -164,6 +173,19 @@ export function ProjectCreate(): ReactNode {
   // The Organization screen's "New project" names its Organization in the
   // address: it starts chosen when the reader reaches it, and is otherwise left
   // out — the lookup answers nothing for one out of reach.
+  useEffect(() => {
+    let alive = true;
+    projectsApi
+      .automaticValues()
+      .then((on) => {
+        if (alive) setAutomaticValues(on);
+      })
+      .catch(() => undefined);
+    return (): void => {
+      alive = false;
+    };
+  }, []);
+
   const [searchParams] = useSearchParams();
   const addressedOrganization = searchParams.get('organizationId');
   useEffect(() => {
@@ -295,7 +317,8 @@ export function ProjectCreate(): ReactNode {
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     const trimmedTitle = title.trim();
-    const hasValue = amount.trim() !== '' || currency.trim() !== '';
+    // Chosen by hand while automatic values are on, the value is what the choice is for.
+    const hasValue = valueByHand && (amount.trim() !== '' || currency.trim() !== '' || automaticValues);
     const normalisedAmount = hasValue ? normaliseAmount(amount) : null;
     const currencyCode = currency.trim().toUpperCase();
     const durations = stages.map((row) => parseDuration(row.duration));
@@ -336,6 +359,7 @@ export function ProjectCreate(): ReactNode {
       // From a Template the description is always sent: emptied, it stays empty.
       ...(template || description.trim() ? { description } : {}),
       ...(normalisedAmount ? { value: { amount: normalisedAmount, currency: currencyCode } } : {}),
+      ...(automaticValues && valueMode === 'manual' ? { valueOverride: true } : {}),
       ...(startOn ? { startOn } : {}),
       ...(members.length > 0
         ? { members: members.map((row) => ({ adminUserId: row.adminUserId as string, roleIds: row.roleIds })) }
@@ -511,32 +535,68 @@ export function ProjectCreate(): ReactNode {
                   {p.helpOverride !== undefined ? <HelpTip subjectId="project-create-value-label">{p.helpOverride}</HelpTip> : null}
                 </div>
               ) : null}
-              <div className="grid grid-cols-2 gap-x-4">
-                <div className="space-y-1">
-                  <Label htmlFor="project-create-amount">{t('field.valueAmount')}</Label>
-                  <Input
-                    id="project-create-amount"
-                    inputMode="decimal"
-                    value={amount}
-                    aria-invalid={errors.value !== undefined || p.error !== undefined}
-                    aria-describedby={describedBy}
-                    onChange={(event): void => p.onChange({ amount: event.target.value, currency })}
-                  />
+              {automaticValues ? (
+                <div
+                  role="radiogroup"
+                  aria-labelledby={headed ? 'project-create-value-label' : 'project-create-value-mode-label'}
+                  className="space-y-1"
+                >
+                  {headed ? null : (
+                    <p id="project-create-value-mode-label" className="text-sm font-medium">
+                      {t('field.valueAmount')}
+                    </p>
+                  )}
+                  {(['automatic', 'manual'] as const).map((choice) => (
+                    <label
+                      key={choice}
+                      htmlFor={`project-create-value-${choice}`}
+                      className="flex min-h-11 items-start gap-2 text-sm sm:min-h-9"
+                    >
+                      <input
+                        id={`project-create-value-${choice}`}
+                        type="radio"
+                        name="project-create-value-mode"
+                        value={choice}
+                        checked={valueMode === choice}
+                        className="mt-1 size-4 shrink-0 accent-primary"
+                        onChange={(): void => setValueMode(choice)}
+                      />
+                      <span>
+                        <span className="block">{t(`value.edit.mode.${choice}`)}</span>
+                        <span className="block text-xs text-muted-foreground">{t(`value.edit.mode.${choice}Hint`)}</span>
+                      </span>
+                    </label>
+                  ))}
                 </div>
-                <div className="space-y-1">
-                  <Label htmlFor="project-create-currency">{t('field.valueCurrency')}</Label>
-                  <Input
-                    id="project-create-currency"
-                    value={currency}
-                    maxLength={3}
-                    autoCapitalize="characters"
-                    className="uppercase"
-                    aria-invalid={errors.currency !== undefined || p.error !== undefined}
-                    aria-describedby={describedBy}
-                    onChange={(event): void => p.onChange({ amount, currency: event.target.value })}
-                  />
+              ) : null}
+              {valueByHand ? (
+                <div className="grid grid-cols-2 gap-x-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="project-create-amount">{t('field.valueAmount')}</Label>
+                    <Input
+                      id="project-create-amount"
+                      inputMode="decimal"
+                      value={amount}
+                      aria-invalid={errors.value !== undefined || p.error !== undefined}
+                      aria-describedby={describedBy}
+                      onChange={(event): void => p.onChange({ amount: event.target.value, currency })}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="project-create-currency">{t('field.valueCurrency')}</Label>
+                    <Input
+                      id="project-create-currency"
+                      value={currency}
+                      maxLength={3}
+                      autoCapitalize="characters"
+                      className="uppercase"
+                      aria-invalid={errors.currency !== undefined || p.error !== undefined}
+                      aria-describedby={describedBy}
+                      onChange={(event): void => p.onChange({ amount, currency: event.target.value })}
+                    />
+                  </div>
                 </div>
-              </div>
+              ) : null}
               <div id="project-create-value-hint" className="space-y-1">
                 {invalid ? (
                   <>
@@ -545,7 +605,9 @@ export function ProjectCreate(): ReactNode {
                     {fieldError('project-create-value-declared-error', p.error)}
                   </>
                 ) : (
-                  <p className="text-xs text-muted-foreground">{t('field.valueHint')}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {t(automaticValues ? (valueByHand ? 'create.value.manualHint' : 'create.value.automaticHint') : 'field.valueHint')}
+                  </p>
                 )}
               </div>
             </div>

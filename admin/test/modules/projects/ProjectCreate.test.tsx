@@ -59,6 +59,7 @@ beforeEach(() => {
   setMobileViewport(false);
   getSpy.mockReset();
   postSpy.mockReset();
+  automaticValues = false;
   getSpy.mockImplementation((path: string) => {
     // Every Role: a Template may offer one archived since (User Story 3); the form offers the active ones.
     if (path === '/api/v1/admin/projects/roles') return Promise.resolve({ data: ROLES });
@@ -74,7 +75,9 @@ beforeEach(() => {
         ],
       });
     }
-    if (path === '/api/v1/admin/projects/visibility-setting') return Promise.resolve({ data: { setting: 'members' } });
+    if (path === '/api/v1/admin/projects/visibility-setting') {
+      return Promise.resolve({ data: { setting: 'members', automaticValues } });
+    }
     if (path.startsWith('/api/v1/admin/projects/lookups/mentionable')) {
       return Promise.resolve({ data: [{ id: ADMIN_ID, name: 'Anna Nowak', email: 'anna@example.com' }] });
     }
@@ -87,6 +90,9 @@ function AddressProbe(): ReactElement {
   const location = useLocation();
   return <output data-testid="address">{location.pathname}</output>;
 }
+
+/** What `GET /projects/visibility-setting` says of `projects.automatic_values` (223 FR-019). */
+let automaticValues = false;
 
 async function renderForm(): Promise<void> {
   renderProjects(
@@ -318,6 +324,56 @@ describe('ProjectCreate', () => {
  * sticky save bar: in view while the form scrolls, the secondary action first and the one
  * primary last (Von Restorff, Jakob).
  */
+describe('ProjectCreate — automatic or entered by hand (223 T084)', () => {
+  const choice = (key: 'automatic' | 'manual'): HTMLElement =>
+    screen.getByRole('radio', { name: new RegExp(en(`value.edit.mode.${key}`)) });
+  const fillRequired = async (): Promise<void> => {
+    await userEvent.type(screen.getByLabelText(new RegExp(en('field.title'))), 'Fit-out');
+    await userEvent.type(within(stagesSection()).getByLabelText(en('stage.name', { position: 1 })), 'Design');
+  };
+  const sent = (): Record<string, unknown> => postSpy.mock.calls[0]![1] as Record<string, unknown>;
+
+  it('is automatic by default while automatic values are on, offering no amount that would not take effect', async () => {
+    automaticValues = true;
+    await renderForm();
+    expect(await screen.findByRole('radio', { name: new RegExp(en('value.edit.mode.automatic')) })).toBeChecked();
+    expect(screen.queryByLabelText(en('field.valueAmount'), { selector: 'input' })).toBeNull();
+    await fillRequired();
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalled());
+    expect(sent()).not.toHaveProperty('value');
+    expect(sent()).not.toHaveProperty('valueOverride');
+  });
+
+  it.each([
+    { case: 'on, entered by hand', on: true, body: { valueOverride: true, value: { amount: '1200.00', currency: 'PLN' } } },
+    { case: 'off: no choice, the amount as today', on: false, body: { value: { amount: '1200.00', currency: 'PLN' } } },
+  ])('sends the value typed with automatic values $case', async ({ on, body }) => {
+    automaticValues = on;
+    await renderForm();
+    if (on) await userEvent.click(await screen.findByRole('radio', { name: new RegExp(en('value.edit.mode.manual')) }));
+    else expect(screen.queryByRole('radio', { name: new RegExp(en('value.edit.mode.manual')) })).toBeNull();
+    await fillRequired();
+    await userEvent.type(screen.getByLabelText(en('field.valueAmount'), { selector: 'input' }), '1200');
+    await userEvent.type(screen.getByLabelText(en('field.valueCurrency')), 'pln');
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalled());
+    expect(sent()).toMatchObject(body);
+    if (!on) expect(sent()).not.toHaveProperty('valueOverride');
+  });
+
+  it('asks for an amount once entered by hand is chosen', async () => {
+    automaticValues = true;
+    await renderForm();
+    await userEvent.click(await screen.findByRole('radio', { name: new RegExp(en('value.edit.mode.manual')) }));
+    expect(choice('manual')).toBeChecked();
+    await fillRequired();
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    expect(await screen.findByText(en('create.error.value'))).toBeInTheDocument();
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+});
+
 describe('ProjectCreate — the sticky save bar (#1449)', () => {
   it('ends the form with Cancel, then Create last', async () => {
     await renderForm();

@@ -107,6 +107,8 @@
   "field.valueAmount": "Wartość",
   "field.valueCurrency": "Waluta",
   "field.valueHint": "Opcjonalnie. Kwota i jej waluta, np. 12 500,00 PLN.",
+  "create.value.automaticHint": "Wartość jest obliczana z zamówień i zapytań ofertowych powiązanych z projektem. Później możesz wpisać ją ręcznie w projekcie.",
+  "create.value.manualHint": "Kwota i jej waluta, np. 12 500,00 PLN. Obowiązuje niezależnie od powiązanych dokumentów.",
   "field.startOn": "Data rozpoczęcia",
   "field.startOnHint": "Dzisiaj, jeśli zostawisz puste.",
   "field.personPlaceholder": "Szukaj administratorów…",

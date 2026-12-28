@@ -28,6 +28,7 @@ import type {
   ProjectRecordKind,
   ProjectSummary,
   ProjectVisibilitySetting,
+  ProjectVisibilitySettingInfo,
   MaterializeStageTasksResult,
   SetProjectMovesResult,
   StageTaskDefinition,
@@ -250,6 +251,17 @@ export const projectsApi = {
   visibilitySetting(): Promise<ProjectVisibilitySetting> {
     return data(apiClient.get<{ data: { setting: ProjectVisibilitySetting } }>(`${BASE}/visibility-setting`)).then(
       (answer) => answer.setting,
+    );
+  },
+
+  /**
+   * Whether `projects.automatic_values` is on (`specs/223-project-value-and-parties/` FR-019), from
+   * the same answer: *New project* offers a value entered by hand only then. An older server, which
+   * does not say, reads as off.
+   */
+  automaticValues(): Promise<boolean> {
+    return data(apiClient.get<{ data: ProjectVisibilitySettingInfo }>(`${BASE}/visibility-setting`)).then(
+      (answer) => answer.automaticValues === true,
     );
   },
 
