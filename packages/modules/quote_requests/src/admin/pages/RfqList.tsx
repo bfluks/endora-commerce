@@ -88,6 +88,8 @@ interface AdminRfqRow {
   awaitingCustomerRevisionAcceptance: boolean;
   /** `specs/192-quote-request-draft-share/` — `false` while the customer cannot see it yet. */
   sharedWithCustomer?: boolean;
+  /** `specs/225-quote-decline-reasons/` — the customer asked for a change the seller has not answered. */
+  beingChanged?: boolean;
   lineCount: number;
   /** Issue #456 — the one amount `quote_requests` publishes, two places; `null` without any price. */
   amount?: string | null;
@@ -704,6 +706,7 @@ export function RfqList(): ReactNode {
             </Badge>
           );
         }
+        if (shown.kind === 'beingChanged') return <Badge variant="warning">{own('list.badge.beingChanged')}</Badge>;
         if (shown.kind === 'awaitingCustomer') return <Badge variant="warning">{t('rfq.list.badge.awaitingCustomer')}</Badge>;
         return <Badge variant={STATUS_VARIANT[shown.status] ?? 'default'}>{rfqStatusLabels.label(t, shown.status)}</Badge>;
       },

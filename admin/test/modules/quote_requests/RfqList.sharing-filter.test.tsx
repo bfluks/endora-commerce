@@ -41,3 +41,22 @@ describe('RfqList — draft or shared (specs/192-quote-request-draft-share/, FR-
     expect(within(rowOf('RFQ-1')).queryByText(OWN['share.badge.unshared']!)).toBeNull();
   });
 });
+
+describe('RfqList — being changed (specs/225-quote-decline-reasons/, T025)', () => {
+  it('marks a quote whose customer asked for a change, in words, and only that one', async () => {
+    stubListApi({
+      rows: [
+        operatorQuote(3, false),
+        { ...operatorQuote(2, true), awaitingCustomerRevisionAcceptance: false, beingChanged: true },
+        { ...operatorQuote(1, true), beingChanged: false },
+      ],
+      views: [PLAIN_VIEW],
+    });
+    await renderRfqList(RfqList, { firstRow: 'RFQ-3', firstView: PLAIN_VIEW.name });
+    expect(within(rowOf('RFQ-2')).getByText(OWN['list.badge.beingChanged']!)).toBeInTheDocument();
+    expect(within(rowOf('RFQ-2')).queryByText(CORE['rfq.list.badge.awaitingCustomer']!)).toBeNull();
+    expect(within(rowOf('RFQ-1')).queryByText(OWN['list.badge.beingChanged']!)).toBeNull();
+    expect(within(rowOf('RFQ-1')).getByText(CORE['rfq.list.badge.awaitingCustomer']!)).toBeInTheDocument();
+  });
+});
+

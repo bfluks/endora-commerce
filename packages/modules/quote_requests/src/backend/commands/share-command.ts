@@ -294,7 +294,7 @@ export function makeShareQuoteRequestCommand(
         base !== undefined &&
         isBeingChanged({
           status: base.status as QuoteRequest['status'],
-          changeRequestedAt: base.change_requested_at === null ? null : new Date(base.change_requested_at),
+          changeRequestedAt: base.change_requested_at == null ? null : new Date(base.change_requested_at),
         })
       ) {
         if (!run) throw new Error('quote_request.share: answering the base quote needs the Command Bus (ctx.run).');

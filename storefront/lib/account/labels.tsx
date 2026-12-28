@@ -77,6 +77,7 @@ const QUOTE_REQUEST_EVENT_KEYS: Readonly<Record<string, MessageKey>> = {
   superseded: 'account.quoteRequest.event.superseded',
   // Issue #3558 — the seller set the variant of a line that had none.
   'variant-completed': 'account.quoteRequest.event.variantCompleted',
+  'change-requested': 'account.quoteRequest.event.changeRequested',
 };
 
 /** A quote-request history event in the page's language, or its type for one this catalogue does not know. */

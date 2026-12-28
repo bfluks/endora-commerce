@@ -33,4 +33,11 @@ describe('rfqListStatus — the one status the list shows', () => {
       }),
     ).toEqual(expected);
   });
+
+  // `specs/225-quote-decline-reasons/` (FR-034) — the seller owes the answer, so never awaiting customer.
+  it.each(['Created from admin', 'Pending'] as const)('%s, being changed → being changed', (status) => {
+    expect(
+      rfqListStatus({ status, awaitingCustomerRevisionAcceptance: false, sharedWithCustomer: true, beingChanged: true }),
+    ).toEqual({ kind: 'beingChanged' });
+  });
 });
