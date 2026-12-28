@@ -11,6 +11,7 @@ import {
   type ProjectReadPort,
   type ProjectRecordKind,
   type ProjectSearchQuery,
+  type ProjectSummary,
 } from '@endora-commerce/contracts';
 import { lazyEntityExtensionReads, type EntityExtensionReads } from '@endora-commerce/platform/kernel';
 import type { ProjectCommentService } from './comment-service.js';
@@ -21,7 +22,7 @@ import type { RecordProjectService } from './record-project-service.js';
 
 export interface ProjectReadPortDeps {
   access: Pick<ProjectAccess, 'findVisible' | 'findVisibleMany' | 'searchVisible' | 'visibleIds'>;
-  read: Pick<ProjectReadService, 'summary'>;
+  read: Pick<ProjectReadService, 'summary' | 'summaries'>;
   records: Pick<RecordProjectService, 'findByRecord' | 'findLinkByRecord'>;
   /** The notes listing — the comment service's, which owns the table (issue #1905). */
   notes: Pick<ProjectCommentService, 'listNotes'>;
@@ -68,8 +69,7 @@ export class ProjectReadPortService implements ProjectReadPort {
     ids: readonly string[],
     options?: EntityExtensionReadOptions,
   ): Promise<WithEntityExtensions<ProjectRecord>[]> {
-    const rows = await this.deps.access.findVisibleMany(ids);
-    return this.#attach(await Promise.all(rows.map((row) => this.#record(row))), options);
+    return this.#attach(await this.#records(await this.deps.access.findVisibleMany(ids)), options);
   }
 
   /** Projects the caller may see by number or title, newest first, at most 20 (165 R-5). */
@@ -78,8 +78,7 @@ export class ProjectReadPortService implements ProjectReadPort {
     options?: EntityExtensionReadOptions,
   ): Promise<WithEntityExtensions<ProjectRecord>[]> {
     const limit = Math.min(Math.max(0, Math.trunc(query.limit)), PROJECT_READ_PORT_SEARCH_MAX);
-    const rows = await this.deps.access.searchVisible(query.q ?? '', limit);
-    return this.#attach(await Promise.all(rows.map((row) => this.#record(row))), options);
+    return this.#attach(await this.#records(await this.deps.access.searchVisible(query.q ?? '', limit)), options);
   }
 
   /** The notes of the Projects the caller may see, a keyset page at a time (issue #1905). */
@@ -149,6 +148,16 @@ export class ProjectReadPortService implements ProjectReadPort {
   #record(row: VisibleProjectRow): Promise<ProjectRecord> {
     return projectRecordOf(row, this.deps.read);
   }
+
+  /**
+   * Many rows through one set of summaries: the reader's value context is gathered once and
+   * the quotes the stored figures come from are asked of `quote_requests` in one question,
+   * not once per Project (research R-1: one request asks about a quote once).
+   */
+  async #records(rows: readonly VisibleProjectRow[]): Promise<ProjectRecord[]> {
+    const summaries = await this.deps.read.summaries(rows);
+    return rows.map((row, index) => projectRecordFrom(row, summaries[index]!));
+  }
 }
 
 /**
@@ -163,7 +172,11 @@ export async function projectRecordOf(
   row: VisibleProjectRow,
   read: Pick<ProjectReadService, 'summary'>,
 ): Promise<ProjectRecord> {
-  const summary = await read.summary(row);
+  return projectRecordFrom(row, await read.summary(row));
+}
+
+/** {@link projectRecordOf} for a row whose summary was already read. */
+function projectRecordFrom(row: VisibleProjectRow, summary: ProjectSummary): ProjectRecord {
   return {
     id: row.id,
     number: row.number,

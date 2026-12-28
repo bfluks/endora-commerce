@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ProjectDetail, ProjectReadPort, ProjectRecord } from '@endora-commerce/contracts';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ProjectDetail, ProjectReadPort, ProjectRecord, QuoteRequestReadPort } from '@endora-commerce/contracts';
 import { enterSystemScope, ModuleDisabledError } from '@endora-commerce/platform/kernel';
 import { withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
 import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
@@ -198,6 +198,29 @@ describe('projects (contract) — projectReadPort', () => {
       { case: 'the system', call: () => enterSystemScope('223: a system caller of the port', () => port().findById(project.id)), expected: () => FROM_QUOTE },
     ])('answers $case', async ({ call, expected }) => {
       expect(valueInEffectOf(await call())).toEqual(expected());
+    });
+
+    it('checks the quotes of many Projects in one question to Quote Requests, and answers each its value', async () => {
+      const five: string[] = [];
+      for (let index = 0; index < 5; index += 1) {
+        const made = await createProject(h, { title: `Read port batch ${index}`, visibility: 'everyone', organizationIds: [TEST_ORGANIZATION_ID] });
+        created.push(made.id);
+        const linked = await callProjects(h, 'POST', `/${made.id}/links`, {
+          payload: { kind: 'quote_request', recordId: (await submitCrmQuoteRequest(h)).id },
+        });
+        expect(linked.statusCode, linked.body).toBe(201);
+        five.push(made.id);
+      }
+      await sweepValues(h);
+      const asked = vi.spyOn(h.container.resolve<QuoteRequestReadPort>('quoteRequestReadPort'), 'findByIds');
+      try {
+        // Of limited reach, so every quote a stored figure comes from is asked about.
+        const records = await as(permitted.adminUserId, () => port().findByIds(five), [TEST_ORGANIZATION_ID]);
+        expect(records.map(valueInEffectOf)).toEqual(five.map(() => FROM_QUOTE));
+        expect(asked).toHaveBeenCalledTimes(1);
+      } finally {
+        asked.mockRestore();
+      }
     });
 
     it('answers a system scope acting for an administrator from whom the quote is hidden as that administrator: no amount', async () => {
