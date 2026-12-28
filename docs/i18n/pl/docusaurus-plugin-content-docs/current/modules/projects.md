@@ -1172,8 +1172,10 @@ Wszystkie osiem oferuje obie fazy, a wiersz kolejki dostarczeń zawiera te same
 dane co hook. Jedno i drugie to **wyłącznie identyfikatory, kody i nazwy pól**:
 nigdy tytuł, opis, wartość, wartość pola własnego, nazwa etapu ani komentarz do
 utraty. `changedFields` wymienia, co się zmieniło spośród `description`,
-`startOn`, `title` i `value`; `changedCustomFields` wymienia pola własne po
-kluczu. Hook, który potrzebuje wartości, odczytuje projekt przez
+`startOn`, `title`, `value` i `valueOverride`: `value`, gdy zmieniła się kwota
+lub waluta wpisana ręcznie, `valueOverride`, gdy wpisanie ręczne ustawiono lub
+zakończono (*Wartość projektu*), oba, gdy jeden zapis zrobił jedno i drugie.
+`changedCustomFields` wymienia pola własne po kluczu. Hook, który potrzebuje wartości, odczytuje projekt przez
 `projectReadPort` — po zatwierdzeniu, bo ten port nie widzi otwartej transakcji.
 Zmiany zgłoszone przez hook trafiają do wpisu audytu projektu jako nazwy, w
 `extensions.<moduleId>.changedFields`.
