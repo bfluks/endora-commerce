@@ -474,8 +474,16 @@ export function registerModule(ctx: ModuleContext): void {
       .singleton(),
     projectsLinkService: ctx
       .asFunction(
-        ({ emFactory, commandBus, projectsAccess, projectsLinkedRecordOwners, projectsOwnerReadChecks }: ProjectsCradle) =>
+        ({
+          emFactory,
+          commandBus,
+          projectsAccess,
+          projectsLinkedRecordOwners,
+          projectsOwnerReadChecks,
+          projectsValueReads,
+        }: ProjectsCradle) =>
           new LinkService({
+            values: projectsValueReads,
             emFactory,
             commandBus,
             access: projectsAccess,

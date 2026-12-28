@@ -7,7 +7,7 @@ import {
 } from '../../helpers/test-server.js';
 import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { createCrmOpportunity, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
-import { callProjects, createProject, deleteProjects } from './helpers.js';
+import { callProjects, createProject, deleteProjects, setAutomaticValues } from './helpers.js';
 import { tapStatements } from '../../helpers/statement-tap.js';
 
 /**
@@ -112,5 +112,21 @@ describe('projects — linked records are read in batches (issue #457) [integrat
     expect(many.result).toHaveLength(10);
     expect(many.result.every((link) => link.available)).toBe(true);
     expect(many.queries, `1 of each: ${few.queries} statements; 5 of each: ${many.queries}`).toBe(few.queries);
+  });
+
+  it('with automatic values on, says what counts at the same number of statements for one linked record of each kind as for five (223)', async () => {
+    const one = await projectWith(1);
+    const five = await projectWith(5);
+    await setAutomaticValues(h, true);
+    try {
+      await links(one);
+      await links(five);
+      const few = await statements(() => links(one));
+      const many = await statements(() => links(five));
+      expect(many.result.some((link) => link.counted !== undefined)).toBe(true);
+      expect(many.queries, `1 of each: ${few.queries} statements; 5 of each: ${many.queries}`).toBe(few.queries);
+    } finally {
+      await setAutomaticValues(h, false);
+    }
   });
 });

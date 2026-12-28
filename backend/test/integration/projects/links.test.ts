@@ -20,9 +20,20 @@ import {
   seedCrmAdmin,
   seedCrmOrder,
   seedCrmOrganization,
+  seedCrmSalesRep,
+  setCrmSetting,
   submitCrmQuoteRequest,
 } from '../../helpers/seed-crm.js';
-import { PROJECTS_ADMIN, callProjects, createProject, deleteProjects, getProject } from './helpers.js';
+import { mergeFreezeState } from '../../../../packages/platform/dist/tenancy/merge-freeze.js';
+import {
+  PROJECTS_ADMIN,
+  callProjects,
+  createProject,
+  deleteProjects,
+  getProject,
+  seedFullReachAdmin,
+  setAutomaticValues,
+} from './helpers.js';
 
 /**
  * User Story 6 — Orders, Quote Requests and Opportunities linked to a Project
@@ -332,5 +343,146 @@ describe('projects — linked records (US6)', () => {
     expect(hiddenRead.json().error.code).toBe(none.json().error.code);
     const hiddenWrite = await link(hidden.id, 'order', order.id, outsider.cookies);
     expect(hiddenWrite.statusCode, hiddenWrite.body).toBe(404);
+  });
+});
+
+/**
+ * `specs/223-project-value-and-parties/` FR-014, FR-017, research R-1 — while automatic values are
+ * on, a readable link says whether its record counts, at the net amount it counts at, or why it is
+ * linked and does not. They come from the evaluation of the Project's screen, so a link says
+ * nothing the value itself may not: a hidden quote's link is a deleted quote's link.
+ */
+describe('projects — what a link says of the computed value (223)', () => {
+  let h: BackendServerHandle;
+  const created: string[] = [];
+  const undo: Array<() => void> = [];
+  let rep: { cookies: { b2b_session: string } };
+  let narrowed: { cookies: { b2b_session: string }; adminUserId: string };
+  let elsewhere: string;
+
+  const sql = (query: string, params: unknown[] = []) => h.em().fork().getConnection().execute(query, params);
+
+  async function project(title: string, organizationIds: string[] = [TEST_ORGANIZATION_ID]): Promise<string> {
+    const made = await createProject(h, { title, organizationIds, visibility: 'everyone' });
+    created.push(made.id);
+    return made.id;
+  }
+
+  async function link(projectId: string, kind: 'order' | 'quote_request', recordId: string): Promise<void> {
+    const response = await callProjects(h, 'POST', `/${projectId}/links`, { payload: { kind, recordId } });
+    expect(response.statusCode, response.body).toBe(201);
+  }
+
+  async function linksAs(projectId: string, cookies: Record<string, string> = PROJECTS_ADMIN): Promise<Map<string, ProjectLink>> {
+    const response = await callProjects(h, 'GET', `/${projectId}/links`, { cookies });
+    expect(response.statusCode, response.body).toBe(200);
+    return new Map(ProjectLinkListResponseSchema.parse(response.json()).data.map((each) => [each.recordId, each]));
+  }
+
+  const marks = (each: ProjectLink | undefined) => ({ counted: each?.counted, leftOut: each?.leftOut });
+  const NONE = { counted: undefined, leftOut: undefined };
+
+  /** An order placed at `placedAt`. */
+  async function orderAt(placedAt: Date, overrides: { organizationId?: string; currency?: string } = {}) {
+    const order = await seedCrmOrder(h.em(), overrides);
+    await sql(`update "orders" set "placed_at" = ? where "id" = ?`, [placedAt, order.id]);
+    return order;
+  }
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+    await setAutomaticValues(h, true);
+    elsewhere = await seedCrmOrganization(h.em().fork(), '223 elsewhere');
+    const seeded = [
+      (rep = await seedCrmSalesRep(h.em().fork(), [TEST_ORGANIZATION_ID], ['projects:read', 'orders:read', 'rfqs:read'])),
+      (narrowed = await seedFullReachAdmin(h, 'links-narrowed', ['projects:read', 'orders:read', 'rfqs:read'])),
+    ] as Array<{ undo: () => void }>;
+    for (const each of seeded) undo.push(each.undo);
+  });
+
+  afterAll(async () => {
+    await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
+    await setAutomaticValues(h, false);
+    for (const each of undo) each();
+    await deleteProjects(h, created);
+    await teardownBackendServer(h);
+  });
+
+  it('an order in another currency than the earliest is left out for its currency; the others count at their net amount', async () => {
+    const projectId = await project('Two currencies');
+    const first = await orderAt(new Date(Date.UTC(2026, 0, 1)));
+    const later = await orderAt(new Date(Date.UTC(2026, 0, 2)), { currency: 'EUR' });
+    await link(projectId, 'order', first.id);
+    await link(projectId, 'order', later.id);
+    const shown = await linksAs(projectId);
+    expect(marks(shown.get(first.id))).toEqual({ counted: { amount: '100.00', currency: 'PLN' }, leftOut: undefined });
+    expect(marks(shown.get(later.id))).toEqual({ counted: undefined, leftOut: 'currency' });
+    // The gross total stays what the link shows as its amount.
+    expect(shown.get(first.id)!.amount).toBe('123.00');
+  });
+
+  it('a quote moved to another Organization is left out for it to a reader who sees it, and is merely unavailable to one who does not', async () => {
+    const projectId = await project('A quote moves');
+    const quote = await submitCrmQuoteRequest(h);
+    await link(projectId, 'quote_request', quote.id);
+    await sql(`update "quote_requests" set "organization_id" = ? where "id" = ?`, [elsewhere, quote.id]);
+    expect(marks((await linksAs(projectId)).get(quote.id))).toEqual({ counted: undefined, leftOut: 'organization_changed' });
+    const seen = (await linksAs(projectId, rep.cookies)).get(quote.id)!;
+    expect({ available: seen.available, ...marks(seen) }).toEqual({ available: false, ...NONE });
+  });
+
+  describe('a quote hidden by quote_requests.visibility (own)', () => {
+    beforeAll(async () => {
+      await setCrmSetting(h, 'quote_requests.visibility', 'own');
+    });
+
+    afterAll(async () => {
+      await setCrmSetting(h, 'quote_requests.visibility', 'everyone');
+    });
+
+    it.each([
+      { case: 'no order counts', withOrder: false },
+      { case: 'an order counts', withOrder: true },
+    ])('is linked exactly as a deleted quote is, and the older quote the reader sees does not count ($case)', async ({ withOrder }) => {
+      const projectId = await project(`Hidden quote, ${withOrder ? 'with' : 'without'} an order`);
+      const older = await submitCrmQuoteRequest(h);
+      const newer = await submitCrmQuoteRequest(h, { desiredUnitPrice: 31 });
+      const deleted = await submitCrmQuoteRequest(h);
+      await sql(`update "quote_requests" set "created_at" = now() - interval '1 day' where "id" = ?`, [older.id]);
+      for (const each of [older, newer, deleted]) await link(projectId, 'quote_request', each.id);
+      const order = withOrder ? await seedCrmOrder(h.em()) : null;
+      if (order) await link(projectId, 'order', order.id);
+      await sql(`update "quote_requests" set "assigned_admin_user_id" = ? where "id" = ?`, [narrowed.adminUserId, older.id]);
+      await sql(`delete from "quote_requests" where "id" = ?`, [deleted.id]);
+
+      const shown = await linksAs(projectId, narrowed.cookies);
+      const shape = (each: ProjectLink) => Object.keys(each).sort();
+      expect(shape(shown.get(newer.id)!)).toEqual(shape(shown.get(deleted.id)!));
+      expect(shown.get(newer.id)!.available).toBe(false);
+      expect(marks(shown.get(older.id))).toEqual(NONE);
+      expect(marks(shown.get(order?.id ?? ''))).toEqual(order ? { counted: { amount: '100.00', currency: 'PLN' }, leftOut: undefined } : NONE);
+    });
+  });
+
+  it('during a merge that withholds a counting order, an order in another currency the reader sees says neither that it counts nor that it is left out', async () => {
+    const em = h.em().fork();
+    const loser = await seedCrmOrganization(em, '223 links merged away');
+    const survivor = await seedCrmOrganization(em, '223 links survivor');
+    const projectId = await project('Links during a merge', [loser]);
+    const withheld = await orderAt(new Date(Date.UTC(2026, 0, 1)), { organizationId: loser });
+    const seen = await orderAt(new Date(Date.UTC(2026, 0, 2)), { organizationId: loser, currency: 'EUR' });
+    await link(projectId, 'order', withheld.id);
+    await link(projectId, 'order', seen.id);
+    const reader = await seedCrmSalesRep(h.em().fork(), [loser], ['projects:read', 'orders:read']);
+    undo.push(reader.undo);
+    mergeFreezeState.freeze('organization', loser, randomUUID());
+    try {
+      await sql(`update "orders" set "organization_id" = ? where "id" = ?`, [survivor, withheld.id]);
+      const shown = await linksAs(projectId, reader.cookies);
+      expect(shown.get(withheld.id)!.available).toBe(false);
+      expect({ available: shown.get(seen.id)!.available, ...marks(shown.get(seen.id)) }).toEqual({ available: true, ...NONE });
+    } finally {
+      mergeFreezeState.unfreeze('organization', loser);
+    }
   });
 });

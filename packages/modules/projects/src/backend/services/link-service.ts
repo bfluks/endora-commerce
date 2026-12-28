@@ -27,7 +27,7 @@ import {
   settleOrderJoinByHand,
   type OrderJoinSource,
 } from './order-project-link-service.js';
-import { raiseValueRevision } from './project-value-service.js';
+import { raiseValueRevision, type LiveValue, type ProjectValueReads } from './project-value-service.js';
 
 /**
  * The records linked to a Project — Orders, Quote Requests and Opportunities
@@ -68,6 +68,11 @@ export interface LinkServiceDeps {
   mayRead: Pick<OwnerReadChecks, 'orders' | 'quoteRequests' | 'linkQuoteRequests' | 'opportunities'>;
   /** `admin_users`' read port — who linked a record. Lazy, resolved per call. */
   adminUsers: AdminUserReadPort;
+  /**
+   * The live figure of the Project's screen (`specs/223-project-value-and-parties/` research R-1),
+   * which says which links count and which are left out while automatic values are on.
+   */
+  values: Pick<ProjectValueReads, 'context' | 'live'>;
 }
 
 interface LinkRow {
@@ -105,6 +110,24 @@ function alreadyLinked(project: { id: string; number: string; title: string } | 
   );
 }
 
+/**
+ * What a readable link says of the computed value (FR-017, admin-api.md §3): `counted` at the net
+ * amount it counts at, or why it is linked and does not count. While the computed value is
+ * unavailable to the reader — also on an overridden Project — no link says it counts or is left
+ * out for its currency: an older quote the reader sees is not the one that counts, and an order
+ * beside a withheld one says nothing of the withheld one's currency. A record moved to another
+ * Organization stays named as such to a reader who sees it.
+ */
+function valueMarks(live: LiveValue | null, view: LinkedRecordView): Pick<ProjectLink, 'counted' | 'leftOut'> {
+  const figure = live?.figure;
+  if (!live || !figure || (view.kind !== 'order' && view.kind !== 'quote_request')) return {};
+  const leftOut = figure.leftOut.find((record) => record.kind === view.kind && record.recordId === view.id);
+  if (!live.available) return leftOut?.reason === 'organization_changed' ? { leftOut: 'organization_changed' } : {};
+  const counted = figure.counted.find((record) => record.kind === view.kind && record.recordId === view.id);
+  if (counted) return { counted: { amount: counted.amount, currency: counted.currency } };
+  return leftOut ? { leftOut: leftOut.reason } : {};
+}
+
 export class LinkService {
   constructor(private readonly deps: LinkServiceDeps) {}
 
@@ -115,7 +138,7 @@ export class LinkService {
       `select ${LINK_COLUMNS} from "project_links" l where l."project_id" = ? order by l."linked_at", l."id"`,
       [project.id],
     )) as LinkRow[];
-    return this.#render(rows, language, { listing: true });
+    return this.#render(rows, language, { listing: true, projectId: project.id });
   }
 
   /** `POST /projects/:id/links`. */
@@ -126,6 +149,7 @@ export class LinkService {
         linkId,
       ])) as LinkRow[],
       language,
+      { projectId },
     );
     if (!rendered) throw linkNotFound();
     return rendered;
@@ -346,8 +370,12 @@ export class LinkService {
   async #render(
     rows: readonly LinkRow[],
     language: TranslationLanguage,
-    options: { listing?: boolean } = {},
+    options: { listing?: boolean; projectId: string },
   ): Promise<ProjectLink[]> {
+    // `counted` and `leftOut` come from the evaluation of the Project's screen, in the reader's scope;
+    // nothing is evaluated while automatic values are off, and the links are what they were.
+    const valueContext = rows.length > 0 ? await this.deps.values.context() : null;
+    const live = valueContext ? await this.deps.values.live(valueContext, options.projectId) : null;
     const views = new Map<string, LinkedRecordView>();
     for (const kind of ['order', 'quote_request', 'opportunity'] as const) {
       const ids = rows.filter((row) => row.record_kind === kind).map((row) => row.record_id);
@@ -383,6 +411,7 @@ export class LinkService {
               ...(view.currency !== null ? { currency: view.currency } : {}),
               ...(view.agreement !== undefined ? { agreement: view.agreement } : {}),
               href: view.href,
+              ...valueMarks(live, view),
             }
           : {}),
         linkedBy: linker ? { id: linker.id, name: personName(linker) } : null,
