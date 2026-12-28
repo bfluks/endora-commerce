@@ -302,6 +302,17 @@ export const ERROR_CODES = {
   RFQ_BASE_QUOTE_ACCEPTED: 'RFQ_BASE_QUOTE_ACCEPTED',
   /** 409 — no choice for the base quote exists: the quote has no base, or the base is closed. */
   RFQ_BASE_QUOTE_CHOICE_UNAVAILABLE: 'RFQ_BASE_QUOTE_CHOICE_UNAVAILABLE',
+  // Decline reasons (`specs/225-quote-decline-reasons/`, contracts/events-and-ports.md §7).
+  /** 422 — the list has an active decline reason and this decline or cancel names none. */
+  RFQ_DECLINE_REASON_REQUIRED: 'RFQ_DECLINE_REASON_REQUIRED',
+  /** 422 — the named decline reason does not exist or is archived. */
+  RFQ_DECLINE_REASON_UNAVAILABLE: 'RFQ_DECLINE_REASON_UNAVAILABLE',
+  /** 404 — no decline reason has this id. */
+  RFQ_DECLINE_REASON_NOT_FOUND: 'RFQ_DECLINE_REASON_NOT_FOUND',
+  /** 409 — another decline reason has this default name, whatever its case, archived or not. */
+  RFQ_DECLINE_REASON_NAME_TAKEN: 'RFQ_DECLINE_REASON_NAME_TAKEN',
+  /** 409 — a quote uses this decline reason, so it cannot be deleted; archive it instead. */
+  RFQ_DECLINE_REASON_IN_USE: 'RFQ_DECLINE_REASON_IN_USE',
   // Issue #1906 — 422: a command hook on the buyer's `quote_request.create`
   // named an assignee who is not an active administrator holding `rfqs:handle`
   // and reaching the request's Organization.

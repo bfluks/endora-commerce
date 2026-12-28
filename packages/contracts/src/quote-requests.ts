@@ -523,6 +523,80 @@ export const quoteRequestHistoryPartyChangeSchema = z.object({
 });
 export type QuoteRequestHistoryPartyChange = z.infer<typeof quoteRequestHistoryPartyChangeSchema>;
 
+// ---------------------------------------------------------------------------
+// Decline reasons (`specs/225-quote-decline-reasons/`, contracts/admin-api.md §1–§3)
+// ---------------------------------------------------------------------------
+
+/**
+ * A decline reason's permanent code, as a decline or cancel names it (FR-011, research R-07): the
+ * database check of `quote_decline_reasons.code`. One schema for the request bodies, the command
+ * port and the list query, so a malformed code is a `400` and never reaches SQL or a log.
+ */
+export const QUOTE_DECLINE_REASON_CODE_PATTERN = /^[a-z0-9_]{1,64}$/;
+export const quoteDeclineReasonCodeSchema = z.string().regex(QUOTE_DECLINE_REASON_CODE_PATTERN);
+
+/** The longest name a decline reason may have, default or per language (FR-002). */
+export const QUOTE_DECLINE_REASON_NAME_MAX = 120;
+
+const quoteDeclineReasonNameSchema = z.string().trim().min(1).max(QUOTE_DECLINE_REASON_NAME_MAX);
+
+/** The body of a reason's create: its default name and, optionally, a name per language. Strict. */
+export const createQuoteDeclineReasonSchema = z
+  .object({
+    defaultName: quoteDeclineReasonNameSchema,
+    name: z.record(z.string().min(2).max(16), quoteDeclineReasonNameSchema).optional(),
+  })
+  .strict();
+export type CreateQuoteDeclineReason = z.infer<typeof createQuoteDeclineReasonSchema>;
+
+/** A rename: at least one of the two; `name` replaces the names per language. The code never changes. */
+export const updateQuoteDeclineReasonSchema = createQuoteDeclineReasonSchema
+  .partial()
+  .strict()
+  .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to change' });
+export type UpdateQuoteDeclineReason = z.infer<typeof updateQuoteDeclineReasonSchema>;
+
+/** A reason as the admin list answers it (`GET /api/v1/admin/quote-requests/decline-reasons`). */
+export const quoteDeclineReasonSchema = z.object({
+  id: uuidSchema,
+  code: z.string(),
+  defaultName: z.string(),
+  name: z.record(z.string(), z.string()),
+  /** The name in the response language, else `defaultName`. */
+  label: z.string(),
+  /** `null` = active, offered to customers and operators. */
+  archivedAt: isoDateTimeSchema.nullable(),
+  /** The order they were added in (FR-005). */
+  position: z.number().int(),
+});
+export type QuoteDeclineReason = z.infer<typeof quoteDeclineReasonSchema>;
+
+export const adminQuoteDeclineReasonListQuerySchema = z.object({
+  /** `true`: only the active reasons. Absent: every reason, archived included. */
+  active: z.enum(['true', 'false']).optional(),
+});
+export const adminQuoteDeclineReasonListResponseSchema = z.object({ data: z.array(quoteDeclineReasonSchema) });
+
+/**
+ * A reason as a quote, its history and the customer's list name it: the code, and the name from the
+ * live list in the response language, else the default name (FR-025, DR-7).
+ */
+export const quoteDeclineReasonRefSchema = z.object({ code: z.string(), name: z.string() });
+export type QuoteDeclineReasonRef = z.infer<typeof quoteDeclineReasonRefSchema>;
+
+/**
+ * `GET /api/v1/quote-requests/decline-reasons` (customer-api.md §1) — the active reasons in list
+ * order. Empty = no reason is asked.
+ */
+export const customerQuoteDeclineReasonListResponseSchema = z.object({ data: z.array(quoteDeclineReasonRefSchema) });
+
+/**
+ * Who closed a *Canceled* quote: its customer's side or an operator. `null` = not recorded (DR-18) —
+ * a quote closed long ago whose history names nobody. Never guessed.
+ */
+export const quoteCanceledBySchema = z.enum(['customer', 'admin']);
+export type QuoteCanceledBy = z.infer<typeof quoteCanceledBySchema>;
+
 export const quoteRequestHistoryEntrySchema = z.object({
   /** Id of the first merged event. */
   id: uuidSchema,
@@ -535,6 +609,11 @@ export const quoteRequestHistoryEntrySchema = z.object({
   note: z.string().nullable(),
   /** Cancellation or rejection reason. */
   reason: z.string().nullable(),
+  /**
+   * `specs/225-quote-decline-reasons/` (admin-api.md §3) — the reason of a decline or cancel entry,
+   * named from the live list; `null` when the entry names none. Absent on an older backend.
+   */
+  declineReason: quoteDeclineReasonRefSchema.nullable().optional(),
   /** `modified` entries only; `[]` = a modification that changed nothing listable. */
   changes: z.array(quoteRequestHistoryChangeSchema).nullable(),
   /**
@@ -802,7 +881,18 @@ export const quoteRequestSchema = z.object({
   currentRevisionNumber: z.number().int().nonnegative(),
   lastCustomerSeenRevisionNumber: z.number().int().nonnegative(),
   headerNote: z.string().nullable(),
+  /** The comment of a decline or cancel (FR-012). */
   cancellationReason: z.string().nullable(),
+  /**
+   * `specs/225-quote-decline-reasons/` (admin-api.md §3, customer-api.md §5) — the reason a
+   * *Canceled* quote was closed with, `null` for none; absent while the quote is not *Canceled*.
+   */
+  declineReason: quoteDeclineReasonRefSchema.nullable().optional(),
+  /**
+   * `specs/225-quote-decline-reasons/` — who closed a *Canceled* quote; `null` = not recorded
+   * (DR-18). Absent while the quote is not *Canceled*.
+   */
+  canceledBy: quoteCanceledBySchema.nullable().optional(),
   /** Feature 055 — custom-field values captured on this quote request. */
   customFieldValues: z.record(z.string(), z.unknown()).default({}),
   /**
@@ -1028,6 +1118,9 @@ export const quoteRequestSummarySchema = z.object({
    * `Created from admin`. **Admin list only.**
    */
   source: quoteRequestSourceSchema.optional(),
+  /** `specs/225-quote-decline-reasons/` — as on the detail: only while *Canceled*. */
+  declineReason: quoteDeclineReasonRefSchema.nullable().optional(),
+  canceledBy: quoteCanceledBySchema.nullable().optional(),
 });
 export type QuoteRequestSummary = z.infer<typeof quoteRequestSummarySchema>;
 
@@ -1183,7 +1276,10 @@ export type AcceptRevisionRequest = z.infer<typeof acceptRevisionSchema>;
 
 export const rejectRevisionSchema = z.object({
   expectedRevisionNumber: z.number().int().nonnegative(),
+  /** The comment (FR-012). */
   reason: z.string().max(2000).optional(),
+  /** `specs/225-quote-decline-reasons/` — the reason, by its code; must be active (FR-011). */
+  reasonCode: quoteDeclineReasonCodeSchema.optional(),
 });
 export type RejectRevisionRequest = z.infer<typeof rejectRevisionSchema>;
 
@@ -1642,7 +1738,12 @@ export const adminShareQuoteRequestSchema = z.object({ confirmedBaseQuoteStatus:
 export type AdminShareQuoteRequest = z.infer<typeof adminShareQuoteRequestSchema>;
 
 export const adminCancelQuoteRequestSchema = z
-  .object({ reason: z.string().max(2000).optional() })
+  .object({
+    /** The comment (FR-012). */
+    reason: z.string().max(2000).optional(),
+    /** `specs/225-quote-decline-reasons/` — the reason, by its code; must be active (FR-011). */
+    reasonCode: quoteDeclineReasonCodeSchema.optional(),
+  })
   .strict();
 export type AdminCancelQuoteRequest = z.infer<typeof adminCancelQuoteRequestSchema>;
 
@@ -1786,6 +1887,14 @@ export const OPEN_QUOTE_REQUEST_STATUSES: readonly QuoteRequestStatus[] = [
  * comparison; this is the row, for the two modules that only need to count or
  * cross-reference one.
  */
+/** A decline reason as `QuoteRequestRecord.declineReason` carries it: the code and every name. */
+export interface QuoteDeclineReasonRecord {
+  code: string;
+  defaultName: string;
+  /** Names per language; a language without one reads `defaultName`. */
+  name: Record<string, string>;
+}
+
 export interface QuoteRequestRecord {
   id: string;
   businessId: string;
@@ -1833,10 +1942,18 @@ export interface QuoteRequestRecord {
    */
   sharedAt?: Date | null;
   /**
-   * `specs/209-quote-led-crm/` — who cancelled it, from the cancellation's history entry;
-   * `null` while not cancelled. Optional on the type; always filled by `quote_requests`.
+   * `specs/209-quote-led-crm/` — who cancelled it; `null` while not cancelled, **or when it is
+   * not recorded** (`specs/225-quote-decline-reasons/` DR-18, research R-06): a quote closed long
+   * ago whose history names nobody. Never guessed. Optional on the type; always filled by
+   * `quote_requests`.
    */
   canceledBy?: 'customer' | 'admin' | null;
+  /**
+   * `specs/225-quote-decline-reasons/` (events-and-ports.md §2) — the reason a *Canceled* quote was
+   * closed with, every name of it from the live list, `null` for none or while not *Canceled*.
+   * Optional on the type; always filled by `quote_requests`.
+   */
+  declineReason?: QuoteDeclineReasonRecord | null;
   /** The document currency (ISO 4217), decided at creation and never changed. */
   currency: string;
   version: number;
@@ -2146,7 +2263,19 @@ export interface QuoteRequestCommandPort {
    * unshared quote tells the customer nothing (`rfq.canceled.v1` is still
    * emitted).
    */
-  cancel(id: string, input: { reason: string | null }, options?: AggregateCommandOptions): Promise<QuoteRequestRecord>;
+  cancel(
+    id: string,
+    input: {
+      reason: string | null;
+      /**
+       * `specs/225-quote-decline-reasons/` (FR-015, DR-5) — the reason, by its code
+       * ({@link quoteDeclineReasonCodeSchema}). Never required; a named one that is unknown or
+       * archived is refused `422 RFQ_DECLINE_REASON_UNAVAILABLE`.
+       */
+      reasonCode?: string | null;
+    },
+    options?: AggregateCommandOptions,
+  ): Promise<QuoteRequestRecord>;
   /**
    * `quote_request.send_document` — renders the quote PDF and e-mails it to
    * each recipient, as `POST …/:id/pdf/send` does, and answers what was sent.

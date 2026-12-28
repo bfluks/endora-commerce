@@ -1899,3 +1899,52 @@ describe('208 — accessory suggestions (contracts/quote-line-api.md §4, R-10)'
     ).toBe(false);
   });
 });
+
+describe('225 — decline reasons (contracts/admin-api.md §1–§3, customer-api.md §2, T002)', () => {
+  const CODE_65 = 'a'.repeat(65);
+
+  it('the cancel and reject bodies take a reason code and still parse without one', () => {
+    expect(qr.rejectRevisionSchema.parse({ expectedRevisionNumber: 2, reasonCode: 'price_too_high', reason: 'x' })).toEqual({
+      expectedRevisionNumber: 2,
+      reasonCode: 'price_too_high',
+      reason: 'x',
+    });
+    expect(qr.rejectRevisionSchema.parse({ expectedRevisionNumber: 2 })).toEqual({ expectedRevisionNumber: 2 });
+    expect(qr.adminCancelQuoteRequestSchema.parse({ reasonCode: 'a'.repeat(64) })).toEqual({ reasonCode: 'a'.repeat(64) });
+    expect(qr.adminCancelQuoteRequestSchema.parse({})).toEqual({});
+  });
+
+  it.each([
+    ['65 characters', CODE_65],
+    ['a capital letter', 'Price_too_high'],
+    ['empty', ''],
+    ['a hyphen', 'price-too-high'],
+  ])('a reason code that is %s is refused by the body, the command port and the code schema alike', (_what, code) => {
+    expect(qr.rejectRevisionSchema.safeParse({ expectedRevisionNumber: 1, reasonCode: code }).success).toBe(false);
+    expect(qr.adminCancelQuoteRequestSchema.safeParse({ reasonCode: code }).success).toBe(false);
+    expect(qr.quoteDeclineReasonCodeSchema.safeParse(code).success).toBe(false);
+  });
+
+  it('a reason body: a default name of 1–120 characters, names per language of 1–120, strict', () => {
+    const schema = qr.createQuoteDeclineReasonSchema;
+    expect(schema.parse({ defaultName: '  Price too high ', name: { pl: 'Za drogo' } })).toEqual({
+      defaultName: 'Price too high',
+      name: { pl: 'Za drogo' },
+    });
+    expect(schema.safeParse({ defaultName: 'x'.repeat(120) }).success).toBe(true);
+    expect(schema.safeParse({ defaultName: 'x'.repeat(121) }).success).toBe(false);
+    expect(schema.safeParse({ defaultName: '   ' }).success).toBe(false);
+    expect(schema.safeParse({ defaultName: 'x', name: { pl: 'y'.repeat(121) } }).success).toBe(false);
+    expect(schema.safeParse({ defaultName: 'x', code: 'x' }).success).toBe(false);
+    expect(qr.updateQuoteDeclineReasonSchema.safeParse({}).success).toBe(false);
+    expect(qr.updateQuoteDeclineReasonSchema.safeParse({ name: { en: 'Price' } }).success).toBe(true);
+  });
+
+  it('a closed quote reply carries its reason and closer; a reply written before the feature still parses', () => {
+    const canceled = { ...QUOTE, status: 'Canceled', canceledAt: AT };
+    expect(quoteRequestSchema.parse(canceled)).not.toHaveProperty('declineReason');
+    const parsed = quoteRequestSchema.parse({ ...canceled, declineReason: { code: 'price', name: 'Price' }, canceledBy: null });
+    expect(parsed).toMatchObject({ declineReason: { code: 'price', name: 'Price' }, canceledBy: null });
+    expect(quoteRequestSchema.safeParse({ ...canceled, canceledBy: 'system' }).success).toBe(false);
+  });
+});
