@@ -236,6 +236,8 @@ export function ProjectDetail(): ReactNode {
   // One of the screen's own tabs, or — when `activeTab` is a contributed id — none.
   const tab = tabs.find((candidate) => candidate.id === activeTab);
   const label = `${project.number} ${project.title}`;
+  // The answer carries these only while automatic values are on; the setting itself is never read here.
+  const computedValue = project.valueBasis !== undefined && project.valueDetail !== undefined;
   const TabComponent = tab?.component;
   // A count is read from the Project the page holds; zero draws nothing,
   // and a counted tab says what it counts ("Messages, unread: 2").
@@ -286,8 +288,13 @@ export function ProjectDetail(): ReactNode {
                 ? t('detail.internal')
                 : project.organizations.map((organization) => organization.name).join(', ')}
             </span>
-            <MetaSeparator />
-            <ProjectValueFact project={project} />
+            {/* While automatic values are off, the value stays where it always was. */}
+            {computedValue ? null : (
+              <>
+                <MetaSeparator />
+                <ProjectValueFact project={project} />
+              </>
+            )}
           </>
         }
         back={back}
@@ -316,6 +323,19 @@ export function ProjectDetail(): ReactNode {
           ) : undefined
         }
       />
+
+      {/*
+        `specs/223-project-value-and-parties/` FR-010, FR-014 — while automatic values are on, the
+        value says where it comes from and why it may be unavailable: more than the header's one
+        clamped line holds, and a hint there would be cut off. So it has a line of its own, which wraps.
+      */}
+      {computedValue ? (
+        <p className="relative -mt-4 mb-6 text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">{t('field.valueAmount')}</span>
+          <MetaSeparator />
+          <ProjectValueFact project={project} />
+        </p>
+      ) : null}
 
       {/* FR-051, FR-052 — an archived (merged) Project is read-only and leads to its survivor. */}
       {archived ? (

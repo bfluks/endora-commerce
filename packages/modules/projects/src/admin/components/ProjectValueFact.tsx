@@ -70,9 +70,10 @@ export function ProjectValueFact({ project }: ProjectValueFactProps): ReactNode 
 
   if (computed.unavailable) {
     return (
-      <span className="inline-flex flex-wrap items-center [overflow-wrap:anywhere]">
+      <span className="[overflow-wrap:anywhere]">
         <span id={subjectId}>{t('value.unavailable')}</span>
-        <HelpTip subjectId={subjectId} className="ml-1.5">
+        {/* Positioned by the value's line, not by the button: near a narrow screen's right edge the panel would run off it. */}
+        <HelpTip subjectId={subjectId} className="static ml-1.5 align-middle">
           {t('value.unavailableHint')}
         </HelpTip>
         {kept}

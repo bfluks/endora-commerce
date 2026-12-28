@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { cleanup, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {
   ProjectDetail,
@@ -250,6 +250,14 @@ describe('ProjectDetail — the value in the header (223 T054)', () => {
     expect(
       screen.getByText(spaced(en('value.manualKept', { value: valueLabel(MANUAL) }))),
     ).toBeInTheDocument();
+  });
+
+  it('puts a computed value on a line of its own, outside the header’s one clamped line, and leaves it there while off', async () => {
+    await renderHeader(computedProject({ value: { amount: '4200.50', currency: 'PLN' }, source: 'orders' }));
+    expect(screen.getByText(en('value.origin.orders')).closest('header')).toBeNull();
+    cleanup();
+    await renderHeader(detail({ value: MANUAL }));
+    expect(screen.getByText(spaced(valueLabel(MANUAL))).closest('header')).not.toBeNull();
   });
 
   it('says the same in Polish', async () => {
