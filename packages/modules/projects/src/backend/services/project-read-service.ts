@@ -334,8 +334,22 @@ export class ProjectReadService {
     const after = decodeCursor(query.cursor, sort);
     let keySelect = `null::text as "sort_key"`;
     let orderBy = `p."created_at" ${order}, p."id" ${order}`;
+    // The value in effect for the reader (research R-1): one lateral per statement, its quotes
+    // checked over every row the filters select before it runs, so sorting by value orders
+    // unavailable values with the empty ones and a cursor learns nothing of them. Off, nothing
+    // is read and the sort names the manual column, as before.
+    const valueContext = await this.deps.values.context();
+    let join = '';
+    let joinParams: unknown[] = [];
     if (sort !== 'createdAt') {
-      const { expr, cast } = SORT_EXPRESSIONS[sort];
+      let { expr } = SORT_EXPRESSIONS[sort];
+      const { cast } = SORT_EXPRESSIONS[sort];
+      if (sort === 'value') {
+        const value = await this.deps.values.sqlFor(valueContext, where.length > 0 ? where.join(' and ') : 'true', params);
+        expr = value.amount;
+        join = value.join;
+        joinParams = value.params;
+      }
       keySelect = `(${expr})::text as "sort_key"`;
       // Empty keys last whichever way the list runs.
       orderBy = `(${expr}) is null, (${expr}) ${order}, p."created_at" ${order}, p."id" ${order}`;
@@ -356,16 +370,16 @@ export class ProjectReadService {
       pageParams.push(after.at, after.id);
     }
     const rows = (await em.execute(
-      `select ${VISIBLE_PROJECT_COLUMNS}, ${keySelect} from "projects" p
+      `select ${VISIBLE_PROJECT_COLUMNS}, ${keySelect} from "projects" p${join}
         ${page.length > 0 ? `where ${page.join(' and ')}` : ''}
         order by ${orderBy}
         limit ?`,
-      [...pageParams, query.limit + 1],
+      [...joinParams, ...pageParams, query.limit + 1],
     )) as ListRow[];
     const hasMore = rows.length > query.limit;
     const items = hasMore ? rows.slice(0, query.limit) : rows;
     return {
-      items: await this.#summaries(items),
+      items: await this.#summaries(items, valueContext),
       nextCursor: hasMore ? encodeCursor(sort, items[items.length - 1]!) : null,
       total: Number(counted[0]?.n ?? 0),
     };
