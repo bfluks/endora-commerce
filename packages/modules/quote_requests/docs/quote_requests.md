@@ -449,6 +449,106 @@ shared with the customer.
 - **Projects off**: the new quote is created without the base quote's project, and is not linked
   later.
 
+## Decline reasons {#decline-reasons}
+
+A customer who declines an offer, and an operator who cancels a quote, may name a **reason** from one
+list kept for the whole platform. The comment they could always write stays beside it.
+
+**In this release** the list exists but no screen or API can add to it yet, so it is empty and nothing
+changes for anyone: no reason is offered and none is required. The screen that manages the list
+comes in a later release, together with the windows that offer the reasons.
+
+### Naming a reason {#decline-reasons-naming}
+
+| Write | Body |
+| --- | --- |
+| `POST /api/v1/quote-requests/:id/reject-revision` | `{ expectedRevisionNumber, reason?, reasonCode? }` |
+| `POST /api/v1/admin/quote-requests/:id/cancel` | `{ reason?, reasonCode? }` |
+| `quoteRequestCommandPort.cancel(id, { reason, reasonCode? })` | another module's cancel |
+
+`reason` stays the comment, up to 2000 characters. `reasonCode` names a reason by its permanent code
+and must match `^[a-z0-9_]{1,64}$`, else `400 VALIDATION_FAILED`. Who may decline or cancel, and
+when, does not change: a customer can still withdraw a request nobody answered and decline an offer
+past its validity date.
+
+The refusals come in one order, so a caller who may not see a quote never learns anything about it or
+about the list:
+
+1. `404`, with the body of an unknown id, for an id that is unknown, malformed, of another
+   Organization, not shared with the customer, or (for an operator) out of reach or hidden by
+   [`quote_requests.visibility`](#who-sees-a-quote-request);
+2. the quote's own refusals: `409 RFQ_SUPERSEDED`, the status (`409 RFQ_NOT_QUOTED`), the version or
+   revision the caller read;
+3. the reason: `422 RFQ_DECLINE_REASON_UNAVAILABLE` when the named reason does not exist or is
+   archived. `422 RFQ_DECLINE_REASON_REQUIRED` exists for when a reason becomes required; no path
+   requires one in this release.
+
+Expiry, superseding and organization merges never ask for or record a reason. The command port never
+requires one.
+
+### Who closed it {#decline-reasons-closer}
+
+A *Canceled* quote records who closed it: `customer` (the customer's side declined) or `admin` (an
+operator cancelled it). The upgrade fills this in for quotes closed earlier, from their history. A
+very old quote whose history names nobody stays **not recorded**: every reply and the read port
+answer `null` for it and never guess.
+
+### Where the reason is shown {#decline-reasons-reads}
+
+| Reader | What it gets |
+| --- | --- |
+| Admin list and detail, customer list and detail | `declineReason: { code, name } \| null` and `canceledBy: 'customer' \| 'admin' \| null`, only while the quote is *Canceled*; both keys are absent otherwise |
+| Admin history (`GET …/:id/history`) | `declineReason` on a `canceled` or `rejected_by_customer` entry; `reason` stays the comment. The Admin UI shows the reason above the comment |
+| Customer history (`events`) | `payload.declineReason: { code, name }` on the `canceled` and `customer-rejected-revision` events, whoever closed the quote |
+| `GET /api/v1/admin/quote-requests/decline-reasons[?active=true]` | the list in the order of adding, archived reasons included unless `active=true`; `rfqs:read` or `rfqs:handle` |
+| `GET /api/v1/quote-requests/decline-reasons` | `{ data: [{ code, name }] }`, the active reasons in list order; signed-in customers only, else `401`. Empty = nothing is asked |
+| *Offer rejected* and *Quote cancelled* e-mails | the variable `reason` holds `<reason name> – <comment>`, or whichever of the two exists, so templates an operator already edited show the name without a change |
+
+A reason is named from the live list, in the reader's language, else by its default name: a rename
+shows on old quotes too, and an archived reason keeps its name where it was used.
+
+### For developers {#decline-reasons-api}
+
+- `rfq.canceled.v1` (in-process) gains `reasonCode: string | null` beside `reason`, the comment, from
+  both emitters. Neither text is in any other event payload.
+- `QuoteRequestRecord` (`quoteRequestReadPort`) gains `declineReason: { code, defaultName, name } | null`
+  while *Canceled*. Its `canceledBy` is now read from the quote, and for a quote closed by a release
+  before this one from its latest `canceled` history entry: the entry's `canceledBy`, else the kind of
+  its actor. **An entry that names nobody now reads `null`**; it used to read `admin`.
+- `quoteRequestCommandPort.cancel` takes an optional `reasonCode`.
+- The audit entries of `quote_request.cancel` and `quote_request.respond_to_revision` name the reason's
+  code (`declineReasonCode`) when one was named, and whether a comment was given (`hasReason`); never
+  the comment or the reason's name.
+- Error codes: `RFQ_DECLINE_REASON_REQUIRED` and `RFQ_DECLINE_REASON_UNAVAILABLE` (422),
+  `RFQ_DECLINE_REASON_NOT_FOUND` (404), `RFQ_DECLINE_REASON_NAME_TAKEN` and `RFQ_DECLINE_REASON_IN_USE`
+  (409).
+
+### Upgrading {#decline-reasons-upgrade}
+
+The migration adds the table `quote_decline_reasons`, empty, and the columns
+`quote_requests.decline_reason_id` and `quote_requests.canceled_by`, and fills `canceled_by` for
+closed quotes. It is additive: no process needs to stop. On a busy table it fails after 3 seconds
+and changes nothing; run it again.
+
+A process of the previous release that keeps running after the migration (a rolling deploy, or a code
+rollback) closes quotes without `canceled_by`. The read port reads them correctly from their history.
+Once only this release runs, put the column right with this statement. It changes only the rows that
+need it, and running it again changes nothing:
+
+```sql
+update quote_requests q set canceled_by = c.closer
+from (
+  select distinct on (e.quote_request_id) e.quote_request_id,
+    case when e.payload->>'canceledBy' in ('customer', 'admin') then e.payload->>'canceledBy'
+         when e.actor_admin_user_id is not null then 'admin'
+         when e.actor_customer_account_id is not null then 'customer' end as closer
+  from quote_request_events e join quote_requests x on x.id = e.quote_request_id
+  where e.event_type = 'canceled' and x.status = 'Canceled' and x.canceled_by is null
+  order by e.quote_request_id, e.created_at desc, e.id desc
+) c
+where q.id = c.quote_request_id and c.closer is not null and q.canceled_by is null and q.status = 'Canceled';
+```
+
 ## Parties: branch, contact and payer {#parties}
 
 `specs/199-quote-request-parties/`. Every quote names three parties:
