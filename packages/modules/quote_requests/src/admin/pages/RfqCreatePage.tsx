@@ -66,6 +66,7 @@ import { LineCatalogStatus, LineTableScroll } from '../lines/QuoteLinesReadTable
 import { LineIdentityCell, LineMoveControls } from '../lines/LineIdentityCell.js';
 import { LineAttributeCells, LineAttributeHeads } from '../lines/LineAttributeCells.js';
 import { LineDescriptionField } from '../lines/LineDescriptionField.js';
+import { LineTexts } from '../lines/LineTexts.js';
 import { SeparatorRow } from '../lines/SeparatorRow.js';
 import { KindSummary } from '../lines/KindSummary.js';
 import { AccessorySuggestions, type AccessoryAddition } from '../lines/AccessorySuggestions.js';
@@ -1743,7 +1744,7 @@ export function RfqCreatePage(): ReactNode {
               getLineLabel={(row): string =>
                 isSeparatorDraft(row)
                   ? tGroups('quoteLines.separator.ariaRow', { title: row.title.trim() || tGroups('quoteLines.separator.titleLabel') })
-                  : row.name
+                  : lineLabelOf(row)
               }
               onChange={(next): void => {
                 setGroups(next.groups);
@@ -1780,7 +1781,7 @@ export function RfqCreatePage(): ReactNode {
                       onChange={(next): void => setDescription(row.key, next)}
                       error={descriptionErrors.get(row.key) ?? null}
                       disabled={busy !== null}
-                      lineName={row.name}
+                      lineName={lineLabelOf(row)}
                     />
                   </div>
                 )
@@ -1828,6 +1829,7 @@ export function RfqCreatePage(): ReactNode {
                       <LineIdentityCell
                         productId={row.productId}
                         name={row.name}
+                        variantLabel={row.carried?.variantLabel}
                         entry={entry}
                         // A product column wide enough for a name beside the thumbnail, however many
                         // attribute columns follow (contracts/admin-ui.md §2a).
@@ -1838,12 +1840,20 @@ export function RfqCreatePage(): ReactNode {
                         label={
                           <div id={`${rowId}-name`} data-line-name className="font-medium">
                             {row.name}
+                            {/* A carried line's variant beside the name, as *Overview* and *Modify* show it. */}
+                            {row.carried?.variantLabel ? (
+                              <>
+                                {' '}
+                                <small className="font-normal">({row.carried.variantLabel})</small>
+                              </>
+                            ) : null}
                           </div>
                         }
                       >
                         {/* The code picked with the product, until the catalogue answers with its own. */}
                         {entry === null && row.sku !== '' ? <div className="font-mono text-xs text-muted-foreground">{row.sku}</div> : null}
                         {row.carried ? <CarriedLineFacts carried={row.carried} /> : null}
+                        {row.carried ? <LineTexts lineNote={row.carried.lineNote} lineDescription={null} /> : null}
                         {showsNoFixedPrice(row, price) ? <NoFixedPriceMarker className="mt-1" /> : null}
                         {refused ? (
                           <p
@@ -1913,8 +1923,8 @@ export function RfqCreatePage(): ReactNode {
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8"
-                            aria-label={tGroups('quoteLines.line.remove', { name: row.name })}
-                            title={tGroups('quoteLines.line.remove', { name: row.name })}
+                            aria-label={tGroups('quoteLines.line.remove', { name: lineLabelOf(row) })}
+                            title={tGroups('quoteLines.line.remove', { name: lineLabelOf(row) })}
                             onClick={(): void => removeRow(row.key)}
                           >
                             <Trash2 aria-hidden="true" />
@@ -2147,26 +2157,32 @@ export function RfqCreatePage(): ReactNode {
 }
 
 /**
- * `specs/219-quote-base-document/` (FR-004) — what a carried line keeps from the base quote, read-only:
- * its variant, its packaging and the customer's note. The representative's description is the line's
- * own description field (research R-13).
+ * `specs/208-quote-line-editing/` (contracts/admin-ui.md §2a) — the name of a line in every accessible
+ * name that carries the product (link, quantity, price, description, move, remove): a carried line's
+ * variant goes with it, as on *Overview*, so two variants of one product differ.
+ */
+function lineLabelOf(row: LineRow): string {
+  const variant = row.carried?.variantLabel;
+  return variant ? `${row.name} (${variant})` : row.name;
+}
+
+/**
+ * `specs/219-quote-base-document/` (FR-004) — what a carried line keeps from the base quote, read-only,
+ * besides its variant (beside the name) and the customer's note (`LineTexts`, as on *Overview*): its
+ * packaging. The representative's description is the line's own description field (research R-13).
  */
 function CarriedLineFacts(props: { carried: CarriedLine }): ReactNode {
   const t = useTranslation('quote_requests');
   const { carried } = props;
-  if (carried.variantLabel === null && carried.packagingUnitName === null && carried.lineNote === null) return null;
+  if (carried.packagingUnitName === null) return null;
   return (
     <div data-carried-facts="" className="mt-1 space-y-0.5 text-xs text-muted-foreground">
-      {carried.variantLabel !== null ? <div>({carried.variantLabel})</div> : null}
-      {carried.packagingUnitName !== null ? (
-        <div>
-          {t('base.create.packaging', {
-            name: carried.packagingUnitName,
-            quantity: carried.packagingUnitBaseQuantity ?? '',
-          })}
-        </div>
-      ) : null}
-      {carried.lineNote !== null ? <div className="whitespace-pre-line">{carried.lineNote}</div> : null}
+      <div>
+        {t('base.create.packaging', {
+          name: carried.packagingUnitName,
+          quantity: carried.packagingUnitBaseQuantity ?? '',
+        })}
+      </div>
     </div>
   );
 }
