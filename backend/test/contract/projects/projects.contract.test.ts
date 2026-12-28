@@ -11,14 +11,17 @@ import {
   ProjectStageResponseSchema,
   SetProjectMovesResponseSchema,
   type ProjectDetail,
+  type ProjectReadPort,
 } from '@endora-commerce/contracts';
+import { resolveTenantContext } from '@endora-commerce/platform/composition';
+import { runWithTenantContext } from '../../../src/tenancy/tenant-context.js';
 import {
   setupBackendServer,
   teardownBackendServer,
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
-import { TEST_ADMIN_ID } from '../../helpers/test-actors.js';
-import { seedCrmAdmin, seedCrmOrganization, seedCrmSalesRep } from '../../helpers/seed-crm.js';
+import { TEST_ADMIN_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { seedCrmAdmin, seedCrmOrder, seedCrmOrganization, seedCrmSalesRep, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
 import {
   callProjects,
   createProject,
@@ -28,7 +31,9 @@ import {
   getProject,
   plusDays,
   PROJECTS_ADMIN,
+  setAutomaticValues,
   stageNamed,
+  sweepValues,
   warsawToday,
   withTasksOff,
 } from '../../integration/projects/helpers.js';
@@ -676,6 +681,60 @@ describe('projects (contract) — §2.1 Projects, §2.2 Stages and moves', () =>
       await expect(settings.get('projects.automatic_values', null, z.boolean())).resolves.toBe(false);
       const listed = await h.app.inject({ method: 'GET', url: '/api/v1/admin/settings?groupCode=projects', cookies: PROJECTS_ADMIN });
       expect(listed.body).not.toContain('projects.automatic_values');
+    });
+  });
+
+  describe('with automatic values off (223 FR-050, SC-006)', () => {
+    it('every answer that names a value is what it was before anything was computed, byte for byte', async () => {
+      const made = await createProject(h, {
+        title: `Off stays off ${randomUUID().slice(0, 8)}`,
+        organizationIds: [TEST_ORGANIZATION_ID],
+        visibility: 'everyone',
+        value: { amount: '999.00', currency: 'EUR' },
+      });
+      created.push(made.id);
+      const order = await seedCrmOrder(h.em());
+      const quote = await submitCrmQuoteRequest(h);
+      for (const [kind, recordId] of [['order', order.id], ['quote_request', quote.id]] as const) {
+        const linked = await callProjects(h, 'POST', `/${made.id}/links`, { payload: { kind, recordId } });
+        expect(linked.statusCode, linked.body).toBe(201);
+      }
+      const today = new Date().toISOString().slice(0, 10);
+      const urls = [
+        `/api/v1/admin/projects?q=${made.number}`,
+        `/api/v1/admin/projects?q=${made.number}&sort=value`,
+        `/api/v1/admin/projects/${made.id}`,
+        `/api/v1/admin/projects/${made.id}/links`,
+        `/api/v1/admin/projects/analytics/value?from=${today}&to=${today}`,
+        `/api/v1/admin/projects/analytics/top-open?from=${today}&to=${today}`,
+      ];
+      const answers = async () => {
+        const bodies: string[] = [];
+        for (const url of urls) {
+          const response = await h.app.inject({ method: 'GET', url, cookies: PROJECTS_ADMIN });
+          expect(response.statusCode, response.body).toBe(200);
+          // A request id is the one thing two answers never share.
+          bodies.push(response.body.replace(/"requestId":"[^"]*"/g, ''));
+        }
+        return bodies;
+      };
+      const port = () =>
+        runWithTenantContext(resolveTenantContext({ kind: 'admin', adminUserId: TEST_ADMIN_ID }, { allowAll: true, allowedOrganizationIds: [] }), () =>
+          h.container.resolve<ProjectReadPort>('projectReadPort').findById(made.id),
+        );
+
+      const before = await answers();
+      const recordBefore = await port();
+      // A figure computed and stored while the setting was on is not shown once it is off again.
+      await setAutomaticValues(h, true);
+      await sweepValues(h);
+      await setAutomaticValues(h, false);
+      const [stored] = (await h.em().getConnection().execute(`select "computed_amount"::text as "amount" from "projects" where "id" = ?`, [made.id])) as Array<{ amount: string | null }>;
+      expect(stored!.amount).toBe('100.00');
+      expect(await answers()).toEqual(before);
+      expect(await port()).toEqual(recordBefore);
+      expect(before.join('')).not.toMatch(/valueBasis|valueDetail|counted|leftOut|valueUnavailable/);
+      expect(recordBefore).toMatchObject({ valueAmount: '999.00', valueCurrency: 'EUR' });
     });
   });
 

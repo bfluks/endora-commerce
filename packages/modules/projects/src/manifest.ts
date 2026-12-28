@@ -258,13 +258,15 @@ export const manifest = defineModuleManifest({
       name: 'quoteRequestReadPort',
       kind: 'degrades-without',
       whenAbsent:
-        'Quote Requests linked to Projects show as unavailable and cannot be linked; their panels are gone. ' +
-        'The links are kept and return when Quote Requests is back.',
+        'Linked Quote Requests show as unavailable, cannot be linked and lose their panels; the links return. ' +
+        'A computed value from a quote is unavailable meanwhile; one from orders is not.',
       reason:
         'Every call into this owner goes through `linked-records.ts`, whose callers ask `isPresent()` in ' +
         'front of the gate: a linked or referred-to Quote Request renders as unavailable, the `@@` list ' +
         'offers none, and linking one or asking for its Project answers 503 from that decision rather ' +
-        'than from a caught refusal.',
+        'than from a caught refusal. The computed value asks `isPresent()` the same way before every read ' +
+        'of quotes — the sweep, the check on read and the live figure — and stores or answers a quote-based ' +
+        'figure as awaiting Quote Requests instead.',
     },
     // T146 (owner decisions 2026-10-27, #465) — the reporting time zone.
     {
