@@ -39,6 +39,7 @@ import { RfqExpiryWorker, type RfqExpiryRule } from './services/rfq-expiry-worke
 import { RfqNotificationDeliveryService } from './services/notifications/delivery-service.js';
 import { createChannelAdapters, type ChannelAdapterDeps } from './services/notifications/channel-adapters.js';
 import { QuoteRequestListViewService } from './services/quote-request-list-view-service.js';
+import { DeclineReasonService } from './services/decline-reason-service.js';
 import { createOrderCompletionReactor } from './services/order-completion-reactor.js';
 import {
   registerQuoteRequestsCustomerRoutes,
@@ -316,6 +317,8 @@ export interface QuoteRequestsModuleHandle {
   partyCandidates: PartyCandidatesService;
   /** `specs/199-quote-request-parties/` T041 — the `parties-fill` operator command's pass. */
   partiesFill: PartiesFillService;
+  /** `specs/225-quote-decline-reasons/` — the list of decline reasons and its five Commands. */
+  declineReasons: DeclineReasonService;
 }
 
 /**
@@ -364,6 +367,8 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
   );
   // `specs/147-saved-views/` (US3) — the Quote Request list's saved views.
   const listViewService = new QuoteRequestListViewService(options.emFactory, options.log);
+  // `specs/225-quote-decline-reasons/` — the platform-wide list of decline reasons.
+  const declineReasons = new DeclineReasonService({ emFactory: options.emFactory, commandBus: options.commandBus });
   const salesRepAssignment = options.salesRepAssignment;
 
   // Business Quote Request ID generator — adapts the composition-wired
@@ -615,6 +620,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
       salesRepAssignment,
       partyCandidates,
       partiesFill,
+      declineReasons,
     }),
   };
 }

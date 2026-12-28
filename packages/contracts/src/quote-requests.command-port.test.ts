@@ -42,7 +42,12 @@ describe('QuoteRequestCommandPort', () => {
       (id: string, input: AdminApproveQuoteRequest, options?: AggregateCommandOptions) => Promise<QuoteRequestRecord>
     >();
     expectTypeOf<QuoteRequestCommandPort['cancel']>().toEqualTypeOf<
-      (id: string, input: { reason: string | null }, options?: AggregateCommandOptions) => Promise<QuoteRequestRecord>
+      (
+        id: string,
+        // `specs/225-quote-decline-reasons/` (events-and-ports.md §3) — an optional reason code.
+        input: { reason: string | null; reasonCode?: string | null },
+        options?: AggregateCommandOptions,
+      ) => Promise<QuoteRequestRecord>
     >();
     expectTypeOf<QuoteRequestCommandPort['sendDocument']>().toEqualTypeOf<
       (id: string, input: QuoteRequestPdfSendRequest, options?: AggregateCommandOptions) => Promise<QuoteRequestPdfSendResult>

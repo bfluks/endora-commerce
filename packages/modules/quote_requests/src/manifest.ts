@@ -699,6 +699,13 @@ export const manifest = defineModuleManifest({
     // Issue #943 — a quote request write that carries lines past its body limit (413). Minted by
     // this issue; owner and reason in `MINTED_ERROR_CODES`.
     { code: 'QUOTE_REQUEST_TOO_LARGE' },
+    // `specs/225-quote-decline-reasons/` — decline reasons. Minted by this feature; owner and
+    // reason in `MINTED_ERROR_CODES`.
+    { code: 'RFQ_DECLINE_REASON_REQUIRED' },
+    { code: 'RFQ_DECLINE_REASON_UNAVAILABLE' },
+    { code: 'RFQ_DECLINE_REASON_NOT_FOUND' },
+    { code: 'RFQ_DECLINE_REASON_NAME_TAKEN' },
+    { code: 'RFQ_DECLINE_REASON_IN_USE' },
   ],
   /**
    * `rfqs:handle` is declared in the core `PERMISSION_CATALOGUE`, which carries
