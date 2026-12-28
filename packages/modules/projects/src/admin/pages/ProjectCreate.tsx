@@ -142,8 +142,13 @@ export function ProjectCreate(): ReactNode {
    * Off, unknown or unreadable, the value is asked for as it always was.
    */
   const [automaticValues, setAutomaticValues] = useState(false);
+  /** The setting could not be read: a value typed is checked again on submit before it is sent. */
+  const [automaticValuesUnread, setAutomaticValuesUnread] = useState(false);
   const [valueMode, setValueMode] = useState<'automatic' | 'manual'>('automatic');
   const valueByHand = !automaticValues || valueMode === 'manual';
+  /** What is typed in the value now, for an answer that arrives after the form opened. */
+  const typedValue = useRef({ amount: '', currency: '' });
+  typedValue.current = { amount, currency };
   const [startOn, setStartOn] = useState('');
   const [stages, setStages] = useState<StageRow[]>(() => [{ key: 0, name: '', color: stageColorAt(0), duration: '0' }]);
   const [members, setMembers] = useState<MemberRow[]>([]);
@@ -170,22 +175,45 @@ export function ProjectCreate(): ReactNode {
   /** The description typed before a Template filled it in — brought back by "no Template". */
   const handDescription = useRef<string | null>(null);
 
-  // The Organization screen's "New project" names its Organization in the
-  // address: it starts chosen when the reader reaches it, and is otherwise left
-  // out — the lookup answers nothing for one out of reach.
+  /**
+   * Whether automatic values are on, read once the form is open. On: a value already typed, or the
+   * focus in it, means *Entered by hand*, so nothing typed disappears and focus stays where it was.
+   * Unreadable: the form asks for the value as it always did, and checks again on submit.
+   */
+  const applyAutomaticValues = (on: boolean): boolean => {
+    setAutomaticValues(on);
+    setAutomaticValuesUnread(false);
+    if (!on) return false;
+    const typed = typedValue.current.amount.trim() !== '' || typedValue.current.currency.trim() !== '';
+    const focused = ['project-create-amount', 'project-create-currency'].includes(document.activeElement?.id ?? '');
+    if (typed || focused) setValueMode('manual');
+    return typed;
+  };
   useEffect(() => {
     let alive = true;
     projectsApi
       .automaticValues()
       .then((on) => {
-        if (alive) setAutomaticValues(on);
+        if (alive) applyAutomaticValues(on);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (alive) setAutomaticValuesUnread(true);
+      });
     return (): void => {
       alive = false;
     };
+    // Once, when the form opens; `applyAutomaticValues` reads what is typed through a ref.
   }, []);
 
+  const chooseValueMode = (mode: 'automatic' | 'manual'): void => {
+    setValueMode(mode);
+    // Nothing is asked for on an automatic Project, so nothing about it is wrong.
+    if (mode === 'automatic') setErrors(({ value: _value, currency: _currency, ...rest }) => rest);
+  };
+
+  // The Organization screen's "New project" names its Organization in the
+  // address: it starts chosen when the reader reaches it, and is otherwise left
+  // out — the lookup answers nothing for one out of reach.
   const [searchParams] = useSearchParams();
   const addressedOrganization = searchParams.get('organizationId');
   useEffect(() => {
@@ -339,6 +367,21 @@ export function ProjectCreate(): ReactNode {
       setFocusRequest({ target: 'invalid', at: Date.now() });
       return;
     }
+    // The setting could not be read when the form opened, so a value typed might not be in
+    // effect: read it again, and send nothing the form cannot say the truth about.
+    let overrideTyped = automaticValues && valueMode === 'manual';
+    if (automaticValuesUnread && normalisedAmount) {
+      setBusy(true);
+      setSubmitError(null);
+      try {
+        overrideTyped = applyAutomaticValues(await projectsApi.automaticValues());
+      } catch {
+        setBusy(false);
+        setSubmitError(t('create.value.unchecked'));
+        setFocusRequest({ target: 'refusal', at: Date.now() });
+        return;
+      }
+    }
     // The slots' values; every core field is the page's own to send.
     const { extensions } = declared.submission();
 
@@ -359,7 +402,7 @@ export function ProjectCreate(): ReactNode {
       // From a Template the description is always sent: emptied, it stays empty.
       ...(template || description.trim() ? { description } : {}),
       ...(normalisedAmount ? { value: { amount: normalisedAmount, currency: currencyCode } } : {}),
-      ...(automaticValues && valueMode === 'manual' ? { valueOverride: true } : {}),
+      ...(overrideTyped ? { valueOverride: true } : {}),
       ...(startOn ? { startOn } : {}),
       ...(members.length > 0
         ? { members: members.map((row) => ({ adminUserId: row.adminUserId as string, roleIds: row.roleIds })) }
@@ -559,7 +602,7 @@ export function ProjectCreate(): ReactNode {
                         value={choice}
                         checked={valueMode === choice}
                         className="mt-1 size-4 shrink-0 accent-primary"
-                        onChange={(): void => setValueMode(choice)}
+                        onChange={(): void => chooseValueMode(choice)}
                       />
                       <span>
                         <span className="block">{t(`value.edit.mode.${choice}`)}</span>
@@ -572,7 +615,7 @@ export function ProjectCreate(): ReactNode {
               {valueByHand ? (
                 <div className="grid grid-cols-2 gap-x-4">
                   <div className="space-y-1">
-                    <Label htmlFor="project-create-amount">{t('field.valueAmount')}</Label>
+                    <Label htmlFor="project-create-amount">{t(automaticValues ? 'value.edit.amount' : 'field.valueAmount')}</Label>
                     <Input
                       id="project-create-amount"
                       inputMode="decimal"

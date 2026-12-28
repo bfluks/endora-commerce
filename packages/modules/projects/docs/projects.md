@@ -712,7 +712,11 @@ and is used again if you choose *Entered by hand* later.
 
 *New project* offers the same choice while the setting is on. A new project is
 automatic unless you choose *Entered by hand*; only then does the form ask for
-an amount.
+an amount. The form learns the setting just after it opens: an amount or a
+currency typed before that is kept, with *Entered by hand* chosen. When the
+setting cannot be read, the form asks for the value as it does with the setting
+off and reads it again when you create the project; if it still cannot, it says
+the value could not be checked and keeps what you typed.
 
 Setting, changing and ending an override are each an entry in the project's
 history, with who, when and the value entered by hand before and after; a

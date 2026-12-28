@@ -107,6 +107,7 @@
   "field.valueAmount": "Wartość",
   "field.valueCurrency": "Waluta",
   "field.valueHint": "Opcjonalnie. Kwota i jej waluta, np. 12 500,00 PLN.",
+  "create.value.unchecked": "Nie udało się sprawdzić wartości: nie wiadomo, czy automatyczne wartości projektów są włączone, więc kwota mogłaby nie być wartością projektu. Spróbuj ponownie albo wyczyść kwotę i walutę, aby utworzyć projekt bez wartości.",
   "create.value.automaticHint": "Wartość jest obliczana z zamówień i zapytań ofertowych powiązanych z projektem. Później możesz wpisać ją ręcznie w projekcie.",
   "create.value.manualHint": "Kwota i jej waluta, np. 12 500,00 PLN. Obowiązuje niezależnie od powiązanych dokumentów.",
   "field.startOn": "Data rozpoczęcia",

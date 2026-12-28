@@ -60,6 +60,7 @@ beforeEach(() => {
   getSpy.mockReset();
   postSpy.mockReset();
   automaticValues = false;
+  settingAnswer = null;
   getSpy.mockImplementation((path: string) => {
     // Every Role: a Template may offer one archived since (User Story 3); the form offers the active ones.
     if (path === '/api/v1/admin/projects/roles') return Promise.resolve({ data: ROLES });
@@ -76,7 +77,7 @@ beforeEach(() => {
       });
     }
     if (path === '/api/v1/admin/projects/visibility-setting') {
-      return Promise.resolve({ data: { setting: 'members', automaticValues } });
+      return settingAnswer ? settingAnswer() : Promise.resolve({ data: { setting: 'members', automaticValues } });
     }
     if (path.startsWith('/api/v1/admin/projects/lookups/mentionable')) {
       return Promise.resolve({ data: [{ id: ADMIN_ID, name: 'Anna Nowak', email: 'anna@example.com' }] });
@@ -93,6 +94,13 @@ function AddressProbe(): ReactElement {
 
 /** What `GET /projects/visibility-setting` says of `projects.automatic_values` (223 FR-019). */
 let automaticValues = false;
+/**
+ * How every read of `GET /projects/visibility-setting` is answered while set — the form's and the
+ * visibility control's alike — instead of from `automaticValues`.
+ */
+let settingAnswer: (() => Promise<unknown>) | null = null;
+const settingSays = (on: boolean) => (): Promise<unknown> => Promise.resolve({ data: { setting: 'members', automaticValues: on } });
+const settingFails = (): Promise<unknown> => Promise.reject(new Error('network'));
 
 async function renderForm(): Promise<void> {
   renderProjects(
@@ -354,7 +362,7 @@ describe('ProjectCreate — automatic or entered by hand (223 T084)', () => {
     if (on) await userEvent.click(await screen.findByRole('radio', { name: new RegExp(en('value.edit.mode.manual')) }));
     else expect(screen.queryByRole('radio', { name: new RegExp(en('value.edit.mode.manual')) })).toBeNull();
     await fillRequired();
-    await userEvent.type(screen.getByLabelText(en('field.valueAmount'), { selector: 'input' }), '1200');
+    await userEvent.type(screen.getByLabelText(en(on ? 'value.edit.amount' : 'field.valueAmount'), { selector: 'input' }), '1200');
     await userEvent.type(screen.getByLabelText(en('field.valueCurrency')), 'pln');
     await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
     await waitFor(() => expect(postSpy).toHaveBeenCalled());
@@ -371,6 +379,94 @@ describe('ProjectCreate — automatic or entered by hand (223 T084)', () => {
     await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
     expect(await screen.findByText(en('create.error.value'))).toBeInTheDocument();
     expect(postSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProjectCreate — the setting read after the form opened (223 T084)', () => {
+  const choice = (key: 'automatic' | 'manual'): HTMLElement =>
+    screen.getByRole('radio', { name: new RegExp(en(`value.edit.mode.${key}`)) });
+  const amountInput = (label: string): HTMLElement => screen.getByLabelText(en(label), { selector: 'input' });
+  const fillRequired = async (): Promise<void> => {
+    await userEvent.type(screen.getByLabelText(new RegExp(en('field.title'))), 'Fit-out');
+    await userEvent.type(within(stagesSection()).getByLabelText(en('stage.name', { position: 1 })), 'Design');
+  };
+  const settingReads = (): number => requested().filter((path) => path === '/api/v1/admin/projects/visibility-setting').length;
+
+  it('keeps an amount typed before automatic values were known on: entered by hand, text and focus kept', async () => {
+    const pending: Array<(answer: unknown) => void> = [];
+    settingAnswer = () => new Promise((resolve) => pending.push(resolve));
+    await renderForm();
+    await userEvent.type(amountInput('field.valueAmount'), '1200');
+    const typedIn = amountInput('field.valueAmount');
+    for (const resolve of pending) resolve({ data: { setting: 'members', automaticValues: true } });
+    await waitFor(() => expect(choice('manual')).toBeChecked());
+    expect(amountInput('value.edit.amount')).toBe(typedIn);
+    expect(typedIn).toHaveValue('1200');
+    expect(typedIn).toHaveFocus();
+  });
+
+  it('labels the amount Amount while automatic values are on, as the editor does', async () => {
+    automaticValues = true;
+    await renderForm();
+    await userEvent.click(await screen.findByRole('radio', { name: new RegExp(en('value.edit.mode.manual')) }));
+    expect(amountInput('value.edit.amount')).toHaveAttribute('id', 'project-create-amount');
+  });
+
+  it('takes the amount’s and the currency’s errors away when Automatic is chosen', async () => {
+    automaticValues = true;
+    await renderForm();
+    await userEvent.click(await screen.findByRole('radio', { name: new RegExp(en('value.edit.mode.manual')) }));
+    await fillRequired();
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    expect(await screen.findByText(en('create.error.value'))).toBeInTheDocument();
+    expect(screen.getByText(en('create.error.currency'))).toBeInTheDocument();
+    await userEvent.click(choice('automatic'));
+    expect(screen.queryByText(en('create.error.value'))).toBeNull();
+    expect(screen.queryByText(en('create.error.currency'))).toBeNull();
+  });
+
+  it.each([
+    { case: 'off: the amount as typed', second: settingSays(false), body: { value: { amount: '1200.00', currency: 'PLN' } }, override: false },
+    { case: 'on: entered by hand, as typed', second: settingSays(true), body: { value: { amount: '1200.00', currency: 'PLN' }, valueOverride: true }, override: true },
+  ])('reads the setting again on submit when it could not be read and a value was typed — $case', async ({ second, body, override }) => {
+    settingAnswer = settingFails;
+    await renderForm();
+    const readsAtOpen = settingReads();
+    settingAnswer = second;
+    await fillRequired();
+    await userEvent.type(amountInput('field.valueAmount'), '1200');
+    await userEvent.type(screen.getByLabelText(en('field.valueCurrency')), 'pln');
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalled());
+    const sent = postSpy.mock.calls[0]![1] as Record<string, unknown>;
+    expect(sent).toMatchObject(body);
+    if (!override) expect(sent).not.toHaveProperty('valueOverride');
+    expect(settingReads()).toBe(readsAtOpen + 1);
+  });
+
+  it('says the value could not be checked when the setting still cannot be read, and keeps the draft', async () => {
+    settingAnswer = settingFails;
+    await renderForm();
+    await fillRequired();
+    await userEvent.type(amountInput('field.valueAmount'), '1200');
+    await userEvent.type(screen.getByLabelText(en('field.valueCurrency')), 'pln');
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    const said = await screen.findByText(en('create.value.unchecked'));
+    expect(postSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(said.closest('[tabindex="-1"]')).toHaveFocus());
+    expect(screen.getByLabelText(new RegExp(en('field.title')))).toHaveValue('Fit-out');
+    expect(amountInput('field.valueAmount')).toHaveValue('1200');
+  });
+
+  it('does not read the setting again for a project created without a value', async () => {
+    settingAnswer = settingFails;
+    await renderForm();
+    const readsAtOpen = settingReads();
+    await fillRequired();
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalled());
+    expect(postSpy.mock.calls[0]![1]).not.toHaveProperty('value');
+    expect(settingReads()).toBe(readsAtOpen);
   });
 });
 
