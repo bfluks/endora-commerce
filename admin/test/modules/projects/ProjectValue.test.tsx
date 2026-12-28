@@ -335,6 +335,13 @@ describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
   const pencil = (): HTMLElement => screen.getByRole('button', { name: core('common.inlineEdit.edit', { field: en('field.valueAmount') }) });
   const mode = (key: 'automatic' | 'manual'): HTMLElement => screen.getByRole('radio', { name: new RegExp(en(`value.edit.mode.${key}`)) });
 
+  it('keeps the hints of the two choices within 80 characters, in English and Polish (#3583)', () => {
+    for (const key of ['value.edit.mode.automaticHint', 'value.edit.mode.manualHint']) {
+      expect(en(key).length, key).toBeLessThanOrEqual(80);
+      expect(pl(key).length, key).toBeLessThanOrEqual(80);
+    }
+  });
+
   it.each([
     {
       case: 'sets an override, prefilled with the amount kept, and says what will be in effect',

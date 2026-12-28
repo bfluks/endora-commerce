@@ -13,6 +13,7 @@ import {
   core,
   detail,
   en,
+  pl,
   renderProjects,
 } from './projects-fixtures';
 
@@ -340,6 +341,13 @@ describe('ProjectCreate — automatic or entered by hand (223 T084)', () => {
     await userEvent.type(within(stagesSection()).getByLabelText(en('stage.name', { position: 1 })), 'Design');
   };
   const sent = (): Record<string, unknown> => postSpy.mock.calls[0]![1] as Record<string, unknown>;
+
+  it('keeps the value field hints within 80 characters, in English and Polish (#3583)', () => {
+    for (const key of ['create.value.automaticHint', 'create.value.manualHint']) {
+      expect(en(key).length, key).toBeLessThanOrEqual(80);
+      expect(pl(key).length, key).toBeLessThanOrEqual(80);
+    }
+  });
 
   it('is automatic by default while automatic values are on, offering no amount that would not take effect', async () => {
     automaticValues = true;
