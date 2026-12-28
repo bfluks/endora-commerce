@@ -639,4 +639,10 @@ describe('223 §4 the override by hand', () => {
     accepts(schema, { ...body, valueOverride: false });
     rejects(schema, { ...body, valueOverride: 'yes' });
   });
+
+  it('names the two refusals of an override', () => {
+    expect(projects.PROJECTS_ERROR_CODES).toEqual(
+      expect.arrayContaining(['PROJECT_AUTOMATIC_VALUES_OFF', 'PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT']),
+    );
+  });
 });

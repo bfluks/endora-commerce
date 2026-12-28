@@ -4,8 +4,18 @@ import { RecordHistoryPageSchema, type AuditReferenceRegistryPort, type ProjectD
 import { resolveTenantContext } from '@endora-commerce/platform/composition';
 import { runWithTenantContext } from '../../../src/tenancy/tenant-context.js';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
-import { seedCrmAdmin, seedCrmOrganization, seedCrmSalesRep } from '../../helpers/seed-crm.js';
-import { callProjects, createProject, deleteProjects, errorShape, setProjectsVisibility } from './helpers.js';
+import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { seedCrmAdmin, seedCrmOrder, seedCrmOrganization, seedCrmSalesRep } from '../../helpers/seed-crm.js';
+import {
+  callProjects,
+  createProject,
+  deleteProjects,
+  errorShape,
+  getProject,
+  setAutomaticValues,
+  setProjectsVisibility,
+  sweepValues,
+} from './helpers.js';
 
 /**
  * User Story 7 — a Project's change history (`specs/163-projects-and-tasks/`
@@ -253,6 +263,87 @@ describe('projects — history (US7)', () => {
       // An administrator reaching both is served both.
       const full = await callProjects(h, 'GET', `/${audited.id}/history?limit=50`);
       expect(full.body).toContain(orgB);
+    });
+  });
+
+  describe('an override set, changed and ended (223 FR-022)', () => {
+    const MANUAL = { valueAmount: '500.00', valueCurrency: 'EUR' };
+    const OTHER = { valueAmount: '70.00', valueCurrency: 'PLN' };
+    const CLEARED = { valueAmount: null, valueCurrency: null };
+
+    beforeAll(async () => {
+      await setAutomaticValues(h, true);
+    });
+
+    afterAll(async () => {
+      await setAutomaticValues(h, false);
+    });
+
+    /** A project valued at 100.00 PLN by its order, with the manual value 500.00 EUR, automatic or overridden. */
+    async function valued(overridden: boolean): Promise<ProjectDetail> {
+      const made = await createProject(h, {
+        title: 'Override history',
+        organizationIds: [TEST_ORGANIZATION_ID],
+        visibility: 'everyone',
+        value: { amount: '500.00', currency: 'EUR' },
+        ...(overridden ? { valueOverride: true } : {}),
+      });
+      created.push(made.id);
+      return made;
+    }
+
+    it.each([
+      { case: 'set with the amount stored', on: true, overridden: false, body: { valueOverride: true }, before: { valueOverridden: false, ...MANUAL }, after: { valueOverridden: true, ...MANUAL } },
+      { case: 'changed', on: true, overridden: true, body: { value: { amount: '70.00', currency: 'PLN' } }, before: MANUAL, after: OTHER },
+      { case: 'ended by choice', on: true, overridden: true, body: { valueOverride: false }, before: { valueOverridden: true, ...MANUAL }, after: { valueOverridden: false, ...MANUAL } },
+      { case: 'ended by clearing the value', on: true, overridden: true, body: { value: null }, before: { valueOverridden: true, ...MANUAL }, after: { valueOverridden: false, ...CLEARED } },
+      { case: 'ended by clearing the value while automatic values are off', on: false, overridden: true, body: { value: null }, before: { valueOverridden: true, ...MANUAL }, after: { valueOverridden: false, ...CLEARED } },
+    ])('$case: one entry with the manual value before and after', async ({ on, overridden, body, before, after }) => {
+      const project = await valued(overridden);
+      if (!on) await setAutomaticValues(h, false);
+      try {
+        const response = await callProjects(h, 'PATCH', `/${project.id}`, { payload: { ...body, version: project.version } });
+        expect(response.statusCode, response.body).toBe(200);
+      } finally {
+        if (!on) await setAutomaticValues(h, true);
+      }
+      const history = await callProjects(h, 'GET', `/${project.id}/history?limit=50`);
+      expect(history.statusCode, history.body).toBe(200);
+      const updates = RecordHistoryPageSchema.parse(history.json()).data.filter((entry) => entry.action === 'projects.project.update');
+      expect(updates).toHaveLength(1);
+      expect(updates[0]!.before).toMatchObject(before);
+      expect(updates[0]!.after).toMatchObject(after);
+      if (!('valueOverridden' in before)) {
+        expect(updates[0]!.before).not.toHaveProperty('valueOverridden');
+        expect(updates[0]!.after).not.toHaveProperty('valueOverridden');
+      }
+    });
+
+    it('the history and the audit log hold the choice and never the computed amount', async () => {
+      const project = await valued(false);
+      const linked = await callProjects(h, 'POST', `/${project.id}/links`, { payload: { kind: 'order', recordId: (await seedCrmOrder(h.em())).id } });
+      expect(linked.statusCode, linked.body).toBe(201);
+      await sweepValues(h);
+      let current = await getProject(h, project.id);
+      expect(current.valueDetail?.computed.value).toEqual({ amount: '100.00', currency: 'PLN' });
+      for (const valueOverride of [true, false]) {
+        const response = await callProjects(h, 'PATCH', `/${project.id}`, { payload: { valueOverride, version: current.version } });
+        expect(response.statusCode, response.body).toBe(200);
+        current = await getProject(h, project.id);
+      }
+      const history = await callProjects(h, 'GET', `/${project.id}/history?limit=50`);
+      expect(history.body).not.toContain('100.00');
+      const rows = (await h
+        .em()
+        .getConnection()
+        .execute(`select "state_before", "state_after" from "audit_log_entries" where "object_id" = ? and "action" = 'projects.project.update'`, [
+          project.id,
+        ])) as Array<{ state_before: Record<string, unknown>; state_after: Record<string, unknown> }>;
+      expect(rows.map((row) => [row.state_before.valueOverridden, row.state_after.valueOverridden]).sort()).toEqual([
+        [false, true],
+        [true, false],
+      ]);
+      expect(JSON.stringify(rows)).not.toMatch(/100\.00|500\.00/);
     });
   });
 });

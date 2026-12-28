@@ -1219,6 +1219,10 @@ export const PROJECTS_ERROR_CODES = [
    * access to the survivor; `details.organizationIds` (FR-090).
    */
   'PROJECT_MERGE_ORGANIZATION_ACCESS_UNCONFIRMED',
+  /** `specs/223-project-value-and-parties/` FR-023 — a request names `valueOverride` while automatic values are off (422). */
+  'PROJECT_AUTOMATIC_VALUES_OFF',
+  /** `specs/223-project-value-and-parties/` FR-023 — `valueOverride: true` with no amount given or stored (422). */
+  'PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT',
 ] as const;
 export type ProjectsErrorCode = (typeof PROJECTS_ERROR_CODES)[number];
 

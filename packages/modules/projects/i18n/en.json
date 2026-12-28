@@ -701,6 +701,8 @@
   "adminRoles.permission.projects:merge": "Merge duplicate projects",
   "errors.PROJECT_MERGED": "This project was merged into another one and can no longer be changed. Make the change on the project it was merged into.",
   "errors.PROJECT_MERGE_ORGANIZATION_ACCESS_UNCONFIRMED": "Confirm that the organizations attached only to the duplicate will gain access to the project that stays, then start the merge again.",
+  "errors.PROJECT_AUTOMATIC_VALUES_OFF": "Automatic project values are turned off, so a project's value cannot be overridden or returned to automatic. Change the value itself, or turn automatic values on first.",
+  "errors.PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT": "Enter an amount and a currency to override the project's value by hand.",
   "actions.mergeProjects.label": "Merge projects",
   "actions.mergeProjects.description": "Merge a duplicate project into the one that stays",
   "actions.mergeProjects.keywords": "merge, duplicate, combine",

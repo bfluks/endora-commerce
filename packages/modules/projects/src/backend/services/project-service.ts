@@ -108,10 +108,26 @@ export interface ProjectServiceDeps {
   mentions: Pick<ProjectMentionService, 'tell'>;
   /** `custom_fields`' value service — lazy, resolved per call (User Story 9). */
   customFields: CustomFieldValuePort;
+  /** `projects.automatic_values` (`specs/223-project-value-and-parties/` FR-003): an override is chosen only while it is on. */
+  automaticValues: () => Promise<boolean>;
 }
 
 export function projectChanged(): HttpError {
   return new HttpError(409, ERROR_CODES.PROJECT_CHANGED, 'The project changed since it was read. Reload it and try again.');
+}
+
+/** FR-023: an override is chosen, or ended by choice, only while automatic values are on. */
+function automaticValuesOff(): HttpError {
+  return new HttpError(
+    422,
+    ERROR_CODES.PROJECT_AUTOMATIC_VALUES_OFF,
+    'Automatic project values are off: a project cannot be overridden or returned to automatic.',
+  );
+}
+
+/** FR-023: an override puts the manual value in effect, so it needs one. */
+function overrideNeedsAmount(): HttpError {
+  return new HttpError(422, ERROR_CODES.PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT, 'An override needs an amount and a currency.');
 }
 
 function memberInvalid(message: string): HttpError {
@@ -250,8 +266,11 @@ export async function lockProjectRow(em: EntityManager, id: string): Promise<Pro
   return project;
 }
 
-/** The values a write may change that the trail does not carry: the title (O-1) and the value. */
-type ValueSide = Pick<Project, 'valueAmount' | 'valueCurrency'> & { title?: string | null };
+/**
+ * The values a write may change that the trail does not carry: the title (O-1) and the value — and
+ * whether the value is overridden by hand, which the history shows beside the manual value (FR-022).
+ */
+type ValueSide = Pick<Project, 'valueAmount' | 'valueCurrency'> & { title?: string | null; valueOverridden?: boolean };
 
 const NO_VALUE: ValueSide = { valueAmount: null, valueCurrency: null, title: null };
 
@@ -301,7 +320,8 @@ function editableFields(project: Project): Record<'description' | 'startOn' | 't
     description: project.description,
     startOn: project.startOn ?? null,
     title: project.title,
-    value: `${storedAmount(project.valueAmount) ?? ''} ${project.valueCurrency ?? ''}`,
+    // An override set or ended is a change of the value field (`specs/223-project-value-and-parties/` FR-019).
+    value: `${storedAmount(project.valueAmount) ?? ''} ${project.valueCurrency ?? ''} ${project.valueOverridden ? 'overridden' : 'automatic'}`,
   };
 }
 
@@ -328,14 +348,17 @@ function recordValueChange(
 ): { changedFields?: string[]; changedCustomFields?: string[]; valueChangeId?: string } {
   const created = value !== null && value.before === null;
   const keys = changedValueKeys(value && { before: value.before ?? NO_VALUE, after: value.after }, customFields);
-  if (!keys.changedFields && !keys.changedCustomFields) return keys;
+  // FR-022: setting or ending an override is an entry with the manual value before and after, also
+  // when the amount itself did not change. The choice goes to the audit state; the amounts come here.
+  const overrideChanged = value !== null && !created && (value.before?.valueOverridden ?? false) !== (value.after.valueOverridden ?? false);
+  if (!keys.changedFields && !keys.changedCustomFields && !overrideChanged) return keys;
   const before: ProjectValueState = {};
   const after: ProjectValueState = {};
   if (keys.changedFields?.includes('title') && value) {
     before.title = value.before?.title ?? null;
     after.title = value.after.title ?? null;
   }
-  if (keys.changedFields?.includes('value') && value) {
+  if ((keys.changedFields?.includes('value') || overrideChanged) && value) {
     before.valueAmount = storedAmount(value.before?.valueAmount);
     before.valueCurrency = value.before?.valueCurrency ?? null;
     after.valueAmount = storedAmount(value.after.valueAmount);
@@ -381,6 +404,8 @@ export class ProjectService {
         'A project is created by an administrator; call it on behalf of one.',
       );
     }
+    await this.#assertOverrideChoice(body.valueOverride);
+    if (body.valueOverride === true && !body.value) throw overrideNeedsAmount();
     let template: TemplateGraph | null = null;
     if (body.templateId) {
       if (body.stages) {
@@ -446,6 +471,8 @@ export class ProjectService {
           description: body.description ?? template?.description ?? '',
           valueAmount: body.value?.amount ?? null,
           valueCurrency: body.value?.currency ?? null,
+          // FR-019, FR-023: only an explicit choice overrides; a value alone is the manual value.
+          valueOverridden: body.valueOverride === true,
           ...(body.startOn ? { startOn: body.startOn } : { startOn: today }),
           visibility: body.visibility ?? 'inherit',
           templateId: template?.id ?? null,
@@ -524,6 +551,7 @@ export class ProjectService {
           result: id,
           after: {
             ...projectSnapshot(project),
+            ...(project.valueOverridden ? { valueOverridden: true } : {}),
             organizationIds: body.organizationIds,
             members: members.map((m) => ({ adminUserId: m.adminUserId, roleIds: m.roleIds })),
             viewerIds,
@@ -547,6 +575,11 @@ export class ProjectService {
     if (plan.materialize) await this.deps.stageTasks.materializeAfterCommit(id, firstStageId, entryId);
     if (created.mentions) await this.#tellMentioned(created.mentions);
     return id;
+  }
+
+  /** FR-023: naming `valueOverride`, either way, is refused while automatic values are off. */
+  async #assertOverrideChoice(valueOverride: boolean | undefined): Promise<void> {
+    if (valueOverride !== undefined && !(await this.deps.automaticValues())) throw automaticValuesOff();
   }
 
   /**
@@ -580,6 +613,7 @@ export class ProjectService {
     const visible = await this.deps.access.loadVisible(id);
     const version = body.version ?? visible.version;
     if (visible.version !== version) throw projectChanged();
+    await this.#assertOverrideChoice(body.valueOverride);
     const storedValues = visible.custom_field_values ?? {};
     const customFieldValues = await mergeProjectCustomFields(this.deps.customFields, storedValues, body.customFieldValues);
     const customFieldsChange = !isDeepStrictEqual(customFieldValues, storedValues);
@@ -600,7 +634,11 @@ export class ProjectService {
       );
     }
     const fieldsChange =
-      body.title !== undefined || body.description !== undefined || body.value !== undefined || body.startOn !== undefined;
+      body.title !== undefined ||
+      body.description !== undefined ||
+      body.value !== undefined ||
+      body.valueOverride !== undefined ||
+      body.startOn !== undefined;
     // `specs/193-admin-form-extensions/` D-300.65, D-300.66 — the slot fields'
     // values go to `projects.project.update` alone, the first of this edit's
     // Commands, so a slot's refusal leaves nothing written. A non-empty
@@ -646,6 +684,7 @@ export class ProjectService {
             valueAmount: storedAmount(project.valueAmount ?? null),
             valueCurrency: project.valueCurrency ?? null,
             title: project.title,
+            valueOverridden: project.valueOverridden,
           };
           const fieldsBefore = editableFields(project);
           if (body.title !== undefined && body.title !== project.title) project.title = body.title;
@@ -673,6 +712,12 @@ export class ProjectService {
               project.valueCurrency = nextCurrency;
             }
           }
+          // FR-023, research R-6: an override needs an amount, given or stored, read under the lock.
+          if (body.valueOverride === true && project.valueAmount == null) throw overrideNeedsAmount();
+          if (body.valueOverride !== undefined) project.valueOverridden = body.valueOverride;
+          // A cleared value ends an override whatever the setting. Set here, never left to the
+          // database's trigger, which records nothing (FR-022).
+          if (project.valueAmount == null) project.valueOverridden = false;
           if (body.startOn !== undefined && body.startOn !== project.startOn) project.startOn = body.startOn;
           const fieldsAfter = editableFields(project);
           changedFields = (Object.keys(fieldsAfter) as Array<keyof typeof fieldsAfter>)
@@ -684,11 +729,13 @@ export class ProjectService {
           }
 
           bumped(project);
+          const overrideChanged = valueBefore.valueOverridden !== project.valueOverridden;
           return {
             result: null,
-            before,
+            before: overrideChanged ? { ...before, valueOverridden: valueBefore.valueOverridden } : before,
             after: {
               ...projectSnapshot(project),
+              ...(overrideChanged ? { valueOverridden: project.valueOverridden } : {}),
               ...recordValueChange(em as EntityManager, visible.id, { before: valueBefore, after: project }, null),
             },
           };

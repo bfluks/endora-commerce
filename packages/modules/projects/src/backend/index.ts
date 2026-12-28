@@ -388,6 +388,7 @@ export function registerModule(ctx: ModuleContext): void {
           projectsStageTaskService,
           projectsReferenceService,
           projectsMentionService,
+          projectsAutomaticValues,
         }: ProjectsCradle) =>
           new ProjectService({
             emFactory,
@@ -402,6 +403,7 @@ export function registerModule(ctx: ModuleContext): void {
             references: projectsReferenceService,
             mentions: projectsMentionService,
             customFields: lazyPort<CustomFieldValuePort>(ctx, 'customFieldValueService'),
+            automaticValues: projectsAutomaticValues,
           }),
       )
       .singleton(),

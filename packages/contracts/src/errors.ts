@@ -1820,6 +1820,16 @@ export const ERROR_CODES = {
    * `details.organizationIds` (422).
    */
   PROJECT_MERGE_ORGANIZATION_ACCESS_UNCONFIRMED: 'PROJECT_MERGE_ORGANIZATION_ACCESS_UNCONFIRMED',
+  /**
+   * `specs/223-project-value-and-parties/` FR-023 — a Project write names
+   * `valueOverride` while automatic values are off (422); nothing is written.
+   */
+  PROJECT_AUTOMATIC_VALUES_OFF: 'PROJECT_AUTOMATIC_VALUES_OFF',
+  /**
+   * `specs/223-project-value-and-parties/` FR-023 — `valueOverride: true` with
+   * no amount in the request or stored (422); nothing is written.
+   */
+  PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT: 'PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT',
   /** An Organization outside the caller's reach, or one that does not exist — indistinguishable. */
   PROJECT_ORGANIZATION_OUT_OF_SCOPE: 'PROJECT_ORGANIZATION_OUT_OF_SCOPE',
   /** The Stage the Project is in cannot be deleted. */

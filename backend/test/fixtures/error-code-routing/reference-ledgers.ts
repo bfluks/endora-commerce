@@ -1122,6 +1122,20 @@ export const MINTED_ERROR_CODES: MintedErrorCodes = {
       'confirm every Organization the survivor gains from the duplicate (422). The noun is the Project merge; the one ' +
       'raise site is `ProjectMergeService.start` of `projects`.',
   },
+  PROJECT_AUTOMATIC_VALUES_OFF: {
+    to: 'projects',
+    reason:
+      'Minted by `specs/223-project-value-and-parties/` FR-023 for a Project create or update that names ' +
+      '`valueOverride` while `projects.automatic_values` is off (422). The noun is the Project; the raise sites are ' +
+      '`ProjectService.createProject` and `updateProject` of `projects`.',
+  },
+  PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT: {
+    to: 'projects',
+    reason:
+      'Minted by `specs/223-project-value-and-parties/` FR-023 for `valueOverride: true` with no amount in the request ' +
+      'or stored (422). The noun is the Project; the raise sites are `ProjectService.createProject` and `updateProject` ' +
+      'of `projects`.',
+  },
   TASK_VIEW_NAME_TAKEN: {
     to: 'tasks',
     reason:

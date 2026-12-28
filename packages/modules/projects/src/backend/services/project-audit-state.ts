@@ -48,6 +48,8 @@ export const PROJECTS_AUDIT_KEYS: ReadonlySet<string> = new Set([
   'changedFields',
   'changedCustomFields',
   'valueChangeId',
+  // Whether the manual value is in effect by a person's choice (`specs/223-project-value-and-parties/` FR-022).
+  'valueOverridden',
   // Its Stages, by id and position, and their own codes, counts and dates;
   // `color` is a `#rrggbb` code, never free text.
   'stageId',

@@ -412,6 +412,9 @@ export const manifest = defineModuleManifest({
     { code: 'PROJECT_MERGED' },
     // `specs/192-organization-merge/` FR-090 — a merge start that does not confirm the Organizations gaining access.
     { code: 'PROJECT_MERGE_ORGANIZATION_ACCESS_UNCONFIRMED' },
+    // `specs/223-project-value-and-parties/` FR-023 — the two refusals of an override by hand.
+    { code: 'PROJECT_AUTOMATIC_VALUES_OFF' },
+    { code: 'PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT' },
   ],
   /**
    * The one e-mail this module sends: a Stage deadline alert, to every Member
