@@ -512,6 +512,36 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
       expect((await stored(old.project.id)).computed_amount).toBe('84.00');
     });
 
+    it('after the owner looked down, a later failing batch of the pass is put off without single tries', async () => {
+      await settle();
+      const due = [await projectWithOrder('Due while orders are down, one'), await projectWithOrder('Due while orders are down, two')];
+      const awaiting = [await projectWithOrder('Awaiting while orders are down, one'), await projectWithOrder('Awaiting while orders are down, two')];
+      await settle();
+      for (const each of due) await sql(`update "projects" set "value_revision" = "value_revision" + 1 where "id" = ?`, [each.project.id]);
+      // The second step's batch: selected by its stored columns, read through the same failing owner.
+      await sql(
+        `update "projects" set "computed_source" = 'quote', "computed_amount" = null, "computed_currency" = null where "id" = any(?::uuid[])`,
+        [`{${awaiting.map((each) => each.project.id).join(',')}}`],
+      );
+      let reads = 0;
+      const { pass, errors } = sweepWith({
+        orders: {
+          findByIds: async () => {
+            reads += 1;
+            throw new Error('orders: connection refused');
+          },
+        },
+      });
+      const now = soon();
+      await pass(now);
+      // The first batch, then each of its two projects alone; the second batch once, and none of its projects alone.
+      expect(reads).toBe(4);
+      for (const each of [...due, ...awaiting]) {
+        expect(retryAt(await stored(each.project.id))).toBe(now.getTime() + VALUE_RETRY_OWNER_DOWN_MS);
+      }
+      expect(errors).toHaveLength(2);
+    });
+
     it('100 link, unlink and status changes made during a backfill are all stored after one tick (SC-002)', async () => {
       await settle();
       // The backlog: 300 projects from before the upgrade, more than one batch.
