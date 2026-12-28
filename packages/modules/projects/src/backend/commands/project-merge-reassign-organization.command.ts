@@ -1,6 +1,7 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { MergeStepInput } from '@endora-commerce/contracts';
 import type { Command } from '@endora-commerce/platform/commands';
+import { raiseValueRevision } from '../services/project-value-service.js';
 
 /**
  * `projects.project.merge_reassign_organization` (`specs/192-organization-merge/`
@@ -73,6 +74,9 @@ export function makeProjectMergeReassignOrganizationCommand(
         );
         for (const link of links) ids.push(link.id);
         budget -= links.length;
+        // A re-pointed link counts again for its new Organization: the sweep looks once more
+        // (`specs/223-project-value-and-parties/` research R-2), in the order of the Projects' ids.
+        if (links.length > 0) await raiseValueRevision(em, [projectId]);
         if (budget <= 0) break;
         const left = await em.execute<Array<{ one: number }>>(
           `select 1 as "one" from "project_links" where "project_id" = ? and "organization_id" = ? limit 1`,

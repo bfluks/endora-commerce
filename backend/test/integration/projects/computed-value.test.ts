@@ -1,0 +1,648 @@
+import { randomUUID } from 'node:crypto';
+import type { EntityManager } from '@mikro-orm/postgresql';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { OrderReadPort, QuoteRequestReadPort } from '@endora-commerce/contracts';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import { enterSystemScope } from '@endora-commerce/platform/kernel';
+import { attachEscapeHatchAuditWriter } from '@endora-commerce/platform/lifecycle';
+import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
+import { TEST_ADMIN_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { seedCrmAdmin, seedCrmOrder, seedCrmOrganization, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
+import { mergeFreezeState } from '../../../../packages/platform/dist/tenancy/merge-freeze.js';
+import { runWithoutTenantContext } from '../../../src/tenancy/tenant-context.js';
+import { makeProjectMergeReassignCommand } from '../../../../packages/modules/projects/src/backend/commands/project-merge-reassign.command.js';
+import { makeProjectMergeReassignOrganizationCommand } from '../../../../packages/modules/projects/src/backend/commands/project-merge-reassign-organization.command.js';
+import {
+  ProjectValueService,
+  VALUE_RETRY_FAILED_MS,
+  VALUE_RETRY_OWNER_DOWN_MS,
+} from '../../../../packages/modules/projects/src/backend/services/project-value-service.js';
+import { callProjects, createProject, deleteProjects, setAutomaticValues } from './helpers.js';
+
+/**
+ * `specs/223-project-value-and-parties/` FR-004, FR-007a, FR-011 – FR-013, FR-016, research R-2 and
+ * R-4 — the stored computed value is kept fresh: a counter on the Project says its figure may be out
+ * of date, the writers of R-2 raise it, and a scheduled sweep recomputes, in the system scope, what is
+ * due, awaiting its quotes, or not checked for an hour.
+ *
+ * The concurrency cases run on **two connections with their steps interleaved**: the sweep is held
+ * inside its read by a port that waits on the case, and the other connection acts meanwhile. Nothing
+ * here waits on a clock.
+ */
+describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
+  let h: BackendServerHandle;
+  const created: string[] = [];
+  const HOUR = 60 * 60_000;
+
+  type Stored = {
+    computed_amount: string | null;
+    computed_currency: string | null;
+    computed_source: string | null;
+    computed_agreement: string | null;
+    computed_quote_request_id: string | null;
+    value_revision: number;
+    computed_revision: number;
+    value_retry_at: Date | string | null;
+    version: number;
+    updated_at: Date | string;
+  };
+
+  const sql = async <T>(query: string, params: unknown[] = []): Promise<T[]> =>
+    (await h.em().fork().getConnection().execute(query, params)) as T[];
+
+  const stored = async (projectId: string): Promise<Stored> => {
+    const [row] = await sql<Stored>(
+      `select "computed_amount", "computed_currency", "computed_source", "computed_agreement", "computed_quote_request_id",
+              "value_revision", "computed_revision", "value_retry_at", "version", "updated_at"
+         from "projects" where "id" = ?`,
+      [projectId],
+    );
+    return row!;
+  };
+  const retryAt = (row: Stored): number | null => (row.value_retry_at === null ? null : new Date(row.value_retry_at).getTime());
+  const due = async (projectId: string): Promise<boolean> => {
+    const row = await stored(projectId);
+    return row.value_revision !== row.computed_revision;
+  };
+
+  /** A clock a second past the database's, as the order join's test keeps it. */
+  const soon = (): Date => new Date(Date.now() + 1000);
+
+  /** One tick of the composed consumer, outside any tenant context. */
+  const tick = (now: Date = soon()): Promise<void> =>
+    runWithoutTenantContext(() => h.container.resolve<(now?: Date) => Promise<void>>('projectsValueSweepJob')(now));
+
+  /** A sweep over the real tables, with its owners' ports wrapped by the case. */
+  function sweepWith(
+    overrides: {
+      orders?: Pick<OrderReadPort, 'findByIds'>;
+      quoteRequests?: Pick<QuoteRequestReadPort, 'findByIds' | 'amountsOf'>;
+    } = {},
+  ) {
+    const errors: Array<{ context: Record<string, unknown>; message: string }> = [];
+    const service = new ProjectValueService({
+      emFactory: () => h.em().fork(),
+      commandBus: h.container.resolve<CommandBus>('commandBus'),
+      orders: overrides.orders ?? h.container.resolve<OrderReadPort>('orderReadPort'),
+      quoteRequests: overrides.quoteRequests ?? h.container.resolve<QuoteRequestReadPort>('quoteRequestReadPort'),
+      quotesPresent: () => true,
+      log: {
+        info: () => undefined,
+        error: (context: object, message?: string) => void errors.push({ context: context as Record<string, unknown>, message: message ?? '' }),
+      },
+    });
+    const pass = (now: Date = soon()) => enterSystemScope('test: projects value sweep', () => service.pass(now));
+    return { service, pass, errors };
+  }
+
+  const orders = () => h.container.resolve<OrderReadPort>('orderReadPort');
+
+  /** Released once the case calls `open()`; the sweep waits on it inside its read. */
+  function gate() {
+    let open: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    let reached: () => void = () => undefined;
+    const arrived = new Promise<void>((resolve) => (reached = resolve));
+    return { open, opened, arrived, reached };
+  }
+
+  async function project(title: string, organizationIds: string[] = [TEST_ORGANIZATION_ID]) {
+    const made = await createProject(h, { title, organizationIds, visibility: 'everyone' });
+    created.push(made.id);
+    return made;
+  }
+
+  async function link(projectId: string, kind: 'order' | 'quote_request', recordId: string, cookies?: Record<string, string>) {
+    const response = await callProjects(h, 'POST', `/${projectId}/links`, { payload: { kind, recordId }, ...(cookies ? { cookies } : {}) });
+    expect(response.statusCode, response.body).toBe(201);
+    return (response.json() as { data: { id: string } }).data.id;
+  }
+
+  async function projectWithOrder(title: string) {
+    const made = await project(title);
+    const order = await seedCrmOrder(h.em());
+    const linkId = await link(made.id, 'order', order.id);
+    return { project: made, orderId: order.id, linkId };
+  }
+
+  async function projectWithQuote(title: string) {
+    const made = await project(title);
+    const quote = await submitCrmQuoteRequest(h);
+    await link(made.id, 'quote_request', quote.id);
+    return { project: made, quoteId: quote.id };
+  }
+
+  /** Everything due, awaiting or old is computed: the next case starts from a settled table. */
+  const settle = () => sweepWith().pass();
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+    await setAutomaticValues(h, true);
+  });
+
+  afterEach(() => {
+    mergeFreezeState.clear();
+  });
+
+  afterAll(async () => {
+    await setAutomaticValues(h, false);
+    await deleteProjects(h, created);
+    await teardownBackendServer(h);
+  });
+
+  describe('storing a batch (T041)', () => {
+    it('stores the figure as bookkeeping: neither version nor updated_at moves, no history, and a second run changes nothing', async () => {
+      const { project: made, orderId } = await projectWithOrder('Stored from its order');
+      const before = await stored(made.id);
+      const audit = (await h.auditLogService.query({ objectId: made.id })).length;
+      const valueChanges = await sql(`select 1 from "project_value_changes" where "project_id" = ?`, [made.id]);
+      expect(before.value_revision).toBeGreaterThan(before.computed_revision);
+
+      await settle();
+
+      const after = await stored(made.id);
+      expect(after).toMatchObject({
+        computed_amount: '100.00',
+        computed_currency: 'PLN',
+        computed_source: 'orders',
+        computed_agreement: null,
+        computed_quote_request_id: null,
+        computed_revision: after.value_revision,
+        version: before.version,
+        updated_at: before.updated_at,
+      });
+      expect((await h.auditLogService.query({ objectId: made.id })).length).toBe(audit);
+      expect(await sql(`select 1 from "project_value_changes" where "project_id" = ?`, [made.id])).toEqual(valueChanges);
+      expect(orderId).toBeTruthy();
+
+      const { service } = sweepWith();
+      const again = await enterSystemScope('test: projects value sweep', () => service.pass(soon()));
+      expect(again.stored).toBe(0);
+      expect(await stored(made.id)).toEqual(after);
+    });
+
+    it('a merged project is skipped', async () => {
+      const survivor = await project('Merge survivor');
+      const loser = await project('Merged away');
+      await sql(`update "projects" set "merged_into_project_id" = ? where "id" = ?`, [survivor.id, loser.id]);
+      await settle();
+      expect(await stored(loser.id)).toMatchObject({ computed_revision: 0, computed_source: null });
+    });
+
+    it('a change between the read and the write leaves the project due', async () => {
+      const { project: made } = await projectWithOrder('Changed under the sweep');
+      const { pass } = sweepWith({
+        orders: {
+          findByIds: async (ids, options) => {
+            // On the other connection, while the sweep holds what it read.
+            await sql(`update "projects" set "value_revision" = "value_revision" + 1 where "id" = ?`, [made.id]);
+            return orders().findByIds(ids, options);
+          },
+        },
+      });
+      await pass();
+      const after = await stored(made.id);
+      expect(after.computed_source).toBe('orders');
+      expect(after.value_revision).toBe(after.computed_revision + 1);
+    });
+
+    it('of two passes at one revision, the one that began earlier does not win', async () => {
+      const { project: made, orderId } = await projectWithOrder('Two passes');
+      await settle();
+      await sql(`update "projects" set "value_revision" = "value_revision" + 1 where "id" = ?`, [made.id]);
+      const held = gate();
+      const early = sweepWith({
+        orders: {
+          findByIds: async (ids, options) => {
+            const read = await orders().findByIds(ids, options);
+            if (!ids.includes(orderId)) return read;
+            held.reached();
+            await held.opened;
+            return read;
+          },
+        },
+      });
+      const earlyPass = early.pass();
+      await held.arrived;
+      // Announced by nothing: the next pass reads it, the held one has already read the old amount.
+      await sql(`update "orders" set "subtotal" = '250.00' where "id" = ?`, [orderId]);
+      await sweepWith().pass();
+      expect((await stored(made.id)).computed_amount).toBe('250.00');
+
+      held.open();
+      await earlyPass;
+      expect((await stored(made.id)).computed_amount).toBe('250.00');
+    });
+
+    it('a project an editor holds locked is skipped without waiting, and stays due', async () => {
+      const { project: made } = await projectWithOrder('Locked by an editor');
+      const connection = h.orm.em.fork().getConnection();
+      await connection.transactional(async (trx) => {
+        await connection.execute(`select "id" from "projects" where "id" = ? for update`, [made.id], 'all', trx);
+        await sweepWith().pass();
+        expect(await due(made.id)).toBe(true);
+      });
+      await settle();
+      expect(await due(made.id)).toBe(false);
+    });
+
+    it('counts every linked quote whoever caused the computation, also one hidden from the administrator who linked it (222 FR-008)', async () => {
+      const writer = await seedCrmAdmin(h.em(), 'value-own', ['projects:read', 'projects:write', 'rfqs:handle', 'rfqs:read']);
+      try {
+        await h.settings.adminService.setValueForAllChannels('quote_requests.visibility', 'own', null, { actorAdminUserId: null });
+        const made = await project('Quote hidden from its linker');
+        const quote = await submitCrmQuoteRequest(h);
+        // The writer is its assignee, so they see it and may link it.
+        await sql(`update "quote_requests" set "assigned_admin_user_id" = ? where "id" = ?`, [writer.adminUserId, quote.id]);
+        await link(made.id, 'quote_request', quote.id, writer.cookies);
+        // Assigned to somebody else: no longer theirs to see.
+        await sql(`update "quote_requests" set "assigned_admin_user_id" = ? where "id" = ?`, [TEST_ADMIN_ID, quote.id]);
+        const hidden = await h.app.inject({ method: 'GET', url: `/api/v1/admin/quote-requests/${quote.id}`, cookies: writer.cookies });
+        expect(hidden.statusCode, hidden.body).toBe(404);
+
+        await settle();
+
+        expect(await stored(made.id)).toMatchObject({ computed_source: 'quote', computed_amount: '84.00', computed_quote_request_id: quote.id });
+      } finally {
+        await h.settings.adminService.setValueForAllChannels('quote_requests.visibility', 'everyone', null, { actorAdminUserId: null });
+        writer.undo();
+      }
+    });
+  });
+
+  describe('the writers that raise the counter (T042)', () => {
+    async function revisionAndStamp(projectId: string) {
+      const row = await stored(projectId);
+      return { revision: row.value_revision, version: row.version, updatedAt: new Date(row.updated_at).getTime() };
+    }
+
+    it('a link and an unlink each raise it, and updated_at and version are what they were without this feature', async () => {
+      const made = await project('Raised by its links');
+      const order = await seedCrmOrder(h.em());
+      const before = await stored(made.id);
+
+      const linkId = await link(made.id, 'order', order.id);
+      const linked = await stored(made.id);
+      expect(linked.value_revision).toBe(before.value_revision + 1);
+      // A link moves neither token, as before this feature.
+      expect([linked.version, linked.updated_at]).toEqual([before.version, before.updated_at]);
+
+      const unlinked = await callProjects(h, 'DELETE', `/${made.id}/links/${linkId}`);
+      expect(unlinked.statusCode, unlinked.body).toBe(204);
+      const after = await stored(made.id);
+      expect(after.value_revision).toBe(before.value_revision + 2);
+      expect([after.version, after.updated_at]).toEqual([before.version, before.updated_at]);
+    });
+
+    it('a project merge raises both projects', async () => {
+      const survivor = await project('Project merge survivor');
+      const { project: loser } = await projectWithOrder('Project merge loser');
+      const [s0, l0] = [await revisionAndStamp(survivor.id), await revisionAndStamp(loser.id)];
+      await h.container
+        .resolve<CommandBus>('commandBus')
+        .run(makeProjectMergeReassignCommand({ mergeId: randomUUID(), hostType: 'project', survivorId: survivor.id, loserId: loser.id, hostContext: {}, batchSize: 50 }));
+      expect(await revisionAndStamp(survivor.id)).toEqual({ ...s0, revision: s0.revision + 1 });
+      expect(await revisionAndStamp(loser.id)).toEqual({ ...l0, revision: l0.revision + 1 });
+    });
+
+    it('an Organization merge raises the projects whose links it re-points', async () => {
+      const loserOrg = await seedCrmOrganization(h.em(), 'value merge loser');
+      const survivorOrg = await seedCrmOrganization(h.em(), 'value merge survivor');
+      const made = await project('Organization merge', [loserOrg]);
+      const order = await seedCrmOrder(h.em(), { organizationId: loserOrg });
+      await link(made.id, 'order', order.id);
+      const before = await revisionAndStamp(made.id);
+      await h.container
+        .resolve<CommandBus>('commandBus')
+        .run(makeProjectMergeReassignOrganizationCommand({ mergeId: randomUUID(), hostType: 'organization', survivorId: survivorOrg, loserId: loserOrg, hostContext: {}, batchSize: 50 }));
+      expect(await revisionAndStamp(made.id)).toEqual({ ...before, revision: before.revision + 1 });
+    });
+  });
+
+  describe('the hourly check and the backfill (T044)', () => {
+    it('existing projects are filled without opening them', async () => {
+      const { project: fromQuote, quoteId } = await projectWithQuote('Filled by the backfill');
+      // As a project from before the upgrade: never computed.
+      await sql(`update "projects" set "computed_revision" = 0, "value_revision" = 1, "computed_at" = null where "id" = ?`, [fromQuote.id]);
+      await tick();
+      expect(await stored(fromQuote.id)).toMatchObject({
+        computed_source: 'quote',
+        computed_amount: '84.00',
+        computed_currency: 'PLN',
+        computed_quote_request_id: quoteId,
+        computed_revision: 1,
+      });
+    });
+
+    it('a quote edit nobody announces is found by the hourly check', async () => {
+      const { project: made, quoteId } = await projectWithQuote('Edited by its customer');
+      await settle();
+      await sql(`update "quote_request_items" set "desired_unit_price" = 20 where "quote_request_id" = ?`, [quoteId]);
+      await tick();
+      expect((await stored(made.id)).computed_amount).toBe('84.00');
+      await tick(new Date(Date.now() + HOUR + 60_000));
+      expect((await stored(made.id)).computed_amount).toBe('140.00');
+    });
+
+    it('a failing batch is tried project by project: the failing one is put off and logged once, the others are stored', async () => {
+      await settle();
+      const failing = await projectWithOrder('Fails alone');
+      const others = [await projectWithOrder('Stored beside it'), await projectWithOrder('Stored beside it too')];
+      let failingReads = 0;
+      const { pass, errors } = sweepWith({
+        orders: {
+          findByIds: async (ids, options) => {
+            if (ids.includes(failing.orderId)) {
+              failingReads += 1;
+              throw new Error(`orders: cannot read ${failing.orderId}`);
+            }
+            return orders().findByIds(ids, options);
+          },
+        },
+      });
+      const now = soon();
+      await pass(now);
+      for (const other of others) expect(await stored(other.project.id)).toMatchObject({ computed_source: 'orders', computed_amount: '100.00' });
+      const putOff = await stored(failing.project.id);
+      expect(putOff.computed_revision).toBe(0);
+      expect(retryAt(putOff)).toBe(now.getTime() + VALUE_RETRY_FAILED_MS);
+      // The batch once, then the project alone once: not taken again in that pass.
+      expect(failingReads).toBe(2);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]!.context).toMatchObject({ projectId: failing.project.id });
+      // The full error, not a summary of it.
+      expect(errors[0]!.context['err']).toBeInstanceOf(Error);
+      expect((errors[0]!.context['err'] as Error).message).toBe(`orders: cannot read ${failing.orderId}`);
+    });
+
+    it('a batch of one failing project is put off, and the awaiting and hourly steps still run', async () => {
+      await settle();
+      const failing = await projectWithOrder('The only one due, failing');
+      const awaiting = await projectWithQuote('Awaiting its quotes');
+      const old = await projectWithQuote('Not checked for an hour');
+      await settle();
+      await sql(`update "projects" set "value_revision" = "value_revision" + 1 where "id" = ?`, [failing.project.id]);
+      await sql(
+        `update "projects" set "computed_source" = 'quote', "computed_amount" = null, "computed_currency" = null,
+                "computed_agreement" = null, "computed_quote_request_id" = null where "id" = ?`,
+        [awaiting.project.id],
+      );
+      await sql(`update "projects" set "computed_at" = now() - interval '2 hours', "computed_amount" = '1.00' where "id" = ?`, [old.project.id]);
+      const { pass, errors } = sweepWith({
+        orders: {
+          findByIds: async (ids, options) => {
+            if (ids.includes(failing.orderId)) throw new Error('orders: this one fails');
+            return orders().findByIds(ids, options);
+          },
+        },
+      });
+      const now = soon();
+      await pass(now);
+      expect(retryAt(await stored(failing.project.id))).toBe(now.getTime() + VALUE_RETRY_FAILED_MS);
+      expect(errors.map((entry) => entry.context['projectId'])).toEqual([failing.project.id]);
+      expect(await stored(awaiting.project.id)).toMatchObject({ computed_source: 'quote', computed_amount: '84.00' });
+      expect((await stored(old.project.id)).computed_amount).toBe('84.00');
+    });
+
+    it('with an owner down the batch is put off for a minute with one log line, and the other steps run', async () => {
+      await settle();
+      const down = [await projectWithOrder('Orders down, one'), await projectWithOrder('Orders down, two')];
+      const old = await projectWithQuote('Old, from a quote');
+      await settle();
+      for (const each of down) await sql(`update "projects" set "value_revision" = "value_revision" + 1 where "id" = ?`, [each.project.id]);
+      await sql(`update "projects" set "computed_at" = now() - interval '2 hours', "computed_amount" = '1.00' where "id" = ?`, [old.project.id]);
+      const { pass, errors } = sweepWith({
+        orders: {
+          findByIds: async () => {
+            throw new Error('orders: connection refused');
+          },
+        },
+      });
+      const now = soon();
+      await pass(now);
+      for (const each of down) {
+        expect(retryAt(await stored(each.project.id))).toBe(now.getTime() + VALUE_RETRY_OWNER_DOWN_MS);
+      }
+      expect(errors).toHaveLength(1);
+      expect(errors[0]!.context['projectIds']).toEqual(expect.arrayContaining(down.map((each) => each.project.id)));
+      expect((errors[0]!.context['err'] as Error).message).toBe('orders: connection refused');
+      expect((await stored(old.project.id)).computed_amount).toBe('84.00');
+    });
+
+    it('100 link, unlink and status changes made during a backfill are all stored after one tick (SC-002)', async () => {
+      await settle();
+      // The backlog: 300 projects from before the upgrade, more than one batch.
+      const backlog: string[] = [];
+      const connection = h.orm.em.fork().getConnection();
+      await connection.transactional(async (trx) => {
+        for (let i = 0; i < 300; i += 1) {
+          const id = randomUUID();
+          const stageId = randomUUID();
+          await connection.execute(
+            `insert into "projects" ("id", "number", "title", "visibility", "created_by_admin_user_id") values (?, ?, 'Backlog', 'everyone', ?)`,
+            [id, `PRJ-B${id.slice(0, 8)}`, TEST_ADMIN_ID],
+            'run',
+            trx,
+          );
+          await connection.execute(
+            `insert into "project_stages" ("id", "project_id", "name", "color", "position") values (?, ?, 'Design', '#3b82f6', 1)`,
+            [stageId, id],
+            'run',
+            trx,
+          );
+          await connection.execute(`update "projects" set "current_stage_id" = ? where "id" = ?`, [stageId, id], 'run', trx);
+          // Linked to an order its owner no longer answers: the backfill reads orders, and counts none.
+          await connection.execute(
+            `insert into "project_organizations" ("project_id", "organization_id") values (?, ?)`,
+            [id, TEST_ORGANIZATION_ID],
+            'run',
+            trx,
+          );
+          await connection.execute(
+            `insert into "project_links" ("project_id", "record_kind", "record_id", "organization_id") values (?, 'order', ?, ?)`,
+            [id, randomUUID(), TEST_ORGANIZATION_ID],
+            'run',
+            trx,
+          );
+          backlog.push(id);
+        }
+      });
+      created.push(...backlog);
+      // One at a time: each creation is a request of its own.
+      const toLink: Array<{ id: string; orderId: string }> = [];
+      for (let i = 0; i < 50; i += 1) toLink.push({ id: (await project(`Linked during the backfill ${i}`)).id, orderId: (await seedCrmOrder(h.em())).id });
+      const toUnlink: Array<Awaited<ReturnType<typeof projectWithOrder>>> = [];
+      for (let i = 0; i < 25; i += 1) toUnlink.push(await projectWithOrder(`Unlinked during the backfill ${i}`));
+      const toCancel: Array<Awaited<ReturnType<typeof projectWithOrder>>> = [];
+      for (let i = 0; i < 25; i += 1) toCancel.push(await projectWithOrder(`Cancelled during the backfill ${i}`));
+      await settle();
+      await sql(`update "projects" set "value_revision" = 1, "computed_revision" = 0 where "id" = any(?::uuid[])`, [`{${backlog.join(',')}}`]);
+
+      let changed = false;
+      const changes = async () => {
+        for (const each of toLink) await link(each.id, 'order', each.orderId);
+        for (const each of toUnlink) {
+          const response = await callProjects(h, 'DELETE', `/${each.project.id}/links/${each.linkId}`);
+          expect(response.statusCode, response.body).toBe(204);
+        }
+        for (const each of toCancel) {
+          await sql(`update "orders" set "status" = 'cancelled' where "id" = ?`, [each.orderId]);
+          await h.eventBus.run(async () => {
+            h.eventBus.emit('order.status_changed.v1' as never, {
+              eventId: randomUUID(),
+              occurredAt: new Date().toISOString(),
+              orderId: each.orderId,
+              organizationId: TEST_ORGANIZATION_ID,
+              salesChannelId: randomUUID(),
+              from: 'new',
+              to: 'cancelled',
+            } as never);
+          });
+        }
+      };
+      // The composed job, with the changes made inside its first read: while the backfill runs.
+      const realOrders = orders();
+      const findByIds = realOrders.findByIds.bind(realOrders);
+      realOrders.findByIds = async (ids, options) => {
+        if (!changed) {
+          changed = true;
+          await changes();
+        }
+        return findByIds(ids, options);
+      };
+      const quotes = h.container.resolve<QuoteRequestReadPort>('quoteRequestReadPort');
+      const quotesFindByIds = quotes.findByIds.bind(quotes);
+      quotes.findByIds = async (ids, options) => {
+        if (!changed) {
+          changed = true;
+          await changes();
+        }
+        return quotesFindByIds(ids, options);
+      };
+      try {
+        await tick();
+      } finally {
+        realOrders.findByIds = findByIds;
+        quotes.findByIds = quotesFindByIds;
+      }
+      expect(changed).toBe(true);
+      for (const each of toLink) expect(await stored(each.id)).toMatchObject({ computed_source: 'orders', computed_amount: '100.00' });
+      for (const each of [...toUnlink.map((u) => u.project), ...toCancel.map((c) => c.project)]) {
+        const row = await stored(each.id);
+        expect(row).toMatchObject({ computed_source: null, computed_amount: null });
+        expect(row.computed_revision).toBe(row.value_revision);
+      }
+      for (const id of backlog.slice(0, 5)) expect(await due(id)).toBe(false);
+    });
+  });
+
+  describe('the subscribers (T043)', () => {
+    const emit = (eventName: string, payload: Record<string, unknown>) =>
+      h.eventBus.run(async () => {
+        h.eventBus.emit(eventName as never, { eventId: randomUUID(), occurredAt: new Date().toISOString(), ...payload } as never);
+      });
+
+    type Announce = (recordId: string) => readonly [string, Record<string, unknown>];
+    it.each<readonly [string, 'order' | 'quote', Announce]>([
+      ['an order’s status', 'order', (orderId: string) => ['order.status_changed.v1', { orderId, organizationId: TEST_ORGANIZATION_ID, salesChannelId: randomUUID(), from: 'new', to: 'shipped' }] as const],
+      ['a quote modified', 'quote', (rfqId: string) => ['rfq.modified.v1', { rfqId, revisionNumber: 2 }] as const],
+      ['a quote approved', 'quote', (rfqId: string) => ['rfq.approved.v1', { rfqId }] as const],
+      ['a quote canceled', 'quote', (rfqId: string) => ['rfq.canceled.v1', { rfqId, reason: null }] as const],
+      ['a quote expired', 'quote', (rfqId: string) => ['rfq.expired.v1', { rfqId }] as const],
+      [
+        'a quote moved to another branch',
+        'quote',
+        (rfqId: string) => ['rfq.parties_changed.v1', { rfqId, organizationId: TEST_ORGANIZATION_ID, previousOrganizationId: randomUUID(), changed: ['branch'] }] as const,
+      ],
+    ])('%s raises the counter of the project it is linked to, whatever the setting', async (_name, kind, event) => {
+      const made = kind === 'order' ? await projectWithOrder(`Event: ${_name}`) : await projectWithQuote(`Event: ${_name}`);
+      const recordId = 'orderId' in made ? made.orderId : made.quoteId;
+      await setAutomaticValues(h, false);
+      try {
+        const before = (await stored(made.project.id)).value_revision;
+        const [eventName, payload] = event(recordId);
+        await emit(eventName, payload);
+        expect((await stored(made.project.id)).value_revision).toBe(before + 1);
+      } finally {
+        await setAutomaticValues(h, true);
+      }
+    });
+
+    it('a quote whose contact alone changed raises nothing', async () => {
+      const { project: made, quoteId } = await projectWithQuote('Contact changed');
+      const before = (await stored(made.id)).value_revision;
+      await emit('rfq.parties_changed.v1', {
+        rfqId: quoteId,
+        organizationId: TEST_ORGANIZATION_ID,
+        previousOrganizationId: TEST_ORGANIZATION_ID,
+        changed: ['contact'],
+      });
+      expect((await stored(made.id)).value_revision).toBe(before);
+    });
+
+    it('a completed Organization merge raises the survivor’s projects', async () => {
+      const survivorOrg = await seedCrmOrganization(h.em(), 'value merged survivor');
+      const made = await project('Survivor’s project', [survivorOrg]);
+      const before = (await stored(made.id)).value_revision;
+      await emit('organization.merged.v1', {
+        organizationId: survivorOrg,
+        mergedOrganizationId: randomUUID(),
+        mergeId: randomUUID(),
+        mergedAt: new Date().toISOString(),
+        source: null,
+      });
+      expect((await stored(made.id)).value_revision).toBe(before + 1);
+    });
+
+    it('a change made while the setting is off is taken by the first tick after it is turned on', async () => {
+      const { project: made, orderId } = await projectWithOrder('Changed while off');
+      await settle();
+      await setAutomaticValues(h, false);
+      try {
+        await sql(`update "orders" set "status" = 'cancelled' where "id" = ?`, [orderId]);
+        await emit('order.status_changed.v1', { orderId, organizationId: TEST_ORGANIZATION_ID, salesChannelId: randomUUID(), from: 'new', to: 'cancelled' });
+        await tick();
+        expect((await stored(made.id)).computed_source).toBe('orders');
+      } finally {
+        await setAutomaticValues(h, true);
+      }
+      await tick();
+      expect(await stored(made.id)).toMatchObject({ computed_source: null, computed_amount: null });
+    });
+
+    describe('a record without a link', () => {
+      let writer: ReturnType<typeof attachEscapeHatchAuditWriter>;
+
+      beforeAll(() => {
+        writer = attachEscapeHatchAuditWriter({
+          em: () => h.orm.em.fork() as EntityManager,
+          flushIntervalMs: 3_600_000,
+          log: () => undefined,
+        });
+      });
+
+      afterAll(async () => {
+        await writer.detach();
+      });
+
+      it('touches no project and opens no system scope', async () => {
+        // Another module's subscriber to the same events may open its own; this module's open none.
+        const recorded = async () => {
+          await writer.flush();
+          const [row] = await sql<{ n: string }>(
+            `select coalesce(sum(("state_after"->>'occurrences')::int), 0)::text as "n" from "audit_log_entries"
+              where "action" = 'tenant.escape_hatch' and "state_after"->>'reason' like 'projects:%'`,
+          );
+          return Number(row!.n);
+        };
+        const revisions = async () => (await sql<{ total: string }>(`select sum("value_revision")::text as "total" from "projects"`))[0]!.total;
+        const [scopes, total] = [await recorded(), await revisions()];
+        const order = await seedCrmOrder(h.em());
+        await emit('order.status_changed.v1', { orderId: order.id, organizationId: TEST_ORGANIZATION_ID, salesChannelId: randomUUID(), from: 'new', to: 'shipped' });
+        await emit('rfq.modified.v1', { rfqId: randomUUID(), revisionNumber: 2 });
+        expect(await revisions()).toBe(total);
+        expect(await recorded()).toBe(scopes);
+      });
+    });
+  });
+});

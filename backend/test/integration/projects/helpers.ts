@@ -1,5 +1,6 @@
 import type { LightMyRequestResponse } from 'fastify';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
+import { z } from 'zod';
 import {
   ProjectDetailResponseSchema,
   ProjectMoveResponseSchema,
@@ -242,6 +243,26 @@ export async function setProjectsVisibility(h: BackendServerHandle, value: 'ever
     payload: { scope: 'all', value },
   });
   expect(response.statusCode, response.body).toBeLessThan(400);
+}
+
+/**
+ * `specs/223-project-value-and-parties/` — switch automatic values on or off. The setting is hidden
+ * until it is offered, so the generic routes refuse it: written through the settings service, as
+ * an operator's screen will, then waited for until the read port answers it (the write drops the
+ * read-through cache asynchronously; a fixed sleep would be a race).
+ */
+export async function setAutomaticValues(h: BackendServerHandle, value: boolean): Promise<void> {
+  await h.settings.adminService.setValueForAllChannels('projects.automatic_values', value, null, { actorAdminUserId: null });
+  const port = h.container.resolve('settingsReadPort') as {
+    get<T>(code: string, salesChannelId: null, schema: z.ZodType<T>): Promise<T>;
+  };
+  await vi.waitFor(
+    async () => {
+      const read = await port.get('projects.automatic_values', null, z.boolean());
+      if (read !== value) throw new Error(`projects.automatic_values reads ${read}, waiting for ${value}`);
+    },
+    { timeout: 5_000, interval: 20 },
+  );
 }
 
 /** The bell entries about one Project, for one administrator, oldest first. */

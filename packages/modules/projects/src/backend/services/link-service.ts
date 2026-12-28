@@ -27,6 +27,7 @@ import {
   settleOrderJoinByHand,
   type OrderJoinSource,
 } from './order-project-link-service.js';
+import { raiseValueRevision } from './project-value-service.js';
 
 /**
  * The records linked to a Project — Orders, Quote Requests and Opportunities
@@ -179,6 +180,8 @@ export class LinkService {
             const settled = await settleOrderJoin(em as EntityManager, record.id, join ? 'linked' : 'by_hand');
             if (join && !settled) throw new OrderJoinSettledElsewhereError(record.id);
           }
+          // The computed value may change (`specs/223-project-value-and-parties/` research R-2).
+          await raiseValueRevision(em as EntityManager, [project.id]);
           return {
             result: link.id,
             before: null,
@@ -249,6 +252,7 @@ export class LinkService {
           organizationId: link.organizationId,
         };
         em.remove(link);
+        await raiseValueRevision(em as EntityManager, [project.id]);
         return { result: null, before, after: null };
       },
       event: () => {

@@ -129,6 +129,15 @@ import { createProjectTaskContext } from './services/task-context-descriptor.js'
 import { TemplateService } from './services/template-service.js';
 import { stageAlertTick, startStageAlerts } from './workers/stage-alert-worker.js';
 import { runOrderJoinJob, startOrderJoins } from './workers/order-join-worker.js';
+import { runValueSweepJob, startValueSweep } from './workers/value-sweep-worker.js';
+import { ProjectValueService } from './services/project-value-service.js';
+import {
+  PROJECT_VALUE_ORDER_STATUS_EVENT,
+  PROJECT_VALUE_ORGANIZATION_MERGED_EVENT,
+  PROJECT_VALUE_QUOTE_EVENTS,
+  PROJECT_VALUE_QUOTE_PARTIES_EVENT,
+  ProjectValueEvents,
+} from './services/project-value-events.js';
 import { PROJECTS_MERGE_PARTICIPATION_KEY, ProjectsOrganizationMergeParticipant } from './merge/organization-merge-participant.js';
 import { PROJECT_RECORDS_PARTICIPATION_KEY, ProjectMergeHost, ProjectRecordsMergeParticipant } from './merge/project-merge-host.js';
 import { createProjectMergeNotifier } from './merge/project-merge-notifier.js';
@@ -166,6 +175,9 @@ interface ProjectsCradle {
   readonly projectsTemplateService: TemplateService;
   readonly projectsTranslate: ProjectsTranslate;
   readonly projectsAutomaticValues: AutomaticValuesReader;
+  readonly projectsValueService: ProjectValueService;
+  readonly projectsValueEvents: ProjectValueEvents;
+  readonly projectsValueSweepJob: (now?: Date) => Promise<void>;
   readonly projectsRoleService: DictionaryService;
   readonly projectsLossReasonService: DictionaryService;
   readonly projectsLookupService: ProjectLookupService;
@@ -566,6 +578,70 @@ export function registerModule(ctx: ModuleContext): void {
     });
   });
   // --- end of An order joins its Project ---------------------------------------------------
+
+  // --- The computed value kept fresh (specs/223-project-value-and-parties/ research R-2, R-4) ---
+  // Subscribers raise a counter on the Project a changed record is linked to — one statement,
+  // whatever the setting, no scope — and a scheduled pass every 20 seconds recomputes, in the
+  // system scope, what is due, awaiting Quote Requests, or not checked for an hour. Nothing is
+  // computed while automatic values are off. `ctx.subscribe` runs nothing while this module is
+  // off and nothing is replayed: the hourly check catches up once it is back.
+  ctx.di.register({
+    projectsValueService: ctx
+      .asFunction(
+        ({ emFactory, commandBus }: ProjectsCradle) =>
+          new ProjectValueService({
+            emFactory,
+            commandBus,
+            orders: lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
+            quoteRequests: lazyPort<QuoteRequestReadPort>(ctx, 'quoteRequestReadPort'),
+            quotesPresent: () => effectiveState.isPresent('quote_requests'),
+            log: ctx.log,
+          }),
+      )
+      .singleton(),
+    projectsValueEvents: ctx
+      .asFunction(({ emFactory }: ProjectsCradle) => new ProjectValueEvents({ emFactory, log: ctx.log }))
+      .singleton(),
+    projectsValueSweepJob: ctx
+      .asFunction(({ projectsValueService, projectsAutomaticValues }: ProjectsCradle) => (now?: Date) =>
+        runValueSweepJob({
+          values: projectsValueService,
+          isPresent: () => effectiveState.isPresent('projects'),
+          automaticValues: projectsAutomaticValues,
+          log: ctx.log,
+          ...(now ? { now: () => now } : {}),
+        }),
+      )
+      .singleton(),
+  });
+  ctx.subscribe(PROJECT_VALUE_ORDER_STATUS_EVENT, (payload) =>
+    ctx.cradle<ProjectsCradle>().projectsValueEvents.onOrderStatusChanged(payload),
+  );
+  for (const eventName of PROJECT_VALUE_QUOTE_EVENTS) {
+    ctx.subscribe(eventName, (payload) => ctx.cradle<ProjectsCradle>().projectsValueEvents.onQuoteChanged(payload));
+  }
+  ctx.subscribe(PROJECT_VALUE_QUOTE_PARTIES_EVENT, (payload) =>
+    ctx.cradle<ProjectsCradle>().projectsValueEvents.onQuotePartiesChanged(payload),
+  );
+  ctx.subscribe(PROJECT_VALUE_ORGANIZATION_MERGED_EVENT, (payload) =>
+    ctx.cradle<ProjectsCradle>().projectsValueEvents.onOrganizationMerged(payload),
+  );
+  // The clock, attached where `app.log` exists; built only where the host runs queue consumers and
+  // offers a connection — the shared test server drives the job itself.
+  ctx.routes(async (app) => {
+    const cradle = ctx.cradle<ProjectsCradle & StageAlertsCradle>();
+    await startValueSweep({
+      values: cradle.projectsValueService,
+      isPresent: () => effectiveState.isPresent('projects'),
+      automaticValues: cradle.projectsAutomaticValues,
+      log: ctx.log,
+      processRunsWorkers: cradle.processRunsWorkers,
+      moduleQueueRedis: cradle.moduleQueueRedis,
+      attach: (worker) => ctx.worker(worker, { logger: app.log }),
+      onClose: (close) => app.addHook('onClose', close),
+    });
+  });
+  // --- end of The computed value kept fresh ---------------------------------------------------
 
   // --- Platform integration (User Story 11) ----------------------------------------
   /**

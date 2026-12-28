@@ -98,6 +98,12 @@ const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
   'services/project-asset-references.ts': 5,
   'services/project-audit-references.ts': 1,
   'services/project-read-service.ts': 29,
+  // `specs/223-project-value-and-parties/` research R-2: the subscribers' two statements, each
+  // naming `projects` and the link or Organization table it selects the Projects by.
+  'services/project-value-events.ts': 5,
+  // Research R-2, R-4: the probe's three row sources, the selection of a batch, its revisions, its links,
+  // the store of its figures, the put-off, and the raise the link and merge Commands call.
+  'services/project-value-service.ts': 11,
   'services/project-service.ts': 16,
   'services/record-project-service.ts': 1,
   'services/role-service.ts': 3,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ProjectReadPort } from '@endora-commerce/contracts';
 import { enterSystemScope, ModuleDisabledError } from '@endora-commerce/platform/kernel';
@@ -19,7 +20,8 @@ import {
 } from '../../helpers/quote-conversion.js';
 import { topUpStock } from '../../helpers/seed-commerce.js';
 import { runWithoutTenantContext } from '../../../src/tenancy/tenant-context.js';
-import { callProjects, createProject, deleteProjects, patchStage, stageNamed } from './helpers.js';
+import { callProjects, createProject, deleteProjects, patchStage, setAutomaticValues, stageNamed } from './helpers.js';
+import { seedCrmOrder, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
 
 /**
  * `projects` off-state — Constitution XVII item 6
@@ -432,6 +434,92 @@ describe('projects off-state (Constitution XVII)', () => {
         expect(
           await sql(`select 1 from "project_links" where "record_kind" = 'order' and "record_id" = ?`, [placed.id]),
         ).toEqual([]);
+      },
+    );
+  });
+
+  describe('the computed value across switching (223 FR-013, FR-047)', () => {
+    const created: string[] = [];
+    const HOUR = 60 * 60_000;
+
+    beforeAll(async () => {
+      await setAutomaticValues(h, true);
+    });
+
+    afterAll(async () => {
+      await setAutomaticValues(h, false);
+      await deleteProjects(h, created);
+    });
+
+    const stored = async (projectId: string) =>
+      (
+        (await h
+          .em()
+          .getConnection()
+          .execute(`select "computed_source", "computed_amount" from "projects" where "id" = ?`, [projectId])) as Array<{
+          computed_source: string | null;
+          computed_amount: string | null;
+        }>
+      )[0];
+    const tick = (now: Date = new Date(Date.now() + 1000)) =>
+      runWithoutTenantContext(() => h.container.resolve<(now?: Date) => Promise<void>>('projectsValueSweepJob')(now));
+
+    async function projectLinking(title: string, records: { order?: boolean; quote?: boolean }) {
+      const project = await createProject(h, { title, organizationIds: [TEST_ORGANIZATION_ID], visibility: 'everyone' });
+      created.push(project.id);
+      const link = async (kind: 'order' | 'quote_request', recordId: string) => {
+        const response = await callProjects(h, 'POST', `/${project.id}/links`, { payload: { kind, recordId } });
+        expect(response.statusCode, response.body).toBe(201);
+      };
+      let orderId: string | null = null;
+      if (records.order) {
+        orderId = (await seedCrmOrder(h.em())).id;
+        await link('order', orderId);
+      }
+      if (records.quote) await link('quote_request', (await submitCrmQuoteRequest(h)).id);
+      return { id: project.id, orderId };
+    }
+
+    it('Quote Requests off, then on: orders still count; a quote-based project awaits, and is recomputed on the first tick', async () => {
+      const fromOrders = await projectLinking('Orders while quotes are off', { order: true, quote: true });
+      const fromQuote = await projectLinking('A quote while quotes are off', { quote: true });
+
+      await withModuleOff('quote_requests', 'deactivated', () => tick());
+      expect(await stored(fromOrders.id)).toEqual({ computed_source: 'orders', computed_amount: '100.00' });
+      expect(await stored(fromQuote.id)).toEqual({ computed_source: 'quote', computed_amount: null });
+
+      await tick();
+      expect(await stored(fromQuote.id)).toEqual({ computed_source: 'quote', computed_amount: '84.00' });
+    });
+
+    it.each<OffStateAxis>(['deactivated', 'platform-unavailable'])(
+      'Projects %s and on again: a change announced meanwhile is caught up by the hourly check',
+      async (axis) => {
+        const project = await projectLinking(`Changed while Projects is ${axis}`, { order: true });
+        await tick();
+        expect(await stored(project.id)).toEqual({ computed_source: 'orders', computed_amount: '100.00' });
+
+        await withModuleOff('projects', axis, async () => {
+          await h.em().getConnection().execute(`update "orders" set "status" = 'cancelled' where "id" = ?`, [project.orderId]);
+          await h.eventBus.run(async () => {
+            h.eventBus.emit('order.status_changed.v1' as never, {
+              eventId: randomUUID(),
+              occurredAt: new Date().toISOString(),
+              orderId: project.orderId,
+              organizationId: TEST_ORGANIZATION_ID,
+              salesChannelId: randomUUID(),
+              from: 'new',
+              to: 'cancelled',
+            } as never);
+          });
+          await tick();
+        });
+        // Nothing was received while off, and nothing is replayed.
+        await tick();
+        expect(await stored(project.id)).toEqual({ computed_source: 'orders', computed_amount: '100.00' });
+
+        await tick(new Date(Date.now() + HOUR + 60_000));
+        expect(await stored(project.id)).toEqual({ computed_source: null, computed_amount: null });
       },
     );
   });

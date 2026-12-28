@@ -128,6 +128,7 @@ const NOT_A_WRITE: Readonly<Record<string, string>> = {
   'projects.project.merge.resume': 'Merge control.',
   'projects.project.merge.cancel': 'Merge control.',
   'projects.project.merge_reassign': 'A Project merge moves the loser’s links, comments, attachments, references and read markers.',
+  'projects.project.value_computed': 'Stores the computed value of a batch of Projects — bookkeeping columns, no field of the set (223 research R-2).',
   'projects.project.note_add': 'A note, its own entity (custom fields of its own, #2005).',
   'projects.project.message_add': 'A message, its own entity.',
   'projects.template.create': 'A Template, its own entity.',

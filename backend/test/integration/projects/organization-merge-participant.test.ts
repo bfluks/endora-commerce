@@ -7,7 +7,11 @@ import {
   expectOrganizationParticipantConforms,
   insertOrganizationPair,
 } from '../../helpers/organization-merge-conformance.js';
+import { enterSystemScope } from '@endora-commerce/platform/kernel';
+import { seedCrmOrder } from '../../helpers/seed-crm.js';
+import { mergeFreezeState } from '../../../../packages/platform/dist/tenancy/merge-freeze.js';
 import { ProjectsOrganizationMergeParticipant } from '../../../../packages/modules/projects/src/backend/merge/organization-merge-participant.js';
+import type { ProjectValueService } from '../../../../packages/modules/projects/src/backend/services/project-value-service.js';
 
 /**
  * `specs/192-organization-merge/` T066 — the `projects` participant of an
@@ -112,5 +116,73 @@ describe('Organization merge — the projects participant', () => {
     );
     expect(rows.every((row) => row.organization_id === ids.survivorId)).toBe(true);
     expect(rows).toHaveLength(2);
+  });
+
+  /**
+   * `specs/223-project-value-and-parties/` FR-007a, research R-2 — merging two Organizations is not a
+   * move. `orders` and `projects` re-point their rows in separate steps, so between them an order and
+   * its link name different Organizations; a sweep that runs then must not leave the order out.
+   */
+  describe.each([
+    ['orders', 'projects'],
+    ['projects', 'orders'],
+  ] as const)('the computed value through the steps: %s first, then %s', (first, second) => {
+    it('a sweep between the steps keeps the value, and after the merge the order counts', async () => {
+      const { survivorId, loserId } = await insertOrganizationPair(h);
+      const projectId = await project([loserId]);
+      const order = await seedCrmOrder(h.em(), { organizationId: loserId });
+      await sql(`insert into "project_links" ("project_id","record_kind","record_id","organization_id") values (?, 'order', ?, ?)`, [
+        projectId,
+        order.id,
+        loserId,
+      ]);
+      const sweep = h.container.resolve<ProjectValueService>('projectsValueService');
+      const pass = () => enterSystemScope('test: projects value sweep', () => sweep.pass(new Date(Date.now() + 1000)));
+      const stored = async () =>
+        (
+          await sql<Array<{ computed_source: string | null; computed_amount: string | null; due: boolean }>>(
+            `select "computed_source", "computed_amount", "computed_revision" <> "value_revision" as "due" from "projects" where "id" = ?`,
+            [projectId],
+          )
+        )[0];
+      const participant = new ProjectsOrganizationMergeParticipant({ emFactory: () => h.em(), commandBus: h.container.resolve<CommandBus>('commandBus') });
+      const step = async (which: 'orders' | 'projects') => {
+        if (which === 'orders') await sql(`update "orders" set "organization_id" = ? where "id" = ?`, [survivorId, order.id]);
+        else {
+          await participant.applyBatch({ mergeId, hostType: 'organization', survivorId, loserId, hostContext: {}, batchSize: 50 });
+        }
+      };
+      const mergeId = randomUUID();
+      await pass();
+      expect(await stored()).toEqual({ computed_source: 'orders', computed_amount: '100.00', due: false });
+
+      mergeFreezeState.freeze('organization', loserId, mergeId);
+      try {
+        await step(first);
+        // Due whatever the step: a sweep runs between them.
+        await sql(`update "projects" set "value_revision" = "value_revision" + 1 where "id" = ?`, [projectId]);
+        await pass();
+        expect(await stored()).toEqual({ computed_source: 'orders', computed_amount: '100.00', due: false });
+        await step(second);
+      } finally {
+        mergeFreezeState.unfreeze('organization', loserId);
+      }
+      // The merge completes and announces it: the survivor's projects are looked at once more,
+      // whichever step came last.
+      await h.eventBus.run(async () => {
+        h.eventBus.emit('organization.merged.v1' as never, {
+          eventId: randomUUID(),
+          occurredAt: new Date().toISOString(),
+          organizationId: survivorId,
+          mergedOrganizationId: loserId,
+          mergeId,
+          mergedAt: new Date().toISOString(),
+          source: null,
+        } as never);
+      });
+      expect((await stored())?.due).toBe(true);
+      await pass();
+      expect(await stored()).toEqual({ computed_source: 'orders', computed_amount: '100.00', due: false });
+    });
   });
 });

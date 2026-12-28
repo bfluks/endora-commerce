@@ -1,6 +1,7 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { MergeStepInput } from '@endora-commerce/contracts';
 import type { Command } from '@endora-commerce/platform/commands';
+import { raiseValueRevision } from '../services/project-value-service.js';
 
 /**
  * `projects.project.merge_reassign` (`specs/192-organization-merge/` US6,
@@ -74,7 +75,11 @@ export function makeProjectMergeReassignCommand(input: MergeStepInput): Command<
         budget -= rows.length;
       };
 
+      // Both Projects locked in the order of their ids, as every statement locking several does.
+      await em.execute('select "id" from "projects" where "id" in (?, ?) order by "id" for update', [survivorId, loserId].sort());
+
       // 1. Links.
+      const linksBefore = ids.length;
       take(
         await em.execute<Array<{ id: string }>>(
           `update "project_links" set "project_id" = ? where "id" = any(array(
@@ -82,6 +87,10 @@ export function makeProjectMergeReassignCommand(input: MergeStepInput): Command<
           [survivorId, loserId, budget],
         ),
       );
+
+      // Moved links change both computed values (`specs/223-project-value-and-parties/` research R-2):
+      // the move announces nothing, so the counters are raised here, in plain SQL.
+      if (ids.length > linksBefore) await raiseValueRevision(em, [survivorId, loserId]);
 
       // 2. Comments, then the references their texts hold.
       if (budget > 0) {

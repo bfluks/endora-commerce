@@ -119,6 +119,16 @@ export const PROJECT_ACCESS_READERS: Readonly<Record<string, string>> = {
     'insert, whether the order\'s Organization is on any Project with a linked quote, and writes only the ' +
     'order\'s id; the scheduled pass, in the system scope its worker enters, reads and settles its own ' +
     '`project_order_joins` rows. Which Project an order joins is asked of `LinkService`, which links it.',
+  'services/project-value-service.ts':
+    'The value sweep (`specs/223-project-value-and-parties/` research R-2, R-4), run in the system scope its worker ' +
+    'enters, and its probe, which answers one bit: it selects due, awaiting and unchecked Projects platform-wide, ' +
+    'reads their revisions and links by those ids only, and writes nothing but the computed columns and the ' +
+    'counter of the ids it selected. Nobody is shown anything it reads; the counter it raises for a link, an ' +
+    'unlink or a merge is raised inside that write\'s Command, for the Projects that Command already holds.',
+  'services/project-value-events.ts':
+    'The subscribers of research R-2: one statement each, raising the counter of the Project a changed record ' +
+    'is linked to, or of the Projects a merged Organization takes part in. They read no row back and answer ' +
+    'nothing to anybody.',
   'services/stage-alert-service.ts':
     'The deadline-alert sweep, run in the system scope its worker enters: it claims the alerts due ' +
     'today across every Project and reads the Members of a claimed Project by that id only. Nobody ' +

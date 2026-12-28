@@ -237,29 +237,29 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 8: keeping the figure fresh
 
-- [ ] T041 [S2] `P/services/project-value-service.ts`: compute a batch from the ports, store it with the statement of research
+- [x] T041 [S2] `P/services/project-value-service.ts`: compute a batch from the ports, store it with the statement of research
   R-2; entries in `PROJECT_ACCESS_READERS` and the writer ledger. New `BT/integration/projects/computed-value.test.ts`,
   on **two connections with the steps interleaved**: a change between read and write leaves the project due; of two
   passes at one revision the one that began earlier does not win; a project locked by an editor is skipped and
   stays due. Also: `version` and `updated_at` do not move; no history entry; the second run changes nothing; a
   merged project is skipped (FR-004, FR-013, FR-016)
-- [ ] T042 [S2] Raise the counter in plain SQL in `link_add`, `link_remove`, `P/commands/project-merge-reassign.command.ts`, which
+- [x] T042 [S2] Raise the counter in plain SQL in `link_add`, `link_remove`, `P/commands/project-merge-reassign.command.ts`, which
   first locks both projects in the order of their ids, and
   `P/commands/project-merge-reassign-organization.command.ts`. Cases in the T041 file: for a link, an unlink and both
   merges the counter rises, and `updated_at` and `version` are what they were without this feature. In
   `organization-merge-participant.test.ts`: a sweep between the steps of `orders` and `projects`, in either order,
   keeps the value, and after the merge the order counts (FR-007a, FR-011)
-- [ ] T043 [S2] `P/services/project-value-events.ts`: subscribers for the order status, the five quote events of research R-2,
+- [x] T043 [S2] `P/services/project-value-events.ts`: subscribers for the order status, the five quote events of research R-2,
   `rfq.parties_changed.v1` among them, and `organization.merged.v1`; each raises the counter in one statement, whatever
   the setting. Cases: a change made while the setting is off is taken by the first tick after it is turned on;
   a record without a link touches no project and opens no system scope (FR-007a, FR-011, FR-013)
-- [ ] T044 [S2] `P/workers/value-sweep-worker.ts` (R-4). Cases in the T041 file: existing projects are filled without opening
+- [x] T044 [S2] `P/workers/value-sweep-worker.ts` (R-4). Cases in the T041 file: existing projects are filled without opening
   them; an unannounced quote edit is found after an hour (moved clock); a failing batch is tried project by
   project, the failing one is logged once and not taken again in that pass, the others are stored; **a batch of one
   failing project** is put off and the awaiting and hourly steps still run; with an owner down the batch is put off
   for a minute with one log line and the other steps run; **100 link, unlink and status changes during a backfill are all stored after one tick**
   (SC-002). Register its `hasWork` in `BT/unit/tenancy/scheduled-work-probes.test.ts` (FR-012, FR-013)
-- [ ] T045 [S2] Quote Requests off, then on: orders still count; a quote-based project becomes awaiting and is recomputed on
+- [x] T045 [S2] Quote Requests off, then on: orders still count; a quote-based project becomes awaiting and is recomputed on
   the first tick. Projects off and on: caught up by the hourly check. Cases in
   `BT/integration/projects/off-state.test.ts` (FR-013, FR-047)
 
