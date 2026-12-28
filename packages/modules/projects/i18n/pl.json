@@ -39,7 +39,7 @@
   "settingLabels.projects.alerts_time_zone.name": "Strefa czasowa dat etapów i powiadomień o terminach",
   "settingLabels.projects.alerts_time_zone.description": "Strefa czasowa IANA (np. Europe/Warsaw) „dzisiaj” w projektach: start etapu, terminy, alerty od 8:00.",
   "settingLabels.projects.automatic_values.name": "Automatyczne wartości projektów",
-  "settingLabels.projects.automatic_values.description": "Używa wartości podpiętych zamówień lub ostatniego zapytania ofertowego zamiast wpisanej ręcznie; ta zostaje zachowana.",
+  "settingLabels.projects.automatic_values.description": "Używa wartości z zamówień i zapytań ofertowych. Wpisane zostają i obowiązują tam, gdzie wybrano „Wpisana ręcznie”.",
   "nav.projects.label": "Projekty",
   "state.open": "Otwarty",
   "state.completed": "Zrealizowany",

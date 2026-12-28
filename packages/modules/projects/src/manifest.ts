@@ -78,7 +78,7 @@ const settings = defineModuleSettingsManifest({
       code: PROJECTS_SETTING_CODES.AUTOMATIC_VALUES,
       name: 'Automatic project values',
       description:
-        'Uses the value of linked orders, or of the latest quote, instead of the value entered by hand, which is kept.',
+        'Uses values computed from orders and quotes. Typed values are kept, used only where Entered by hand is chosen.',
       groupCode: 'projects',
       valueType: 'boolean',
       defaultValue: false,

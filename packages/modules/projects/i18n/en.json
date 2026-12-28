@@ -39,7 +39,7 @@
   "settingLabels.projects.alerts_time_zone.name": "Time zone of Stage dates and deadline alerts",
   "settingLabels.projects.alerts_time_zone.description": "The IANA time zone (e.g. Europe/Warsaw) of “today” in Projects: stage starts, deadlines, alerts from 08:00.",
   "settingLabels.projects.automatic_values.name": "Automatic project values",
-  "settingLabels.projects.automatic_values.description": "Uses the value of linked orders, or of the latest quote, instead of the value entered by hand, which is kept.",
+  "settingLabels.projects.automatic_values.description": "Uses values computed from orders and quotes. Typed values are kept, used only where Entered by hand is chosen.",
   "nav.projects.label": "Projects",
   "state.open": "Open",
   "state.completed": "Completed",
