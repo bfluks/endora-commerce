@@ -45,7 +45,7 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 | `admin_search` | nie | contributes-to `adminSearchProviderRegistry` |
 | `analytics` | nie | degrades-without `reportingTimeZonePort` — analityka projektów liczy dni w UTC zamiast w strefie czasowej raportów. |
 | `crm` | nie | degrades-without `opportunityReadPort` — szanse sprzedażowe podpięte do projektów są pokazywane jako niedostępne i nie można ich podpinać; ich panele znikają. Powiązania zostają i wracają, gdy CRM znów działa. |
-| `quote_requests` | nie | degrades-without `quoteRequestReadPort` — zapytania ofertowe podpięte do projektów są pokazywane jako niedostępne i nie można ich podpinać; ich panele znikają. Powiązania zostają i wracają, gdy zapytania ofertowe znów działają. |
+| `quote_requests` | nie | degrades-without `quoteRequestReadPort` — podpięte zapytania ofertowe są pokazywane jako niedostępne, nie można ich podpinać i tracą panele; powiązania wracają. Wartość obliczona z zapytania jest w tym czasie niedostępna, a obliczona z zamówień — nie. |
 | `tasks` | nie | degrades-without `taskCommandPort` — projekty działają bez zadań: bez zakładki Zadania, bez zadań etapów i bez blokad zakończenia. |
 | `tasks` | nie | contributes-to `taskContextRegistry` |
 | `tasks` | nie | degrades-without `taskReadPort` — projekty działają bez zadań: bez zakładki Zadania, bez zadań etapów i bez blokad zakończenia. |

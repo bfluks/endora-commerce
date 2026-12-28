@@ -45,7 +45,7 @@ An operator switches this module on and off on **/platform/modules**. The choice
 | `admin_search` | no | contributes-to `adminSearchProviderRegistry` |
 | `analytics` | no | degrades-without `reportingTimeZonePort` — Project analytics count days in UTC instead of the reporting time zone. |
 | `crm` | no | degrades-without `opportunityReadPort` — Opportunities linked to Projects show as unavailable and cannot be linked; their panels are gone. The links are kept and return when CRM is back. |
-| `quote_requests` | no | degrades-without `quoteRequestReadPort` — Quote Requests linked to Projects show as unavailable and cannot be linked; their panels are gone. The links are kept and return when Quote Requests is back. |
+| `quote_requests` | no | degrades-without `quoteRequestReadPort` — Linked Quote Requests show as unavailable, cannot be linked and lose their panels; the links return. A computed value from a quote is unavailable meanwhile; one from orders is not. |
 | `tasks` | no | degrades-without `taskCommandPort` — Projects work without Tasks: no Tasks tab, no Stage Tasks, no completion gates. |
 | `tasks` | no | contributes-to `taskContextRegistry` |
 | `tasks` | no | degrades-without `taskReadPort` — Projects work without Tasks: no Tasks tab, no Stage Tasks, no completion gates. |
