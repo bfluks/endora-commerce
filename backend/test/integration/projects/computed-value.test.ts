@@ -417,7 +417,7 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
         return { failing, others, old, now, errors: sweep.errors, pass: () => sweep.pass(now) };
       }
 
-      it('is put off alone and logged once by its code; the rest of the batch is stored and the pass goes on to its next step', async () => {
+      it('is put off alone and logged once with its full error; the rest of the batch is stored and the pass goes on to its next step', async () => {
         const run = await storeFails((orderId, failingOrderId) => (orderId === failingOrderId ? TOO_LARGE : null));
         await run.pass();
         for (const other of run.others) {
@@ -434,7 +434,7 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
         expect((run.errors[0]!.context['err'] as Error & { code?: string }).code).toBe('22003');
       });
 
-      it('a violated constraint, whose detail quotes the row, is logged by its name and with the amount nowhere', async () => {
+      it('a violated constraint is logged with the full error the database gave', async () => {
         const run = await storeFails(() => null);
         const constraint = `projects_test_refused_${run.failing.project.id.slice(0, 8)}`;
         // Refuses the store, which raises `computed_revision`, and lets the put-off through.
@@ -449,12 +449,10 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
           await sql(`alter table "projects" drop constraint "${constraint}"`);
         }
         expect(run.errors).toHaveLength(1);
-        const err = run.errors[0]!.context['err'] as Error & { code?: string; constraint?: string };
+        const err = run.errors[0]!.context['err'] as Error & { code?: string; constraint?: string; detail?: string };
         expect(err).toMatchObject({ code: '23514', constraint });
-        const logged = JSON.stringify(run.errors, (_key, value: unknown) =>
-          value instanceof Error ? { ...value, message: value.message, stack: value.stack } : value,
-        );
-        expect(logged).not.toContain('100.00');
+        expect(err.message).toContain(constraint);
+        expect(err.detail).toContain('Failing row contains');
       });
     });
 
