@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { ERROR_CODES, type QuoteRequestCommandPort } from '@endora-commerce/contracts';
+import { ERROR_CODES, type QuoteRequestCommandPort, type QuoteRequestReadPort } from '@endora-commerce/contracts';
 import { withSystemScope, withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
 import { resolveTenantContext } from '@endora-commerce/platform/composition';
 import { runWithTenantContext, type TenantContext } from '../../../src/tenancy/tenant-context.js';
@@ -446,6 +446,24 @@ describe('quote_requests — declining and cancelling with a reason', () => {
       cancellationReason: 'Volume too small',
       declineReason: { code: 'price_too_high', defaultName: 'Price too high', name: { pl: 'Za wysoka cena' } },
     });
+  });
+
+  it("a reason archived after a cancel is still named by the quote's detail, its history and the read port (FR-025)", async () => {
+    const reason = await addReason('Price too high');
+    const quote = await operatorQuote();
+    const res = await cancel(quote.id, { reasonCode: 'price_too_high' });
+    expect(res.statusCode, res.body).toBe(200);
+    await asPlatform(() => reasons().archive(reason.id, 'en'));
+    expect((await reasons().list('en', { activeOnly: true })).map((row) => row.code)).toEqual([]);
+
+    const named = { code: 'price_too_high', name: 'Price too high' };
+    const detail = await inject('GET', `${QR}/${quote.id}`, ADMIN);
+    expect((detail.json() as { data: unknown }).data).toMatchObject({ declineReason: named });
+    const history = await inject('GET', `${QR}/${quote.id}/history`, ADMIN);
+    const entries = (history.json() as { data: { entries: Array<{ kind: string; declineReason?: unknown }> } }).data.entries;
+    expect(entries.find((entry) => entry.kind === 'canceled')).toMatchObject({ declineReason: named });
+    const record = await asPlatform(() => h.container.resolve<QuoteRequestReadPort>('quoteRequestReadPort').findById(quote.id));
+    expect(record).toMatchObject({ declineReason: { code: 'price_too_high', defaultName: 'Price too high' } });
   });
 
   it('expiry and superseding close a quote without a reason while one is active (FR-016)', async () => {
