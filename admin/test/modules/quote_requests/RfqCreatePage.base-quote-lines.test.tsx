@@ -255,7 +255,7 @@ describe('RfqCreatePage — a base quote’s lines in the quote line table (219 
     // The ungrouped separator moves below Gadget with its menu (no dragging needed).
     const spares = separatorTitle('Spares').closest('tr') as HTMLElement;
     await userEvent.click(
-      within(spares).getByRole('button', { name: quote('lineGroups.moveLine', { name: quote('quoteLines.separator.ariaRow', { title: 'Spares' }) }) }),
+      within(spares).getByRole('button', { name: quote('quoteLines.separator.moveMenu', { title: 'Spares' }) }),
     );
     await userEvent.click(await screen.findByRole('menuitem', { name: quote('lineGroups.moveLineDown') }));
     await waitFor(() => expect(rowOf('Gadget').nextElementSibling?.nextElementSibling).toBe(separatorTitle('Spares').closest('tr')));

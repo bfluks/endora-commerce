@@ -67,7 +67,7 @@ import { LineIdentityCell, LineMoveControls } from '../lines/LineIdentityCell.js
 import { LineAttributeCells, LineAttributeHeads } from '../lines/LineAttributeCells.js';
 import { LineDescriptionField } from '../lines/LineDescriptionField.js';
 import { LineTexts } from '../lines/LineTexts.js';
-import { SeparatorRow } from '../lines/SeparatorRow.js';
+import { SeparatorRow, useSeparatorMoveLabels } from '../lines/SeparatorRow.js';
 import { KindSummary } from '../lines/KindSummary.js';
 import { AccessorySuggestions, type AccessoryAddition } from '../lines/AccessorySuggestions.js';
 import { useAccessorySuggestions } from '../lines/useAccessorySuggestions.js';
@@ -400,6 +400,7 @@ export function RfqCreatePage(): ReactNode {
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, unknown>>({});
   const [customFieldErrors, setCustomFieldErrors] = useState<Record<string, string>>({});
   const tGroups = useTranslation('quote_requests');
+  const separatorMoveLabels = useSeparatorMoveLabels<Row>();
   const groupLabels = useQuoteLineGroupLabels();
   const summaryText = useSectionSummaryText();
   const navigate = useNavigate();
@@ -1741,6 +1742,7 @@ export function RfqCreatePage(): ReactNode {
                 while (groups.some((group) => group.key === key)) key = `group-${(groupCounter.current += 1)}`;
                 return key;
               }}
+              getLineMoveLabels={separatorMoveLabels}
               getLineLabel={(row): string =>
                 isSeparatorDraft(row)
                   ? tGroups('quoteLines.separator.ariaRow', { title: row.title.trim() || tGroups('quoteLines.separator.titleLabel') })

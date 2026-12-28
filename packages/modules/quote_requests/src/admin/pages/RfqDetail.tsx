@@ -112,7 +112,7 @@ import { LineIdentityCell, LineMoveControls } from '../lines/LineIdentityCell.js
 import { LineAttributeCells, LineAttributeHeads } from '../lines/LineAttributeCells.js';
 import { LineDescriptionField } from '../lines/LineDescriptionField.js';
 import { LineTexts } from '../lines/LineTexts.js';
-import { SeparatorRow } from '../lines/SeparatorRow.js';
+import { SeparatorRow, useSeparatorMoveLabels } from '../lines/SeparatorRow.js';
 import { KindSummary } from '../lines/KindSummary.js';
 import { AccessorySuggestions, type AccessoryAddition } from '../lines/AccessorySuggestions.js';
 import { useAccessorySuggestions, type AccessorySource } from '../lines/useAccessorySuggestions.js';
@@ -2077,11 +2077,12 @@ function ModifyCard({
 
   // Feature 159 (research N-33) — the open split, and where its new line may go.
   const splitLine = splitting !== null ? lines.find((l) => l.key === splitting) : undefined;
-  /** The label of a row: a line by its name, a separator as "Separator: <title>". */
+  /** The label of a row: a line by its name, a separator as "Separator “<title>”". */
   const rowLabel = (row: ModifyRow): string =>
     isSeparatorDraft(row)
       ? tGroups('quoteLines.separator.ariaRow', { title: row.title.trim() || tGroups('quoteLines.separator.titleLabel') })
       : lineName(row);
+  const separatorMoveLabels = useSeparatorMoveLabels<ModifyRow>();
   const knownGroupKeys = new Set(groups.map((group) => group.key));
   const confirmSplit = (split: { quantity: number; targetKey: string | null }): void => {
     if (!splitLine) return;
@@ -2353,6 +2354,7 @@ function ModifyCard({
           createGroupKey={(): string => newKey('group-')}
           labels={groupLabels}
           getLineLabel={rowLabel}
+          getLineMoveLabels={separatorMoveLabels}
           onChange={(next): void => {
             const ids = new Map(groups.map((group) => [group.key, group.id]));
             setGroups(

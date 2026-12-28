@@ -1,9 +1,9 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useCallback, useId, useState, type ReactNode } from 'react';
 import { EyeOff, Trash2 } from 'lucide-react';
 import { SEPARATOR_TITLE_MAX } from '@endora-commerce/contracts';
 import { Button, Input, TableRow } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
-import { separatorTitleError } from './separators.js';
+import { isSeparatorDraft, separatorTitleError } from './separators.js';
 import { STICKY_SPAN_CONTENT } from './sticky-columns.js';
 
 /**
@@ -43,6 +43,24 @@ export type SeparatorRowProps =
       readonly disabled?: boolean;
       readonly id?: string;
     };
+
+/**
+ * `specs/208-quote-line-editing/` (sixth review round) — `LineGroupsEditor`'s `getLineMoveLabels` for
+ * both quote editors: a separator's handle and menu trigger are named by its title, apart from each
+ * other ("Reorder separator “X”", "Move separator “X”"), instead of the line labels composed around
+ * its row name ("Move line Separator: X"). A product line keeps the line labels (`null`).
+ */
+export function useSeparatorMoveLabels<TRow>(): (row: TRow) => { handle: string; menu: string } | null {
+  const t = useTranslation('quote_requests');
+  return useCallback(
+    (row: TRow) => {
+      if (!isSeparatorDraft(row)) return null;
+      const title = row.title.trim() || t('quoteLines.separator.titleLabel');
+      return { handle: t('quoteLines.separator.handle', { title }), menu: t('quoteLines.separator.moveMenu', { title }) };
+    },
+    [t],
+  );
+}
 
 function HiddenCue(): ReactNode {
   const t = useTranslation('quote_requests');

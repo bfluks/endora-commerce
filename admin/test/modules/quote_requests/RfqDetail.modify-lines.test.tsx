@@ -395,7 +395,7 @@ describe('Modify — separators (US5, FR-020 – FR-022)', () => {
     // Move *Spares* into Hall (the end of it).
     await userEvent.click(
       within(separatorRow('Spares')).getByRole('button', {
-        name: en('lineGroups.moveLine', { name: en('quoteLines.separator.ariaRow', { title: 'Spares' }) }),
+        name: en('quoteLines.separator.moveMenu', { title: 'Spares' }),
       }),
     );
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Hall' }));
@@ -413,10 +413,21 @@ describe('Modify — separators (US5, FR-020 – FR-022)', () => {
     ]);
   });
 
+  // Defect (sixth review round): "Move line Separator: Cabling" and "Move Separator: Cabling".
+  it('names a separator’s handle and menu naturally and apart, and announces its moves by its title', async () => {
+    await openModify();
+    const cabling = separatorRow('Cabling');
+    const handle = within(cabling).getByRole('button', { name: 'Reorder separator “Cabling”' });
+    expect(within(cabling).getByRole('button', { name: 'Move separator “Cabling”' })).not.toBe(handle);
+    fireEvent.keyDown(handle, { key: ' ' });
+    await waitFor(() => expect(document.body).toHaveTextContent(/Separator “Cabling” lifted in /));
+    fireEvent.keyDown(handle, { key: 'Escape' });
+  });
+
   it('moves a separator with the keyboard on its handle, like a line', async () => {
     await openModify();
     const handle = within(separatorRow('Cabling')).getByRole('button', {
-      name: en('lineGroups.announce.handle', { name: en('quoteLines.separator.ariaRow', { title: 'Cabling' }) }),
+      name: en('quoteLines.separator.handle', { title: 'Cabling' }),
     });
     fireEvent.keyDown(handle, { key: 'ArrowUp', altKey: true });
     const body = await save();
@@ -740,7 +751,7 @@ describe('Modify — a quote without groups (FR-020, FR-022)', () => {
     expect(title).toHaveFocus();
     await userEvent.type(title, 'Lighting');
     const handle = screen.getByRole('button', {
-      name: en('lineGroups.announce.handle', { name: en('quoteLines.separator.ariaRow', { title: 'Lighting' }) }),
+      name: en('quoteLines.separator.handle', { title: 'Lighting' }),
     });
     handle.focus();
     await userEvent.keyboard(' {ArrowUp}{ArrowUp}{ArrowUp} ');

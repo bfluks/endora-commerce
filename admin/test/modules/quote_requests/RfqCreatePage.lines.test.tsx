@@ -325,6 +325,33 @@ async function addSeparatorIn(user: User, section: HTMLElement | null, title: st
 // ---------------------------------------------------------------- cases
 
 describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
+  // Defect (sixth review round): a separator's handle read "Move line Separator: X" and its menu
+  // "Move Separator: X" ("Przenieś pozycję Separator: X"): the line names composed around the label.
+  it('names a separator’s handle and menu naturally and apart, and announces its moves by its title', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForContact(CUSTOMER.id);
+    await pick(user, browseButton(), [product(1)]);
+    await addSeparatorIn(user, null, 'Spares');
+    const handle = screen.getByRole('button', { name: 'Reorder separator “Spares”' });
+    expect(screen.getByRole('button', { name: 'Move separator “Spares”' })).not.toBe(handle);
+    expect(screen.queryByRole('button', { name: /Move line Separator|Move Separator:/ })).toBeNull();
+    handle.focus();
+    await user.keyboard(' ');
+    await waitFor(() => expect(document.body).toHaveTextContent(/Separator “Spares” lifted in /));
+    await user.keyboard('{Escape}');
+    // Polish: as natural, and the two names apart.
+    const pl = readBundle('packages/modules/quote_requests/i18n/pl.json');
+    expect(fill(pl['quoteLines.separator.handle']!, { title: 'Części' })).toBe('Zmień położenie separatora „Części”');
+    expect(fill(pl['quoteLines.separator.moveMenu']!, { title: 'Części' })).toBe('Przenieś separator „Części”');
+    expect(fill(pl['lineGroups.announce.grabbed']!, { name: fill(pl['quoteLines.separator.ariaRow']!, { title: 'Części' }), section: 'Bez grupy', index: 2, total: 2 })).toBe(
+      'Podniesiono separator „Części” w sekcji Bez grupy, pozycja 2 z 2.',
+    );
+    expect(fill(pl['lineGroups.announce.atStart']!, { name: fill(pl['quoteLines.separator.ariaRow']!, { title: 'Części' }) })).toBe(
+      'To już pierwsze miejsce: separator „Części”.',
+    );
+  });
+
   // Defect: the page reads only the products from a confirm and gives every line quantity 1, or
   // confirms one product at a time, so twenty products cost twenty round trips.
   it('creates 20 picked products with their distinct quantities in one confirm and one save (SC-001)', async () => {
@@ -443,9 +470,9 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     const spare = separatorTitles().find((input) => input.value === 'Spare parts')!;
     await user.clear(spare);
     await user.type(spare, 'Spares');
-    // The separator's handle is named as on *Modify*: "Separator: <title>".
+    // The separator's handle is named by its title, as on *Modify* (sixth review round).
     const handle = screen.getByRole('button', {
-      name: qr('lineGroups.announce.handle', { name: qr('quoteLines.separator.ariaRow', { title: 'Spares' }) }),
+      name: qr('quoteLines.separator.handle', { title: 'Spares' }),
     });
     handle.focus();
     await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
@@ -454,7 +481,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     // Move "Hall fittings" to Ungrouped through its menu, then remove "Remove me".
     await user.click(
       screen.getByRole('button', {
-        name: qr('lineGroups.moveLine', { name: qr('quoteLines.separator.ariaRow', { title: 'Hall fittings' }) }),
+        name: qr('quoteLines.separator.moveMenu', { title: 'Hall fittings' }),
       }),
     );
     await user.click(await screen.findByRole('menuitem', { name: qr('lineGroups.ungrouped') }));
@@ -543,7 +570,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
 
     screen
       .getByRole('button', {
-        name: qr('lineGroups.announce.handle', { name: qr('quoteLines.separator.ariaRow', { title: 'Accessories' }) }),
+        name: qr('quoteLines.separator.handle', { title: 'Accessories' }),
       })
       .focus();
     await user.keyboard(' {ArrowUp}{ArrowUp} ');
