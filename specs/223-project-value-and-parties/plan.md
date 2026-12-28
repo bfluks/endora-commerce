@@ -183,11 +183,11 @@ PR-5 (a win reason, once created, is required from integrations too).
 | --- | --- | --- | --- |
 | OQ-1 | Should orders the platform does not tie to the quote (a second order from it, or one entered by an administrator or an API client) also join? | A: no, link by hand. B: yes, as a separate feature that lets an order name its quote | A |
 | OQ-2 | After Projects was off, may the list lag by up to an hour? The project's own screen is right at once | A: accept. B: shorter check, more load | A. **Accepted by the owner on 2026-12-28** |
-| OQ-3 | A quote can now be closed as *Superseded*: a newer quote made from it was shared in its place. FR-005 was agreed before this status existed and names only *Canceled* and *Expired*. Does a superseded quote count as ended too? It matters when the newer quote is later canceled or expires, or is not linked to the project | A: yes, as ended: it counts only if every linked quote has ended. B: no, FR-005 as written: it counts like an open quote | A: contracts tell a module to treat the status as closed |
+| OQ-3 | A quote can now be closed as *Superseded*: a newer quote made from it was shared in its place. FR-005 was agreed before this status existed and names only *Canceled* and *Expired*. Does a superseded quote count as ended too? It matters when the newer quote is later canceled or expires, or is not linked to the project | A: yes, as ended: it counts only if every linked quote has ended. B: no, FR-005 as written: it counts like an open quote | A: contracts tell a module to treat the status as closed. **Decided by the owner on 2026-12-28: A** |
 
 OQ-1 is unconfirmed. The plan is written for A in OQ-1 and OQ-2, as is `spec.md` (*Assumptions*). An answer B to OQ-1 is a
-separate feature. **OQ-3 is open, and until it is answered FR-005 holds as written (B).** An answer A adds *Superseded* to FR-005 and to the
-rule and its table (T037), and `rfq.superseded.v1` to the subscribers (T043).
+separate feature. **OQ-3 was decided on 2026-12-28 with A**: *Superseded* is in FR-005 beside *Canceled* and *Expired*, in the
+rule and its table (T037), and `rfq.superseded.v1` is among the subscribers (T043).
 
 Also accepted by the owner on 2026-12-28: an amount typed before automatic values are turned on does not act as an
 override, and applies again when the setting is turned off (`spec.md`, *Assumptions*).

@@ -929,6 +929,7 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
       ['a quote approved', 'quote', (rfqId: string) => ['rfq.approved.v1', { rfqId }] as const],
       ['a quote canceled', 'quote', (rfqId: string) => ['rfq.canceled.v1', { rfqId, reason: null }] as const],
       ['a quote expired', 'quote', (rfqId: string) => ['rfq.expired.v1', { rfqId }] as const],
+      ['a quote superseded', 'quote', (rfqId: string) => ['rfq.superseded.v1', { rfqId, supersededByRfqId: randomUUID(), organizationId: TEST_ORGANIZATION_ID }] as const],
       [
         'a quote moved to another branch',
         'quote',

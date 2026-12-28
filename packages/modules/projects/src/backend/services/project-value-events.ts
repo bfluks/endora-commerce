@@ -1,4 +1,5 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
+import { RFQ_SUPERSEDED_EVENT } from '@endora-commerce/contracts';
 import type { PlatformLogger } from '@endora-commerce/platform/kernel';
 
 /**
@@ -14,11 +15,18 @@ import type { PlatformLogger } from '@endora-commerce/platform/kernel';
  *
  * Contracts name no constant for three of the quote events (`rfq.approved.v1`, `rfq.canceled.v1`,
  * `rfq.modified.v1`, string literals at their emitters), so they are written here, as `crm` does;
- * `quote_requests` is not touched.
+ * `quote_requests` is not touched. A quote closed as *Superseded* has ended (FR-005), so its event
+ * is one of them, under the constant contracts give it.
  */
 
 /** A quote's amount, status or agreement may have changed. */
-export const PROJECT_VALUE_QUOTE_EVENTS = ['rfq.modified.v1', 'rfq.approved.v1', 'rfq.canceled.v1', 'rfq.expired.v1'] as const;
+export const PROJECT_VALUE_QUOTE_EVENTS = [
+  'rfq.modified.v1',
+  'rfq.approved.v1',
+  'rfq.canceled.v1',
+  'rfq.expired.v1',
+  RFQ_SUPERSEDED_EVENT,
+] as const;
 /** A quote's contact, branch or payer changed; only a new branch moves the value (FR-007a). */
 export const PROJECT_VALUE_QUOTE_PARTIES_EVENT = 'rfq.parties_changed.v1';
 export const PROJECT_VALUE_ORDER_STATUS_EVENT = 'order.status_changed.v1';

@@ -84,17 +84,39 @@ const rows: Row[] = [
     input: { records: [order('o1', { status: 'custom_waiting_for_crane' })] },
     expected: { source: 'orders', amount: '100.00' },
   },
-  // FR-005: the latest quote neither Canceled nor Expired; else the latest whatever its status.
+  // FR-005: the latest quote neither Canceled, Expired nor Superseded; else the latest whatever its status.
   {
-    name: 'the latest quote that is neither canceled nor expired',
+    name: 'the latest quote that is neither canceled, expired nor superseded',
     input: {
       records: [
         quote('q-old', { createdAt: at('2026-11-01T00:00:00Z'), amount: { amount: '10.00', currency: 'EUR', agreement: 'agreed' } }),
         quote('q-canceled', { status: 'Canceled', createdAt: at('2026-12-02T00:00:00Z') }),
         quote('q-expired', { status: 'Expired', createdAt: at('2026-12-03T00:00:00Z') }),
+        quote('q-superseded', { status: 'Superseded', createdAt: at('2026-12-04T00:00:00Z') }),
       ],
     },
     expected: { source: 'quote', amount: '10.00', quoteRequestId: 'q-old' },
+  },
+  {
+    // The quote that superseded it is not linked to the project: the newest linked one has still ended.
+    name: 'the newest quote superseded by one the project does not link: the older open one counts',
+    input: {
+      records: [
+        quote('q-open', { createdAt: at('2026-11-01T00:00:00Z'), amount: { amount: '10.00', currency: 'EUR', agreement: 'agreed' } }),
+        quote('q-superseded', { status: 'Superseded', createdAt: at('2026-12-02T00:00:00Z'), amount: { amount: '20.00', currency: 'EUR', agreement: 'agreed' } }),
+      ],
+    },
+    expected: { source: 'quote', amount: '10.00', quoteRequestId: 'q-open' },
+  },
+  {
+    name: 'an older superseded quote beside a newer canceled one: every quote ended, the newest counts',
+    input: {
+      records: [
+        quote('q-superseded', { status: 'Superseded', createdAt: at('2026-12-02T00:00:00Z'), amount: { amount: '20.00', currency: 'EUR', agreement: 'agreed' } }),
+        quote('q-canceled', { status: 'Canceled', createdAt: at('2026-12-03T00:00:00Z'), amount: { amount: '30.00', currency: 'EUR', agreement: 'none' } }),
+      ],
+    },
+    expected: { source: 'quote', amount: '30.00', quoteRequestId: 'q-canceled' },
   },
   {
     name: 'every quote ended: the latest of them counts',

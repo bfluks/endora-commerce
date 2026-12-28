@@ -1,8 +1,31 @@
 import { useId, type ReactNode } from 'react';
-import type { ProjectDetail } from '@endora-commerce/contracts';
+import type { ProjectDetail, ProjectValueDetail } from '@endora-commerce/contracts';
 import { HelpTip } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { valueLabel } from '../lib/labels.js';
+
+/**
+ * How many orders left out for their currency are named in the header. Twenty would fill a
+ * phone's screen and bury what follows, so past this the rest are counted, not named; every
+ * one stays marked in *Linked records*.
+ */
+const LEFT_OUT_NAMED = 3;
+
+/**
+ * The left-out orders in one sentence. The count follows a label, as everywhere in this module,
+ * so no language needs a plural form of its own and a screen reader reads a plain number.
+ */
+function leftOutSentence(
+  leftOut: ProjectValueDetail['computed']['leftOut'],
+  t: ReturnType<typeof useTranslation>,
+): string {
+  const orders = leftOut
+    .slice(0, LEFT_OUT_NAMED)
+    .map((record) => `${record.number} (${record.currency})`)
+    .join(', ');
+  const more = leftOut.length - LEFT_OUT_NAMED;
+  return more > 0 ? t('value.leftOutMore', { orders, count: more }) : t('value.leftOut', { orders });
+}
 
 /** A quiet "·" between two parts of the fact. */
 function Separator(): ReactNode {
@@ -114,13 +137,7 @@ export function ProjectValueFact({ project }: ProjectValueFactProps): ReactNode 
       {computed.leftOut.length > 0 ? (
         <>
           <Separator />
-          <span>
-            {t('value.leftOut', {
-              orders: computed.leftOut
-                .map((record) => `${record.number} (${record.currency})`)
-                .join(', '),
-            })}
-          </span>
+          <span>{leftOutSentence(computed.leftOut, t)}</span>
         </>
       ) : null}
       {kept}
