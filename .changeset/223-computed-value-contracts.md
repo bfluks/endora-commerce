@@ -1,0 +1,9 @@
+---
+"@endora-commerce/contracts": minor
+---
+
+Projects: the shapes of a **computed project value**, all additive. A project's value can be computed from its linked orders and quotes instead of entered by hand; the setting that turns this on, `projects.automatic_values`, is **not offered yet**, so no deployment answers any of the new fields until a later release offers it.
+
+- New exports: `ProjectValueBasisSchema` / `ProjectValueBasis` (where the value in effect comes from: `origin` `manual` or `computed`, `source` `orders` or `quote`, the quote's `agreement`, and `unavailable`), `ProjectValueDetailSchema` / `ProjectValueDetail` (the project screen's kept manual value beside the computed one, with the orders left out for their currency), and the sets `projectValueOriginSchema`, `projectValueSourceSchema` and `projectLinkLeftOutReasonSchema` with their types. The three sets are marked `@extensible`: treat an unknown value as the documentation of each type says.
+- New optional fields: `ProjectSummary.valueBasis`, `ProjectDetail.valueDetail`, `ProjectLink.counted` (the net amount a record counts at) and `ProjectLink.leftOut` (`currency` or `organization_changed`), `excluded.valueUnavailable` in the envelope of the project analytics figures, and `ProjectRecord.valueBasis` on `projectReadPort`.
+- `value` on a summary and a detail, and `valueAmount` / `valueCurrency` on `ProjectRecord`, are documented as the value **in effect for the reader**. With the setting off that is the value entered by hand, exactly as before. With it on, a value the reader may not be given is `null` with `valueBasis.unavailable: true`, which is not the same as a project without a value. A caller in the system scope passes every check and gets computed amounts: it must not hand them to a person without asking what that person may read.
