@@ -315,13 +315,17 @@ function changedValueKeys(
  * comparable scalars — for the hook data's `changedFields` (#1845), which names
  * them and never carries them.
  */
-function editableFields(project: Project): Record<'description' | 'startOn' | 'title' | 'value', string | null> {
+function editableFields(
+  project: Project,
+): Record<'description' | 'startOn' | 'title' | 'value' | 'valueOverride', string | null> {
   return {
     description: project.description,
     startOn: project.startOn ?? null,
     title: project.title,
-    // An override set or ended is a change of the value field (`specs/223-project-value-and-parties/` FR-019).
-    value: `${storedAmount(project.valueAmount) ?? ''} ${project.valueCurrency ?? ''} ${project.valueOverridden ? 'overridden' : 'automatic'}`,
+    value: `${storedAmount(project.valueAmount) ?? ''} ${project.valueCurrency ?? ''}`,
+    // An override set or ended is named apart from the amount, so a subscriber tells the two
+    // apart (`specs/223-project-value-and-parties/` contracts/ports-and-events.md).
+    valueOverride: project.valueOverridden ? 'overridden' : 'automatic',
   };
 }
 

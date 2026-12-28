@@ -1128,7 +1128,10 @@ All eight offer both phases, and the outbox row carries the same data as the
 hook. Both carry **ids, codes and field names only**: never the title, the
 description, the value, a custom field's value, a stage's name or the loss
 comment. `changedFields` names what changed among `description`, `startOn`,
-`title` and `value`; `changedCustomFields` names the custom fields by key. A
+`title`, `value` and `valueOverride`: `value` when the amount or the currency
+entered by hand changed, `valueOverride` when an override was set or ended
+(*The project's value*), both when one save did both.
+`changedCustomFields` names the custom fields by key. A
 hook that needs a value reads the project through `projectReadPort` — after the
 commit, since that port does not see the open transaction. A hook's noted
 changes appear in the project's audit entry as names, under

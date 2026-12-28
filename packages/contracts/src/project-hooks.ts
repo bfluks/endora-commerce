@@ -34,7 +34,10 @@ export type ProjectCreateHookData = {
 /**
  * `projects.project.update` — its title, description, value or start date was
  * saved. `changedFields` names those whose value changed (sorted, among
- * `description`, `startOn`, `title`, `value`); `[]` when a save changed none.
+ * `description`, `startOn`, `title`, `value`, `valueOverride`); `[]` when a save
+ * changed none. `value` is the amount or currency entered by hand;
+ * `valueOverride` is the choice between that value and the computed one being
+ * set or ended, named apart so a subscriber tells the two apart.
  */
 export type ProjectUpdateHookData = {
   readonly projectId: string;

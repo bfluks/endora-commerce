@@ -248,6 +248,7 @@ function harness(hooks: readonly HookRegistration[], options: { state?: Project[
     adminUsers: { findByIds: async () => [] },
     tasks,
     templates: { forCopy: async () => null },
+    automaticValues: async () => true,
     stageTasks,
     references: { rowsFor: () => [] },
     mentions: { tell: async () => undefined },
@@ -430,6 +431,26 @@ describe('a present hook runs on each declared action, with ids, codes and field
     expectDeclared(h.commands, PROJECTS.reopen);
     expect(recording.calls.map((call) => [call.action, call.data])).toEqual([
       ['projects.project.reopen', { projectId: PROJECT_ID, stageId: STAGE_A, previousState: 'lost' }],
+    ]);
+  });
+});
+
+describe('projects.project.update names the override apart from the amount (`specs/223-project-value-and-parties/` contracts/ports-and-events.md)', () => {
+  it.each([
+    ['the override set, the amount kept', { valueOverride: true }, false, ['valueOverride']],
+    ['the override ended, the amount kept', { valueOverride: false }, true, ['valueOverride']],
+    ['the amount changed on an override', { value: { amount: '250.00', currency: 'PLN' } }, true, ['value']],
+    ['the currency alone changed on an override', { value: { amount: '100.00', currency: 'EUR' } }, true, ['value']],
+    ['the override set with a new amount', { value: { amount: '250.00', currency: 'PLN' }, valueOverride: true }, false, ['value', 'valueOverride']],
+  ] as const)('%s', async (_label, body, overriddenBefore, changedFields) => {
+    const { recording, hooks } = onEveryAction();
+    const h = harness(hooks);
+    h.w.project.valueOverridden = overriddenBefore;
+
+    await asAdmin(() => h.projects.update(PROJECT_ID, { version: 3, ...body }, 'en'));
+
+    expect(recording.calls.map((call) => [call.action, call.data])).toEqual([
+      ['projects.project.update', { projectId: PROJECT_ID, changedFields }],
     ]);
   });
 });
