@@ -153,7 +153,7 @@ const settings = defineModuleSettingsManifest({
       code: QUOTE_REQUESTS_SETTING_CODES.KIND_ATTRIBUTE,
       name: 'Product kind attribute for the quote summary',
       description:
-        'A single-select attribute whose options group quote lines in the per-kind summary. Empty hides the summary.',
+        'Single-select; groups lines by kind, empty hides it. Every admin who may open a quote sees its values in the summary.',
       groupCode: 'quote_requests',
       valueType: 'string',
       referenceSource: 'catalog.attribute',

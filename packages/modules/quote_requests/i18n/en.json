@@ -436,7 +436,7 @@
   "settingLabels.quote_requests.line_attribute_columns.name": "Attribute columns on quote lines",
   "settingLabels.quote_requests.line_attribute_columns.description": "In this order; over 4 columns scroll. Every admin who may open a quote sees them, even without catalogue access.",
   "settingLabels.quote_requests.kind_attribute.name": "Product kind attribute for the quote summary",
-  "settingLabels.quote_requests.kind_attribute.description": "A single-select attribute whose options group quote lines in the per-kind summary. Empty hides the summary.",
+  "settingLabels.quote_requests.kind_attribute.description": "Single-select; groups lines by kind, empty hides it. Every admin who may open a quote sees its values in the summary.",
   "base.action": "New quote based on this one",
   "base.create.title": "New quote based on quote {id}",
   "base.create.banner": "Based on quote {id}. Nothing is stored until you save. Not copied: the customer's proposed prices, validity date, revision history.",

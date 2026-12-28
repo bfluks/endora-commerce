@@ -80,6 +80,16 @@ describe('quote_requests — the line settings', () => {
       /każdy, kto może otworzyć ofertę.*bez dostępu do katalogu/i,
     );
   });
+
+  // Sixth review round: the kind summary shows the attribute's values too, to the same readers.
+  it('warns in the kind description, as the columns one does, that every admin who may open a quote sees the values in the summary', () => {
+    expect((en as Record<string, string>)[`settingLabels.${KIND}.description`]).toMatch(
+      /every admin who may open a quote sees (its|the) values in the summary/i,
+    );
+    expect((pl as Record<string, string>)[`settingLabels.${KIND}.description`]).toMatch(
+      /każdy, kto może otworzyć ofertę.*w podsumowaniu/i,
+    );
+  });
 });
 
 describe('the line settings readers', () => {
