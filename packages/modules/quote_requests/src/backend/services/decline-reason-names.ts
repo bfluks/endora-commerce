@@ -1,8 +1,12 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type { QuoteCanceledBy, QuoteDeclineReasonRecord, QuoteDeclineReasonRef } from '@endora-commerce/contracts';
+import {
+  pickOperatorText,
+  type QuoteCanceledBy,
+  type QuoteDeclineReasonRecord,
+  type QuoteDeclineReasonRef,
+} from '@endora-commerce/contracts';
 import { QuoteDeclineReason } from '../entities/quote-decline-reason.entity.js';
 import type { QuoteRequest } from '../entities/quote-request.entity.js';
-import { declineReasonName } from './decline-reason-service.js';
 
 /**
  * `specs/225-quote-decline-reasons/` (FR-020, FR-021, FR-023, FR-025; research R-07) — how the
@@ -47,12 +51,12 @@ export class DeclineReasonDirectory {
   /** The reason of `id` by its code and its name in `language`, else its default name. */
   refById(id: string | null | undefined, language: string | null | undefined): QuoteDeclineReasonRef | null {
     const row = id ? this.#byId.get(id) : undefined;
-    return row ? { code: row.code, name: declineReasonName(row, language) } : null;
+    return row ? { code: row.code, name: pickOperatorText(row.name, language ?? '', row.defaultName) } : null;
   }
 
   refByCode(code: string | null | undefined, language: string | null | undefined): QuoteDeclineReasonRef | null {
     const row = code ? this.#byCode.get(code) : undefined;
-    return row ? { code: row.code, name: declineReasonName(row, language) } : null;
+    return row ? { code: row.code, name: pickOperatorText(row.name, language ?? '', row.defaultName) } : null;
   }
 
   /** Every name of the reason of `id`, as `QuoteRequestRecord.declineReason` carries it. */
@@ -63,7 +67,7 @@ export class DeclineReasonDirectory {
 
   /** The codes this directory resolves, each to its name in `language`: what a customer payload is given. */
   refsByCode(language: string | null | undefined): ReadonlyMap<string, QuoteDeclineReasonRef> {
-    return new Map([...this.#byCode.values()].map((row) => [row.code, { code: row.code, name: declineReasonName(row, language) }]));
+    return new Map([...this.#byCode.values()].map((row) => [row.code, { code: row.code, name: pickOperatorText(row.name, language ?? '', row.defaultName) }]));
   }
 }
 

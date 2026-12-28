@@ -121,6 +121,7 @@ import { createQuoteRequestDocumentType } from './document/quote-request-documen
 import { QUOTE_REQUEST_PDF_EMAIL_CODE } from './commands/document-template-commands.js';
 import { QUOTE_REQUEST_PDF_EMAIL_DEFAULT } from './email-templates/quote-pdf-defaults.js';
 import { QUOTE_NOTIFICATION_EMAIL_DEFAULTS } from './email-templates/quote-notification-defaults.js';
+import { loadDeclineReasons } from './services/decline-reason-names.js';
 
 /**
  * `quote_requests` — four settings resolvers that belonged to the module
@@ -806,6 +807,7 @@ export function registerModule(ctx: ModuleContext): void {
           // rather than writing as the system, whose line check refuses nothing.
           operator: () =>
             commandPortOperator(resolveCommandActor(), async (adminUserId) => (await rfqAdminContextFor(admins, roles, adminUserId)).roleLabel),
+          declineReasons: (ids) => loadDeclineReasons(ctx.cradle<QuoteRequestsCradle>().emFactory(), { ids }),
         });
       })
       .singleton(),
