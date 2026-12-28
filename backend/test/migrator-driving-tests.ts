@@ -130,7 +130,8 @@ export const MIGRATOR_DRIVING_TESTS: readonly MigratorDrivingTest[] = [
       'specs/225-quote-decline-reasons T004: reverts and re-applies the quote_requests decline_reasons migration on ' +
       'committed rows, statement by statement on one connection while another holds an open ' +
       'cancel, to prove the empty list, the constraints, the canceled_by backfill and its second ' +
-      'pass, the repair statement and down()\'s refusal while a reason is stored. The migration ' +
-      'is the thing under test.',
+      'pass, the repair statement and down()\'s refusal while a reason is stored; and the ' +
+      'change_requests migration of T016: its down() refusal, the event check it restores and ' +
+      'repair statement 2. The migrations are the thing under test.',
   },
 ];

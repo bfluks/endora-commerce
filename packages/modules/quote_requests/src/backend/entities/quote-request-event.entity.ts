@@ -42,7 +42,10 @@ export type QuoteRequestEventType =
   | 'superseded'
   // Issue #3558 — an operator set the variant of a line stored without one; payload
   // `{ type: 'variant-completed', productName }`.
-  | 'variant-completed';
+  | 'variant-completed'
+  // `specs/225-quote-decline-reasons/` (data-model §3) — a buyer asked for a change; payload
+  // `{ type, note, revisionNumber, changeRequestNumber }`, `note` the comment.
+  | 'change-requested';
 
 /**
  * Classified `@TransitivelyScoped('QuoteRequest', 'quoteRequestId')` (issue

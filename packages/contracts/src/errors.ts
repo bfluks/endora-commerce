@@ -313,6 +313,13 @@ export const ERROR_CODES = {
   RFQ_DECLINE_REASON_NAME_TAKEN: 'RFQ_DECLINE_REASON_NAME_TAKEN',
   /** 409 — a quote uses this decline reason, so it cannot be deleted; archive it instead. */
   RFQ_DECLINE_REASON_IN_USE: 'RFQ_DECLINE_REASON_IN_USE',
+  // Change requests (`specs/225-quote-decline-reasons/`, contracts/customer-api.md §3, §4).
+  /** 409 — no offer awaits the customer's answer: the quote is closed, accepted, or not answered by the seller yet. */
+  RFQ_NO_OFFER_TO_CHANGE: 'RFQ_NO_OFFER_TO_CHANGE',
+  /** 409 — a change to this open quote is already requested and the seller has not answered it. */
+  RFQ_CHANGE_ALREADY_REQUESTED: 'RFQ_CHANGE_ALREADY_REQUESTED',
+  /** 409 — the quote is being changed, so it cannot be accepted until the seller answers. */
+  RFQ_BEING_CHANGED: 'RFQ_BEING_CHANGED',
   // Issue #1906 — 422: a command hook on the buyer's `quote_request.create`
   // named an assignee who is not an active administrator holding `rfqs:handle`
   // and reaching the request's Organization.

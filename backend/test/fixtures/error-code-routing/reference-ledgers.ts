@@ -2969,6 +2969,24 @@ export const MINTED_ERROR_CODES: MintedErrorCodes = {
       'Minted by `specs/225-quote-decline-reasons/` for the delete of a decline reason a quote uses (FR-001). The noun is the decline reason, ' +
       '`quote_requests`\' own table, and every raise site is its decline-reason services.',
   },
+  RFQ_NO_OFFER_TO_CHANGE: {
+    to: 'quote_requests',
+    reason:
+      'Minted by `specs/225-quote-decline-reasons/` for a change request on a quote where no offer awaits the customer: closed, accepted, or not answered by the seller yet (FR-031). The noun is the change request, ' +
+      'a state of `quote_requests`\' own rows, and the one raise site is its change-request Command.',
+  },
+  RFQ_CHANGE_ALREADY_REQUESTED: {
+    to: 'quote_requests',
+    reason:
+      'Minted by `specs/225-quote-decline-reasons/` for a second change request on an open quote whose first the seller has not answered (FR-031, DR-16). The noun is the change request, ' +
+      'a state of `quote_requests`\' own rows, and the one raise site is its change-request Command.',
+  },
+  RFQ_BEING_CHANGED: {
+    to: 'quote_requests',
+    reason:
+      'Minted by `specs/225-quote-decline-reasons/` for a customer\'s acceptance of a quote being changed (FR-033, OQ-3). The noun is the change request, ' +
+      'a state of `quote_requests`\' own rows, and every raise site is its customer answer path.',
+  },
   ONE_CLICK_UNAVAILABLE: {
     to: 'quick_order',
     reason:

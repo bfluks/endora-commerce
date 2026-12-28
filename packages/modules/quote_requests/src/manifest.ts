@@ -706,6 +706,10 @@ export const manifest = defineModuleManifest({
     { code: 'RFQ_DECLINE_REASON_NOT_FOUND' },
     { code: 'RFQ_DECLINE_REASON_NAME_TAKEN' },
     { code: 'RFQ_DECLINE_REASON_IN_USE' },
+    // `specs/225-quote-decline-reasons/` — change requests.
+    { code: 'RFQ_NO_OFFER_TO_CHANGE' },
+    { code: 'RFQ_CHANGE_ALREADY_REQUESTED' },
+    { code: 'RFQ_BEING_CHANGED' },
   ],
   /**
    * `rfqs:handle` is declared in the core `PERMISSION_CATALOGUE`, which carries
