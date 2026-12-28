@@ -271,7 +271,7 @@ export function registerModule(ctx: ModuleContext): void {
   // --- end of Wording ------------------------------------------------------------
 
   // --- Automatic values (`specs/223-project-value-and-parties/` FR-003) ------------
-  // The setting is `hidden` until the override by hand ships: only this module reads it.
+  // Read here, served to the operator by the generic settings routes (`settings:write`).
   ctx.di.register({
     projectsAutomaticValues: ctx
       .asFunction((): AutomaticValuesReader => {

@@ -10,7 +10,9 @@ import { withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { TEST_ADMIN_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { seedCrmOrder, setCrmSetting, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
+import { withModuleOff } from '../../helpers/off-state.js';
 import {
+  PROJECTS_ADMIN,
   callProjects,
   closeProject,
   createProject,
@@ -281,6 +283,40 @@ describe('projects — the override by hand (223 FR-019 – FR-024)', () => {
       });
       expect(response.body).not.toContain('84.00');
       expect((await stored(project.id)).value_overridden).toBe(false);
+    });
+  });
+
+  describe('the setting, revealed (T082)', () => {
+    const SETTING = 'projects.automatic_values';
+    const write = (cookies: Record<string, string>) =>
+      h.app.inject({ method: 'PUT', url: `/api/v1/admin/settings/${SETTING}/value`, cookies, payload: { scope: 'all', value: true } });
+    let readerOnly: { cookies: { b2b_session: string }; adminUserId: string; undo: () => void };
+
+    beforeAll(async () => {
+      readerOnly = await seedFullReachAdmin(h, 'settings-reader', ['settings:read']);
+      undo.push(readerOnly.undo);
+    });
+
+    it('is listed, editable, among the module’s settings, and saved by a holder of settings:write', async () => {
+      const listed = await h.app.inject({ method: 'GET', url: '/api/v1/admin/settings?groupCode=projects', cookies: PROJECTS_ADMIN });
+      expect(listed.statusCode, listed.body).toBe(200);
+      const setting = (listed.json() as { groups: Array<{ code: string; settings: Array<{ code: string; editable: boolean }> }> }).groups
+        .find((group) => group.code === 'projects')
+        ?.settings.find((each) => each.code === SETTING);
+      expect(setting).toMatchObject({ code: SETTING, editable: true });
+      const saved = await write(PROJECTS_ADMIN);
+      expect(saved.statusCode, saved.body).toBe(200);
+    });
+
+    it('is refused to an administrator without settings:write (403)', async () => {
+      const refused = await write(readerOnly.cookies);
+      expect(refused.statusCode, refused.body).toBe(403);
+    });
+
+    it('is not editable while Projects is off', async () => {
+      const refused = await withModuleOff('projects', 'deactivated', () => write(PROJECTS_ADMIN));
+      expect(refused.statusCode, refused.body).toBe(400);
+      expect(refused.json()).toMatchObject({ error: { code: 'MODULE_SETTING_READ_ONLY' } });
     });
   });
 });

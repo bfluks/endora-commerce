@@ -73,8 +73,8 @@ const settings = defineModuleSettingsManifest({
     },
     {
       // `specs/223-project-value-and-parties/` FR-003, FR-004. Off: every Project's
-      // manual value is in effect. Hidden until the screen that explains it and the
-      // override by hand ship (T082): the generic settings routes do not serve it.
+      // manual value is in effect. On: the computed value, except on a Project a
+      // person overrode by hand (FR-019).
       code: PROJECTS_SETTING_CODES.AUTOMATIC_VALUES,
       name: 'Automatic project values',
       description:
@@ -82,7 +82,6 @@ const settings = defineModuleSettingsManifest({
       groupCode: 'projects',
       valueType: 'boolean',
       defaultValue: false,
-      hidden: true,
     },
   ],
 });
