@@ -542,6 +542,33 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
       expect(errors).toHaveLength(2);
     });
 
+    it('a put-off does not wait for a row another connection holds, puts off the others, and leaves the held one alone for the pass', async () => {
+      await settle();
+      const held = await projectWithOrder('Held by an editor while orders are down');
+      const free = await projectWithOrder('Free while orders are down');
+      await settle();
+      for (const each of [held, free]) await sql(`update "projects" set "value_revision" = "value_revision" + 1 where "id" = ?`, [each.project.id]);
+      let reads = 0;
+      const { pass } = sweepWith({
+        orders: {
+          findByIds: async () => {
+            reads += 1;
+            throw new Error('orders: connection refused');
+          },
+        },
+      });
+      const now = soon();
+      const connection = h.orm.em.fork().getConnection();
+      await connection.transactional(async (trx) => {
+        await connection.execute(`select "id" from "projects" where "id" = ? for update`, [held.project.id], 'all', trx);
+        await pass(now);
+      });
+      expect(retryAt(await stored(free.project.id))).toBe(now.getTime() + VALUE_RETRY_OWNER_DOWN_MS);
+      expect(retryAt(await stored(held.project.id))).toBeNull();
+      // The batch, then each project alone: the held one is not selected again in that pass.
+      expect(reads).toBe(3);
+    });
+
     it('100 link, unlink and status changes made during a backfill are all stored after one tick (SC-002)', async () => {
       await settle();
       // The backlog: 300 projects from before the upgrade, more than one batch.

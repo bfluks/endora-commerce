@@ -57,8 +57,9 @@ import { anyRowExists } from './scheduled-work-probe.js';
  * every later batch of the pass whose read fails is put off so without single tries.
  * A batch whose **store** fails is stored Project by Project the same way; the one the
  * database refuses is put off for {@link VALUE_RETRY_FAILED_MS} and logged once, by its
- * error's code and never with the figure ({@link withoutFigures}). The pass always goes
- * on to its next batch and step.
+ * error's code and never with the figure ({@link withoutFigures}). A put-off locks as the
+ * store does, skipping a row an editor holds: that Project keeps the moment it had and is
+ * not taken again in the pass. The pass always goes on to its next batch and step.
  */
 
 export const VALUE_SWEEP_BATCH = 200;
@@ -445,14 +446,24 @@ export class ProjectValueService {
     return new Set(written);
   }
 
+  /**
+   * Bookkeeping of the sweep, a moment before which a failing project is not tried — no business
+   * state, no audit (research R-4). Locks as {@link #store} does, in the order of the ids and
+   * skipping what another transaction holds, so it neither waits for an editor nor deadlocks with
+   * another pass. A skipped row keeps the moment it had; every id is still settled for the pass.
+   */
   async #putOff(ids: readonly string[], now: Date, delayMs: number, state: PassState): Promise<void> {
-    // Bookkeeping of the sweep, a moment before which a failing project is not tried — no business state, no audit (research R-4).
-    await this.deps.emFactory().execute(
-      `update "projects" set "value_retry_at" = ? where "id" = any(?::uuid[]) and ${NOT_MERGED}`,
-      [new Date(now.getTime() + delayMs), uuids(ids)],
-    );
+    const putOff = (await this.deps.emFactory().execute(
+      `with "held" as (
+         select "id" from "projects" where "id" = any(?::uuid[]) and ${NOT_MERGED} order by "id" for no key update skip locked
+       )
+       update "projects" p set "value_retry_at" = ? from "held" where p."id" = "held"."id"
+       returning p."id"`,
+      [uuids([...ids].sort()), new Date(now.getTime() + delayMs)],
+    )) as Array<{ id: string }>;
     for (const id of ids) state.settled.add(id);
-    state.summary.putOff += ids.length;
+    state.summary.putOff += putOff.length;
+    state.summary.skipped += ids.length - putOff.length;
   }
 }
 
