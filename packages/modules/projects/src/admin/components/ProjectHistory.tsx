@@ -22,6 +22,8 @@ const LABELLED_FIELDS: ReadonlySet<string> = new Set([
   'value',
   'valueAmount',
   'valueCurrency',
+  // `specs/223-project-value-and-parties/` FR-022 — an override set or ended, said in words.
+  'valueOverridden',
   'startOn',
   'visibility',
   'stages',
@@ -180,16 +182,26 @@ export function projectHistoryChanges(entry: { before: unknown; after: unknown }
     ['string', 'number', 'boolean'].includes(typeof value) ||
     (Array.isArray(value) && value.every((item) => ['string', 'number'].includes(typeof item)));
   const aboutOneStage = stageOfEntry(entry) !== null;
+  const after = withValueJoined(withCustomFieldsSpread(entry.after));
   return recordHistoryChanges({
     before: withValueJoined(withCustomFieldsSpread(entry.before)),
-    after: withValueJoined(withCustomFieldsSpread(entry.after)),
+    after,
   })
+    // An override set or ended carries the manual value after it, which its sentence names (FR-022).
+    .map((change): RecordHistoryChange | ValueOverrideChange =>
+      change.field === 'valueOverridden' ? { ...change, manual: asState(after)?.value ?? null } : change,
+    )
     .filter((change) => !isSilent(change.field))
     .filter((change) => !(aboutOneStage && change.field === 'stageId'))
     .filter(
       (change) =>
         NESTED_FIELDS.has(change.field) || (plain(change.after) && (!('before' in change) || plain(change.before))),
     );
+}
+
+/** An override set or ended (`valueOverridden`), with the manual value the entry records after it. */
+interface ValueOverrideChange extends RecordHistoryChange {
+  manual: unknown;
 }
 
 /** A Member as an audited state records one: who, and their Roles' ids. */
@@ -511,6 +523,14 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
     if (change.field === 'members') return lines(memberLines(change));
     if (change.field === 'moves') return lines(moveLines(change));
     if (change.field === 'tasks') return lines(taskLines(change));
+    if (change.field === 'valueOverridden') {
+      // Never a computed amount: the entry holds only the choice and the manual value.
+      const manual = (change as ValueOverrideChange).manual;
+      if (change.after === true) return t('history.valueOverride.set', { value: typeof manual === 'string' ? manual : NO_VALUE });
+      return typeof manual === 'string'
+        ? t('history.valueOverride.ended', { value: manual })
+        : t('history.valueOverride.endedCleared');
+    }
     return undefined;
   };
 

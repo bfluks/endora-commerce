@@ -45,6 +45,7 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
 });
 
 const { ProjectHistory } = await import('../../../../packages/modules/projects/src/admin/components/ProjectHistory');
+const { valueLabel } = await import('../../../../packages/modules/projects/src/admin/lib/labels');
 
 const HISTORY_PATH = `/api/v1/admin/projects/${PROJECT_ID}/history`;
 const BOB = '00000000-0000-4000-8000-000000000c02';
@@ -354,6 +355,35 @@ describe('Project change history — names and nested changes (issue #460)', () 
     }
   });
 
+  // `specs/223-project-value-and-parties/` FR-022 — an override set or ended is said in words, with the manual value; never a computed amount.
+  it.each([
+    {
+      case: 'set',
+      before: { valueOverridden: false, valueAmount: '500.00', valueCurrency: 'EUR' },
+      after: { valueOverridden: true, valueAmount: '500.00', valueCurrency: 'EUR' },
+      said: (): string => en('history.valueOverride.set', { value: valueLabel({ amount: '500.00', currency: 'EUR' }) }),
+    },
+    {
+      case: 'ended, the amount kept',
+      before: { valueOverridden: true, valueAmount: '500.00', valueCurrency: 'EUR' },
+      after: { valueOverridden: false, valueAmount: '500.00', valueCurrency: 'EUR' },
+      said: (): string => en('history.valueOverride.ended', { value: valueLabel({ amount: '500.00', currency: 'EUR' }) }),
+    },
+    {
+      case: 'ended by clearing the value',
+      before: { valueOverridden: true, valueAmount: '500.00', valueCurrency: 'EUR' },
+      after: { valueOverridden: false, valueAmount: null, valueCurrency: null },
+      said: (): string => en('history.valueOverride.endedCleared'),
+    },
+  ])('says an override $case in words, under the label of the value', async ({ before, after, said }) => {
+    entries = [entry(1, 'projects.project.update', { ...before, version: 3 }, { ...after, version: 4 })];
+    await renderHistory();
+    const update = entryOf('projects.project.update');
+    expect(update).toHaveTextContent(said().replace(/\s+/g, ' '));
+    expect(update).not.toHaveTextContent(/overridden/i);
+    expect(within(update).queryByText(en('history.value.yes'))).toBeNull();
+  });
+
   it('ships every new sentence in both languages', () => {
     const keys = [
       'history.field.members',
@@ -376,6 +406,10 @@ describe('Project change history — names and nested changes (issue #460)', () 
       'history.tasks.removed',
       'history.tasks.changed',
       'history.lead.stage',
+      'history.field.valueOverridden',
+      'history.valueOverride.set',
+      'history.valueOverride.ended',
+      'history.valueOverride.endedCleared',
       'history.value.formerMember',
       'history.value.formerOrganization',
       'history.value.formerStage',
