@@ -358,6 +358,7 @@
   "transactionalEmails.quote_request_operator_resubmitted.description": "Wysyłany do operatorów obsługujących zapytania ofertowe organizacji, gdy kupujący złoży zapytanie ponownie.",
   "share.action": "Udostępnij klientowi",
   "share.badge.unshared": "Nieudostępniona",
+  "list.badge.beingChanged": "W trakcie zmian",
   "share.meta.unshared": "jeszcze nie udostępniono klientowi",
   "share.meta.validityDays.one": "ważna {days} dzień od udostępnienia",
   "share.meta.validityDays.few": "ważna {days} dni od udostępnienia",

@@ -2,7 +2,7 @@ import type { EmailDefaults } from '@endora-commerce/contracts';
 import { simpleEmailBodyTree } from '@endora-commerce/email-components/defaults/simple-email-body';
 
 /**
- * The default subject and body of the eleven quote request notification
+ * The default subject and body of the thirteen quote request notification
  * e-mails (`specs/179-rfq-and-customer-notifications/` FR-020,
  * `contracts/notification-matrix.md` §3), in the two languages the platform
  * ships. Pushed into `emailDefaultsPort` from the module's boot hook; an

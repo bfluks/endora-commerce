@@ -425,6 +425,48 @@ describe('quote_requests expiry sweep — which requests are due, and who wins a
     });
   });
 
+  /**
+   * `specs/225-quote-decline-reasons/` T024 (FR-036, DR-15) — a change request is activity: it restarts
+   * the clock, and once quiet again the quote expires as an unanswered request would; a validity date
+   * ahead still protects it. Neither alters the validity date.
+   */
+  describe('a change request', () => {
+    const askChange = async (id: string) => {
+      const revision = (await row(id)).currentRevisionNumber;
+      const res = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/quote-requests/${id}/request-change`,
+        cookies: CUSTOMER,
+        payload: { expectedRevisionNumber: revision, comment: 'Two deliveries' },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+    };
+
+    it('restarts the clock; quiet for expiry_days again, the quote being changed expires', async () => {
+      const id = await submitted();
+      await quote(id);
+      await quietFor(id, EXPIRY_DAYS + 1);
+      expect(await worker().hasExpirable()).toBe(true);
+      await askChange(id);
+      expect(await worker().hasExpirable()).toBe(false);
+      expect(await worker().sweep()).toMatchObject({ expiredCount: 0 });
+
+      await quietFor(id, EXPIRY_DAYS + 1);
+      expect(await worker().sweep()).toMatchObject({ expiredCount: 1 });
+      expect(await statusOf(id)).toBe('Expired');
+    });
+
+    it('a validity date ahead protects a quiet quote being changed, and keeps its date', async () => {
+      const id = await createdFromAdmin(30);
+      const expiresAt = (await row(id)).expiresAt;
+      await askChange(id);
+      await quietFor(id, EXPIRY_DAYS + 1);
+      expect(await worker().hasExpirable()).toBe(false);
+      expect(await worker().sweep()).toMatchObject({ expiredCount: 0 });
+      expect(await row(id)).toMatchObject({ status: 'Created from admin', expiresAt });
+    });
+  });
+
   // --- races ------------------------------------------------------------------
 
   describe('the sweep and a transition are mutually exclusive', () => {

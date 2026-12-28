@@ -8,9 +8,16 @@ import { SEED_PRODUCT_101_ID, SEED_PRODUCT_102_ID } from '../../helpers/seed-cat
 import { seedCustomFieldAudienceCases } from '../../helpers/custom-field-audience.js';
 import { adminUserIdKeys, deepStrict, disagreements, keyPaths } from '../../helpers/strict-schema.js';
 import { customerQuoteRequestListResponseSchema, quoteRequestSchema } from '@endora-commerce/contracts';
-import { TEST_ADMIN_ID } from '../../helpers/test-actors.js';
+import {
+  OTHER_TEST_CUSTOMER_ID,
+  OTHER_TEST_ORGANIZATION_ID,
+  TEST_ADMIN_ID,
+  TEST_CUSTOMER_ID,
+  TEST_ORGANIZATION_ID,
+} from '../../helpers/test-actors.js';
 import { seedCartOrganization, type CartFixtureOrganization } from '../../helpers/cart-approval-roles.js';
-import { markUnsharedForTest } from '../../helpers/quote-request-share.js';
+import { seedOtherTestCustomer } from '../../helpers/seed-organizations.js';
+import { markUnsharedForTest, shareQuoteRequestForTest } from '../../helpers/quote-request-share.js';
 
 /**
  * T026 — Customer-facing Quote Requests routes.
@@ -735,6 +742,87 @@ describe('Customer Quote Requests routes (US1)', () => {
       expect(openRow).not.toHaveProperty('declineReason');
       expect(openRow).not.toHaveProperty('canceledBy');
       expect(list.body).not.toContain('00000000-0000-4000-8000-000000022501');
+    });
+  });
+
+  /**
+   * `specs/225-quote-decline-reasons/` T022 (customer-api.md §3, §5; FR-030, FR-064, FR-065) — the
+   * change request route: a session first, one 404 for what the caller may not see before any 409,
+   * and the shape a customer reads.
+   */
+  describe('225 — change requests', () => {
+    const CUSTOMER = { b2b_session: 'stub-customer-session' };
+    const ADMIN = { b2b_session: 'stub-admin-session' };
+    const UNKNOWN = '00000000-0000-4000-8000-0000002252ff';
+    const normalised = (body: string, id: string) => body.replace(/"(requestId|traceId)":"[^"]*"/g, '"$1":"-"').split(id).join('<id>');
+    const operatorQuote = async (organizationId?: string, customerAccountId?: string, shared = true) => {
+      const res = await h.app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/quote-requests',
+        cookies: ADMIN,
+        payload: {
+          ...(organizationId ? { organizationId, customerAccountId } : { organizationId: TEST_ORGANIZATION_ID, customerAccountId: TEST_CUSTOMER_ID }),
+          items: [{ productId: SEED_PRODUCT_101_ID, quantity: 1, agreedUnitPrice: 10 }],
+        },
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      const { id } = (res.json() as { data: { id: string } }).data;
+      if (shared) await shareQuoteRequestForTest(h.app, id);
+      return id;
+    };
+    const ask = (id: string, cookies: Record<string, string> | undefined, comment = 'Two deliveries') =>
+      h.app.inject({
+        method: 'POST',
+        url: `/api/v1/quote-requests/${id}/request-change`,
+        ...(cookies ? { cookies } : {}),
+        payload: { expectedRevisionNumber: 1, comment },
+      });
+
+    beforeAll(async () => {
+      await seedOtherTestCustomer(h.em().fork());
+    });
+
+    it('needs a session: 401 without one, and nothing is written', async () => {
+      const id = await operatorQuote();
+      const res = await ask(id, undefined);
+      expect(res.statusCode, res.body).toBe(401);
+      const detail = await h.app.inject({ method: 'GET', url: `/api/v1/quote-requests/${id}`, cookies: CUSTOMER });
+      expect((detail.json() as { data: { beingChanged: boolean } }).data.beingChanged).toBe(false);
+    });
+
+    it("another Organization's, an unshared and an unknown id answer 404 with one body, before the 409 a visible quote gets", async () => {
+      const visible = await operatorQuote();
+      expect((await ask(visible, CUSTOMER)).statusCode).toBe(200);
+      const foreign = await operatorQuote(OTHER_TEST_ORGANIZATION_ID, OTHER_TEST_CUSTOMER_ID);
+      const unshared = await operatorQuote(undefined, undefined, false);
+      const replies = await Promise.all([foreign, unshared, UNKNOWN].map(async (id) => ({ id, res: await ask(id, CUSTOMER) })));
+      for (const { res } of replies) expect(res.statusCode, res.body).toBe(404);
+      expect(new Set(replies.map(({ id, res }) => normalised(res.body, id))).size).toBe(1);
+      const again = await ask(visible, CUSTOMER);
+      expect(again.statusCode).toBe(409);
+      expect((again.json() as { error: { code: string } }).error.code).toBe('RFQ_CHANGE_ALREADY_REQUESTED');
+    });
+
+    it("answers the quote being changed with the customer's comment and moment, no author; the history entry carries the comment", async () => {
+      const id = await operatorQuote();
+      const res = await ask(id, CUSTOMER, '  Split the delivery  ');
+      expect(res.statusCode, res.body).toBe(200);
+      const data = (res.json() as { data: Record<string, unknown> & { events: Array<{ eventType: string; payload: Record<string, unknown> }> } }).data;
+      expect(data).toMatchObject({
+        status: 'Created from admin',
+        awaitingCustomerRevisionAcceptance: false,
+        beingChanged: true,
+        changeRequest: { comment: 'Split the delivery', requestedAt: expect.any(String) },
+      });
+      expect(data['changeRequest']).not.toHaveProperty('requestedBy');
+      expect(data.events.find((event) => event.eventType === 'change-requested')?.payload).toEqual({
+        type: 'change-requested',
+        note: 'Split the delivery',
+        revisionNumber: 1,
+      });
+      expect(quoteRequestSchema.safeParse(data).success).toBe(true);
+      const list = await h.app.inject({ method: 'GET', url: '/api/v1/quote-requests', cookies: CUSTOMER });
+      expect((list.json() as { data: Array<{ id: string; beingChanged?: boolean }> }).data.find((row) => row.id === id)).toMatchObject({ beingChanged: true });
     });
   });
 });

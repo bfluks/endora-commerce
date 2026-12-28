@@ -12668,6 +12668,15 @@
         }
       }
     },
+    "/api/v1/quote-requests/{id}/request-change": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/quote-requests/{id}/resubmit": {
       "post": {
         "responses": {

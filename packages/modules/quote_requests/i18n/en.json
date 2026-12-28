@@ -356,6 +356,7 @@
   "transactionalEmails.quote_request_operator_resubmitted.description": "Sent to the operators who handle the Organization’s quote requests when a buyer re-submits a quote request.",
   "share.action": "Share with customer",
   "share.badge.unshared": "Not shared",
+  "list.badge.beingChanged": "Being changed",
   "share.meta.unshared": "not shared with the customer yet",
   "share.meta.validityDays.one": "valid {days} day from sharing",
   "share.meta.validityDays.other": "valid {days} days from sharing",
