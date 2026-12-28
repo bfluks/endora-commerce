@@ -72,6 +72,8 @@ const CUSTOMER = {
   organizationId: ORGANIZATION_ID,
   organizationName: 'Acme',
 };
+/** The carried Widget line by its name: the variant goes with it, as on Overview (208 §2a). */
+const RED = 'Widget (Red)';
 const WIDGET_LINE = '00000000-0000-4000-8000-00000000b101';
 const GADGET_LINE = '00000000-0000-4000-8000-00000000b102';
 
@@ -192,16 +194,16 @@ async function opened(): Promise<void> {
 describe('RfqCreatePage — a quote based on another one: the prefill (T038, T039)', () => {
   it('prefills every carried field: lines with quantity and agreed price, variant, packaging, note, description, separator, header note', async () => {
     await opened();
-    expect(priceOf('Widget')).toHaveValue(8);
+    expect(priceOf(RED)).toHaveValue(8);
     expect(priceOf('Gadget')).toHaveValue(5);
-    expect(screen.getByRole('textbox', { name: `${core('rfqCreate.field.quantity')} Widget` })).toHaveValue('3');
+    expect(screen.getByRole('textbox', { name: `${core('rfqCreate.field.quantity')} ${RED}` })).toHaveValue('3');
     const widget = screen.getByText('Widget', { selector: '[data-line-name]' }).closest('tr') as HTMLElement;
     expect(widget).toHaveTextContent('Red');
     expect(widget).toHaveTextContent(quote('base.create.packaging', { name: 'Box', quantity: 12 }));
     expect(widget).toHaveTextContent('Deliver in May');
     // Spec 208 (219 R-13): the description is the line's own editable field, in the row under it.
-    expect(screen.getByRole('textbox', { name: quote('quoteLines.line.descriptionOf', { name: 'Widget' }) })).toHaveValue('Painted on request');
-    expect(widget.nextElementSibling).toContainElement(screen.getByRole('textbox', { name: quote('quoteLines.line.descriptionOf', { name: 'Widget' }) }));
+    expect(screen.getByRole('textbox', { name: quote('quoteLines.line.descriptionOf', { name: RED }) })).toHaveValue('Painted on request');
+    expect(widget.nextElementSibling).toContainElement(screen.getByRole('textbox', { name: quote('quoteLines.line.descriptionOf', { name: RED }) }));
     // The separator sits before the line it was anchored to, Gadget: an ordinary separator row of
     // the editor (spec 208), right above Gadget's row.
     const gadget = screen.getByText('Gadget', { selector: '[data-line-name]' }).closest('tr') as HTMLElement;
@@ -252,11 +254,11 @@ describe('RfqCreatePage — a quote based on another one: the prefill (T038, T03
     renderPage();
     await waitFor(() => expect(screen.getByLabelText(core('rfqCreate.field.salesChannel'))).toHaveValue('Wholesale'));
     // Control: on the base's channel the copied prices stand, and nothing is said.
-    expect(priceOf('Widget')).toHaveValue(8);
+    expect(priceOf(RED)).toHaveValue(8);
     expect(screen.queryByText(quote('base.create.pricesCleared'))).toBeNull();
     await userEvent.click(screen.getByLabelText(core('rfqCreate.field.salesChannel')));
     await userEvent.click(await screen.findByRole('option', { name: /Export/ }));
-    await waitFor(() => expect(priceOf('Widget')).toHaveValue(null));
+    await waitFor(() => expect(priceOf(RED)).toHaveValue(null));
     expect(priceOf('Gadget')).toHaveValue(null);
     expect(screen.getByText(quote('base.create.pricesCleared'))).toHaveAttribute('role', 'status');
   });
@@ -267,7 +269,7 @@ describe('RfqCreatePage — a quote based on another one: the prefill (T038, T03
     renderPage();
     await waitFor(() => expect(screen.getByLabelText(core('rfqCreate.field.salesChannel'))).toHaveValue('Wholesale'));
     await waitFor(() => expect(saveButton()).toBeEnabled());
-    expect(priceOf('Widget')).toHaveValue(8);
+    expect(priceOf(RED)).toHaveValue(8);
     expect(priceOf('Gadget')).toHaveValue(5);
     expect(screen.queryByText(quote('base.create.pricesCleared'))).toBeNull();
   });
@@ -459,7 +461,7 @@ describe('RfqCreatePage — a quote based on another one: accessibility (T038, T
     }
     expect(shareButton()).toHaveFocus();
     expect(reached.has(closeRadio())).toBe(true);
-    expect(reached.has(priceOf('Widget'))).toBe(true);
+    expect(reached.has(priceOf(RED))).toBe(true);
   });
 
   it('passes axe with the base, the choice and the share confirmation open', async () => {
