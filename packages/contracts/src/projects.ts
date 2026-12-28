@@ -1053,8 +1053,16 @@ export const ProjectAdminUserLookupResponseSchema = dataEnvelope(z.array(Project
 /**
  * `GET /projects/visibility-setting` — the module setting `projects.visibility`
  * as it stands, so a screen can say what *Follow the module setting* means.
+ *
+ * `automaticValues` (`specs/223-project-value-and-parties/` FR-019): whether the
+ * module setting `projects.automatic_values` is on, so *New project* offers the
+ * choice of a value entered by hand only while it is. Answered to the same
+ * `projects:read` holder; optional for an older server, which means off.
  */
-export const ProjectVisibilitySettingSchema = z.object({ setting: projectVisibilitySettingSchema });
+export const ProjectVisibilitySettingSchema = z.object({
+  setting: projectVisibilitySettingSchema,
+  automaticValues: z.boolean().optional(),
+});
 export type ProjectVisibilitySettingInfo = z.infer<typeof ProjectVisibilitySettingSchema>;
 export const ProjectVisibilitySettingResponseSchema = dataEnvelope(ProjectVisibilitySettingSchema);
 export const ProjectRoleResponseSchema = dataEnvelope(ProjectRoleSchema);

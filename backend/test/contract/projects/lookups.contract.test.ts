@@ -21,7 +21,7 @@ import {
   submitCrmQuoteRequest,
 } from '../../helpers/seed-crm.js';
 import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
-import { PROJECTS_ADMIN, callProjects, createProject, deleteProjects } from '../../integration/projects/helpers.js';
+import { PROJECTS_ADMIN, callProjects, createProject, deleteProjects, setAutomaticValues } from '../../integration/projects/helpers.js';
 
 /**
  * What the Projects screens' pickers choose from — Organizations and
@@ -161,7 +161,7 @@ describe('projects (contract) — lookups for the pickers', () => {
       expect((await callProjects(h, 'GET', '/visibility-setting', { cookies: null })).statusCode).toBe(401);
       const fresh = await callProjects(h, 'GET', '/visibility-setting', { cookies: reader.cookies });
       expect(fresh.statusCode, fresh.body).toBe(200);
-      expect(ProjectVisibilitySettingResponseSchema.parse(fresh.json()).data).toEqual({ setting: 'members' });
+      expect(ProjectVisibilitySettingResponseSchema.parse(fresh.json()).data).toEqual({ setting: 'members', automaticValues: false });
 
       const write = await h.app.inject({
         method: 'PUT',
@@ -171,7 +171,18 @@ describe('projects (contract) — lookups for the pickers', () => {
       });
       expect(write.statusCode, write.body).toBeLessThan(400);
       const changed = await callProjects(h, 'GET', '/visibility-setting', { cookies: reader.cookies });
-      expect(ProjectVisibilitySettingResponseSchema.parse(changed.json()).data).toEqual({ setting: 'everyone' });
+      expect(ProjectVisibilitySettingResponseSchema.parse(changed.json()).data).toEqual({ setting: 'everyone', automaticValues: false });
+    });
+
+    // `specs/223-project-value-and-parties/` FR-019 — New project offers the choice of an override only while they are on.
+    it('says whether automatic values are on, to the same reader', async () => {
+      await setAutomaticValues(h, true);
+      try {
+        const on = await callProjects(h, 'GET', '/visibility-setting', { cookies: reader.cookies });
+        expect(ProjectVisibilitySettingResponseSchema.parse(on.json()).data.automaticValues).toBe(true);
+      } finally {
+        await setAutomaticValues(h, false);
+      }
     });
 
     it('403 without projects:read', async () => {

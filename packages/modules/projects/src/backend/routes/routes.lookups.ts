@@ -17,6 +17,8 @@ export interface LookupRoutesDeps {
   mentionService: ProjectMentionService;
   documentLookupService: ProjectDocumentLookupService;
   requireAdmin: RequireAdminFactory;
+  /** Whether `projects.automatic_values` is on (`specs/223-project-value-and-parties/` FR-019). */
+  automaticValues: () => Promise<boolean>;
 }
 
 /**
@@ -30,10 +32,11 @@ export interface LookupRoutesDeps {
  * precedent: its filter lookups are `crm:read`). They answer names and nothing
  * else, and Organizations only within the caller's reach. The setting —
  * whoever sees a Project's visibility may be told what *Follow the module
- * setting* means.
+ * setting* means, and *New project* whether automatic values are on, so it
+ * offers a value entered by hand only then (`specs/223-project-value-and-parties/` FR-019).
  */
 export async function registerLookupRoutes(app: FastifyInstance, deps: LookupRoutesDeps): Promise<void> {
-  const { requireAdmin, lookupService: lookups, access, mentionService, documentLookupService } = deps;
+  const { requireAdmin, lookupService: lookups, access, mentionService, documentLookupService, automaticValues } = deps;
 
   app.get('/api/v1/admin/projects/lookups/organizations', { preHandler: requireAdmin('projects:read') }, async (request) => ({
     data: await lookups.organizations(ProjectOrganizationLookupQuerySchema.parse(request.query ?? {})),
@@ -44,7 +47,7 @@ export async function registerLookupRoutes(app: FastifyInstance, deps: LookupRou
   }));
 
   app.get('/api/v1/admin/projects/visibility-setting', { preHandler: requireAdmin('projects:read') }, async () => ({
-    data: { setting: await access.visibilitySetting() },
+    data: { setting: await access.visibilitySetting(), automaticValues: await automaticValues() },
   }));
 
   // What a text of a Project may refer to (User Story 7, FR-026, FR-044):

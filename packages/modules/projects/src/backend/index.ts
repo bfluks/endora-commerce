@@ -1124,6 +1124,7 @@ export function registerModule(ctx: ModuleContext): void {
       mentionService: cradle.projectsMentionService,
       documentLookupService: cradle.projectsDocumentLookupService,
       requireAdmin: cradle.requireAdmin,
+      automaticValues: cradle.projectsAutomaticValues,
     });
     await registerCommentRoutes(app, {
       commentService: cradle.projectsCommentService,
