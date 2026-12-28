@@ -19,11 +19,12 @@ import { AdminZone, useAdminZone, useRecordTabZone } from '@endora-commerce/admi
 import { projectsApi } from '../api.js';
 import { DeleteProjectDialog } from '../components/DeleteProjectDialog.js';
 import { StageBar } from '../components/StageBar.js';
+import { ProjectValueFact } from '../components/ProjectValueFact.js';
 import { StateBadge } from '../components/StateBadge.js';
 import { MergedBanner } from '../merge/MergedBanner.js';
 import { ProjectMergeFlow } from '../merge/ProjectMergeFlow.js';
 import { MergedFromSection, ProjectMergeNotices, useProjectMerges } from '../merge/ProjectMergesSection.js';
-import { errorMessage, valueLabel } from '../lib/labels.js';
+import { errorMessage } from '../lib/labels.js';
 import { ProjectExtensionsContext } from '../lib/use-project-update.js';
 import { offeredTabs, searchForTab, tabFromSearch } from './project-detail/tabs.js';
 
@@ -286,7 +287,7 @@ export function ProjectDetail(): ReactNode {
                 : project.organizations.map((organization) => organization.name).join(', ')}
             </span>
             <MetaSeparator />
-            <span className="tabular-nums">{project.value ? valueLabel(project.value) : t('detail.noValue')}</span>
+            <ProjectValueFact project={project} />
           </>
         }
         back={back}
