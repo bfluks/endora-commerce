@@ -247,7 +247,15 @@ export const rfqEventTypeSchema = z.enum([
   // `{ productName, validity? }`, `validity` when the same write moved the deadline. Admin and
   // customer replies.
   'variant-completed',
+  // `specs/225-quote-decline-reasons/` (data-model §3) — a buyer asked for a change to the offer;
+  // payload `{ note, revisionNumber, changeRequestNumber }`, `note` the comment.
+  'change-requested',
 ]);
+/**
+ * The type of a quote history event as the HTTP API answers it.
+ *
+ * @extensible unknown values: show the type as it stands; a later release may add one.
+ */
 export type RfqEventType = z.infer<typeof rfqEventTypeSchema>;
 
 export const quoteRequestEventSchema = z.object({
@@ -458,7 +466,14 @@ export const quoteRequestHistoryEntryKindSchema = z.enum([
   'superseded',
   // Issue #3558 — the variant of a line was set; `note` names the line's product.
   'variant_completed',
+  // `specs/225-quote-decline-reasons/` (admin-api.md §3) — a buyer asked for a change; the comment is `note`.
+  'change_requested',
 ]);
+/**
+ * The kind of a quote history entry.
+ *
+ * @extensible unknown values: show the entry without a kind-specific label; a later release may add one.
+ */
 export type QuoteRequestHistoryEntryKind = z.infer<typeof quoteRequestHistoryEntryKindSchema>;
 
 /**
@@ -596,6 +611,30 @@ export const customerQuoteDeclineReasonListResponseSchema = z.object({ data: z.a
  */
 export const quoteCanceledBySchema = z.enum(['customer', 'admin']);
 export type QuoteCanceledBy = z.infer<typeof quoteCanceledBySchema>;
+
+// ---------------------------------------------------------------------------
+// Change requests (`specs/225-quote-decline-reasons/`, customer-api.md §3, admin-api.md §3)
+// ---------------------------------------------------------------------------
+
+/** The longest comment of a change request (FR-030). */
+export const QUOTE_CHANGE_REQUEST_COMMENT_MAX = 2000;
+
+/** `POST /api/v1/quote-requests/:id/request-change`. Strict; the comment is trimmed, 1–2000. */
+export const requestQuoteChangeSchema = z
+  .object({
+    expectedRevisionNumber: z.number().int().nonnegative(),
+    comment: z.string().trim().min(1).max(QUOTE_CHANGE_REQUEST_COMMENT_MAX),
+  })
+  .strict();
+export type RequestQuoteChange = z.infer<typeof requestQuoteChangeSchema>;
+
+/** The unanswered change request of a quote being changed. `requestedBy` is in admin replies only. */
+export const quoteChangeRequestSchema = z.object({
+  comment: z.string(),
+  requestedAt: isoDateTimeSchema,
+  requestedBy: z.object({ displayName: z.string().nullable() }).optional(),
+});
+export type QuoteChangeRequest = z.infer<typeof quoteChangeRequestSchema>;
 
 export const quoteRequestHistoryEntrySchema = z.object({
   /** Id of the first merged event. */
@@ -893,6 +932,16 @@ export const quoteRequestSchema = z.object({
    * (DR-18). Absent while the quote is not *Canceled*.
    */
   canceledBy: quoteCanceledBySchema.nullable().optional(),
+  /**
+   * `specs/225-quote-decline-reasons/` (FR-030, DR-3) — an open quote with a change request the
+   * seller has not answered. Not a status. Absent on an older backend.
+   */
+  beingChanged: z.boolean().optional(),
+  /**
+   * `specs/225-quote-decline-reasons/` (FR-034) — the unanswered change request, while
+   * `beingChanged`; `null` otherwise. `requestedBy` is in admin replies only.
+   */
+  changeRequest: quoteChangeRequestSchema.nullable().optional(),
   /** Feature 055 — custom-field values captured on this quote request. */
   customFieldValues: z.record(z.string(), z.unknown()).default({}),
   /**
@@ -1121,6 +1170,8 @@ export const quoteRequestSummarySchema = z.object({
   /** `specs/225-quote-decline-reasons/` — as on the detail: only while *Canceled*. */
   declineReason: quoteDeclineReasonRefSchema.nullable().optional(),
   canceledBy: quoteCanceledBySchema.nullable().optional(),
+  /** `specs/225-quote-decline-reasons/` — as on the detail. */
+  beingChanged: z.boolean().optional(),
 });
 export type QuoteRequestSummary = z.infer<typeof quoteRequestSummarySchema>;
 
@@ -1954,6 +2005,13 @@ export interface QuoteRequestRecord {
    * Optional on the type; always filled by `quote_requests`.
    */
   declineReason?: QuoteDeclineReasonRecord | null;
+  /**
+   * `specs/225-quote-decline-reasons/` (events-and-ports.md §2) — an open quote with a change request
+   * the seller has not answered. Optional on the type; always filled by `quote_requests`.
+   */
+  beingChanged?: boolean;
+  /** How many change requests the quote has had; `0` = never. Optional on the type; always filled. */
+  changeRequestNumber?: number;
   /** The document currency (ISO 4217), decided at creation and never changed. */
   currency: string;
   version: number;
@@ -2520,6 +2578,47 @@ export const RfqSupersededEventV1Schema = z
   })
   .strict();
 export type RfqSupersededEvent = z.infer<typeof RfqSupersededEventV1Schema>;
+
+/**
+ * `specs/225-quote-decline-reasons/` (events-and-ports.md §1) — a buyer asked for a change to the
+ * offer (`quote_request.request_change`). Carries no comment. Not offered to webhooks.
+ */
+export const RFQ_CHANGE_REQUESTED_EVENT = 'rfq.change_requested.v1' as const;
+
+/** Payload of `rfq.change_requested.v1`. */
+export const RfqChangeRequestedEventV1Schema = z
+  .object({
+    ...quoteRequestDomainEventEnvelopeShape,
+    rfqId: uuidSchema,
+    organizationId: uuidSchema,
+    customerAccountId: uuidSchema,
+    /** The revision the buyer asked about. */
+    revisionNumber: z.number().int().min(0),
+    /** The quote's count of change requests, this one included. */
+    changeRequestNumber: z.number().int().min(1),
+  })
+  .strict();
+export type RfqChangeRequestedEvent = z.infer<typeof RfqChangeRequestedEventV1Schema>;
+
+/**
+ * `specs/225-quote-decline-reasons/` (events-and-ports.md §1) — a change request was answered by the
+ * share of a quote based on this one that keeps it open (`quote_request.end_change_request`). A
+ * revision that answers is announced by `rfq.modified.v1`. Not offered to webhooks.
+ */
+export const RFQ_CHANGE_ANSWERED_EVENT = 'rfq.change_answered.v1' as const;
+
+/** Payload of `rfq.change_answered.v1`. */
+export const RfqChangeAnsweredEventV1Schema = z
+  .object({
+    ...quoteRequestDomainEventEnvelopeShape,
+    rfqId: uuidSchema,
+    organizationId: uuidSchema,
+    changeRequestNumber: z.number().int().min(1),
+    /** The shared quote whose share answered it. */
+    answeredByQuoteRequestId: uuidSchema,
+  })
+  .strict();
+export type RfqChangeAnsweredEvent = z.infer<typeof RfqChangeAnsweredEventV1Schema>;
 
 /** The contact, the branch or the payer of a quote changed (`change_parties`, `fill_parties`). */
 export const RFQ_PARTIES_CHANGED_EVENT = 'rfq.parties_changed.v1' as const;

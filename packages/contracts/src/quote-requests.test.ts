@@ -282,7 +282,8 @@ describe('quote request history — entries and response', () => {
     // 192 added `shared`; `specs/199-quote-request-parties/` added `parties_changed` and `parties_filled`;
     // `specs/219-quote-base-document/` added `derived_quote_created` (projected) and `superseded`;
     // issue #3558 added `variant_completed`.
-    expect(quoteRequestHistoryEntryKindSchema.options).toHaveLength(20);
+    // `specs/225-quote-decline-reasons/` added `change_requested`.
+    expect(quoteRequestHistoryEntryKindSchema.options).toHaveLength(21);
     expect(quoteRequestHistoryEntryKindSchema.options).toEqual(expect.arrayContaining(['derived_quote_created', 'superseded', 'variant_completed']));
   });
 
@@ -1946,5 +1947,26 @@ describe('225 — decline reasons (contracts/admin-api.md §1–§3, customer-ap
     const parsed = quoteRequestSchema.parse({ ...canceled, declineReason: { code: 'price', name: 'Price' }, canceledBy: null });
     expect(parsed).toMatchObject({ declineReason: { code: 'price', name: 'Price' }, canceledBy: null });
     expect(quoteRequestSchema.safeParse({ ...canceled, canceledBy: 'system' }).success).toBe(false);
+  });
+});
+
+describe('225 — change request body (customer-api.md §3, T014)', () => {
+  it.each([
+    ['one character', 'x', 'x'],
+    ['2000 characters', 'y'.repeat(2000), 'y'.repeat(2000)],
+    ['2000 characters inside spaces', `  ${'z'.repeat(2000)}  `, 'z'.repeat(2000)],
+  ])('takes a comment of %s, trimmed', (_what, comment, stored) => {
+    expect(qr.requestQuoteChangeSchema.parse({ expectedRevisionNumber: 2, comment })).toEqual({ expectedRevisionNumber: 2, comment: stored });
+  });
+
+  it.each([
+    ['empty', { expectedRevisionNumber: 2, comment: '' }],
+    ['only spaces', { expectedRevisionNumber: 2, comment: '   ' }],
+    ['2001 characters', { expectedRevisionNumber: 2, comment: 'x'.repeat(2001) }],
+    ['missing', { expectedRevisionNumber: 2 }],
+    ['without the revision read', { comment: 'x' }],
+    ['with a key it does not know', { expectedRevisionNumber: 2, comment: 'x', reasonCode: 'price' }],
+  ])('refuses a body whose comment is %s', (_what, body) => {
+    expect(qr.requestQuoteChangeSchema.safeParse(body).success).toBe(false);
   });
 });

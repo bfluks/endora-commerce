@@ -362,6 +362,9 @@ function singleKind(event: HistoryEventInput): QuoteRequestHistoryEntryKind {
     // Issue #3558 — its line is named in `note`.
     case 'variant-completed':
       return 'variant_completed';
+    // `specs/225-quote-decline-reasons/` (FR-034) — a buyer asked for a change; its comment is `note`.
+    case 'change-requested':
+      return 'change_requested';
   }
 }
 
@@ -380,7 +383,7 @@ function toEntry(
     actor: actorOf(first, ctx.directory),
     revisionNumber: revisionNumberOf(group, ctx),
     note:
-      kind === 'approved' || kind === 'note_added'
+      kind === 'approved' || kind === 'note_added' || kind === 'change_requested'
         ? noteOf(group)
         : kind === 'variant_completed'
           ? firstString(group, 'productName')

@@ -66,6 +66,7 @@ import { Migration20261210T155458QuoteRequestsQuoteLineDescriptionAndSeparators 
 import { Migration20261216T084045QuoteRequestsBaseQuoteChain } from './20261216T084045_quote_requests_base_quote_chain.js';
 import { Migration20261227T191200QuoteRequestsVariantCompletedEvent } from './20261227T191200_quote_requests_variant_completed_event.js';
 import { Migration20261228T124100QuoteRequestsDeclineReasons } from './20261228T124100_quote_requests_decline_reasons.js';
+import { Migration20261228T154439QuoteRequestsChangeRequests } from './20261228T154439_quote_requests_change_requests.js';
 
 export const migrations = [
   Migration20260424T190112QuoteRequestsInit,
@@ -92,6 +93,7 @@ export const migrations = [
   Migration20261216T084045QuoteRequestsBaseQuoteChain,
   Migration20261227T191200QuoteRequestsVariantCompletedEvent,
   Migration20261228T124100QuoteRequestsDeclineReasons,
+  Migration20261228T154439QuoteRequestsChangeRequests,
 ];
 
 export {
@@ -119,4 +121,5 @@ export {
   Migration20261216T084045QuoteRequestsBaseQuoteChain,
   Migration20261227T191200QuoteRequestsVariantCompletedEvent,
   Migration20261228T124100QuoteRequestsDeclineReasons,
+  Migration20261228T154439QuoteRequestsChangeRequests,
 };
