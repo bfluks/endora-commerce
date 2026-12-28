@@ -294,7 +294,8 @@ describe('projects — history (US7)', () => {
 
     it.each([
       { case: 'set with the amount stored', on: true, overridden: false, body: { valueOverride: true }, before: { valueOverridden: false, ...MANUAL }, after: { valueOverridden: true, ...MANUAL } },
-      { case: 'changed', on: true, overridden: true, body: { value: { amount: '70.00', currency: 'PLN' } }, before: MANUAL, after: OTHER },
+      { case: 'changed while in effect', on: true, overridden: true, body: { value: { amount: '70.00', currency: 'PLN' } }, before: { valueOverridden: true, ...MANUAL }, after: { valueOverridden: true, ...OTHER } },
+      { case: 'changed while not in effect', on: true, overridden: false, body: { value: { amount: '70.00', currency: 'PLN' } }, before: MANUAL, after: OTHER },
       { case: 'ended by choice', on: true, overridden: true, body: { valueOverride: false }, before: { valueOverridden: true, ...MANUAL }, after: { valueOverridden: false, ...MANUAL } },
       { case: 'ended by clearing the value', on: true, overridden: true, body: { value: null }, before: { valueOverridden: true, ...MANUAL }, after: { valueOverridden: false, ...CLEARED } },
       { case: 'ended by clearing the value while automatic values are off', on: false, overridden: true, body: { value: null }, before: { valueOverridden: true, ...MANUAL }, after: { valueOverridden: false, ...CLEARED } },

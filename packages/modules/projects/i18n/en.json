@@ -523,6 +523,7 @@
   "history.valueOverride.set": "Entered by hand, in effect: {value}",
   "history.valueOverride.ended": "Automatic again; the amount entered by hand is kept: {value}",
   "history.valueOverride.endedCleared": "Automatic again; no amount entered by hand is kept",
+  "history.valueOverride.changed": "Entered by hand, in effect: {before} → {after}",
   "history.field.startOn": "Start date",
   "history.field.visibility": "Who sees it",
   "history.field.stages": "Stages",

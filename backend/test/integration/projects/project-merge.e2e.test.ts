@@ -511,6 +511,26 @@ describe('Project merge (US6)', () => {
     });
 
     it.each([
+      { case: 'an overridden survivor: the entry says the value changed was in effect', overridden: true },
+      { case: 'an automatic survivor: the entry says nothing of an override', overridden: false },
+    ])('the history of a value taken from the duplicate — $case', async ({ overridden }) => {
+      const { survivor, loser } = await pair(overridden, OTHER);
+      await merge(survivor.id, loser.id, 'loser');
+      const history = await callProjects(h, 'GET', `/${survivor.id}/history?limit=50`);
+      expect(history.statusCode, history.body).toBe(200);
+      const finalize = RecordHistoryPageSchema.parse(history.json()).data.find((entry) => entry.action === 'projects.project.merge.finalize');
+      expect(finalize?.before).toMatchObject({ valueAmount: '500.00', valueCurrency: 'EUR' });
+      expect(finalize?.after).toMatchObject({ valueAmount: '70.00', valueCurrency: 'PLN' });
+      if (overridden) {
+        expect(finalize?.before).toMatchObject({ valueOverridden: true });
+        expect(finalize?.after).toMatchObject({ valueOverridden: true });
+      } else {
+        expect(finalize?.before).not.toHaveProperty('valueOverridden');
+        expect(finalize?.after).not.toHaveProperty('valueOverridden');
+      }
+    });
+
+    it.each([
       { case: 'automatic values on', on: true },
       { case: 'automatic values off', on: false },
     ])('an empty value chosen ends the survivor’s override, and its history says so — $case', async ({ on }) => {

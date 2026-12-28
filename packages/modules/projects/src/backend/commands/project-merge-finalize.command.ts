@@ -164,6 +164,7 @@ export function makeProjectMergeFinalizeCommand(
       // The values themselves go to the Project's own store, as an edit's do (T145).
       let valueChangeId: string | undefined;
       const valueFields = changedFields.filter((field) => field === 'title' || field === 'value');
+      const overrideNamed = overrideChanged || (survivor.valueOverridden && valueFields.includes('value'));
       if (valueFields.length > 0 || changedCustomFields.length > 0 || overrideChanged) {
         const beforeState: ProjectValueState = {};
         const afterState: ProjectValueState = {};
@@ -209,9 +210,11 @@ export function makeProjectMergeFinalizeCommand(
 
       return {
         result: { finalized: true, survivorId: survivor.id },
-        before: overrideChanged ? { valueOverridden: overriddenBefore } : null,
+        // As an edit's (admin-surfaces.md §4): a value taken while the survivor's override stays in
+        // effect names the choice on both sides, so the history says it changed a value in effect.
+        before: overrideNamed ? { valueOverridden: overriddenBefore } : null,
         after: {
-          ...(overrideChanged ? { valueOverridden: survivor.valueOverridden } : {}),
+          ...(overrideNamed ? { valueOverridden: survivor.valueOverridden } : {}),
           mergeId: input.mergeId,
           loserId: input.loserId,
           changedFields,

@@ -523,6 +523,7 @@
   "history.valueOverride.set": "Wpisana ręcznie, obowiązuje: {value}",
   "history.valueOverride.ended": "Znowu automatyczna; kwota wpisana ręcznie zostaje zachowana: {value}",
   "history.valueOverride.endedCleared": "Znowu automatyczna; nie zachowano kwoty wpisanej ręcznie",
+  "history.valueOverride.changed": "Wpisana ręcznie, obowiązuje: {before} → {after}",
   "history.field.startOn": "Data rozpoczęcia",
   "history.field.visibility": "Kto go widzi",
   "history.field.stages": "Etapy",

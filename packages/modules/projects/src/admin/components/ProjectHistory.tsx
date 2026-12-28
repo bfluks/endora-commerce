@@ -188,15 +188,30 @@ export function projectHistoryChanges(entry: { before: unknown; after: unknown }
     after,
   })
     // An override set or ended carries the manual value after it, which its sentence names (FR-022).
-    .map((change): RecordHistoryChange | ValueOverrideChange =>
-      change.field === 'valueOverridden' ? { ...change, manual: asState(after)?.value ?? null } : change,
-    )
+    // A value changed while its override stayed in effect is recorded with `valueOverridden` true on
+    // both sides (admin-surfaces.md §4); an older entry has neither and reads as a change of the value.
+    .map((change): RecordHistoryChange | ValueOverrideChange => {
+      if (change.field === 'valueOverridden') return { ...change, manual: asState(after)?.value ?? null };
+      if (
+        change.field === 'value' &&
+        asState(entry.before)?.valueOverridden === true &&
+        asState(entry.after)?.valueOverridden === true
+      ) {
+        return { ...change, inEffect: true } as InEffectValueChange;
+      }
+      return change;
+    })
     .filter((change) => !isSilent(change.field))
     .filter((change) => !(aboutOneStage && change.field === 'stageId'))
     .filter(
       (change) =>
         NESTED_FIELDS.has(change.field) || (plain(change.after) && (!('before' in change) || plain(change.before))),
     );
+}
+
+/** A change of the value entered by hand while it was in effect, before and after. */
+interface InEffectValueChange extends RecordHistoryChange {
+  inEffect: true;
 }
 
 /** An override set or ended (`valueOverridden`), with the manual value the entry records after it. */
@@ -523,6 +538,10 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
     if (change.field === 'members') return lines(memberLines(change));
     if (change.field === 'moves') return lines(moveLines(change));
     if (change.field === 'tasks') return lines(taskLines(change));
+    if (change.field === 'value' && (change as Partial<InEffectValueChange>).inEffect === true) {
+      const side = (value: unknown): string => (typeof value === 'string' ? value : NO_VALUE);
+      return t('history.valueOverride.changed', { before: side(beforeOf(change)), after: side(change.after) });
+    }
     if (change.field === 'valueOverridden') {
       // Never a computed amount: the entry holds only the choice and the manual value.
       const manual = (change as ValueOverrideChange).manual;

@@ -375,6 +375,16 @@ describe('Project change history — names and nested changes (issue #460)', () 
       after: { valueOverridden: false, valueAmount: null, valueCurrency: null },
       said: (): string => en('history.valueOverride.endedCleared'),
     },
+    {
+      case: 'changed while in effect',
+      before: { valueOverridden: true, valueAmount: '500.00', valueCurrency: 'EUR' },
+      after: { valueOverridden: true, valueAmount: '70.00', valueCurrency: 'PLN' },
+      said: (): string =>
+        en('history.valueOverride.changed', {
+          before: valueLabel({ amount: '500.00', currency: 'EUR' }),
+          after: valueLabel({ amount: '70.00', currency: 'PLN' }),
+        }),
+    },
   ])('says an override $case in words, under the label of the value', async ({ before, after, said }) => {
     entries = [entry(1, 'projects.project.update', { ...before, version: 3 }, { ...after, version: 4 })];
     await renderHistory();
@@ -382,6 +392,22 @@ describe('Project change history — names and nested changes (issue #460)', () 
     expect(update).toHaveTextContent(said().replace(/\s+/g, ' '));
     expect(update).not.toHaveTextContent(/overridden/i);
     expect(within(update).queryByText(en('history.value.yes'))).toBeNull();
+  });
+
+  it('reads a change of a value not in effect, and an entry older than the override, as a change of the value', async () => {
+    entries = [
+      entry(1, 'projects.project.update', { valueAmount: '500.00', valueCurrency: 'EUR', version: 3 }, { valueAmount: '70.00', valueCurrency: 'PLN', version: 4 }),
+    ];
+    await renderHistory();
+    const update = entryOf('projects.project.update');
+    expect(update).toHaveTextContent(valueLabel({ amount: '500.00', currency: 'EUR' }).replace(/\s+/g, ' '));
+    expect(update).toHaveTextContent(valueLabel({ amount: '70.00', currency: 'PLN' }).replace(/\s+/g, ' '));
+    expect(update).not.toHaveTextContent(
+      en('history.valueOverride.changed', {
+        before: valueLabel({ amount: '500.00', currency: 'EUR' }),
+        after: valueLabel({ amount: '70.00', currency: 'PLN' }),
+      }).replace(/\s+/g, ' '),
+    );
   });
 
   it('ships every new sentence in both languages', () => {
@@ -410,6 +436,7 @@ describe('Project change history — names and nested changes (issue #460)', () 
       'history.valueOverride.set',
       'history.valueOverride.ended',
       'history.valueOverride.endedCleared',
+      'history.valueOverride.changed',
       'history.value.formerMember',
       'history.value.formerOrganization',
       'history.value.formerStage',

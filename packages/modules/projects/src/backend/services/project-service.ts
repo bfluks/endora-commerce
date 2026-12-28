@@ -733,13 +733,17 @@ export class ProjectService {
           }
 
           bumped(project);
+          // FR-022, admin-surfaces.md §4: an override set or ended, and a value changed while its override
+          // stays in effect, name the choice on both sides — so the history says set, changed or ended.
           const overrideChanged = valueBefore.valueOverridden !== project.valueOverridden;
+          const overrideNamed =
+            overrideChanged || (project.valueOverridden && changedFields.includes('value'));
           return {
             result: null,
-            before: overrideChanged ? { ...before, valueOverridden: valueBefore.valueOverridden } : before,
+            before: overrideNamed ? { ...before, valueOverridden: valueBefore.valueOverridden } : before,
             after: {
               ...projectSnapshot(project),
-              ...(overrideChanged ? { valueOverridden: project.valueOverridden } : {}),
+              ...(overrideNamed ? { valueOverridden: project.valueOverridden } : {}),
               ...recordValueChange(em as EntityManager, visible.id, { before: valueBefore, after: project }, null),
             },
           };
