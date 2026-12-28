@@ -146,4 +146,169 @@ describe('214 T027 — urlKey on the storefront category reads', () => {
     expect(await listed(k('drills-en'))).not.toContain(productSlug);
     expect(await listed(k('tools-web'))).not.toContain(productSlug);
   });
+
+  describe('a slug the 0.117.0 upgrade replaced (#3087)', () => {
+    const former = (base: string): string => `T214T_${stamp}_${base}.html`;
+
+    async function record(categoryId: string, oldSlug: string, served: boolean, switchedOff = false): Promise<void> {
+      await sql(
+        `insert into "category_upgrade_slug_renames" ("id", "category_id", "old_slug", "new_slug", "reason", "tie", "legacy_redirect", "legacy_redirect_disabled_at", "renamed_at")
+         values (?, ?, ?, 'x', 'grammar', false, ?, ?, now())`,
+        [randomUUID(), categoryId, oldSlug, served && !switchedOff, switchedOff ? new Date() : null],
+      );
+    }
+
+    beforeAll(async () => {
+      await record(childId, former('drills'), true);
+      await record(parentId, former('tools'), true, true);
+      await record(parentId, former('never-served'), false);
+    });
+
+    afterAll(async () => {
+      await sql(`delete from "category_upgrade_slug_renames" where "category_id" in (?, ?)`, [parentId, childId]);
+    });
+
+    it('is named on the tree node the storefront served there, and on no other', async () => {
+      const nodes = await tree('en-US');
+      expect(find(nodes, childId)!.formerSlugs).toEqual([former('drills')]);
+      // Its redirect was switched off: that is about the address, not about what a page chose.
+      expect(find(nodes, parentId)!.formerSlugs).toEqual([former('tools')]);
+      const others = nodes.filter((node) => node.id !== parentId);
+      expect(others.every((node) => !('formerSlugs' in node))).toBe(true);
+    });
+
+    it('narrows the listing, the product count and the filters as the current slug does', async () => {
+      expect(await listed(former('drills'))).toEqual(await listed(k('drills')));
+      expect(await listed(former('drills'))).toContain(productSlug);
+      expect(await listed(former('tools'))).toContain(productSlug);
+      expect(await listed(former('never-served'))).toEqual([]);
+      expect(await listed(former('drills').toLowerCase())).toEqual([]);
+      const count = await h.app.inject({
+        method: 'GET',
+        url: `/api/v1/catalog/product-count?filter[category]=${encodeURIComponent(former('drills'))}`,
+        headers: { 'x-sales-channel': web.code },
+      });
+      expect(count.json()).toEqual({ totalItems: 1 });
+    });
+
+    it('is on the admin list and narrows the admin product list', async () => {
+      const list = await h.app.inject({ method: 'GET', url: '/api/v1/admin/catalog/categories', ...ADMIN });
+      const rows = (list.json() as { data: Array<{ id: string; formerSlugs?: string[] }> }).data;
+      expect(rows.find((row) => row.id === childId)!.formerSlugs).toEqual([former('drills')]);
+      const products = await h.app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/catalog/products?categorySlug=${encodeURIComponent(former('drills'))}`,
+        ...ADMIN,
+      });
+      expect((products.json() as { data: Array<{ slug: string }> }).data.map((p) => p.slug)).toEqual([productSlug]);
+    });
+  });
+
+  describe('a Global key an operator replaced (#3088)', () => {
+    let first: string;
+    let second: string;
+
+    const rename = async (id: string, slug: string): Promise<void> => {
+      const res = await h.app.inject({ method: 'PATCH', url: `/api/v1/admin/catalog/categories/${id}`, ...ADMIN, payload: { slug } });
+      expect(res.statusCode, res.body).toBe(200);
+    };
+    const formerOf = async (id: string): Promise<string[] | undefined> => {
+      const list = await h.app.inject({ method: 'GET', url: '/api/v1/admin/catalog/categories', ...ADMIN });
+      const row = (list.json() as { data: Array<{ id: string; formerSlugs?: string[] }> }).data.find((r) => r.id === id);
+      expect(find(await tree('en-US'), id)?.formerSlugs).toEqual(row?.formerSlugs);
+      return row?.formerSlugs;
+    };
+
+    beforeAll(async () => {
+      first = await create(k('saws'));
+      second = await create(k('glue'));
+      await sql(`insert into "product_categories" ("product_id", "category_id") values (?, ?)`, [products[0], first]);
+    });
+
+    it('still names the category: in the tree, the admin list, the listing and its counts', async () => {
+      expect(await formerOf(first)).toBeUndefined();
+      await rename(first, k('saws-2'));
+      await rename(first, k('saws-3'));
+      expect(await formerOf(first)).toEqual([k('saws'), k('saws-2')]);
+      for (const slug of [k('saws'), k('saws-2'), k('saws-3')]) expect(await listed(slug)).toEqual([productSlug]);
+      const count = await h.app.inject({
+        method: 'GET',
+        url: `/api/v1/catalog/product-count?filter[category]=${k('saws')}`,
+        headers: { 'x-sales-channel': web.code },
+      });
+      expect(count.json()).toEqual({ totalItems: 1 });
+      const inAdmin = await h.app.inject({ method: 'GET', url: `/api/v1/admin/catalog/products?categorySlug=${k('saws')}`, ...ADMIN });
+      expect((inAdmin.json() as { data: Array<{ slug: string }> }).data.map((p) => p.slug)).toEqual([productSlug]);
+    });
+
+    it('is not a former key of the category that has it again', async () => {
+      await rename(first, k('saws'));
+      expect(await formerOf(first)).toEqual([k('saws-2'), k('saws-3')]);
+    });
+
+    it('means the category that has it now, else the last one that had it', async () => {
+      await rename(second, k('saws-2'));
+      expect(await formerOf(first)).toEqual([k('saws-3')]);
+      expect(await listed(k('saws-2'))).toEqual([]);
+      await rename(second, k('glue'));
+      expect(await formerOf(first)).toEqual([k('saws-3')]);
+      expect(await formerOf(second)).toEqual([k('saws-2')]);
+    });
+
+    const remove = async (id: string): Promise<void> => {
+      const res = await h.app.inject({ method: 'DELETE', url: `/api/v1/admin/catalog/categories/${id}`, ...ADMIN });
+      expect(res.statusCode, res.body).toBeLessThan(300);
+    };
+
+    it('is no longer the former key of anyone once a new category takes it, also when that one is deleted', async () => {
+      const taker = await create(k('saws-3'));
+      expect(await listed(k('saws-3'))).toEqual([]);
+      expect(await formerOf(first)).toBeUndefined();
+      await remove(taker);
+      expect(await formerOf(first)).toBeUndefined();
+      expect(await listed(k('saws-3'))).toEqual([]);
+    });
+
+    it('goes with a deleted category', async () => {
+      const gone = await create(k('gone'));
+      await sql(`insert into "product_categories" ("product_id", "category_id") values (?, ?)`, [products[0], gone]);
+      await rename(gone, k('gone-2'));
+      expect(await listed(k('gone'))).toEqual([productSlug]);
+      await remove(gone);
+      expect(await listed(k('gone'))).toEqual([]);
+      expect(await h.em().fork().getConnection().execute(`select 1 from "category_former_slugs" where "category_id" = ?`, [gone])).toEqual([]);
+    });
+
+    it('shows no more than the present key does: a switched-off category stays out of the tree and the listing', async () => {
+      const hidden = await create(k('hidden'));
+      await sql(`insert into "product_categories" ("product_id", "category_id") values (?, ?)`, [products[0], hidden]);
+      await rename(hidden, k('hidden-2'));
+      expect(await listed(k('hidden'))).toEqual([productSlug]);
+      const off = await h.app.inject({ method: 'PATCH', url: `/api/v1/admin/catalog/categories/${hidden}`, ...ADMIN, payload: { isActive: false } });
+      expect(off.statusCode, off.body).toBe(200);
+      expect(find(await tree('en-US'), hidden)).toBeNull();
+      expect(await listed(k('hidden'))).toEqual([]);
+      expect(await listed(k('hidden-2'))).toEqual([]);
+    });
+
+    it('is not an address: the category page answers it as before', async () => {
+      const page = await create(k('page'));
+      await rename(page, k('page-2'));
+      const resolve = (key: string) =>
+        h.app.inject({ method: 'GET', url: `/api/v1/catalog/categories/resolve/${key}`, headers: { 'x-sales-channel': web.code, 'accept-language': 'en-US' } });
+      expect((await resolve(k('page-2'))).statusCode).toBe(200);
+      expect((await resolve(k('page'))).statusCode).toBe(404);
+    });
+
+    it('a change that leaves the Global key alone records nothing', async () => {
+      const res = await h.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/catalog/categories/${childId}`,
+        ...ADMIN,
+        payload: { slug: k('drills'), channelUrlKeys: [{ channelId: web.id, languageCode: 'en-US', key: k('drills-en-2') }] },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await formerOf(childId)).toBeUndefined();
+    });
+  });
 });

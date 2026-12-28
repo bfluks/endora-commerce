@@ -3,6 +3,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   CATEGORY_URL_KEYS_PER_RUN_MAX,
   ERROR_CODES,
+  SEO_PRODUCT_FILE_COLUMNS,
   categoryUrlKeySchema,
   isSystemAttributeKey,
   isUuidShape,
@@ -26,6 +27,12 @@ import {
   type ProductImportRow,
   type ScopedExportValue,
   type ScopedValuesExport,
+  type ScopedWriteOp,
+  type SeoCellCheckAnswer,
+  type SeoColumnFamily,
+  type SeoFileColumn,
+  type SeoMetaOverrideReadPort,
+  type SeoProductCellCheck,
 } from '@endora-commerce/contracts';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
@@ -57,7 +64,14 @@ import {
 import type { KeyRowLike } from './url-key.service.js';
 import { uuidArrayLiteral } from './sql-id-arrays.js';
 import { withDeferredCategoryRevalidation, type CategoryRevalidator } from './category-revalidation-batch.js';
-import { firstDuplicateCell, planScopedImport, runScopedImport, type ScopedImportDeps } from './scoped-values-import.js';
+import {
+  firstDuplicateCell,
+  planScopedImport,
+  runScopedImport,
+  seoColumnField,
+  type ScopedImportDeps,
+  type SeoImportAnswers,
+} from './scoped-values-import.js';
 
 /**
  * Bulk import of catalogue rows (feature 075, D-74).
@@ -190,6 +204,12 @@ interface FileShadowCandidate {
   address: NewlyLiveCategoryAddress;
 }
 
+/** The fields besides the URL keys a categories file can change, as one comparable text. */
+function announcedFields(category: Category): string {
+  const name = Object.entries(category.name).sort(([a], [b]) => (a < b ? -1 : 1));
+  return JSON.stringify([name, category.parentCategoryId ?? null, category.sortOrder, category.isActive]);
+}
+
 /**
  * Ruling OQ-4a (`contracts/csv-format.md` § *Warnings*) — the report's `url_key_shadows_redirect`
  * warnings: each candidate a rule sits at, unless its cell was not written (a `fieldErrors` entry)
@@ -252,6 +272,19 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
        * collects them and posts the tag once (`withDeferredCategoryRevalidation`).
        */
       categoryRevalidator?: CategoryRevalidator;
+      /** Spec 217 — called once after a file that wrote is committed. */
+      onImported?: () => void;
+      /**
+       * Spec 216 (`contracts/ports.md` §4; research R-5) — `seo`'s stored product overrides for the
+       * products export's SEO columns, behind the presence probe that decides whether the port is
+       * resolved at all (`degrades-without`: absent, the export carries no SEO column). `columns` is
+       * the column table, `SEO_PRODUCT_FILE_COLUMNS` unless a test injects one. Absent = no SEO column.
+       */
+      seoRead?: {
+        isPresent(): boolean;
+        port(): Pick<SeoMetaOverrideReadPort, 'listProductOverrides'>;
+        columns?: readonly SeoFileColumn[];
+      };
     },
     /**
      * Feature 172 (FR-041) — the attribute read that says which keys are Page
@@ -313,6 +346,7 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
       if (error instanceof CategoryImportRefusal) return error.report;
       throw error;
     }
+    if (report.imported > 0) this.scoped?.onImported?.();
     const warnings = shadowWarnings(report, candidates, rules);
     return warnings.length === 0 ? report : { ...report, warnings: [...(report.warnings ?? []), ...warnings] };
   }
@@ -528,6 +562,11 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
         const keyCounts = { written: 0, skipped: 0, fresh: 0 };
         /** Category id → whether its Global key changed, for every category whose keys changed. */
         const touched = new Map<string, boolean>();
+        /**
+         * What each existing category the file names held before it, for the comparison after the rows;
+         * `null` once somebody else is found to have changed it meanwhile (issue #3326).
+         */
+        const heldBefore = new Map<Category, string | null>(plans.flatMap(({ target }) => (target ? [[target, announcedFields(target)] as const] : [])));
         const keyOptions = () => ({
           mode: 'integration' as const,
           limit: Math.max(0, CATEGORY_URL_KEYS_PER_RUN_MAX - keyCounts.fresh),
@@ -554,6 +593,7 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
           if (writes.length > 0) {
             // Keys first: the writer re-reads the category under its lock, so the row's other fields
             // are assigned after it.
+            const held = announcedFields(category);
             let effects;
             try {
               effects = await this.categoryUrlKeys.lockAndCheck(em, category.id, writes, keyOptions());
@@ -564,6 +604,9 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
               return refuse(index, `${error.code}: ${error.message}`, error.code);
             }
             record(index, writes, effects.outcomes);
+            // The re-read differs: a save landed after the file was read, so what the file held then
+            // no longer tells whether it changes the category. It is announced whatever the rows do.
+            if (heldBefore.has(category) && announcedFields(category) !== held) heldBefore.set(category, null);
             if (effects.changed) touched.set(category.id, (touched.get(category.id) ?? false) || effects.slugChanged);
             // A later row naming the category reads its keys as this row left them.
             ownKeys.set(
@@ -589,21 +632,49 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
         // binds again. An existing category the file names is bound too when it
         // is in no channel (a category an earlier, post-commit bind missed);
         // `bindToDefaultIfEmpty` leaves one that has a channel as it is.
+        //
+        // Issue #2680 (ruling (a)) — a category this run creates under a parent first takes
+        // the parent's channels, as `category.create` does. Parents go first, so a child of a
+        // category created earlier in the file copies what that parent was just given.
         if (this.salesChannelMembership) {
+          const membershipOptions = { em, actorAdminUserId: actor.actorAdminUserId };
+          const bound = new Set<string>();
+          const bindCreated = async (id: string): Promise<void> => {
+            if (bound.has(id)) return;
+            bound.add(id);
+            const parentId = created.get(id)?.parentCategoryId ?? null;
+            if (parentId !== null) {
+              if (created.has(parentId)) await bindCreated(parentId);
+              await this.salesChannelMembership!.copyMemberships('category', parentId, id, membershipOptions);
+            }
+            await this.salesChannelMembership!.bindToDefaultIfEmpty('category', id, membershipOptions);
+          };
+          for (const id of createdIds) await bindCreated(id);
           for (const id of [...new Set(rowIds)]) {
-            await this.salesChannelMembership.bindToDefaultIfEmpty('category', id, {
-              em,
-              actorAdminUserId: actor.actorAdminUserId,
-            });
+            if (bound.has(id)) continue;
+            bound.add(id);
+            await this.salesChannelMembership.bindToDefaultIfEmpty('category', id, membershipOptions);
           }
         }
 
-        // Feature 214 (`contracts/ports-and-events.md` §5) — once per category whose keys changed,
-        // buffered by the bus to the commit; `category.updated.v1` too beside a Global key change.
+        const payloadOf = (categoryId: string) => ({ eventId: randomUUID(), occurredAt: new Date().toISOString(), categoryId });
+        // Issue #3319 — `category.created.v1` once per category the file created, as
+        // `category.create` announces it. Later rows on it are part of the creation. Like every
+        // event here it is buffered by the bus to the commit.
+        for (const categoryId of createdIds) this.scoped?.eventBus?.emit('category.created.v1', payloadOf(categoryId));
+        // Feature 214 (`contracts/ports-and-events.md` §5) — once per category whose keys changed;
+        // `category.updated.v1` too beside a Global key change.
         for (const [categoryId, slugChanged] of touched) {
-          const payload = () => ({ eventId: randomUUID(), occurredAt: new Date().toISOString(), categoryId });
-          this.scoped?.eventBus?.emit('category.url_keys.updated.v1', payload());
-          if (slugChanged) this.scoped?.eventBus?.emit('category.updated.v1', payload());
+          this.scoped?.eventBus?.emit('category.url_keys.updated.v1', payloadOf(categoryId));
+          if (slugChanged) this.scoped?.eventBus?.emit('category.updated.v1', payloadOf(categoryId));
+        }
+        // Issue #3312 — and `category.updated.v1` once per existing category whose name, parent,
+        // order or visibility the file changed, as an edit in the admin panel announces it. Compared
+        // with what the category held before the first row, so a row that changes nothing is silent;
+        // a category somebody else saved during the run is always announced (issue #3326).
+        for (const [category, before] of heldBefore) {
+          if (touched.get(category.id) === true || announcedFields(category) === before) continue;
+          this.scoped?.eventBus?.emit('category.updated.v1', payloadOf(category.id));
         }
 
         return {
@@ -648,8 +719,16 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
    * `dryRun` plans every row the same way and writes nothing; it asks the field-rule check the
    * Command would run (D-300.95, `CommandBus.checkFieldRules`), so a row a rule refuses gets the
    * same row error, `code` and `details` included, as on the real run.
+   *
+   * Spec 216 (FR-005, FR-061, FR-062; `contracts/products-csv-seo.md` §2a) — `seo:<field>` cells are
+   * written only with `writeSeo`, through `seo`'s write port inside the row's Command; with `seo`
+   * absent they are refused `not_supported` and the rest applies. Before any row is planned, every SEO
+   * cell of the call is checked **once** (`seoProductMetaWritePort.checkCells`), the same in the dry
+   * run and the run: a refused cell is a field error with the check's code as text, the row's other
+   * cells applying. `writeSeo` is not on `CatalogBulkImportPort` yet (PR-1 step B adds it), so no
+   * caller of the port passes it: until then the products file writes no SEO value.
    */
-  async importProducts(rows: readonly ProductImportRow[], options: { dryRun?: boolean } = {}): Promise<BulkImportReport> {
+  async importProducts(rows: readonly ProductImportRow[], options: { dryRun?: boolean; writeSeo?: boolean } = {}): Promise<BulkImportReport> {
     if (rows.length === 0) return { imported: 0, errors: [] };
     const scoped = this.#requireScoped();
     const em = scoped.emFactory();
@@ -660,6 +739,7 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
       { fields: ['id', 'sku'] },
     );
     const idBySku = new Map(products.map((product) => [product.sku, product.id]));
+    const seoAnswers = await this.#checkSeoCells(rows, idBySku, options.writeSeo === true, scoped.importDeps);
 
     const errors: BulkImportRowError[] = [];
     const fieldErrors: NonNullable<BulkImportReport['fieldErrors']> = [];
@@ -679,15 +759,19 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
         continue;
       }
       const extras = row.visibility !== undefined ? { visibility: row.visibility } : undefined;
+      const seo = seoAnswers === undefined ? undefined : { answers: seoAnswers.get(index) ?? new Map() };
       try {
         const result = options.dryRun
-          ? await planScopedImport(this.commandBus, scoped.emFactory(), scoped.importDeps, productId, cells, extras)
+          ? await planScopedImport(this.commandBus, scoped.emFactory(), scoped.importDeps, productId, cells, extras, seo)
           : await runScopedImport(this.commandBus, scoped.importDeps, productId, cells, {
               source: 'import_export',
               path: 'import',
               ...(extras ? { extras } : {}),
+              ...(seo ? { seo } : {}),
             });
-        for (const refusal of result.refused) {
+        // The catalog's refusals and the SEO check's, in the row's cell order.
+        const refusals: Array<{ index: number; code: string }> = [...result.refused, ...(result.seoRefused ?? [])].sort((a, b) => a.index - b.index);
+        for (const refusal of refusals) {
           fieldErrors.push({ index, column: columnOf(cells[refusal.index]!), code: refusal.code });
         }
         const urlKeyCells = cells.filter((cell) => cell.field === 'urlKey' && !result.refused.some((r) => cells[r.index] === cell));
@@ -700,7 +784,7 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
         // A row counts as imported unless every one of its cells was refused (a field error each):
         // a cell that writes what the scope already holds is not a refusal, so an unchanged
         // re-import still counts its rows (`contracts/import-profiles-and-csv.md` §2.3).
-        if (cells.length - result.refused.length - takenUrlKeys > 0 || extras !== undefined) imported += 1;
+        if (cells.length - refusals.length - takenUrlKeys > 0 || extras !== undefined) imported += 1;
       } catch (error) {
         // Spec 202 T070 — a closed `productRuleGovernancePort` gate (resolved while present) is
         // the run's failure, never one row's error.
@@ -713,7 +797,10 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
         );
       }
     }
-    if (!options.dryRun && imported > 0) await this.scoped?.requestTableMaintenance?.();
+    if (!options.dryRun && imported > 0) {
+      this.scoped?.onImported?.();
+      await this.scoped?.requestTableMaintenance?.();
+    }
     return { imported, errors, ...(fieldErrors.length > 0 ? { fieldErrors } : {}) };
   }
 
@@ -729,18 +816,28 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
    * reads every product (`catalogProducts.listAll()`) and needs the whole column set for the
    * header before it writes the first row, so paging this read alone would bound nothing. The
    * export's memory is bounded when the file itself streams, which is a follow-up of its own.
+   *
+   * Spec 216 (`contracts/ports.md` §4; FR-015 – FR-017, FR-060, FR-064) — and, while `seo` is present,
+   * each product's own SEO values from `seoMetaOverrideReadPort` (read in pages of 1 000): Global ones
+   * under `globalColumns`, scoped ones under `seoScopedColumns`, both ordered by the column table's
+   * position and never in `columns`. Only a value whose key has a table row is exported; orphans are
+   * left out by the same membership rule as the catalog values. `columns: 'catalog'` reads no SEO,
+   * `columns: 'seo'` answers SEO only.
    */
-  async exportScopedValues(): Promise<ScopedValuesExport> {
+  async exportScopedValues(options: { columns?: 'all' | 'catalog' | 'seo' } = {}): Promise<ScopedValuesExport> {
     const scoped = this.#requireScoped();
     if (!this.salesChannelMembership) throw new Error('CatalogBulkImportService: the export needs the channel-membership accessor.');
+    const want = options.columns ?? 'all';
+    const withCatalog = want !== 'seo';
+    const seoRead = want !== 'catalog' && this.scoped?.seoRead?.isPresent() ? this.scoped.seoRead : undefined;
     const em = scoped.emFactory();
     const [channels, overrides, channelRows, languageRows, keys, attributes] = await Promise.all([
       em.find(SalesChannel, {}, { orderBy: { code: 'asc' } }),
-      em.find(ProductValueOverride, {}),
-      em.find(ProductChannelScope, {}),
-      em.find(ProductChannelLanguageScope, {}),
-      em.find(ProductUrlKey, {}),
-      scoped.importDeps.listAttributes(),
+      withCatalog ? em.find(ProductValueOverride, {}) : [],
+      withCatalog ? em.find(ProductChannelScope, {}) : [],
+      withCatalog ? em.find(ProductChannelLanguageScope, {}) : [],
+      withCatalog ? em.find(ProductUrlKey, {}) : [],
+      withCatalog ? scoped.importDeps.listAttributes() : [],
     ]);
     const levelsOf = new Map<string, readonly string[]>([
       ['name', ['G', 'C', 'CL']],
@@ -772,37 +869,133 @@ export class CatalogBulkImportService implements CatalogBulkImportPort {
     for (const row of languageRows) at(row, 'status', { kind: 'text', text: row.status }, row.languageCode);
     for (const row of keys) at(row, 'urlKey', { kind: 'text', text: row.key }, row.languageCode);
 
-    const productIds = [...new Set(cells.map((cell) => cell.productId))];
+    // Spec 216 — the SEO values, by table row: a key the table has no row for is not the file's.
+    const seoTable = seoRead ? (seoRead.columns ?? SEO_PRODUCT_FILE_COLUMNS) : [];
+    const seoColumnOf = new Map(seoTable.map((column) => [column.field, column]));
+    const seoCells: Array<{ productId: string; column: SeoFileColumn; channelId: string | null; languageCode: string | null; value: ScopedExportValue }> = [];
+    if (seoRead) {
+      const port = seoRead.port();
+      let cursor: string | null = null;
+      do {
+        const page: Awaited<ReturnType<SeoMetaOverrideReadPort['listProductOverrides']>> = await port.listProductOverrides(cursor, 1_000);
+        for (const row of page.rows) {
+          for (const [key, stored] of Object.entries(row.values)) {
+            const column = seoColumnOf.get(key);
+            if (!column || !('own' in stored)) continue;
+            const value: ScopedExportValue = typeof stored.own === 'string' ? { kind: 'text', text: stored.own } : { kind: 'empty' };
+            seoCells.push({ productId: row.productId, column, channelId: row.channelId, languageCode: row.languageCode, value });
+          }
+        }
+        cursor = page.next;
+      } while (cursor !== null);
+    }
+
+    const productIds = [...new Set([...cells, ...seoCells.filter((cell) => cell.channelId !== null)].map((cell) => cell.productId))];
     const members = new Map<string, Set<string>>();
     for (const channel of channels) {
       members.set(channel.id, new Set(productIds.length === 0 ? [] : await this.salesChannelMembership.filterEntityIdsInChannel(channel.id, 'product', productIds)));
     }
     const channelById = new Map(channels.map((channel) => [channel.id, { code: channel.code, languages: toScopeChannel(channel).languages }]));
+    /** The channel's own spelling of a scope's language; `undefined` for an orphan (left, dropped, unknown). */
+    const scopeOf = (productId: string, channelId: string, languageCode: string | null) => {
+      const channel = channelById.get(channelId);
+      if (!channel || !members.get(channelId)?.has(productId)) return undefined;
+      const language = languageCode === null ? null : channel.languages.find((code) => sameLanguage(code, languageCode));
+      return language === undefined ? undefined : { channel, languageCode: language };
+    };
     const values: ScopedValuesExport['values'] = {};
     const used = new Map<string, ScopedValuesExport['columns'][number]>();
     for (const cell of cells) {
-      const channel = channelById.get(cell.channelId);
-      if (!channel || !members.get(cell.channelId)?.has(cell.productId)) continue;
+      const scope = scopeOf(cell.productId, cell.channelId, cell.languageCode);
+      if (!scope) continue;
       const levels = levelsOf.get(cell.field);
       if (!levels || !levels.includes(cell.languageCode === null ? 'C' : 'CL')) continue;
-      const languageCode = cell.languageCode === null ? null : channel.languages.find((code) => sameLanguage(code, cell.languageCode));
-      if (languageCode === undefined) continue;
-      const column = scopedColumn(cell.field, channel.code, languageCode);
-      used.set(column, { field: cell.field as FieldPath, channelId: cell.channelId, channelCode: channel.code, languageCode });
+      const column = scopedColumn(cell.field, scope.channel.code, scope.languageCode);
+      used.set(column, { field: cell.field as FieldPath, channelId: cell.channelId, channelCode: scope.channel.code, languageCode: scope.languageCode });
       (values[cell.productId] ??= {})[column] = cell.value;
     }
+    const languageRank = (channelId: string, languageCode: string | null) =>
+      languageCode === null ? -1 : (channelById.get(channelId)?.languages ?? []).indexOf(languageCode);
     const RANK = ['name', 'description', 'status', 'urlKey', 'minOrderQuantity', 'returnable'];
     const fieldRank = (field: string) => (RANK.includes(field) ? RANK.indexOf(field) : RANK.length);
-    const columns = [...used.values()].sort((a, b) => {
-      const languages = channelById.get(a.channelId)?.languages ?? [];
-      return (
+    const columns = [...used.values()].sort(
+      (a, b) =>
         fieldRank(a.field) - fieldRank(b.field) ||
         a.field.localeCompare(b.field) ||
         a.channelCode.localeCompare(b.channelCode) ||
-        (a.languageCode === null ? -1 : b.languageCode === null ? 1 : languages.indexOf(a.languageCode) - languages.indexOf(b.languageCode))
-      );
+        languageRank(a.channelId, a.languageCode) - languageRank(b.channelId, b.languageCode),
+    );
+    if (!seoRead) return { columns, values };
+
+    const globalUsed = new Map<string, SeoFileColumn>();
+    const scopedUsed = new Map<string, { column: SeoFileColumn; entry: NonNullable<ScopedValuesExport['seoScopedColumns']>[number] }>();
+    for (const cell of seoCells) {
+      if (cell.channelId === null) {
+        // Global holds no language: a row with a language and no channel is not a scope of the file.
+        if (cell.languageCode !== null) continue;
+        globalUsed.set(cell.column.column, cell.column);
+        (values[cell.productId] ??= {})[cell.column.column] = cell.value;
+        continue;
+      }
+      const scope = scopeOf(cell.productId, cell.channelId, cell.languageCode);
+      if (!scope) continue;
+      const key = scopedColumn(cell.column.column, scope.channel.code, scope.languageCode);
+      scopedUsed.set(key, {
+        column: cell.column,
+        entry: { field: cell.column.column as SeoColumnFamily, channelId: cell.channelId, channelCode: scope.channel.code, languageCode: scope.languageCode },
+      });
+      (values[cell.productId] ??= {})[key] = cell.value;
+    }
+    const globalColumns = [...globalUsed.values()]
+      .sort((a, b) => a.position - b.position)
+      .map((column) => ({ field: column.column as SeoColumnFamily }));
+    const seoScopedColumns = [...scopedUsed.values()]
+      .sort(
+        (a, b) =>
+          a.column.position - b.column.position ||
+          a.entry.channelCode.localeCompare(b.entry.channelCode) ||
+          languageRank(a.entry.channelId, a.entry.languageCode) - languageRank(b.entry.channelId, b.entry.languageCode),
+      )
+      .map(({ entry }) => entry);
+    return { columns, values, globalColumns, seoScopedColumns };
+  }
+
+  /**
+   * Spec 216 (FR-061, FR-062; `contracts/ports.md` §11.3) — the check step of a products call: every
+   * SEO cell of every row whose product exists and whose family the column table holds, in **one**
+   * `checkCells` call, before any row is planned. Answers by row index, then by the cell's index in
+   * the row. `undefined` without `writeSeo` or with `seo` not effectively present: the planner then
+   * refuses every SEO cell `not_supported`. A call with no such cell asks nothing.
+   */
+  async #checkSeoCells(
+    rows: readonly ProductImportRow[],
+    idBySku: ReadonlyMap<string, string>,
+    writeSeo: boolean,
+    deps: ScopedImportDeps,
+  ): Promise<Map<number, SeoImportAnswers> | undefined> {
+    if (!writeSeo || !deps.seo?.isPresent()) return undefined;
+    const checks: SeoProductCellCheck[] = [];
+    const positions: Array<{ row: number; cell: number }> = [];
+    for (const [row, { sku, cells }] of rows.entries()) {
+      const productId = idBySku.get(sku);
+      if (productId === undefined) continue;
+      for (const [index, cell] of (cells ?? []).entries()) {
+        const field = seoColumnField(cell.field);
+        if (field === null) continue;
+        checks.push({ productId, scope: cell.scope, field, op: cell.op as ScopedWriteOp<string> });
+        positions.push({ row, cell: index });
+      }
+    }
+    const answers = new Map<number, Map<number, SeoCellCheckAnswer>>();
+    if (checks.length === 0) return answers;
+    const outcomes = await deps.seo.port().checkCells({ cells: checks });
+    positions.forEach(({ row, cell }, position) => {
+      let byCell = answers.get(row);
+      if (!byCell) answers.set(row, (byCell = new Map()));
+      const outcome = outcomes[position];
+      if (outcome !== undefined) byCell.set(cell, outcome);
     });
-    return { columns, values };
+    return answers;
   }
 
   #requireScoped(): { emFactory: () => EntityManager; importDeps: ScopedImportDeps } {

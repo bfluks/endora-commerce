@@ -19,6 +19,7 @@ import {
   Split,
   Trash2,
   XCircle,
+  CopyPlus,
 } from 'lucide-react';
 import type { AdminPrepareCustomerBasketResponse, QuoteRequest, QuoteRequestSeparator } from '@endora-commerce/contracts';
 import {
@@ -55,6 +56,7 @@ import {
   useUnsavedChangesGuard,
 } from '@endora-commerce/admin-kit/components';
 import {
+  ERROR_CODES,
   LINE_QUANTITY_MAX,
   QUOTE_VALIDITY_DAYS_MAX,
   SEPARATOR_TITLE_MAX,
@@ -99,11 +101,12 @@ import {
   useQuoteSplitLineLabels,
   useSectionSummaryText,
 } from '../line-groups.js';
-import { quoteTotals } from '../quote-totals.js';
+import { lineTaxRate, quoteTotals } from '../quote-totals.js';
 import { rfqStatusLabels } from '../lib/labels.js';
 import { activeRfqTab } from '../lib/rfq-detail-tabs.js';
 import { QuoteRequestPdfDialog, type QuoteRequestPdfMode } from '../components/QuoteRequestPdfDialog.js';
-import { shareConfirmMessage, shareCustomerName } from '../share-confirm.js';
+import { baseQuoteShareSentence, shareConfirmMessage, shareCustomerName } from '../share-confirm.js';
+import { BaseQuotePanel, type BaseQuoteChainFields } from '../components/BaseQuotePanel.js';
 import { LineCatalogStatus, LineTableScroll, QuoteLinesReadTable } from '../lines/QuoteLinesReadTable.js';
 import { LineIdentityCell, LineMoveControls } from '../lines/LineIdentityCell.js';
 import { LineAttributeCells, LineAttributeHeads } from '../lines/LineAttributeCells.js';
@@ -155,7 +158,8 @@ type RfqStatus =
   | 'Canceled'
   | 'Approved'
   | 'Completed'
-  | 'Expired';
+  | 'Expired'
+  | 'Superseded';
 
 /** The note that says why Approve, Convert and the PDF wait for the Modify draft (issue #1469). */
 const DRAFT_NOTE_ID = 'rfq-modify-unsaved-note';
@@ -243,6 +247,11 @@ interface RfqOrganization {
   isPersonal?: boolean;
   vatStatus: string;
 }
+/** A private person is charged VAT but is no VAT payer, so their status has a label of its own. */
+function rfqVatStatusKey(organization: RfqOrganization): string {
+  const personal = organization.isPersonal && organization.vatStatus === 'vat_payer';
+  return `rfq.detail.vatStatus.${organization.vatStatus}${personal ? '_personal' : ''}`;
+}
 interface RfqCustomer {
   id: string;
   firstName: string | null;
@@ -293,16 +302,25 @@ interface AdminRfqDetail {
   shareValidityDays?: QuoteRequest['shareValidityDays'];
   /** Flat VAT rate (fraction) applied to this quote's net prices. */
   taxRate?: number;
+  /** Issue #3166 — how to read the rate; absent on an older backend. */
+  taxRateStatus?: QuoteRequest['taxRateStatus'];
   /** `specs/199-quote-request-parties/` (FR-020) — the document currency; absent on older replies. */
   currency?: QuoteRequest['currency'];
   /** `specs/199-quote-request-parties/` — payer, branch and contact; absent on older replies. */
   parties?: QuoteRequest['parties'];
+  /** `specs/219-quote-base-document/` (admin-api §5) — the quote's base-document chain. */
+  baseQuote?: BaseQuoteChainFields['baseQuote'];
+  baseQuoteOutOfReach?: boolean;
+  baseQuoteOnShare?: BaseQuoteChainFields['baseQuoteOnShare'];
+  derivedQuotes?: BaseQuoteChainFields['derivedQuotes'];
+  derivedQuotesOutOfReach?: boolean;
   createdAt: string;
   updatedAt: string;
   version: number;
 }
 
-const TERMINAL: RfqStatus[] = ['Approved', 'Completed', 'Canceled', 'Expired'];
+// `specs/219-quote-base-document/` (FR-057) — a Superseded quote is final: no transition is offered.
+const TERMINAL: RfqStatus[] = ['Approved', 'Completed', 'Canceled', 'Expired', 'Superseded'];
 
 /**
  * The statuses on which the operator's validity deadline still decides
@@ -323,6 +341,7 @@ const STATUS_VARIANT: Record<
   Completed: 'default',
   Canceled: 'destructive',
   Expired: 'secondary',
+  Superseded: 'secondary',
 };
 
 export function RfqDetail(): ReactNode {
@@ -335,6 +354,13 @@ export function RfqDetail(): ReactNode {
   const location = useLocation();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
+  /** Bumped to move the focus to the page alert once it shows (`specs/219-quote-base-document/`). */
+  const [focusAlert, setFocusAlert] = useState(0);
+  const pageAlertRef = useRef<HTMLDivElement | null>(null);
+  const titleRef = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    if (focusAlert > 0) pageAlertRef.current?.focus();
+  }, [focusAlert]);
   /**
    * `specs/192-quote-request-draft-share/` — the last refused share, in the
    * `error` place above the tabs: its sentence and, for unpriced lines, which
@@ -374,14 +400,22 @@ export function RfqDetail(): ReactNode {
    */
   const requestedTab = searchParams.get('tab');
   /**
+   * Issue #3238 — a role reading the quote through `rfqs:read` alone is offered no
+   * write: no status step, no menu of actions, no Modify tab, no party change, no
+   * base-quote choice and no custom-field edit. Every one is refused by the server
+   * without `rfqs:handle`.
+   */
+  const { hasPermission } = useAuth();
+  const canHandle = hasPermission('rfqs:handle');
+  /**
    * Issue #1469 — the Modify card mounts the first time its tab is asked for (not
    * with the page: it asks for the customer's prices on open) and then stays
    * mounted, hidden, so its draft survives a switch to another tab — one of the
    * screen's own or a contributed one. Set while rendering, so `?tab=modify`
    * mounts it on first paint.
    */
-  const [modifyOpened, setModifyOpened] = useState(requestedTab === 'modify');
-  if (requestedTab === 'modify' && !modifyOpened) setModifyOpened(true);
+  const [modifyOpened, setModifyOpened] = useState(requestedTab === 'modify' && canHandle);
+  if (requestedTab === 'modify' && canHandle && !modifyOpened) setModifyOpened(true);
   // Selecting a tab replaces the history entry and keeps every other query
   // parameter (`returnTo`) and the navigation state (RT12).
   const setTab = useCallback(
@@ -582,15 +616,33 @@ export function RfqDetail(): ReactNode {
       shareStarted.current = false;
     }
   };
-  const shareAsked = async (rfq: AdminRfqDetail): Promise<void> => {
+  const shareAsked = async (rfq: AdminRfqDetail, acceptedMeanwhile = false): Promise<void> => {
+    // `specs/219-quote-base-document/` (FR-053, FR-055) — what the share does to the base, said in
+    // the question; nothing about a base out of reach.
+    const baseSentence = baseQuoteShareSentence(tPdf, (status) => rfqStatusLabels.label(t, status as RfqStatus), {
+      baseQuote: rfq.baseQuote,
+      choice: rfq.baseQuoteOnShare,
+    });
     const ok = await confirm({
       title: tPdf('share.confirm.title', { id: rfq.businessId ?? rfq.id.slice(0, 8) }),
-      message: shareConfirmMessage(tPdf, (key, count, params) => tPlural('quote_requests', key, count, params), {
-        customer: shareCustomerName(tPdf, rfq.customer),
-        days: rfq.shareValidityDays ?? null,
-        now: new Date(),
-        language,
-      }),
+      // `specs/219-quote-base-document/` — what happens to the base, in a paragraph of its own.
+      message: (
+        <>
+          <p>
+            {shareConfirmMessage(tPdf, (key, count, params) => tPlural('quote_requests', key, count, params), {
+          customer: shareCustomerName(tPdf, rfq.customer),
+          days: rfq.shareValidityDays ?? null,
+          now: new Date(),
+          language,
+        })}
+          </p>
+          {/* Review round 4: asked again because the customer accepted the base meanwhile — said first. */}
+          {acceptedMeanwhile && rfq.baseQuote ? (
+            <p className="mt-2 font-medium">{tPdf('base.share.acceptedMeanwhile', { id: rfq.baseQuote.businessId })}</p>
+          ) : null}
+          {baseSentence !== null ? <p className="mt-2">{baseSentence}</p> : null}
+        </>
+      ),
       confirmLabel: tPdf('share.action'),
     });
     if (!ok) return;
@@ -601,18 +653,37 @@ export function RfqDetail(): ReactNode {
     try {
       await apiClient.post(
         `/api/v1/admin/quote-requests/${rfq.id}/share`,
-        {},
+        // The base's status as the question showed it (FR-055); none for a base out of reach.
+        rfq.baseQuote ? { confirmedBaseQuoteStatus: rfq.baseQuote.status } : {},
         { headers: { 'If-Match': `"${rfq.version}"` } },
       );
       actionStatus.show(tPdf('share.success'));
       setHistoryNonce((n) => n + 1);
       await refresh();
+      titleRef.current?.focus();
     } catch (err) {
       const refusal = shareRefusalOf(err);
       if (refusal === null) {
         // No envelope to show: the operator gets a sentence, the console the whole failure.
         console.error('[quote_requests] share failed without an API refusal', { quoteRequestId: rfq.id, error: err });
         setError(tPdf('share.error'));
+        return;
+      }
+      if (refusal.code === ERROR_CODES.RFQ_BASE_QUOTE_ACCEPTED) {
+        // Nothing was shared: read the quote again and ask again, now with the base accepted and
+        // saying so. A re-read that fails says the server's refusal instead, in the page alert.
+        let fresh: AdminRfqDetail;
+        try {
+          fresh = (await apiClient.get<{ data: AdminRfqDetail }>(`/api/v1/admin/quote-requests/${rfq.id}`)).data;
+        } catch (readError) {
+          console.error('[quote_requests] re-read after RFQ_BASE_QUOTE_ACCEPTED failed', { quoteRequestId: rfq.id, error: readError });
+          setShareRefusal(refusal);
+          setFocusAlert((n) => n + 1);
+          return;
+        }
+        await refresh();
+        setBusy(false);
+        await shareAsked(fresh, true);
         return;
       }
       if (shareRefusalNeedsReread(refusal)) {
@@ -626,10 +697,19 @@ export function RfqDetail(): ReactNode {
         actionStatus.show(refusal.message, 'info');
       } else {
         setShareRefusal(refusal);
+        // `specs/219-quote-base-document/` (ui.md §2) — after a conflict the focus goes to the message.
+        if (refusal.code === ERROR_CODES.VERSION_CONFLICT) setFocusAlert((n) => n + 1);
       }
     } finally {
       setBusy(false);
     }
+  };
+
+  /** `specs/219-quote-base-document/` — a refused choice save, said in the page alert with the focus. */
+  const choiceRefused = async (message: string, reread: boolean): Promise<void> => {
+    if (reread) await refresh();
+    setError(message);
+    setFocusAlert((n) => n + 1);
   };
 
   const copyId = useCallback(async (): Promise<void> => {
@@ -672,14 +752,17 @@ export function RfqDetail(): ReactNode {
 
   const displayId = rfq.businessId ?? rfq.id.slice(0, 8);
   const isTerminal = TERMINAL.includes(rfq.status);
+  /** Modify is drawn while the request can still change and the reader may change it. */
+  const modifyDrawn = !isTerminal && canHandle;
   // `specs/199-quote-request-parties/` (FR-020) — the quote's own currency; a reply that
   // predates it falls back to the first line's, as before.
   const currency = rfq.currency ?? rfq.items[0]?.lineCurrency ?? 'PLN';
   // Quote prices are net; surface VAT + gross so the total matches the order
-  // it converts into. `rfq.taxRate` is the flat rate resolved server-side.
-  // Exact decimal arithmetic (issue #417): the VAT on the net total, half-up.
-  const taxRate = rfq.taxRate ?? 0;
-  const totals = quoteTotals(rfq.items, taxRate);
+  // it converts into. The rates are resolved server-side: the buyer's present
+  // one, or the order's own once the quote became one (issue #3166).
+  // Exact decimal arithmetic (issue #417): the VAT per rate, half-up.
+  // Spec 208 — the read table (`QuoteLinesReadTable`) prints them: one VAT row per rate.
+  const totals = quoteTotals(rfq.items, rfq);
 
   // The operator's validity deadline, read once per render against the same
   // clock every branch below uses.
@@ -692,7 +775,8 @@ export function RfqDetail(): ReactNode {
   const validityReDatable = rfq.status === 'Pending' || rfq.status === 'Created from admin';
   // An own tab the screen draws, or a contributed one drawn now; anything else opens Overview
   // and the address is left alone (RT12, FR-014).
-  const tab = activeRfqTab(requestedTab, { terminal: isTerminal, contributed: contributed.tabs.map((item) => item.id) });
+  // Modify not drawn for a read-only role opens Overview, as on a closed request.
+  const tab = activeRfqTab(requestedTab, { terminal: !modifyDrawn, contributed: contributed.tabs.map((item) => item.id) });
   const ownTabBody = tab === 'overview' || tab === 'history';
   // `specs/192-quote-request-draft-share/` — strictly `false`: a reply without the
   // key (one that predates the feature) is a quote the customer already sees.
@@ -737,7 +821,7 @@ export function RfqDetail(): ReactNode {
     : {};
   const busyMarker = busy ? { 'aria-busy': true } : {};
   let primaryAction: ReactNode = null;
-  if (rfq.status === 'Pending') {
+  if (canHandle && rfq.status === 'Pending') {
     primaryAction = (
       <Button
         onClick={(): void => void approve()}
@@ -753,7 +837,7 @@ export function RfqDetail(): ReactNode {
   // `specs/192-quote-request-draft-share/` (US2) — the next step of a quote not
   // shared yet is sharing it. Like Approve, it waits for an unsaved Modify draft:
   // it would share the stored lines, not the ones on screen.
-  if (unshared && rfq.status === 'Created from admin') {
+  if (canHandle && unshared && rfq.status === 'Created from admin') {
     primaryAction = (
       <Button onClick={(): void => void share()} disabled={busy || draftOpen} {...busyMarker} {...draftBlocked}>
         {busy ? <Loader2 aria-hidden="true" className="motion-safe:animate-spin" /> : <Share2 aria-hidden="true" />}
@@ -768,7 +852,7 @@ export function RfqDetail(): ReactNode {
   // the parties card is where the contact is handed over to a branch account.
   // An older reply without parties keeps the step.
   const contactTakesBasket = rfq.parties === undefined || rfq.parties.contact.role === 'branch';
-  if (rfq.status === 'Approved' && contactTakesBasket) {
+  if (canHandle && rfq.status === 'Approved' && contactTakesBasket) {
     primaryAction = (
       <Button
         onClick={(): void => void convert()}
@@ -784,13 +868,29 @@ export function RfqDetail(): ReactNode {
   // Feature 153 — every state of the quote (owner answer Q3); only while the
   // document templates facility is present (FR-060), and the send only while
   // the transactional e-mails are too (FR-099).
-  const pdfPresent = isPresent('document_templates');
+  // The PDF stays behind `rfqs:handle` on the server: it may remember the template it was asked for.
+  const pdfPresent = canHandle && isPresent('document_templates');
   // Not while the quote is unshared (FR-007): the customer may not receive what
   // their account does not show yet. Preview and download stay.
   const pdfSendPresent = pdfPresent && isPresent('transactional_emails') && !unshared;
   const draftBlockedTitle = draftOpen ? t('rfq.detail.modify.unsaved.blocked') : undefined;
   const headerActions = (
     <DetailHeaderActions primary={primaryAction} moreDisabled={busy} status={actionStatus.props}>
+      {/* `specs/219-quote-base-document/` (FR-001; ui.md §1) — first in More, in every status, so More
+          is never empty and never starts with a separator. An open Modify draft does not hold it back:
+          leaving asks Save / Discard / Stay. Without `rfqs:handle` nothing in More is offered, so the
+          menu is not drawn at all (issue #3238). */}
+      {canHandle ? (
+        <RowActionMenuItem
+          onSelect={(): void => {
+            void navigate(`/quote-requests/new?baseQuoteId=${rfq.id}`);
+          }}
+        >
+          <CopyPlus aria-hidden="true" />
+          {tPdf('base.action')}
+        </RowActionMenuItem>
+      ) : null}
+      {pdfPresent ? <RowActionMenuSeparator /> : null}
       {pdfPresent ? (
         <RowActionMenuItem onSelect={(): void => setPdfMode('download')} disabled={draftOpen} title={draftBlockedTitle}>
           <FileDown aria-hidden="true" />
@@ -803,8 +903,8 @@ export function RfqDetail(): ReactNode {
           {tPdf('pdf.send')}
         </RowActionMenuItem>
       ) : null}
-      {!isTerminal && pdfPresent ? <RowActionMenuSeparator /> : null}
-      {!isTerminal ? (
+      {canHandle && !isTerminal ? <RowActionMenuSeparator /> : null}
+      {canHandle && !isTerminal ? (
         <RowActionMenuItem
           destructive
           onSelect={(): void => {
@@ -830,7 +930,9 @@ export function RfqDetail(): ReactNode {
             : { label: t('rfq.list.title'), to: '/quote-requests' }
         }
         title={
-          <>
+          // `specs/219-quote-base-document/` (final review, item 6) — where the focus lands after a
+          // share takes its own button away; the header's status line announces the result.
+          <span ref={titleRef} tabIndex={-1} className="inline-flex items-center gap-2.5 outline-none">
             <button
               type="button"
               onClick={(): void => void copyId()}
@@ -861,7 +963,7 @@ export function RfqDetail(): ReactNode {
                 {t('rfq.detail.badge.validityEnded')}
               </Badge>
             ) : null}
-          </>
+          </span>
         }
         description={
           <span>
@@ -904,7 +1006,9 @@ export function RfqDetail(): ReactNode {
                   : ''}
           </span>
         }
-        actions={headerActions}
+        // Issue #3238 — a reader is offered nothing here, and its status line only ever answers an
+        // action: no empty action area is drawn for them.
+        {...(canHandle ? { actions: headerActions } : {})}
         // The unshared line below sits close under the header; the header owns the gap.
         {...(shareAhead ? { className: 'mb-2' } : {})}
       />
@@ -917,13 +1021,13 @@ export function RfqDetail(): ReactNode {
       ) : null}
 
       {pageNotice === 'error' ? (
-        <Alert variant="destructive" className="mb-4">
+        <Alert ref={pageAlertRef} tabIndex={-1} variant="destructive" className="mb-4">
           <AlertDescription>
             {shareRefusal !== null && error === null ? (
               <ShareRefusalText
                 refusal={shareRefusal}
                 // The prices are set under Modify, which a closed quote does not have.
-                {...(!isTerminal ? { onGoToPrices: (): void => setTab('modify') } : {})}
+                {...(modifyDrawn ? { onGoToPrices: (): void => setTab('modify') } : {})}
               />
             ) : (
               (error ?? loadError)
@@ -955,12 +1059,15 @@ export function RfqDetail(): ReactNode {
                 date: formatDateTime(validity.expiresAt, language),
               })}
             </p>
-            <p className="mt-1">
-              {validityReDatable
-                ? t('rfq.detail.validity.lapsed.remedyEditable')
-                : t('rfq.detail.validity.lapsed.remedyLocked')}
-            </p>
-            {validityReDatable ? (
+            {/* The editable remedy is a step under Modify, which a read-only role does not have. */}
+            {validityReDatable && !canHandle ? null : (
+              <p className="mt-1">
+                {validityReDatable
+                  ? t('rfq.detail.validity.lapsed.remedyEditable')
+                  : t('rfq.detail.validity.lapsed.remedyLocked')}
+              </p>
+            )}
+            {validityReDatable && canHandle ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -1010,7 +1117,12 @@ export function RfqDetail(): ReactNode {
             >
               <Card>
                 <CardContent className="space-y-(--section-gap)">
-                  <AdminZone name="quote_request.detail.sidebar" props={{ quoteRequestId: id }} chrome="section" />
+                  <AdminZone
+                  name="quote_request.detail.sidebar"
+                  // `specs/219-quote-base-document/` (R-10) — the base's id, only when the reader may read it.
+                  props={{ quoteRequestId: id, ...(rfq.baseQuote ? { baseQuoteRequestId: rfq.baseQuote.id } : {}) }}
+                  chrome="section"
+                />
                 </CardContent>
               </Card>
             </aside>
@@ -1025,7 +1137,7 @@ export function RfqDetail(): ReactNode {
           )}
           items={[
             { value: 'overview', label: t('rfq.detail.tabs.overview'), icon: <ClipboardList /> },
-            ...(!isTerminal
+            ...(modifyDrawn
               ? [
                   {
                     value: 'modify' as const,
@@ -1071,7 +1183,7 @@ export function RfqDetail(): ReactNode {
                       isPersonal: rfq.organization?.isPersonal ?? false,
                       vatLine: rfq.organization ? (
                         <p className="text-muted-foreground">
-                          {t('rfq.detail.org.vat')}: {t(`rfq.detail.vatStatus.${rfq.organization.vatStatus}`)}
+                          {t('rfq.detail.org.vat')}: {t(rfqVatStatusKey(rfq.organization))}
                         </p>
                       ) : null,
                     }}
@@ -1080,6 +1192,7 @@ export function RfqDetail(): ReactNode {
                       await refresh();
                     }}
                     onSavedMessage={(message): void => actionStatus.show(message)}
+                    readOnly={!canHandle}
                   />
                 ) : (
                   <div className="grid gap-6 md:grid-cols-2">
@@ -1100,7 +1213,7 @@ export function RfqDetail(): ReactNode {
                           ) : null}
                           <p className="text-muted-foreground">
                             {t('rfq.detail.org.vat')}:{' '}
-                            {t(`rfq.detail.vatStatus.${rfq.organization.vatStatus}`)}
+                            {t(rfqVatStatusKey(rfq.organization))}
                           </p>
                         </div>
                       ) : (
@@ -1131,6 +1244,20 @@ export function RfqDetail(): ReactNode {
                   </div>
                 )}
 
+                {/* `specs/219-quote-base-document/` (FR-011, FR-012) — the quote's base and derived
+                    quotes, under the parties; absent when there is nothing to show. */}
+                <BaseQuotePanel
+                  quote={rfq}
+                  statusBadge={(status): ReactNode => (
+                    <Badge variant={STATUS_VARIANT[status as RfqStatus] ?? 'secondary'} className="text-xs font-medium">
+                      {rfqStatusLabels.label(t, status as RfqStatus)}
+                    </Badge>
+                  )}
+                  onSaved={refresh}
+                  onRefused={choiceRefused}
+                  disabled={busy || !canHandle}
+                />
+
                 {/* Issue #2628 — a quote a sales rep created carries a note written to the
                     customer, not one from them: the title follows who created the request. */}
                 {rfq.headerNote ? (
@@ -1150,19 +1277,14 @@ export function RfqDetail(): ReactNode {
                     <Badge variant="outline">{tPdf('parties.currencyValue', { currency })}</Badge>
                   }
                 >
-                  <QuoteLinesReadTable
-                    rfq={rfq}
-                    currentPrices={currentPrices}
-                    currency={currency}
-                    taxRate={taxRate}
-                    totals={totals}
-                  />
+                  <QuoteLinesReadTable rfq={rfq} currentPrices={currentPrices} currency={currency} totals={totals} />
                 </Section>
                 {/* Feature 055 — operator-defined custom fields for this quote request. */}
                 {!isTerminal ? (
                   <CustomFieldValuesPanel
                     entityType="quote_request"
                     values={rfq.customFieldValues ?? {}}
+                    readOnly={!canHandle}
                     save={async (values): Promise<void> => {
                       await apiClient.patch(
                         `/api/v1/admin/quote-requests/${rfq.id}`,
@@ -1191,7 +1313,7 @@ export function RfqDetail(): ReactNode {
           {/* Issue #1469 — mounted while the request can be modified and only
               hidden on the other tabs, so a tab switch keeps the draft. It sits
               inside the one panel; hidden, it is not exposed on another tab. */}
-          {!isTerminal && modifyOpened ? (
+          {modifyDrawn && modifyOpened ? (
             <div hidden={tab !== 'modify'} data-testid="rfq-modify-panel">
               <ModifyCard
                 key={modifyEpoch}
@@ -1941,6 +2063,7 @@ function ModifyCard({
   // customer's proposal from the line it is, not from whichever line happens
   // to share its product.
   const originalById = new Map(rfq.items.map((it) => [it.id, it]));
+  const rateByProduct = new Map(rfq.items.map((it) => [it.productId, lineTaxRate(rfq, it)]));
   const currency = rfq.currency ?? rfq.items[0]?.lineCurrency ?? 'PLN';
 
   /** A line's name: its stored product name, else its position (review fix N7). */
@@ -2251,9 +2374,11 @@ function ModifyCard({
                     return {
                       net: view.typedAgreed !== null && view.qtyNum > 0 ? view.typedAgreed * view.qtyNum : null,
                       reference: view.qtyNum > 0 ? referenceTotalOf(view.reference, view.qtyNum) : null,
+                      // A product added here has no rate until the revision is saved.
+                      taxRate: rateByProduct.get(l.productId) ?? null,
                     };
                   }),
-                  rfq.taxRate ?? 0,
+                  null,
                 ),
                 currency,
               )}

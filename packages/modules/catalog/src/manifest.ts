@@ -412,7 +412,7 @@ export const manifest = defineModuleManifest({
       name: 'seoProductMetaWritePort',
       kind: 'refuses-without',
       whenAbsent:
-        'a product save that changes SEO fields is refused while SEO is off; saves without SEO changes, and duplicates, are unaffected',
+        'while SEO is off, a product save changing SEO fields is refused and a products import refuses its SEO cells, the rest applying; other saves and duplicates are unaffected',
       reason:
         'Feature 174. The editor saves the product and its SEO fields as one Command: the SEO rows ' +
         'are written on that Command\'s EntityManager, so an SEO refusal rolls the catalog rows back ' +
@@ -420,6 +420,19 @@ export const manifest = defineModuleManifest({
         'and a duplicate probes `effectiveState.isPresent(\'seo\')` first and copies no metadata ' +
         'while `seo` is off. Not `dependencies`: `seo` declares this module, and this module is ' +
         'non-deactivatable.',
+    },
+    {
+      // Spec 216 (`contracts/ports.md` §9, research R-5) — the products export's SEO columns.
+      moduleId: 'seo',
+      name: 'seoMetaOverrideReadPort',
+      kind: 'degrades-without',
+      whenAbsent: 'the products export carries no SEO columns',
+      reason:
+        'Spec 216. The products export lists each product\'s own SEO values beside its catalog ' +
+        'values so a file round-trips. `exportScopedValues` probes `effectiveState.isPresent(\'seo\')` ' +
+        'before resolving the port, so while `seo` is off the file is the catalog file it was, and ' +
+        'the columns come back when it is switched on. Not `dependencies`: `seo` declares this ' +
+        'module, and this module is non-deactivatable.',
     },
     {
       moduleId: 'url_redirects',
@@ -432,6 +445,15 @@ export const manifest = defineModuleManifest({
         'keys and category paths. Nothing is read back: the registry lists only sources ' +
         'whose module is effectively present. Not `dependencies`: this module is ' +
         'non-deactivatable, so that would make `url_redirects.enabled` a dead switch.',
+    },
+    {
+      moduleId: 'seo',
+      name: 'seoSitemapSourceRegistry',
+      kind: 'contributes-to',
+      reason:
+        'Lists this module’s pages in each channel’s sitemap: a push, from its contribution-only ' +
+        'boot hook, of the `products` and `categories` sources. Nothing is read back. Not ' +
+        '`dependencies`: `seo` declares this module, and this module is non-deactivatable.',
     },
     {
       moduleId: 'admin_search',
@@ -714,6 +736,8 @@ export const manifest = defineModuleManifest({
     { code: 'BULK_TOO_LARGE' },
     { code: 'BUNDLE_SLOT_NOT_FOUND' },
     { code: 'BUNDLE_SLOT_OPTION_NOT_FOUND' },
+    // A product listing or its filter counts that reached the 5 s statement time limit (issue #3576).
+    { code: 'CATALOG_LISTING_TIMED_OUT' },
     // Issue #624 (#86) — the category refusals, which were `VALIDATION_FAILED`.
     { code: 'CATEGORY_HAS_CHILDREN' },
     { code: 'CATEGORY_MOVE_CYCLE' },
@@ -732,6 +756,8 @@ export const manifest = defineModuleManifest({
     { code: 'CATEGORIES_IMPORT_IN_PROGRESS' },
     // Feature 214 — a key write that waited its 5 s for the category row or a key lock another save holds.
     { code: 'CATEGORY_URL_KEY_WRITE_CONTENDED' },
+    // Issue #3268 — a product key write or a join that waited its 5 s for another one.
+    { code: 'PRODUCT_URL_KEYS_BUSY' },
     // Issue #1218 (#86) — a capability a stored content attribute holds off.
     { code: 'CONTENT_ATTRIBUTE_CAPABILITY_LOCKED' },
     { code: 'FIELD_IMMUTABLE' },
@@ -786,7 +812,19 @@ export const manifest = defineModuleManifest({
     // Feature 214 — `category`: a category key write naming an unknown channel or a language the
     // channel does not offer (the base sentence speaks of a product's channels).
     { code: 'SCOPE_INVALID', tokens: ['category'] },
-    { code: 'SCOPED_VALUE_INVALID' },
+    // Spec 220 — a refused canonical page of a product save names its reason.
+    {
+      code: 'SCOPED_VALUE_INVALID',
+      tokens: [
+        'canonical_malformed',
+        'canonical_unsafe_path',
+        'canonical_has_query',
+        'canonical_protected_path',
+        'canonical_too_long',
+        'canonical_target_self',
+        'canonical_target_missing',
+      ],
+    },
     { code: 'SELECTION_TOO_LARGE' },
     // Issue #624 (#86) — a grouped product naming itself as a child, and a
     // SKU rename onto a SKU a product or a variant holds (was `400
@@ -798,7 +836,9 @@ export const manifest = defineModuleManifest({
     { code: 'TARGET_PRODUCT_NOT_FOUND' },
     { code: 'UNKNOWN_OPTION' },
     { code: 'URL_KEY_REDIRECT_TAKEOVER_REQUIRED' },
-    { code: 'URL_KEY_TAKEN' },
+    // Issue #3268 — a product that cannot join a sales channel; without a token, a key write.
+    { code: 'CHANNEL_LANGUAGE_URL_KEY_CONFLICTS' },
+    { code: 'URL_KEY_TAKEN', tokens: ['joins_channel', 'joins_channel_former', 'joins_channel_hidden', 'moves_to_default', 'moves_to_default_former', 'moves_to_default_hidden'] },
     { code: 'URL_REDIRECT_NOT_FOUND' },
     { code: 'VARIANT_AXIS_MISSING' },
     { code: 'VARIANT_COMBINATION_EXISTS' },

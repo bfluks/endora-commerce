@@ -43,7 +43,8 @@ describe('quote_requests admin search provider — descriptor', () => {
     expect(provider).toMatchObject({
       entityType: 'quote_requests.quote_request',
       moduleId: 'quote_requests',
-      requiredPermission: 'rfqs:handle',
+      // Issue #3238 — the list's gate: either code opens it.
+      requiredPermission: ['rfqs:read', 'rfqs:handle'],
       weight: 200,
       icon: 'ClipboardList',
       labelKey: 'adminSearch.group.label',
@@ -95,6 +96,8 @@ describe('quote_requests admin search provider — mapping', () => {
     ['Created from admin', true, 'list.sharing.shared'],
     ['Pending', true, 'adminSearch.status.pending'],
     ['Canceled', false, 'adminSearch.status.canceled'],
+    // Spec 219 (FR-050) — a Superseded quote is named by its own label.
+    ['Superseded', true, 'adminSearch.status.superseded'],
   ])('labels %s (shared: %s) with %s', async (status, sharedWithCustomer, label) => {
     const provider = createQuoteRequestAdminSearchProvider({
       search: async () => ({ rows: [{ ...row, status, sharedWithCustomer }], hasMore: false }),

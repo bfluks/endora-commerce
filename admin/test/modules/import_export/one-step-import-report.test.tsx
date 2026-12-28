@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import type { Bundle } from '@endora-commerce/admin-kit/i18n';
 import { adminSession, renderWithSession } from '../../helpers/render-with-session';
 import { expectNoAxeViolations } from '../../helpers/axe';
@@ -27,7 +28,12 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del
 
 vi.mock('@endora-commerce/admin-kit/lib', async () => {
   const actual = await vi.importActual<typeof import('@endora-commerce/admin-kit/lib')>('@endora-commerce/admin-kit/lib');
-  return { ...actual, apiClient: { ...actual.apiClient, ...api } };
+  return {
+    ...actual,
+    apiClient: { ...actual.apiClient, ...api },
+    // Spec 216 — the screen reads module presence; every module is present here.
+    useModulePresence: () => ({ isPresent: (): boolean => true }),
+  };
 });
 
 const { default: ImportExportPage } = await import('../../../../packages/modules/import_export/src/admin/pages/ImportExportPage');
@@ -52,7 +58,7 @@ function keyBundle(): Bundle {
 }
 
 function renderPage(): void {
-  renderWithSession(<ImportExportPage />, {
+  renderWithSession(<MemoryRouter><ImportExportPage /></MemoryRouter>, {
     session: adminSession({ permissions: ['catalog:read', 'catalog:write'] }),
     bundle: keyBundle(),
   });

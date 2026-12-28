@@ -1,4 +1,5 @@
 import type {
+  RfqStatus,
   AdminSearchFieldDescriptor,
   AdminSearchProvider,
   AdminSearchProviderQuery,
@@ -21,7 +22,9 @@ export const QUOTE_REQUEST_ADMIN_SEARCH_STATUS_KEYS: Readonly<Record<string, str
   Approved: 'adminSearch.status.approved',
   Completed: 'adminSearch.status.completed',
   Expired: 'adminSearch.status.expired',
-};
+  // `specs/219-quote-base-document/` (FR-050).
+  Superseded: 'adminSearch.status.superseded',
+} satisfies Record<RfqStatus, string>;
 
 /**
  * `Created from admin` says who made the quote request, not where it stands;
@@ -65,7 +68,7 @@ export interface QuoteRequestAdminSearchProviderDeps {
 
 /**
  * The Quote Request provider. Visibility is the quote request list's: the
- * `rfqs:handle` gate its route enforces, and its organization visibility
+ * `rfqs:read` or `rfqs:handle` gate its route enforces, and its organization visibility
  * (tenant scope, then the sales-representative rule for any role other than
  * the platform administrator) applied in the service's statement.
  */
@@ -77,7 +80,7 @@ export function createQuoteRequestAdminSearchProvider(
     moduleId: 'quote_requests',
     labelKey: 'adminSearch.group.label',
     icon: 'ClipboardList',
-    requiredPermission: 'rfqs:handle',
+    requiredPermission: ['rfqs:read', 'rfqs:handle'],
     weight: 200,
     fields: QUOTE_REQUEST_ADMIN_SEARCH_FIELDS,
     async search(query: AdminSearchProviderQuery) {

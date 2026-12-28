@@ -336,3 +336,14 @@ export const categoryUrlKeyWriteOutcomeSchema = z.union([
   }),
 ]);
 export type CategoryUrlKeyWriteOutcome = z.infer<typeof categoryUrlKeyWriteOutcomeSchema>;
+
+/**
+ * Whether a stored slug names this category: by its Global key, or by one it had before (issues
+ * #3087, #3088). The backend lists no former slug that is another live category's Global key.
+ */
+export function categoryHasSlug(
+  category: { readonly slug: string; readonly formerSlugs?: readonly string[] | undefined },
+  slug: string,
+): boolean {
+  return category.slug === slug || (category.formerSlugs?.includes(slug) ?? false);
+}

@@ -6,6 +6,7 @@ import { NoFixedPriceMarker } from '@endora-commerce/admin-kit/components';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { useRfqNumberFormat } from '../number-format.js';
 import { SectionSummary, sectionTotals, useSectionSummaryText } from '../line-groups.js';
+import { lineTaxRate, type QuoteTaxRates, type QuoteTotals } from '../quote-totals.js';
 import {
   DifferenceCell,
   ReferenceCell,
@@ -69,10 +70,12 @@ export interface ReadTableLine extends ReferenceLine {
   groupId?: string | null;
   position?: number;
   noFixedPrice?: true;
+  /** Issue #3166 — the line's own VAT rate, read on a `mixed` quote (`lineTaxRate`). */
+  taxRate?: number;
 }
 
 export interface QuoteLinesReadTableProps {
-  readonly rfq: {
+  readonly rfq: QuoteTaxRates & {
     readonly id: string;
     readonly items: readonly ReadTableLine[];
     readonly itemGroups?: readonly LineGroup[] | undefined;
@@ -80,9 +83,11 @@ export interface QuoteLinesReadTableProps {
   };
   readonly currentPrices: CurrentPrices;
   readonly currency: string;
-  readonly taxRate: number;
-  /** The quote's net, VAT and gross (`quoteTotals`); `null` while a line is unpriced. */
-  readonly totals: { net: number; tax: number; gross: number } | null;
+  /**
+   * The quote's net, VAT per rate and gross (`quoteTotals(rfq.items, rfq)`); `null` while a line is
+   * unpriced. With the VAT not known, `gross` is `null` and the total is the net.
+   */
+  readonly totals: QuoteTotals | null;
 }
 
 /** Identity, quantity, reference, proposed, difference, agreed, line total. */
@@ -90,7 +95,7 @@ const BASE_COLUMN_COUNT = 7;
 
 const EMPTY_SEPARATORS: readonly QuoteRequestSeparator[] = [];
 
-export function QuoteLinesReadTable({ rfq, currentPrices, currency, taxRate, totals }: QuoteLinesReadTableProps): ReactNode {
+export function QuoteLinesReadTable({ rfq, currentPrices, currency, totals }: QuoteLinesReadTableProps): ReactNode {
   const t = useTranslation('core');
   const tQuote = useTranslation('quote_requests');
   const format = useRfqNumberFormat();
@@ -208,8 +213,10 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, taxRate, tot
                             section.lines.map((it) => ({
                               net: it.agreedUnitPrice !== null ? Number(lineAmountHalfUp(it.agreedUnitPrice, it.quantity)) : null,
                               reference: referenceTotalOf(referenceViewOf(it, currentPrices), it.quantity),
+                              // Issue #3166 — each line at its own rate; `null` = the VAT is not known.
+                              taxRate: lineTaxRate(rfq, it),
                             })),
-                            taxRate,
+                            null,
                           ),
                           currency,
                         )}
@@ -222,20 +229,30 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, taxRate, tot
           </TableBody>
           {totals !== null ? (
             <tfoot className="border-t [&_td]:p-2 [&_th]:p-2">
-              {taxRate > 0 ? (
+              {totals.vatRows.length > 0 ? (
                 <>
                   <TotalRow columnCount={columnCount} label={t('rfq.detail.netLabel')} amount={format.money(totals.net, currency)} />
-                  <TotalRow
-                    columnCount={columnCount}
-                    label={t('rfq.detail.taxLabel', { rate: (taxRate * 100).toFixed(0) })}
-                    amount={format.money(totals.tax, currency)}
-                  />
+                  {/* Issue #3166 — one VAT row per rate. */}
+                  {totals.vatRows.map((row) => (
+                    <TotalRow
+                      key={row.rate}
+                      columnCount={columnCount}
+                      label={t('rfq.detail.taxLabel', { rate: (row.rate * 100).toFixed(0) })}
+                      amount={format.money(row.vat, currency)}
+                    />
+                  ))}
                 </>
               ) : null}
               <TotalRow
                 columnCount={columnCount}
-                label={taxRate > 0 ? t('rfq.detail.grossLabel') : t('rfq.detail.totalLabel')}
-                amount={format.money(totals.gross, currency)}
+                label={
+                  totals.gross === null
+                    ? t('rfq.detail.netLabel')
+                    : totals.vatRows.length > 0
+                      ? t('rfq.detail.grossLabel')
+                      : t('rfq.detail.totalLabel')
+                }
+                amount={format.money(totals.gross ?? totals.net, currency)}
                 strong
               />
             </tfoot>

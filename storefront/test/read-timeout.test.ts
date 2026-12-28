@@ -35,17 +35,26 @@ const { apiGet, apiGetForViewer, StorefrontApiError } = await import('../lib/api
 const { READ_TIMEOUT_MS, PAGE_READS_TIMEOUT_MS } = await import('../lib/api/read-timeout');
 const { errorSignals } = await import('../lib/api/backend-reachability');
 const { productIdForKey } = await import('../app/(catalog)/p/[slug]/resolution');
+const { landingAddress } = await import('../app/(catalog)/c/[slug]/[landing]/resolution');
+const { getCategoryLandingPages } = await import('../lib/api/filter-landing-pages');
 const { getCmsPageBySlug } = await import('../lib/api/cms');
 const { getHomepageConfig } = await import('../lib/api/homepage');
 const { apiGetAuthed, apiMutate } = await import('../lib/api/mutations');
 const { getSpeculationRulesConfig } = await import('../lib/api/speculation-rules');
-const { getCartItemCount } = await import('../lib/api/cart');
+const { getCart, getCartItemCount, getCartUpsells, listOrganizationCarts, touchCart } = await import('../lib/api/cart');
+const guest = await import('../lib/api/returns-guest');
+const { openReturnAttachment } = await import('../lib/api/returns');
+const comparisons = await import('../lib/api/comparisons');
 const { getStorefrontQuoteRequestSettings } = await import('../lib/api/rfq');
 const { fetchPwaConfig } = await import('../lib/api/pwa-server');
 const { getNewsletterStatus } = await import('../lib/api/newsletter');
 
 const fetchMock = vi.fn<typeof fetch>();
 const never = (): Promise<Response> => new Promise(() => {});
+/** No answer until the caller gives up, as `fetch` behaves with a signal. */
+const aborting: typeof fetch = (_url, init) =>
+  new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason as Error)));
+const endless = (): Response => new Response(new ReadableStream({ start: (c) => c.enqueue(new Uint8Array([123])) }));
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
 
 /** How a promise ended after `ms`, without leaving its rejection unhandled. */
@@ -139,9 +148,101 @@ describe('the readers with a request of their own', () => {
     expect(await after(READ_TIMEOUT_MS, read())).toEqual({ value: fallback });
   });
 
-  it('a write has no limit: it may still succeed after the visitor was told it had not', async () => {
+  const pageReads: Array<[string, () => Promise<unknown>]> = [
+    ['cart', () => getCart({ session: 's' })],
+    ['cart upsells', () => getCartUpsells({ session: 's' })],
+    ["the organization's carts", () => listOrganizationCarts({ session: 's' })],
+    ['guest complaint form', () => guest.getGuestFormConfig('g')],
+    ['tracked complaint', () => guest.getTrackedCase('t')],
+  ];
+
+  it.each([
+    ...pageReads,
+    ['comparison', () => comparisons.getMyComparison('web')],
+    ['shared comparison', () => comparisons.getSharedComparison('t', 'web')],
+  ])('%s: gives up as a read does', async (_name, read) => {
+    fetchMock.mockImplementation(aborting);
+    const pending = read();
+    expect(await after(READ_TIMEOUT_MS - 1, pending)).toBe('pending');
+    expect(errorSignals(await after(1, pending))).toContain('TimeoutError');
+  });
+
+  it.each(pageReads)('%s: also on a body that never ends', async (_name, read) => {
+    fetchMock.mockImplementation(async () => endless());
+    expect(errorSignals(await after(READ_TIMEOUT_MS, read()))).toContain('TimeoutError');
+  });
+
+  it('the guest entry is not offered when the backend does not answer', async () => {
     fetchMock.mockImplementation(never);
-    expect(await after(PAGE_READS_TIMEOUT_MS * 3, apiMutate({ method: 'POST', path: '/x' }))).toBe('pending');
+    expect(await after(READ_TIMEOUT_MS, guest.getGuestAvailability())).toEqual({ value: false });
+  });
+
+  it.each([
+    ['any mutation', () => apiMutate({ method: 'POST', path: '/x' })],
+    ['cart', () => touchCart({ session: 's' })],
+    ['guest complaint', () => guest.fileGuestComplaint('g', {} as never)],
+    ['guest upload', () => guest.uploadGuestFile('g', { type: 'photo', file: new Blob(['x']), filename: 'x.png' } as never)],
+    ['guest session', () => guest.leaveGuestSession('g')],
+    ['comparison', () => comparisons.addProductToCompare('p', 'web')],
+    ['comparison removal', () => comparisons.removeProductFromCompare('p', 'web')],
+  ])('a write has no limit: it may still succeed after the visitor was told it had not (%s)', async (_name, write) => {
+    fetchMock.mockImplementation(never);
+    expect(await after(PAGE_READS_TIMEOUT_MS * 3, write())).toBe('pending');
+    expect(fetchMock.mock.calls[0]![1]).not.toHaveProperty('signal');
+  });
+});
+
+// Issue #2942 — the limit is for the answer to begin; a download takes as long as it takes.
+describe('a file', () => {
+  const files = [
+    ['of a return', () => openReturnAttachment('s', 'r', 'a')],
+    ['of a tracked complaint', () => guest.openTrackedFile('t', 'a')],
+  ] as const;
+
+  it.each(files)('%s: is not waited for without end', async (_name, open) => {
+    fetchMock.mockImplementation(aborting);
+    const pending = open();
+    expect(await after(READ_TIMEOUT_MS - 1, pending)).toBe('pending');
+    expect(await after(1, pending)).toMatchObject({ value: { status: 504 } });
+    expect(fetchMock.mock.calls[0]![1]!.signal!.aborted).toBe(true);
+  });
+
+  it.each(files)('%s: is not cut off once it has begun', async (_name, open) => {
+    fetchMock.mockImplementation(async () => endless());
+    expect(await after(0, open())).toMatchObject({ value: { status: 200 } });
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS * 10);
+    expect(fetchMock.mock.calls[0]![1]!.signal!.aborted).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(files)('%s: a failure is no slow answer', async (_name, open) => {
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+    expect(await after(0, open())).toBeInstanceOf(TypeError);
+  });
+
+  it('the PDF of a comparison is made on request and has longer to begin', async () => {
+    fetchMock.mockImplementation(aborting);
+    const pending = comparisons.exportComparisonPdf({ locale: 'en-US', hideEmptyRows: false, channelCode: 'web' });
+    expect(await after(comparisons.PDF_TIMEOUT_MS - 1, pending)).toBe('pending');
+    expect(errorSignals(await after(1, pending))).toContain('TimeoutError');
+  });
+});
+
+// `specs/218-filter-landing-pages/` — the read that decides whether the address exists, and the one that adds links.
+describe('the landing page reads', () => {
+  const modules = { isPresent: () => true } as never;
+
+  it('fail the address, and never call it missing, when the backend does not answer', async () => {
+    const category = { kind: 'category', categoryId: 'id-1', key: 'drills', globalKey: 'drills', paths: { canonical: '/c/drills', alternates: [], xDefault: null } };
+    fetchMock.mockImplementation((url) => (String(url).includes('/filter-landing-pages/') ? never() : Promise.resolve(json({ data: category }))));
+    const error = await after(READ_TIMEOUT_MS, landingAddress('drills', 'bosch', {}, modules));
+    expect(errorSignals(error)).toContain('TimeoutError');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/filter-landing-pages/resolve'))).toBe(true);
+  });
+
+  it('leave the category without its links', async () => {
+    fetchMock.mockImplementation(never);
+    expect(await after(READ_TIMEOUT_MS, getCategoryLandingPages('id-1', {}, modules))).toEqual({ value: [] });
   });
 });
 

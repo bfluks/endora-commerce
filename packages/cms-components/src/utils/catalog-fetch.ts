@@ -1,5 +1,5 @@
 import type { CmsBlogPostCard } from '../schema/blog-types.js';
-import { categoryLogicalPath } from '@endora-commerce/contracts';
+import { categoryHasSlug, categoryLogicalPath } from '@endora-commerce/contracts';
 import type { CmsCategoryNode, CmsProductSummary } from '../schema/catalog-types.js';
 import type { CatalogCategoryItem } from './block-data.js';
 import { getCatalogPreviewApi, type FormBlockData, type NewsletterConsentBlockData } from './catalog-preview-bridge.js';
@@ -27,6 +27,19 @@ export interface ListProductsResponse {
   data: CmsProductSummary[];
 }
 
+/**
+ * The products of a block's slugs, in their order, each once: a key it had before and the one it has
+ * now may stand side by side (issue #3088).
+ */
+export function distinctProducts(products: ReadonlyArray<CmsProductSummary | null | undefined>): CmsProductSummary[] {
+  const seen = new Set<string>();
+  return products.filter((product): product is CmsProductSummary => {
+    if (!product || seen.has(product.id)) return false;
+    seen.add(product.id);
+    return true;
+  });
+}
+
 export async function fetchProductsBySlugs(slugs: string[]): Promise<CmsProductSummary[]> {
   if (slugs.length === 0) return [];
   const preview = getCatalogPreviewApi();
@@ -36,7 +49,8 @@ export async function fetchProductsBySlugs(slugs: string[]): Promise<CmsProductS
     slugs.map(async (slug) => {
       try {
         const res = await fetchJson<{ data: CmsProductSummary }>(
-          `/api/v1/catalog/products/${encodeURIComponent(slug)}`,
+          // Issue #3088 — a document keeps the slug it was saved with.
+          `/api/v1/catalog/products/${encodeURIComponent(slug)}?formerSlug=accept`,
         );
         return res.data;
       } catch {
@@ -44,8 +58,7 @@ export async function fetchProductsBySlugs(slugs: string[]): Promise<CmsProductS
       }
     }),
   );
-  const bySlug = new Map(results.filter(Boolean).map((p) => [p!.slug, p!]));
-  return slugs.map((s) => bySlug.get(s)).filter(Boolean) as CmsProductSummary[];
+  return distinctProducts(results);
 }
 
 export async function fetchProductsList(query: {
@@ -133,7 +146,7 @@ export function categoryItemPath(item: Pick<CatalogCategoryItem, 'slug' | 'urlKe
 
 function findCategory(nodes: CmsCategoryNode[], slug: string): CmsCategoryNode | null {
   for (const node of nodes) {
-    if (node.slug === slug) return node;
+    if (categoryHasSlug(node, slug)) return node;
     const found = findCategory(node.children, slug);
     if (found) return found;
   }
@@ -151,8 +164,8 @@ export function filterCategories(
 ): CatalogCategoryItem[] {
   const flat = flattenCategories(nodes);
   if (opts.selectionMode === 'manual') {
-    const slugSet = new Set(opts.categorySlugs ?? []);
-    return flat.filter((c) => slugSet.has(c.slug));
+    const chosen = new Set((opts.categorySlugs ?? []).map((slug) => findCategory(nodes, slug)?.slug));
+    return flat.filter((c) => chosen.has(c.slug));
   }
   if (opts.selectionMode === 'childrenOf' && opts.parentSlug) {
     const parent = findCategory(nodes, opts.parentSlug);

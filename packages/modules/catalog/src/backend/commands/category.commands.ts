@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   ERROR_CODES,
@@ -19,7 +20,8 @@ import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kerne
 import { Category } from '../entities/category.entity.js';
 import { CategoryUpgradeSlugRename } from '../entities/category-upgrade-slug-rename.entity.js';
 import type { CategoryEvents } from '../services/category-admin.service.js';
-import { CategoryUrlKeyService, lockNotAvailable, type CategoryUrlKeyEffects } from '../services/category-url-key.service.js';
+import { lockNotAvailable } from '../services/lock-wait.js';
+import { CategoryUrlKeyService, type CategoryUrlKeyEffects } from '../services/category-url-key.service.js';
 import { boundedCategoryCommand, categoryTreeBusy } from '../services/category-write-wait.js';
 import {
   requireLinkableAsset,
@@ -236,7 +238,8 @@ async function assertNoCycle(em: EntityManager, movedId: string, newParentId: st
 
 /**
  * `category.create` — the admin create (`POST …/categories`), and the port's
- * `create`. Binds the new category to the system-default sales channel inside
+ * `create`. A child copies its parent's channels (issue #2680); then a category in
+ * no channel is bound to the system-default sales channel inside
  * the Command's transaction (feature 005 / FR-011, issue #1970), so a create
  * that fails after the bind leaves neither the category nor its membership,
  * and the membership's own audit entry goes with them. Emits
@@ -249,7 +252,7 @@ export function makeCreateCategoryCommand(
      * The kernel's membership writer. Optional so narrow tests can construct
      * the Command without sales channels; every composition provides it.
      */
-    salesChannelMembership?: Pick<SalesChannelMembershipPort, 'bindToDefaultIfEmpty'> | undefined;
+    salesChannelMembership?: Pick<SalesChannelMembershipPort, 'bindToDefaultIfEmpty' | 'copyMemberships'> | undefined;
     /** Feature 214 — the one key writer; the service when absent. */
     urlKeys?: CategoryUrlKeyWriter | undefined;
     /** Feature 214 — emits `category.url_keys.updated.v1` beside `category.created.v1`. */
@@ -291,12 +294,15 @@ export function makeCreateCategoryCommand(
       );
       if (effects.after.urlKeys.length > 0) deps.emit?.(categoryUrlKeysUpdatedEvent(id));
       // After the row is written, on this `em`: the writer enlists in the open
-      // transaction, so the bridge row and its audit entry commit or roll back
-      // with the category.
-      await deps.salesChannelMembership?.bindToDefaultIfEmpty('category', created.id, {
-        em,
-        actorAdminUserId: actor.actorAdminUserId,
-      });
+      // transaction, so the bridge rows and their audit entries commit or roll back
+      // with the category. Issue #2680 (ruling (a)): a child first takes its
+      // parent's channels, so it is shown wherever the parent is; the default bind
+      // then binds only a category the copy left in no channel, as for a root.
+      const membershipOptions = { em, actorAdminUserId: actor.actorAdminUserId };
+      if (input.parentCategoryId) {
+        await deps.salesChannelMembership?.copyMemberships('category', input.parentCategoryId, created.id, membershipOptions);
+      }
+      await deps.salesChannelMembership?.bindToDefaultIfEmpty('category', created.id, membershipOptions);
       return {
         result: created,
         before: null,
@@ -315,6 +321,25 @@ export function makeCreateCategoryCommand(
     event: (cat) => categoryCreatedEvent(cat.id),
   });
 }
+
+/** The sorted custom-field keys whose value differs between two bags; `null` and absent are one. */
+function changedCustomFieldKeys(before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): string[] {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...keys].filter((key) => !isDeepStrictEqual(before[key] ?? null, after[key] ?? null)).sort();
+}
+
+/**
+ * Every column `category.update` can write, for its entry's two states: one function, so a column
+ * cannot be recorded on one side only, or be written and left out.
+ */
+const updatableColumns = (cat: Category) => ({
+  name: cat.name,
+  slug: cat.slug,
+  parentCategoryId: cat.parentCategoryId ?? null,
+  sortOrder: cat.sortOrder,
+  isActive: cat.isActive,
+  mainImageAssetId: cat.mainImageAssetId ?? null,
+});
 
 /** {@link makeUpdateCategoryCommand}'s input. */
 export interface UpdateCategoryCommandInput {
@@ -364,13 +389,7 @@ export function makeUpdateCategoryCommand(
       // move committed it.
       if (patch.parentCategoryId) await lockCategoryTree(em);
       const cat = await loadLiveCategory(em, id);
-      const before = {
-        name: cat.name,
-        slug: cat.slug,
-        parentCategoryId: cat.parentCategoryId ?? null,
-        sortOrder: cat.sortOrder,
-        isActive: cat.isActive,
-      };
+      const before = updatableColumns(cat);
       // Feature 214 — the keys first, through the one writer: it locks the category row, then
       // re-reads it and its key rows, then locks the key texts (nothing else of this patch is
       // pending yet, so the re-read loses nothing): the Global key and the scoped keys.
@@ -414,19 +433,20 @@ export function makeUpdateCategoryCommand(
         }
         cat.mainImageAssetId = patch.mainImageAssetId;
       }
+      let changedCustomFields: string[] = [];
       if (input.customFields !== undefined) {
-        // A copy, so a merge that mutates its argument cannot rewrite the stored bag in place.
+        // Copies, so a merge that mutates its argument can rewrite neither the stored bag in place
+        // nor, at any depth, the values its answer is compared with.
+        const stored = structuredClone(cat.customFieldValues ?? {});
         cat.customFieldValues = await input.customFields({ ...(cat.customFieldValues ?? {}) });
+        changedCustomFields = changedCustomFieldKeys(stored, cat.customFieldValues ?? {});
       }
       await em.flush();
-      const after = {
-        name: cat.name,
-        slug: cat.slug,
-        parentCategoryId: cat.parentCategoryId ?? null,
-        sortOrder: cat.sortOrder,
-        isActive: cat.isActive,
-      };
-      if (!effects) return { result: cat, before, after };
+      const after = updatableColumns(cat);
+      // Issue #1972 — a write of custom-field values alone leaves the columns equal, so the entry
+      // names the fields that changed (`specs/conventions/audit-state.md`: names, never values).
+      const named = changedCustomFields.length > 0 ? { changedCustomFields } : {};
+      if (!effects) return { result: cat, before, after: { ...after, ...named } };
       // Feature 214 (data-model §6) — a key write records the key lists and names what changed.
       const changedFields = (Object.keys(after) as Array<keyof typeof after>).filter(
         (field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]),
@@ -435,7 +455,7 @@ export function makeUpdateCategoryCommand(
       return {
         result: cat,
         before: { ...before, urlKeys: effects.before.urlKeys },
-        after: { ...after, urlKeys: effects.after.urlKeys, changedFields: changedFields.sort(), ...confirmedShadowsOf(options) },
+        after: { ...after, urlKeys: effects.after.urlKeys, changedFields: changedFields.sort(), ...named, ...confirmedShadowsOf(options) },
       };
     },
     // Feature 068 — the subtree's products carry this category's slug and
@@ -613,7 +633,11 @@ export function makeUndoDisableFormerSpellingCommand(input: { categoryId: string
     objectType: 'category',
     objectId: categoryId,
     run: async ({ em }) => {
-      const kept = isUuidShape(renameId) ? await em.findOne(CategoryUpgradeSlugRename, { id: renameId, categoryId }) : null;
+      // Both ids are checked before the read, so a malformed one answers the same 404 as an unknown one.
+      const kept =
+        isUuidShape(renameId) && isUuidShape(categoryId)
+          ? await em.findOne(CategoryUpgradeSlugRename, { id: renameId, categoryId })
+          : null;
       const revert = kept?.legacyRedirectRevert ?? null;
       if (!kept || !revert) {
         throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'This former spelling of the category has no disable to undo.');

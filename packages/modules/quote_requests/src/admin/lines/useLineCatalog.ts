@@ -13,7 +13,7 @@ import { apiClient, useAuth } from '@endora-commerce/admin-kit/lib';
  * — the identification data of quote lines: the configured attribute columns, the kind attribute,
  * and per line its sku, thumbnail, column values and kind value.
  *
- * - A saved quote's stored lines are read with `GET :id/line-catalog` (`rfqs:handle` only), asked
+ * - A saved quote's stored lines are read with `GET :id/line-catalog` (`rfqs:read` or `rfqs:handle`), asked
  *   again when the set of stored products changes — not when a price, a quantity or the status does.
  * - Lines not saved yet (an addition on *Modify*, the create screen) are read with
  *   `POST line-catalog`, only for product keys not answered yet, in batches of at most 200. That

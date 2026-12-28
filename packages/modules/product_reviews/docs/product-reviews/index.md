@@ -7,17 +7,8 @@ description: Ratings and texts signed-in customers write about products — how 
 
 The **Product reviews** module (`product_reviews`) is where ratings and texts customers write about
 products live. A review belongs to a product, never to one of its variants, and carries the sales
-channel and the language it was written in.
-
-:::note
-
-This version of the module has the storefront API, the admin API and the admin screens: signed-in
-customers can write, edit, delete and report reviews through the API, anyone can read the published ones, and
-administrators approve, reject, answer and redact reviews in the admin panel
-([Moderating in the admin panel](#moderating-in-the-admin)) or through the [admin API](#admin-api).
-It has no storefront page yet.
-
-:::
+channel and the language it was written in. Reviews of a previous shop can be brought in from a file: see
+[Importing and exporting reviews](./import.md).
 
 ## Switching the module on and off {#switching-the-module}
 
@@ -40,7 +31,8 @@ from what the customer sends.
   5,000 characters). Both are stored and shown as plain text.
 - It is shown under a public name, by default the customer's first name and the initial of their
   last name ("Anna K."). The customer can choose another, up to 60 characters and without `@`. An
-  account without a name is proposed none, and a review written without one has no public name.
+  account without a name is proposed none. A customer who empties the name has none, and their review
+  is shown as *Anonymous customer*.
 - A customer can make **30 writes in 24 hours**: writing, editing and deleting count together. Past
   that the request is refused and says when to try again.
 - Apart from that, an account can send at most **60 write requests an hour**, refused ones included.
@@ -55,6 +47,28 @@ The customer can edit or delete a review even on a channel that no longer collec
 Only the customer can do this. An administrator who is signed in on a customer's behalf can read the
 customer's reviews, but cannot write, edit, delete or [report](#abuse-reports) one: a review, and a
 report, is the customer's own word.
+
+### My reviews {#my-reviews}
+
+While the module is on, the account menu of the storefront has **My reviews** (`/account/reviews`). It
+lists the customer's reviews from every sales channel, newest first, each with:
+
+- its status: *Waiting for the shop*, *Published*, or *Not published* with the reason the
+  administrator chose. The administrator's internal note is not shown;
+- the shop's reply, and whether the shop edited the review;
+- **Edit** and **Delete**. Deleting asks for confirmation and cannot be undone.
+
+If the review changed while the customer was editing it, the save is refused and what they typed stays
+in the form. In a session an administrator opened on the customer's behalf the list has no **Edit** and
+no **Delete**.
+
+### On the product page {#writing-on-the-product-page}
+
+The reviews section of a product page has the form for a new review. In its place a visitor sees a link
+to sign in, which leads back to the product; a customer who has already written a review of it sees a
+link to **My reviews**; and on a channel for verified buyers only, a customer without a qualifying order
+sees why there is no form. In a session an administrator opened on the customer's behalf there is no
+form.
 
 ## Verified purchase {#verified-purchase}
 
@@ -71,6 +85,18 @@ An order awaiting payment or whose payment failed does not count. A partial retu
 and so does a complaint settled with money, in part or in full: that customer bought and used the
 product. It makes no difference whether the money went back by bank transfer or through a payment
 gateway. An order refunded in full without a complaint does not count.
+
+:::note
+
+**Cash on delivery:** such an order stays unpaid until you mark it as paid (*Payment status* on the order's
+page). Until then its review is not marked as verified, and the buyer gets no
+[review request](#when-requests-are-sent). A review written earlier gets the marker once the order is paid. If the
+order is still unpaid when the request is due, the request is closed for good, even if you mark the order as paid later.
+
+The request is due 7 days after the order reaches the chosen status. If the courier settles with you later than that, set
+**Days before the request** in **Settings** to a longer time, up to 90 days. It applies to all sales channels.
+
+:::
 
 The shop looks at the customer's 20 newest orders of the product, so an older one that would qualify is
 not found behind 20 newer ones that do not.
@@ -272,6 +298,7 @@ notification off for the whole platform.
 | --- | --- |
 | View product reviews (`product_reviews:read`) | Opening the **Reviews** and **Reported reviews** screens and the **Reviews** tabs, and reading reviews, their reports and the summaries through the admin API |
 | Moderate product reviews (`product_reviews:moderate`) | Everything above, and approving, rejecting, answering, redacting, dismissing reports and deleting, on those screens or through the API. It includes *View product reviews*. Without it the screens show the reviews and offer no action |
+| Import product reviews (`product_reviews:import`) | Importing reviews from a file, and everything *View product reviews* allows. An administrator limited to chosen organizations cannot import |
 
 An administrator limited to chosen organizations sees and moderates only the reviews written by
 customers of those organizations. A review of a product the administrator may not see is not shown to
@@ -279,6 +306,22 @@ them either. The order that verified a purchase is shown only to an administrato
 order, and the name on the customer's account only to one who also has **View customers**.
 
 ## What shoppers see {#what-shoppers-see}
+
+While the module is on, a product page has a **Customer reviews** section, and the stars and the count
+beside the product's code lead to it. The section shows the average, how many reviews gave each rating,
+how the shop checks reviews ([Verification statement](#verification-statement)) and a page of reviews
+with links to the others. A product without reviews has the section too, with the statement. Lists of
+products — the catalogue, search results, category pages and filter landing pages — show the average and
+the count of each product that has reviews, unless **Average on product lists** is off; they lead to the
+product's reviews as well.
+
+A review in another language than the page says which. A signed-in customer can **Report** a review that
+is not their own ([Abuse reports](#abuse-reports)).
+
+Reviews never delay a product page. The page is sent at once and its reviews follow in the same
+answer; if they cannot be read within three seconds, the page is shown without them. A product list
+waits for its averages for at most half a second. In a browser without JavaScript the reviews are in
+the page's source but are not displayed.
 
 The storefront shows a product's **approved** reviews, newest first, with the count of reviews, the
 average rating and how many gave each rating. The counts cover exactly the reviews that can be
@@ -315,11 +358,114 @@ product's reviews carries that statement for the page's language:
   therefore keeps the *any signed-in customer* statement while its older unverified reviews are shown.
 
 The shop is responsible for what its own statement says. Write only what the shop really does.
+A channel that shares reviews shows your text beside reviews written on the other sharing channels too, so it has to
+be true of those as well, for example where another channel accepts reviews from any signed-in customer.
+
+The built-in statement is put together from the rules the module works by: which orders verify a
+purchase, how reviews are published on the channel, and the reasons a review can be rejected for.
+Changing **Publishing of new reviews** therefore changes the statement too.
+
+### Structured data {#structured-data}
+
+Search engines read a product page's rating from its structured data (JSON-LD). When the page shows
+reviews, its `Product` object carries `aggregateRating` with the average and the counts shown, and
+`review` with the reviews listed on that page. A review without a public name is counted but not listed,
+because a listed one needs an author.
+
+Google's rules allow ratings only for reviews a visitor can see on the page, and not for reviews of a
+shop about itself. So a product without reviews carries no rating, and neither does the shop's own
+`Organization` object. The module does not promise stars in
+search results: whether they appear is Google's decision.
+
+### Your own storefront {#custom-storefront}
+
+A storefront of your own reads the same answers from the [Storefront API](#storefront-api). It has to:
+
+- show the verification statement beside the reviews, and lead to it from every rating it shows
+  elsewhere;
+- show the marker of each review;
+- add the rating to the `Product` structured data the catalogue returns, only on a page that shows the
+  reviews;
+- show texts as plain text.
+
+## Review requests {#review-requests}
+
+The shop can ask customers by e-mail to review what they ordered. This is **off** until you switch on
+**Ask for reviews by e-mail** for a sales channel, and it only ever writes to a customer who **agreed
+to it beforehand**. An e-mail asking for an opinion counts as marketing: in Poland the Electronic
+Communications Law (*Prawo komunikacji elektronicznej*, art. 398) allows it only with the recipient's
+prior consent. No setting sends it without one.
+
+Before you switch it on for a channel, state who sends the e-mails: the **legal name of the sender** and the
+**privacy policy address** in **Settings → E-mail consents**. Customers see that company as the sender and as the
+controller of their personal data. While either is missing, customers of the channel
+are not asked, nothing is sent, and the settings screen says so beside the switch. *Consents to e-mails* in the
+Customer accounts documentation describes both, and what happens when the name changes.
+
+### How a customer agrees and withdraws {#request-consent}
+
+- **At the checkout** a signed-in customer who has not agreed yet sees a box, *E-mails asking for a
+  review (optional)*. It is never ticked beforehand and the order does not depend on it. If the consent
+  cannot be stored, the order is placed all the same and no request will be sent.
+- **In My reviews** (`/account/reviews`) the customer agrees or withdraws at any time.
+- **Every e-mail has a link** that withdraws the consent without signing in, and the customer's
+  **E-mail consents** page lists it. Both keep working while this module is off.
+
+The text beside the box names the sender and the shop. Change it under **Settings → Translations**
+(`requestConsent.text`) and keep `{company}` in it: without the sender's name no consent is asked for in
+that language, and the settings screen says so beside the switch. Consents given before stay valid.
+`{shop}`, the name of the sales channel, is optional. How to withdraw, who controls the data and the link to
+the privacy policy stand under the box.
+
+**A consent counts for one sales channel.** A customer who agreed in one shop gets no e-mail from another, and
+the link in an e-mail withdraws the consent of the shop it came from.
+
+The consent is kept as proof (when, where, on which channel, in which language and the exact texts) in the
+register described in the Customer accounts documentation, *Consents to e-mails*. Switching this
+module off does not end a consent: it applies again when the module is back. An administrator signed in
+on a customer's behalf can withdraw the consent but cannot give it.
+
+The box is a part of the storefront's checkout page that shows only while this module is on. A general way
+for modules to add to the checkout is planned
+([issue 2681](https://github.com/endora-commerce/endora-commerce/issues/2681)).
+
+### When the e-mail is sent {#when-requests-are-sent}
+
+When an order reaches the chosen status (*completed* by default), one request is scheduled for it, if the
+customer who placed it has agreed. It is sent after the chosen number of days (7 by default). A check runs
+every 15 minutes and looks at everything again just before sending. Nothing is sent when:
+
+- requests or reviews were switched off for the channel, or the customer withdrew the consent there;
+- the sender's legal name or the privacy policy address of the channel is missing, or the name is not the one
+  the customer agreed to;
+- the order was cancelled;
+- the customer has reviewed every product of the order, sent it back, or cannot see it on the channel any
+  more;
+- the customer's account is blocked or deleted;
+- the order is not paid, or was refunded in full without a complaint; while the Returns module is off, any order
+  refunded in full;
+- the request is more than 14 days overdue, for example because the module was off.
+
+An order gets one e-mail. Only if a server process stops in the moment between sending it and noting that it
+was sent, the customer gets it again. It lists up to 20 products of the order the customer has kept and not
+reviewed, each with a link to its reviews, in the customer's preferred language if the channel has it. Change its
+subject and content on the **Transactional emails** screen (*Review request*). Keep the withdrawal link in
+it. While you have the template deactivated, or no mail server is configured, the requests wait and the log
+says so. After that, those not more than 14 days overdue are sent.
+
+:::note
+
+The links need the storefront's address: the setting `sales_channels.storefront_url` of the channel, or
+the environment variable `STOREFRONT_BASE_URL`. While neither is set the requests wait, and the log says
+so.
+
+:::
 
 ## Settings {#settings}
 
 All of these are set per sales channel on the **Settings** screen, in the **Product reviews** group,
-except the words that hold a review and the notification, which apply everywhere.
+except the words that hold a review, the notification, and the order status and the number of days of
+review requests, which apply everywhere.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -333,6 +479,9 @@ except the words that hold a review and the notification, which apply everywhere
 | Review verification statement | none | The shop's own [verification statement](#verification-statement) per language. A language without one shows the built-in statement. |
 | Words that hold a review | none | See [Publishing](#publishing). |
 | Notify about reviews to moderate | on | Applies to the whole platform. Off: no notification about reviews to moderate. |
+| Ask for reviews by e-mail | off | See [Review requests](#review-requests). |
+| Order status that asks for a review | `completed` | The status after which a request is scheduled, chosen from the shop's order statuses. A saved status that no longer exists is shown as *Unknown status*, and no request is scheduled until another one is chosen. Applies to the whole platform; choosing needs `orders:read`. |
+| Days before the request | 7 | From 0 to 90. Applies to the whole platform and to orders that reach the status from then on. |
 
 ## Storefront API {#storefront-api}
 
@@ -346,6 +495,9 @@ except the words that hold a review and the notification, which apply everywhere
 | `PATCH /api/v1/me/product-reviews/:id` | signed-in customer | Edits the customer's review; needs the version read |
 | `DELETE /api/v1/me/product-reviews/:id` | signed-in customer | Deletes the customer's review |
 | `POST /api/v1/product-reviews/:id/reports` | signed-in customer | Reports a review with a reason ([Abuse reports](#abuse-reports)) |
+| `GET /api/v1/me/product-reviews/request-consent` | signed-in customer | Whether the channel sends review requests, whether the customer agreed there, and `wording`: the consent's text, the text and the link under it, and their hash |
+| `POST /api/v1/me/product-reviews/request-consent` | signed-in customer | Agrees, with the hash of the text that was shown and, from the checkout, the order. A text that changed since is refused with `409` |
+| `DELETE /api/v1/me/product-reviews/request-consent` | signed-in customer | Withdraws the consent |
 
 Every answer is for the sales channel of the request. While the module is off every one of them
 answers `503 MODULE_DISABLED`.
@@ -381,6 +533,7 @@ answers `503 MODULE_DISABLED`.
 | Abuse reports shoppers send about a review | `product_review_reports` |
 | Counts per product, sales channel and language: approved reviews, the sum of their ratings and how many gave each rating | `product_review_rating_summaries` |
 | When a customer submitted, edited or deleted a review, for the limit of writes in 24 hours | `product_review_author_writes` |
+| One review request per order: when it is due, whether it was sent or why not | `product_review_requests` |
 
 A customer has at most one review of a product. The counts are never adjusted by one: each change
 counts the product's approved reviews again, and the daily maintenance corrects a count that no
@@ -397,7 +550,8 @@ the rating, the text, a name, the answer, the internal note or the author.
 
 When a customer account is anonymised, its reviews stay with their rating, text and *verified
 purchase* marker, and lose the author's name, the link to the account and organization, and the link
-to the order. The abuse reports the customer sent are deleted.
+to the order. The abuse reports the customer sent, and
+their review requests, are deleted.
 
 While the module is off it does not hear about an anonymisation, so the names stay stored, though
 nothing shows them. The first daily maintenance after the module is switched back on anonymises the
@@ -412,11 +566,12 @@ The daily maintenance deletes what is past its period. The periods are fixed.
 | An abuse report that was dismissed or closed | 180 days after that |
 | The internal note on a rejected review | 365 days after the rejection; the review and the reason for the rejection stay |
 | The record of a customer's writes | 24 hours |
+| A review request | 180 days after it was sent or closed. The consent is kept separately, in the register of consents |
 
-The maintenance and the checks of purchases need a process that runs background jobs. Their queue is
-`product-reviews-maintenance`.
+The maintenance, the checks of purchases and the review requests need a process that runs background jobs. Their queues
+are `product-reviews-maintenance` and `product-reviews-requests`.
 
 ## When organizations are merged {#when-organizations-are-merged}
 
-The reviews and reports of the duplicate's customers move to the organization that stays. Nothing a
+The reviews, reports and review requests of the duplicate's customers move to the organization that stays. Nothing a
 shopper sees changes. See *Merging duplicate organizations* in the Organizations documentation.

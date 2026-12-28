@@ -12,6 +12,7 @@ import {
   type EmailMailerPort,
   type LanguageReadPort,
   type ListingPriceOrderPort,
+  type ListingPriceRangePort,
   type ListingPricePort,
   type ListingPriceDetailPort,
   type OrgLinePricePort,
@@ -19,7 +20,7 @@ import {
   type CustomFieldDefinitionReadPort,
   type CustomFieldValuePort,
   type OrganizationDetailsPort,
-  type ProductTaxRateResolver,
+  type BuyerTaxRateReader,
   type SeoProductMetaWritePort,
 } from '@endora-commerce/contracts';
 import type { EventBus } from '@endora-commerce/platform/events';
@@ -75,6 +76,7 @@ import { AttributeScopePreviewService } from './services/attribute-scope-preview
 import { ScopedValuesService } from './services/scoped-values.service.js';
 import { ProductValueResolverService } from './services/product-value-resolver.service.js';
 import { pricedContext as readCatalogContext, registerCatalogPublicRoutes } from './routes.public.js';
+import type { ProductCountCache } from './services/product-count-cache.js';
 import { registerCatalogUrlKeyPublicRoutes } from './routes.public.url-keys.js';
 import { UrlKeyResolutionService } from './services/url-key-resolution.service.js';
 import { CategoryUrlKeyResolutionService } from './services/category-url-key-resolution.service.js';
@@ -91,6 +93,7 @@ import {
 } from './services/catalog-org-price-decorator.js';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { GovernedChannelsSource } from './services/governed-pending.js';
+import { CategoryChannelVisibilityService } from './services/category-channel-visibility.service.js';
 
 /**
  * Composition root for the catalog module. Wires the ORM's per-request EM into
@@ -165,7 +168,8 @@ export interface CatalogModuleOptions {
     LinePricesPort &
     ListingPricePort &
     ListingPriceDetailPort &
-    ListingPriceOrderPort;
+    ListingPriceOrderPort &
+    ListingPriceRangePort;
   /**
    * Feature 062 — inventory availability port for the external namespace's
    * `availability` indication. Optional: when omitted the field is omitted.
@@ -215,11 +219,11 @@ export interface CatalogModuleOptions {
   organizations?: OrganizationDetailsPort;
   /**
    * Issue #852 — the buyer's VAT rate per product tax class, by the rule the
-   * cart and the order use (`createProductTaxRateResolver`). The public
+   * cart and the order use (`createBuyerTaxRateReader`). The public
    * listing and product page answer it as `vatRate`; without it they answer
    * none, and the storefront shows the net.
    */
-  productTaxRates?: ProductTaxRateResolver;
+  productTaxRates?: BuyerTaxRateReader;
   /**
    * Feature 075 — `admin_users`' read port, for the one row the bulk-operation
    * completion notice reads: the requester's e-mail address.
@@ -316,6 +320,12 @@ export interface CatalogModuleOptions {
    * is a no-op and queued rows stay `pending` for direct-driven assertions.
    */
   redis?: Redis;
+  /**
+   * `specs/221-numbered-pagination/` — the product count's cache, registered in `index.ts` as
+   * `catalogProductCountCache`. Absent (a composition that wires none), every count is computed
+   * per request.
+   */
+  productCountCache?: ProductCountCache;
   /** Feature 054 — enables bulk-edit undo (capture revert state + audited undo). */
   commandBus?: CommandBus;
   /**
@@ -570,6 +580,7 @@ export function catalogModule(options: CatalogModuleOptions) {
       // mode off the same container the ordering comes from.
       ...(options.pricingService ? { listingPriceOrder: options.pricingService } : {}),
       ...(options.productTaxRates ? { productTaxRates: options.productTaxRates } : {}),
+      ...(options.productCountCache ? { productCountCache: options.productCountCache } : {}),
     });
     // Feature 163 (R12) — which product a storefront key names at (C, L). It asks
     // the product page's own reachability decision, so a key never resolves to a
@@ -578,7 +589,7 @@ export function catalogModule(options: CatalogModuleOptions) {
       resolutionService: new UrlKeyResolutionService(options.emFactory, queryService),
       readContext: readCatalogContext,
       // Feature 214 — which category a storefront key names at (C, L).
-      categoryResolutionService: new CategoryUrlKeyResolutionService(options.emFactory),
+      categoryResolutionService: new CategoryUrlKeyResolutionService(options.emFactory, options.salesChannelMembership),
     });
     const categoryAdminService = new CategoryAdminService(
       options.emFactory,
@@ -761,6 +772,14 @@ export function catalogModule(options: CatalogModuleOptions) {
       adminService,
       requestVisibility,
       categoryAdminService,
+      ...(options.salesChannelMembership
+        ? {
+            categoryChannelVisibilityService: new CategoryChannelVisibilityService(
+              options.emFactory,
+              options.salesChannelMembership,
+            ),
+          }
+        : {}),
       ...(productContentService ? { productContentService } : {}),
       attributeSetService,
       galleryService,

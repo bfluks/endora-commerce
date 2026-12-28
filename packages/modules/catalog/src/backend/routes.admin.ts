@@ -124,6 +124,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import type { CatalogRequestVisibility } from './hidden-product-guard.js';
 import { isNarrowed, type HiddenProducts, type ProductVisibilityClause } from './services/admin-product-visibility.js';
 import { adminProductListVisibility } from '@endora-commerce/contracts';
+import type { CategoryChannelVisibilityService } from './services/category-channel-visibility.service.js';
 
 /**
  * Spec 202 (FR-036, TM-14) — the admin product list answers are never stored by a browser or a
@@ -165,6 +166,11 @@ export interface CatalogAdminDeps {
   adminService: CatalogAdminService;
   /** Optional — wired by the catalog plugin once instantiated. */
   categoryAdminService?: CategoryAdminService;
+  /**
+   * Issue #2680 — a category's standing on every sales channel, for the category editor. Optional:
+   * a composition without the channel-membership port has no such route.
+   */
+  categoryChannelVisibilityService?: CategoryChannelVisibilityService;
   /**
    * Feature 172 — a product's Page Builder content attributes. Optional so a
    * composition without the Command Bus or the attribute read model keeps
@@ -676,11 +682,14 @@ export async function registerCatalogAdminRoutes(
       // Issue #1624 — category, channel and stock, the same filters `resolve-ids`
       // takes, so "select all matching" selects what this page lists. An empty
       // parameter is no filter; a malformed one is refused, never ignored.
-      const narrowing: Record<string, string> = {};
+      const narrowing: Record<string, string | string[]> = {};
       for (const key of ['categoryId', 'salesChannelId', 'stock'] as const) {
         const value = q[key]?.trim();
         if (value) narrowing[key] = value;
       }
+      // Issue #3088 — `slugs=a,b`: the products a document names, by a key they have or had.
+      const slugs = q['slugs']?.trim();
+      if (slugs) narrowing['slugs'] = slugs.split(',').map((slug) => slug.trim());
       const filters = adminProductListFiltersSchema.safeParse(narrowing);
       if (!filters.success) {
         const field = String(filters.error.issues[0]?.path[0] ?? 'query');
@@ -701,12 +710,21 @@ export async function registerCatalogAdminRoutes(
         ...(filters.data.categoryId ? { categoryId: filters.data.categoryId } : {}),
         ...(filters.data.salesChannelId ? { salesChannelId: filters.data.salesChannelId } : {}),
         ...(filters.data.stock ? { stock: filters.data.stock } : {}),
+        ...(filters.data.slugs ? { slugs: filters.data.slugs } : {}),
         ...(q['page'] ? { page: Number.parseInt(q['page'], 10) } : {}),
         ...(q['pageSize'] ? { pageSize: Number.parseInt(q['pageSize'], 10) } : {}),
       });
+      // Only with `slugs`: the caller matches each stored slug to a row (`productHasSlug`).
+      const formerSlugs = filters.data.slugs ? await adminService.formerSlugs(result.items.map((item) => item.id)) : null;
       return {
         // Spec 202 T085a (FR-043) — `noFixedPrice: true` on a row only for a restricted caller (SC-003).
-        data: await requestVisibility.withNoFixedPrice(request, result.items.map(serializeAdminProduct)),
+        data: await requestVisibility.withNoFixedPrice(
+          request,
+          result.items.map((item) => {
+            const former = formerSlugs?.get(item.id);
+            return { ...serializeAdminProduct(item), ...(former ? { formerSlugs: former } : {}) };
+          }),
+        ),
         pagination: {
           page: result.page,
           pageSize: result.pageSize,
@@ -1162,6 +1180,8 @@ export async function registerCatalogAdminRoutes(
             // Spec 208 (`contracts/catalog.md` §3) — additive: the admin list attribute filter groups on
             // the variant axis and offers a choice attribute's options.
             isVariantAxis: r.isVariantAxis,
+            // Issue #1336 (feature 175 FR-036) — additive: the bulk edit dialog offers only `edit`.
+            adminAccess: r.adminAccess ?? 'edit',
             ...(r.valueType === 'select' || r.valueType === 'multiselect' || r.valueType === 'enum'
               ? {
                   options: [...r.options]
@@ -1316,7 +1336,14 @@ export async function registerCatalogAdminRoutes(
       { preHandler: requireAdmin('catalog:read') },
       async () => {
         const rows = await categoryService.listAll();
-        return { data: rows.map(serializeAdminCategory) };
+        // Issue #3087 — the page and e-mail builders match a stored slug against these too.
+        const formerSlugs = await categoryService.formerSlugs();
+        return {
+          data: rows.map((row) => ({
+            ...serializeAdminCategory(row),
+            ...(formerSlugs.has(row.id) ? { formerSlugs: formerSlugs.get(row.id) } : {}),
+          })),
+        };
       },
     );
 
@@ -1377,6 +1404,18 @@ export async function registerCatalogAdminRoutes(
     // Feature 214 (`contracts/admin-api.md` §2) — the category's URL keys: the Global key, its own
     // Channel and Channel × language keys, the effective key at every sales channel × language
     // with its source and storefront path, and what the upgrade renamed.
+    // Issue #2680 — per channel: whether the category is assigned, whether the channel has any
+    // category assignment, how many categories are assigned to it, and the ancestors of an
+    // assigned category that the channel lacks.
+    const visibilityService = deps.categoryChannelVisibilityService;
+    if (visibilityService) {
+      app.get<{ Params: { id: string } }>(
+        '/api/v1/admin/catalog/categories/:id/channel-visibility',
+        { preHandler: requireAdmin('catalog:read') },
+        async (request) => ({ data: await visibilityService.read(request.params.id) }),
+      );
+    }
+
     app.get<{ Params: { id: string } }>(
       '/api/v1/admin/catalog/categories/:id/url-keys',
       { preHandler: requireAdmin('catalog:read') },
