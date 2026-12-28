@@ -1351,6 +1351,19 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   `100vw - 5rem`: *Modify* at 390 px 42–368 → 42–352 inside the scroller's 357; 384 px at 768 and up;
   create unchanged in what it cuts (1 of 5 long names on two lines, as before).
 
+  *Status (merge of upstream `master` `abf51565ba`, 2026-12-28, on `feat/208-h-quote-screens`):* done. The
+  create screen now carries spec 219's quote based on another one on 208's components (219 research R-13):
+  a carried description is the line's own description field (trimmed, left out when blank), carried
+  separators are ordinary separator rows placed with `placeSeparators` (no stored id), variant, packaging
+  and the customer's note stay read-only under the name (`lineNote` and `baseLineId` sent unchanged), and the
+  line catalogue is asked for the carried line's variant. 219's minimal separator headings and
+  `base.create.separator(Remove)` are gone. Copied prices keep 219's currency rule beside 208's prefill.
+  The create screen has no *Split line* (only *Modify* has), so no copy of a carried line can name its
+  `baseLineId`; the product added again sends none (tested). Accessories are suggested only for added lines.
+  *Overview* (`QuoteLinesReadTable`) and *Modify* print master's VAT per rate; `rfqs:read` alone opens
+  *Overview* with the 208 table (the `GET :id/line-catalog` answers either code). The settings were already
+  un-hidden on this branch; the columns setting's warning now names everyone who may open a quote.
+
 **Verification**: T072; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqCreatePage.product-browser.test.tsx test/modules/quote_requests/RfqCreatePage.groups.test.tsx test/modules/quote_requests/RfqCreatePage.share.test.tsx`;
 `pnpm --filter backend run i18n:hardcoded`.
 

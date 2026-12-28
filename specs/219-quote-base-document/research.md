@@ -336,6 +336,8 @@ components are used instead. The admin block starts with that check (T037).
 merged or rebased): 208's H1 (T064–T068), H2 (T069–T071) and H3 (T072–T073) are all still open, and
 `QR/src/admin/lines/` does not exist. So this feature's own minimal additions stand (block C notes, phase 9).
 
+**2026-12-28.** 208's components now replace these minimal additions on the create screen (merge of `master` into `feat/208-h-quote-screens`, 208 tasks.md H3 status).
+
 ## Questions for the owner — decided 2026-12-16
 
 - **Q-A — Release path for the new status: A.** The marker ships in `0.116.0`, the feature in the next release. The merge
