@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ProjectListResponseSchema } from '@endora-commerce/contracts';
+import { ProjectAnalyticsValueResponseSchema, ProjectListResponseSchema, type ProjectReadPort } from '@endora-commerce/contracts';
+import { withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { seedCrmOrder, seedCrmOrganization, seedCrmSalesRep, setCrmSetting, submitCrmQuoteRequest } from '../../helpers/seed-crm.js';
@@ -201,6 +202,69 @@ describe('projects — the value in effect for the reader (223 R-1)', () => {
       const [stored] = await sql<{ computed_amount: string | null }>(`select "computed_amount"::text from "projects" where "id" = ?`, [made.id]);
       expect(stored!.computed_amount).toBe('100.00');
       expect(await valueAs(made.id, rep.cookies)).toEqual(UNAVAILABLE);
+    });
+  });
+
+  describe('a reader of full reach who may read quotes, while Quote Requests is off and no sweep has run', () => {
+    let reader: { cookies: { b2b_session: string }; adminUserId: string; undo: () => void };
+    let projectId = '';
+    /** The one day the project was created on: the range of analytics holds it alone. */
+    const DAY = '2008-07-13';
+    type Read = { amount: string | null; currency: string | null; unavailable: boolean | undefined };
+    const fromValue = (value: { amount: string; currency: string } | null, unavailable: boolean | undefined): Read => ({
+      amount: value?.amount ?? null,
+      currency: value?.currency ?? null,
+      unavailable,
+    });
+
+    beforeAll(async () => {
+      reader = await seedFullReachAdmin(h, 'quotes-off', ['projects:read', 'projects:analytics', 'orders:read', 'rfqs:read']);
+      undo.push(reader.undo);
+      ({ projectId } = await projectWithQuote('Valued by a quote, Quote Requests then off'));
+      await sql(`update "projects" set "created_at" = ? where "id" = ?`, [new Date(`${DAY}T12:00:00Z`), projectId]);
+      await sweepValues(h);
+      expect(await valueAs(projectId, reader.cookies)).toEqual(FROM_QUOTE);
+    });
+
+    it.each<{ surface: string; read: () => Promise<Read> }>([
+      {
+        surface: 'the list',
+        read: async () => {
+          const listed = await valueAs(projectId, reader.cookies);
+          return fromValue(listed.value, listed.unavailable);
+        },
+      },
+      {
+        surface: 'the project',
+        read: async () => {
+          const detail = await getProject(h, projectId, reader.cookies);
+          return fromValue(detail.value, detail.valueBasis?.unavailable);
+        },
+      },
+      {
+        surface: 'analytics',
+        read: async () => {
+          const response = await callProjects(h, 'GET', `/analytics/value?from=${DAY}&to=${DAY}`, { cookies: reader.cookies });
+          expect(response.statusCode, response.body).toBe(200);
+          const answer = ProjectAnalyticsValueResponseSchema.parse(response.json());
+          return fromValue(answer.data.average[0] ?? null, answer.excluded.valueUnavailable === 1);
+        },
+      },
+      {
+        surface: 'the read port',
+        read: async () => {
+          const record = await withSystemScopeActingFor(reader.adminUserId, '223: a reader while Quote Requests is off', () =>
+            h.container.resolve<ProjectReadPort>('projectReadPort').findById(projectId),
+          );
+          return {
+            amount: record?.valueAmount ?? null,
+            currency: record?.valueCurrency ?? null,
+            unavailable: record?.valueBasis?.unavailable,
+          };
+        },
+      },
+    ])('$surface gives it unavailable, with no amount and no currency', async ({ read }) => {
+      expect(await withModuleOff('quote_requests', 'deactivated', read)).toEqual({ amount: null, currency: null, unavailable: true });
     });
   });
 
