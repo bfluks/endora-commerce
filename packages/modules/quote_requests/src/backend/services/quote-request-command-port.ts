@@ -75,6 +75,11 @@ export interface QuoteRequestCommandServiceDeps {
    * the live list, archived ones included: what a *Canceled* quote's record carries.
    */
   readonly declineReasons: (ids: readonly (string | null | undefined)[]) => Promise<DeclineReasonDirectory>;
+  /**
+   * Who closed the quote of `id` by its latest `canceled` history entry, as the read port answers a
+   * *Canceled* quote whose `canceled_by` a release before 225 left null; `null` when it names nobody.
+   */
+  readonly closerFromHistory: (id: string) => Promise<'customer' | 'admin' | null>;
 }
 
 /** `assign`'s input: the route's body, where a `null` id clears the assignee. */
@@ -208,11 +213,15 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
     return this.deps.documents().send(operator, id, body, { source, extensions });
   }
 
-  /** The record a write answers: a *Canceled* quote's with its decline reason, `null` for none. */
+  /**
+   * The record a write answers: a *Canceled* quote's with its decline reason, `null` for none, and its
+   * closer — read from history only for a quote whose column a release before 225 left null.
+   */
   async #record(rfq: QuoteRequest): Promise<QuoteRequestRecord> {
     if (rfq.status !== 'Canceled') return toQuoteRequestRecord(rfq);
     const reasons = await this.deps.declineReasons([rfq.declineReasonId]);
-    return toQuoteRequestRecord(rfq, undefined, reasons.recordById(rfq.declineReasonId));
+    const closer = rfq.canceledAt != null && rfq.canceledBy == null ? await this.deps.closerFromHistory(rfq.id) : undefined;
+    return toQuoteRequestRecord(rfq, closer, reasons.recordById(rfq.declineReasonId));
   }
 
   /**
