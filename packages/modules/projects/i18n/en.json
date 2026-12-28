@@ -609,6 +609,7 @@
   "analytics.error.load": "This figure could not be loaded.",
   "analytics.basis": "{from} – {to} · projects counted: {count}",
   "analytics.excluded": "Projects without a value, left out of the amounts: {count}",
+  "analytics.excludedUnavailable": "Projects whose value is not available to you, left out of the amounts: {count}",
   "analytics.count.projects": "Projects: {count}",
   "analytics.col.currency": "Currency",
   "analytics.col.projects": "Projects",

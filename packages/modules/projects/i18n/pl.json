@@ -609,6 +609,7 @@
   "analytics.error.load": "Nie udało się wczytać tego wskaźnika.",
   "analytics.basis": "{from} – {to} · uwzględnione projekty: {count}",
   "analytics.excluded": "Projekty bez wartości, pominięte w kwotach: {count}",
+  "analytics.excludedUnavailable": "Projekty, których wartość jest dla Ciebie niedostępna, pominięte w kwotach: {count}",
   "analytics.count.projects": "Projekty: {count}",
   "analytics.col.currency": "Waluta",
   "analytics.col.projects": "Projekty",

@@ -23,7 +23,8 @@ export interface FigureCardProps<T extends FigureEnvelope> {
  * The kit's figure frame (`@endora-commerce/admin-kit/components`, issue #464)
  * with what FR-038 asks every Projects figure to say under it: the period, how
  * many Projects it counted, and how many it left out of its amounts for having
- * no value. That envelope is this module's answer shape, so it stays here.
+ * no value — and, apart from those, for having a value the reader may not be given
+ * (`specs/223-project-value-and-parties/` FR-015). That envelope is this module's answer shape, so it stays here.
  */
 export function FigureCard<T extends FigureEnvelope>(props: FigureCardProps<T>): ReactNode {
   const { money = false, ...frame } = props;
@@ -44,6 +45,10 @@ export function FigureCard<T extends FigureEnvelope>(props: FigureCardProps<T>):
             })}
           </p>
           {money && data.excluded.noValue > 0 ? <p>{t('analytics.excluded', { count: data.excluded.noValue })}</p> : null}
+          {/* `specs/223-project-value-and-parties/` FR-015 — apart from those without a value; answered while automatic values are on. */}
+          {money && (data.excluded.valueUnavailable ?? 0) > 0 ? (
+            <p>{t('analytics.excludedUnavailable', { count: data.excluded.valueUnavailable ?? 0 })}</p>
+          ) : null}
         </div>
       )}
     />

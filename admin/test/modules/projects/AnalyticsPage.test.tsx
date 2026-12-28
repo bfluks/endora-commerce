@@ -284,6 +284,20 @@ describe('the Project analytics screen', () => {
     expect(value).toHaveTextContent(en('analytics.excluded', { count: 12 }));
   });
 
+  it('says apart how many Projects a money figure left out as unavailable to the reader and how many have no value (223 FR-015)', async () => {
+    answers.value = () => Promise.resolve({ ...(DATA.value() as object), excluded: { noValue: 12, valueUnavailable: 3 } });
+    answers.summary = () => Promise.resolve({ ...(DATA.summary() as object), excluded: { noValue: 0, valueUnavailable: 4 } });
+    open();
+    const value = card('analytics.value.title');
+    await within(value).findByText('EUR');
+    expect(value).toHaveTextContent(en('analytics.excluded', { count: 12 }));
+    expect(value).toHaveTextContent(en('analytics.excludedUnavailable', { count: 3 }));
+    // A figure without amounts says nothing of values.
+    expect(card('analytics.summary.title')).not.toHaveTextContent(en('analytics.excludedUnavailable', { count: 4 }));
+    // While automatic values are off the envelope has no such count, and nothing is said.
+    expect(card('analytics.lostValue.title')).not.toHaveTextContent(en('analytics.excludedUnavailable', { count: 0 }).split('0')[0]!);
+  });
+
   it('lists the most valuable open Projects per currency, each a link to the Project', async () => {
     open();
     const top = card('analytics.top.title');
