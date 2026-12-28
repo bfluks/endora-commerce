@@ -11,6 +11,7 @@ import {
   LOSS_REASONS,
   PROJECT_ID,
   ROLES,
+  core,
   detail,
   en,
   pl,
@@ -29,6 +30,7 @@ import {
  */
 
 const getSpy = vi.fn();
+const patchSpy = vi.fn();
 
 vi.mock('echarts', () => {
   const chart = {
@@ -51,7 +53,7 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
       get: (...args: unknown[]) => getSpy(...args),
       post: vi.fn(),
       put: vi.fn(),
-      patch: vi.fn(),
+      patch: (...args: unknown[]) => patchSpy(...args),
       delete: vi.fn(),
     },
   };
@@ -59,6 +61,7 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
 
 const { ProjectDetail: ProjectDetailPage } =
   await import('../../../../packages/modules/projects/src/admin/pages/ProjectDetail');
+const { ApiError } = await import('@endora-commerce/admin-kit/lib');
 const { valueLabel } = await import('../../../../packages/modules/projects/src/admin/lib/labels');
 
 const DETAIL_PATH = `/api/v1/admin/projects/${PROJECT_ID}`;
@@ -69,6 +72,7 @@ let current: ProjectDetail;
 beforeEach(() => {
   setMobileViewport(false);
   getSpy.mockReset();
+  patchSpy.mockReset();
   getSpy.mockImplementation((path: string) => {
     if (path === DETAIL_PATH) return Promise.resolve({ data: current });
     if (path === '/api/v1/admin/projects/loss-reasons?active=true')
@@ -320,4 +324,106 @@ describe('ProjectDetail — the value in the header (223 T054)', () => {
       ).toBeNull();
     },
   );
+});
+
+describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
+  const COMPUTED = { amount: '4200.50', currency: 'PLN' };
+  const automatic = (): ProjectDetail =>
+    computedProject({ value: COMPUTED, source: 'orders' }, { manual: MANUAL });
+  const overridden = (computed: Partial<ProjectValueDetail['computed']> = { value: COMPUTED, source: 'orders' }): ProjectDetail =>
+    computedProject(computed, { origin: 'manual', manual: MANUAL });
+  const pencil = (): HTMLElement => screen.getByRole('button', { name: core('common.inlineEdit.edit', { field: en('field.valueAmount') }) });
+  const mode = (key: 'automatic' | 'manual'): HTMLElement => screen.getByRole('radio', { name: new RegExp(en(`value.edit.mode.${key}`)) });
+
+  it.each([
+    {
+      case: 'sets an override, prefilled with the amount kept, and says what will be in effect',
+      project: automatic,
+      act: async (): Promise<void> => {
+        await userEvent.click(mode('manual'));
+        expect(screen.getByLabelText(en('field.valueAmount'), { selector: 'input' })).toHaveValue('12500.00');
+        expect(screen.getByText(spaced(en('value.edit.preview.manual', { value: valueLabel(MANUAL) })))).toBeInTheDocument();
+      },
+      body: { valueOverride: true, value: MANUAL, version: 3 },
+    },
+    {
+      case: 'changes the amount of an override',
+      project: overridden,
+      act: async (): Promise<void> => {
+        expect(mode('manual')).toBeChecked();
+        const amount = screen.getByLabelText(en('field.valueAmount'), { selector: 'input' });
+        await userEvent.clear(amount);
+        await userEvent.type(amount, '9 000,5');
+      },
+      body: { valueOverride: true, value: { amount: '9000.50', currency: 'PLN' }, version: 3 },
+    },
+    {
+      case: 'returns to automatic, saying the computed value it puts in effect and that the amount is kept',
+      project: overridden,
+      act: async (): Promise<void> => {
+        await userEvent.click(mode('automatic'));
+        expect(screen.getByText(spaced(en('value.edit.preview.computed', { value: valueLabel(COMPUTED) })))).toBeInTheDocument();
+        expect(screen.getByText(spaced(en('value.edit.preview.manualKept', { value: valueLabel(MANUAL) })))).toBeInTheDocument();
+        expect(screen.queryByLabelText(en('field.valueAmount'), { selector: 'input' })).toBeNull();
+      },
+      body: { valueOverride: false, version: 3 },
+    },
+  ])('$case', async ({ project, act, body }) => {
+    const before = project();
+    patchSpy.mockResolvedValue({ data: before });
+    await renderHeader(before);
+    await userEvent.click(pencil());
+    await act();
+    await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
+    expect(patchSpy).toHaveBeenCalledWith(DETAIL_PATH, body);
+  });
+
+  it.each([
+    { case: 'available', computed: { value: COMPUTED, source: 'orders' as const }, shown: () => en('value.computedBeside', { value: valueLabel(COMPUTED) }) },
+    { case: 'unavailable, with no amount or currency', computed: { unavailable: true }, shown: () => en('value.computedBesideUnavailable') },
+    { case: 'absent', computed: {}, shown: () => en('value.computedBesideNone') },
+  ])('shows the computed value beside an override: $case', async ({ computed, shown }) => {
+    await renderHeader(overridden(computed));
+    expect(screen.getByText(spaced(valueLabel(MANUAL)))).toBeInTheDocument();
+    expect(screen.getByText(en('value.origin.manual'))).toBeInTheDocument();
+    expect(screen.getByText(spaced(shown()))).toBeInTheDocument();
+    if (computed.unavailable) expect(document.body).not.toHaveTextContent(spaced(valueLabel(COMPUTED)));
+  });
+
+  it.each([
+    { case: 'a reader without projects:write', project: () => ({ ...overridden(), permissions: { canWrite: false, canConfigure: false } }) },
+    { case: 'a merged project', project: () => ({ ...overridden(), mergedIntoProjectId: '00000000-0000-4000-8000-0000000000f2' }) },
+    { case: 'automatic values off', project: () => detail({ value: MANUAL }) },
+  ])('offers no control to $case', async ({ project }) => {
+    getSpy.mockImplementation((path: string) => {
+      if (path === DETAIL_PATH) return Promise.resolve({ data: current });
+      return Promise.resolve({ data: [] });
+    });
+    await renderHeader(project());
+    expect(screen.queryByRole('button', { name: core('common.inlineEdit.edit', { field: en('field.valueAmount') }) })).toBeNull();
+  });
+
+  it('refuses an override without an amount at the field, sending nothing', async () => {
+    await renderHeader(computedProject({ value: COMPUTED, source: 'orders' }));
+    await userEvent.click(pencil());
+    await userEvent.click(mode('manual'));
+    expect(screen.getByText(en('value.edit.preview.manualIncomplete'))).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(en('create.error.value'));
+    expect(patchSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the draft and shows the newer project when another editor saved first', async () => {
+    patchSpy.mockRejectedValue(new ApiError(409, { error: { code: 'PROJECT_CHANGED', message: 'Changed.' } }));
+    await renderHeader(automatic());
+    current = { ...overridden(), version: 4 };
+    await userEvent.click(pencil());
+    await userEvent.click(mode('manual'));
+    await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(en('inlineEdit.conflict'));
+    expect(mode('manual')).toBeChecked();
+    expect(screen.getByLabelText(en('field.valueAmount'), { selector: 'input' })).toHaveValue('12500.00');
+    // The newer version is on screen behind the draft: the next Save is made against it.
+    expect(getSpy.mock.calls.filter(([path]) => String(path).startsWith(DETAIL_PATH) && !String(path).slice(DETAIL_PATH.length).startsWith('/'))).toHaveLength(2);
+  });
 });

@@ -19,6 +19,7 @@ import { AdminZone, useAdminZone, useRecordTabZone } from '@endora-commerce/admi
 import { projectsApi } from '../api.js';
 import { DeleteProjectDialog } from '../components/DeleteProjectDialog.js';
 import { StageBar } from '../components/StageBar.js';
+import { ProjectValueEdit } from '../components/ProjectValueEdit.js';
 import { ProjectValueFact } from '../components/ProjectValueFact.js';
 import { StateBadge } from '../components/StateBadge.js';
 import { MergedBanner } from '../merge/MergedBanner.js';
@@ -327,14 +328,16 @@ export function ProjectDetail(): ReactNode {
       {/*
         `specs/223-project-value-and-parties/` FR-010, FR-014 — while automatic values are on, the
         value says where it comes from and why it may be unavailable: more than the header's one
-        clamped line holds, and a hint there would be cut off. So it has a line of its own, which wraps.
+        clamped line holds, and a hint there would be cut off. So it has a line of its own, which wraps,
+        and a writer overrides it there (FR-019).
       */}
       {computedValue ? (
-        <p className="relative -mt-4 mb-6 text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">{t('field.valueAmount')}</span>
-          <MetaSeparator />
-          <ProjectValueFact project={project} />
-        </p>
+        <ProjectValueEdit
+          className="relative -mt-4 mb-6 max-w-2xl"
+          project={project}
+          onChange={accept}
+          canEdit={project.permissions.canWrite && !archived}
+        />
       ) : null}
 
       {/* FR-051, FR-052 — an archived (merged) Project is read-only and leads to its survivor. */}

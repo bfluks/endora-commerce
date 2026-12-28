@@ -50,7 +50,8 @@ export interface ProjectValueFactProps {
  *
  * While they are on, it says the value in effect and where it comes from — *From orders*, *From
  * a quote* (with *Partially agreed* or *Not yet agreed*, worded as on the quote's link), or
- * *Entered by hand* — and names the counting orders left out for their currency. *Unavailable*
+ * *Entered by hand*, then the current computed value beside it (FR-020) — and names the counting
+ * orders left out for their currency. *Unavailable*
  * is a word of its own, never the dash of *No value*, with a hint that says why in general terms
  * only: it is true whatever made the value unavailable (permission, reach, a hidden quote, Quote
  * Requests switched off, a recalculation pending) and names no record. A manual value that is
@@ -71,7 +72,15 @@ export function ProjectValueFact({ project }: ProjectValueFactProps): ReactNode 
     );
   }
 
+  const { computed, manual } = detail;
+
   if (basis.origin === 'manual') {
+    // FR-020: the current computed value beside an override, under the same reading rules —
+    // unavailable stays unavailable and says nothing about the records.
+    let beside: string;
+    if (computed.unavailable) beside = t('value.computedBesideUnavailable');
+    else if (computed.value === null) beside = t('value.computedBesideNone');
+    else beside = t('value.computedBeside', { value: valueLabel(computed.value) });
     return (
       <span className="[overflow-wrap:anywhere]">
         <span className="tabular-nums">
@@ -79,11 +88,12 @@ export function ProjectValueFact({ project }: ProjectValueFactProps): ReactNode 
         </span>
         <Separator />
         <span>{t('value.origin.manual')}</span>
+        <Separator />
+        <span className="tabular-nums">{beside}</span>
       </span>
     );
   }
 
-  const { computed, manual } = detail;
   const kept = manual ? (
     <>
       <Separator />
