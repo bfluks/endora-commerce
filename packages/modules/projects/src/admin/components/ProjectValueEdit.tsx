@@ -47,7 +47,12 @@ export interface ProjectValueEditProps {
  * Rendered only while the answer carries `valueDetail`, that is while automatic values are on:
  * with them off the value is where it always was, and nothing here is drawn.
  */
-export function ProjectValueEdit({ project, onChange, canEdit, className }: ProjectValueEditProps): ReactNode {
+export function ProjectValueEdit({
+  project,
+  onChange,
+  canEdit,
+  className,
+}: ProjectValueEditProps): ReactNode {
   const t = useTranslation('projects');
   const base = useId();
   const update = useProjectUpdate(project, onChange);
@@ -65,11 +70,16 @@ export function ProjectValueEdit({ project, onChange, canEdit, className }: Proj
     if (draft.mode === 'manual') {
       const typed = typedValue(draft);
       return (
-        <p>{typed ? t('value.edit.preview.manual', { value: valueLabel(typed) }) : t('value.edit.preview.manualIncomplete')}</p>
+        <p>
+          {typed
+            ? t('value.edit.preview.manual', { value: valueLabel(typed) })
+            : t('value.edit.preview.manualIncomplete')}
+        </p>
       );
     }
     let effect: string;
-    if (computed === null || computed.unavailable) effect = t('value.edit.preview.computedUnavailable');
+    if (computed === null || computed.unavailable)
+      effect = t('value.edit.preview.computedUnavailable');
     else if (computed.value === null) effect = t('value.edit.preview.computedNone');
     else effect = t('value.edit.preview.computed', { value: valueLabel(computed.value) });
     return (
@@ -91,19 +101,27 @@ export function ProjectValueEdit({ project, onChange, canEdit, className }: Proj
       validate={(draft): string | null => {
         if (draft.mode === 'automatic') return null;
         if (normaliseAmount(draft.amount) === null) return t('create.error.value');
-        if (!/^[A-Z]{3}$/.test(draft.currency.trim().toUpperCase())) return t('create.error.currency');
+        if (!/^[A-Z]{3}$/.test(draft.currency.trim().toUpperCase()))
+          return t('create.error.currency');
         return null;
       }}
       unchanged={(draft): boolean => {
         if (draft.mode !== (overridden ? 'manual' : 'automatic')) return false;
         if (draft.mode === 'automatic') return true;
         const typed = typedValue(draft);
-        return typed !== null && manual !== null && typed.amount === manual.amount && typed.currency === manual.currency;
+        return (
+          typed !== null &&
+          manual !== null &&
+          typed.amount === manual.amount &&
+          typed.currency === manual.currency
+        );
       }}
       save={(draft): Promise<void> => {
         const typed = typedValue(draft);
         return update(
-          draft.mode === 'manual' && typed ? { valueOverride: true, value: typed } : { valueOverride: false },
+          draft.mode === 'manual' && typed
+            ? { valueOverride: true, value: typed }
+            : { valueOverride: false },
           t('value.edit.error'),
         );
       }}
@@ -112,11 +130,20 @@ export function ProjectValueEdit({ project, onChange, canEdit, className }: Proj
         const described = [previewId, describedBy].filter(Boolean).join(' ');
         return (
           <div className="space-y-3">
-            <div role="radiogroup" aria-labelledby={labelId} aria-describedby={described} className="space-y-1">
+            <div
+              role="radiogroup"
+              aria-labelledby={labelId}
+              aria-describedby={described}
+              className="space-y-1"
+            >
               {MODES.map((choice) => {
                 const radioId = draft.mode === choice ? id : `${base}-${choice}`;
                 return (
-                  <label key={choice} htmlFor={radioId} className="flex min-h-11 items-start gap-2 text-sm sm:min-h-9">
+                  <label
+                    key={choice}
+                    htmlFor={radioId}
+                    className="flex min-h-11 items-start gap-2 text-sm sm:min-h-9"
+                  >
                     <input
                       id={radioId}
                       type="radio"
@@ -129,7 +156,9 @@ export function ProjectValueEdit({ project, onChange, canEdit, className }: Proj
                     />
                     <span>
                       <span className="block font-medium">{t(`value.edit.mode.${choice}`)}</span>
-                      <span className="block text-xs text-muted-foreground">{t(`value.edit.mode.${choice}Hint`)}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {t(`value.edit.mode.${choice}Hint`)}
+                      </span>
                     </span>
                   </label>
                 );
@@ -158,14 +187,21 @@ export function ProjectValueEdit({ project, onChange, canEdit, className }: Proj
                     autoCapitalize="characters"
                     className="uppercase"
                     disabled={busy}
-                    aria-invalid={errorId !== undefined && !/^[A-Z]{3}$/.test(draft.currency.trim().toUpperCase())}
+                    aria-invalid={
+                      errorId !== undefined &&
+                      !/^[A-Z]{3}$/.test(draft.currency.trim().toUpperCase())
+                    }
                     aria-describedby={described}
                     onChange={(event): void => setDraft({ ...draft, currency: event.target.value })}
                   />
                 </div>
               </div>
             ) : null}
-            <div id={previewId} aria-live="polite" className="space-y-1 text-sm text-muted-foreground">
+            <div
+              id={previewId}
+              aria-live="polite"
+              className="space-y-1 text-sm text-muted-foreground"
+            >
               {preview(draft)}
             </div>
           </div>
