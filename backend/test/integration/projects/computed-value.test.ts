@@ -375,6 +375,74 @@ describe('projects — the computed value kept fresh (223 R-2, R-4)', () => {
       expect((errors[0]!.context['err'] as Error).message).toBe(`orders: cannot read ${failing.orderId}`);
     });
 
+    describe('a figure the database refuses to store (R-4)', () => {
+      /** Beyond `numeric(18,2)`: the read succeeds, the write of the batch fails. */
+      const TOO_LARGE = '123456789012345678.00';
+
+      async function storeFails(subtotalOf: (orderId: string, failingOrderId: string) => string | null) {
+        await settle();
+        const failing = await projectWithOrder('Its figure cannot be stored');
+        const others = [await projectWithOrder('Stored beside the refused one'), await projectWithOrder('Stored after it')];
+        const old = await projectWithQuote('Checked an hour ago');
+        await settle();
+        for (const each of [failing, ...others]) {
+          await sql(`update "projects" set "value_revision" = "value_revision" + 1 where "id" = ?`, [each.project.id]);
+        }
+        await sql(`update "projects" set "computed_at" = now() - interval '2 hours', "computed_amount" = '1.00' where "id" = ?`, [old.project.id]);
+        const sweep = sweepWith({
+          orders: {
+            findByIds: async (ids, options) =>
+              (await orders().findByIds(ids, options)).map((order) => {
+                const subtotal = subtotalOf(order.id, failing.orderId);
+                return subtotal === null ? order : { ...order, subtotal };
+              }),
+          },
+        });
+        const now = soon();
+        return { failing, others, old, now, errors: sweep.errors, pass: () => sweep.pass(now) };
+      }
+
+      it('is put off alone and logged once by its code; the rest of the batch is stored and the pass goes on to its next step', async () => {
+        const run = await storeFails((orderId, failingOrderId) => (orderId === failingOrderId ? TOO_LARGE : null));
+        await run.pass();
+        for (const other of run.others) {
+          const row = await stored(other.project.id);
+          expect(row).toMatchObject({ computed_source: 'orders', computed_amount: '100.00' });
+          expect(row.computed_revision).toBe(row.value_revision);
+        }
+        const putOff = await stored(run.failing.project.id);
+        expect(putOff.computed_revision).not.toBe(putOff.value_revision);
+        expect(retryAt(putOff)).toBe(run.now.getTime() + VALUE_RETRY_FAILED_MS);
+        expect((await stored(run.old.project.id)).computed_amount).toBe('84.00');
+        expect(run.errors.map((entry) => entry.context['projectId'])).toEqual([run.failing.project.id]);
+        // numeric_value_out_of_range
+        expect((run.errors[0]!.context['err'] as Error & { code?: string }).code).toBe('22003');
+      });
+
+      it('a violated constraint, whose detail quotes the row, is logged by its name and with the amount nowhere', async () => {
+        const run = await storeFails(() => null);
+        const constraint = `projects_test_refused_${run.failing.project.id.slice(0, 8)}`;
+        // Refuses the store, which raises `computed_revision`, and lets the put-off through.
+        const { value_revision: revision } = await stored(run.failing.project.id);
+        await sql(
+          `alter table "projects" add constraint "${constraint}"
+             check ("id" <> '${run.failing.project.id}' or "computed_revision" < ${Number(revision)}) not valid`,
+        );
+        try {
+          await run.pass();
+        } finally {
+          await sql(`alter table "projects" drop constraint "${constraint}"`);
+        }
+        expect(run.errors).toHaveLength(1);
+        const err = run.errors[0]!.context['err'] as Error & { code?: string; constraint?: string };
+        expect(err).toMatchObject({ code: '23514', constraint });
+        const logged = JSON.stringify(run.errors, (_key, value: unknown) =>
+          value instanceof Error ? { ...value, message: value.message, stack: value.stack } : value,
+        );
+        expect(logged).not.toContain('100.00');
+      });
+    });
+
     it('a batch of one failing project is put off, and the awaiting and hourly steps still run', async () => {
       await settle();
       const failing = await projectWithOrder('The only one due, failing');

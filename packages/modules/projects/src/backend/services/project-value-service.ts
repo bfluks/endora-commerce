@@ -38,7 +38,10 @@ import { anyRowExists } from './scheduled-work-probe.js';
  * full error; when two or more were tried and every one failed, their owner looks
  * down: they are put off for {@link VALUE_RETRY_OWNER_DOWN_MS} with one log line, and
  * every later batch of the pass whose read fails is put off so without single tries.
- * The pass always goes on to its next batch and step.
+ * A batch whose **store** fails is stored Project by Project the same way; the one the
+ * database refuses is put off for {@link VALUE_RETRY_FAILED_MS} and logged once, by its
+ * error's code and never with the figure ({@link withoutFigures}). The pass always goes
+ * on to its next batch and step.
  */
 
 export const VALUE_SWEEP_BATCH = 200;
@@ -104,6 +107,28 @@ interface PassState {
 
 const NOT_MERGED = `"merged_into_project_id" is null`;
 const NOT_PUT_OFF = `("value_retry_at" is null or "value_retry_at" <= ?)`;
+
+/** What a database error says about itself without quoting a value: PostgreSQL's own fields. */
+const DATABASE_ERROR_FIELDS = ['code', 'severity', 'routine', 'schema', 'table', 'column', 'dataType', 'constraint'] as const;
+
+/**
+ * A failed store, fit for the log: it must not carry the figure it failed to store (research R-1,
+ * *nothing … into a log line*). A PostgreSQL error can quote a parameter in its `detail` (*Failing
+ * row contains …*, *Key (…)=(…)*), its `where`, and in its message (*invalid input syntax for type
+ * numeric: "…"*), and the driver copies all of them onto the error it throws. So the copy keeps the
+ * error's class, the fields above and the stack frames; the message only when it holds neither a
+ * digit nor a quote; and neither `detail`, `where`, `hint`, the statement nor its parameters.
+ */
+export function withoutFigures(error: unknown): Error {
+  const source = (error instanceof Error ? error : new Error(String(error))) as Error & Record<string, unknown>;
+  const message = /[\d"']/.test(source.message) ? 'the message is withheld: it may quote a stored figure' : source.message;
+  const copy = new Error(message) as Error & Record<string, unknown>;
+  copy.name = source.name;
+  for (const field of DATABASE_ERROR_FIELDS) if (typeof source[field] === 'string') copy[field] = source[field];
+  const frames = (source.stack ?? '').split('\n').filter((line) => line.trim().startsWith('at '));
+  copy.stack = [`${copy.name}: ${message}`, ...frames].join('\n');
+  return copy;
+}
 
 function uuids(ids: Iterable<string>): string {
   return `{${[...ids].join(',')}}`;
@@ -178,14 +203,56 @@ export class ProjectValueService {
       computed = await this.#afterFailedBatch(ids, error, now, state);
     }
     if (computed.length === 0) return;
-    const written = await this.#store(computed);
+    const { written, failed } = await this.#storeOrSingle(computed, now, state);
     state.summary.stored += written.size;
     for (const row of computed) {
-      if (written.has(row.id)) continue;
+      if (written.has(row.id) || failed.has(row.id)) continue;
       // Locked by an editor, merged meanwhile, or overtaken by a later read: stays as it is, for the next tick.
       state.settled.add(row.id);
       state.summary.skipped += 1;
     }
+  }
+
+  /**
+   * R-4 for the write: a batch whose store fails — a sum beyond `numeric(18,2)`, a violated
+   * constraint, a failing Command — is stored Project by Project, so one figure the database
+   * refuses cannot keep the rest of the batch, or the next batches, from being stored.
+   */
+  async #storeOrSingle(
+    computed: readonly Computed[],
+    now: Date,
+    state: PassState,
+  ): Promise<{ written: Set<string>; failed: Set<string> }> {
+    const failed = new Set<string>();
+    try {
+      return { written: await this.#store(computed), failed };
+    } catch (error) {
+      rethrowIfModuleDisabled(error);
+      if (computed.length === 1) {
+        await this.#storeFailed(computed[0] as Computed, error, now, state);
+        failed.add((computed[0] as Computed).id);
+        return { written: new Set(), failed };
+      }
+    }
+    const written = new Set<string>();
+    for (const row of computed) {
+      try {
+        for (const id of await this.#store([row])) written.add(id);
+      } catch (single) {
+        rethrowIfModuleDisabled(single);
+        await this.#storeFailed(row, single, now, state);
+        failed.add(row.id);
+      }
+    }
+    return { written, failed };
+  }
+
+  async #storeFailed(row: Computed, error: unknown, now: Date, state: PassState): Promise<void> {
+    await this.#putOff([row.id], now, VALUE_RETRY_FAILED_MS, state);
+    this.deps.log.error(
+      { projectId: row.id, retryInMs: VALUE_RETRY_FAILED_MS, err: withoutFigures(error) },
+      'projects: storing a computed project value failed; tried again later',
+    );
   }
 
   /** R-4: single tries, unless the owner already looked down in this pass. */
