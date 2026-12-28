@@ -84,6 +84,16 @@ export function ProjectDetail(): ReactNode {
   const location = useLocation();
   const [deleting, setDeleting] = useState(false);
   const [merging, setMerging] = useState(false);
+  /**
+   * `specs/223-project-value-and-parties/` FR-023 — automatic values were turned off while the
+   * value's editor was open: the Project was read again, the editor went with them, and this says
+   * why, where the focus goes (`contracts/admin-surfaces.md` §6).
+   */
+  const [valueNotice, setValueNotice] = useState<string | null>(null);
+  const valueNoticeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (valueNotice !== null) valueNoticeRef.current?.focus();
+  }, [valueNotice]);
   const navigate = useNavigate();
   const isVisible = useSurfaceVisibility();
   const sequence = useRef(0);
@@ -337,7 +347,20 @@ export function ProjectDetail(): ReactNode {
           project={project}
           onChange={accept}
           canEdit={project.permissions.canWrite && !archived}
+          onAutomaticValuesOff={setValueNotice}
         />
+      ) : valueNotice !== null ? (
+        <div
+          ref={valueNoticeRef}
+          tabIndex={-1}
+          // A named group, so a screen reader says what it focused on, and no live region, so
+          // nothing is read twice — as New project's refusal.
+          role="group"
+          aria-label={t('field.valueAmount')}
+          className="relative -mt-4 mb-6 max-w-2xl rounded-md text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <p>{valueNotice}</p>
+        </div>
       ) : null}
 
       {/* FR-051, FR-052 — an archived (merged) Project is read-only and leads to its survivor. */}

@@ -723,7 +723,9 @@ history, with who, when and the value entered by hand before and after; a
 change of the amount while it is in effect reads *Entered by hand, in effect*,
 so it is told apart from a change of an amount kept but not in use. The
 history never holds a computed amount. Turning the setting off keeps every
-override, and turning it on again restores them.
+override, and turning it on again restores them. Should it be turned off while
+you have **Value** open, saving is refused: the screen reads the project again,
+shows it without automatic values and says that the value was not saved.
 
 ### Values entered earlier {#values-entered-earlier}
 

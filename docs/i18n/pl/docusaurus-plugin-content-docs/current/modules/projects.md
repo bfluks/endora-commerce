@@ -755,6 +755,9 @@ ręcznie przed i po; zmiana kwoty, gdy obowiązuje, brzmi *Wpisana ręcznie,
 obowiązuje*, więc odróżnia się ją od zmiany kwoty zachowanej, ale nieużywanej.
 Historia nigdy nie zawiera kwoty obliczonej. Wyłączenie
 ustawienia zachowuje każde wpisanie ręczne, a ponowne włączenie je przywraca.
+Jeśli ustawienie zostanie wyłączone, gdy masz otwartą **Wartość**, zapis jest
+odrzucany: ekran odczytuje projekt ponownie, pokazuje go bez automatycznych
+wartości i informuje, że wartości nie zapisano.
 
 ### Wartości wpisane wcześniej {#values-entered-earlier}
 

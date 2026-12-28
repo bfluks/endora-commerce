@@ -149,6 +149,7 @@
   "value.edit.preview.manual": "After saving, the value entered by hand is in effect: {value}.",
   "value.edit.preview.manualIncomplete": "Enter an amount and a currency to see what will be in effect.",
   "value.edit.error": "The project's value could not be saved.",
+  "value.edit.automaticValuesOff": "Automatic project values were turned off while you were editing, so the value was not saved. The project now shows the value entered by hand.",
   "detail.sidebar.label": "Related work",
   "stageBar.heading": "Stages",
   "stageBar.current": "current",

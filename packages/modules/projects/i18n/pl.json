@@ -149,6 +149,7 @@
   "value.edit.preview.manual": "Po zapisaniu obowiązuje wartość wpisana ręcznie: {value}.",
   "value.edit.preview.manualIncomplete": "Wpisz kwotę i walutę, aby zobaczyć, co będzie obowiązywać.",
   "value.edit.error": "Nie udało się zapisać wartości projektu.",
+  "value.edit.automaticValuesOff": "Automatyczne wartości projektów zostały wyłączone podczas edycji, więc wartości nie zapisano. Projekt pokazuje teraz wartość wpisaną ręcznie.",
   "detail.sidebar.label": "Powiązane działania",
   "stageBar.heading": "Etapy",
   "stageBar.current": "bieżący",

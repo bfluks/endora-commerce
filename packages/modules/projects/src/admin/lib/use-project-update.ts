@@ -39,6 +39,17 @@ function isProjectChanged(failure: unknown): boolean {
   return failure instanceof ApiError && failure.status === 409 && failure.envelope.error.code === 'PROJECT_CHANGED';
 }
 
+function isAutomaticValuesOff(failure: unknown): boolean {
+  return failure instanceof ApiError && failure.status === 422 && failure.envelope.error.code === 'PROJECT_AUTOMATIC_VALUES_OFF';
+}
+
+/**
+ * A save of the override refused because automatic values were turned off meanwhile
+ * (`specs/223-project-value-and-parties/` FR-023): the Project has been read again and put on
+ * screen — the one without automatic values — and the message says what happened.
+ */
+export class AutomaticValuesOffError extends Error {}
+
 /**
  * One fact of the Project saved where it is shown: one `PATCH` naming that
  * fact — or, for a slot field, its one value as `extensions` — and the
@@ -52,6 +63,11 @@ function isProjectChanged(failure: unknown): boolean {
  * a silent overwrite of it, and never a page reload to get past the conflict
  * (`specs/193-admin-form-extensions/` R-31.4). Should that read fail too, the
  * server's own sentence stands: nothing newer is on screen.
+ *
+ * **Automatic values were turned off meanwhile** (422 `PROJECT_AUTOMATIC_VALUES_OFF`, an
+ * override's save): the Project is read again the same way, so the screen becomes the one without
+ * automatic values, and the save is refused with an {@link AutomaticValuesOffError} that says so —
+ * every further *Save* would be refused alike.
  *
  * Any other refusal is the server's own sentence — or, with `keepRefusal`,
  * the refusal itself, for a caller that maps its `details[]` onto a field (an
@@ -72,7 +88,7 @@ export function useProjectUpdate(
       try {
         next = await projectsApi.updateProject(id, { ...body, version }, modules);
       } catch (failure) {
-        if (isProjectChanged(failure)) {
+        if (isProjectChanged(failure) || isAutomaticValuesOff(failure)) {
           let reread: ProjectDetail;
           try {
             reread = await projectsApi.getProject(id, modules);
@@ -80,6 +96,7 @@ export function useProjectUpdate(
             throw new Error(errorMessage(failure, fallback));
           }
           onChange(reread);
+          if (isAutomaticValuesOff(failure)) throw new AutomaticValuesOffError(t('value.edit.automaticValuesOff'));
           throw new Error(t('inlineEdit.conflict'));
         }
         if (keepRefusal && failure instanceof ApiError) throw failure;

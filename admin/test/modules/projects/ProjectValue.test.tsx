@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {
   ProjectDetail,
@@ -358,6 +358,16 @@ describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
       body: { valueOverride: true, value: { amount: '9000.50', currency: 'PLN' }, version: 3 },
     },
     {
+      case: 'changes only the currency of an override',
+      project: overridden,
+      act: async (): Promise<void> => {
+        const currency = screen.getByLabelText(en('field.valueCurrency'));
+        await userEvent.clear(currency);
+        await userEvent.type(currency, 'eur');
+      },
+      body: { valueOverride: true, value: { amount: '12500.00', currency: 'EUR' }, version: 3 },
+    },
+    {
       case: 'returns to automatic, saying the computed value it puts in effect and that the amount is kept',
       project: overridden,
       act: async (): Promise<void> => {
@@ -411,6 +421,72 @@ describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
     await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
     expect(await screen.findByRole('alert')).toHaveTextContent(en('create.error.value'));
     expect(patchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { case: 'unavailable: said so, never as none yet', computed: { unavailable: true }, said: 'value.edit.preview.computedUnavailable', unsaid: 'value.edit.preview.computedNone' },
+    { case: 'absent: none yet', computed: {}, said: 'value.edit.preview.computedNone', unsaid: 'value.edit.preview.computedUnavailable' },
+  ])('previews a computed value that is $case', async ({ computed, said, unsaid }) => {
+    await renderHeader(overridden(computed));
+    await userEvent.click(pencil());
+    await userEvent.click(mode('automatic'));
+    expect(screen.getByText(en(said))).toBeInTheDocument();
+    expect(screen.queryByText(en(unsaid))).toBeNull();
+    expect(document.body).not.toHaveTextContent(spaced(valueLabel(COMPUTED)));
+  });
+
+  it.each([
+    { case: 'both wrong: the amount first', amount: '', currency: '', first: 'value.edit.amount', wrong: { 'value.edit.amount': 'create.error.value', 'field.valueCurrency': 'create.error.currency' } },
+    { case: 'the currency alone', amount: '10', currency: 'PL', first: 'field.valueCurrency', wrong: { 'field.valueCurrency': 'create.error.currency' } },
+  ])('an invalid override puts the focus on the first wrong field, each tied to what is wrong with it — $case', async ({ amount, currency, first, wrong }) => {
+    await renderHeader(computedProject({ value: COMPUTED, source: 'orders' }));
+    await userEvent.click(pencil());
+    await userEvent.click(mode('manual'));
+    if (amount) await userEvent.type(screen.getByLabelText(en('value.edit.amount')), amount);
+    if (currency) await userEvent.type(screen.getByLabelText(en('field.valueCurrency')), currency);
+    await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
+    await waitFor(() => expect(screen.getByLabelText(en(first))).toHaveFocus());
+    for (const label of ['value.edit.amount', 'field.valueCurrency']) {
+      const field = screen.getByLabelText(en(label));
+      const error = (wrong as Record<string, string>)[label];
+      if (error) {
+        expect(field).toHaveAttribute('aria-invalid', 'true');
+        expect(field).toHaveAccessibleDescription(expect.stringContaining(en(error)));
+      } else {
+        expect(field).not.toHaveAttribute('aria-invalid', 'true');
+        expect(field).not.toHaveAccessibleDescription(expect.stringContaining(en('create.error.value')));
+      }
+    }
+    expect(patchSpy).not.toHaveBeenCalled();
+  });
+
+  it('puts the focus on the sentence of a refused save, never on the page', async () => {
+    patchSpy.mockRejectedValue(new ApiError(500, { error: { code: 'INTERNAL', message: 'Down.' } }));
+    await renderHeader(automatic());
+    await userEvent.click(pencil());
+    await userEvent.click(mode('manual'));
+    await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
+    const said = await screen.findByRole('alert');
+    expect(said).toHaveTextContent('Down.');
+    await waitFor(() => expect(said).toHaveFocus());
+  });
+
+  it('reads the project again when automatic values were turned off meanwhile, and says so where the focus goes', async () => {
+    patchSpy.mockRejectedValue(
+      new ApiError(422, { error: { code: 'PROJECT_AUTOMATIC_VALUES_OFF', message: 'Automatic project values are turned off.' } }),
+    );
+    await renderHeader(automatic());
+    current = { ...detail({ value: MANUAL }), version: 3 };
+    await userEvent.click(pencil());
+    await userEvent.click(mode('manual'));
+    await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
+    const said = await screen.findByText(en('value.edit.automaticValuesOff'));
+    await waitFor(() => expect(screen.getByRole('group', { name: en('field.valueAmount') })).toHaveFocus());
+    expect(screen.getByRole('group', { name: en('field.valueAmount') })).toContainElement(said);
+    // The screen without automatic values: no choice, no second save to be refused.
+    expect(screen.queryByRole('radio', { name: new RegExp(en('value.edit.mode.manual')) })).toBeNull();
+    expect(screen.queryByRole('button', { name: core('common.inlineEdit.edit', { field: en('field.valueAmount') }) })).toBeNull();
+    expect(screen.getAllByText(spaced(valueLabel(MANUAL))).length).toBeGreaterThan(0);
   });
 
   it('keeps the draft and shows the newer project when another editor saved first', async () => {

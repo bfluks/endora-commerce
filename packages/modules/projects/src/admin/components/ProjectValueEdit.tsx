@@ -4,7 +4,7 @@ import { InlineEdit } from '@endora-commerce/admin-kit/components';
 import { Input, Label } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { normaliseAmount, valueLabel } from '../lib/labels.js';
-import { useProjectUpdate } from '../lib/use-project-update.js';
+import { AutomaticValuesOffError, useProjectUpdate } from '../lib/use-project-update.js';
 import { ProjectValueFact } from './ProjectValueFact.js';
 
 type Mode = 'automatic' | 'manual';
@@ -16,6 +16,9 @@ interface ValueDraft {
 }
 
 const MODES: readonly Mode[] = ['automatic', 'manual'];
+
+const amountWrong = (draft: ValueDraft): boolean => normaliseAmount(draft.amount) === null;
+const currencyWrong = (draft: ValueDraft): boolean => !/^[A-Z]{3}$/.test(draft.currency.trim().toUpperCase());
 
 /** The typed pair as the API takes it, or `null` while either half is not one. */
 function typedValue(draft: ValueDraft): ProjectValue | null {
@@ -29,6 +32,11 @@ export interface ProjectValueEditProps {
   onChange: (next: ProjectDetail) => void;
   /** The reader may write the Project and it is not merged into another one. */
   canEdit: boolean;
+  /**
+   * Automatic values were turned off while the editor was open: the Project has been read again,
+   * so this editor goes away, and the page says why with `message` (FR-023).
+   */
+  onAutomaticValuesOff?: (message: string) => void;
   className?: string;
 }
 
@@ -51,6 +59,7 @@ export function ProjectValueEdit({
   project,
   onChange,
   canEdit,
+  onAutomaticValuesOff,
   className,
 }: ProjectValueEditProps): ReactNode {
   const t = useTranslation('projects');
@@ -94,16 +103,20 @@ export function ProjectValueEdit({
     <InlineEdit<ValueDraft>
       label={t('field.valueAmount')}
       group
+      // The choice the refusal concerns may be gone with it: the sentence holds the focus (§6).
+      refusalFocus="message"
       canEdit={canEdit}
       {...(className === undefined ? {} : { className })}
       display={<ProjectValueFact project={project} />}
       initial={initial}
       validate={(draft): string | null => {
         if (draft.mode === 'automatic') return null;
-        if (normaliseAmount(draft.amount) === null) return t('create.error.value');
-        if (!/^[A-Z]{3}$/.test(draft.currency.trim().toUpperCase()))
-          return t('create.error.currency');
-        return null;
+        // Every wrong half is said, so each field marked wrong is tied to what is wrong with it.
+        const wrong = [
+          amountWrong(draft) ? t('create.error.value') : null,
+          currencyWrong(draft) ? t('create.error.currency') : null,
+        ].filter((sentence): sentence is string => sentence !== null);
+        return wrong.length > 0 ? wrong.join(' ') : null;
       }}
       unchanged={(draft): boolean => {
         if (draft.mode !== (overridden ? 'manual' : 'automatic')) return false;
@@ -116,18 +129,29 @@ export function ProjectValueEdit({
           typed.currency === manual.currency
         );
       }}
-      save={(draft): Promise<void> => {
+      save={async (draft): Promise<void> => {
         const typed = typedValue(draft);
-        return update(
-          draft.mode === 'manual' && typed
-            ? { valueOverride: true, value: typed }
-            : { valueOverride: false },
-          t('value.edit.error'),
-        );
+        try {
+          await update(
+            draft.mode === 'manual' && typed
+              ? { valueOverride: true, value: typed }
+              : { valueOverride: false },
+            t('value.edit.error'),
+          );
+        } catch (failure) {
+          if (failure instanceof AutomaticValuesOffError) onAutomaticValuesOff?.(failure.message);
+          throw failure;
+        }
       }}
       editor={({ id, labelId, draft, setDraft, busy, errorId, describedBy }): ReactNode => {
         const previewId = `${base}-preview`;
         const described = [previewId, describedBy].filter(Boolean).join(' ');
+        // A field is described by what is wrong only while it is the one wrong.
+        const others = describedBy?.split(' ').filter((describing) => describing !== errorId) ?? [];
+        const describedField = (wrong: boolean): string =>
+          [previewId, ...others, wrong ? errorId : undefined].filter(Boolean).join(' ');
+        const amountInvalid = errorId !== undefined && amountWrong(draft);
+        const currencyInvalid = errorId !== undefined && currencyWrong(draft);
         return (
           <div className="space-y-3">
             <div
@@ -173,8 +197,8 @@ export function ProjectValueEdit({
                     inputMode="decimal"
                     value={draft.amount}
                     disabled={busy}
-                    aria-invalid={errorId !== undefined && normaliseAmount(draft.amount) === null}
-                    aria-describedby={described}
+                    aria-invalid={amountInvalid}
+                    aria-describedby={describedField(amountInvalid)}
                     onChange={(event): void => setDraft({ ...draft, amount: event.target.value })}
                   />
                 </div>
@@ -187,11 +211,8 @@ export function ProjectValueEdit({
                     autoCapitalize="characters"
                     className="uppercase"
                     disabled={busy}
-                    aria-invalid={
-                      errorId !== undefined &&
-                      !/^[A-Z]{3}$/.test(draft.currency.trim().toUpperCase())
-                    }
-                    aria-describedby={described}
+                    aria-invalid={currencyInvalid}
+                    aria-describedby={describedField(currencyInvalid)}
                     onChange={(event): void => setDraft({ ...draft, currency: event.target.value })}
                   />
                 </div>
