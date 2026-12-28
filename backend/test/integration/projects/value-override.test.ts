@@ -1,10 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  ProjectAnalyticsValueResponseSchema,
   ProjectDetailResponseSchema,
   ProjectLinkListResponseSchema,
+  ProjectListResponseSchema,
   type CreateProjectBody,
   type ProjectCommandPort,
   type ProjectDetail,
+  type ProjectReadPort,
 } from '@endora-commerce/contracts';
 import { withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
@@ -283,6 +286,91 @@ describe('projects — the override by hand (223 FR-019 – FR-024)', () => {
       });
       expect(response.body).not.toContain('84.00');
       expect((await stored(project.id)).value_overridden).toBe(false);
+    });
+  });
+
+  /**
+   * FR-021 — the value in effect is the manual one on an overridden project wherever values are read
+   * many at a time: the list's sort by value (the SQL twin of the value in effect), its rows and
+   * `projectReadPort` (the value in effect computed per row), and the analytics figures (the SQL twin
+   * again). The four projects order one way by the value in effect, another by the manual values and
+   * a third by the computed ones, so a read that ignores the override, either way, is seen.
+   */
+  describe('read many at a time, overridden among automatic', () => {
+    const marker = `Override order ${Date.now()}`;
+    /** The one day the four were created on: analytics over it reads them alone. */
+    const DAY = '2009-03-17';
+    // Computed: each linked order counts at its net goods amount, 100.00 PLN.
+    const plan = [
+      { manual: '10.00', orders: 4, overridden: true, inEffect: '10.00' },
+      { manual: '3000.00', orders: 1, overridden: false, inEffect: '100.00' },
+      { manual: '50.00', orders: 2, overridden: false, inEffect: '200.00' },
+      { manual: '1000.00', orders: 3, overridden: true, inEffect: '1000.00' },
+    ];
+    const ids: string[] = [];
+    const inEffect = (id: string): string => plan[ids.indexOf(id)]!.inEffect;
+
+    beforeAll(async () => {
+      for (const [index, row] of plan.entries()) {
+        const made = await createProject(h, {
+          title: `${marker} ${index}`,
+          organizationIds: [TEST_ORGANIZATION_ID],
+          visibility: 'everyone',
+          value: { amount: row.manual, currency: 'PLN' },
+          ...(row.overridden ? { valueOverride: true } : {}),
+        });
+        created.push(made.id);
+        ids.push(made.id);
+        for (let order = 0; order < row.orders; order += 1) {
+          const linked = await callProjects(h, 'POST', `/${made.id}/links`, { payload: { kind: 'order', recordId: (await seedCrmOrder(h.em())).id } });
+          expect(linked.statusCode, linked.body).toBe(201);
+        }
+      }
+      await sql(`update "projects" set "created_at" = ? where "id" in (${ids.map(() => '?').join(', ')})`, [new Date(`${DAY}T12:00:00Z`), ...ids]);
+      await sweepValues(h);
+    });
+
+    it.each([
+      { order: 'asc', expected: [0, 1, 2, 3] },
+      { order: 'desc', expected: [3, 2, 1, 0] },
+    ])('the list sorted by value, $order, over two pages, and each row, hold the value in effect', async ({ order, expected }) => {
+      const listed: Array<{ id: string; amount: string | null }> = [];
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const response = await callProjects(
+          h,
+          'GET',
+          `?q=${encodeURIComponent(marker)}&limit=2&sort=value&order=${order}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        );
+        expect(response.statusCode, response.body).toBe(200);
+        const page = ProjectListResponseSchema.parse(response.json());
+        listed.push(...page.items.map((item) => ({ id: item.id, amount: item.value?.amount ?? null })));
+        cursor = page.nextCursor;
+        pages += 1;
+      } while (cursor);
+      expect(pages).toBe(2);
+      expect(listed).toEqual(expected.map((index) => ({ id: ids[index]!, amount: plan[index]!.inEffect })));
+    });
+
+    it('projectReadPort gives the value in effect, by id and in a search', async () => {
+      const port = () => h.container.resolve<ProjectReadPort>('projectReadPort');
+      const read = await withSystemScopeActingFor(TEST_ADMIN_ID, '223: the value in effect through the read port', async () => ({
+        one: await Promise.all(ids.map((id) => port().findById(id))),
+        found: await port().search({ q: marker, limit: 20 }),
+      }));
+      expect(read.one.map((record) => [record?.id, record?.valueAmount, record?.valueCurrency])).toEqual(
+        ids.map((id) => [id, inEffect(id), 'PLN']),
+      );
+      expect(read.found.map((record) => [record.id, record.valueAmount]).sort()).toEqual(ids.map((id) => [id, inEffect(id)]).sort());
+    });
+
+    it('the analytics figures average the value in effect', async () => {
+      const response = await callProjects(h, 'GET', `/analytics/value?from=${DAY}&to=${DAY}`);
+      expect(response.statusCode, response.body).toBe(200);
+      const answer = ProjectAnalyticsValueResponseSchema.parse(response.json());
+      // (10 + 100 + 200 + 1000) / 4; ignoring the override, 250.00 computed or 1015.00 entered by hand.
+      expect(answer.data.average).toEqual([{ amount: '327.50', currency: 'PLN', count: 4 }]);
     });
   });
 
