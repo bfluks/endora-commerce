@@ -32,6 +32,7 @@ import { loadQuoteSeparators, writeSeparators } from '../services/quote-separato
 import type { QuoteRequestItemDraft } from '../services/rfq-service.js';
 import type { SeparatorPlan } from '../services/separator-placement.js';
 import { lockUnchangedRow } from '../services/transition-lock.js';
+import { beingChangedRefusal } from '../services/change-request-state.js';
 import { judgeDeclineReason } from '../services/decline-reason-check.js';
 import { rfqAssignedEvent } from './quote-request-admin-commands.js';
 import type { QuoteRequestEventType } from '../entities/quote-request-event.entity.js';
@@ -576,7 +577,12 @@ export function makeBuyerRespondToRevisionCommand(
         decision === 'reject'
           ? await judgeDeclineReason(em, { reasonCode: input.reasonCode, required: input.requireDeclineReason === true })
           : null;
-      await lockUnchangedRow(em, input.quoteRequest, { refuseSuperseded: true });
+      // `specs/225-quote-decline-reasons/` (FR-033) — judged here as well as by the service, so no path
+      // accepts a quote being changed; a decline is not refused for it.
+      await lockUnchangedRow(em, input.quoteRequest, {
+        refuseSuperseded: true,
+        ...(decision === 'accept' ? { refuseOnRow: beingChangedRefusal } : {}),
+      });
       const rfq = await em.findOneOrFail(QuoteRequest, { id: input.quoteRequest.id });
       if (decision === 'accept') {
         rfq.status = 'Approved';

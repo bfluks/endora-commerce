@@ -22,6 +22,8 @@ export const NOTIFICATION_CHANGES = [
   'approved',
   'canceled',
   'variant_completed',
+  // `specs/225-quote-decline-reasons/contracts/notification-matrix-amendment.md`.
+  'change_requested',
 ] as const;
 
 export type QuoteRequestNotificationChange = (typeof NOTIFICATION_CHANGES)[number];
@@ -102,6 +104,8 @@ export const NOTIFICATION_MATRIX: Readonly<Record<QuoteRequestNotificationChange
   canceled: row('canceled', { canceledBy: 'admin' }, [C, C, C, null, null]),
   // Issue #3558 — the seller set the last missing variant of a quote the customer was told to wait for.
   variant_completed: row('variant-completed', null, [C, C, C, null, null]),
+  // `specs/225-quote-decline-reasons/contracts/notification-matrix-amendment.md` — a decline's row.
+  change_requested: row('change-requested', null, [C, CA, CA, O, null]),
 };
 
 /**
