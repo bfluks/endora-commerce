@@ -444,16 +444,16 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 14: admin, texts, release
 
-- [ ] T083 [S2] Editing in `ProjectValueFact.tsx`; cases in `ProjectValue.test.tsx`: set, change, return to
+- [x] T083 [S2] Editing in `ProjectValueFact.tsx`; cases in `ProjectValue.test.tsx`: set, change, return to
   automatic, computed value beside it, unavailable beside it, reader has no control (FR-019, FR-020)
-- [ ] T084 [P] [S2] The choice in `PA/pages/ProjectCreate.tsx`; case in `ProjectCreate.test.tsx`: automatic by
-  default, body sent (FR-019)
-- [ ] T085 [P] [S2] The mark in `ProjectsList.tsx` and the note in `ProjectMergePage.tsx`; cases in
+- [x] T084 [P] [S2] The choice in `PA/pages/ProjectCreate.tsx`; case in `ProjectCreate.test.tsx`: automatic by
+  default, body sent (FR-019). The form learns the setting from `automaticValues` on `GET /projects/visibility-setting`
+- [x] T085 [P] [S2] The mark in `ProjectsList.tsx` (already there from PR-4) and the note in the merge preview, `PA/merge/ProjectMergeFlow.tsx` (the preview is not on `ProjectMergePage.tsx`); cases in
   `ProjectsList.test.tsx` and `project-merge.test.tsx` (FR-020, FR-025)
-- [ ] T086 [P] [S2] History wording in `ProjectHistory.tsx`; `PI` (FR-022, FR-049)
-- [ ] T087 [P] [S2] `projects.md`, `PLDOC/projects.md`, cache: the setting, how a value is computed, what counts and what is left
+- [x] T086 [P] [S2] History wording in `ProjectHistory.tsx`; `PI` (FR-022, FR-049)
+- [x] T087 [P] [S2] `projects.md`, `PLDOC/projects.md`, cache: the setting, how a value is computed, what counts and what is left
   out, *unavailable* (also for a quote hidden by the setting of Quote Requests), and the override (FR-049)
-- [ ] T088 [S2] (release) Changesets for contracts and mod-projects with *Upgrade note*: the setting, off by default, and that values
+- [x] T088 [S2] (release) Changesets for contracts and mod-projects with *Upgrade note*: the setting, off by default, and that values
   entered by hand stop being shown while it is on, unless chosen on the project
 
 **Verification**: `ad` on the four test files · `chk bundle-pairing` · `chk module-docs` · `chk docs-translations` ·
