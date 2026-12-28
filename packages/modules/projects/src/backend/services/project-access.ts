@@ -183,6 +183,8 @@ export interface VisibleProjectRow {
   /** `numeric(18,2)` as Postgres prints it. */
   value_amount: string | null;
   value_currency: string | null;
+  /** The manual value is in effect while automatic values are on (`specs/223-project-value-and-parties/` DM-4). */
+  value_overridden: boolean;
   /** `YYYY-MM-DD`. */
   start_on: string;
   visibility: ProjectVisibility;
@@ -206,7 +208,7 @@ export interface VisibleProjectRow {
 
 /** The columns {@link VisibleProjectRow} reads, over the alias `p`. */
 export const VISIBLE_PROJECT_COLUMNS = `p."id", p."number", p."title", p."description", p."state",
-  p."current_stage_id", p."value_amount"::text as "value_amount", p."value_currency",
+  p."current_stage_id", p."value_amount"::text as "value_amount", p."value_currency", p."value_overridden",
   to_char(p."start_on", 'YYYY-MM-DD') as "start_on", p."visibility", p."template_id",
   p."lost_stage_id", p."loss_reason_id", p."loss_comment", p."custom_field_values", p."version",
   p."configuration_version", p."closed_at", p."created_at", p."created_at"::text as "cursor_at",

@@ -10,6 +10,7 @@
  * | Setting | Source stored | The reader | Amount and currency |
  * | --- | --- | --- | --- |
  * | off | any | any | the manual value, state `manual` |
+ * | on, overridden by hand | any | any | the manual value, state `manual` (FR-019 – FR-021) |
  * | on | none, or a merged Project | any | none, state `none` |
  * | on | orders, quote | may read that kind and passes the check on read | computed, state `computed` |
  * | on | orders, quote | anybody else | **both `NULL`**, state `unavailable` |
@@ -38,6 +39,8 @@ export interface StoredValue {
   valueRevision: number;
   computedRevision: number;
   merged: boolean;
+  /** A person chose the manual value on this Project (`value_overridden`, DM-4); it holds an amount. */
+  overridden: boolean;
 }
 
 /** What the rule needs of a reader — gathered once per request. */
@@ -81,7 +84,8 @@ function passes(stored: StoredValue, reader: ValueReader): boolean {
 }
 
 export function valueInEffect(stored: StoredValue, reader: ValueReader): ValueInEffect {
-  if (!reader.automaticValues) {
+  // An override is shown to everybody who may see the Project, as every manual value is.
+  if (!reader.automaticValues || stored.overridden) {
     return { amount: stored.manualAmount, currency: stored.manualCurrency, state: 'manual', source: null, agreement: null };
   }
   if (stored.merged || stored.computedSource === null) {
@@ -137,9 +141,10 @@ export function valueInEffectSql(reader: ValueReader): ValueSql {
       or (p."computed_source" = 'quote' and p."computed_amount" is not null and ${literal(reader.mayReadQuotes)} and ${permitted}))`;
   return {
     join: ` cross join lateral (
-      select case when k."passes" then p."computed_amount" end as "amount",
-             case when k."passes" then p."computed_currency" end as "currency",
-             case when p."merged_into_project_id" is not null or p."computed_source" is null then 'none'
+      select case when p."value_overridden" then p."value_amount" when k."passes" then p."computed_amount" end as "amount",
+             case when p."value_overridden" then p."value_currency" when k."passes" then p."computed_currency" end as "currency",
+             case when p."value_overridden" then 'manual'
+                  when p."merged_into_project_id" is not null or p."computed_source" is null then 'none'
                   when k."passes" then 'computed' else 'unavailable' end as "state"
         from (select coalesce((${passesSql}), false) as "passes") k
     ) v`,

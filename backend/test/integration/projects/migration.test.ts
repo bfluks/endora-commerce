@@ -180,6 +180,8 @@ describe('projects init migration', () => {
       { column_name: 'value_retry_at', data_type: 'timestamp with time zone', is_nullable: 'YES', column_default: null },
       { column_name: 'value_revision', data_type: 'integer', is_nullable: 'NO', column_default: '1' },
       { column_name: 'computed_revision', data_type: 'integer', is_nullable: 'NO', column_default: '0' },
+      // `specs/223-project-value-and-parties/` DM-4 — the override by hand (`…_projects_value_override`).
+      { column_name: 'value_overridden', data_type: 'boolean', is_nullable: 'NO', column_default: 'false' },
     ]);
     const amount = await rows<{ numeric_precision: number; numeric_scale: number }>(
       `select numeric_precision, numeric_scale from information_schema.columns
@@ -638,8 +640,9 @@ describe('projects init migration', () => {
     };
     const computed = (projectId: string, set: string) => rows(`update "projects" set ${set} where "id" = '${projectId}'`);
 
-    it('is the latest migration of the module', () => {
-      expect(migrations.at(-1)?.name).toMatch(/ProjectsComputedValue$/);
+    it('comes right before the override by hand', () => {
+      const names = migrations.map((migration) => migration.name);
+      expect(names.findIndex((name) => /ProjectsValueOverride$/.test(name)) - names.findIndex((name) => /ProjectsComputedValue$/.test(name))).toBe(1);
     });
 
     it('holds amount, currency, source, agreement and the quote together', async () => {
@@ -701,6 +704,77 @@ describe('projects init migration', () => {
           version: 1,
         },
       ]);
+    });
+  });
+
+  describe('the override by hand (223 DM-4)', () => {
+    const replay = async (direction: 'up' | 'down') => {
+      const Migration = migrations.find((candidate) => /ProjectsValueOverride$/.test(candidate.name));
+      expect(Migration).toBeDefined();
+      const migration = new Migration!(h.orm.em.getDriver(), h.orm.config);
+      await migration[direction]();
+      for (const query of migration.getQueries()) await h.orm.em.getConnection().execute(query as string);
+      migration.reset();
+    };
+    const state = async (projectId: string) =>
+      (await rows<{ value_amount: string | null; value_overridden: boolean }>(
+        `select "value_amount", "value_overridden" from "projects" where "id" = ?`,
+        [projectId],
+      ))[0];
+    const overridden = async () => {
+      const { projectId } = await insertProject({ value_amount: '500.00', value_currency: `'PLN'`, value_overridden: 'true' });
+      return projectId;
+    };
+
+    it('is the latest migration of the module', () => {
+      expect(migrations.at(-1)?.name).toMatch(/ProjectsValueOverride$/);
+    });
+
+    it('keeps an override to a project with an amount: a flag without one is put back to automatic, never refused', async () => {
+      const { projectId } = await insertProject({ value_overridden: 'true' });
+      expect(await state(projectId)).toEqual({ value_amount: null, value_overridden: false });
+      const [check] = await rows<{ definition: string }>(
+        `select pg_get_constraintdef(oid) as "definition" from pg_constraint where conname = 'projects_value_override_needs_amount'`,
+      );
+      expect(check?.definition).toBe('CHECK (((NOT value_overridden) OR (value_amount IS NOT NULL)))');
+    });
+
+    // The statements of the version now deployed, which knows nothing of the flag (research R-6).
+    it.each([
+      {
+        case: 'clearing the value on PATCH',
+        clear: `update "projects" set "value_amount" = null, "value_currency" = null, "version" = 2, "updated_at" = now() where "id" = ?`,
+      },
+      {
+        case: 'a merge that takes an empty value',
+        clear: `update "projects" set "title" = "title", "value_amount" = null, "value_currency" = null, "version" = "version" + 1 where "id" = ?`,
+      },
+    ])('the deployed version $case succeeds and leaves the project automatic; an amount written after does not override', async ({ clear }) => {
+      const projectId = await overridden();
+      await rows(clear, [projectId]);
+      expect(await state(projectId)).toEqual({ value_amount: null, value_overridden: false });
+      await rows(`update "projects" set "value_amount" = 70, "value_currency" = 'EUR' where "id" = ?`, [projectId]);
+      expect(await state(projectId)).toEqual({ value_amount: '70.00', value_overridden: false });
+    });
+
+    it('down returns every project to automatic with its amount kept and leaves no function behind; up again starts automatic', async () => {
+      const projectId = await overridden();
+      await replay('down');
+      try {
+        expect(
+          await rows(
+            `select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'projects' and column_name = 'value_overridden'`,
+          ),
+        ).toEqual([]);
+        expect(await rows(`select 1 from pg_proc where proname = 'projects_value_override_needs_amount'`)).toEqual([]);
+        expect(await rows(`select 1 from pg_trigger where tgname = 'projects_value_override_needs_amount'`)).toEqual([]);
+        expect(await rows(`select "value_amount", "value_currency" from "projects" where "id" = ?`, [projectId])).toEqual([
+          { value_amount: '500.00', value_currency: 'PLN' },
+        ]);
+      } finally {
+        await replay('up');
+      }
+      expect(await state(projectId)).toEqual({ value_amount: '500.00', value_overridden: false });
     });
   });
 

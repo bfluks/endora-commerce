@@ -53,6 +53,7 @@ describe('projects — the value in effect for the reader (223 R-1)', () => {
       valueRevision: 3,
       computedRevision: 3,
       merged: false,
+      overridden: false,
     };
     const fromQuote: StoredValue = { ...base, computedSource: 'quote', computedAgreement: 'partial', computedQuoteRequestId: QUOTE };
     const anybody: ValueReader = { automaticValues: true, mayReadOrders: true, mayReadQuotes: true, limitedReach: false, permittedQuoteIds: null };
@@ -77,6 +78,8 @@ describe('projects — the value in effect for the reader (223 R-1)', () => {
       { case: 'a quote the reader’s own read did not answer', stored: fromQuote, reader: { ...anybody, permittedQuoteIds: new Set([randomUUID()]) }, expected: unavailable },
       { case: 'a quote, checked, the stored figure names none', stored: { ...fromQuote, computedQuoteRequestId: null }, reader: { ...anybody, permittedQuoteIds: new Set([QUOTE]) }, expected: unavailable },
       { case: 'a quote, limited reach, answered but awaiting its recalculation', stored: { ...fromQuote, computedRevision: 2 }, reader: { ...anybody, limitedReach: true, permittedQuoteIds: new Set([QUOTE]) }, expected: unavailable },
+      { case: 'on, overridden: the manual value, whatever is stored', stored: { ...fromQuote, overridden: true }, reader: anybody, expected: { amount: '10.00', currency: 'EUR', state: 'manual', source: null, agreement: null } },
+      { case: 'on, overridden: the manual value also to a reader of neither kind, of limited reach', stored: { ...base, overridden: true, valueRevision: 4 }, reader: { ...anybody, mayReadOrders: false, mayReadQuotes: false, limitedReach: true, permittedQuoteIds: new Set() }, expected: { amount: '10.00', currency: 'EUR', state: 'manual', source: null, agreement: null } },
       { case: 'awaiting Quote Requests: a quote without an amount', stored: { ...fromQuote, computedAmount: null, computedCurrency: null, computedAgreement: null, computedQuoteRequestId: null }, reader: anybody, expected: unavailable },
     ];
 
@@ -88,7 +91,8 @@ describe('projects — the value in effect for the reader (223 R-1)', () => {
            from (select ?::numeric(18,2) as "value_amount", ?::char(3) as "value_currency",
                         ?::numeric(18,2) as "computed_amount", ?::char(3) as "computed_currency", ?::text as "computed_source",
                         ?::text as "computed_agreement", ?::uuid as "computed_quote_request_id",
-                        ?::int as "value_revision", ?::int as "computed_revision", ?::uuid as "merged_into_project_id") p${twin.join}`,
+                        ?::int as "value_revision", ?::int as "computed_revision", ?::uuid as "merged_into_project_id",
+                        ?::boolean as "value_overridden") p${twin.join}`,
         [
           stored.manualAmount,
           stored.manualCurrency,
@@ -100,6 +104,7 @@ describe('projects — the value in effect for the reader (223 R-1)', () => {
           stored.valueRevision,
           stored.computedRevision,
           stored.merged ? randomUUID() : null,
+          stored.overridden,
           ...twin.params,
         ],
       );

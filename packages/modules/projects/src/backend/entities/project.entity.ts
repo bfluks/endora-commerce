@@ -54,6 +54,7 @@ export class Project {
     | 'valueRetryAt'
     | 'valueRevision'
     | 'computedRevision'
+    | 'valueOverridden'
     | 'createdAt'
     | 'updatedAt';
 
@@ -181,6 +182,15 @@ export class Project {
 
   @Property({ type: 'integer' })
   computedRevision: number = 0;
+
+  /**
+   * The override by hand (`specs/223-project-value-and-parties/` DM-4, research R-6):
+   * while automatic values are on, the manual value is in effect on this Project. It
+   * needs an amount; the database sets it to false whenever the amount is cleared,
+   * and the module's writes set it to false themselves so that history records it.
+   */
+  @Property({ type: 'boolean' })
+  valueOverridden: boolean = false;
 
   @Property({ type: 'datetime', onCreate: () => new Date() })
   createdAt: Date = new Date();

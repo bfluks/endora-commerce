@@ -494,7 +494,7 @@ export interface QuoteCandidate {
 }
 
 /** The stored computed columns of one Project, with the link of the quote its figure comes from. */
-export interface StoredComputed extends Omit<StoredValue, 'manualAmount' | 'manualCurrency'> {
+export interface StoredComputed extends Omit<StoredValue, 'manualAmount' | 'manualCurrency' | 'overridden'> {
   linkOrganizationId: string | null;
 }
 
@@ -636,7 +636,7 @@ export class ProjectValueReads {
    */
   async ofRows(
     context: ValueReadContext,
-    rows: ReadonlyArray<{ id: string; manualAmount: string | null; manualCurrency: string | null }>,
+    rows: ReadonlyArray<{ id: string; manualAmount: string | null; manualCurrency: string | null; overridden: boolean }>,
   ): Promise<Map<string, ValueInEffect>> {
     const stored = await this.storedOf(rows.map((row) => row.id));
     const candidates = [...stored.values()]
@@ -647,7 +647,10 @@ export class ProjectValueReads {
     for (const row of rows) {
       const columns = stored.get(row.id);
       if (!columns) continue;
-      answers.set(row.id, valueInEffect({ ...columns, manualAmount: row.manualAmount, manualCurrency: row.manualCurrency }, reader));
+      answers.set(
+        row.id,
+        valueInEffect({ ...columns, manualAmount: row.manualAmount, manualCurrency: row.manualCurrency, overridden: row.overridden }, reader),
+      );
     }
     return answers;
   }
@@ -817,10 +820,10 @@ const OFF_READER: ValueReader = {
   permittedQuoteIds: null,
 };
 
-/** What a summary says of its value while automatic values are on (admin-api.md §3). */
+/** What a summary says of its value while automatic values are on (admin-api.md §3): an override is `manual`. */
 export function valueBasisOf(value: ValueInEffect): ProjectValueBasis {
   return {
-    origin: 'computed',
+    origin: value.state === 'manual' ? 'manual' : 'computed',
     source: value.source,
     agreement: value.agreement,
     unavailable: value.state === 'unavailable',

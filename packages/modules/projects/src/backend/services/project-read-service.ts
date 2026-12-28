@@ -138,6 +138,19 @@ function isActive(person: AdminUserRecord | undefined): boolean {
  * Project has no computed value.
  */
 function liveValueFields(row: VisibleProjectRow, live: LiveValue | null): Pick<ProjectDetail, 'value' | 'valueBasis' | 'valueDetail'> {
+  const fields = computedValueFields(row, live);
+  if (!row.value_overridden) return fields;
+  // FR-020: an override is the value in effect for everybody who sees the Project; the computed
+  // value stays beside it in `valueDetail`, under FR-014 as ever.
+  return {
+    ...fields,
+    value: fields.valueDetail!.manual,
+    valueBasis: { origin: 'manual', source: null, agreement: null, unavailable: false },
+  };
+}
+
+/** The live computed value of the Project's screen, as the value in effect of an automatic Project. */
+function computedValueFields(row: VisibleProjectRow, live: LiveValue | null): Pick<ProjectDetail, 'value' | 'valueBasis' | 'valueDetail'> {
   const manual = row.value_amount !== null && row.value_currency !== null ? { amount: row.value_amount, currency: row.value_currency } : null;
   const figure = live?.figure ?? null;
   if (live === null || figure === null || !live.available) {
@@ -866,7 +879,12 @@ export class ProjectReadService {
       context
         ? this.deps.values.ofRows(
             context,
-            rows.map((row) => ({ id: row.id, manualAmount: row.value_amount, manualCurrency: row.value_currency })),
+            rows.map((row) => ({
+              id: row.id,
+              manualAmount: row.value_amount,
+              manualCurrency: row.value_currency,
+              overridden: row.value_overridden,
+            })),
           )
         : Promise.resolve(null),
     ]);

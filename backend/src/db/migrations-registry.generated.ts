@@ -485,6 +485,7 @@ import { Migration20261127T091628ProjectsCommentCustomFieldValues } from '@endor
 import { Migration20261223T095133ProjectsOrderJoins } from '@endora-commerce/mod-projects/migrations';
 import { Migration20261227T120512ProjectsCommentsNotesWalkIndex } from '@endora-commerce/mod-projects/migrations';
 import { Migration20261228T081925ProjectsComputedValue } from '@endora-commerce/mod-projects/migrations';
+import { Migration20261228T115328ProjectsValueOverride } from '@endora-commerce/mod-projects/migrations';
 
 // ── promotions ──────────────────────────────────────────────────────────────
 import { Migration20260505T074605PromotionsCriteria } from '@endora-commerce/mod-promotions/migrations';
@@ -1058,6 +1059,7 @@ export const MIGRATION_REGISTRY: readonly MigrationRegistryEntry[] = [
   migration('projects', Migration20261223T095133ProjectsOrderJoins),
   migration('projects', Migration20261227T120512ProjectsCommentsNotesWalkIndex),
   migration('projects', Migration20261228T081925ProjectsComputedValue),
+  migration('projects', Migration20261228T115328ProjectsValueOverride),
 
   // ── promotions ──────────────────────────────────────────────────────────────
   migration('promotions', Migration20260505T074605PromotionsCriteria),
