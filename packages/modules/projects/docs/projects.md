@@ -461,6 +461,7 @@ on again.
 | `projects.enabled` | on | Whether the module is switched on. |
 | `projects.visibility` | `members` | Who sees a project that follows the setting: `everyone` who may view projects, or its `members` and listed people. |
 | `projects.alerts_time_zone` | `Europe/Warsaw` | The time zone in which "today" is counted for projects — the day a stage starts, whether its deadline has passed, and the day a deadline alert is sent, from 08:00 in this zone. It must be an IANA time zone name such as `Europe/Warsaw`; any other value is refused when it is saved. |
+| `projects.automatic_values` | off | Whether a project shows a value computed from its linked orders and quotes instead of the value entered by hand (see *The project's value*). Values entered by hand are never changed or cleared: they are used on a project where somebody chose *Entered by hand*, and everywhere again once this is off. |
 
 ## Permissions
 
@@ -624,6 +625,112 @@ tried again after 1, 5 and 15 minutes, then every hour. After 7 days it is given
 up, the operator's log has one error,
 `projects: an order could not join the project of its quote for 7 days; link it by hand`,
 and the order is linked by hand. Every outcome is logged with the order's id.
+
+## The project's value {#the-projects-value}
+
+A project's value is either entered by hand or computed from the orders and
+quotes linked to it. The setting **Automatic project values**
+(`projects.automatic_values`, off by default, under *Settings*) decides which.
+
+- **Off**: every project shows the value entered by hand, as it always has.
+  Nothing else in this section applies.
+- **On**: every project shows its computed value, except a project where
+  somebody chose to enter the value by hand (*Entering a value by hand* below).
+
+### How a value is computed {#how-a-value-is-computed}
+
+- **Orders first.** When at least one linked order counts, the value is the sum
+  of those orders. Every linked order counts except a cancelled one.
+- **Otherwise the latest quote.** When no order counts, the value is the amount
+  of the latest linked quote: the most recently created one that is not
+  cancelled, expired or superseded. A cancelled, expired or superseded quote
+  counts only when nothing else is left; then the most recently created of
+  them counts, so a lost project keeps a value. A quote without any price is
+  passed over.
+- **Otherwise there is no value.** Orders and quotes are never added together,
+  and opportunities never count.
+- **Net amounts.** An order counts at the net amount of its goods: before an
+  order discount, without delivery, a payment surcharge or tax. Returns and
+  refunds do not change it. A quote counts at the amount Quote Requests shows
+  for it; when not all its lines are agreed, the value says *Partially agreed*
+  or *Not yet agreed*, as the quote does.
+- **One currency.** The value is in the currency of the earliest placed order
+  that counts. Orders in another currency are left out, and the project names
+  them; no amount is ever converted.
+
+**What is left out**: a cancelled order, an order in another currency, a quote
+without a price, and an order or a quote whose Organization changed after it
+was linked (it stays linked, but does not count). On *Linked records* each
+record says whether it counts and at which net amount, or why it is left out.
+
+The project's screen says where its value comes from: *From orders*, *From a
+quote* or *Entered by hand*. The list marks a value entered by hand.
+
+### When it is refreshed {#when-the-value-is-refreshed}
+
+The project's screen computes the value when you open it. The list, its sort by
+value and analytics use a stored value, which is refreshed in the background,
+normally within about a minute of a change: a record linked or unlinked, an
+order's status, a quote changed, approved, cancelled, expired, superseded or
+moved to another Organization. A customer's own edit of a pending quote is
+taken when the project is next opened, or by the check that runs every hour.
+After you turn the setting on, every project is brought up to date in the
+background, without anybody opening it.
+
+### Why a value may be unavailable {#why-a-value-may-be-unavailable}
+
+A computed value is shown only to somebody who may see the records it comes
+from. Otherwise it says **Unavailable**, which is not the same as *No value*.
+That happens when you:
+
+- may not view orders, or quote requests, whichever the value comes from;
+- cannot reach the Organization of a record the value comes from;
+- may not see the quote it comes from, because of the visibility setting of
+  Quote Requests (`quote_requests.visibility`);
+- or when Quote Requests is switched off and the value comes from a quote.
+
+An administrator whose reach is limited to some Organizations may also see a
+value as unavailable in the list for a few seconds after a change, until it is
+refreshed; the project's own screen is right at once. An unavailable value shows
+neither an amount nor a currency anywhere and names no record, and the money
+figures of *Analytics* count such projects apart from those without a value.
+
+### Entering a value by hand {#entering-a-value-by-hand}
+
+Somebody who may edit projects (`projects:write`) can override the computed
+value of one project. On the project's screen, open **Value**, choose
+**Entered by hand** and give an amount and a currency; before you save, the
+screen says what will be in effect. The value is marked *Entered by hand* on
+the project and in the list, and the project's screen still shows the current
+computed value beside it, or that it is unavailable to you. Sorting and
+analytics treat it like any other value. A closed project can be overridden
+too; a merged project cannot be changed.
+
+To go back, open **Value** and choose **Automatic**. The computed value is in
+effect at once. The amount you entered is kept as the value entered by hand,
+and is used again if you choose *Entered by hand* later.
+
+*New project* offers the same choice while the setting is on. A new project is
+automatic unless you choose *Entered by hand*; only then does the form ask for
+an amount.
+
+Setting, changing and ending an override are each an entry in the project's
+history, with who, when and the value entered by hand before and after. The
+history never holds a computed amount. Turning the setting off keeps every
+override, and turning it on again restores them.
+
+### Values entered earlier {#values-entered-earlier}
+
+Turning the setting on changes no value. An amount typed before does not become
+an override: the project is automatic, and its screen shows the amount as
+*Entered by hand, not in use*. When the setting is turned off again, those
+amounts are in effect again. An integration that writes the value as before
+still succeeds: on an automatic project the amount is kept but not in effect;
+on an overridden project it becomes the value in effect.
+
+When two projects are merged, the project that stays remains automatic or
+overridden as it was. The merge offers only values entered by hand, and its
+preview says whether the one kept will be in effect.
 
 ## Notes, messages and references
 
@@ -805,7 +912,9 @@ Every figure:
 - **counts only the projects you may see** — both rules of *Who sees a
   project* apply, so two people may see different numbers for the same range;
 - says **the period and how many projects it was computed from**, and a figure
-  of amounts also says how many projects it **left out for having no value**;
+  of amounts also says how many projects it **left out for having no value**,
+  and, apart from those, how many it left out because their value is
+  **unavailable to you** (see *The project's value*);
 - shows **money per currency**: amounts in two currencies are never added
   together, and there is no figure for all currencies at once;
 - groups **stages by name**, ignoring case and surrounding spaces, because
@@ -897,13 +1006,13 @@ project `version`. Re-read the project after a `409`.
 | `GET /api/v1/admin/projects` | `projects:read` | A page of projects and how many the caller may see: `{ items, nextCursor, total }`. Filters: `state` (repeatable), `organizationId`, `memberId` (an administrator's id or `me`), `roleId`, `templateId`, `stageName` (the current stage's name), `q` (number or title), `sort` (`createdAt` — the default, `value`, or `deadline` — the current stage's; projects without one come last either way), `order` (`asc` or `desc`, default `desc`), `cursor`, `limit` (at most 100), and `customFieldFilters` — custom fields marked as list filters, as JSON, the shape the Orders, Quote Requests and Opportunities lists take; a field the list does not offer is `400` `CUSTOM_FIELD_FILTER_UNAVAILABLE`, naming it. |
 | `GET /api/v1/admin/projects/custom-field-filters` | `projects:read` | `{ data: CustomFieldListFilterField[] }` — the project custom fields marked as list filters. |
 | `GET`, `POST /api/v1/admin/projects/list-views`; `PATCH`, `DELETE …/list-views/:id` | `projects:read` | The list's saved views: your own and every shared one. A view is `{ name, shared, filters, sort }`; `filters` holds the list's address parameters. `409` `PROJECT_SAVED_VIEW_NAME_TAKEN` for a name you already use. |
-| `POST /api/v1/admin/projects` | `projects:write` | `201` `{ data: ProjectDetail }`. Without a `templateId`, `stages` is required; with one, the template's structure is copied and `stages` is refused (`422`), and an unknown or archived template is `422` `PROJECT_TEMPLATE_NOT_FOUND`. `customFieldValues` is held to the project's custom fields even when absent — a required one missing is `422` `CUSTOM_FIELD_VALUE_INVALID`, one issue per field, its `path` the field's key. `extensions` carries the values of fields other modules add to the form (*Fields on the project forms* below). |
+| `POST /api/v1/admin/projects` | `projects:write` | `201` `{ data: ProjectDetail }`. Without a `templateId`, `stages` is required; with one, the template's structure is copied and `stages` is refused (`422`), and an unknown or archived template is `422` `PROJECT_TEMPLATE_NOT_FOUND`. `customFieldValues` is held to the project's custom fields even when absent — a required one missing is `422` `CUSTOM_FIELD_VALUE_INVALID`, one issue per field, its `path` the field's key. `extensions` carries the values of fields other modules add to the form (*Fields on the project forms* below). `valueOverride: true` with a `value` creates the project with its value entered by hand (see *The project's value*); it is accepted only while `projects.automatic_values` is on (`422` `PROJECT_AUTOMATIC_VALUES_OFF`) and needs an amount (`422` `PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT`). |
 | `GET /api/v1/admin/projects/:id` | `projects:read` | `{ data: ProjectDetail }`, or `404` `PROJECT_NOT_FOUND` — for a project that does not exist and for one the caller may not see alike. `?extensions=<moduleId>[,…]` adds `extensions`: per requested module that serves the project in admin reads, its values, or `null`; a module that is off or serves nothing here is left out. |
-| `PATCH /api/v1/admin/projects/:id` | `projects:write` | Title, description, value, start date, `visibility` (`inherit`, `everyone` or `members_and_listed`) and `viewerIds` (the whole list of people listed — who see the project whatever its `visibility`; the Admin UI lists people only with `members_and_listed`), with `version`; `409` `PROJECT_CHANGED` when the project changed since it was read, `422` `PROJECT_MEMBER_INVALID` for a newly listed person who is not an active administrator. A change of who sees the project is audited apart from an edit of its text (`projects.project.visibility_set`, `projects.project.viewers_set`). `customFieldValues` names the fields it changes — the others keep their values, `null` clears one — and is refused like the create's; it is audited on its own (`projects.project.custom_fields_update`). `projects.project.update` compares core values in stored, normalised form and skips its audit state, value-change row and `version` bump when none changed and `extensions` has no keys. Keys in `extensions` keep the update active and advance `version` under the row lock, even when core values are unchanged; hooks then receive `changedFields: []`. An empty `extensions` object carries no slot values. `extensions` goes only to `projects.project.update`; `?extensions=` works as on the `GET`. |
+| `PATCH /api/v1/admin/projects/:id` | `projects:write` | Title, description, value, start date, `visibility` (`inherit`, `everyone` or `members_and_listed`) and `viewerIds` (the whole list of people listed — who see the project whatever its `visibility`; the Admin UI lists people only with `members_and_listed`), with `version`; `409` `PROJECT_CHANGED` when the project changed since it was read, `422` `PROJECT_MEMBER_INVALID` for a newly listed person who is not an active administrator. A change of who sees the project is audited apart from an edit of its text (`projects.project.visibility_set`, `projects.project.viewers_set`). `customFieldValues` names the fields it changes — the others keep their values, `null` clears one — and is refused like the create's; it is audited on its own (`projects.project.custom_fields_update`). `projects.project.update` compares core values in stored, normalised form and skips its audit state, value-change row and `version` bump when none changed and `extensions` has no keys. Keys in `extensions` keep the update active and advance `version` under the row lock, even when core values are unchanged; hooks then receive `changedFields: []`. An empty `extensions` object carries no slot values. `extensions` goes only to `projects.project.update`; `?extensions=` works as on the `GET`. `valueOverride` is the explicit choice of *The project's value*: `true` puts the value entered by hand in effect and needs an amount, given or stored (`422` `PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT`); `false` returns the project to automatic and keeps the amount. Naming it while `projects.automatic_values` is off is `422` `PROJECT_AUTOMATIC_VALUES_OFF`. A `value` alone changes the value entered by hand: in effect on an overridden project, kept but not in effect on an automatic one; `value: null` on an overridden project returns it to automatic, whatever the setting. |
 | `DELETE /api/v1/admin/projects/:id` | `projects:write` | `204`; `409` `PROJECT_HAS_LINKS` while records are linked. |
 | `GET /api/v1/admin/projects/lookups/organizations` | `projects:read` | `{ data: { id, name }[] }` — the Organizations the caller can reach, by name (`q`), or one by `id`; at most `limit` (50). |
 | `GET /api/v1/admin/projects/lookups/admin-users` | `projects:read` | `{ data: { id, name, email }[] }` — active administrators by name or e-mail (`q`), or one by `id`; at most `limit` (50). |
-| `GET /api/v1/admin/projects/visibility-setting` | `projects:read` | `{ data: { setting } }` — the module setting `projects.visibility` as it stands. |
+| `GET /api/v1/admin/projects/visibility-setting` | `projects:read` | `{ data: { setting, automaticValues } }` — the module setting `projects.visibility` as it stands, and whether `projects.automatic_values` is on, so *New project* offers *Entered by hand* only then. |
 | `PUT /api/v1/admin/projects/:id/organizations` | `projects:write` | The whole set, with an optional `configurationVersion`, in one transaction → the project's detail, or `{ data: { id, outOfReach: true } }` when a caller confined to some Organizations removed them all — the project is internal and out of their reach; `422` `PROJECT_ORGANIZATION_OUT_OF_SCOPE`; `409` `PROJECT_ORGANIZATION_IN_USE` for removing an Organization a linked record belongs to. The trail still names each Organization added or removed (`projects.project.organization_add`, `projects.project.organization_remove`); a failure part-way leaves the set as it was. |
 | `PUT /api/v1/admin/projects/:id/members` | `projects:write` | The whole set of members and their roles, with an optional `configurationVersion`; `422` `PROJECT_MEMBER_INVALID`. |
 | `POST /api/v1/admin/projects/:id/stages` | `projects:write` | With an optional `configurationVersion` → `201` `{ data: ProjectStage }`, added at the end. A project that already has 50 stages is `422` `PROJECT_STAGE_LIMIT` (`details`: `projectId`, `maximum`); it was `422` `VALIDATION_FAILED` until issue #634. |
@@ -930,7 +1039,7 @@ project `version`. Re-read the project after a `409`.
 | `POST /api/v1/admin/projects/:id/attachments/upload` | `projects:write` | `multipart/form-data` with one `file` part → `201`; stored private, then attached — a file that could not be attached is taken back. `415` for active content or a type the library refuses, `413` `PROJECT_ATTACHMENT_TOO_LARGE` beyond 25 MB, and the library's own size limit. |
 | `POST /api/v1/admin/projects/:id/attachments` | `projects:write` **and** `assets.read` | `{ assetId }` of a private, live file that is not active content → `201` (`200` for a file already attached); `422` `PROJECT_ATTACHMENT_NOT_PRIVATE` for a public file (`details`: `assetId`, `visibility`; `VALIDATION_FAILED` until issue #634), and `422` `VALIDATION_FAILED` for one that is not there — including one attached to a project the caller may not see. |
 | `DELETE /api/v1/admin/projects/:id/attachments/:attachmentId` | `projects:write` | `204`; the file stays in the library. |
-| `GET /api/v1/admin/projects/:id/history` | `projects:read` | `RecordHistoryPage` — the audit trail of the project, newest first, `limit` and an opaque `cursor`, reaching back 499 entries (`truncated` on the last page past that). A write that changed the title, the value or custom fields is served with them before and after — `title`, `valueAmount` (two places, as the project stores it) / `valueCurrency` and `customFieldValues` of the changed fields, from the project's own `project_value_changes` — while its audit entry names them only (`changedFields` / `changedCustomFields`, and `valueChangeId`, which the response leaves out). The same store keeps what the audit entries of a project's children name by id or position only: a stage's `name` (served on `projects.project.stage_create`, `stage_update` — when it changed — and `stage_delete`), a stage's task titles (served as `title` on each of `tasks`, by position, when they changed) and an attachment's `fileName` (`projects.project.attachment_add`). Custom fields, by value or by name, only for a holder of `custom_fields:read`; no Organization out of the reader's reach, nor the record of a link that named one. |
+| `GET /api/v1/admin/projects/:id/history` | `projects:read` | `RecordHistoryPage` — the audit trail of the project, newest first, `limit` and an opaque `cursor`, reaching back 499 entries (`truncated` on the last page past that). A write that changed the title, the value or custom fields is served with them before and after — `title`, `valueAmount` (two places, as the project stores it) / `valueCurrency` and `customFieldValues` of the changed fields, from the project's own `project_value_changes` — while its audit entry names them only (`changedFields` / `changedCustomFields`, and `valueChangeId`, which the response leaves out). An override set or ended also carries `valueOverridden` before and after, beside the value entered by hand; no entry holds a computed amount. The same store keeps what the audit entries of a project's children name by id or position only: a stage's `name` (served on `projects.project.stage_create`, `stage_update` — when it changed — and `stage_delete`), a stage's task titles (served as `title` on each of `tasks`, by position, when they changed) and an attachment's `fileName` (`projects.project.attachment_add`). Custom fields, by value or by name, only for a holder of `custom_fields:read`; no Organization out of the reader's reach, nor the record of a link that named one. |
 | `GET /api/v1/admin/projects/lookups/mentionable` | `projects:write` | `?projectId=&q=` → `{ data: { id, name, email }[] }` — active administrators holding `projects:read` who may see the project (without `projectId`, every holder of `projects:read`); at most 20. |
 | `GET /api/v1/admin/projects/lookups/documents` | `projects:write` | `?projectId=&q=` → `RecordDocumentLookupResponse` (`{ groups: { kind, items }[] }`, not wrapped in `data`) — the `@@` list, the schema CRM's `GET /crm/lookups/documents` answers; a group only with its read code and its module on, at most 10 per group. Before a project exists, `organizationIds` (repeatable) names the Organizations whose Orders and Quote Requests are offered — only those within the caller's reach count, an Organization out of reach is left out without a word; beside a `projectId` it is ignored. |
 | `GET /api/v1/admin/projects/roles`, `…/loss-reasons` | `projects:read` | The dictionaries, with `label` in the reader's language; `active=true` leaves archived rows out. |

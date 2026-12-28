@@ -478,6 +478,7 @@ sprzed wyłączenia.
 | `projects.enabled` | włączone | Czy moduł jest włączony. |
 | `projects.visibility` | `members` | Kto widzi projekt korzystający z ustawienia: `everyone` — wszyscy, którzy mogą przeglądać projekty, albo `members` — jego członkowie i dopisane osoby. |
 | `projects.alerts_time_zone` | `Europe/Warsaw` | Strefa czasowa, w której liczony jest „dzisiejszy” dzień projektów — dzień rozpoczęcia etapu, to, czy jego termin minął, i dzień wysłania alertu o terminie, od 8:00 w tej strefie. Musi to być nazwa strefy czasowej IANA, np. `Europe/Warsaw`; każda inna wartość jest odrzucana przy zapisie. |
+| `projects.automatic_values` | wyłączone | Czy projekt pokazuje wartość obliczoną z podpiętych zamówień i zapytań ofertowych zamiast wartości wpisanej ręcznie (zob. *Wartość projektu*). Wartości wpisane ręcznie nigdy nie są zmieniane ani czyszczone: obowiązują w projekcie, w którym ktoś wybrał *Wpisana ręcznie*, a po wyłączeniu tego ustawienia znów wszędzie. |
 
 ## Uprawnienia
 
@@ -648,6 +649,119 @@ godzinę. Po 7 dniach zostaje zarzucona, dziennik operatora zawiera jeden błąd
 `projects: an order could not join the project of its quote for 7 days; link it by hand`,
 a zamówienie podpina się ręcznie. Każdy wynik jest zapisywany w dzienniku z
 identyfikatorem zamówienia.
+
+## Wartość projektu {#the-projects-value}
+
+Wartość projektu jest albo wpisana ręcznie, albo obliczona z podpiętych do niego
+zamówień i zapytań ofertowych. Decyduje o tym ustawienie **Automatyczne wartości
+projektów** (`projects.automatic_values`, domyślnie wyłączone, w *Ustawieniach*).
+
+- **Wyłączone**: każdy projekt pokazuje wartość wpisaną ręcznie, tak jak
+  dotychczas. Nic więcej z tej sekcji nie ma zastosowania.
+- **Włączone**: każdy projekt pokazuje wartość obliczoną, z wyjątkiem projektu,
+  w którym ktoś wybrał wpisanie wartości ręcznie (*Wpisywanie wartości ręcznie*
+  niżej).
+
+### Jak obliczana jest wartość {#how-a-value-is-computed}
+
+- **Najpierw zamówienia.** Gdy liczy się co najmniej jedno podpięte zamówienie,
+  wartość to suma tych zamówień. Liczy się każde podpięte zamówienie oprócz
+  anulowanego.
+- **W przeciwnym razie ostatnie zapytanie ofertowe.** Gdy żadne zamówienie się
+  nie liczy, wartość to kwota ostatniego podpiętego zapytania ofertowego:
+  najpóźniej utworzonego, które nie jest anulowane, wygasłe ani zastąpione.
+  Zapytanie anulowane, wygasłe lub zastąpione liczy się tylko wtedy, gdy nic
+  innego nie zostało; wtedy liczy się najpóźniej utworzone z nich, więc
+  utracony projekt zachowuje wartość. Zapytanie bez żadnej ceny jest pomijane.
+- **W przeciwnym razie wartości nie ma.** Zamówienia i zapytania ofertowe nigdy
+  nie są sumowane razem, a szanse sprzedaży nigdy się nie liczą.
+- **Kwoty netto.** Zamówienie liczy się według kwoty netto towarów: przed rabatem
+  na zamówienie, bez dostawy, dopłaty za płatność i podatku. Zwroty i refundacje
+  jej nie zmieniają. Zapytanie ofertowe liczy się według kwoty, którą pokazuje
+  dla niego moduł Zapytania ofertowe; gdy nie wszystkie jego pozycje są
+  uzgodnione, wartość podaje *Częściowo uzgodnione* albo *Jeszcze nieuzgodnione*,
+  tak jak zapytanie.
+- **Jedna waluta.** Wartość jest w walucie najwcześniej złożonego zamówienia,
+  które się liczy. Zamówienia w innej walucie są pomijane, a projekt je
+  wymienia; żadna kwota nie jest przeliczana.
+
+**Co jest pomijane**: zamówienie anulowane, zamówienie w innej walucie, zapytanie
+ofertowe bez ceny oraz zamówienie lub zapytanie, którego organizacja zmieniła
+się po podpięciu (pozostaje podpięte, ale się nie liczy). W *Powiązanych
+dokumentach* każdy dokument mówi, czy się liczy i według jakiej kwoty netto,
+albo dlaczego jest pominięty.
+
+Ekran projektu mówi, skąd pochodzi wartość: *Z zamówień*, *Z zapytania
+ofertowego* albo *Wpisana ręcznie*. Lista oznacza wartość wpisaną ręcznie.
+
+### Kiedy jest odświeżana {#when-the-value-is-refreshed}
+
+Ekran projektu oblicza wartość przy otwarciu. Lista, jej sortowanie według
+wartości i analityka korzystają z zapisanej wartości, odświeżanej w tle, zwykle
+w ciągu około minuty od zmiany: podpięcia lub odpięcia dokumentu, statusu
+zamówienia, zmiany, zatwierdzenia, anulowania, wygaśnięcia lub zastąpienia
+zapytania ofertowego albo przeniesienia go do innej organizacji. Własna zmiana
+oczekującego zapytania przez klienta jest uwzględniana przy następnym otwarciu
+projektu albo przez sprawdzenie wykonywane co godzinę. Po włączeniu ustawienia
+każdy projekt jest aktualizowany w tle, bez otwierania go przez kogokolwiek.
+
+### Dlaczego wartość może być niedostępna {#why-a-value-may-be-unavailable}
+
+Wartość obliczona jest pokazywana tylko komuś, kto może zobaczyć dokumenty, z
+których pochodzi. W przeciwnym razie jest **Niedostępna**, co nie oznacza *Bez
+wartości*. Dzieje się tak, gdy:
+
+- nie możesz przeglądać zamówień albo zapytań ofertowych, z których pochodzi
+  wartość;
+- nie masz dostępu do organizacji dokumentu, z którego pochodzi wartość;
+- nie możesz zobaczyć zapytania ofertowego, z którego pochodzi, z powodu
+  ustawienia widoczności modułu Zapytania ofertowe (`quote_requests.visibility`);
+- albo moduł Zapytania ofertowe jest wyłączony, a wartość pochodzi z zapytania.
+
+Administrator, którego dostęp jest ograniczony do niektórych organizacji, może
+też przez kilka sekund po zmianie widzieć wartość na liście jako niedostępną,
+dopóki nie zostanie odświeżona; ekran samego projektu jest od razu poprawny.
+Niedostępna wartość nigdzie nie pokazuje kwoty ani waluty i nie wskazuje żadnego
+dokumentu, a wskaźniki kwot w *Analityce* liczą takie projekty osobno od
+projektów bez wartości.
+
+### Wpisywanie wartości ręcznie {#entering-a-value-by-hand}
+
+Osoba, która może edytować projekty (`projects:write`), może zastąpić wartość
+obliczoną w jednym projekcie. Na ekranie projektu otwórz **Wartość**, wybierz
+**Wpisana ręcznie** i podaj kwotę oraz walutę; przed zapisaniem ekran mówi, co
+będzie obowiązywać. Wartość jest oznaczona jako *Wpisana ręcznie* w projekcie i
+na liście, a ekran projektu nadal pokazuje obok bieżącą wartość obliczoną albo
+to, że jest dla Ciebie niedostępna. Sortowanie i analityka traktują ją jak każdą
+inną wartość. Zamknięty projekt też można tak zmienić; scalonego projektu nie
+można zmieniać.
+
+Aby wrócić, otwórz **Wartość** i wybierz **Automatycznie**. Wartość obliczona
+obowiązuje od razu. Wpisana kwota zostaje zachowana jako wartość wpisana ręcznie
+i zostanie znów użyta, jeśli później wybierzesz *Wpisana ręcznie*.
+
+Formularz *Nowy projekt* oferuje ten sam wybór, gdy ustawienie jest włączone.
+Nowy projekt jest automatyczny, chyba że wybierzesz *Wpisana ręcznie*; dopiero
+wtedy formularz pyta o kwotę.
+
+Ustawienie, zmiana i zakończenie wpisania ręcznego są osobnymi wpisami w
+historii projektu, z informacją kto, kiedy oraz jaka była wartość wpisana
+ręcznie przed i po. Historia nigdy nie zawiera kwoty obliczonej. Wyłączenie
+ustawienia zachowuje każde wpisanie ręczne, a ponowne włączenie je przywraca.
+
+### Wartości wpisane wcześniej {#values-entered-earlier}
+
+Włączenie ustawienia nie zmienia żadnej wartości. Kwota wpisana wcześniej nie
+zaczyna przez to obowiązywać: projekt jest automatyczny, a jego
+ekran pokazuje kwotę jako *Wpisana ręcznie, nieużywana*. Po ponownym wyłączeniu
+ustawienia te kwoty znów obowiązują. Integracja, która zapisuje wartość tak jak
+dotychczas, nadal działa: w projekcie automatycznym kwota jest zachowywana, ale
+nie obowiązuje; w projekcie z wartością wpisaną ręcznie staje się wartością
+obowiązującą.
+
+Przy scalaniu dwóch projektów projekt, który zostaje, pozostaje automatyczny albo
+z wartością wpisaną ręcznie, tak jak był. Scalanie oferuje tylko wartości
+wpisane ręcznie, a jego podgląd mówi, czy zachowana wartość będzie obowiązywać.
 
 ## Notatki, wiadomości i odwołania
 
@@ -837,7 +951,9 @@ Każdy wskaźnik:
   sekcji *Kto widzi projekt*, więc dwie osoby mogą zobaczyć dla tego samego
   okresu różne liczby;
 - podaje **okres i liczbę projektów, z których został policzony**, a wskaźnik
-  kwot podaje też, ile projektów **pominął, bo nie miały wartości**;
+  kwot podaje też, ile projektów **pominął, bo nie miały wartości**, a osobno,
+  ile pominął, bo ich wartość jest **dla Ciebie niedostępna** (zob. *Wartość
+  projektu*);
 - pokazuje **kwoty w każdej walucie osobno**: kwoty w dwóch walutach nigdy nie
   są sumowane i nie ma wskaźnika dla wszystkich walut naraz;
 - grupuje **etapy według nazwy**, bez względu na wielkość liter i otaczające
@@ -932,13 +1048,13 @@ odczytaj projekt ponownie.
 | `GET /api/v1/admin/projects` | `projects:read` | Strona projektów oraz liczba projektów widocznych dla wywołującego: `{ items, nextCursor, total }`. Filtry: `state` (powtarzalny), `organizationId`, `memberId` (identyfikator administratora lub `me`), `roleId`, `templateId`, `stageName` (nazwa bieżącego etapu), `q` (numer lub tytuł), `sort` (`createdAt` — domyślnie, `value` albo `deadline` — termin bieżącego etapu; projekty bez wartości lub terminu są zawsze na końcu), `order` (`asc` lub `desc`, domyślnie `desc`), `cursor`, `limit` (najwyżej 100) oraz `customFieldFilters` — pola niestandardowe oznaczone jako filtry listy, jako JSON, w kształcie przyjmowanym przez listy zamówień, zapytań ofertowych i szans sprzedażowych; pole, którego lista nie oferuje, to `400` `CUSTOM_FIELD_FILTER_UNAVAILABLE` z jego nazwą. |
 | `GET /api/v1/admin/projects/custom-field-filters` | `projects:read` | `{ data: CustomFieldListFilterField[] }` — pola niestandardowe projektów oznaczone jako filtry listy. |
 | `GET`, `POST /api/v1/admin/projects/list-views`; `PATCH`, `DELETE …/list-views/:id` | `projects:read` | Zapisane widoki listy: twoje własne i każdy udostępniony. Widok to `{ name, shared, filters, sort }`; `filters` zawiera parametry adresu listy. `409` `PROJECT_SAVED_VIEW_NAME_TAKEN` dla nazwy, której już używasz. |
-| `POST /api/v1/admin/projects` | `projects:write` | `201` `{ data: ProjectDetail }`. Bez `templateId` pole `stages` jest wymagane; z nim struktura szablonu jest kopiowana, a `stages` jest odrzucane (`422`), zaś nieznany lub zarchiwizowany szablon to `422` `PROJECT_TEMPLATE_NOT_FOUND`. `customFieldValues` jest sprawdzane względem pól niestandardowych projektu także wtedy, gdy go brak — brak pola wymaganego to `422` `CUSTOM_FIELD_VALUE_INVALID`, po jednym problemie na pole, z kluczem pola w `path`. `extensions` niesie wartości pól, które inne moduły dodają do formularza (*Pola na formularzach projektu* niżej). |
+| `POST /api/v1/admin/projects` | `projects:write` | `201` `{ data: ProjectDetail }`. Bez `templateId` pole `stages` jest wymagane; z nim struktura szablonu jest kopiowana, a `stages` jest odrzucane (`422`), zaś nieznany lub zarchiwizowany szablon to `422` `PROJECT_TEMPLATE_NOT_FOUND`. `customFieldValues` jest sprawdzane względem pól niestandardowych projektu także wtedy, gdy go brak — brak pola wymaganego to `422` `CUSTOM_FIELD_VALUE_INVALID`, po jednym problemie na pole, z kluczem pola w `path`. `extensions` niesie wartości pól, które inne moduły dodają do formularza (*Pola na formularzach projektu* niżej). `valueOverride: true` z `value` tworzy projekt z wartością wpisaną ręcznie (zob. *Wartość projektu*); jest przyjmowane tylko przy włączonym `projects.automatic_values` (`422` `PROJECT_AUTOMATIC_VALUES_OFF`) i wymaga kwoty (`422` `PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT`). |
 | `GET /api/v1/admin/projects/:id` | `projects:read` | `{ data: ProjectDetail }` albo `404` `PROJECT_NOT_FOUND` — tak samo dla projektu, który nie istnieje, jak dla takiego, którego wywołujący nie może zobaczyć. `?extensions=<moduleId>[,…]` dodaje `extensions`: dla każdego wskazanego modułu, który udostępnia projekt w odczytach administracyjnych, jego wartości albo `null`; moduł wyłączony lub nieudostępniający tu niczego jest pomijany. |
-| `PATCH /api/v1/admin/projects/:id` | `projects:write` | Tytuł, opis, wartość, data rozpoczęcia, `visibility` (`inherit`, `everyone` albo `members_and_listed`) i `viewerIds` (cała lista dopisanych osób — widzą one projekt bez względu na `visibility`; panel administracyjny dopisuje osoby tylko przy `members_and_listed`), razem z `version`; `409` `PROJECT_CHANGED`, gdy projekt zmienił się od odczytu, `422` `PROJECT_MEMBER_INVALID` dla nowo dopisanej osoby, która nie jest aktywnym administratorem. Zmiana tego, kto widzi projekt, trafia do dziennika zdarzeń osobno od zmiany treści (`projects.project.visibility_set`, `projects.project.viewers_set`). `customFieldValues` wymienia pola, które zmienia — pozostałe zachowują wartości, `null` czyści pole — i jest odrzucane tak jak przy tworzeniu; trafia do dziennika zdarzeń osobno (`projects.project.custom_fields_update`). `projects.project.update` porównuje wartości podstawowe po normalizacji: gdy się nie zmieniły i `extensions` nie zawiera kluczy, nie zapisuje ich w audycie, nie tworzy wiersza zmiany wartości ani nie zwiększa `version`. Niepuste `extensions` uruchamia tę aktualizację także wtedy, gdy wartości podstawowe są równe; pod blokadą sprawdza i zwiększa `version`. Gdy Command działa bez zmian podstawowych, hooki dostają `changedFields: []` i mogą wykonać własne zapisy. Puste `extensions: {}` nie zawiera wartości slotów. `extensions` trafia wyłącznie do `projects.project.update`; `?extensions=` działa jak przy `GET`. |
+| `PATCH /api/v1/admin/projects/:id` | `projects:write` | Tytuł, opis, wartość, data rozpoczęcia, `visibility` (`inherit`, `everyone` albo `members_and_listed`) i `viewerIds` (cała lista dopisanych osób — widzą one projekt bez względu na `visibility`; panel administracyjny dopisuje osoby tylko przy `members_and_listed`), razem z `version`; `409` `PROJECT_CHANGED`, gdy projekt zmienił się od odczytu, `422` `PROJECT_MEMBER_INVALID` dla nowo dopisanej osoby, która nie jest aktywnym administratorem. Zmiana tego, kto widzi projekt, trafia do dziennika zdarzeń osobno od zmiany treści (`projects.project.visibility_set`, `projects.project.viewers_set`). `customFieldValues` wymienia pola, które zmienia — pozostałe zachowują wartości, `null` czyści pole — i jest odrzucane tak jak przy tworzeniu; trafia do dziennika zdarzeń osobno (`projects.project.custom_fields_update`). `projects.project.update` porównuje wartości podstawowe po normalizacji: gdy się nie zmieniły i `extensions` nie zawiera kluczy, nie zapisuje ich w audycie, nie tworzy wiersza zmiany wartości ani nie zwiększa `version`. Niepuste `extensions` uruchamia tę aktualizację także wtedy, gdy wartości podstawowe są równe; pod blokadą sprawdza i zwiększa `version`. Gdy Command działa bez zmian podstawowych, hooki dostają `changedFields: []` i mogą wykonać własne zapisy. Puste `extensions: {}` nie zawiera wartości slotów. `extensions` trafia wyłącznie do `projects.project.update`; `?extensions=` działa jak przy `GET`. `valueOverride` to wyraźny wybór z sekcji *Wartość projektu*: `true` sprawia, że obowiązuje wartość wpisana ręcznie, i wymaga kwoty, podanej lub zapisanej (`422` `PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT`); `false` przywraca projekt do wartości automatycznej i zachowuje kwotę. Podanie go przy wyłączonym `projects.automatic_values` to `422` `PROJECT_AUTOMATIC_VALUES_OFF`. Samo `value` zmienia wartość wpisaną ręcznie: obowiązuje ona w projekcie z wartością wpisaną ręcznie, a w projekcie automatycznym jest zachowywana, ale nie obowiązuje; `value: null` w projekcie z wartością wpisaną ręcznie przywraca go do wartości automatycznej, niezależnie od ustawienia. |
 | `DELETE /api/v1/admin/projects/:id` | `projects:write` | `204`; `409` `PROJECT_HAS_LINKS`, dopóki są podpięte dokumenty. |
 | `GET /api/v1/admin/projects/lookups/organizations` | `projects:read` | `{ data: { id, name }[] }` — organizacje, do których wywołujący ma dostęp, według nazwy (`q`) albo jedna według `id`; najwyżej `limit` (50). |
 | `GET /api/v1/admin/projects/lookups/admin-users` | `projects:read` | `{ data: { id, name, email }[] }` — aktywni administratorzy według imienia i nazwiska lub adresu e-mail (`q`) albo jeden według `id`; najwyżej `limit` (50). |
-| `GET /api/v1/admin/projects/visibility-setting` | `projects:read` | `{ data: { setting } }` — bieżąca wartość ustawienia modułu `projects.visibility`. |
+| `GET /api/v1/admin/projects/visibility-setting` | `projects:read` | `{ data: { setting, automaticValues } }` — bieżąca wartość ustawienia modułu `projects.visibility` oraz to, czy `projects.automatic_values` jest włączone, żeby *Nowy projekt* oferował *Wpisana ręcznie* tylko wtedy. |
 | `PUT /api/v1/admin/projects/:id/organizations` | `projects:write` | Cały zestaw, z opcjonalnym `configurationVersion`, w jednej transakcji → szczegóły projektu albo `{ data: { id, outOfReach: true } }`, gdy wywołujący ograniczony do części organizacji usunął je wszystkie — projekt jest wewnętrzny i poza jego zasięgiem; `422` `PROJECT_ORGANIZATION_OUT_OF_SCOPE`; `409` `PROJECT_ORGANIZATION_IN_USE` przy usuwaniu organizacji, do której należy podpięty dokument. Dziennik zdarzeń nadal wymienia każdą dodaną i usuniętą organizację (`projects.project.organization_add`, `projects.project.organization_remove`); błąd w połowie zostawia zestaw bez zmian. |
 | `PUT /api/v1/admin/projects/:id/members` | `projects:write` | Cały zestaw członków i ich ról, z opcjonalnym `configurationVersion`; `422` `PROJECT_MEMBER_INVALID`. |
 | `POST /api/v1/admin/projects/:id/stages` | `projects:write` | Z opcjonalnym `configurationVersion` → `201` `{ data: ProjectStage }`, dodany na końcu. Projekt, który ma już 50 etapów, dostaje `422` `PROJECT_STAGE_LIMIT` (`details`: `projectId`, `maximum`); do zgłoszenia #634 była to odpowiedź `422` `VALIDATION_FAILED`. |
@@ -965,7 +1081,7 @@ odczytaj projekt ponownie.
 | `POST /api/v1/admin/projects/:id/attachments/upload` | `projects:write` | `multipart/form-data` z jedną częścią `file` → `201`; zapisany jako prywatny, potem dołączony — plik, którego nie udało się dołączyć, jest wycofywany. `415` dla treści aktywnej lub typu odrzucanego przez bibliotekę, `413` `PROJECT_ATTACHMENT_TOO_LARGE` powyżej 25 MB oraz własny limit rozmiaru biblioteki. |
 | `POST /api/v1/admin/projects/:id/attachments` | `projects:write` **i** `assets.read` | `{ assetId }` prywatnego, istniejącego pliku, który nie jest treścią aktywną → `201` (`200` dla pliku już dołączonego); `422` `PROJECT_ATTACHMENT_NOT_PRIVATE` dla pliku publicznego (`details`: `assetId`, `visibility`; do zgłoszenia #634 `VALIDATION_FAILED`) oraz `422` `VALIDATION_FAILED` dla pliku, którego nie ma — także dołączonego do projektu, którego wywołujący nie może widzieć. |
 | `DELETE /api/v1/admin/projects/:id/attachments/:attachmentId` | `projects:write` | `204`; plik zostaje w bibliotece. |
-| `GET /api/v1/admin/projects/:id/history` | `projects:read` | `RecordHistoryPage` — dziennik zmian projektu, od najnowszych, `limit` i nieprzezroczysty `cursor`, sięgający 499 wpisów wstecz (`truncated` na ostatniej stronie, gdy jest ich więcej). Zapis, który zmienił tytuł, wartość lub pola niestandardowe, jest zwracany z nimi przed zmianą i po niej — `title`, `valueAmount` (dwa miejsca po przecinku, tak jak przechowuje ją projekt) / `valueCurrency` i `customFieldValues` zmienionych pól, z własnej tabeli projektu `project_value_changes` — a jego wpis w dzienniku zdarzeń tylko je wymienia (`changedFields` / `changedCustomFields` oraz `valueChangeId`, którego odpowiedź nie zawiera). Ta sama tabela przechowuje to, co wpisy dotyczące elementów projektu nazywają tylko identyfikatorem lub miejscem: `name` etapu (zwracane we wpisach `projects.project.stage_create`, `stage_update` — gdy się zmieniła — i `stage_delete`), tytuły zadań etapu (zwracane jako `title` każdego z `tasks`, według miejsca, gdy się zmieniły) oraz `fileName` załącznika (`projects.project.attachment_add`). Pola niestandardowe, przez wartość lub nazwę, tylko dla posiadacza `custom_fields:read`; żadnej organizacji spoza zasięgu czytelnika ani dokumentu podpięcia, które ją wskazywało. |
+| `GET /api/v1/admin/projects/:id/history` | `projects:read` | `RecordHistoryPage` — dziennik zmian projektu, od najnowszych, `limit` i nieprzezroczysty `cursor`, sięgający 499 wpisów wstecz (`truncated` na ostatniej stronie, gdy jest ich więcej). Zapis, który zmienił tytuł, wartość lub pola niestandardowe, jest zwracany z nimi przed zmianą i po niej — `title`, `valueAmount` (dwa miejsca po przecinku, tak jak przechowuje ją projekt) / `valueCurrency` i `customFieldValues` zmienionych pól, z własnej tabeli projektu `project_value_changes` — a jego wpis w dzienniku zdarzeń tylko je wymienia (`changedFields` / `changedCustomFields` oraz `valueChangeId`, którego odpowiedź nie zawiera). Ustawienie lub zakończenie wpisania ręcznego niesie też `valueOverridden` przed i po, obok wartości wpisanej ręcznie; żaden wpis nie zawiera kwoty obliczonej. Ta sama tabela przechowuje to, co wpisy dotyczące elementów projektu nazywają tylko identyfikatorem lub miejscem: `name` etapu (zwracane we wpisach `projects.project.stage_create`, `stage_update` — gdy się zmieniła — i `stage_delete`), tytuły zadań etapu (zwracane jako `title` każdego z `tasks`, według miejsca, gdy się zmieniły) oraz `fileName` załącznika (`projects.project.attachment_add`). Pola niestandardowe, przez wartość lub nazwę, tylko dla posiadacza `custom_fields:read`; żadnej organizacji spoza zasięgu czytelnika ani dokumentu podpięcia, które ją wskazywało. |
 | `GET /api/v1/admin/projects/lookups/mentionable` | `projects:write` | `?projectId=&q=` → `{ data: { id, name, email }[] }` — aktywni administratorzy z `projects:read`, którzy mogą widzieć projekt (bez `projectId` — każdy posiadacz `projects:read`); najwyżej 20. |
 | `GET /api/v1/admin/projects/lookups/documents` | `projects:write` | `?projectId=&q=` → `RecordDocumentLookupResponse` (`{ groups: { kind, items }[] }`, bez opakowania w `data`) — lista `@@`, w schemacie, który odpowiada też `GET /crm/lookups/documents` w CRM; grupa tylko z jej uprawnieniem do odczytu i włączonym modułem, najwyżej 10 w grupie. Zanim projekt powstanie, `organizationIds` (powtarzalny) wskazuje organizacje, których zamówienia i zapytania ofertowe są oferowane — liczą się tylko te w zasięgu wywołującego, a organizacja poza zasięgiem jest pomijana bez słowa; obok `projectId` jest ignorowany. |
 | `GET /api/v1/admin/projects/roles`, `…/loss-reasons` | `projects:read` | Słowniki z polem `label` w języku czytającego; `active=true` pomija zarchiwizowane wiersze. |
