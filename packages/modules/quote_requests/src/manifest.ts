@@ -682,6 +682,13 @@ export const manifest = defineModuleManifest({
     { code: 'RFQ_SUPERSEDED' },
     { code: 'RFQ_BASE_QUOTE_ACCEPTED' },
     { code: 'RFQ_BASE_QUOTE_CHOICE_UNAVAILABLE' },
+    // `specs/225-quote-decline-reasons/` — decline reasons. Minted by this feature; owner and
+    // reason in `MINTED_ERROR_CODES`.
+    { code: 'RFQ_DECLINE_REASON_REQUIRED' },
+    { code: 'RFQ_DECLINE_REASON_UNAVAILABLE' },
+    { code: 'RFQ_DECLINE_REASON_NOT_FOUND' },
+    { code: 'RFQ_DECLINE_REASON_NAME_TAKEN' },
+    { code: 'RFQ_DECLINE_REASON_IN_USE' },
   ],
   /**
    * `rfqs:handle` is declared in the core `PERMISSION_CATALOGUE`, which carries

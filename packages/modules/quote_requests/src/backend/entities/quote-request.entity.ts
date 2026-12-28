@@ -69,6 +69,8 @@ export class QuoteRequest {
     | 'baseQuoteRequestId'
     | 'baseQuoteOnShare'
     | 'supersededAt'
+    | 'declineReasonId'
+    | 'canceledBy'
     | 'version';
 
   @PrimaryKey({ type: 'uuid' })
@@ -265,6 +267,22 @@ export class QuoteRequest {
   /** `specs/219-quote-base-document/` — when the quote became `Superseded`, set with the status. */
   @Property({ type: 'datetime', nullable: true })
   supersededAt?: Date | null;
+
+  /**
+   * `specs/225-quote-decline-reasons/` (data-model §2) — the reason a decline or cancel named
+   * (`quote_decline_reasons`, `on delete restrict`); `cancellationReason` stays the comment. Kept
+   * after an order completes the quote: history names it, and it stays in use. Replies show it only
+   * while *Canceled*.
+   */
+  @Property({ type: 'uuid', nullable: true })
+  declineReasonId?: string | null;
+
+  /**
+   * `specs/225-quote-decline-reasons/` (data-model §2, §5; DR-18) — who closed it, written with
+   * *Canceled*. `null` = not cancelled, **or not recorded**: an old quote whose history names nobody.
+   */
+  @Property({ type: 'string', length: 16, nullable: true })
+  canceledBy?: 'customer' | 'admin' | null;
 
   @Property({ type: 'integer' })
   version: number = 0;

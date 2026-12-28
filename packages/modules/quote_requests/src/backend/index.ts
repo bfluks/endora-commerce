@@ -110,6 +110,7 @@ import { QuoteRequestItem } from './entities/quote-request-item.entity.js';
 import { QuoteRequestItemGroup } from './entities/quote-request-item-group.entity.js';
 import { QuoteRequestSeparator } from './entities/quote-request-separator.entity.js';
 import { QuoteRequestListSavedView } from './entities/quote-request-list-saved-view.entity.js';
+import { QuoteDeclineReason } from './entities/quote-decline-reason.entity.js';
 import { QuoteRequestNotification } from './entities/quote-request-notification.entity.js';
 import { QuoteRequestRevision } from './entities/quote-request-revision.entity.js';
 import { QuoteRequestOrgPolicy } from './entities/quote-request-org-policy.entity.js';
@@ -1129,6 +1130,7 @@ export const entities = [
   QuoteRequestOrgPolicy,
   QuoteRequestAccountPolicy,
   QuoteRequestSeparator,
+  QuoteDeclineReason,
 ];
 
 /**

@@ -2771,6 +2771,36 @@ export const MINTED_ERROR_CODES: MintedErrorCodes = {
       'its base quote when there is nothing to choose: no base, or a closed one. The noun is the ' +
       'base-document link, `quote_requests`\' own column, and the one raise site is its choice Command.',
   },
+  RFQ_DECLINE_REASON_REQUIRED: {
+    to: 'quote_requests',
+    reason:
+      'Minted by `specs/225-quote-decline-reasons/` for a customer\'s decline or an operator\'s cancel of a shared quote that names no reason while the list has an active one (FR-010). The noun is the decline reason, ' +
+      '`quote_requests`\' own table, and every raise site is its decline-reason services.',
+  },
+  RFQ_DECLINE_REASON_UNAVAILABLE: {
+    to: 'quote_requests',
+    reason:
+      'Minted by `specs/225-quote-decline-reasons/` for a decline or cancel that names a reason which does not exist or is archived (FR-011). The noun is the decline reason, ' +
+      '`quote_requests`\' own table, and every raise site is its decline-reason services.',
+  },
+  RFQ_DECLINE_REASON_NOT_FOUND: {
+    to: 'quote_requests',
+    reason:
+      'Minted by `specs/225-quote-decline-reasons/` for a write to a decline reason that does not exist. The noun is the decline reason, ' +
+      '`quote_requests`\' own table, and every raise site is its decline-reason services.',
+  },
+  RFQ_DECLINE_REASON_NAME_TAKEN: {
+    to: 'quote_requests',
+    reason:
+      'Minted by `specs/225-quote-decline-reasons/` for a decline reason whose default name another reason already has (FR-002). The noun is the decline reason, ' +
+      '`quote_requests`\' own table, and every raise site is its decline-reason services.',
+  },
+  RFQ_DECLINE_REASON_IN_USE: {
+    to: 'quote_requests',
+    reason:
+      'Minted by `specs/225-quote-decline-reasons/` for the delete of a decline reason a quote uses (FR-001). The noun is the decline reason, ' +
+      '`quote_requests`\' own table, and every raise site is its decline-reason services.',
+  },
   ONE_CLICK_UNAVAILABLE: {
     to: 'quick_order',
     reason:
