@@ -408,14 +408,15 @@ web address; people paste the record's address and open it from the project with
   shown to everybody who may see the project, as today. A quote that Quote Requests hides from an administrator
   (`specs/222-quote-request-visibility/`) is one they cannot reach, even if they reach its Organization. If the value comes
   from it, the value MUST be unavailable to them, never a lower or another figure, and MUST NOT be marked for
-  recalculation because of it. Nothing shown about a hidden quote may say more than that a linked record is
-  unavailable, also when orders count. The stored value MUST count every linked quote, whoever may see it.
+  recalculation because of it. Apart from the value being unavailable, nothing shown about a hidden quote may say
+  more than that a linked record is unavailable, also when orders count. The stored value MUST count every linked quote, whoever may see it.
 - **FR-015**: A money figure of analytics MUST say how many projects it left out because their value is
   not available to the viewer, apart from those without a value.
 - **FR-016**: A change of the computed value is not an entry in the project's history: the link, the
   unlink or the record's own change is. A change of the manual value stays in history as today.
 - **FR-017**: While automatic values are on, *Linked records* MUST show, for each record the computed
-  value comes from, that it counts and the net amount it counts at, to a viewer who may read that record.
+  value comes from, that it counts and the net amount it counts at, to a viewer who may read that record, while
+  the computed value is available to the viewer (FR-014).
   A record left out because its Organization changed (FR-007a) MUST be shown there as left out, with the
   reason, to a viewer who may see that record; to anybody else it is unavailable, as today.
 - **FR-018**: An order placed from a quote linked to a project MUST be linked to that project by itself,
@@ -539,7 +540,7 @@ web address; people paste the record's address and open it from the project with
   computed values equal the hand-computed ones, in the project, the list and analytics alike.
 - **SC-002**: After a link, an unlink or a status change, the list shows the new value within one
   minute, in 100 % of a test run of 100 changes.
-- **SC-003**: A viewer without the permission to read quotes cannot obtain the amount of a linked quote
+- **SC-003**: A viewer without the permission to read quotes, or from whom Quote Requests hides the quote, cannot obtain the amount of a linked quote
   through any of: project, list, sorting, analytics, history, module interface. This does not cover a linked
   opportunity's own value, which can come from a quote and which CRM already shows to whoever may read
   opportunities; this feature does not change it.

@@ -45,7 +45,7 @@ the list within a minute (SC-002).
 | VIII English (NN) | Pass | Code and specs in English; UI texts in both bundles |
 | IX UI reuse | Pass | `DictionaryScreen`, `CloseProjectDialog`, `InlineEdit`, the kit's values panel |
 | X Background jobs | Pass | Two BullMQ schedulers; no `setInterval`; idempotent |
-| XI Tenancy (NN) | Pass | Rule-scoped entities; system scope in workers and subscribers, after a presence and work check, and in **one read of a request**: the project's screen and its linked records ask again, through the audited `withSystemScope`, for a linked record not answered to the reader. Only the verdict leaves that scope, never the record (R-1) |
+| XI Tenancy (NN) | Pass | Rule-scoped entities; system scope in workers and subscribers, after a presence and work check, and in **one read of a request**: the project's screen and its linked records ask again, through the audited `withSystemScope`, for a linked record not answered to the reader. Only the port call runs in that scope; nothing it returns is answered or logged (R-1) |
 | XII Channel scoping (NN) | Not applicable | Projects are not channel-scoped; order numbers are compared across channels (R-5) |
 | XIII Command Bus (NN) | Pass | Every business write is a Command; storing a figure is one with `skipAudit`. The counter raises and the order-join rows written by subscribers are bookkeeping in plain SQL, each marked `command-coverage-ignore` with its reason |
 | XIV Custom fields | Pass | The mark is a definition attribute, not an interpretation of `config` |

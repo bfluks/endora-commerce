@@ -278,12 +278,13 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   of reach, a quote moved while Projects was off, and an unlinked order whose Organization left the project are
   unavailable at once, while a permitted quote is shown. Then an administrator of **full reach** without `rfqs:see_all`, with
   `quote_requests.visibility` set to `own`: a value from a quote they do not see is unavailable, is shown once they are
-  assigned to it, and is unavailable again after it is assigned to somebody else; one from orders is shown; a setting that cannot be read fails the
-  request. With `everyone` the same administrator's list causes **no call** of `quoteRequestReadPort` (FR-003, FR-007a, FR-010, FR-014)
+  assigned to it, and is unavailable again after it is assigned to somebody else; one from orders is shown (FR-003, FR-007a, FR-010, FR-014)
 - [ ] T047 [S2] List, sort and cursor, summaries in `project-read-service.ts`, over the lateral. Cases in `list-sort.test.ts`: by
   computed value; a reader who holds neither `rfqs:read` nor `rfqs:handle`, one who cannot reach a just moved quote, and one from
   whom the quote is hidden (`own`) get the same order whatever the hidden amounts are; a reader with `rfqs:read` alone gets the
-  values; paging across the empties; one request asks the port about a quote once (FR-010, FR-014)
+  values; paging across the empties; one request asks the port about a quote once. Under the default sort the row of the reader from whom
+  the quote is hidden has `value`, `source` and `agreement` null and `unavailable` true. For an administrator of full reach:
+  with `everyone` the list causes **no call** of `quoteRequestReadPort`; a visibility setting that cannot be read fails the request (FR-010, FR-014)
 - [ ] T048 [S2] Every amount and the grouping by currency in `analytics-service.ts`, and `valueUnavailable`. Cases in
   `analytics.test.ts`: totals, currencies and ranking of a permitted reader, of one without the permission, of one
   who cannot reach a moved quote and of one from whom a quote is hidden (`own`); the two counts apart; on the seeded set of SC-001 (50 projects) the project,
@@ -295,12 +296,14 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   **while two Organizations are being merged**, before and after the projects step, a limited reader from whom a
   record the value comes from is withheld gets *unavailable*, not a lower value, and nothing is marked due. **With `own`**, for an
   administrator of full reach: the newest quote hidden and an older one seen gives *unavailable*, not the older amount, nothing is marked
-  due, and the hidden amount, currency and number are nowhere in the answer; the hidden quote deleted instead gives the older amount; a hidden older or canceled quote leaves the
-  value as it is; a counting order gives the orders' sum. An open that gets every linked record enters no system scope (FR-007a, FR-011, FR-012, FR-014, FR-020)
+  due, and the hidden amount, currency and number are nowhere in the answer, and the amount and number in no log line; the hidden quote deleted instead gives the older amount; a hidden older or canceled quote leaves the
+  value as it is; a counting order gives the orders' sum. An open that gets every linked record enters no system scope,
+  nor does one at full reach with `everyone` and a deleted quote (FR-007a, FR-011, FR-012, FR-014, FR-020)
 - [ ] T050 [S2] `counted` and `leftOut` from the evaluation of T049, put on the links in `#render` of `P/services/link-service.ts` (`amount` in
   `P/services/linked-records.ts` stays the gross total); cases in `links.test.ts`: other currency; Organization
   changed, for a reader who sees the record and for one who does not; **a hidden quote (`own`)**: its link equals one to a deleted
-  quote, with and without a counting order, and the older quote the reader sees does not carry `counted`; no new statement per link in
+  quote, with and without a counting order, and the older quote the reader sees does not carry `counted`; during a merge that withholds a counting
+  order, an order in another currency the reader sees carries neither `counted` nor `leftOut`; no new statement per link in
   `links-batched-reads.test.ts` (FR-014, FR-017)
 - [ ] T051 [S2] `P/services/project-read-port.ts` answers the value in effect of the caller; its documentation in `CT/projects.ts`
   says what a system caller gets. Case in `project-read-port.contract.test.ts`: a permitted, a restricted and a
@@ -416,8 +419,11 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   succeed and leave it automatic; an amount written after that does not override (FR-021, FR-023 – FR-025)
 - [ ] T079 [S2] `createProject` and `updateProject` in `P/services/project-service.ts`. New
   `BT/integration/projects/value-override.test.ts`: the table of admin-api.md §4, on the route and for create on the
-  port; a closed project; a stale version; a caller without `projects:write`; off then on again
-  (FR-019, FR-023, FR-024, FR-048)
+  port; a closed project; a stale version; a caller without `projects:write`; off then on again.
+  With `own`, an overridden project whose computed value comes from a hidden quote: the value in effect is the manual one, the computed one is
+  unavailable without amount or currency, and no link carries `counted`. A writer who may not read the source, and one from
+  whom the quote is hidden, returns a project to automatic: the answer carries no computed amount or currency
+  (FR-014, FR-019, FR-020, FR-023, FR-024, FR-048)
 - [ ] T080 [S2] History for an override set (also with an unchanged amount), changed and ended, without the computed amount. **Ended**
   covers the explicit choice, `value: null` and a merge, the last two **also while the setting is off**; cases in
   `history.test.ts`, key in `PROJECTS_AUDIT_KEYS`. The service sets the flag to false itself and never relies on the

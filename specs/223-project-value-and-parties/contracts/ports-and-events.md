@@ -10,9 +10,10 @@
 | `organizations` | `organization.merged.v1` | cannot be off |
 
 **Who asks `quoteRequestReadPort`** matters, since it hides quotes from an administrator while `quote_requests.visibility` is
-`own`. The sweep asks in the system scope, so the stored figure counts every quote. A read asks in the reader's scope,
-and asks again in the system scope only for a linked quote that was not answered; that answer decides whether the value is
-*unavailable* and is never passed on.
+`own`. The sweep asks in the system scope, so the stored figure counts every quote. A read asks in the reader's scope.
+The project's screen and its linked records ask again in the system scope, only for linked records that were not answered: orders for a
+reader of limited reach; quotes for a reader of limited reach, or of full reach while the setting is `own`. That answer
+decides whether the value is *unavailable* and is never passed on.
 
 The existing `degrades-without` entry for `quoteRequestReadPort` in the projects manifest gains one
 sentence on computed values in `whenAbsent` and `reason`. No new edge. The quote event names are string

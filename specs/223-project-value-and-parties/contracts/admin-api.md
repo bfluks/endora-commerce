@@ -73,7 +73,7 @@ release.
   without that record (research R-1). A record that has moved or is gone does not count.
   **There is no fallback to the stored figure.** If no order counts, a quote is linked and the caller may
   not read quotes, the value is unavailable. A live figure that differs from the stored one marks the project due,
-  once, and only when the caller may read both kinds and the value is available to them.
+  once, and only when the computed value is available to the caller.
 - `unavailable`: the reader may not read that kind of record; or cannot reach the record the figure comes from; or Quote
   Requests hides it from them (`quote_requests.visibility`); or
   their reach is limited and the project waits for its recalculation (normally seconds); or the source is a quote while Quote
@@ -83,7 +83,8 @@ release.
   such a change. On `ProjectLinkSchema` it has
   `leftOut: 'organization_changed'` for a reader who can see it; for anybody else `available` is `false`, as today.
 - A link to a hidden quote is `available: false` without `counted` or `leftOut`, the same as one to a deleted quote, also when
-  orders count. While the value is unavailable to the reader, no link carries `counted`.
+  orders count. While the **computed** value is unavailable to the reader, also on an overridden project, no link carries
+  `counted` or `leftOut: 'currency'`.
 - `valueDetail.manual` is a labelled field of its own and is never put in place of an unavailable value.
 - `sort=value`: unavailable and empty values come last in both directions.
 - Analytics envelope: `excluded.valueUnavailable?: number`, beside `noValue`, in the money figures.

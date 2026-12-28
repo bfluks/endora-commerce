@@ -167,7 +167,9 @@ Leaving out one of the last two would show a lower or an older figure. So the st
    answered; an ordinary open enters no system scope. What comes back is put to the same pure rule (R-5) beside the records
    read in the reader's scope. The rule leaves out what has moved and knows a merge
    (`mergeWriteRefusal('organization', id)`, asked about the record's Organization and the link's). A record not
-   answered here either is gone.
+   answered here either is gone. **`withSystemScope` wraps only the port's `findByIds` (and `amountsOf`).** The permission and setting
+   checks, the rule, the verdict and the rendering of links run in the reader's scope: inside the system scope the actor is
+   the system, and `createOwnerReadCheck` answers yes to everything.
 4. **The verdict.** If a record the figure **comes from** was answered only in step 3, or the reader may not read its kind
    (orders decide and they lack `orders:read`), the value is *unavailable*: no amount, currency, source or agreement, and no left-out orders. Otherwise the figure is complete and is shown. This is
    the condition the list applies to `computed_quote_request_id`, so the two agree.
@@ -179,8 +181,9 @@ and names no record. An order that is left out for its currency is named only if
 **Marking due.** The figure of the rule, never a reader's partial one, is compared with the stored one, and the project is
 marked only if the value is available to the reader. So nothing is marked because of a hidden quote.
 
-**Linked records use the same evaluation.** `counted` is set from the verdict: while the value is unavailable, no
-link carries `counted`, so an older quote the reader does see is not shown as the one that counts. A hidden quote is
+**Linked records use the same evaluation.** `counted` is set from the verdict: while the **computed** value is unavailable to the
+reader, also on an overridden project, no link carries `counted` or `leftOut: 'currency'`. So an older quote the reader does
+see is not shown as the one that counts, and during a merge an order they see does not tell that the withheld ones are in another currency. A hidden quote is
 answered `available: false`, without `counted` or `leftOut`, exactly as a deleted one, also when orders count.
 
 *Rejected*: *taking only the Organization's id in step 3* (the earlier version): it tells hidden from moved from gone, but not
