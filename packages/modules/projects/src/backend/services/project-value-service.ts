@@ -1,9 +1,20 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type { OrderReadPort, ProjectRecordKind, QuoteRequestReadPort } from '@endora-commerce/contracts';
+import type { OrderReadPort, ProjectRecordKind, ProjectValueBasis, QuoteRequestReadPort } from '@endora-commerce/contracts';
 import type { CommandBus } from '@endora-commerce/platform/commands';
-import { rethrowIfModuleDisabled, type PlatformLogger } from '@endora-commerce/platform/kernel';
+import { rethrowIfModuleDisabled, type PlatformLogger, type SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { mergeWriteRefusal } from '@endora-commerce/platform/tenancy';
 import { computeProjectValue, type ComputedProjectValue, type ValueRecord } from '../domain/computed-value.js';
+import { areQuotesNarrowed } from '../domain/quote-visibility-setting.js';
+import {
+  valueInEffect,
+  valueInEffectSql,
+  type StoredValue,
+  type ValueInEffect,
+  type ValueReader,
+  type ValueSql,
+} from '../domain/value-in-effect.js';
+import type { OwnerReadChecks } from './owner-read-permissions.js';
+import type { ProjectAccess } from './project-access.js';
 import { anyRowExists } from './scheduled-work-probe.js';
 
 /**
@@ -437,4 +448,209 @@ export class ProjectValueService {
     for (const id of ids) state.settled.add(id);
     state.summary.putOff += ids.length;
   }
+}
+
+// --- The value in effect, read (research R-1) -----------------------------------------
+
+/** Quotes asked of their owner in one call, at most (research R-1: in chunks of 1 000). */
+export const VALUE_QUOTE_CHECK_CHUNK = 1000;
+
+/**
+ * Who reads, for the value in effect, gathered once per request — or `null` while automatic
+ * values are off, for whom nothing more is read.
+ */
+export interface ValueReadContext {
+  readonly reader: Omit<ValueReader, 'permittedQuoteIds'>;
+  /**
+   * Whether the quote a stored figure comes from is asked of `quote_requests` in the reader's
+   * scope (research R-1, *Who is checked*): a reader of limited reach always; one of full reach
+   * while `quote_requests.visibility` is `own`; the system never.
+   */
+  readonly checksQuotes: boolean;
+  /** One request asks about a quote once: quote id → answered to the reader, for its link's Organization. */
+  readonly verdicts: Map<string, boolean>;
+}
+
+/** A quote a stored figure comes from, beside the Organization its link names (`null`: no longer linked). */
+export interface QuoteCandidate {
+  quoteId: string;
+  linkOrganizationId: string | null;
+}
+
+/** The stored computed columns of one Project, with the link of the quote its figure comes from. */
+export interface StoredComputed extends Omit<StoredValue, 'manualAmount' | 'manualCurrency'> {
+  linkOrganizationId: string | null;
+}
+
+export interface ProjectValueReadsDeps {
+  emFactory: () => EntityManager;
+  automaticValues: () => Promise<boolean>;
+  access: Pick<ProjectAccess, 'currentViewer'>;
+  mayRead: Pick<OwnerReadChecks, 'orders' | 'quoteRequests'>;
+  quotesPresent: () => boolean;
+  /** `quote_requests`' read port, asked in the reader's own scope. */
+  quoteRequests: Pick<QuoteRequestReadPort, 'findByIds'>;
+  settings: Pick<SettingsReadPort, 'get'>;
+}
+
+/** The computed columns, over `projects p` and the link `l` of the quote the figure comes from. */
+export const STORED_COMPUTED_COLUMNS = `p."id", p."computed_amount"::text as "computed_amount", p."computed_currency",
+  p."computed_source", p."computed_agreement", p."computed_quote_request_id", p."value_revision", p."computed_revision",
+  (p."merged_into_project_id" is not null) as "merged", l."organization_id" as "link_organization_id"`;
+
+/** The link of the quote a stored figure comes from — at most one, a record being linked once. */
+export const COMPUTED_QUOTE_LINK_JOIN = ` left join "project_links" l on l."project_id" = p."id"
+  and l."record_kind" = 'quote_request' and l."record_id" = p."computed_quote_request_id"`;
+
+interface StoredComputedRow {
+  id: string;
+  computed_amount: string | null;
+  computed_currency: string | null;
+  computed_source: 'orders' | 'quote' | null;
+  computed_agreement: 'agreed' | 'partial' | 'none' | null;
+  computed_quote_request_id: string | null;
+  value_revision: number;
+  computed_revision: number;
+  merged: boolean;
+  link_organization_id: string | null;
+}
+
+/**
+ * The check on read of the value in effect (research R-1), for every path that answers an
+ * amount: the summaries (list, search, panels, analytics' top open, `projectReadPort`), the sort
+ * by value and the money figures of analytics. It runs entirely in the reader's scope: the
+ * permission checks, the setting and the question to `quote_requests`, whose read port applies
+ * the tenant filter and the visibility rule, so a quote out of reach and a hidden one are both
+ * absent from its answer. Projects asks only **whether** the visibility rule is on; which quotes
+ * it hides is always the port's answer. A setting that cannot be read fails the request.
+ */
+export class ProjectValueReads {
+  constructor(private readonly deps: ProjectValueReadsDeps) {}
+
+  /** `null` while automatic values are off: nothing else is read, every answer is today's. */
+  async context(): Promise<ValueReadContext | null> {
+    if (!(await this.deps.automaticValues())) return null;
+    const viewer = await this.deps.access.currentViewer();
+    const quotesPresent = this.deps.quotesPresent();
+    const [mayReadOrders, mayReadQuotes] = await Promise.all([
+      this.deps.mayRead.orders(),
+      quotesPresent ? this.deps.mayRead.quoteRequests() : Promise.resolve(false),
+    ]);
+    const system = viewer.adminUserId === null;
+    const limitedReach = !viewer.reach.all;
+    // Not asked of a reader who cannot be given a quote's figure anyway, nor of the system.
+    const checksQuotes = !system && mayReadQuotes && (limitedReach || (await areQuotesNarrowed(this.deps.settings)));
+    return {
+      reader: { automaticValues: true, mayReadOrders, mayReadQuotes, limitedReach },
+      checksQuotes,
+      verdicts: new Map(),
+    };
+  }
+
+  /** The reader with the quotes of `candidates` it may be given a figure from — asking only those not asked yet. */
+  async readerFor(context: ValueReadContext, candidates: readonly QuoteCandidate[]): Promise<ValueReader> {
+    if (!context.checksQuotes) return { ...context.reader, permittedQuoteIds: null };
+    const unknown = [...new Map(candidates.filter((c) => !context.verdicts.has(c.quoteId)).map((c) => [c.quoteId, c])).values()];
+    for (let start = 0; start < unknown.length; start += VALUE_QUOTE_CHECK_CHUNK) {
+      const chunk = unknown.slice(start, start + VALUE_QUOTE_CHECK_CHUNK);
+      const answered = new Map((await this.deps.quoteRequests.findByIds(chunk.map((c) => c.quoteId))).map((q) => [q.id, q]));
+      for (const candidate of chunk) {
+        const quote = answered.get(candidate.quoteId);
+        // One whose Organization differs from its link's is dropped too, as is one no longer linked.
+        context.verdicts.set(candidate.quoteId, quote !== undefined && quote.organizationId === candidate.linkOrganizationId);
+      }
+    }
+    const permitted = new Set<string>();
+    for (const candidate of candidates) if (context.verdicts.get(candidate.quoteId) === true) permitted.add(candidate.quoteId);
+    return { ...context.reader, permittedQuoteIds: permitted };
+  }
+
+  /**
+   * The quotes the stored figures of the Projects a condition over `projects p` selects come
+   * from — for a sort by value or a money figure, which must check every row it orders or sums.
+   * Read only for a reader who is checked. `where` is the condition, without `where`.
+   */
+  async quoteCandidates(context: ValueReadContext, where: string, params: readonly unknown[]): Promise<QuoteCandidate[]> {
+    if (!context.checksQuotes) return [];
+    const rows = (await this.deps.emFactory().execute(
+      `select p."computed_quote_request_id" as "quote_id", l."organization_id" as "link_organization_id"
+         from "projects" p${COMPUTED_QUOTE_LINK_JOIN}
+        where (${where}) and p."computed_source" = 'quote' and p."computed_quote_request_id" is not null`,
+      [...params],
+    )) as Array<{ quote_id: string; link_organization_id: string | null }>;
+    return rows.map((row) => ({ quoteId: row.quote_id, linkOrganizationId: row.link_organization_id }));
+  }
+
+  /** The SQL twin for a statement over every row a condition selects: its candidates read and checked first. */
+  async sqlFor(context: ValueReadContext | null, where: string, params: readonly unknown[]): Promise<ValueSql> {
+    if (context === null) return valueInEffectSql(OFF_READER);
+    return valueInEffectSql(await this.readerFor(context, await this.quoteCandidates(context, where, params)));
+  }
+
+  /**
+   * The value in effect of Projects a read path already selected through `ProjectAccess`, by
+   * their ids: their computed columns in one statement, the quotes they come from checked, and
+   * the pure rule. `manual` is each row's manual value, as the path read it.
+   */
+  async ofRows(
+    context: ValueReadContext,
+    rows: ReadonlyArray<{ id: string; manualAmount: string | null; manualCurrency: string | null }>,
+  ): Promise<Map<string, ValueInEffect>> {
+    const stored = await this.storedOf(rows.map((row) => row.id));
+    const candidates = [...stored.values()]
+      .filter((row) => row.computedSource === 'quote' && row.computedQuoteRequestId !== null)
+      .map((row) => ({ quoteId: row.computedQuoteRequestId as string, linkOrganizationId: row.linkOrganizationId }));
+    const reader = await this.readerFor(context, candidates);
+    const answers = new Map<string, ValueInEffect>();
+    for (const row of rows) {
+      const columns = stored.get(row.id);
+      if (!columns) continue;
+      answers.set(row.id, valueInEffect({ ...columns, manualAmount: row.manualAmount, manualCurrency: row.manualCurrency }, reader));
+    }
+    return answers;
+  }
+
+  /** The computed columns of Projects a read path handed over, by id. */
+  async storedOf(ids: readonly string[]): Promise<Map<string, StoredComputed>> {
+    if (ids.length === 0) return new Map();
+    const rows = (await this.deps.emFactory().execute(
+      `select ${STORED_COMPUTED_COLUMNS} from "projects" p${COMPUTED_QUOTE_LINK_JOIN} where p."id" = any(?::uuid[])`,
+      [uuids(ids)],
+    )) as StoredComputedRow[];
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        {
+          computedAmount: row.computed_amount,
+          computedCurrency: row.computed_currency,
+          computedSource: row.computed_source,
+          computedAgreement: row.computed_agreement,
+          computedQuoteRequestId: row.computed_quote_request_id,
+          valueRevision: Number(row.value_revision),
+          computedRevision: Number(row.computed_revision),
+          merged: row.merged,
+          linkOrganizationId: row.link_organization_id,
+        },
+      ]),
+    );
+  }
+}
+
+/** The reader while automatic values are off: the rule answers the manual value. */
+const OFF_READER: ValueReader = {
+  automaticValues: false,
+  mayReadOrders: false,
+  mayReadQuotes: false,
+  limitedReach: false,
+  permittedQuoteIds: null,
+};
+
+/** What a summary says of its value while automatic values are on (admin-api.md §3). */
+export function valueBasisOf(value: ValueInEffect): ProjectValueBasis {
+  return {
+    origin: 'computed',
+    source: value.source,
+    agreement: value.agreement,
+    unavailable: value.state === 'unavailable',
+  };
 }

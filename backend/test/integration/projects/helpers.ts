@@ -12,7 +12,10 @@ import {
 } from '@endora-commerce/contracts';
 import type { BackendServerHandle } from '../../helpers/test-server.js';
 import { withModulesDeactivated } from '../../helpers/modules-deactivated.js';
-import { AdminNotification } from '../../helpers/package-entities.js';
+import { AdminNotification, AdminRole, AdminUser } from '../../helpers/package-entities.js';
+import { ADMIN_COOKIES } from '../../helpers/test-actors.js';
+import { enterSystemScope } from '@endora-commerce/platform/kernel';
+import { withSystemScope } from '../../../src/tenancy/escape-hatch.js';
 
 /**
  * Shared fixtures of the `projects` contract and integration suites
@@ -285,4 +288,41 @@ export async function bellAbout(
     linkPath: row.linkPath ?? null,
     titleMessage: row.titleMessage ?? null,
   }));
+}
+
+/**
+ * `specs/223-project-value-and-parties/` — one pass of the value sweep, in the system scope its
+ * worker enters: every due, awaiting or unchecked Project is computed.
+ */
+export async function sweepValues(h: BackendServerHandle, now: Date = new Date(Date.now() + 1000)): Promise<void> {
+  const service = h.container.resolve('projectsValueService') as { pass(now?: Date): Promise<unknown> };
+  await enterSystemScope('test: projects value sweep', () => service.pass(now));
+}
+
+/**
+ * An administrator of **full** Organization reach holding exactly `permissions` (no
+ * `rfqs:see_all` unless named) — the reader `quote_requests.visibility` narrows.
+ */
+export async function seedFullReachAdmin(
+  h: BackendServerHandle,
+  label: string,
+  permissions: string[],
+): Promise<{ cookies: { b2b_session: string }; adminUserId: string; undo: () => void }> {
+  const slug = `223-${label}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  return withSystemScope('223: seed an administrator', async () => {
+    const em = h.em().fork();
+    const role = em.create(AdminRole, { code: `projects_value_${slug}`.replace(/-/g, '_'), name: `223 ${label}`, permissions });
+    await em.persist(role).flush();
+    const admin = em.create(AdminUser, {
+      email: `${slug}@projects.local`,
+      passwordHash: 'x'.repeat(60),
+      adminRoleId: role.id,
+      firstName: '223',
+      lastName: label,
+    });
+    await em.persist(admin).flush();
+    const cookie = `stub-${slug}`;
+    ADMIN_COOKIES[cookie] = { adminUserId: admin.id };
+    return { cookies: { b2b_session: cookie }, adminUserId: admin.id, undo: () => void delete ADMIN_COOKIES[cookie] };
+  });
 }

@@ -130,7 +130,7 @@ import { TemplateService } from './services/template-service.js';
 import { stageAlertTick, startStageAlerts } from './workers/stage-alert-worker.js';
 import { runOrderJoinJob, startOrderJoins } from './workers/order-join-worker.js';
 import { runValueSweepJob, startValueSweep } from './workers/value-sweep-worker.js';
-import { ProjectValueService } from './services/project-value-service.js';
+import { ProjectValueReads, ProjectValueService } from './services/project-value-service.js';
 import {
   PROJECT_VALUE_ORDER_STATUS_EVENT,
   PROJECT_VALUE_ORGANIZATION_MERGED_EVENT,
@@ -176,6 +176,7 @@ interface ProjectsCradle {
   readonly projectsTranslate: ProjectsTranslate;
   readonly projectsAutomaticValues: AutomaticValuesReader;
   readonly projectsValueService: ProjectValueService;
+  readonly projectsValueReads: ProjectValueReads;
   readonly projectsValueEvents: ProjectValueEvents;
   readonly projectsValueSweepJob: (now?: Date) => Promise<void>;
   readonly projectsRoleService: DictionaryService;
@@ -279,16 +280,36 @@ export function registerModule(ctx: ModuleContext): void {
       })
       .singleton(),
   });
+  // The check on read of the value in effect (research R-1): every path that answers an amount
+  // asks it, in the reader's own scope — the permission checks, `quote_requests.visibility` and
+  // that module's read port, resolved lazily per call.
+  ctx.di.register({
+    projectsValueReads: ctx
+      .asFunction(
+        ({ emFactory, projectsAccess, projectsAutomaticValues, projectsOwnerReadChecks }: ProjectsCradle) =>
+          new ProjectValueReads({
+            emFactory,
+            automaticValues: projectsAutomaticValues,
+            access: projectsAccess,
+            mayRead: projectsOwnerReadChecks,
+            quotesPresent: () => effectiveState.isPresent('quote_requests'),
+            quoteRequests: lazyPort<QuoteRequestReadPort>(ctx, 'quoteRequestReadPort'),
+            settings: lazyPort<SettingsReadPort>(ctx, 'settingsReadPort'),
+          }),
+      )
+      .singleton(),
+  });
   // --- end of Automatic values -------------------------------------------------------
 
   // --- Projects (read side) ------------------------------------------------------
   ctx.di.register({
     projectsReadService: ctx
       .asFunction(
-        ({ emFactory, projectsAccess, projectsReferenceService }: ProjectsCradle) =>
+        ({ emFactory, projectsAccess, projectsReferenceService, projectsValueReads }: ProjectsCradle) =>
           new ProjectReadService({
             emFactory,
             access: projectsAccess,
+            values: projectsValueReads,
             organizations: lazyPort<OrganizationDetailsPort>(ctx, 'organizationDetailsPort'),
             adminUsers: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
             settings: lazyPort<SettingsReadPort>(ctx, 'settingsReadPort'),

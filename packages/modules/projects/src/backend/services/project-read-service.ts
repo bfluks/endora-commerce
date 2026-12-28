@@ -26,6 +26,8 @@ import { z } from 'zod';
 import type { ProjectAdminSearchQuery } from '../admin-search-provider.js';
 import { StageGraph } from '../domain/stage-graph.js';
 import type { ProjectReferenceService } from './reference-service.js';
+import { valueBasisOf, type ProjectValueReads, type ValueReadContext } from './project-value-service.js';
+import type { ValueInEffect } from '../domain/value-in-effect.js';
 import {
   actingAdminUserId,
   isUuid,
@@ -129,6 +131,32 @@ function isActive(person: AdminUserRecord | undefined): boolean {
   return person !== undefined && person.status === 'active' && person.deletedAt === null;
 }
 
+/** A row whose computed columns could not be read answers nothing: unavailable, never the manual figure. */
+const NOT_ANSWERED: ValueInEffect = { amount: null, currency: null, state: 'unavailable', source: null, agreement: null };
+
+/**
+ * `value` and, while automatic values are on, `valueBasis` of one summary — off, exactly the
+ * manual value as before (SC-006).
+ */
+function valueFields(
+  row: VisibleProjectRow,
+  values: ReadonlyMap<string, ValueInEffect> | null,
+): Pick<ProjectSummary, 'value' | 'valueBasis'> {
+  if (values === null) {
+    return {
+      value:
+        row.value_amount !== null && row.value_currency !== null
+          ? { amount: row.value_amount, currency: row.value_currency }
+          : null,
+    };
+  }
+  const value = values.get(row.id) ?? NOT_ANSWERED;
+  return {
+    value: value.amount !== null && value.currency !== null ? { amount: value.amount, currency: value.currency } : null,
+    valueBasis: valueBasisOf(value),
+  };
+}
+
 function iso(value: Date | string | null): string | null {
   return value === null ? null : new Date(value).toISOString();
 }
@@ -136,6 +164,8 @@ function iso(value: Date | string | null): string | null {
 export interface ProjectReadServiceDeps {
   emFactory: () => EntityManager;
   access: ProjectAccess;
+  /** The value in effect for the reader (`specs/223-project-value-and-parties/` research R-1). */
+  values: Pick<ProjectValueReads, 'context' | 'ofRows' | 'sqlFor'>;
   /** `organizations`' read port — lazy, resolved per call. */
   organizations: OrganizationDetailsPort;
   /** `admin_users`' read port — lazy, resolved per call. */
@@ -741,14 +771,19 @@ export class ProjectReadService {
     return Number(rows[0]?.n ?? 0);
   }
 
-  /** Summaries of rows `ProjectAccess` let through — their children read by those ids only. */
-  async #summaries(rows: readonly VisibleProjectRow[]): Promise<ProjectSummary[]> {
+  /**
+   * Summaries of rows `ProjectAccess` let through — their children read by those ids only.
+   * `value` is the value in effect for the reader; a list sorted by value hands on the context
+   * whose quotes it has already checked, so one request asks about a quote once.
+   */
+  async #summaries(rows: readonly VisibleProjectRow[], valueContext?: ValueReadContext | null): Promise<ProjectSummary[]> {
     if (rows.length === 0) return [];
     const em = this.deps.emFactory();
     const ids = uuidArray(rows.map((row) => row.id));
     const timeZone = await this.timeZone();
+    const context = valueContext === undefined ? await this.deps.values.context() : valueContext;
 
-    const [stages, organizationLinks, managers] = await Promise.all([
+    const [stages, organizationLinks, managers, values] = await Promise.all([
       em.execute(
         `select s."id", s."name", s."color", to_char(s."deadline_on", 'YYYY-MM-DD') as "deadline_on",
                 (pr."state" = 'open' and s."deadline_on" is not null
@@ -770,6 +805,12 @@ export class ProjectReadService {
           order by pm."added_at", pm."id"`,
         [ids, PROJECT_MANAGER_ROLE],
       ) as Promise<Array<{ project_id: string; admin_user_id: string }>>,
+      context
+        ? this.deps.values.ofRows(
+            context,
+            rows.map((row) => ({ id: row.id, manualAmount: row.value_amount, manualCurrency: row.value_currency })),
+          )
+        : Promise.resolve(null),
     ]);
 
     const stageById = new Map(stages.map((stage) => [stage.id, stage]));
@@ -796,10 +837,7 @@ export class ProjectReadService {
           .filter((link) => link.project_id === row.id)
           .map((link) => ({ id: link.organization_id, name: organizationName.get(link.organization_id) ?? '' }))
           .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
-        value:
-          row.value_amount !== null && row.value_currency !== null
-            ? { amount: row.value_amount, currency: row.value_currency }
-            : null,
+        ...valueFields(row, values),
         projectManagers: managers
           .filter((manager) => manager.project_id === row.id)
           .map((manager) => personById.get(manager.admin_user_id))

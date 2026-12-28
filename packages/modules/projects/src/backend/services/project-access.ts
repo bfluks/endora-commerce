@@ -124,7 +124,10 @@ export const PROJECT_ACCESS_READERS: Readonly<Record<string, string>> = {
     'enters, and its probe, which answers one bit: it selects due, awaiting and unchecked Projects platform-wide, ' +
     'reads their revisions and links by those ids only, and writes nothing but the computed columns and the ' +
     'counter of the ids it selected. Nobody is shown anything it reads; the counter it raises for a link, an ' +
-    'unlink or a merge is raised inside that write\'s Command, for the Projects that Command already holds.',
+    'unlink or a merge is raised inside that write\'s Command, for the Projects that Command already holds. ' +
+    'The check on read of the value in effect (research R-1) reads the computed columns, and the link of the quote a ' +
+    'figure comes from, only by the ids of Projects a read path selected through this file, or joined to a statement ' +
+    'that carries `visibleProjectSql`.',
   'services/project-value-events.ts':
     'The subscribers of research R-2: one statement each, raising the counter of the Project a changed record ' +
     'is linked to, or of the Projects a merged Organization takes part in. They read no row back and answer ' +
