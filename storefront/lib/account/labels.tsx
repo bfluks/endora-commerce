@@ -75,6 +75,7 @@ const QUOTE_REQUEST_EVENT_KEYS: Readonly<Record<string, MessageKey>> = {
   // (projected at read time), and this one was closed by its share.
   'derived-quote-created': 'account.quoteRequest.event.derivedQuoteCreated',
   superseded: 'account.quoteRequest.event.superseded',
+  'change-requested': 'account.quoteRequest.event.changeRequested',
 };
 
 /** A quote-request history event in the page's language, or its type for one this catalogue does not know. */

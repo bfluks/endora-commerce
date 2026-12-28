@@ -211,6 +211,8 @@ const FULL: QuoteRequestHistory = {
     // `specs/219-quote-base-document/` T012 — the projected derivation and the closure.
     entry('derived_quote_created', REP),
     entry('superseded', REP),
+    // `specs/225-quote-decline-reasons/` — a change request, its comment the note.
+    entry('change_requested', CUSTOMER, { note: 'Two deliveries' }),
     // Feature 153 (owner answer Q4) — the quote PDF e-mailed.
     entry('pdf_sent', REP, {
       delivery: { recipients: ['buyer@example.com', 'two@example.com'], templateName: 'With discounts', language: 'pl-PL', message: XSS },
@@ -446,6 +448,14 @@ describe.each<Language>(['en', 'pl'])('RfqHistory — %s', (language) => {
     expect(named.compareDocumentPosition(comment) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Without a reason: the comment under the sentence it always had.
     expect(screen.getByText(tr(language, 'reason', { text: 'Customer withdrew' }))).toBeInTheDocument();
+    expect(container.querySelector('script, img')).toBeNull();
+  });
+
+  it('shows a change request with its comment as text (spec 225, T025)', async () => {
+    answerHistory({ truncated: false, entries: [entry('change_requested', CUSTOMER, { note: `${XSS} two deliveries` })] });
+    const { container } = renderHistory(language);
+    expect(await screen.findByText(tr(language, 'entry.change_requested'))).toBeInTheDocument();
+    expect(screen.getByText(tr(language, 'note', { text: `${XSS} two deliveries` }))).toBeInTheDocument();
     expect(container.querySelector('script, img')).toBeNull();
   });
 

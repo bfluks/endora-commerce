@@ -163,6 +163,36 @@ describe('quote_requests off-state, from a package (Constitution XVII)', () => {
   });
 
   /**
+   * `specs/225-quote-decline-reasons/` T022 (FR-063) — the change request route answers as never
+   * installed while off; a stored change request is kept and reads again once back on. Probed on a
+   * quote already being changed, so the control before and after is the 409 of a second request.
+   */
+  it('225 — the change request route is absent while off; the stored request comes back with the module', async () => {
+    const created = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/quote-requests',
+      cookies: admin,
+      payload: { organizationId: TEST_ORGANIZATION_ID, customerAccountId: TEST_CUSTOMER_ID, items: [{ productId: SEED_PRODUCT_101_ID, quantity: 1, agreedUnitPrice: 3 }] },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = (created.json() as { data: { id: string } }).data.id;
+    expect((await h.app.inject({ method: 'POST', url: `/api/v1/admin/quote-requests/${id}/share`, cookies: admin, payload: {} })).statusCode).toBe(200);
+    const body = { expectedRevisionNumber: 1, comment: 'Two deliveries' };
+    const asked = await h.app.inject({ method: 'POST', url: `/api/v1/quote-requests/${id}/request-change`, cookies: customer, payload: body });
+    expect(asked.statusCode, asked.body).toBe(200);
+
+    await expectModuleAbsent(h, 'quote_requests', {
+      routes: [{ method: 'POST', url: `/api/v1/quote-requests/${id}/request-change`, cookies: customer, payload: body }],
+    });
+
+    const detail = await h.app.inject({ method: 'GET', url: `/api/v1/admin/quote-requests/${id}`, cookies: admin });
+    expect((detail.json() as { data: Record<string, unknown> }).data).toMatchObject({
+      beingChanged: true,
+      changeRequest: { comment: 'Two deliveries' },
+    });
+  });
+
+  /**
    * `specs/208-quote-line-editing/` T046 (row 3; FR-031) — both line-catalogue routes answer as
    * never installed while the module is off, on either axis, and answer again after. Probed on a
    * real quote and a valid body, so the positive control before and after is a 200.
