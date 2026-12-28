@@ -13,6 +13,12 @@ export interface FigureCardProps<T extends FigureEnvelope> {
   isEmpty: (data: T) => boolean;
   /** What is said instead of the figure when it holds nothing. */
   emptyMessage: string;
+  /**
+   * What is said instead of {@link emptyMessage} when the figure holds nothing but left
+   * Projects out as unavailable to the reader: “no Project has a value” would be false then
+   * (`specs/223-project-value-and-parties/` FR-015).
+   */
+  emptyUnavailableMessage?: string;
   /** Whether the figure shows amounts, so Projects without a value were left out of it. */
   money?: boolean;
   className?: string;
@@ -27,13 +33,15 @@ export interface FigureCardProps<T extends FigureEnvelope> {
  * (`specs/223-project-value-and-parties/` FR-015). That envelope is this module's answer shape, so it stays here.
  */
 export function FigureCard<T extends FigureEnvelope>(props: FigureCardProps<T>): ReactNode {
-  const { money = false, ...frame } = props;
+  const { money = false, emptyUnavailableMessage, emptyMessage, ...frame } = props;
   const t = useTranslation('projects');
   const { language } = useAppLanguage();
+  const unavailable = money && (props.figure.data?.excluded.valueUnavailable ?? 0) > 0;
 
   return (
     <KitFigureCard
       {...frame}
+      emptyMessage={unavailable && emptyUnavailableMessage !== undefined ? emptyUnavailableMessage : emptyMessage}
       errorFallback={t('analytics.error.load')}
       footer={(data): ReactNode => (
         <div className="space-y-0.5 text-xs text-muted-foreground">

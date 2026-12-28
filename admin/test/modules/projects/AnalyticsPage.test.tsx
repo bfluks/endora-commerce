@@ -402,6 +402,22 @@ describe('the Project analytics screen', () => {
       expect(within(card('analytics.lostValue.title')).getByText(en('analytics.lostValue.empty'))).toBeInTheDocument();
       expect(within(card('analytics.top.title')).getByText(en('analytics.top.empty'))).toBeInTheDocument();
     });
+
+    it.each<readonly [string, Figure, unknown]>([
+      ['analytics.lostValue', 'losses', { byStage: [], byReason: [], lostValue: [] }],
+      ['analytics.value', 'value', { average: [] }],
+      ['analytics.top', 'top-open', []],
+    ])(
+      '%s: with every value in the range unavailable to the reader, says that instead of “no value” (223 FR-015)',
+      async (prefix, figure, data) => {
+        answers[figure] = () => Promise.resolve({ ...envelope(data, 12), excluded: { noValue: 0, valueUnavailable: 12 } });
+        open();
+        const frame = card(`${prefix}.title`);
+        expect(await within(frame).findByText(en(`${prefix}.emptyUnavailable`))).toBeInTheDocument();
+        expect(within(frame).queryByText(en(`${prefix}.empty`))).not.toBeInTheDocument();
+        expect(frame).toHaveTextContent(en('analytics.excludedUnavailable', { count: 12 }));
+      },
+    );
   });
 
   describe('the reporting time zone (#475)', () => {

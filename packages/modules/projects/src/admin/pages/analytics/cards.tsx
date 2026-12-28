@@ -291,6 +291,7 @@ export function LostValueCard({ figure }: { figure: Figure<LossesFigure> }): Rea
       money
       isEmpty={({ data }): boolean => data.lostValue.length === 0}
       emptyMessage={t('analytics.lostValue.empty')}
+      emptyUnavailableMessage={t('analytics.lostValue.emptyUnavailable')}
     >
       {({ data }): ReactNode => (
         <Table aria-label={t('analytics.lostValue.title')}>
@@ -326,6 +327,7 @@ export function AverageValueCard({ figure }: { figure: Figure<ValueFigure> }): R
       money
       isEmpty={({ data }): boolean => data.average.length === 0}
       emptyMessage={t('analytics.value.empty')}
+      emptyUnavailableMessage={t('analytics.value.emptyUnavailable')}
     >
       {({ data }): ReactNode => (
         <Table aria-label={t('analytics.value.title')}>
@@ -373,6 +375,7 @@ export function TopOpenCard({ figure }: { figure: Figure<TopOpenFigure> }): Reac
       money
       isEmpty={({ data }): boolean => data.length === 0}
       emptyMessage={t('analytics.top.empty')}
+      emptyUnavailableMessage={t('analytics.top.emptyUnavailable')}
       className="lg:col-span-2"
     >
       {({ data }): ReactNode => (
