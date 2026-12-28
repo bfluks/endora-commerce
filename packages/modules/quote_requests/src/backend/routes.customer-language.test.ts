@@ -58,6 +58,7 @@ async function buildApp(language: string): Promise<{ asked: string[] }> {
   });
   await registerQuoteRequestsCustomerRoutes(app, {
     rfqService,
+    declineReasons: { listForCustomer: async () => [] },
     requireCustomer: async () => undefined,
     resolveCustomerContext: async () => ({}) as never,
     organizationPermissions: () => ({ assert: async () => undefined }) as never,

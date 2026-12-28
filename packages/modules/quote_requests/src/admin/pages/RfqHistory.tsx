@@ -330,8 +330,14 @@ function HistoryEntry({ entry, f }: { entry: QuoteRequestHistoryEntry; f: Format
           ))}
         </ul>
       ) : null}
+      {entry.declineReason ? (
+        // `specs/225-quote-decline-reasons/` (FR-020) — the reason from the list, above the comment.
+        <p className="mt-1 break-words">{q('history.declineReason', { name: entry.declineReason.name })}</p>
+      ) : null}
       {entry.reason !== null ? (
-        <p className="mt-1 whitespace-pre-wrap break-words">{t('reason', { text: entry.reason })}</p>
+        <p className="mt-1 whitespace-pre-wrap break-words">
+          {entry.declineReason ? q('history.declineComment', { text: entry.reason }) : t('reason', { text: entry.reason })}
+        </p>
       ) : null}
       {entry.note !== null ? (
         <p className="mt-1 whitespace-pre-wrap break-words">

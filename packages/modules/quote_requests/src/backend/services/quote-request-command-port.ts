@@ -160,17 +160,30 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
     return toQuoteRequestRecord(rfq);
   }
 
+  /**
+   * `specs/225-quote-decline-reasons/` (FR-015, DR-5) — another module's cancel may name a reason
+   * and is never refused for lacking one; a named one that is unknown or archived is refused.
+   */
   async cancel(
     id: string,
-    input: { reason: string | null },
+    input: { reason: string | null; reasonCode?: string | null },
     options: AggregateCommandOptions = {},
   ): Promise<QuoteRequestRecord> {
     const operator = await this.deps.operator();
-    const { reason } = adminCancelQuoteRequestSchema.parse({ reason: input?.reason ?? undefined });
+    const { reason, reasonCode } = adminCancelQuoteRequestSchema.parse({
+      reason: input?.reason ?? undefined,
+      reasonCode: input?.reasonCode ?? undefined,
+    });
     const write = this.#options(operator, options);
     const admin = this.deps.admin();
     const rfq = await admin.runWrite(
-      makeCancelQuoteRequestCommand(admin.commandDeps, { ...write, quoteRequestId: id, reason }),
+      makeCancelQuoteRequestCommand(admin.commandDeps, {
+        ...write,
+        quoteRequestId: id,
+        reason,
+        reasonCode: reasonCode ?? null,
+        requireDeclineReason: false,
+      }),
       { notifies: true },
     );
     return toQuoteRequestRecord(rfq);

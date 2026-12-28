@@ -528,4 +528,84 @@ describe('Customer Quote Requests routes (US1)', () => {
       expect(copy.items.map((item) => item.productId)).toEqual([SEED_PRODUCT_102_ID, SEED_PRODUCT_101_ID]);
     });
   });
+  /**
+   * `specs/225-quote-decline-reasons/` T012 (customer-api.md §1, §5; FR-005, FR-021, FR-064) — the
+   * reasons a signed-in customer is offered, and a declined quote's reason and closer. No write route
+   * exists in this release, so the list is written directly.
+   */
+  describe('225 — decline reasons', () => {
+    const CUSTOMER = { b2b_session: 'stub-customer-session' };
+    const sql = (statement: string, params: unknown[] = []) => h.em().fork().getConnection().execute(statement, params);
+    const reasonRow = (id: string, code: string, defaultName: string, name: Record<string, string>, position: number, archived = false) =>
+      sql(
+        `insert into "quote_decline_reasons" ("id", "code", "default_name", "name", "position", "archived_at", "created_at", "updated_at")
+         values (?, ?, ?, ?::jsonb, ?, ${archived ? 'now()' : 'null'}, now(), now())`,
+        [id, code, defaultName, JSON.stringify(name), position],
+      );
+
+    beforeAll(async () => {
+      await reasonRow('00000000-0000-4000-8000-000000022501', 'price_too_high', 'Price too high', { pl: 'Za wysoka cena' }, 10);
+      await reasonRow('00000000-0000-4000-8000-000000022502', 'old_reason', 'Old reason', {}, 20, true);
+      await reasonRow('00000000-0000-4000-8000-000000022503', 'delivery_time', 'Delivery time', { en: 'Lead time' }, 30);
+    });
+    afterAll(async () => {
+      await sql(`update "quote_requests" set "decline_reason_id" = null where "decline_reason_id" is not null`);
+      await sql(`delete from "quote_decline_reasons"`);
+    });
+
+    it('offers a signed-in customer the active reasons in list order, named in their language or by the default name', async () => {
+      const list = (headers: Record<string, string>) =>
+        h.app.inject({ method: 'GET', url: '/api/v1/quote-requests/decline-reasons', cookies: CUSTOMER, headers });
+      const en = await list({ 'accept-language': 'en' });
+      expect(en.statusCode, en.body).toBe(200);
+      expect(en.json()).toEqual({
+        data: [
+          { code: 'price_too_high', name: 'Price too high' },
+          { code: 'delivery_time', name: 'Lead time' },
+        ],
+      });
+      expect((await list({ 'accept-language': 'pl' })).json()).toEqual({
+        data: [
+          { code: 'price_too_high', name: 'Za wysoka cena' },
+          { code: 'delivery_time', name: 'Delivery time' },
+        ],
+      });
+      const anonymous = await h.app.inject({ method: 'GET', url: '/api/v1/quote-requests/decline-reasons' });
+      expect(anonymous.statusCode).toBe(401);
+    });
+
+    it("a declined quote names its reason and its closer, the entry its reason; an open one carries neither", async () => {
+      const created = await h.app.inject({
+        method: 'POST',
+        url: '/api/v1/quote-requests',
+        cookies: CUSTOMER,
+        payload: { items: [{ productId: SEED_PRODUCT_101_ID, quantity: 1 }] },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const open = (created.json() as { data: Record<string, unknown> & { id: string; currentRevisionNumber: number } }).data;
+      expect(open).not.toHaveProperty('declineReason');
+      expect(open).not.toHaveProperty('canceledBy');
+
+      const declined = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/quote-requests/${open.id}/reject-revision`,
+        cookies: CUSTOMER,
+        headers: { 'accept-language': 'pl' },
+        payload: { expectedRevisionNumber: open.currentRevisionNumber, reasonCode: 'price_too_high', reason: 'Too dear' },
+      });
+      expect(declined.statusCode, declined.body).toBe(200);
+      const detail = await h.app.inject({ method: 'GET', url: `/api/v1/quote-requests/${open.id}`, cookies: CUSTOMER, headers: { 'accept-language': 'pl' } });
+      const body = (detail.json() as { data: { declineReason: unknown; canceledBy: unknown; cancellationReason: unknown; events: Array<{ eventType: string; payload: Record<string, unknown> }> } }).data;
+      expect(body).toMatchObject({
+        declineReason: { code: 'price_too_high', name: 'Za wysoka cena' },
+        canceledBy: 'customer',
+        cancellationReason: 'Too dear',
+      });
+      const canceled = body.events.find((event) => event.eventType === 'canceled');
+      expect(canceled?.payload).toMatchObject({ declineReason: { code: 'price_too_high', name: 'Za wysoka cena' }, reason: 'Too dear' });
+      expect(canceled?.payload).not.toHaveProperty('declineReasonCode');
+      expect(JSON.stringify(body)).not.toContain('00000000-0000-4000-8000-000000022501');
+      expect(quoteRequestSchema.safeParse(body).success).toBe(true);
+    });
+  });
 });

@@ -1,4 +1,4 @@
-import type { RelatedQuote } from '@endora-commerce/contracts';
+import type { QuoteDeclineReasonRef, RelatedQuote } from '@endora-commerce/contracts';
 
 /**
  * Feature 146 — the customer allow-list (threat model T7): the keys of a quote
@@ -156,8 +156,17 @@ export function pickAllowed(source: Record<string, unknown>, allowed: ReadonlySe
 export function customerEventPayload(
   payload: Record<string, unknown>,
   readable: ReadonlyMap<string, unknown>,
+  /**
+   * `specs/225-quote-decline-reasons/` (customer-api.md §5, OQ-2) — code → the reason a decline or
+   * cancel entry names, in the reader's language. The stored `declineReasonCode` is replaced by
+   * `declineReason: { code, name }`, whoever closed the quote; a code missing here names nothing.
+   */
+  declineReasons: ReadonlyMap<string, QuoteDeclineReasonRef> = new Map(),
 ): Record<string, unknown> {
   const out = pickAllowed(payload ?? {}, CUSTOMER_PAYLOAD_KEYS);
+  const code = payload?.['declineReasonCode'];
+  const reason = typeof code === 'string' ? declineReasons.get(code) : undefined;
+  if (reason) out['declineReason'] = { code: reason.code, name: reason.name };
   for (const key of ['sourceRfqId', 'newRfqId'] as const) {
     if (!(key in out)) continue;
     const value = out[key];

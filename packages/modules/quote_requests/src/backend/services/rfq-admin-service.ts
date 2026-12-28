@@ -68,7 +68,8 @@ import { QuoteRequestNotification } from '../entities/quote-request-notification
 import type { AssigneeEligibility } from './assignee-eligibility.js';
 import type { NotificationKick } from './notifications/kick.js';
 import type { RfqService} from './rfq-service.js';
-import { rfqAudience, type RfqEventBus, type RfqEvents } from './rfq-service.js';
+import { rfqAudience, type DeclineInput, type RfqEventBus, type RfqEvents } from './rfq-service.js';
+import { declineReasonCodesOf, loadDeclineReasons, quoteClosureFields } from './decline-reason-names.js';
 import type { RfqEventService } from './rfq-event-service.js';
 import type { RfqRevisionService } from './rfq-revision-service.js';
 import type { RfqNotificationService } from './rfq-notification-service.js';
@@ -136,6 +137,11 @@ export const HISTORY_EVENT_WINDOW = QUOTE_REQUEST_HISTORY_EVENT_WINDOW;
 
 export interface AdminContext {
   adminUserId: string;
+  /**
+   * `specs/225-quote-decline-reasons/` — the language the reply is answered in
+   * (`request.responseLanguage()`): a decline reason is named in it, else by its default name.
+   */
+  language?: string | undefined;
   /**
    * The literal `platform_admin` role. It no longer decides what this service
    * lets the actor see — the tenant scope does (issue #957).
@@ -472,6 +478,10 @@ export class RfqAdminService {
     const vatByRfq = await this.deps.rfqService.vatOfQuotes(rfqs, (id) =>
       (itemsByRfq.get(id) ?? []).map((it) => it.productId),
     );
+    // `specs/225-quote-decline-reasons/` — the reasons of the cancelled rows, from the live list.
+    const declineReasons = await loadDeclineReasons(em, {
+      ids: rfqs.filter((rfq) => rfq.status === 'Canceled').map((rfq) => rfq.declineReasonId),
+    });
     const rows = rfqs.map((rfq): QuoteRequestSummary => {
       const rfqItems = itemsByRfq.get(rfq.id) ?? [];
       const vat = vatByRfq.get(rfq.id)!;
@@ -516,6 +526,7 @@ export class RfqAdminService {
         payerName: rfq.payerOrganizationId ? (payerNames.get(rfq.payerOrganizationId) ?? null) : null,
         contactDisplayName: customer ? customerDisplayName(customer) : null,
         source: quoteRequestSource(rfq),
+        ...quoteClosureFields(rfq, declineReasons, ctx.language),
       };
     });
     return { rows, total };
@@ -769,6 +780,8 @@ export class RfqAdminService {
     for (const [id, actor] of customerActorDirectory(partyContacts)) {
       if (actor.name !== null) partyNames.set(id, actor.name);
     }
+    // `specs/225-quote-decline-reasons/` — the reasons the entries name, from the live list.
+    const declineReasons = (await loadDeclineReasons(em, { codes: declineReasonCodesOf(events) })).refsByCode(ctx.language);
     return {
       entries: projectHistory(
         events,
@@ -778,6 +791,7 @@ export class RfqAdminService {
           customers: customerDirectory,
           variantLabels: variantLabelDirectory(variants),
           parties: partyNames,
+          declineReasons,
         },
         deliveriesByEvent(deliveries, { admins: adminDirectory, customers: customerDirectory }),
         {
@@ -1045,11 +1059,17 @@ export class RfqAdminService {
   // Cancel (US2)
   // -------------------------------------------------------------------------
 
+  /**
+   * `specs/225-quote-decline-reasons/` — `decline.reasonCode` names the reason (FR-011);
+   * `decline.requireDeclineReason` is the HTTP path's flag (research R-03), off until the admin
+   * cancel window offers the reasons.
+   */
   async cancel(
     ctx: AdminContext,
     rfqId: string,
     expectedVersion: number | null,
     reason: string | undefined,
+    decline: DeclineInput = { requireDeclineReason: false },
   ): Promise<RfqDto> {
     return this.#writeAnswered(
       ctx,
@@ -1059,6 +1079,8 @@ export class RfqAdminService {
         operator: RfqAdminService.operatorOf(ctx),
         expectedVersion,
         reason,
+        reasonCode: decline.reasonCode ?? null,
+        requireDeclineReason: decline.requireDeclineReason,
       }),
       { notifies: true },
     );
@@ -1392,7 +1414,7 @@ export class RfqAdminService {
 
   /** `specs/219-quote-base-document/` — this administrator as a reader of related quotes (`base-quote-chain.ts`). */
   adminReader(ctx: AdminContext): QuoteReader {
-    return { audience: 'admin', visibleAmong: (em, ids) => this.visibleForAdmin(em, ctx, ids) };
+    return { audience: 'admin', language: ctx.language, visibleAmong: (em, ids) => this.visibleForAdmin(em, ctx, ids) };
   }
 
   /**

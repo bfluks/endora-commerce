@@ -8462,6 +8462,15 @@
         }
       }
     },
+    "/api/v1/admin/quote-requests/decline-reasons": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/quote-requests/line-catalog": {
       "post": {
         "responses": {
@@ -12415,6 +12424,15 @@
         }
       },
       "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/quote-requests/decline-reasons": {
+      "get": {
         "responses": {
           "200": {
             "description": "OK"

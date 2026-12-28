@@ -143,7 +143,13 @@ describe('Quote Request buyer and basket writes run as Commands, against Postgre
     const rows = await entries(rfq.id, 'quote_request.respond_to_revision');
     expect(rows).toHaveLength(1);
     expectCustomerEntry(rows[0]);
-    expect(rows[0]!.stateAfter).toEqual({ decision, status, revisionNumber: rfq.currentRevisionNumber });
+    // `specs/225-quote-decline-reasons/` (FR-060) — a decline also says whether a comment was given.
+    expect(rows[0]!.stateAfter).toEqual({
+      decision,
+      status,
+      revisionNumber: rfq.currentRevisionNumber,
+      ...(decision === 'reject' ? { hasReason: true } : {}),
+    });
   });
 
   it('a conversion records one quote_request.convert_to_order entry, naming the customer and the basket', async () => {

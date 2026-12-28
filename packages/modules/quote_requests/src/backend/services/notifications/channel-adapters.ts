@@ -32,6 +32,8 @@ import {
 import { formatQuoteDate } from '../../document/blocks/types.js';
 import { QuoteRequest } from '../../entities/quote-request.entity.js';
 import { QuoteRequestItem } from '../../entities/quote-request-item.entity.js';
+import { QuoteDeclineReason } from '../../entities/quote-decline-reason.entity.js';
+import { declineReasonName } from '../decline-reason-service.js';
 import { QuoteRequestRevision } from '../../entities/quote-request-revision.entity.js';
 import type { ChannelAdapter, DeliveryContext, DeliveryOutcome } from './delivery-service.js';
 import type { QuoteRequestNotificationChange, QuoteRequestNotificationChannel } from './notification-matrix.js';
@@ -277,6 +279,15 @@ function customerName(account: CustomerAccountRecord | null): string {
 }
 
 /**
+ * `specs/225-quote-decline-reasons/` (R-08) — the e-mail's `reason`: `<name> – <comment>`, or
+ * whichever of the two exists, or nothing.
+ */
+export function composedDeclineReason(name: string, comment: string): string {
+  if (name && comment) return `${name} – ${comment}`;
+  return name || comment;
+}
+
+/**
  * A channel's name in the e-mail's `language`, in the operator-text order (issue
  * #2457, `pickOperatorText`): the exact tag, then a name of the same primary
  * language, then the name in the channel's default language, then the English
@@ -327,7 +338,8 @@ export function createChannelAdapters(deps: ChannelAdapterDeps): Record<Delivere
     const { em, rfq, sourceEvent } = context;
     const payload = sourceEvent.payload;
     const previousId = typeof payload['sourceRfqId'] === 'string' ? payload['sourceRfqId'] : null;
-    const [organization, actor, previous, revision, timeZone] = await Promise.all([
+    const reasonCode = typeof payload['declineReasonCode'] === 'string' ? payload['declineReasonCode'] : null;
+    const [organization, actor, previous, revision, timeZone, declineReason] = await Promise.all([
       deps.organizations.findById(rfq.organizationId),
       sourceEvent.actorCustomerAccountId
         ? deps.customerAccounts.findById(sourceEvent.actorCustomerAccountId)
@@ -335,14 +347,19 @@ export function createChannelAdapters(deps: ChannelAdapterDeps): Record<Delivere
       previousId ? em.findOne(QuoteRequest, { id: previousId }) : Promise.resolve(null),
       sourceEvent.revisionId ? em.findOne(QuoteRequestRevision, { id: sourceEvent.revisionId }) : Promise.resolve(null),
       deps.timeZone(rfq.salesChannelId ?? null),
+      reasonCode ? em.findOne(QuoteDeclineReason, { code: reasonCode }) : Promise.resolve(null),
     ]);
+    const comment = typeof payload['reason'] === 'string' ? payload['reason'] : '';
     return {
       organizationName: organization?.name ?? '',
       channelName: channel ? channelName(channel, language) : '',
       actorName: customerName(actor),
       previousNumber: previous ? quoteRequestNumber(previous) : '',
       revisionNumber: String(revision?.revisionNumber ?? rfq.currentRevisionNumber),
-      reason: typeof payload['reason'] === 'string' ? payload['reason'] : '',
+      // `specs/225-quote-decline-reasons/` (FR-022, research R-08) — the reason's live name in the
+      // e-mail's language, then the comment, in the one variable every template, edited ones
+      // included, already prints. Escaped in HTML by the template engine, raw in text.
+      reason: composedDeclineReason(declineReason ? declineReasonName(declineReason, language) : '', comment),
       validUntil: formatQuoteDate(rfq.expiresAt?.toISOString() ?? null, language, timeZone),
     };
   };

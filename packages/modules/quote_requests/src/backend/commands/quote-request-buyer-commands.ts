@@ -31,6 +31,7 @@ import { loadQuoteSeparators, writeSeparators } from '../services/quote-separato
 import type { QuoteRequestItemDraft } from '../services/rfq-service.js';
 import type { SeparatorPlan } from '../services/separator-placement.js';
 import { lockUnchangedRow } from '../services/transition-lock.js';
+import { judgeDeclineReason } from '../services/decline-reason-check.js';
 import { rfqAssignedEvent } from './quote-request-admin-commands.js';
 import type { QuoteRequestEventType } from '../entities/quote-request-event.entity.js';
 
@@ -518,7 +519,15 @@ export interface QuoteRequestAnswerInput {
   /** The account answering: the request's owner, a colleague who sees it, or its contact across the subtree. */
   readonly customerAccountId: string;
   readonly decision: 'accept' | 'reject';
+  /** The comment of a decline. */
   readonly reason?: string | undefined;
+  /** `specs/225-quote-decline-reasons/` — the decline's reason, by code; must be active (FR-011). */
+  readonly reasonCode?: string | null | undefined;
+  /**
+   * `specs/225-quote-decline-reasons/` — the HTTP path's flag: a decline names a reason while the
+   * list has an active one (FR-010). Off until the storefront offers the reasons (PR 4).
+   */
+  readonly requireDeclineReason?: boolean | undefined;
   /** The revision answered — the one the buyer was shown, checked by `RfqService` before this runs. */
   readonly revisionNumber: number;
   readonly now: Date;
@@ -527,12 +536,17 @@ export interface QuoteRequestAnswerInput {
 /**
  * `quote_request.respond_to_revision` — the buyer accepts the offer (`Approved`)
  * or declines it (`Canceled`), with its two history entries and the records
- * naming the terminal one: they commit together (FR-001). Every refusal is
- * `RfqService.respondToRevision`'s, before this runs; the row is taken `for
- * update` at the version it read. The entry records the decision, the status
- * and the revision answered, as the hand-written one did — never the reason,
- * which the request and its `canceled` entry hold. `rfq.approved.v1` /
+ * naming the terminal one: they commit together (FR-001). Every refusal about
+ * the quote is `RfqService.respondToRevision`'s, before this runs; the row is
+ * taken `for update` at the version it read. The entry records the decision,
+ * the status and the revision answered, as the hand-written one did — never the
+ * comment, which the request and its `canceled` entry hold. `rfq.approved.v1` /
  * `rfq.canceled.v1` stay the service's, after the commit.
+ *
+ * `specs/225-quote-decline-reasons/` (FR-010, FR-011, FR-060; research R-03, R-05) — a decline's
+ * reason is judged here, under the list's lock, after the service's refusals and before the row
+ * lock (`decline-reason-check.ts`). The quote records it and `canceled_by = 'customer'`; the
+ * entries carry its code; the audit entry adds the code and whether a comment was given.
  */
 export function makeBuyerRespondToRevisionCommand(
   deps: QuoteRequestAnswerDeps,
@@ -544,6 +558,10 @@ export function makeBuyerRespondToRevisionCommand(
     objectType: 'quote_request',
     objectId: input.quoteRequest.id,
     run: async ({ em }) => {
+      const chosen =
+        decision === 'reject'
+          ? await judgeDeclineReason(em, { reasonCode: input.reasonCode, required: input.requireDeclineReason === true })
+          : null;
       await lockUnchangedRow(em, input.quoteRequest, { refuseSuperseded: true });
       const rfq = await em.findOneOrFail(QuoteRequest, { id: input.quoteRequest.id });
       if (decision === 'accept') {
@@ -552,6 +570,8 @@ export function makeBuyerRespondToRevisionCommand(
       } else {
         rfq.status = 'Canceled';
         rfq.canceledAt = now;
+        rfq.canceledBy = 'customer';
+        rfq.declineReasonId = chosen?.id ?? null;
         if (reason) rfq.cancellationReason = reason;
       }
       rfq.awaitingCustomerRevisionAcceptance = false;
@@ -564,6 +584,7 @@ export function makeBuyerRespondToRevisionCommand(
         decision === 'accept' ? 'customer-accepted-revision' : 'customer-rejected-revision';
       const eventPayload: QuoteRequestEventPayload = { type: eventType, revisionNumber: input.revisionNumber };
       if (decision === 'reject' && reason) eventPayload['reason'] = reason;
+      if (chosen) eventPayload['declineReasonCode'] = chosen.code;
       await deps.eventService.append({ quoteRequestId: rfq.id, eventType, actor, payload: eventPayload }, em);
       const terminal = await deps.eventService.append(
         {
@@ -573,7 +594,12 @@ export function makeBuyerRespondToRevisionCommand(
           payload:
             decision === 'accept'
               ? { type: 'approved', approvedBy: 'customer' }
-              : { type: 'canceled', canceledBy: 'customer', reason: reason ?? null },
+              : {
+                  type: 'canceled',
+                  canceledBy: 'customer',
+                  reason: reason ?? null,
+                  ...(chosen ? { declineReasonCode: chosen.code } : {}),
+                },
         },
         em,
       );
@@ -587,7 +613,15 @@ export function makeBuyerRespondToRevisionCommand(
       return {
         result: rfq,
         before: null,
-        after: { decision, status: rfq.status, revisionNumber: rfq.currentRevisionNumber },
+        after: {
+          decision,
+          status: rfq.status,
+          revisionNumber: rfq.currentRevisionNumber,
+          // `specs/225-quote-decline-reasons/` (FR-060, research R-10) — a decline says whether a
+          // comment was given, and names its reason's code when one was named.
+          ...(decision === 'reject' ? { hasReason: typeof reason === 'string' && reason.length > 0 } : {}),
+          ...(chosen ? { declineReasonCode: chosen.code } : {}),
+        },
       };
     },
   };

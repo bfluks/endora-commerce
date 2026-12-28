@@ -67,6 +67,9 @@ export const QUOTE_REQUEST_AUDIT_KEYS: ReadonlySet<string> = new Set([
   'language',
   'recipientCount',
   'failedRecipientCount',
+  // `specs/225-quote-decline-reasons/` (FR-060) — a decline or cancel: the reason's code, never its
+  // name, and whether a comment was given (`hasReason`), never the comment.
+  'declineReasonCode',
   // Price negotiation policy: a boolean and a code.
   'priceProposalsAllowed',
   'override',
@@ -95,11 +98,20 @@ export const QUOTE_REQUEST_AUDIT_KEYS: ReadonlySet<string> = new Set([
 
 /**
  * `quote_request.cancel` — an administrator cancelling a request: whether a
- * reason was given, never the reason. The reason is on the request
+ * comment was given, never the comment, and the decline reason's code when one was named
+ * (`specs/225-quote-decline-reasons/` FR-060) — a dictionary code, never its name. The reason is on the request
  * (`cancellationReason`) and on its `canceled` history event.
  */
-export function cancelAuditState(reason: string | null | undefined): Record<string, unknown> {
-  return { status: 'Canceled', hasReason: typeof reason === 'string' && reason.length > 0 };
+export function cancelAuditState(
+  reason: string | null | undefined,
+  declineReasonCode: string | null = null,
+): Record<string, unknown> {
+  return {
+    status: 'Canceled',
+    hasReason: typeof reason === 'string' && reason.length > 0,
+    // Only when one was named: a cancel without a reason records what it always recorded (SC-004).
+    ...(declineReasonCode !== null ? { declineReasonCode } : {}),
+  };
 }
 
 /** What a conversion seeded: the basket, its lines, the quote lines read and whether consolidation was on. */
