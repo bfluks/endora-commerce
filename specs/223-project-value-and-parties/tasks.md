@@ -220,7 +220,8 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 ### Phase 7: the rules, pure
 
 - [x] T037 [S2] `P/domain/computed-value.ts` with `computed-value.test.ts`, one table over FR-001 – FR-009: both tiers,
-  cancelled, no counting order, all quotes ended, quote without a price, currency left out, equal moments with
+  cancelled, no counting order, all quotes ended (canceled, expired or superseded), the newest quote superseded by
+  one the project does not link beside an older open one, quote without a price, currency left out, equal moments with
   numbers 9 and 10, opportunity ignored, exact cents, **an order and a quote whose Organization is not the
   link's**, also when it is another one of the project, but still counted while one of the two is being merged
   (FR-001, FR-002, FR-005 – FR-009, FR-007a, SC-001)
@@ -249,8 +250,8 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   merges the counter rises, and `updated_at` and `version` are what they were without this feature. In
   `organization-merge-participant.test.ts`: a sweep between the steps of `orders` and `projects`, in either order,
   keeps the value, and after the merge the order counts (FR-007a, FR-011)
-- [x] T043 [S2] `P/services/project-value-events.ts`: subscribers for the order status, the five quote events of research R-2,
-  `rfq.parties_changed.v1` among them, and `organization.merged.v1`; each raises the counter in one statement, whatever
+- [x] T043 [S2] `P/services/project-value-events.ts`: subscribers for the order status, the six quote events of research R-2,
+  `rfq.superseded.v1` and `rfq.parties_changed.v1` among them, and `organization.merged.v1`; each raises the counter in one statement, whatever
   the setting. Cases: a change made while the setting is off is taken by the first tick after it is turned on;
   a record without a link touches no project and opens no system scope (FR-007a, FR-011, FR-013)
 - [x] T044 [S2] `P/workers/value-sweep-worker.ts` (R-4). Cases in the T041 file: existing projects are filled without opening

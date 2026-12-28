@@ -5,7 +5,7 @@
 | From | What | When its owner is off |
 | --- | --- | --- |
 | `orders` | `orderReadPort.findByIds`, `findById`; `order.created.v1`, `order.status_changed.v1` | cannot be off |
-| `quote_requests` | `quoteRequestReadPort.findByIds`, `amountsOf`; `rfq.modified.v1`, `rfq.approved.v1`, `rfq.canceled.v1`, `rfq.expired.v1`, `rfq.parties_changed.v1` | presence is asked first; computed values from quotes are unavailable |
+| `quote_requests` | `quoteRequestReadPort.findByIds`, `amountsOf`; `rfq.modified.v1`, `rfq.approved.v1`, `rfq.canceled.v1`, `rfq.expired.v1`, `rfq.superseded.v1`, `rfq.parties_changed.v1` | presence is asked first; computed values from quotes are unavailable |
 | `settings` | the setting; `quote_requests.visibility`, by the code and schema contracts publish, only while Quote Requests is present (research R-1) | cannot be off |
 | `organizations` | `organization.merged.v1` | cannot be off |
 
@@ -17,7 +17,8 @@ decides whether the value is *unavailable* and is never passed on.
 
 The existing `degrades-without` entry for `quoteRequestReadPort` in the projects manifest gains one
 sentence on computed values in `whenAbsent` and `reason`. No new edge. The quote event names are string
-constants of the projects module, since contracts publish none for three of them (research R-2).
+constants of the projects module, since contracts publish none for three of them (research R-2); `rfq.superseded.v1` is
+taken from contracts' `RFQ_SUPERSEDED_EVENT`.
 
 **An event payload is a hint, never data**: a subscriber takes the record's id from it and reads
 everything else through a port.

@@ -205,10 +205,9 @@ marked. `value_revision` (starts at 1) is raised by anything that may change the
 | A link or unlink, by hand, by a module or by the order join | `link_add` / `link_remove`, in the same transaction |
 | A project merge that moves links | `P/commands/project-merge-reassign.command.ts`, same transaction, both projects. It moves links in SQL and announces nothing |
 | An order's status | subscriber on `order.status_changed.v1` |
-| A quote modified by an operator, approved, canceled, expired | subscriber on `rfq.modified.v1`, `rfq.approved.v1`, `rfq.canceled.v1`, `rfq.expired.v1` |
+| A quote modified by an operator, approved, canceled, expired, closed as *Superseded* | subscriber on `rfq.modified.v1`, `rfq.approved.v1`, `rfq.canceled.v1`, `rfq.expired.v1`, `rfq.superseded.v1` |
 | A quote moved to another Organization | subscriber on `rfq.parties_changed.v1` (`CT/quote-requests.ts:2323`) when `changed` holds `branch` |
 | A quote assigned to somebody else; `quote_requests.visibility` or a permission changed | nothing: the figure is the same, and who may see it is asked at each read (R-1) |
-| A quote closed as *Superseded* | nothing while such a quote counts as FR-005 is written; `rfq.superseded.v1` if the owner decides otherwise (plan.md, OQ-3) |
 | A customer's edit of a pending quote (announced by nothing) | the project's screen: a live figure that differs from the stored one raises it. The hourly check finds it otherwise |
 | A quote becoming *Completed* (announced by nothing) | nothing is needed, see below |
 | Two Organizations merged | `P/commands/project-merge-reassign-organization.command.ts` in its transaction, and again on `organization.merged.v1` for the survivor's projects, see below |
@@ -396,9 +395,10 @@ as `bigint` hundredths.
   which is FR-008. Since a discount lowers the VAT it has a net of its own, `discountNet`, beside the subtotal and not in it.
   `subtotalGross` and the lines' `discountNet` are not used.
 - **Currency**: that of the earliest `placedAt`. Orders in another currency are returned as left out.
-- **Quotes**: latest `createdAt` among those neither *Canceled* nor *Expired*, else among all; quotes
+- **Quotes**: latest `createdAt` among those neither *Canceled*, *Expired* nor *Superseded*, else among all; quotes
   whose published `amount` is `null` are removed first (FR-006). `agreement` is carried as published. The status
-  *Superseded* came after this rule was agreed; as FR-005 is written it counts like an open one (plan.md, OQ-3).
+  *Superseded* came after this rule was agreed; the owner decided on 2026-12-28 that it has ended (plan.md, OQ-3),
+  also when the quote that superseded it is not linked.
 - **What it answers** names the records the figure comes from: the id of the quote, or of each counting order. The verdict of R-1,
   `counted` and `computed_quote_request_id` need them.
 - **Same moment**: the lower number is earlier. Numbers carry per-channel prefixes and suffixes, so
@@ -579,5 +579,5 @@ so at most two project streams run at once.
 
 The findings of the first version (which orders name a quote, the hour after Projects was off, the comparison of
 numbers, ending an override while off, names in history, moved records, a linked opportunity's own value) are
-answered in `spec.md`. The moved record is FR-007a, the hidden quote FR-014. Open: FR-005 was agreed before the quote
-status *Superseded* existed (plan.md, OQ-3).
+answered in `spec.md`. The moved record is FR-007a, the hidden quote FR-014. FR-005 was agreed before the quote
+status *Superseded* existed; the owner decided on 2026-12-28 that it counts as ended (plan.md, OQ-3).

@@ -47,9 +47,9 @@ choose is the manual value, and Organization roles and close reasons join its ru
 - An order publishes its goods net (before any discount), its tax and its gross total. A discount is
   taken off the gross. The *Linked records* tab shows the gross total.
 - Quote statuses are fixed: *Created from admin*, *Pending*, *Approved*, *Completed*, *Canceled*,
-  *Expired*. Order statuses are the operator's own list; only a few, *Cancelled* among them, always exist.
+  *Expired*, *Superseded* (a newer quote made from it was shared in its place). Order statuses are the operator's own list; only a few, *Cancelled* among them, always exist.
 - Order placement and status changes are announced to other modules, and so are a quote's
-  modification by the operator, approval, cancellation and expiry. **Not announced**: a customer's
+  modification by the operator, approval, cancellation, expiry and closing as *Superseded*. **Not announced**: a customer's
   own edit of a pending quote, and a quote becoming *Completed*.
 - The Organizations of a project are chosen on *New project*. The API can change them later; the
   project's screen offers no way to.
@@ -93,7 +93,7 @@ amount on the project; link two orders and read their sum; unlink both and read 
 10. **Given** a computed value, **When** a user opens *Linked records*, **Then** they can tell which
     records it was computed from and at which net amounts, so the figures shown add up to it.
 11. **Given** a project whose newest quote is canceled and an older one is pending, **Then** the older
-    one counts; **given** all its quotes are canceled or expired, **Then** the newest of them counts, so
+    one counts; **given** all its quotes are canceled, expired or superseded, **Then** the newest of them counts, so
     a lost project keeps its value.
 12. **Given** a project whose only order is cancelled, **Then** its value is the latest quote's again.
 13. **Given** two counting orders in PLN and a later one in EUR, **Then** the value is the sum of the two
@@ -363,8 +363,10 @@ web address; people paste the record's address and open it from the project with
   entered.
 - **FR-004**: No computation, and no change of the setting, may change, clear or turn into an override a
   manual value.
-- **FR-005**: The latest quote is the most recently created one that is neither *Canceled* nor
-  *Expired*; if there is none, the most recently created one whatever its status.
+- **FR-005**: The latest quote is the most recently created one that is neither *Canceled*, *Expired*
+  nor *Superseded*; if there is none, the most recently created one whatever its status. A superseded
+  quote has ended even when the quote that superseded it is not linked to the project (owner's decision,
+  2026-12-28, plan.md OQ-3).
 - **FR-006**: A quote without an amount (no line has a price) MUST be passed over as if it were not
   linked. A quote's amount MUST be the one the Quote Requests module publishes; Projects MUST NOT
   compute its own. A value from a quote whose lines are not all agreed MUST carry the marker the quote
@@ -608,8 +610,9 @@ web address; people paste the record's address and open it from the project with
   one project (FR-003, *Override by hand*). *Not chosen*: computed with no override; a choice per
   project without a setting; showing the manual value as an estimate.
 - Q: Which quotes count, and which is the latest? → A: **The most recently created one that is not
-  canceled or expired; if there is none, the most recently created one whatever its status**
-  (FR-005). A lost project so keeps a value. *Not chosen*: never counting canceled and expired ones.
+  canceled, expired or superseded; if there is none, the most recently created one whatever its status**
+  (FR-005). A lost project so keeps a value. *Not chosen*: never counting ended ones; counting a superseded
+  quote like an open one (2026-12-28).
 - Q: Which orders count? → A: **All except cancelled ones; with only cancelled orders the quote rule
   applies again** (FR-007). *Not chosen*: a list of counting statuses, as in CRM.
 - Q: What is an order's net amount? → A: **The goods, net, before an order discount and without

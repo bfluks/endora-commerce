@@ -10,7 +10,8 @@
  *   of the earliest placed one; counting orders in another currency are left
  *   out and named (FR-009). Every order counts but a *cancelled* one (FR-007).
  * - **Otherwise the latest quote** (FR-005): the most recently created one
- *   neither *Canceled* nor *Expired*, else the most recently created whatever
+ *   neither *Canceled*, *Expired* nor *Superseded* (all three have ended; the
+ *   owner's decision of 2026-12-28 on *Superseded*), else the most recently created whatever
  *   its status, among those that have an amount (FR-006). Its amount, currency
  *   and agreement are the ones `quote_requests` publishes.
  * - **Otherwise none.** Orders and quotes are never added together; an
@@ -25,7 +26,12 @@
  * hundredths, so no cent is ever lost to floating point.
  */
 
-import { ORDER_STATUS_CANCELLED, type QuoteRequestAmount, type QuoteRequestAgreement } from '@endora-commerce/contracts';
+import {
+  ORDER_STATUS_CANCELLED,
+  type QuoteRequestAmount,
+  type QuoteRequestAgreement,
+  type QuoteRequestStatus,
+} from '@endora-commerce/contracts';
 
 /** A linked order, as its owner answered it, beside the Organization of its link. */
 export interface ValueOrder {
@@ -113,7 +119,7 @@ export interface ComputedProjectValue {
 
 const AMOUNT = /^(-?)(\d+)(?:\.(\d{1,2}))?$/;
 const numbers = new Intl.Collator('en', { numeric: true });
-const ENDED_QUOTE_STATUSES: ReadonlySet<string> = new Set(['Canceled', 'Expired']);
+const ENDED_QUOTE_STATUSES: ReadonlySet<string> = new Set<QuoteRequestStatus>(['Canceled', 'Expired', 'Superseded']);
 
 function toCents(amount: string, recordId: string): bigint {
   const match = AMOUNT.exec(amount);
