@@ -594,7 +594,7 @@ export class RfqService {
       current: await em.count(QuoteRequest, { ...where, ...current }),
       closed: await em.count(QuoteRequest, { ...where, ...closed }),
     };
-    return { data: await this.#summariesOf(em, { ...where, ...(section === 'closed' ? closed : current) }), counts };
+    return { data: await this.#summariesOf(em, { ...where, ...(section === 'closed' ? closed : current) }, ctx.language), counts };
   }
 
   /**
@@ -615,7 +615,7 @@ export class RfqService {
   }
 
   async #listSummaries(ctx: CustomerContext, seesOrganization: boolean): Promise<QuoteRequestSummary[]> {
-    return this.#summariesOf(this.deps.emFactory(), await this.#customerListWhere(ctx, seesOrganization));
+    return this.#summariesOf(this.deps.emFactory(), await this.#customerListWhere(ctx, seesOrganization), ctx.language);
   }
 
   async #customerListWhere(ctx: CustomerContext, seesOrganization: boolean) {
@@ -634,7 +634,11 @@ export class RfqService {
     };
   }
 
-  async #summariesOf(em: EntityManager, where: FilterQuery<QuoteRequest>): Promise<QuoteRequestSummary[]> {
+  async #summariesOf(
+    em: EntityManager,
+    where: FilterQuery<QuoteRequest>,
+    language: CustomerContext['language'],
+  ): Promise<QuoteRequestSummary[]> {
     const rfqs = await em.find(QuoteRequest, where, { orderBy: customerListOrder() });
     if (rfqs.length === 0) return [];
 
@@ -661,7 +665,7 @@ export class RfqService {
           requesterDisplayName: requester ? customerDisplayName(requester) : null,
           vat: vatByRfq.get(rfq.id)!,
         }),
-        ...quoteClosureFields(rfq, declineReasons, ctx.language),
+        ...quoteClosureFields(rfq, declineReasons, language),
         beingChanged: isBeingChanged(rfq),
       };
     });
