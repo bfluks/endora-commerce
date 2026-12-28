@@ -444,8 +444,6 @@
   "base.create.pricesCleared": "Currency changed: copied prices were cleared. Enter prices again.",
   "base.create.notFound": "The base quote was not found or is not available to you.",
   "base.create.packaging": "Packaging: {name} ({quantity})",
-  "base.create.separator": "Heading",
-  "base.create.separatorRemove": "Remove heading {title}",
   "base.choice.legend": "Base quote {id}",
   "base.choice.close": "Close quote {id} when this quote is shared",
   "base.choice.closeHint": "It becomes Superseded and the customer can no longer accept or order it. Until then it stays valid.",

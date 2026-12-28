@@ -452,8 +452,6 @@
   "base.create.pricesCleared": "Zmieniono walutę: skopiowane ceny wyczyszczono. Wpisz ceny ponownie.",
   "base.create.notFound": "Nie znaleziono oferty bazowej lub brak do niej dostępu.",
   "base.create.packaging": "Opakowanie: {name} ({quantity})",
-  "base.create.separator": "Nagłówek",
-  "base.create.separatorRemove": "Usuń nagłówek {title}",
   "base.choice.legend": "Oferta bazowa {id}",
   "base.choice.close": "Zamknij ofertę {id}, gdy ta oferta zostanie udostępniona",
   "base.choice.closeHint": "Zmieni status na Zastąpione i klient nie będzie mógł jej zaakceptować ani zamówić. Do tego czasu pozostaje ważna.",
