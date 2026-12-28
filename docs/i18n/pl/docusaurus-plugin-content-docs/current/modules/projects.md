@@ -736,7 +736,7 @@ to, że jest dla Ciebie niedostępna. Sortowanie i analityka traktują ją jak k
 inną wartość. Zamknięty projekt też można tak zmienić; scalonego projektu nie
 można zmieniać.
 
-Aby wrócić, otwórz **Wartość** i wybierz **Automatycznie**. Wartość obliczona
+Aby wrócić, otwórz **Wartość** i wybierz **Automatyczna**. Wartość obliczona
 obowiązuje od razu. Wpisana kwota zostaje zachowana jako wartość wpisana ręcznie
 i zostanie znów użyta, jeśli później wybierzesz *Wpisana ręcznie*.
 

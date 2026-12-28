@@ -136,7 +136,7 @@
   "value.computedBeside": "Obliczona: {value}",
   "value.computedBesideNone": "Brak wartości obliczonej",
   "value.computedBesideUnavailable": "Obliczona: niedostępna",
-  "value.edit.mode.automatic": "Automatycznie",
+  "value.edit.mode.automatic": "Automatyczna",
   "value.edit.mode.automaticHint": "Obliczana z powiązanych zamówień, a gdy żadne zamówienie się nie liczy — z ostatniego zapytania ofertowego.",
   "value.edit.mode.manual": "Wpisana ręcznie",
   "value.edit.mode.manualHint": "Obowiązuje wpisana kwota, niezależnie od powiązanych dokumentów.",
