@@ -67,6 +67,13 @@ export interface InlineEditProps<T> {
    * editor's `describedBy`, the open control.
    */
   help?: ReactNode;
+  /**
+   * Where the focus goes when a save is refused: back to the control (the
+   * default), or to the sentence that says what went wrong — for an editor
+   * whose control may not hold the focus then, such as a group whose choice
+   * the refusal makes moot. Either way never to the page (WCAG 2.4.3).
+   */
+  refusalFocus?: 'control' | 'message';
   className?: string;
 }
 
@@ -107,6 +114,7 @@ export function InlineEdit<T>(props: InlineEditProps<T>): ReactNode {
     labelVisible = true,
     group = false,
     help,
+    refusalFocus = 'control',
     className,
   } = props;
   const t = useTranslation('core');
@@ -126,8 +134,16 @@ export function InlineEdit<T>(props: InlineEditProps<T>): ReactNode {
   const pencil = useRef<HTMLButtonElement>(null);
   const region = useRef<HTMLDivElement>(null);
   const form = useRef<HTMLFormElement>(null);
+  const problemLine = useRef<HTMLParagraphElement>(null);
   /** Where the focus goes once the field closes: back to its pencil. */
   const returnFocus = useRef(false);
+  /**
+   * Where the focus goes once what a submit found is on screen and the field is
+   * no longer held: the first control marked wrong, or after a refused save the
+   * control or the sentence. Moved after that render, so a control the save
+   * held is enabled again and the focus never falls to the page.
+   */
+  const [focusRequest, setFocusRequest] = useState<{ readonly target: 'invalid' | 'refusal'; readonly at: number } | null>(null);
 
   useEffect(() => {
     if (editing) {
@@ -144,6 +160,23 @@ export function InlineEdit<T>(props: InlineEditProps<T>): ReactNode {
       pencil.current?.focus();
     }
   }, [editing, controlId]);
+
+  useEffect(() => {
+    if (focusRequest === null || busy || !editing) return;
+    setFocusRequest(null);
+    if (focusRequest.target === 'invalid') {
+      // An editor that marks no control wrong keeps the focus where it is.
+      form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+      return;
+    }
+    if (refusalFocus === 'message') {
+      problemLine.current?.focus();
+      return;
+    }
+    const control = region.current?.ownerDocument.getElementById(controlId);
+    if (control && !control.matches(':disabled')) control.focus();
+    else form.current?.focus();
+  }, [focusRequest, busy, editing, refusalFocus, controlId]);
 
   const open = (): void => {
     setProblem(null);
@@ -166,6 +199,7 @@ export function InlineEdit<T>(props: InlineEditProps<T>): ReactNode {
     const invalid = validate?.(current) ?? null;
     if (invalid) {
       setProblem(invalid);
+      setFocusRequest({ target: 'invalid', at: Date.now() });
       return;
     }
     if (unchanged?.(current)) {
@@ -181,9 +215,9 @@ export function InlineEdit<T>(props: InlineEditProps<T>): ReactNode {
     } catch (failure) {
       setProblem(failure instanceof Error && failure.message ? failure.message : t('common.inlineEdit.error'));
       // *Save* was disabled under the focus while it saved: the focus goes back
-      // to the control, where the sentence of what went wrong is tied
-      // (WCAG 2.4.3) — a conflict included, whose draft is kept.
-      setTimeout(() => region.current?.ownerDocument.getElementById(controlId)?.focus(), 0);
+      // to the control, where the sentence of what went wrong is tied, or to
+      // that sentence (WCAG 2.4.3) — a conflict included, whose draft is kept.
+      setFocusRequest({ target: 'refusal', at: Date.now() });
     } finally {
       setBusy(false);
     }
@@ -259,7 +293,13 @@ export function InlineEdit<T>(props: InlineEditProps<T>): ReactNode {
             submit: () => void submit(),
           })}
           {/* Mounted with the editor, empty, so a refusal is announced (WCAG 4.1.3); named by the control only while it says something. */}
-          <p id={errorId} role="alert" className="text-xs text-destructive empty:sr-only">
+          <p
+            ref={problemLine}
+            id={errorId}
+            role="alert"
+            {...(refusalFocus === 'message' ? { tabIndex: -1 } : {})}
+            className="text-xs text-destructive outline-none empty:sr-only"
+          >
             {problem ?? ''}
           </p>
           <div className="flex flex-wrap justify-end gap-2">

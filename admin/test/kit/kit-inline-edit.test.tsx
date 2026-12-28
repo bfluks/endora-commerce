@@ -26,6 +26,7 @@ function TextFact(props: {
   canEdit?: boolean;
   validate?: (draft: string) => string | null;
   initial?: string;
+  refusalFocus?: 'control' | 'message';
 }): ReactElement {
   const [value, setValue] = useState(props.initial ?? 'Warsaw');
   return (
@@ -36,6 +37,7 @@ function TextFact(props: {
       initial={(): string => value}
       unchanged={(draft): boolean => draft === value}
       {...(props.validate ? { validate: props.validate } : {})}
+      {...(props.refusalFocus ? { refusalFocus: props.refusalFocus } : {})}
       save={async (draft): Promise<void> => {
         await props.save(draft);
         setValue(draft);
@@ -127,6 +129,28 @@ describe('InlineEdit — one fact edited where it is shown', () => {
     expect(field).toHaveValue('Warsawx');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(EN.core!['common.inlineEdit.error']!);
+  });
+
+  it('an invalid draft sent from Save moves the focus to the wrong control', async () => {
+    renderWithI18n(<TextFact save={vi.fn()} validate={(draft) => (draft.trim() ? null : 'Name a city.')} />, EN);
+    await userEvent.click(screen.getByRole('button', { name: 'Edit City' }));
+    const field = screen.getByRole('textbox', { name: 'City' });
+    await userEvent.clear(field);
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(field).toHaveFocus());
+  });
+
+  it.each([
+    { case: 'by default, to the control', refusalFocus: undefined, focused: () => screen.getByRole('textbox', { name: 'City' }) },
+    { case: 'with refusalFocus "message", to the sentence', refusalFocus: 'message' as const, focused: () => screen.getByRole('alert') },
+  ])('a refused save sent from Save gives the focus back — $case — never to the page', async ({ refusalFocus, focused }) => {
+    const save = vi.fn().mockRejectedValue(new Error('That city is not served.'));
+    renderWithI18n(<TextFact save={save} {...(refusalFocus ? { refusalFocus } : {})} />, EN);
+    await userEvent.click(screen.getByRole('button', { name: 'Edit City' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'City' }), 'x');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That city is not served.');
+    await waitFor(() => expect(focused()).toHaveFocus());
   });
 
   it('holds the control and marks Save busy while the request is in flight', async () => {
