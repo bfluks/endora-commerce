@@ -329,6 +329,15 @@ export const CreateProjectBodySchema = z
     stages: z.array(ProjectStageInputSchema).min(1).max(PROJECT_STAGES_MAX).optional(),
     description: descriptionSchema.optional(),
     value: ProjectValueSchema.nullable().optional(),
+    /**
+     * `specs/223-project-value-and-parties/` FR-019, FR-023 — the explicit choice of an
+     * override by hand: `true` puts the manual value in effect on this Project while
+     * automatic values are on (it needs an amount, given or stored: 422
+     * `PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT`), `false` returns it to automatic and keeps the
+     * amount as the manual value. Named while automatic values are off: 422
+     * `PROJECT_AUTOMATIC_VALUES_OFF`. Absent, `value` alone changes the manual value only.
+     */
+    valueOverride: z.boolean().optional(),
     startOn: calendarDateSchema.optional(),
     organizationIds: distinctIds(50),
     templateId: uuid.optional(),
@@ -357,6 +366,15 @@ export const UpdateProjectBodySchema = z
     title: titleSchema.optional(),
     description: descriptionSchema.optional(),
     value: ProjectValueSchema.nullable().optional(),
+    /**
+     * `specs/223-project-value-and-parties/` FR-019, FR-023 — the explicit choice of an
+     * override by hand: `true` puts the manual value in effect on this Project while
+     * automatic values are on (it needs an amount, given or stored: 422
+     * `PROJECT_VALUE_OVERRIDE_NEEDS_AMOUNT`), `false` returns it to automatic and keeps the
+     * amount as the manual value. Named while automatic values are off: 422
+     * `PROJECT_AUTOMATIC_VALUES_OFF`. Absent, `value` alone changes the manual value only.
+     */
+    valueOverride: z.boolean().optional(),
     startOn: calendarDateSchema.optional(),
     visibility: projectVisibilitySchema.optional(),
     viewerIds: distinctIds(200).optional(),

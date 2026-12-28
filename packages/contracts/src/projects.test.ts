@@ -626,3 +626,17 @@ describe('223 §3 the value in effect and where it comes from', () => {
     accepts(envelope, { ...figure, excluded: { noValue: 0, valueUnavailable: 2 } });
   });
 });
+
+describe('223 §4 the override by hand', () => {
+  const create = { title: 'Override', stages: [{ name: 'Design', color: '#3b82f6' }], organizationIds: [] };
+
+  it.each([
+    { case: 'create', schema: projects.CreateProjectBodySchema, body: create },
+    { case: 'update', schema: projects.UpdateProjectBodySchema, body: { version: 1 } },
+  ])('$case takes valueOverride as an optional boolean', ({ schema, body }) => {
+    accepts(schema, body);
+    accepts(schema, { ...body, valueOverride: true, value: { amount: '10.00', currency: 'PLN' } });
+    accepts(schema, { ...body, valueOverride: false });
+    rejects(schema, { ...body, valueOverride: 'yes' });
+  });
+});
