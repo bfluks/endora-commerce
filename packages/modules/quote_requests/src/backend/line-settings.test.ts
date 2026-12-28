@@ -72,12 +72,12 @@ describe('quote_requests — the line settings', () => {
     }
   });
 
-  it('warns in the columns description that every admin handling quotes sees the values (Q-14)', () => {
+  it('warns in the columns description that every admin who may open a quote sees the values (Q-14)', () => {
     expect((en as Record<string, string>)[`settingLabels.${COLUMNS}.description`]).toMatch(
-      /every admin who handles quotes.*without catalogue access/i,
+      /every admin who may open a quote.*without catalogue access/i,
     );
     expect((pl as Record<string, string>)[`settingLabels.${COLUMNS}.description`]).toMatch(
-      /każdy administrator.*bez dostępu do katalogu/i,
+      /każdy, kto może otworzyć ofertę.*bez dostępu do katalogu/i,
     );
   });
 });
