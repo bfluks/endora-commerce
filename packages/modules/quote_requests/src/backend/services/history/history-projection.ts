@@ -359,6 +359,9 @@ function singleKind(event: HistoryEventInput): QuoteRequestHistoryEntryKind {
     // `specs/219-quote-base-document/` (FR-058) — closed by the share of a derived quote.
     case 'superseded':
       return 'superseded';
+    // `specs/225-quote-decline-reasons/` (FR-034) — a buyer asked for a change; its comment is `note`.
+    case 'change-requested':
+      return 'change_requested';
   }
 }
 
@@ -376,7 +379,7 @@ function toEntry(
     occurredAt: first.createdAt.toISOString(),
     actor: actorOf(first, ctx.directory),
     revisionNumber: revisionNumberOf(group, ctx),
-    note: kind === 'approved' || kind === 'note_added' ? noteOf(group) : null,
+    note: kind === 'approved' || kind === 'note_added' || kind === 'change_requested' ? noteOf(group) : null,
     reason:
       kind === 'canceled' || kind === 'rejected_by_customer' ? firstString(group, 'reason') : null,
     ...(kind === 'canceled' || kind === 'rejected_by_customer'

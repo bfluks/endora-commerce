@@ -532,6 +532,7 @@ import { Migration20261202T082402QuoteRequestsQuoteRequestParties } from '@endor
 import { Migration20261210T155458QuoteRequestsQuoteLineDescriptionAndSeparators } from '@endora-commerce/mod-quote-requests/migrations';
 import { Migration20261216T084045QuoteRequestsBaseQuoteChain } from '@endora-commerce/mod-quote-requests/migrations';
 import { Migration20261228T124100QuoteRequestsDeclineReasons } from '@endora-commerce/mod-quote-requests/migrations';
+import { Migration20261228T154439QuoteRequestsChangeRequests } from '@endora-commerce/mod-quote-requests/migrations';
 
 // ── related_payers ──────────────────────────────────────────────────────────
 import { Migration20261118T144820RelatedPayersLinksAndRequests } from '@endora-commerce/mod-related-payers/migrations';
@@ -1110,6 +1111,7 @@ export const MIGRATION_REGISTRY: readonly MigrationRegistryEntry[] = [
   migration('quote_requests', Migration20261210T155458QuoteRequestsQuoteLineDescriptionAndSeparators),
   migration('quote_requests', Migration20261216T084045QuoteRequestsBaseQuoteChain),
   migration('quote_requests', Migration20261228T124100QuoteRequestsDeclineReasons),
+  migration('quote_requests', Migration20261228T154439QuoteRequestsChangeRequests),
 
   // ── related_payers ──────────────────────────────────────────────────────────
   migration('related_payers', Migration20261118T144820RelatedPayersLinksAndRequests),

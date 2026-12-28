@@ -39,7 +39,10 @@ export type QuoteRequestEventType =
   | 'parties-filled'
   // `specs/219-quote-base-document/` (data-model §3) — the share of a quote derived
   // from this one closed it; payload `{ type: 'superseded', supersededByRfqId }`.
-  | 'superseded';
+  | 'superseded'
+  // `specs/225-quote-decline-reasons/` (data-model §3) — a buyer asked for a change; payload
+  // `{ type, note, revisionNumber, changeRequestNumber }`, `note` the comment.
+  | 'change-requested';
 
 /**
  * Classified `@TransitivelyScoped('QuoteRequest', 'quoteRequestId')` (issue
