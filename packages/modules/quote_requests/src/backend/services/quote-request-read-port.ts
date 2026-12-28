@@ -13,6 +13,7 @@ import { OPEN_QUOTE_REQUEST_STATUSES, isUuidShape } from '@endora-commerce/contr
 import { lazyEntityExtensionReads, type EntityExtensionReads } from '@endora-commerce/platform/kernel';
 import { QuoteRequest } from '../entities/quote-request.entity.js';
 import { QuoteRequestItem } from '../entities/quote-request-item.entity.js';
+import { isBeingChanged } from './change-request-state.js';
 import { QuoteRequestEvent } from '../entities/quote-request-event.entity.js';
 import { loadArrangedQuoteLines, toLineGroup } from './line-order.js';
 import { quoteRequestAmount } from './quote-amount.js';
@@ -310,6 +311,8 @@ export function toQuoteRequestRecord(
     sharedAt: quote.sharedAt ?? null,
     ...(closer !== undefined ? { canceledBy: closer } : {}),
     ...(reason !== undefined ? { declineReason: reason } : {}),
+    beingChanged: isBeingChanged(quote),
+    changeRequestNumber: quote.changeRequestNumber ?? 0,
     currency: quote.currency,
     version: quote.version,
     createdAt: quote.createdAt,

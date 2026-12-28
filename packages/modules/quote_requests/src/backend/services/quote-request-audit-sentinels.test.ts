@@ -22,6 +22,7 @@ import type { RecordAuditInput } from '@endora-commerce/platform/kernel';
 import { withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
 import { makeSendDocumentCommand, type DocumentCommandDeps } from '../commands/document-template-commands.js';
 import { makeSupersedeQuoteRequestCommand } from '../commands/supersede-command.js';
+import { makeRequestChangeCommand } from '../commands/change-request-command.js';
 import { makeSetBaseQuoteChoiceCommand } from '../commands/base-quote-choice-command.js';
 import { makePrepareCustomerBasketCommand } from '../commands/quote-request-admin-commands.js';
 import {
@@ -593,6 +594,37 @@ describe('quote_requests buyer and basket Commands carry names, never values (#2
       { type: 'canceled', canceledBy: 'customer', reason: S.reason, declineReasonCode: 'price_too_high' },
     ]);
     expect(h.quote).toMatchObject({ canceledBy: 'customer', declineReasonId: REASON_ID, cancellationReason: S.reason });
+  });
+
+  it('spec 225 — quote_request.request_change records its number, the revision and the version, never the comment', async () => {
+    const h = commandHarness();
+    const COMMENT = 'S225-CHANGE-COMMENT';
+    const appended: Array<Record<string, unknown>> = [];
+    const recorded: string[] = [];
+    await asAdmin(() =>
+      h.commandBus.run(
+        makeRequestChangeCommand(
+          {
+            eventService: { append: async (input) => (appended.push(input.payload), { id: randomUUID() }) as never },
+            notificationService: { record: async (_em, input) => (recorded.push(input.change), 0) },
+          },
+          { quoteRequest: { id: h.quote.id, version: h.quote.version }, customerAccountId: CUSTOMER, comment: COMMENT, now: new Date() },
+        ),
+      ),
+    );
+    expectNoAuditValues(h.entries, [...SENTINELS, COMMENT]);
+    expect(h.entries.map((e) => [e.action, e.stateBefore, e.stateAfter])).toEqual([
+      [
+        'quote_request.request_change',
+        { changeRequestNumber: 0, revisionNumber: 2, version: h.quote.version - 1 },
+        { changeRequestNumber: 1, revisionNumber: 2, version: h.quote.version },
+      ],
+    ]);
+    expectOnlyAllowedKeys(h.entries);
+    // The comment is the history entry's, where both sides read it.
+    expect(appended).toEqual([{ type: 'change-requested', note: COMMENT, revisionNumber: 2, changeRequestNumber: 1 }]);
+    expect(recorded).toEqual(['change_requested']);
+    expect(h.quote).toMatchObject({ changeRequestNumber: 1, awaitingCustomerRevisionAcceptance: false });
   });
 
   it('quote_request.convert_to_order and .prepare_customer_basket — the basket, never the customer', async () => {

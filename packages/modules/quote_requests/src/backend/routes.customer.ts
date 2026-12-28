@@ -9,6 +9,7 @@ import {
   patchQuoteRequestSchema,
   acceptRevisionSchema,
   rejectRevisionSchema,
+  requestQuoteChangeSchema,
   resubmitQuoteRequestSchema,
   ERROR_CODES,
   OrganizationCannotTransactError,
@@ -263,6 +264,27 @@ export async function registerQuoteRequestsCustomerRoutes(
         // not required on this path until the storefront offers the reasons (PR 4).
         { reasonCode: body.reasonCode, requireDeclineReason: false },
       );
+      setEtag(reply, rfq.version);
+      return { data: rfq };
+    },
+  );
+
+  // POST /api/v1/quote-requests/:id/request-change
+  //
+  // `specs/225-quote-decline-reasons/` (customer-api.md §3, research R-05) — it carries free text and
+  // may be repeated after every answer, so it takes the draft edit's limiter: 30 a minute per caller
+  // and quote, counted behind the customer guard, in a bucket of its own route.
+  app.post<{ Params: { id: string } }>(
+    '/api/v1/quote-requests/:id/request-change',
+    {
+      preHandler: requireCustomer,
+      schema: { body: requestQuoteChangeSchema },
+      config: { rateLimit: DRAFT_EDIT_RATE_LIMIT },
+    },
+    async (request, reply) => {
+      const ctx = await resolveCustomerContext(request);
+      const body = requestQuoteChangeSchema.parse(request.body);
+      const rfq = await rfqService.requestChange(request.params.id, ctx, body.expectedRevisionNumber, body.comment);
       setEtag(reply, rfq.version);
       return { data: rfq };
     },

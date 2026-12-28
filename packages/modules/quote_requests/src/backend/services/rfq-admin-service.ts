@@ -67,6 +67,7 @@ import type { NotificationKick } from './notifications/kick.js';
 import type { RfqService} from './rfq-service.js';
 import { rfqAudience, type DeclineInput, type RfqEventBus, type RfqEvents } from './rfq-service.js';
 import { declineReasonCodesOf, loadDeclineReasons, quoteClosureFields } from './decline-reason-names.js';
+import { isBeingChanged } from './change-request-state.js';
 import type { RfqEventService } from './rfq-event-service.js';
 import type { RfqRevisionService } from './rfq-revision-service.js';
 import type { RfqNotificationService } from './rfq-notification-service.js';
@@ -511,6 +512,7 @@ export class RfqAdminService {
         payerName: rfq.payerOrganizationId ? (payerNames.get(rfq.payerOrganizationId) ?? null) : null,
         contactDisplayName: customer ? customerDisplayName(customer) : null,
         ...quoteClosureFields(rfq, declineReasons, ctx.language),
+        beingChanged: isBeingChanged(rfq),
       };
     });
     return { rows, total };
