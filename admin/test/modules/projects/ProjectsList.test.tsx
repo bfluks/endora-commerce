@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ProjectSummary } from '@endora-commerce/contracts';
 import { setMobileViewport } from '../../setup';
 import { ADMIN_ID, ORGANIZATION_ID, PROJECT_ID, ROLES, ROLE_MANAGER, en, renderProjects, summary } from './projects-fixtures';
 
@@ -35,9 +36,12 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
 });
 
 const { ProjectsList } = await import('../../../../packages/modules/projects/src/admin/pages/ProjectsList');
+const { NO_VALUE } = await import('../../../../packages/modules/projects/src/admin/lib/labels');
 
 const LIST_PATH = '/api/v1/admin/projects';
 const SECOND_ID = '00000000-0000-4000-8000-0000000000f2';
+const THIRD_ID = '00000000-0000-4000-8000-0000000000f3';
+const FOURTH_ID = '00000000-0000-4000-8000-0000000000f4';
 const TEMPLATE_ID = '00000000-0000-4000-8000-0000000007a1';
 
 let page: { items: unknown[]; nextCursor: string | null; total: number };
@@ -122,6 +126,45 @@ describe('ProjectsList', () => {
     const second = screen.getByRole('link', { name: 'PRJ-000002' }).closest('tr') as HTMLElement;
     expect(within(second).getByText(en('list.internal'))).toBeTruthy();
     expect(within(second).getByText(en('list.overdue'))).toBeTruthy();
+  });
+
+  it('while automatic values are on, says an unavailable value in words and marks one entered by hand (223 FR-010, FR-014)', async () => {
+    const row = (id: string, number: string, title: string, overrides: Partial<ProjectSummary>): ProjectSummary =>
+      summary({ id, number, title, ...overrides });
+    page = {
+      items: [
+        row(PROJECT_ID, 'PRJ-000001', 'Warehouse fit-out', {
+          value: null,
+          valueBasis: { origin: 'computed', source: null, agreement: null, unavailable: true },
+        }),
+        row(SECOND_ID, 'PRJ-000002', 'Office move', {
+          value: { amount: '12500.00', currency: 'PLN' },
+          valueBasis: { origin: 'manual', source: null, agreement: null, unavailable: false },
+        }),
+        row(THIRD_ID, 'PRJ-000003', 'Showroom', {
+          value: { amount: '700.00', currency: 'EUR' },
+          valueBasis: { origin: 'computed', source: 'orders', agreement: null, unavailable: false },
+        }),
+        row(FOURTH_ID, 'PRJ-000004', 'Without a value', {
+          value: null,
+          valueBasis: { origin: 'computed', source: null, agreement: null, unavailable: false },
+        }),
+      ],
+      nextCursor: null,
+      total: 4,
+    };
+    await renderList();
+    const cells = (number: string): HTMLElement => screen.getByRole('link', { name: number }).closest('tr') as HTMLElement;
+    expect(within(cells('PRJ-000001')).getByText(en('value.unavailable'))).toBeTruthy();
+    expect(within(cells('PRJ-000001')).queryByText(NO_VALUE)).toBeNull();
+    expect(within(cells('PRJ-000002')).getByText(/12[\s ,.]?500/)).toBeTruthy();
+    expect(within(cells('PRJ-000002')).getByText(en('value.origin.manual'))).toBeTruthy();
+    expect(within(cells('PRJ-000003')).getByText(/700/)).toBeTruthy();
+    expect(within(cells('PRJ-000004')).getByText(NO_VALUE)).toBeTruthy();
+    for (const number of ['PRJ-000003', 'PRJ-000004']) {
+      expect(within(cells(number)).queryByText(en('value.origin.manual'))).toBeNull();
+      expect(within(cells(number)).queryByText(en('value.unavailable'))).toBeNull();
+    }
   });
 
   it('asks for the first page newest first, and nothing it was not asked to filter by', async () => {

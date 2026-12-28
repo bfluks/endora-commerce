@@ -401,7 +401,20 @@ export function ProjectsList(): ReactNode {
       id: 'value',
       header: t('list.col.value'),
       className: 'text-right tabular-nums',
-      render: (row) => valueLabel(row.value),
+      // `specs/223-project-value-and-parties/` FR-010, FR-014 — while automatic values are on
+      // (the answer carries `valueBasis`), an unavailable value is said in words, never the dash
+      // of a Project without one, and a value entered by hand is marked so.
+      render: (row) =>
+        row.valueBasis?.unavailable ? (
+          <span>{t('value.unavailable')}</span>
+        ) : row.valueBasis?.origin === 'manual' && row.value ? (
+          <span className="flex flex-col items-end">
+            <span>{valueLabel(row.value)}</span>
+            <span className="text-xs text-muted-foreground">{t('value.origin.manual')}</span>
+          </span>
+        ) : (
+          valueLabel(row.value)
+        ),
     },
     {
       id: 'managers',
