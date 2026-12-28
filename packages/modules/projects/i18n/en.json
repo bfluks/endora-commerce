@@ -140,6 +140,7 @@
   "value.edit.mode.automaticHint": "Computed from the linked orders, or from the latest quote when no order counts.",
   "value.edit.mode.manual": "Entered by hand",
   "value.edit.mode.manualHint": "The amount you enter is used, whatever the linked records are.",
+  "value.edit.amount": "Amount",
   "value.edit.preview.computed": "After saving, the computed value is in effect: {value}.",
   "value.edit.preview.computedNone": "After saving, the computed value is in effect. There is none yet.",
   "value.edit.preview.computedUnavailable": "After saving, the computed value is in effect. It is not available to you.",

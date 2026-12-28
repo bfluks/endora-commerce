@@ -167,7 +167,7 @@ export function ProjectValueEdit({
             {draft.mode === 'manual' ? (
               <div className="grid max-w-sm grid-cols-2 gap-x-4">
                 <div className="space-y-1">
-                  <Label htmlFor={`${base}-amount`}>{t('field.valueAmount')}</Label>
+                  <Label htmlFor={`${base}-amount`}>{t('value.edit.amount')}</Label>
                   <Input
                     id={`${base}-amount`}
                     inputMode="decimal"

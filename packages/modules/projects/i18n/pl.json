@@ -140,6 +140,7 @@
   "value.edit.mode.automaticHint": "Obliczana z powiązanych zamówień, a gdy żadne zamówienie się nie liczy — z ostatniego zapytania ofertowego.",
   "value.edit.mode.manual": "Wpisana ręcznie",
   "value.edit.mode.manualHint": "Obowiązuje wpisana kwota, niezależnie od powiązanych dokumentów.",
+  "value.edit.amount": "Kwota",
   "value.edit.preview.computed": "Po zapisaniu obowiązuje wartość obliczona: {value}.",
   "value.edit.preview.computedNone": "Po zapisaniu obowiązuje wartość obliczona. Na razie jej nie ma.",
   "value.edit.preview.computedUnavailable": "Po zapisaniu obowiązuje wartość obliczona. Nie jest ona dla Ciebie dostępna.",

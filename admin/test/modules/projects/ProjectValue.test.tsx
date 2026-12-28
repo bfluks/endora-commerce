@@ -341,7 +341,7 @@ describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
       project: automatic,
       act: async (): Promise<void> => {
         await userEvent.click(mode('manual'));
-        expect(screen.getByLabelText(en('field.valueAmount'), { selector: 'input' })).toHaveValue('12500.00');
+        expect(screen.getByLabelText(en('value.edit.amount'))).toHaveValue('12500.00');
         expect(screen.getByText(spaced(en('value.edit.preview.manual', { value: valueLabel(MANUAL) })))).toBeInTheDocument();
       },
       body: { valueOverride: true, value: MANUAL, version: 3 },
@@ -351,7 +351,7 @@ describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
       project: overridden,
       act: async (): Promise<void> => {
         expect(mode('manual')).toBeChecked();
-        const amount = screen.getByLabelText(en('field.valueAmount'), { selector: 'input' });
+        const amount = screen.getByLabelText(en('value.edit.amount'));
         await userEvent.clear(amount);
         await userEvent.type(amount, '9 000,5');
       },
@@ -364,7 +364,7 @@ describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
         await userEvent.click(mode('automatic'));
         expect(screen.getByText(spaced(en('value.edit.preview.computed', { value: valueLabel(COMPUTED) })))).toBeInTheDocument();
         expect(screen.getByText(spaced(en('value.edit.preview.manualKept', { value: valueLabel(MANUAL) })))).toBeInTheDocument();
-        expect(screen.queryByLabelText(en('field.valueAmount'), { selector: 'input' })).toBeNull();
+        expect(screen.queryByLabelText(en('value.edit.amount'))).toBeNull();
       },
       body: { valueOverride: false, version: 3 },
     },
@@ -422,7 +422,7 @@ describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
     await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
     expect(await screen.findByRole('alert')).toHaveTextContent(en('inlineEdit.conflict'));
     expect(mode('manual')).toBeChecked();
-    expect(screen.getByLabelText(en('field.valueAmount'), { selector: 'input' })).toHaveValue('12500.00');
+    expect(screen.getByLabelText(en('value.edit.amount'))).toHaveValue('12500.00');
     // The newer version is on screen behind the draft: the next Save is made against it.
     expect(getSpy.mock.calls.filter(([path]) => String(path).startsWith(DETAIL_PATH) && !String(path).slice(DETAIL_PATH.length).startsWith('/'))).toHaveLength(2);
   });
