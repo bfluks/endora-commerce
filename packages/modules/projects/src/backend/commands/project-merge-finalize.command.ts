@@ -113,6 +113,7 @@ export function makeProjectMergeFinalizeCommand(
       source = merge.source;
 
       const before = snapshot(survivor);
+      const overriddenBefore = survivor.valueOverridden;
       const valueBefore: ProjectValueState = {
         title: survivor.title,
         valueAmount: survivor.valueAmount ?? null,
@@ -124,6 +125,12 @@ export function makeProjectMergeFinalizeCommand(
       for (const [code, choice] of Object.entries(choices) as [ProjectMergeFieldCode, string][]) {
         if (choice === 'loser') applyField(survivor, loser, code);
       }
+
+      // `specs/223-project-value-and-parties/` FR-025: the survivor stays automatic or overridden as it
+      // was, and an empty value chosen ends its override — set here, never left to the database's
+      // trigger, which records nothing (FR-022).
+      if (survivor.valueAmount == null) survivor.valueOverridden = false;
+      const overrideChanged = overriddenBefore !== survivor.valueOverridden;
 
       // Custom fields (FR-031): the resolved bag, validated as an edit of the changed keys would be.
       const resolved = resolvedCustomFieldValues(survivor, loser, merge.customFieldChoices);
@@ -157,14 +164,14 @@ export function makeProjectMergeFinalizeCommand(
       // The values themselves go to the Project's own store, as an edit's do (T145).
       let valueChangeId: string | undefined;
       const valueFields = changedFields.filter((field) => field === 'title' || field === 'value');
-      if (valueFields.length > 0 || changedCustomFields.length > 0) {
+      if (valueFields.length > 0 || changedCustomFields.length > 0 || overrideChanged) {
         const beforeState: ProjectValueState = {};
         const afterState: ProjectValueState = {};
         if (valueFields.includes('title')) {
           beforeState.title = valueBefore.title ?? null;
           afterState.title = survivor.title;
         }
-        if (valueFields.includes('value')) {
+        if (valueFields.includes('value') || overrideChanged) {
           beforeState.valueAmount = valueBefore.valueAmount ?? null;
           beforeState.valueCurrency = valueBefore.valueCurrency ?? null;
           afterState.valueAmount = survivor.valueAmount ?? null;
@@ -202,8 +209,9 @@ export function makeProjectMergeFinalizeCommand(
 
       return {
         result: { finalized: true, survivorId: survivor.id },
-        before: null,
+        before: overrideChanged ? { valueOverridden: overriddenBefore } : null,
         after: {
+          ...(overrideChanged ? { valueOverridden: survivor.valueOverridden } : {}),
           mergeId: input.mergeId,
           loserId: input.loserId,
           changedFields,

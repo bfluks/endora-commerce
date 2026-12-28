@@ -1221,6 +1221,7 @@ export function registerModule(ctx: ModuleContext): void {
       recordMerge,
       customFieldValues,
       notifier: () => mergeNotifier,
+      automaticValues: () => ctx.cradle<ProjectsCradle>().projectsAutomaticValues(),
     }),
   );
   ctx.merge.participate(

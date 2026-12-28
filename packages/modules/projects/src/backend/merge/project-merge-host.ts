@@ -34,6 +34,8 @@ export interface ProjectMergeHostDeps {
   readonly customFieldValues?: () => CustomFieldValuePort;
   /** The bell entries on `needs_attention` and on completion (`contracts/events-and-webhooks.md` §3). */
   readonly notifier?: () => ProjectMergeNotifier;
+  /** `projects.automatic_values`: while on, the preview says whether the survivor's manual value is in effect. */
+  readonly automaticValues?: () => Promise<boolean>;
 }
 
 export class ProjectMergeHost implements MergeHostImplementation<'project'> {
@@ -53,7 +55,7 @@ export class ProjectMergeHost implements MergeHostImplementation<'project'> {
     }
     return {
       refusals,
-      fields: fieldDifferences(survivor, loser),
+      fields: fieldDifferences(survivor, loser, (await this.deps.automaticValues?.()) ?? false),
       customFields: customFieldDifferences(survivor, loser),
       counts: await projectStructureCounts(em, input.survivorId, input.loserId),
       warnings: [],

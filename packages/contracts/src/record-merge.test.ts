@@ -155,6 +155,14 @@ describe('preview and record shapes', () => {
     expect(preview.incomplete).toEqual(['orders']);
   });
 
+  it('keeps a field’s optional inEffect, which says whether the survivor’s value is the one in effect (223 FR-025)', () => {
+    const base = { refusals: [], customFields: [], participants: [], incomplete: [] };
+    const field = { code: 'value', survivor: { amount: '1.00', currency: 'PLN' }, loser: null, default: 'survivor' };
+    expect(recordMergePreviewSchema.parse({ ...base, fields: [{ ...field, inEffect: true }] }).fields[0]).toEqual({ ...field, inEffect: true });
+    expect(recordMergePreviewSchema.parse({ ...base, fields: [field] }).fields[0]).toEqual(field);
+    expect(recordMergePreviewSchema.safeParse({ ...base, fields: [{ ...field, inEffect: 'yes' }] }).success).toBe(false);
+  });
+
   it('parses a record with its steps', () => {
     const record = recordMergeRecordSchema.parse({
       id: '6f2b3c1e-1a2b-4c3d-8e4f-123456789abc',

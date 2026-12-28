@@ -23,6 +23,8 @@ import type { Project } from '../entities/project.entity.js';
 export type MergeableProject = Pick<Project, 'id' | 'title' | 'description' | 'visibility' | 'customFieldValues'> & {
   valueAmount?: string | null | undefined;
   valueCurrency?: string | null | undefined;
+  /** The manual value is in effect by a person's choice (`specs/223-project-value-and-parties/` DM-4). */
+  valueOverridden?: boolean | undefined;
   startOn?: string | undefined;
   mergedIntoProjectId?: string | null | undefined;
 };
@@ -81,13 +83,25 @@ export function fieldValue(project: MergeableProject, code: ProjectMergeFieldCod
  * survivor field that is empty (a blank description, no value) takes the
  * loser's.
  */
-export function fieldDifferences(survivor: MergeableProject, loser: MergeableProject): RecordMergeFieldDifference[] {
+export function fieldDifferences(
+  survivor: MergeableProject,
+  loser: MergeableProject,
+  automaticValues = false,
+): RecordMergeFieldDifference[] {
   const out: RecordMergeFieldDifference[] = [];
   for (const code of PROJECT_MERGE_FIELD_CODES) {
     const s = fieldValue(survivor, code);
     const l = fieldValue(loser, code);
     if (isDeepStrictEqual(s, l)) continue;
-    out.push({ code, survivor: s, loser: l, default: isEmptyValue(s) && !isEmptyValue(l) ? 'loser' : 'survivor' });
+    out.push({
+      code,
+      survivor: s,
+      loser: l,
+      default: isEmptyValue(s) && !isEmptyValue(l) ? 'loser' : 'survivor',
+      // `specs/223-project-value-and-parties/` FR-025: the value offered is the manual one, never a
+      // computed figure; while automatic values are on, say whether the survivor's is in effect.
+      ...(code === 'value' && automaticValues ? { inEffect: survivor.valueOverridden === true } : {}),
+    });
   }
   return out;
 }

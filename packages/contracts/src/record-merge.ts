@@ -383,6 +383,12 @@ export interface RecordMergeFieldDifference {
   readonly survivor: unknown;
   readonly loser: unknown;
   readonly default: RecordMergeChoice;
+  /**
+   * Optional: whether the survivor's value of this field is the one in effect, for a host whose
+   * field may be shadowed by another figure — a Project's manual value while automatic values are
+   * on (`specs/223-project-value-and-parties/` FR-025). Absent: nothing is said.
+   */
+  readonly inEffect?: boolean;
 }
 
 /** The host's own part of a preview: its refusals and the value differences. */
@@ -440,7 +446,9 @@ const choiceSchema = z.enum(RECORD_MERGE_CHOICES);
 export const recordMergePreviewSchema = z.object({
   /** Empty means the merge may start. */
   refusals: z.array(noticeSchema),
-  fields: z.array(z.object({ code: z.string(), survivor: z.unknown(), loser: z.unknown(), default: choiceSchema })),
+  fields: z.array(
+    z.object({ code: z.string(), survivor: z.unknown(), loser: z.unknown(), default: choiceSchema, inEffect: z.boolean().optional() }),
+  ),
   customFields: z.array(z.object({ key: z.string(), survivor: z.unknown(), loser: z.unknown(), default: choiceSchema })),
   participants: z.array(
     z.object({

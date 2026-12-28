@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ERROR_CODES, type ProjectDetail, type ProjectReadPort, type RecordMergeRecord } from '@endora-commerce/contracts';
+import { ERROR_CODES, RecordHistoryPageSchema, type ProjectDetail, type ProjectReadPort, type RecordMergeRecord } from '@endora-commerce/contracts';
 import { enterSystemScope } from '@endora-commerce/platform/kernel';
 import { expectNoAuditValues } from '@endora-commerce/test-kit/audit';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
@@ -15,6 +15,7 @@ import {
   deleteProjects,
   dictionaryIds,
   getProject,
+  setAutomaticValues,
   stageNamed,
   taskRowsOf,
   THREE_STAGES,
@@ -441,6 +442,91 @@ describe('Project merge (US6)', () => {
       );
       expect(rows.map((row) => row.merged_into_project_id)).toEqual([d.id, d.id]);
       expect(await getProject(h, c.id)).toMatchObject({ mergedIntoProjectId: d.id });
+    });
+  });
+
+  describe('the value by hand (223 FR-022, FR-025)', () => {
+    const MANUAL = { amount: '500.00', currency: 'EUR' };
+    const OTHER = { amount: '70.00', currency: 'PLN' };
+
+    beforeAll(async () => {
+      await setAutomaticValues(h, true);
+    });
+
+    afterAll(async () => {
+      await setAutomaticValues(h, false);
+    });
+
+    const stored = async (projectId: string) =>
+      (
+        await sql<Array<{ value_amount: string | null; value_currency: string | null; value_overridden: boolean }>>(
+          `select "value_amount"::text as "value_amount", "value_currency", "value_overridden" from "projects" where "id" = ?`,
+          [projectId],
+        )
+      )[0]!;
+
+    /** Two projects to merge: the survivor with 500.00 EUR, automatic or overridden; the duplicate with `loserValue`. */
+    async function pair(overridden: boolean, loserValue: { amount: string; currency: string } | null) {
+      const survivor = await project('Value P', [], { value: MANUAL, ...(overridden ? { valueOverride: true } : {}) });
+      const loser = await project('Value Q', [], loserValue ? { value: loserValue } : {});
+      return { survivor, loser };
+    }
+
+    async function merge(survivorId: string, loserId: string, value: 'survivor' | 'loser') {
+      const res = await start(survivorId, { loserId, acknowledgeIrreversible: true, fieldChoices: { value } });
+      expect(res.statusCode, res.body).toBe(202);
+      await h.recordMergeRuntime.run(res.json().data.id);
+    }
+
+    it.each([
+      { case: 'an overridden survivor: its manual value is in effect', overridden: true, on: true, expected: true },
+      { case: 'an automatic survivor: it is not', overridden: false, on: true, expected: false },
+      { case: 'automatic values off: nothing is said', overridden: true, on: false, expected: undefined },
+    ])('the preview offers the manual values only and says whether the survivor’s is in effect — $case', async ({ overridden, on, expected }) => {
+      const { survivor, loser } = await pair(overridden, OTHER);
+      if (!on) await setAutomaticValues(h, false);
+      try {
+        const res = await preview(survivor.id, loser.id);
+        expect(res.statusCode, res.body).toBe(200);
+        const value = (res.json().data.fields as Array<Record<string, unknown>>).find((field) => field.code === 'value');
+        expect(value).toEqual({
+          code: 'value',
+          survivor: MANUAL,
+          loser: OTHER,
+          default: 'survivor',
+          ...(expected === undefined ? {} : { inEffect: expected }),
+        });
+      } finally {
+        if (!on) await setAutomaticValues(h, true);
+      }
+    });
+
+    it.each([
+      { case: 'an overridden survivor taking the duplicate’s value stays overridden with it', overridden: true, expected: { value_amount: '70.00', value_currency: 'PLN', value_overridden: true } },
+      { case: 'an automatic survivor taking the duplicate’s value stays automatic', overridden: false, expected: { value_amount: '70.00', value_currency: 'PLN', value_overridden: false } },
+    ])('$case', async ({ overridden, expected }) => {
+      const { survivor, loser } = await pair(overridden, OTHER);
+      await merge(survivor.id, loser.id, 'loser');
+      expect(await stored(survivor.id)).toEqual(expected);
+    });
+
+    it.each([
+      { case: 'automatic values on', on: true },
+      { case: 'automatic values off', on: false },
+    ])('an empty value chosen ends the survivor’s override, and its history says so — $case', async ({ on }) => {
+      const { survivor, loser } = await pair(true, null);
+      if (!on) await setAutomaticValues(h, false);
+      try {
+        await merge(survivor.id, loser.id, 'loser');
+      } finally {
+        if (!on) await setAutomaticValues(h, true);
+      }
+      expect(await stored(survivor.id)).toEqual({ value_amount: null, value_currency: null, value_overridden: false });
+      const history = await callProjects(h, 'GET', `/${survivor.id}/history?limit=50`);
+      expect(history.statusCode, history.body).toBe(200);
+      const finalize = RecordHistoryPageSchema.parse(history.json()).data.find((entry) => entry.action === 'projects.project.merge.finalize');
+      expect(finalize?.before).toMatchObject({ valueOverridden: true, valueAmount: '500.00', valueCurrency: 'EUR' });
+      expect(finalize?.after).toMatchObject({ valueOverridden: false, valueAmount: null, valueCurrency: null });
     });
   });
 });
