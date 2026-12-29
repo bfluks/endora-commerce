@@ -690,7 +690,7 @@ or the back button keeps it, shows as a chip that removes it alone, and is store
 | Filter | Finds | API parameter |
 | --- | --- | --- |
 | **Change request** → *Being changed* | open quotes whose customer asked for a change the seller has not answered | `beingChanged=true` |
-| **Closed by** → *Declined by the customer* / *Cancelled by an operator* | shared *Canceled* quotes closed by that side | `closedBy=customer` / `closedBy=admin` |
+| **Closed by** → *Declined by the customer* / *Canceled by an operator* | shared *Canceled* quotes closed by that side | `closedBy=customer` / `closedBy=admin` |
 | **Decline reason** → a reason, archived ones included | *Canceled* quotes with that reason | `declineReason=<code>` |
 | **Decline reason** → *No reason given* | shared *Canceled* quotes without a reason | `withoutDeclineReason=true` |
 | **Closed** from / until | quotes *Canceled*, *Expired* or *Superseded* on those days, both included | `closedFrom=YYYY-MM-DD`, `closedTo=YYYY-MM-DD` |
@@ -705,14 +705,18 @@ or the back button keeps it, shows as a chip that removes it alone, and is store
   `analytics.reporting_time_zone`), each from its midnight, summer time included; in UTC while
   `analytics` is off. With a status filter, the period reads only the closed statuses it names.
 - Every filter combines with the others by *and*. `400 VALIDATION_FAILED` for a reason together with
-  *no reason*, a period that ends before it starts, a day that does not exist and a malformed code.
+  *no reason*, a period that ends before it starts, a day that is malformed, does not exist or is not
+  before 9999-12-31, and a malformed code. When a link or a saved view brings a period that ends
+  before it starts, the screen does not apply it and says so above the results; both date chips stay,
+  to remove either date.
 
 ### The decline report {#decline-report-screen}
 
 **Declines by reason** (`/quote-requests/decline-report`; the list's header and the command palette
 lead there) counts, for a period, the quotes that are *Canceled* now and were shared with the customer,
 by the day they were closed: per reason, the customer's declines and the operators' cancels side by
-side, each with its share of its column, then the row *No reason given*. A discarded draft, an expired
+side, each with its share of its column, then the row *No reason given*. A quote whose closer is not
+recorded is in no column's share, the *Total* column's included; a sentence under the table says so. A discarded draft, an expired
 or superseded quote, and a quote an order has completed since, are not counted.
 
 - **Closer not recorded** — quotes closed long ago whose history names nobody — appears only when there
@@ -730,7 +734,7 @@ or superseded quote, and a quote an order has completed since, are not counted.
   *No reason given*.
 
 `GET /api/v1/admin/quote-requests/decline-report?from=YYYY-MM-DD&to=YYYY-MM-DD` (both required,
-`400` when reversed) answers:
+`400 VALIDATION_FAILED` when reversed, or for a day as the list refuses it) answers:
 
 ```json
 { "data": {

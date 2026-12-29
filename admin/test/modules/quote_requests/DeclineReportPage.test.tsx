@@ -36,7 +36,10 @@ function reportOf(closerNotRecorded: number): Report {
   };
 }
 
-function render(path = '/quote-requests/decline-report?from=2026-03-01&to=2026-03-07') {
+function render(
+  path = '/quote-requests/decline-report?from=2026-03-01&to=2026-03-07',
+  { language = 'en', own = OWN }: { language?: 'en' | 'pl'; own?: Record<string, string> } = {},
+) {
   renderWithI18n(
     withSession(
       <MemoryRouter initialEntries={[path]}>
@@ -44,7 +47,8 @@ function render(path = '/quote-requests/decline-report?from=2026-03-01&to=2026-0
       </MemoryRouter>,
       { session: adminSession({ permissions: ['rfqs:read'] }) },
     ),
-    { core: CORE, quote_requests: OWN },
+    { core: CORE, quote_requests: own },
+    { language },
   );
 }
 
@@ -113,6 +117,29 @@ describe('DeclineReportPage (specs/225-quote-decline-reasons/, FR-042)', () => {
     await user.click(screen.getByRole('button', { name: CORE['common.action.retry']! }));
     await screen.findByRole('table');
     expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['en', '12,345', '1,234'],
+    ['pl', '12\u00a0345', '1234'],
+  ] as const)('groups the digits of the counts in %s', async (language, large, small) => {
+    const report = reportOf(0);
+    report.rows[0] = { ...report.rows[0]!, customer: cell(12345, 0.9), total: cell(12345, 0.9) };
+    api.get.mockResolvedValue({ data: { ...report, totals: { customer: 12346, admin: 1234, closerNotRecorded: 0, total: 13580 } } });
+    render(undefined, { language });
+    await screen.findByRole('table');
+    const tableRow = screen.getByRole('rowheader', { name: /^Price too high/ }).closest('tr')!;
+    expect(within(tableRow).getAllByRole('link').map((l) => l.textContent)).toEqual([large, large]);
+    const totals = screen.getByRole('rowheader', { name: OWN['report.row.total']! }).closest('tr')!;
+    expect(within(totals).getAllByRole('link')[1]!.textContent).toBe(small);
+  });
+
+  it('names each closer column in full to a screen reader, however short its heading, and says what a share is of', async () => {
+    render(undefined, { own: { ...OWN, 'report.column.customer': 'Cust.', 'report.column.admin': 'Op.' } });
+    const table = await screen.findByRole('table');
+    expect(screen.getByRole('columnheader', { name: OWN['report.column.customer.full']! })).toHaveTextContent('Cust.');
+    expect(screen.getByRole('columnheader', { name: OWN['report.column.admin.full']! })).toHaveTextContent('Op.');
+    expect(table).toHaveAccessibleDescription(OWN['report.sharesNote']!);
   });
 
   it('does not ask for a period that ends before it starts, and says why', async () => {

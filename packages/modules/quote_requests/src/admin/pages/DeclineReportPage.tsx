@@ -109,25 +109,37 @@ export function DeclineReportPage(): ReactNode {
 
   const share = (value: number): string =>
     new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 0 }).format(value);
+  const number = (value: number): string => new Intl.NumberFormat(language).format(value);
   const reasonName = (row: Row): string => row.reason?.name ?? own('report.row.noReason');
+  /** What a column holds, in full: its heading may be shorter where a language needs the room. */
   const columnName: Record<Side | 'total', string> = {
-    customer: own('report.column.customer'),
-    admin: own('report.column.admin'),
+    customer: own('report.column.customer.full'),
+    admin: own('report.column.admin.full'),
     total: own('report.column.total'),
   };
+  const columnHeadingText: Record<Side, string> = {
+    customer: own('report.column.customer'),
+    admin: own('report.column.admin'),
+  };
+  const columnHeading = (side: Side): ReactNode => (
+    <TableHead scope="col" className="text-right max-sm:px-1 max-sm:text-xs">
+      <span aria-hidden="true">{columnHeadingText[side]}</span>
+      <span className="sr-only">{columnName[side]}</span>
+    </TableHead>
+  );
 
   /** A count, as a link to its list when it leads somewhere. */
   const count = (value: number, href: string | null, context: string): ReactNode =>
     value > 0 && href !== null ? (
       <Link
         to={href}
-        className="tabular-nums underline underline-offset-2"
-        aria-label={tPlural('quote_requests', 'report.link.label', value, { count: value, context })}
+        className="inline-block tabular-nums underline underline-offset-2 pointer-coarse:min-h-11 pointer-coarse:min-w-6 pointer-coarse:py-3"
+        aria-label={tPlural('quote_requests', 'report.link.label', value, { count: number(value), context })}
       >
-        {value}
+        {number(value)}
       </Link>
     ) : (
-      <span className="tabular-nums">{value}</span>
+      <span className="tabular-nums">{number(value)}</span>
     );
 
   const cell = (row: Row, side: Side | 'total', shown: Report): ReactNode => {
@@ -142,6 +154,7 @@ export function DeclineReportPage(): ReactNode {
   };
 
   const rangeInvalidId = `${ids}-invalid`;
+  const sharesNoteId = `${ids}-shares`;
   const toolbar = (
     <form
       className="flex flex-wrap items-end gap-3"
@@ -186,7 +199,7 @@ export function DeclineReportPage(): ReactNode {
       toolbar={toolbar}
       load={valid ? load : { kind: 'ready' }}
       onRetry={(): void => void read()}
-      count={report && valid ? own('report.count', { count: report.totals.total }) : null}
+      count={report && valid ? own('report.count', { count: number(report.totals.total) }) : null}
     >
       {!valid || report === null ? null : report.totals.total === 0 ? (
         <EmptyState
@@ -196,22 +209,22 @@ export function DeclineReportPage(): ReactNode {
         />
       ) : (
         <div>
-          <Table>
+          <Table aria-describedby={sharesNoteId}>
             <TableCaption className="sr-only">
               {own('report.table.caption', { from: formatDate(report.range.from, language), to: formatDate(report.range.to, language) })}
             </TableCaption>
             <TableHeader>
               <TableRow>
-                <TableHead scope="col">{own('report.column.reason')}</TableHead>
-                <TableHead scope="col" className="text-right max-sm:px-1">{columnName.customer}</TableHead>
-                <TableHead scope="col" className="text-right max-sm:px-1">{columnName.admin}</TableHead>
-                <TableHead scope="col" className="text-right max-sm:px-1">{columnName.total}</TableHead>
+                <TableHead scope="col" className="max-sm:px-1 max-sm:text-xs">{own('report.column.reason')}</TableHead>
+                {columnHeading('customer')}
+                {columnHeading('admin')}
+                <TableHead scope="col" className="text-right max-sm:px-1 max-sm:text-xs">{columnName.total}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {report.rows.map((row) => (
                 <TableRow key={row.reason?.code ?? ':none'}>
-                  <TableHead scope="row" className="font-normal">
+                  <TableHead scope="row" className="font-normal max-sm:px-1">
                     <span className={row.reason ? undefined : 'italic'}>{reasonName(row)}</span>
                     {row.reason?.archived ? (
                       <Badge variant="outline" className="ml-2 font-normal">
@@ -226,33 +239,36 @@ export function DeclineReportPage(): ReactNode {
               ))}
               {report.totals.closerNotRecorded > 0 ? (
                 <TableRow>
-                  <TableHead scope="row" className="font-normal">
+                  <TableHead scope="row" className="font-normal max-sm:px-1">
                     {own('report.row.closerNotRecorded')}
                     <span className="block text-xs text-muted-foreground">{own('report.row.closerNotRecordedHint')}</span>
                   </TableHead>
-                  <TableCell className="text-right text-muted-foreground">—</TableCell>
-                  <TableCell className="text-right text-muted-foreground">—</TableCell>
-                  <TableCell className="text-right">
-                    <span className="tabular-nums">{report.totals.closerNotRecorded}</span>
+                  <TableCell className="text-right text-muted-foreground max-sm:px-1">—</TableCell>
+                  <TableCell className="text-right text-muted-foreground max-sm:px-1">—</TableCell>
+                  <TableCell className="text-right max-sm:px-1">
+                    <span className="tabular-nums">{number(report.totals.closerNotRecorded)}</span>
                   </TableCell>
                 </TableRow>
               ) : null}
             </TableBody>
             <TableFooter>
               <TableRow>
-                <TableHead scope="row">{own('report.row.total')}</TableHead>
-                <TableCell className="text-right">
+                <TableHead scope="row" className="max-sm:px-1">{own('report.row.total')}</TableHead>
+                <TableCell className="text-right max-sm:px-1">
                   {count(report.totals.customer, reportLink(report.range, 'all', 'customer'), `${own('report.row.total')}, ${columnName.customer}`)}
                 </TableCell>
-                <TableCell className="text-right">
+                <TableCell className="text-right max-sm:px-1">
                   {count(report.totals.admin, reportLink(report.range, 'all', 'admin'), `${own('report.row.total')}, ${columnName.admin}`)}
                 </TableCell>
-                <TableCell className="text-right">
+                <TableCell className="text-right max-sm:px-1">
                   {count(report.totals.total, reportLink(report.range, 'all'), `${own('report.row.total')}, ${columnName.total}`)}
                 </TableCell>
               </TableRow>
             </TableFooter>
           </Table>
+          <p id={sharesNoteId} className="mt-2 text-xs text-muted-foreground">
+            {own('report.sharesNote')}
+          </p>
         </div>
       )}
     </ListPage>

@@ -707,14 +707,19 @@ i trafia do zapisanych widoków.
   `analytics`), każdy od swojej północy, także przy zmianie czasu; gdy `analytics` jest wyłączony — w
   UTC. Razem z filtrem statusu okres obejmuje tylko te zamknięte statusy, które filtr wskazuje.
 - Wszystkie filtry łączą się z pozostałymi przez *i*. `400 VALIDATION_FAILED` dostaje powód podany
-  razem z *bez powodu*, okres, który kończy się przed początkiem, nieistniejący dzień i błędny kod.
+  razem z *bez powodu*, okres, który kończy się przed początkiem, dzień błędnie zapisany, nieistniejący
+  lub nie wcześniejszy niż 9999-12-31, i błędny kod. Gdy link albo zapisany widok przynosi okres, który
+  kończy się przed początkiem, ekran go nie stosuje i mówi o tym nad wynikami; oba chipy dat zostają,
+  aby można było usunąć którąkolwiek datę.
 
 ### Raport odrzuceń {#decline-report-screen}
 
 **Odrzucenia według powodów** (`/quote-requests/decline-report`; prowadzą tu nagłówek listy i paleta
 poleceń) liczy dla wybranego okresu oferty, które są teraz *Canceled* i były udostępnione klientowi,
 według dnia zamknięcia: dla każdego powodu odrzucenia przez klientów i anulowania przez operatorów obok
-siebie, każde z udziałem w swojej kolumnie, a na końcu wiersz *Bez podanego powodu*. Odrzucony szkic,
+siebie, każde z udziałem w swojej kolumnie, a na końcu wiersz *Bez podanego powodu*. Oferta, przy
+której nie zapisano, kto ją zamknął, nie wchodzi do udziału żadnej kolumny, także kolumny *Razem*;
+mówi o tym zdanie pod tabelą. Odrzucony szkic,
 oferta wygasła lub zastąpiona i oferta zrealizowana później zamówieniem nie są liczone.
 
 - **Nie zapisano, kto zamknął** — oferty zamknięte dawno temu, których historia nikogo nie wskazuje —
@@ -733,7 +738,7 @@ oferta wygasła lub zastąpiona i oferta zrealizowana później zamówieniem nie
   do *Bez podanego powodu*.
 
 `GET /api/v1/admin/quote-requests/decline-report?from=RRRR-MM-DD&to=RRRR-MM-DD` (obie daty wymagane,
-`400` przy odwróconym okresie) zwraca:
+`400 VALIDATION_FAILED` przy odwróconym okresie albo przy dniu, którego lista nie przyjmuje) zwraca:
 
 ```json
 { "data": {

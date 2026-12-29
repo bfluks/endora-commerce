@@ -120,11 +120,16 @@ describe('RfqList — closure filters (specs/225-quote-decline-reasons/, FR-041)
     expect(screen.queryByText(OWN['list.filter.declineReason.unavailable']!)).toBeNull();
   });
 
-  it('does not send a period that ends before it starts, and says why', async () => {
+  it('does not send a period that ends before it starts, says so outside the closed panel, and keeps both chips to remove a date', async () => {
     const user = await renderList('/quote-requests?closedFrom=2026-03-07&closedTo=2026-03-01');
     expect(lastListRequest().has('closedFrom')).toBe(false);
     expect(lastListRequest().has('closedTo')).toBe(false);
-    await openMoreFilters(user);
-    expect(screen.getByRole('alert')).toHaveTextContent(OWN['list.filter.closedInvalid']!);
+    expect(screen.getByText(OWN['list.filter.closedNotApplied']!).closest('[role="status"]')).not.toBeNull();
+    const dateChip = (key: string) => screen.getAllByRole('button').find((b) => b.getAttribute('aria-label')?.includes(OWN[key]!));
+    expect(dateChip('list.filter.closedFrom')).toBeDefined();
+    await user.click(dateChip('list.filter.closedTo')!);
+    await waitFor(() => expect(lastListRequest().get('closedFrom')).toBe('2026-03-07'));
+    expect(lastListRequest().has('closedTo')).toBe(false);
+    expect(screen.queryByText(OWN['list.filter.closedNotApplied']!)).toBeNull();
   });
 });

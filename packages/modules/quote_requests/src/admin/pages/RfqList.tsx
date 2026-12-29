@@ -1182,7 +1182,6 @@ export function RfqList(): ReactNode {
                 </div>
                 <p
                   id={`${filterId}-closed-hint`}
-                  role={closedPeriodInvalid ? 'alert' : undefined}
                   className={closedPeriodInvalid ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}
                 >
                   {closedPeriodInvalid ? own('list.filter.closedInvalid') : own('list.filter.closedHint')}
@@ -1207,8 +1206,13 @@ export function RfqList(): ReactNode {
         />
       }
       notice={
-        notice !== null || droppedCustomFields.length > 0 ? (
+        notice !== null || droppedCustomFields.length > 0 || closedPeriodInvalid ? (
           <>
+            {closedPeriodInvalid ? (
+              <Alert variant="warning" live="polite">
+                <AlertDescription>{own('list.filter.closedNotApplied')}</AlertDescription>
+              </Alert>
+            ) : null}
             {notice !== null ? (
               <Alert variant="destructive">
                 <AlertDescription>{notice}</AlertDescription>
