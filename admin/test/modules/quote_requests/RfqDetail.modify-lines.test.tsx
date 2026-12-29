@@ -231,7 +231,7 @@ function serve(options: Serve = {}): void {
 
 async function openModify(options: Serve = {}, permissions: readonly string[] = ['rfqs:handle', 'catalog:read']): Promise<void> {
   serve(options);
-  renderRfqDetail(RfqDetail, 'en', SCREEN_BUNDLE, permissions);
+  renderRfqDetail(RfqDetail, 'en', SCREEN_BUNDLE, { permissions });
   await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
   await screen.findByRole('row', { name: 'Brass lamp' });
 }
@@ -818,7 +818,7 @@ describe('RfqDetail Modify — two variants of one product (contracts/admin-ui.m
       { ...lamp, id: LINE.cable, groupId: null, position: 1, variantId: uuid(22), variantLabel: 'Blue' },
     ];
     serve({ quote: () => quote({ items }) });
-    renderRfqDetail(RfqDetail, 'en', SCREEN_BUNDLE, ['rfqs:handle', 'catalog:read']);
+    renderRfqDetail(RfqDetail, 'en', SCREEN_BUNDLE, { permissions: ['rfqs:handle', 'catalog:read'] });
     await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
 
     for (const name of ['Brass lamp (Red)', 'Brass lamp (Blue)']) {

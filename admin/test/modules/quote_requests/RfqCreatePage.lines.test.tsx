@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { ApiError } from '@endora-commerce/admin-kit/lib';
 import type { Bundle } from '@endora-commerce/admin-kit/i18n';
 import { renderWithI18n } from '../../helpers/render-with-i18n';
+import { answerEveryLine, type ResolveBody } from './price-resolve-answer';
 import { branchSearchAnswer, partyCandidatesAnswer, waitForContact } from '../../helpers/party-candidates';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
 
@@ -212,9 +213,9 @@ beforeEach(() => {
   });
   postSpy.mockImplementation((path: string, body: Record<string, unknown>) => {
     if (path === RESOLVE) {
-      // Widget 09 has no price for this buyer (its no-fixed-price mark stays on).
-      const unpriced = (body.lines as Array<{ productId: string }>)[0]?.productId === productId(9);
-      const answer = { data: [{ key: 'line', price: unpriced ? null : { amount: '10.00', currency: 'PLN', source: 'base' } }] };
+      // Widget 09 has no price for this buyer (its no-fixed-price mark stays on). Issue #3742 — the
+      // lines asked together are answered together, each under its own key.
+      const answer = answerEveryLine(body as unknown as ResolveBody, (line) => (line.productId === productId(9) ? null : '10.00'));
       if (heldPrices) {
         const held = heldPrices;
         return new Promise((done) => held.push(() => done(answer)));
@@ -534,13 +535,10 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     await waitForContact(CUSTOMER.id);
     heldPrices = [];
     await pick(user, browseButton(), [product(1), product(2)]);
-    await waitFor(() => expect(heldPrices).toHaveLength(2));
-    await act(async () => {
-      heldPrices![1]!();
-      for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
-    });
+    // Issue #3742 — the two lines picked together are asked in one call, answered together.
+    await waitFor(() => expect(heldPrices).toHaveLength(1));
     const handle = screen.getByRole('button', { name: qr('lineGroups.announce.handle', { name: 'Widget 01' }) });
-    // The first line's answer is applied and, before React renders it, the line is moved down.
+    // The lines' answer is applied and, before React renders it, the first line is moved down.
     await act(async () => {
       heldPrices![0]!();
       for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
@@ -781,6 +779,9 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
 
     await user.clear(qtyInput('Widget 01'));
     await user.type(qtyInput('Widget 01'), '4');
+    // Issue #3742 — the new quantity's price is asked after the queue's short gathering window:
+    // let it land before the price is typed over.
+    await waitFor(() => expect(priceInput('Widget 01')).toHaveValue(10));
     await user.clear(priceInput('Widget 01'));
     await user.type(priceInput('Widget 01'), '2.5');
     await waitFor(() => expect(row('Tool')).toEqual(['4', expect.stringContaining('10.00')]));

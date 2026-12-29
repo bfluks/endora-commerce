@@ -81,7 +81,7 @@ beforeEach(() => {
 
 describe('Overview — a role with rfqs:read alone and the 208 read table', () => {
   it('reads the lines through the line catalogue GET and shows the 208 table, offering no write', async () => {
-    renderRfqDetail(RfqDetail, 'en', BUNDLES, ['rfqs:read']);
+    renderRfqDetail(RfqDetail, 'en', BUNDLES, { permissions: ['rfqs:read'] });
     const table = (await screen.findByText('Brass lamp')).closest('table') as HTMLTableElement;
     // The catalogue's code and attribute column, the description and the separator band.
     expect(await within(table).findByText('LMP-01')).toBeInTheDocument();
@@ -104,7 +104,7 @@ describe('Overview — a role with rfqs:read alone and the 208 read table', () =
   });
 
   it('control: rfqs:handle is offered the Modify tab on the same quote', async () => {
-    renderRfqDetail(RfqDetail, 'en', BUNDLES, ['rfqs:handle']);
+    renderRfqDetail(RfqDetail, 'en', BUNDLES, { permissions: ['rfqs:handle'] });
     await screen.findByText('Brass lamp');
     expect(screen.getByRole('tab', { name: /rfq\.detail\.tabs\.modify/ })).toBeInTheDocument();
   });

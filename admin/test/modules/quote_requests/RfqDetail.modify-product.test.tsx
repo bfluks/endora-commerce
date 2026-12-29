@@ -83,4 +83,18 @@ describe('RfqDetail Modify — a kept line shows its product', () => {
     await userEvent.click(field);
     await waitFor(() => expect(field).toHaveAttribute('aria-expanded', 'true'));
   });
+
+  /**
+   * Issue #943 — the name comes with the quote: the form hands it to the picker
+   * (`knownLabels`), which asks the catalogue for nothing. At 1,000 lines that
+   * was a thousand product requests.
+   */
+  it('reads the kept line\'s product name from the quote, not from the catalogue', async () => {
+    renderRfqDetail(RfqDetail, 'en', undefined, { search: '?tab=modify' });
+    const line = await screen.findByRole('row', { name: 'Widget (Blue)' });
+    const field = line.querySelector<HTMLInputElement>('input[role="combobox"]');
+    expect(field!.value).toBe('Widget');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(getSpy.mock.calls.filter((c) => c[0] === `/api/v1/admin/catalog/products/${PRODUCT_ID}`)).toEqual([]);
+  });
 });

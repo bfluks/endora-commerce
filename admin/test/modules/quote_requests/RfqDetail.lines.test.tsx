@@ -171,7 +171,7 @@ function rowSequence(): string[] {
 }
 
 async function shown(permissions: readonly string[] = ['rfqs:handle', 'catalog:read']): Promise<void> {
-  renderRfqDetail(RfqDetail, 'en', SCREEN_BUNDLE, permissions);
+  renderRfqDetail(RfqDetail, 'en', SCREEN_BUNDLE, { permissions });
   await screen.findByText('Brass lamp');
 }
 

@@ -1,4 +1,4 @@
-import { createElement, StrictMode, type ReactNode } from 'react';
+import { createElement, Fragment, StrictMode, type ReactNode } from 'react';
 import type { Mock } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { render } from '@testing-library/react';
@@ -126,6 +126,9 @@ export interface ExtraLine {
   productName: string;
   quantity: number;
   referencePrice?: { amount: number; currency: string; capturedAt: string } | null;
+  /** Issue #943 — absent: the template's (a proposal of 100.00, no agreed price). */
+  desiredUnitPrice?: number | null;
+  agreedUnitPrice?: number | null;
 }
 
 /** The fixture request carrying the given lines instead of its one `Widget` line. */
@@ -143,6 +146,10 @@ export function rfqPayloadWithLines(lines: ExtraLine[]): Record<string, unknown>
       variantLabel: null,
       quantity: line.quantity,
       referencePrice: line.referencePrice ?? null,
+      ...(line.desiredUnitPrice !== undefined
+        ? { desiredUnitPrice: line.desiredUnitPrice, customerProposedUnitPrice: line.desiredUnitPrice }
+        : {}),
+      ...(line.agreedUnitPrice !== undefined ? { agreedUnitPrice: line.agreedUnitPrice } : {}),
     })),
   };
 }
@@ -189,17 +196,30 @@ export function installGet(
   });
 }
 
+export interface RenderRfqDetailOptions {
+  /**
+   * Issue #943 — `false` renders without `<StrictMode>`, for a test that counts how often the
+   * screen mounts something or asks for something: StrictMode's simulated remount would double
+   * every count. Default `true`, as the admin runs.
+   */
+  strict?: boolean;
+  /** The address's query, e.g. `?tab=modify`. */
+  search?: string;
+  /** The operator's permission codes; `rfqs:handle` only unless a case needs more (spec 208: `catalog:read`). */
+  permissions?: readonly string[];
+}
+
 export function renderRfqDetail(
   detailScreen: () => ReactNode,
   language: 'en' | 'pl' = 'en',
   bundle: Bundle = BUNDLE,
-  /** The operator's permission codes; `rfqs:handle` only unless a case needs more (spec 208: `catalog:read`). */
-  permissions: readonly string[] = ['rfqs:handle'],
+  options: RenderRfqDetailOptions = {},
 ): ReturnType<typeof render> {
+  const Strict = options.strict === false ? Fragment : StrictMode;
   const ui = (
-    <StrictMode>
+    <Strict>
       {withSession(
-        <MemoryRouter initialEntries={[`/quote-requests/${RFQ_ID}`]}>
+        <MemoryRouter initialEntries={[`/quote-requests/${RFQ_ID}${options.search ?? ''}`]}>
           <Routes>
             <Route path="/quote-requests/:id" element={createElement(detailScreen)} />
           </Routes>
@@ -207,12 +227,12 @@ export function renderRfqDetail(
         {
           // FR-031: `rfqs:handle` only — the probe's `price_lists:read` is
           // advisory, and a refused probe is one of the cases below.
-          session: adminSession({ permissions }),
+          session: adminSession({ permissions: options.permissions ?? ['rfqs:handle'] }),
           presence: modulePresence({ present: ['quote_requests'] }),
           contributions: [],
         },
       )}
-    </StrictMode>
+    </Strict>
   );
   if (language === 'en') return renderWithI18n(ui, bundle);
   return render(

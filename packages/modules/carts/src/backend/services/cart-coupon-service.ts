@@ -11,8 +11,8 @@ import type {
   PromotionCodePort,
 } from '@endora-commerce/contracts';
 import type { CartApprovalService } from './cart-approval-service.js';
-import type { CartCouponCheck, DroppedCoupon } from './cart-coupon-check.js';
-import { resolveCartCustomerGroupId } from './customer-group-resolver.js';
+import { couponBuyerOf, type CartCouponCheck, type DroppedCoupon } from './cart-coupon-check.js';
+import { resolvePromotionGroupId } from './customer-group-resolver.js';
 import { cartGoodsGross, cartShortfall } from './cart-money.js';
 
 /**
@@ -58,8 +58,8 @@ export interface CouponReevaluateResult {
 export class CartCouponService {
   /**
    * `approvalService` is optional — when wired, applying or clearing a
-   * coupon re-arms approval: an `approved` cart goes back to `pending`, a
-   * `pending` one to `not_required` (issue #649). Legacy compositions
+   * coupon withdraws an approval or a submission: the cart goes back to
+   * `not_required` (issues #649 and #3633). Legacy compositions
    * without the approval surface omit it (re-arm is a no-op when absent).
    */
   constructor(
@@ -94,9 +94,12 @@ export class CartCouponService {
     // command-coverage-ignore: transient cart coupon state — the durable applied
     // promotion is captured on the order at checkout (audited there); the cart is
     // ephemeral pre-order working state. A cart in approval is written by a Command.
-    const write = (_em: EntityManager, cart: Cart): void => {
+    const write = (_em: EntityManager, cart: Cart): void | false => {
+      const same = (cart.appliedPromotionCode ?? null) === code;
       cart.appliedPromotionCode = code;
       cart.lastActivityAt = new Date();
+      // The code the cart already has changes nothing to approve.
+      return same ? false : undefined;
     };
     if (this.approvalService) {
       return this.approvalService.writeContents(em, managedCart, managedCart.customerAccountId, write);
@@ -112,22 +115,13 @@ export class CartCouponService {
    * otherwise the buyer and its effective group.
    */
   private async promotionBuyerOf(cart: Cart): Promise<{ organizationId: string | null; customerGroupId: string | null }> {
-    if (cart.buyingForTerms === 'payer' && cart.buyingForOrganizationId) {
-      const payer = await this.organizations.findById(cart.buyingForOrganizationId);
-      return { organizationId: cart.buyingForOrganizationId, customerGroupId: payer?.customerGroupId ?? null };
-    }
-    return { organizationId: cart.organizationId ?? null, customerGroupId: await this.customerGroupIdFor(cart) };
-  }
-
-  /** The buyer's effective group: their own, else their Organization's. */
-  private customerGroupIdFor(cart: Cart): Promise<string | null> {
-    return resolveCartCustomerGroupId(
-      { customerAccounts: this.customerAccounts, organizations: this.organizations },
-      {
-        customerAccountId: cart.customerAccountId ?? null,
-        organizationId: cart.organizationId ?? null,
-      },
-    );
+    return {
+      organizationId: couponBuyerOf(cart).organizationId,
+      customerGroupId: await resolvePromotionGroupId(
+        { customerAccounts: this.customerAccounts, organizations: this.organizations },
+        cart,
+      ),
+    };
   }
 
   /**
@@ -167,7 +161,7 @@ export class CartCouponService {
     // drop response (the snapshot's eligibility filter inside applyToCart
     // is opaque to callers, so we re-implement the precondition checks
     // here for the reason mapping).
-    const promotion = await this.promotionCodes.resolveByCode(code);
+    const promotion = await this.promotionCodes.resolveByCode(code, couponBuyerOf(managedCart));
     if (!promotion) {
       return { outcome: 'dropped', reason: 'invalid_code' };
     }
@@ -183,6 +177,10 @@ export class CartCouponService {
     if (promotion.organizationId && promotion.organizationId !== buyer.organizationId) {
       return { outcome: 'dropped', reason: 'wrong_organization' };
     }
+    if (promotion.customerGroupId && promotion.customerGroupId !== buyer.customerGroupId) {
+      return { outcome: 'dropped', reason: 'wrong_customer_group' };
+    }
+    if (promotion.refusal) return { outcome: 'dropped', reason: promotion.refusal };
 
     const items = await em.find(CartItem, { cartId: managedCart.id });
     const gross = cartGoodsGross(items, taxRates);
@@ -222,6 +220,8 @@ export class CartCouponService {
       }),
       deliveryTotal: 0,
       promotionCode: code,
+      salesChannelId: managedCart.salesChannelId ?? null,
+      customerAccountId: managedCart.customerAccountId ?? null,
     };
 
     const application = await this.promotionService.applyToCart(snapshot);
@@ -257,7 +257,7 @@ export class CartCouponService {
    */
   async computeApplication(
     cart: Cart,
-    items: CartItem[],
+    items: ReadonlyArray<Pick<CartItem, 'id' | 'productId' | 'variantId' | 'quantity' | 'unitPrice' | 'currency'>>,
     taxRates?: ReadonlyMap<string, number> | null,
   ): Promise<PromotionApplication> {
     const currency = items[0]?.currency ?? 'PLN';
@@ -280,6 +280,8 @@ export class CartCouponService {
       deliveryTotal: 0,
       promotionCode: cart.appliedPromotionCode ?? null,
       salesChannelId: cart.salesChannelId ?? null,
+      // For the usage limits per customer, which placement counts for the account on a payer's terms too.
+      customerAccountId: cart.customerAccountId ?? null,
     };
     return this.promotionService.applyToCart(snapshot);
   }

@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { renderWithI18n } from '../../helpers/render-with-i18n';
 import { partyCandidatesAnswer } from '../../helpers/party-candidates';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
+import { answerEveryLine, type ResolveBody } from './price-resolve-answer';
 
 /**
  * `specs/219-quote-base-document/` research R-13 with `specs/208-quote-line-editing/` — a quote based
@@ -171,8 +172,8 @@ beforeEach(() => {
     if (parties) return parties;
     return Promise.resolve({ data: [] });
   });
-  postSpy.mockImplementation((path: string) => {
-    if (path === '/api/v1/admin/price-books/resolve') return Promise.resolve({ data: [{ key: 'line', price: { amount: '99.00' } }] });
+  postSpy.mockImplementation((path: string, body?: unknown) => {
+    if (path === '/api/v1/admin/price-books/resolve') return Promise.resolve(answerEveryLine(body as ResolveBody, () => '99.00'));
     if (path === LINE_CATALOG) return Promise.resolve({ data: { columns: [], kind: null, entries: {} } });
     if (path === ACCESSORIES) return Promise.resolve({ data: { suggestions: [] } });
     if (path === CREATE) return Promise.resolve({ data: { id: '00000000-0000-4000-8000-0000000000bb', businessId: 'QR-000008', version: 1 } });
@@ -327,8 +328,8 @@ describe('RfqCreatePage — a base quote’s lines in the quote line table (219 
       { id: EUR_CHANNEL, name: 'Export', currency: 'EUR' },
     ];
     // No price on the new channel, so the cleared fields stay empty.
-    postSpy.mockImplementation((path: string) => {
-      if (path === '/api/v1/admin/price-books/resolve') return Promise.resolve({ data: [{ key: 'line', price: null }] });
+    postSpy.mockImplementation((path: string, body?: unknown) => {
+      if (path === '/api/v1/admin/price-books/resolve') return Promise.resolve(answerEveryLine(body as ResolveBody, () => null));
       if (path === LINE_CATALOG) return Promise.resolve({ data: { columns: [], kind: null, entries: {} } });
       if (path === CREATE) return Promise.resolve({ data: { id: '00000000-0000-4000-8000-0000000000bb', version: 1 } });
       return Promise.resolve({ data: {} });
@@ -342,10 +343,13 @@ describe('RfqCreatePage — a base quote’s lines in the quote line table (219 
     await waitFor(() => expect(priceOf(RED)).toHaveValue(null));
     expect(priceOf('Gadget')).toHaveValue(null);
     expect(screen.getByText(quote('base.create.pricesCleared'))).toHaveAttribute('role', 'status');
-    // The cleared lines are asked their price on the new channel, as any line without one.
+    // The cleared lines are asked their price on the new channel, as any line without one — both
+    // lines, together in one call since issue #3742 batches them.
     await waitFor(() =>
       expect(
-        postSpy.mock.calls.filter(([path, payload]) => path === '/api/v1/admin/price-books/resolve' && (payload as { salesChannelId?: string }).salesChannelId === EUR_CHANNEL),
+        postSpy.mock.calls
+          .filter(([path, payload]) => path === '/api/v1/admin/price-books/resolve' && (payload as { salesChannelId?: string }).salesChannelId === EUR_CHANNEL)
+          .flatMap(([, payload]) => (payload as ResolveBody).lines),
       ).toHaveLength(2),
     );
     expect(descriptionOf(RED)).toHaveValue('Painted on request');
@@ -417,8 +421,8 @@ describe('RfqCreatePage — a carried line reads like a line on Overview and Mod
       return partyCandidatesAnswer(path, [CUSTOMER]) ?? Promise.resolve({ data: [] });
     });
     const entry = { exists: true, sku: 'W-1', thumbnailUrl: null, values: {}, kindValue: null };
-    postSpy.mockImplementation((path: string) => {
-      if (path === '/api/v1/admin/price-books/resolve') return Promise.resolve({ data: [{ key: 'line', price: { amount: '99.00' } }] });
+    postSpy.mockImplementation((path: string, body?: unknown) => {
+      if (path === '/api/v1/admin/price-books/resolve') return Promise.resolve(answerEveryLine(body as ResolveBody, () => '99.00'));
       if (path === LINE_CATALOG) {
         return Promise.resolve({
           data: { columns: [], kind: null, entries: { [`${WIDGET}:${WIDGET_RED}`]: entry, [`${WIDGET}:${WIDGET_BLUE}`]: entry } },

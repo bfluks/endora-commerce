@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { lineAmountHalfUp, type LineGroup, type QuoteRequestSeparator } from '@endora-commerce/contracts';
-import { Button, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@endora-commerce/admin-kit/ui';
+import { AlertTriangle } from 'lucide-react';
+import { Badge, Button, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@endora-commerce/admin-kit/ui';
 import { cn } from '@endora-commerce/admin-kit/lib';
 import { NoFixedPriceMarker } from '@endora-commerce/admin-kit/components';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
@@ -72,6 +73,19 @@ export interface ReadTableLine extends ReferenceLine {
   noFixedPrice?: true;
   /** Issue #3166 — the line's own VAT rate, read on a `mixed` quote (`lineTaxRate`). */
   taxRate?: number;
+  /** Issue #3558 — the line names no variant that can be ordered; `false` on a closed quote. */
+  needsVariant?: boolean;
+}
+
+/**
+ * Issue #3558 — *Set variant* beside a line that needs one, for a reader who may set it; absent for
+ * a reader who may only read the quote, who still sees the line marked.
+ */
+export interface ReadTableVariantAction {
+  readonly disabled: boolean;
+  /** Why it is disabled, e.g. the unsaved *Modify* draft's note. */
+  readonly describedBy?: string | undefined;
+  readonly onSet: (line: { id: string; productName: string }) => void;
 }
 
 export interface QuoteLinesReadTableProps {
@@ -88,6 +102,10 @@ export interface QuoteLinesReadTableProps {
    * unpriced. With the VAT not known, `gross` is `null` and the total is the net.
    */
   readonly totals: QuoteTotals | null;
+  /** Issue #3558 — the action on a line that needs its variant; `null` for a read-only reader. */
+  readonly variantAction?: ReadTableVariantAction | null;
+  /** Under the table, before the catalogue's status: e.g. whose VAT the totals are (issue #3309). */
+  readonly afterTable?: ReactNode;
 }
 
 /** Identity, quantity, reference, proposed, difference, agreed, line total. */
@@ -95,7 +113,14 @@ const BASE_COLUMN_COUNT = 7;
 
 const EMPTY_SEPARATORS: readonly QuoteRequestSeparator[] = [];
 
-export function QuoteLinesReadTable({ rfq, currentPrices, currency, totals }: QuoteLinesReadTableProps): ReactNode {
+export function QuoteLinesReadTable({
+  rfq,
+  currentPrices,
+  currency,
+  totals,
+  variantAction = null,
+  afterTable = null,
+}: QuoteLinesReadTableProps): ReactNode {
   const t = useTranslation('core');
   const tQuote = useTranslation('quote_requests');
   const format = useRfqNumberFormat();
@@ -175,6 +200,27 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, totals }: Qu
                   // above the other cells' first line (U4).
                   <TableRow key={it.id} className="[&>td]:align-top [&>th]:align-top">
                     <LineIdentityCell productId={it.productId} name={it.productName} variantLabel={it.variantLabel} entry={entry}>
+                      {it.needsVariant ? (
+                        // Issue #3558 — the quote waits for this line's variant: said on the line, and set
+                        // from here by a reader who may.
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <Badge variant="warning">
+                            <AlertTriangle className="size-3" aria-hidden="true" /> {tQuote('lineVariant.missing')}
+                          </Badge>
+                          {variantAction !== null ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={variantAction.disabled}
+                              aria-label={tQuote('lineVariant.setFor', { product: it.productName })}
+                              aria-describedby={variantAction.describedBy}
+                              onClick={(): void => variantAction.onSet({ id: it.id, productName: it.productName })}
+                            >
+                              {tQuote('lineVariant.set')}
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : null}
                       {showsNoFixedPrice(it.noFixedPrice === true, it.agreedUnitPrice) ? (
                         <div className="mt-1">
                           <NoFixedPriceMarker />
@@ -259,6 +305,7 @@ export function QuoteLinesReadTable({ rfq, currentPrices, currency, totals }: Qu
           ) : null}
         </table>
       </LineTableScroll>
+      {afterTable}
       <LineCatalogStatus status={catalog.status} onRetry={catalog.retry} />
       <KindSummary kind={catalog.kind} lines={kindLines} currency={currency} />
     </>

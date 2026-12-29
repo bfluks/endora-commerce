@@ -74,6 +74,12 @@ import type { ProductBrowserItem } from '../product-browser/types.js';
  * (FR-043, RQ-2: never order create), and without the prop the options render as before.
  * `invalid` and `ariaDescribedBy` let a host tie a mark on the line the picker belongs to (a
  * refused quote line) to the field, as `aria-invalid` and `aria-describedby`.
+ *
+ * **Issue #943 adds `knownLabels`, optional and additive.** The labels the host already holds, by
+ * product id: a selected id named there is shown with that label and never looked up, so a screen
+ * with a picker per line (a quote's edit form, 1,000 lines) does not ask the catalogue once per
+ * line for names it read with the record. A product the picker has seen in a search wins over it;
+ * a selected id it does not name is looked up exactly as before. Without the prop nothing changes.
  */
 
 type AdminProductSummary = ProductBrowserItem;
@@ -116,6 +122,11 @@ interface CommonProductPickerProps {
    * lines instead of being cut to one. Absent, the list is the field's width, as before.
    */
   wideList?: boolean | undefined;
+  /**
+   * Labels the host already holds, by product id (issue #943). A selected id named here is shown
+   * with its label and not looked up; one the picker has seen in a search shows that product's.
+   */
+  knownLabels?: Readonly<Record<string, string>> | undefined;
 }
 
 export type ProductPickerProps =
@@ -142,6 +153,11 @@ const STATUS_LABEL_KEY: Record<AdminProductSummary['status'], string> = {
 };
 const DEFAULT_PAGE_SIZE = 20;
 const UUID_PREFIX_LENGTH = 8;
+
+/** The host's label for `id`, if it names one (an own key only, never an inherited one). */
+function labelOf(labels: Readonly<Record<string, string>> | undefined, id: string): string | undefined {
+  return labels !== undefined && Object.prototype.hasOwnProperty.call(labels, id) ? labels[id] : undefined;
+}
 
 export function ProductPicker(props: ProductPickerProps): ReactNode {
   return props.rules !== undefined ? (
@@ -187,6 +203,7 @@ function ProductPickerBody(props: ProductPickerProps): ReactNode {
     showNoFixedPriceMarker = false,
     invalid = false,
     wideList = false,
+    knownLabels,
   } = props;
 
   const t = useTranslation('core');
@@ -279,7 +296,7 @@ function ProductPickerBody(props: ProductPickerProps): ReactNode {
     const valueIds =
       props.mode === 'select' ? (props.value ? [props.value] : []) : props.value;
     const missing = valueIds.filter(
-      (vid) => !productCache.has(vid) && !failedRef.current.has(vid),
+      (vid) => !productCache.has(vid) && !failedRef.current.has(vid) && labelOf(knownLabels, vid) === undefined,
     );
     if (missing.length === 0) return;
     const lookups = missing.map((vid) => {
@@ -314,7 +331,7 @@ function ProductPickerBody(props: ProductPickerProps): ReactNode {
     return (): void => {
       alive = false;
     };
-  }, [valueKey, props.mode, productCache]);
+  }, [valueKey, props.mode, productCache, knownLabels]);
 
   const alreadyAddedSet = useMemo(
     () => (alreadyAddedIds ? new Set<string>(alreadyAddedIds) : NO_PRODUCT_IDS),
@@ -395,7 +412,9 @@ function ProductPickerBody(props: ProductPickerProps): ReactNode {
         options={visibleOptions}
         value={props.value}
         selectedLabel={
-          selectedProduct ? productDisplayName(selectedProduct) : ''
+          selectedProduct
+            ? productDisplayName(selectedProduct)
+            : (props.value ? labelOf(knownLabels, props.value) : undefined) ?? ''
         }
         onChange={(next): void => {
           props.onChange(next);
@@ -418,7 +437,9 @@ function ProductPickerBody(props: ProductPickerProps): ReactNode {
         <div className="flex flex-wrap gap-1.5" role="list">
           {selectedIds.map((sid) => {
             const p = productCache.get(sid);
-            const label = p ? productDisplayName(p) : `${sid.slice(0, UUID_PREFIX_LENGTH)}…`;
+            const label = p
+              ? productDisplayName(p)
+              : labelOf(knownLabels, sid) ?? `${sid.slice(0, UUID_PREFIX_LENGTH)}…`;
             return (
               <Badge
                 key={sid}
