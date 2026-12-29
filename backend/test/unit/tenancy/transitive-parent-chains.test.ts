@@ -29,7 +29,7 @@ import {
  * `transitive-parent-resolution.test.ts`, which makes no claim about the real
  * platform.
  */
-/** The eleven child tables of a Sales Opportunity, each scoped through it. */
+/** The child tables of a Sales Opportunity, each scoped through it. */
 const CRM_OPPORTUNITY_CHILDREN = [
   'CrmOpportunityAttachment',
   'CrmOpportunityComment',
@@ -43,6 +43,8 @@ const CRM_OPPORTUNITY_CHILDREN = [
   'CrmOpportunityTag',
   // Issue #470 — the values the platform audit log no longer carries.
   'CrmOpportunityValueChange',
+  // `specs/225-quote-decline-reasons/` — what each change trigger did, by occurrence.
+  'CrmQuoteChangeOutcome',
   // `specs/209-quote-led-crm/` — what each quote trigger did to the Opportunity.
   'CrmQuoteTriggerOutcome',
   'CrmStatusPropagation',
