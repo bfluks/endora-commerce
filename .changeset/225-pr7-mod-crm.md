@@ -1,0 +1,12 @@
+---
+"@endora-commerce/mod-crm": minor
+---
+
+Quote-led CRM follows customer change requests, and the lost reason names the decline reason (spec 225).
+
+- Two built-in triggers in the trigger mapping, **Change requested** and **Change answered** (a revision, or the share of a quote based on this one that keeps it open). Unlike every other trigger they move an opportunity once per change request: ask, answer, ask, answer moves the card four times. The quote's record decides, so the same event twice moves the card once, a late one moves nothing, and a card never stays in the change stage once the quote is answered or closed. The customer's comment is neither stored by CRM nor sent.
+- A first switch-on of quote-led mode also adds the open stage *Being changed* (`being_changed`), maps *Change requested* to it and *Change answered* to *Quote shared*, with their transitions. **An installation that already switched the mode on gets neither**: both triggers stay unmapped, are recorded as such and move nothing until an administrator maps them; the module page says how.
+- The lost reason of an opportunity closed by a decline or cancel is the decline reason's name in the platform's default language followed by the comment, or the trigger's sentence when there is neither, cut at 2000 characters with an ellipsis. An operator's cancel publishes that text in the status events' `reason`, a customer's decline publishes none, as before.
+- Every trigger outcome is now written under the opportunity's row lock and judged again there; the outcomes of the two change triggers are kept in a new table by change request.
+
+**Upgrade note.** The migration adds the table `crm_quote_change_outcomes`; `crm_quote_trigger_outcomes` is unchanged, so the previous release runs on the new schema during a rolling deploy. Nothing is backfilled and no process needs to stop. Adding the table's foreign key holds a `SHARE ROW EXCLUSIVE` lock on `crm_opportunities` until the migration batch commits — writes to opportunities wait, reads do not; the table is empty, so the work under it takes milliseconds. Its 3-second `lock_timeout` limits the wait: on a busy table it fails after 3 seconds, changes nothing, and can be run again. **If the code is rolled back**, the previous release ignores change requests and answers and leaves cards where they are; after rolling forward the background catch-up moves a card for a change that still holds. Rolling back the migration is refused while the new table holds an outcome.

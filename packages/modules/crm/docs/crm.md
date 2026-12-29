@@ -1817,6 +1817,8 @@ triggers* tab of **CRM → Configuration** (`crm:configure`):
 | Trigger | Fires when | Seeded stage |
 | --- | --- | --- |
 | `shared` | an operator shares the quote, or first answers a customer's request | *Quote shared* (open) |
+| `change_requested` | the customer asks for a change to the offer — once per change request | *Being changed* (open) |
+| `change_answered` | the seller answers a change request: an operator saves a revision, or shares a quote based on this one that keeps it open — once per change request | *Quote shared* |
 | `accepted` | the customer accepts, or an operator approves | *Won* |
 | `converted` | an order is placed from the quote | *Won* |
 | `rejected` | the customer rejects the quote | *Lost* |
@@ -1830,8 +1832,22 @@ names its trigger in the opportunity's history; a move the workflow does not per
 and skipped. A closed opportunity is never reopened by a trigger, and the first closing stage
 reached — by a trigger or by the order-status mapping — is final.
 
-**The first switch-on seeds what is missing**, once: the stages *Quote shared*, *Won*, *Lost*,
-*Quote expired*, *Superseded* and *Draft discarded*, the mapping above, and the transitions from
+**The two change triggers repeat.** Every other trigger moves an opportunity once; these move it once
+per change request, by the request's number: asking, answering, asking again and answering again
+moves the card four times. The quote's state decides, not the order the notices arrive in: the same
+notice twice moves the card once, a late one for a state that has passed moves nothing, and a card
+never stays in *Being changed* once the quote is answered or closed. The customer's comment is
+neither shown on the opportunity nor sent anywhere; the history names the trigger and the quote.
+
+**The lost reason.** When a decline or a cancel closes the opportunity, its history keeps the
+quote's decline reason in the platform's default language followed by the comment
+(*reason – comment*), either one alone, or the trigger's sentence when there is neither,
+cut at 2000 characters with an ellipsis. For an operator's cancel the same text is sent in the
+status events' `reason`. For a customer's decline, and for a quote whose closer was never recorded,
+`reason` is empty.
+
+**The first switch-on seeds what is missing**, once: the stages *Quote shared*, *Being changed*,
+*Won*, *Lost*, *Quote expired*, *Superseded* and *Draft discarded*, the mapping above, and the transitions from
 every open stage that the mapping needs. A stage that already exists under the same code is used
 and not changed. Switching the mode off and on again seeds nothing, even if a seeded stage was
 deleted. A stage a trigger maps to cannot be deleted (`409 CRM_STATUS_IN_TRIGGER_MAPPING`).
@@ -1842,6 +1858,23 @@ switched on once — before this trigger came — the stage exists but the trigg
 a superseded quote's opportunity does not move until an administrator maps it on the *Quote
 triggers* tab. The same holds where a stage coded `superseded` exists with a kind other than
 *closed*: the seed leaves the trigger unmapped.
+
+**The change triggers on an installation that switched the mode on before them: map them by
+hand.** Only a first switch-on adds *Being changed* and maps both change triggers. Where the mode
+was switched on once before, they stay unmapped: each change request and each answer is recorded
+as unmapped, the card does not move, and a request recorded so is not applied later. To use them:
+
+1. In **CRM → Configuration**, add an open stage, for example *Being changed*.
+2. Add the transitions from *Quote shared* (and any other open stage a card waits in for the
+   customer) to the new stage, and from the new stage back to *Quote shared* and to the closing
+   stages your other triggers use (*Won*, *Lost*, *Quote expired*, *Superseded*): a customer may
+   accept, decline or let the quote expire after an answer, and an operator may cancel it while a
+   change is requested.
+3. On the *Quote triggers* tab, map *Change requested* to the new stage and *Change answered* to
+   *Quote shared*.
+
+The same holds where a stage coded `being_changed` exists with a kind other than *open*: the seed
+leaves *Change requested* unmapped.
 
 **A quote based on another one** (see the Quote Requests module's page) gets an opportunity of its
 own, like any new quote, and never joins its base quote's. When its share closes the base quote,
@@ -1884,8 +1917,26 @@ created only while the mode is on.
 - The stage kind in the admin API (a status's `kind`, the list's `state` filter, `closedKind`)
   may be `closed`. A client meets it only after an operator created such a stage in the mode.
 - `opportunityCommandPort.applyQuoteTrigger(quoteRequestId, trigger)` applies a trigger another
-  module registered and answers its outcome. The seven built-in triggers fire only from the
-  quote's own events.
+  module registered and answers its outcome. The built-in triggers fire only from the quote's own
+  events.
+
+### Upgrading to the change triggers
+
+The migration of this release adds one table, `crm_quote_change_outcomes`, where the outcomes of
+the two change triggers are kept by change request. `crm_quote_trigger_outcomes` is not changed, so
+the previous release keeps working on the new schema during a rolling deploy. Nothing is backfilled,
+no stage or mapping is added to an installation that already switched the mode on (see above), and
+no process needs to stop. Adding the table's foreign key holds a `SHARE ROW EXCLUSIVE` lock on
+`crm_opportunities` until the migration batch commits: writes to opportunities wait, reads do not.
+The table is empty, so the work under the lock takes milliseconds. Its 3-second `lock_timeout`
+limits the wait for the lock: on a busy table the migration fails after 3 seconds, changes nothing,
+and can be run again.
+
+**If the code is rolled back**, the previous release ignores change requests and their answers: a
+card stays where it is, and the stored outcomes are kept and used again after you roll forward.
+Then the background catch-up moves a card for a change that still holds; one that has passed is
+not applied. **Rolling back the migration is
+refused while the table holds an outcome**; roll forward instead.
 
 ## Creating an order or a quote request from an opportunity
 
