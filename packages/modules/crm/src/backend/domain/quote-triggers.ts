@@ -45,7 +45,7 @@ export interface TriggerQuoteFacts {
   readonly canceledBy: 'customer' | 'admin' | null;
   /** The quote's cancellation text, typed by whoever cancelled it. */
   readonly cancellationReason: string | null;
-  /** The reason a *Canceled* quote was closed with (spec 225); absent or `null` for none. */
+  /** The reason a *Canceled* quote was closed with (specs/225-quote-decline-reasons); absent or `null` for none. */
   readonly declineReason?: Pick<QuoteDeclineReasonRecord, 'defaultName' | 'name'> | null;
 }
 
@@ -134,7 +134,7 @@ export function triggersOwedBy(
   return owed;
 }
 
-/** The triggers that may fire once per change request (spec 225, research R-13). */
+/** The triggers that may fire once per change request (specs/225-quote-decline-reasons, research R-13). */
 export const REPEATING_QUOTE_TRIGGERS = ['change_requested', 'change_answered'] as const;
 export type RepeatingQuoteTrigger = (typeof REPEATING_QUOTE_TRIGGERS)[number];
 
@@ -239,7 +239,7 @@ export interface TriggerReason {
 }
 
 /**
- * The reason of a trigger move (FR-044, spec 225 FR-052): the decline reason's name in
+ * The reason of a trigger move (FR-044, specs/225-quote-decline-reasons FR-052): the decline reason's name in
  * `language` (the platform default) and the quote's comment, else the trigger's sentence
  * (`sentence`, resolved by the caller in that language). The customer's own text stays in CRM:
  * no event carries it (SEC-1 = A). A cancellation whose canceller is unknown (`canceledBy` null)

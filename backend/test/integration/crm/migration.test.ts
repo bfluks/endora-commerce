@@ -1112,7 +1112,7 @@ describe('crm migration — stalled opportunities (feature 224), up and down', (
   });
 });
 
-describe('crm migration — outcomes of the change triggers (spec 225), up and down', () => {
+describe('crm migration — outcomes of the change triggers (specs/225-quote-decline-reasons), up and down', () => {
   let h: BackendServerHandle;
 
   beforeAll(async () => {
@@ -1162,7 +1162,7 @@ describe('crm migration — outcomes of the change triggers (spec 225), up and d
      values (gen_random_uuid(), '${opportunityId}', '00000000-0000-4000-8000-00000000c225', '${trigger}', ${occurrence}, 'being_changed', '${outcome}',
              ${detail === null ? 'null' : `'${detail}'`}, now())`;
 
-  /** The settled-outcome statement of the release before spec 225, verbatim. */
+  /** The settled-outcome statement of the release before specs/225-quote-decline-reasons, verbatim. */
   const previousRelease = (opportunityId: string, trigger: string, outcome = 'applied') =>
     `insert into "crm_quote_trigger_outcomes"
        ("id", "opportunity_id", "quote_request_id", "trigger_code", "target_status_code", "outcome", "detail",

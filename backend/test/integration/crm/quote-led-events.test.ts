@@ -346,7 +346,7 @@ describe('crm quote-led mode — the status events v1 and v2', () => {
    * reason's name in the platform default language and the comment. An operator's cancel publishes
    * that stored text, cut at 2000 characters like the stored one; a customer's decline publishes none.
    */
-  describe('with a decline reason (spec 225)', () => {
+  describe('with a decline reason (specs/225-quote-decline-reasons)', () => {
     beforeAll(async () => {
       await sql(
         `insert into "quote_decline_reasons" ("id", "code", "default_name", "name", "position", "created_at", "updated_at")

@@ -85,7 +85,7 @@ describe('crm.quote_trigger.outcome — what the history is told', () => {
 });
 
 /**
- * Spec 225, research R-13 — the outcome is judged again under the Opportunity's lock, for every
+ * specs/225-quote-decline-reasons, research R-13 — the outcome is judged again under the Opportunity's lock, for every
  * trigger, so it cannot settle on a stale look.
  */
 describe('crm.quote_trigger.outcome — judged again under the lock', () => {

@@ -48,7 +48,7 @@ export interface QuoteTriggerServiceDeps {
   translate: QuoteTriggerTranslate;
   /**
    * The quote's record as it is now, `null` when it cannot be read — what a change trigger asks
-   * again under the Opportunity's lock (spec 225, research R-13).
+   * again under the Opportunity's lock (specs/225-quote-decline-reasons, research R-13).
    */
   readQuote?: (quoteRequestId: string, em: EntityManager) => Promise<TriggerQuoteRecord | null>;
   log: { error(context: Record<string, unknown>, message: string): void };
@@ -122,7 +122,7 @@ export class QuoteTriggerService {
       outcomes.push(outcome);
       if (trigger === 'shared') sharedTriggerAt = new Date();
     }
-    // Spec 225: the event only wakes the handler; the record says which change, if any, is owed.
+    // specs/225-quote-decline-reasons: the event only wakes the handler; the record says which change, if any, is owed.
     const change = CHANGE_EVENTS.has(event) ? changeOwedBy(quote) : null;
     if (change) outcomes.push(await this.fireChange(quote.id, change, { quote: facts }));
     return outcomes;
@@ -175,7 +175,7 @@ export class QuoteTriggerService {
   }
 
   /**
-   * One occurrence of a change trigger (spec 225, research R-13). Besides R-06's rules it is
+   * One occurrence of a change trigger (specs/225-quote-decline-reasons, research R-13). Besides R-06's rules it is
    * stale — `overtaken`, nothing written — when a closing trigger, a later change request or, for
    * a request, its answer has settled, or when the quote's record no longer owes it; both are
    * asked again under the Opportunity's lock.
@@ -348,7 +348,7 @@ export function triggerFacts(quote: TriggerQuoteRecord): TriggerQuoteFacts {
   };
 }
 
-/** The change the record owes; a record without the spec 225 fields owes none. */
+/** The change the record owes; a record without the specs/225-quote-decline-reasons fields owes none. */
 function changeOwedBy(quote: TriggerQuoteRecord): ChangeOccurrence | null {
   if (quote.status === undefined) return null;
   const facts: ChangeQuoteFacts = {

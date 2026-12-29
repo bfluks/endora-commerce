@@ -61,7 +61,7 @@ describe('planQuoteLedSeed — research R-05', () => {
     expect(plan.mappings).toHaveLength(9);
   });
 
-  it('225 — adds the open stage being_changed after shared, maps the two change triggers, and joins it both ways', () => {
+  it('specs/225-quote-decline-reasons — adds the open stage being_changed after shared, maps the two change triggers, and joins it both ways', () => {
     const plan = planQuoteLedSeed({ stages: stock, mappedTriggers: new Set(), edges: new Set() });
     expect(plan.createStages.slice(0, 2)).toEqual([
       { code: 'shared', kind: 'open' },
@@ -75,7 +75,7 @@ describe('planQuoteLedSeed — research R-05', () => {
     }
   });
 
-  it('225 — a being_changed stage of another kind leaves change_requested unmapped, and change_answered still maps', () => {
+  it('specs/225-quote-decline-reasons — a being_changed stage of another kind leaves change_requested unmapped, and change_answered still maps', () => {
     const plan = planQuoteLedSeed({ stages: [...stock, { code: 'being_changed', kind: 'lost' }], mappedTriggers: new Set(), edges: new Set() });
     expect(plan.kindMismatch).toEqual(['being_changed']);
     expect(plan.mappings.map((mapping) => mapping.triggerCode)).not.toContain('change_requested');

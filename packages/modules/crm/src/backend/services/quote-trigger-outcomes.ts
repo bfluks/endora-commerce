@@ -17,7 +17,7 @@ export interface QuoteTriggerOutcomeRow {
   /** The refusal code, exactly when `outcome` is `skipped`. */
   readonly detail?: string | null;
   /**
-   * The change request number of a repeating trigger (spec 225, research R-13): its row goes to
+   * The change request number of a repeating trigger (specs/225-quote-decline-reasons, research R-13): its row goes to
    * `crm_quote_change_outcomes`. Absent for every other trigger.
    */
   readonly occurrence?: number | null;
@@ -85,8 +85,8 @@ export interface RecordedQuoteTriggerOutcome {
 /**
  * `crm.quote_trigger.outcome` — one outcome that moved nothing.
  *
- * Takes the Opportunity `for update`, for every trigger, and judges again under that lock (spec
- * 225, research R-13): settled already or overtaken → nothing; closed → `ignored_closed`; an
+ * Takes the Opportunity `for update`, for every trigger, and judges again under that lock
+ * (specs/225-quote-decline-reasons, research R-13): settled already or overtaken → nothing; closed → `ignored_closed`; an
  * `unmapped`, an *already at the stage* or a refusal judged from a stage left since → `retry`. Without the lock an
  * outcome could settle between another trigger's check and its move.
  *

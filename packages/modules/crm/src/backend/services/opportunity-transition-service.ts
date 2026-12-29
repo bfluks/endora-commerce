@@ -81,7 +81,7 @@ export interface QuoteTriggerMove {
   /** `storedReason` is the trigger's own sentence, which the history words in its reader's language. */
   storedReasonIsSentence?: boolean | undefined;
   reasonKind: 'customer_rejection' | 'operator_cancellation' | 'trigger';
-  /** A repeating trigger's change request number (spec 225, research R-13). */
+  /** A repeating trigger's change request number (specs/225-quote-decline-reasons, research R-13). */
   occurrence?: number | null | undefined;
   /**
    * For a repeating trigger: whether the quote's record still owes it, asked under the lock — on

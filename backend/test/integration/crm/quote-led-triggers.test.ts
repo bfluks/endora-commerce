@@ -470,7 +470,7 @@ describe('crm quote-led mode — the quote’s progress moves its opportunity (U
    * decides; every outcome is judged again under the Opportunity's lock, so whichever of two
    * handlers takes it first, the card never ends in *Being changed* once the quote moved on.
    */
-  describe('the change triggers (spec 225)', () => {
+  describe('the change triggers (specs/225-quote-decline-reasons)', () => {
     const CHANGE_MAPPINGS = { ...SEEDED_MAPPINGS, superseded: 'superseded', change_requested: 'being_changed', change_answered: 'shared' };
     const holds: HeldCommand[] = [];
     const hold = (action: string, gates: { before?: boolean; after?: boolean }) => {

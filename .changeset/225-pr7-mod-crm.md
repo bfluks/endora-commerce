@@ -2,7 +2,7 @@
 "@endora-commerce/mod-crm": minor
 ---
 
-Quote-led CRM follows customer change requests, and the lost reason names the decline reason (spec 225).
+Quote-led CRM follows customer change requests, and the lost reason names the decline reason (`specs/225-quote-decline-reasons/`).
 
 - Two built-in triggers in the trigger mapping, **Change requested** and **Change answered** (a revision, or the share of a quote based on this one that keeps it open). Unlike every other trigger they move an opportunity once per change request: ask, answer, ask, answer moves the card four times. The quote's record decides, so the same event twice moves the card once and a late one moves nothing. Once the quote is answered or closed the card leaves the change stage when the answering or closing trigger is mapped and its move is permitted; an unmapped trigger or a refused move leaves it there. The customer's comment is neither stored by CRM nor sent.
 - A first switch-on of quote-led mode also adds the open stage *Being changed* (`being_changed`), maps *Change requested* to it and *Change answered* to *Quote shared*, with their transitions. **An installation that already switched the mode on gets neither**: both triggers stay unmapped, are recorded as such and move nothing until an administrator maps them; the module page says how.

@@ -54,7 +54,7 @@ describe('crm quote-led defaults — seeded once on the first switch-on', () => 
     expect(await sql(`select * from "crm_seed_marks"`)).toEqual([]);
   });
 
-  it('switching the mode on seeds the stock workflow: five new stages, ten mappings (219: superseded, 225: the change triggers), the edges', async () => {
+  it('switching the mode on seeds the stock workflow: five new stages, ten mappings (219: superseded, specs/225-quote-decline-reasons: the change triggers), the edges', async () => {
     const before = await stages();
     await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, true);
     // The settings event is best-effort; the call the sweep makes is idempotent.
@@ -131,7 +131,7 @@ describe('crm quote-led defaults — seeded once on the first switch-on', () => 
     expect(mark?.summary.kindMismatch).toEqual(['expired']);
   });
 
-  it('225 — an installation seeded before the change triggers gains neither the stage nor a mapping by switching on', async () => {
+  it('specs/225-quote-decline-reasons — an installation seeded before the change triggers gains neither the stage nor a mapping by switching on', async () => {
     await restoreDefaultCrmWorkflow(h.em());
     await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, false);
     // What the release before left: its stages and mappings, and the mark.
