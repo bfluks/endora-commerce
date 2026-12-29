@@ -144,12 +144,12 @@ pass with no existing case edited. Database review and security review (plan, *S
 
 ## Phase 6 — Decline window, ask for a change
 
-- [ ] T032 [S] Failing cases in `ST/rfq/rfq-detail-actions.test.tsx`: reasons offered in order; none offered when there are none; being changed has *Reject* and no *Accept*; *Ask for a change* only while awaiting, also past the date. (FR-010, FR-030, FR-033)
-- [ ] T033 [S] Failing test `ST/rfq/rfq-answer-dialogs.test.tsx` (clicks and kept input, so `// @vitest-environment jsdom` as in `ST/checkout/coupon-keeps-checkout-form.test.tsx`): confirming without a reason sends nothing and says so; a *required* or *unavailable* refusal reloads the reasons and keeps the comment; an empty change comment sends nothing. (FR-010, FR-011, FR-030)
-- [ ] T034 [S] Client dialogs on `ModalDialog`, server actions, `lib/api/rfq.ts`, error sentences. (FR-010 – FR-013, FR-030, FR-031, FR-033)
-- [ ] T035 [S] Failing cases in `ST/rfq/rfq-detail-page.test.tsx`: closed by the customer's side or by the seller, reason and comment; **closer not recorded: canceled, and nobody named**; an old quote's text as today; the being-changed notice with the comment. Then the page, badge and history. (FR-021, FR-024, FR-030, FR-034)
-- [ ] T036 [S] [PG] **Turn the requirement on for customers.** Failing cases first in `CTT/quote_requests/customer-routes.test.ts`: `RFQ_DECLINE_REASON_REQUIRED` while an active reason exists, and not once it is archived. Then the flag on the reject route. (FR-010)
-- [ ] T037 [S] EN and PL messages; storefront docs; changeset. (FR-062)
+- [x] T032 [S] Failing cases in `ST/rfq/rfq-detail-actions.test.tsx`: reasons offered in order; none offered when there are none; being changed has *Reject* and no *Accept*; *Ask for a change* only while awaiting, also past the date. (FR-010, FR-030, FR-033)
+- [x] T033 [S] Failing test `ST/rfq/rfq-answer-dialogs.test.tsx` (clicks and kept input, so `// @vitest-environment jsdom` as in `ST/checkout/coupon-keeps-checkout-form.test.tsx`): confirming without a reason sends nothing and says so; a *required* or *unavailable* refusal reloads the reasons and keeps the comment; an empty change comment sends nothing. (FR-010, FR-011, FR-030)
+- [x] T034 [S] Client dialogs on `ModalDialog`, server actions, `lib/api/rfq.ts`, error sentences. (FR-010 – FR-013, FR-030, FR-031, FR-033)
+- [x] T035 [S] Failing cases in `ST/rfq/rfq-detail-page.test.tsx`: closed by the customer's side or by the seller, reason and comment; **closer not recorded: canceled, and nobody named**; an old quote's text as today; the being-changed notice with the comment. Then the page, badge and history. (FR-021, FR-024, FR-030, FR-034)
+- [x] T036 [S] [PG] **Turn the requirement on for customers.** Failing cases first in `CTT/quote_requests/customer-routes.test.ts`: `RFQ_DECLINE_REASON_REQUIRED` while an active reason exists, and not once it is archived. Then the flag on the reject route. (FR-010)
+- [x] T037 [S] EN and PL messages; storefront docs; changeset. (FR-062)
 
 **Verification**: `ST/rfq/{rfq-detail-actions,rfq-answer-dialogs,rfq-detail-page}.test.tsx` (UI); `CTT/quote_requests/customer-routes.test.ts` (contract: the refusal).
 
