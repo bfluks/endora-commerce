@@ -117,12 +117,6 @@ export async function requestQuoteChangeAction(input: RfqChangeRequestInput): Pr
   return await localeRedirect(`/quote-requests/${rfqId}`);
 }
 
-const FORM_REFUSAL_CODE: Record<Exclude<RfqRejectRefusal, 'signedOut'>, string> = {
-  reasonRequired: ERROR_CODES.RFQ_DECLINE_REASON_REQUIRED,
-  reasonUnavailable: ERROR_CODES.RFQ_DECLINE_REASON_UNAVAILABLE,
-  failed: 'REJECT_FAILED',
-};
-
 /**
  * *Reject* without JavaScript (the disclosure in `RfqDetailActions`): the same decline, and every
  * answer a redirect — a refusal back to the page with its code, an ended session to sign in.
@@ -143,5 +137,9 @@ export async function rejectQuoteFormAction(formData: FormData): Promise<void> {
   if (!answer) return;
   if (!isRecordId(rfqId)) return await localeRedirect('/quote-requests');
   if (answer.refusal === 'signedOut') return await localeRedirect(`/login?next=/quote-requests/${rfqId}`);
-  return await localeRedirect(`/quote-requests/${rfqId}?error=${FORM_REFUSAL_CODE[answer.refusal]}`);
+  if (answer.refusal === 'reasonRequired') return await localeRedirect(`/quote-requests/${rfqId}?error=RFQ_DECLINE_REASON_REQUIRED`);
+  if (answer.refusal === 'reasonUnavailable') {
+    return await localeRedirect(`/quote-requests/${rfqId}?error=RFQ_DECLINE_REASON_UNAVAILABLE`);
+  }
+  return await localeRedirect(`/quote-requests/${rfqId}?error=REJECT_FAILED`);
 }
