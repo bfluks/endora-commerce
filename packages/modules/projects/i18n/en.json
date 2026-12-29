@@ -127,7 +127,7 @@
   "value.origin.quote": "From a quote",
   "value.origin.manual": "Entered by hand",
   "value.unavailable": "Unavailable",
-  "value.unavailableHint": "This value is computed from linked records that are not available to you right now.",
+  "value.unavailableHint": "Computed from linked records that are not available to you right now.",
   "value.leftOut": "Orders in another currency, not counted: {orders}",
   "value.leftOutMore": "Orders in another currency, not counted: {orders}; more such orders, marked in Linked records: {count}",
   "value.manualKept": "Entered by hand, not in use: {value}",
