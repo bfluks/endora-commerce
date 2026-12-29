@@ -719,10 +719,12 @@ and is used again if you choose *Entered by hand* later.
 *New project* offers the same choice while the setting is on. A new project is
 automatic unless you choose *Entered by hand*; only then does the form ask for
 an amount. The form learns the setting just after it opens: an amount or a
-currency typed before that is kept, with *Entered by hand* chosen. When the
-setting cannot be read, the form asks for the value as it does with the setting
-off and reads it again when you create the project; if it still cannot, it says
-the value could not be checked and keeps what you typed.
+currency typed before that is kept, with *Entered by hand* chosen. Until the
+setting has been read, or when it cannot be read, the form asks for the value as
+it does with the setting off and reads it again when you create the project,
+with the amount and the currency locked until it answers; the project is then
+created from the form as it is on screen. If the setting still cannot be read,
+the form says the value could not be checked and keeps what you typed.
 
 Setting, changing and ending an override are each an entry in the project's
 history, with who, when and the value entered by hand before and after; a
@@ -731,7 +733,9 @@ so it is told apart from a change of an amount kept but not in use. The
 history never holds a computed amount. Turning the setting off keeps every
 override, and turning it on again restores them. Should it be turned off while
 you have **Value** open, saving is refused: the screen reads the project again,
-shows it without automatic values and says that the value was not saved.
+shows it without automatic values and says that the value was not saved. That
+note stays with the project: it goes when you open another project or when the
+value is computed again.
 
 ### Values entered earlier {#values-entered-earlier}
 

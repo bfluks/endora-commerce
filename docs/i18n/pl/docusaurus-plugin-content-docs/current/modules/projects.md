@@ -750,10 +750,12 @@ Formularz *Nowy projekt* oferuje ten sam wybór, gdy ustawienie jest włączone.
 Nowy projekt jest automatyczny, chyba że wybierzesz *Wpisana ręcznie*; dopiero
 wtedy formularz pyta o kwotę. Formularz poznaje ustawienie tuż po otwarciu:
 kwota lub waluta wpisana wcześniej zostaje zachowana, z wybraną opcją *Wpisana
-ręcznie*. Gdy ustawienia nie da się odczytać, formularz pyta o wartość tak jak
-przy wyłączonym ustawieniu i odczytuje je ponownie przy tworzeniu projektu;
-jeśli nadal się nie da, informuje, że nie udało się sprawdzić wartości, i
-zachowuje to, co wpisano.
+ręcznie*. Dopóki ustawienie nie zostanie odczytane, a także gdy nie da się go
+odczytać, formularz pyta o wartość tak jak przy wyłączonym ustawieniu i
+odczytuje je ponownie przy tworzeniu projektu, a kwota i waluta są do tego czasu
+zablokowane; projekt powstaje wtedy z formularza takiego, jaki jest na ekranie.
+Jeśli ustawienia nadal nie da się odczytać, formularz informuje, że nie udało
+się sprawdzić wartości, i zachowuje to, co wpisano.
 
 Ustawienie, zmiana i zakończenie wpisania ręcznego są osobnymi wpisami w
 historii projektu, z informacją kto, kiedy oraz jaka była wartość wpisana
@@ -763,7 +765,9 @@ Historia nigdy nie zawiera kwoty obliczonej. Wyłączenie
 ustawienia zachowuje każde wpisanie ręczne, a ponowne włączenie je przywraca.
 Jeśli ustawienie zostanie wyłączone, gdy masz otwartą **Wartość**, zapis jest
 odrzucany: ekran odczytuje projekt ponownie, pokazuje go bez automatycznych
-wartości i informuje, że wartości nie zapisano.
+wartości i informuje, że wartości nie zapisano. Ta informacja dotyczy tylko
+tego projektu: znika po otwarciu innego projektu albo gdy wartość znów jest
+obliczana.
 
 ### Wartości wpisane wcześniej {#values-entered-earlier}
 
