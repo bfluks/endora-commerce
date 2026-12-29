@@ -258,6 +258,12 @@ describe('projects — close reasons (223)', () => {
       expect(detailOf(won.body).winReasons).toEqual([{ id: price, name: 'Best price' }]);
       const [entry] = await h.auditLogService.query({ objectType: 'project', objectId: made.id, action: 'projects.project.close' });
       expect(entry?.stateAfter).toMatchObject({ state: 'completed', winReasonCodes: ['best_price'] });
+
+      // The last active one archived: completing asks for none again.
+      await archiveWinReasons();
+      const after = await completable();
+      const asked = await closeProject(h, after.id, { outcome: 'completed', version: after.version });
+      expect(asked.statusCode, asked.body).toBe(200);
     } finally {
       await archiveWinReasons();
     }
