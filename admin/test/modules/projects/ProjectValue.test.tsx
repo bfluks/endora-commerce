@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import { Link } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import type {
@@ -556,6 +556,42 @@ describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
     expect(screen.queryByText(en('value.edit.automaticValuesOff'))).toBeNull();
   });
 
+  it.each([
+    { case: 'saved', answer: (): Promise<unknown> => Promise.resolve({ data: { ...overridden(), version: 4 } }) },
+    { case: 'refused, automatic values off', answer: (): Promise<unknown> => Promise.reject(OFF()) },
+  ])('keeps the project opened next on screen when the save on the one left is answered late — $case', async ({ answer }) => {
+    let release = (): void => undefined;
+    patchSpy.mockImplementation(() => new Promise((resolve) => (release = (): void => resolve(answer()))));
+    const otherProject: ProjectDetail = { ...automatic(), id: OTHER_ID, title: 'Office move' };
+    getSpy.mockImplementation((path: string) => {
+      if (path === DETAIL_PATH) return Promise.resolve({ data: current });
+      if (path === OTHER_PATH) return Promise.resolve({ data: otherProject });
+      if (path === '/api/v1/admin/projects/roles') return Promise.resolve({ data: ROLES });
+      if (path === '/api/v1/admin/projects/loss-reasons?active=true') return Promise.resolve({ data: LOSS_REASONS });
+      return Promise.resolve({ data: [] });
+    });
+    current = automatic();
+    renderProjects(
+      <>
+        <ProjectDetailPage />
+        <Link to={`/projects/${OTHER_ID}`}>Open the other project</Link>
+      </>,
+      { path: `/projects/${PROJECT_ID}`, pattern: '/projects/:id' },
+    );
+    await screen.findByRole('heading', { name: /Warehouse fit-out/ });
+    await saveOverride();
+    await waitFor(() => expect(patchSpy).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole('link', { name: 'Open the other project' }));
+    await screen.findByRole('heading', { name: /Office move/ });
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByRole('heading', { name: /Office move/ })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Warehouse fit-out/ })).toBeNull();
+    expect(screen.queryByText(en('value.edit.automaticValuesOff'))).toBeNull();
+  });
+
   it('clears the note once computed values are back, and gives the focus to it again when they are turned off again', async () => {
     patchSpy.mockRejectedValueOnce(OFF());
     await renderHeader(automatic());
@@ -564,14 +600,25 @@ describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
     expect(await screen.findByText(en('value.edit.automaticValuesOff'))).toBeInTheDocument();
     // Turned on again: the next answer of the project carries its computed value.
     patchSpy.mockResolvedValueOnce({ data: { ...automatic(), version: 4, description: 'Second floor' } });
-    await userEvent.click(screen.getByRole('button', { name: core('common.inlineEdit.edit', { field: en('overview.description') }) }));
-    await userEvent.type(screen.getByLabelText(en('overview.description')), ' Second floor');
-    await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
+    const saveDescription = async (more: string): Promise<void> => {
+      await userEvent.click(screen.getByRole('button', { name: core('common.inlineEdit.edit', { field: en('overview.description') }) }));
+      await userEvent.type(screen.getByLabelText(en('overview.description')), more);
+      await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
+    };
+    await saveDescription(' Second floor');
     await waitFor(() => expect(pencil()).toBeInTheDocument());
     expect(screen.queryByText(en('value.edit.automaticValuesOff'))).toBeNull();
-    // Turned off again: the same note, said again where the focus goes.
+    // Turned off again elsewhere, seen by another save: nothing was refused, so the old note stays away.
+    patchSpy.mockResolvedValueOnce({ data: { ...detail({ value: MANUAL }), version: 5, description: 'Third floor' } });
+    await saveDescription(' Third floor');
+    await waitFor(() => expect(screen.queryByRole('button', { name: core('common.inlineEdit.edit', { field: en('field.valueAmount') }) })).toBeNull());
+    expect(screen.queryByText(en('value.edit.automaticValuesOff'))).toBeNull();
+    // On, and off again while the override is saved: the same note, said again where the focus goes.
+    patchSpy.mockResolvedValueOnce({ data: { ...automatic(), version: 6 } });
+    await saveDescription(' Fourth floor');
+    await waitFor(() => expect(pencil()).toBeInTheDocument());
     patchSpy.mockRejectedValueOnce(OFF());
-    current = { ...detail({ value: MANUAL }), version: 5 };
+    current = { ...detail({ value: MANUAL }), version: 7 };
     pencil().focus();
     await saveOverride();
     await screen.findByText(en('value.edit.automaticValuesOff'));
