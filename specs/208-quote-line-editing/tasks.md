@@ -1405,17 +1405,14 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
      and the VAT note (`RfqDetail.line-variant-lines`); a variant set restarts *Modify* from the re-read
      quote.
   4. `DetailSidebarLayout` in `components/`, one wrapper on every tab (`besideFrom`, default `xl`).
-  5. Measured in Chromium (vite dev, React development build, fake API; 1,000 lines, 10 groups, 50
-     separators, 2 attribute columns; median ms per keystroke, merged / master): *Modify* quantity
-     1044 / 542, price 816 / 585, description 1130 / –, separator title 780 / –, note 104 / 35;
-     the input handler alone 650–660 / 385–410. Opening *Modify* 5.2–6.3 s / 3.9–4.5 s. Create:
-     quantity 983 / 678, price 1005 / 691, description 971, separator 1026; handler 833–887 / 657–662;
-     opening 5.8 s / 3.4–3.7 s; every create row is redrawn per keystroke, as on master. Fixed on the
-     way: `LineTableScroll` measured (forced layout) after every render, and its `--lines-end-width`
-     on the container restyled all rows when a total widened (about 340 ms a key); the editor's line
-     menu searched the whole list per line. What remains is 208's table itself: about 2,100 table rows
-     with three sticky cells each, the editor's handle and menu per row (as on master), and a table
-     layout of about 70 ms a key against 7 ms for master's grid.
+  5. Measured on the production build (superseding the vite dev numbers first written here; see the
+     keystroke note below for the method): at 1,000 lines, 10 groups, 50 separators and 2 attribute
+     columns, median ms from key press to the committed frame, merged / master: *Modify* quantity
+     568 / 241, price 490 / 264, description 605 / –, separator title 444 / –, note 182 / 76; opening
+     *Modify* 3.85 s / 1.79 s. Create: quantity 573 / 284, price 533 / 272, description 495, separator
+     469. Fixed on the way: `LineTableScroll` measured (forced layout) after every render, and its
+     `--lines-end-width` on the container restyled all rows when a total widened; the editor's line
+     menu searched the whole list per line.
   6. Existing tests changed (lookups and fakes, no expectation weakened): `rfq-reference-fixtures`
      takes the permissions in its options (four callers); master's `modify-rerender`,
      `modify-large` and `modify-product` find 208's rows (`row`, column-and-line names); the create
@@ -1428,6 +1425,73 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
     whole workspace; `lint` of admin, admin-kit, mod-quote-requests; `check:naming`,
     `check:language`, `check:docs-translations` (both Polish pages re-pinned), `check:text-budget`,
     `i18n:hardcoded`, `check:bundle-pairing`. Not run here: PostgreSQL suites, `check:release-intent`.
+
+  *Status (keystroke time of the 1,000-line editors, 2026-12-29, on `feat/208-h-quote-screens`):* the row
+  redraw is fixed; the target (*Modify* and create no slower than master at 1,000 lines) is **not met**,
+  for a cause outside the redraw. By point:
+  1. **Method.** Production build of the admin app (`vite build`, static server, React production, no
+     StrictMode), master `084158cbaa`, the merge `16ff895289` (before) and this round (after) on one
+     machine, Chromium at 1440 × 900, the API faked by route interception (same quote: 10 groups, n/20
+     separators, 2 attribute columns). Per field 22 keys (a character, then Backspace), median / p95 ms from
+     the keydown to the end of the frame's compositor commit, split from a trace into script, style,
+     layout, paint (pre-paint and paint) and layerize (layerize and commit). Opening *Modify*: the click
+     on the tab to the frame after every line's field is in, median of 3.
+  2. **Numbers** (median / p95, master | before | after; – = master has no such field):
+
+     | 1,000 lines | master | before | after |
+     | --- | --- | --- | --- |
+     | *Modify* quantity | 241 / 289 | 568 / 623 | 374 / 414 |
+     | *Modify* price | 264 / 287 | 490 / 549 | 368 / 433 |
+     | *Modify* description | – | 605 / 1082 | 405 / 1020 |
+     | *Modify* separator title | – | 444 / 480 | 325 / 363 |
+     | *Modify* note | 76 / 94 | 182 / 263 | 179 / 211 |
+     | opening *Modify* | 1.79 s | 3.85 s | 4.02 s |
+     | create quantity | 284 / 317 | 573 / 636 | 313 / 342 |
+     | create price | 272 / 300 | 533 / 590 | 323 / 344 |
+     | create description | – | 495 / 588 | 280 / 361 |
+     | create separator title | – | 469 / 510 | 288 / 331 |
+
+     At 200 lines (master | before | after): *Modify* quantity 68 | 109 | 82, price 66 | 105 | 77,
+     description – | 134 | 92, separator – | 92 | 62, note 31 | 44 | 45, opening 0.53 | 0.91 | 1.09 s;
+     create quantity 57 | 107 | 65, price 53 | 110 | 60, description – | 97 | 53, separator – | 95 | 51.
+     At 50 lines: *Modify* quantity 32 | 52 | 43, price 31 | 38 | 30, description – | 52 | 34, separator
+     – | 31 | 28, note 25 | 25 | 25, opening 0.20 | 0.36 | 0.33 s; create quantity 26 | 50 | 37, price
+     24 | 47 | 36, description – | 33 | 25, separator – | 32 | 26.
+  3. **What changed.** `LineGroupsEditor` (table layout) draws each line's row, detail row, handle and
+     menu as one memoised component, drawn again only when its line, `renderLine` / `renderLineDetail`,
+     its name or move labels, its place (*Move up* / *Move down* at the ends), its *Move to group*
+     targets (the same arrays until a group is added, removed, renamed or moved), the drag or keyboard
+     grab over it, `disabled`, `columnCount`, `labelRows` or `labels` change; its handlers read the
+     editor's latest reorder state. No new prop: a host passing new functions each render (orders) is
+     drawn as before. *Modify* keeps `renderLine` / `renderLineDetail` across a keystroke (positions by
+     key and the groups holding a line keep their object while they say the same: `useStableValue`).
+     The create screen does the same: its row handlers keep their identity, the price question's state
+     travels on the line handed to the editor (`ShownLine`), the parse runs per row. A keystroke in a
+     line, and on create the price asked and answered after a quantity, draws that line's cells, handle
+     and menu alone; a separator title or a header note draws no line. Script per key at 1,000 lines:
+     *Modify* 221 → 53 ms, create 309 → 46 ms (master 156 and 228).
+  4. **What remains: the compositor.** The table holds about 4,100 composited layers at 1,000 lines
+     (master: none of this kind): every sticky cell — product, total, actions — and every description
+     row's sticky content inside the horizontally scrolling container is a layer of its own. Each
+     frame re-layerizes them all, 130–150 ms, whatever changed: typing in the header note, outside the
+     table, costs 179 ms against master's 76. Tried and dropped: `content-visibility: auto` around the
+     description rows (994 of 1,000 skipped, no measurable change); a z-index on the sticky content; no
+     sticky cells at all (slower: one big layer to repaint). `content-visibility: auto` on every cell's
+     content brought *Modify* quantity to about 238 ms in one run, but off-screen rows would then no longer
+     size their columns (a long name or value off-screen stops widening its column, and columns can
+     shift while scrolling): a change in how the table looks, so not taken. Options: (a) that
+     `content-visibility` on the cells whose content has a fixed width only, accepting the remaining gap;
+     (b) fewer sticky cells per row (e.g. the product cell only, the total and actions scrolling) — a
+     design decision on §2a; (c) one sticky overlay column instead of a sticky cell per row — a
+     rebuild of the table; (d) rendering only the rows near the viewport — excluded for this round.
+  5. Tests: `kit-line-groups-memo-rows` (one keystroke: one row's cells, handle and menu, grouped and
+     not; a host with a new `renderLine` each render draws every row; group rename in every other row's
+     menu; *Move up* / *Move down* at the ends after moves, and a step from a row not redrawn acts on the
+     latest order; `disabled`; language change; keyboard grab; drop marks) — each staleness test red
+     with a memo on the line alone, the step and grab tests red with handlers bound to the first render;
+     `RfqCreatePage.rerender` (new). Existing test changed: `RfqDetail.modify-rerender` — assertions
+     added (each line keystroke draws that line's handle and menu and no other line's; separator, note
+     and days draw none), nothing removed or loosened.
 
 **Verification**: T072; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqCreatePage.product-browser.test.tsx test/modules/quote_requests/RfqCreatePage.groups.test.tsx test/modules/quote_requests/RfqCreatePage.share.test.tsx`;
 `pnpm --filter backend run i18n:hardcoded`.

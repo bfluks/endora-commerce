@@ -154,16 +154,24 @@ export interface SettingsSettingInputZoneProps {
   memoised components (`ModifyLineProduct`, `ModifyLineMarks`, `ModifyLineCells`,
   `ModifyLineDescription`), a separator's title field and *Remove* are memoised inside
   `SeparatorRow`, the row callbacks keep their identity, the draft is compared with its baseline by
-  identity, and the agreed-price prefill applies one update per chunk of up to 200 lines. What is
-  drawn on each render is what the editor draws per row — the drag handle and the line's menu — and
-  the identity cell's shell around them; section summaries, totals and the kind summary follow
-  every keystroke. The product pickers take the names the screen holds (`knownLabels`: the quote's
-  lines and every product picked on the form), so no line asks the catalogue for its name.
+  identity, and the agreed-price prefill applies one update per chunk of up to 200 lines. The
+  editor's line rows are memoised (`LineGroupsEditor`, table layout): with `renderLine` and
+  `renderLineDetail` keeping their identity, a keystroke draws that line's cells, handle and menu
+  alone; section summaries, totals and the kind summary follow every keystroke. The product
+  pickers take the names the screen holds (`knownLabels`: the quote's lines and every product
+  picked on the form), so no line asks the catalogue for its name.
   `LineTableScroll` measures once laid out, on scroll and on a size change of the container or the
   table — never after every render — and writes `--lines-end-width` on the table's footer, which
-  alone reads it, so a typed figure that widens the total restyles no row. The create screen keeps
-  redrawing every row on a keystroke, as it does on master. Tests: `RfqDetail.modify-rerender`
-  (with descriptions, separator titles and a line in a group that holds a separator).
+  alone reads it, so a typed figure that widens the total restyles no row. The create screen draws
+  one row per keystroke too: its row handlers keep their identity and a line's price question state
+  travels on the line handed to the editor, so the price asked and answered after a quantity draws
+  that line alone. Tests: `RfqDetail.modify-rerender` (with descriptions, separator titles and a line
+  in a group that holds a separator; each line's handle and menu counted), `RfqCreatePage.rerender`,
+  `kit-line-groups-memo-rows`. Production build at 1,000 lines (tasks.md, keystroke note), median
+  ms per key, master / after: *Modify* quantity 241 / 374, price 264 / 368, description – / 405,
+  separator title – / 325; create quantity 284 / 313, price 272 / 323. About 140 ms of each frame is
+  the compositor re-layerizing some 4,100 sticky-cell layers, whatever changed; see the options
+  there.
 - **A line that needs its variant (issue #3558).** *Overview*'s read table marks such a line
   (*No variant*) and, for a role that may handle the quote, offers *Set variant* on the line
   (`LineVariantDialog`); `rfqs:read` alone sees the mark only. Once set, *Modify* starts again from
