@@ -1,6 +1,9 @@
 import {
   storefrontQuoteRequestNegotiationSchema,
   type CustomerQuoteRequestSection,
+  type QuoteCanceledBy,
+  type QuoteChangeRequest,
+  type QuoteDeclineReasonRef,
   type CustomerQuoteRequestSectionCounts,
   type QuoteRequestParties,
   type QuoteTaxRateStatus,
@@ -19,7 +22,9 @@ import { apiGet, type RequestContext } from './client';
  *   - POST  /                             create + submit (one-shot)
  *   - PATCH /:id                          customer-side draft edit
  *   - POST  /:id/accept-revision         accept a sales-rep revision
- *   - POST  /:id/reject-revision         reject a revision
+ *   - POST  /:id/reject-revision         reject a revision, with a reason from the list
+ *   - POST  /:id/request-change          ask for a change to an offer (spec 225)
+ *   - GET   /decline-reasons             the active decline reasons (spec 225)
  *   - POST  /:id/resubmit                clone into a new Pending RFQ
  */
 
@@ -144,7 +149,17 @@ export interface RfqDetail {
   currentRevisionNumber: number;
   lastCustomerSeenRevisionNumber: number;
   headerNote: string | null;
+  /** The comment of a decline or cancel; on a quote closed before spec 225, its only text. */
   cancellationReason: string | null;
+  /**
+   * `specs/225-quote-decline-reasons/` (customer-api.md §5) — every field below is absent on an
+   * older backend, and the closure fields while the quote is not *Canceled*. `canceledBy: null` =
+   * the closer is not recorded; a value this storefront does not know is read the same way.
+   */
+  declineReason?: QuoteDeclineReasonRef | null;
+  canceledBy?: QuoteCanceledBy | null;
+  beingChanged?: boolean;
+  changeRequest?: Pick<QuoteChangeRequest, 'comment' | 'requestedAt'> | null;
   /** Feature 159 — the groups holding a line, in order; absent on an older backend. */
   itemGroups?: RfqItemGroup[];
   /** Spec 208 — the representative's separators among the lines; absent on an older backend. */
@@ -211,6 +226,8 @@ export interface RfqSummary {
   updatedAt: string;
   version: number;
   originalRequester?: { customerAccountId: string; displayName: string | null };
+  /** `specs/225-quote-decline-reasons/` — as on the detail; absent on an older backend. */
+  beingChanged?: boolean;
 }
 
 export interface CreateRfqLine {
@@ -247,10 +264,24 @@ export async function listRfqSection(
   });
 }
 
-export async function getRfqById(sessionCookie: string, id: string): Promise<RfqDetail> {
+/** In the shop's language when `ctx.locale` is given, which names a decline reason in it. */
+export async function getRfqById(sessionCookie: string, id: string, ctx: RequestContext = {}): Promise<RfqDetail> {
   return apiGetAuthed<RfqDetail>({
     path: `/api/v1/quote-requests/${id}`,
     sessionCookie,
+    ctx,
+  });
+}
+
+/**
+ * `specs/225-quote-decline-reasons/` (customer-api.md §1) — the active decline reasons in list
+ * order, named in the shop's language. Empty = no reason is asked.
+ */
+export async function listDeclineReasons(sessionCookie: string, ctx: RequestContext = {}): Promise<QuoteDeclineReasonRef[]> {
+  return await apiGetAuthed<QuoteDeclineReasonRef[]>({
+    path: '/api/v1/quote-requests/decline-reasons',
+    sessionCookie,
+    ctx,
   });
 }
 
@@ -302,13 +333,31 @@ export async function rejectRevision(
   id: string,
   expectedRevisionNumber: number,
   reason?: string,
+  reasonCode?: string,
 ): Promise<RfqDetail> {
   const body: Record<string, unknown> = { expectedRevisionNumber };
   if (reason) body.reason = reason;
+  if (reasonCode) body.reasonCode = reasonCode;
   const result = await apiMutate<RfqDetail>({
     method: 'POST',
     path: `/api/v1/quote-requests/${id}/reject-revision`,
     body,
+    sessionCookie,
+  });
+  return result.data!;
+}
+
+/** `specs/225-quote-decline-reasons/` (customer-api.md §3) — ask for a change to the offer read. */
+export async function requestRfqChange(
+  sessionCookie: string,
+  id: string,
+  expectedRevisionNumber: number,
+  comment: string,
+): Promise<RfqDetail> {
+  const result = await apiMutate<RfqDetail>({
+    method: 'POST',
+    path: `/api/v1/quote-requests/${id}/request-change`,
+    body: { expectedRevisionNumber, comment },
     sessionCookie,
   });
   return result.data!;

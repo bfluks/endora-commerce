@@ -83,6 +83,7 @@ const captured = vi.hoisted(() => ({ actions: null as null | Record<string, unkn
 const convertQuoteToOrder = vi.hoisted(() => vi.fn(async () => undefined as never));
 const convertRfqToOrder = vi.hoisted(() => vi.fn(async () => ({ cartId: 'c', checkoutUrl: '/checkout' })));
 const getSalesChannelAccess = vi.hoisted(() => vi.fn());
+const listDeclineReasons = vi.hoisted(() => vi.fn(async () => [] as Array<{ code: string; name: string }>));
 const viewer = vi.hoisted(() => ({ organizationId: 'org-1' as string | null }));
 
 vi.mock('../../lib/session', () => ({ getSessionCookie: async () => SESSION }));
@@ -97,7 +98,7 @@ vi.mock('../../lib/actions/cart', () => ({
 }));
 vi.mock('../../lib/api/rfq', async () => {
   const actual = await vi.importActual<typeof import('../../lib/api/rfq')>('../../lib/api/rfq');
-  return { ...actual, getRfqById: async () => detail, convertRfqToOrder };
+  return { ...actual, getRfqById: async () => detail, convertRfqToOrder, listDeclineReasons };
 });
 vi.mock('../../lib/api/sales-channel', () => ({ getSalesChannelAccess }));
 vi.mock('../../lib/quote-requests/convert-action', () => ({ convertQuoteToOrder }));
@@ -120,6 +121,8 @@ beforeEach(() => {
   convertQuoteToOrder.mockClear();
   convertRfqToOrder.mockClear();
   getSalesChannelAccess.mockReset();
+  listDeclineReasons.mockReset();
+  listDeclineReasons.mockResolvedValue([]);
 });
 
 describe('quote page — the way back (225, FR-038)', () => {
@@ -333,5 +336,108 @@ describe('quote page — Submit again ability for outside-organization viewers',
     viewer.organizationId = null;
     await renderDetail();
     expect(captured.actions?.['canResubmit']).toBe(true);
+  });
+});
+
+/** `specs/225-quote-decline-reasons/` T035 (FR-021, FR-024, FR-030, FR-034). */
+describe('quote page — a closed quote and a quote being changed (225)', () => {
+  const saved = structuredClone(detail);
+  afterEach(() => {
+    for (const key of Object.keys(detail)) delete (detail as unknown as Record<string, unknown>)[key];
+    Object.assign(detail, structuredClone(saved));
+  });
+  const BY_CUSTOMER = t('account.quoteRequest.closed.byCustomer');
+  const BY_SELLER = t('account.quoteRequest.closed.bySeller');
+  const UNRECORDED = t('account.quoteRequest.closed.unrecorded');
+  const canceled = (fields: Partial<RfqDetail>): void => {
+    Object.assign(detail, { status: 'Canceled', canceledAt: '2026-10-03T10:00:00.000Z', approvedAt: null, ...fields });
+  };
+
+  it.each([
+    ['customer', BY_CUSTOMER, BY_SELLER],
+    ['admin', BY_SELLER, BY_CUSTOMER],
+  ] as const)('says who closed it (%s), the reason and the comment', async (canceledBy, said, unsaid) => {
+    canceled({ canceledBy, declineReason: { code: 'price_too_high', name: 'Price too high' }, cancellationReason: 'Over budget this year' });
+    const html = await renderDetail();
+    expect(html).toContain(said);
+    expect(html).not.toContain(unsaid);
+    expect(html).not.toContain(UNRECORDED);
+    expect(html).toContain('Price too high');
+    expect(html).toContain('Over budget this year');
+  });
+
+  it.each([
+    ['not recorded', null],
+    ['a value this page does not know', 'system'],
+  ] as const)('says only that it was cancelled when the closer is %s', async (_label, canceledBy) => {
+    canceled({ canceledBy: canceledBy as never, declineReason: { code: 'other', name: 'Other' }, cancellationReason: 'No longer needed' });
+    const html = await renderDetail();
+    expect(html).toContain(UNRECORDED);
+    expect(html).not.toContain(BY_CUSTOMER);
+    expect(html).not.toContain(BY_SELLER);
+    expect(html).not.toContain('>system<');
+    expect(html).toContain('Other');
+    expect(html).toContain('No longer needed');
+  });
+
+  it('shows an old quote’s text as it did, naming nobody, from a backend without the new fields', async () => {
+    canceled({ cancellationReason: 'Ordered elsewhere' });
+    const html = await renderDetail();
+    expect(html.replaceAll('<!-- -->', '')).toContain(`${t('account.quoteRequest.cancellationReason')} </strong>Ordered elsewhere`);
+    for (const sentence of [BY_CUSTOMER, BY_SELLER, UNRECORDED]) expect(html).not.toContain(sentence);
+  });
+
+  it('says the seller is preparing an answer and shows the customer’s comment as text', async () => {
+    Object.assign(detail, {
+      status: 'Pending',
+      approvedAt: null,
+      awaitingCustomerRevisionAcceptance: false,
+      beingChanged: true,
+      changeRequest: { comment: 'Make it <b>500</b> pieces', requestedAt: '2026-10-03T09:00:00.000Z' },
+    });
+    const html = await renderDetail();
+    expect(html).toContain(t('account.quoteRequest.beingChanged.notice'));
+    expect(html).toContain('Make it &lt;b&gt;500&lt;/b&gt; pieces');
+    expect(html).toContain(t('account.quoteRequestStatus.beingChanged'));
+    expect(html).not.toContain(t('account.quoteRequestStatus.pending'));
+    expect(captured.actions?.['beingChanged']).toBe(true);
+  });
+
+  it('says the seller is preparing an answer without a comment when the reply carries none', async () => {
+    Object.assign(detail, { status: 'Pending', approvedAt: null, beingChanged: true, changeRequest: null });
+    const html = await renderDetail();
+    expect(html).toContain(t('account.quoteRequest.beingChanged.notice'));
+  });
+
+  it('shows the awaiting badge and no notice on an offer that is not being changed', async () => {
+    Object.assign(detail, { status: 'Pending', approvedAt: null, awaitingCustomerRevisionAcceptance: true, beingChanged: false, changeRequest: null });
+    const html = await renderDetail();
+    expect(html).toContain(t('account.quoteRequestStatus.awaitingAcceptance'));
+    expect(html).not.toContain(t('account.quoteRequest.beingChanged.notice'));
+    expect(html).not.toContain(t('account.quoteRequestStatus.beingChanged'));
+  });
+
+  it('shows the change request’s comment and the decline reason in the history', async () => {
+    Object.assign(detail, {
+      events: [
+        { id: 'e2', eventType: 'change-requested', actorCustomerAccountId: 'acc-1', actorRoleLabel: 'Customer', payload: { note: 'Cheaper freight' }, revisionId: null, createdAt: '2026-10-03T09:00:00.000Z' },
+        { id: 'e3', eventType: 'customer-rejected-revision', actorCustomerAccountId: 'acc-1', actorRoleLabel: 'Customer', payload: { declineReason: { code: 'price_too_high', name: 'Price too high' } }, revisionId: null, createdAt: '2026-10-04T09:00:00.000Z' },
+      ],
+    });
+    const html = await renderDetail();
+    const history = html.slice(html.indexOf(t('account.quoteRequest.history')));
+    expect(history).toContain('Cheaper freight');
+    expect(history).toContain('Price too high');
+  });
+
+  it('hands the decline window the active reasons while an answer is awaited, and none when they cannot be read', async () => {
+    Object.assign(detail, { status: 'Pending', approvedAt: null, awaitingCustomerRevisionAcceptance: true, beingChanged: false });
+    listDeclineReasons.mockResolvedValueOnce([{ code: 'price_too_high', name: 'Price too high' }]);
+    await renderDetail();
+    expect(captured.actions?.['declineReasons']).toEqual([{ code: 'price_too_high', name: 'Price too high' }]);
+
+    listDeclineReasons.mockRejectedValueOnce(new Error('HTTP 404'));
+    await renderDetail();
+    expect(captured.actions?.['declineReasons']).toEqual([]);
   });
 });
