@@ -182,6 +182,9 @@ beforeEach(() => {
   });
 });
 
+const field = (i: number, suffix: 'qty' | 'price' | 'description'): HTMLInputElement =>
+  document.querySelector(`[id$="-base-${lineId(i)}-${suffix}"]`) as HTMLInputElement;
+
 async function opened(): Promise<void> {
   renderWithI18n(
     withSession(
@@ -193,15 +196,14 @@ async function opened(): Promise<void> {
     { core: CORE_EN, quote_requests: QUOTE_EN },
   );
   await waitFor(() => expect(document.querySelectorAll('[id*="-base-"][id$="-qty"]')).toHaveLength(COUNT));
-  // Let whatever the opening still settles (the channel, the catalogue, the defaults) land first.
+  // Let whatever the opening still settles land first: line 3's price asked on opening, the channel,
+  // the catalogue and the defaults.
+  await waitFor(() => expect(field(3, 'price')).toHaveValue(7));
   await new Promise((r) => setTimeout(r, 100));
   fieldRenders.clear();
   handleRenders.clear();
   menuRenders.clear();
 }
-
-const field = (i: number, suffix: 'qty' | 'price' | 'description'): HTMLInputElement =>
-  document.querySelector(`[id$="-base-${lineId(i)}-${suffix}"]`) as HTMLInputElement;
 
 /** The rows (by key) and the lines' handles or menus (by name) drawn since the last clear, other than line `except`. */
 function othersDrawn(except: number | null): { rows: string[]; moveControls: string[] } {
@@ -220,7 +222,6 @@ function ownDrawn(i: number): boolean {
 describe('RfqCreatePage — a keystroke redraws its own row alone (issue #3700)', () => {
   it('a line’s quantity, with the price asked again and answered: that line alone', async () => {
     await opened();
-    await waitFor(() => expect(field(3, 'price')).toHaveValue(7));
     const asked = (): number => postSpy.mock.calls.filter(([path]) => path === '/api/v1/admin/price-books/resolve').length;
     const askedBefore = asked();
     fieldRenders.clear();
