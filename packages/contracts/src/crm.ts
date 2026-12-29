@@ -2379,6 +2379,10 @@ export type QuoteTriggerOutcome =
 /** The triggers CRM derives from the quote's own events and record (research R-06). */
 export const BUILT_IN_QUOTE_TRIGGERS = [
   'shared',
+  // `specs/225-quote-decline-reasons/` (FR-050, research R-13) — they may fire once per change
+  // request: the buyer asked for a change, and the seller answered it.
+  'change_requested',
+  'change_answered',
   'accepted',
   'converted',
   'rejected',

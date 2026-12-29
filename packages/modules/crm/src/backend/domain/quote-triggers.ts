@@ -1,4 +1,4 @@
-import type { BUILT_IN_QUOTE_TRIGGERS } from '@endora-commerce/contracts';
+import type { BUILT_IN_QUOTE_TRIGGERS, QuoteDeclineReasonRecord } from '@endora-commerce/contracts';
 
 /** One of the triggers CRM derives itself (contracts/events-and-ports.md §8), `BUILT_IN_QUOTE_TRIGGERS`. */
 export type BuiltInQuoteTrigger = (typeof BUILT_IN_QUOTE_TRIGGERS)[number];
@@ -20,10 +20,22 @@ export type BuiltInQuoteTrigger = (typeof BUILT_IN_QUOTE_TRIGGERS)[number];
  * | `superseded`      | `rfq.superseded.v1`: the share of a quote derived from it closed it       |
  * |                   | (`specs/219-quote-base-document/` research R-09)                          |
  *
+ * The two change triggers of `specs/225-quote-decline-reasons/` (research R-13) are not derived
+ * here: they repeat, so {@link changeTriggerOwedBy} names one with its occurrence.
+ *
  * `shared` fires once: the caller claims `shared_trigger_at` in the transition's Command. An
  * operator draft's edits never fire it — its `shared` comes only from `rfq.shared.v1`.
  */
-export type QuoteEventKind = 'shared' | 'modified' | 'approved' | 'canceled' | 'expired' | 'converted' | 'superseded';
+export type QuoteEventKind =
+  | 'shared'
+  | 'modified'
+  | 'approved'
+  | 'canceled'
+  | 'expired'
+  | 'converted'
+  | 'superseded'
+  | 'change_requested'
+  | 'change_answered';
 
 /** What the derivation reads of the quote, from its record — never from an event payload. */
 export interface TriggerQuoteFacts {
@@ -33,6 +45,8 @@ export interface TriggerQuoteFacts {
   readonly canceledBy: 'customer' | 'admin' | null;
   /** The quote's cancellation text, typed by whoever cancelled it. */
   readonly cancellationReason: string | null;
+  /** The reason a *Canceled* quote was closed with (spec 225); absent or `null` for none. */
+  readonly declineReason?: Pick<QuoteDeclineReasonRecord, 'defaultName' | 'name'> | null;
 }
 
 export interface TriggerPairFacts {
@@ -64,6 +78,9 @@ export function triggersOf(event: QuoteEventKind, quote: TriggerQuoteFacts, pair
       return ['converted'];
     case 'superseded':
       return ['superseded'];
+    case 'change_requested':
+    case 'change_answered':
+      return [];
   }
 }
 
@@ -117,6 +134,94 @@ export function triggersOwedBy(
   return owed;
 }
 
+/** The triggers that may fire once per change request (spec 225, research R-13). */
+export const REPEATING_QUOTE_TRIGGERS = ['change_requested', 'change_answered'] as const;
+export type RepeatingQuoteTrigger = (typeof REPEATING_QUOTE_TRIGGERS)[number];
+
+export function isRepeatingQuoteTrigger(code: string): code is RepeatingQuoteTrigger {
+  return (REPEATING_QUOTE_TRIGGERS as readonly string[]).includes(code);
+}
+
+/** The triggers that end a quote; one of them settled overtakes every change trigger. */
+export const CLOSING_QUOTE_TRIGGERS = [
+  'accepted',
+  'converted',
+  'rejected',
+  'canceled',
+  'draft_discarded',
+  'expired',
+  'superseded',
+] as const;
+
+export interface ChangeQuoteFacts {
+  readonly status: string;
+  readonly beingChanged: boolean;
+  readonly changeRequestNumber: number;
+  readonly awaitingCustomerRevisionAcceptance: boolean;
+}
+
+export interface ChangeOccurrence {
+  readonly trigger: RepeatingQuoteTrigger;
+  readonly occurrence: number;
+}
+
+/**
+ * The change trigger a quote's record owes now: `change_requested` n while it is open and being
+ * changed, `change_answered` n once it awaits the customer again. An event only wakes the
+ * handler; this decides, so a late event for a state that has passed moves nothing.
+ */
+export function changeTriggerOwedBy(quote: ChangeQuoteFacts): ChangeOccurrence | null {
+  const open = quote.status === 'Pending' || quote.status === 'Created from admin';
+  if (!open || quote.changeRequestNumber < 1) return null;
+  if (quote.beingChanged) return { trigger: 'change_requested', occurrence: quote.changeRequestNumber };
+  if (quote.awaitingCustomerRevisionAcceptance) return { trigger: 'change_answered', occurrence: quote.changeRequestNumber };
+  return null;
+}
+
+/**
+ * Whether a settled outcome makes `fire` stale: a closing trigger, a later request, or — for a
+ * request — the answer to it. Without this a card could stay in *Being changed* after the answer.
+ */
+export function overtakes(fire: ChangeOccurrence, settled: { triggerCode: string; occurrence: number | null }): boolean {
+  if ((CLOSING_QUOTE_TRIGGERS as readonly string[]).includes(settled.triggerCode)) return true;
+  if (settled.occurrence === null) return false;
+  if (settled.triggerCode === 'change_requested') return settled.occurrence > fire.occurrence;
+  if (settled.triggerCode === 'change_answered') {
+    return fire.trigger === 'change_requested' ? settled.occurrence >= fire.occurrence : settled.occurrence > fire.occurrence;
+  }
+  return false;
+}
+
+/** The longest reason a status event may publish (`CT/crm.ts`), and so the longest one stored. */
+export const TRIGGER_REASON_MAX = 2000;
+
+/** `text` cut to {@link TRIGGER_REASON_MAX} with an ellipsis, never between the halves of a surrogate pair. */
+export function cutTriggerReason(text: string): string {
+  if (text.length <= TRIGGER_REASON_MAX) return text;
+  let head = text.slice(0, TRIGGER_REASON_MAX - 1);
+  const last = head.charCodeAt(head.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) head = head.slice(0, -1);
+  return `${head}…`;
+}
+
+/** The reason's name in `language` (`pl-PL` reads `pl`), else its default name. */
+export function declineReasonName(
+  reason: Pick<QuoteDeclineReasonRecord, 'defaultName' | 'name'>,
+  language: string | null,
+): string | null {
+  const code = language?.toLowerCase() ?? '';
+  const named = reason.name[code]?.trim() || reason.name[code.split('-')[0] ?? '']?.trim();
+  return named || reason.defaultName.trim() || null;
+}
+
+/** FR-052: `<name> – <comment>`, either alone, or `null` for neither. */
+function closingText(quote: TriggerQuoteFacts, language: string | null): string | null {
+  const comment = quote.cancellationReason?.trim() ? quote.cancellationReason.trim() : null;
+  const name = quote.declineReason ? declineReasonName(quote.declineReason, language) : null;
+  const text = name && comment ? `${name} – ${comment}` : (name ?? comment);
+  return text === null ? null : cutTriggerReason(text);
+}
+
 /** What a trigger's move says about its reason (SEC-1 = A, FR-044). */
 export type TriggerReasonKind = 'customer_rejection' | 'operator_cancellation' | 'trigger';
 
@@ -134,14 +239,19 @@ export interface TriggerReason {
 }
 
 /**
- * The reason of a trigger move (FR-044): the quote's cancellation text when non-empty, else the
- * trigger's sentence (`sentence`, resolved by the caller in the platform default language). The
- * customer's rejection text stays in CRM: no event carries it (SEC-1 = A). A cancellation whose
- * canceller is unknown (`canceledBy` null) is read as customer-caused: only an operator's own
- * cancellation text is ever published.
+ * The reason of a trigger move (FR-044, spec 225 FR-052): the decline reason's name in
+ * `language` (the platform default) and the quote's comment, else the trigger's sentence
+ * (`sentence`, resolved by the caller in that language). The customer's own text stays in CRM:
+ * no event carries it (SEC-1 = A). A cancellation whose canceller is unknown (`canceledBy` null)
+ * is read as customer-caused: only an operator's own text is ever published.
  */
-export function triggerReason(trigger: string, quote: TriggerQuoteFacts, sentence: string | null): TriggerReason {
-  const typed = quote.cancellationReason?.trim() ? quote.cancellationReason.trim() : null;
+export function triggerReason(
+  trigger: string,
+  quote: TriggerQuoteFacts,
+  sentence: string | null,
+  language: string | null = null,
+): TriggerReason {
+  const typed = closingText(quote, language);
   const cancellation = trigger === 'canceled' || trigger === 'draft_discarded';
   if (trigger === 'rejected' || (cancellation && quote.canceledBy !== 'admin')) {
     return {

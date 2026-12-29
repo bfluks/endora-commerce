@@ -14,12 +14,12 @@ function bundle(locale: 'en' | 'pl'): Record<string, string> {
 }
 
 describe('planQuoteLedSeed — research R-05', () => {
-  it('on a stock workflow: four stages added, won and lost recognised, eight mappings', () => {
+  it('on a stock workflow: five stages added, won and lost recognised, ten mappings', () => {
     const plan = planQuoteLedSeed({ stages: stock, mappedTriggers: new Set(), edges: new Set() });
-    expect(plan.createStages.map((stage) => stage.code)).toEqual(['shared', 'expired', 'superseded', 'discarded']);
+    expect(plan.createStages.map((stage) => stage.code)).toEqual(['shared', 'being_changed', 'expired', 'superseded', 'discarded']);
     expect(plan.recognised).toEqual(['won', 'lost']);
     expect(plan.kindMismatch).toEqual([]);
-    expect(plan.mappings).toHaveLength(8);
+    expect(plan.mappings).toHaveLength(10);
     expect(plan.mappings).toContainEqual({ triggerCode: 'accepted', opportunityStatusCode: 'won' });
     // `specs/219-quote-base-document/` FR-033 — the eighth trigger is mapped to the stage seeded for it.
     expect(plan.mappings).toContainEqual({ triggerCode: 'superseded', opportunityStatusCode: 'superseded' });
@@ -58,7 +58,29 @@ describe('planQuoteLedSeed — research R-05', () => {
   it('never overwrites a trigger an operator mapped', () => {
     const plan = planQuoteLedSeed({ stages: stock, mappedTriggers: new Set(['accepted']), edges: new Set() });
     expect(plan.mappings.map((mapping) => mapping.triggerCode)).not.toContain('accepted');
-    expect(plan.mappings).toHaveLength(7);
+    expect(plan.mappings).toHaveLength(9);
+  });
+
+  it('225 — adds the open stage being_changed after shared, maps the two change triggers, and joins it both ways', () => {
+    const plan = planQuoteLedSeed({ stages: stock, mappedTriggers: new Set(), edges: new Set() });
+    expect(plan.createStages.slice(0, 2)).toEqual([
+      { code: 'shared', kind: 'open' },
+      { code: 'being_changed', kind: 'open' },
+    ]);
+    expect(plan.mappings).toContainEqual({ triggerCode: 'change_requested', opportunityStatusCode: 'being_changed' });
+    expect(plan.mappings).toContainEqual({ triggerCode: 'change_answered', opportunityStatusCode: 'shared' });
+    const edges = plan.edges.map((edge) => `${edge.fromStatusCode}>${edge.toStatusCode}`);
+    for (const edge of ['shared>being_changed', 'being_changed>shared', 'being_changed>lost', 'being_changed>won', 'new>being_changed']) {
+      expect(edges).toContain(edge);
+    }
+  });
+
+  it('225 — a being_changed stage of another kind leaves change_requested unmapped, and change_answered still maps', () => {
+    const plan = planQuoteLedSeed({ stages: [...stock, { code: 'being_changed', kind: 'lost' }], mappedTriggers: new Set(), edges: new Set() });
+    expect(plan.kindMismatch).toEqual(['being_changed']);
+    expect(plan.mappings.map((mapping) => mapping.triggerCode)).not.toContain('change_requested');
+    expect(plan.mappings).toContainEqual({ triggerCode: 'change_answered', opportunityStatusCode: 'shared' });
+    expect(plan.edges.map((edge) => edge.toStatusCode)).not.toContain('being_changed');
   });
 
   it.each(['en', 'pl'] as const)('names every seeded stage in %s, as the bundle does', (locale) => {

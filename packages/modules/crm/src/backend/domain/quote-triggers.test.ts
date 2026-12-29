@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { triggerReason, triggersOf, triggersOwedBy, type TriggerQuoteFacts } from './quote-triggers.js';
+import { changeTriggerOwedBy, overtakes, triggerReason, triggersOf, triggersOwedBy, type TriggerQuoteFacts } from './quote-triggers.js';
 
 const SHARED_AT = '2026-12-01T10:00:00.000Z';
 
@@ -177,5 +177,101 @@ describe('triggerReason — FR-044, SEC-1 = A', () => {
     expect(
       triggerReason('canceled', { ...operatorShared, canceledBy: 'admin', cancellationReason: sentence }, sentence),
     ).toMatchObject({ stored: sentence, storedSentence: false });
+  });
+});
+
+describe('change triggers — specs/225-quote-decline-reasons/ research R-13', () => {
+  const open = { status: 'Pending', beingChanged: false, changeRequestNumber: 0, awaitingCustomerRevisionAcceptance: true };
+
+  it.each([
+    ['being changed, request 2', { ...open, beingChanged: true, changeRequestNumber: 2, awaitingCustomerRevisionAcceptance: false }, { trigger: 'change_requested', occurrence: 2 }],
+    ['answered, awaiting the customer again', { ...open, changeRequestNumber: 2 }, { trigger: 'change_answered', occurrence: 2 }],
+    ['an operator’s quote being changed', { ...open, status: 'Created from admin', beingChanged: true, changeRequestNumber: 1 }, { trigger: 'change_requested', occurrence: 1 }],
+    ['never asked', open, null],
+    ['answered, then no longer awaiting', { ...open, changeRequestNumber: 1, awaitingCustomerRevisionAcceptance: false }, null],
+    ['closed since', { ...open, status: 'Canceled', changeRequestNumber: 3 }, null],
+    ['accepted since', { ...open, status: 'Approved', changeRequestNumber: 1 }, null],
+    ['a closed quote whose moment is still set', { ...open, status: 'Expired', beingChanged: true, changeRequestNumber: 1 }, null],
+  ] as const)('the record owes: %s', (_name, record, owed) => {
+    expect(changeTriggerOwedBy(record)).toEqual(owed);
+  });
+
+  it.each([
+    ['change_requested', 2, 'change_answered', 2, true],
+    ['change_requested', 2, 'change_answered', 1, false],
+    ['change_requested', 2, 'change_requested', 3, true],
+    ['change_requested', 2, 'change_requested', 1, false],
+    ['change_answered', 2, 'change_requested', 3, true],
+    ['change_answered', 2, 'change_requested', 2, false],
+    ['change_answered', 2, 'change_answered', 3, true],
+    ['change_requested', 1, 'rejected', null, true],
+    ['change_answered', 1, 'superseded', null, true],
+    ['change_requested', 1, 'shared', null, false],
+  ] as const)('%s %i is overtaken by a settled %s %s: %s', (trigger, occurrence, settled, settledOccurrence, expected) => {
+    expect(overtakes({ trigger, occurrence }, { triggerCode: settled, occurrence: settledOccurrence })).toBe(expected);
+  });
+});
+
+describe('triggerReason with a decline reason — specs/225-quote-decline-reasons/ FR-052, research R-14', () => {
+  const sentence = 'An operator canceled the quote.';
+  const reason = { code: 'too_expensive', defaultName: 'Too expensive', name: { en: 'Too expensive', pl: 'Za drogo' } };
+  const byAdmin = { ...operatorShared, canceledBy: 'admin' as const };
+
+  it.each([
+    ['name and comment', reason, 'Budget cut', 'Za drogo – Budget cut'],
+    ['name only', reason, null, 'Za drogo'],
+    ['comment only', null, 'Budget cut', 'Budget cut'],
+  ] as const)('an operator’s cancel with %s stores and publishes the same text, in the default language', (_name, declineReason, comment, text) => {
+    expect(triggerReason('canceled', { ...byAdmin, declineReason, cancellationReason: comment }, sentence, 'pl')).toEqual({
+      stored: text,
+      storedSentence: false,
+      published: text,
+      kind: 'operator_cancellation',
+    });
+  });
+
+  it('an operator’s cancel with neither carries the trigger’s sentence', () => {
+    expect(triggerReason('canceled', { ...byAdmin, declineReason: null, cancellationReason: null }, sentence, 'pl')).toEqual({
+      stored: sentence,
+      storedSentence: true,
+      published: sentence,
+      kind: 'trigger',
+    });
+  });
+
+  it('a reason without a name in the default language reads its default name', () => {
+    const unnamed = { ...reason, name: { en: 'Too expensive' } };
+    expect(triggerReason('canceled', { ...byAdmin, declineReason: unnamed }, sentence, 'de').stored).toBe('Too expensive');
+    expect(triggerReason('canceled', { ...byAdmin, declineReason: { ...reason, name: { pl: '  ' } } }, sentence, 'pl').stored).toBe('Too expensive');
+  });
+
+  it('a customer’s decline keeps name and comment in CRM and publishes nothing', () => {
+    const declined = { ...operatorShared, canceledBy: 'customer' as const, declineReason: reason, cancellationReason: 'Found cheaper' };
+    expect(triggerReason('rejected', declined, sentence, 'en')).toEqual({
+      stored: 'Too expensive – Found cheaper',
+      storedSentence: false,
+      published: null,
+      kind: 'customer_rejection',
+    });
+  });
+
+  it('a quote whose closer is not recorded publishes nothing', () => {
+    const unknown = { ...operatorShared, canceledBy: null, declineReason: reason, cancellationReason: 'Words' };
+    expect(triggerReason('canceled', unknown, sentence, 'en')).toMatchObject({ published: null, kind: 'customer_rejection' });
+  });
+
+  it('over 2000 characters the text is cut to 2000 with an ellipsis, in both places, never inside a surrogate pair', () => {
+    const comment = 'x'.repeat(1990) + '😀'.repeat(10);
+    const cut = triggerReason('canceled', { ...byAdmin, declineReason: reason, cancellationReason: comment }, sentence, 'en');
+    expect(cut.stored).toHaveLength(2000);
+    expect(cut.stored!.endsWith('…')).toBe(true);
+    expect(cut.published).toBe(cut.stored);
+    expect(cut.stored).toBe(`Too expensive – ${comment}`.slice(0, 1999) + '…');
+
+    // 1998 code units, then a pair that would be split at 1999: the half is dropped, not kept.
+    const split = triggerReason('canceled', { ...byAdmin, declineReason: null, cancellationReason: 'y'.repeat(1998) + '😀😀' }, sentence, 'en');
+    expect(split.stored).toBe('y'.repeat(1998) + '…');
+    const exact = 'z'.repeat(2000);
+    expect(triggerReason('canceled', { ...byAdmin, declineReason: null, cancellationReason: exact }, sentence, 'en').stored).toBe(exact);
   });
 });

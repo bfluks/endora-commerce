@@ -11,6 +11,8 @@ import type { BuiltInQuoteTrigger } from './quote-triggers.js';
 export const QUOTE_TRIGGER_SENTENCES: Readonly<Record<'en' | 'pl', Readonly<Record<BuiltInQuoteTrigger, string>>>> = {
   en: {
     shared: 'The quote was shared with the customer.',
+    change_requested: 'The customer asked for a change to the quote.',
+    change_answered: 'The requested change was answered with an offer.',
     accepted: 'The customer accepted the quote.',
     converted: 'The quote was converted to an order.',
     rejected: 'The customer rejected the quote.',
@@ -21,6 +23,8 @@ export const QUOTE_TRIGGER_SENTENCES: Readonly<Record<'en' | 'pl', Readonly<Reco
   },
   pl: {
     shared: 'Oferta została udostępniona klientowi.',
+    change_requested: 'Klient poprosił o zmianę oferty.',
+    change_answered: 'Na prośbę o zmianę odpowiedziano ofertą.',
     accepted: 'Klient zaakceptował ofertę.',
     converted: 'Oferta została przekształcona w zamówienie.',
     rejected: 'Klient odrzucił ofertę.',
