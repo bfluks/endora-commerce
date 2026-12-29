@@ -166,6 +166,8 @@ export function ProjectCreate(): ReactNode {
   /** Set once the read on submit has answered: the submit runs again, from the form as it now is. */
   const [resubmitAt, setResubmitAt] = useState(0);
   const [valueMode, setValueMode] = useState<'automatic' | 'manual'>('automatic');
+  /** The mode was picked by the reader: an answer that arrives later does not pick another. */
+  const valueModeChosen = useRef(false);
   const valueByHand = !automaticValues || valueMode === 'manual';
   /** What is typed in the value now, for an answer that arrives after the form opened. */
   const typedValue = useRef({ amount: '', currency: '' });
@@ -207,7 +209,7 @@ export function ProjectCreate(): ReactNode {
     if (!on) return false;
     const typed = typedValue.current.amount.trim() !== '' || typedValue.current.currency.trim() !== '';
     const focused = ['project-create-amount', 'project-create-currency'].includes(document.activeElement?.id ?? '');
-    if (typed || focused) setValueMode('manual');
+    if ((typed || focused) && !valueModeChosen.current) setValueMode('manual');
     return typed;
   };
   useEffect(() => {
@@ -228,6 +230,7 @@ export function ProjectCreate(): ReactNode {
   }, []);
 
   const chooseValueMode = (mode: 'automatic' | 'manual'): void => {
+    valueModeChosen.current = true;
     setValueMode(mode);
     // Nothing is asked for on an automatic Project, so nothing about it is wrong.
     if (mode === 'automatic') setErrors(({ value: _value, currency: _currency, ...rest }) => rest);

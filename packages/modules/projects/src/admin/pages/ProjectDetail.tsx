@@ -93,7 +93,18 @@ export function ProjectDetail(): ReactNode {
    */
   const [valueNotice, setValueNotice] = useState<{ message: string } | null>(null);
   const valueNoticeRef = useRef<HTMLDivElement>(null);
-  const showValueNotice = useCallback((message: string): void => setValueNotice({ message }), []);
+  /**
+   * The Project in the address now. The page stays mounted from one Project to the next, so an
+   * answer asked for on the Project left meanwhile is not put on the screen of this one.
+   */
+  const shownId = useRef(id);
+  shownId.current = id;
+  const showValueNotice = useCallback(
+    (message: string): void => {
+      if (id === shownId.current) setValueNotice({ message });
+    },
+    [id],
+  );
   useEffect(() => {
     if (valueNotice !== null) valueNoticeRef.current?.focus();
   }, [valueNotice]);
@@ -159,6 +170,7 @@ export function ProjectDetail(): ReactNode {
 
   /** Read the Project again; answers whether this read succeeded (the closing window says so). */
   const reload = useCallback(async (): Promise<boolean> => {
+    if (id !== shownId.current) return false;
     const current = ++sequence.current;
     const withExtensions = extensionModules.current !== '';
     setError(null);
@@ -184,15 +196,20 @@ export function ProjectDetail(): ReactNode {
    * An answer of a write takes its slot values with it: the Project's `PATCH`
    * answers the rendered modules' `extensions` (`field-slots.md` §4). An answer
    * that carries none — a Stage move, a Member, a custom field, which write no
-   * slot field — leaves the values on screen until the next read.
+   * slot field — leaves the values on screen until the next read. The answer of a
+   * write made on a Project left meanwhile changes nothing here.
    */
-  const accept = useCallback((next: ProjectDetailData): void => {
-    setProject((previous) =>
-      next.extensions === undefined && previous?.extensions !== undefined && previous.id === next.id
-        ? { ...next, extensions: previous.extensions }
-        : next,
-    );
-  }, []);
+  const accept = useCallback(
+    (next: ProjectDetailData): void => {
+      if (id !== shownId.current) return;
+      setProject((previous) =>
+        next.extensions === undefined && previous?.extensions !== undefined && previous.id === next.id
+          ? { ...next, extensions: previous.extensions }
+          : next,
+      );
+    },
+    [id],
+  );
 
   /** The same read for the tabs, which only wait for it. */
   const reloadTab = useCallback(async (): Promise<void> => {

@@ -528,6 +528,7 @@ describe('ProjectCreate — the setting read after the form opened (223 T084)', 
     const said = await screen.findByText(en('create.value.unchecked'));
     expect(postSpy).not.toHaveBeenCalled();
     await waitFor(() => expect(said.closest('[tabindex="-1"]')).toHaveFocus());
+    expect(screen.getByRole('button', { name: en('create.submit') })).toBeEnabled();
     expect(screen.getByLabelText(new RegExp(en('field.title')))).toHaveValue('Fit-out');
     expect(amountInput('field.valueAmount')).toHaveValue('1200');
   });
@@ -637,6 +638,56 @@ describe('ProjectCreate — the setting read after the form opened (223 T084)', 
     reads.answer(false);
     await waitFor(() => expect(postSpy).toHaveBeenCalled());
     expect(postSpy.mock.calls[0]![1]).toMatchObject({ title: onScreen.trim() });
+  });
+
+  /** The setting's reads one by one, in the order they were asked for. */
+  const eachSettingRead = (): Array<{ say: (on: boolean) => void; fail: () => void }> => {
+    const reads: Array<{ say: (on: boolean) => void; fail: () => void }> = [];
+    settingAnswer = () =>
+      new Promise((resolve, reject) =>
+        reads.push({
+          say: (on) => resolve({ data: { setting: 'members', automaticValues: on } }),
+          fail: () => reject(new Error('Down.')),
+        }),
+      );
+    return reads;
+  };
+
+  it('keeps Automatic, chosen while it reads the setting on submit, when that read answers', async () => {
+    const reads = eachSettingRead();
+    await renderForm();
+    const atOpen = reads.length;
+    await fillRequired();
+    await typeValue();
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    await waitFor(() => expect(reads.length).toBe(atOpen + 1));
+    for (const read of reads.slice(0, atOpen)) read.say(true);
+    await waitFor(() => expect(choice('manual')).toBeChecked());
+    await userEvent.click(choice('automatic'));
+    expect(choice('automatic')).toBeChecked();
+    reads[atOpen]!.say(true);
+    await waitFor(() => expect(postSpy).toHaveBeenCalled());
+    expect(postSpy.mock.calls[0]![1]).not.toHaveProperty('valueOverride');
+    expect(postSpy.mock.calls[0]![1]).not.toHaveProperty('value');
+  });
+
+  it('does not ask again when the first read fails after the read on submit has answered', async () => {
+    const reads = eachSettingRead();
+    await renderForm();
+    const atOpen = reads.length;
+    await fillRequired();
+    await typeValue();
+    postSpy.mockRejectedValueOnce(new Error('Down.'));
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    await waitFor(() => expect(reads.length).toBe(atOpen + 1));
+    reads[atOpen]!.say(false);
+    await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(1));
+    for (const read of reads.slice(0, atOpen)) read.fail();
+    const create = await screen.findByRole('button', { name: en('create.submit') });
+    await waitFor(() => expect(create).toBeEnabled());
+    await userEvent.click(create);
+    await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(2));
+    expect(reads.length).toBe(atOpen + 1);
   });
 });
 
