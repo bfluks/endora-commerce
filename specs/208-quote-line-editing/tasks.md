@@ -1404,7 +1404,8 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   3. *Overview* (`QuoteLinesReadTable`): the *No variant* mark, *Set variant* for `rfqs:handle` only,
      and the VAT note (`RfqDetail.line-variant-lines`); a variant set restarts *Modify* from the re-read
      quote.
-  4. `DetailSidebarLayout` in `components/`, one wrapper on every tab (`besideFrom`, default `xl`).
+  4. `DetailSidebarLayout`: one wrapper on every tab; the admin kit's since the next merge of master,
+     with the `xl` / `2xl` columns passed as its `className`.
   5. Measured on the production build (superseding the vite dev numbers first written here; see the
      keystroke note below for the method): at 1,000 lines, 10 groups, 50 separators and 2 attribute
      columns, median ms from key press to the committed frame, merged / master: *Modify* quantity
@@ -1484,6 +1485,8 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
      (b) fewer sticky cells per row (e.g. the product cell only, the total and actions scrolling) — a
      design decision on §2a; (c) one sticky overlay column instead of a sticky cell per row — a
      rebuild of the table; (d) rendering only the rows near the viewport — excluded for this round.
+     **Owner's decision (2026-12-29):** the three sticky columns stay and the remaining gap at 1,000
+     lines is accepted; none of the options is taken.
   5. Tests: `kit-line-groups-memo-rows` (one keystroke: one row's cells, handle and menu, grouped and
      not; a host with a new `renderLine` each render draws every row; group rename in every other row's
      menu; *Move up* / *Move down* at the ends after moves, and a step from a row not redrawn acts on the

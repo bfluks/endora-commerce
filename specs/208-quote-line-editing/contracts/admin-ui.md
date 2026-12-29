@@ -177,7 +177,7 @@ export interface SettingsSettingInputZoneProps {
   (`LineVariantDialog`); `rfqs:read` alone sees the mark only. Once set, *Modify* starts again from
   the re-read quote, so the line's name, variant and line catalogue entry follow. Under the totals
   the read table says whose VAT they are (issue #3309: the payer's, or that it may change with the
-  billing address). `DetailSidebarLayout` lives in `components/` and is one wrapper with and without
+  billing address). The admin kit's `DetailSidebarLayout` is one wrapper with and without
   a sidebar, on every tab.
 - **Measured** (Chromium, real admin app, fake API; 0 and 4 attribute columns, English and Polish; second
   review round: also 1280 and 1366 px, with and without groups, with and without sidebar content): at

@@ -10,6 +10,7 @@ import { EditorSection } from '@endora-commerce/admin-kit/ui';
 import { renderWithI18n } from '../../helpers/render-with-i18n';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
 import { markup } from '../../helpers/react-ids';
+import { LATE_SIDEBAR_MODULE, LATE_SIDEBAR_TAB, lateSidebar } from '../../helpers/late-sidebar';
 import { expectNoAxeViolations } from '../../helpers/axe';
 
 /**
@@ -117,13 +118,7 @@ const RFQ = {
   version: 3,
 };
 
-async function renderDetail(options: {
-  readonly registry: typeof REGISTRY | [];
-  readonly permissions: readonly string[];
-  readonly present: readonly string[];
-  readonly rfq?: Record<string, unknown>;
-}): Promise<HTMLElement> {
-  cleanup();
+function answerReads(rfq: Record<string, unknown>): void {
   getSpy.mockImplementation((url: string) => {
     if (url === '/api/v1/admin/custom-fields/definitions?entityType=quote_request') {
       return Promise.resolve({ data: [] });
@@ -132,9 +127,19 @@ async function renderDetail(options: {
     // depends on whether that read has settled yet.
     if (url.endsWith('/line-catalog')) return Promise.resolve({ data: { columns: [], kind: null, entries: {} } });
     if (url.endsWith('/history')) return Promise.resolve({ data: { entries: [] } });
-    if (url.startsWith('/api/v1/admin/quote-requests/')) return Promise.resolve({ data: options.rfq ?? RFQ });
+    if (url.startsWith('/api/v1/admin/quote-requests/')) return Promise.resolve({ data: rfq });
     return Promise.resolve({ data: [] });
   });
+}
+
+async function renderDetail(options: {
+  readonly registry: typeof REGISTRY | [];
+  readonly permissions: readonly string[];
+  readonly present: readonly string[];
+  readonly rfq?: Record<string, unknown>;
+}): Promise<HTMLElement> {
+  cleanup();
+  answerReads(options.rfq ?? RFQ);
   const { container } = renderWithI18n(
     withSession(
       <MemoryRouter initialEntries={[`/quote-requests/${RFQ_ID}`]}>
@@ -192,6 +197,8 @@ describe('RfqDetail — the quote_request.detail.sidebar zone', () => {
       expect(grid.className).toContain(`${from}:grid-cols-[minmax(0,1fr)_20rem]`);
       expect(grid.className.split(' ').some((name) => name.startsWith(`${other}:grid-cols`))).toBe(false);
       expect(aside.className).toContain(`${from}:col-start-2`);
+      // The kit's own columns from `lg` are undone, not merely joined by ours.
+      expect(grid.className).not.toContain('lg:grid-cols-[');
     };
     beside('xl');
     const user = userEvent.setup();
@@ -203,6 +210,26 @@ describe('RfqDetail — the quote_request.detail.sidebar zone', () => {
     beside('xl');
     expect(screen.getByRole('complementary', { name: SIDEBAR_LABEL })).toBe(aside);
     expect(within(aside).getByText(`first for ${RFQ_ID}`)).toBe(probe);
+  });
+
+  it('keeps the open tab mounted, with what was typed in it, when the sidebar is filled later (issue #3717)', async () => {
+    answerReads(RFQ);
+    const { LateSidebar, expectTabKept } = lateSidebar('quote_request.detail.sidebar', 'quote_request.detail.tabs');
+    renderWithI18n(
+      withSession(
+        <MemoryRouter initialEntries={[`/quote-requests/${RFQ_ID}?tab=${LATE_SIDEBAR_TAB}`]}>
+          <Routes>
+            <Route path="/quote-requests/:id" element={<LateSidebar><RfqDetail /></LateSidebar>} />
+          </Routes>
+        </MemoryRouter>,
+        {
+          session: adminSession({ permissions: ['quote_requests:read'] }),
+          presence: modulePresence({ present: ['quote_requests', LATE_SIDEBAR_MODULE] }),
+        },
+      ),
+      { core: CORE_EN, quote_requests: QR_EN },
+    );
+    await expectTabKept();
   });
 
   it('passes axe with the sidebar drawn', async () => {

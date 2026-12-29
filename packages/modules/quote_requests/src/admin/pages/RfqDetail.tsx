@@ -47,6 +47,7 @@ import type { LineGroupsEditorLineSlots, ProductBrowserPick, ProductBrowserRules
 import {
   CustomFieldValuesPanel,
   DetailHeaderActions,
+  DetailSidebarLayout,
   LineGroupsEditor,
   ModalDialog,
   NoFixedPriceMarker,
@@ -102,7 +103,6 @@ import {
 } from '../reference-view.js';
 import { RfqHistory } from './RfqHistory.js';
 import { PartiesCard } from '../components/PartiesCard.js';
-import { DetailSidebarLayout, SIDEBAR_BESIDE } from '../components/DetailSidebarLayout.js';
 import { rfqPageNotice, shareRefusalFromArrival, type ShownShareRefusal } from './rfq-page-notice.js';
 import {
   SectionSummary,
@@ -176,6 +176,26 @@ type RfqStatus =
 
 /** The note that says why Approve, Convert and the PDF wait for the Modify draft (issue #1469). */
 const DRAFT_NOTE_ID = 'rfq-modify-unsaved-note';
+
+/**
+ * From which width the detail sidebar stands beside the tabs (spec 208, contracts/admin-ui.md §2a):
+ * on *Modify* from `2xl` (1536 px) only, below which it left the line table too narrow for a line's
+ * product, quantity and agreed price; on every other tab from `xl` (1280 px). `grid` goes to the
+ * kit's `DetailSidebarLayout` and undoes its own `lg` columns; `tabs` and `sidebar` are the classes of
+ * its two children.
+ */
+const SIDEBAR_BESIDE = {
+  xl: {
+    grid: 'lg:grid-cols-1 xl:grid-cols-[minmax(0,1fr)_20rem]',
+    tabs: 'xl:col-start-1',
+    sidebar: 'xl:col-start-2 xl:row-start-1',
+  },
+  '2xl': {
+    grid: 'lg:grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_20rem]',
+    tabs: '2xl:col-start-1',
+    sidebar: '2xl:col-start-2 2xl:row-start-1',
+  },
+} as const;
 
 interface AdminRfqItem {
   id: string;
@@ -1155,7 +1175,7 @@ export function RfqDetail(): ReactNode {
           rounds the strip's corners, but it also clips the Modify tab's
           product-picker dropdown, so the clip is dropped while Modify is open. */}
       <DetailSidebarLayout
-        besideFrom={tab === 'modify' ? '2xl' : 'xl'}
+        className={SIDEBAR_BESIDE[tab === 'modify' ? '2xl' : 'xl'].grid}
         sidebar={
           sidebarShown && id !== undefined ? (
             // Issue #1452 (UX audit DS-20) — what other modules say about the request, as
