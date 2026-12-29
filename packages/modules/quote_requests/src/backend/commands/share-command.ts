@@ -29,6 +29,8 @@ import type { PartyCandidatesService } from '../services/party-candidates-servic
 import { payerFreezeRefusal } from '../services/party-rules.js';
 import { assertNotSuperseded } from '../services/superseded-guard.js';
 import { makeSupersedeQuoteRequestCommand } from './supersede-command.js';
+import { makeEndChangeRequestCommand } from './change-request-command.js';
+import { isBeingChanged } from '../services/change-request-state.js';
 
 /**
  * `quote_request.share` — an operator shares an unshared quote with its
@@ -105,6 +107,8 @@ interface LockedRow {
   /** What `quote_requests.visibility` reads of a base (`specs/222-quote-request-visibility/`). */
   readonly created_by_admin_user_id: string | null;
   readonly assigned_admin_user_id: string | null;
+  /** `specs/225-quote-decline-reasons/` — whether a kept-open base is being changed. */
+  readonly change_requested_at: Date | string | null;
 }
 
 export function makeShareQuoteRequestCommand(
@@ -128,7 +132,7 @@ export function makeShareQuoteRequestCommand(
       // The rows are read past the tenant filter: A may be out of this administrator's reach, which
       // step 5 judges and nothing tells.
       const [plain] = await em.execute<LockedRow[]>(
-        `select "id", "organization_id", "status", "base_quote_request_id", "base_quote_on_share", "created_by_admin_user_id", "assigned_admin_user_id" from "quote_requests" where "id" = ?`,
+        `select "id", "organization_id", "status", "base_quote_request_id", "base_quote_on_share", "created_by_admin_user_id", "assigned_admin_user_id", "change_requested_at" from "quote_requests" where "id" = ?`,
         [input.quoteRequestId],
       );
       if (!plain) throw notFound();
@@ -157,7 +161,7 @@ export function makeShareQuoteRequestCommand(
       const locked = new Map(
         (
           await em.execute<LockedRow[]>(
-            `select "id", "organization_id", "status", "base_quote_request_id", "base_quote_on_share", "created_by_admin_user_id", "assigned_admin_user_id" from "quote_requests"
+            `select "id", "organization_id", "status", "base_quote_request_id", "base_quote_on_share", "created_by_admin_user_id", "assigned_admin_user_id", "change_requested_at" from "quote_requests"
               where "id" in (${baseId === null ? '?' : '?, ?'}) order by "id" for update`,
             baseId === null ? [input.quoteRequestId] : [input.quoteRequestId, baseId],
           )
@@ -275,6 +279,20 @@ export function makeShareQuoteRequestCommand(
             deps,
           ),
         );
+      }
+      // `specs/225-quote-decline-reasons/` (FR-032, DR-14; research R-04) — a kept-open base that is
+      // being changed is answered by this share, only when the share may act on it (`outcome` is
+      // `keep_open` exactly then). Otherwise nothing runs: no write, version, audit entry or event.
+      if (
+        outcome === 'keep_open' &&
+        base !== undefined &&
+        isBeingChanged({
+          status: base.status as QuoteRequest['status'],
+          changeRequestedAt: base.change_requested_at == null ? null : new Date(base.change_requested_at),
+        })
+      ) {
+        if (!run) throw new Error('quote_request.share: answering the base quote needs the Command Bus (ctx.run).');
+        await run(makeEndChangeRequestCommand({ quoteRequestId: base.id, answeredByQuoteRequestId: quote.id }));
       }
       return {
         result: { quote },

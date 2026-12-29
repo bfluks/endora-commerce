@@ -13,6 +13,7 @@ import { OPEN_QUOTE_REQUEST_STATUSES, isUuidShape } from '@endora-commerce/contr
 import { lazyEntityExtensionReads, type EntityExtensionReads } from '@endora-commerce/platform/kernel';
 import { QuoteRequest } from '../entities/quote-request.entity.js';
 import { QuoteRequestItem } from '../entities/quote-request-item.entity.js';
+import { isBeingChanged } from './change-request-state.js';
 import { QuoteRequestEvent } from '../entities/quote-request-event.entity.js';
 import { loadArrangedQuoteLines, toLineGroup } from './line-order.js';
 import { quoteRequestAmount } from './quote-amount.js';
@@ -191,17 +192,10 @@ export class QuoteRequestReadService implements QuoteRequestReadPort {
    * while *Canceled*, comes from the live list with every name (events-and-ports.md §2).
    */
   async #records(em: EntityManager, quotes: readonly QuoteRequest[]): Promise<QuoteRequestRecord[]> {
-    const unrecorded = quotes.filter((quote) => quote.canceledAt != null && quote.canceledBy == null).map((quote) => quote.id);
-    const fromHistory = new Map<string, 'customer' | 'admin' | null>();
-    if (unrecorded.length > 0) {
-      const entries = await em.find(
-        QuoteRequestEvent,
-        { quoteRequestId: { $in: unrecorded }, eventType: 'canceled' },
-        { orderBy: { createdAt: 'asc', id: 'asc' } },
-      );
-      // In order, so the latest entry of each quote is the one kept.
-      for (const entry of entries) fromHistory.set(entry.quoteRequestId, closerOfCanceledEntry(entry));
-    }
+    const fromHistory = await closersFromHistory(
+      em,
+      quotes.filter((quote) => quote.canceledAt != null && quote.canceledBy == null).map((quote) => quote.id),
+    );
     const reasons = await loadDeclineReasons(em, {
       ids: quotes.filter((quote) => quote.status === 'Canceled').map((quote) => quote.declineReasonId),
     });
@@ -243,6 +237,23 @@ export class QuoteRequestReadService implements QuoteRequestReadPort {
     for (const [id, lines] of linesByQuote) amounts.set(id, quoteRequestAmount(lines, currencies.get(id)));
     return amounts;
   }
+}
+
+/** The closer of each quote of `ids` by its latest `canceled` entry; one read, none for no id. */
+export async function closersFromHistory(
+  em: EntityManager,
+  ids: readonly string[],
+): Promise<Map<string, 'customer' | 'admin' | null>> {
+  const closers = new Map<string, 'customer' | 'admin' | null>();
+  if (ids.length === 0) return closers;
+  const entries = await em.find(
+    QuoteRequestEvent,
+    { quoteRequestId: { $in: [...ids] }, eventType: 'canceled' },
+    { orderBy: { createdAt: 'asc', id: 'asc' } },
+  );
+  // In order, so the latest entry of each quote is the one kept.
+  for (const entry of entries) closers.set(entry.quoteRequestId, closerOfCanceledEntry(entry));
+  return closers;
 }
 
 /**
@@ -300,6 +311,8 @@ export function toQuoteRequestRecord(
     sharedAt: quote.sharedAt ?? null,
     ...(closer !== undefined ? { canceledBy: closer } : {}),
     ...(reason !== undefined ? { declineReason: reason } : {}),
+    beingChanged: isBeingChanged(quote),
+    changeRequestNumber: quote.changeRequestNumber ?? 0,
     currency: quote.currency,
     version: quote.version,
     createdAt: quote.createdAt,

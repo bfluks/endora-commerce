@@ -219,6 +219,7 @@ const NOTIFICATION_EMAIL_VARIABLES = {
   revisionNumber: { key: 'quote.revisionNumber', label: 'Offer revision number', sampleValue: '2' },
   lineCount: { key: 'quote.lineCount', label: 'Number of lines', sampleValue: '4' },
   reason: { key: 'reason', label: 'Reason given', sampleValue: 'The delivery date does not work for us.' },
+  comment: { key: 'comment', label: 'What the buyer asked to change', sampleValue: 'Could you offer delivery in two parts?' },
 } as const;
 
 const V = NOTIFICATION_EMAIL_VARIABLES;
@@ -226,7 +227,7 @@ const CUSTOMER_COMMON = [V.number, V.url, V.customer, V.organization, V.channel]
 // The operator e-mails link into the admin panel when ADMIN_BASE_URL is set (spec 179 OQ-1, #1204).
 const OPERATOR_COMMON = [V.number, V.adminUrl, V.customer, V.organization, V.channel];
 
-/** The eleven notification e-mails — {@link manifest}'s `transactionalEmails`, after `quote_request_pdf`. */
+/** The twelve notification e-mails — {@link manifest}'s `transactionalEmails`, after `quote_request_pdf`. */
 const QUOTE_NOTIFICATION_EMAILS = [
   {
     code: 'quote_request_customer_submitted',
@@ -290,6 +291,13 @@ const QUOTE_NOTIFICATION_EMAILS = [
     group: 'quote_requests',
     description: 'Sent to the customer side when a sales representative cancels a quote request.',
     variables: [...CUSTOMER_COMMON, V.reason],
+  },
+  {
+    code: 'quote_request_customer_change_requested',
+    name: 'Change requested (customer)',
+    group: 'quote_requests',
+    description: 'Sent to the customer side when a buyer asks for a change to the offer on a quote request.',
+    variables: [...CUSTOMER_COMMON, V.actor, V.comment],
   },
   {
     code: 'quote_request_operator_submitted',
@@ -689,6 +697,10 @@ export const manifest = defineModuleManifest({
     { code: 'RFQ_DECLINE_REASON_NOT_FOUND' },
     { code: 'RFQ_DECLINE_REASON_NAME_TAKEN' },
     { code: 'RFQ_DECLINE_REASON_IN_USE' },
+    // `specs/225-quote-decline-reasons/` — change requests.
+    { code: 'RFQ_NO_OFFER_TO_CHANGE' },
+    { code: 'RFQ_CHANGE_ALREADY_REQUESTED' },
+    { code: 'RFQ_BEING_CHANGED' },
   ],
   /**
    * `rfqs:handle` is declared in the core `PERMISSION_CATALOGUE`, which carries

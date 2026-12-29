@@ -71,6 +71,8 @@ export class QuoteRequest {
     | 'supersededAt'
     | 'declineReasonId'
     | 'canceledBy'
+    | 'changeRequestedAt'
+    | 'changeRequestNumber'
     | 'version';
 
   @PrimaryKey({ type: 'uuid' })
@@ -283,6 +285,18 @@ export class QuoteRequest {
    */
   @Property({ type: 'string', length: 16, nullable: true })
   canceledBy?: 'customer' | 'admin' | null;
+
+  /**
+   * `specs/225-quote-decline-reasons/` (data-model §2, research R-04) — the latest change request
+   * the seller has not answered. Read only through `change-request-state.ts`: being changed is this
+   * **and** an open status.
+   */
+  @Property({ type: 'datetime', nullable: true })
+  changeRequestedAt?: Date | null;
+
+  /** How many change requests the quote has had; only grows. */
+  @Property({ type: 'integer', default: 0 })
+  changeRequestNumber: number = 0;
 
   @Property({ type: 'integer' })
   version: number = 0;

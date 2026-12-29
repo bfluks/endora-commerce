@@ -68,7 +68,7 @@ import { createAccessorySuggestions } from './services/accessory-suggestions.js'
 import { createQuoteVisibility, type QuoteVisibility, type QuoteVisibilityDeps } from './services/quote-visibility.js';
 import { createVisibilitySettingValidator } from './services/visibility-setting-validator.js';
 import { createLineSettingsValidator } from './services/line-settings-validator.js';
-import { QuoteRequestReadService } from './services/quote-request-read-port.js';
+import { closersFromHistory, QuoteRequestReadService } from './services/quote-request-read-port.js';
 import { QuoteRequestCustomFieldCarryReceiver } from './services/quote-request-custom-field-carry-receiver.js';
 import { QuoteRequestCommandService } from './services/quote-request-command-port.js';
 import {
@@ -121,6 +121,7 @@ import { createQuoteRequestDocumentType } from './document/quote-request-documen
 import { QUOTE_REQUEST_PDF_EMAIL_CODE } from './commands/document-template-commands.js';
 import { QUOTE_REQUEST_PDF_EMAIL_DEFAULT } from './email-templates/quote-pdf-defaults.js';
 import { QUOTE_NOTIFICATION_EMAIL_DEFAULTS } from './email-templates/quote-notification-defaults.js';
+import { loadDeclineReasons } from './services/decline-reason-names.js';
 
 /**
  * `quote_requests` — four settings resolvers that belonged to the module
@@ -806,6 +807,9 @@ export function registerModule(ctx: ModuleContext): void {
           // rather than writing as the system, whose line check refuses nothing.
           operator: () =>
             commandPortOperator(resolveCommandActor(), async (adminUserId) => (await rfqAdminContextFor(admins, roles, adminUserId)).roleLabel),
+          declineReasons: (ids) => loadDeclineReasons(ctx.cradle<QuoteRequestsCradle>().emFactory(), { ids }),
+          closerFromHistory: async (id) =>
+            (await closersFromHistory(ctx.cradle<QuoteRequestsCradle>().emFactory(), [id])).get(id) ?? null,
         });
       })
       .singleton(),

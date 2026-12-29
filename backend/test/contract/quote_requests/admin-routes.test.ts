@@ -8,6 +8,7 @@ import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 import { TEST_ADMIN_ID, TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import {
   adminCreateQuoteRequestSchema,
+  quoteRequestSchema,
   RFQ_CREATED_BY_ADMIN_EVENT,
   type RfqCreatedByAdminEventPayload,
 } from '@endora-commerce/contracts';
@@ -412,12 +413,100 @@ describe('Admin Quote Requests routes (US2)', () => {
       });
     });
 
+    it("answers an operator whose saved language is Polish with the reason's Polish name, in the list, the detail and the list of reasons", async () => {
+      const quote = await createPendingRfq();
+      const cancelled = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/quote-requests/${quote.id}/cancel`,
+        cookies: ADMIN,
+        payload: { reasonCode: 'price_too_high' },
+      });
+      expect(cancelled.statusCode, cancelled.body).toBe(200);
+      const setLanguage = (preferredLanguage: string) =>
+        h.app.inject({ method: 'PATCH', url: '/api/v1/admin/me/preferred-language', cookies: ADMIN, payload: { preferredLanguage } });
+      const me = (await h.app.inject({ method: 'GET', url: '/api/v1/admin/me', cookies: ADMIN })).json() as { data?: { preferredLanguage?: string | null } };
+      expect((await setLanguage('pl')).statusCode).toBe(200);
+      try {
+        for (const row of [await listed(quote.id), await detail(quote.id)]) {
+          expect(row).toMatchObject({ declineReason: { code: 'price_too_high', name: 'Za wysoka cena' }, canceledBy: 'admin' });
+        }
+        const reasons = await h.app.inject({ method: 'GET', url: '/api/v1/admin/quote-requests/decline-reasons', cookies: ADMIN });
+        expect((reasons.json() as { data: Array<{ code: string; label: string }> }).data.map((r) => [r.code, r.label])).toEqual([
+          ['price_too_high', 'Za wysoka cena'],
+          ['old_reason', 'Old reason'],
+        ]);
+      } finally {
+        await setLanguage(me.data?.preferredLanguage ?? 'en');
+      }
+      // The control: the same reads in English name it by its default name.
+      expect(await detail(quote.id)).toMatchObject({ declineReason: { code: 'price_too_high', name: 'Price too high' } });
+    });
+
     it('a cancelled quote whose closer is not recorded names nobody, and no reason', async () => {
       const quote = await createPendingRfq();
       await sql(`update "quote_requests" set "status" = 'Canceled', "canceled_at" = now(), "canceled_by" = null where "id" = ?`, [quote.id]);
       for (const row of [await listed(quote.id), await detail(quote.id)]) {
         expect(row).toMatchObject({ status: 'Canceled', declineReason: null, canceledBy: null });
       }
+    });
+  });
+
+  /**
+   * `specs/225-quote-decline-reasons/` T022 (admin-api.md §3; FR-030, FR-034) — a quote being changed
+   * in the admin list and detail, its unanswered request with comment, moment and author, and the
+   * history entry; all gone from the detail once a revision answers it.
+   */
+  describe('225 — change requests', () => {
+    const ADMIN = { b2b_session: 'stub-admin-session' };
+    const CUSTOMER = { b2b_session: 'stub-customer-session' };
+    const listed = async (id: string) => {
+      const res = await h.app.inject({ method: 'GET', url: '/api/v1/admin/quote-requests?pageSize=200', cookies: ADMIN });
+      return (res.json() as { data: Array<Record<string, unknown> & { id: string }> }).data.find((row) => row.id === id);
+    };
+    const detail = async (id: string) =>
+      ((await h.app.inject({ method: 'GET', url: `/api/v1/admin/quote-requests/${id}`, cookies: ADMIN })).json() as { data: Record<string, unknown> }).data;
+
+    it('beingChanged in list and detail, the request with comment, time and author, the history kind with its note; null after the answer', async () => {
+      const created = await h.app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/quote-requests',
+        cookies: ADMIN,
+        payload: { organizationId: TEST_ORGANIZATION_ID, customerAccountId: TEST_CUSTOMER_ID, items: [{ productId: SEED_PRODUCT_101_ID, quantity: 1, agreedUnitPrice: 5 }] },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const { id } = (created.json() as { data: { id: string } }).data;
+      const open = await h.app.inject({ method: 'POST', url: `/api/v1/admin/quote-requests/${id}/share`, cookies: ADMIN, payload: {} });
+      expect(open.statusCode, open.body).toBe(200);
+      expect(await listed(id)).toMatchObject({ beingChanged: false });
+      expect(await detail(id)).toMatchObject({ beingChanged: false, changeRequest: null });
+
+      const asked = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/quote-requests/${id}/request-change`,
+        cookies: CUSTOMER,
+        payload: { expectedRevisionNumber: 1, comment: 'Lower the price' },
+      });
+      expect(asked.statusCode, asked.body).toBe(200);
+      expect(await listed(id)).toMatchObject({ beingChanged: true });
+      const changed = await detail(id);
+      expect(changed).toMatchObject({
+        beingChanged: true,
+        changeRequest: { comment: 'Lower the price', requestedAt: expect.any(String), requestedBy: { displayName: expect.any(String) } },
+      });
+      expect(quoteRequestSchema.safeParse(changed).success).toBe(true);
+      const history = await h.app.inject({ method: 'GET', url: `/api/v1/admin/quote-requests/${id}/history`, cookies: ADMIN });
+      const entries = (history.json() as { data: { entries: Array<{ kind: string; note: string | null; actor: { kind: string } }> } }).data.entries;
+      expect(entries.find((entry) => entry.kind === 'change_requested')).toMatchObject({ note: 'Lower the price', actor: { kind: 'customer' } });
+
+      const revised = await h.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/quote-requests/${id}`,
+        cookies: ADMIN,
+        payload: { items: [{ productId: SEED_PRODUCT_101_ID, quantity: 1, agreedUnitPrice: 4 }] },
+      });
+      expect(revised.statusCode, revised.body).toBe(200);
+      expect(await detail(id)).toMatchObject({ beingChanged: false, changeRequest: null, awaitingCustomerRevisionAcceptance: true });
+      expect(await listed(id)).toMatchObject({ beingChanged: false });
     });
   });
 });

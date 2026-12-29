@@ -199,6 +199,33 @@ describe('Quote request notifications with a module off (WP-12, T111)', () => {
     },
   );
 
+  // `specs/225-quote-decline-reasons/` T022 (FR-035, FR-063, R-09) — the bell off: the change request
+  // is stored, and its bell record closes skipped_module_off; control: the customer e-mail is sent.
+  it('admin_notifications off: a change request is stored and its bell record closes skipped_module_off', async () => {
+    const id = await submitted();
+    await revised(id);
+    await withModuleOff('admin_notifications', 'deactivated', async () => {
+      const res = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/quote-requests/${id}/request-change`,
+        cookies: org.requester.cookies,
+        payload: { expectedRevisionNumber: 2, comment: 'Two deliveries' },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      await pass();
+    });
+    const changed = (await recordsOf(id)).filter((record) => record.change === 'change_requested');
+    const bell = changed.filter((record) => record.channel === 'admin_in_app');
+    expect(bell.length).toBeGreaterThan(0);
+    for (const record of bell) expect(record).toMatchObject({ status: 'skipped_module_off', attempts: 0 });
+    expect(changed.filter((record) => record.channel === 'customer_email').map((record) => record.status)).toContain('sent');
+    const [quote] = await h.em().fork().execute<Array<{ change_request_number: number }>>(
+      `select "change_request_number" from "quote_requests" where "id" = ?`,
+      [id],
+    );
+    expect(quote!.change_request_number).toBe(1);
+  });
+
   describe('quote_requests off: the delivery worker idles and the records wait', () => {
     let redis: Redis;
     let queue: Queue;

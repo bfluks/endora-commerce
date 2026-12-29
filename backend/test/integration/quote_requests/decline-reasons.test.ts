@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { ERROR_CODES, type QuoteRequestCommandPort } from '@endora-commerce/contracts';
+import { ERROR_CODES, type QuoteRequestCommandPort, type QuoteRequestReadPort } from '@endora-commerce/contracts';
 import { withSystemScope, withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
 import { resolveTenantContext } from '@endora-commerce/platform/composition';
 import { runWithTenantContext, type TenantContext } from '../../../src/tenancy/tenant-context.js';
@@ -18,9 +18,16 @@ import {
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 import { seedOtherTestCustomer } from '../../helpers/seed-organizations.js';
 import { shareQuoteRequestForTest } from '../../helpers/quote-request-share.js';
+import { ageQuoteRequest } from '../../helpers/quote-request-age.js';
 import { AdminRole, AdminUser, OrganizationSalesRepAssignment } from '../../helpers/package-entities.js';
 import type { DeclineReasonService } from '../../../../packages/modules/quote_requests/src/backend/services/decline-reason-service.js';
 import type { RfqAdminService } from '../../../../packages/modules/quote_requests/src/backend/services/rfq-admin-service.js';
+import type { RfqService } from '../../../../packages/modules/quote_requests/src/backend/services/rfq-service.js';
+import type {
+  RfqExpiryRule,
+  RfqExpiryWorker,
+  RfqExpiryWorkerDeps,
+} from '../../../../packages/modules/quote_requests/src/backend/services/rfq-expiry-worker.js';
 
 /**
  * `specs/225-quote-decline-reasons/` T006 (FR-001 – FR-005, FR-060; research R-02, R-03) — the
@@ -219,7 +226,16 @@ describe('quote_requests — declining and cancelling with a reason', () => {
   const sql = <T = unknown>(statement: string, params: unknown[] = []): Promise<T> =>
     h.em().fork().getConnection().execute(statement, params) as Promise<T>;
   const handle = () =>
-    (h.container.resolve('quoteRequests') as { handle(): { declineReasons: DeclineReasonService; adminService: RfqAdminService } }).handle();
+    (
+      h.container.resolve('quoteRequests') as {
+        handle(): {
+          declineReasons: DeclineReasonService;
+          adminService: RfqAdminService;
+          rfqService: RfqService;
+          expiryWorker: RfqExpiryWorker;
+        };
+      }
+    ).handle();
   const asPlatform = <T>(work: () => Promise<T>) => withSystemScopeActingFor(TEST_ADMIN_ID, 'spec 225: an operator', work);
   const inject = (method: 'GET' | 'POST' | 'PUT', url: string, cookies: Record<string, string>, payload?: unknown) =>
     h.app.inject({ method, url, cookies, ...(payload === undefined ? {} : { payload: payload as Record<string, unknown> }) });
@@ -383,6 +399,105 @@ describe('quote_requests — declining and cancelling with a reason', () => {
     const port = h.container.resolve<QuoteRequestCommandPort>('quoteRequestCommandPort');
     const record = await asPlatform(() => port.cancel(viaPort.id, { reason: null }));
     expect(record).toMatchObject({ status: 'Canceled', canceledBy: 'admin' });
+  });
+
+  it('an HTTP decline and an HTTP cancel without a reason succeed while a reason is active, and store none', async () => {
+    await addReason('Price too high');
+    const offered = await operatorQuote();
+    const declined = await reject(offered.id, offered.revision);
+    expect(declined.statusCode, declined.body).toBe(200);
+    expect(await closure(offered.id)).toEqual({ status: 'Canceled', code: null, canceled_by: 'customer' });
+
+    const open = await operatorQuote();
+    const cancelled = await cancel(open.id);
+    expect(cancelled.statusCode, cancelled.body).toBe(200);
+    expect(await closure(open.id)).toEqual({ status: 'Canceled', code: null, canceled_by: 'admin' });
+  });
+
+  it("the buyer's Command with the requirement on refuses a decline without a reason, writing nothing; with one it closes", async () => {
+    await addReason('Price too high');
+    const quote = await operatorQuote();
+    const buyer = resolveTenantContext({ kind: 'customer', customerAccountId: TEST_CUSTOMER_ID, organizationId: TEST_ORGANIZATION_ID });
+    const ctx = { customerAccountId: TEST_CUSTOMER_ID, organizationId: TEST_ORGANIZATION_ID };
+    const decline = (reasonCode?: string) =>
+      runWithTenantContext(buyer, () =>
+        handle().rfqService.rejectRevision(quote.id, ctx, quote.revision, 'Too dear', {
+          ...(reasonCode ? { reasonCode } : {}),
+          requireDeclineReason: true,
+        }),
+      );
+    const before = await footprint(quote.id);
+
+    expect(await refusalOf(decline())).toEqual({ status: 422, code: ERROR_CODES.RFQ_DECLINE_REASON_REQUIRED });
+    expect(await footprint(quote.id)).toEqual(before);
+
+    await decline('price_too_high');
+    expect(await closure(quote.id)).toEqual({ status: 'Canceled', code: 'price_too_high', canceled_by: 'customer' });
+  });
+
+  it("the command port's cancel answers the reason it stored, every name of it", async () => {
+    await asPlatform(() => reasons().create({ defaultName: 'Price too high', name: { pl: 'Za wysoka cena' } }, 'en'));
+    const quote = await operatorQuote();
+    const port = h.container.resolve<QuoteRequestCommandPort>('quoteRequestCommandPort');
+    const record = await asPlatform(() => port.cancel(quote.id, { reason: 'Volume too small', reasonCode: 'price_too_high' }));
+    expect(record).toMatchObject({
+      status: 'Canceled',
+      canceledBy: 'admin',
+      cancellationReason: 'Volume too small',
+      declineReason: { code: 'price_too_high', defaultName: 'Price too high', name: { pl: 'Za wysoka cena' } },
+    });
+  });
+
+  it("a reason archived after a cancel is still named by the quote's detail, its history and the read port (FR-025)", async () => {
+    const reason = await addReason('Price too high');
+    const quote = await operatorQuote();
+    const res = await cancel(quote.id, { reasonCode: 'price_too_high' });
+    expect(res.statusCode, res.body).toBe(200);
+    await asPlatform(() => reasons().archive(reason.id, 'en'));
+    expect((await reasons().list('en', { activeOnly: true })).map((row) => row.code)).toEqual([]);
+
+    const named = { code: 'price_too_high', name: 'Price too high' };
+    const detail = await inject('GET', `${QR}/${quote.id}`, ADMIN);
+    expect((detail.json() as { data: unknown }).data).toMatchObject({ declineReason: named });
+    const history = await inject('GET', `${QR}/${quote.id}/history`, ADMIN);
+    const entries = (history.json() as { data: { entries: Array<{ kind: string; declineReason?: unknown }> } }).data.entries;
+    expect(entries.find((entry) => entry.kind === 'canceled')).toMatchObject({ declineReason: named });
+    const record = await asPlatform(() => h.container.resolve<QuoteRequestReadPort>('quoteRequestReadPort').findById(quote.id));
+    expect(record).toMatchObject({ declineReason: { code: 'price_too_high', defaultName: 'Price too high' } });
+  });
+
+  it('expiry and superseding close a quote without a reason while one is active (FR-016)', async () => {
+    await addReason('Price too high');
+    // Expiry: a pass whose rule reaches only a quote nobody touched for ten years.
+    const lapsed = await operatorQuote();
+    await ageQuoteRequest(h.em(), lapsed.id, new Date(Date.now() - 3650 * 24 * 60 * 60 * 1000));
+    const [{ sales_channel_id: channel } = { sales_channel_id: null }] = await sql<Array<{ sales_channel_id: string | null }>>(
+      `select "sales_channel_id" from "quote_requests" where "id" = ?`,
+      [lapsed.id],
+    );
+    const rule: RfqExpiryRule = { byChannel: new Map(channel ? [[channel, 3000]] : []), withoutChannel: 3000 };
+    // The module's own worker class and dependencies, with this rule: a type-only import keeps the
+    // module's entities loaded once.
+    const worker = handle().expiryWorker;
+    const Worker = worker.constructor as new (deps: RfqExpiryWorkerDeps) => RfqExpiryWorker;
+    const deps = (worker as unknown as { deps: RfqExpiryWorkerDeps }).deps;
+    const sweep = await new Worker({ ...deps, resolveExpiryRule: async () => rule }).sweep();
+    expect(sweep.failedCount).toBe(0);
+    expect(await closure(lapsed.id)).toEqual({ status: 'Expired', code: null, canceled_by: null });
+
+    // Superseding: sharing a derived quote whose choice is *close* closes its base.
+    const base = await operatorQuote();
+    const derived = await inject('POST', QR, ADMIN, {
+      organizationId: TEST_ORGANIZATION_ID,
+      customerAccountId: TEST_CUSTOMER_ID,
+      baseQuoteRequestId: base.id,
+      baseQuoteOnShare: 'close',
+      items: [{ productId: SEED_PRODUCT_101_ID, quantity: 3, agreedUnitPrice: 11 }],
+    });
+    expect(derived.statusCode, derived.body).toBe(201);
+    const shared = await inject('POST', `${QR}/${(derived.json() as { data: { id: string } }).data.id}/share`, ADMIN, {});
+    expect(shared.statusCode, shared.body).toBe(200);
+    expect(await closure(base.id)).toEqual({ status: 'Superseded', code: null, canceled_by: null });
   });
 
   it('a named archived reason is refused on the customer\'s decline, the operator\'s cancel and the command port alike', async () => {
