@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { TranslationLanguage } from './platform-language.js';
 import {
   addressSnapshotSchema,
+  calendarDateSchema,
   canonicalUuidSchema,
   isoDateTimeSchema,
   OriginReferenceSchema,
@@ -613,11 +614,11 @@ export const customerQuoteDeclineReasonListResponseSchema = z.object({ data: z.a
 export const quoteCanceledBySchema = z.enum(['customer', 'admin']);
 export type QuoteCanceledBy = z.infer<typeof quoteCanceledBySchema>;
 
-/** A calendar day, `YYYY-MM-DD`, that exists: a period's first or last day (FR-042). */
-export const quoteCalendarDaySchema = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/)
-  .refine((day) => new Date(`${day}T00:00:00.000Z`).toISOString().startsWith(day), { message: 'Not a calendar day' });
+/**
+ * A calendar day, `YYYY-MM-DD`, that exists: a period's first or last day (FR-042). Before
+ * 9999-12-31, so the midnight that ends the period still has a four-digit year.
+ */
+export const quoteCalendarDaySchema = calendarDateSchema.refine((day) => day < '9999-12-31', { message: 'Too far in the future' });
 
 /**
  * `GET /api/v1/admin/quote-requests/decline-report` (admin-api.md §5) — both days required and

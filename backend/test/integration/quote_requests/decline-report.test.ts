@@ -180,9 +180,10 @@ describe('quote_requests — decline report', () => {
     await quote({ closedAt: '1999-03-24T13:00:00Z', reasonId: price, status: 'Completed' });
     await quote({ closedAt: '1999-03-24T14:00:00Z', status: 'Expired' });
     await quote({ closedAt: '1999-03-24T15:00:00Z', status: 'Superseded' });
-    // After the period, and the two at its edges: 00:30 on the first day and on the day after the
+    // After the period — at noon and at the very midnight that ends it — and the two at its edges: 00:30 on the first day and on the day after the
     // last in Warsaw — winter time at the start, summer time at the end.
     await quote({ closedAt: '1999-03-29T12:00:00Z', reasonId: price });
+    await quote({ closedAt: '1999-03-29T00:00:00Z', reasonId: price });
     await quote({ closedAt: '1999-03-21T23:30:00Z', reasonId: price });
     await quote({ closedAt: '1999-03-28T22:30:00Z', reasonId: price, canceledBy: 'admin' });
     // Hidden from the narrowed readers: by reach and by the visibility setting both, with a reason

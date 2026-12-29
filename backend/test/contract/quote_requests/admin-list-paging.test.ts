@@ -290,6 +290,11 @@ describe('Admin quote request list — closure filters and the decline report (s
     return body.data.map((row) => Object.keys(q).find((name) => q[name] === row.id)!).sort();
   }
   const status = async (url: string, cookies = ADMIN.cookies) => (await h.app.inject({ method: 'GET', url, cookies })).statusCode;
+  async function expectValidationError(url: string): Promise<void> {
+    const res = await h.app.inject({ method: 'GET', url, ...ADMIN });
+    expect(res.statusCode, res.body).toBe(400);
+    expect((res.json() as { error: { code: string } }).error.code).toBe('VALIDATION_FAILED');
+  }
 
   beforeAll(async () => {
     h = await setupBackendServer();
@@ -310,7 +315,8 @@ describe('Admin quote request list — closure filters and the decline report (s
     await quote('cancelled', { canceled_by: 'admin', canceled_at: day });
     await quote('discardedDraft', { canceled_by: 'admin', canceled_at: day, shared_with_customer: false });
     await quote('closerNotRecorded', { canceled_by: null, canceled_at: day });
-    await quote('withReason', { canceled_by: 'customer', canceled_at: new Date('2004-06-16T12:00:00Z'), decline_reason_id: reasonId });
+    // At the midnight that ends 2004-06-15: outside that day's period, inside the next day's.
+    await quote('withReason', { canceled_by: 'customer', canceled_at: new Date('2004-06-16T00:00:00Z'), decline_reason_id: reasonId });
     await quote('orderedSince', { status: 'Completed', canceled_by: 'customer', canceled_at: day, decline_reason_id: reasonId });
     await quote('expired', { status: 'Expired', expired_at: day });
     await quote('superseded', { status: 'Superseded', superseded_at: day });
@@ -355,11 +361,15 @@ describe('Admin quote request list — closure filters and the decline report (s
     ['a reason and no reason together', 'declineReason=a&withoutDeclineReason=true'],
     ['a reversed period', 'closedFrom=2004-06-16&closedTo=2004-06-15'],
     ['a day that does not exist', 'closedFrom=2004-02-30'],
+    ['a closing day that is not a date', 'closedFrom=x'],
+    ['a month that does not exist', 'closedFrom=2026-13-01'],
+    ['an empty closing day', 'closedTo='],
+    ['a last day past the bound', 'closedTo=9999-12-31'],
     ['a malformed reason code', 'declineReason=Bad-Code'],
     ['an unknown closer', 'closedBy=system'],
     ['a being-changed value other than true', 'beingChanged=false'],
   ])('refuses %s with 400', async (_what, query) => {
-    expect(await status(`${LIST}?${query}`)).toBe(400);
+    await expectValidationError(`${LIST}?${query}`);
   });
 
   it('answers the report to rfqs:read, refuses a role without it, and refuses a reversed or half period', async () => {
@@ -368,5 +378,14 @@ describe('Admin quote request list — closure filters and the decline report (s
     expect(await status(`${report}?from=2004-06-01&to=2004-06-30`, NONE)).toBe(403);
     expect(await status(`${report}?from=2004-06-30&to=2004-06-01`)).toBe(400);
     expect(await status(`${report}?from=2004-06-01`)).toBe(400);
+  });
+
+  it.each([
+    ['a first day that is not a date', 'from=x&to=2004-06-30'],
+    ['a month that does not exist', 'from=2026-13-01&to=2026-12-31'],
+    ['an empty last day', 'from=2004-06-01&to='],
+    ['a last day past the bound', 'from=2004-06-01&to=9999-12-31'],
+  ])('refuses on the report %s with 400', async (_what, query) => {
+    await expectValidationError(`/api/v1/admin/quote-requests/decline-report?${query}`);
   });
 });
