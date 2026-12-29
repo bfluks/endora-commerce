@@ -124,12 +124,14 @@ describe('RfqList — closure filters (specs/225-quote-decline-reasons/, FR-041)
     const user = await renderList('/quote-requests?closedFrom=2026-03-07&closedTo=2026-03-01');
     expect(lastListRequest().has('closedFrom')).toBe(false);
     expect(lastListRequest().has('closedTo')).toBe(false);
-    expect(screen.getByText(OWN['list.filter.closedNotApplied']!).closest('[role="status"]')).not.toBeNull();
+    const region = screen.getByText(OWN['list.filter.closedNotApplied']!).closest('[role="status"]')!;
     const dateChip = (key: string) => screen.getAllByRole('button').find((b) => b.getAttribute('aria-label')?.includes(OWN[key]!));
     expect(dateChip('list.filter.closedFrom')).toBeDefined();
     await user.click(dateChip('list.filter.closedTo')!);
     await waitFor(() => expect(lastListRequest().get('closedFrom')).toBe('2026-03-07'));
     expect(lastListRequest().has('closedTo')).toBe(false);
-    expect(screen.queryByText(OWN['list.filter.closedNotApplied']!)).toBeNull();
+    // The live region outlives its text: one mounted together with the text may go unread.
+    expect(region.isConnected).toBe(true);
+    expect(region.textContent).toBe('');
   });
 });

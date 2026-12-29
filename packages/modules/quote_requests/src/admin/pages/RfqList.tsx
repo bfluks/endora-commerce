@@ -1206,31 +1206,32 @@ export function RfqList(): ReactNode {
         />
       }
       notice={
-        notice !== null || droppedCustomFields.length > 0 || closedPeriodInvalid ? (
-          <>
+        <>
+          {/* Always mounted: a live region that appears together with its text may go unread. */}
+          <div role="status" className={closedPeriodInvalid ? undefined : 'sr-only'}>
             {closedPeriodInvalid ? (
-              <Alert variant="warning" live="polite">
+              <Alert variant="warning">
                 <AlertDescription>{own('list.filter.closedNotApplied')}</AlertDescription>
               </Alert>
             ) : null}
-            {notice !== null ? (
-              <Alert variant="destructive">
-                <AlertDescription>{notice}</AlertDescription>
-              </Alert>
-            ) : null}
-            {droppedCustomFields.length > 0 ? (
-              <Alert variant="warning">
-                <AlertDescription>
-                  {t('customFieldFilters.notice.dropped', {
-                    fields: droppedCustomFields
-                      .map((key) => customFieldDisplayName(customFieldFields.fields, key, language))
-                      .join(', '),
-                  })}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-          </>
-        ) : null
+          </div>
+          {notice !== null ? (
+            <Alert variant="destructive">
+              <AlertDescription>{notice}</AlertDescription>
+            </Alert>
+          ) : null}
+          {droppedCustomFields.length > 0 ? (
+            <Alert variant="warning">
+              <AlertDescription>
+                {t('customFieldFilters.notice.dropped', {
+                  fields: droppedCustomFields
+                    .map((key) => customFieldDisplayName(customFieldFields.fields, key, language))
+                    .join(', '),
+                })}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </>
       }
       pagination={refusedCustomField === null ? pager.footer(total) : null}
     >
