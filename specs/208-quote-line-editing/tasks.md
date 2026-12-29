@@ -1492,6 +1492,14 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
      `RfqCreatePage.rerender` (new). Existing test changed: `RfqDetail.modify-rerender` — assertions
      added (each line keystroke draws that line's handle and menu and no other line's; separator, note
      and days draw none), nothing removed or loosened.
+  6. **Checks** (at most 2 workers): admin suite `--shard=1/2` 600 files, 6479 tests, exit 0;
+     `--shard=2/2` exit 1 on its first run (the new `RfqCreatePage.rerender` under load: the price asked
+     on opening landed inside a later count; the opening now waits for it), then 600 files, 6266 tests,
+     exit 0; `mod-quote-requests` tests 1437, exit 0 (admin-kit has no suite of its own: its tests are
+     the admin suite's `test/components` and `test/kit`); `typecheck` of admin, admin-kit,
+     mod-quote-requests, mod-orders and their `lint`, `check:naming`, `check:language`,
+     `check:docs-translations`, `check:text-budget`, `i18n:hardcoded`, `check:bundle-pairing`: exit 0.
+     Not run here: PostgreSQL suites, `check:release-intent`.
 
 **Verification**: T072; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqCreatePage.product-browser.test.tsx test/modules/quote_requests/RfqCreatePage.groups.test.tsx test/modules/quote_requests/RfqCreatePage.share.test.tsx`;
 `pnpm --filter backend run i18n:hardcoded`.
