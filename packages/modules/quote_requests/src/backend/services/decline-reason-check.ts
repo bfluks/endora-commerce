@@ -3,27 +3,13 @@ import { ERROR_CODES } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 
 /**
- * `specs/225-quote-decline-reasons/` (FR-010, FR-011, FR-015; research R-03, R-05) — whether a
- * decline or cancel may go ahead with the reason it names, judged **inside** its Command.
+ * `specs/225-quote-decline-reasons/` (research R-03, R-05) — judged inside the decline's or cancel's
+ * Command, after its not-found and status refusals and before the quote row's lock: a caller who
+ * may not see a quote never learns whether a reason is required, and a 404 never waits for the list.
  *
- * The order of a decline's and a cancel's refusals (R-05, FR-065), of which this is step 3:
- *
- *  1. not found, on a plain read and before any lock — one body for an id that is unknown,
- *     malformed, of another Organization, unshared (customer) or hidden (administrator);
- *  2. superseded, the status, the version or revision the caller read;
- *  3. **the list's lock, then the reason** — here;
- *  4. the quote row's lock (`lockUnchangedRow`), with steps 1–2 judged again on the locked row: its
- *     version is the one read, so nothing of them can have changed.
- *
- * So a caller who may not see a quote never learns whether a reason is required, and a 404 never
- * waits for the list's lock.
- *
- * **The list's lock.** Every write to the list takes it exclusively (`decline-reason-service.ts`);
- * a decline that names a reason, or whose path requires one, takes it shared, so declines never
- * wait for each other. A decline therefore sees the list as it stands before or after an add or an
- * archive, never halfway, and the reason it names cannot be deleted under it. The lock is taken
- * before the quote row and held to the end of the transaction; a list write never locks a quote
- * row, so the order is one way only.
+ * Every list write takes the list's lock exclusively, a judgement takes it shared: a decline sees
+ * the list before or after a write, never halfway, and its reason cannot be deleted under it. A list
+ * write never locks a quote row, so the lock order is one way only.
  */
 
 /** The key of the list's advisory lock, the repository's `hashtextextended` pattern. */
@@ -63,7 +49,7 @@ export function declineReasonUnavailable(): HttpError {
 }
 
 /**
- * Step 3 of the order above. Takes the list's lock only when there is something to judge: a named
+ * Takes the list's lock only when there is something to judge: a named
  * reason, or a path that requires one. Answers the named reason, or `null` when none is named and
  * none is required now.
  *

@@ -464,6 +464,10 @@ nazwy widać też na starych ofertach, a powód zarchiwizowany zachowuje nazwę 
   wpisu, a w razie jego braku z rodzaju autora. **Wpis, który nikogo nie wskazuje, daje teraz `null`**;
   wcześniej dawał `admin`.
 - `quoteRequestCommandPort.cancel` przyjmuje opcjonalny `reasonCode`.
+- **CRM**, dla oferty, której zamykającego nigdy nie zapisano: szansa sprzedaży przechodzi tym samym
+  wyzwalaczem co dotąd (`canceled`, a dla nieudostępnionego szkicu `draft_discarded`), a komentarz
+  anulowania nadal jest przy niej zapisywany, ale jego tekst **nie jest już publikowany** w zdarzeniach
+  CRM: anulowanie, o którym nie wiadomo, że wykonał je operator, jest traktowane jak anulowanie klienta.
 - Wpisy audytu `quote_request.cancel` i `quote_request.respond_to_revision` zawierają kod powodu
   (`declineReasonCode`), gdy go wskazano, oraz informację, czy podano komentarz (`hasReason`); nigdy
   komentarza ani nazwy powodu.
@@ -475,13 +479,20 @@ nazwy widać też na starych ofertach, a powód zarchiwizowany zachowuje nazwę 
 
 Migracja dodaje pustą tabelę `quote_decline_reasons` oraz kolumny `quote_requests.decline_reason_id`
 i `quote_requests.canceled_by` i uzupełnia `canceled_by` dla zamkniętych ofert. Jest addytywna:
-żaden proces nie musi być zatrzymany. Przy obciążonej tabeli kończy się błędem po 3 sekundach i niczego
-nie zmienia; uruchom ją ponownie.
+żaden proces nie musi być zatrzymany.
+
+Od swojego `alter table` do zatwierdzenia partii migracji trzyma blokadę `ACCESS EXCLUSIVE` na
+`quote_requests`, więc strony ofert i zapisy w tym czasie czekają: około 1,6 s przy 200 000 ofert, z
+których 30 000 jest anulowanych, i dłużej, im więcej jest ofert anulowanych. Jej `lock_timeout`
+wynoszący 3 sekundy ogranicza tylko czekanie na tę blokadę: przy obciążonej tabeli kończy się błędem po
+3 sekundach i niczego nie zmienia; uruchom ją ponownie.
 
 Proces poprzedniego wydania, który działa dalej po migracji (wdrożenie stopniowe albo wycofanie kodu),
-zamyka oferty bez `canceled_by`. Port odczytu odczytuje je poprawnie z historii. Gdy działa już tylko to
-wydanie, popraw kolumnę tym poleceniem. Zmienia ono tylko wiersze, które tego wymagają, a ponowne
-uruchomienie niczego nie zmienia:
+zamyka oferty bez `canceled_by`. Port odczytu odczytuje je poprawnie z historii, ale dopóki nie
+zostanie uruchomione poniższe polecenie, odpowiedzi panelu administracyjnego i klienta nie wskazują
+zamykającego (`canceledBy: null`) dla ofert zamkniętych przez poprzednie wydanie, gdy działały oba.
+Gdy działa już tylko to wydanie, popraw kolumnę tym poleceniem. Zmienia ono tylko wiersze, które tego
+wymagają, a ponowne uruchomienie niczego nie zmienia:
 
 ```sql
 update quote_requests q set canceled_by = c.closer
@@ -496,6 +507,124 @@ from (
 ) c
 where q.id = c.quote_request_id and c.closer is not null and q.canceled_by is null and q.status = 'Canceled';
 ```
+
+## Prośby o zmianę {#change-requests}
+
+Klient, który otrzymał ofertę, może zamiast ją zaakceptować lub odrzucić **poprosić o zmianę**,
+z komentarzem, co ma się zmienić. Oferta jest wtedy **w trakcie zmian**, dopóki sprzedawca nie
+odpowie. To nie jest status: oferta pozostaje *Pending* lub *Created from admin*, a odpowiedzi API
+podają obok statusu `beingChanged: true`.
+
+**W tym wydaniu** sklep nie ma jeszcze przycisku do tego; klient API może poprosić przez poniższą
+trasę. Operatorzy widzą prośbę na liście ofert (plakietka *W trakcie zmian*), w historii (wpis
+*Klient poprosił o zmianę* z komentarzem) i w dzwonku panelu.
+
+### Prośba {#change-requests-asking}
+
+`POST /api/v1/quote-requests/:id/request-change`, treść `{ expectedRevisionNumber, comment }`, ścisła.
+Komentarz jest przycinany i musi mieć od 1 do 2000 znaków, inaczej `400 VALIDATION_FAILED`. Prosić
+mogą te same osoby, które mogą ofertę zaakceptować lub odrzucić; odpowiedź to `200` z ofertą. Limit
+to 30 próśb na minutę na wywołującego i ofertę (`429 RATE_LIMITED`).
+
+Odmowy przychodzą w tej kolejności:
+
+| Odmowa | Kiedy |
+| --- | --- |
+| `404` | identyfikator jest nieznany, błędny, innej organizacji lub oferta nie jest udostępniona klientowi — jedna treść dla wszystkich |
+| `409 RFQ_SUPERSEDED` | oferta została zastąpiona nowszą |
+| `409 RFQ_CHANGE_ALREADY_REQUESTED` | o zmianę już poproszono, a sprzedawca nie odpowiedział |
+| `409 RFQ_NO_OFFER_TO_CHANGE` | żadna oferta nie czeka na klienta: oferta jest zamknięta, zaakceptowana albo to zapytanie, na które sprzedawca jeszcze nie odpowiedział |
+| `409 VERSION_CONFLICT` | oferta została zmieniona od chwili, gdy klient ją odczytał |
+
+O ofertę po terminie ważności też można poprosić. Jedna prośba naraz: następna jest możliwa po
+odpowiedzi sprzedawcy, a każda prośba zostaje w historii.
+
+### Gdy oferta jest w trakcie zmian {#change-requests-state}
+
+- Klient **nie może jej zaakceptować**: `POST …/accept-revision` odpowiada `409 RFQ_BEING_CHANGED`,
+  bez względu na to, kto utworzył ofertę, choć jej rewizja się nie zmieniła. Odrzucenie pozostaje
+  możliwe.
+- `awaitingCustomerRevisionAcceptance` ma wartość `false`, więc czytnik, który nie zna próśb o zmianę,
+  też nie zaproponuje *Akceptuj*.
+- Klient nie może edytować pozycji oferty.
+- Termin ważności i automatyczne wygasanie działają dalej: prośba liczy się jako aktywność, więc
+  odliczanie do wygaśnięcia zaczyna się od niej, a termin ważności w przyszłości chroni ofertę jak
+  dotąd.
+
+### Jak się kończy {#change-requests-answer}
+
+| Co się dzieje | Wynik |
+| --- | --- |
+| Operator zapisuje rewizję | oferta znów czeka na klienta |
+| Udostępniono ofertę opartą na tej i pozostawiono tę otwartą, a robi to operator, który ją widzi | oferta znów czeka na klienta, na niezmienionych warunkach |
+| To samo udostępnienie przez operatora, który jej nie widzi | udostępnienie się udaje; ta oferta pozostaje nietknięta i nadal w trakcie zmian |
+| Oferta zostaje zatwierdzona, anulowana, odrzucona, wygasa, zostaje zastąpiona lub zrealizowana zamówieniem | oferta jest zamknięta lub zaakceptowana i nigdy nie jest w trakcie zmian |
+| Klient używa *Złóż ponownie* | nic: powstaje nowe zapytanie, a to pozostaje w trakcie zmian |
+
+**Zapis operatora, który podaje wersję, zostaje odrzucony, jeśli od niej przyszła prośba o zmianę.**
+Panel administracyjny zawsze wysyła `If-Match`, więc operator, który edytował ofertę w chwili prośby,
+dostaje `409 VERSION_CONFLICT` i najpierw widzi komentarz. **W API `If-Match` pozostaje opcjonalny:
+zapis bez niego jest przyjmowany i liczy się jako odpowiedź sprzedawcy.**
+
+### Gdzie ją widać {#change-requests-reads}
+
+| Czytnik | Co dostaje |
+| --- | --- |
+| Lista i szczegóły w panelu, lista i szczegóły klienta | `beingChanged: boolean` |
+| Szczegóły w panelu | `changeRequest: { comment, requestedAt, requestedBy: { displayName } } \| null`, tylko w trakcie zmian |
+| Szczegóły klienta | `changeRequest: { comment, requestedAt } \| null`, tylko w trakcie zmian |
+| Historia w panelu | wpis rodzaju `change_requested`, komentarz w `note` |
+| Historia klienta (`events`) | zdarzenie typu `change-requested`, komentarz w `payload.note` |
+| `quoteRequestReadPort` (`QuoteRequestRecord`) | `beingChanged` i `changeRequestNumber` (0 = nigdy); nigdy komentarz |
+
+### Powiadomienia {#change-requests-notifications}
+
+O prośbie o zmianę informujemy tak jak o odrzuceniu przez klienta: stronę klienta e-mailem, członków
+innych niż proszący przez centrum powiadomień i push, a operatorów przez dzwonek panelu; bez e-maila
+do operatora. E-mail **Prośba o zmianę (klient)** (`quote_request_customer_change_requested`) ma własny
+edytowalny szablon ze zmiennymi pozostałych e-maili do klienta oraz `actor.name` i `comment`. Komentarz
+jest tylko w tym e-mailu; dzwonek, centrum i push podają numer oferty. Przy wyłączonym dzwonku prośba i
+tak zostaje zapisana.
+
+### Dla programistów {#change-requests-api}
+
+- Nowe zdarzenia w procesie, nieoferowane webhookom: `rfq.change_requested.v1`
+  (`rfqId`, `organizationId`, `customerAccountId`, `revisionNumber`, `changeRequestNumber`) oraz
+  `rfq.change_answered.v1` (`rfqId`, `organizationId`, `changeRequestNumber`,
+  `answeredByQuoteRequestId`), to drugie tylko przy udostępnieniu pozostawiającym ofertę otwartą.
+  Rewizję, która odpowiada, ogłasza `rfq.modified.v1`. Żadne nie zawiera komentarza.
+- Nowe, audytowane polecenia: `quote_request.request_change` i, jako polecenie podrzędne
+  udostępnienia, `quote_request.end_change_request`. Ich wpisy audytu zawierają `changeRequestNumber`,
+  rewizję i wersję, nigdy komentarz.
+- Rodzaj wpisu historii `change_requested` i typ zdarzenia `change-requested` to nowe wartości
+  `QuoteRequestHistoryEntryKind` i `RfqEventType`, oznaczonych teraz jako zbiory, które rosną: nieznaną
+  wartość pokaż taką, jaka jest.
+- Kody błędów `RFQ_NO_OFFER_TO_CHANGE`, `RFQ_CHANGE_ALREADY_REQUESTED` i `RFQ_BEING_CHANGED` (409).
+
+### Aktualizacja {#change-requests-upgrade}
+
+Migracja dodaje `quote_requests.change_requested_at` i `quote_requests.change_request_number`,
+rozszerza ograniczenie typów zdarzeń `quote_request_events` o `change-requested` i dodaje indeks
+częściowy. Niczego nie uzupełnia i nie wymaga zatrzymania procesów. Od pierwszego `alter table` do
+zatwierdzenia partii migracji trzyma blokadę `ACCESS EXCLUSIVE` na `quote_requests` i
+`quote_request_events`; pracą pod nią jest budowa indeksu, około 30 ms przy 200 000 ofert. Jej
+3-sekundowy `lock_timeout` ogranicza czekanie na blokady: przy zajętej tabeli kończy się błędem po
+3 sekundach, niczego nie zmienia i można ją uruchomić ponownie.
+
+**Wycofanie kodu** jest możliwe, z dwoma skutkami, dopóki to wydanie nie zacznie znów działać:
+poprzednie wydanie nie odmawia akceptacji, więc **klient może zaakceptować ofertę w trakcie zmian**;
+a zapisana w nim rewizja nie kończy prośby o zmianę. Gdy działa już tylko to wydanie, napraw to drugie
+tym poleceniem; zmienia tylko wiersze, które tego wymagają, a ponowne uruchomienie niczego nie zmienia:
+
+```sql
+update quote_requests set change_requested_at = null
+where change_requested_at is not null and awaiting_customer_revision_acceptance
+  and status in ('Pending', 'Created from admin');
+```
+
+Udostępnienie z pozostawieniem otwartej oferty wykonane przez poprzednie wydanie zostawia starszą
+ofertę w trakcie zmian; operator odpowiada na nią rewizją. Wycofanie migracji jest odrzucane, dopóki
+zapisana jest jakaś prośba o zmianę.
 
 ## Strony oferty: oddział, osoba kontaktowa i płatnik {#parties}
 
