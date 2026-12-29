@@ -9,10 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 const deleted: string[] = [];
+const written: unknown[][] = [];
 const jar = vi.hoisted(() => new Map<string, string>());
 vi.mock('next/headers', () => ({
   cookies: async () => ({
     get: (name: string) => (jar.has(name) ? { name, value: jar.get(name)! } : undefined),
+    set: (...args: unknown[]) => written.push(args),
     delete: (name: string) => deleted.push(name),
   }),
   headers: async () => new Headers(),
@@ -20,11 +22,24 @@ vi.mock('next/headers', () => ({
 
 const { POST } = await import('../../app/api/flash/route');
 const { ForgetFlash } = await import('../../components/ForgetFlash');
-const { readQuoteAnswerFlash } = await import('../../lib/session');
+const { readQuoteAnswerFlash, setQuoteAnswerFlash } = await import('../../lib/session');
 
 describe('the answer to a quote (spec 225)', () => {
   const QUOTE = '11111111-2222-4333-8444-555555555555';
   afterEach(() => jar.clear());
+
+  // Out of the page's scripts' reach, and gone within the minute the redirect back needs.
+  it('is kept for a minute, where no script reads it', async () => {
+    written.length = 0;
+    await setQuoteAnswerFlash('change-requested', QUOTE);
+    expect(written).toEqual([
+      [
+        'b2b_quote_answer_flash',
+        `change-requested:${QUOTE}`,
+        { path: '/', httpOnly: true, sameSite: 'lax', secure: expect.any(Boolean), maxAge: 60 },
+      ],
+    ]);
+  });
 
   it.each([
     [`rejected:${QUOTE}`, 'rejected'],
