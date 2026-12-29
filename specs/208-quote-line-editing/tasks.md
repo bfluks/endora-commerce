@@ -1389,6 +1389,46 @@ route cases [PG]; `pnpm --filter @endora-commerce/mod-quote-requests run typeche
   7. `quote_requests.kind_attribute`'s description (EN, PL, manifest, module page, re-pinned) says every
      administrator who may open a quote sees its values in the summary.
 
+
+  *Status (merge of upstream `master` `084158cbaa`, 2026-12-29, on `feat/208-h-quote-screens`):* done.
+  Master's 1,000-line quote work (#3700, #943, #3742), the missing variant (#3558) and the payer's VAT
+  (#3309) on 208's screens; contracts/admin-ui.md §2a states the per-row redraw rule. By point:
+  1. *Modify*: `ModifyTerms` holds the note and the days; a line's product field, marks, cells and
+     description and a separator's title and *Remove* are memoised with identity-stable callbacks; the
+     draft is compared by identity; the prefill goes through `resolveCustomerPrices`, one `setRows` per
+     chunk. A keystroke in quantity, agreed price, description or a separator title redraws its own
+     row, one in the terms none (`RfqDetail.modify-rerender`, extended). Pickers take `knownLabels`
+     (stored and picked names).
+  2. Create: master's batched queue with *Try again* and `create.line.pricesFailed` on 208's rows;
+     `retryPrice` reads `rowsRef` and the pricing buyer; removing a row clears its failed state.
+  3. *Overview* (`QuoteLinesReadTable`): the *No variant* mark, *Set variant* for `rfqs:handle` only,
+     and the VAT note (`RfqDetail.line-variant-lines`); a variant set restarts *Modify* from the re-read
+     quote.
+  4. `DetailSidebarLayout` in `components/`, one wrapper on every tab (`besideFrom`, default `xl`).
+  5. Measured in Chromium (vite dev, React development build, fake API; 1,000 lines, 10 groups, 50
+     separators, 2 attribute columns; median ms per keystroke, merged / master): *Modify* quantity
+     1044 / 542, price 816 / 585, description 1130 / –, separator title 780 / –, note 104 / 35;
+     the input handler alone 650–660 / 385–410. Opening *Modify* 5.2–6.3 s / 3.9–4.5 s. Create:
+     quantity 983 / 678, price 1005 / 691, description 971, separator 1026; handler 833–887 / 657–662;
+     opening 5.8 s / 3.4–3.7 s; every create row is redrawn per keystroke, as on master. Fixed on the
+     way: `LineTableScroll` measured (forced layout) after every render, and its `--lines-end-width`
+     on the container restyled all rows when a total widened (about 340 ms a key); the editor's line
+     menu searched the whole list per line. What remains is 208's table itself: about 2,100 table rows
+     with three sticky cells each, the editor's handle and menu per row (as on master), and a table
+     layout of about 70 ms a key against 7 ms for master's grid.
+  6. Existing tests changed (lookups and fakes, no expectation weakened): `rfq-reference-fixtures`
+     takes the permissions in its options (four callers); master's `modify-rerender`,
+     `modify-large` and `modify-product` find 208's rows (`row`, column-and-line names); the create
+     fakes answer every line of a batched price call by its key, and two create tests wait for the
+     batch (one call for two lines, and the price landing after the queue's 10 ms window).
+  - **Checks** (at most 2 workers), every one exit 0: admin suite in two shards (599 + 599 files,
+    6474 + 6257 tests); `mod-quote-requests` (1437) and `mod-i18n` (342) tests; backend unit tests
+    naming quote_requests, settings or i18n (34 files, 537 tests; `settings/manifest-reconciler` and
+    `settings/settings-resolver` are outside the unit config and were not run); `typecheck` of the
+    whole workspace; `lint` of admin, admin-kit, mod-quote-requests; `check:naming`,
+    `check:language`, `check:docs-translations` (both Polish pages re-pinned), `check:text-budget`,
+    `i18n:hardcoded`, `check:bundle-pairing`. Not run here: PostgreSQL suites, `check:release-intent`.
+
 **Verification**: T072; `pnpm --filter admin exec vitest run test/modules/quote_requests/RfqCreatePage.product-browser.test.tsx test/modules/quote_requests/RfqCreatePage.groups.test.tsx test/modules/quote_requests/RfqCreatePage.share.test.tsx`;
 `pnpm --filter backend run i18n:hardcoded`.
 

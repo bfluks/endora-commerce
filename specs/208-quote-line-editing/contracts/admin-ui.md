@@ -147,6 +147,30 @@ export interface SettingsSettingInputZoneProps {
   app bar, 192 px bottom for the save bar fixed below 1024 px, 112 px from 1024 px), and
   `LineTableScroll` scrolls the page by that margin when the browser does not (a field inside a sticky
   wrapper, e.g. the description).
+- **A keystroke redraws its own row (merge of master `084158cbaa`, issues #3700 and #943).** On
+  *Modify* a keystroke in a line's quantity, agreed price or description, or in a separator's title,
+  redraws that row's own parts alone; one in the header note or the validity days (`ModifyTerms`,
+  its own state) redraws no row. A line's product field, marks, cells and description row are
+  memoised components (`ModifyLineProduct`, `ModifyLineMarks`, `ModifyLineCells`,
+  `ModifyLineDescription`), a separator's title field and *Remove* are memoised inside
+  `SeparatorRow`, the row callbacks keep their identity, the draft is compared with its baseline by
+  identity, and the agreed-price prefill applies one update per chunk of up to 200 lines. What is
+  drawn on each render is what the editor draws per row — the drag handle and the line's menu — and
+  the identity cell's shell around them; section summaries, totals and the kind summary follow
+  every keystroke. The product pickers take the names the screen holds (`knownLabels`: the quote's
+  lines and every product picked on the form), so no line asks the catalogue for its name.
+  `LineTableScroll` measures once laid out, on scroll and on a size change of the container or the
+  table — never after every render — and writes `--lines-end-width` on the table's footer, which
+  alone reads it, so a typed figure that widens the total restyles no row. The create screen keeps
+  redrawing every row on a keystroke, as it does on master. Tests: `RfqDetail.modify-rerender`
+  (with descriptions, separator titles and a line in a group that holds a separator).
+- **A line that needs its variant (issue #3558).** *Overview*'s read table marks such a line
+  (*No variant*) and, for a role that may handle the quote, offers *Set variant* on the line
+  (`LineVariantDialog`); `rfqs:read` alone sees the mark only. Once set, *Modify* starts again from
+  the re-read quote, so the line's name, variant and line catalogue entry follow. Under the totals
+  the read table says whose VAT they are (issue #3309: the payer's, or that it may change with the
+  billing address). `DetailSidebarLayout` lives in `components/` and is one wrapper with and without
+  a sidebar, on every tab.
 - **Measured** (Chromium, real admin app, fake API; 0 and 4 attribute columns, English and Polish; second
   review round: also 1280 and 1366 px, with and without groups, with and without sidebar content): at
   every width from 1100 to 1440 px product, quantity and agreed price fully visible on *Modify* and the
