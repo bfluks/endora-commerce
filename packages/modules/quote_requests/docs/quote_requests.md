@@ -83,7 +83,7 @@ answered an error makes one quote request, not two.
 | `POST /api/v1/quote-requests` | customer | Create + submit in one call. Needs `quote_requests.create`. |
 | `PATCH /api/v1/quote-requests/:id` | customer | Edit a Pending RFQ that the internal side has not yet revised — see *Customer draft edits*. |
 | `POST /api/v1/quote-requests/:id/accept-revision` | customer | Accept the seller's latest revision (also covers `Created from admin`). Needs an offer from the seller with every line priced — see *Agreed prices*. |
-| `POST /api/v1/quote-requests/:id/reject-revision` | customer | Reject the latest revision with optional reason. |
+| `POST /api/v1/quote-requests/:id/reject-revision` | customer | Reject the latest revision with an optional comment and a reason from the [decline reasons](#decline-reasons), required while one is active. |
 | `POST /api/v1/quote-requests/:id/resubmit` | customer | Clone an old Quote Request into a new Pending one at the customer's current prices. Needs `quote_requests.create`. |
 | `POST /api/v1/quote-requests/:id/convert-to-order` | customer | Seed the customer's cart from an Approved RFQ at the agreed unit prices and return the checkout URL. Needs `carts.create`. |
 | `GET /api/v1/admin/quote-requests` | admin | One page of the list, scoped by sales-rep assignment. The server applies `assignmentScope`, `organizationId`, `status`, `q` (business id, organization or customer name, or a whole id), `sharing` (`unshared` or `shared`; absent = both), `source` (`admin` or `customer`; absent = both — see *The admin list: status and origin*), `sort` (`updatedAt` or `total`, `asc` / `desc`) and the page (`page`, `pageSize` up to 200, default 25); `pagination` carries `page`, `pageSize` and `total`. |
@@ -449,9 +449,11 @@ shared with the customer.
 A customer who declines an offer, and an operator who cancels a quote, may name a **reason** from one
 list kept for the whole platform. The comment they could always write stays beside it.
 
-**In this release** the list exists but no screen or API can add to it yet, so it is empty and nothing
-changes for anyone: no reason is offered and none is required. The screen that manages the list
-comes in a later release, together with the windows that offer the reasons.
+**In this release** no screen or API can add to the list yet, so it is empty and nothing changes for
+anyone. The storefront's decline window already offers the active reasons, and **a customer's decline
+requires one while the list has an active reason**, on the storefront and through the API alike (see
+[On the storefront](#customer-answers)). The operator's cancel and the command port do not require one
+yet. The screen that manages the list comes in a later release.
 
 ### Naming a reason {#decline-reasons-naming}
 
@@ -475,8 +477,9 @@ about the list:
 2. the quote's own refusals: `409 RFQ_SUPERSEDED`, the status (`409 RFQ_NOT_QUOTED`), the version or
    revision the caller read;
 3. the reason: `422 RFQ_DECLINE_REASON_UNAVAILABLE` when the named reason does not exist or is
-   archived. `422 RFQ_DECLINE_REASON_REQUIRED` exists for when a reason becomes required; no path
-   requires one in this release.
+   archived; `422 RFQ_DECLINE_REASON_REQUIRED` when a customer's decline
+   (`POST …/reject-revision`) names none while the list has an active reason. Once every reason is
+   archived, none is asked. The operator's cancel does not require one in this release.
 
 Expiry, superseding and organization merges never ask for or record a reason. The command port never
 requires one.
@@ -562,11 +565,11 @@ a comment saying what should change. The quote then reads **being changed** unti
 Being changed is not a status: the quote stays *Pending* or *Created from admin*, and the replies say
 `beingChanged: true` beside the status.
 
-**In this release** the storefront offers no button for it yet; an API client can ask through the
-route below. Operators see the request in the quote list (the *Being changed* badge), in the history
-(the entry *Change requested by the customer* with the comment) and by the admin bell. While a quote is
-being changed the storefront shows neither *Accept* nor *Reject* and does not say why, so an integration
-that sends change requests should tell the customer itself.
+The storefront offers *Ask for a change* beside *Accept* (see [On the storefront](#customer-answers));
+an API client can ask through the route below. Operators see the request in the quote list (the
+*Being changed* badge), in the history (the entry *Change requested by the customer* with the comment)
+and by the admin bell. While a quote is being changed the storefront says that the seller is
+preparing an answer, shows the comment, and offers *Reject* but not *Accept*.
 
 ### Asking {#change-requests-asking}
 
@@ -1619,6 +1622,35 @@ Any other value is `400 VALIDATION_FAILED`.
 
 **Upgrade.** The storefront's quote list gains the *Closed* section on upgrade, and quotes closed
 earlier move there at once. Nothing to run.
+
+### On the storefront {#customer-answers}
+
+The customer's quote page answers an offer that awaits them with three buttons:
+
+| Button | When | What it does |
+| --- | --- | --- |
+| *Accept* | the offer awaits the answer and its validity date has not passed | as before |
+| *Ask for a change* | the offer awaits the answer, also past its validity date | a window with one required comment, up to 2000 characters; an empty comment sends nothing. Then the quote reads *Being changed* |
+| *Reject* | the offer awaits the answer, or the quote is being changed | a window with the active [decline reasons](#decline-reasons) in list order, when there are any, and an optional comment |
+
+While reasons are offered, confirming *Reject* without one sends nothing and says so beside the list.
+If the list changed while the window was open, the refusal (*a reason is now required*, *the reason is
+no longer offered*) reloads the reasons in the window and keeps the comment. With no active reason the
+window has only the comment, and declining works as before.
+
+A quote **being changed** shows the badge *Being changed* in the list and on its page in place of its
+status, says that the seller is preparing an answer and shows the customer's comment. It offers
+*Reject* and no *Accept*. A line only the seller can complete (see [the variant of a
+line](#line-variant)) keeps its note beside these buttons and takes none of them away.
+
+A **cancelled** quote says who closed it: *you or your colleague* or *the seller*, then the reason and
+the comment. When the closer is not recorded it says only that the quote was cancelled. A quote
+closed before decline reasons existed shows its text as before. The history shows a change request's
+comment and the reason of a decline or cancel.
+
+Every sentence is in English and Polish. A storefront of this release still works with a backend
+that sends none of these fields: it offers no *Ask for a change* and no reasons, and shows a closed
+quote's text as before.
 
 ## Organization permissions
 

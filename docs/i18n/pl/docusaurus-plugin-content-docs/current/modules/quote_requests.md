@@ -87,7 +87,7 @@ które odpowiedziało błędem, tworzy jedno zapytanie ofertowe, nie dwa.
 | `POST /api/v1/quote-requests` | klient | Utworzenie i wysłanie w jednym wywołaniu. Wymaga `quote_requests.create`. |
 | `PATCH /api/v1/quote-requests/:id` | klient | Edycja zapytania w statusie Pending, którego strona wewnętrzna jeszcze nie zmieniła — zob. *Edycja szkicu przez klienta*. |
 | `POST /api/v1/quote-requests/:id/accept-revision` | klient | Akceptacja najnowszej wersji przygotowanej przez sprzedawcę (dotyczy też `Created from admin`). Wymaga oferty sprzedawcy z wyceną każdej pozycji — zob. *Uzgodnione ceny*. |
-| `POST /api/v1/quote-requests/:id/reject-revision` | klient | Odrzucenie najnowszej wersji z opcjonalnym powodem. |
+| `POST /api/v1/quote-requests/:id/reject-revision` | klient | Odrzucenie najnowszej wersji z opcjonalnym komentarzem i powodem z listy [powodów odrzucenia](#decline-reasons), wymaganym, gdy jakiś jest aktywny. |
 | `POST /api/v1/quote-requests/:id/resubmit` | klient | Skopiowanie starego zapytania do nowego, w statusie Pending, według bieżących cen klienta. Wymaga `quote_requests.create`. |
 | `POST /api/v1/quote-requests/:id/convert-to-order` | klient | Wypełnienie koszyka klienta pozycjami zapytania w statusie Approved po uzgodnionych cenach jednostkowych i zwrócenie adresu procesu zamówienia. Wymaga `carts.create`. |
 | `GET /api/v1/admin/quote-requests` | administrator | Jedna strona listy, zawężonej do przypisań opiekuna handlowego. Serwer stosuje `assignmentScope`, `organizationId`, `status`, `q` (numer zapytania, nazwa organizacji lub klienta albo pełny identyfikator), `sharing` (`unshared` lub `shared`; brak = oba), `source` (`admin` lub `customer`; brak = oba — zob. *Lista w panelu: status i pochodzenie*), `sort` (`updatedAt` lub `total`, `asc` / `desc`) i stronicowanie (`page`, `pageSize` do 200, domyślnie 25); `pagination` podaje `page`, `pageSize` i `total`. |
@@ -445,9 +445,11 @@ czy obie oferty są mu udostępnione.
 Klient, który odrzuca ofertę, i operator, który anuluje ofertę, mogą wskazać **powód** z jednej listy
 prowadzonej dla całej platformy. Komentarz, który zawsze mogli wpisać, pozostaje obok niego.
 
-**W tym wydaniu** lista istnieje, ale żaden ekran ani API nie pozwala jeszcze jej uzupełnić, więc jest
-pusta i dla nikogo nic się nie zmienia: żaden powód nie jest proponowany ani wymagany. Ekran do
-zarządzania listą pojawi się w kolejnym wydaniu, razem z oknami, które proponują powody.
+**W tym wydaniu** żaden ekran ani API nie pozwala jeszcze uzupełnić listy, więc jest pusta i dla nikogo
+nic się nie zmienia. Okno odrzucenia w sklepie już proponuje aktywne powody, a **odrzucenie przez
+klienta wymaga powodu, gdy lista ma aktywny powód** — w sklepie i przez API (zob.
+[W sklepie](#customer-answers)). Anulowanie przez operatora i port poleceń jeszcze go nie wymagają.
+Ekran do zarządzania listą pojawi się w kolejnym wydaniu.
 
 ### Wskazanie powodu {#decline-reasons-naming}
 
@@ -471,8 +473,9 @@ o niej, ani o liście:
 2. odmowy samej oferty: `409 RFQ_SUPERSEDED`, status (`409 RFQ_NOT_QUOTED`), wersja lub numer wersji
    oferty, który odczytał wywołujący;
 3. powód: `422 RFQ_DECLINE_REASON_UNAVAILABLE`, gdy wskazany powód nie istnieje lub jest
-   zarchiwizowany. `422 RFQ_DECLINE_REASON_REQUIRED` istnieje na czas, gdy powód stanie się wymagany;
-   w tym wydaniu żadna ścieżka go nie wymaga.
+   zarchiwizowany; `422 RFQ_DECLINE_REASON_REQUIRED`, gdy odrzucenie przez klienta
+   (`POST …/reject-revision`) nie wskazuje powodu, a lista ma aktywny powód. Gdy wszystkie powody są
+   zarchiwizowane, nikt nie jest o powód pytany. Anulowanie przez operatora w tym wydaniu go nie wymaga.
 
 Wygaśnięcie, zastąpienie i scalenie organizacji nigdy nie pytają o powód ani go nie zapisują. Port
 poleceń nigdy go nie wymaga.
@@ -559,11 +562,11 @@ z komentarzem, co ma się zmienić. Oferta jest wtedy **w trakcie zmian**, dopó
 odpowie. To nie jest status: oferta pozostaje *Pending* lub *Created from admin*, a odpowiedzi API
 podają obok statusu `beingChanged: true`.
 
-**W tym wydaniu** sklep nie ma jeszcze przycisku do tego; klient API może poprosić przez poniższą
-trasę. Operatorzy widzą prośbę na liście ofert (plakietka *W trakcie zmian*), w historii (wpis
-*Klient poprosił o zmianę* z komentarzem) i w dzwonku panelu. Dopóki oferta jest w trakcie zmian, sklep
-nie pokazuje przycisków akceptacji ani odrzucenia i nie wyjaśnia dlaczego, więc integracja, która wysyła
-prośby o zmianę, powinna sama poinformować o tym klienta.
+Sklep pokazuje przycisk *Poproś o zmianę* obok *Akceptuj* (zob. [W sklepie](#customer-answers)); klient
+API może poprosić przez poniższą trasę. Operatorzy widzą prośbę na liście ofert (plakietka *W trakcie
+zmian*), w historii (wpis *Klient poprosił o zmianę* z komentarzem) i w dzwonku panelu. Dopóki oferta
+jest w trakcie zmian, sklep informuje, że sprzedawca przygotowuje odpowiedź, pokazuje komentarz i
+pozwala ją odrzucić, ale nie zaakceptować.
 
 ### Prośba {#change-requests-asking}
 
@@ -1564,6 +1567,35 @@ inna wartość daje `400 VALIDATION_FAILED`.
 
 **Aktualizacja.** Po aktualizacji lista zapytań w sklepie zyskuje sekcję *Zamknięte*, a zapytania
 zamknięte wcześniej od razu do niej trafiają. Nie trzeba niczego uruchamiać.
+
+### W sklepie {#customer-answers}
+
+Na stronie zapytania klient odpowiada na ofertę, która na niego czeka, jednym z trzech przycisków:
+
+| Przycisk | Kiedy | Co robi |
+| --- | --- | --- |
+| *Akceptuj* | oferta czeka na odpowiedź i jej termin ważności nie minął | jak dotąd |
+| *Poproś o zmianę* | oferta czeka na odpowiedź, także po terminie ważności | okno z jednym wymaganym komentarzem, do 2000 znaków; pusty komentarz niczego nie wysyła. Potem oferta jest *W trakcie zmian* |
+| *Odrzuć* | oferta czeka na odpowiedź albo jest w trakcie zmian | okno z aktywnymi [powodami odrzucenia](#decline-reasons) w kolejności listy, jeśli jakieś są, i opcjonalnym komentarzem |
+
+Gdy powody są proponowane, potwierdzenie odrzucenia bez powodu niczego nie wysyła, a komunikat pojawia
+się przy liście. Jeśli lista zmieniła się, gdy okno było otwarte, odmowa (*powód jest teraz wymagany*,
+*wybrany powód nie jest już dostępny*) odświeża powody w oknie i zachowuje komentarz. Bez aktywnego
+powodu okno ma tylko komentarz, a odrzucenie działa jak dotąd.
+
+Oferta **w trakcie zmian** ma na liście i na swojej stronie plakietkę *W trakcie zmian* zamiast statusu,
+informuje, że sprzedawca przygotowuje odpowiedź, i pokazuje komentarz klienta. Pozwala ją odrzucić,
+ale nie zaakceptować. Pozycja, którą może uzupełnić tylko sprzedawca (zob. [wariant
+pozycji](#line-variant)), zachowuje swoją informację obok tych przycisków i żadnego z nich nie zabiera.
+
+Oferta **anulowana** informuje, kto ją zamknął: *Ty lub inna osoba z Twojej firmy* albo *sprzedawca*,
+a pod tym podaje powód i komentarz. Gdy nie zapisano, kto ją zamknął, informuje tylko, że została
+anulowana. Oferta zamknięta przed wprowadzeniem powodów odrzucenia pokazuje swój tekst jak dotąd.
+Historia pokazuje komentarz prośby o zmianę oraz powód odrzucenia lub anulowania.
+
+Każdy komunikat jest po angielsku i po polsku. Sklep z tego wydania działa także z backendem, który
+nie wysyła żadnego z tych pól: nie proponuje wtedy prośby o zmianę ani powodów, a zamknięta oferta
+pokazuje swój tekst jak dotąd.
 
 ## Uprawnienia organizacyjne
 
