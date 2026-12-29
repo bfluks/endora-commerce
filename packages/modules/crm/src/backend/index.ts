@@ -1028,7 +1028,9 @@ export function registerModule(ctx: ModuleContext): void {
             // Issue #2605 — the reason sentence from this module's bundle (`_i18n`, non-deactivatable).
             translate: (moduleId, key, language) =>
               lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService').translate(moduleId, key, language),
-            // On the caller's transaction: it is asked while the Opportunity's row lock is held.
+            // On the caller's transaction: it is asked while the Opportunity's row lock is held. It stays
+            // on that one connection only because its callers run in system scope; an admin-scoped caller
+            // would read its permissions on other connections while the lock is held.
             readQuote: async (quoteRequestId, em) => {
               const quoteRequests = ctx.cradle<CrmCradle & ValueCradle>().crmQuoteRequests;
               return quoteRequests.isPresent() ? quoteRequests.findRecord(quoteRequestId, { em }) : null;

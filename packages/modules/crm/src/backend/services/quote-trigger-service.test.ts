@@ -11,7 +11,12 @@ const OPP = '00000000-0000-4000-8000-0000000000b1';
  * `skipped` once. The same refusal asked again (the sweep's catch-up asks every tick) writes no
  * second row and logs nothing; a different refusal is a new fact and is recorded and logged.
  */
-function service(latest: { outcome: string; target_status_code: string; detail: string } | null) {
+function service(
+  latest: { outcome: string; target_status_code: string; detail: string } | null,
+  { stages = ['new'], refusals = Infinity }: { stages?: string[]; refusals?: number } = {},
+) {
+  let opportunityReads = 0;
+  let applies = 0;
   const execute = vi.fn(async (sql: string) => {
     if (/order by "occurred_at" desc/.test(sql)) return latest ? [latest] : [];
     return []; // no settled outcome
@@ -21,7 +26,7 @@ function service(latest: { outcome: string; target_status_code: string; detail: 
       case 'CrmQuoteOpportunity':
         return { state: 'created', opportunityId: OPP, quoteRequestId: QUOTE };
       case 'CrmOpportunity':
-        return { id: OPP, statusCode: 'new', closedAt: null, closedKind: null };
+        return { id: OPP, statusCode: stages[Math.min(opportunityReads++, stages.length - 1)], closedAt: null, closedKind: null };
       default:
         return { triggerCode: 'contract_signed', opportunityStatusCode: 'proposal' };
     }
@@ -41,7 +46,8 @@ function service(latest: { outcome: string; target_status_code: string; detail: 
     settings: { get: async () => true } as never,
     transitions: {
       apply: async () => {
-        throw new HttpError(422, 'CRM_INVALID_TRANSITION', 'no edge');
+        if (applies++ < refusals) throw new HttpError(422, 'CRM_INVALID_TRANSITION', 'no edge');
+        return undefined as never;
       },
     },
     defaultLanguage: async () => 'en',
@@ -74,6 +80,17 @@ describe('QuoteTriggerService — a refused move', () => {
     });
     expect(run).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
+  });
+
+  it('repeated identically while the card moved to a stage that allows the move, is judged again and applied', async () => {
+    const repeated = { outcome: 'skipped', target_status_code: 'proposal', detail: 'CRM_INVALID_TRANSITION' };
+    const { triggers, run, error } = service(repeated, { stages: ['new', 'qualified'], refusals: 1 });
+    await expect(triggers.fire(QUOTE, 'contract_signed')).resolves.toEqual({ outcome: 'applied', opportunityId: OPP, to: 'proposal' });
+    expect(run).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    // The control: the card has not moved, and the same refusal is answered as before.
+    const still = service(repeated, { stages: ['new'], refusals: 1 });
+    await expect(still.triggers.fire(QUOTE, 'contract_signed')).resolves.toMatchObject({ outcome: 'skipped' });
   });
 
   it('refused for another reason, or toward another stage, is a new fact', async () => {

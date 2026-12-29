@@ -277,6 +277,9 @@ export class QuoteTriggerService {
       if (error instanceof HttpError && error.code && error.statusCode < 500) {
         // The same refusal as last time (the catch-up asks again every tick): nothing new to record.
         if (await repeatsLatestSkip(this.deps.emFactory(), opportunityId, trigger, to, error.code, occurrence)) {
+          // Unlocked, unlike the comparison `#record` makes: a move still uncommitted now is left to the catch-up.
+          const now = await this.deps.emFactory().findOne(CrmOpportunity, { id: opportunityId });
+          if (now && now.statusCode !== opportunity.statusCode) return 'retry';
           return { outcome: 'skipped', opportunityId, code: error.code };
         }
         this.deps.log.error(
