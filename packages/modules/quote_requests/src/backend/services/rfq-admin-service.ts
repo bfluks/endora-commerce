@@ -35,6 +35,8 @@ import {
   type QuoteLineVariantOption,
   type RfqStatus,
   type BaseQuoteOnShare,
+  type AdminQuoteRequestListQuery,
+  type QuoteCanceledBy,
 } from '@endora-commerce/contracts';
 import type { EventBase } from '@endora-commerce/platform/events';
 import { HttpError } from '@endora-commerce/platform/http';
@@ -62,6 +64,7 @@ import {
 } from '../commands/quote-request-admin-commands.js';
 import { QuoteRequest, type QuoteRequestStatus } from '../entities/quote-request.entity.js';
 import { QuoteRequestEvent } from '../entities/quote-request-event.entity.js';
+import { QuoteDeclineReason } from '../entities/quote-decline-reason.entity.js';
 import { QuoteRequestItem } from '../entities/quote-request-item.entity.js';
 import { LINE_STORAGE_ORDER } from './line-order.js';
 import { QuoteRequestNotification } from '../entities/quote-request-notification.entity.js';
@@ -80,6 +83,8 @@ import { loadArrangedQuoteLines } from './line-order.js';
 import { loadQuoteSeparators, orderSeparators } from './quote-separators.js';
 import { adminCanSeeOrganization, adminOrganizationReach } from './admin-org-visibility.js';
 import { quoteInScope, quoteVisibilitySql, quoteVisibilityWhere, type QuoteVisibility, type QuoteVisibilityScope } from './quote-visibility.js';
+import { closureConditions, type ClosureFilter } from './quote-closure-filter.js';
+import { closedPeriodIn, FALLBACK_REPORTING_TIME_ZONE } from './reporting-time-zone.js';
 import { listTotal } from './summarize.js';
 import { quoteRequestAmount } from './quote-amount.js';
 import type { QuoteLineVisibility } from './admin-product-visibility.js';
@@ -176,12 +181,46 @@ export interface AdminListFilter {
   /** Who made the quote: an operator (`admin`) or the buyer's path (`customer`); absent = both. */
   source?: QuoteRequestSource;
   convertedOrderId?: string;
+  /** `specs/225-quote-decline-reasons/` (FR-041) — the closure filters of `quote-closure-filter.ts`. */
+  beingChanged?: boolean;
+  closedBy?: QuoteCanceledBy;
+  /** A reason's code, archived included; one that names no reason matches nothing. */
+  declineReasonCode?: string;
+  withoutDeclineReason?: boolean;
+  /** Calendar days, both included, in the reporting time zone. */
+  closedFrom?: string;
+  closedTo?: string;
   /** Issue #317 — default `updatedAt:desc`. */
   sort?: AdminQuoteRequestListSort;
   /** Issue #317 — one-based; default 1. */
   page?: number;
   /** Issue #317 — default 25, at most `ADMIN_QUOTE_REQUEST_LIST_PAGE_SIZE_MAX`. */
   pageSize?: number;
+}
+
+/** The list's query as the service's filter: what the route and a report link's reader both apply. */
+export function adminListFilterFromQuery(query: AdminQuoteRequestListQuery): AdminListFilter {
+  return {
+    ...(query.organizationId ? { organizationId: query.organizationId } : {}),
+    ...(query.status ? { status: query.status } : {}),
+    ...(query.assignmentScope ? { scope: query.assignmentScope } : {}),
+    ...(query.q ? { q: query.q } : {}),
+    ...(query.sharing ? { sharing: query.sharing } : {}),
+    ...(query.payerOrganizationId ? { payerOrganizationId: query.payerOrganizationId } : {}),
+    ...(query.customerAccountId ? { customerAccountId: query.customerAccountId } : {}),
+    ...(query.currency ? { currency: query.currency } : {}),
+    ...(query.source ? { source: query.source } : {}),
+    ...(query.convertedOrderId ? { convertedOrderId: query.convertedOrderId } : {}),
+    ...(query.beingChanged ? { beingChanged: true } : {}),
+    ...(query.closedBy ? { closedBy: query.closedBy } : {}),
+    ...(query.declineReason !== undefined ? { declineReasonCode: query.declineReason } : {}),
+    ...(query.withoutDeclineReason ? { withoutDeclineReason: true } : {}),
+    ...(query.closedFrom !== undefined ? { closedFrom: query.closedFrom } : {}),
+    ...(query.closedTo !== undefined ? { closedTo: query.closedTo } : {}),
+    sort: query.sort,
+    page: query.page,
+    pageSize: query.pageSize,
+  };
 }
 
 /**
@@ -237,6 +276,11 @@ export interface RfqAdminServiceDeps {
   salesRepAssignment: SalesRepAssignmentPort;
   /** The module's visibility setting (`specs/222-quote-request-visibility/`), beside the reach. */
   quoteVisibility: Pick<QuoteVisibility, 'current' | 'sees'>;
+  /**
+   * `specs/225-quote-decline-reasons/` (FR-042) — the zone the list's closed-period filter counts
+   * days in; absent = `UTC`.
+   */
+  reportingTimeZone?: () => Promise<string>;
   /**
    * Issue #1824 — the bus the operator's writes run on, as Commands
    * (`commands/quote-request-admin-commands.ts`, Principle XIII), and the
@@ -415,6 +459,8 @@ export class RfqAdminService {
       });
     }
 
+    for (const condition of await this.closureConditionsOf(em, filter)) and.push(condition);
+
     if (filter.scope === 'mine') {
       // The Organizations the administrator looks after, and the quotes they raised or are assigned
       // to for any other one. It is the rule of `quote_requests.visibility = own`, asked here
@@ -533,6 +579,31 @@ export class RfqAdminService {
       };
     });
     return { rows, total };
+  }
+
+  /** The closure filters as conditions over the list's alias (`quote-closure-filter.ts`). */
+  private async closureConditionsOf(em: EntityManager, filter: AdminListFilter): Promise<unknown[]> {
+    const closure: ClosureFilter = {
+      ...(filter.beingChanged ? { beingChanged: true } : {}),
+      ...(filter.closedBy ? { closedBy: filter.closedBy } : {}),
+      ...(filter.declineReasonCode !== undefined
+        ? { declineReason: { id: (await em.findOne(QuoteDeclineReason, { code: filter.declineReasonCode }))?.id ?? null } }
+        : {}),
+      ...(filter.withoutDeclineReason ? { withoutDeclineReason: true } : {}),
+      ...(filter.closedFrom !== undefined || filter.closedTo !== undefined
+        ? {
+            closed: closedPeriodIn(
+              { from: filter.closedFrom, to: filter.closedTo },
+              (await this.deps.reportingTimeZone?.()) ?? FALLBACK_REPORTING_TIME_ZONE,
+            ),
+          }
+        : {}),
+      ...(filter.status !== undefined ? { statuses: Array.isArray(filter.status) ? filter.status : [filter.status] } : {}),
+    };
+    const params = closureConditions(closure).map((condition) => condition.params);
+    return closureConditions(closure).map((_, index) => ({
+      [raw((alias: string) => closureConditions(closure, alias)[index]!.sql, [...params[index]!])]: [],
+    }));
   }
 
   /**

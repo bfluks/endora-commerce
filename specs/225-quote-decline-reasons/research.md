@@ -286,6 +286,30 @@ for shared *Canceled* quotes, and nothing else: a period over *Expired* or *Supe
 measures the report and each of those with a **selective** period (one week of a history of years) on 100 000 quotes. Threshold: a case that scans the whole table and takes over
 200 ms gets a partial index on its own column in PR 6. None is added on a guess.
 
+**Measured (T048, 2026-12-29).** PostgreSQL 16, 100 000 quotes spread over 2020–2026 (40 % *Canceled*, of
+which 15 % unshared; 10 % *Expired*; 5 % *Superseded*; 1 035 being changed; 10 reasons; 300 Organizations),
+`analyze`d, one week (`2025-03-03` to `2025-03-10`, about 100 cancels). Statements as the code builds them; the narrowed reader adds a
+reach of 5 Organizations (`organization_id = any(?::uuid[])`) and the `own` visibility rule. `explain (analyze, buffers)`:
+
+| Case | Plan | Time |
+| --- | --- | --- |
+| Report, unrestricted | Bitmap Index Scan on `quote_requests_canceled_at_idx` (101 rows) → HashAggregate | 0.5 ms |
+| Report, narrowed | BitmapAnd of `quote_requests_canceled_at_idx` and `quote_requests_organization_id_index` | 0.2 ms |
+| List, period over shared *Canceled*: page / count | Bitmap Index Scan on `quote_requests_canceled_at_idx` | 0.2 / 0.1 ms |
+| The same, narrowed (count) | BitmapAnd, as the narrowed report | 0.2 ms |
+| List, period over unshared *Canceled*: page / count | Bitmap Index Scan on `quote_requests_status_index` (40 073 rows), filter on `canceled_at` | 16 / 10 ms |
+| List, period over *Expired* (count) | Bitmap Index Scan on `quote_requests_status_index` (10 039 rows) | 4.8 ms |
+| List, period over *Superseded* (count) | Bitmap Index Scan on `quote_requests_status_index` (4 910 rows) | 3.4 ms |
+| List, period over all three closed: page / count | BitmapOr of three scans of `quote_requests_status_index` | 16 / 16 ms |
+| The same, narrowed (count) | BitmapOr over `idx_quote_requests_org_status` | 1.1 ms |
+| Reason filter: page / count | Index Scan Backward on `idx_quote_requests_status_updated` / Bitmap Index Scan on `quote_requests_decline_reason_idx` | 0.4 / 2.7 ms |
+| *Being changed*: page / count | Index Scan Backward / Bitmap Index Scan on `quote_requests_being_changed_idx` | 0.1 / 0.9 ms |
+
+No case scans the whole table, and none comes near 200 ms, so **no index is added**. The period filter reads only the closed
+statuses the request's status filter names, so `status=Canceled` with `sharing=shared` (every report link) is one range on
+`canceled_at` that the partial index serves; no indexed column is cast. The cases without an index of their own grow with the
+number of quotes in that status, not with the table: at ten times the volume the unshared-cancel case would still be about 0.15 s.
+
 *Rejected:* counts from history events (they hold several entries per quote, and an order may have
 completed it since); a cache or summary table (visibility differs per reader).
 
@@ -411,6 +435,6 @@ module page. If the version page exists when the pull request is prepared, the n
 ## Not verified
 
 - `check:release-intent` was not run (T013 does).
-- Query plans were not measured (T048 does).
+- Query plans were measured on generated data (R-11, T048), not on a production copy.
 - Principles II, XIII and the text of XVII in the convention document were read; the other principles through their
   summary in `AGENTS.md`.

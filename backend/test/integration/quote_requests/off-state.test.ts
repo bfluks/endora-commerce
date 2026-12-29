@@ -104,6 +104,8 @@ describe('quote_requests off-state, from a package (Constitution XVII)', () => {
         { url: '/api/v1/admin/quote-requests/list-views', cookies: admin },
         // `specs/157-custom-fields-list-filters/` — the list's offered custom-field filters.
         { url: '/api/v1/admin/quote-requests/custom-field-filters', cookies: admin },
+        // `specs/225-quote-decline-reasons/` T049 (FR-063) — the decline report.
+        { url: '/api/v1/admin/quote-requests/decline-report?from=2026-01-01&to=2026-01-31', cookies: admin },
         { url: '/api/v1/quote-requests', cookies: customer },
         '/api/v1/storefront/settings/quote-requests',
       ],

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { adminQuoteRequestListPaginationSchema } from '@endora-commerce/contracts';
 import {
@@ -6,7 +7,8 @@ import {
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
-import { TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { ADMIN_COOKIES, TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { ensureAdminWithRole } from '../../helpers/admin-search-fixtures.js';
 import { deepStrict, disagreements } from '../../helpers/strict-schema.js';
 
 const ADMIN = { cookies: { b2b_session: 'stub-admin-session' } };
@@ -240,5 +242,131 @@ describe('Admin quote request list — server-side page, filters and sort (issue
     const oldestFirst = await list('assignmentScope=all&pageSize=200&sort=updatedAt:asc');
     const ascending = oldestFirst.data.map((r) => Date.parse(r.updatedAt));
     expect(ascending).toEqual([...ascending].sort((a, b) => a - b));
+  });
+});
+
+/**
+ * `specs/225-quote-decline-reasons/` T045 (FR-041, FR-042, FR-044; admin-api.md §4, §5) — the
+ * closure filters of the list and the report route's gate and refusals. The quotes are written
+ * straight into the table, each with what its case needs; the search narrows every list to them.
+ */
+describe('Admin quote request list — closure filters and the decline report (spec 225)', () => {
+  let h: BackendServerHandle;
+  const stamp = randomUUID().slice(0, 8);
+  const PREFIX = `QR-225F-${stamp}`;
+  const READ = { b2b_session: `stub-225f-read-${stamp}` };
+  const NONE = { b2b_session: `stub-225f-none-${stamp}` };
+  const q: Record<string, string> = {};
+  let archivedCode = '';
+
+  const sql = (statement: string, params: unknown[] = []) => h.em().fork().getConnection().execute(statement, params);
+  async function quote(name: string, row: Record<string, unknown>): Promise<void> {
+    const id = randomUUID();
+    const columns = {
+      id,
+      organization_id: TEST_ORGANIZATION_ID,
+      customer_account_id: TEST_CUSTOMER_ID,
+      status: 'Canceled',
+      version: 1,
+      created_at: new Date('2004-06-01T00:00:00Z'),
+      updated_at: new Date('2004-06-01T00:00:00Z'),
+      business_id: `${PREFIX}-${name}`,
+      currency: 'PLN',
+      ...row,
+    };
+    const keys = Object.keys(columns);
+    await sql(
+      `insert into "quote_requests" (${keys.map((k) => `"${k}"`).join(', ')}) values (${keys.map(() => '?').join(', ')})`,
+      Object.values(columns),
+    );
+    q[name] = id;
+  }
+  /** The names of the quotes `query` lists, narrowed to this block's. */
+  async function names(query: string): Promise<string[]> {
+    const res = await h.app.inject({ method: 'GET', url: `${LIST}?assignmentScope=all&pageSize=200&q=${PREFIX}&${query}`, ...ADMIN });
+    expect(res.statusCode, res.body).toBe(200);
+    const body = res.json() as ListBody;
+    expect(body.pagination.total).toBe(body.data.length);
+    return body.data.map((row) => Object.keys(q).find((name) => q[name] === row.id)!).sort();
+  }
+  const status = async (url: string, cookies = ADMIN.cookies) => (await h.app.inject({ method: 'GET', url, cookies })).statusCode;
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+    for (const [cookies, permissions] of [[READ, ['rfqs:read']], [NONE, ['orders:read']]] as const) {
+      const adminUserId = randomUUID();
+      await ensureAdminWithRole(h, adminUserId, `rfq_225f_${permissions[0]!.replace(':', '_')}_${stamp}`, [...permissions]);
+      ADMIN_COOKIES[cookies.b2b_session] = { adminUserId };
+    }
+    const reasonId = randomUUID();
+    archivedCode = `r225f_${stamp}`;
+    await sql(
+      `insert into "quote_decline_reasons" ("id", "code", "default_name", "name", "position", "archived_at", "created_at", "updated_at")
+       values (?, ?, ?, '{}', 10, now(), now(), now())`,
+      [reasonId, archivedCode, `Archived ${stamp}`],
+    );
+    const day = new Date('2004-06-15T12:00:00Z');
+    await quote('declined', { canceled_by: 'customer', canceled_at: day });
+    await quote('cancelled', { canceled_by: 'admin', canceled_at: day });
+    await quote('discardedDraft', { canceled_by: 'admin', canceled_at: day, shared_with_customer: false });
+    await quote('closerNotRecorded', { canceled_by: null, canceled_at: day });
+    await quote('withReason', { canceled_by: 'customer', canceled_at: new Date('2004-06-16T12:00:00Z'), decline_reason_id: reasonId });
+    await quote('orderedSince', { status: 'Completed', canceled_by: 'customer', canceled_at: day, decline_reason_id: reasonId });
+    await quote('expired', { status: 'Expired', expired_at: day });
+    await quote('superseded', { status: 'Superseded', superseded_at: day });
+    await quote('beingChanged', { status: 'Pending', change_requested_at: day, change_request_number: 1 });
+    await quote('answered', { status: 'Pending', change_requested_at: null, change_request_number: 1 });
+  });
+
+  afterAll(async () => {
+    for (const cookies of [READ, NONE]) delete ADMIN_COOKIES[cookies.b2b_session];
+    await sql(`delete from "quote_requests" where "business_id" like ?`, [`${PREFIX}-%`]);
+    await sql(`delete from "quote_decline_reasons" where "code" = ?`, [archivedCode]);
+    await teardownBackendServer(h);
+  });
+
+  it('narrows to the quotes being changed', async () => {
+    expect(await names('beingChanged=true')).toEqual(['beingChanged']);
+  });
+
+  it('matches by closer only shared Canceled quotes whose closer is recorded', async () => {
+    expect(await names('closedBy=customer')).toEqual(['declined', 'withReason']);
+    expect(await names('closedBy=admin')).toEqual(['cancelled']);
+    // The control: the status finds the draft and the quote nobody recorded closing.
+    expect(await names('status=Canceled')).toEqual(['cancelled', 'closerNotRecorded', 'declined', 'discardedDraft', 'withReason']);
+  });
+
+  it('matches an archived reason only on a Canceled quote, nothing for an unknown code, and no reason on shared Canceled quotes', async () => {
+    expect(await names(`declineReason=${archivedCode}`)).toEqual(['withReason']);
+    expect(await names('declineReason=no_such_reason')).toEqual([]);
+    expect(await names('withoutDeclineReason=true')).toEqual(['cancelled', 'closerNotRecorded', 'declined']);
+  });
+
+  it('narrows by the closing day over Canceled, Expired and Superseded, combined with status and organization', async () => {
+    const period = 'closedFrom=2004-06-15&closedTo=2004-06-15';
+    expect(await names(period)).toEqual(['cancelled', 'closerNotRecorded', 'declined', 'discardedDraft', 'expired', 'superseded']);
+    expect(await names(`${period}&status=Expired`)).toEqual(['expired']);
+    expect(await names(`${period}&status=Pending`)).toEqual([]);
+    expect(await names(`${period}&organizationId=${randomUUID()}`)).toEqual([]);
+    expect(await names('closedFrom=2004-06-16')).toEqual(['withReason']);
+  });
+
+  it.each([
+    ['a reason and no reason together', 'declineReason=a&withoutDeclineReason=true'],
+    ['a reversed period', 'closedFrom=2004-06-16&closedTo=2004-06-15'],
+    ['a day that does not exist', 'closedFrom=2004-02-30'],
+    ['a malformed reason code', 'declineReason=Bad-Code'],
+    ['an unknown closer', 'closedBy=system'],
+    ['a being-changed value other than true', 'beingChanged=false'],
+  ])('refuses %s with 400', async (_what, query) => {
+    expect(await status(`${LIST}?${query}`)).toBe(400);
+  });
+
+  it('answers the report to rfqs:read, refuses a role without it, and refuses a reversed or half period', async () => {
+    const report = '/api/v1/admin/quote-requests/decline-report';
+    expect(await status(`${report}?from=2004-06-01&to=2004-06-30`, READ)).toBe(200);
+    expect(await status(`${report}?from=2004-06-01&to=2004-06-30`, NONE)).toBe(403);
+    expect(await status(`${report}?from=2004-06-30&to=2004-06-01`)).toBe(400);
+    expect(await status(`${report}?from=2004-06-01`)).toBe(400);
   });
 });

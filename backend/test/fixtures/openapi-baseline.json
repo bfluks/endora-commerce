@@ -8584,6 +8584,15 @@
         }
       }
     },
+    "/api/v1/admin/quote-requests/decline-report": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/quote-requests/line-catalog": {
       "post": {
         "responses": {

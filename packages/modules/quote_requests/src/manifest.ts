@@ -466,6 +466,18 @@ export const manifest = defineModuleManifest({
         'owner is not present when it is read, and `webhooks` bridges and delivers through its ' +
         'own gated subscription.',
     },
+    // `specs/225-quote-decline-reasons/` (FR-042, research R-11) — the days of the decline report
+    // and of the list's closed-period filter.
+    {
+      moduleId: 'analytics',
+      name: 'reportingTimeZonePort',
+      kind: 'degrades-without',
+      whenAbsent: 'The decline report and the quote list\'s closed-period filter count days in UTC instead of the reporting time zone.',
+      reason:
+        'The one call into this owner is `reporting-time-zone.ts`, which asks `analytics`’ presence in front of the ' +
+        'gate and answers `UTC` without it; the counts are made either way, and no table of that owner is ' +
+        "referenced from this module's schema.",
+    },
     // Feature 153 — the quote request PDF (`specs/153-quote-request-pdf-template/`).
     {
       moduleId: 'document_templates',
@@ -996,6 +1008,18 @@ export const manifest = defineModuleManifest({
       keywords: ['rfq', 'quote', 'inbox'],
       keywordsKey: 'actions.openInbox.keywords',
       weight: 310,
+    },
+    {
+      // `specs/225-quote-decline-reasons/` (FR-045) — offered to whoever may read the report.
+      id: 'open-decline-report',
+      labelKey: 'actions.openDeclineReport.label',
+      descriptionKey: 'actions.openDeclineReport.description',
+      icon: 'LineChart',
+      targetRoute: '/quote-requests/decline-report',
+      requiredPermission: ['rfqs:read', 'rfqs:handle'],
+      keywords: ['rfq', 'quote', 'decline', 'reason', 'report'],
+      keywordsKey: 'actions.openDeclineReport.keywords',
+      weight: 311,
     },
   ],
   /**

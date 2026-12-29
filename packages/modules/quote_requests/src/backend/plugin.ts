@@ -40,6 +40,8 @@ import { RfqNotificationDeliveryService } from './services/notifications/deliver
 import { createChannelAdapters, type ChannelAdapterDeps } from './services/notifications/channel-adapters.js';
 import { QuoteRequestListViewService } from './services/quote-request-list-view-service.js';
 import { DeclineReasonService } from './services/decline-reason-service.js';
+import { DeclineReportService } from './services/decline-report-service.js';
+import { FALLBACK_REPORTING_TIME_ZONE } from './services/reporting-time-zone.js';
 import { createOrderCompletionReactor } from './services/order-completion-reactor.js';
 import {
   registerQuoteRequestsCustomerRoutes,
@@ -302,6 +304,11 @@ export interface QuoteRequestsModuleOptions {
    * only address a cross-channel conversion may send a buyer to.
    */
   channelStorefrontUrl: (salesChannelId: string) => Promise<string | null>;
+  /**
+   * `specs/225-quote-decline-reasons/` (FR-042) — the zone the decline report and the list's period
+   * filter count days in: `analytics`' setting, or `UTC` while it is off. Absent: `UTC`.
+   */
+  reportingTimeZone?: () => Promise<string>;
 }
 
 export interface QuoteRequestsModuleHandle {
@@ -319,6 +326,8 @@ export interface QuoteRequestsModuleHandle {
   partiesFill: PartiesFillService;
   /** `specs/225-quote-decline-reasons/` — the list of decline reasons and its five Commands. */
   declineReasons: DeclineReasonService;
+  /** `specs/225-quote-decline-reasons/` — the decline report. */
+  declineReport: DeclineReportService;
 }
 
 /**
@@ -459,6 +468,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     ...(options.notificationKick ? { notificationKick: options.notificationKick } : {}),
     salesRepAssignment,
     quoteVisibility: options.quoteVisibility,
+    ...(options.reportingTimeZone ? { reportingTimeZone: options.reportingTimeZone } : {}),
     catalogProducts: options.catalogProducts,
     catalogAvailability: options.catalogAvailability,
     customerAccounts: options.customerAccounts,
@@ -472,6 +482,12 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
     log: options.log ?? consoleLogger,
     partyCandidates,
     ...(options.orderQuoteSource ? { orderQuoteSource: options.orderQuoteSource } : {}),
+  });
+
+  const declineReport = new DeclineReportService({
+    emFactory: options.emFactory,
+    quoteVisibility: options.quoteVisibility,
+    reportingTimeZone: options.reportingTimeZone ?? (async () => FALLBACK_REPORTING_TIME_ZONE),
   });
 
   const expiryWorker = new RfqExpiryWorker({
@@ -541,6 +557,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
         lineCatalog: options.lineCatalog,
         accessorySuggestions: options.accessorySuggestions,
         declineReasons,
+        declineReport,
       });
       // D-166 — this module's one endpoint of the sales-rep pair, in this
       // module's own file. It used to `import()` `organizations`' route file
@@ -623,6 +640,7 @@ export function quoteRequestsModule(options: QuoteRequestsModuleOptions): {
       partyCandidates,
       partiesFill,
       declineReasons,
+      declineReport,
     }),
   };
 }

@@ -30,10 +30,12 @@ import {
   type AdminQuoteRequestListPagination,
   type TranslationLanguage,
   adminQuoteDeclineReasonListQuerySchema,
+  adminQuoteDeclineReportQuerySchema,
 } from '@endora-commerce/contracts';
 import { savedViewActor } from './saved-view-actor.js';
 import { QUOTE_REQUEST_ADMIN_BODY_LIMIT, quoteRequestBodyTooLarge } from './request-body-limits.js';
-import { RfqAdminService, type AdminContext } from './services/rfq-admin-service.js';
+import { adminListFilterFromQuery, RfqAdminService, type AdminContext } from './services/rfq-admin-service.js';
+import type { DeclineReportService } from './services/decline-report-service.js';
 import type { LineCatalog } from './services/line-catalog.js';
 import type { AccessorySuggestions } from './services/accessory-suggestions.js';
 import type { DeclineReasonService } from './services/decline-reason-service.js';
@@ -65,6 +67,8 @@ export interface QuoteRequestsAdminDeps {
   accessorySuggestions: AccessorySuggestions;
   /** `specs/225-quote-decline-reasons/` — the list of decline reasons. */
   declineReasons: Pick<DeclineReasonService, 'list'>;
+  /** `specs/225-quote-decline-reasons/` — the decline report. */
+  declineReport: Pick<DeclineReportService, 'report'>;
 }
 
 /** The list's one query member with a schema: the custom-field filters (feature 157). */
@@ -86,7 +90,7 @@ export async function registerQuoteRequestsAdminRoutes(
   app: FastifyInstance,
   deps: QuoteRequestsAdminDeps,
 ): Promise<void> {
-  const { adminService, requireAdmin, requireAdminAny, listViewService, statusName, lineCatalog, accessorySuggestions, declineReasons } = deps;
+  const { adminService, requireAdmin, requireAdminAny, listViewService, statusName, lineCatalog, accessorySuggestions, declineReasons, declineReport } = deps;
   /**
    * The operator, with the language the reply is answered in: a decline reason is named in it,
    * else by its default name (`specs/225-quote-decline-reasons/` FR-020, FR-025).
@@ -112,6 +116,13 @@ export async function registerQuoteRequestsAdminRoutes(
     return { data: await declineReasons.list(await request.responseLanguage(), { activeOnly: active === 'true' }) };
   });
 
+  // `specs/225-quote-decline-reasons/` (FR-042, admin-api.md §5) — shared *Canceled* quotes of a
+  // period by reason and closer, within the reader's reach and visibility. Before `/:id`.
+  app.get('/api/v1/admin/quote-requests/decline-report', { preHandler: read }, async (request) => {
+    const range = adminQuoteDeclineReportQuerySchema.parse(request.query ?? {});
+    return { data: await declineReport.report(range, await request.responseLanguage()) };
+  });
+
   // `specs/157-custom-fields-list-filters/` — the custom fields the list offers as filters.
   app.get('/api/v1/admin/quote-requests/custom-field-filters', { preHandler: read }, async () => ({
     data: await adminService.customFieldFilterFields(),
@@ -134,20 +145,8 @@ export async function registerQuoteRequestsAdminRoutes(
     const query = adminQuoteRequestListQuerySchema.parse(rawQuery);
 
     const { rows, total } = await adminService.listAll(ctx, {
-      ...(query.organizationId ? { organizationId: query.organizationId } : {}),
-      ...(query.status ? { status: query.status } : {}),
-      ...(query.assignmentScope ? { scope: query.assignmentScope } : {}),
+      ...adminListFilterFromQuery(query),
       ...(customFieldFilters ? { customFieldFilters } : {}),
-      ...(query.q ? { q: query.q } : {}),
-      ...(query.sharing ? { sharing: query.sharing } : {}),
-      ...(query.payerOrganizationId ? { payerOrganizationId: query.payerOrganizationId } : {}),
-      ...(query.customerAccountId ? { customerAccountId: query.customerAccountId } : {}),
-      ...(query.currency ? { currency: query.currency } : {}),
-      ...(query.source ? { source: query.source } : {}),
-      ...(query.convertedOrderId ? { convertedOrderId: query.convertedOrderId } : {}),
-      sort: query.sort,
-      page: query.page,
-      pageSize: query.pageSize,
     }).catch((error: unknown) => {
       if (isCustomFieldFilterUnavailableFailure(error)) {
         throw new HttpError(400, ERROR_CODES.CUSTOM_FIELD_FILTER_UNAVAILABLE, error.message, {

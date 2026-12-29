@@ -14,6 +14,7 @@ import {
   salesChannelTimeZoneFor,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
+import type { ReportingTimeZonePort } from '@endora-commerce/contracts';
 import type {
   Actor,
   AdminI18nTranslatePort,
@@ -67,6 +68,7 @@ import { createLineCatalog } from './services/line-catalog.js';
 import { createAccessorySuggestions } from './services/accessory-suggestions.js';
 import { createQuoteVisibility, type QuoteVisibility, type QuoteVisibilityDeps } from './services/quote-visibility.js';
 import { createVisibilitySettingValidator } from './services/visibility-setting-validator.js';
+import { reportingTimeZoneOf } from './services/reporting-time-zone.js';
 import { createLineSettingsValidator } from './services/line-settings-validator.js';
 import { closersFromHistory, QuoteRequestReadService } from './services/quote-request-read-port.js';
 import { QuoteRequestCustomFieldCarryReceiver } from './services/quote-request-custom-field-carry-receiver.js';
@@ -554,6 +556,12 @@ export function registerModule(ctx: ModuleContext): void {
             'organizationSalesRepScopePort',
           ),
           quoteVisibility: ctx.cradle<QuoteRequestsCradle>().quoteRequestVisibility,
+          // `specs/225-quote-decline-reasons/` (FR-042) — `analytics`' reporting time zone, or UTC
+          // while it is off (`degrades-without`): the port is asked only while it is present.
+          reportingTimeZone: reportingTimeZoneOf({
+            present: () => effectiveState.isPresent('analytics'),
+            port: lazyPort<ReportingTimeZonePort>(ctx, 'reportingTimeZonePort'),
+          }),
           // Feature 075, Phase C — the five owners this module read out of
           // directly, and the one it wrote into. Each was an `em.find` /
           // `em.create` against another module's table, which no gate can see;

@@ -62,6 +62,8 @@ describe('quote request admin routes — the read code (issue #3238)', () => {
       `${QR}/custom-field-filters`,
       // `specs/225-quote-decline-reasons/` T012 — the list of decline reasons.
       `${QR}/decline-reasons`,
+      // `specs/225-quote-decline-reasons/` T046 — the decline report.
+      `${QR}/decline-report`,
       QR,
       `${QR}/:id`,
       `${QR}/:id/derivation-draft`,
@@ -93,9 +95,9 @@ describe('quote request admin routes — the read code (issue #3238)', () => {
     expect(pdf?.gates).toEqual([HANDLE]);
   });
 
-  it('has fifteen GETs and leaves every other method on rfqs:handle', async () => {
+  it('has sixteen GETs and leaves every other method on rfqs:handle', async () => {
     const routes = await registeredRoutes();
-    expect(routes.filter((r) => r.method === 'GET')).toHaveLength(15);
+    expect(routes.filter((r) => r.method === 'GET')).toHaveLength(16);
     const writes = routes.filter((r) => r.method !== 'GET');
     expect(writes.length).toBeGreaterThan(0);
     for (const route of writes) {

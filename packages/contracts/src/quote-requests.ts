@@ -613,6 +613,54 @@ export const customerQuoteDeclineReasonListResponseSchema = z.object({ data: z.a
 export const quoteCanceledBySchema = z.enum(['customer', 'admin']);
 export type QuoteCanceledBy = z.infer<typeof quoteCanceledBySchema>;
 
+/** A calendar day, `YYYY-MM-DD`, that exists: a period's first or last day (FR-042). */
+export const quoteCalendarDaySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((day) => new Date(`${day}T00:00:00.000Z`).toISOString().startsWith(day), { message: 'Not a calendar day' });
+
+/**
+ * `GET /api/v1/admin/quote-requests/decline-report` (admin-api.md §5) — both days required and
+ * included, counted in the reporting time zone.
+ */
+export const adminQuoteDeclineReportQuerySchema = z
+  .object({ from: quoteCalendarDaySchema, to: quoteCalendarDaySchema })
+  .refine((range) => range.from <= range.to, { message: 'The period ends before it starts', path: ['to'] });
+export type AdminQuoteDeclineReportQuery = z.infer<typeof adminQuoteDeclineReportQuerySchema>;
+
+const declineReportCellSchema = z.object({
+  count: z.number().int().nonnegative(),
+  /** The count's fraction of its column's sum; 0 when the sum is 0. */
+  share: z.number().min(0).max(1),
+});
+
+/**
+ * The report of *Canceled* quotes by reason and closer for a period (FR-042, admin-api.md §5). Rows
+ * by total, then list order; the row of quotes with no reason (`reason: null`) last; only reasons
+ * with a quote in the period. Quotes whose closer is not recorded are in no row: they are counted
+ * in `totals.closerNotRecorded` and in `totals.total`.
+ */
+export const adminQuoteDeclineReportSchema = z.object({
+  data: z.object({
+    range: z.object({ from: quoteCalendarDaySchema, to: quoteCalendarDaySchema, timeZone: z.string() }),
+    rows: z.array(
+      z.object({
+        reason: z.object({ code: z.string(), name: z.string(), archived: z.boolean() }).nullable(),
+        customer: declineReportCellSchema,
+        admin: declineReportCellSchema,
+        total: declineReportCellSchema,
+      }),
+    ),
+    totals: z.object({
+      customer: z.number().int().nonnegative(),
+      admin: z.number().int().nonnegative(),
+      closerNotRecorded: z.number().int().nonnegative(),
+      total: z.number().int().nonnegative(),
+    }),
+  }),
+});
+export type AdminQuoteDeclineReport = z.infer<typeof adminQuoteDeclineReportSchema>;
+
 // ---------------------------------------------------------------------------
 // Change requests (`specs/225-quote-decline-reasons/`, customer-api.md §3, admin-api.md §3)
 // ---------------------------------------------------------------------------
@@ -1275,9 +1323,30 @@ export const adminQuoteRequestListQuerySchema = z.object({
   source: quoteRequestSourceSchema.optional(),
   /** The quote this order was placed from; at most one. */
   convertedOrderId: uuidSchema.optional(),
+  /**
+   * `specs/225-quote-decline-reasons/` (FR-041, admin-api.md §4). `beingChanged`: a change request
+   * the seller has not answered. `closedBy`: *Canceled* and shared, closed by that side; a quote whose
+   * closer is not recorded matches neither. `declineReason`: *Canceled* with that reason, archived
+   * included; an unknown code matches nothing. `withoutDeclineReason`: *Canceled*, shared, no
+   * reason. `closedFrom`/`closedTo`: closed (*Canceled*, *Expired*, *Superseded*) on those days,
+   * both included, in the reporting time zone.
+   */
+  beingChanged: z.literal('true').optional(),
+  closedBy: quoteCanceledBySchema.optional(),
+  declineReason: quoteDeclineReasonCodeSchema.optional(),
+  withoutDeclineReason: z.literal('true').optional(),
+  closedFrom: quoteCalendarDaySchema.optional(),
+  closedTo: quoteCalendarDaySchema.optional(),
   sort: z.enum(ADMIN_QUOTE_REQUEST_LIST_SORTS).default('updatedAt:desc'),
   page: z.coerce.number().int().positive().default(1),
   pageSize: z.coerce.number().int().positive().max(ADMIN_QUOTE_REQUEST_LIST_PAGE_SIZE_MAX).default(25),
+}).superRefine((query, issues) => {
+  if (query.declineReason !== undefined && query.withoutDeclineReason !== undefined) {
+    issues.addIssue({ code: 'custom', path: ['withoutDeclineReason'], message: 'A reason and no reason exclude each other' });
+  }
+  if (query.closedFrom !== undefined && query.closedTo !== undefined && query.closedTo < query.closedFrom) {
+    issues.addIssue({ code: 'custom', path: ['closedTo'], message: 'The period ends before it starts' });
+  }
 });
 export type AdminQuoteRequestListQuery = z.infer<typeof adminQuoteRequestListQuerySchema>;
 

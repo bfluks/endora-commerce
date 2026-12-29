@@ -631,5 +631,8 @@
   "lineVariant.dialog.days.lapsed": "Jej ważność skończyła się {date}. Bez nowego terminu klient nadal nie złoży zamówienia.",
   "lineVariant.dialog.days.next": "Po zapisaniu ważna do {date}.",
   "lineVariant.dialog.days.invalid": "Wpisz pełną liczbę dni od 1 do {max}.",
-  "lineVariant.dialog.days.notLater": "Termin można tylko przesunąć na późniejszy niż {date}."
+  "lineVariant.dialog.days.notLater": "Termin można tylko przesunąć na późniejszy niż {date}.",
+  "actions.openDeclineReport.label": "Odrzucenia według powodów",
+  "actions.openDeclineReport.description": "Raport odrzuconych i anulowanych ofert według powodów",
+  "actions.openDeclineReport.keywords": "odrzucenie, anulowanie, powód, utracone, raport"
 }
