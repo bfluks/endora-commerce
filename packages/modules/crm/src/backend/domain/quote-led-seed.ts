@@ -12,6 +12,7 @@ export const QUOTE_LED_SEED_KEY = 'quote_led_defaults';
 /** The seeded stages, in the order they are appended. */
 export const QUOTE_LED_SEED_STAGES: ReadonlyArray<{ code: string; kind: CrmOpportunityStatusKind }> = [
   { code: 'shared', kind: 'open' },
+  { code: 'being_changed', kind: 'open' },
   { code: 'won', kind: 'won' },
   { code: 'lost', kind: 'lost' },
   { code: 'expired', kind: 'lost' },
@@ -26,6 +27,9 @@ export const QUOTE_LED_SEED_STAGES: ReadonlyArray<{ code: string; kind: CrmOppor
  */
 export const QUOTE_LED_SEED_MAPPINGS: Readonly<Record<BuiltInQuoteTrigger, string>> = {
   shared: 'shared',
+  // `specs/225-quote-decline-reasons/` FR-051 — an installation seeded before it keeps both unmapped.
+  change_requested: 'being_changed',
+  change_answered: 'shared',
   accepted: 'won',
   converted: 'won',
   rejected: 'lost',
@@ -42,6 +46,7 @@ export const QUOTE_LED_SEED_MAPPINGS: Readonly<Record<BuiltInQuoteTrigger, strin
 export const QUOTE_LED_SEED_NAMES: Readonly<Record<'en' | 'pl', Readonly<Record<string, string>>>> = {
   en: {
     shared: 'Quote shared',
+    being_changed: 'Being changed',
     won: 'Won',
     lost: 'Lost',
     expired: 'Quote expired',
@@ -50,6 +55,7 @@ export const QUOTE_LED_SEED_NAMES: Readonly<Record<'en' | 'pl', Readonly<Record<
   },
   pl: {
     shared: 'Oferta udostępniona',
+    being_changed: 'W trakcie zmian',
     won: 'Wygrana',
     lost: 'Przegrana',
     expired: 'Oferta wygasła',

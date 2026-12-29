@@ -1229,9 +1229,11 @@ describe('209 — webhook events v2 (events-and-ports.md §5; AQ-1 = A, SEC-1 = 
 });
 
 describe('209 — quote triggers (events-and-ports.md §7–§8)', () => {
-  it('names the eight built-in triggers, superseded between draft_discarded and expired (219)', () => {
+  it('names the ten built-in triggers: the two change triggers after shared (225), superseded between draft_discarded and expired (219)', () => {
     expect(crm.BUILT_IN_QUOTE_TRIGGERS).toEqual([
       'shared',
+      'change_requested',
+      'change_answered',
       'accepted',
       'converted',
       'rejected',
