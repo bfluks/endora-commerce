@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { singleRateVat } from './quote-vat.js';
+import { quoteListStatusWhere } from './list-status-where.js';
 import { RfqAdminService, type AdminContext } from './rfq-admin-service.js';
 
 /**
@@ -132,7 +133,7 @@ describe('RfqAdminService.listAll — one page, filtered in the query (issue #31
     expect(where['$and']).toBeUndefined();
   });
 
-  it('applies organization and search in the query, beside a status filter', async () => {
+  it('applies status, organization and search in the query', async () => {
     const { service, findAndCount, organizations, customerAccounts } = rig();
     await service.listAll(REP, { status: ['Pending', 'Approved'], organizationId: ORG_A, q: 'ac_me' });
     expect(organizations.searchIdsByName).toHaveBeenCalledTimes(1);
@@ -140,6 +141,8 @@ describe('RfqAdminService.listAll — one page, filtered in the query (issue #31
     expect(customerAccounts.searchIdsByName).toHaveBeenCalledWith('ac_me');
     const [, where] = listCall(findAndCount);
     expect(where['organizationId']).toBe(ORG_A);
+    // Which rows each name lists is the contract test's (`admin-list-paging.test.ts`).
+    expect(where['$and']).toContainEqual(quoteListStatusWhere(['Pending', 'Approved']));
     const search = (where['$and'] as Array<{ $or?: Array<Record<string, unknown>> }>).find((c) =>
       c.$or?.some((condition) => 'businessId' in condition),
     )!;

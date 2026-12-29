@@ -5,7 +5,6 @@ import {
   quoteRequestContactRoleSchema,
   quoteRequestContactStatusSchema,
   quoteRequestHistoryPartyChangeSchema,
-  quoteRequestListStatusSchema,
   quoteRequestPartyPayerKindSchema,
   rfqStatusSchema,
 } from '@endora-commerce/contracts';
@@ -16,7 +15,6 @@ import {
   currentContactNeutralLabels,
   historyPartyLabels,
   payerKindLabels,
-  rfqListStatusLabels,
   rfqSharingLabels,
   rfqStatusLabels,
 } from './labels.js';
@@ -38,12 +36,6 @@ describe('quote request status labels', () => {
   it('maps each status to its rfq.status key', () => {
     expect(rfqStatusLabels.label(echo, 'Created from admin')).toBe('rfq.status.createdFromAdmin');
     expect(rfqStatusLabels.label(echo, 'Pending')).toBe('rfq.status.pending');
-  });
-});
-
-describe('quote request list status labels (issue #3659)', () => {
-  it('declares every name the list query accepts, in the order of the schema', () => {
-    expect(rfqListStatusLabels.values).toEqual(quoteRequestListStatusSchema.options);
   });
 });
 

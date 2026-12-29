@@ -197,7 +197,7 @@ describe('Admin quote request list — server-side page, filters and sort (issue
         expect(legacy).toEqual(expect.arrayContaining([draft, shared]));
         expect(legacy).not.toContain(pendingId);
       } finally {
-        for (const id of [draft, shared]) await store(id, 'Created from admin', true, true);
+        for (const id of [draft, shared]) await store(id, 'Created from admin', false, true);
       }
     });
   });

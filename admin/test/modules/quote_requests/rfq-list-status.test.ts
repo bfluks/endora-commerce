@@ -15,6 +15,8 @@ describe('rfqListStatus — the one status the list shows', () => {
     ['Created from admin', undefined, true, 'awaiting_customer'],
     // Never written by a command today; the status still means the customer has the next move.
     ['Created from admin', true, false, 'awaiting_customer'],
+    ['Pending', false, false, 'unshared'],
+    ['Pending', false, true, 'unshared'],
     ['Pending', true, true, 'awaiting_customer'],
     ['Pending', true, false, 'Pending'],
     ['Pending', undefined, false, 'Pending'],

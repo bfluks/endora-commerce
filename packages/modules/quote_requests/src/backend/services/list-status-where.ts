@@ -3,8 +3,8 @@ import type { QuoteRequestListStatusFilter } from '@endora-commerce/contracts';
 /**
  * The rule of the Admin UI's `rfqListStatus` (`src/admin/lib/list-status.ts`) as a condition: the
  * quotes a row of the admin list shows under one of `names` (issue #3659). The two must agree on
- * every quote; `backend/test/contract/quote_requests/admin-list-paging.test.ts` and
- * `admin/test/modules/quote_requests/rfq-list-status.test.ts` hold them to the same table.
+ * every quote: a case added to `backend/test/contract/quote_requests/admin-list-paging.test.ts`
+ * belongs in `admin/test/modules/quote_requests/rfq-list-status.test.ts` too.
  */
 export function quoteListStatusWhere(names: readonly QuoteRequestListStatusFilter[]): Record<string, unknown> {
   return { $or: names.map(whereOf) };
