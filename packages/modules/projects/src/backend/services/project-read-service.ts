@@ -1,7 +1,6 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   ERROR_CODES,
-  pickLocalized,
   pickOperatorText,
   type AdminUserReadPort,
   type AdminUserRecord,
@@ -714,9 +713,10 @@ export class ProjectReadService {
           (positionOf.get(a.fromStageId) ?? 0) - (positionOf.get(b.fromStageId) ?? 0) ||
           (positionOf.get(a.toStageId) ?? 0) - (positionOf.get(b.toStageId) ?? 0),
       );
+    // A close reason in the reader's language, as every operator name is read (`pickOperatorText`, issue #2583).
     const named = (reason: { id: string; name: Record<string, string>; default_name: string }) => ({
       id: reason.id,
-      name: pickLocalized(reason.name, language) || reason.default_name,
+      name: pickOperatorText(reason.name, language, reason.default_name) || reason.default_name,
     });
     const lossReasons = lossRows.map(named);
 
