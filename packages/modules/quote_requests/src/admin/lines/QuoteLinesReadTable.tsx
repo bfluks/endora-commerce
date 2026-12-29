@@ -443,14 +443,15 @@ function revealFocusedVertically(container: HTMLElement | null, target: EventTar
 }
 
 /**
- * The horizontal scroll container of a quote line table (Q-16 / U1), measured on scroll, on resize
- * and on every render:
+ * The horizontal scroll container of a quote line table (Q-16 / U1), measured once laid out, on
+ * scroll and when the container or the table changes size:
  *
  * - `data-overflow-start` / `data-overflow-end` while content is off-screen on that side, which
  *   turns on the sticky columns' inner edge shadows (`sticky-columns.ts`); below `md`, where the
  *   line total is not sticky, the end edge shows its own shadow;
- * - `--lines-viewport` (the visible width) and `--lines-end-width` (the sticky total's width, from
- *   the header cell marked `data-sticky-end`), which spanning rows and totals labels stick by;
+ * - `--lines-viewport` (the visible width) on the container, and `--lines-end-width` (the sticky
+ *   total's width, from the header cell marked `data-sticky-end`) on the table's footer, which
+ *   spanning rows and totals labels stick by;
  * - while it overflows, a focusable, named region with a focus ring, so a keyboard can scroll it.
  *
  * Focus is revealed (sideways and vertically) only when the keyboard or a script moves it: never
@@ -474,6 +475,8 @@ export function LineTableScroll({ label, children }: { label: string; children: 
     };
   }, []);
   const [edges, setEdges] = useState({ overflows: false, start: false, end: false });
+  /** The custom properties last written, so an unchanged value is not written again. */
+  const written = useRef(new Map<string, string>());
   const measure = useCallback((): void => {
     const node = ref.current;
     if (!node) return;
@@ -481,16 +484,33 @@ export function LineTableScroll({ label, children }: { label: string; children: 
     const overflows = overflow > 1;
     const start = overflows && node.scrollLeft > 1;
     const end = overflows && node.scrollLeft < overflow - 1;
-    node.style.setProperty('--lines-viewport', `${node.clientWidth}px`);
-    const endCell = node.querySelector<HTMLElement>('[data-sticky-end]');
-    node.style.setProperty('--lines-end-width', `${endCell ? endCell.getBoundingClientRect().width : 0}px`);
+    const write = (name: string, value: string): void => {
+      if (written.current.get(name) === value) return;
+      written.current.set(name, value);
+      node.style.setProperty(name, value);
+    };
+    write('--lines-viewport', `${node.clientWidth}px`);
+    // The sticky total's width is read by the totals' labels alone, so it is set on the table's
+    // footer, not here: a custom property changed on the container restyles every row under it,
+    // and the total's width changes as a figure is typed (at 1,000 lines about a third of a second).
+    const feet = node.querySelectorAll<HTMLElement>('tfoot');
+    if (feet.length > 0) {
+      const endCell = node.querySelector<HTMLElement>('[data-sticky-end]');
+      const endWidth = `${endCell ? endCell.getBoundingClientRect().width : 0}px`;
+      for (const foot of feet) {
+        if (foot.style.getPropertyValue('--lines-end-width') !== endWidth) foot.style.setProperty('--lines-end-width', endWidth);
+      }
+    }
     const actionsCell = node.querySelector<HTMLElement>('[data-sticky-actions]');
-    node.style.setProperty('--lines-actions-width', `${actionsCell ? actionsCell.getBoundingClientRect().width : 0}px`);
+    write('--lines-actions-width', `${actionsCell ? actionsCell.getBoundingClientRect().width : 0}px`);
     setEdges((current) =>
       current.overflows === overflows && current.start === start && current.end === end ? current : { overflows, start, end },
     );
   }, []);
-  useLayoutEffect(measure);
+  // Measured once laid out, then on a scroll and whenever the container or the table changes size
+  // (the observer below) — not after every render: at 1,000 lines a measure per keystroke forced a
+  // layout of the whole table before the browser's own (issue #3700 with spec 208's table).
+  useLayoutEffect(measure, [measure]);
   useEffect(() => {
     const node = ref.current;
     if (!node || typeof ResizeObserver === 'undefined') return;

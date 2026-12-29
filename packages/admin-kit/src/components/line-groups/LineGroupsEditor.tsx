@@ -9,6 +9,9 @@ import { COARSE_POINTER_ICON_HIT_AREA, RowActionMenu, RowActionMenuItem, RowActi
 import { ReorderAnnouncer } from '../reorder/ReorderAnnouncer.js';
 import { useGroupedReorder, type GroupedReorderLabels } from '../reorder/useGroupedReorder.js';
 
+/** One element for every drag handle: an unchanged icon is not drawn again on each render of a long list. */
+const GRIP_ICON = <GripVertical size={16} aria-hidden="true" />;
+
 /**
  * Named, ordered groups of a document's lines — the editor (feature 159,
  * research R-21, `specs/159-quote-request-item-groups/contracts/ui.md` §1.2).
@@ -270,6 +273,11 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
   const nameRefs = useRef(new Map<string, HTMLInputElement | null>());
 
   const sections = useMemo(() => sectionsOf(groups, lines), [groups, lines]);
+  /** Each line's place in the order of every section, read once per render rather than per line. */
+  const flatOrder = useMemo(() => {
+    const keys = sections.flatMap((section) => section.lines.map((line) => line.key));
+    return { length: keys.length, indexOf: new Map(keys.map((key, index) => [key, index])) };
+  }, [sections]);
   const lineByKey = useMemo(() => new Map(lines.map((line) => [line.key, line])), [lines]);
   const grouped = groups.length > 0;
 
@@ -418,7 +426,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
         {...(named !== undefined ? { 'aria-label': named } : {})}
         className="inline-flex h-8 w-6 cursor-grab items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
       >
-        <GripVertical size={16} aria-hidden="true" />
+        {GRIP_ICON}
       </button>
     );
   };
@@ -430,8 +438,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
     const steps = props.stepMoves === true;
     if (!steps && (targets === null || targets.length === 0)) return null;
     const name = getLineLabel(line);
-    const flat = sections.flatMap((section) => section.lines);
-    const at = flat.findIndex((candidate) => candidate.key === line.key);
+    const at = flatOrder.indexOf.get(line.key) ?? -1;
     const step = (delta: -1 | 1): void => {
       reorder.moveItemBy(line.key, delta);
       setFocusMenuKey(line.key);
@@ -451,7 +458,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
               <RowActionMenuItem disabled={at <= 0} onSelect={(): void => step(-1)}>
                 {labels.moveLineUp}
               </RowActionMenuItem>
-              <RowActionMenuItem disabled={at < 0 || at >= flat.length - 1} onSelect={(): void => step(1)}>
+              <RowActionMenuItem disabled={at < 0 || at >= flatOrder.length - 1} onSelect={(): void => step(1)}>
                 {labels.moveLineDown}
               </RowActionMenuItem>
               {targets !== null && targets.length > 0 ? <RowActionMenuSeparator /> : null}
@@ -481,8 +488,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
   const dropSide = (line: TLine): 'before' | 'after' | null => {
     if (reorder.dropTarget !== line.key) return null;
     if (props.stepMoves !== true || reorder.draggingItemId === null) return 'before';
-    const flat = sections.flatMap((section) => section.lines.map((candidate) => candidate.key));
-    return flat.indexOf(reorder.draggingItemId) < flat.indexOf(line.key) ? 'after' : 'before';
+    return (flatOrder.indexOf.get(reorder.draggingItemId) ?? -1) < (flatOrder.indexOf.get(line.key) ?? -1) ? 'after' : 'before';
   };
   /** The drop mark on a line's row (table layout): the top edge, or the bottom one of its last row. */
   const rowDropMark = (line: TLine, hasDetail: boolean, row: 'main' | 'detail'): string | false => {
@@ -629,7 +635,7 @@ export function LineGroupsEditor<TLine extends LineGroupsEditorLine>(
           {...reorder.getSectionHandleProps(section.modelKey)}
           className="inline-flex h-8 w-6 cursor-grab items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
         >
-          <GripVertical size={16} aria-hidden="true" />
+          {GRIP_ICON}
         </button>
         <div className="min-w-48 flex-1 space-y-1">
           <Input

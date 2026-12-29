@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, ImageOff } from 'lucide-react';
 import type { QuoteLineCatalogEntry } from '@endora-commerce/contracts';
@@ -50,8 +50,6 @@ export function LineIdentityCell(props: LineIdentityCellProps): ReactNode {
   const { entry } = props;
   const exists = entry?.exists === true;
   const source = exists && entry.thumbnailUrl ? toAbsoluteAssetUrl(entry.thumbnailUrl) : null;
-  const [failedSource, setFailedSource] = useState<string | null>(null);
-  const thumbnail = source !== null && source !== failedSource ? source : null;
   const linkName = props.variantLabel ? `${props.name} (${props.variantLabel})` : props.name;
   const sku = exists ? entry.sku : null;
   const linked = exists && hasPermission('catalog:read') && props.productId.length > 0;
@@ -69,25 +67,7 @@ export function LineIdentityCell(props: LineIdentityCellProps): ReactNode {
       <div className="flex max-w-[24rem] flex-col items-start gap-1 [overflow-wrap:anywhere] md:flex-row md:gap-3">
         <div className="flex shrink-0 items-center gap-1">
         {props.leading}
-        {thumbnail ? (
-          <img
-            src={thumbnail}
-            alt=""
-            loading="lazy"
-            width={40}
-            height={40}
-            onError={() => setFailedSource(source)}
-            className="size-8 shrink-0 rounded border border-border object-cover md:size-10"
-          />
-        ) : (
-          <span
-            className="flex size-8 shrink-0 items-center justify-center rounded border border-border bg-muted text-muted-foreground md:size-10"
-            title={t('quoteLines.identity.noImage')}
-            data-thumbnail-placeholder=""
-          >
-            <ImageOff className="size-4" aria-hidden="true" />
-          </span>
-        )}
+        <IdentityThumbnail source={source} noImage={t('quoteLines.identity.noImage')} />
         </div>
         <div className="w-full min-w-0 space-y-0.5 md:w-auto md:flex-1">
           <div className="flex items-start gap-1">
@@ -97,17 +77,7 @@ export function LineIdentityCell(props: LineIdentityCellProps): ReactNode {
                 {props.variantLabel ? <small> ({props.variantLabel})</small> : null}
               </span>
             )}
-            {linked ? (
-              <Link
-                to={`/catalog/products/${encodeURIComponent(props.productId)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={t('quoteLines.identity.openProduct', { name: linkName })}
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <ExternalLink className="size-3.5" aria-hidden="true" />
-              </Link>
-            ) : null}
+            {linked ? <IdentityLink productId={props.productId} label={t('quoteLines.identity.openProduct', { name: linkName })} /> : null}
           </div>
           {sku ? (
             <div className="text-xs text-muted-foreground">
@@ -121,6 +91,50 @@ export function LineIdentityCell(props: LineIdentityCellProps): ReactNode {
     </th>
   );
 }
+
+/**
+ * The thumbnail, or the placeholder when there is none or it fails to load. Memoised with the link
+ * below: an editor redraws every line's cell shell on each keystroke (its drag handle and menu are
+ * drawn anew), and these two parts then stay as they are (issue #3700 with spec 208's rows).
+ */
+const IdentityThumbnail = memo(function IdentityThumbnail({ source, noImage }: { source: string | null; noImage: string }): ReactNode {
+  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const thumbnail = source !== null && source !== failedSource ? source : null;
+  return thumbnail ? (
+    <img
+      src={thumbnail}
+      alt=""
+      loading="lazy"
+      width={40}
+      height={40}
+      onError={() => setFailedSource(source)}
+      className="size-8 shrink-0 rounded border border-border object-cover md:size-10"
+    />
+  ) : (
+    <span
+      className="flex size-8 shrink-0 items-center justify-center rounded border border-border bg-muted text-muted-foreground md:size-10"
+      title={noImage}
+      data-thumbnail-placeholder=""
+    >
+      <ImageOff className="size-4" aria-hidden="true" />
+    </span>
+  );
+});
+
+/** The link to the product's admin page, in a new tab; named with the line's variant. */
+const IdentityLink = memo(function IdentityLink({ productId, label }: { productId: string; label: string }): ReactNode {
+  return (
+    <Link
+      to={`/catalog/products/${encodeURIComponent(productId)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={label}
+      className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <ExternalLink className="size-3.5" aria-hidden="true" />
+    </Link>
+  );
+});
 
 /**
  * An editor line's drag handle with its menu (`LineGroupsEditor`'s `moveMenu`: *Move up* / *Move
