@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BUNDLE, RFQ_ID, renderRfqDetail, rfqPayloadWithLines } from './rfq-reference-fixtures';
 
@@ -113,6 +113,50 @@ describe('RfqDetail Overview — a line that needs its variant (spec 208 read ta
     expect(within(updated).queryByText(QR_EN['lineVariant.missing']!)).toBeNull();
     await waitFor(() => expect(within(updated).getByText('CHR-BLK')).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: QR_EN['lineVariant.set']! })).toBeNull();
+  });
+
+  // Defect: *Modify* started again before the re-read answered, so its draft kept the line without a
+  // variant and showed the bare product's code, picture and attributes.
+  it('starts Modify again from the re-read quote, so its line shows the variant’s catalogue entry', async () => {
+    const answer = getSpy.getMockImplementation()!;
+    let releaseReread = (): void => undefined;
+    getSpy.mockImplementation((url: string) => {
+      if (variantSet && url === `/api/v1/admin/quote-requests/${RFQ_ID}`) {
+        return new Promise((done) => {
+          releaseReread = (): void => done({ data: quote() });
+        });
+      }
+      return answer(url);
+    });
+    // The entry of a line as the draft names it: the bare product's, or the variant's.
+    postSpy.mockImplementation((url: string, body: { lines?: Array<{ productId: string; variantId?: string | null }> }) => {
+      if (url !== '/api/v1/admin/quote-requests/line-catalog') return Promise.resolve({ data: {} });
+      const entries = Object.fromEntries(
+        (body.lines ?? []).map((l) => [
+          `${l.productId}:${l.variantId ?? '-'}`,
+          { exists: true, sku: l.variantId ? 'CHR-BLK' : 'CHR', thumbnailUrl: null, values: {}, kindValue: null },
+        ]),
+      );
+      return Promise.resolve({ data: { columns: [], kind: null, entries } });
+    });
+    renderRfqDetail(RfqDetail, 'en', BUNDLES, { permissions: ['rfqs:handle'] });
+    await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
+    await screen.findByRole('row', { name: 'Desk chair' });
+    await userEvent.click(screen.getByRole('tab', { name: /rfq\.detail\.tabs\.overview/ }));
+    await userEvent.click(await screen.findByRole('button', { name: QR_EN['lineVariant.setFor']!.replace('{product}', 'Desk chair') }));
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Variant' }), V1);
+    await userEvent.click(screen.getByRole('button', { name: 'Save variant' }));
+    await waitFor(() => expect(getSpy.mock.calls.filter(([url]) => url === `/api/v1/admin/quote-requests/${RFQ_ID}`).length).toBeGreaterThan(1));
+    // The re-read answers only after the screen has settled.
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 50));
+      releaseReread();
+    });
+
+    await userEvent.click(screen.getByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
+    const line = await screen.findByRole('row', { name: 'Desk chair (Black)' });
+    expect(await within(line).findByText('CHR-BLK')).toBeInTheDocument();
+    expect(within(line).queryByText('CHR')).toBeNull();
   });
 
   it('marks the line but offers no action to a reader holding rfqs:read alone', async () => {

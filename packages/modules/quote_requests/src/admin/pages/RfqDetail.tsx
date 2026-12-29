@@ -1437,9 +1437,9 @@ export function RfqDetail(): ReactNode {
             actionStatus.show(tPdf('lineVariant.success'));
             setHistoryNonce((n) => n + 1);
             // Spec 208 — *Modify* holds no draft here (the action waits for it): it starts again from the
-            // re-read quote, so its line carries the variant in its name and its catalogue entry.
-            setModifyEpoch((n) => n + 1);
-            void refresh();
+            // re-read quote, so its line carries the variant in its name and its catalogue entry. Only
+            // after the re-read: a card started before it would keep the line without its variant.
+            void refresh().then(() => setModifyEpoch((n) => n + 1));
           }}
         />
       ) : null}
