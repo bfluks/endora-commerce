@@ -195,6 +195,7 @@ import { CrmValueCountingStatus } from './entities/crm-value-counting-status.ent
 import { CrmQuoteOpportunity } from './entities/crm-quote-opportunity.entity.js';
 import { CrmQuoteTriggerMapping } from './entities/crm-quote-trigger-mapping.entity.js';
 import { CrmQuoteTriggerOutcome } from './entities/crm-quote-trigger-outcome.entity.js';
+import { CrmQuoteChangeOutcome } from './entities/crm-quote-change-outcome.entity.js';
 import { CrmSeedMark } from './entities/crm-seed-mark.entity.js';
 
 /**
@@ -1971,7 +1972,8 @@ function readOrderStatusChange(payload: unknown): OrderStatusChange | null {
  * `CrmQuoteTriggerOutcome`, and two global tables, the trigger mapping
  * `CrmQuoteTriggerMapping` and the one-off `CrmSeedMark`. Stalled opportunities
  * (`specs/224-crm-stalled-opportunities/`) brought a twelfth child, the stall facts
- * `CrmOpportunityStall`.
+ * `CrmOpportunityStall`. Change triggers (`specs/225-quote-decline-reasons/`) brought a
+ * thirteenth, `CrmQuoteChangeOutcome`.
  */
 export const entities = [
   CrmMessageReadBaseline,
@@ -1990,6 +1992,7 @@ export const entities = [
   CrmOpportunityTag,
   CrmOpportunityValueChange,
   CrmOrderStatusMapping,
+  CrmQuoteChangeOutcome,
   CrmQuoteOpportunity,
   CrmQuoteTriggerMapping,
   CrmQuoteTriggerOutcome,

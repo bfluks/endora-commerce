@@ -6,6 +6,7 @@ import {
   Migration20261027T020030CrmOpportunityReferenceDocuments,
   Migration20261208T130308CrmQuoteLedMode,
   Migration20261227T170946CrmOpportunityStalls,
+  Migration20261229T105327CrmQuoteChangeOutcomes,
 } from '@endora-commerce/mod-crm/migrations';
 import {
   LAST_ERROR_EXPIRED_WHERE,
@@ -37,6 +38,7 @@ import {
   CrmTag,
   CrmValueCountingStatus,
   CrmOpportunityListSavedView,
+  CrmQuoteChangeOutcome,
   CrmQuoteOpportunity,
   CrmQuoteTriggerMapping,
   CrmQuoteTriggerOutcome,
@@ -74,6 +76,7 @@ const TABLES = [
   'crm_opportunity_tags',
   'crm_opportunity_value_changes',
   'crm_order_status_mappings',
+  'crm_quote_change_outcomes',
   'crm_quote_opportunities',
   'crm_quote_trigger_mappings',
   'crm_quote_trigger_outcomes',
@@ -107,7 +110,7 @@ describe('crm init migration', () => {
     return found.map((row) => row.indexdef.replace(/\s+/g, ' '));
   }
 
-  it('creates the twenty-three tables of the data model and no twenty-fourth', async () => {
+  it('creates the tables of the data model and no other', async () => {
     const found = await rows<{ table_name: string }>(
       `select table_name from information_schema.tables
         where table_schema = current_schema() and table_name like 'crm\\_%' order by table_name`,
@@ -226,6 +229,8 @@ describe('crm init migration', () => {
         'crm_opportunity_status_history',
         'crm_opportunity_tags',
         'crm_opportunity_value_changes',
+        // `specs/225-quote-decline-reasons/` — the change triggers' outcomes go with their Opportunity.
+        'crm_quote_change_outcomes',
         // `specs/209-quote-led-crm/` — the pairing outlives its Opportunity (`set null`); the outcomes do not.
         'crm_quote_opportunities',
         'crm_quote_trigger_outcomes',
@@ -423,6 +428,7 @@ describe('crm init migration', () => {
       CrmTag,
       CrmValueCountingStatus,
       CrmOpportunityListSavedView,
+      CrmQuoteChangeOutcome,
       CrmQuoteOpportunity,
       CrmQuoteTriggerMapping,
       CrmQuoteTriggerOutcome,
@@ -1102,5 +1108,142 @@ describe('crm migration — stalled opportunities (feature 224), up and down', (
       await migrate('up');
       expect(await present()).toEqual({ table: 1, columns: 3, index: 1 });
     });
+  });
+});
+
+describe('crm migration — outcomes of the change triggers (spec 225), up and down', () => {
+  let h: BackendServerHandle;
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+  });
+
+  afterAll(async () => {
+    await teardownBackendServer(h);
+  });
+
+  async function inTransaction(body: (tx: {
+    run: <T>(sql: string, params?: unknown[]) => Promise<T[]>;
+    migrate: (direction: 'up' | 'down') => Promise<void>;
+    refused: (sql: string, params?: unknown[]) => Promise<string | null>;
+  }) => Promise<void>): Promise<void> {
+    const em = h.em().fork();
+    await em.begin();
+    const run = <T>(sql: string, params: unknown[] = []): Promise<T[]> =>
+      em.getConnection().execute(sql, params, 'all', em.getTransactionContext()) as Promise<T[]>;
+    const migrate = async (direction: 'up' | 'down'): Promise<void> => {
+      const migration = new Migration20261229T105327CrmQuoteChangeOutcomes(em.getDriver(), em.config);
+      migration.setTransactionContext(em.getTransactionContext());
+      await migration[direction]();
+      for (const query of migration.getQueries()) await run(query as string);
+    };
+    const refused = async (sql: string, params: unknown[] = []): Promise<string | null> => {
+      await run('savepoint "change_probe"');
+      try {
+        await run(sql, params);
+        return null;
+      } catch (error) {
+        return (error as Error).message;
+      } finally {
+        await run('rollback to savepoint "change_probe"');
+      }
+    };
+    try {
+      await body({ run, migrate, refused });
+    } finally {
+      await em.rollback();
+    }
+  }
+
+  const changeOutcome = (opportunityId: string, trigger: string, occurrence: number, outcome = 'applied', detail: string | null = null) =>
+    `insert into "crm_quote_change_outcomes"
+       ("id", "opportunity_id", "quote_request_id", "trigger_code", "occurrence", "target_status_code", "outcome", "detail", "occurred_at")
+     values (gen_random_uuid(), '${opportunityId}', '00000000-0000-4000-8000-00000000c225', '${trigger}', ${occurrence}, 'being_changed', '${outcome}',
+             ${detail === null ? 'null' : `'${detail}'`}, now())`;
+
+  /** The settled-outcome statement of the release before spec 225, verbatim. */
+  const previousRelease = (opportunityId: string, trigger: string, outcome = 'applied') =>
+    `insert into "crm_quote_trigger_outcomes"
+       ("id", "opportunity_id", "quote_request_id", "trigger_code", "target_status_code", "outcome", "detail",
+        "occurred_at")
+     values (gen_random_uuid(), '${opportunityId}', '00000000-0000-4000-8000-00000000c225', '${trigger}', 'lost', '${outcome}', null, now())
+     on conflict ("opportunity_id", "trigger_code") where "outcome" <> 'skipped' do nothing
+     returning "id"`;
+
+  it('takes one settled outcome per trigger and occurrence, refuses a repeated one, and keeps every refusal', async () => {
+    const opportunity = await createCrmOpportunity(h);
+    await inTransaction(async ({ run, refused }) => {
+      await run(changeOutcome(opportunity.id, 'change_requested', 1));
+      await run(changeOutcome(opportunity.id, 'change_requested', 2));
+      await run(changeOutcome(opportunity.id, 'change_answered', 1, 'unmapped'));
+      expect(await refused(changeOutcome(opportunity.id, 'change_requested', 2, 'unmapped'))).toMatch(
+        /crm_quote_change_outcomes_opportunity_trigger_occurrence_unique/,
+      );
+      await run(changeOutcome(opportunity.id, 'change_answered', 2, 'skipped', 'CRM_INVALID_TRANSITION'));
+      await run(changeOutcome(opportunity.id, 'change_answered', 2, 'skipped', 'CRM_INVALID_TRANSITION'));
+      expect(await refused(changeOutcome(opportunity.id, 'change_answered', 3, 'skipped'))).toMatch(/crm_quote_change_outcomes_detail_check/);
+      expect(await refused(changeOutcome(opportunity.id, 'change_answered', 0))).toMatch(/crm_quote_change_outcomes_occurrence_check/);
+      expect(await refused(changeOutcome(opportunity.id, 'accepted', 1))).toMatch(/crm_quote_change_outcomes_trigger_check/);
+      expect(await refused(changeOutcome(opportunity.id, 'change_answered', 4, 'moved'))).toMatch(/crm_quote_change_outcomes_outcome_check/);
+      expect(await run(`select count(*)::int as n from "crm_quote_change_outcomes" where "opportunity_id" = ?`, [opportunity.id])).toEqual([{ n: 5 }]);
+
+      await run(`delete from "crm_opportunities" where "id" = ?`, [opportunity.id]);
+      expect(await run(`select count(*)::int as n from "crm_quote_change_outcomes" where "opportunity_id" = ?`, [opportunity.id])).toEqual([{ n: 0 }]);
+    });
+  });
+
+  it('leaves the previous release’s settled outcome statement working: one row per trigger, the second a no-op', async () => {
+    const opportunity = await createCrmOpportunity(h);
+    await inTransaction(async ({ run }) => {
+      expect(await run(previousRelease(opportunity.id, 'rejected'))).toHaveLength(1);
+      expect(await run(previousRelease(opportunity.id, 'rejected'))).toEqual([]);
+      expect(await run(previousRelease(opportunity.id, 'canceled', 'unmapped'))).toHaveLength(1);
+      expect(
+        await run(`select count(*)::int as n from "crm_quote_trigger_outcomes" where "opportunity_id" = ?`, [opportunity.id]),
+      ).toEqual([{ n: 2 }]);
+    });
+  });
+
+  it('down refuses while an outcome is stored, changing nothing; empty, it drops the table and up brings it back', async () => {
+    const opportunity = await createCrmOpportunity(h);
+    await inTransaction(async ({ run, migrate }) => {
+      const present = async () =>
+        (await run<{ n: number }>(`select count(*)::int as n from information_schema.tables where table_schema = current_schema() and table_name = 'crm_quote_change_outcomes'`))[0]!.n;
+      await run(changeOutcome(opportunity.id, 'change_requested', 1));
+      await run('savepoint "change_down"');
+      await expect(migrate('down')).rejects.toThrow(/crm_quote_change_outcomes.*1/);
+      await run('rollback to savepoint "change_down"');
+      expect(await run(`select count(*)::int as n from "crm_quote_change_outcomes"`)).toEqual([{ n: 1 }]);
+
+      await run(`delete from "crm_quote_change_outcomes"`);
+      await migrate('down');
+      expect(await present()).toBe(0);
+      await migrate('up');
+      expect(await present()).toBe(1);
+      await run(changeOutcome(opportunity.id, 'change_requested', 1));
+    });
+  });
+
+  it('works under a short lock timeout, the indexes before the foreign key, and down locks the table before it counts', async () => {
+    const migration = new Migration20261229T105327CrmQuoteChangeOutcomes(h.em().getDriver(), h.em().config);
+    await migration.up();
+    const queries = migration.getQueries().map(String);
+    expect(queries[0]).toMatch(/set local lock_timeout = '3s'/);
+    const index = queries.findIndex((query) => /create unique index "crm_quote_change_outcomes_opportunity_trigger_occurrence_unique"/.test(query));
+    const foreignKey = queries.findIndex((query) => /foreign key \("opportunity_id"\)/.test(query));
+    expect(index).toBeGreaterThan(0);
+    expect(foreignKey).toBeGreaterThan(index);
+    expect(queries.at(-1)).toMatch(/set local lock_timeout to default/);
+
+    const statements: string[] = [];
+    const down = new Migration20261229T105327CrmQuoteChangeOutcomes(h.em().getDriver(), h.em().config);
+    (down as unknown as { execute: (sql: string) => Promise<unknown[]> }).execute = async (sql: string) => {
+      statements.push(sql.replace(/\s+/g, ' ').trim());
+      return /count/.test(sql) ? [{ n: 0 }] : [];
+    };
+    await down.down();
+    expect(statements[0]).toMatch(/set local lock_timeout = '3s'/);
+    expect(statements[1]).toMatch(/lock table "crm_quote_change_outcomes" in access exclusive mode/);
+    expect(statements[2]).toMatch(/count/);
   });
 });

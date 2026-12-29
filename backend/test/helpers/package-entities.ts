@@ -168,6 +168,7 @@ import type { CrmOpportunityListSavedView as CrmOpportunityListSavedViewRow } fr
 import type { CrmQuoteOpportunity as CrmQuoteOpportunityRow } from '../../../packages/modules/crm/src/backend/entities/crm-quote-opportunity.entity.js';
 import type { CrmQuoteTriggerMapping as CrmQuoteTriggerMappingRow } from '../../../packages/modules/crm/src/backend/entities/crm-quote-trigger-mapping.entity.js';
 import type { CrmQuoteTriggerOutcome as CrmQuoteTriggerOutcomeRow } from '../../../packages/modules/crm/src/backend/entities/crm-quote-trigger-outcome.entity.js';
+import type { CrmQuoteChangeOutcome as CrmQuoteChangeOutcomeRow } from '../../../packages/modules/crm/src/backend/entities/crm-quote-change-outcome.entity.js';
 import type { CrmSeedMark as CrmSeedMarkRow } from '../../../packages/modules/crm/src/backend/entities/crm-seed-mark.entity.js';
 import type { Form as FormRow } from '../../../packages/modules/forms/src/backend/entities/form.entity.js';
 import type { FormVersion as FormVersionRow } from '../../../packages/modules/forms/src/backend/entities/form-version.entity.js';
@@ -1189,6 +1190,7 @@ export const CrmOpportunityListSavedView = classNamed<CrmOpportunityListSavedVie
 export const CrmQuoteOpportunity = classNamed<CrmQuoteOpportunityRow>(installedModuleEntities, 'crm', 'CrmQuoteOpportunity');
 export const CrmQuoteTriggerMapping = classNamed<CrmQuoteTriggerMappingRow>(installedModuleEntities, 'crm', 'CrmQuoteTriggerMapping');
 export const CrmQuoteTriggerOutcome = classNamed<CrmQuoteTriggerOutcomeRow>(installedModuleEntities, 'crm', 'CrmQuoteTriggerOutcome');
+export const CrmQuoteChangeOutcome = classNamed<CrmQuoteChangeOutcomeRow>(installedModuleEntities, 'crm', 'CrmQuoteChangeOutcome');
 export const CrmSeedMark = classNamed<CrmSeedMarkRow>(installedModuleEntities, 'crm', 'CrmSeedMark');
 // `tasks` — every class of the module (`specs/165-task-management/` T014).
 export const Form = classNamed<FormRow>(installedModuleEntities, 'forms', 'Form');
