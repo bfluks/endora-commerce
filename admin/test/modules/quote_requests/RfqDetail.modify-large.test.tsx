@@ -167,6 +167,9 @@ describe('RfqDetail Modify — a 1,000-line quote', () => {
     });
     expect(probeCalls(postSpy)).toHaveLength(1);
     expect(probeCalls(postSpy)[0]!.lines).toHaveLength(3);
+    // Spec 208 — the line catalogue is read once too, and no accessory is asked for on opening.
+    expect(getSpy.mock.calls.filter(([url]) => String(url).endsWith('/line-catalog'))).toHaveLength(1);
+    expect(postSpy.mock.calls.filter(([url]) => String(url).endsWith('/accessory-suggestions'))).toEqual([]);
   });
 
   it('a save refused 413 QUOTE_REQUEST_TOO_LARGE says why and keeps the draft', async () => {
