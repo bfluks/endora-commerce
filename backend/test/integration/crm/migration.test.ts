@@ -46,6 +46,7 @@ import {
 } from '../../helpers/package-entities.js';
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 import { createCrmOpportunity } from '../../helpers/seed-crm.js';
+import { waitUntilBlocked } from '../../helpers/hold-command.js';
 
 /**
  * `crm`'s init migration, read back from the database it produced
@@ -1224,7 +1225,7 @@ describe('crm migration — outcomes of the change triggers (spec 225), up and d
     });
   });
 
-  it('works under a short lock timeout, the indexes before the foreign key, and down locks the table before it counts', async () => {
+  it('works under a short lock timeout, the indexes before the foreign key', async () => {
     const migration = new Migration20261229T105327CrmQuoteChangeOutcomes(h.em().getDriver(), h.em().config);
     await migration.up();
     const queries = migration.getQueries().map(String);
@@ -1234,16 +1235,34 @@ describe('crm migration — outcomes of the change triggers (spec 225), up and d
     expect(index).toBeGreaterThan(0);
     expect(foreignKey).toBeGreaterThan(index);
     expect(queries.at(-1)).toMatch(/set local lock_timeout to default/);
+  });
 
-    const statements: string[] = [];
-    const down = new Migration20261229T105327CrmQuoteChangeOutcomes(h.em().getDriver(), h.em().config);
-    (down as unknown as { execute: (sql: string) => Promise<unknown[]> }).execute = async (sql: string) => {
-      statements.push(sql.replace(/\s+/g, ' ').trim());
-      return /count/.test(sql) ? [{ n: 0 }] : [];
-    };
-    await down.down();
-    expect(statements[0]).toMatch(/set local lock_timeout = '3s'/);
-    expect(statements[1]).toMatch(/lock table "crm_quote_change_outcomes" in access exclusive mode/);
-    expect(statements[2]).toMatch(/count/);
+  it('down against a writer that locks an opportunity and then writes its outcome: no deadlock, the writer commits and down refuses', async () => {
+    const opportunity = await createCrmOpportunity(h);
+    const writer = h.em().fork();
+    const rollback = h.em().fork();
+    const onWriter = <T>(sql: string, params: unknown[] = []) =>
+      writer.getConnection().execute(sql, params, 'all', writer.getTransactionContext()) as Promise<T[]>;
+    await writer.begin();
+    await rollback.begin();
+    try {
+      await onWriter(`select "id" from "crm_opportunities" where "id" = ? for update`, [opportunity.id]);
+      const migration = new Migration20261229T105327CrmQuoteChangeOutcomes(rollback.getDriver(), rollback.config);
+      migration.setTransactionContext(rollback.getTransactionContext());
+      const down = migration.down().then(async () => {
+        for (const query of migration.getQueries()) {
+          await rollback.getConnection().execute(query as string, [], 'all', rollback.getTransactionContext());
+        }
+      });
+      down.catch(() => undefined);
+      await waitUntilBlocked(h.em().fork(), /crm_opportunities|drop table/);
+      await onWriter(changeOutcome(opportunity.id, 'change_requested', 1));
+      await writer.commit();
+      await expect(down).rejects.toThrow(/holds 1 outcome/);
+    } finally {
+      if (writer.isInTransaction()) await writer.rollback();
+      await rollback.rollback();
+      await h.em().fork().getConnection().execute(`delete from "crm_opportunities" where "id" = ?`, [opportunity.id]);
+    }
   });
 });

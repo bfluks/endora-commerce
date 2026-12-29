@@ -10,8 +10,11 @@ import { Migration } from '@mikro-orm/migrations';
  * key comes last, after the indexes, and takes `crm_opportunities` only for that statement. A
  * `lock_timeout` of 3 s makes a busy table fail the migration fast instead of queueing readers.
  *
- * `down()` takes the table, then counts, and refuses while it holds a row: those outcomes would
- * be lost, and with them what stops a repeated event moving a card again.
+ * `down()` takes `crm_opportunities`, then the table, then counts, and refuses while it holds a
+ * row: those outcomes would be lost, and with them what stops a repeated event moving a card
+ * again. `crm_opportunities` first, in access exclusive mode, because dropping the table takes it
+ * so anyway (its foreign key): taken after the child, it deadlocks with a writer that locked an
+ * opportunity and then writes its outcome. Opportunities cannot be read meanwhile.
  */
 export class Migration20261229T105327CrmQuoteChangeOutcomes extends Migration {
   override async up(): Promise<void> {
@@ -53,6 +56,7 @@ export class Migration20261229T105327CrmQuoteChangeOutcomes extends Migration {
 
   override async down(): Promise<void> {
     await this.execute(`set local lock_timeout = '3s'`);
+    await this.execute(`lock table "crm_opportunities" in access exclusive mode`);
     await this.execute(`lock table "crm_quote_change_outcomes" in access exclusive mode`);
     const [row] = (await this.execute(`select count(*)::int as "n" from "crm_quote_change_outcomes"`)) as Array<{ n: number }>;
     const stored = row?.n ?? 0;
