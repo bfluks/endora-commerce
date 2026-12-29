@@ -662,7 +662,7 @@ describe('sharing a derived quote closes its base', () => {
       }
     });
 
-    it('a failed share leaves A being changed', async () => {
+    it('a failed share leaves A being changed: refused before the answer (unpriced line), or vetoed after it inside the same transaction', async () => {
       const a = await sharedA();
       await askChange(a);
       const b = await deriveB(a, { baseQuoteOnShare: 'keep_open' });
@@ -671,6 +671,81 @@ describe('sharing a derived quote closes its base', () => {
       expect((await share(b)).statusCode).toBeGreaterThanOrEqual(400);
       expect(await changeState(a)).toEqual(before);
       expect(codeOf(await accept(a))).toBe('RFQ_BEING_CHANGED');
+    });
+
+    /**
+     * Review round of PR 2 — the unpriced line above refuses the share before
+     * `quote_request.end_change_request` runs, so it proves no rollback. Here a `beforeCommit` hook of
+     * the share, which runs after the share's `run` and so after its child, reads A on the share's own
+     * transaction — answered — and vetoes: everything the child wrote or announced goes with it.
+     */
+    it('a share vetoed after it answered A rolls the answer back: row, history, audit and events of A unchanged', async () => {
+      const adminDeps = (h.container.resolve('quoteRequests') as { handle(): { adminService: { deps: { commandBus: unknown } } } }).handle()
+        .adminService.deps;
+      const original = adminDeps.commandBus;
+      const seenInside: Array<Record<string, unknown>> = [];
+      let watched = '';
+      const entry: CommandHookEntry = {
+        id: 'veto-after-answer',
+        on: QUOTE_REQUEST_HOOKABLE_ACTIONS.share,
+        phase: 'beforeCommit',
+        handler: async (ctx) => {
+          const rows = await (ctx as { em: { execute: (statement: string, params: unknown[]) => Promise<Array<Record<string, unknown>>> } }).em.execute(
+            `select "awaiting_customer_revision_acceptance", "change_requested_at" from "quote_requests" where "id" = ?`,
+            [watched],
+          );
+          seenInside.push(rows[0]!);
+          throw new CommandHookRefusal(409, ACME.TEST_VETO, 'Vetoed.', {});
+        },
+      };
+      const registry = sealedCommandHookRegistry({
+        hookableActions: (manifest.hookableActions ?? []).map((declaration) => ({ moduleId: 'quote_requests', ...declaration })),
+        moduleDependencies: { acme_approvals: ['quote_requests'] },
+        hooks: [{ moduleId: 'acme_approvals', entries: [entry] }],
+        isPresent: () => true,
+      });
+      const bus = new EventBus();
+      const onVetoBus: unknown[] = [];
+      bus.on('rfq.change_answered.v1' as never, (payload: unknown) => void onVetoBus.push(payload));
+      const auditsOf = async (id: string) =>
+        sql<Array<{ action: string }>>(`select "action" from "audit_log_entries" where "object_id" = ? order by "acted_at", "id"`, [id]);
+      const historyOf = async (id: string) =>
+        sql<Array<{ event_type: string }>>(`select "event_type" from "quote_request_events" where "quote_request_id" = ? order by "created_at", "id"`, [id]);
+
+      const a = await sharedA();
+      await askChange(a);
+      watched = a;
+      const b = await deriveB(a, { baseQuoteOnShare: 'keep_open' });
+      const before = await changeState(a);
+      const history = await historyOf(a);
+      const audits = await auditsOf(a);
+      adminDeps.commandBus = new CommandBus(h.orm, h.auditLogService, bus, { hooks: registry });
+      let res!: Awaited<ReturnType<typeof share>>;
+      let seen: Array<Record<string, unknown>> = [];
+      try {
+        seen = await answered(async () => {
+          res = await share(b);
+        });
+      } finally {
+        adminDeps.commandBus = original;
+      }
+      expect(res.statusCode, res.body).toBe(409);
+      expect(codeOf(res)).toBe(ACME.TEST_VETO);
+      expect(await changeState(a)).toEqual(before);
+      expect(await historyOf(a)).toEqual(history);
+      expect(await auditsOf(a)).toEqual(audits);
+      expect(await endAudits(a)).toBe(0);
+      expect(seen).toEqual([]);
+      expect(onVetoBus).toEqual([]);
+      expect((await row(b)).shared_with_customer).toBe(false);
+      // The veto came after the answer: on the share's transaction A was already answered.
+      expect(seenInside).toEqual([{ awaiting_customer_revision_acceptance: true, change_requested_at: null }]);
+      expect(codeOf(await accept(a))).toBe('RFQ_BEING_CHANGED');
+
+      // Control: the same share without the hook answers A.
+      expect((await share(b)).statusCode).toBe(200);
+      expect(await changeState(a)).toMatchObject({ awaiting_customer_revision_acceptance: true, change_requested_at: null });
+      expect(await endAudits(a)).toBe(1);
     });
   });
 });

@@ -569,21 +569,41 @@ describe('the share that closes a base quote, raced against every other transiti
       expect((await changeOf(a)).change_requested_at).not.toBeNull();
     });
 
-    it('share first, A being changed: a request read before its commit is already requested; one after is the next', async () => {
+    /**
+     * Review round of PR 2 — while the share that answers A is uncommitted, a request and an accept
+     * both judge the plain read, which still shows A being changed, and are refused at once: each reply
+     * arrives while the share is held, so neither waited on A's row (the case above shows a wait is
+     * seen). After the commit the next request, or the accept, succeeds.
+     */
+    it.each([
+      ['request', 'is numbered 2'],
+      ['accept', 'approves A'],
+    ] as const)('share first, A being changed: a request and an accept before its commit are refused without waiting; after it the %s %s', async (after, _outcome) => {
       const { a, b } = await keepOpenPair();
       expect((await (await asker(a))()).statusCode).toBe(200);
       const readBefore = await asker(a);
+      const acceptBefore = await answerer(a, 'accept');
       const hold = held('quote_request.share');
       const sharing = share(b);
       await hold.atEnd;
       const early = await readBefore();
       expect(codeOf(early)).toBe('RFQ_CHANGE_ALREADY_REQUESTED');
+      const earlyAccept = await acceptBefore();
+      expect(earlyAccept.statusCode, earlyAccept.body).toBe(409);
+      expect(codeOf(earlyAccept)).toBe('RFQ_BEING_CHANGED');
+      expect(await changeOf(a)).toMatchObject({ status: 'Created from admin', awaiting: false, change_request_number: 1 });
       hold.commit();
       expect((await sharing).statusCode).toBe(200);
       expect(await changeOf(a)).toMatchObject({ awaiting: true, change_requested_at: null });
-      const after = await (await asker(a))();
-      expect(after.statusCode, after.body).toBe(200);
-      expect(await changeOf(a)).toMatchObject({ change_request_number: 2 });
+      if (after === 'request') {
+        const next = await (await asker(a))();
+        expect(next.statusCode, next.body).toBe(200);
+        expect(await changeOf(a)).toMatchObject({ change_request_number: 2 });
+      } else {
+        const accepted = await (await answerer(a, 'accept'))();
+        expect(accepted.statusCode, accepted.body).toBe(200);
+        expect(await changeOf(a)).toEqual({ status: 'Approved', awaiting: false, change_requested_at: null, change_request_number: 1 });
+      }
     });
   });
 });

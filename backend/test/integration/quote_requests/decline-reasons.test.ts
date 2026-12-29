@@ -448,6 +448,25 @@ describe('quote_requests — declining and cancelling with a reason', () => {
     });
   });
 
+  /**
+   * PR 1's wiring of `closerFromHistory` (the module's `index.ts`), through the real command port: a
+   * *Canceled* quote whose `canceled_by` a release before 225 left empty answers its closer from its
+   * `canceled` history entry. The empty column is the fixture; the closing went through the routes.
+   */
+  it.each(['customer', 'admin'] as const)("the command port's record of a quote closed by the %s, its canceled_by empty, reads the closer from history", async (closer) => {
+    const quote = await operatorQuote();
+    const closed = closer === 'customer' ? await reject(quote.id, quote.revision) : await cancel(quote.id);
+    expect(closed.statusCode, closed.body).toBe(200);
+    expect((await closure(quote.id)).canceled_by).toBe(closer);
+    await sql(`update "quote_requests" set "canceled_by" = null where "id" = ?`, [quote.id]);
+    expect((await closure(quote.id)).canceled_by).toBeNull();
+
+    const port = h.container.resolve<QuoteRequestCommandPort>('quoteRequestCommandPort');
+    const record = await asPlatform(() => port.assign(quote.id, { adminUserId: TEST_ADMIN_ID }));
+    expect(record).toMatchObject({ status: 'Canceled', canceledBy: closer });
+    expect((await closure(quote.id)).canceled_by).toBeNull();
+  });
+
   it("a reason archived after a cancel is still named by the quote's detail, its history and the read port (FR-025)", async () => {
     const reason = await addReason('Price too high');
     const quote = await operatorQuote();
