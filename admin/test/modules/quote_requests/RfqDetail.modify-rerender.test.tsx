@@ -31,8 +31,22 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
 /**
  * The render spy: each line row draws its product picker once per render of that row, so the
  * picker's renders, by the line's key (its `id` is `rfq-modify-<key>-product`), are the rows'.
+ * Spec 208 — a line's description (`rfq-modify-<key>-description`) and a separator's title
+ * (`rfq-modify-<key>-title`) are counted the same way, by their field's renders.
  */
 const pickerRenders = new Map<string, number>();
+const fieldRenders = new Map<string, number>();
+vi.mock('@endora-commerce/admin-kit/ui', async () => {
+  const actual = await vi.importActual<typeof import('@endora-commerce/admin-kit/ui')>('@endora-commerce/admin-kit/ui');
+  const { createElement } = await import('react');
+  const counted = <P extends { id?: string }>(Field: (props: P) => unknown) =>
+    function CountedField(props: P) {
+      const id = /^rfq-modify-(.+-(?:description|title))$/.exec(props.id ?? '')?.[1];
+      if (id) fieldRenders.set(id, (fieldRenders.get(id) ?? 0) + 1);
+      return createElement(Field as never, props as never);
+    };
+  return { ...actual, Input: counted(actual.Input as never), Textarea: counted(actual.Textarea as never) };
+});
 vi.mock('@endora-commerce/admin-kit/components', async () => {
   const actual = await vi.importActual<typeof import('@endora-commerce/admin-kit/components')>(
     '@endora-commerce/admin-kit/components',
@@ -89,10 +103,31 @@ function grouped(payload: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+/** The stored separators: two before lines 2 and 25, one in each group (when grouped), one at the end. */
+function withSeparators(payload: Record<string, unknown>): Record<string, unknown> {
+  const items = payload['items'] as Array<Record<string, unknown>>;
+  const grouped = items.some((item) => item['groupId'] != null);
+  const separator = (n: number, groupId: string | null, lineIndex: number) => ({
+    id: uuid(40000 + n),
+    title: `Section ${n}`,
+    groupId,
+    lineIndex,
+    ordinal: 0,
+  });
+  return {
+    ...payload,
+    separators: grouped
+      ? [separator(0, uuid(30001), 3), separator(1, uuid(30002), 4), separator(2, null, 2), separator(3, null, 5), separator(4, null, 10)]
+      : [separator(0, null, 2), separator(1, null, 5), separator(2, null, 12), separator(3, null, 25), separator(4, null, 30)],
+  };
+}
+
 /** A line's row: in spec 208's table, the row named by the line. */
 function row(index: number): HTMLElement {
   return screen.getByRole('row', { name: `Line ${index}` });
 }
+
+const separatorKey = (n: number): string => `sep:${uuid(40000 + n)}`;
 
 async function openedForm(payload: Record<string, unknown>): Promise<void> {
   serve(payload);
@@ -101,6 +136,12 @@ async function openedForm(payload: Record<string, unknown>): Promise<void> {
   // Let whatever the opening still settles (the sidebar's reads, the status region) land first.
   await new Promise((resolve) => setTimeout(resolve, 50));
   pickerRenders.clear();
+  fieldRenders.clear();
+}
+
+/** The descriptions and separator titles drawn since the last clear, other than `except`. */
+function otherFieldsRendered(except: string | null): string[] {
+  return [...fieldRenders.keys()].filter((key) => key !== except);
 }
 
 /** The rows drawn since the last clear, other than `except`. */
@@ -114,6 +155,7 @@ beforeEach(() => {
   postSpy.mockReset();
   postSpy.mockImplementation((url: string) => Promise.resolve(url === RESOLVE_URL ? { data: [] } : { data: {} }));
   pickerRenders.clear();
+  fieldRenders.clear();
 });
 
 /**
@@ -122,9 +164,9 @@ beforeEach(() => {
  * (the note, the validity days) draws no line at all.
  */
 describe.each([
-  ['ungrouped', (payload: Record<string, unknown>) => payload],
-  ['grouped', grouped],
-])('RfqDetail Modify — a keystroke re-renders only what it changed (%s lines)', (_label, shape) => {
+  ['ungrouped', (payload: Record<string, unknown>) => withSeparators(payload)],
+  ['grouped', (payload: Record<string, unknown>) => withSeparators(grouped(payload))],
+])('RfqDetail Modify — a keystroke re-renders only what it changed (%s lines, with separators)', (_label, shape) => {
   it('typing in one line’s quantity re-renders that line and no other', async () => {
     await openedForm(shape(rfqPayloadWithLines(lines())));
     const user = userEvent.setup();
@@ -133,6 +175,7 @@ describe.each([
     expect(quantity).toHaveValue(67);
     expect(pickerRenders.get(uuid(10005)) ?? 0).toBeGreaterThan(0);
     expect(otherRowsRendered(5)).toEqual([]);
+    expect(otherFieldsRendered(null)).toEqual([]);
   });
 
   it('typing in one line’s agreed price re-renders that line and no other', async () => {
@@ -143,6 +186,45 @@ describe.each([
     // The field opens with the stored 9.5 as `9.50` (four places at most, at least two).
     expect(agreed).toHaveValue(9.505);
     expect(otherRowsRendered(12)).toEqual([]);
+    expect(otherFieldsRendered(null)).toEqual([]);
+  });
+
+  it('typing in one line’s description re-renders that line and no other', async () => {
+    await openedForm(shape(rfqPayloadWithLines(lines())));
+    const user = userEvent.setup();
+    const description = document.getElementById(`rfq-modify-${uuid(10007)}-description`) as HTMLTextAreaElement;
+    await user.type(description, 'Mat');
+    expect(description).toHaveValue('Mat');
+    expect(fieldRenders.get(`${uuid(10007)}-description`) ?? 0).toBeGreaterThan(0);
+    expect(otherFieldsRendered(`${uuid(10007)}-description`)).toEqual([]);
+    expect(otherRowsRendered(7)).toEqual([]);
+  });
+
+  it('typing in a separator’s title re-renders that separator and no line', async () => {
+    await openedForm(shape(rfqPayloadWithLines(lines())));
+    const user = userEvent.setup();
+    const title = document.getElementById(`rfq-modify-${separatorKey(1)}-title`) as HTMLInputElement;
+    expect(title).toHaveValue('Section 1');
+    await user.type(title, 'b');
+    expect(title).toHaveValue('Section 1b');
+    expect(fieldRenders.get(`${separatorKey(1)}-title`) ?? 0).toBeGreaterThan(0);
+    expect(otherFieldsRendered(`${separatorKey(1)}-title`)).toEqual([]);
+    expect(otherRowsRendered(null)).toEqual([]);
+  });
+
+  it('a keystroke in a line of a group that holds a separator re-renders that line alone, and its section total follows', async () => {
+    await openedForm(shape(rfqPayloadWithLines(lines())));
+    const user = userEvent.setup();
+    // Line 3: in the first group when grouped (its separator before the group's fourth line), else
+    // between two separators of the ungrouped run.
+    const quantity = within(row(3)).getByRole('spinbutton', { name: 'rfq.detail.modify.quantity Line 3' });
+    await user.clear(quantity);
+    await user.type(quantity, '10');
+    expect(quantity).toHaveValue(10);
+    expect(otherRowsRendered(3)).toEqual([]);
+    expect(otherFieldsRendered(null)).toEqual([]);
+    // The line total follows the keystroke: 10 × 9.50.
+    expect(within(row(3)).getByText(/95\.00/)).toBeInTheDocument();
   });
 
   it('typing in the header note re-renders no line', async () => {
@@ -152,6 +234,7 @@ describe.each([
     await user.type(note, 'Rabat');
     expect(note).toHaveValue('Rabat');
     expect(otherRowsRendered(null)).toEqual([]);
+    expect(otherFieldsRendered(null)).toEqual([]);
   });
 
   it('typing in the validity days re-renders no line', async () => {
@@ -161,5 +244,6 @@ describe.each([
     await user.type(days, '14');
     expect(days).toHaveValue(14);
     expect(otherRowsRendered(null)).toEqual([]);
+    expect(otherFieldsRendered(null)).toEqual([]);
   });
 });
