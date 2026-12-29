@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { tForLocale } from '../../lib/i18n/messages';
 import type { RfqRejectInput, RfqRejectRefusal } from '../../components/rfq/RfqRejectDialog';
-import type { RfqChangeRequestInput } from '../../components/rfq/RfqChangeRequestDialog';
+import type { RfqChangeRequestInput, RfqChangeRequestRefusal } from '../../components/rfq/RfqChangeRequestDialog';
 
 /**
  * `specs/225-quote-decline-reasons/` T033 (FR-010, FR-011, FR-030) — what the decline window and the
@@ -17,7 +17,13 @@ import type { RfqChangeRequestInput } from '../../components/rfq/RfqChangeReques
 const { RfqRejectDialog } = await import('../../components/rfq/RfqRejectDialog');
 const { RfqChangeRequestDialog } = await import('../../components/rfq/RfqChangeRequestDialog');
 
+/** The elements brought into view, in order (jsdom scrolls nothing). */
+const scrolled: Element[] = [];
+
 beforeAll(() => {
+  (Element.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = function (this: Element) {
+    scrolled.push(this);
+  };
   const proto = HTMLDialogElement.prototype as unknown as { showModal: () => void; close: () => void };
   proto.showModal = function (this: HTMLDialogElement) {
     this.setAttribute('open', '');
@@ -38,6 +44,7 @@ const ADDED = { code: 'payment_terms', name: 'Payment terms' };
 let host: HTMLElement | null = null;
 let root: Root | null = null;
 afterEach(() => {
+  scrolled.length = 0;
   act(() => root?.unmount());
   host?.remove();
   host = root = null;
@@ -74,24 +81,34 @@ const describedText = (el: HTMLElement, target: Element): string =>
     .map((id) => (id ? (el.querySelector(`[id="${id}"]`)?.textContent ?? '') : ''))
     .join(' ');
 
-async function openReject(options: {
-  reasons: Array<{ code: string; name: string }>;
-  reload?: () => Promise<Array<{ code: string; name: string }> | null>;
-  reject: (input: RfqRejectInput) => Promise<{ refusal: RfqRejectRefusal } | void>;
-}): Promise<HTMLElement> {
-  const el = mount(
+function rejectDialog(
+  options: {
+    reasons: Array<{ code: string; name: string }>;
+    reload?: () => Promise<Array<{ code: string; name: string }> | null>;
+    reject: (input: RfqRejectInput) => Promise<{ refusal: RfqRejectRefusal } | void>;
+  },
+  revision = 4,
+): ReactNode {
+  return (
     <RfqRejectDialog
       rfqId={RFQ_ID}
-      expectedRevisionNumber={4}
+      expectedRevisionNumber={revision}
       locale="en-US"
       reasons={options.reasons}
       loadReasons={options.reload ?? (async () => options.reasons)}
       rejectAction={options.reject}
-    />,
+    />
   );
+}
+
+async function openReject(options: Parameters<typeof rejectDialog>[0]): Promise<HTMLElement> {
+  const el = mount(rejectDialog(options));
   await click(el.querySelector('button[aria-haspopup="dialog"]'));
   return el;
 }
+
+/** The sentence of the window's status region, when it holds one. */
+const statusText = (el: HTMLElement): string => el.querySelector('[role="status"]')!.textContent ?? '';
 
 const confirmReject = (el: HTMLElement): Element | null => el.querySelector('[data-testid="reject-confirm"]')!.closest('button');
 
@@ -123,6 +140,7 @@ describe('the decline window (FR-010, FR-011)', () => {
     const reject = vi.fn(async () => undefined);
     const el = await openReject({ reasons: [], reject });
     expect(el.querySelector('[role="radiogroup"]')).toBeNull();
+    expect(el.textContent).toContain(t('account.quoteRequest.decline.hintComment'));
     await click(confirmReject(el));
     expect(reject).toHaveBeenCalledWith({ rfqId: RFQ_ID, expectedRevisionNumber: 4, comment: '' });
     expect(dialogOpen(el)).toBe(false);
@@ -176,11 +194,91 @@ describe('the decline window (FR-010, FR-011)', () => {
   });
 });
 
+describe('the decline window when the list or the request fails', () => {
+  it('a refusal whose reload fails says the list could not be read, not that it was updated', async () => {
+    const lists: Array<Array<{ code: string; name: string }> | null> = [[PRICE], null];
+    const reload = vi.fn(async () => lists.shift() ?? null);
+    const reject = vi.fn(async () => ({ refusal: 'reasonUnavailable' as const }));
+    const el = await openReject({ reasons: [PRICE], reload, reject });
+    await type(comment(el), 'Lead time');
+    await click(radios(el)[0]!);
+    await click(confirmReject(el));
+
+    expect(dialogOpen(el)).toBe(true);
+    expect(statusText(el)).toBe(t('account.quoteRequest.decline.reasonsUnreadable'));
+    expect(el.textContent).not.toContain(t('account.quoteRequest.error.RFQ_DECLINE_REASON_UNAVAILABLE'));
+    expect(comment(el).value).toBe('Lead time');
+    expect(document.activeElement).toBe(confirmReject(el));
+  });
+
+  it('when the last reason was archived it says so, and the decline goes without one', async () => {
+    const lists = [[PRICE], []];
+    const reload = vi.fn(async () => lists.shift() ?? []);
+    const reject = vi.fn<(input: RfqRejectInput) => Promise<{ refusal: RfqRejectRefusal } | void>>(async () => ({
+      refusal: 'reasonUnavailable',
+    }));
+    const el = await openReject({ reasons: [PRICE], reload, reject });
+    await type(comment(el), 'Lead time');
+    await click(radios(el)[0]!);
+    await click(confirmReject(el));
+
+    expect(el.querySelector('[role="radiogroup"]')).toBeNull();
+    expect(statusText(el)).toBe(t('account.quoteRequest.decline.reasonsGone'));
+    expect(el.textContent).toContain(t('account.quoteRequest.decline.hintComment'));
+    expect(el.textContent).not.toContain(t('account.quoteRequest.decline.hint'));
+
+    reject.mockResolvedValueOnce(undefined);
+    await click(confirmReject(el));
+    expect(reject).toHaveBeenLastCalledWith({ rfqId: RFQ_ID, expectedRevisionNumber: 4, comment: 'Lead time' });
+    expect(dialogOpen(el)).toBe(false);
+  });
+
+  it('a call that never answers says the decline failed, keeps the text and logs the error', async () => {
+    const lost = new TypeError('Failed to fetch');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const el = await openReject({ reasons: [PRICE], reject: async () => Promise.reject(lost) });
+      await type(comment(el), 'Lead time');
+      await click(radios(el)[0]!);
+      await click(confirmReject(el));
+
+      expect(dialogOpen(el)).toBe(true);
+      expect(statusText(el)).toBe(t('account.quoteRequest.rejectFailed'));
+      expect(comment(el).value).toBe('Lead time');
+      expect(radios(el)[0]!.checked).toBe(true);
+      expect(error).toHaveBeenCalledWith(expect.any(String), lost);
+      expect(scrolled).toEqual([el.querySelector('[role="status"] > p')]);
+      expect(document.activeElement).toBe(confirmReject(el));
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('an ended session says to sign in again and keeps the text', async () => {
+    const el = await openReject({ reasons: [], reject: async () => ({ refusal: 'signedOut' }) });
+    await type(comment(el), 'Lead time');
+    await click(confirmReject(el));
+    expect(statusText(el)).toBe(t('account.quoteRequest.signedOut'));
+    expect(comment(el).value).toBe('Lead time');
+  });
+
+  it('answers the offer that was on screen when the window opened', async () => {
+    const reject = vi.fn(async () => undefined);
+    const options = { reasons: [], reject };
+    const el = await openReject(options);
+    act(() => root!.render(rejectDialog(options, 5)));
+    await click(confirmReject(el));
+    expect(reject).toHaveBeenCalledWith({ rfqId: RFQ_ID, expectedRevisionNumber: 4, comment: '' });
+  });
+});
+
 describe('the change-request window (FR-030)', () => {
-  async function openChange(request: (input: RfqChangeRequestInput) => Promise<{ refusal: 'failed' | 'rateLimited' } | void>): Promise<HTMLElement> {
-    const el = mount(
-      <RfqChangeRequestDialog rfqId={RFQ_ID} expectedRevisionNumber={4} locale="en-US" requestChangeAction={request} />,
-    );
+  type Request = (input: RfqChangeRequestInput) => Promise<{ refusal: RfqChangeRequestRefusal } | void>;
+  const changeDialog = (request: Request, revision = 4): ReactNode => (
+    <RfqChangeRequestDialog rfqId={RFQ_ID} expectedRevisionNumber={revision} locale="en-US" requestChangeAction={request} />
+  );
+  async function openChange(request: Request): Promise<HTMLElement> {
+    const el = mount(changeDialog(request));
     await click(el.querySelector('button[aria-haspopup="dialog"]'));
     return el;
   }
@@ -207,12 +305,46 @@ describe('the change-request window (FR-030)', () => {
     });
   });
 
-  it('keeps the window and the comment when the request fails', async () => {
-    const el = await openChange(async () => ({ refusal: 'rateLimited' }));
+  it.each([
+    ['rateLimited', async () => ({ refusal: 'rateLimited' as const }), 'account.quoteRequest.change.rateLimited'],
+    ['signedOut', async () => ({ refusal: 'signedOut' as const }), 'account.quoteRequest.signedOut'],
+    ['failed', async () => ({ refusal: 'failed' as const }), 'account.quoteRequest.change.failed'],
+    ['a call that never answers', async () => Promise.reject(new TypeError('Failed to fetch')), 'account.quoteRequest.change.failed'],
+  ] as const)('keeps the window and the comment for %s, in view, the focus on the confirm', async (_case, request, key) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const el = await openChange(request);
+      await type(comment(el), 'Shorter delivery, please');
+      await click(confirmChange(el));
+      expect(dialogOpen(el)).toBe(true);
+      expect(comment(el).value).toBe('Shorter delivery, please');
+      expect(statusText(el)).toBe(t(key));
+      expect(scrolled).toEqual([el.querySelector('[role="status"] > p')]);
+      expect(document.activeElement).toBe(confirmChange(el));
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('logs a call that never answers', async () => {
+    const lost = new TypeError('Failed to fetch');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const el = await openChange(async () => Promise.reject(lost));
+      await type(comment(el), 'Shorter delivery, please');
+      await click(confirmChange(el));
+      expect(error).toHaveBeenCalledWith(expect.any(String), lost);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('asks the change of the offer that was on screen when the window opened', async () => {
+    const request = vi.fn(async () => undefined);
+    const el = await openChange(request);
+    act(() => root!.render(changeDialog(request, 5)));
     await type(comment(el), 'Shorter delivery, please');
     await click(confirmChange(el));
-    expect(dialogOpen(el)).toBe(true);
-    expect(comment(el).value).toBe('Shorter delivery, please');
-    expect(el.textContent).toContain(t('account.quoteRequest.change.rateLimited'));
+    expect(request).toHaveBeenCalledWith({ rfqId: RFQ_ID, expectedRevisionNumber: 4, comment: 'Shorter delivery, please' });
   });
 });

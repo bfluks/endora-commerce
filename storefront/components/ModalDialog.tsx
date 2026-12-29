@@ -235,17 +235,32 @@ export function ModalDialogAction(props: {
   action: () => unknown;
   /** A failure that is not a redirect; the dialog stays open. */
   onError?: (err: unknown) => void;
+  /**
+   * Whether this button takes the focus back once it is enabled again after a failure: disabled
+   * while the action ran, it dropped the focus to the page. Leave it off for a failure that sends
+   * the focus to a field.
+   */
+  refocusOnError?: (err: unknown) => boolean;
 }): ReactNode {
   const dialog = useContext(ModalDialogContext);
   const [pending, startTransition] = useTransition();
+  const [refocus, setRefocus] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const setBusy = dialog?.setBusy;
 
   useEffect(() => {
     setBusy?.(pending);
   }, [pending, setBusy]);
 
+  useEffect(() => {
+    if (pending || !refocus) return;
+    buttonRef.current?.focus();
+    setRefocus(false);
+  }, [pending, refocus]);
+
   return (
     <button
+      ref={buttonRef}
       type="button"
       className={props.className}
       disabled={pending}
@@ -260,6 +275,7 @@ export function ModalDialogAction(props: {
               throw err;
             }
             props.onError?.(err);
+            if (props.refocusOnError?.(err) === true) setRefocus(true);
             return;
           }
           dialog?.close();

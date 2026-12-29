@@ -74,8 +74,9 @@ export function RfqBeingChangedNotice({
   const t = tForLocale(locale);
   return (
     <div
+      // The soft accent stays light in dark mode, so its ink is the accent too, for every line in it.
+      className="bg-accent-soft text-accent"
       style={{
-        background: 'var(--brand-50)',
         border: '1px solid var(--brand-100)',
         borderRadius: 'var(--r-md)',
         padding: 12,
@@ -88,7 +89,7 @@ export function RfqBeingChangedNotice({
       </p>
       {changeRequest ? (
         <>
-          <p className="m-0 muted">
+          <p className="m-0">
             {format(t('account.quoteRequest.beingChanged.requested'), {
               date: formatDayAndTime(changeRequest.requestedAt, locale, timeZone),
             })}

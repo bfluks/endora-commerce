@@ -1652,7 +1652,7 @@ status, says that the seller is preparing an answer and shows the customer's com
 *Reject* and no *Accept*. A line only the seller can complete (see [the variant of a
 line](#line-variant)) keeps its note beside these buttons and takes none of them away.
 
-A **cancelled** quote says who closed it: *you or your colleague* or *the seller*, then the reason and
+A **cancelled** quote says who closed it: *on your side* or *the seller*, then the reason and
 the comment. When the closer is not recorded it says only that the quote was cancelled. A quote
 closed before decline reasons existed shows its text as before. The history shows a change request's
 comment and the reason of a decline or cancel.

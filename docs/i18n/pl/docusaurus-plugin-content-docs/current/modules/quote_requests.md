@@ -1598,7 +1598,7 @@ informuje, że sprzedawca przygotowuje odpowiedź, i pokazuje komentarz klienta.
 ale nie zaakceptować. Pozycja, którą może uzupełnić tylko sprzedawca (zob. [wariant
 pozycji](#line-variant)), zachowuje swoją informację obok tych przycisków i żadnego z nich nie zabiera.
 
-Oferta **anulowana** informuje, kto ją zamknął: *Ty lub inna osoba z Twojej firmy* albo *sprzedawca*,
+Oferta **anulowana** informuje, kto ją zamknął: *Twoja strona* albo *sprzedawca*,
 a pod tym podaje powód i komentarz. Gdy nie zapisano, kto ją zamknął, informuje tylko, że została
 anulowana. Oferta zamknięta przed wprowadzeniem powodów odrzucenia pokazuje swój tekst jak dotąd.
 Historia pokazuje komentarz prośby o zmianę oraz powód odrzucenia lub anulowania.
