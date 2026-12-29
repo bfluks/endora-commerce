@@ -87,13 +87,19 @@ export function ProjectDetail(): ReactNode {
   /**
    * `specs/223-project-value-and-parties/` FR-023 — automatic values were turned off while the
    * value's editor was open: the Project was read again, the editor went with them, and this says
-   * why, where the focus goes (`contracts/admin-surfaces.md` §6).
+   * why, where the focus goes (`contracts/admin-surfaces.md` §6). It is about this Project and this
+   * moment: another Project opened, or computed values back, take it away, and each new occurrence
+   * — the same sentence included — is a note of its own that takes the focus again.
    */
-  const [valueNotice, setValueNotice] = useState<string | null>(null);
+  const [valueNotice, setValueNotice] = useState<{ message: string } | null>(null);
   const valueNoticeRef = useRef<HTMLDivElement>(null);
+  const showValueNotice = useCallback((message: string): void => setValueNotice({ message }), []);
   useEffect(() => {
     if (valueNotice !== null) valueNoticeRef.current?.focus();
   }, [valueNotice]);
+  useEffect(() => {
+    setValueNotice(null);
+  }, [id]);
   const navigate = useNavigate();
   const isVisible = useSurfaceVisibility();
   const sequence = useRef(0);
@@ -205,6 +211,12 @@ export function ProjectDetail(): ReactNode {
     setLoading(true);
     void reload();
   }, [reload]);
+
+  // Computed values back on this Project: the note that they were turned off no longer holds.
+  const valueComputed = project?.valueBasis !== undefined && project.valueDetail !== undefined;
+  useEffect(() => {
+    if (valueComputed) setValueNotice(null);
+  }, [valueComputed]);
 
   // The breadcrumb names the Project ("…" until it has loaded).
   useBreadcrumbTrail([{ label: project?.title ?? '' }]);
@@ -347,7 +359,7 @@ export function ProjectDetail(): ReactNode {
           project={project}
           onChange={accept}
           canEdit={project.permissions.canWrite && !archived}
-          onAutomaticValuesOff={setValueNotice}
+          onAutomaticValuesOff={showValueNotice}
         />
       ) : valueNotice !== null ? (
         <div
@@ -359,7 +371,7 @@ export function ProjectDetail(): ReactNode {
           aria-label={t('field.valueAmount')}
           className="relative -mt-4 mb-6 max-w-2xl rounded-md text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <p>{valueNotice}</p>
+          <p>{valueNotice.message}</p>
         </div>
       ) : null}
 

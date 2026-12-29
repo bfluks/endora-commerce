@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, screen, waitFor } from '@testing-library/react';
+import { Link } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import type {
   ProjectDetail,
@@ -494,6 +495,70 @@ describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
     expect(screen.queryByRole('radio', { name: new RegExp(en('value.edit.mode.manual')) })).toBeNull();
     expect(screen.queryByRole('button', { name: core('common.inlineEdit.edit', { field: en('field.valueAmount') }) })).toBeNull();
     expect(screen.getAllByText(spaced(valueLabel(MANUAL))).length).toBeGreaterThan(0);
+  });
+
+  const OFF = (): InstanceType<typeof ApiError> =>
+    new ApiError(422, { error: { code: 'PROJECT_AUTOMATIC_VALUES_OFF', message: 'Automatic project values are turned off.' } });
+  const noticeGroup = (): HTMLElement | null => screen.queryByRole('group', { name: en('field.valueAmount') });
+  /** Saves an override on the open project's value; the server answers it with `answer`. */
+  const saveOverride = async (): Promise<void> => {
+    await userEvent.click(pencil());
+    await userEvent.click(mode('manual'));
+    await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
+  };
+  const OTHER_ID = '00000000-0000-4000-8000-0000000000b2';
+  const OTHER_PATH = `/api/v1/admin/projects/${OTHER_ID}`;
+
+  it.each([
+    { case: 'automatic values still on there', other: (): ProjectDetail => ({ ...automatic(), id: OTHER_ID, title: 'Office move' }) },
+    { case: 'automatic values off there', other: (): ProjectDetail => ({ ...detail({ value: MANUAL }), id: OTHER_ID, title: 'Office move' }) },
+  ])('does not carry the note that automatic values were turned off to the next project opened — $case', async ({ other }) => {
+    patchSpy.mockRejectedValue(OFF());
+    const otherProject = other();
+    getSpy.mockImplementation((path: string) => {
+      if (path === DETAIL_PATH) return Promise.resolve({ data: current });
+      if (path === OTHER_PATH) return Promise.resolve({ data: otherProject });
+      if (path === '/api/v1/admin/projects/roles') return Promise.resolve({ data: ROLES });
+      if (path === '/api/v1/admin/projects/loss-reasons?active=true') return Promise.resolve({ data: LOSS_REASONS });
+      return Promise.resolve({ data: [] });
+    });
+    current = automatic();
+    renderProjects(
+      <>
+        <ProjectDetailPage />
+        <Link to={`/projects/${OTHER_ID}`}>Open the other project</Link>
+      </>,
+      { path: `/projects/${PROJECT_ID}`, pattern: '/projects/:id' },
+    );
+    await screen.findByRole('heading', { name: /Warehouse fit-out/ });
+    current = { ...detail({ value: MANUAL }), version: 3 };
+    await saveOverride();
+    expect(await screen.findByText(en('value.edit.automaticValuesOff'))).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Open the other project' }));
+    await screen.findByRole('heading', { name: /Office move/ });
+    expect(screen.queryByText(en('value.edit.automaticValuesOff'))).toBeNull();
+  });
+
+  it('clears the note once computed values are back, and gives the focus to it again when they are turned off again', async () => {
+    patchSpy.mockRejectedValueOnce(OFF());
+    await renderHeader(automatic());
+    current = { ...detail({ value: MANUAL }), version: 3 };
+    await saveOverride();
+    expect(await screen.findByText(en('value.edit.automaticValuesOff'))).toBeInTheDocument();
+    // Turned on again: the next answer of the project carries its computed value.
+    patchSpy.mockResolvedValueOnce({ data: { ...automatic(), version: 4, description: 'Second floor' } });
+    await userEvent.click(screen.getByRole('button', { name: core('common.inlineEdit.edit', { field: en('overview.description') }) }));
+    await userEvent.type(screen.getByLabelText(en('overview.description')), ' Second floor');
+    await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
+    await waitFor(() => expect(pencil()).toBeInTheDocument());
+    expect(screen.queryByText(en('value.edit.automaticValuesOff'))).toBeNull();
+    // Turned off again: the same note, said again where the focus goes.
+    patchSpy.mockRejectedValueOnce(OFF());
+    current = { ...detail({ value: MANUAL }), version: 5 };
+    pencil().focus();
+    await saveOverride();
+    await screen.findByText(en('value.edit.automaticValuesOff'));
+    await waitFor(() => expect(noticeGroup()).toHaveFocus());
   });
 
   it('keeps the draft and shows the newer project when another editor saved first', async () => {
