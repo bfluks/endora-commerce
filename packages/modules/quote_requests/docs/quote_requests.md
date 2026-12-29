@@ -608,8 +608,9 @@ possible after the seller's answer, and every request stays in the history.
 
 **An operator's save that states a version is refused after a change request arrived.** The Admin UI
 always sends `If-Match`, so an operator who was editing when the request came in gets
-`409 VERSION_CONFLICT` and sees the comment first. **In the API, `If-Match` stays optional: a save
-without it is accepted and counts as the seller's answer.**
+`409 VERSION_CONFLICT`. The refusal does not show the comment: in this release the Admin UI shows it
+only on the quote's **History** tab, in the entry *Change requested by the customer*. **In the API,
+`If-Match` stays optional: a save without it is accepted and counts as the seller's answer.**
 
 ### Where it is shown {#change-requests-reads}
 

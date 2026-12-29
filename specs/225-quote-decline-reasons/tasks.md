@@ -92,8 +92,9 @@ pass with no existing case edited. Database review and security review (plan, *S
 
 ## Phase 3 — State, Command, races
 
-- [ ] T013 [Q] **Merge gate (R-01).** Add the `@extensible unknown values: …` marker to `RfqEventType` and `QuoteRequestHistoryEntryKind` in `CT/quote-requests.ts`, add `change-requested` and `change_requested`, and update the pinned count in `CT/quote-requests.test.ts` (284). Run
+- [x] T013 [Q] **Merge gate (R-01).** Add the `@extensible unknown values: …` marker to `RfqEventType` and `QuoteRequestHistoryEntryKind` in `CT/quote-requests.ts`, add `change-requested` and `change_requested`, and update the pinned count in `CT/quote-requests.test.ts` (284). Run
   `check:release-intent -- --since v0.117.0` with the members alone, then with the markers. No violation: merge. From the members: ship the markers alone and wait for their tag. Only from the markers: drop them. (FR-061)
+  Done: `check:release-intent --since v0.117.0` was run with the new members alone and with the markers, on built packages, 0 violations both times, so both ship together.
 - [x] T014 [Q] Contracts: `request-change` body (comment trimmed, 1–2000), `beingChanged`, `changeRequest`, record fields, two events, three error codes with ledgers and both bundles. Test the body's bounds first in `CT/quote-requests.test.ts`. (FR-030, FR-031, FR-033, FR-062)
 - [x] T016 [Q] [PG] Failing test `IT/quote_requests/change-request.test.ts` (new, see above): a table over quotes *Created from admin* and customer requests — asking ends the wait and keeps the status and the validity date; refused when unanswered by the seller, closed, accepted, already asked, or on an older revision; accepted after the validity date; accept refused with `RFQ_BEING_CHANGED`,
   decline allowed; revision, approve, cancel, decline, expiry, supersede and order completion each end the state; a second request after an answer; *Submit again* does not end it; a merge keeps it; the customer cannot edit the quote's lines meanwhile, whoever created it. **Order of refusals** for the request, and for accept on a quote being changed: an unknown, malformed, unshared and foreign id
