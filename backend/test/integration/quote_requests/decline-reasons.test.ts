@@ -205,9 +205,9 @@ describe('quote_requests — decline reasons list', () => {
  * and a cancel with a reason: the list judged as committed, nothing half written, every path, and the
  * order of refusals over HTTP.
  *
- * Both HTTP paths leave `requireDeclineReason` off in this release, so the cases that need a reason
- * to be **required** run the operator's cancel through the module's service with the flag on, as the
- * route will once the cancel window offers the reasons.
+ * The customer's reject route requires a reason (PR 4); the operator's cancel route does not yet,
+ * so the cases that need the operator's cancel to **require** one run it through the module's service
+ * with the flag on, as the route will once the cancel window offers the reasons.
  */
 describe('quote_requests — declining and cancelling with a reason', () => {
   let h: BackendServerHandle;
@@ -401,12 +401,14 @@ describe('quote_requests — declining and cancelling with a reason', () => {
     expect(record).toMatchObject({ status: 'Canceled', canceledBy: 'admin' });
   });
 
-  it('an HTTP decline and an HTTP cancel without a reason succeed while a reason is active, and store none', async () => {
+  it("the customer's HTTP decline without a reason is refused while a reason is active, writing nothing; the operator's HTTP cancel still succeeds and stores none", async () => {
     await addReason('Price too high');
     const offered = await operatorQuote();
+    const before = await footprint(offered.id);
     const declined = await reject(offered.id, offered.revision);
-    expect(declined.statusCode, declined.body).toBe(200);
-    expect(await closure(offered.id)).toEqual({ status: 'Canceled', code: null, canceled_by: 'customer' });
+    expect(declined.statusCode, declined.body).toBe(422);
+    expect(codeOf(declined)).toBe(ERROR_CODES.RFQ_DECLINE_REASON_REQUIRED);
+    expect(await footprint(offered.id)).toEqual(before);
 
     const open = await operatorQuote();
     const cancelled = await cancel(open.id);

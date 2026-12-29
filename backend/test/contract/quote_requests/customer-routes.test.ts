@@ -743,6 +743,80 @@ describe('Customer Quote Requests routes (US1)', () => {
       expect(openRow).not.toHaveProperty('canceledBy');
       expect(list.body).not.toContain('00000000-0000-4000-8000-000000022501');
     });
+
+    /** T036 (FR-010, FR-065, research R-03, R-05) — the customer's reject route requires a reason. */
+    describe('a reason is required while one is active', () => {
+      const raise = async () => {
+        const res = await h.app.inject({
+          method: 'POST',
+          url: '/api/v1/quote-requests',
+          cookies: CUSTOMER,
+          payload: { items: [{ productId: SEED_PRODUCT_101_ID, quantity: 1 }] },
+        });
+        expect(res.statusCode, res.body).toBe(201);
+        return (res.json() as { data: { id: string; currentRevisionNumber: number } }).data;
+      };
+      const reject = (id: string, payload: Record<string, unknown>) =>
+        h.app.inject({ method: 'POST', url: `/api/v1/quote-requests/${id}/reject-revision`, cookies: CUSTOMER, payload });
+      const state = async (id: string) =>
+        (
+          (await sql(
+            `select "status", "version", "decline_reason_id" as "declineReasonId",
+                    (select count(*)::int from "quote_request_events" e where e."quote_request_id" = q."id") as "events"
+               from "quote_requests" q where q."id" = ?`,
+            [id],
+          )) as Array<Record<string, unknown>>
+        )[0];
+
+      it('refuses a decline without a reason with RFQ_DECLINE_REASON_REQUIRED and writes nothing; the same decline with one succeeds', async () => {
+        const quote = await raise();
+        const before = await state(quote.id);
+
+        const refused = await reject(quote.id, { expectedRevisionNumber: quote.currentRevisionNumber, reason: 'No longer needed' });
+        expect(refused.statusCode, refused.body).toBe(422);
+        expect((refused.json() as { error: { code: string } }).error.code).toBe('RFQ_DECLINE_REASON_REQUIRED');
+        expect(await state(quote.id)).toEqual(before);
+
+        const accepted = await reject(quote.id, {
+          expectedRevisionNumber: quote.currentRevisionNumber,
+          reason: 'No longer needed',
+          reasonCode: 'delivery_time',
+        });
+        expect(accepted.statusCode, accepted.body).toBe(200);
+        expect(await state(quote.id)).toMatchObject({ status: 'Canceled', declineReasonId: '00000000-0000-4000-8000-000000022503' });
+      });
+
+      it('answers not found and the quote’s own refusals before asking for a reason', async () => {
+        const unknown = await reject('00000000-0000-4000-8000-0000000225ff', { expectedRevisionNumber: 1 });
+        expect(unknown.statusCode, unknown.body).toBe(404);
+
+        const closed = await raise();
+        expect((await reject(closed.id, { expectedRevisionNumber: closed.currentRevisionNumber, reasonCode: 'price_too_high' })).statusCode).toBe(200);
+        const again = await reject(closed.id, { expectedRevisionNumber: closed.currentRevisionNumber });
+        expect(again.statusCode, again.body).toBe(409);
+        expect((again.json() as { error: { code: string } }).error.code).toBe('RFQ_NOT_QUOTED');
+
+        const open = await raise();
+        const stale = await reject(open.id, { expectedRevisionNumber: open.currentRevisionNumber + 5 });
+        expect(stale.statusCode, stale.body).toBe(409);
+        expect((stale.json() as { error: { code: string } }).error.code).toBe('VERSION_CONFLICT');
+      });
+
+      it('asks for none once every reason is archived', async () => {
+        const quote = await raise();
+        const active = (await sql(`select "id" from "quote_decline_reasons" where "archived_at" is null`)) as Array<{ id: string }>;
+        expect(active.length).toBeGreaterThan(0);
+        await sql(`update "quote_decline_reasons" set "archived_at" = now() where "archived_at" is null`);
+        try {
+          const res = await reject(quote.id, { expectedRevisionNumber: quote.currentRevisionNumber });
+          expect(res.statusCode, res.body).toBe(200);
+          expect(await state(quote.id)).toMatchObject({ status: 'Canceled', declineReasonId: null });
+        } finally {
+          const ids = active.map((row) => row.id);
+          await sql(`update "quote_decline_reasons" set "archived_at" = null where "id" in (${ids.map(() => '?').join(', ')})`, ids);
+        }
+      });
+    });
   });
 
   /**

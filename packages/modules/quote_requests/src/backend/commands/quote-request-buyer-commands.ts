@@ -540,7 +540,7 @@ export interface QuoteRequestAnswerInput {
   readonly reasonCode?: string | null | undefined;
   /**
    * `specs/225-quote-decline-reasons/` — the HTTP path's flag: a decline names a reason while the
-   * list has an active one (FR-010). Off until the storefront offers the reasons (PR 4).
+   * list has an active one (FR-010). Set by the customer's reject route.
    */
   readonly requireDeclineReason?: boolean | undefined;
   /** The revision answered — the one the buyer was shown, checked by `RfqService` before this runs. */

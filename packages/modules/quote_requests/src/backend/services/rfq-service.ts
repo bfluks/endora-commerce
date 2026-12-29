@@ -1257,8 +1257,8 @@ export class RfqService {
 
   /**
    * `specs/225-quote-decline-reasons/` — `decline.reasonCode` names the reason (FR-011);
-   * `decline.requireDeclineReason` is the HTTP path's flag (research R-03), off until the
-   * storefront offers the reasons.
+   * `decline.requireDeclineReason` is the HTTP path's flag (research R-03), on for the customer's
+   * reject route; other callers leave it off.
    */
   async rejectRevision(
     rfqId: string,
