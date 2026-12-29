@@ -1,17 +1,27 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   ERROR_CODES,
   RFQ_CHANGE_REQUESTED_EVENT,
   type QuoteRequestReadPort,
 } from '@endora-commerce/contracts';
-import { withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
+import { withSystemScope, withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { holdCommand, waitUntilBlocked, type HeldCommand } from '../../helpers/hold-command.js';
-import { OTHER_TEST_ORGANIZATION_ID, OTHER_TEST_CUSTOMER_ID, TEST_ADMIN_ID, TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import {
+  CUSTOMER_COOKIES,
+  OTHER_TEST_ORGANIZATION_ID,
+  OTHER_TEST_CUSTOMER_ID,
+  TEST_ADMIN_ID,
+  TEST_CUSTOMER_ID,
+  TEST_ORGANIZATION_ID,
+} from '../../helpers/test-actors.js';
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 import { seedOtherTestCustomer } from '../../helpers/seed-organizations.js';
 import { shareQuoteRequestForTest } from '../../helpers/quote-request-share.js';
 import { ageQuoteRequest } from '../../helpers/quote-request-age.js';
+import { checkOutBasket, convertQuoteRequestToCart, whenOrderCreatedSettled } from '../../helpers/quote-conversion.js';
+import { composedOrganizationParticipant } from '../../helpers/organization-merge-conformance.js';
 import type {
   RfqExpiryRule,
   RfqExpiryWorker,
@@ -240,12 +250,25 @@ describe('quote_requests — the customer asks for a change', () => {
       expect(record).toMatchObject({ beingChanged: false, changeRequestNumber: 1 });
     });
 
-    it('an offer past its validity date may still be asked about', async () => {
+    it('an offer past its validity date may still be asked about; accept then answers RFQ_BEING_CHANGED, not the 410 of a lapsed offer (FR-033)', async () => {
+      const lapse = (quote: string) => sql(`update "quote_requests" set "expires_at" = now() - interval '1 day' where "id" = ?`, [quote]);
+      // Control: the same lapsed offer, not being changed, is refused as lapsed.
+      const control = await quoteOf(origin);
+      await lapse(control);
+      const lapsed = await accept(control);
+      expect(lapsed.statusCode, lapsed.body).toBe(410);
+      expect(codeOf(lapsed)).toBe(ERROR_CODES.RFQ_EXPIRED);
+
       const id = await quoteOf(origin);
-      await sql(`update "quote_requests" set "expires_at" = now() - interval '1 day' where "id" = ?`, [id]);
+      await lapse(id);
       const res = await ask(id);
       expect(res.statusCode, res.body).toBe(200);
       expect((await row(id)).status).not.toBe('Expired');
+      const before = await row(id);
+      const refused = await accept(id);
+      expect(refused.statusCode, refused.body).toBe(409);
+      expect(codeOf(refused)).toBe(ERROR_CODES.RFQ_BEING_CHANGED);
+      expect(await row(id)).toEqual(before);
     });
 
     it('refuses on an older revision, and when already asked, writing nothing', async () => {
@@ -294,6 +317,95 @@ describe('quote_requests — the customer asks for a change', () => {
     const res = await approve(id);
     expect(res.statusCode, res.body).toBe(200);
     expect(await beingChanged(id)).toBe(false);
+  });
+
+  /**
+   * T016 — completion by an order. An order is placed only from a basket converted from an *Approved*
+   * quote (`assertApprovedForBasket`, rfq-service.ts `convertToOrder`), and a quote being changed
+   * reaches *Approved* only by the operator's approval — the customer's accept is refused — which
+   * already ends the state. So the nearest reachable case: asked, approved, converted, ordered, and
+   * completed by the real `order.created.v1` reaction.
+   */
+  it('an order placed after the approval completes the quote: Completed, not being changed, the change request kept', async () => {
+    const id = await customerRequest();
+    await asked(id);
+    expect((await approve(id)).statusCode).toBe(200);
+    await sql(`update "stock_levels" set "on_hand" = 100000 where "product_id" = ?`, [SEED_PRODUCT_101_ID]);
+    await sql(`update "carts" set "status" = 'completed' where "customer_account_id" = ? and "status" = 'active'`, [TEST_CUSTOMER_ID]);
+    await convertQuoteRequestToCart(h, id);
+    const order = await whenOrderCreatedSettled(h, () => checkOutBasket(h));
+
+    const completed = await sql<Array<{ status: string; converted_order_id: string | null; change_request_number: number }>>(
+      `select "status", "converted_order_id", "change_request_number" from "quote_requests" where "id" = ?`,
+      [id],
+    );
+    expect(completed[0]).toEqual({ status: 'Completed', converted_order_id: order.id, change_request_number: 1 });
+    expect(await beingChanged(id)).toBe(false);
+    const admin = ((await inject('GET', `${QR}/${id}`, ADMIN)).json() as { data: Record<string, unknown> }).data;
+    expect(admin).toMatchObject({ status: 'Completed', beingChanged: false, changeRequest: null });
+    const record = await withSystemScopeActingFor(TEST_ADMIN_ID, 'spec 225 test', () =>
+      h.container.resolve<QuoteRequestReadPort>('quoteRequestReadPort').findById(id),
+    );
+    expect(record).toMatchObject({ status: 'Completed', beingChanged: false, changeRequestNumber: 1 });
+    expect(await changeEntries(id)).toBe(1);
+  });
+
+  /**
+   * T016 — an Organization merge keeps the state. The quote's Organization is merged into the test
+   * Organization by the composed `quote_requests` records participant; its buyer, whose account a merge
+   * moves to the survivor, is the customer who sees it afterwards.
+   */
+  it('an Organization merge keeps the change request, its number and comment; accept still answers RFQ_BEING_CHANGED', async () => {
+    const OTHER = { b2b_session: 'stub-customer-session-other-org' };
+    const MOVED = { b2b_session: `stub-225-merged-buyer-${Date.now()}` };
+    const COMMENT = 'S225 merge-proof comment';
+    const id = await operatorQuote(OTHER_TEST_ORGANIZATION_ID, OTHER_TEST_CUSTOMER_ID);
+    const revision = await revisionOf(id);
+    const res = await inject('POST', `${CQ}/${id}/request-change`, OTHER, { expectedRevisionNumber: revision, comment: COMMENT });
+    expect(res.statusCode, res.body).toBe(200);
+    const before = await row(id);
+    const notes = () =>
+      sql<Array<{ note: string }>>(
+        `select "payload" ->> 'note' as "note" from "quote_request_events" where "quote_request_id" = ? and "event_type" = 'change-requested'`,
+        [id],
+      );
+    expect(await notes()).toEqual([{ note: COMMENT }]);
+
+    const participant = composedOrganizationParticipant(h, 'quote_requests', 'organization-records');
+    const mergeId = randomUUID();
+    for (let moved = -1; moved !== 0; ) {
+      ({ moved } = await withSystemScope('spec 225: an Organization merge', () =>
+        participant.applyBatch({ mergeId, hostType: 'organization', survivorId: TEST_ORGANIZATION_ID, loserId: OTHER_TEST_ORGANIZATION_ID, hostContext: {}, batchSize: 500 }),
+      ));
+    }
+    const orgOf = async () => (await sql<Array<{ organization_id: string }>>(`select "organization_id" from "quote_requests" where "id" = ?`, [id]))[0]!.organization_id;
+    expect(await orgOf()).toBe(TEST_ORGANIZATION_ID);
+    const after = await row(id);
+    expect(after).toMatchObject({
+      status: before.status,
+      awaiting: false,
+      change_request_number: 1,
+      change_requested_at: before.change_requested_at,
+      current_revision_number: before.current_revision_number,
+    });
+    expect(await notes()).toEqual([{ note: COMMENT }]);
+
+    CUSTOMER_COOKIES[MOVED.b2b_session] = { customerAccountId: OTHER_TEST_CUSTOMER_ID, organizationId: TEST_ORGANIZATION_ID };
+    try {
+      // Control: from the merged-away Organization the quote is gone.
+      expect((await inject('GET', `${CQ}/${id}`, OTHER)).statusCode).toBe(404);
+      const detail = ((await inject('GET', `${CQ}/${id}`, MOVED)).json() as { data: Record<string, unknown> }).data;
+      expect(detail).toMatchObject({ beingChanged: true, changeRequest: { comment: COMMENT } });
+      const admin = ((await inject('GET', `${QR}/${id}`, ADMIN)).json() as { data: Record<string, unknown> }).data;
+      expect(admin).toMatchObject({ beingChanged: true, changeRequest: { comment: COMMENT } });
+      const atMerge = await row(id);
+      const refused = await inject('POST', `${CQ}/${id}/accept-revision`, MOVED, { expectedRevisionNumber: await revisionOf(id) });
+      expect(refused.statusCode, refused.body).toBe(409);
+      expect(codeOf(refused)).toBe(ERROR_CODES.RFQ_BEING_CHANGED);
+      expect(await row(id)).toEqual(atMerge);
+    } finally {
+      delete CUSTOMER_COOKIES[MOVED.b2b_session];
+    }
   });
 
   it('Submit again leaves the quote being changed', async () => {
