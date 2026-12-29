@@ -109,7 +109,8 @@ describe('crm quote-led mode — a trigger another module registers (US6 3)', ()
       owner: 'blog',
       builtIn: false,
     });
-    expect(triggers.filter((trigger) => trigger.builtIn === true)).toHaveLength(8);
+    // Ten since `specs/225-quote-decline-reasons/` added the two change triggers.
+    expect(triggers.filter((trigger) => trigger.builtIn === true)).toHaveLength(10);
 
     const current = (listed.json() as { data: { mappings: Array<{ triggerCode: string; opportunityStatusCode: string }> } })
       .data.mappings;

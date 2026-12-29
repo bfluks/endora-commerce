@@ -88,6 +88,9 @@ describe('crm quote trigger mapping — routes, refusals, the command port', () 
       };
       expect(body.data.triggers.map((trigger) => trigger.code)).toEqual([
         'shared',
+        // `specs/225-quote-decline-reasons/` (FR-050) — the two change triggers, after shared.
+        'change_requested',
+        'change_answered',
         'accepted',
         'converted',
         'rejected',
