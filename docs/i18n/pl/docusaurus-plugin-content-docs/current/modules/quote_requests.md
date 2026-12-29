@@ -517,7 +517,9 @@ podają obok statusu `beingChanged: true`.
 
 **W tym wydaniu** sklep nie ma jeszcze przycisku do tego; klient API może poprosić przez poniższą
 trasę. Operatorzy widzą prośbę na liście ofert (plakietka *W trakcie zmian*), w historii (wpis
-*Klient poprosił o zmianę* z komentarzem) i w dzwonku panelu.
+*Klient poprosił o zmianę* z komentarzem) i w dzwonku panelu. Dopóki oferta jest w trakcie zmian, sklep
+nie pokazuje przycisków akceptacji ani odrzucenia i nie wyjaśnia dlaczego, więc integracja, która wysyła
+prośby o zmianę, powinna sama poinformować o tym klienta.
 
 ### Prośba {#change-requests-asking}
 

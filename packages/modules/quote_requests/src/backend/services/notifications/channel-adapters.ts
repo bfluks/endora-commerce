@@ -75,7 +75,7 @@ const BELL_SENTENCES: Readonly<Record<BellChange, (number: string) => string>> =
   offer_accepted: (number) => `The offer on quote request ${number} was accepted`,
   offer_rejected: (number) => `The offer on quote request ${number} was rejected`,
   expired: (number) => `Quote request ${number} expired`,
-  change_requested: (number) => `A change was requested to the offer on quote request ${number}`,
+  change_requested: (number) => `The customer asked for a change to the offer on quote request ${number}`,
 };
 
 /**
@@ -111,7 +111,7 @@ const CENTRE_SENTENCES: Readonly<Record<QuoteRequestNotificationChange, (number:
   revised: (number) => `Your offer for quote request ${number} is ready`,
   approved: (number) => `Quote request ${number} was approved`,
   canceled: (number) => `Quote request ${number} was canceled`,
-  change_requested: (number) => `A change was requested to the offer for quote request ${number}`,
+  change_requested: (number) => `A change to the offer for quote request ${number} was requested`,
 };
 
 /** The changes the centre has a sentence for — every one the matrix writes a `customer_in_app` record for. */

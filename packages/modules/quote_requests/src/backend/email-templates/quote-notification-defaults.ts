@@ -271,7 +271,7 @@ export const QUOTE_NOTIFICATION_EMAIL_DEFAULTS = {
   }),
   quote_request_customer_change_requested: customerEmail('quote_request_customer_change_requested', {
     'en-US': {
-      subject: 'A change was requested to the offer for quote request {{var quote.number}}',
+      subject: 'A change to the offer for quote request {{var quote.number}} was requested',
       heading: 'Change requested',
       lines: [
         '{{var actor.name}} asked for a change to our offer for quote request {{var quote.number}}. We are preparing an answer.',
@@ -279,11 +279,11 @@ export const QUOTE_NOTIFICATION_EMAIL_DEFAULTS = {
       ],
     },
     'pl-PL': {
-      subject: 'Poproszono o zmianę oferty do zapytania {{var quote.number}}',
+      subject: 'Wysłano prośbę o zmianę oferty do zapytania {{var quote.number}}',
       heading: 'Prośba o zmianę',
       lines: [
         '{{var actor.name}} poprosił(a) o zmianę naszej oferty do zapytania {{var quote.number}}. Przygotowujemy odpowiedź.',
-        '{{if comment}}Prośba o zmianę: {{var comment}}{{/if}}',
+        '{{if comment}}Treść prośby: {{var comment}}{{/if}}',
       ],
     },
   }),

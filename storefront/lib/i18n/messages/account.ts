@@ -1956,7 +1956,7 @@ export const account = defineMessages({
     'account.quoteRequest.event.partiesChanged': 'Zmieniono osobę kontaktową',
     'account.quoteRequest.event.derivedQuoteCreated': 'Na podstawie tej oferty powstała nowsza',
     'account.quoteRequest.event.superseded': 'Zastąpiona nowszą ofertą',
-    'account.quoteRequest.event.changeRequested': 'Poproszono o zmianę',
+    'account.quoteRequest.event.changeRequested': 'Wysłano prośbę o zmianę oferty',
     'account.quoteRequest.event.createdBasedOn': 'Na podstawie wcześniejszej oferty',
     'account.quoteRequest.basedOn': 'Na podstawie oferty',
     'account.quoteRequest.newerQuote': 'Nowsza oferta',
