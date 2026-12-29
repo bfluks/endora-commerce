@@ -344,6 +344,8 @@ describe('the answers to an offer (225)', () => {
     const html = render({ status: 'Pending', awaiting: true, expiresAt });
     expect(html).toContain(ASK);
     expect(html.indexOf(ACCEPT)).toBeLessThan(html.indexOf(ASK));
+    // Without JavaScript the window cannot open, so its trigger is not shown there.
+    expect(html).toMatch(new RegExp(`<button[^>]*class="[^"]*\\[@media\\(scripting:none\\)\\]:hidden[^"]*"[^>]*>${ASK.slice(1)}`));
     expect(html).not.toMatch(new RegExp(`<button[^>]*disabled=""[^>]*${ASK}`));
   });
 

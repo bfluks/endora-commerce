@@ -184,6 +184,8 @@ export function RfqDetailActions({
             expectedRevisionNumber={currentRevisionNumber}
             locale={locale}
             requestChangeAction={requestChangeAction}
+            // A window, so it needs a script: without one there is nothing it could open.
+            triggerClassName="btn btn--outline min-h-touch [@media(scripting:none)]:hidden"
           />
         ) : null}
         {/*
