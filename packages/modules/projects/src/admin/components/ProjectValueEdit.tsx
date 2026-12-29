@@ -111,7 +111,7 @@ export function ProjectValueEdit({
       initial={initial}
       validate={(draft): string | null => {
         if (draft.mode === 'automatic') return null;
-        // Every wrong half is said, so each field marked wrong is tied to what is wrong with it.
+        // Every wrong half is said on the line under the editor; each field is described by its own.
         const wrong = [
           amountWrong(draft) ? t('create.error.value') : null,
           currencyWrong(draft) ? t('create.error.currency') : null,
@@ -146,10 +146,13 @@ export function ProjectValueEdit({
       editor={({ id, labelId, draft, setDraft, busy, errorId, describedBy }): ReactNode => {
         const previewId = `${base}-preview`;
         const described = [previewId, describedBy].filter(Boolean).join(' ');
-        // A field is described by what is wrong only while it is the one wrong.
+        // A field is described by what is wrong with it, and only that: with both halves wrong the
+        // line under the editor says the two sentences, and each field names its own one.
         const others = describedBy?.split(' ').filter((describing) => describing !== errorId) ?? [];
-        const describedField = (wrong: boolean): string =>
-          [previewId, ...others, wrong ? errorId : undefined].filter(Boolean).join(' ');
+        const amountErrorId = `${base}-amount-error`;
+        const currencyErrorId = `${base}-currency-error`;
+        const describedField = (wrongId: string | undefined): string =>
+          [previewId, ...others, wrongId].filter(Boolean).join(' ');
         const amountInvalid = errorId !== undefined && amountWrong(draft);
         const currencyInvalid = errorId !== undefined && currencyWrong(draft);
         return (
@@ -198,7 +201,7 @@ export function ProjectValueEdit({
                     value={draft.amount}
                     disabled={busy}
                     aria-invalid={amountInvalid}
-                    aria-describedby={describedField(amountInvalid)}
+                    aria-describedby={describedField(amountInvalid ? amountErrorId : undefined)}
                     onChange={(event): void => setDraft({ ...draft, amount: event.target.value })}
                   />
                 </div>
@@ -212,11 +215,22 @@ export function ProjectValueEdit({
                     className="uppercase"
                     disabled={busy}
                     aria-invalid={currencyInvalid}
-                    aria-describedby={describedField(currencyInvalid)}
+                    aria-describedby={describedField(currencyInvalid ? currencyErrorId : undefined)}
                     onChange={(event): void => setDraft({ ...draft, currency: event.target.value })}
                   />
                 </div>
               </div>
+            ) : null}
+            {/* What each field is described by; the line under the editor shows the same sentences. */}
+            {amountInvalid ? (
+              <span id={amountErrorId} hidden>
+                {t('create.error.value')}
+              </span>
+            ) : null}
+            {currencyInvalid ? (
+              <span id={currencyErrorId} hidden>
+                {t('create.error.currency')}
+              </span>
             ) : null}
             <div
               id={previewId}

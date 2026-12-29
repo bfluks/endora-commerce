@@ -468,6 +468,23 @@ describe('ProjectDetail — overriding the value by hand (223 T083)', () => {
     expect(patchSpy).not.toHaveBeenCalled();
   });
 
+  it('ties each wrong field to its own message only, with both the amount and the currency wrong', async () => {
+    await renderHeader(computedProject({ value: COMPUTED, source: 'orders' }));
+    await userEvent.click(pencil());
+    await userEvent.click(mode('manual'));
+    await userEvent.type(screen.getByLabelText(en('value.edit.amount')), 'abc');
+    await userEvent.type(screen.getByLabelText(en('field.valueCurrency')), 'P');
+    await userEvent.click(screen.getByRole('button', { name: core('common.action.save') }));
+    await waitFor(() => expect(screen.getByLabelText(en('value.edit.amount'))).toHaveFocus());
+    const amount = screen.getByLabelText(en('value.edit.amount'));
+    const currency = screen.getByLabelText(en('field.valueCurrency'));
+    expect(amount).toHaveAccessibleDescription(expect.stringContaining(en('create.error.value')));
+    expect(amount).not.toHaveAccessibleDescription(expect.stringContaining(en('create.error.currency')));
+    expect(currency).toHaveAccessibleDescription(expect.stringContaining(en('create.error.currency')));
+    expect(currency).not.toHaveAccessibleDescription(expect.stringContaining(en('create.error.value')));
+    expect(patchSpy).not.toHaveBeenCalled();
+  });
+
   it('puts the focus on the sentence of a refused save, never on the page', async () => {
     patchSpy.mockRejectedValue(new ApiError(500, { error: { code: 'INTERNAL', message: 'Down.' } }));
     await renderHeader(automatic());
