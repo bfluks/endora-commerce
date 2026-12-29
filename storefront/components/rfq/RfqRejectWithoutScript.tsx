@@ -6,6 +6,9 @@ import type { MessageKey } from '../../lib/i18n/messages';
 import { useTranslator } from '../../lib/i18n/translation-overrides';
 import type { RfqRejectRefusal } from './RfqRejectDialog';
 
+/** An ended session never comes back to the form: the action redirects to sign-in. */
+type RfqRejectFormRefusal = Exclude<RfqRejectRefusal, 'signedOut'>;
+
 /**
  * `specs/225-quote-decline-reasons/` — *Reject* where JavaScript does not run and its window cannot
  * open: the same fields in a disclosure, shown by the `scripting` media feature only. A refusal the
@@ -14,14 +17,13 @@ import type { RfqRejectRefusal } from './RfqRejectDialog';
  */
 export type RfqRejectFormState =
   | { readonly refusal: null }
-  | { readonly refusal: RfqRejectRefusal; readonly reasonCode: string | null; readonly comment: string };
+  | { readonly refusal: RfqRejectFormRefusal; readonly reasonCode: string | null; readonly comment: string };
 
 export const IDLE_REJECT_FORM: RfqRejectFormState = { refusal: null };
 
-const REFUSAL_KEY: Record<RfqRejectRefusal, MessageKey> = {
+const REFUSAL_KEY: Record<RfqRejectFormRefusal, MessageKey> = {
   reasonRequired: 'account.quoteRequest.error.RFQ_DECLINE_REASON_REQUIRED',
   reasonUnavailable: 'account.quoteRequest.error.RFQ_DECLINE_REASON_UNAVAILABLE',
-  signedOut: 'account.quoteRequest.signedOut',
   failed: 'account.quoteRequest.rejectFailed',
 };
 
@@ -53,7 +55,7 @@ export function RfqRejectWithoutScript({
         <input type="hidden" name="rfqId" value={rfqId} />
         <input type="hidden" name="expectedRevisionNumber" value={revision} />
         {state.refusal !== null ? (
-          <p role="alert" className="b2b-auth__error m-0">
+          <p role="alert" tabIndex={-1} autoFocus className="b2b-auth__error m-0">
             {t(REFUSAL_KEY[state.refusal])}
           </p>
         ) : null}

@@ -121,7 +121,8 @@ export async function requestQuoteChangeAction(input: RfqChangeRequestInput): Pr
 /**
  * *Reject* without JavaScript (`RfqRejectWithoutScript`): the same decline. A refusal the buyer can
  * act on is answered with what was sent, for the page to show again; a success, or a refusal about
- * the quote's state, redirects as the window's does.
+ * the quote's state, redirects as the window's does. An ended session leads through sign-in back to
+ * the quote: the account layout redirects before the page could show anything.
  */
 export async function rejectQuoteFormAction(_previous: RfqRejectFormState, formData: FormData): Promise<RfqRejectFormState> {
   const field = (name: string): string | undefined => {
@@ -140,6 +141,7 @@ export async function rejectQuoteFormAction(_previous: RfqRejectFormState, formD
   });
   if (!answer) return { refusal: null };
   if (!isRecordId(rfqId)) return await localeRedirect('/quote-requests');
+  if (answer.refusal === 'signedOut') return await localeRedirect(`/session-expired?next=/quote-requests/${rfqId}`);
   const kept = answer.refusal === 'reasonUnavailable' ? null : (reasonCode ?? null);
   return { refusal: answer.refusal, reasonCode: kept, comment };
 }

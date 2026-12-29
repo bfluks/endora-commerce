@@ -56,13 +56,14 @@ describe('the decline without JavaScript, answered (specs/225-quote-decline-reas
   it.each([
     ['reasonRequired', 'price_too_high', 'account.quoteRequest.error.RFQ_DECLINE_REASON_REQUIRED'],
     ['reasonUnavailable', null, 'account.quoteRequest.error.RFQ_DECLINE_REASON_UNAVAILABLE'],
-    ['signedOut', 'delivery_time', 'account.quoteRequest.signedOut'],
     ['failed', 'delivery_time', 'account.quoteRequest.rejectFailed'],
-  ] as const)('shows %s open, with the comment and the reason that was sent', (refusal, reasonCode, key) => {
+  ] as const)('shows %s open and focused, with the comment and the reason that was sent', (refusal, reasonCode, key) => {
     answered.state = { refusal, reasonCode, comment: 'Too dear\nfor us' };
     const html = render();
     expect(html).toMatch(/<details[^>]*\sopen=""/);
-    expect(visibleText(/<p role="alert"[^>]*>[\s\S]*?<\/p>/.exec(html)?.[0] ?? '')).toBe(t(key));
+    const alert = /<p role="alert"[^>]*>[\s\S]*?<\/p>/.exec(html)?.[0] ?? '';
+    expect(visibleText(alert)).toBe(t(key));
+    expect(alert).toMatch(/^<p[^>]*\sautofocus=""/i);
     expect(checked(html)).toEqual(reasonCode === null ? [] : [reasonCode]);
     expect(textarea(html)).toBe('Too dear\nfor us');
   });

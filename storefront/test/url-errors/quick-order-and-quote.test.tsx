@@ -512,7 +512,6 @@ describe('quote request — the actions redirect with a code', () => {
       [422, 'RFQ_DECLINE_REASON_REQUIRED', { refusal: 'reasonRequired', reasonCode: 'price_too_high', comment: 'Too dear\nNow' }],
       [422, 'RFQ_DECLINE_REASON_UNAVAILABLE', { refusal: 'reasonUnavailable', reasonCode: null, comment: 'Too dear\nNow' }],
       [500, 'INTERNAL', { refusal: 'failed', reasonCode: 'price_too_high', comment: 'Too dear\nNow' }],
-      [401, 'UNAUTHORIZED', { refusal: 'signedOut', reasonCode: 'price_too_high', comment: 'Too dear\nNow' }],
     ])('answers %s %s with what was sent', async (status, code, state) => {
       failure = new StorefrontApiError(status, code, 'Sentence from the API.');
       const action = await formAction();
@@ -524,11 +523,14 @@ describe('quote request — the actions redirect with a code', () => {
       }
     });
 
-    it('answers a session that is gone with what was sent, before it asks the API', async () => {
+    it('leads an ended session through sign-in back to the quote, whoever notices it', async () => {
+      failure = new StorefrontApiError(401, 'UNAUTHORIZED', 'Sign in.');
       const action = await formAction();
+      const signIn = `/session-expired?next=/quote-requests/${rfq.id}`;
+      expect(await redirectOf(() => action(IDLE, form(fields)))).toBe(signIn);
       answers.session = null;
-      expect(await action(IDLE, form(fields))).toEqual({ refusal: 'signedOut', reasonCode: 'price_too_high', comment: 'Too dear' });
-      expect(answers.calls).toEqual([]);
+      expect(await redirectOf(() => action(IDLE, form(fields)))).toBe(signIn);
+      expect(answers.calls).toHaveLength(1);
     });
 
     it('returns to the quote with the code of a refusal about its state', async () => {
