@@ -56,6 +56,7 @@ as the quote's creator. It does not change
 as the quote moves on, so an approved or expired operator's quote is still *Admin*. The origin
 filter beside the status filter narrows the list to either; on the API it is `source=admin` or
 `source=customer`, and each row answers `source`. The **Sharing** filter is under *More filters*.
+So are the filters for closed quotes and quotes being changed ([below](#decline-report-filters)).
 
 Saved views store the origin filter and the column. A view saved before the column existed keeps
 the columns it was saved with; add the column to it from the column picker and save it again.
@@ -678,6 +679,75 @@ where change_requested_at is not null and awaiting_customer_revision_acceptance
 
 A keep-open share made by the previous release leaves the older quote being changed; an operator
 answers it with a revision. Rolling back the migration is refused while a change request is stored.
+
+## Closed quotes: list filters and the decline report {#decline-report}
+
+### Filters on the admin list {#decline-report-filters}
+
+Under *More filters* the admin list has four more filters. Each is kept in the address, so a reload
+or the back button keeps it, shows as a chip that removes it alone, and is stored in saved views.
+
+| Filter | Finds | API parameter |
+| --- | --- | --- |
+| **Change request** → *Being changed* | open quotes whose customer asked for a change the seller has not answered | `beingChanged=true` |
+| **Closed by** → *Declined by the customer* / *Cancelled by an operator* | shared *Canceled* quotes closed by that side | `closedBy=customer` / `closedBy=admin` |
+| **Decline reason** → a reason, archived ones included | *Canceled* quotes with that reason | `declineReason=<code>` |
+| **Decline reason** → *No reason given* | shared *Canceled* quotes without a reason | `withoutDeclineReason=true` |
+| **Closed** from / until | quotes *Canceled*, *Expired* or *Superseded* on those days, both included | `closedFrom=YYYY-MM-DD`, `closedTo=YYYY-MM-DD` |
+
+- **Closed by** never finds a discarded draft (an operator's quote the customer never saw) nor a quote
+  whose closer is not recorded (see [Who closed it](#decline-reasons-closer)): find those with the
+  status and sharing filters. Quotes closed before this release count, from their history.
+- **Decline reason** finds only *Canceled* quotes: an order that completes a declined quote takes it
+  out, though its history keeps the reason. A code that names no reason finds nothing — never the
+  quotes without a reason.
+- The **days** are those of the reporting time zone (the `analytics` setting
+  `analytics.reporting_time_zone`), each from its midnight, summer time included; in UTC while
+  `analytics` is off. With a status filter, the period reads only the closed statuses it names.
+- Every filter combines with the others by *and*. `400 VALIDATION_FAILED` for a reason together with
+  *no reason*, a period that ends before it starts, a day that does not exist and a malformed code.
+
+### The decline report {#decline-report-screen}
+
+**Declines by reason** (`/quote-requests/decline-report`; the list's header and the command palette
+lead there) counts, for a period, the quotes that are *Canceled* now and were shared with the customer,
+by the day they were closed: per reason, the customer's declines and the operators' cancels side by
+side, each with its share of its column, then the row *No reason given*. A discarded draft, an expired
+or superseded quote, and a quote an order has completed since, are not counted.
+
+- **Closer not recorded** — quotes closed long ago whose history names nobody — appears only when there
+  are any, as plain text, and is in the total.
+- **Every count is a link** to the list holding exactly those quotes: *Visibility: All*, status
+  *Canceled*, *Shared*, the period, and the row's reason and the column's closer. A count of 0 is not a
+  link. While some closer is not recorded, the total of *No reason given* is not a link either: no
+  filter leaves those quotes out of it.
+- It counts only what its reader may see in the list: their Organization reach and
+  [`quote_requests.visibility`](#who-sees-a-quote-request). A reader who reaches no Organization gets
+  zeros. So each count equals the total of the list its link opens, for every reader.
+- It needs `rfqs:read` or `rfqs:handle`, and works with the CRM off. The period defaults to the last
+  30 days; the zone it was counted in is named under it.
+- While the list of reasons is empty — no screen adds reasons yet — every cancelled quote is under
+  *No reason given*.
+
+`GET /api/v1/admin/quote-requests/decline-report?from=YYYY-MM-DD&to=YYYY-MM-DD` (both required,
+`400` when reversed) answers:
+
+```json
+{ "data": {
+  "range": { "from": "2026-03-01", "to": "2026-03-07", "timeZone": "Europe/Warsaw" },
+  "rows": [
+    { "reason": { "code": "price_too_high", "name": "Price too high", "archived": false },
+      "customer": { "count": 3, "share": 0.75 }, "admin": { "count": 0, "share": 0 }, "total": { "count": 3, "share": 0.6 } },
+    { "reason": null, "customer": { "count": 1, "share": 0.25 }, "admin": { "count": 1, "share": 1 }, "total": { "count": 2, "share": 0.4 } }
+  ],
+  "totals": { "customer": 4, "admin": 1, "closerNotRecorded": 1, "total": 6 }
+} }
+```
+
+Rows come by total, then in the order the reasons were added; `reason: null` is *No reason given*,
+last. A reason is named in the response language. `share` is a fraction of its column's sum, 0 when
+that is 0. No index is added: on 100 000 quotes the report and every filter take under 20 ms
+(`specs/225-quote-decline-reasons/research.md`, R-11).
 
 ## Parties: branch, contact and payer {#parties}
 

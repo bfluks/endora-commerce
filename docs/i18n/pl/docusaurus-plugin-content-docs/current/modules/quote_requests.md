@@ -59,6 +59,7 @@ w dalszym toku, więc zatwierdzona albo wygasła oferta operatora nadal ma pocho
 *Administrator*. Filtr pochodzenia obok filtra statusu zawęża listę do jednych albo drugich; w API
 to `source=admin` lub `source=customer`, a każdy wiersz podaje `source`. Filtr **Udostępnienie**
 jest w sekcji *Więcej filtrów*.
+Tam są też filtry zamkniętych ofert i ofert w trakcie zmian ([niżej](#decline-report-filters)).
 
 Zapisane widoki przechowują filtr pochodzenia i kolumnę. Widok zapisany, zanim kolumna powstała,
 zachowuje kolumny, z którymi go zapisano; dodaj do niego kolumnę w wyborze kolumn i zapisz go
@@ -678,6 +679,78 @@ where change_requested_at is not null and awaiting_customer_revision_acceptance
 Udostępnienie z pozostawieniem otwartej oferty wykonane przez poprzednie wydanie zostawia starszą
 ofertę w trakcie zmian; operator odpowiada na nią rewizją. Wycofanie migracji jest odrzucane, dopóki
 zapisana jest jakaś prośba o zmianę.
+
+## Zamknięte oferty: filtry listy i raport odrzuceń {#decline-report}
+
+### Filtry listy w panelu {#decline-report-filters}
+
+W sekcji *Więcej filtrów* lista w panelu ma cztery kolejne filtry. Każdy jest zapisany w adresie, więc
+przetrwa odświeżenie strony i przycisk *Wstecz*, jest widoczny jako etykieta, która usuwa tylko jego,
+i trafia do zapisanych widoków.
+
+| Filtr | Co znajduje | Parametr API |
+| --- | --- | --- |
+| **Prośba o zmianę** → *W trakcie zmian* | otwarte oferty, w których klient poprosił o zmianę, a sprzedawca jeszcze nie odpowiedział | `beingChanged=true` |
+| **Kto zamknął** → *Odrzucone przez klienta* / *Anulowane przez operatora* | udostępnione oferty *Canceled* zamknięte przez tę stronę | `closedBy=customer` / `closedBy=admin` |
+| **Powód odrzucenia** → powód, także zarchiwizowany | oferty *Canceled* z tym powodem | `declineReason=<kod>` |
+| **Powód odrzucenia** → *Bez podanego powodu* | udostępnione oferty *Canceled* bez powodu | `withoutDeclineReason=true` |
+| **Zamknięte** od / do | oferty, które w te dni stały się *Canceled*, *Expired* lub *Superseded*, obie daty włącznie | `closedFrom=RRRR-MM-DD`, `closedTo=RRRR-MM-DD` |
+
+- **Kto zamknął** nigdy nie znajduje odrzuconego szkicu (oferty operatora, której klient nie widział)
+  ani oferty, przy której nie zapisano, kto ją zamknął (zob. [Kto ją zamknął](#decline-reasons-closer)):
+  takie oferty znajdziesz filtrami statusu i udostępnienia. Oferty zamknięte przed tą wersją też się
+  liczą, na podstawie ich historii.
+- **Powód odrzucenia** znajduje tylko oferty *Canceled*: zamówienie, które realizuje odrzuconą ofertę,
+  wyłącza ją z wyników, choć jej historia zachowuje powód. Kod, który nie należy do żadnego powodu, nie
+  znajduje niczego — nigdy ofert bez powodu.
+- **Dni** liczone są w strefie czasowej raportów (ustawienie `analytics.reporting_time_zone` modułu
+  `analytics`), każdy od swojej północy, także przy zmianie czasu; gdy `analytics` jest wyłączony — w
+  UTC. Razem z filtrem statusu okres obejmuje tylko te zamknięte statusy, które filtr wskazuje.
+- Wszystkie filtry łączą się z pozostałymi przez *i*. `400 VALIDATION_FAILED` dostaje powód podany
+  razem z *bez powodu*, okres, który kończy się przed początkiem, nieistniejący dzień i błędny kod.
+
+### Raport odrzuceń {#decline-report-screen}
+
+**Odrzucenia według powodów** (`/quote-requests/decline-report`; prowadzą tu nagłówek listy i paleta
+poleceń) liczy dla wybranego okresu oferty, które są teraz *Canceled* i były udostępnione klientowi,
+według dnia zamknięcia: dla każdego powodu odrzucenia przez klientów i anulowania przez operatorów obok
+siebie, każde z udziałem w swojej kolumnie, a na końcu wiersz *Bez podanego powodu*. Odrzucony szkic,
+oferta wygasła lub zastąpiona i oferta zrealizowana później zamówieniem nie są liczone.
+
+- **Nie zapisano, kto zamknął** — oferty zamknięte dawno temu, których historia nikogo nie wskazuje —
+  pojawia się tylko wtedy, gdy takie są, jako zwykły tekst, i wlicza się do sumy.
+- **Każda liczba jest linkiem** do listy, która zawiera dokładnie te oferty: *Widoczność: Wszystkie*,
+  status *Canceled*, *Udostępnione*, okres oraz powód z wiersza i strona z kolumny. Liczba 0 nie jest
+  linkiem. Dopóki przy jakiejś ofercie nie zapisano, kto ją zamknął, suma wiersza *Bez podanego
+  powodu* też nie jest linkiem: żaden filtr nie pomija takich ofert.
+- Raport liczy tylko to, co czytający widzi na liście: oferty z jego zasięgu organizacji i zgodne z
+  [`quote_requests.visibility`](#who-sees-a-quote-request). Kto nie ma w zasięgu żadnej organizacji,
+  dostaje zera. Dzięki temu każda liczba równa się liczbie ofert na liście otwartej jej linkiem, dla
+  każdego czytającego.
+- Wymaga `rfqs:read` lub `rfqs:handle` i działa przy wyłączonym CRM. Domyślny okres to ostatnie
+  30 dni; pod nim podana jest strefa czasowa, w której liczono.
+- Dopóki lista powodów jest pusta — żaden ekran jeszcze ich nie dodaje — każda anulowana oferta trafia
+  do *Bez podanego powodu*.
+
+`GET /api/v1/admin/quote-requests/decline-report?from=RRRR-MM-DD&to=RRRR-MM-DD` (obie daty wymagane,
+`400` przy odwróconym okresie) zwraca:
+
+```json
+{ "data": {
+  "range": { "from": "2026-03-01", "to": "2026-03-07", "timeZone": "Europe/Warsaw" },
+  "rows": [
+    { "reason": { "code": "price_too_high", "name": "Za wysoka cena", "archived": false },
+      "customer": { "count": 3, "share": 0.75 }, "admin": { "count": 0, "share": 0 }, "total": { "count": 3, "share": 0.6 } },
+    { "reason": null, "customer": { "count": 1, "share": 0.25 }, "admin": { "count": 1, "share": 1 }, "total": { "count": 2, "share": 0.4 } }
+  ],
+  "totals": { "customer": 4, "admin": 1, "closerNotRecorded": 1, "total": 6 }
+} }
+```
+
+Wiersze są uporządkowane według sumy, potem w kolejności dodania powodów; `reason: null` to *Bez
+podanego powodu*, na końcu. Powód ma nazwę w języku odpowiedzi. `share` to część sumy swojej kolumny,
+0 gdy ta suma wynosi 0. Nie dodano żadnego indeksu: przy 100 000 ofert raport i każdy filtr działają
+poniżej 20 ms (`specs/225-quote-decline-reasons/research.md`, R-11).
 
 ## Strony oferty: oddział, osoba kontaktowa i płatnik {#parties}
 
