@@ -148,6 +148,10 @@ export function ProjectCreate(): ReactNode {
    * automatic Project but not be in effect, and nothing would say so.
    */
   const [settingRead, setSettingRead] = useState<'pending' | 'read' | 'failed'>('pending');
+  /** The read on submit is running: the value is locked, so what is sent is what is on screen. */
+  const [checkingValue, setCheckingValue] = useState(false);
+  /** Set once the read on submit has answered: the submit runs again, from the form as it now is. */
+  const [resubmitAt, setResubmitAt] = useState(0);
   const [valueMode, setValueMode] = useState<'automatic' | 'manual'>('automatic');
   const valueByHand = !automaticValues || valueMode === 'manual';
   /** What is typed in the value now, for an answer that arrives after the form opened. */
@@ -347,8 +351,8 @@ export function ProjectCreate(): ReactNode {
     else if (refusalRef.current?.textContent) refusalRef.current.focus();
   }, [focusRequest]);
 
-  const submit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
+  const submit = async (event?: FormEvent): Promise<void> => {
+    event?.preventDefault();
     const trimmedTitle = title.trim();
     // Chosen by hand while automatic values are on, the value is what the choice is for.
     const hasValue = valueByHand && (amount.trim() !== '' || currency.trim() !== '' || automaticValues);
@@ -369,24 +373,31 @@ export function ProjectCreate(): ReactNode {
     // the form showed (FR-062).
     const declaredErrors = declared.check();
     if (Object.keys(next).length > 0 || Object.keys(declaredErrors).length > 0) {
+      // A submit run again after the read below may find the form changed meanwhile.
+      setBusy(false);
       setFocusRequest({ target: 'invalid', at: Date.now() });
       return;
     }
     // The setting has not answered — still on its way, or refused — so a value typed might not be
-    // in effect: read it again, and send nothing the form cannot say the truth about.
-    let overrideTyped = automaticValues && valueMode === 'manual';
+    // in effect: read it, with the value locked, then run the submit again from the form as it is
+    // on screen, under the rule the answer gives. Nothing is sent the form cannot say the truth about.
     if (settingRead !== 'read' && normalisedAmount) {
       setBusy(true);
       setSubmitError(null);
+      setCheckingValue(true);
       try {
-        overrideTyped = applyAutomaticValues(await projectsApi.automaticValues());
+        applyAutomaticValues(await projectsApi.automaticValues());
+        setResubmitAt(Date.now());
       } catch {
         setBusy(false);
         setSubmitError(t('create.value.unchecked'));
         setFocusRequest({ target: 'refusal', at: Date.now() });
-        return;
+      } finally {
+        setCheckingValue(false);
       }
+      return;
     }
+    const overrideTyped = automaticValues && valueMode === 'manual';
     // The slots' values; every core field is the page's own to send.
     const { extensions } = declared.submission();
 
@@ -435,6 +446,13 @@ export function ProjectCreate(): ReactNode {
       setFocusRequest({ target: placed || (issues !== null && Object.keys(issues).length > 0) ? 'invalid' : 'refusal', at: Date.now() });
     }
   };
+
+  // The read on submit has answered: submit again, from what this render holds — the form as it
+  // is on screen, under the setting as it now reads.
+  useEffect(() => {
+    if (resubmitAt !== 0) void submit();
+    // Only when the read on submit answers; `submit` is this render's own.
+  }, [resubmitAt]);
 
   /** An error drawn by the page itself, as `FormField` draws its own: the icon, then the message. */
   const fieldError = (id: string, message: string | undefined): ReactNode =>
@@ -625,6 +643,7 @@ export function ProjectCreate(): ReactNode {
                       id="project-create-amount"
                       inputMode="decimal"
                       value={amount}
+                      readOnly={checkingValue}
                       aria-invalid={errors.value !== undefined || p.error !== undefined}
                       aria-describedby={describedBy}
                       onChange={(event): void => p.onChange({ amount: event.target.value, currency })}
@@ -638,6 +657,7 @@ export function ProjectCreate(): ReactNode {
                       maxLength={3}
                       autoCapitalize="characters"
                       className="uppercase"
+                      readOnly={checkingValue}
                       aria-invalid={errors.currency !== undefined || p.error !== undefined}
                       aria-describedby={describedBy}
                       onChange={(event): void => p.onChange({ amount, currency: event.target.value })}

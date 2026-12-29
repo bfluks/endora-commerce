@@ -510,6 +510,42 @@ describe('ProjectCreate — the setting read after the form opened (223 T084)', 
     if (!on) expect(sent).not.toHaveProperty('valueOverride');
   });
 
+  it('locks the value while it reads the setting on submit, keeps the focus in it, and sends what is on screen', async () => {
+    settingAnswer = settingFails;
+    await renderForm();
+    const reads = holdSettingReads();
+    await fillRequired();
+    await typeValue();
+    const amount = amountInput('field.valueAmount');
+    // Enter in the amount submits, so the focus is in a field when the read starts.
+    await userEvent.type(amount, '{Enter}');
+    await waitFor(() => expect(reads.held()).toBeGreaterThan(0));
+    expect(amount).toHaveAttribute('readonly');
+    expect(screen.getByLabelText(en('field.valueCurrency'))).toHaveAttribute('readonly');
+    await userEvent.type(amount, '{Backspace}{Backspace}{Backspace}{Backspace}5');
+    expect(amount).toHaveValue('1200');
+    expect(amount).toHaveFocus();
+    reads.answer(true);
+    await waitFor(() => expect(postSpy).toHaveBeenCalled());
+    expect(postSpy.mock.calls[0]![1]).toMatchObject({ value: { amount: '1200.00', currency: 'PLN' }, valueOverride: true });
+    expect(amount).not.toHaveAttribute('readonly');
+  });
+
+  it('sends a title changed while it reads the setting on submit as it is on screen', async () => {
+    settingAnswer = settingFails;
+    await renderForm();
+    const reads = holdSettingReads();
+    await fillRequired();
+    await typeValue();
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    await waitFor(() => expect(reads.held()).toBeGreaterThan(0));
+    const title = screen.getByLabelText(new RegExp(en('field.title')));
+    if (!title.hasAttribute('readonly')) await userEvent.type(title, ' B');
+    const onScreen = (title as HTMLInputElement).value;
+    reads.answer(false);
+    await waitFor(() => expect(postSpy).toHaveBeenCalled());
+    expect(postSpy.mock.calls[0]![1]).toMatchObject({ title: onScreen.trim() });
+  });
 });
 
 describe('ProjectCreate — the sticky save bar (#1449)', () => {
