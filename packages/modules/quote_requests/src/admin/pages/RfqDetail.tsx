@@ -43,7 +43,7 @@ import {
   useModulePresence,
 } from '@endora-commerce/admin-kit/lib';
 import { Alert, AlertDescription, Badge, Button, Card, CardContent, DetailSkeleton, EditorSection, Input, Label, PageHeader, RecordTabs, Section, TableCell, TableHead, TableRow, Textarea, useInlineStatus } from '@endora-commerce/admin-kit/ui';
-import type { ProductBrowserPick, ProductBrowserRules } from '@endora-commerce/admin-kit/components';
+import type { LineGroupsEditorLineSlots, ProductBrowserPick, ProductBrowserRules } from '@endora-commerce/admin-kit/components';
 import {
   CustomFieldValuesPanel,
   DetailHeaderActions,
@@ -120,6 +120,7 @@ import { BaseQuotePanel, type BaseQuoteChainFields } from '../components/BaseQuo
 import { LineCatalogStatus, LineTableScroll, QuoteLinesReadTable } from '../lines/QuoteLinesReadTable.js';
 import { LineIdentityCell, LineMoveControls } from '../lines/LineIdentityCell.js';
 import { LineAttributeCells, LineAttributeHeads } from '../lines/LineAttributeCells.js';
+import { sameEntries, sameMembers, useStableValue } from '../lines/use-stable-value.js';
 import { LineDescriptionField } from '../lines/LineDescriptionField.js';
 import { LineTexts } from '../lines/LineTexts.js';
 import { SeparatorRow, useSeparatorMoveLabels } from '../lines/SeparatorRow.js';
@@ -1857,7 +1858,7 @@ function ModifyCard({
 
   // A marked line holds the save back only while the save would still send it: a line whose
   // quantity is set to 0 leaves the request, so it no longer stands in the way.
-  const isRefused = (l: ModifyLineDraft): boolean => refusedKeys.has(l.key) && sendsLine(l);
+  const isRefused = useCallback((l: ModifyLineDraft): boolean => refusedKeys.has(l.key) && sendsLine(l), [refusedKeys]);
   const refusedOnForm = lines.some(isRefused);
 
   const save = async (): Promise<boolean> => {
@@ -2202,32 +2203,45 @@ function ModifyCard({
   // to share its product.
   const originalById = useMemo(() => new Map(rfq.items.map((it) => [it.id, it])), [rfq.items]);
   // Issue #943 — each draft line's position, read once per render rather than searched for by
-  // every row (`indexOf` per row was a million comparisons a render at 1,000 lines).
-  const positionOf = useMemo(() => new Map(lines.map((line, index) => [line, index])), [lines]);
+  // every row (`indexOf` per row was a million comparisons a render at 1,000 lines). By key, and the
+  // same map while no line moves (issue #3700): a keystroke changes no row's position.
+  const positionOf = useStableValue(
+    useMemo(() => new Map(lines.map((line, index) => [line.key, index])), [lines]),
+    sameEntries,
+  );
   const rateByProduct = useMemo(() => new Map(rfq.items.map((it) => [it.productId, lineTaxRate(rfq, it)])), [rfq]);
   const currency = rfq.currency ?? rfq.items[0]?.lineCurrency ?? 'PLN';
 
   /** The stored line a draft line still is — a split-off line, the one it came from — on the same product. */
-  const storedLineOf = (l: ModifyLineDraft): AdminRfqItem | undefined => {
-    const storedId = l.id ?? l.splitFromId;
-    const stored = storedId ? originalById.get(storedId) : undefined;
-    return stored && stored.productId === l.productId ? stored : undefined;
-  };
+  const storedLineOf = useCallback(
+    (l: ModifyLineDraft): AdminRfqItem | undefined => {
+      const storedId = l.id ?? l.splitFromId;
+      const stored = storedId ? originalById.get(storedId) : undefined;
+      return stored && stored.productId === l.productId ? stored : undefined;
+    },
+    [originalById],
+  );
 
   /** A line's name: its stored product name, else the picked one, else its position (review fix N7). */
-  const lineName = (l: ModifyLineDraft): string =>
-    storedLineOf(l)?.productName ??
-    l.productName ??
-    t('rfq.detail.modify.lineGroup', { number: (positionOf.get(l) ?? -1) + 1 });
+  const lineName = useCallback(
+    (l: ModifyLineDraft): string =>
+      storedLineOf(l)?.productName ??
+      l.productName ??
+      t('rfq.detail.modify.lineGroup', { number: (positionOf.get(l.key) ?? -1) + 1 }),
+    [storedLineOf, positionOf, t],
+  );
 
   /**
    * A line's accessible name: with its variant while it still is the stored product, so two variants
    * of one product differ (contracts/admin-ui.md §2a).
    */
-  const lineLabel = (l: ModifyLineDraft): string => {
-    const variant = storedLineOf(l)?.variantLabel;
-    return variant ? `${lineName(l)} (${variant})` : lineName(l);
-  };
+  const lineLabel = useCallback(
+    (l: ModifyLineDraft): string => {
+      const variant = storedLineOf(l)?.variantLabel;
+      return variant ? `${lineName(l)} (${variant})` : lineName(l);
+    },
+    [storedLineOf, lineName],
+  );
 
   /**
    * Issue #943 — the product names the screen already holds, for the line pickers (`knownLabels`):
@@ -2258,7 +2272,7 @@ function ModifyCard({
       ? tGroups('quoteLines.separator.ariaRow', { title: row.title.trim() || tGroups('quoteLines.separator.titleLabel') })
       : lineLabel(row);
   const separatorMoveLabels = useSeparatorMoveLabels<ModifyRow>();
-  const knownGroupKeys = new Set(groups.map((group) => group.key));
+  const knownGroupKeys = useMemo(() => new Set(groups.map((group) => group.key)), [groups]);
   const confirmSplit = (split: { quantity: number; targetKey: string | null }): void => {
     if (!splitLine) return;
     setRows((prev) => [
@@ -2320,7 +2334,11 @@ function ModifyCard({
     };
   });
   /** The groups holding a product line: a separator elsewhere is hidden from the customer (FR-023). */
-  const groupsWithLines = new Set(lines.filter((l) => l.productId.trim() !== '').map((l) => l.groupKey));
+  // The same set while a keystroke adds or empties no group (issue #3700).
+  const groupsWithLines = useStableValue(
+    new Set(lines.filter((l) => l.productId.trim() !== '').map((l) => l.groupKey)),
+    sameMembers,
+  );
   const alreadyAddedIds = [...new Set(lines.map((l) => l.productId).filter((id) => id.trim() !== ''))];
   /** The section a batch went to, as the panels are keyed: a group's key, or `null` (ungrouped). */
   const scopeOf = useCallback(
@@ -2374,6 +2392,141 @@ function ModifyCard({
         }}
       />
     </div>
+  );
+
+  // Issue #3700 — the editor's rows are memoised on these two: each keeps its identity while a
+  // keystroke changes one line, which then reaches its row as a new line object.
+  const renderLineDetail = useCallback(
+    (row: ModifyRow): ReactNode =>
+      isSeparatorDraft(row) ? null : (
+        <ModifyLineDescription
+          rowKey={row.key}
+          value={row.lineDescription}
+          error={fieldErrors.get(row.key) ?? null}
+          disabled={busy}
+          lineName={lineLabel(row)}
+          onChange={changeDescription}
+        />
+      ),
+    [fieldErrors, busy, lineLabel, changeDescription],
+  );
+  const renderLine = useCallback(
+    (row: ModifyRow, slots: LineGroupsEditorLineSlots): ReactNode => {
+      if (isSeparatorDraft(row)) {
+        // Spec 208 (FR-020 – FR-022) — one spanning cell: title, handle, *Move to group*,
+        // *Remove*; no *Split line*, no figures. The title field and *Remove* are memoised
+        // inside `SeparatorRow`: a keystroke elsewhere draws neither.
+        return (
+          <div className={cn(STICKY_SPAN_EDIT_CONTENT, 'px-2')}>
+            <SeparatorRow
+              mode="edit"
+              id={`rfq-modify-${row.key}-title`}
+              title={row.title}
+              onTitleChange={(title): void => changeSeparatorTitle(row.key, title)}
+              onRemove={(): void => removeRow(row.key)}
+              handle={slots.handle}
+              moveMenu={slots.moveMenu}
+              hiddenFromCustomer={row.groupKey !== null && knownGroupKeys.has(row.groupKey) && !groupsWithLines.has(row.groupKey)}
+              showErrors={showSeparatorErrors}
+              error={fieldErrors.get(row.key) ?? null}
+              disabled={busy}
+            />
+          </div>
+        );
+      }
+      const l = row;
+      const orig = storedLineOf(l);
+      const entry = l.productId ? catalog.entryOf(l.productId, l.variantId) : null;
+      const name = lineName(l);
+      const label = lineLabel(l);
+      // Issue #3700 — the editor's slots (the handle and the line's menu) are drawn here, in
+      // the identity cell's shell; the line's own parts are memoised components whose props
+      // keep their identity unless this line changed, so a keystroke draws its own line alone.
+      return (
+        <>
+          <LineIdentityCell
+            productId={l.productId}
+            name={name}
+            variantLabel={orig?.variantLabel}
+            entry={entry}
+            className="w-48 min-w-48 align-top [&_input]:scroll-mb-32 md:w-auto md:min-w-[16rem]"
+            // The handle with the line's menu (*Move up* / *Move down*, *Move to group*) under
+            // it: the menu does not widen the sticky actions column (§2a).
+            leading={<LineMoveControls handle={slots.handle} menu={slots.moveMenu} />}
+            label={<ModifyLineName shown={l.productId !== ''} name={name} variantLabel={orig?.variantLabel ?? null} />}
+            // The picker at the cell's full width, under the thumbnail and the name.
+            below={
+              <ModifyLineProduct
+                line={l}
+                label={label}
+                refused={isRefused(l)}
+                knownProductNames={knownProductNames}
+                updateLine={updateLine}
+                unmark={unmark}
+                prefillAgreed={prefillAgreed}
+                suggest={suggestAccessories}
+                scopeOf={scopeOf}
+              />
+            }
+          >
+            {/* The focused product field of a refused line clears the sticky save bar (WCAG 2.4.11). */}
+            <ModifyLineMarks
+              line={l}
+              orig={orig}
+              label={label}
+              refused={isRefused(l)}
+              // A split line opened with its source line's field, so both compare to that text.
+              openedWith={baselineAgreedByKey.get(l.id ?? l.splitFromId ?? '')}
+            />
+          </LineIdentityCell>
+          <ModifyLineCells
+            line={l}
+            orig={orig}
+            entry={entry}
+            columns={catalog.columns}
+            currentPrices={currentPrices}
+            position={positionOf.get(l.key) ?? -1}
+            label={label}
+            quantityHeadId={`${modifyId}-qty`}
+            priceHeadId={`${modifyId}-price`}
+            currency={currency}
+            busy={busy}
+            splitLabels={splitLabels}
+            updateLine={updateLine}
+            onSplit={setSplitting}
+            onRemove={removeRow}
+            format={format}
+          />
+        </>
+      );
+    },
+    [
+      changeSeparatorTitle,
+      removeRow,
+      knownGroupKeys,
+      groupsWithLines,
+      showSeparatorErrors,
+      fieldErrors,
+      busy,
+      storedLineOf,
+      catalog,
+      lineName,
+      lineLabel,
+      isRefused,
+      knownProductNames,
+      updateLine,
+      unmark,
+      prefillAgreed,
+      suggestAccessories,
+      scopeOf,
+      baselineAgreedByKey,
+      currentPrices,
+      positionOf,
+      modifyId,
+      currency,
+      splitLabels,
+      format,
+    ],
   );
 
   return (
@@ -2482,107 +2635,8 @@ function ModifyCard({
           renderSectionFooter={(section): ReactNode =>
             section.kind === 'group' && section.key !== null ? sectionAdds(section.key) : null
           }
-          renderLineDetail={(row): ReactNode =>
-            isSeparatorDraft(row) ? null : (
-              <ModifyLineDescription
-                rowKey={row.key}
-                value={row.lineDescription}
-                error={fieldErrors.get(row.key) ?? null}
-                disabled={busy}
-                lineName={lineLabel(row)}
-                onChange={changeDescription}
-              />
-            )
-          }
-          renderLine={(row, slots): ReactNode => {
-            if (isSeparatorDraft(row)) {
-              // Spec 208 (FR-020 – FR-022) — one spanning cell: title, handle, *Move to group*,
-              // *Remove*; no *Split line*, no figures. The title field and *Remove* are memoised
-              // inside `SeparatorRow`: a keystroke elsewhere draws neither.
-              return (
-                <div className={cn(STICKY_SPAN_EDIT_CONTENT, 'px-2')}>
-                  <SeparatorRow
-                    mode="edit"
-                    id={`rfq-modify-${row.key}-title`}
-                    title={row.title}
-                    onTitleChange={(title): void => changeSeparatorTitle(row.key, title)}
-                    onRemove={(): void => removeRow(row.key)}
-                    handle={slots.handle}
-                    moveMenu={slots.moveMenu}
-                    hiddenFromCustomer={row.groupKey !== null && knownGroupKeys.has(row.groupKey) && !groupsWithLines.has(row.groupKey)}
-                    showErrors={showSeparatorErrors}
-                    error={fieldErrors.get(row.key) ?? null}
-                    disabled={busy}
-                  />
-                </div>
-              );
-            }
-            const l = row;
-            const orig = storedLineOf(l);
-            const entry = l.productId ? catalog.entryOf(l.productId, l.variantId) : null;
-            const name = lineName(l);
-            const label = lineLabel(l);
-            // Issue #3700 — the editor's slots (the handle and the line's menu) are drawn here, in
-            // the identity cell's shell; the line's own parts are memoised components whose props
-            // keep their identity unless this line changed, so a keystroke draws its own line alone.
-            return (
-              <>
-                <LineIdentityCell
-                  productId={l.productId}
-                  name={name}
-                  variantLabel={orig?.variantLabel}
-                  entry={entry}
-                  className="w-48 min-w-48 align-top [&_input]:scroll-mb-32 md:w-auto md:min-w-[16rem]"
-                  // The handle with the line's menu (*Move up* / *Move down*, *Move to group*) under
-                  // it: the menu does not widen the sticky actions column (§2a).
-                  leading={<LineMoveControls handle={slots.handle} menu={slots.moveMenu} />}
-                  label={<ModifyLineName shown={l.productId !== ''} name={name} variantLabel={orig?.variantLabel ?? null} />}
-                  // The picker at the cell's full width, under the thumbnail and the name.
-                  below={
-                    <ModifyLineProduct
-                      line={l}
-                      label={label}
-                      refused={isRefused(l)}
-                      knownProductNames={knownProductNames}
-                      updateLine={updateLine}
-                      unmark={unmark}
-                      prefillAgreed={prefillAgreed}
-                      suggest={suggestAccessories}
-                      scopeOf={scopeOf}
-                    />
-                  }
-                >
-                  {/* The focused product field of a refused line clears the sticky save bar (WCAG 2.4.11). */}
-                  <ModifyLineMarks
-                    line={l}
-                    orig={orig}
-                    label={label}
-                    refused={isRefused(l)}
-                    // A split line opened with its source line's field, so both compare to that text.
-                    openedWith={baselineAgreedByKey.get(l.id ?? l.splitFromId ?? '')}
-                  />
-                </LineIdentityCell>
-                <ModifyLineCells
-                  line={l}
-                  orig={orig}
-                  entry={entry}
-                  columns={catalog.columns}
-                  currentPrices={currentPrices}
-                  position={positionOf.get(l) ?? -1}
-                  label={label}
-                  quantityHeadId={`${modifyId}-qty`}
-                  priceHeadId={`${modifyId}-price`}
-                  currency={currency}
-                  busy={busy}
-                  splitLabels={splitLabels}
-                  updateLine={updateLine}
-                  onSplit={setSplitting}
-                  onRemove={removeRow}
-                  format={format}
-                />
-              </>
-            );
-          }}
+          renderLineDetail={renderLineDetail}
+          renderLine={renderLine}
         />
         <ProductBrowserDialog
           open={browserFor !== null}
