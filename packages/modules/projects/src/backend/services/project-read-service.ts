@@ -2,6 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   ERROR_CODES,
   pickLocalized,
+  pickOperatorText,
   type AdminUserReadPort,
   type AdminUserRecord,
   type CustomFieldFilters,
@@ -524,7 +525,7 @@ export class ProjectReadService {
       code: row.code,
       name: row.name,
       defaultName: row.default_name,
-      label: pickLocalized(row.name, language) || row.default_name,
+      label: pickOperatorText(row.name, language, row.default_name) || row.default_name,
       isSystem: row.is_system,
       archivedAt: iso(row.archived_at),
       position: row.position,
@@ -747,7 +748,7 @@ export class ProjectReadService {
           .filter((role) => role.member_id === member.id)
           .map((role) => ({
             id: role.id,
-            name: pickLocalized(role.name, language) || role.default_name,
+            name: pickOperatorText(role.name, language, role.default_name) || role.default_name,
             archived: role.archived_at !== null,
           })),
         addedAt: new Date(member.added_at).toISOString(),
@@ -788,7 +789,8 @@ export class ProjectReadService {
   /**
    * Summaries of rows `ProjectAccess` let through — their children read by those ids only.
    * An Organization's role (`specs/223-project-value-and-parties/` FR-030) is named in
-   * `language`, or by its default name when none is given; it is read with the
+   * `language` through `pickOperatorText` (issue #2583) — the default name before
+   * English, and the default name when no language is given; it is read with the
    * Organizations, one statement for the page.
    */
   async #summaries(rows: readonly VisibleProjectRow[], language?: string): Promise<ProjectSummary[]> {
@@ -855,7 +857,7 @@ export class ProjectReadService {
                 ? null
                 : {
                     id: link.role_id,
-                    name: pickLocalized(link.role_name ?? {}, language ?? '') || (link.role_default_name ?? ''),
+                    name: pickOperatorText(link.role_name, language ?? '', link.role_default_name) || (link.role_default_name ?? ''),
                     archived: link.role_archived === true,
                   },
           }))

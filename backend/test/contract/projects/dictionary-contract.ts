@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ProjectRoleListResponseSchema, ProjectRoleResponseSchema, type ProjectDetail, type ProjectRole } from '@endora-commerce/contracts';
+import {
+  ProjectDetailResponseSchema,
+  ProjectRoleListResponseSchema,
+  ProjectRoleResponseSchema,
+  type ProjectDetail,
+  type ProjectRole,
+} from '@endora-commerce/contracts';
 import {
   setupBackendServer,
   teardownBackendServer,
@@ -9,6 +15,7 @@ import {
 } from '../../helpers/test-server.js';
 import { seedCrmAdmin } from '../../helpers/seed-crm.js';
 import { tapStatements } from '../../helpers/statement-tap.js';
+import { TEST_ADMIN_ID } from '../../helpers/test-actors.js';
 import { callProjects, deleteProjects, errorShape, getProject } from '../../integration/projects/helpers.js';
 
 /**
@@ -180,6 +187,51 @@ export function describeDictionaryContract(spec: DictionaryContractSpec): void {
         expect(row.position).toBeGreaterThan(Math.max(...before.map((r) => r.position)));
         expect((await list()).map((r) => r.id)).toContain(row.id);
         expect(await audit(row.id)).toEqual([`${spec.actionPrefix}.create`].sort());
+      });
+
+      it('stores a name in every language the body carries, German included (issue #2583)', async () => {
+        const name = { en: 'Pipe fitter', pl: 'Monter rur', de: 'Rohrleger', fr: 'Tuyauteur' };
+        const row = await add('Pipe fitter', name);
+        expect(row.name).toEqual(name);
+        expect((await list()).find((r) => r.id === row.id)?.name).toEqual(name);
+        const renamed = await callProjects(h, 'PATCH', `${path}/${row.id}`, {
+          payload: { name: { ...name, de: 'Rohrinstallateur' } },
+        });
+        expect(renamed.statusCode, renamed.body).toBe(200);
+        expect(ProjectRoleResponseSchema.parse(renamed.json()).data.name).toEqual({ ...name, de: 'Rohrinstallateur' });
+      });
+
+      // Issue #2583 — every read of a name follows `pickOperatorText`: the reader's language, then
+      // the row's default name, and only then the English name; the list and a Project alike.
+      it('a reader with no name in their language reads the default name before the English one, listed and on a Project', async () => {
+        const row = await add('Crane hire', { en: 'Crane rental', de: 'Kranverleih' });
+        const projectId = await spec.use(h, row.id);
+        createdProjects.push(projectId);
+        // An administrator's language is the stored preference, not a header: the
+        // administrator who made the Project reads it in Polish for this case.
+        const setLanguage = (language: string | null) =>
+          h
+            .em()
+            .getConnection()
+            .execute(`update "admin_users" set "preferred_language" = ? where "id" = ?`, [language, TEST_ADMIN_ID]);
+        const [{ preferred_language: before } = { preferred_language: null }] = (await h
+          .em()
+          .getConnection()
+          .execute(`select "preferred_language" from "admin_users" where "id" = ?`, [TEST_ADMIN_ID])) as Array<{
+          preferred_language: string | null;
+        }>;
+        await setLanguage('pl');
+        try {
+          const listed = await callProjects(h, 'GET', path);
+          expect(listed.statusCode, listed.body).toBe(200);
+          expect(ProjectRoleListResponseSchema.parse(listed.json()).data.find((r) => r.id === row.id)?.label).toBe('Crane hire');
+
+          const project = await callProjects(h, 'GET', `/${projectId}`);
+          expect(project.statusCode, project.body).toBe(200);
+          expect(spec.shown(ProjectDetailResponseSchema.parse(project.json()).data, row.id)).toMatchObject({ name: 'Crane hire' });
+        } finally {
+          await setLanguage(before);
+        }
       });
 
       it('a code another row holds gets a suffix; the code is never asked for', async () => {
