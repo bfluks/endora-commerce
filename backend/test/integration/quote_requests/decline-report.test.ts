@@ -111,6 +111,8 @@ describe('quote_requests — decline report', () => {
     const base = { scope: 'all', status: 'Canceled', sharing: 'shared', closedFrom: body.range.from, closedTo: body.range.to };
     const out: Array<{ what: string; query: URLSearchParams; count: number }> = [
       { what: 'grand total', query: new URLSearchParams(base), count: body.totals.total },
+      { what: 'all / customer', query: new URLSearchParams({ ...base, closedBy: 'customer' }), count: body.totals.customer },
+      { what: 'all / admin', query: new URLSearchParams({ ...base, closedBy: 'admin' }), count: body.totals.admin },
     ];
     for (const row of body.rows) {
       const reasonParam: Record<string, string> = row.reason ? { declineReason: row.reason.code } : { withoutDeclineReason: 'true' };

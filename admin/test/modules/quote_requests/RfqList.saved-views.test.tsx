@@ -350,6 +350,39 @@ describe('RfqList — saved views (feature 147, #290)', () => {
     });
   });
 
+  // `specs/225-quote-decline-reasons/` T047 (FR-041) — the closure filters are kept in a view.
+  it('restores the closure filters from a view, stores them again, and clears them with a view that has none', async () => {
+    const CLOSURE = view('66666666-6666-4666-8666-666666666666', 'Lost on price', {
+      filters: {
+        scope: 'all',
+        status: ['Canceled'],
+        beingChanged: true,
+        closedBy: 'customer',
+        declineReason: 'price_too_high',
+        closedFrom: '2026-03-01',
+        closedTo: '2026-03-07',
+      },
+    });
+    const served = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (path: string) => (path.startsWith(ENDPOINT) ? { data: [...VIEWS, CLOSURE] } : served(path)));
+    const user = await renderList();
+
+    await user.selectOptions(savedViewsSelect(), CLOSURE.id);
+    await waitFor(() => expect(listRequests().at(-1)!.get('declineReason')).toBe('price_too_high'));
+    const sent = listRequests().at(-1)!;
+    expect(['beingChanged', 'closedBy', 'closedFrom', 'closedTo'].map((key) => sent.get(key))).toEqual([
+      'true',
+      'customer',
+      '2026-03-01',
+      '2026-03-07',
+    ]);
+    expect(((await saveAs(user, 'Copy')) as { filters: unknown }).filters).toEqual(CLOSURE.filters);
+
+    await user.selectOptions(savedViewsSelect(), ALL_SCOPE.id);
+    await waitFor(() => expect(listRequests().at(-1)!.has('declineReason')).toBe(false));
+    expect(['beingChanged', 'closedBy', 'closedFrom', 'closedTo'].some((key) => listRequests().at(-1)!.has(key))).toBe(false);
+  });
+
   it('a view without a scope loads all for a platform admin, an unknown sort as newest, empty columns as the defaults', async () => {
     const user = await renderList();
     await user.selectOptions(savedViewsSelect(), FULL.id);

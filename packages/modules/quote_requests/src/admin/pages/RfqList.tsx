@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Columns3, EyeOff, FileText, Plus } from 'lucide-react';
-import { apiClient, ApiError, formatDateTime, useAuth } from '@endora-commerce/admin-kit/lib';
-import { Alert, AlertDescription, Badge, Button, EmptyState, Input, Label, MultiSelect, Select, type MultiSelectOption } from '@endora-commerce/admin-kit/ui';
+import { BarChart3, Columns3, EyeOff, FileText, Plus } from 'lucide-react';
+import { apiClient, ApiError, formatDate, formatDateTime, useAuth } from '@endora-commerce/admin-kit/lib';
+import { Alert, AlertDescription, Badge, Button, DateInput, EmptyState, Input, Label, MultiSelect, Select, type MultiSelectOption } from '@endora-commerce/admin-kit/ui';
 import {
   CustomFieldListFilters,
   customFieldDisplayName,
@@ -31,7 +31,7 @@ import {
   type ResponsiveColumn,
   type SavedViewState,
 } from '@endora-commerce/admin-kit/components';
-import type { CustomFieldFilters } from '@endora-commerce/contracts';
+import type { CustomFieldFilters, QuoteDeclineReason } from '@endora-commerce/contracts';
 import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
 import { rfqSharingLabels, rfqSourceLabels, rfqStatusLabels } from '../lib/labels.js';
 import { rfqListStatus } from '../lib/list-status.js';
@@ -70,6 +70,20 @@ const isSharing = (value: unknown): value is Sharing =>
 type Source = (typeof rfqSourceLabels.values)[number];
 const isSource = (value: unknown): value is Source =>
   typeof value === 'string' && rfqSourceLabels.values.includes(value as Source);
+/** `specs/225-quote-decline-reasons/` (FR-041) — who closed a *Canceled* quote; `''` is anyone. */
+type ClosedBy = 'customer' | 'admin';
+const isClosedBy = (value: unknown): value is ClosedBy => value === 'customer' || value === 'admin';
+/** The reason filter's value for *no reason given*: a colon is never part of a reason's code. */
+const NO_REASON = ':none';
+const REASON_CODE = /^[a-z0-9_]{1,64}$/;
+const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const dayOrEmpty = (value: unknown): string => (typeof value === 'string' && CALENDAR_DAY.test(value) ? value : '');
+/** The reason filter as the address and a saved view hold it: a code, or `withoutDeclineReason`. */
+function reasonFilterOf(code: unknown, without: unknown): string {
+  if (typeof code === 'string' && REASON_CODE.test(code)) return code;
+  return without === true || without === 'true' ? NO_REASON : '';
+}
+const DECLINE_REASONS_ENDPOINT = '/api/v1/admin/quote-requests/decline-reasons';
 
 interface AdminRfqRow {
   id: string;
@@ -298,10 +312,9 @@ export function RfqList(): ReactNode {
     setDroppedCustomFields([]);
   }, [resetPage]);
 
-  const [statusCodes, setStatusCodes] = useState<string[]>(() => {
-    const fromUrl = searchParams.get('status');
-    return fromUrl !== null && RFQ_STATUSES.includes(fromUrl as RfqStatus) ? [fromUrl] : [];
-  });
+  const [statusCodes, setStatusCodes] = useState<string[]>(() =>
+    (searchParams.get('status') ?? '').split(',').filter((code) => RFQ_STATUSES.includes(code as RfqStatus)),
+  );
   const [sharing, setSharing] = useState<Sharing | ''>(() => {
     const fromUrl = searchParams.get('sharing');
     return isSharing(fromUrl) ? fromUrl : '';
@@ -309,6 +322,24 @@ export function RfqList(): ReactNode {
   const [source, setSource] = useState<Source | ''>(() => {
     const fromUrl = searchParams.get('source');
     return isSource(fromUrl) ? fromUrl : '';
+  });
+  // `specs/225-quote-decline-reasons/` (FR-041) — the closure filters, read from the address so a
+  // link from the decline report opens the list holding exactly its quotes.
+  const [beingChanged, setBeingChanged] = useState<boolean>(() => searchParams.get('beingChanged') === 'true');
+  const [closedBy, setClosedBy] = useState<ClosedBy | ''>(() => {
+    const fromUrl = searchParams.get('closedBy');
+    return isClosedBy(fromUrl) ? fromUrl : '';
+  });
+  const [reasonFilter, setReasonFilter] = useState<string>(() =>
+    reasonFilterOf(searchParams.get('declineReason'), searchParams.get('withoutDeclineReason')),
+  );
+  const [closedFrom, setClosedFrom] = useState<string>(() => dayOrEmpty(searchParams.get('closedFrom')));
+  const [closedTo, setClosedTo] = useState<string>(() => dayOrEmpty(searchParams.get('closedTo')));
+  const closedPeriodInvalid = closedFrom !== '' && closedTo !== '' && closedTo < closedFrom;
+  /** Every reason, archived ones included: a past quote may name one. */
+  const [declineReasons, setDeclineReasons] = useState<{ status: 'loading' | 'ready' | 'error'; rows: QuoteDeclineReason[] }>({
+    status: 'loading',
+    rows: [],
   });
   /** What the search box shows, and the search the server was last asked for once typing settled. */
   const [q, setQ] = useState('');
@@ -354,6 +385,41 @@ export function RfqList(): ReactNode {
     setSort(next);
     resetPage();
   };
+  const changeBeingChanged = (next: boolean): void => {
+    setBeingChanged(next);
+    resetPage();
+  };
+  const changeClosedBy = (next: ClosedBy | ''): void => {
+    setClosedBy(next);
+    resetPage();
+  };
+  const changeReasonFilter = (next: string): void => {
+    setReasonFilter(next);
+    resetPage();
+  };
+  const changeClosedFrom = (next: string): void => {
+    setClosedFrom(dayOrEmpty(next));
+    resetPage();
+  };
+  const changeClosedTo = (next: string): void => {
+    setClosedTo(dayOrEmpty(next));
+    resetPage();
+  };
+
+  useEffect(() => {
+    let current = true;
+    apiClient
+      .get<{ data: QuoteDeclineReason[] }>(DECLINE_REASONS_ENDPOINT)
+      .then((res) => {
+        if (current) setDeclineReasons({ status: 'ready', rows: res.data });
+      })
+      .catch(() => {
+        if (current) setDeclineReasons({ status: 'error', rows: [] });
+      });
+    return (): void => {
+      current = false;
+    };
+  }, []);
 
   // The search is sent once typing settles; a settled change is a new first page.
   useEffect(() => {
@@ -376,13 +442,21 @@ export function RfqList(): ReactNode {
     if (statusCodes.length > 0) params.set('status', statusCodes.join(','));
     if (sharing) params.set('sharing', sharing);
     if (source) params.set('source', source);
+    if (beingChanged) params.set('beingChanged', 'true');
+    if (closedBy) params.set('closedBy', closedBy);
+    if (reasonFilter === NO_REASON) params.set('withoutDeclineReason', 'true');
+    else if (reasonFilter) params.set('declineReason', reasonFilter);
+    if (!closedPeriodInvalid) {
+      if (closedFrom) params.set('closedFrom', closedFrom);
+      if (closedTo) params.set('closedTo', closedTo);
+    }
     if (searchedQ) params.set('q', searchedQ);
     if (customFieldParam !== null) params.set('customFieldFilters', customFieldParam);
     params.set('sort', sort);
     params.set('page', String(pager.query.page));
     params.set('pageSize', String(pager.query.pageSize));
     return `/api/v1/admin/quote-requests?${params.toString()}`;
-  }, [scope, organizationId, payerOrganizationId, contactId, currency, statusCodes, sharing, source, searchedQ, customFieldParam, sort, pager.query.page, pager.query.pageSize]);
+  }, [scope, organizationId, payerOrganizationId, contactId, currency, statusCodes, sharing, source, beingChanged, closedBy, reasonFilter, closedFrom, closedTo, closedPeriodInvalid, searchedQ, customFieldParam, sort, pager.query.page, pager.query.pageSize]);
 
   const refresh = useCallback(async (): Promise<void> => {
     const path = listPath;
@@ -433,16 +507,32 @@ export function RfqList(): ReactNode {
     }
   }, [customFieldFields, customFieldFilters, changeCustomFieldFilters]);
 
-  // The address follows the custom-field filters; every other parameter stays.
+  // The address follows the filters it can carry, so a reload or the back button keeps them; every
+  // other parameter stays. One write, so no update reads an address another has just replaced.
+  const defaultScope: AssignmentScope = isPlatformAdmin ? 'all' : 'mine';
   useEffect(() => {
     setSearchParams(
       (current) => {
         const next = writeCustomFieldFilterParams(current, customFieldFilters);
+        const put = (key: string, value: string): void => {
+          if (value) next.set(key, value);
+          else next.delete(key);
+        };
+        put('scope', scope === defaultScope ? '' : scope);
+        put('status', statusCodes.join(','));
+        put('sharing', sharing);
+        put('source', source);
+        put('beingChanged', beingChanged ? 'true' : '');
+        put('closedBy', closedBy);
+        put('declineReason', reasonFilter === NO_REASON ? '' : reasonFilter);
+        put('withoutDeclineReason', reasonFilter === NO_REASON ? 'true' : '');
+        put('closedFrom', closedFrom);
+        put('closedTo', closedTo);
         return next.toString() === current.toString() ? current : next;
       },
       { replace: true },
     );
-  }, [customFieldFilters, setSearchParams]);
+  }, [customFieldFilters, scope, defaultScope, statusCodes, sharing, source, beingChanged, closedBy, reasonFilter, closedFrom, closedTo, setSearchParams]);
 
   useEffect(() => {
     void refresh();
@@ -468,7 +558,22 @@ export function RfqList(): ReactNode {
     (payerOrganizationId ? 1 : 0) +
     (contactId ? 1 : 0) +
     (currency ? 1 : 0) +
+    (beingChanged ? 1 : 0) +
+    (closedBy ? 1 : 0) +
+    (reasonFilter ? 1 : 0) +
+    (closedFrom ? 1 : 0) +
+    (closedTo ? 1 : 0) +
     Object.keys(customFieldFilters).length;
+
+  const reasonLabel = (reason: QuoteDeclineReason): string =>
+    reason.archivedAt ? own('list.filter.declineReason.archived', { name: reason.label }) : reason.label;
+  const reasonFilterName =
+    reasonFilter === NO_REASON
+      ? own('list.filter.declineReason.none')
+      : (() => {
+          const reason = declineReasons.rows.find((r) => r.code === reasonFilter);
+          return reason ? reasonLabel(reason) : own('list.filter.nameUnavailable');
+        })();
 
   const filterChips: AppliedFilter[] = [
     ...statusCodes.map((code) => ({
@@ -533,6 +638,45 @@ export function RfqList(): ReactNode {
     ...(currency
       ? [{ key: 'currency', label: `${own('list.filter.currency')}: ${currency}`, onRemove: (): void => changeCurrency('') }]
       : []),
+    ...(beingChanged
+      ? [{ key: 'beingChanged', label: own('list.badge.beingChanged'), onRemove: (): void => changeBeingChanged(false) }]
+      : []),
+    ...(closedBy
+      ? [
+          {
+            key: 'closedBy',
+            label: `${own('list.filter.closedBy')}: ${own(`list.filter.closedBy.${closedBy}`)}`,
+            onRemove: (): void => changeClosedBy(''),
+          },
+        ]
+      : []),
+    ...(reasonFilter
+      ? [
+          {
+            key: 'declineReason',
+            label: `${own('list.filter.declineReason')}: ${reasonFilterName}`,
+            onRemove: (): void => changeReasonFilter(''),
+          },
+        ]
+      : []),
+    ...(closedFrom
+      ? [
+          {
+            key: 'closedFrom',
+            label: `${own('list.filter.closedFrom')}: ${formatDate(closedFrom, language)}`,
+            onRemove: (): void => changeClosedFrom(''),
+          },
+        ]
+      : []),
+    ...(closedTo
+      ? [
+          {
+            key: 'closedTo',
+            label: `${own('list.filter.closedTo')}: ${formatDate(closedTo, language)}`,
+            onRemove: (): void => changeClosedTo(''),
+          },
+        ]
+      : []),
     ...(scope !== 'mine'
       ? [
           {
@@ -566,6 +710,11 @@ export function RfqList(): ReactNode {
         ...(statusCodes.length > 0 ? { status: statusCodes } : {}),
         ...(sharing ? { sharing } : {}),
         ...(source ? { source } : {}),
+        ...(beingChanged ? { beingChanged: true } : {}),
+        ...(closedBy ? { closedBy } : {}),
+        ...(reasonFilter === NO_REASON ? { withoutDeclineReason: true } : reasonFilter ? { declineReason: reasonFilter } : {}),
+        ...(closedFrom ? { closedFrom } : {}),
+        ...(closedTo ? { closedTo } : {}),
         ...(trimmed ? { q: trimmed } : {}),
         ...(Object.keys(customFieldFilters).length > 0 ? { customFields: { ...customFieldFilters } } : {}),
       },
@@ -600,6 +749,11 @@ export function RfqList(): ReactNode {
     );
     setSharing(isSharing(f['sharing']) ? f['sharing'] : '');
     setSource(isSource(f['source']) ? f['source'] : '');
+    setBeingChanged(f['beingChanged'] === true);
+    setClosedBy(isClosedBy(f['closedBy']) ? f['closedBy'] : '');
+    setReasonFilter(reasonFilterOf(f['declineReason'], f['withoutDeclineReason']));
+    setClosedFrom(dayOrEmpty(f['closedFrom']));
+    setClosedTo(dayOrEmpty(f['closedTo']));
     const savedQ = typeof f['q'] === 'string' ? f['q'] : '';
     setQ(savedQ);
     // Searched at once: a loaded view is one list request, not one now and one after the debounce.
@@ -638,6 +792,11 @@ export function RfqList(): ReactNode {
     setPayerOrganizationId('');
     setContactId('');
     setCurrencyInput('');
+    setBeingChanged(false);
+    setClosedBy('');
+    setReasonFilter('');
+    setClosedFrom('');
+    setClosedTo('');
     setScope('mine');
     setQ('');
     setSearchedQ('');
@@ -763,13 +922,24 @@ export function RfqList(): ReactNode {
       </Link>
     </Button>
   ) : null;
+  const headerActions = (
+    <>
+      <Button asChild variant="outline">
+        <Link to="/quote-requests/decline-report">
+          <BarChart3 aria-hidden="true" />
+          {own('list.declineReport')}
+        </Link>
+      </Button>
+      {create}
+    </>
+  );
 
   // The kit list page (issue #1500, SALES-24): the toolbar is a plain row, not
   // a card, and the results, the empty states and the pager share one card.
   return (
     <ListPage
       title={t('rfq.list.title')}
-      actions={create}
+      actions={headerActions}
       load={load}
       onRetry={retry}
       count={own('list.count', { count: total })}
@@ -934,6 +1104,90 @@ export function RfqList(): ReactNode {
                   {currencyInvalid ? own('list.filter.currencyInvalid') : own('list.filter.currencyHint')}
                 </p>
               </div>
+              <div className="space-y-1">
+                <Label htmlFor={`${filterId}-being-changed`}>{own('list.filter.changeRequest')}</Label>
+                <Select
+                  id={`${filterId}-being-changed`}
+                  value={beingChanged ? 'true' : ''}
+                  onChange={(e): void => changeBeingChanged(e.target.value === 'true')}
+                >
+                  <option value="">{own('list.filter.changeRequest.all')}</option>
+                  <option value="true">{own('list.badge.beingChanged')}</option>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={`${filterId}-closed-by`}>{own('list.filter.closedBy')}</Label>
+                <Select
+                  id={`${filterId}-closed-by`}
+                  value={closedBy}
+                  onChange={(e): void => changeClosedBy(isClosedBy(e.target.value) ? e.target.value : '')}
+                >
+                  <option value="">{own('list.filter.closedBy.all')}</option>
+                  <option value="customer">{own('list.filter.closedBy.customer')}</option>
+                  <option value="admin">{own('list.filter.closedBy.admin')}</option>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={`${filterId}-reason`}>{own('list.filter.declineReason')}</Label>
+                <Select
+                  id={`${filterId}-reason`}
+                  value={reasonFilter}
+                  onChange={(e): void => changeReasonFilter(e.target.value)}
+                  aria-describedby={declineReasons.status === 'error' ? `${filterId}-reason-error` : undefined}
+                >
+                  <option value="">{own('list.filter.declineReason.all')}</option>
+                  <option value={NO_REASON}>{own('list.filter.declineReason.none')}</option>
+                  {declineReasons.rows.map((reason) => (
+                    <option key={reason.code} value={reason.code}>
+                      {reasonLabel(reason)}
+                    </option>
+                  ))}
+                  {reasonFilter && reasonFilter !== NO_REASON && !declineReasons.rows.some((r) => r.code === reasonFilter) ? (
+                    <option value={reasonFilter}>{own('list.filter.nameUnavailable')}</option>
+                  ) : null}
+                </Select>
+                {declineReasons.status === 'error' ? (
+                  <p id={`${filterId}-reason-error`} className="text-xs text-destructive">
+                    {own('list.filter.declineReason.unavailable')}
+                  </p>
+                ) : null}
+              </div>
+              <fieldset className="space-y-1">
+                <legend className="text-sm font-medium">{own('list.filter.closed')}</legend>
+                <div className="flex flex-wrap gap-2">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <Label htmlFor={`${filterId}-closed-from`} className="text-xs font-normal text-muted-foreground">
+                      {own('list.filter.closedFrom')}
+                    </Label>
+                    <DateInput
+                      id={`${filterId}-closed-from`}
+                      value={closedFrom}
+                      onChange={changeClosedFrom}
+                      aria-invalid={closedPeriodInvalid || undefined}
+                      aria-describedby={`${filterId}-closed-hint`}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <Label htmlFor={`${filterId}-closed-to`} className="text-xs font-normal text-muted-foreground">
+                      {own('list.filter.closedTo')}
+                    </Label>
+                    <DateInput
+                      id={`${filterId}-closed-to`}
+                      value={closedTo}
+                      onChange={changeClosedTo}
+                      aria-invalid={closedPeriodInvalid || undefined}
+                      aria-describedby={`${filterId}-closed-hint`}
+                    />
+                  </div>
+                </div>
+                <p
+                  id={`${filterId}-closed-hint`}
+                  role={closedPeriodInvalid ? 'alert' : undefined}
+                  className={closedPeriodInvalid ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}
+                >
+                  {closedPeriodInvalid ? own('list.filter.closedInvalid') : own('list.filter.closedHint')}
+                </p>
+              </fieldset>
               <CustomFieldListFilters
                 idPrefix="rfq"
                 fields={customFieldFields.fields}

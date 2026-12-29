@@ -1,5 +1,5 @@
 /**
- * `quote_requests`' admin surface — three routes, one sidebar entry and two
+ * `quote_requests`' admin surface — four routes, one sidebar entry and two
  * zone contributions, declared by the module that owns them (feature 091,
  * Phase 4, batch 12;
  * `specs/091-module-owned-admin-surfaces/contracts/admin-contribution.md`).
@@ -71,6 +71,12 @@ export const contributions: AdminContributions = {
       path: `${ROUTE_PATH}/new`,
       component: () => import('./pages/RfqCreatePage.js'),
       requiredPermission: HANDLE_PERMISSION,
+    },
+    {
+      // `specs/225-quote-decline-reasons/` (FR-042, FR-044) — the decline report, read with either code.
+      path: `${ROUTE_PATH}/decline-report`,
+      component: () => import('./pages/DeclineReportPage.js'),
+      requiredPermission: [...READ_PERMISSION],
     },
     {
       // Declared after `/new`, as `App.tsx` declared it: `/quote-requests/:id`
