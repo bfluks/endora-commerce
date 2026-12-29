@@ -11,7 +11,8 @@ import {
   topUpStock,
 } from '../../helpers/seed-commerce.js';
 import { StockLevel } from '../../helpers/package-entities.js';
-import { TEST_CUSTOMER_ID } from '../../helpers/test-actors.js';
+import { shareQuoteRequestForTest } from '../../helpers/quote-request-share.js';
+import { TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 
 /**
  * Issue #3558 — a quote line names the variant it is for. A quote agreed before that rule is not a
@@ -31,6 +32,7 @@ interface Quote {
   expiresAt: string | null;
   currentRevisionNumber: number;
   awaitingSeller?: boolean;
+  beingChanged?: boolean;
   items: Array<{ id: string; variantId: string | null; variantLabel?: string | null; needsVariant?: boolean; agreedUnitPrice: number | null; quantity: number }>;
   events: Array<{ eventType: string; payload: Record<string, unknown> }>;
 }
@@ -308,6 +310,31 @@ describe('a quote line names its variant (issue #3558)', () => {
     await expiresAfter(quote.id, -2);
     expect((await complete(quote, red)).statusCode).toBe(200);
     expect(await told(quote.id)).toEqual([]);
+  });
+
+  it.each([
+    { asked: false, channels: ['customer_email', 'customer_in_app', 'customer_push'] },
+    { asked: true, channels: [] },
+  ])('an offer awaiting the customer is completed; change requested: $asked → told on $channels', async ({ asked, channels }) => {
+    await setType('simple');
+    const created = await call('POST', '/admin/quote-requests', {
+      organizationId: TEST_ORGANIZATION_ID,
+      customerAccountId: TEST_CUSTOMER_ID,
+      items: [{ productId: SHIRT, quantity: 1, agreedUnitPrice: AGREED }],
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const { id } = (created.json() as { data: Quote }).data;
+    await shareQuoteRequestForTest(h.app, id);
+    if (asked) {
+      const request = await call('POST', `/quote-requests/${id}/request-change`, { expectedRevisionNumber: 1, comment: 'Two deliveries' });
+      expect(request.statusCode, request.body).toBe(200);
+    }
+    await setType('configurable');
+    const done = await complete(await adminQuote(id), red);
+    expect(done.statusCode, done.body).toBe(200);
+    // Setting a variant is no answer to a change request (specs/225-quote-decline-reasons/).
+    expect((await buyerQuote(id)).beingChanged).toBe(asked);
+    expect(await told(id)).toEqual(channels);
   });
 
   it('a quote that expired after the operator opened it says so, and stays as it is', async () => {

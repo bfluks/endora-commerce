@@ -227,7 +227,7 @@ const CUSTOMER_COMMON = [V.number, V.url, V.customer, V.organization, V.channel]
 // The operator e-mails link into the admin panel when ADMIN_BASE_URL is set (spec 179 OQ-1, #1204).
 const OPERATOR_COMMON = [V.number, V.adminUrl, V.customer, V.organization, V.channel];
 
-/** The twelve notification e-mails — {@link manifest}'s `transactionalEmails`, after `quote_request_pdf`. */
+/** The thirteen notification e-mails — {@link manifest}'s `transactionalEmails`, after `quote_request_pdf`. */
 const QUOTE_NOTIFICATION_EMAILS = [
   {
     code: 'quote_request_customer_submitted',
