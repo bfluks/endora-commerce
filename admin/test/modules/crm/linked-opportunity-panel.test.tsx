@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AdminZone } from '@endora-commerce/admin-kit/zones';
@@ -8,10 +8,12 @@ import { renderWithI18n } from '../../helpers/render-with-i18n';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
 import {
   ADMIN_ID,
+  CORE_BUNDLE_EN,
   CRM_BUNDLE_EN,
   OPPORTUNITY_ID,
   ORDER_ID,
   ORGANIZATION_ID,
+  core,
   en,
   summary,
 } from './crm-fixtures';
@@ -20,7 +22,7 @@ import {
  * CRM's panel on the Order screen (`specs/143-crm-sales-opportunities/`, User
  * Story 17 — task T173; `contracts/admin-surfaces.md` §5).
  *
- * `orders` mounts `order.detail.after` and names nobody. CRM contributes one
+ * `orders` mounts `order.detail.sidebar` and names nobody. CRM contributes one
  * panel: the Opportunity the Order is linked to — number, title, status,
  * assignee, value, a link — or, for an Order linked to none, the two ways to
  * give it one. The zone renderer applies both presence axes and `crm:read`
@@ -70,7 +72,7 @@ function renderZone(
     withSession(
       <AppLanguageContext.Provider value={{ language: 'en', setLanguage: (): void => {} }}>
         <MemoryRouter initialEntries={[`/orders/${ORDER_ID}`]}>
-          <AdminZone name="order.detail.after" props={{ orderId: ORDER_ID }} />
+          <AdminZone name="order.detail.sidebar" props={{ orderId: ORDER_ID }} />
         </MemoryRouter>
       </AppLanguageContext.Provider>,
       {
@@ -105,7 +107,7 @@ beforeEach(() => {
 
 describe('crm contributes the order detail zone', () => {
   it('declares the contribution on crm:read, behind a dynamic import', () => {
-    const zone = (crm.contributions.zones ?? []).find((entry) => entry.zone === 'order.detail.after');
+    const zone = (crm.contributions.zones ?? []).find((entry) => entry.zone === 'order.detail.sidebar');
     expect(zone?.requiredPermission).toBe('crm:read');
     expect(zone?.weight).toBe(600);
     expect(zone?.match).toBeUndefined();
@@ -127,6 +129,18 @@ describe('crm contributes the order detail zone', () => {
     expect(within(panel).queryByRole('button', { name: en('orderPanel.link') })).toBeNull();
     expect(within(panel).queryByRole('link', { name: en('orderPanel.create') })).toBeNull();
     expect(getSpy.mock.calls.map(([path]) => path)).toEqual([DOCUMENT_URL]);
+  });
+
+  it("names a quote's Opportunity by its number and opens the quote — plain text without rfqs:handle (A-4)", async () => {
+    const QUOTE = '00000000-0000-4000-8000-0000000009a7';
+    linked = { ...LINKED, quoteRequest: { id: QUOTE, businessId: 'Q-2026-0042' } };
+    renderZone({ permissions: ['crm:read', 'orders:read', 'rfqs:handle'] });
+    expect(await screen.findByRole('link', { name: /Q-2026-0042/ })).toHaveAttribute('href', `/quote-requests/${QUOTE}`);
+    cleanup();
+    linked = { ...LINKED, quoteRequest: { businessId: 'Q-2026-0042' } };
+    renderZone({ permissions: ['crm:read', 'orders:read'] });
+    expect(await screen.findByText('Q-2026-0042')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Q-2026-0042/ })).toBeNull();
   });
 
   it('offers "Create opportunity" for an unlinked order, carrying the organization and the order', async () => {
@@ -201,5 +215,176 @@ describe('crm contributes the order detail zone', () => {
     await waitFor(() => expect(container.textContent).toBe(''));
     expect(container.innerHTML).toBe('');
     expect(getSpy).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * `specs/209-quote-led-crm/` T063, T064 (US2 5, 7, 8; FR-023, FR-024, FR-016) — in quote-led
+ * mode the quote page's sidebar shows the quote's own sales record: stage, owner, value, the
+ * payer when set, its tags and custom fields — and no link, create or open. Without a record it
+ * says so, never why. With the mode off the panel is the classic one.
+ */
+describe('crm on the quote page sidebar, in quote-led mode', () => {
+  // A quote of its own per test: the page's callers share one pairing answer for a few seconds.
+  let quoteNumber = 0;
+  let QUOTE_ID = '';
+  let PAIRING_URL = '';
+  let QUOTE_DOCUMENT_URL = '';
+  const DETAIL_URL = `/api/v1/admin/crm/opportunities/${OPPORTUNITY_ID}`;
+  let pairingAnswer: unknown;
+  let payer: { id: string; name: string } | undefined;
+  // FR-023: what the quote does not set — a tag and an operator-defined field on its record.
+  const KEY_ACCOUNT = { id: '00000000-0000-4000-8000-0000000007a1', name: 'Key account', color: '#0ea5e9' };
+  const COMPETITOR = {
+    id: '00000000-0000-4000-8000-00000000d102',
+    entityType: 'opportunity',
+    key: 'competitor',
+    label: { en: 'Competitor' },
+    labelDefault: 'Competitor',
+    valueType: 'text',
+    required: false,
+    sortOrder: 0,
+    config: {},
+    options: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+  let recordTags: unknown[] = [];
+  let recordFields: Record<string, unknown> = {};
+  let definitions: unknown[] = [];
+
+  beforeEach(() => {
+    quoteNumber += 1;
+    QUOTE_ID = `00000000-0000-4000-8000-${String(quoteNumber).padStart(12, '0')}`;
+    PAIRING_URL = `/api/v1/admin/crm/quote-requests/${QUOTE_ID}/pairing`;
+    QUOTE_DOCUMENT_URL = `/api/v1/admin/crm/documents/quote_request/${QUOTE_ID}/opportunity`;
+    pairingAnswer = { state: 'created', opportunityId: OPPORTUNITY_ID };
+    payer = { id: '00000000-0000-4000-8000-0000000000a9', name: 'Acme Holding' };
+    recordTags = [];
+    recordFields = {};
+    definitions = [];
+    getSpy.mockReset();
+    getSpy.mockImplementation((url: string) => {
+      if (url === PAIRING_URL) return Promise.resolve({ data: pairingAnswer });
+      if (url === DETAIL_URL) {
+        return Promise.resolve({
+          data: {
+            ...LINKED,
+            value: '1200.00',
+            links: [],
+            noteCount: 0,
+            unreadMessageCount: 0,
+            attachmentCount: 0,
+            upcomingEventCount: 0,
+            quoteRequest: { id: QUOTE_ID, businessId: 'RFQ-0042' },
+            quoteLed: true,
+            tags: recordTags,
+            customFieldValues: recordFields,
+            ...(payer === undefined ? {} : { payerOrganization: payer }),
+          },
+        });
+      }
+      if (url === QUOTE_DOCUMENT_URL) return Promise.resolve({ data: null });
+      if (url.startsWith('/api/v1/admin/crm/tags')) return Promise.resolve({ data: [{ ...KEY_ACCOUNT, usageCount: 1 }] });
+      if (url.startsWith('/api/v1/admin/custom-fields')) return Promise.resolve({ data: definitions });
+      return Promise.reject(new Error(`unexpected GET ${url}`));
+    });
+  });
+
+  function renderQuoteZone(options: { mode?: boolean; permissions?: readonly string[]; state?: unknown } = {}): void {
+    renderWithI18n(
+      withSession(
+        <AppLanguageContext.Provider value={{ language: 'en', setLanguage: (): void => {} }}>
+          <MemoryRouter initialEntries={[{ pathname: `/quote-requests/${QUOTE_ID}`, state: options.state }]}>
+            <AdminZone name="quote_request.detail.sidebar" props={{ quoteRequestId: QUOTE_ID }} />
+          </MemoryRouter>
+        </AppLanguageContext.Provider>,
+        {
+          session: adminSession({
+            permissions: [...(options.permissions ?? ['crm:read', 'crm:write', 'rfqs:handle'])],
+          }),
+          presence: modulePresence({
+            present: ['crm', 'quote_requests'],
+            surfaceFlags: { 'crm.quote_led_mode': options.mode ?? true },
+          }),
+          contributions: REGISTRY,
+        },
+      ),
+      { core: CORE_BUNDLE_EN, crm: CRM_BUNDLE_EN },
+    );
+  }
+
+  it("says, once, that the reader was led here from the Opportunity's own address", async () => {
+    renderQuoteZone({ state: { quoteLedNotice: 'opportunity' } });
+    const panel = await screen.findByRole('region', { name: en('quotePanel.title') });
+    expect(within(panel).getByText(en('quoteLed.opportunityNotice'))).toBeTruthy();
+    await userEvent.click(within(panel).getByRole('button', { name: /close/i }));
+    expect(within(panel).queryByText(en('quoteLed.opportunityNotice'))).toBeNull();
+  });
+
+  it('shows stage, owner, value and payer, with no link, create or open', async () => {
+    renderQuoteZone();
+    const panel = await screen.findByRole('region', { name: en('quotePanel.title') });
+    await within(panel).findByText('Proposal');
+    expect(within(panel).getByText('Anna Nowak')).toBeTruthy();
+    expect(within(panel).getByText(en('opportunity.field.payer'))).toBeTruthy();
+    expect(within(panel).getByText('Acme Holding')).toBeTruthy();
+    expect(within(panel).queryByRole('link')).toBeNull();
+    expect(within(panel).queryByText(en('orderPanel.link'))).toBeNull();
+    expect(within(panel).queryByText(en('orderPanel.create'))).toBeNull();
+    expect(within(panel).queryByText('OPP-000042')).toBeNull();
+  });
+
+  it('leaves the payer out when none is set (FR-016)', async () => {
+    payer = undefined;
+    renderQuoteZone();
+    const panel = await screen.findByRole('region', { name: en('quotePanel.title') });
+    await within(panel).findByText('Proposal');
+    expect(within(panel).queryByText(en('opportunity.field.payer'))).toBeNull();
+  });
+
+  it('lets a crm:write holder change the tags and custom fields, and a reader only see them (FR-023)', async () => {
+    recordTags = [KEY_ACCOUNT];
+    recordFields = { competitor: 'Globex' };
+    definitions = [COMPETITOR];
+
+    renderQuoteZone({ permissions: ['crm:read', 'crm:write', 'rfqs:handle', 'custom_fields:read'] });
+    let panel = await screen.findByRole('region', { name: en('quotePanel.title') });
+    let tags = await within(panel).findByRole('group', { name: en('tags.section') });
+    // The chip, and the picker naming its selection.
+    expect(within(tags).getAllByText('Key account').length).toBeGreaterThan(0);
+    expect(within(tags).getByRole('button', { name: en('tags.change') })).toBeTruthy();
+    expect(await within(panel).findByLabelText('Competitor')).toHaveValue('Globex');
+    expect(within(panel).getByRole('button', { name: core('customFields.save') })).toBeTruthy();
+
+    cleanup();
+    renderQuoteZone({ permissions: ['crm:read', 'rfqs:handle', 'custom_fields:read'] });
+    panel = await screen.findByRole('region', { name: en('quotePanel.title') });
+    tags = await within(panel).findByRole('group', { name: en('tags.section') });
+    expect(within(tags).getByText('Key account')).toBeTruthy();
+    expect(within(tags).queryByRole('button', { name: en('tags.change') })).toBeNull();
+    expect(await within(panel).findByText('Globex')).toBeTruthy();
+    expect(within(panel).getByText('Competitor')).toBeTruthy();
+    expect(within(panel).queryByLabelText('Competitor')).toBeNull();
+    expect(within(panel).queryByRole('button', { name: core('customFields.save') })).toBeNull();
+  });
+
+  it.each(['pending', 'failed', 'skipped', 'abandoned', 'detached', 'none'])(
+    'says "no sales record" for a %s pairing, and nothing about why',
+    async (state) => {
+      pairingAnswer = { state };
+      renderQuoteZone();
+      const panel = await screen.findByRole('region', { name: en('quotePanel.title') });
+      await within(panel).findByText(en('quoteTabs.none'));
+      expect(within(panel).queryByRole('button')).toBeNull();
+      expect(within(panel).queryByRole('link')).toBeNull();
+    },
+  );
+
+  it('shows the classic panel with the mode off', async () => {
+    renderQuoteZone({ mode: false });
+    await screen.findByText(en('orderPanel.noneQuoteRequest'));
+    expect(screen.queryByRole('region', { name: en('quotePanel.title') })).toBeNull();
+    expect(getSpy).not.toHaveBeenCalledWith(PAIRING_URL, undefined);
   });
 });

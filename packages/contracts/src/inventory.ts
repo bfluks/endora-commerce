@@ -148,6 +148,36 @@ export const stockDisplayBandSchema = z.enum([
 ]);
 export type StockDisplayBand = z.infer<typeof stockDisplayBandSchema>;
 
+export const productStockModeSchema = z.enum(['shared', 'per_variant']);
+export type ProductStockMode = z.infer<typeof productStockModeSchema>;
+
+/**
+ * `POST /api/v1/admin/inventory/products/:productId/share-stock` — the product's stock serves all
+ * its variants again. `levels` is what the product has now, for all variants together: the
+ * quantity stored on the product may be out of date, so a warehouse left out gets 0.
+ */
+export const shareProductStockRequestSchema = z.object({
+  levels: z
+    .array(z.object({ warehouseId: uuidSchema, onHand: z.number().int().nonnegative() }))
+    .max(1000)
+    .refine((levels) => new Set(levels.map((level) => level.warehouseId.toLowerCase())).size === levels.length, {
+      message: 'A warehouse is named twice.',
+    }),
+});
+export type ShareProductStockRequest = z.infer<typeof shareProductStockRequestSchema>;
+
+export const shareProductStockResponseSchema = z.object({
+  data: z.object({
+    productId: uuidSchema,
+    stockMode: productStockModeSchema,
+    /** False when the variants shared the product's stock already. */
+    changed: z.boolean(),
+    /** Warehouses with stock of the product that `levels` left out: they now count 0. */
+    zeroedWarehouses: z.array(z.object({ id: uuidSchema, code: z.string(), name: z.string() })),
+  }),
+});
+export type ShareProductStockResponse = z.infer<typeof shareProductStockResponseSchema>;
+
 export const stockLevelRowSchema = z.object({
   productId: uuidSchema,
   productSku: z.string(),
@@ -172,6 +202,11 @@ export const stockLevelRowSchema = z.object({
     }),
   ),
   cumulativeOnHand: z.number().int().nonnegative(),
+  /**
+   * Issue #3558 — `shared`: the product's own stock serves all its variants. `per_variant`: each
+   * variant has its own, and a quantity set for the product itself does not count.
+   */
+  stockMode: productStockModeSchema.optional(),
   displayBand: stockDisplayBandSchema,
   isLowStock: z.boolean(),
   isOutOfStock: z.boolean(),
@@ -341,6 +376,153 @@ export const stockImportResultSchema = z.object({
 export type StockImportResult = z.infer<typeof stockImportResultSchema>;
 
 // ---------------------------------------------------------------------------
+// Full stock synchronisation pushed by an ERP (`specs/219-erp-stock-sync/`)
+// ---------------------------------------------------------------------------
+
+/** The most items one batch may carry (FR-014). */
+export const STOCK_SYNC_MAX_ITEMS_PER_BATCH = 1000;
+/** The highest batch number, and so the most batches one synchronisation may have (FR-014). */
+export const STOCK_SYNC_MAX_BATCHES = 1000;
+/** Minutes from its start after which an uncompleted synchronisation expires (FR-007). */
+export const STOCK_SYNC_TTL_MINUTES = 60;
+/** How far in the future a `snapshotAt` may lie, in minutes: clock drift, not intent. */
+export const STOCK_SYNC_SNAPSHOT_FUTURE_TOLERANCE_MINUTES = 5;
+/** Days a finished synchronisation is kept before a later start deletes it (FR-025). */
+export const STOCK_SYNC_RETENTION_DAYS = 30;
+/** The most unknown SKUs a summary lists; `counts.unknown` carries the full number. */
+export const STOCK_SYNC_UNKNOWN_SKUS_LISTED_MAX = 100;
+
+/** The int4 range `stock_levels.on_hand` holds. */
+const INT4_MAX = 2_147_483_647;
+
+/**
+ * `open` until completed; `superseded` when a later start of the same warehouse
+ * replaced it; `expired` when it was not completed within
+ * {@link STOCK_SYNC_TTL_MINUTES}. Only `completed` ever changed stock.
+ */
+export const stockSyncStatusSchema = z.enum(['open', 'completed', 'superseded', 'expired']);
+export type StockSyncStatus = z.infer<typeof stockSyncStatusSchema>;
+
+/**
+ * `POST /api/v1/external/inventory/stock-syncs` — start a synchronisation.
+ *
+ * - `snapshotAt` — when the ERP **read** the stock, not when it sends it. An
+ *   order whose external reference turned `synced` at or before it is already
+ *   in the ERP's figure (FR-016).
+ * - `warehouseCode` — the Default warehouse when absent.
+ * - `sourceSystem` — the system key the ERP's integration records order
+ *   references under; without it no allocation is released (FR-019). The same
+ *   shape as `orderExternalReferenceSystemSchema` in the orders contracts.
+ */
+export const startStockSyncRequestSchema = z.object({
+  snapshotAt: isoDateTimeSchema,
+  warehouseCode: z.string().min(1).max(64).optional(),
+  sourceSystem: z
+    .string()
+    .max(64)
+    .regex(/^[a-z][a-z0-9_.-]*$/, 'A system key is lower-case letters, digits, "_", "-" or "." and starts with a letter.')
+    .optional(),
+});
+export type StartStockSyncRequest = z.infer<typeof startStockSyncRequestSchema>;
+
+/**
+ * One stock line. `sku` matches a product's SKU exactly — no trimming, no case
+ * folding. `quantity` is an integer; a negative one is stored as 0 (an ERP's
+ * available-to-sell goes negative on oversale), a fraction is refused.
+ */
+export const stockSyncItemSchema = z.object({
+  sku: z.string().min(1).max(255),
+  quantity: z.number().int().min(-INT4_MAX).max(INT4_MAX),
+});
+export type StockSyncItem = z.infer<typeof stockSyncItemSchema>;
+
+/** `PUT …/stock-syncs/{syncId}/batches/{batchNumber}` — the body. */
+export const stockSyncBatchRequestSchema = z.object({
+  items: z.array(stockSyncItemSchema).min(1).max(STOCK_SYNC_MAX_ITEMS_PER_BATCH),
+});
+export type StockSyncBatchRequest = z.infer<typeof stockSyncBatchRequestSchema>;
+
+/** `POST …/stock-syncs/{syncId}/complete` — the body. */
+export const completeStockSyncRequestSchema = z.object({
+  batchCount: z.number().int().min(1).max(STOCK_SYNC_MAX_BATCHES),
+});
+export type CompleteStockSyncRequest = z.infer<typeof completeStockSyncRequestSchema>;
+
+/** The answer to a start, under `data`. */
+export const stockSyncStartedSchema = z.object({
+  syncId: uuidSchema,
+  status: z.literal('open'),
+  snapshotAt: isoDateTimeSchema,
+  warehouseCode: z.string(),
+  sourceSystem: z.string().nullable(),
+  expiresAt: isoDateTimeSchema,
+  maxItemsPerBatch: z.number().int().positive(),
+  maxBatches: z.number().int().positive(),
+});
+export type StockSyncStarted = z.infer<typeof stockSyncStartedSchema>;
+
+/** The answer to a batch, under `data`. `unknownSkus` lists every SKU of the batch no product holds. */
+export const stockSyncBatchResultSchema = z.object({
+  syncId: uuidSchema,
+  batchNumber: z.number().int().positive(),
+  received: z.number().int().nonnegative(),
+  recognised: z.number().int().nonnegative(),
+  unknownSkus: z.array(z.string()),
+});
+export type StockSyncBatchResult = z.infer<typeof stockSyncBatchResultSchema>;
+
+/**
+ * What a synchronisation did, or holds so far.
+ *
+ * - `received` — items staged; `recognised` — of those, the ones whose SKU a
+ *   product holds; `unknown` — the rest (all of them, while `unknownSkus`
+ *   lists at most {@link STOCK_SYNC_UNKNOWN_SKUS_LISTED_MAX}).
+ * - `changed` — stock levels of named products whose on-hand the completion
+ *   changed (a level it had to open counts when the quantity is not 0).
+ * - `zeroed` — stock levels of products the synchronisation left out whose
+ *   on-hand the completion set from a non-zero value to 0.
+ * - `releasedAllocations` — order allocations released because the ERP's
+ *   figure already contained them (FR-016).
+ *
+ * The last three are 0 until the synchronisation completed.
+ */
+export const stockSyncCountsSchema = z.object({
+  received: z.number().int().nonnegative(),
+  recognised: z.number().int().nonnegative(),
+  unknown: z.number().int().nonnegative(),
+  changed: z.number().int().nonnegative(),
+  zeroed: z.number().int().nonnegative(),
+  releasedAllocations: z.number().int().nonnegative(),
+});
+export type StockSyncCounts = z.infer<typeof stockSyncCountsSchema>;
+
+/**
+ * `GET …/stock-syncs/{syncId}`, the answer to a completion, and the admin's
+ * last synchronisation. `receivedBatches` is ascending; `completedAt` is set
+ * only on `completed`.
+ */
+export const stockSyncSummarySchema = z.object({
+  syncId: uuidSchema,
+  status: stockSyncStatusSchema,
+  snapshotAt: isoDateTimeSchema,
+  warehouseCode: z.string(),
+  sourceSystem: z.string().nullable(),
+  startedAt: isoDateTimeSchema,
+  expiresAt: isoDateTimeSchema,
+  completedAt: isoDateTimeSchema.nullable(),
+  receivedBatches: z.array(z.number().int().positive()),
+  counts: stockSyncCountsSchema,
+  unknownSkus: z.array(z.string()),
+});
+export type StockSyncSummary = z.infer<typeof stockSyncSummarySchema>;
+
+/** `GET /api/v1/admin/inventory/stock-syncs/latest` — `null` when no synchronisation ever completed. */
+export const latestStockSyncResponseSchema = z.object({
+  data: stockSyncSummarySchema.nullable(),
+});
+export type LatestStockSyncResponse = z.infer<typeof latestStockSyncResponseSchema>;
+
+// ---------------------------------------------------------------------------
 // Foundation 001 backward-compat schemas (preserved)
 // ---------------------------------------------------------------------------
 
@@ -417,6 +599,12 @@ export interface StockLevelRecord {
   warehouseId: string;
   onHand: number;
   reserved: number;
+  /**
+   * Whether the row's `onHand` counts (issue #3558): the product's own row while its variants share
+   * the product's stock, a variant's row once the product counts per variant. Never the row of a
+   * deleted variant. Answered by `listStockForProducts`.
+   */
+  counted?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -521,6 +709,28 @@ export interface InventoryStockReadPort {
   unreleasedAllocationsForOrderItems(
     orderItemIds: readonly string[],
   ): Promise<Array<{ orderItemId: string; warehouseId: string; quantity: number }>>;
+  /**
+   * The Inventory list's *Low stock* / *Out of stock* as a SQL predicate over
+   * the caller's own product row, for `catalog`'s admin products list to place
+   * inside its statement so the database filters and pages (issue #1624; the
+   * owner allowed cross-module subqueries through a port, ruling on #955).
+   *
+   * `columns` names the caller's columns as quoted identifiers — for example
+   * `"products"."id"` — and anything else is refused, so nothing a request
+   * carries can reach the SQL. The predicate reads `stock_levels`, summed over
+   * warehouses and variants, and never names the caller's table itself:
+   *
+   * - `out` — stock is managed and the cumulative on-hand is 0 or less;
+   * - `low` — stock is managed, a threshold is set, and the cumulative on-hand
+   *   is above 0 and at or below it.
+   *
+   * A product with no stock row matches neither. Executes nothing; `?` in `sql`
+   * binds `params` in order.
+   */
+  stockStatePredicate(
+    state: 'low' | 'out',
+    columns: { productId: string; manageStock: string; lowStockThreshold: string },
+  ): { sql: string; params: string[] };
 }
 
 // --- the bulk import surface -------------------------------------------------
@@ -554,8 +764,13 @@ export interface StockLevelImportRow {
 /**
  * Container name: `inventoryStockImportPort`. Owner: `inventory`.
  *
- * All-or-nothing per call, one audit row — the same contract `catalog`'s bulk
- * import port carries, and for the same reason. With `inventory` off the call answers 503
+ * **`errors` no longer means that nothing was stored** (issue #3558): every row that can be stored
+ * is, and `errors` names the others by their index in `rows`. A caller reads `imported`. The rows of
+ * products without a variant row in the call are one transaction with one audit entry; the products
+ * with one follow in small transactions with an entry each, so that no order waits for the whole
+ * call. A product's rows are never split. When the store fails part-way, what is stored stays and
+ * `errors` names every row that may not be; a call that throws knows of no stored row. Sending the same rows
+ * again is safe either way: quantities are absolute, and an equal one changes nothing. With `inventory` off the call answers 503
  * `MODULE_DISABLED`; the caller is expected to decide presence before offering
  * the surface at all.
  */
@@ -875,4 +1090,13 @@ export interface InventoryAvailabilityPort {
     productIds: string[],
     salesChannelId: string,
   ): Promise<Map<string, { band: StockDisplayBand; inStock: boolean }>>;
+  /**
+   * The same `inStock`, for a variant (issue #3571): the product's stock while its variants share
+   * it, the variant's own once the product counts stock per variant. By variant id, with an entry
+   * for every variant asked for.
+   */
+  resolveVariantAvailability(
+    variants: ReadonlyArray<{ productId: string; variantId: string }>,
+    salesChannelId: string,
+  ): Promise<Map<string, { inStock: boolean }>>;
 }

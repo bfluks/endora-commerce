@@ -1,4 +1,4 @@
-import type { BulkImportReport, BulkImportRowError, StockLevelImportRow } from '@endora-commerce/contracts';
+import { readCsvCell, type BulkImportReport, type BulkImportRowError, type StockLevelImportRow } from '@endora-commerce/contracts';
 import type { ImportExportAdapter, ImportExportPorts } from '../adapter.js';
 
 /**
@@ -19,6 +19,8 @@ export function stockAdapter(ports: ImportExportPorts): ImportExportAdapter {
     owners: ['inventory', 'catalog'],
     exportPermission: 'inventory:read',
     importPermission: 'inventory:write',
+    // Spec 202 (FR-085, owner ruling 2026-11-26) — a whole-catalogue file of product-keyed rows.
+    refusedToNarrowedProductScopes: true,
     exportHeader: ['product_sku', 'variant_id', 'on_hand', 'reserved'] as const,
 
     async exportRows(): Promise<string[][]> {
@@ -31,6 +33,9 @@ export function stockAdapter(ports: ImportExportPorts): ImportExportAdapter {
       const skuByProductId = new Map(products.map((p) => [p.id, p.sku]));
       const levels = await ports.inventoryStock.listStockForProducts([...skuByProductId.keys()]);
       return levels
+        // A row that does not count is left out (issue #3558): importing the file again would
+        // otherwise give a variant its own quantity, and the product would count per variant.
+        .filter((l) => l.counted !== false)
         .map<[string, string, string, string] | null>((l) => {
           const sku = skuByProductId.get(l.productId);
           if (!sku) return null;
@@ -44,9 +49,12 @@ export function stockAdapter(ports: ImportExportPorts): ImportExportAdapter {
     async importRows(records): Promise<BulkImportReport> {
       const errors: BulkImportRowError[] = [];
       const rows: StockLevelImportRow[] = [];
+      /** The file's index of each row handed on. */
+      const indexes: number[] = [];
 
       for (const [index, record] of records.entries()) {
-        const productSku = record['product_sku']?.trim();
+        // The export prefixes an SKU a spreadsheet would read as a formula; the import drops it.
+        const productSku = readCsvCell(record['product_sku']?.trim() ?? '');
         if (!productSku) {
           errors.push({ index, reason: 'product_sku is required' });
           continue;
@@ -61,10 +69,17 @@ export function stockAdapter(ports: ImportExportPorts): ImportExportAdapter {
 
         const variantId = record['variant_id']?.trim() || null;
         rows.push({ productSku, variantId, onHand });
+        indexes.push(index);
       }
 
-      if (errors.length > 0) return { imported: 0, errors };
-      return ports.inventoryStockImport.importStockLevels(rows);
+      // The rows that can be stored are; the others are reported (issue #3558).
+      const report = await ports.inventoryStockImport.importStockLevels(rows);
+      return {
+        ...report,
+        errors: [...errors, ...report.errors.map((error) => ({ ...error, index: indexes[error.index]! }))].sort(
+          (a, b) => a.index - b.index,
+        ),
+      };
     },
   };
 }

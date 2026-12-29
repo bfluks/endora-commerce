@@ -33,6 +33,20 @@ export const manifest = defineModuleManifest({
         valueType: 'boolean',
         defaultValue: true,
       },
+      {
+        // Issue #928 — delivery rows keep each event's payload verbatim, which
+        // can hold personal data; they are a delivery log, so they get a
+        // retention window instead of a scrub. Platform-wide. The default is
+        // `customers.deletion_retention_days`' default; the reader holds a
+        // stored value to 1–3650 whole days.
+        code: 'webhooks.delivery_retention_days',
+        name: 'Delivery history retention (days)',
+        description:
+          'Number of days a finished webhook delivery (succeeded, failed or dead-lettered), with its event payload and the receiver’s response, is kept before it is deleted. Checked once a day. Pending deliveries are never deleted. Default 365 (1 year); a value outside 1–3650 whole days is read as the default.',
+        groupCode: 'webhooks',
+        valueType: 'number',
+        defaultValue: 365,
+      },
     ],
   },
   // Issue #213 — `integrations:manage` is a **shared** gate: it guards this
@@ -42,7 +56,16 @@ export const manifest = defineModuleManifest({
   // it grantable while either surface is on. Without this line, switching
   // `api_keys` off would take the code off the role editor while every route in
   // `webhooks/routes.ts` went on enforcing it — a gate nobody can be granted.
-  permissions: [{ code: 'integrations:manage', label: 'Manage API keys + webhooks' }],
+  //
+  // Issue #177 (advisory, D-175) — the create screen scopes a subscription with
+  // the shared organization picker, which lists through `customers:read`.
+  permissions: [
+    {
+      code: 'integrations:manage',
+      label: 'Manage API keys + webhooks',
+      requires: ['customers:read'],
+    },
+  ],
   /**
    * The module's command-palette entry — feature 091, Phase 4 (the plan's
    * batch 6), and one of the fifteen Principle XVI entries
@@ -71,7 +94,8 @@ export const manifest = defineModuleManifest({
       icon: 'Webhook',
       targetRoute: '/webhooks',
       requiredPermission: 'integrations:manage',
-      keywords: ['webhook', 'webhooks', 'webhooki', 'events', 'zdarzenia', 'signing secret', 'integration', 'integracja'],
+      keywords: ['webhook', 'webhooks', 'events', 'signing secret', 'integration'],
+      keywordsKey: 'actions.openWebhooks.keywords',
       weight: 800,
     },
   ],
@@ -128,4 +152,19 @@ export const manifest = defineModuleManifest({
     // token, so no `tokens`.
     { code: 'WEBHOOK_EVENT_TYPE_NOT_DELIVERABLE' },
   ],
+  /**
+   * `specs/192-organization-merge/` T055 — in an Organization merge the loser's Organization-bound
+   * webhooks move to the survivor before finalize, so `organization.merged.v1` reaches them
+   * (`participant-dispositions.md` §A).
+   */
+  merge: {
+    participates: [
+      {
+        host: 'organization',
+        key: 'bound-webhooks',
+        phase: 'records',
+        references: [{ entity: 'Webhook', property: 'organizationId', disposition: 're_point' }],
+      },
+    ],
+  },
 });

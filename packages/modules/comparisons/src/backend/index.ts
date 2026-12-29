@@ -1,30 +1,40 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
+  AdminI18nTranslatePort,
+  AssetReadPort,
   DocumentRenderPort,
   DocumentTypeRegistryPort,
   CatalogAttributeReadPort,
   CatalogGalleryPort,
+  CatalogProductAvailabilityPort,
+  CatalogProductUrlKeyReadPort,
   CatalogProductReadPort,
   CustomerAccountReadPort,
-  ListingPricePort,
+  CustomerSignInStepRegistryPort,
+  ListingPriceDetailPort,
   OrganizationDetailsPort,
+  OrganizationTaxProfilePort,
+  TaxServicePort,
 } from '@endora-commerce/contracts';
+import { createProductTaxRateResolver } from '@endora-commerce/contracts';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
 import { effectiveState, lazyPort } from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
-import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import type { SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { ComparisonService } from './services/comparison-service.js';
+import { createGuestComparisonStep } from './services/guest-comparison-step.js';
 import { ComparisonAdminService } from './services/comparison-admin.service.js';
 import { ComparableAttributeProjection } from './services/comparable-attribute-projection.js';
 import { ShareTokenGenerator } from './services/share-token-generator.js';
 import { ComparisonPdfRenderer } from './services/comparison-pdf-renderer.js';
+import { AssetByteFetcher } from './services/asset-byte-fetcher.js';
 import { registerComparisonsPublicRoutes } from './routes.public.js';
 import { createComparisonDocumentType } from './document/comparison-document-type.js';
 import { registerComparisonsShareRoutes } from './routes.share.js';
 import { registerComparisonsAdminRoutes } from './routes.admin.js';
 import { ComparisonProduct } from './entities/comparison-product.entity.js';
 import { Comparison } from './entities/comparison.entity.js';
+import { ComparisonOrganizationMergeParticipant, type ComparisonMergeParticipantDeps } from './merge/organization-merge-participant.js';
 
 /**
  * `comparisons` — the module that made a whole service to throw it away
@@ -67,6 +77,18 @@ export interface ComparisonsCradle {
 }
 
 export function registerModule(ctx: ModuleContext): void {
+  // `specs/192-organization-merge/` T051 — this module's part of an
+  // Organization merge, under the key its manifest declares.
+  const mergeDeps = (): ComparisonMergeParticipantDeps => ctx.cradle<ComparisonMergeParticipantDeps>();
+  ctx.merge.participate(
+    'organization',
+    'comparisons',
+    new ComparisonOrganizationMergeParticipant({
+      emFactory: () => mergeDeps().emFactory(),
+      commandBus: { run: (command) => mergeDeps().commandBus.run(command) },
+    }),
+  );
+
   ctx.di.providePort(
     'comparisonService',
     ctx
@@ -82,10 +104,11 @@ export function registerModule(ctx: ModuleContext): void {
             // same read answers 503 when `catalog` is off, which is the
             // binding dependency this manifest declares.
             lazyPort<CatalogProductReadPort>(ctx, 'catalogProductReadPort'),
-            // Issue #259 — the channel assortment gate on the add seam. A
-            // kernel registration, so there is no module edge to declare and
-            // nothing to switch off underneath it.
-            lazyPort<SalesChannelMembershipPort>(ctx, 'salesChannelMembershipPort'),
+            // Issue #259 / feature 163 — the availability gate on the add seam
+            // and each column's `available` flag: `catalog`'s answer, with the
+            // kernel's channel membership inside it. `catalog` is already a
+            // binding dependency of this manifest.
+            lazyPort<CatalogProductAvailabilityPort>(ctx, 'catalogProductAvailabilityPort'),
             // Feature 075 / D-87 — the base image of a column, over `catalog`'s
             // batch gallery read. It used to be a three-table join written
             // here, reaching two of `catalog`'s tables and one of
@@ -101,7 +124,7 @@ export function registerModule(ctx: ModuleContext): void {
             lazyPort<CatalogAttributeReadPort>(ctx, 'catalogAttributeReadPort'),
             // Issue #132 — a comparison column is a listing and prices through
             // the engine, not off the catalogue's legacy attribute.
-            lazyPort<ListingPricePort>(ctx, 'pricingService'),
+            lazyPort<ListingPriceDetailPort>(ctx, 'pricingService'),
             // The viewer's organisation, for the customer group the pricing
             // engine selects a group-targeted list by. The edge binds: a
             // comparison that cannot read the buyer's organisation would quote
@@ -121,6 +144,14 @@ export function registerModule(ctx: ModuleContext): void {
             // `check:port-dependencies` reads the manifest's transitive
             // closure.
             lazyPort<CustomerAccountReadPort>(ctx, 'customerAccountReadPort'),
+            // Feature 163 (T113a, R28) — a column links to the product's effective
+            // URL key at the reader's (channel, language); `catalog` owns the port.
+            lazyPort<CatalogProductUrlKeyReadPort>(ctx, 'catalogProductUrlKeyReadPort'),
+            // Issue #3195 — the reader's VAT rate per column, by the rule the cart uses.
+            createProductTaxRateResolver({
+              taxProfiles: lazyPort<OrganizationTaxProfilePort>(ctx, 'organizationTaxProfilePort'),
+              taxes: lazyPort<TaxServicePort>(ctx, 'taxService'),
+            }),
           ),
       )
       .singleton(),
@@ -168,7 +199,12 @@ export function registerModule(ctx: ModuleContext): void {
     await registerComparisonsPublicRoutes(app, {
       comparisonService,
       tokens: comparisonShareTokens,
-      pdfRenderer: new ComparisonPdfRenderer(),
+      // A library image is read by its asset id through `assets_library`'s
+      // read port (non-deactivatable; resolved per call, never captured).
+      pdfRenderer: new ComparisonPdfRenderer(
+        lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService'),
+        () => new AssetByteFetcher({ assets: lazyPort<AssetReadPort>(ctx, 'assetReadPort') }),
+      ),
       // `specs/152-compare-pdf-template/` — the template path of the export.
       // `degrades-without`: the route asks presence first and prints the fixed
       // layout while document templates are off (R-11).
@@ -190,6 +226,13 @@ export function registerModule(ctx: ModuleContext): void {
   });
 
   registerComparisonDocumentType(ctx);
+
+  // Issue #3096 — a sign-in takes the comparison built while signed out over (R-2 / FR-005), in every
+  // composition. A contribution hook, without a presence probe: the registry asks at every sign-in.
+  const guestComparisonStep = createGuestComparisonStep(lazyPort<ComparisonService>(ctx, 'comparisonService'));
+  ctx.onBoot(() => {
+    lazyPort<CustomerSignInStepRegistryPort>(ctx, 'customerSignInStepRegistry').register(guestComparisonStep);
+  });
 }
 
 /**
@@ -203,7 +246,15 @@ export function registerModule(ctx: ModuleContext): void {
  */
 function registerComparisonDocumentType(ctx: ModuleContext): void {
   ctx.onBoot(() => {
-    lazyPort<DocumentTypeRegistryPort>(ctx, 'documentTypeRegistry').register(createComparisonDocumentType());
+    lazyPort<DocumentTypeRegistryPort>(ctx, 'documentTypeRegistry').register(
+      createComparisonDocumentType({
+        fetcher: () => new AssetByteFetcher({ assets: lazyPort<AssetReadPort>(ctx, 'assetReadPort') }),
+        // Issue #2605 — the sample's wording from this module's bundle in the preview language
+        // (`_i18n`, non-deactivatable).
+        translate: (key, language, params) =>
+          lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService').translate('comparisons', key, language, params),
+      }),
+    );
   });
 }
 

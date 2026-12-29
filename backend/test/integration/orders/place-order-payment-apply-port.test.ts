@@ -23,7 +23,7 @@ import { EnumOrderStatusRegistry } from '../../../../packages/modules/payment_me
 import { builtInPaymentAdapters } from '../../../../packages/modules/payments/src/backend/adapters/built-in-adapters.js';
 import { PaymentPlacementApplyService } from '../../../../packages/modules/payments/src/backend/services/payment-placement-apply-port.js';
 import { ModuleDisabledError } from '../../../src/kernel/lifecycle/plugin-helpers.js';
-import { orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
+import { orderPlacementCommandBus, orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
 import { Order } from '../../helpers/package-entities.js';
 import { Payment } from '../../helpers/package-entities.js';
 
@@ -75,6 +75,7 @@ describe('placeOrder — the payment row apply port, against a live transaction'
     adapters: PaymentAdapterRegistry = registryWithBuiltIns(),
   ): OrderService {
     return new OrderService(h.em, new EventBus() as OrderEventBus, undefined, undefined, undefined, {
+      commandBus: orderPlacementCommandBus(h),
       neighbours: { ...orderServiceNeighbours(h.em), ...over },
       resolveTaxRate: async () => 0.23,
       paymentAdapters: () => adapters,
@@ -104,8 +105,7 @@ describe('placeOrder — the payment row apply port, against a live transaction'
    * the suite already covers throw before this port is reached, so they say
    * nothing about whether the port's own statement is inside the caller's
    * transaction. Here the real `payments` port has already written the row when
-   * the placement throws — from the basket completion, which is the last write
-   * placement makes — and the row must be gone afterwards, along with the order.
+   * the placement throws, right after that write, and the row must be gone afterwards, along with the order.
    *
    * A port that had taken its own `EntityManager` — the natural shape, and the
    * one D-169 forbids for exactly this seam — could not even have got that far:
@@ -122,20 +122,9 @@ describe('placeOrder — the payment row apply port, against a live transaction'
         openForOrder: async (em, input) => {
           const record = await real.paymentPlacementApply.openForOrder(em, input);
           opened = record.id;
-          return record;
-        },
-        markDeferred: (em, input) => real.paymentPlacementApply.markDeferred(em, input),
-      },
-      cartPlacementApply: {
-        readActiveForPlacement: (em, ctx) => real.cartPlacementApply.readActiveForPlacement(em, ctx),
-        findPriceDrift: (em, input) => real.cartPlacementApply.findPriceDrift(em, input),
-        refreshLinePrices: (input) => real.cartPlacementApply.refreshLinePrices(input),
-        completeForOrder: async (em, input) => {
-          // Let the real completion write first: the point is that a *committed*
-          // statement would survive, so the failure has to land after one.
-          await real.cartPlacementApply.completeForOrder(em, input);
           throw new Error('T048: placement fails after the payment row has been written');
         },
+        markDeferred: (em, input) => real.paymentPlacementApply.markDeferred(em, input),
       },
     });
 

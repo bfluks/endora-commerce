@@ -1,5 +1,7 @@
+import { LockMode } from '@mikro-orm/core';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { CartSnapshot, CouponDropReason, PromotionApplication } from '@endora-commerce/contracts';
+import { cartIsClosed } from '../commands/cart-line.commands.js';
 import { Cart } from '../entities/cart.entity.js';
 import { CartItem } from '../entities/cart-item.entity.js';
 import type {
@@ -9,7 +11,9 @@ import type {
   PromotionCodePort,
 } from '@endora-commerce/contracts';
 import type { CartApprovalService } from './cart-approval-service.js';
-import { resolveCartCustomerGroupId } from './customer-group-resolver.js';
+import { couponBuyerOf, type CartCouponCheck, type DroppedCoupon } from './cart-coupon-check.js';
+import { resolvePromotionGroupId } from './customer-group-resolver.js';
+import { cartGoodsGross, cartShortfall } from './cart-money.js';
 
 /**
  * Cart-level coupon application (feature 027 US2).
@@ -48,15 +52,15 @@ export type CouponApplyResult = CouponApplyOk | CouponApplyDropped;
 
 export interface CouponReevaluateResult {
   /** When non-null, the read path should populate `couponDroppedThisRead`. */
-  dropped: { code: string; reason: CouponDropReason } | null;
+  dropped: DroppedCoupon | null;
 }
 
 export class CartCouponService {
   /**
    * `approvalService` is optional — when wired, applying or clearing a
-   * coupon on an `approved` cart re-arms approval to `pending`. Legacy
-   * compositions without the approval surface omit it (re-arm is a
-   * no-op when absent).
+   * coupon withdraws an approval or a submission: the cart goes back to
+   * `not_required` (issues #649 and #3633). Legacy compositions
+   * without the approval surface omit it (re-arm is a no-op when absent).
    */
   constructor(
     private readonly emFactory: () => EntityManager,
@@ -77,18 +81,47 @@ export class CartCouponService {
      */
     private readonly customerAccounts: CustomerAccountReadPort,
     private readonly organizations: OrganizationDetailsPort,
+    /** Whether the stored code still counts; placement asks the same. */
+    private readonly couponCheck: Pick<CartCouponCheck, 'dropped'>,
     private readonly approvalService?: CartApprovalService,
   ) {}
 
-  /** The buyer's effective group: their own, else their Organization's. */
-  private customerGroupIdFor(cart: Cart): Promise<string | null> {
-    return resolveCartCustomerGroupId(
-      { customerAccounts: this.customerAccounts, organizations: this.organizations },
-      {
-        customerAccountId: cart.customerAccountId ?? null,
-        organizationId: cart.organizationId ?? null,
-      },
-    );
+  /**
+   * Stores the cart's code. A cart in approval moves back one step in the same
+   * transaction (issue #649); a guest's basket has no approval to re-arm.
+   */
+  async #storeCode(em: EntityManager, managedCart: Cart, code: string | null): Promise<Cart> {
+    // command-coverage-ignore: transient cart coupon state — the durable applied
+    // promotion is captured on the order at checkout (audited there); the cart is
+    // ephemeral pre-order working state. A cart in approval is written by a Command.
+    const write = (_em: EntityManager, cart: Cart): void | false => {
+      const same = (cart.appliedPromotionCode ?? null) === code;
+      cart.appliedPromotionCode = code;
+      cart.lastActivityAt = new Date();
+      // The code the cart already has changes nothing to approve.
+      return same ? false : undefined;
+    };
+    if (this.approvalService) {
+      return this.approvalService.writeContents(em, managedCart, managedCart.customerAccountId, write);
+    }
+    write(em, managedCart);
+    await em.flush();
+    return managedCart;
+  }
+
+  /**
+   * `specs/182-related-payers/` FR-112 — who the promotions are evaluated for: on a payer's
+   * commercial terms the payer and its customer group, with no customer account (A-18);
+   * otherwise the buyer and its effective group.
+   */
+  private async promotionBuyerOf(cart: Cart): Promise<{ organizationId: string | null; customerGroupId: string | null }> {
+    return {
+      organizationId: couponBuyerOf(cart).organizationId,
+      customerGroupId: await resolvePromotionGroupId(
+        { customerAccounts: this.customerAccounts, organizations: this.organizations },
+        cart,
+      ),
+    };
   }
 
   /**
@@ -102,11 +135,17 @@ export class CartCouponService {
    * EntityManager fork. We re-load it on our own fork so the
    * `appliedPromotionCode` mutation flushes to the DB and the
    * caller's in-memory cart is also updated.
+   *
+   * `taxRates` is each line's VAT rate as a fraction, by cart item id, as the
+   * read resolves them: the minimum spend compares the gross the buyer pays,
+   * and its shortfall is a gross amount (issue #1396). Without them the lines
+   * carry no VAT, as the engine reads them.
    */
-  async apply(cart: Cart, code: string | null): Promise<CouponApplyResult> {
-    // command-coverage-ignore: transient cart coupon state — the durable applied
-    // promotion is captured on the order at checkout (audited there); the cart is
-    // ephemeral pre-order working state.
+  async apply(
+    cart: Cart,
+    code: string | null,
+    taxRates?: ReadonlyMap<string, number> | null,
+  ): Promise<CouponApplyResult> {
     if (code === null) {
       await this.clear(cart);
       return { outcome: 'applied', cart, appliedCode: '' };
@@ -122,7 +161,7 @@ export class CartCouponService {
     // drop response (the snapshot's eligibility filter inside applyToCart
     // is opaque to callers, so we re-implement the precondition checks
     // here for the reason mapping).
-    const promotion = await this.promotionCodes.resolveByCode(code);
+    const promotion = await this.promotionCodes.resolveByCode(code, couponBuyerOf(managedCart));
     if (!promotion) {
       return { outcome: 'dropped', reason: 'invalid_code' };
     }
@@ -134,24 +173,26 @@ export class CartCouponService {
     if (promotion.validUntil && now > promotion.validUntil) {
       return { outcome: 'dropped', reason: 'expired' };
     }
-    if (promotion.organizationId && promotion.organizationId !== managedCart.organizationId) {
+    const buyer = await this.promotionBuyerOf(managedCart);
+    if (promotion.organizationId && promotion.organizationId !== buyer.organizationId) {
       return { outcome: 'dropped', reason: 'wrong_organization' };
     }
+    if (promotion.customerGroupId && promotion.customerGroupId !== buyer.customerGroupId) {
+      return { outcome: 'dropped', reason: 'wrong_customer_group' };
+    }
+    if (promotion.refusal) return { outcome: 'dropped', reason: promotion.refusal };
 
     const items = await em.find(CartItem, { cartId: managedCart.id });
-    const subtotal = items.reduce(
-      (acc, it) => acc + Number(it.unitPrice) * it.quantity,
-      0,
-    );
+    const gross = cartGoodsGross(items, taxRates);
     const currency = items[0]?.currency ?? 'PLN';
 
     if (promotion.minCartSubtotal != null) {
-      const min = Number(promotion.minCartSubtotal);
-      if (min > subtotal) {
+      const shortfall = cartShortfall(gross, promotion.minCartSubtotal);
+      if (shortfall !== null) {
         return {
           outcome: 'dropped',
           reason: 'below_min_spend',
-          shortfall: { amount: round2(min - subtotal), currency },
+          shortfall: { amount: shortfall, currency },
         };
       }
     }
@@ -160,20 +201,27 @@ export class CartCouponService {
     // we don't replicate here (e.g. attribute/category rules from
     // feature 012).
     const snapshot: CartSnapshot = {
-      organizationId: cart.organizationId ?? null,
-      customerGroupId: await this.customerGroupIdFor(managedCart),
+      organizationId: buyer.organizationId,
+      customerGroupId: buyer.customerGroupId,
       currency,
-      lines: items.map((it) => ({
-        productId: it.productId,
-        variantId: it.variantId ?? null,
-        // Feature 012 / US8 category criteria — hydrated by the engine
-        // when needed. Empty seed keeps the contract satisfied.
-        categoryIds: [],
-        quantity: it.quantity,
-        unitPrice: { amount: Number(it.unitPrice), currency: it.currency },
-      })),
+      lines: items.map((it) => {
+        const taxRate = taxRates?.get(it.id);
+        return {
+          productId: it.productId,
+          variantId: it.variantId ?? null,
+          // Feature 012 / US8 category criteria — hydrated by the engine
+          // when needed. Empty seed keeps the contract satisfied.
+          categoryIds: [],
+          quantity: it.quantity,
+          unitPrice: { amount: Number(it.unitPrice), currency: it.currency },
+          // Issue #1396 — the engine's minimum spend compares the gross too.
+          ...(taxRate !== undefined ? { taxRate } : {}),
+        };
+      }),
       deliveryTotal: 0,
       promotionCode: code,
+      salesChannelId: managedCart.salesChannelId ?? null,
+      customerAccountId: managedCart.customerAccountId ?? null,
     };
 
     const application = await this.promotionService.applyToCart(snapshot);
@@ -187,19 +235,12 @@ export class CartCouponService {
       return { outcome: 'dropped', reason: 'wrong_customer_group' };
     }
 
-    managedCart.appliedPromotionCode = code;
-    managedCart.lastActivityAt = new Date();
-    await em.flush();
+    const written = await this.#storeCode(em, managedCart, code);
     // Mirror the persisted mutation onto the caller's in-memory cart so
     // serializeCart in the route handler reflects it without re-reading.
     cart.appliedPromotionCode = code;
-    cart.lastActivityAt = managedCart.lastActivityAt;
-    if (this.approvalService && managedCart.customerAccountId) {
-      await this.approvalService.maybeReArm(managedCart, {
-        customerAccountId: managedCart.customerAccountId,
-      });
-      cart.approvalStatus = managedCart.approvalStatus;
-    }
+    cart.lastActivityAt = written.lastActivityAt;
+    mirrorApproval(cart, written);
     return { outcome: 'applied', cart, appliedCode: code };
   }
 
@@ -208,107 +249,111 @@ export class CartCouponService {
    * the serialized cart can show the real discount amount + per-promotion
    * breakdown (automatic action-based promotions plus any applied coupon).
    * Pure read — never mutates the cart.
+   *
+   * `taxRates` is each line's VAT rate as a fraction, by cart item id — the
+   * rates the read resolved as placement does. A percent-off or free-unit
+   * promotion computes on the gross the buyer pays (issue #1350), so without
+   * them the figure is the net one and disagrees with the order's.
    */
-  async computeApplication(cart: Cart, items: CartItem[]): Promise<PromotionApplication> {
+  async computeApplication(
+    cart: Cart,
+    items: ReadonlyArray<Pick<CartItem, 'id' | 'productId' | 'variantId' | 'quantity' | 'unitPrice' | 'currency'>>,
+    taxRates?: ReadonlyMap<string, number> | null,
+  ): Promise<PromotionApplication> {
     const currency = items[0]?.currency ?? 'PLN';
+    const buyer = await this.promotionBuyerOf(cart);
     const snapshot: CartSnapshot = {
-      organizationId: cart.organizationId ?? null,
-      customerGroupId: await this.customerGroupIdFor(cart),
+      organizationId: buyer.organizationId,
+      customerGroupId: buyer.customerGroupId,
       currency,
-      lines: items.map((it) => ({
-        productId: it.productId,
-        variantId: it.variantId ?? null,
-        categoryIds: [],
-        quantity: it.quantity,
-        unitPrice: { amount: Number(it.unitPrice), currency: it.currency },
-      })),
+      lines: items.map((it) => {
+        const taxRate = taxRates?.get(it.id);
+        return {
+          productId: it.productId,
+          variantId: it.variantId ?? null,
+          categoryIds: [],
+          quantity: it.quantity,
+          unitPrice: { amount: Number(it.unitPrice), currency: it.currency },
+          ...(taxRate !== undefined ? { taxRate } : {}),
+        };
+      }),
       deliveryTotal: 0,
       promotionCode: cart.appliedPromotionCode ?? null,
       salesChannelId: cart.salesChannelId ?? null,
+      // For the usage limits per customer, which placement counts for the account on a payer's terms too.
+      customerAccountId: cart.customerAccountId ?? null,
     };
     return this.promotionService.applyToCart(snapshot);
   }
 
   async clear(cart: Cart): Promise<void> {
-    // command-coverage-ignore: transient cart coupon state (see apply()).
     if (cart.appliedPromotionCode === null) return;
     const em = this.emFactory();
     const managedCart = await em.findOne(Cart, { id: cart.id });
     if (!managedCart) return;
-    managedCart.appliedPromotionCode = null;
-    managedCart.lastActivityAt = new Date();
-    await em.flush();
+    const written = await this.#storeCode(em, managedCart, null);
     cart.appliedPromotionCode = null;
-    cart.lastActivityAt = managedCart.lastActivityAt;
-    if (this.approvalService && managedCart.customerAccountId) {
-      await this.approvalService.maybeReArm(managedCart, {
-        customerAccountId: managedCart.customerAccountId,
-      });
-      cart.approvalStatus = managedCart.approvalStatus;
-    }
+    cart.lastActivityAt = written.lastActivityAt;
+    mirrorApproval(cart, written);
   }
 
   /**
    * Called from the GET-cart read path. If a previously-applied code is
    * no longer eligible (e.g. the cart fell below `min_cart_subtotal`),
-   * silently drops it on the cart record and returns a typed result the
-   * caller can surface as `couponDroppedThisRead` in the response.
+   * drops it on the cart record, sends an approved cart back to its approver
+   * and returns a typed result the caller can surface as
+   * `couponDroppedThisRead` in the response.
+   *
+   * `taxRates` as in {@link apply}: the minimum spend compares the gross
+   * (issue #1396).
    */
   async reevaluateOnRead(
     cart: Cart,
     items: CartItem[],
+    taxRates?: ReadonlyMap<string, number> | null,
   ): Promise<CouponReevaluateResult> {
-    if (!cart.appliedPromotionCode) return { dropped: null };
-    const code = cart.appliedPromotionCode;
-
-    const em = this.emFactory();
-    const promotion = await this.promotionCodes.resolveByCode(code);
-    if (!promotion) {
-      await this.persistDrop(em, cart);
-      return { dropped: { code, reason: 'invalid_code' } };
-    }
-
-    const now = new Date();
-    if (
-      (promotion.validFrom && now < promotion.validFrom) ||
-      (promotion.validUntil && now > promotion.validUntil)
-    ) {
-      await this.persistDrop(em, cart);
-      return { dropped: { code, reason: 'expired' } };
-    }
-
-    const subtotal = items.reduce(
-      (acc, it) => acc + Number(it.unitPrice) * it.quantity,
-      0,
-    );
-
-    if (promotion.minCartSubtotal != null) {
-      const min = Number(promotion.minCartSubtotal);
-      if (min > subtotal) {
-        await this.persistDrop(em, cart);
-        return { dropped: { code, reason: 'below_min_spend' } };
-      }
-    }
-
-    return { dropped: null };
+    const coupon = await this.couponCheck.dropped(cart, items, taxRates);
+    return { dropped: coupon && (await this.#drop(cart, coupon)) };
   }
 
   /**
-   * Persists a coupon drop. The caller's `cart` entity may belong to a
-   * different EntityManager fork; we reload on our own fork, mutate, and
-   * also mirror the change onto the caller's in-memory cart so the
-   * read-side serializer sees the dropped coupon.
+   * Stores the drop, on the cart read again and locked: the read that found the
+   * code unusable may meet an order being placed from the cart, or a new code
+   * being applied. A cart that is closed or gone, or that holds another code by
+   * then, is left as it is, and nothing is reported as dropped. So is a cart
+   * another request holds: a read does not wait for an order. An account's cart
+   * in approval goes back one step with it (`makeCartCouponDropCommand`). The
+   * drop is mirrored onto the caller's copy, which the read then shows.
    */
-  private async persistDrop(em: EntityManager, cart: Cart): Promise<void> {
-    // command-coverage-ignore: transient cart coupon state (see apply()).
-    const managed = await em.findOne(Cart, { id: cart.id });
-    if (!managed) return;
-    managed.appliedPromotionCode = null;
-    await em.flush();
+  async #drop(cart: Cart, coupon: DroppedCoupon): Promise<DroppedCoupon | null> {
+    if (this.approvalService && cart.customerAccountId) {
+      const written = await this.approvalService.dropCoupon({
+        cartId: cart.id,
+        customerAccountId: cart.customerAccountId,
+        coupon,
+        wait: false,
+      });
+      if (!written) return null;
+      cart.appliedPromotionCode = null;
+      mirrorApproval(cart, written);
+      return coupon;
+    }
+    // command-coverage-ignore: transient cart coupon state (see #storeCode()).
+    const dropped = await this.emFactory().transactional(async (tx) => {
+      const row = await tx.findOne(Cart, { id: cart.id }, { lockMode: LockMode.PESSIMISTIC_PARTIAL_WRITE });
+      if (!row || cartIsClosed(row) || row.appliedPromotionCode !== coupon.code) return false;
+      row.appliedPromotionCode = null;
+      await tx.flush();
+      return true;
+    });
+    if (!dropped) return null;
     cart.appliedPromotionCode = null;
+    return coupon;
   }
 }
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
+/** Keep the caller's in-memory cart in step with the re-armed approval. */
+function mirrorApproval(cart: Cart, managedCart: Cart): void {
+  cart.approvalStatus = managedCart.approvalStatus;
+  cart.submittedForApprovalAt = managedCart.submittedForApprovalAt ?? null;
 }

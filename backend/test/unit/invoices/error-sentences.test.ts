@@ -59,6 +59,20 @@ const DETAILS: Record<string, string | number> = {
   number: 'FV 1/2026',
   example: 'FV 1/2026',
   otherPattern: 'FV {seq}/{YYYY}',
+  // Issue #633 — the issuance and correction refusals.
+  setting: 'invoices.seller.company_data',
+  requestedCurrency: 'EUR',
+  invoiceCurrency: 'PLN',
+  originalInvoiceId: '00000000-0000-4000-8000-000000000633',
+  total: '500.00',
+  linesTotal: '250.00',
+  currency: 'PLN',
+  taxRate: '0.2300',
+  vatRatePercent: '23',
+  remaining: '20.00',
+  chargeKind: 'delivery',
+  // Issue #2903 — the return an invoice waits for.
+  reference: 'RMA-7',
 };
 
 const KEYS = [
@@ -69,6 +83,18 @@ const KEYS = [
   'errors.INVOICE_NUMBER_ALREADY_ISSUED',
   'errors.INVOICE_NUMBER_ALREADY_ISSUED.other_channel',
   'errors.INVOICE_NUMBER_ALREADY_ISSUED.same_channel',
+  'errors.INVOICE_ORDER_REFUNDED',
+  'errors.INVOICE_RETURN_UNFINISHED',
+  'errors.INVOICE_SELLER_DATA_MISSING',
+  'errors.PROFORMA_ALREADY_ISSUED',
+  'errors.PROFORMA_ORDER_CANCELLED',
+  'errors.INVOICE_CORRECTION_CURRENCY_MISMATCH',
+  'errors.INVOICE_CORRECTION_TOTAL_EXCEEDS_LINES',
+  'errors.INVOICE_CORRECTION_TOTAL_EXCEEDS_LINES.below_charges',
+  'errors.INVOICE_CORRECTION_EXCEEDS_RATE_REMAINING',
+  'errors.INVOICE_CORRECTION_EXCEEDS_CHARGE_REMAINING',
+  'errors.INVOICE_CORRECTION_EXCEEDS_CHARGE_REMAINING.delivery',
+  'errors.INVOICE_CORRECTION_EXCEEDS_CHARGE_REMAINING.payment_surcharge',
 ] as const;
 
 describe('the INVOICE_* sentences', () => {
@@ -78,6 +104,7 @@ describe('the INVOICE_* sentences', () => {
     expect(routed(ERROR_CODES.INVOICE_NOT_READY)).toBe('invoices');
     expect(routed(ERROR_CODES.INVOICE_NUMBER_PATTERN_COLLIDES)).toBe('invoices');
     expect(routed(ERROR_CODES.INVOICE_NUMBER_ALREADY_ISSUED)).toBe('invoices');
+    expect(routed(ERROR_CODES.INVOICE_ORDER_REFUNDED)).toBe('invoices');
   });
 
   for (const language of LANGUAGES) {

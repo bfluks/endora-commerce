@@ -1,8 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import type { AuditRedactionPort, SchemaExtensionReads } from '@endora-commerce/platform/kernel';
 import { CustomerRegistrationService } from './services/customer-registration-service.js';
-import { CustomerAddressService } from './services/customer-address-service.js';
 import { CustomerDefaultsService } from './services/customer-defaults-service.js';
 import {
   CustomerAuthorityService,
@@ -16,24 +15,38 @@ import { CustomerPresenceService } from './services/customer-presence-service.js
 import { AnonymizationSweepWorker } from './workers/anonymization-sweep-worker.js';
 import type {
   AddressReadPort,
+  AddressServicePort,
   AuthSessionPort,
   AuthSessionReadPort,
+  CartAnonymizationPort,
   CartQueryPort,
+  EmailDeliveryAnonymizationPort,
+  CustomFieldDefinitionReadPort,
   CustomFieldValuePort,
   CustomerAccountAdminSearchPort,
-  CustomerAccountLifecycleWritePort,
+  CustomFieldListFilterPort,
+  CustomerAccountCommandPort,
+  BuyerSelfServiceCallGrant,
+  MembershipPort,
+  CustomerAccountPreferencePort,
   CustomerAccountReadPort,
   CustomerAuthPort,
   CustomerGroupReadPort,
   CustomerPasswordResetPort,
   DefaultPreferencePort,
   EmailMailerPort,
+  TemplateEmailPort,
   ImpersonationPort,
   OrderListPort,
   OrderReadPort,
   OrganizationDetailsPort,
+  OrganizationPermissionPort,
+  OrganizationRoleReadPort,
   PersonalOrganizationPort,
+  CustomerEmailVerificationPort,
+  CustomerSignInCompletionPort,
   RfqCustomerPort,
+  CommunicationConsentPort,
   VatValidator,
 } from '@endora-commerce/contracts';
 import { registerCustomersRegisterRoutes } from './routes.register.js';
@@ -46,6 +59,7 @@ import {
   registerCustomersAdminRoutes,
   type RequireAdminGuard,
   type ResolveModerationActor,
+  type CustomersAdminDeps,
 } from './routes.admin.js';
 
 /**
@@ -104,13 +118,28 @@ export interface CustomersModuleOptions {
    */
   authSessionReadPort: AuthSessionReadPort;
   customerAccountReadPort: CustomerAccountReadPort;
+  /** Issue #652 (D-292) — the buyer's e-mail-language write, for the self-service route. */
+  customerAccountPreferencePort: CustomerAccountPreferencePort;
   /**
    * Feature 075, Phase C — the rest of `customer_accounts`' published surface
    * this module's own screens run on: the lifecycle writes it used to perform
    * by mutating that module's entity, the admin list's query, and the group
    * names beside it.
+   *
+   * Since `specs/186-aggregate-ports/` (issue #1822) the writes are
+   * `customerAccountCommandPort`'s — block, unblock, delete, restore, the
+   * group, the custom-field patch, the standalone registration and the
+   * retention scrub. The two Organization moves are `membershipPort`'s
+   * (`specs/191-membership-join-requests/` T027).
    */
-  customerAccountLifecycleWritePort: CustomerAccountLifecycleWritePort;
+  customerAccountCommandPort: CustomerAccountCommandPort;
+  /**
+   * `specs/189-command-middleware/` D-296.15 — the grant `registerModule`
+   * received from `ctx.buyerSelfServiceCallGrant` to claim the storefront
+   * registration as a buyer's own write on `customerAccountCommandPort`.
+   */
+  registrationBuyerSelfService: BuyerSelfServiceCallGrant;
+  membershipPort: Pick<MembershipPort, 'changeOrganization' | 'detachToPersonal'>;
   customerAccountAdminSearchPort: CustomerAccountAdminSearchPort;
   customerGroupReadPort: CustomerGroupReadPort;
   /**
@@ -121,8 +150,29 @@ export interface CustomersModuleOptions {
    */
   organizationDetailsPort: OrganizationDetailsPort;
   personalOrganizationPort: PersonalOrganizationPort;
-  /** `addresses`' published read: the org-shared book a customer may pick from. */
+  customerSignInCompletionPort: CustomerSignInCompletionPort;
+  customerEmailVerificationPort: CustomerEmailVerificationPort;
+  /**
+   * `organizations`' role read (`specs/170-organization-roles/` WP-02b): the
+   * target's predefined role an account moved to a company lands on (owner
+   * ruling PR-11), the administrator role the depletion guards ask about, and
+   * — WP-03 — the role the self-service profile and the impersonation answer
+   * name (FR-008).
+   */
+  organizationRoleReadPort: Pick<OrganizationRoleReadPort, 'predefinedRoleId' | 'roleRef'>;
+  /** `organizations`' answer to "what may this member do" — the self-service profile's permissions (FR-056). */
+  organizationPermissionPort: Pick<OrganizationPermissionPort, 'effective'>;
+  /**
+   * `addresses`' published read: the customer's Organization book — every
+   * customer's one address book since `specs/173-b2c-address-book-merge/`.
+   */
   addressReadPort: AddressReadPort;
+  /**
+   * `addresses`' published write (`specs/173-b2c-address-book-merge/` OD-7):
+   * the retention sweep anonymizes a scrubbed personal Organization's
+   * addresses with it.
+   */
+  addressServicePort: AddressServicePort;
   /**
    * Which organizations the acting staff member may see —
    * `organizations`' `organizationSalesRepScopePort` (issue #108).
@@ -138,7 +188,7 @@ export interface CustomersModuleOptions {
   salesRepVisibility: SalesRepVisibility;
   requireCustomer: RequireCustomerGuard;
   resolveCustomerActor: ResolveCustomerActor;
-  /** Reads `customers.allow_registration_without_organization`. */
+  /** Reads `customers.allow_registration_without_organization` for the request's channel. */
   resolveAllowRegistrationWithoutOrganization: () => Promise<boolean>;
   /**
    * `orders`' published list, which the self-service history panel and the
@@ -157,7 +207,15 @@ export interface CustomersModuleOptions {
    */
   orderReadPort: OrderReadPort;
   rfqService: RfqCustomerPort;
-  auditLogService: AuditPort;
+  /** `customer_accounts`' consent register, for the customer's record (issue #2986). */
+  communicationConsentPort: Pick<CommunicationConsentPort, 'history'>;
+  /** What the customer's change history is read from (issue #3627). */
+  history: CustomersAdminDeps['history'];
+  /**
+   * The platform-owned audit redaction (issue #844): the retention sweep
+   * erases the anonymised subject's audit history through it.
+   */
+  auditRedactionService: AuditRedactionPort;
   /**
    * `quick_order`'s ordering defaults, which the customer-detail screen and
    * self-service profile render and edit (issue #216).
@@ -174,13 +232,31 @@ export interface CustomersModuleOptions {
   vatValidator: VatValidator;
   mailer: EmailMailerPort;
   /**
+   * `transactional_emails`' template sender (issue #1295): the operator-triggered
+   * password-reset e-mail renders through it. Absent, or answering `false` for
+   * a code with no definition, the plain {@link mailer} sends an English one.
+   */
+  templateEmail?: TemplateEmailPort;
+  /**
    * `carts`' reporting read: the account's current cart and its abandoned ones,
    * for the customer-detail panel. This host used to build a second
    * `CartQueryService` from an import of that module's directory (feature 075).
    */
   cartQueryPort: CartQueryPort;
+  /**
+   * `carts`' step in the anonymisation sweep (issue #920): the reasons
+   * operators and approvers wrote about the account's carts are erased.
+   */
+  cartAnonymizationPort: CartAnonymizationPort;
+  /**
+   * `email`'s step in the anonymisation sweep (issue #928): the records of the
+   * e-mails sent to the account lose the address, the subject and the envelope.
+   */
+  emailDeliveryAnonymizationPort: EmailDeliveryAnonymizationPort;
   /** Base URL for the storefront set-password link in reset emails. */
-  storefrontBaseUrl: string;
+  storefrontAddressFor: CustomersAdminDeps['storefrontAddressFor'];
+  /** Feature 167 — the channel admin-sent storefront links are composed for (system default). */
+  linkChannel?: CustomersAdminDeps['linkChannel'];
   /** Reads `customers.deletion_retention_days`. */
   resolveDeletionRetentionDays: () => Promise<number>;
   /** Reads `customers.presence_freshness_minutes`. */
@@ -191,6 +267,23 @@ export interface CustomersModuleOptions {
    * Command and takes this validator as the merge (feature 075).
    */
   customFieldValues?: CustomFieldValuePort;
+  /**
+   * `specs/193-admin-form-extensions/` FR-015 — the platform's
+   * extension-attribute reader, for `?extensions=` on the customer detail.
+   * Optional so a composition without it serves the read unchanged.
+   */
+  schemaExtensionReads?: SchemaExtensionReads;
+  /**
+   * `specs/193-admin-form-extensions/` D-300.56 — `custom_fields`' definitions,
+   * which decide what `extensions` means on the custom-field write.
+   */
+  customFieldDefinitions?: Pick<CustomFieldDefinitionReadPort, 'listForEntity'>;
+  /**
+   * Issue #1903 — `custom_fields`' list-filter port: the Customer
+   * custom fields the admin list offers as filters, and their condition.
+   * Absent, the list offers none and refuses any it is sent.
+   */
+  customFieldListFilter?: CustomFieldListFilterPort;
 }
 
 export interface CustomersModuleHandle {
@@ -210,31 +303,23 @@ export function customersModule(options: CustomersModuleOptions): {
 } {
   const customerAuthService = options.customerAuthService;
   const registrationService = new CustomerRegistrationService({
-    accounts: options.customerAccountLifecycleWritePort,
+    accounts: options.customerAccountCommandPort,
     sessionService: options.sessionService,
     resolveAllowRegistrationWithoutOrganization:
       options.resolveAllowRegistrationWithoutOrganization,
+    buyerSelfService: options.registrationBuyerSelfService,
   });
-  const customerAddressService = new CustomerAddressService(
-    options.emFactory,
-    options.addressReadPort,
-    options.customerAccountReadPort,
-    options.auditLogService,
-  );
   const customerDefaultsService = new CustomerDefaultsService(
-    options.emFactory,
     options.defaultPreferencePort,
-    customerAddressService,
+    options.addressReadPort,
   );
   const authorityService = new CustomerAuthorityService(options.salesRepVisibility);
+  // `specs/186-aggregate-ports/` (#1822) — the block's depletion guard and its
+  // session revocation are inside `customer_accounts`' Command now.
   const moderationService = new CustomerModerationService(
     options.customerAccountReadPort,
-    options.customerAccountLifecycleWritePort,
+    options.customerAccountCommandPort,
     authorityService,
-    {
-      destroyAllForCustomer: (customerAccountId) =>
-        options.sessionService.destroyAllForCustomer(customerAccountId),
-    },
   );
   const queryService = new CustomerAdminQueryService(customerDefaultsService, {
     accounts: options.customerAccountReadPort,
@@ -242,22 +327,30 @@ export function customersModule(options: CustomersModuleOptions): {
     organizations: options.organizationDetailsPort,
     customerGroups: options.customerGroupReadPort,
     orders: options.orderReadPort,
+    ...(options.customFieldListFilter ? { customFieldListFilter: options.customFieldListFilter } : {}),
   });
   const orgAssignmentService = new CustomerOrgAssignmentService(
     options.customerAccountReadPort,
-    options.customerAccountLifecycleWritePort,
+    options.membershipPort,
     options.organizationDetailsPort,
     authorityService,
-    options.personalOrganizationPort,
+    options.organizationRoleReadPort,
+    options.customerAccountCommandPort,
   );
   const deletionService = new CustomerDeletionService(
     options.customerAccountReadPort,
-    options.customerAccountLifecycleWritePort,
+    options.customerAccountCommandPort,
     options.personalOrganizationPort,
     authorityService,
+    options.addressServicePort,
+    options.resolveDeletionRetentionDays,
+    options.cartAnonymizationPort,
+    options.emailDeliveryAnonymizationPort,
     {
-      destroyAllForCustomer: (customerAccountId) =>
-        options.sessionService.destroyAllForCustomer(customerAccountId),
+      redaction: options.auditRedactionService,
+      addressReads: options.addressReadPort,
+      // Issue #3585 — the personal organization of an account anonymized under older rules.
+      organizations: options.organizationDetailsPort,
     },
   );
   const presenceService = new CustomerPresenceService(
@@ -276,38 +369,51 @@ export function customersModule(options: CustomersModuleOptions): {
   );
 
   const plugin: ModuleAttach = async (app) => {
-    await registerCustomersRegisterRoutes(app, { registrationService });
+    await registerCustomersRegisterRoutes(app, {
+      registrationService,
+      signInCompletion: options.customerSignInCompletionPort,
+      emailVerification: options.customerEmailVerificationPort,
+    });
     await registerCustomersSelfRoutes(app, {
       accounts: options.customerAccountReadPort,
+      organizationRoles: options.organizationRoleReadPort,
+      organizationPermissions: options.organizationPermissionPort,
       requireCustomer: options.requireCustomer,
       resolveCustomerActor: options.resolveCustomerActor,
       customerAuthService,
       orderList: options.orderList,
       rfqService: options.rfqService,
-      customerAddressService,
       customerDefaultsService,
+      preferences: options.customerAccountPreferencePort,
     });
     await registerCustomersAdminRoutes(app, {
       accounts: options.customerAccountReadPort,
-      accountWrites: options.customerAccountLifecycleWritePort,
+      organizationRoles: options.organizationRoleReadPort,
+      accountWrites: options.customerAccountCommandPort,
       requireAdmin: options.requireAdmin,
       resolveModerationActor: options.resolveModerationActor,
       moderationService,
       queryService,
       orgAssignmentService,
-      addressService: customerAddressService,
+      organizationAddresses: options.addressReadPort,
       cartQueryService: options.cartQueryPort,
       orderList: options.orderList,
       rfqService: options.rfqService,
+      history: options.history,
+      communicationConsents: options.communicationConsentPort,
       vatValidator: options.vatValidator,
       impersonationService: options.impersonationPort,
       deletionService,
       presenceService,
       passwordResetService,
       mailer: options.mailer,
-      auditLogService: options.auditLogService,
-      storefrontBaseUrl: options.storefrontBaseUrl,
+      ...(options.templateEmail ? { templateEmail: options.templateEmail } : {}),
+      storefrontAddressFor: options.storefrontAddressFor,
+      ...(options.linkChannel ? { linkChannel: options.linkChannel } : {}),
       ...(options.customFieldValues ? { customFieldValues: options.customFieldValues } : {}),
+      ...(options.schemaExtensionReads ? { schemaExtensionReads: options.schemaExtensionReads } : {}),
+      ...(options.customFieldDefinitions ? { customFieldDefinitions: options.customFieldDefinitions } : {}),
+      emFactory: options.emFactory,
     });
   };
 

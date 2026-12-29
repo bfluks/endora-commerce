@@ -54,11 +54,12 @@ const STILL_NOINDEX = (route: string): string =>
 
 export const entries: Readonly<Record<string, ClientFetchLedgerEntry>> = {
   // --- Checkout. Every one of these is on a route Phase 2 declared `noindex`.
-  'storefront/components/checkout/PaymentMethods.tsx#visibleMethods': {
+  'storefront/components/checkout/BillingTaxIdInput.tsx#invalid': {
     firstPaint: false,
     reason:
-      'FR-020 — the payment methods available for *this* cart and this visitor’s browser, on ' +
-      'a `noindex` route.',
+      'Issue #3292 — the effect fetches nothing: it runs the contracts\' pure tax-ID rule on what the ' +
+      'buyer typed, and `invalid` only shows a field message under the billing tax ID on `/checkout`, ' +
+      'which Phase 2 declared `noindex`.',
     retiredBy: STILL_NOINDEX('/checkout'),
   },
   // --- Comparison. Both routes are `noindex`; the header toggle is not.
@@ -113,6 +114,13 @@ export const entries: Readonly<Record<string, ClientFetchLedgerEntry>> = {
       'server render of somebody else’s count is worse than none.',
     retiredBy: NOT_PAGE_CONTENT,
   },
+  'storefront/components/ProductCardActions.tsx#inList': {
+    firstPaint: false,
+    reason:
+      'Issue #3558 — whether this buyer’s own list holds a product sold in variants, which shows the ' +
+      'button that takes it off. The link to choose a variant beside it does not depend on it.',
+    retiredBy: NOT_PAGE_CONTENT,
+  },
   'storefront/components/ShoppingListHeartBadge.tsx#count': {
     firstPaint: false,
     reason: 'FR-020 — this visitor’s shopping-list count, in the header.',
@@ -133,6 +141,15 @@ export const entries: Readonly<Record<string, ClientFetchLedgerEntry>> = {
       'first paint at all — FR-022’s case, arriving through a shape the openness vocabulary ' +
       'does not recognise, which is why it is reported and answered here rather than excused ' +
       'in silence.',
+    retiredBy: NOT_PAGE_CONTENT,
+  },
+  'storefront/components/returns/ProductField.tsx#active': {
+    firstPaint: false,
+    reason:
+      '`specs/180-off-platform-complaints/` — the active suggestion of the complaint form’s ' +
+      'product combobox. The suggestions exist only after the customer types, on the ' +
+      'signed-in, `noindex` returns form; the field itself is server-rendered as a plain ' +
+      'model-name input, so nothing behind this gate is on the first paint.',
     retiredBy: NOT_PAGE_CONTENT,
   },
   'storefront/components/pwa/PushNotificationsToggle.tsx#state': {

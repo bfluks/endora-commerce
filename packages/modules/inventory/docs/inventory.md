@@ -1,14 +1,15 @@
 ---
-title: inventory
+title: Inventory
 description: Stock levels, reservations, availability notifications
 ---
 
-# `inventory`
+# Inventory (`inventory`)
 
 Multi-warehouse stock module: warehouse identity, per-`(product, warehouse)`
 on-hand and reserved counters, sales-channel binding, low-stock alerts,
 display bands, backorder + unmanaged + notify-when-available, CSV import,
-and per-line `stock_allocations` writes.
+full stock synchronisation pushed by an ERP, and per-line `stock_allocations`
+writes.
 
 This module replaces the foundation's single-bucket model. Migration
 `20260503T182812_inventory_workflow.ts` keeps the foundation `stock_levels` table but
@@ -24,17 +25,21 @@ channel with that warehouse via the new
 | --- | --- |
 | `Warehouse` | Stocking location identity (name, code, active flag, contact, address) |
 | `StockLevel` | `(product_id, variant_id, warehouse_id)` row carrying `on_hand` + `reserved` |
+| `PerVariantProduct` | The products that count stock per variant; a product without a row shares its stock among its variants |
 | `WarehouseChannelAssignment` | m:n binding warehouse ↔ sales channel; at most one `is_default = true` per channel |
 | `InventoryThreshold` | Display-band thresholds at `global` / `category` / `product` scope |
 | `StockAllocation` | One row per `(order_item, warehouse)` — fulfilment provenance + release support |
 | `AvailabilityNotification` | Customer or anonymous email subscribed to a back-in-stock signal |
+| `StockSync` | One full stock synchronisation pushed by an ERP into one warehouse: its status, snapshot time and, once it has ended, what it received and changed |
+| `StockSyncItem` | One staged `(sku, quantity)` line of an open synchronisation; deleted when the synchronisation ends |
 
 ## Settings (Module Settings)
 
-Seven keys under the `inventory` group:
+Nine keys under the `inventory` group:
 
 | Code | Type | Default | Notes |
 | --- | --- | --- | --- |
+| `inventory.enabled` | boolean | `true` | The module's activation control (platform-wide); off keeps every warehouse, stock row and pending notification |
 | `inventory.display_mode` | string | `band` | Storefront display: `exact` / `band` / `available_or_not` |
 | `inventory.fulfilment_strategy` | string | `default_first` | `any` / `default_first` / `lowest_stock_first` / `highest_stock_first` / `defined_order` |
 | `inventory.fulfilment_strategy_warehouse_order` | json | `[]` | Walk order for `defined_order` strategy |
@@ -42,6 +47,7 @@ Seven keys under the `inventory` group:
 | `inventory.global_threshold_medium` | number | `20` | At-or-above for "medium" |
 | `inventory.global_threshold_low` | number | `1` | At-or-above for "low"; below is out-of-stock |
 | `inventory.low_stock_alert_recipient_email` | string | `''` | Empty falls back to env `INVENTORY_LOW_STOCK_RECIPIENT` |
+| `inventory.allow_negative_stock` | boolean | `false` | The global backorder gate, per sales channel: while `false`, no product accepts an order below its available stock whatever its `backorderEnabled` flag |
 
 ## Public surface
 
@@ -49,7 +55,7 @@ Admin routes are gated by `inventory:read` (read) / `inventory:write` (write) �
 this module's own codes since 2026-08-29. All 21 used to enforce `orders:read`
 and `catalog:write`; see **Permissions** below.
 
-The table lists all 21 admin sites. It listed ten until 2026-08-29 and omitted
+The table lists all 22 admin sites (21 before the last-synchronisation read of `specs/219-erp-stock-sync/`). It listed ten until 2026-08-29 and omitted
 the per-(product, warehouse) threshold write and both foundation
 backward-compatibility routes, which is the kind of gap the four preceding
 permission repairs each found in a module page.
@@ -59,6 +65,7 @@ permission repairs each found in a module page.
 | `GET /api/v1/admin/inventory` | `inventory:read` | Landing KPIs: products tracked, total on-hand, out-of-stock count, low-stock count, per-warehouse totals |
 | `GET /api/v1/admin/inventory/levels` | `inventory:read` | Per-product roster with cumulative on-hand, per-warehouse breakdown, display band |
 | `PUT /api/v1/admin/inventory/levels` | `inventory:write` | Set absolute on-hand for `(productId, warehouseId, variantId?)`; emits `inventory.adjusted.v1` |
+| `POST /api/v1/admin/inventory/products/:productId/share-stock` | `inventory:write` | Return a product to stock shared by its variants, with the quantities given in `levels` |
 | `PUT /api/v1/admin/inventory/warehouse-low-stock-thresholds` | `inventory:write` | Per-(product, warehouse) low-stock thresholds |
 | `GET /api/v1/admin/inventory/low-stock` | `inventory:read` | Products whose cumulative on-hand is at-or-below `lowStockThreshold` |
 | `GET /api/v1/admin/inventory/thresholds` | `inventory:read` | Read global / per-category / per-product display-band thresholds |
@@ -70,6 +77,7 @@ permission repairs each found in a module page.
 | `GET /api/v1/admin/inventory/availability-notifications` | `inventory:read` | Admin browses the back-in-stock queue |
 | `PATCH /api/v1/admin/inventory/availability-notifications/:id` | `inventory:write` | Cancels a subscription |
 | `POST /api/v1/admin/inventory/import` | `inventory:write` | CSV stock import (`?dryRun=true` validates without writing) |
+| `GET /api/v1/admin/inventory/stock-syncs/latest` | `inventory:read` | The last completed stock synchronisation, or `null` |
 | `PUT /api/v1/admin/inventory` | `inventory:write` | **Deprecated** foundation single-bucket write; delegates to `StockLevelService.setOnHand` against the seeded Default warehouse |
 | `GET /api/v1/admin/inventory/legacy` | `inventory:read` | **Deprecated** foundation single-bucket list |
 
@@ -78,9 +86,21 @@ permission repairs each found in a module page.
 | Verb + Path | Audience | Purpose |
 | --- | --- | --- |
 | `GET /api/v1/storefront/inventory/display-mode` | anonymous | Which display mode the request's sales channel uses |
-| `GET /api/v1/storefront/inventory/stock/:id` | anonymous | Per-product stock with cumulative on-hand summed only over the caller's channel-bound warehouses (narrowed further by the caller's Organization warehouse allow-list when one is set); `404` for a product the caller may not see |
+| `GET /api/v1/storefront/inventory/stock/:id` | anonymous | Per-product stock with cumulative on-hand summed only over the caller's channel-bound warehouses (narrowed further by the caller's Organization warehouse allow-list when one is set); `404` for a product the caller may not see, judged at the request's channel and language (the `Accept-Language` tags heaviest `q` first, each matched against the channel's languages, else its default) |
 | `POST /api/v1/storefront/inventory/notify-when-available` | anonymous or signed-in | Subscribe an e-mail address (in the body) to a back-in-stock signal |
 | `POST /api/v1/catalog/products/:id/notify-when-available` | signed-in customer | Subscribe the customer's own e-mail address to a back-in-stock signal |
+
+### API-key routes
+
+Gated by an API key with the `inventory:write` scope, which only an unbound
+key can hold. See *Stock synchronisation from an ERP* below.
+
+| Verb + Path | Purpose |
+| --- | --- |
+| `POST /api/v1/external/inventory/stock-syncs` | Start a synchronisation |
+| `PUT /api/v1/external/inventory/stock-syncs/:syncId/batches/:batchNumber` | Stage one batch (replaces a batch sent before under the same number) |
+| `POST /api/v1/external/inventory/stock-syncs/:syncId/complete` | Apply the staged stock |
+| `GET /api/v1/external/inventory/stock-syncs/:syncId` | Status and counts |
 
 ## Permissions
 
@@ -121,12 +141,35 @@ The `PUT` now delegates to the same service as
 unknown product instead of writing a stock row for one. It will be removed once
 a production access log or the deployment owner confirms nothing calls it.
 
+## Stock of a product with variants {#variant-stock}
+
+A product's variants either **share** the product's stock or **each have their own**. It is one rule per product, over all warehouses, and it is asked in one place (`services/stock-scope.ts`) by the order placement, the reservation and its release, the product page, listings, feeds, the "in stock" filter, the alerts and the admin.
+
+- **Shared**, the default. The quantity set for the product serves every variant. Two variants in one order draw on the same pieces: 3 red and 3 blue are refused when 5 are left.
+- **Per variant.** Each variant uses only its own quantity. A variant without one is out of stock, and the quantity set for the product itself counts nowhere. An order line without a variant, or with a deleted one, finds nothing in stock.
+
+**What changes it.** The first quantity somebody writes for one variant of the product, 0 included, makes the product count per variant, in every warehouse. That is `PUT /api/v1/admin/inventory/levels` with a `variantId`, or a stock file (*Import / Export*) with a `variant_id`; the file's report names each product it did this to. A file stores such products a few at a time, each with all its rows, so orders go on beside a large one. If the database fails part-way, what is stored stays, the report names every row that may not be, and the same file can be sent again: a quantity that is stored already changes nothing. Give every variant its quantity in the same go. A reservation or a backorder never changes it, and neither does deleting a variant: a deleted variant's quantity stops counting, and the product goes on counting per variant. A `variantId` that is not one of the product's variants is refused.
+
+**Open orders.** When a product begins to count per variant, the open reservations move to the variants they were made for. A variant can then have more reserved than it has in stock. That is the true state: it is shown as it is, and the variant is not for sale until its stock covers the reservations. An order line without a variant stays reserved on the product. A cancellation gives the pieces back where they are reserved at that time.
+
+**Back to shared stock.** `POST /api/v1/admin/inventory/products/:productId/share-stock` takes the pieces the product has **now**, for all variants together:
+
+```json
+{ "levels": [{ "warehouseId": "00000000-0000-4000-8000-00000000d017", "onHand": 12 }] }
+```
+
+The quantity stored on the product counted nowhere in the meantime and may be long out of date, so it is never put back on sale by itself: a warehouse left out gets 0, and the answer names those warehouses in `zeroedWarehouses`. The variants' quantities are set to 0. Open reservations stay where they are and are taken off the shared quantity. The audit entry `stock_level.share_product_stock` keeps every quantity as it was before. A variant's quantity written at the same moment is either set to 0 with the others or makes the product count per variant again; it is never left where it does not count.
+
+**Alerts.** Both changes compare the total of the product before and after with its low-stock threshold.
+
+The *Inventory* tab of the product editor shows the totals of the variants for such a product and does not take a quantity there. The [stock synchronisation](#stock-synchronisation-from-an-erp) writes the product's own quantity only, so use it for products with shared stock.
+
 ## Per-product flags
 
-Five new fields live on `products` and ride through `PATCH /api/v1/admin/catalog/products/:id`:
+Five new fields live on `products` and ride through `PATCH /api/v1/admin/catalog/products/:id`; the product editor's Inventory tab stages them and writes them with the editor's one Save, in `changes.product` of `PUT /api/v1/admin/catalog/products/:id/scoped-values`:
 
 - `manageStock` (default `true`) — when `false`, the storefront treats the product as always available and the cart/order paths skip reservation entirely.
-- `backorderEnabled` (default `false`) — when `true`, zero-stock checkout is accepted; the resulting `stock_allocations` row is flagged `is_backorder = true`.
+- `backorderEnabled` (default `false`) — when `true` and `inventory.allow_negative_stock` is on for the channel, zero-stock checkout is accepted; the resulting `stock_allocations` row is flagged `is_backorder = true`.
 - `lowStockThreshold` — optional integer; when null the product is exempt from low-stock alerts.
 - `fulfilmentStrategy` — per-product override of the global strategy.
 - `fulfilmentStrategyWarehouseOrder` — when the strategy is `defined_order`, the ordered list of warehouse UUIDs to walk.
@@ -151,13 +194,13 @@ Five strategies live in `fulfilment-strategy-resolver.ts`:
 | `highest_stock_first` | Pick the warehouse with the largest `available` (lex tie-break) |
 | `defined_order` | Walk the configured warehouse-id list in order; first sufficient wins |
 
-When `backorderEnabled = true`, all five strategies allow the line to go through with the residual flagged as a backorder against the first-choice warehouse.
+When `backorderEnabled = true` (and `inventory.allow_negative_stock` is on), all five strategies allow the line to go through with the residual flagged as a backorder against the first-choice warehouse.
 
 The order-placement path writes one `stock_allocations` row per order item. Cancelling the order gives that stock back: the release decrements `stock_levels.reserved` per allocation and stamps `released_at`. What starts it, and what happens when it cannot complete, is the next section.
 
 ## Reserve / release contract
 
-`OrderService.placeOrder` opens a `SELECT … FOR UPDATE` per `(product_id, variant_id, warehouse_id)` row inside the placement transaction. The default warehouse is resolved from `warehouse_channel_assignments` for the order's sales channel. Concurrent placers serialise; the loser raises `409 STOCK_UNAVAILABLE` unless `backorderEnabled = true` on the product, in which case the line goes through with `is_backorder = true`.
+`OrderService.placeOrder` locks the stock rows of the whole basket with one `SELECT … FOR UPDATE` inside the placement transaction: every `(product_id, variant_id, warehouse_id)` row of a line that tracks stock, in each of the channel's candidate warehouses, ascending by product, variant (product-level rows first) and warehouse — the order in which a stock synchronisation's completion and a cancellation's release lock them as well. For a product whose variants share its stock that is every row of the product, since each may carry reservations. A product that does not track stock locks nothing. Each line is planned against what the lines before it in the basket left, so two lines of the same product cannot both promise the same units. The default warehouse is resolved from `warehouse_channel_assignments` for the order's sales channel. Concurrent placers serialise; the loser raises `409 STOCK_UNAVAILABLE` unless `backorderEnabled = true` on the product and `inventory.allow_negative_stock` is on for the channel, in which case the line goes through with `is_backorder = true`.
 
 A cancellation owes the release as a **follow-up**. The `orders` module records it in the same transaction as the cancelled status, attempts it in the same request, and retries it from a background sweep until it completes — so a release that fails no longer leaves a cancelled order holding stock with nothing able to give it back. The credit-limit release is recorded beside it and the two are independent: one failing does not hold the other. The `orders` module's page describes follow-ups, the notice on the admin order page and the operator command that repairs orders stranded by an earlier version.
 
@@ -165,15 +208,119 @@ The write itself is this module's: `InventoryReservationApplyPort.releaseForOrde
 
 While `inventory` is switched off nothing is released: the allocation rows and the counters stay exactly as they were, the wait is not counted as a failed attempt, and the release runs within a minute of the module being switched back on.
 
+## Stock synchronisation from an ERP {#stock-synchronisation-from-an-erp}
+
+An ERP that holds the real stock pushes it **whole**, on its own schedule, and
+the platform then holds exactly that stock. A product the ERP leaves out is set
+to 0: absence from a full synchronisation means *no stock*, with no switch to
+turn that off. Because a full stock is a few thousand lines, it arrives in
+numbered batches, and nothing changes until the ERP says the run is complete.
+
+**A SKU is matched exactly, so a near miss empties a product.** A SKU that
+differs from the product's by letter case or by a space matches no product: it
+is reported as unknown, and the product it was meant for counts as left out —
+its stock is set to 0.
+
+**A run, step by step.**
+
+1. `POST /api/v1/external/inventory/stock-syncs` with `snapshotAt` — when the
+   ERP **read** its stock — and optionally `warehouseCode` (the Default
+   warehouse when absent) and `sourceSystem`. The answer carries the `syncId`.
+2. `PUT …/stock-syncs/{syncId}/batches/{n}` for `n` = 1, 2, … with
+   `{ "items": [ { "sku": "…", "quantity": 12 } ] }`, at most 1000 items per
+   batch and 1000 batches. Batches may arrive in any order and in parallel.
+   Sending a batch number again replaces that batch, so a retry after a timeout
+   is safe. Each answer lists the SKUs no product holds.
+3. `POST …/stock-syncs/{syncId}/complete` with `{ "batchCount": n }`. In one
+   transaction every named product gets its quantity and every other
+   product-level stock row of the warehouse gets 0. A repeated completion
+   answers the same and applies nothing again.
+
+**What is refused, and what that leaves.** A completion with a batch missing,
+or one numbered above `batchCount`, is refused with
+`409 STOCK_SYNC_INCOMPLETE` naming the numbers; nothing changes and the run
+stays open, so the ERP sends what is missing and completes again. A run that
+recognised no product at all is refused with `422 STOCK_SYNC_EMPTY` — an empty
+or wrongly keyed run must not set the whole warehouse to 0. A SKU sent twice,
+in one batch or in two, is refused with `422 STOCK_SYNC_DUPLICATE_SKU`. A run
+not completed within 60 minutes of its start expires, and starting a new run in
+the same warehouse supersedes the open one; either way the old run changes
+nothing and answers `409 STOCK_SYNC_NOT_OPEN` from then on. Expiry is noticed
+when the run is next touched — there is no timer — and an expired run changes
+nothing whether or not anyone noticed.
+
+**Items.** A SKU matches a product's SKU exactly. An unknown SKU — a variant
+SKU among them — does not fail its batch: it is reported and skipped. A
+negative quantity is stored as 0; a fraction is refused.
+
+**Orders.** The synchronisation writes `on_hand` only; `reserved` goes on
+deducting orders placed on the platform, so an order awaiting payment stays
+deducted. An order the ERP already holds would then be deducted twice — once in
+the ERP's figure and once in `reserved`. When the run names a `sourceSystem`,
+the completion releases the allocation of every order whose external reference
+from that system is `synced` and was recorded at or before `snapshotAt`. A
+later order stays deducted until the next run: where timing is uncertain the
+platform understates stock, never overstates it. Cancelling an order released
+this way gives nothing back on the platform; the ERP returns it with its next
+stock. Without `sourceSystem` nothing is released. The references are what an
+integration handing orders to the ERP records through
+`orderCommandPort.setExternalReference`; until one does, allocations stay until
+cancellation.
+
+**Out of scope.** Variant stock levels are neither written nor zeroed, and the
+quantity it writes for a product that [counts stock per variant](#variant-stock)
+counts nowhere. A
+partial (delta) synchronisation does not exist: every run is the whole stock.
+
+**What is recorded.** A completion that changed a stock level or released an
+allocation writes one audit entry, `stock_sync.complete`, carrying counts and
+no rows, and emits `inventory.adjusted.v1` once per changed level, after the
+commit, so back-in-stock alerts react as they do to any stock change. Each of
+those events names the run in `syncId`, which no other change sets. The run itself is kept — its counts and up to 100 unknown SKUs — and
+the Inventory screen shows the last completed one; finished runs older than
+30 days are deleted when a new run starts, except the last completed run of
+each warehouse. The events go out a few at a time and the completion does not
+wait for them. The products a run takes to their low-stock threshold are
+reported in one e-mail (see *Low-stock alerts*).
+
+**Switched off.** With this module or `api_keys` off, the four routes answer
+`503 MODULE_DISABLED`. The partner integration guide carries the exact request
+and response shapes.
+
 ## Notify-when-available
 
 The customer subscribes through either `POST /api/v1/catalog/products/:id/notify-when-available` (signed-in customers; their account's e-mail address is used) or `POST /api/v1/storefront/inventory/notify-when-available` (anonymous or signed-in; the e-mail address is supplied in the body). Subscription is refused with `PRODUCT_UNMANAGED_STOCK` when the product has opted out of stock tracking, and idempotent re-subscribes return the existing row.
 
-`AvailabilityWorker.attach(eventBus)` listens for `inventory.adjusted.v1` events. Fan-out fires only when *cumulative across warehouses* crosses 0 → > 0 — single-warehouse top-ups that don't bring the cumulative above zero never trigger emails.
+`AvailabilityWorker.attach(eventBus)` listens for `inventory.adjusted.v1` events. Fan-out fires only when *cumulative across warehouses* crosses 0 → > 0 — single-warehouse top-ups that don't bring the cumulative above zero never trigger emails. While a product's [variants share its stock](#variant-stock), that reaches everybody waiting for the product or any variant of it. Once each variant has its own, it reaches those who wait for the variant that came back, and those who named no variant when the first one does.
+
+Before anything is sent, the fan-out reads the product once and checks its global state:
+
+- **Deleted, or no longer found** — nothing is sent and every queued subscription for it is cancelled. A delete cannot be undone, so the product will not come back.
+- **Archived, switched off (`inactive`), or outside its publication window** — nothing is sent and the subscriptions stay queued. Each of these can be reversed (a restore, switching the product back on, the window opening), and the subscriber asked to be told when they can buy the product.
+- **Otherwise** — every queued subscriber is e-mailed and the subscription is marked notified.
+
+The check reads the product's global state only. Status, window or audience overrides for a sales channel or a language are not consulted.
+
+A subscription records the sales channel and the language it was made in: the channel the request resolved to, and the language resolved from the request's `Accept-Language` against that channel's languages (the channel's default language when it serves none of them). The e-mail names the product as the subscriber saw it — its channel × language name, else its channel name, else its global name. A subscription made before the channel and language were recorded, or whose channel has since been deleted, gets the global name. The message itself is the **Back in stock notification** transactional e-mail (`availability_back_in_stock`), which an operator edits in the e-mail builder like any other, and it is rendered in the subscription's channel and language too: the channel's override for that language, else the global override, else the shipped default (English and Polish). A subscription made before the channel and language were recorded, or whose channel has since been deleted, is rendered on the system-default channel in its default language. An operator who switches the e-mail off stops it for every subscriber: the subscriptions are consumed and nothing is sent — not a fallback text.
+
+**Known limitation.** The fan-out runs only when stock rises from zero. If a product is restored or switched back on while it already has stock, its queued subscribers are not notified until the next time its stock rises from zero.
 
 ## Low-stock alerts
 
 `LowStockAlertService.attach(eventBus)` listens for the same event. When cumulative on-hand crosses from above the product's `lowStockThreshold` to at-or-below it, one email goes to the recipient configured by `inventory.low_stock_alert_recipient_email`. The detector is platform-wide, not per-channel.
+
+A stock synchronisation sends one e-mail for the whole run instead: the **Low stock after a stock
+synchronisation** transactional e-mail (`low_stock_digest`), to the same recipient. It lists the
+products the run took to their threshold or below it, lowest stock first, with their on-hand and
+threshold: at most 50, then how many more there are. A run that took no product there sends
+nothing. It is a separate transactional e-mail, so an operator edits it and switches it on and off
+apart from the single alert (`low_stock_alert`), which every other stock change still sends.
+
+Both are written in the system-default channel's default language. The same language is
+used for its transactional e-mail template and for the plain-text message sent when that
+template is not available. The plain text comes from this module's bundle
+(`lowStockAlert.email.*`, `lowStockDigest.email.*`); it is English when the channel's language is not enabled on the
+Languages screen.
 
 ## Boot-time reconciler
 
@@ -185,3 +332,8 @@ The customer subscribes through either `POST /api/v1/catalog/products/:id/notify
 - `DEFAULT_WAREHOUSE_CODE` = `default`
 
 Both are exported from `packages/modules/inventory/src/backend/entities/warehouse.entity.ts`.
+
+## When organizations are merged {#when-organizations-are-merged}
+
+Back-in-stock notification requests of the duplicate's members move to the organization that
+stays. See *Merging duplicate organizations* in the Organizations documentation.

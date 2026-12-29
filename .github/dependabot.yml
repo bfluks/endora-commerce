@@ -19,6 +19,29 @@ updates:
     commit-message:
       prefix: chore(deps)
       include: scope
+    ignore:
+      # `@types/node` follows the runtime we support, not the newest Node:
+      # `engines.node` is ">=22.22.2" and CI pins 22.22.2, so a newer major
+      # describes APIs the platform may not call (#2182). Patch and minor
+      # updates within 22.x still arrive. Move this with the engines floor.
+      - dependency-name: "@types/node"
+        update-types:
+          - version-update:semver-major
+      # On a 0.x line a minor is a breaking release: Puck 0.24 is a
+      # migration of every CMS and e-mail builder component (#2179), done
+      # on purpose, not by a weekly bump. Patches of 0.23 still arrive.
+      - dependency-name: "@puckeditor/core"
+        update-types:
+          - version-update:semver-minor
+      # Tiptap is installed twice over: our own `@tiptap/*` ranges and the
+      # twenty `@tiptap/*` dependencies `@puckeditor/core` 0.23.0 declares
+      # (`^3.11.1`), which the lockfile resolves to 3.35.1 for both today.
+      # A grouped bump moves only our ranges and leaves Puck's copy at
+      # 3.35.1, so two Tiptap and ProseMirror copies land and the admin
+      # editors break (#3266). Holds while Puck 0.23 carries its own Tiptap,
+      # that is until the Puck 0.24 migration (#2179); until then a Tiptap
+      # update goes in its own PR that moves Puck's copy to the same version.
+      - dependency-name: "@tiptap/*"
     groups:
       production:
         dependency-type: production

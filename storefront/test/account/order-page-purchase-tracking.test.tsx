@@ -59,7 +59,7 @@ vi.mock('../../lib/session', () => ({
   getSessionCookie: async () => 'session-cookie',
 }));
 vi.mock('../../lib/server-context', () => ({
-  getServerContext: async () => ({ locale: 'en' }),
+  getServerContext: async () => ({ locale: 'en', modules: { isPresent: () => true, presentIds: [], absentIds: [] } }),
 }));
 vi.mock('../../lib/api/orders', async () => {
   const actual = await vi.importActual<typeof import('../../lib/api/orders')>(
@@ -75,8 +75,9 @@ vi.mock('../../lib/api/orders', async () => {
     reorderOrder: async () => ({ cartId: 'c1', checkoutUrl: '/cart', unavailableItems: [] }),
   };
 });
-vi.mock('../../lib/api/returns', () => ({ getReturnable: async () => ({ eligible: false }) }));
+vi.mock('../../lib/api/returns', () => ({ getWithdrawalAvailability: async () => ({ available: false }), getReturnable: async () => ({ eligible: false }) }));
 vi.mock('../../lib/api/invoices', () => ({
+  getOrderTransferDetails: async () => null,
   listMyOrderInvoices: async () => [],
   invoiceDownloadUrl: () => '#',
 }));

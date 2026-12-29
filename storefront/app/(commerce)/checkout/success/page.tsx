@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
-import { redirect } from 'next/navigation';
 import { getMyOrder } from '../../../../lib/api/orders';
+import { getOrderTransferDetails } from '../../../../lib/api/invoices';
+import { TransferDetails } from '../../../../components/checkout/TransferDetails';
 import { getSessionCookie } from '../../../../lib/session';
 import { getServerContext } from '../../../../lib/server-context';
 import { StorefrontApiError } from '../../../../lib/api/client';
@@ -11,6 +12,7 @@ import {
   paymentFailureUrl,
   resolvePostPaymentLanding,
 } from '../../../../lib/payments/post-payment-landing';
+import { localeRedirect } from '../../../../lib/i18n/navigation';
 
 /**
  * Checkout Success Page (feature 036, US1). Shows the customer-facing business
@@ -50,16 +52,16 @@ export default async function CheckoutSuccessPage({
     const next = id
       ? `/checkout/success?id=${encodeURIComponent(id)}`
       : '/account/orders';
-    redirect(`/login?next=${encodeURIComponent(next)}`);
+    return await localeRedirect(`/login?next=${encodeURIComponent(next)}`);
   }
-  if (!id) redirect('/account/orders');
+  if (!id) return await localeRedirect('/account/orders');
 
   let order;
   try {
     order = await getMyOrder(session, id);
   } catch (err) {
     if (err instanceof StorefrontApiError && err.status === 404) {
-      redirect('/account/orders');
+      return await localeRedirect('/account/orders');
     }
     throw err;
   }
@@ -74,7 +76,7 @@ export default async function CheckoutSuccessPage({
     paymentKind: order.paymentMethod.kind,
     outcome: undefined,
   });
-  if (landing.kind === 'failure') redirect(paymentFailureUrl(order.id, landing.reason));
+  if (landing.kind === 'failure') return await localeRedirect(paymentFailureUrl(order.id, landing.reason));
 
   const { locale } = await getServerContext();
   // Issue #274 — the tracker used to fire for whatever order this page was
@@ -93,6 +95,12 @@ export default async function CheckoutSuccessPage({
   // a claim the platform hands out once — see
   // `lib/analytics/purchase-conversion.ts`.
   const purchase = purchaseTrackingPayload(order);
+  // As the order page does: an order with nothing left to pay is not told of a transfer, also when
+  // the platform cannot say how to make one (issue #3575).
+  const transfer =
+    order.paymentMethod.kind === 'bank_transfer' && order.paymentStatus === 'awaiting_payment'
+      ? await getOrderTransferDetails(session, order.id)
+      : null;
   return (
     <>
       {/* Feature 049 — GA4 purchase (no-op unless Enhanced Ecommerce is on). */}
@@ -101,7 +109,10 @@ export default async function CheckoutSuccessPage({
         businessId={order.businessId}
         orderId={order.id}
         paymentKind={order.paymentMethod.kind}
+        paymentStatus={order.paymentStatus}
+        payerName={order.payer?.name ?? null}
         locale={locale}
+        transfer={transfer ? <TransferDetails details={transfer} total={order.total} currency={order.currency} locale={locale} /> : null}
       />
     </>
   );

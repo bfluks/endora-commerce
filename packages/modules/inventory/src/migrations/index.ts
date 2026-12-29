@@ -28,6 +28,10 @@ import { Migration20260611T140348InventoryPerWarehouseLowStockThresholds } from 
 import { Migration20260818T081243InventoryStockAllocationOrderItemFk } from './20260818T081243_inventory_stock_allocation_order_item_fk.js';
 import { Migration20260830T182139InventoryOrganizationAttribution } from './20260830T182139_inventory_organization_attribution.js';
 import { Migration20260912T125716InventoryOrganizationWarehouses } from './20260912T125716_inventory_organization_warehouses.js';
+import { Migration20261115T065605InventoryAvailabilityNotificationScope } from './20261115T065605_inventory_availability_notification_scope.js';
+import { Migration20261115T182156InventoryAvailabilityNotificationNotifiedStatus } from './20261115T182156_inventory_availability_notification_notified_status.js';
+import { Migration20261222T140949InventoryStockSyncs } from './20261222T140949_inventory_stock_syncs.js';
+import { Migration20261227T170500InventorySharedVariantStock } from './20261227T170500_inventory_shared_variant_stock.js';
 
 export const migrations = [
   Migration20260503T182812InventoryWorkflow,
@@ -36,6 +40,10 @@ export const migrations = [
   Migration20260818T081243InventoryStockAllocationOrderItemFk,
   Migration20260830T182139InventoryOrganizationAttribution,
   Migration20260912T125716InventoryOrganizationWarehouses,
+  Migration20261115T065605InventoryAvailabilityNotificationScope,
+  Migration20261115T182156InventoryAvailabilityNotificationNotifiedStatus,
+  Migration20261222T140949InventoryStockSyncs,
+  Migration20261227T170500InventorySharedVariantStock,
 ];
 
 export {
@@ -45,4 +53,8 @@ export {
   Migration20260818T081243InventoryStockAllocationOrderItemFk,
   Migration20260830T182139InventoryOrganizationAttribution,
   Migration20260912T125716InventoryOrganizationWarehouses,
+  Migration20261115T065605InventoryAvailabilityNotificationScope,
+  Migration20261115T182156InventoryAvailabilityNotificationNotifiedStatus,
+  Migration20261222T140949InventoryStockSyncs,
+  Migration20261227T170500InventorySharedVariantStock,
 };

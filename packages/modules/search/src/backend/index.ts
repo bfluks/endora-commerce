@@ -1,22 +1,37 @@
+import { randomUUID } from 'node:crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
   CatalogCategoryReadPort,
+  CatalogProductAvailabilityPort,
+  CatalogProductUrlKeyReadPort,
   CatalogProductReadPort,
-  ListingPricePort,
+  ListingPriceDetailPort,
   OrganizationDetailsPort,
+  OrganizationTaxProfilePort,
   SearchQueryPort,
   SearchReindexPort,
+  TaxServicePort,
 } from '@endora-commerce/contracts';
+import { SEARCH_INDEX_PRODUCTS_SYNCED_EVENT, createProductTaxRateResolver } from '@endora-commerce/contracts';
+import type { Redis } from 'ioredis';
+import type { EventBus } from '@endora-commerce/platform/events';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { lazyPort } from '@endora-commerce/platform/kernel';
+import {
+  lazyPort,
+  deferRequireAdmin,
+} from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import { createSearchQueryPort } from './services/search-query-port.js';
 import { createSuggestionPricingEnricher } from './services/suggestion-pricing-enricher.js';
 import type { SuggestionPriceResolverPort } from './services/suggestion-pricing-enricher.js';
 import { searchModule, type SearchModuleOptions, type SearchModuleResult } from './plugin.js';
-import type { SettingChangedPayload } from './services/search-event-subscriber.js';
+import { SEARCH_CATEGORY_CHANGES_COLLECTED_EVENT, type SettingChangedPayload } from './services/search-event-subscriber.js';
 import { SearchPhraseRecord } from './entities/search-phrase-record.entity.js';
+import { createSearchIndexSync, type SearchIndexSync } from './services/search-index-sync.js';
+import { createSearchReindexPort } from './services/search-reindex-port.js';
+import type { SearchIndexWriteGuard } from './services/search-indexer.js';
+import { createSearchIndexSyncQueue, startSearchIndexSyncWorker } from './workers/search-index-sync-worker.js';
 
 /**
  * `search` — six optional options that were never actually optional (feature
@@ -70,6 +85,19 @@ export interface SearchCradle {
    * a module should not have to know which of its callers is a test.
    */
   readonly searchRunWorkers: boolean;
+  /**
+   * The composition's queue connection, or `undefined` where it states it has
+   * none (the shared test server). Decides whether index updates are queued.
+   */
+  readonly moduleQueueRedis: Redis | undefined;
+  readonly eventBus: EventBus;
+  /**
+   * Spec 202 (research R-22) — where every per-product index update goes:
+   * marked for the `search.index_sync` drain where `moduleQueueRedis` is
+   * there, written at once where it is not. A test opts into the queued path
+   * by substituting this name (`moduleOverrides: { searchIndexSync: … }`).
+   */
+  readonly searchIndexSync: SearchIndexSync;
   readonly search: SearchModuleResult;
   readonly searchHandle: SearchModuleResult['handle'];
   /**
@@ -80,10 +108,32 @@ export interface SearchCradle {
    * it on the bulk operation — so the port hands back that rather than the
    * per-channel summaries, and no consumer has to know an index uid exists.
    */
-  readonly searchReindexPort: { reindexAll(): Promise<{ documentCount: number }> };
+  readonly searchReindexPort: SearchReindexPort;
 }
 
 export function registerModule(ctx: ModuleContext): void {
+  /**
+   * `SearchIndexer.syncProducts` over a fresh EntityManager, on the live indexer; the drain hands
+   * its lease as `guard`, asked before each enqueue.
+   */
+  const syncProducts = (productIds: readonly string[], guard?: SearchIndexWriteGuard): Promise<unknown> => {
+    const { search, emFactory } = ctx.cradle<SearchCradle>();
+    return search.handle.indexer.syncProducts(emFactory(), productIds, undefined, guard);
+  };
+
+  ctx.di.register({
+    searchIndexSync: ctx
+      .asFunction(({ moduleQueueRedis }: SearchCradle): SearchIndexSync =>
+        createSearchIndexSync({
+          moduleQueueRedis,
+          sync: syncProducts,
+          log: ctx.log,
+          openQueue: (redis, prefix) => createSearchIndexSyncQueue(redis, prefix),
+        }),
+      )
+      .singleton(),
+  });
+
   ctx.di.register({
     search: ctx
       .asFunction(({ emFactory, searchRunWorkers }: SearchCradle): SearchModuleResult =>
@@ -105,6 +155,14 @@ export function registerModule(ctx: ModuleContext): void {
           // reserves for the membership accessor. A statement names no import
           // specifier, so neither was visible to Phase C.
           catalogCategories: lazyPort<CatalogCategoryReadPort>(ctx, 'catalogCategoryReadPort'),
+          // Feature 163 — documents carry availability per channel language,
+          // and hydration asks `catalog` again for every hit.
+          catalogAvailability: lazyPort<CatalogProductAvailabilityPort>(
+            ctx,
+            'catalogProductAvailabilityPort',
+          ),
+          // Feature 163 (T113a, R28) — a result card links to the effective key.
+          catalogUrlKeys: lazyPort<CatalogProductUrlKeyReadPort>(ctx, 'catalogProductUrlKeyReadPort'),
           salesChannelMembership: lazyPort<SalesChannelMembershipPort>(
             ctx,
             'salesChannelMembershipPort',
@@ -118,8 +176,7 @@ export function registerModule(ctx: ModuleContext): void {
             'settingsAdminService',
           ),
           credentials: lazyPort<SearchModuleOptions['credentials']>(ctx, 'credentialsService'),
-          requireAdmin: (permission) => async (req, reply) =>
-            ctx.cradle<SearchCradle>().requireAdmin(permission)(req, reply),
+          requireAdmin: deferRequireAdmin(() => ctx.cradle<SearchCradle>().requireAdmin),
           resolveAdminAuditContext: (req) =>
             ctx.cradle<SearchCradle>().adminAuditActorResolver(req),
           // Built here rather than in a root: the enricher is this module's own
@@ -128,13 +185,28 @@ export function registerModule(ctx: ModuleContext): void {
             catalogProducts: lazyPort<CatalogProductReadPort>(ctx, 'catalogProductReadPort'),
             organizations: lazyPort<OrganizationDetailsPort>(ctx, 'organizationDetailsPort'),
             pricingService: lazyPort<SuggestionPriceResolverPort>(ctx, 'pricingService'),
+            productTaxRates: createProductTaxRateResolver({
+              taxProfiles: lazyPort<OrganizationTaxProfilePort>(ctx, 'organizationTaxProfilePort'),
+              taxes: lazyPort<TaxServicePort>(ctx, 'taxService'),
+            }),
           }),
           // Issue #132 — the result list prices through the same port the
           // popup already used.
-          listingPrices: lazyPort<ListingPricePort>(ctx, 'pricingService'),
+          listingPrices: lazyPort<ListingPriceDetailPort>(ctx, 'pricingService'),
           // ...and, now, the same organisation read the popup already used, so
           // both halves of the search box quote one figure to one buyer.
           organizations: lazyPort<OrganizationDetailsPort>(ctx, 'organizationDetailsPort'),
+          // Spec 202 (R-22) — read per mark, so a substituted registration is
+          // the one that answers, and the inline mode's indexer (this module's
+          // own) is not resolved while this one is being built.
+          indexSync: {
+            mark: (productIds, options) => ctx.cradle<SearchCradle>().searchIndexSync.mark(productIds, options),
+            exclusive: (reason, work, options) => ctx.cradle<SearchCradle>().searchIndexSync.exclusive(reason, work, options),
+            markSettingsDirty: () => ctx.cradle<SearchCradle>().searchIndexSync.markSettingsDirty(),
+            categoryScope: (channelId) => ctx.cradle<SearchCradle>().searchIndexSync.categoryScope(channelId),
+            recordCategoryScope: (channelId, restricted) =>
+              ctx.cradle<SearchCradle>().searchIndexSync.recordCategoryScope(channelId, restricted),
+          },
         }),
       )
       .singleton(),
@@ -181,17 +253,20 @@ export function registerModule(ctx: ModuleContext): void {
    *
    * It runs over `search.handle.indexer` — the instance `searchModule` already
    * built — so a composition holds exactly one indexer and one Meilisearch
-   * client, whichever entry point triggers the reindex.
+   * client, whichever entry point triggers the reindex. `reindexProducts`
+   * marks the products for the index-sync drain (spec 202, R-22).
    */
   ctx.di.providePort<SearchReindexPort>(
     'searchReindexPort',
     ctx
-      .asFunction(({ search, emFactory }: SearchCradle): SearchReindexPort => ({
-        async reindexAll(): Promise<{ documentCount: number }> {
-          const results = await search.handle.indexer.reindexAllChannels(emFactory());
-          return { documentCount: results.reduce((sum, r) => sum + r.documentCount, 0) };
-        },
-      }))
+      .asFunction(({ search, emFactory }: SearchCradle): SearchReindexPort =>
+        createSearchReindexPort({
+          emFactory,
+          indexer: search.handle.indexer,
+          subscriber: search.handle.subscriber,
+          exclusive: (reason, work, options) => ctx.cradle<SearchCradle>().searchIndexSync.exclusive(reason, work, options),
+        }),
+      )
       .singleton(),
   );
 
@@ -210,14 +285,20 @@ export function registerModule(ctx: ModuleContext): void {
    */
   const subscriber = (): SearchModuleResult['handle']['subscriber'] =>
     ctx.cradle<SearchCradle>().search.handle.subscriber;
+  const emitCategoryChangesCollected = (): void => {
+    ctx.cradle<SearchCradle>().eventBus.emit(
+      SEARCH_CATEGORY_CHANGES_COLLECTED_EVENT as never,
+      { eventId: randomUUID(), occurredAt: new Date().toISOString() } as never,
+    );
+  };
 
   ctx.subscribe('product.created.v1', async (payload) => {
     const { productId } = payload as { productId: string };
     await subscriber().onProductUpserted(productId, 'product.created.v1');
   });
+  // Spec 216 (FR-047) — an update of SEO values only is skipped: no index document holds one.
   ctx.subscribe('product.updated.v1', async (payload) => {
-    const { productId } = payload as { productId: string };
-    await subscriber().onProductUpserted(productId, 'product.updated.v1');
+    await subscriber().onProductUpdated(payload as { productId: string; changedFields?: readonly string[] });
   });
   ctx.subscribe('product.archived.v1', async (payload) => {
     const { productId } = payload as { productId: string };
@@ -227,17 +308,37 @@ export function registerModule(ctx: ModuleContext): void {
     const { productId } = payload as { productId: string };
     await subscriber().onProductRemoved(productId, 'product.deleted.v1');
   });
-  // Issue #240 — a product's channels decide which indexes hold it, and the
-  // binding of a new product to the default channel happens after
-  // `product.created.v1`, so this is what indexes a created product.
+  // Issue #240 — a product's channels decide which indexes hold it, so
+  // this is what indexes a created product: `catalog` binds it to its channels in the create's own
+  // transaction, and each binding is announced once that commits. Spec 202
+  // (R-22) — like every per-product handler here it marks and returns: a rule
+  // admitting 34 288 products no longer waits on Meilisearch per event.
+  //
+  // Issue #2680 — a category's change is collected, not handled at once: a bulk import or an
+  // assignment of many categories announces one per category, one after another, and the writer
+  // waits. The first one collected queues {@link SEARCH_CATEGORY_CHANGES_COLLECTED_EVENT}; all of a
+  // commit's events are queued before the first is dispatched and one emitted meanwhile is queued
+  // behind them, so that signal finds the whole commit collected and each channel is re-projected
+  // once. It stays inside the commit's own dispatch.
   ctx.subscribe('sales_channels.membership_changed', async (payload) => {
-    await subscriber().onSalesChannelMembershipChanged(
-      payload as { channelId: string; entityType: string; entityId: string; op: 'add' | 'remove' },
-    );
+    const change = payload as { channelId: string; entityType: string; entityId: string; op: 'add' | 'remove' };
+    if (change.entityType === 'category') {
+      if (subscriber().collectCategoryMembershipChange(change)) emitCategoryChangesCollected();
+      return;
+    }
+    await subscriber().onSalesChannelMembershipChanged(change);
   });
-  ctx.subscribe('category.updated.v1', async (payload) => {
-    const { categoryId } = payload as { categoryId: string };
-    await subscriber().onCategoryUpdated(categoryId);
+  ctx.subscribe(SEARCH_CATEGORY_CHANGES_COLLECTED_EVENT as never, async () => {
+    await subscriber().handleCollectedCategoryChanges();
+  });
+  // Issue #3312 — collected too: a categories import announces one per category it changed. One
+  // signal per event, so that one lost to a switch-off leaves no change waiting.
+  ctx.subscribe('category.updated.v1', (payload) => {
+    if (subscriber().collectCategoryUpdate(payload)) emitCategoryChangesCollected();
+  });
+  // Issue #1971 — a deleted category's slug leaves its products' documents.
+  ctx.subscribe('category.deleted.v1', async (payload) => {
+    await subscriber().onCategoryDeletedEvent(payload);
   });
   ctx.subscribe('attribute.updated.v1', async () => {
     await subscriber().onAttributeUpdated();
@@ -257,6 +358,31 @@ export function registerModule(ctx: ModuleContext): void {
 
   ctx.routes(async (app) => {
     await ctx.cradle<SearchCradle>().search.plugin(app);
+  });
+
+  /**
+   * Spec 202 (research R-22) — the `search.index_sync` drain, built where this
+   * process runs `search`'s workers and the composition offers a queue
+   * connection, and attached with `ctx.worker` so it stops with the module
+   * (Principle XVII): while `search` is off nothing is marked (the
+   * subscriptions above are gated), the worker pauses, and what is already
+   * pending drains on re-enable. The announcement is dispatched from the
+   * worker process, outside any event scope, so it reaches subscribers at once.
+   */
+  ctx.routes(async (app) => {
+    const cradle = ctx.cradle<SearchCradle>();
+    app.addHook('onClose', () => cradle.searchIndexSync.close());
+    await startSearchIndexSyncWorker({
+      runWorkers: cradle.searchRunWorkers,
+      moduleQueueRedis: cradle.moduleQueueRedis,
+      sync: syncProducts,
+      // Spec 202 (re-review W5) — an attribute's settings rewrite deferred while the lease was busy.
+      refreshSettings: (guard) => cradle.search.handle.indexer.refreshAttributeSettings(cradle.emFactory(), guard),
+      emit: (event) => cradle.eventBus.emit(SEARCH_INDEX_PRODUCTS_SYNCED_EVENT, event),
+      log: ctx.log,
+      attach: (worker) => ctx.worker(worker, { logger: app.log }),
+      onClose: (close) => app.addHook('onClose', close),
+    });
   });
 }
 

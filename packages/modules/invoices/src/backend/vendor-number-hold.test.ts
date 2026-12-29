@@ -3,8 +3,10 @@ import { serializerCompiler, validatorCompiler } from '@fastify/type-provider-zo
 import type { EntityManager } from '@mikro-orm/postgresql';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InvoiceDetail, OrderItemRecord, OrderReadPort, OrderRecord } from '@endora-commerce/contracts';
+import type { Command, CommandBus } from '@endora-commerce/platform/commands';
 import { withSystemScope } from '@endora-commerce/platform/tenancy';
 import { Invoice } from './entities/invoice.entity.js';
+import { InvoiceDeferredIssue } from './entities/invoice-deferred-issue.entity.js';
 import { InvoiceLine } from './entities/invoice-line.entity.js';
 import { registerInvoicesAdminRoutes } from './routes.admin.js';
 import type {
@@ -13,7 +15,7 @@ import type {
 } from './routes.admin.js';
 import { InvoiceService } from './services/invoice-service.js';
 
-const OWN_ENTITIES: readonly unknown[] = [Invoice, InvoiceLine];
+const OWN_ENTITIES: readonly unknown[] = [Invoice, InvoiceLine, InvoiceDeferredIssue];
 
 function ownEntitiesOnly(): () => EntityManager {
   const guard = (entity: unknown): void => {
@@ -30,7 +32,7 @@ function ownEntitiesOnly(): () => EntityManager {
   const create = (entity: unknown, data: Record<string, unknown>): Record<string, unknown> => {
     guard(entity);
     if (entity === Invoice) {
-      invoice = { id: 'inv-1', ...data };
+      invoice = { id: '00000000-0000-4000-8000-781000000010', ...data };
       return invoice;
     }
     const line = { id: `line-${lines.length + 1}`, ...data };
@@ -39,8 +41,9 @@ function ownEntitiesOnly(): () => EntityManager {
   };
   const tx = {
     create,
-    persistAndFlush: async () => {},
+    persist: () => ({ flush: async () => {} }),
     flush: async () => {},
+    nativeDelete: async () => 0,
   };
   const em = {
     create,
@@ -56,6 +59,28 @@ function ownEntitiesOnly(): () => EntityManager {
     transactional: async <T>(cb: (t: unknown) => Promise<T>): Promise<T> => cb(tx),
   } as unknown as EntityManager;
   return () => em;
+}
+
+/**
+ * Runs an issuance Command on the fake entity manager's transaction, as the
+ * Command Bus does since issue #2474, with no operator in scope. What the
+ * Command would record is kept in `recorded`.
+ */
+function transactionalRunner(
+  emFactory: () => EntityManager,
+  recorded: Array<Record<string, unknown>> = [],
+): Pick<CommandBus, 'run'> {
+  return {
+    run: <T>(command: Command<T>): Promise<T> =>
+      emFactory().transactional(async (em) => {
+        const outcome = await command.run({
+          em,
+          actor: { actorAdminUserId: null, impersonatedCustomerAccountId: null, kind: 'system' },
+        });
+        if (!outcome.skipAudit) recorded.push({ action: command.action, objectId: command.objectId, stateAfter: outcome.after ?? null });
+        return outcome.result;
+      }),
+  };
 }
 
 function orderRecord(): OrderRecord {
@@ -118,12 +143,17 @@ function orderItem(): OrderItemRecord {
 function readPort(order: OrderRecord, items: OrderItemRecord[]): OrderReadPort {
   return {
     findById: async () => order,
+    findByIdForCustomer: async () => order,
     findByIds: async () => [order],
     listAll: async () => [order],
     listItems: async () => items,
+    listItemsForOrders: async () => items,
     findIdsByBusinessIdLike: async () => [order.id],
+    findIdsByBusinessId: async () => [order.id],
     salesChannelIdsForCustomer: async () => [order.salesChannelId],
     findStatusDefinition: async () => null,
+    isTerminal: async () => false,
+    listPurchasesOfProductForCustomer: async () => [],
   };
 }
 
@@ -143,12 +173,13 @@ function issueService(
   routing: ConstructorParameters<typeof InvoiceService>[7],
   emailOnReady?: (invoiceId: string) => Promise<void>,
 ): InvoiceService {
+  const emFactory = ownEntitiesOnly();
   return new InvoiceService(
-    ownEntitiesOnly(),
+    emFactory,
     readPort(orderRecord(), [orderItem()]),
     { next: async () => 'FV 1/2026' } as unknown as ConstructorParameters<typeof InvoiceService>[2],
     SELLER as unknown as ConstructorParameters<typeof InvoiceService>[3],
-    undefined,
+    transactionalRunner(emFactory),
     undefined,
     emailOnReady,
     routing,
@@ -177,6 +208,7 @@ const PENDING_DETAIL = {
   grossTotal: 123,
   paidTotal: 0,
   amountDue: 123,
+  overpayment: 0,
   total: 123,
   originalInvoiceId: null,
   templateId: null,
@@ -223,7 +255,7 @@ describe('invoices — vendor number hold (mode B)', () => {
       },
     );
 
-    // `InvoiceService.issue` asks `isOrgInScope`, which refuses outside a tenant
+    // `InvoiceService.issue` asks `orgInScope`, which refuses outside a tenant
     // context. The route supplies one in production and `backend`'s harness
     // supplied one to every test in the run (`backend/test/tenancy-setup.ts`);
     // this package's own vitest configuration installs no such default, so the
@@ -284,9 +316,10 @@ describe('invoices — send-on-issue skips a pending vendor hold', () => {
       }),
       requireAdmin: () => async () => undefined,
       invoiceService: {
-        issue: vi.fn(async () => PENDING_DETAIL),
+        issueWithOutcome: vi.fn(async () => ({ detail: PENDING_DETAIL })),
       } as unknown as InvoicesAdminDeps['invoiceService'],
       documents: { render: async () => { throw new Error('not rendered in this test'); } },
+      proformaOnOrder: { missingFor: async () => [] },
       emailDispatcher: {
         dispatch,
         sendOnIssueEnabled,
@@ -297,9 +330,15 @@ describe('invoices — send-on-issue skips a pending vendor hold', () => {
       // answers "no administrator" — the same value the route reads when the
       // request carries no admin session.
       resolveAdminUserId: () => null,
+      deferredInvoices: { find: async () => null },
+      debitNotes: { list: async () => { throw new Error('unused'); }, get: async () => { throw new Error('unused'); }, issuedLabels: async () => null },
+      debitNoteProse: {},
     };
 
     const app: FastifyInstance = Fastify();
+    // The platform's error envelope decorates every request with its response
+    // language; the issue route reads it (issue #2602).
+    app.decorateRequest('responseLanguage', async () => 'en');
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
     await registerInvoicesAdminRoutes(app, deps);

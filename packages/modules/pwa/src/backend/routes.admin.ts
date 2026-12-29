@@ -7,12 +7,13 @@
 import multipart from '@fastify/multipart';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import webpush from 'web-push';
+import { generateVAPIDKeys } from 'web-push';
 import { z } from 'zod';
 import {
   PWA_PERMISSIONS,
   PWA_SETTING_CODES,
   CreatePushMessageRequestSchema,
+  organizationCompanyTaxId,
   UpdatePwaConfigRequestSchema,
 } from '@endora-commerce/contracts';
 import type {
@@ -21,6 +22,7 @@ import type {
   OrganizationDetailsPort,
 } from '@endora-commerce/contracts';
 import { SalesChannel } from '@endora-commerce/platform/kernel';
+import { organizationsInReach } from './services/organizations-in-reach.js';
 import type { PwaConfigResolver } from './services/pwa-config-resolver.js';
 import { PwaIconInvalid, type PwaIconService } from './services/pwa-icon-service.js';
 import type { PushSubscriptionService } from './services/push-subscription-service.js';
@@ -232,7 +234,7 @@ export async function registerPwaAdminRoutes(
   // POST /admin/pwa/vapid/generate — generate + persist a VAPID key pair.
   app.post('/api/v1/admin/pwa/vapid/generate', { preHandler: writeGate }, async (request, reply) => {
     const actor = deps.resolveAuditContext(request);
-    const keys = webpush.generateVAPIDKeys();
+    const keys = generateVAPIDKeys();
     await deps.settingsWrite.setValueForAllChannels(PWA_SETTING_CODES.VAPID_PUBLIC_KEY, keys.publicKey, null, actor);
     await deps.settingsWrite.setValueForAllChannels(PWA_SETTING_CODES.VAPID_PRIVATE_KEY, keys.privateKey, null, actor);
     return reply.send({ publicKey: keys.publicKey });
@@ -362,8 +364,12 @@ export async function registerPwaAdminRoutes(
       // `searchByName` matches the diacritic-folded `name_search` column the
       // owner maintains, so "lodz" now finds "Łódź" — the local `$ilike` on
       // `name` never did.
-      const rows = await deps.organizationDetails.searchByName(search, limit);
-      return { data: { items: rows.map((r) => ({ id: r.id, name: r.name, taxId: r.taxId })) } };
+      const rows = await organizationsInReach(
+        (page) => deps.organizationDetails.searchByName(search, page),
+        limit,
+      );
+      // A personal Organization has no tax ID (`specs/177-tax-id-scope/`), so no hint.
+      return { data: { items: rows.map((r) => ({ id: r.id, name: r.name, taxId: organizationCompanyTaxId(r) })) } };
     },
   );
 

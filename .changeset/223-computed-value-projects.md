@@ -1,0 +1,12 @@
+---
+"@endora-commerce/mod-projects": minor
+---
+
+Projects can **compute a project's value** from its linked records: the sum of its counting orders at their net goods amount, or, while no order counts, the latest quote's amount, in one currency, never converted. The setting it depends on, **Automatic project values** (`projects.automatic_values`), is offered together with the override by hand (see that note) and is off by default; with it off every answer, screen and figure is what it was.
+
+- **Bookkeeping that keeps a figure due.** Migration `projects_computed_value` (reversible) adds the stored figure and a revision counter to `projects`; existing projects start out due and manual values are untouched. Links, unlinks, both merges, order status changes and the quote events raise the counter whatever the setting, so nothing is missed when it is turned on.
+- **A background sweep.** A new BullMQ Job Scheduler, `projects-value-sweep`, fires every 20 seconds and recomputes what is due, what waits for Quote Requests and what was not checked for an hour, in batches of 200, at most 50 batches per tick. It computes nothing while the setting is off or Projects is switched off, stops between batches when Projects is switched off, never waits for a row an editor holds, and puts off a project whose records cannot be read, logging the full error.
+- **Shown only to who may see it.** The list, its sort by value, analytics and `projectReadPort` read the value in effect for the reader; the project's own screen computes it live. A reader who may not read the kind of record a value comes from, cannot reach that record or from whom Quote Requests hides the quote gets it as unavailable, with neither amount nor currency anywhere.
+- **Admin, while the setting is on:** the project header says the value and its origin (from orders, from a quote with its agreement, entered by hand), names orders left out for their currency, says *Unavailable* apart from *No value* with a hint, and shows a manual value that is kept but not in use. The list says *Unavailable* in words and marks a value entered by hand; *Linked records* show what counts, at its net amount, and what is left out and why; analytics figures count apart the projects they left out as unavailable. Texts in English and Polish.
+
+A computed value is bookkeeping: it writes no history entry and moves neither `version` nor `updated_at`.
