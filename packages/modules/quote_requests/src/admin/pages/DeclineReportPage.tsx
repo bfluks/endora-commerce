@@ -134,9 +134,9 @@ export function DeclineReportPage(): ReactNode {
     const value = row[side];
     const linked = side !== 'total' || row.reason !== null || shown.totals.closerNotRecorded === 0;
     return (
-      <TableCell className="text-right whitespace-nowrap">
+      <TableCell className="text-right whitespace-nowrap max-sm:px-1">
         {count(value.count, linked ? reportLink(shown.range, row, side === 'total' ? undefined : side) : null, `${reasonName(row)}, ${columnName[side]}`)}
-        <span className="ml-1 text-xs text-muted-foreground">({share(value.share)})</span>
+        <span className="block text-xs text-muted-foreground sm:ml-1 sm:inline">({share(value.share)})</span>
       </TableCell>
     );
   };
@@ -195,7 +195,7 @@ export function DeclineReportPage(): ReactNode {
           description={own('report.empty.description')}
         />
       ) : (
-        <div className="overflow-x-auto">
+        <div>
           <Table>
             <TableCaption className="sr-only">
               {own('report.table.caption', { from: formatDate(report.range.from, language), to: formatDate(report.range.to, language) })}
@@ -203,9 +203,9 @@ export function DeclineReportPage(): ReactNode {
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">{own('report.column.reason')}</TableHead>
-                <TableHead scope="col" className="text-right">{columnName.customer}</TableHead>
-                <TableHead scope="col" className="text-right">{columnName.admin}</TableHead>
-                <TableHead scope="col" className="text-right">{columnName.total}</TableHead>
+                <TableHead scope="col" className="text-right max-sm:px-1">{columnName.customer}</TableHead>
+                <TableHead scope="col" className="text-right max-sm:px-1">{columnName.admin}</TableHead>
+                <TableHead scope="col" className="text-right max-sm:px-1">{columnName.total}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

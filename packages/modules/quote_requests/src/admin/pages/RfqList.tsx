@@ -1152,10 +1152,10 @@ export function RfqList(): ReactNode {
                   </p>
                 ) : null}
               </div>
-              <fieldset className="space-y-1">
+              <fieldset className="space-y-1 sm:col-span-2">
                 <legend className="text-sm font-medium">{own('list.filter.closed')}</legend>
                 <div className="flex flex-wrap gap-2">
-                  <div className="min-w-0 flex-1 space-y-1">
+                  <div className="min-w-40 flex-1 space-y-1">
                     <Label htmlFor={`${filterId}-closed-from`} className="text-xs font-normal text-muted-foreground">
                       {own('list.filter.closedFrom')}
                     </Label>
@@ -1167,7 +1167,7 @@ export function RfqList(): ReactNode {
                       aria-describedby={`${filterId}-closed-hint`}
                     />
                   </div>
-                  <div className="min-w-0 flex-1 space-y-1">
+                  <div className="min-w-40 flex-1 space-y-1">
                     <Label htmlFor={`${filterId}-closed-to`} className="text-xs font-normal text-muted-foreground">
                       {own('list.filter.closedTo')}
                     </Label>
