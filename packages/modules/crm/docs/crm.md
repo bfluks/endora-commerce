@@ -1840,9 +1840,12 @@ reached — by a trigger or by the order-status mapping — is final.
 **The two change triggers repeat.** Every other trigger moves an opportunity once; these move it once
 per change request, by the request's number: asking, answering, asking again and answering again
 moves the card four times. The quote's state decides, not the order the notices arrive in: the same
-notice twice moves the card once, a late one for a state that has passed moves nothing, and a card
-never stays in *Being changed* once the quote is answered or closed. The customer's comment is
-neither shown on the opportunity nor sent anywhere; the history names the trigger and the quote.
+notice twice moves the card once, and a late one for a state that has passed moves nothing. Once
+the quote is answered or closed, the card leaves *Being changed* when the answering or closing
+trigger is mapped to a stage and the workflow permits that move; a trigger with no stage, or a move
+the workflow or a guard refuses, leaves the card in *Being changed*, and a refused move is recorded
+in its history. The customer's comment is neither shown on the opportunity nor sent anywhere; the
+history names the trigger and the quote.
 
 **The lost reason.** When a decline or a cancel closes the opportunity, its history keeps the
 quote's decline reason in the platform's default language followed by the comment
@@ -1941,7 +1944,9 @@ and can be run again.
 card stays where it is, and the stored outcomes are kept and used again after you roll forward.
 Then the background catch-up moves a card for a change that still holds; one that has passed is
 not applied. **Rolling back the migration is
-refused while the table holds an outcome**; roll forward instead.
+refused while the table holds an outcome**; roll forward instead. While a rollback of the migration
+runs it holds `crm_opportunities` exclusively, so opportunities can be neither read nor written for
+its short duration.
 
 ## Creating an order or a quote request from an opportunity
 

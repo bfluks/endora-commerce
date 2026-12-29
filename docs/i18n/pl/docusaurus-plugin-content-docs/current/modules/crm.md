@@ -1910,10 +1910,13 @@ ostateczny.
 **Oba wyzwalacze zmian się powtarzają.** Każdy inny wyzwalacz przesuwa szansę raz; te przesuwają ją
 raz na każdą prośbę o zmianę, według jej numeru: prośba, odpowiedź, kolejna prośba i kolejna
 odpowiedź przesuwają kartę cztery razy. Rozstrzyga stan oferty, a nie kolejność, w jakiej docierają
-powiadomienia: to samo powiadomienie dwa razy przesuwa kartę raz, spóźnione powiadomienie o stanie,
-który minął, niczego nie przesuwa, a karta nigdy nie zostaje w etapie *W trakcie zmian*, gdy na
-ofertę odpowiedziano albo ją zamknięto. Komentarz klienta nie jest pokazywany przy szansie ani
-nigdzie wysyłany; historia nazywa wyzwalacz i ofertę.
+powiadomienia: to samo powiadomienie dwa razy przesuwa kartę raz, a spóźnione powiadomienie o
+stanie, który minął, niczego nie przesuwa. Gdy na ofertę odpowiedziano albo ją zamknięto, karta
+opuszcza etap *W trakcie zmian*, jeśli wyzwalacz odpowiedzi lub zamknięcia ma przypisany etap, a
+workflow pozwala na to przesunięcie; wyzwalacz bez etapu albo przesunięcie odrzucone przez workflow
+lub strażnika zostawia kartę w etapie *W trakcie zmian*, a odrzucone przesunięcie jest zapisywane w
+jej historii. Komentarz klienta nie jest pokazywany przy szansie ani nigdzie wysyłany; historia
+nazywa wyzwalacz i ofertę.
 
 **Powód przegranej.** Gdy odrzucenie albo anulowanie zamyka szansę, jej historia zachowuje powód
 odrzucenia oferty w domyślnym języku platformy, a po nim komentarz (*powód – komentarz*), jedno z
@@ -2014,7 +2017,8 @@ kończy się błędem po 3 sekundach, niczego nie zmienia i można ją uruchomi�
 tam, gdzie jest, a zapisane wyniki są zachowane i znów używane po powrocie do tego wydania. Wtedy
 nadrabianie w tle przesuwa kartę dla zmiany, która nadal obowiązuje; zmiana, która minęła, nie
 zostaje zastosowana. **Wycofanie migracji jest odrzucane, dopóki tabela zawiera jakikolwiek wynik**;
-zamiast tego przejdź na nowsze wydanie.
+zamiast tego przejdź na nowsze wydanie. Wycofanie migracji na czas swojego krótkiego działania
+blokuje `crm_opportunities` na wyłączność, więc szans nie można wtedy ani odczytać, ani zapisać.
 
 ## Tworzenie zamówienia albo zapytania ofertowego z poziomu szansy
 
