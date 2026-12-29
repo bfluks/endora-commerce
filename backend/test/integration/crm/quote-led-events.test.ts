@@ -30,6 +30,11 @@ import {
 
 type Emitted = { name: string; payload: Record<string, unknown> };
 
+const REASON_ID = '00000000-0000-4000-8000-0000000c2251';
+const REASON_CODE = 's225_too_expensive';
+/** The reason's name in whichever language is the platform default. */
+const REASON_NAMES = ['Too expensive', 'Za drogo'];
+
 /**
  * `specs/209-quote-led-crm/` T046 (AQ-1 = A, SEC-1 = A, FR-044, FR-053) — every transition sends
  * `status_changed.v2` beside v1, and a closing one `closed.v2` beside v1: v1 keeps the legacy
@@ -172,6 +177,8 @@ describe('crm quote-led mode — the status events v1 and v2', () => {
   afterAll(async () => {
     restoreQueue?.();
     vi.restoreAllMocks();
+    // Archived, so no later file of the run finds a reason it must give: the quotes keep naming it.
+    await sql(`update "quote_decline_reasons" set "archived_at" = now() where "id" = ?`, [REASON_ID]);
     await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, false);
     await restoreDefaultCrmWorkflow(h.em());
     await teardownBackendServer(h);
@@ -332,5 +339,84 @@ describe('crm quote-led mode — the status events v1 and v2', () => {
       const parsed = CRM_WEBHOOK_EVENT_SCHEMAS[name as keyof typeof CRM_WEBHOOK_EVENT_SCHEMAS].safeParse(payload);
       expect(parsed.success, `${name}: ${JSON.stringify(parsed.error?.issues)}`).toBe(true);
     }
+  });
+
+  /**
+   * `specs/225-quote-decline-reasons/` T055 (FR-052, research R-14) — the lost reason is the
+   * reason's name in the platform default language and the comment. An operator's cancel publishes
+   * that stored text, cut at 2000 characters like the stored one; a customer's decline publishes none.
+   */
+  describe('with a decline reason (spec 225)', () => {
+    beforeAll(async () => {
+      await sql(
+        `insert into "quote_decline_reasons" ("id", "code", "default_name", "name", "position", "created_at", "updated_at")
+         values (?, ?, 'Too expensive', '{"en":"Too expensive","pl":"Za drogo"}'::jsonb, 1, now(), now())`,
+        [REASON_ID, REASON_CODE],
+      );
+    });
+
+    async function sharedQuote(): Promise<{ id: string; opportunityId: string }> {
+      const quote = await whenCrmEventSettled(h, 'rfq.created.v1', () => true, () => submitCrmQuoteRequest(h));
+      const opportunityId = await opportunityOf(quote.id);
+      await modify(quote.id);
+      await settle(async () => expect(await stageOf(opportunityId)).toBe('shared'));
+      return { id: quote.id, opportunityId };
+    }
+    const storedReason = async (opportunityId: string, trigger: string) =>
+      (
+        await sql<{ reason: string | null }>(
+          `select "reason" from "crm_opportunity_status_history" where "opportunity_id" = ? and "cause_trigger" = ?`,
+          [opportunityId, trigger],
+        )
+      )[0]?.reason;
+
+    it('an operator’s cancel publishes the stored name and comment, cut at 2000 characters in both', async () => {
+      const comment = 'c'.repeat(1990);
+      const { id, opportunityId } = await sharedQuote();
+      const res = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/quote-requests/${id}/cancel`,
+        cookies: CRM_ADMIN,
+        headers: { 'if-match': `"${await adminVersion(id)}"` },
+        payload: { reason: comment, reasonCode: REASON_CODE },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      await settle(async () => expect(jobsOf(opportunityId, CRM_EVENTS.CLOSED_V2)).toHaveLength(1));
+
+      const stored = await storedReason(opportunityId, 'canceled');
+      expect(REASON_NAMES.map((name) => `${name} – ${comment}`.slice(0, 1999) + '…')).toContain(stored);
+      expect(stored).toHaveLength(2000);
+      expect(jobsOf(opportunityId, CRM_EVENTS.STATUS_CHANGED).at(-1)?.payload).toMatchObject({ reason: stored });
+      expect(jobsOf(opportunityId, CRM_EVENTS.STATUS_CHANGED_V2).at(-1)?.payload).toMatchObject({
+        reason: stored,
+        causeTrigger: 'canceled',
+        reasonKind: 'operator_cancellation',
+      });
+    });
+
+    it('a customer’s decline keeps the name and comment in CRM and publishes nothing', async () => {
+      const comment = 'S225 a customer’s own words';
+      const { id, opportunityId } = await sharedQuote();
+      const detail = await h.app.inject({ method: 'GET', url: `/api/v1/quote-requests/${id}`, cookies: CRM_CUSTOMER });
+      const revision = (detail.json() as { data: { currentRevisionNumber: number } }).data.currentRevisionNumber;
+      const res = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/quote-requests/${id}/reject-revision`,
+        cookies: CRM_CUSTOMER,
+        payload: { expectedRevisionNumber: revision, reason: comment, reasonCode: REASON_CODE },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      await settle(async () => expect(jobsOf(opportunityId, CRM_EVENTS.CLOSED_V2)).toHaveLength(1));
+
+      expect(REASON_NAMES.map((name) => `${name} – ${comment}`)).toContain(await storedReason(opportunityId, 'rejected'));
+      expect(jobsOf(opportunityId, CRM_EVENTS.STATUS_CHANGED).at(-1)?.payload).toMatchObject({ reason: null });
+      expect(jobsOf(opportunityId, CRM_EVENTS.STATUS_CHANGED_V2).at(-1)?.payload).toMatchObject({
+        reason: null,
+        causeTrigger: 'rejected',
+        reasonKind: 'customer_rejection',
+      });
+      expect(JSON.stringify(jobs)).not.toContain(comment);
+      expect(JSON.stringify(emitted.filter((event) => event.name.startsWith('crm.')))).not.toContain(comment);
+    });
   });
 });
