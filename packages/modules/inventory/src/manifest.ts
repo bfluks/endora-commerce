@@ -116,7 +116,8 @@ const settings = defineModuleSettingsManifest({
     {
       code: INVENTORY_SETTING_CODES.LOW_STOCK_ALERT_RECIPIENT_EMAIL,
       name: 'Low-stock alert recipient email',
-      description: 'Email to receive low-stock alerts. Empty falls back to the platform admin.',
+      description:
+        'Receives low-stock alerts. While empty, INVENTORY_LOW_STOCK_RECIPIENT is used; without it no alert is sent.',
       groupCode: 'inventory',
       valueType: 'string',
       defaultValue: '',
@@ -191,6 +192,11 @@ export const manifest = defineModuleManifest({
   // owner is non-deactivatable, so the declaration buys install and migration
   // order rather than a flip-time refusal.
   dependencies: [
+    // `_i18n` owns `adminI18nService`, from which the low-stock alert's fallback
+    // text is written in the system-default channel's language (issue #2581). It
+    // declares `activation.nonDeactivatable`, so the edge costs no operator an
+    // activation control.
+    '_i18n',
     'audit_logs',
     'auth',
     'catalog',
@@ -216,6 +222,33 @@ export const manifest = defineModuleManifest({
         'effectively present, so an absent contributor costs the host nothing and an ' +
         'absent host holds a table nobody walks. Declaring the edge would make an ' +
         'optional assistant undeactivatable for as long as stock is tracked.',
+    },
+    {
+      // `specs/219-erp-stock-sync/` FR-020, FR-024.
+      moduleId: 'api_keys',
+      name: 'requireApiKey',
+      kind: 'refuses-without',
+      whenAbsent:
+        'an ERP can no longer push stock: the stock synchronisation endpoints answer 503 until API keys are switched back on',
+      reason:
+        'The gate on `/api/v1/external/inventory/stock-syncs`, the only caller of which is a machine holding an ' +
+        '`inventory:write` key. Not `dependencies`: that would make API keys impossible to switch off while stock ' +
+        'is tracked, and an operator who has no integration must keep that switch. Not `degrades-without` with a ' +
+        '401 either: an ERP reads 401 as a revoked key and stops, while 503 says the door is shut on purpose and ' +
+        'to come back. No other surface of this module reads the gate.',
+    },
+    {
+      moduleId: 'product_visibility_rules',
+      name: 'adminProductVisibilityPort',
+      kind: 'degrades-without',
+      whenAbsent:
+        'the inventory admin lists and the set-stock assistant tool are not narrowed by role: every ' +
+        'administrator sees and addresses every product, exactly as before the feature',
+      reason:
+        'Spec 202 (T052, FR-083, FR-081). The stock lists embed the caller\'s product predicate and ' +
+        'the set-stock tool asks whether the product is hidden. `product_visibility_rules` is ' +
+        'deactivatable and off by default: presence is probed in front of the port (`index.ts`), ' +
+        'absent reads as the system scope, and a call made while present is never caught.',
     },
   ],
   /**
@@ -253,11 +286,14 @@ export const manifest = defineModuleManifest({
     { code: 'inventory:write', label: 'Manage stock and warehouses' },
   ],
   /**
-   * The thirteen error codes this module owns — feature 090 Phase 3
+   * The error codes this module owns — feature 090 Phase 3
    * (`specs/090-module-owned-error-codes/contracts/error-code-declaration.md`
    * §1.1). This is where the sentence for each is looked up from: `errors.<CODE>`
-   * in this module's own `i18n/{en,pl}.json`, which already holds all thirteen in
+   * in this module's own `i18n/{en,pl}.json`, which holds every one of them in
    * both languages.
+   *
+   * The six `STOCK_SYNC_*` codes are new with `specs/219-erp-stock-sync/` and
+   * owned here from the start; the paragraph below is about the rest.
    *
    * The list is answer-preserving, not a judgement (§6.2 and §6.5): it is exactly
    * what the prefix chain that used to route error codes sent here, copied from
@@ -289,6 +325,13 @@ export const manifest = defineModuleManifest({
     { code: 'CHANNEL_WAREHOUSE_NOT_FOUND' },
     { code: 'STOCK_IMPORT_INVALID_FILE' },
     { code: 'STOCK_LEVEL_NOT_FOUND' },
+    // `specs/219-erp-stock-sync/` — the full stock synchronisation an ERP pushes.
+    { code: 'STOCK_SYNC_DUPLICATE_SKU' },
+    { code: 'STOCK_SYNC_EMPTY' },
+    { code: 'STOCK_SYNC_INCOMPLETE' },
+    { code: 'STOCK_SYNC_NOT_FOUND' },
+    { code: 'STOCK_SYNC_NOT_OPEN' },
+    { code: 'STOCK_SYNC_SNAPSHOT_INVALID' },
     { code: 'STOCK_UNAVAILABLE' },
     { code: 'THRESHOLDS_INVALID' },
     { code: 'WAREHOUSE_CANNOT_DELETE_DEFAULT' },
@@ -318,6 +361,20 @@ export const manifest = defineModuleManifest({
       ],
     },
     {
+      code: 'low_stock_digest',
+      name: 'Low stock after a stock synchronisation',
+      group: 'inventory',
+      variables: [
+        { key: 'digest.productCount', label: 'Number of products', sampleValue: '2' },
+        {
+          key: 'digest.productList',
+          label: 'The products, one per line: name (SKU): on-hand / threshold',
+          sampleValue: 'Widget (WID-001): 0 / 5\nGadget (GAD-002): 3 / 10',
+        },
+        { key: 'digest.moreCount', label: 'Products left out of the list (empty when none)', sampleValue: '12' },
+      ],
+    },
+    {
       code: 'availability_back_in_stock',
       name: 'Back in stock notification',
       group: 'inventory',
@@ -342,10 +399,73 @@ export const manifest = defineModuleManifest({
       // route, which is a derivation, and never asks whether the route's code is
       // the right authority, which is a judgement.
       requiredPermission: 'inventory:read',
-      keywords: ['stock', 'inventory', 'warehouse', 'magazyn', 'zapasy'],
+      keywords: ['stock', 'inventory', 'warehouse'],
+      keywordsKey: 'actions.openInventory.keywords',
       weight: 230,
     },
+    // Issue #516 (Principle XVI): the four other sidebar screens were reachable
+    // from the sidebar alone. Each declares the code its route enforces —
+    // `inventory:read` for the three lists, `inventory:write` for the import
+    // wizard, whose only purpose is a write.
+    {
+      id: 'open-warehouses',
+      labelKey: 'actions.openWarehouses.label',
+      descriptionKey: 'actions.openWarehouses.description',
+      icon: 'Warehouse',
+      targetRoute: '/warehouses',
+      requiredPermission: 'inventory:read',
+      keywords: ['warehouse', 'warehouses', 'location'],
+      keywordsKey: 'actions.openWarehouses.keywords',
+      weight: 231,
+    },
+    {
+      id: 'open-low-stock',
+      labelKey: 'actions.openLowStock.label',
+      descriptionKey: 'actions.openLowStock.description',
+      icon: 'TrendingDown',
+      targetRoute: '/inventory/low-stock',
+      requiredPermission: 'inventory:read',
+      keywords: ['low stock', 'stock', 'threshold', 'reorder'],
+      keywordsKey: 'actions.openLowStock.keywords',
+      weight: 232,
+    },
+    {
+      id: 'open-stock-notifications',
+      labelKey: 'actions.openStockNotifications.label',
+      descriptionKey: 'actions.openStockNotifications.description',
+      icon: 'Bell',
+      targetRoute: '/inventory/notifications',
+      requiredPermission: 'inventory:read',
+      keywords: ['notify', 'back in stock', 'availability', 'notifications'],
+      keywordsKey: 'actions.openStockNotifications.keywords',
+      weight: 233,
+    },
+    {
+      id: 'import-stock',
+      labelKey: 'actions.importStock.label',
+      descriptionKey: 'actions.importStock.description',
+      icon: 'PackageOpen',
+      targetRoute: '/inventory/import',
+      requiredPermission: 'inventory:write',
+      keywords: ['import', 'stock', 'csv', 'upload'],
+      keywordsKey: 'actions.importStock.keywords',
+      weight: 234,
+    },
   ],
+  /**
+   * `specs/192-organization-merge/` T051 — in an Organization merge the loser's back-in-stock
+   * notification requests move to the survivor (`participant-dispositions.md` §A).
+   */
+  merge: {
+    participates: [
+      {
+        host: 'organization',
+        key: 'availability-notifications',
+        phase: 'records',
+        references: [{ entity: 'AvailabilityNotification', property: 'organizationId', disposition: 're_point' }],
+      },
+    ],
+  },
 });
 
 /** Legacy export retained for backward compatibility. */
@@ -381,6 +501,11 @@ export const recentActivity = defineModuleRecentActivity({
       action: 'stock_level.bulk_import',
       icon: 'Upload',
       labelKey: 'activity.verb.stock_level.bulk_import',
+    },
+    {
+      action: 'stock_sync.complete',
+      icon: 'Boxes',
+      labelKey: 'activity.verb.stock_sync.complete',
     },
     {
       action: 'low_stock_threshold.create',

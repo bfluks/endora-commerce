@@ -1,13 +1,19 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type {
-  CatalogCategoryReadPort,
-  CatalogCategoryRecord,
-  CatalogGalleryPort,
-  CatalogProductReadPort,
-  CatalogProductRecord,
-  CatalogProductVariantRecord,
-  FeedRunFailureCode,
-  FeedRunTrigger,
+import { feedLinkLanguage } from './item-field-resolver.js';
+import {
+  grossAmountHalfUp,
+  type CatalogCategoryReadPort,
+  type CatalogCategoryRecord,
+  type CatalogGalleryPort,
+  type CatalogProductReadPort,
+  type CatalogProductAvailabilityPort,
+  type CatalogProductUrlKeyReadPort,
+  type CatalogProductRecord,
+  type CatalogProductVariantRecord,
+  type FeedRunFailureCode,
+  type FeedRunTrigger,
+  type PinnedPriceBookPublishability,
+  type PinnedPriceBookUnpublishableReason,
 } from '@endora-commerce/contracts';
 import { withSystemScope } from '@endora-commerce/platform/tenancy';
 import { rethrowIfModuleDisabled, SalesChannel } from '@endora-commerce/platform/kernel';
@@ -65,6 +71,10 @@ import type { AnyFeedSerializer, FeedItemField } from './serializers/serializer.
  *  - **Publication is one pointer flip, after the object is complete**
  *    (FR-035). A failed, empty or over-threshold run never touches
  *    `published_artefact_id`, so the previously published file keeps serving.
+ *    The one run that clears it is a **withdrawal** (feature 160, FR-029,
+ *    owner ruling 2026-10-23): a feed whose pinned price book does not apply
+ *    at generation time must not keep serving a file of prices that no longer
+ *    apply, and that is not a failure.
  */
 
 /** Hydration batch. 500 keeps peak memory at O(batch × fields) with room to spare. */
@@ -72,20 +82,51 @@ const HYDRATE_BATCH_SIZE = 500;
 
 const STOREFRONT_URL_SETTING = 'sales_channels.storefront_url';
 
-/** Resolves a product's unit price from a specific price list (FR-020, verbatim). */
+/**
+ * The unit prices a pinned price book gives a batch of products (FR-020, and
+ * feature 160's FR-029: the book's rows over the channel's catalogue price),
+ * as the decimal strings `price_lists` answers with. Unpriced products are
+ * absent. A variant in `variantIds` is answered under its own id (issue #3571).
+ */
 export type NamedListPriceResolver = (input: {
   priceListId: string;
-  productId: string;
+  productIds: readonly string[];
+  variantIds?: readonly string[];
   currencyCode: string;
-}) => Promise<number | null>;
+  salesChannelId: string;
+}) => Promise<Map<string, string>>;
 
-/** Resolves the anonymous channel price — organization-less, the storefront's own path. */
+/**
+ * The anonymous channel price of a batch of products — organization-less, the
+ * storefront's own path — in one batched resolution (feature 160: it was one
+ * resolution per product). Unpriced products are absent. Issue #3571 — a product with `variants`
+ * is priced once per variant, each under the variant's id, and not itself: that is the item the feed
+ * lists. An unpriced variant is absent.
+ */
 export type AnonymousPriceResolver = (input: {
-  product: CatalogProductRecord;
-  variantId: string | null;
+  products: readonly CatalogProductRecord[];
+  variants?: readonly Pick<CatalogProductVariantRecord, 'id' | 'parentProductId'>[];
   salesChannel: { id: string; defaultCurrency: string };
   currencyCode: string;
-}) => Promise<{ amount: number; isSale: boolean } | null>;
+}) => Promise<Map<string, { amount: string; isSale: boolean }>>;
+
+/**
+ * Whether the price book a feed is pinned to publishes prices now, and why not
+ * — `pricingService.namedListPublishability` (feature 160, FR-029, owner ruling
+ * 2026-10-23). `price_lists` is a binding dependency, so this fails closed.
+ */
+export type PinnedPriceBookPublishabilityResolver = (input: {
+  priceListId: string;
+  currencyCode: string;
+  salesChannelId: string;
+}) => Promise<PinnedPriceBookPublishability>;
+
+/**
+ * Told after a run has withdrawn the feed's published file, so the cached
+ * public answer for its token is dropped rather than outliving the pointer by
+ * the cache's TTL. Optional, like the other post-run ports.
+ */
+export type PublicationWithdrawnPort = (feedId: string) => Promise<unknown>;
 
 /** Percentage VAT rate for a country, or null when no rule and no default matched. */
 export type TaxRateResolver = (input: {
@@ -95,6 +136,12 @@ export type TaxRateResolver = (input: {
 
 export type AvailabilityResolver = (
   productIds: string[],
+  salesChannelId: string,
+) => Promise<Map<string, { inStock: boolean }>>;
+
+/** Issue #3571 — the same for variants, by variant id. */
+export type VariantAvailabilityResolver = (
+  variants: ReadonlyArray<{ productId: string; variantId: string }>,
   salesChannelId: string,
 ) => Promise<Map<string, { inStock: boolean }>>;
 
@@ -109,7 +156,8 @@ export type PublicImageUrlResolver = (
 
 export interface FeedSettingsReader {
   getNumber(code: string, fallback: number): Promise<number>;
-  getStringForChannel(code: string, salesChannelId: string, fallback: string): Promise<string>;
+  /** Where links to the channel's shop start; empty when no usable address is configured. */
+  storefrontAddress(salesChannelId: string): Promise<string>;
 }
 
 /**
@@ -173,6 +221,14 @@ export interface FeedGenerationDeps {
    * which asks `assets_library` and drops whatever is not publicly reachable.
    */
   catalogGallery: CatalogGalleryPort;
+  /** Feature 167 (FR-033) — each product's effective URL key per channel language. */
+  catalogUrlKeys: Pick<CatalogProductUrlKeyReadPort, 'effectiveKeys'>;
+  /**
+   * Feature 174 (FR-030, `contracts/readers.md` §1) — each product's effective name and
+   * description at the feed's (channel, language). Absent (a rig that wires none), the Global
+   * texts.
+   */
+  catalogTexts?: Pick<CatalogProductAvailabilityPort, 'effectiveTexts'>;
   selection: ProductSelectionService;
   runs: FeedRunService;
   artefactStore: ArtefactStorePort;
@@ -185,9 +241,14 @@ export interface FeedGenerationDeps {
   resolver: ItemFieldResolverPort;
   settings: FeedSettingsReader;
   resolveNamedListPrice: NamedListPriceResolver;
+  /** Asked once per run of a pinned feed, before the catalogue is walked. */
+  pinnedPriceBookPublishability: PinnedPriceBookPublishabilityResolver;
+  /** After a withdrawal, never on any other branch. */
+  onPublicationWithdrawn?: PublicationWithdrawnPort;
   resolveAnonymousPrice: AnonymousPriceResolver;
   resolveTaxRate: TaxRateResolver;
   resolveAvailability: AvailabilityResolver;
+  resolveVariantAvailability: VariantAvailabilityResolver;
   resolvePublicImageUrls: PublicImageUrlResolver;
   listActiveLanguages: () => Promise<
     Array<{ code: string; fallbackCode: string | null; isDefault: boolean }>
@@ -356,7 +417,7 @@ export class FeedGenerationService {
       artefact.byteSize = measurement.byteSize;
       artefact.itemCount = counters.emittedCount;
       artefact.checksumSha256 = measurement.checksumSha256;
-      await em.persistAndFlush(artefact);
+      await em.persist(artefact).flush();
       artefactId = artefact.id;
 
       const terminal = terminalStatusFor(counters, skipThreshold);
@@ -435,6 +496,25 @@ export class FeedGenerationService {
       // `FeedRunReaperService` already owns exactly this case — a `running` run
       // whose heartbeat stopped.
       rethrowIfModuleDisabled(err);
+      // Feature 160 (FR-029), owner ruling 2026-10-23 — not a failure: the
+      // pinned book does not apply, so the file of its prices is withdrawn and
+      // the URL answers as for a feed never generated. No notification (the
+      // feed page carries the warning), no retention, no delivery.
+      if (err instanceof PinnedPriceBookNotApplicableError) {
+        const withdrawn = await this.deps.runs.finish({
+          feedId,
+          runId,
+          status: 'withdrawn',
+          counters,
+          withdrawalReason: err.reason,
+          artefactId: null,
+          startedAtMs,
+        });
+        // Best effort: the run is finished, and a cache that cannot be dropped
+        // expires on its own TTL.
+        await this.deps.onPublicationWithdrawn?.(feedId)?.catch(() => undefined);
+        return withdrawn;
+      }
       if (err instanceof ChannelUnavailableError) {
         failureCode = 'channel_unavailable';
         failureDetail = err.message;
@@ -506,11 +586,7 @@ export class FeedGenerationService {
     // (FR-029), and an error raised mid-stream is recorded as a storage failure.
     await this.deps.selection.validateRule(feed.selectionRule);
 
-    const storefrontOrigin = await this.deps.settings.getStringForChannel(
-      STOREFRONT_URL_SETTING,
-      channel.id,
-      process.env['STOREFRONT_BASE_URL'] ?? '',
-    );
+    const storefrontOrigin = await this.deps.settings.storefrontAddress(channel.id);
 
     // A required `link` field cannot resolve without an origin, so every single
     // item would be skipped as `missing_required_field` and the run would die
@@ -524,6 +600,20 @@ export class FeedGenerationService {
       throw new StorefrontUrlUnconfiguredError(channel.code, originDependentRequired);
     }
 
+    // Feature 160 (FR-029), owner ruling 2026-10-23 — a pinned book that does
+    // not apply now withdraws the published file. Asked after the
+    // configuration checks above, so a misconfigured feed still reports the
+    // failure it is and keeps its last good file (FR-035), and before the
+    // catalogue is walked, so a withdrawal costs one statement.
+    if (feed.priceListId) {
+      const publishability = await this.deps.pinnedPriceBookPublishability({
+        priceListId: feed.priceListId,
+        currencyCode: feed.currencyCode,
+        salesChannelId: channel.id,
+      });
+      if (!publishability.publishable) throw new PinnedPriceBookNotApplicableError(publishability.reason);
+    }
+
     const languages = await this.deps.listActiveLanguages();
     const fallbacks = buildLanguageChain(feed.languageCode, languages);
 
@@ -534,6 +624,11 @@ export class FeedGenerationService {
       pricePresentation: feed.pricePresentation,
       taxCountry: feed.taxCountry ?? null,
       storefrontOrigin,
+      channelUrl: {
+        languages: channel.languages,
+        defaultLanguage: channel.defaultLanguage,
+        prefixDefaultLanguage: channel.prefixDefaultLanguage,
+      },
       salesChannelId: channel.id,
       priceListId: feed.priceListId ?? null,
     };
@@ -616,6 +711,8 @@ export class FeedGenerationService {
     const em = this.deps.emFactory();
     const idPages = this.deps.selection.iterateProductIds({
       salesChannelId: prepared.salesChannelId,
+      // Feature 163 — the feed's language decides availability (FR-001).
+      languageCode: prepared.feed.languageCode,
       selectionRule: prepared.feed.selectionRule,
       // A price criterion resolves against exactly the prices this run emits
       // (FR-025, FR-028) — same currency, same list, or none of it happens.
@@ -681,6 +778,23 @@ export class FeedGenerationService {
     const { salesChannelId } = prepared;
     const products = await this.deps.catalogProducts.findByIds(productIds);
     if (products.length === 0) return [];
+    // Feature 167 (FR-033) — a feed line links the product on its key in the feed's
+    // language; the global slug only where the product has none there.
+    const urlKeys = await this.deps.catalogUrlKeys.effectiveKeys(productIds, salesChannelId);
+    // Feature 174 (FR-030) — the texts a feed line carries, at the feed's (channel, language).
+    const texts = this.deps.catalogTexts
+      ? await this.deps.catalogTexts.effectiveTexts(productIds, {
+          channelId: salesChannelId,
+          languageCode: prepared.context.languageCode,
+        })
+      : new Map<string, { name: string; description: string | null }>();
+    const feedLanguage = feedLinkLanguage(prepared.context).toLowerCase();
+    const urlKeyOf = (productId: string, slug: string): string => {
+      for (const [language, key] of urlKeys.get(productId) ?? []) {
+        if (language.toLowerCase() === feedLanguage) return key;
+      }
+      return slug;
+    };
 
     // No `EntityManager` here any more: with the gallery select gone, every row
     // this method builds a feed line from belongs to another module and arrives
@@ -719,7 +833,14 @@ export class FeedGenerationService {
     // catalogue. The edge binds, exactly as the two reads above it do: a feed
     // assembled out of a module the platform is not serving is worse than a run
     // that stops and records why.
-    const galleryRows = await this.deps.catalogGallery.listForProducts(productIds);
+    // Feature 163 (FR-076, owner decision MED-1 = A) — the gallery as the feed's channel
+    // shows it: an image hidden there never reaches the feed.
+    // Feature 174 — and at the feed's language: an item hidden at (C, L) never reaches it.
+    const galleryRows = await this.deps.catalogGallery.listForProducts(
+      productIds,
+      salesChannelId,
+      prepared.context.languageCode,
+    );
     const publicUrls = await this.deps.resolvePublicImageUrls([
       ...new Set(galleryRows.map((r) => r.assetId)),
     ]);
@@ -736,6 +857,14 @@ export class FeedGenerationService {
       list.push(variant);
       variantsByProduct.set(variant.parentProductId, list);
     }
+
+    const variantAvailability = await this.deps.resolveVariantAvailability(
+      variants.map((variant) => ({ productId: variant.parentProductId, variantId: variant.id })),
+      salesChannelId,
+    );
+
+    // Feature 160 — the batch's prices in one resolution, not one per product or variant.
+    const netById = await this.netPrices(products, variants, prepared);
 
     const out: FeedItemSource[] = [];
     for (const product of products) {
@@ -760,19 +889,20 @@ export class FeedGenerationService {
         .map((r) => publicUrls.get(r.assetId))
         .filter((url): url is string => typeof url === 'string');
       const privateImageCount = productGallery.length - images.length;
-      const price = await this.resolvePrice(product, null, prepared);
       const stock = availability.get(product.id) ?? null;
 
-      const base: Omit<FeedItemSource, 'variantId' | 'sku' | 'groupingId'> = {
+      // One rate for every item of the product: a variant shares its product's tax class.
+      const taxRate = await this.taxRateOf(product, prepared);
+
+      const base: Omit<FeedItemSource, 'variantId' | 'sku' | 'groupingId' | 'price'> = {
         productId: product.id,
-        slug: product.slug,
+        slug: urlKeyOf(product.id, product.slug),
         productType: product.type,
-        name: product.name,
-        description: product.description,
+        name: texts.get(product.id)?.name || product.name,
+        description: texts.has(product.id) ? texts.get(product.id)!.description : product.description,
         attributes: product.attributeValues,
         // One registry since feature 061 — the same map answers both.
         customFields: product.attributeValues,
-        price,
         salePrice: null,
         inStock: stock ? stock.inStock : null,
         stockQuantity: null,
@@ -791,12 +921,22 @@ export class FeedGenerationService {
             variantId: variant.id,
             sku: variant.sku,
             groupingId: product.id,
+            // Issue #3571 — the variant's own price, the one its product page shows.
+            price: this.priceOf(netById.get(variant.id) ?? null, taxRate, prepared),
+            // The variant's own once each has its own stock, else what they share.
+            inStock: variantAvailability.get(variant.id)?.inStock ?? null,
           });
         }
         continue;
       }
       // A product with no variants IS the offer, whatever the granularity says.
-      out.push({ ...base, variantId: null, sku: product.sku, groupingId: product.id });
+      out.push({
+        ...base,
+        variantId: null,
+        sku: product.sku,
+        groupingId: product.id,
+        price: this.priceOf(netById.get(product.id) ?? null, taxRate, prepared),
+      });
     }
     return out;
   }
@@ -813,7 +953,7 @@ export class FeedGenerationService {
       let current = byId.get(id);
       let guard = 0;
       while (current && guard < 20) {
-        chain.unshift(pickLocalizedName(current.name, languageCode));
+        chain.unshift(localizedText(current.name, languageCode));
         current = current.parentCategoryId ? byId.get(current.parentCategoryId) : undefined;
         guard += 1;
       }
@@ -822,49 +962,67 @@ export class FeedGenerationService {
     return best;
   }
 
-  private async resolvePrice(
-    product: CatalogProductRecord,
-    variantId: string | null,
+  /**
+   * The net unit price of every item of a batch, by variant id or, for a product
+   * without variants, by product id: the pinned book verbatim, else the channel's
+   * — decimal strings, rounded only by the decimal helpers (review 2, finding 1
+   * of release 0.108.0).
+   */
+  private async netPrices(
+    products: readonly CatalogProductRecord[],
+    variants: readonly CatalogProductVariantRecord[],
     prepared: FeedItemHydrationScope,
-  ): Promise<FeedItemPrice | null> {
+  ): Promise<Map<string, string>> {
     const currencyCode = prepared.context.currencyCode;
-    let net: number | null = null;
-
     if (prepared.context.priceListId) {
-      // A named list is used verbatim (FR-020) — no rule evaluation, so the
+      // A named list is used verbatim (FR-020) — no buyer is resolved, so the
       // operator gets exactly the prices they pointed at.
-      net = await this.deps.resolveNamedListPrice({
+      return this.deps.resolveNamedListPrice({
         priceListId: prepared.context.priceListId,
-        productId: product.id,
+        productIds: products.map((p) => p.id),
+        ...(variants.length > 0 ? { variantIds: variants.map((v) => v.id) } : {}),
         currencyCode,
+        salesChannelId: prepared.salesChannelId,
       });
-    } else {
-      const resolved = await this.deps.resolveAnonymousPrice({
-        product,
-        variantId,
-        salesChannel: {
-          id: prepared.salesChannelId,
-          defaultCurrency: prepared.channelDefaultCurrency,
-        },
-        currencyCode,
-      });
-      net = resolved ? resolved.amount : null;
     }
+    const resolved = await this.deps.resolveAnonymousPrice({
+      products,
+      variants,
+      salesChannel: { id: prepared.salesChannelId, defaultCurrency: prepared.channelDefaultCurrency },
+      currencyCode,
+    });
+    return new Map([...resolved].map(([id, price]) => [id, price.amount]));
+  }
+
+  /** The VAT rate a gross feed adds to the product's price; `null` on a net feed and where no rule matches. */
+  private async taxRateOf(product: CatalogProductRecord, prepared: FeedItemHydrationScope): Promise<number | null> {
+    const { pricePresentation, taxCountry } = prepared.context;
+    if (pricePresentation === 'net' || !taxCountry) return null;
+    return this.deps.resolveTaxRate({ countryCode: taxCountry, productType: product.type });
+  }
+
+  private priceOf(net: string | null, rate: number | null, prepared: FeedItemHydrationScope): FeedItemPrice | null {
     if (net === null) return null;
 
     if (prepared.context.pricePresentation === 'net') {
-      return { net, gross: net, taxResolved: true };
+      return { net, gross: net, taxResolved: true, taxRatePercent: null };
     }
-    const country = prepared.context.taxCountry;
-    const rate = country
-      ? await this.deps.resolveTaxRate({ countryCode: country, productType: product.type })
-      : null;
     if (rate === null) {
       // Never a silent zero-VAT price on a gross feed (R12) — the resolver
       // raises `zero_tax_rate_on_gross_feed` from this flag.
-      return { net, gross: net, taxResolved: false };
+      return { net, gross: net, taxResolved: false, taxRatePercent: null };
     }
-    return { net, gross: round2(net * (1 + rate / 100)), taxResolved: true };
+    // The exact decimal product, rounded half-up — never on doubles, where
+    // 29.50 × 1.23 is 36.28499… (review 2, finding 2; worked examples §10.16).
+    return { net, gross: grossAmountHalfUp(net, rate), taxResolved: true, taxRatePercent: rate };
+  }
+}
+
+/** The pinned price book does not apply now — a withdrawal, not a failure. */
+class PinnedPriceBookNotApplicableError extends Error {
+  constructor(public readonly reason: PinnedPriceBookUnpublishableReason) {
+    super(`The pinned price book does not apply now (${reason}).`);
+    this.name = 'PinnedPriceBookNotApplicableError';
   }
 }
 
@@ -958,7 +1116,7 @@ export function buildLanguageChain(
   return chain;
 }
 
-function pickLocalizedName(map: Record<string, string>, languageCode: string): string {
+function localizedText(map: Record<string, string>, languageCode: string): string {
   const direct = map[languageCode];
   if (typeof direct === 'string' && direct !== '') return direct;
   const first = Object.values(map).find((v) => typeof v === 'string' && v !== '');
@@ -966,9 +1124,6 @@ function pickLocalizedName(map: Record<string, string>, languageCode: string): s
 }
 
 function pickChannelName(channel: SalesChannel, languageCode: string): string {
-  return pickLocalizedName(channel.name ?? {}, languageCode) || channel.code;
+  return localizedText(channel.name ?? {}, languageCode) || channel.code;
 }
 
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}

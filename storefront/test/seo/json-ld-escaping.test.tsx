@@ -31,7 +31,7 @@ describe('structured data blocks', () => {
 
   it('breadcrumb labels and links are escaped inside the BreadcrumbList block', () => {
     const html = renderToString(
-      <Breadcrumbs
+      <Breadcrumbs locale="en-US" origin="http://vip.localhost:3000/"
         crumbs={[
           { href: '/', label: 'Home' },
           { href: '/p/x</script><script>alert(1)</script>', label: '</script><img src=x onerror=alert(1)>' },
@@ -43,7 +43,13 @@ describe('structured data blocks', () => {
     expect(script![1]).not.toContain('<');
     const parsed = JSON.parse(script![1]!) as { itemListElement: Array<{ name: string; item: string }> };
     expect(parsed.itemListElement[1]!.name).toBe('</script><img src=x onerror=alert(1)>');
-    expect(parsed.itemListElement[1]!.item).toBe('/p/x</script><script>alert(1)</script>');
+    // Feature 163 (T082): the item is absolute now, on the page's origin, so the
+    // path arrives percent-encoded — still never a raw `<` inside the block.
+    expect(parsed.itemListElement[1]!.item).toBe(
+      new URL('/p/x</script><script>alert(1)</script>', 'http://vip.localhost:3000/').toString(),
+    );
+    expect(parsed.itemListElement[1]!.item.startsWith('http://vip.localhost:3000/')).toBe(true);
+    expect(parsed.itemListElement[1]!.item).not.toContain('<');
   });
 
   it('every application/ld+json block in the storefront is rendered through the JsonLd helper', () => {

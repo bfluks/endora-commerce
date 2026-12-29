@@ -1,8 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import { BillingTaxIdInput } from './BillingTaxIdInput';
 import type { AddressSummary } from '../../lib/api/organization';
-import { tForLocale } from '../../lib/i18n/messages';
+import { PayerBillingSection, useCheckoutPayer } from './CheckoutPayer';
+import { useTranslator } from '../../lib/i18n/translation-overrides';
 
 /**
  * Checkout address section (feature 036, US2). Per address kind the buyer can
@@ -36,6 +38,23 @@ export interface AddressSectionProps {
   organizationName?: string | null;
   /** Organization tax-id (NIP) used as the default billing tax-id (overridable). */
   organizationTaxId?: string | null;
+  /**
+   * Issue #759 — the buyer's Organization is a personal (B2C) one. It is not a
+   * company, so its name and its placeholder tax id are never offered as
+   * company data: the buyer opts in with the company-invoice checkbox instead.
+   */
+  personalOrganization?: boolean;
+  /** Whether the company-invoice checkbox starts checked (personal Organization only). */
+  initialCompanyInvoice?: boolean;
+  /**
+   * Issue #3642 — choices kept after a refused order. Whether "billing same as shipping" starts
+   * ticked (`undefined`: ticked unless a billing default is resolved), the invoice company name
+   * and tax ID to start with (`undefined`: the Organization's), and the payer's billing address.
+   */
+  initialBillingSame?: boolean | undefined;
+  initialBillingCompanyName?: string | undefined;
+  initialBillingTaxId?: string | undefined;
+  preferredPayerBillingAddressId?: string | null;
 }
 
 function defaultAddressId(
@@ -67,7 +86,7 @@ function NewAddressFields({
   locale: string;
   countries: CountryOption[];
 }): React.ReactNode {
-  const t = tForLocale(locale);
+  const t = useTranslator(locale);
   return (
     <div className="b2b-auth__form" style={{ border: 0, padding: 0 }}>
       <input
@@ -98,7 +117,7 @@ function NewAddressFields({
         name={`${prefix}_country`}
         required={required}
         defaultValue=""
-        aria-label={t('checkout.address.country')}
+        aria-label={t('account.addresses.add.country')}
         className={SELECT_CLASS}
       >
         <option value="" disabled>
@@ -113,7 +132,6 @@ function NewAddressFields({
       <input
         name={`${prefix}_phone`}
         placeholder={t('checkout.address.phone')}
-        required={required}
         inputMode="tel"
         autoComplete="tel"
         className={FIELD_CLASS}
@@ -131,14 +149,24 @@ export function AddressSection({
   preferredBillingAddressId,
   organizationName,
   organizationTaxId,
+  personalOrganization = false,
+  initialCompanyInvoice = false,
+  initialBillingSame,
+  initialBillingCompanyName,
+  initialBillingTaxId,
+  preferredPayerBillingAddressId = null,
 }: AddressSectionProps): React.ReactNode {
-  const t = tForLocale(locale);
+  const t = useTranslator(locale);
+  // `specs/182-related-payers/` FR-061 — with a payer chosen at checkout, billing is the
+  // payer's: its company data read-only and one of its allowed billing addresses.
+  const payer = useCheckoutPayer();
+  const [companyInvoice, setCompanyInvoice] = useState(initialCompanyInvoice);
   const [shippingMode, setShippingMode] = useState<'saved' | 'new'>(
     deliveryAddresses.length > 0 ? 'saved' : 'new',
   );
   // When a distinct billing default is resolved, surface the billing block so
   // the default actually applies (otherwise keep the "same as shipping" default).
-  const [billingSame, setBillingSame] = useState(!preferredBillingAddressId);
+  const [billingSame, setBillingSame] = useState(initialBillingSame ?? !preferredBillingAddressId);
   const [billingMode, setBillingMode] = useState<'saved' | 'new'>(
     billingAddresses.length > 0 ? 'saved' : 'new',
   );
@@ -188,32 +216,87 @@ export function AddressSection({
         )}
       </fieldset>
 
-      {/* Billing company details — defaults to the buyer's organization name +
-          NIP; either may be overridden for this order only. Always visible so
-          the override is reachable even when billing == shipping. */}
-      <fieldset className="b2b-auth__form" style={{ border: 0, padding: 0 }}>
-        <legend style={{ fontWeight: 600 }}>
-          {t('checkout.address.billingCompanyTitle')}
-        </legend>
-        <p className="b2b-auth__hint" style={{ margin: 0 }}>
-          {t('checkout.address.billingCompanyHint')}
-        </p>
-        <input
-          name="billingCompanyName"
-          placeholder={t('checkout.address.companyName')}
-          defaultValue={organizationName ?? ''}
-          maxLength={255}
-          className={FIELD_CLASS}
-        />
-        <input
-          name="billingTaxId"
-          placeholder={t('checkout.address.taxId')}
-          defaultValue={organizationTaxId ?? ''}
-          maxLength={32}
-          className={FIELD_CLASS}
-        />
-      </fieldset>
+      {payer ? (
+        <PayerBillingSection payer={payer} locale={locale} preferredAddressId={preferredPayerBillingAddressId} />
+      ) : personalOrganization ? (
+        <>
+          {/* Issue #759 (owner ruling of 2026-11-05) — a personal Organization
+              is billed to the person. Company data is opt-in, starts empty and
+              is validated as at company registration (name + NIP of 8–32). */}
+          <label style={{ display: 'block', margin: 'var(--b2b-spacing, 12px) 0' }}>
+            <input
+              type="checkbox"
+              name="companyInvoice"
+              checked={companyInvoice}
+              onChange={(e) => setCompanyInvoice(e.target.checked)}
+            />{' '}
+            {t('checkout.address.companyInvoice')}
+          </label>
+          {companyInvoice ? (
+            <fieldset className="b2b-auth__form" style={{ border: 0, padding: 0 }}>
+              <legend style={{ fontWeight: 600 }}>
+                {t('checkout.address.billingCompanyTitle')}
+              </legend>
+              <p className="b2b-auth__hint" style={{ margin: 0 }}>
+                {t('checkout.address.companyInvoiceHint')}
+              </p>
+              <input
+                name="billingCompanyName"
+                placeholder={t('checkout.address.companyName')}
+                aria-label={t('checkout.address.companyName')}
+                required
+                maxLength={255}
+                autoComplete="organization"
+                defaultValue={initialBillingCompanyName ?? ''}
+                className={FIELD_CLASS}
+              />
+              <BillingTaxIdInput
+                deliveryAddresses={deliveryAddresses}
+                billingAddresses={billingAddresses}
+                message={t('checkout.address.taxIdChecksum')}
+                placeholder={t('checkout.address.taxId')}
+                aria-label={t('checkout.address.taxId')}
+                required
+                minLength={8}
+                maxLength={32}
+                defaultValue={initialBillingTaxId ?? ''}
+                className={FIELD_CLASS}
+              />
+            </fieldset>
+          ) : null}
+        </>
+      ) : (
+        /* Billing company details — defaults to the buyer's organization name +
+           NIP; either may be overridden for this order only. Always visible so
+           the override is reachable even when billing == shipping. */
+        <fieldset className="b2b-auth__form" style={{ border: 0, padding: 0 }}>
+          <legend style={{ fontWeight: 600 }}>
+            {t('checkout.address.billingCompanyTitle')}
+          </legend>
+          <p className="b2b-auth__hint" style={{ margin: 0 }}>
+            {t('checkout.address.billingCompanyHint')}
+          </p>
+          <input
+            name="billingCompanyName"
+            placeholder={t('checkout.address.companyName')}
+            defaultValue={initialBillingCompanyName ?? organizationName ?? ''}
+            maxLength={255}
+            className={FIELD_CLASS}
+          />
+          <BillingTaxIdInput
+            organizationTaxId={organizationTaxId}
+            deliveryAddresses={deliveryAddresses}
+            billingAddresses={billingAddresses}
+            message={t('checkout.address.taxIdChecksum')}
+            placeholder={t('checkout.address.taxId')}
+            defaultValue={initialBillingTaxId ?? organizationTaxId ?? ''}
+            maxLength={32}
+            className={FIELD_CLASS}
+          />
+        </fieldset>
+      )}
 
+      {payer ? null : (
       <label style={{ display: 'block', margin: 'var(--b2b-spacing, 12px) 0' }}>
         <input
           type="checkbox"
@@ -223,8 +306,9 @@ export function AddressSection({
         />{' '}
         {t('checkout.address.sameAsShipping')}
       </label>
+      )}
 
-      {!billingSame ? (
+      {!payer && !billingSame ? (
         <fieldset className="b2b-auth__form" style={{ border: 0, padding: 0 }}>
           <legend style={{ fontWeight: 600 }}>{t('checkout.address.billingTitle')}</legend>
           {billingAddresses.length > 0 ? (

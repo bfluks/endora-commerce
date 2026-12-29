@@ -1,12 +1,17 @@
 import type { ReactNode } from 'react';
-import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { listRfqs, type RfqStatus, type RfqSummary } from '../../../lib/api/rfq';
 import { getSessionCookie } from '../../../lib/session';
 import { getServerContext } from '../../../lib/server-context';
+import { amountLabel } from '../../../lib/i18n/amount-label';
 import { formatMoney } from '../../../lib/i18n/money';
 import { RfqValidityMeta } from '../../../components/rfq/RfqValidityMeta';
 import type { Metadata } from 'next';
+import { localeRedirect } from '../../../lib/i18n/navigation';
+import { LocalizedLink } from '../../../lib/i18n/localized-link';
+import { tForLocale } from '../../../lib/i18n/messages';
+import { quoteRequestStatusLabel } from '../../../lib/account/labels';
+import { TableScroll } from '../../../components/TableScroll';
+import { formatDay } from '../../../lib/i18n/moment';
 
 /**
  * Not indexed (`specs/098-storefront-ssr-seo-a11y-suite/`, FR-010): an
@@ -31,9 +36,10 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
  */
 export default async function QuoteRequestsPage(): Promise<ReactNode> {
   const session = await getSessionCookie();
-  if (!session) redirect('/login?next=/quote-requests');
+  if (!session) return await localeRedirect('/login?next=/quote-requests');
   const rfqs = await listRfqs(session);
-  const { locale } = await getServerContext();
+  const { locale, timeZone } = await getServerContext();
+  const t = tForLocale(locale);
   // One instant for the whole table, so two rows dated a millisecond apart
   // cannot be classified against two different "now"s.
   const now = new Date();
@@ -48,14 +54,14 @@ export default async function QuoteRequestsPage(): Promise<ReactNode> {
           marginBottom: 18,
         }}
       >
-        <h1>Zapytania ofertowe</h1>
-        <Link href="/catalog" className="btn btn--outline btn--sm">
-          Przeglądaj katalog
-        </Link>
+        <h1>{t('account.quoteRequests.heading')}</h1>
+        <LocalizedLink href="/catalog" className="btn btn--outline btn--sm">
+          {t('account.common.browseCatalog')}
+        </LocalizedLink>
       </div>
 
       {rfqs.length === 0 ? (
-        <p className="muted">Nie masz jeszcze żadnych zapytań ofertowych.</p>
+        <p className="muted">{t('account.quoteRequests.empty')}</p>
       ) : (
         <div
           style={{
@@ -65,84 +71,93 @@ export default async function QuoteRequestsPage(): Promise<ReactNode> {
             overflow: 'hidden',
           }}
         >
-          <table className="industria-orders" style={{ width: '100%' }}>
-            <thead>
-              <tr>
-                <th>Numer</th>
-                <th>Data</th>
-                <th>Pozycji</th>
-                <th>Wartość</th>
-                <th>Status</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {rfqs.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    <strong>#{r.businessId}</strong>
-                  </td>
-                  <td>{new Date(r.createdAt).toLocaleDateString('pl-PL')}</td>
-                  <td>{r.lineCount}</td>
-                  <td style={{ fontWeight: 600 }}>{formatTotal(r)}</td>
-                  <td>
-                    <RfqStatusBadge
-                      status={r.status}
-                      awaiting={r.awaitingCustomerRevisionAcceptance}
-                    />
-                    <RfqValidityMeta
-                      expiresAt={r.expiresAt}
-                      now={now}
-                      locale={locale}
-                      display="block"
-                    />
-                  </td>
-                  <td>
-                    <Link
-                      href={`/quote-requests/${r.id}`}
-                      className="btn btn--outline btn--sm"
-                    >
-                      Szczegóły
-                    </Link>
-                  </td>
+          <TableScroll label={t('account.quoteRequests.heading')}>
+            <table className="industria-orders" style={{ width: '100%' }}>
+              <thead>
+                <tr>
+                  <th>{t('account.quoteRequests.col.number')}</th>
+                  <th>{t('account.quoteRequests.col.date')}</th>
+                  <th>{t('account.quoteRequests.col.lines')}</th>
+                  <th>{amountLabel(t, 'account.quoteRequests.col.value', 'net')}</th>
+                  <th>{t('account.common.status')}</th>
+                  <th></th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rfqs.map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      <strong>#{r.businessId}</strong>
+                    </td>
+                    <td>{formatDay(r.createdAt, locale, timeZone)}</td>
+                    <td>{r.lineCount}</td>
+                    <td style={{ fontWeight: 600 }}>{formatTotal(r, locale)}</td>
+                    <td>
+                      <RfqStatusBadge
+                        status={r.status}
+                        awaiting={r.awaitingCustomerRevisionAcceptance}
+                        locale={locale}
+                      />
+                      <RfqValidityMeta
+                        expiresAt={r.expiresAt}
+                        now={now}
+                        locale={locale}
+                        timeZone={timeZone}
+                        display="block"
+                      />
+                    </td>
+                    <td>
+                      <LocalizedLink
+                        href={`/quote-requests/${r.id}`}
+                        className="btn btn--outline btn--sm"
+                      >
+                        {t('account.quoteRequests.details')}
+                      </LocalizedLink>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
         </div>
       )}
     </div>
   );
 }
 
-function formatTotal(r: RfqSummary): string {
+function formatTotal(r: RfqSummary, locale: string): string {
   const total = r.totalAtAgreedPrice ?? r.totalAtCustomerPrice;
   if (total === null) return '—';
-  return formatMoney(total, r.currency);
+  return formatMoney(total, r.currency, locale);
 }
 
 function RfqStatusBadge({
   status,
   awaiting,
+  locale,
 }: {
   status: RfqStatus;
   awaiting: boolean;
+  locale: string;
 }): ReactNode {
+  const t = tForLocale(locale);
   if (awaiting) {
     return (
       <span className="industria-status industria-status--processing">
-        Oczekuje akceptacji
+        {t('account.quoteRequestStatus.awaitingAcceptance')}
       </span>
     );
   }
-  const map: Record<RfqStatus, { cls: string; label: string }> = {
-    Pending: { cls: 'industria-status--processing', label: 'Oczekuje' },
-    'Created from admin': { cls: 'industria-status--processing', label: 'Od opiekuna' },
-    Approved: { cls: 'industria-status--paid', label: 'Zatwierdzone' },
-    Completed: { cls: 'industria-status--delivered', label: 'Zrealizowane' },
-    Canceled: { cls: 'industria-status--draft', label: 'Anulowane' },
-    Expired: { cls: 'industria-status--draft', label: 'Wygasłe' },
+  const tone: Record<RfqStatus, string> = {
+    Pending: 'industria-status--processing',
+    'Created from admin': 'industria-status--processing',
+    Approved: 'industria-status--paid',
+    Completed: 'industria-status--delivered',
+    Canceled: 'industria-status--draft',
+    Expired: 'industria-status--draft',
+    // `specs/219-quote-base-document/` (FR-050) — closed, as Canceled and Expired.
+    Superseded: 'industria-status--draft',
   };
-  const entry = map[status] ?? { cls: 'industria-status--draft', label: status };
-  return <span className={`industria-status ${entry.cls}`}>{entry.label}</span>;
+  const cls = tone[status] ?? 'industria-status--draft';
+  return <span className={`industria-status ${cls}`}>{quoteRequestStatusLabel(t, status)}</span>;
 }
