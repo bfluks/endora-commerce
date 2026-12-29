@@ -511,4 +511,99 @@ describe('the share that closes a base quote, raced against every other transiti
     expect(again.statusCode, again.body).toBe(200);
     expect((await statusOf(a)).status).toBe('Superseded');
   });
+
+  /**
+   * `specs/225-quote-decline-reasons/` T019 (research R-05, SC-006) — a change request against a share
+   * that keeps A open, both orders.
+   */
+  describe('change request against a keep-open share (225)', () => {
+    const changeOf = async (id: string) =>
+      (
+        await sql<Array<{ status: string; awaiting: boolean; change_requested_at: Date | null; change_request_number: number }>>(
+          `select "status", "awaiting_customer_revision_acceptance" as "awaiting", "change_requested_at", "change_request_number" from "quote_requests" where "id" = ?`,
+          [id],
+        )
+      )[0]!;
+    /** The request, its revision read before any hold. */
+    const asker = async (id: string) => {
+      const expectedRevisionNumber = await revisionOf(id);
+      return () =>
+        h.app.inject({ method: 'POST', url: `${CQ}/${id}/request-change`, cookies: CUSTOMER, payload: { expectedRevisionNumber, comment: 'Cheaper' } });
+    };
+    async function keepOpenPair(): Promise<{ a: string; b: string }> {
+      const a = await createA();
+      expect((await share(a)).statusCode).toBe(200);
+      return { a, b: await derive(a, { baseQuoteOnShare: 'keep_open' }) };
+    }
+
+    it('request first: the share waits on A’s row, then answers it; A awaits its customer again', async () => {
+      const { a, b } = await keepOpenPair();
+      const askNow = await asker(a);
+      const hold = held('quote_request.request_change');
+      const asking = askNow();
+      await hold.atEnd;
+      const sharing = share(b);
+      await waitUntilBlocked(h.em().fork(), SHARE_WAITS_ON_ROWS);
+      hold.commit();
+      const [asked, shared] = await Promise.all([asking, sharing]);
+      noDeadlock(asked, shared);
+      expect(asked.statusCode, asked.body).toBe(200);
+      expect(shared.statusCode, shared.body).toBe(200);
+      expect(await changeOf(a)).toMatchObject({ status: 'Created from admin', awaiting: true, change_requested_at: null, change_request_number: 1 });
+    });
+
+    it('share first, A awaiting: the request waits on A’s row, then succeeds on the untouched A', async () => {
+      const { a, b } = await keepOpenPair();
+      const askLater = await asker(a);
+      const hold = held('quote_request.share');
+      const sharing = share(b);
+      await hold.atEnd;
+      const asking = askLater();
+      await waitUntilBlocked(h.em().fork(), WAITS_ON_TRANSITION_LOCK);
+      hold.commit();
+      const [shared, asked] = await Promise.all([sharing, asking]);
+      noDeadlock(shared, asked);
+      expect(shared.statusCode, shared.body).toBe(200);
+      expect(asked.statusCode, asked.body).toBe(200);
+      expect(await changeOf(a)).toMatchObject({ awaiting: false, change_request_number: 1 });
+      expect((await changeOf(a)).change_requested_at).not.toBeNull();
+    });
+
+    /**
+     * Review round of PR 2 — while the share that answers A is uncommitted, a request and an accept
+     * both judge the plain read, which still shows A being changed, and are refused at once: each reply
+     * arrives while the share is held, so neither waited on A's row (the case above shows a wait is
+     * seen). After the commit the next request, or the accept, succeeds.
+     */
+    it.each([
+      ['request', 'is numbered 2'],
+      ['accept', 'approves A'],
+    ] as const)('share first, A being changed: a request and an accept before its commit are refused without waiting; after it the %s %s', async (after, _outcome) => {
+      const { a, b } = await keepOpenPair();
+      expect((await (await asker(a))()).statusCode).toBe(200);
+      const readBefore = await asker(a);
+      const acceptBefore = await answerer(a, 'accept');
+      const hold = held('quote_request.share');
+      const sharing = share(b);
+      await hold.atEnd;
+      const early = await readBefore();
+      expect(codeOf(early)).toBe('RFQ_CHANGE_ALREADY_REQUESTED');
+      const earlyAccept = await acceptBefore();
+      expect(earlyAccept.statusCode, earlyAccept.body).toBe(409);
+      expect(codeOf(earlyAccept)).toBe('RFQ_BEING_CHANGED');
+      expect(await changeOf(a)).toMatchObject({ status: 'Created from admin', awaiting: false, change_request_number: 1 });
+      hold.commit();
+      expect((await sharing).statusCode).toBe(200);
+      expect(await changeOf(a)).toMatchObject({ awaiting: true, change_requested_at: null });
+      if (after === 'request') {
+        const next = await (await asker(a))();
+        expect(next.statusCode, next.body).toBe(200);
+        expect(await changeOf(a)).toMatchObject({ change_request_number: 2 });
+      } else {
+        const accepted = await (await answerer(a, 'accept'))();
+        expect(accepted.statusCode, accepted.body).toBe(200);
+        expect(await changeOf(a)).toEqual({ status: 'Approved', awaiting: false, change_requested_at: null, change_request_number: 1 });
+      }
+    });
+  });
 });

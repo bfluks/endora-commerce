@@ -36,7 +36,8 @@ import { Migration } from '@mikro-orm/migrations';
  * previous release still writes is read by the read port's event fallback and put right by the
  * re-runnable repair statement of data-model §5 (the module page and the changeset carry it).
  *
- * `down()` refuses, before it changes anything, while a reason is stored — a row of the list or a
+ * `down()` takes both tables in `access exclusive` mode (3 s `lock_timeout`) before it counts, and
+ * refuses, before it changes anything, while a reason is stored — a row of the list or a
  * quote naming one — and names both counts. Otherwise it drops the indexes, the columns and the
  * table; `canceled_by` is lost and the next `up()` derives it again.
  */
@@ -160,7 +161,10 @@ where q.id = c.quote_request_id and c.closer is not null and q.canceled_by is nu
   }
 
   override async down(): Promise<void> {
-    // Counted before anything is queued: a refusal changes nothing.
+    // Locked before the count, in the migration's transaction, so no reason can be stored between
+    // the count and the drop; counted before anything is queued, so a refusal changes nothing.
+    await this.execute(`set local lock_timeout = '3s';`);
+    await this.execute(`lock table "quote_requests", "quote_decline_reasons" in access exclusive mode;`);
     const [counts] = (await this.execute(`
       select
         (select count(*) from "quote_decline_reasons")::int as "declineReasons",
@@ -174,7 +178,6 @@ where q.id = c.quote_request_id and c.closer is not null and q.canceled_by is nu
       );
     }
 
-    this.addSql(`set local lock_timeout = '3s';`);
     this.addSql(`drop index if exists "quote_requests_canceled_at_idx";`);
     this.addSql(`drop index if exists "quote_requests_decline_reason_idx";`);
     this.addSql(`

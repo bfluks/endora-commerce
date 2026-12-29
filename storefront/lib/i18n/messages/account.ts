@@ -926,6 +926,7 @@ export const account = defineMessages({
     // `specs/219-quote-base-document/` (contracts/ui.md §6) — the chain of quotes on the customer's page.
     'account.quoteRequest.event.derivedQuoteCreated': 'A newer quote was made from this one',
     'account.quoteRequest.event.superseded': 'Replaced by a newer quote',
+    'account.quoteRequest.event.changeRequested': 'Change requested',
     'account.quoteRequest.event.createdBasedOn': 'Based on an earlier quote',
     'account.quoteRequest.basedOn': 'Based on quote',
     'account.quoteRequest.newerQuote': 'Newer quote',
@@ -1955,6 +1956,7 @@ export const account = defineMessages({
     'account.quoteRequest.event.partiesChanged': 'Zmieniono osobę kontaktową',
     'account.quoteRequest.event.derivedQuoteCreated': 'Na podstawie tej oferty powstała nowsza',
     'account.quoteRequest.event.superseded': 'Zastąpiona nowszą ofertą',
+    'account.quoteRequest.event.changeRequested': 'Wysłano prośbę o zmianę oferty',
     'account.quoteRequest.event.createdBasedOn': 'Na podstawie wcześniejszej oferty',
     'account.quoteRequest.basedOn': 'Na podstawie oferty',
     'account.quoteRequest.newerQuote': 'Nowsza oferta',

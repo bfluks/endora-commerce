@@ -150,9 +150,13 @@ function context(
   const em = {
     persisted: [] as unknown[],
     count: vi.fn(async () => 3),
-    findOne: vi.fn(async (entity: unknown) => {
+    findOne: vi.fn(async (entity: unknown, where?: unknown) => {
       if (entity === QuoteRequest) return overrides.previous ?? null;
-      if (entity === QuoteDeclineReason) return overrides.declineReason ?? null;
+      // The list answers by code, as the table does: a reason found by anything else is not found.
+      if (entity === QuoteDeclineReason) {
+        const reason = overrides.declineReason ?? null;
+        return reason && (where as { code?: unknown } | undefined)?.code === reason.code ? reason : null;
+      }
       if (entity === QuoteRequestRevision) {
         return overrides.revision === null
           ? null
@@ -516,6 +520,18 @@ describe('customer_email (FR-020 – FR-022, FR-024, T042)', () => {
       expect(d.sent[0]).toMatchObject({ language: 'pl-PL', variables: { reason: expected } });
     });
 
+    it('finds the reason by the code the entry stores and prints its live name, a rename included', async () => {
+      const live = Object.assign(new QuoteDeclineReason(), { ...PRICE, name: { ...PRICE.name } });
+      const d = deps();
+      const first = rejected({ reason: null, declineReasonCode: 'price_too_high' }, live);
+      await createChannelAdapters(d.value).customer_email.deliver(first);
+      expect(first.em.findOne).toHaveBeenCalledWith(QuoteDeclineReason, { code: 'price_too_high' });
+
+      live.name = { pl: 'Cena za wysoka' };
+      await createChannelAdapters(d.value).customer_email.deliver(rejected({ reason: null, declineReasonCode: 'price_too_high' }, live));
+      expect(d.sent.map((sent) => sent.variables['reason'])).toEqual(['Za wysoka cena', 'Cena za wysoka']);
+    });
+
     it('HTML in a comment is escaped where the default template prints the reason', async () => {
       const d = deps();
       await createChannelAdapters(d.value).customer_email.deliver(
@@ -527,6 +543,40 @@ describe('customer_email (FR-020 – FR-022, FR-024, T042)', () => {
       const html = renderDirectives(renderEmailHtml(content), variables, { escape: true });
       expect(html).toContain('Za wysoka cena – &lt;img src=x onerror=alert(1)&gt;');
       expect(html).not.toContain('<img src=x');
+    });
+  });
+
+  describe('spec 225 — a change request: its comment in the e-mail only (FR-035, R-10)', () => {
+    const COMMENT = '<b>S225-CHANGE</b> two deliveries';
+    const changeRequested = (channel: 'customer_email' | 'customer_in_app' | 'customer_push' | 'admin_in_app') =>
+      context('change_requested', channel, {
+        event: { payload: { type: 'change-requested', note: COMMENT, revisionNumber: 2, changeRequestNumber: 1 } },
+      });
+
+    it('the e-mail carries the comment as `comment`, escaped where its default template prints it, and no reason', async () => {
+      const d = deps();
+      await createChannelAdapters(d.value).customer_email.deliver(changeRequested('customer_email'));
+      const { code, language, variables } = d.sent[0]!;
+      expect(code).toBe('quote_request_customer_change_requested');
+      expect(variables).toMatchObject({ comment: COMMENT, reason: '', actor: { name: 'Anna Buyer' } });
+      const template = QUOTE_NOTIFICATION_EMAIL_DEFAULTS[code as keyof typeof QUOTE_NOTIFICATION_EMAIL_DEFAULTS];
+      const content = (template.defaultContent['languages'] as Record<string, PuckDataTree>)[language]!;
+      const html = renderDirectives(renderEmailHtml(content), variables, { escape: true });
+      expect(html).toContain('&lt;b&gt;S225-CHANGE&lt;/b&gt; two deliveries');
+      expect(html).not.toContain('<b>S225-CHANGE');
+    });
+
+    it('the bell, the centre and the push name the quote by number and never carry the comment', async () => {
+      const d = deps();
+      const adapters = createChannelAdapters(d.value);
+      expect(await adapters.admin_in_app.deliver(changeRequested('admin_in_app'))).toEqual({ status: 'sent' });
+      expect(await adapters.customer_in_app.deliver(changeRequested('customer_in_app'))).toEqual({ status: 'sent' });
+      expect(await adapters.customer_push.deliver(changeRequested('customer_push'))).toEqual({ status: 'sent' });
+      expect(d.bellInputs[0]!.input).toMatchObject({ kind: 'quote_requests.change_requested', titleMessage: { params: { number: 'QR-000153' } } });
+      expect(d.centreInputs).toHaveLength(1);
+      expect(d.pushInputs).toHaveLength(1);
+      const told = JSON.stringify([d.bellInputs.map((b) => b.input), d.centreInputs.map((c) => c.input), d.pushInputs]);
+      expect(told).not.toContain('S225-CHANGE');
     });
   });
 

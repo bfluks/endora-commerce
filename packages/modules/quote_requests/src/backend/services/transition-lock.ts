@@ -61,10 +61,18 @@ export async function lockUnchangedRow(
      * caller's read and this lock answers `RFQ_SUPERSEDED`, the reason, not `VERSION_CONFLICT`.
      */
     refuseSuperseded?: boolean;
+    /**
+     * `specs/225-quote-decline-reasons/` (research R-05) — a customer's answer asks the locked row
+     * why it may not go on, after superseded and before the version: a quote accepted, closed or
+     * asked to be changed since the caller read it answers that reason, not `VERSION_CONFLICT`.
+     */
+    refuseOnRow?: (row: LockedQuoteRow) => HttpError | undefined;
   } = {},
 ): Promise<void> {
   const row = await readRowUnderLock(em, rfq.id, 'update');
   if (options.refuseSuperseded && row?.status === 'Superseded') throw supersededError();
+  const refusal = row && options.refuseOnRow ? options.refuseOnRow(await readLockedState(em, rfq.id, row.status)) : undefined;
+  if (refusal) throw refusal;
   if (!row || row.version !== rfq.version) {
     throw new HttpError(409, ERROR_CODES.VERSION_CONFLICT, 'Quote Request was updated concurrently.');
   }
@@ -89,4 +97,24 @@ export async function readRowUnderLock(
     [quoteRequestId],
   );
   return row ? { version: Number(row.version), status: row.status } : undefined;
+}
+
+/** The change-request state of a row this transaction already holds (`specs/225-quote-decline-reasons/`). */
+async function readLockedState(em: EntityManager, quoteRequestId: string, status: QuoteRequest['status']): Promise<LockedQuoteRow> {
+  const [row] = await em.execute<Array<{ awaiting: boolean; change_requested_at: Date | string | null }>>(
+    `select "awaiting_customer_revision_acceptance" as "awaiting", "change_requested_at" from "quote_requests" where "id" = ?`,
+    [quoteRequestId],
+  );
+  return {
+    status,
+    awaitingCustomerRevisionAcceptance: row?.awaiting === true,
+    changeRequestedAt: row?.change_requested_at == null ? null : new Date(row.change_requested_at),
+  };
+}
+
+/** What a customer's answer is judged on, read under its row lock. */
+export interface LockedQuoteRow {
+  readonly status: QuoteRequest['status'];
+  readonly awaitingCustomerRevisionAcceptance: boolean;
+  readonly changeRequestedAt: Date | null;
 }

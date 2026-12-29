@@ -483,4 +483,269 @@ describe('sharing a derived quote closes its base', () => {
     const res = await share(randomUUID(), 'Nonsense');
     expect(res.statusCode).toBe(400);
   });
+
+  /**
+   * `specs/225-quote-decline-reasons/` T019 (FR-032, FR-033, DR-14, US2.11, US2.12, SC-006) — a share
+   * that keeps A open answers A's change request, only while A is being changed and the sharer may
+   * see it; otherwise A is left exactly as it was, and nothing about A is written or said.
+   */
+  describe('keep open answers a change request on A (225)', () => {
+    const CQ = '/api/v1/quote-requests';
+    const SELLER = { b2b_session: `stub-225-own-seller-${stamp}` };
+    let sellerId = '';
+    const customer = (method: 'GET' | 'POST', url: string, payload?: Record<string, unknown>) =>
+      h.app.inject({ method, url, cookies: CUSTOMER, ...(payload ? { payload } : {}) });
+    const revisionOf = async (id: string) =>
+      (await sql<Array<{ n: number }>>(`select "current_revision_number" as "n" from "quote_requests" where "id" = ?`, [id]))[0]!.n;
+    const askChange = async (a: string) => {
+      const res = await customer('POST', `${CQ}/${a}/request-change`, { expectedRevisionNumber: await revisionOf(a), comment: 'Cheaper, please' });
+      expect(res.statusCode, res.body).toBe(200);
+    };
+    const accept = async (a: string) => customer('POST', `${CQ}/${a}/accept-revision`, { expectedRevisionNumber: await revisionOf(a) });
+    const codeOf = (res: { body: string }) => (JSON.parse(res.body) as { error?: { code: string } }).error?.code;
+    const changeState = async (id: string) =>
+      (
+        await sql<Array<Record<string, unknown>>>(
+          `select "status", "version", "awaiting_customer_revision_acceptance", "change_requested_at", "change_request_number",
+                  "current_revision_number", "updated_at" from "quote_requests" where "id" = ?`,
+          [id],
+        )
+      )[0]!;
+    const historyCount = async (id: string) =>
+      (await sql<Array<{ n: number }>>(`select count(*)::int as "n" from "quote_request_events" where "quote_request_id" = ?`, [id]))[0]!.n;
+    const endAudits = async (id: string) =>
+      (await sql<Array<{ n: number }>>(
+        `select count(*)::int as "n" from "audit_log_entries" where "object_id" = ? and "action" = 'quote_request.end_change_request'`,
+        [id],
+      ))[0]!.n;
+    const answered = async (work: () => Promise<unknown>) => {
+      const seen: Array<Record<string, unknown>> = [];
+      const off = h.eventBus.on('rfq.change_answered.v1' as never, (event: unknown) => void seen.push(event as Record<string, unknown>));
+      try {
+        await work();
+      } finally {
+        (off as unknown as () => void)?.();
+      }
+      return seen;
+    };
+    /** A shared A awaiting its customer. */
+    const sharedA = async () => {
+      const a = await createA();
+      await share(a);
+      return a;
+    };
+    const setVisibility = async (value: string) => {
+      const res = await h.app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/settings/quote_requests.visibility/value',
+        cookies: ADMIN,
+        payload: { scope: 'all', value },
+      });
+      expect(res.statusCode, res.body).toBeLessThan(300);
+    };
+
+    beforeAll(async () => {
+      const em = h.orm.em.fork();
+      const seller = em.create(AdminRole, {
+        code: `seller_225_own_${stamp}`,
+        name: 'seller (225 own)',
+        permissions: ['rfqs:handle', 'customers:read', 'price_lists:read', 'catalog:read'],
+      });
+      await em.persist(seller).flush();
+      const me = em.create(AdminUser, { email: `225-own-seller-${stamp}@scope.local`, passwordHash: 'x'.repeat(60), adminRoleId: seller.id, firstName: '225', lastName: 'seller' });
+      await em.persist(me).flush();
+      sellerId = me.id;
+      ADMIN_COOKIES[SELLER.b2b_session] = { adminUserId: me.id };
+    });
+    afterAll(() => {
+      delete ADMIN_COOKIES[SELLER.b2b_session];
+    });
+
+    it('A being changed and visible: it awaits again on the same revision, the customer can accept it, answered once', async () => {
+      const a = await sharedA();
+      await askChange(a);
+      const before = await changeState(a);
+      const b = await deriveB(a, { baseQuoteOnShare: 'keep_open' });
+      const seen = await answered(async () => expect((await share(b)).statusCode).toBe(200));
+
+      expect(await changeState(a)).toMatchObject({
+        status: 'Created from admin',
+        awaiting_customer_revision_acceptance: true,
+        change_requested_at: null,
+        change_request_number: 1,
+        current_revision_number: before['current_revision_number'],
+        version: Number(before['version']) + 1,
+      });
+      expect(seen).toEqual([
+        { eventId: expect.any(String), occurredAt: expect.any(String), rfqId: a, organizationId: TEST_ORGANIZATION_ID, changeRequestNumber: 1, answeredByQuoteRequestId: b },
+      ]);
+      expect(await endAudits(a)).toBe(1);
+      expect((await accept(a)).statusCode).toBe(200);
+    });
+
+    it('A not being changed — an unanswered request: nothing written, and it still cannot be accepted (US2.12)', async () => {
+      const raised = await h.app.inject({ method: 'POST', url: CQ, cookies: CUSTOMER, payload: { items: [{ productId: SEED_PRODUCT_101_ID, quantity: 2 }] } });
+      expect(raised.statusCode, raised.body).toBe(201);
+      const a = (raised.json() as { data: { id: string } }).data.id;
+      const before = await changeState(a);
+      const b = await deriveB(a, { baseQuoteOnShare: 'keep_open' });
+      const seen = await answered(async () => expect((await share(b)).statusCode).toBe(200));
+      expect(await changeState(a)).toEqual(before);
+      expect(seen).toEqual([]);
+      expect(await endAudits(a)).toBe(0);
+      expect(codeOf(await accept(a))).toBe('RFQ_NOT_QUOTED');
+    });
+
+    it.each([
+      ['awaiting', async (a: string) => a],
+      ['Approved', async (a: string) => (await accept(a), a)],
+    ] as const)('A %s and not being changed stays as it was', async (_what, prepare) => {
+      const a = await prepare(await sharedA());
+      const before = await changeState(a);
+      const b = await deriveB(a, { baseQuoteOnShare: 'keep_open' });
+      expect((await share(b)).statusCode).toBe(200);
+      expect(await changeState(a)).toEqual(before);
+      expect(await endAudits(a)).toBe(0);
+    });
+
+    it('A out of the representative\'s reach: the share succeeds and A is untouched, its history and audit too (US2.11)', async () => {
+      const a = await sharedA();
+      await askChange(a);
+      const b = await deriveB(a, { baseQuoteOnShare: 'keep_open' });
+      await sql(`update "quote_requests" set "organization_id" = ? where "id" = ?`, [OTHER_TEST_ORGANIZATION_ID, a]);
+      try {
+        const before = await changeState(a);
+        const events = await historyCount(a);
+        const seen = await answered(async () => {
+          const res = await share(b, undefined, REP);
+          expect(res.statusCode, res.body).toBe(200);
+          expect(res.body).not.toContain(a);
+        });
+        expect(await changeState(a)).toEqual(before);
+        expect(await historyCount(a)).toBe(events);
+        expect(await endAudits(a)).toBe(0);
+        expect(seen).toEqual([]);
+      } finally {
+        await sql(`update "quote_requests" set "organization_id" = ? where "id" = ?`, [TEST_ORGANIZATION_ID, a]);
+      }
+      expect(codeOf(await accept(a))).toBe('RFQ_BEING_CHANGED');
+    });
+
+    it('A hidden by quote_requests.visibility: the share succeeds and A stays being changed; the control sees it answered', async () => {
+      await setVisibility('own');
+      try {
+        const hidden = await sharedA();
+        await askChange(hidden);
+        const b = await deriveB(hidden, { baseQuoteOnShare: 'keep_open' });
+        const assigned = await h.app.inject({ method: 'POST', url: `${QR}/${b}/assign`, cookies: ADMIN, payload: { adminUserId: sellerId } });
+        expect(assigned.statusCode, assigned.body).toBe(200);
+        const before = await changeState(hidden);
+        const events = await historyCount(hidden);
+        const res = await share(b, undefined, SELLER);
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.body).not.toContain(hidden);
+        expect(await changeState(hidden)).toEqual(before);
+        expect(await historyCount(hidden)).toBe(events);
+        expect(await endAudits(hidden)).toBe(0);
+        expect(codeOf(await accept(hidden))).toBe('RFQ_BEING_CHANGED');
+
+        // Control: the same share of a base the seller is assigned answers it.
+        const seen = await sharedA();
+        await askChange(seen);
+        await h.app.inject({ method: 'POST', url: `${QR}/${seen}/assign`, cookies: ADMIN, payload: { adminUserId: sellerId } });
+        const c = await deriveB(seen, { baseQuoteOnShare: 'keep_open' });
+        await h.app.inject({ method: 'POST', url: `${QR}/${c}/assign`, cookies: ADMIN, payload: { adminUserId: sellerId } });
+        expect((await share(c, undefined, SELLER)).statusCode).toBe(200);
+        expect(await changeState(seen)).toMatchObject({ change_requested_at: null, awaiting_customer_revision_acceptance: true });
+      } finally {
+        await setVisibility('everyone');
+      }
+    });
+
+    it('a failed share leaves A being changed: refused before the answer (unpriced line), or vetoed after it inside the same transaction', async () => {
+      const a = await sharedA();
+      await askChange(a);
+      const b = await deriveB(a, { baseQuoteOnShare: 'keep_open' });
+      await sql(`update "quote_request_items" set "agreed_unit_price" = null where "quote_request_id" = ?`, [b]);
+      const before = await changeState(a);
+      expect((await share(b)).statusCode).toBeGreaterThanOrEqual(400);
+      expect(await changeState(a)).toEqual(before);
+      expect(codeOf(await accept(a))).toBe('RFQ_BEING_CHANGED');
+    });
+
+    /**
+     * Review round of PR 2 — the unpriced line above refuses the share before
+     * `quote_request.end_change_request` runs, so it proves no rollback. Here a `beforeCommit` hook of
+     * the share, which runs after the share's `run` and so after its child, reads A on the share's own
+     * transaction — answered — and vetoes: everything the child wrote or announced goes with it.
+     */
+    it('a share vetoed after it answered A rolls the answer back: row, history, audit and events of A unchanged', async () => {
+      const adminDeps = (h.container.resolve('quoteRequests') as { handle(): { adminService: { deps: { commandBus: unknown } } } }).handle()
+        .adminService.deps;
+      const original = adminDeps.commandBus;
+      const seenInside: Array<Record<string, unknown>> = [];
+      let watched = '';
+      const entry: CommandHookEntry = {
+        id: 'veto-after-answer',
+        on: QUOTE_REQUEST_HOOKABLE_ACTIONS.share,
+        phase: 'beforeCommit',
+        handler: async (ctx) => {
+          const rows = await (ctx as { em: { execute: (statement: string, params: unknown[]) => Promise<Array<Record<string, unknown>>> } }).em.execute(
+            `select "awaiting_customer_revision_acceptance", "change_requested_at" from "quote_requests" where "id" = ?`,
+            [watched],
+          );
+          seenInside.push(rows[0]!);
+          throw new CommandHookRefusal(409, ACME.TEST_VETO, 'Vetoed.', {});
+        },
+      };
+      const registry = sealedCommandHookRegistry({
+        hookableActions: (manifest.hookableActions ?? []).map((declaration) => ({ moduleId: 'quote_requests', ...declaration })),
+        moduleDependencies: { acme_approvals: ['quote_requests'] },
+        hooks: [{ moduleId: 'acme_approvals', entries: [entry] }],
+        isPresent: () => true,
+      });
+      const bus = new EventBus();
+      const onVetoBus: unknown[] = [];
+      bus.on('rfq.change_answered.v1' as never, (payload: unknown) => void onVetoBus.push(payload));
+      const auditsOf = async (id: string) =>
+        sql<Array<{ action: string }>>(`select "action" from "audit_log_entries" where "object_id" = ? order by "acted_at", "id"`, [id]);
+      const historyOf = async (id: string) =>
+        sql<Array<{ event_type: string }>>(`select "event_type" from "quote_request_events" where "quote_request_id" = ? order by "created_at", "id"`, [id]);
+
+      const a = await sharedA();
+      await askChange(a);
+      watched = a;
+      const b = await deriveB(a, { baseQuoteOnShare: 'keep_open' });
+      const before = await changeState(a);
+      const history = await historyOf(a);
+      const audits = await auditsOf(a);
+      adminDeps.commandBus = new CommandBus(h.orm, h.auditLogService, bus, { hooks: registry });
+      let res!: Awaited<ReturnType<typeof share>>;
+      let seen: Array<Record<string, unknown>> = [];
+      try {
+        seen = await answered(async () => {
+          res = await share(b);
+        });
+      } finally {
+        adminDeps.commandBus = original;
+      }
+      expect(res.statusCode, res.body).toBe(409);
+      expect(codeOf(res)).toBe(ACME.TEST_VETO);
+      expect(await changeState(a)).toEqual(before);
+      expect(await historyOf(a)).toEqual(history);
+      expect(await auditsOf(a)).toEqual(audits);
+      expect(await endAudits(a)).toBe(0);
+      expect(seen).toEqual([]);
+      expect(onVetoBus).toEqual([]);
+      expect((await row(b)).shared_with_customer).toBe(false);
+      // The veto came after the answer: on the share's transaction A was already answered.
+      expect(seenInside).toEqual([{ awaiting_customer_revision_acceptance: true, change_requested_at: null }]);
+      expect(codeOf(await accept(a))).toBe('RFQ_BEING_CHANGED');
+
+      // Control: the same share without the hook answers A.
+      expect((await share(b)).statusCode).toBe(200);
+      expect(await changeState(a)).toMatchObject({ awaiting_customer_revision_acceptance: true, change_requested_at: null });
+      expect(await endAudits(a)).toBe(1);
+    });
+  });
 });

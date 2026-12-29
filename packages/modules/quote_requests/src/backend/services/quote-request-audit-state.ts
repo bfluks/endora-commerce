@@ -70,6 +70,8 @@ export const QUOTE_REQUEST_AUDIT_KEYS: ReadonlySet<string> = new Set([
   // `specs/225-quote-decline-reasons/` (FR-060) — a decline or cancel: the reason's code, never its
   // name, and whether a comment was given (`hasReason`), never the comment.
   'declineReasonCode',
+  // A change request (FR-060): how many there have been, never the comment.
+  'changeRequestNumber',
   // Price negotiation policy: a boolean and a code.
   'priceProposalsAllowed',
   'override',
