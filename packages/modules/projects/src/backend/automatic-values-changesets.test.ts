@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { manifest } from '@endora-commerce/mod-projects';
+import { manifest } from '../manifest.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
  * the admin screens "once it is on", describe something no deployment of this release can reach.
  */
 
-const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../../../../..');
 const changesetDir = join(repoRoot, '.changeset');
 
 const automaticValues = manifest.settings?.settings.find((setting) => setting.code === 'projects.automatic_values');
