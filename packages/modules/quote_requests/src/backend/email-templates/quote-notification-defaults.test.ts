@@ -9,7 +9,7 @@ import { NOTIFICATION_CHANGES, NOTIFICATION_MATRIX } from '../services/notificat
 import { QUOTE_NOTIFICATION_EMAIL_DEFAULTS } from './quote-notification-defaults.js';
 
 /**
- * `specs/179-rfq-and-customer-notifications/` FR-020 (T043) — the eleven
+ * `specs/179-rfq-and-customer-notifications/` FR-020 (T043) — the twelve
  * notification e-mails of `contracts/notification-matrix.md` §3: each is a
  * manifest entry an operator can edit and switch off, each ships an English
  * and a Polish default, and the defaults and the declarations agree about
@@ -28,6 +28,8 @@ const EXPECTED_CODES = [
   'quote_request_customer_revised',
   'quote_request_customer_approved',
   'quote_request_customer_canceled',
+  // `specs/225-quote-decline-reasons/contracts/notification-matrix-amendment.md`.
+  'quote_request_customer_change_requested',
   'quote_request_operator_submitted',
   'quote_request_operator_resubmitted',
 ];
@@ -44,6 +46,7 @@ const EXTRA: Record<string, string[]> = {
   quote_request_customer_revised: ['quote.validUntil', 'quote.revisionNumber'],
   quote_request_customer_approved: ['quote.validUntil'],
   quote_request_customer_canceled: ['reason'],
+  quote_request_customer_change_requested: ['actor.name', 'comment'],
   quote_request_operator_submitted: ['actor.name', 'quote.lineCount'],
   quote_request_operator_resubmitted: ['actor.name', 'quote.lineCount', 'quote.previousNumber'],
 };
@@ -59,7 +62,7 @@ function namedVariables(text: string): Set<string> {
   return names;
 }
 
-describe('the eleven quote request notification e-mails', () => {
+describe('the twelve quote request notification e-mails', () => {
   it('are declared in the manifest, in the quote_requests group, one per matrix e-mail cell', () => {
     expect(notificationEntries.map((entry) => entry.code)).toEqual(EXPECTED_CODES);
     for (const entry of notificationEntries) {

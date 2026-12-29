@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { Migration20261228T124100QuoteRequestsDeclineReasons } from '@endora-commerce/mod-quote-requests/migrations';
+import {
+  Migration20261228T124100QuoteRequestsDeclineReasons,
+  Migration20261228T154439QuoteRequestsChangeRequests,
+} from '@endora-commerce/mod-quote-requests/migrations';
 import { setupMigratorTestDb, type TestDb } from '../../helpers/test-db.js';
 
 /**
@@ -14,11 +17,14 @@ import { setupMigratorTestDb, type TestDb } from '../../helpers/test-db.js';
  * waits for the table. Every case starts from the schema before the migration and applies it itself.
  */
 const CANCELED_BY_REPAIR_SQL = Migration20261228T124100QuoteRequestsDeclineReasons.CANCELED_BY_REPAIR_SQL;
+const CHANGE_REQUEST_REPAIR_SQL = Migration20261228T154439QuoteRequestsChangeRequests.CHANGE_REQUEST_REPAIR_SQL;
 
 describe('quote_requests — decline reasons (migration)', () => {
   let db: TestDb;
   let url: string;
   const clients: Client[] = [];
+  /** Every decline reason a case inserted, so a revert removes those and no other row. */
+  const madeReasons: string[] = [];
 
   beforeAll(async () => {
     db = await setupMigratorTestDb();
@@ -46,6 +52,17 @@ describe('quote_requests — decline reasons (migration)', () => {
     return subject.getQueries().map((query) => String(query));
   }
 
+  /** `down()` as the migrator runs it: its own statements and the queued ones, in one transaction. */
+  async function revert(): Promise<void> {
+    const driver = db.orm.em.getDriver();
+    await driver.getConnection().transactional(async (trx) => {
+      const subject = migration();
+      subject.setTransactionContext(trx);
+      await subject.down();
+      for (const query of subject.getQueries()) await driver.execute(String(query), [], 'run', trx);
+    });
+  }
+
   async function inTransaction(client: Client, statements: readonly string[]): Promise<void> {
     await client.query('begin');
     try {
@@ -68,9 +85,11 @@ describe('quote_requests — decline reasons (migration)', () => {
   async function reverted(): Promise<Client> {
     const client = await connect();
     if (await applied(client)) {
-      await client.query(`update "quote_requests" set "decline_reason_id" = null where "decline_reason_id" is not null`);
-      await client.query(`delete from "quote_decline_reasons"`);
-      await inTransaction(client, await queries('down'));
+      await client.query(`update "quote_requests" set "decline_reason_id" = null where "decline_reason_id" = any($1::uuid[])`, [
+        madeReasons,
+      ]);
+      await client.query(`delete from "quote_decline_reasons" where "id" = any($1::uuid[])`, [madeReasons]);
+      await revert();
     }
     return client;
   }
@@ -149,6 +168,7 @@ describe('quote_requests — decline reasons (migration)', () => {
     ]);
 
     const reason = randomUUID();
+    madeReasons.push(reason);
     await client.query(
       `insert into "quote_decline_reasons" ("id", "code", "default_name", "position", "created_at", "updated_at")
        values ($1, 'price', 'Price', 10, now(), now())`,
@@ -279,6 +299,7 @@ describe('quote_requests — decline reasons (migration)', () => {
     const client = await reverted();
     await inTransaction(client, await queries('up'));
     const reason = randomUUID();
+    madeReasons.push(reason);
     await client.query(
       `insert into "quote_decline_reasons" ("id", "code", "default_name", "position", "created_at", "updated_at")
        values ($1, 'price', 'Price', 10, now(), now())`,
@@ -287,13 +308,36 @@ describe('quote_requests — decline reasons (migration)', () => {
     const quote = await insertQuote(client);
     await client.query(`update "quote_requests" set "decline_reason_id" = $2 where "id" = $1`, [quote, reason]);
 
-    await expect(queries('down')).rejects.toThrow(/declineReasons: 1, quotesWithReason: 1/);
+    await expect(revert()).rejects.toThrow(/declineReasons: 1, quotesWithReason: 1/);
     expect(await applied(client)).toBe(true);
     await client.query(`update "quote_requests" set "decline_reason_id" = null where "id" = $1`, [quote]);
-    await expect(queries('down')).rejects.toThrow(/declineReasons: 1(?!, quotesWithReason)/);
+    await expect(revert()).rejects.toThrow(/declineReasons: 1(?!, quotesWithReason)/);
 
     await client.query(`delete from "quote_decline_reasons" where "id" = $1`, [reason]);
-    await inTransaction(client, await queries('down'));
+
+    // A reason stored while down() starts: down() waits for it before counting, and refuses.
+    const late = randomUUID();
+    madeReasons.push(late);
+    const storing = await connect();
+    await storing.query('begin');
+    await storing.query(
+      `insert into "quote_decline_reasons" ("id", "code", "default_name", "position", "created_at", "updated_at")
+       values ($1, 'late', 'Late', 30, now(), now())`,
+      [late],
+    );
+    const reverting = revert();
+    const settled = reverting.then(
+      () => undefined,
+      () => undefined,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await storing.query('commit');
+    await expect(reverting).rejects.toThrow(/declineReasons: 1(?!, quotesWithReason)/);
+    await settled;
+    expect(await applied(client)).toBe(true);
+    await client.query(`delete from "quote_decline_reasons" where "id" = $1`, [late]);
+
+    await revert();
     expect(await applied(client)).toBe(false);
     const { rows } = await client.query<{ n: number }>(
       `select count(*)::int as n from information_schema.columns
@@ -326,5 +370,126 @@ describe('quote_requests — decline reasons (migration)', () => {
     expect((await client.query(`select "version", "updated_at" from "quote_requests" where "id" = $1`, [byAdmin])).rows).toEqual(before);
 
     expect((await client.query(CANCELED_BY_REPAIR_SQL)).rowCount).toBe(0);
+  });
+
+  // -------------------------------------------------------------------------
+  // Change requests (T016: data-model §2, §3, §5, §6)
+  // -------------------------------------------------------------------------
+
+  function changeMigration(): Migration20261228T154439QuoteRequestsChangeRequests {
+    return new Migration20261228T154439QuoteRequestsChangeRequests(db.orm.em.getDriver(), db.orm.config);
+  }
+
+  async function revertChangeRequests(): Promise<void> {
+    const driver = db.orm.em.getDriver();
+    await driver.getConnection().transactional(async (trx) => {
+      const subject = changeMigration();
+      subject.setTransactionContext(trx);
+      await subject.down();
+      for (const query of subject.getQueries()) await driver.execute(String(query), [], 'run', trx);
+    });
+  }
+
+  async function changeRequestsApplied(client: Client): Promise<boolean> {
+    const { rows } = await client.query<{ n: number }>(
+      `select count(*)::int as n from information_schema.columns where table_name = 'quote_requests' and column_name = 'change_requested_at'`,
+    );
+    return rows[0]!.n === 1;
+  }
+
+  /** The schema with both migrations applied, whatever the case before left. */
+  async function withChangeRequests(): Promise<Client> {
+    const client = await connect();
+    if (!(await applied(client))) await inTransaction(client, await queries('up'));
+    if (!(await changeRequestsApplied(client))) {
+      const subject = changeMigration();
+      await subject.up();
+      await inTransaction(client, subject.getQueries().map((query) => String(query)));
+    }
+    return client;
+  }
+
+  async function insertChangeRequestedEvent(client: Client, quoteRequestId: string): Promise<string> {
+    const id = randomUUID();
+    await client.query(
+      `insert into "quote_request_events" ("id", "quote_request_id", "event_type", "actor_customer_account_id", "payload", "created_at")
+       values ($1, $2, 'change-requested', $3, '{"type":"change-requested","changeRequestNumber":1}'::jsonb, now())`,
+      [id, quoteRequestId, randomUUID()],
+    );
+    return id;
+  }
+
+  it('down() of the change requests refuses while a quote numbers one or an event records one, and changes nothing', async () => {
+    const client = await withChangeRequests();
+    const numbered = await insertQuote(client, { status: 'Pending', canceledAt: null });
+    await client.query(`update "quote_requests" set "change_request_number" = 1 where "id" = $1`, [numbered]);
+    await expect(revertChangeRequests()).rejects.toThrow(/change requests are still stored \(quotesWithChangeRequests: 1\)/);
+    expect(await changeRequestsApplied(client)).toBe(true);
+
+    await client.query(`update "quote_requests" set "change_request_number" = 0 where "id" = $1`, [numbered]);
+    const event = await insertChangeRequestedEvent(client, numbered);
+    await expect(revertChangeRequests()).rejects.toThrow(/changeRequestedEvents: 1/);
+    expect(await changeRequestsApplied(client)).toBe(true);
+    await client.query(`delete from "quote_request_events" where "id" = $1`, [event]);
+  });
+
+  it('down() of the change requests otherwise drops them and leaves an event check, not valid, that still takes superseded', async () => {
+    const client = await withChangeRequests();
+    const quote = await insertQuote(client, { status: 'Superseded', canceledAt: null });
+    await revertChangeRequests();
+
+    expect(await changeRequestsApplied(client)).toBe(false);
+    const check = await constraint(client, 'qre_event_type_check');
+    expect(check?.convalidated).toBe(false);
+    expect(check?.def).toContain(`'superseded'`);
+    expect(check?.def).not.toContain('change-requested');
+    await client.query(
+      `insert into "quote_request_events" ("id", "quote_request_id", "event_type", "payload", "created_at") values ($1, $2, 'superseded', '{}'::jsonb, now())`,
+      [randomUUID(), quote],
+    );
+    await refused(
+      client,
+      `insert into "quote_request_events" ("id", "quote_request_id", "event_type", "payload", "created_at") values ($1, $2, 'change-requested', '{}'::jsonb, now())`,
+      [randomUUID(), quote],
+      /qre_event_type_check/,
+    );
+
+    // Applied again: the event type is taken, a negative number is not, and the index is partial.
+    await withChangeRequests();
+    await insertChangeRequestedEvent(client, quote);
+    await client.query(`delete from "quote_request_events" where "quote_request_id" = $1 and "event_type" = 'change-requested'`, [quote]);
+    expect((await constraint(client, 'quote_requests_change_request_number_check'))?.convalidated).toBe(false);
+    await refused(client, `update "quote_requests" set "change_request_number" = -1 where "id" = $1`, [quote], /quote_requests_change_request_number_check/);
+    const { rows: index } = await client.query<{ indexdef: string }>(
+      `select indexdef from pg_indexes where indexname = 'quote_requests_being_changed_idx'`,
+    );
+    expect(index[0]?.indexdef).toMatch(/\(updated_at\) WHERE \(\(change_requested_at IS NOT NULL\) AND \(\(status\)::text = ANY/);
+  });
+
+  it('repair statement 2 clears a revised quote, leaves an unanswered request and a closed quote, and is re-runnable', async () => {
+    const client = await withChangeRequests();
+    const asked = async (status: string, awaiting: boolean): Promise<string> => {
+      const id = await insertQuote(client, { status, canceledAt: status === 'Canceled' ? 'now()' : null });
+      await client.query(
+        `update "quote_requests" set "change_requested_at" = now(), "change_request_number" = 1, "awaiting_customer_revision_acceptance" = $2 where "id" = $1`,
+        [id, awaiting],
+      );
+      return id;
+    };
+    // Revised by the previous release after the migration: awaiting again, still marked.
+    const revised = await asked('Created from admin', true);
+    const unanswered = await asked('Pending', false);
+    const closed = await asked('Canceled', true);
+    const requestedAt = async (id: string) =>
+      (await client.query<{ at: Date | null }>(`select "change_requested_at" as at from "quote_requests" where "id" = $1`, [id])).rows[0]!.at;
+    const { rows: before } = await client.query(`select "version", "updated_at" from "quote_requests" where "id" = $1`, [revised]);
+
+    expect((await client.query(CHANGE_REQUEST_REPAIR_SQL)).rowCount).toBe(1);
+    expect(await requestedAt(revised)).toBeNull();
+    expect(await requestedAt(unanswered)).not.toBeNull();
+    expect(await requestedAt(closed)).not.toBeNull();
+    expect((await client.query(`select "version", "updated_at" from "quote_requests" where "id" = $1`, [revised])).rows).toEqual(before);
+
+    expect((await client.query(CHANGE_REQUEST_REPAIR_SQL)).rowCount).toBe(0);
   });
 });
