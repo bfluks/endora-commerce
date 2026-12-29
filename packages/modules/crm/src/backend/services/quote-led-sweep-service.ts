@@ -1,5 +1,5 @@
 import type { Command, CommandBus } from '@endora-commerce/platform/commands';
-import type { SettingsReadPort } from '@endora-commerce/platform/kernel';
+import { rethrowIfModuleDisabled, type SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { isQuoteLedMode } from '../domain/quote-led-mode.js';
 import type { AutoCreateOutcome } from './opportunity-auto-create-service.js';
 import {
@@ -176,7 +176,11 @@ export class QuoteLedSweepService {
       .then(() => this.deps.retry(row.id, row.organizationId))
       .then(
         (outcome) => ({ outcome }),
-        (error: unknown) => ({ error }),
+        (error: unknown) => {
+          // `quote_requests` switched off under the run is no failure of this row.
+          rethrowIfModuleDisabled(error);
+          return { error };
+        },
       );
     const deadline = new Promise<'timeout'>((resolve) => {
       timer = setTimeout(() => resolve('timeout'), timeoutMs);

@@ -2,7 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql';
 import { LockMode } from '@mikro-orm/core';
 import type { QuoteRequestRecord } from '@endora-commerce/contracts';
 import type { Command, CommandBus } from '@endora-commerce/platform/commands';
-import type { PlatformLogger } from '@endora-commerce/platform/kernel';
+import { rethrowIfModuleDisabled, type PlatformLogger } from '@endora-commerce/platform/kernel';
 import { assertMergeWritable } from '@endora-commerce/platform/tenancy';
 import { CrmOpportunity } from '../entities/crm-opportunity.entity.js';
 import { assignedEvent } from './opportunity-assignment-service.js';
@@ -232,6 +232,7 @@ export class QuoteLedReconcileService {
         if ((await this.#follow(pair, quote)) === 'followed') followed += 1;
         await this.deps.catchUp?.(quote);
       } catch (error) {
+        rethrowIfModuleDisabled(error);
         this.deps.log.error(
           { err: error, quoteRequestId: pair.quoteRequestId, opportunityId: pair.opportunityId },
           'crm: a quote’s opportunity could not follow its quote; the next sweep retries',

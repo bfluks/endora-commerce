@@ -7,7 +7,7 @@ import {
   type OrganizationDetailsPort,
   type OriginReference,
 } from '@endora-commerce/contracts';
-import type { SettingsReadPort } from '@endora-commerce/platform/kernel';
+import { rethrowIfModuleDisabled, type SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { CRM_SETTING_CODES } from '../../manifest.js';
@@ -175,6 +175,7 @@ export class OpportunityAutoCreateService {
     try {
       await this.deps.quoteTriggers.fire(quoteRequestId, 'converted');
     } catch (error) {
+      rethrowIfModuleDisabled(error);
       this.deps.logError?.(
         { err: error, orderId: order.id, quoteRequestId },
         'crm: the converted quote trigger failed; the next sweep catches it up',
