@@ -119,3 +119,33 @@ describe('canceledBy and declineReason on the record (specs/225-quote-decline-re
     expect((await recordOf({ status: 'Completed', declineReasonId: REASON_ID }, [])).declineReason).toBeNull();
   });
 });
+
+/** `specs/225-quote-decline-reasons/` — `findById` on the caller's transaction, for a caller holding a row lock. */
+describe('findById — options.em', () => {
+  const ID = '00000000-0000-4000-8000-000000000225';
+  const entityManager = (name: string, reads: string[]) => ({
+    findOne: async () => {
+      reads.push(name);
+      return quote({ id: ID });
+    },
+  });
+  const visibility = { current: async () => null, sees: async () => true };
+
+  it('reads on the caller’s entity manager and opens none of its own', async () => {
+    const reads: string[] = [];
+    const port = new QuoteRequestReadService(
+      () => entityManager('own', reads) as never,
+      async (key: string) => key,
+      visibility,
+    );
+    await expect(port.findById(ID, { em: entityManager('caller', reads) })).resolves.toMatchObject({ id: ID });
+    expect(reads).toEqual(['caller']);
+  });
+
+  it('without it, reads on its own', async () => {
+    const reads: string[] = [];
+    const port = new QuoteRequestReadService(() => entityManager('own', reads) as never, async (key: string) => key, visibility);
+    await expect(port.findById(ID)).resolves.toMatchObject({ id: ID });
+    expect(reads).toEqual(['own']);
+  });
+});

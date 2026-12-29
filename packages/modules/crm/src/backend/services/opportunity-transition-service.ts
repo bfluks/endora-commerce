@@ -83,8 +83,12 @@ export interface QuoteTriggerMove {
   reasonKind: 'customer_rejection' | 'operator_cancellation' | 'trigger';
   /** A repeating trigger's change request number (spec 225, research R-13). */
   occurrence?: number | null | undefined;
-  /** For a repeating trigger: whether the quote's record still owes it, asked under the lock. */
-  stillOwed?: (() => Promise<boolean>) | undefined;
+  /**
+   * For a repeating trigger: whether the quote's record still owes it, asked under the lock — on
+   * the locking transaction's `em`, since a second pooled connection may never come while waiters
+   * on the lock hold the rest.
+   */
+  stillOwed?: ((em: EntityManager) => Promise<boolean>) | undefined;
 }
 
 /** The transition Command's answer for a change trigger found stale under the lock. */
@@ -307,7 +311,7 @@ export class OpportunityTransitionService {
               if (!quoteTrigger.stillOwed) throw new Error('A repeating quote trigger asks its quote again under the lock.');
               const fire = { trigger: quoteTrigger.trigger as RepeatingQuoteTrigger, occurrence };
               // Answered, closed or asked again meanwhile: the card must not land in a stage that has passed.
-              if ((await changeTriggerOvertaken(em, locked.id, fire)) || !(await quoteTrigger.stillOwed())) {
+              if ((await changeTriggerOvertaken(em, locked.id, fire)) || !(await quoteTrigger.stillOwed(em))) {
                 return { result: OVERTAKEN, skipAudit: true };
               }
             }

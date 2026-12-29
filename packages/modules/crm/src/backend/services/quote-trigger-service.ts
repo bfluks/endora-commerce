@@ -50,7 +50,7 @@ export interface QuoteTriggerServiceDeps {
    * The quote's record as it is now, `null` when it cannot be read — what a change trigger asks
    * again under the Opportunity's lock (spec 225, research R-13).
    */
-  readQuote?: (quoteRequestId: string) => Promise<TriggerQuoteRecord | null>;
+  readQuote?: (quoteRequestId: string, em: EntityManager) => Promise<TriggerQuoteRecord | null>;
   log: { error(context: Record<string, unknown>, message: string): void };
 }
 
@@ -183,8 +183,8 @@ export class QuoteTriggerService {
   async fireChange(quoteRequestId: string, change: ChangeOccurrence, options: FireOptions = {}): Promise<FiredQuoteTrigger> {
     const readQuote = this.deps.readQuote;
     if (!readQuote) throw new Error('crm: a change trigger needs readQuote to ask its quote again.');
-    const stillOwed = async (): Promise<boolean> => {
-      const quote = await readQuote(quoteRequestId);
+    const stillOwed = async (em: EntityManager): Promise<boolean> => {
+      const quote = await readQuote(quoteRequestId, em);
       const owed = quote ? changeOwedBy(quote) : null;
       return owed?.trigger === change.trigger && owed.occurrence === change.occurrence;
     };
@@ -194,7 +194,7 @@ export class QuoteTriggerService {
   async #judged(
     quoteRequestId: string,
     trigger: string,
-    change: (ChangeOccurrence & { stillOwed: () => Promise<boolean> }) | null,
+    change: (ChangeOccurrence & { stillOwed: (em: EntityManager) => Promise<boolean> }) | null,
     options: FireOptions,
   ): Promise<FiredQuoteTrigger> {
     for (let attempt = 1; ; attempt += 1) {
@@ -209,7 +209,7 @@ export class QuoteTriggerService {
   async #fire(
     quoteRequestId: string,
     trigger: string,
-    change: (ChangeOccurrence & { stillOwed: () => Promise<boolean> }) | null,
+    change: (ChangeOccurrence & { stillOwed: (em: EntityManager) => Promise<boolean> }) | null,
     options: FireOptions,
   ): Promise<FiredQuoteTrigger | 'retry'> {
     if (!(await isQuoteLedMode(this.deps.settings))) return { outcome: 'mode_off' };

@@ -61,10 +61,10 @@ export class QuoteRequestReadService implements QuoteRequestReadPort {
 
   async findById(
     id: string,
-    options?: EntityExtensionReadOptions,
+    options?: EntityExtensionReadOptions & { em?: unknown },
   ): Promise<WithEntityExtensions<QuoteRequestRecord> | null> {
     if (!isUuidShape(id)) return null;
-    const em = this.emFactory();
+    const em = (options?.em as EntityManager | undefined) ?? this.emFactory();
     const quote = await em.findOne(QuoteRequest, { id });
     return quote && (await this.visibility.sees(quote)) ? this.#attachOne((await this.#records(em, [quote]))[0]!, options, em) : null;
   }

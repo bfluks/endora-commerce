@@ -2128,8 +2128,16 @@ export interface QuoteRequestReadPort {
    * side-table extensions to attach as `extensions.<moduleId>`; absent or
    * empty, the answer is exactly what it was without it. The same holds for
    * {@link findByBusinessId} and {@link findByIds}.
+   *
+   * `options.em` (a MikroORM `EntityManager`, typed `unknown` because contracts take no ORM
+   * dependency) runs the read on the caller's transaction, so a caller holding a row lock asks
+   * no second pooled connection for it. Added by `specs/225-quote-decline-reasons/` for `crm`,
+   * which asks the quote again under its Opportunity's lock.
    */
-  findById(id: string, options?: EntityExtensionReadOptions): Promise<WithEntityExtensions<QuoteRequestRecord> | null>;
+  findById(
+    id: string,
+    options?: EntityExtensionReadOptions & { em?: unknown },
+  ): Promise<WithEntityExtensions<QuoteRequestRecord> | null>;
   /**
    * A status's name in `language`, in this module's own wording (the one its
    * global-search results use); a code outside {@link rfqStatusSchema} answers

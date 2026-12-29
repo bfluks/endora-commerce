@@ -25,6 +25,7 @@ import {
 import { checkOutBasket, convertQuoteRequestToCart } from '../../helpers/quote-conversion.js';
 import { topUpStock } from '../../helpers/seed-commerce.js';
 import { holdCommand, waitUntilBlocked, type HeldCommand } from '../../helpers/hold-command.js';
+import { connectionPool } from '../../helpers/connection-pool.js';
 
 /**
  * `specs/209-quote-led-crm/` T035 (US3, FR-040 – FR-048, research R-06) — in quote-led mode a
@@ -577,6 +578,29 @@ describe('crm quote-led mode — the quote’s progress moves its opportunity (U
       expect(await changeMoves(opportunityId)).toEqual(['change_requested']);
       expect(await changeOutcomes(opportunityId)).toHaveLength(1);
     });
+
+    it('more concurrent fires of one change than the pool has connections all settle, and the card moves once', async () => {
+      const { id, opportunityId } = await sharedQuote();
+      await modeOff(() => ask(id));
+      const { max } = await connectionPool(h.em());
+      const calls = Array.from({ length: max * 4 }, () =>
+        asSystem(() => triggers().fireChange(id, { trigger: 'change_requested', occurrence: 1 })),
+      );
+      // A caller holding the row lock while it waits for a connection the waiters hold never ends.
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      const stuck = new Promise<never>((_, reject) => {
+        deadline = setTimeout(() => reject(new Error('the concurrent change triggers did not settle within 30 s')), 30_000);
+      });
+      try {
+        await expect(Promise.race([Promise.all(calls), stuck])).resolves.toEqual(
+          calls.map(() => ({ outcome: 'applied', opportunityId, to: 'being_changed' })),
+        );
+      } finally {
+        clearTimeout(deadline);
+      }
+      expect(await changeMoves(opportunityId)).toEqual(['change_requested']);
+      expect(await changeOutcomes(opportunityId)).toHaveLength(1);
+    }, 60_000);
 
     it('an answer handled before its request leaves the card answered', async () => {
       const { id, opportunityId } = await sharedQuote();
