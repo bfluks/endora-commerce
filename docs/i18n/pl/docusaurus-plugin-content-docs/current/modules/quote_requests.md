@@ -612,8 +612,10 @@ odpowiedzi sprzedawcy, a każda prośba zostaje w historii.
 
 **Zapis operatora, który podaje wersję, zostaje odrzucony, jeśli od niej przyszła prośba o zmianę.**
 Panel administracyjny zawsze wysyła `If-Match`, więc operator, który edytował ofertę w chwili prośby,
-dostaje `409 VERSION_CONFLICT` i najpierw widzi komentarz. **W API `If-Match` pozostaje opcjonalny:
-zapis bez niego jest przyjmowany i liczy się jako odpowiedź sprzedawcy.**
+dostaje `409 VERSION_CONFLICT`. Odmowa nie pokazuje komentarza: w tym wydaniu panel administracyjny
+pokazuje go tylko w zakładce **Historia** oferty, we wpisie *Klient poprosił o zmianę*. **W API
+`If-Match` pozostaje opcjonalny: zapis bez niego jest przyjmowany i liczy się jako odpowiedź
+sprzedawcy.**
 
 ### Gdzie ją widać {#change-requests-reads}
 

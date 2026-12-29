@@ -143,7 +143,7 @@ manifest, the module page and `rfq-service.ts`: 1 → 2 are in sequence for that
 | CRM misses an event | the sweep applies it if the quote is still in that state |
 | A migration meets a busy table | fails in 3 s and changes nothing; run it again |
 | The previous release still runs after a migration (rolling deploy) | supported by all three: they are additive, and the CRM's existing index is untouched. It leaves `canceled_by` null on quotes it closes, and `change_requested_at` set after a revision |
-| Rollback of code | the same two leftovers. The older code prints the new event type as it stands, does not require a reason, and **lets a customer accept a quote created by an operator while a change is requested** |
+| Rollback of code | the same two leftovers. The older code's admin history shows a change request as an entry without a name, and without its comment, until you roll forward; the customer's detail still lists it under the event type `change-requested`, with the comment, which a storefront of this release names and an older one prints as it stands. The older code does not require a reason, and **lets a customer accept a quote created by an operator while a change is requested** |
 | After either | when only the new release runs again, run the re-runnable repair SQL of data-model §5. The upgrade note carries it. Until then those quotes are missing from *declined* and *cancelled*, and an answered one still reads as being changed |
 | Rollback of the schema | refused while the new data exists; roll forward. The event type check returns `not valid` and keeps `superseded` |
 | The requirement must go off at once | archive every reason |
