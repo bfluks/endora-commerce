@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ModuleDisabledError } from '@endora-commerce/platform/kernel';
 import { PAIRING_MAX_ATTEMPTS } from './quote-led-pairing-service.js';
 import {
   LAST_ERROR_PURGE_BATCH,
@@ -158,6 +159,44 @@ describe('quote-led sweep — every row leaves a trace (review: sweep retries)',
     expect(pairing.recordFailure).toHaveBeenLastCalledWith('q', expect.objectContaining({ message: 'late failure' }), {
       attemptCounted: true,
     });
+  });
+
+  it('quote_requests switched off under a create in time: rethrown, and the row records no failure', async () => {
+    const { service, pairing } = sweep({
+      mode: true,
+      rows: [row()],
+      retry: async () => {
+        throw new ModuleDisabledError('quote_requests');
+      },
+    });
+    await expect(service.retryDue()).rejects.toBeInstanceOf(ModuleDisabledError);
+    expect(pairing.recordFailure).not.toHaveBeenCalled();
+  });
+
+  it('quote_requests switched off under a create after its timeout: only the timeout is recorded, never an unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      let reject: (error: Error) => void = () => undefined;
+      const { service, pairing, log } = sweep({
+        mode: true,
+        rows: [row()],
+        retry: () => new Promise((_, no) => (reject = no)),
+        timeoutMs: 5,
+      });
+      await service.retryDue();
+      expect(pairing.recordFailure).toHaveBeenCalledTimes(1);
+      reject(new ModuleDisabledError('quote_requests'));
+      // Unhandled rejections are reported once the microtask queue has drained.
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(unhandled).toEqual([]);
+      expect(pairing.recordFailure).toHaveBeenCalledTimes(1);
+      expect(log.error).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });
 

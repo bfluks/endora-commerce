@@ -1,5 +1,5 @@
 import type { Command, CommandBus } from '@endora-commerce/platform/commands';
-import { rethrowIfModuleDisabled, type SettingsReadPort } from '@endora-commerce/platform/kernel';
+import { ModuleDisabledError, rethrowIfModuleDisabled, type SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { isQuoteLedMode } from '../domain/quote-led-mode.js';
 import type { AutoCreateOutcome } from './opportunity-auto-create-service.js';
 import {
@@ -172,15 +172,13 @@ export class QuoteLedSweepService {
     let timer: NodeJS.Timeout | undefined;
     const fail = (error: unknown, options: { minBackoffMs?: number } = {}) =>
       this.deps.pairing.recordFailure(row.id, error, { attemptCounted: true, ...options });
-    const run: Promise<{ outcome: AutoCreateOutcome } | { error: unknown }> = Promise.resolve()
+    // Never rejects: a run still going after the timeout has nobody awaiting it, so a switched-off
+    // `quote_requests` is carried as a value and rethrown only where somebody awaits.
+    const run: Promise<{ outcome: AutoCreateOutcome } | { error: unknown; disabled: boolean }> = Promise.resolve()
       .then(() => this.deps.retry(row.id, row.organizationId))
       .then(
         (outcome) => ({ outcome }),
-        (error: unknown) => {
-          // `quote_requests` switched off under the run is no failure of this row.
-          rethrowIfModuleDisabled(error);
-          return { error };
-        },
+        (error: unknown) => ({ error, disabled: error instanceof ModuleDisabledError }),
       );
     const deadline = new Promise<'timeout'>((resolve) => {
       timer = setTimeout(() => resolve('timeout'), timeoutMs);
@@ -196,6 +194,8 @@ export class QuoteLedSweepService {
         // Not awaited: the pass goes on; a late throw still reaches the row and the log.
         void run.then(async (late) => {
           if (!('error' in late)) return;
+          // `quote_requests` switched off under the run is no failure of this row.
+          if (late.disabled) return;
           await fail(late.error).catch((error: unknown) =>
             this.deps.log.error(
               { err: error, lateError: late.error, quoteRequestId: row.id },
@@ -206,6 +206,8 @@ export class QuoteLedSweepService {
         return;
       }
       if ('error' in result) {
+        // `quote_requests` switched off under the run is no failure of this row.
+        rethrowIfModuleDisabled(result.error);
         await fail(result.error);
         return;
       }
