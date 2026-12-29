@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { OpportunityCommandPort, QuoteTriggerRegistryPort } from '@endora-commerce/contracts';
+import { BUILT_IN_QUOTE_TRIGGERS, type OpportunityCommandPort, type QuoteTriggerRegistryPort } from '@endora-commerce/contracts';
 import { withSystemScope } from '@endora-commerce/platform/tenancy';
 import {
   setupBackendServer,
@@ -109,8 +109,7 @@ describe('crm quote-led mode — a trigger another module registers (US6 3)', ()
       owner: 'blog',
       builtIn: false,
     });
-    // Ten since `specs/225-quote-decline-reasons/` added the two change triggers.
-    expect(triggers.filter((trigger) => trigger.builtIn === true)).toHaveLength(10);
+    expect(triggers.filter((trigger) => trigger.builtIn === true)).toHaveLength(BUILT_IN_QUOTE_TRIGGERS.length);
 
     const current = (listed.json() as { data: { mappings: Array<{ triggerCode: string; opportunityStatusCode: string }> } })
       .data.mappings;
