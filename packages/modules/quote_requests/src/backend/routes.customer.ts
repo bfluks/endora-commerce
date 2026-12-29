@@ -275,9 +275,9 @@ export async function registerQuoteRequestsCustomerRoutes(
         ctx,
         body.expectedRevisionNumber,
         body.reason,
-        // `specs/225-quote-decline-reasons/` (research R-03) — a named reason is judged; one is
-        // not required on this path until the storefront offers the reasons (PR 4).
-        { reasonCode: body.reasonCode, requireDeclineReason: false },
+        // `specs/225-quote-decline-reasons/` (FR-010, research R-03) — required while the list has an
+        // active reason; a named one is judged either way.
+        { reasonCode: body.reasonCode, requireDeclineReason: true },
       );
       setEtag(reply, rfq.version);
       return { data: rfq };
