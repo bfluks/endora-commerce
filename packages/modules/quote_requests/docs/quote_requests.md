@@ -564,7 +564,9 @@ Being changed is not a status: the quote stays *Pending* or *Created from admin*
 
 **In this release** the storefront offers no button for it yet; an API client can ask through the
 route below. Operators see the request in the quote list (the *Being changed* badge), in the history
-(the entry *Change requested* with the comment) and by the admin bell.
+(the entry *Change requested by the customer* with the comment) and by the admin bell. While a quote is
+being changed the storefront shows neither *Accept* nor *Reject* and does not say why, so an integration
+that sends change requests should tell the customer itself.
 
 ### Asking {#change-requests-asking}
 
