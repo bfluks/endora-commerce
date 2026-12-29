@@ -250,7 +250,7 @@ describe('Admin quote request list — server-side page, filters and sort (issue
  * closure filters of the list and the report route's gate and refusals. The quotes are written
  * straight into the table, each with what its case needs; the search narrows every list to them.
  */
-describe('Admin quote request list — closure filters and the decline report (spec 225)', () => {
+describe('Admin quote request list — closure filters and the decline report (specs/225-quote-decline-reasons)', () => {
   let h: BackendServerHandle;
   const stamp = randomUUID().slice(0, 8);
   const PREFIX = `QR-225F-${stamp}`;

@@ -329,8 +329,8 @@ describe('the host and the module’s declarations (FR-018, FR-020, FR-022)', ()
     expect(manifest.permissions?.map((permission) => permission.code)).toEqual(['rfqs:handle', 'rfqs:read', 'rfqs:see_all']);
   });
 
-  it('declares the palette actions it declared before this feature, and the panel asks for a declared code', () => {
-    expect(manifest.actions?.map((action) => action.id)).toEqual(['open-rfq-inbox']);
+  it('declares its palette actions, and the panel asks for a declared code', () => {
+    expect(manifest.actions?.map((action) => action.id)).toEqual(['open-rfq-inbox', 'open-decline-report']);
     const zone = (quoteRequests.contributions.zones ?? []).find((entry) => entry.zone === 'organization.detail.sales');
     expect(manifest.permissions?.map((permission) => permission.code)).toContain(zone?.requiredPermission);
   });

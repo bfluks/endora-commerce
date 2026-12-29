@@ -140,7 +140,7 @@ describe('quote_requests — decline report', () => {
 
   beforeAll(async () => {
     h = await setupBackendServer();
-    await withSystemScope('225: seed the report readers', async () => {
+    await withSystemScope('specs/225-quote-decline-reasons: seed the report readers', async () => {
       const em = h.orm.em.fork();
       await seedOtherTestCustomer(em);
       const grants = ['rfqs:read', 'customers:read', 'price_lists:read'];
