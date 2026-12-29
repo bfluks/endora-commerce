@@ -181,13 +181,20 @@ export class QuoteTriggerService {
    * asked again under the Opportunity's lock.
    */
   async fireChange(quoteRequestId: string, change: ChangeOccurrence, options: FireOptions = {}): Promise<FiredQuoteTrigger> {
-    return this.#judged(quoteRequestId, change.trigger, change, options);
+    const readQuote = this.deps.readQuote;
+    if (!readQuote) throw new Error('crm: a change trigger needs readQuote to ask its quote again.');
+    const stillOwed = async (): Promise<boolean> => {
+      const quote = await readQuote(quoteRequestId);
+      const owed = quote ? changeOwedBy(quote) : null;
+      return owed?.trigger === change.trigger && owed.occurrence === change.occurrence;
+    };
+    return this.#judged(quoteRequestId, change.trigger, { ...change, stillOwed }, options);
   }
 
   async #judged(
     quoteRequestId: string,
     trigger: string,
-    change: ChangeOccurrence | null,
+    change: (ChangeOccurrence & { stillOwed: () => Promise<boolean> }) | null,
     options: FireOptions,
   ): Promise<FiredQuoteTrigger> {
     for (let attempt = 1; ; attempt += 1) {
@@ -202,7 +209,7 @@ export class QuoteTriggerService {
   async #fire(
     quoteRequestId: string,
     trigger: string,
-    change: ChangeOccurrence | null,
+    change: (ChangeOccurrence & { stillOwed: () => Promise<boolean> }) | null,
     options: FireOptions,
   ): Promise<FiredQuoteTrigger | 'retry'> {
     if (!(await isQuoteLedMode(this.deps.settings))) return { outcome: 'mode_off' };
@@ -216,7 +223,9 @@ export class QuoteTriggerService {
 
     const settled = await settledQuoteTriggerOutcome(em, opportunityId, trigger, occurrence);
     if (settled) return asOutcome(opportunityId, settled.outcome, settled.targetStatusCode);
-    if (change && (await changeTriggerOvertaken(em, opportunityId, change))) return { outcome: 'overtaken' };
+    if (change && (await changeTriggerOvertaken(em, opportunityId, { trigger: change.trigger, occurrence: change.occurrence }))) {
+      return { outcome: 'overtaken' };
+    }
 
     const row = (outcome: QuoteTriggerOutcomeRow['outcome'], targetStatusCode: string | null, detail?: string) =>
       this.#record({ opportunityId, quoteRequestId, triggerCode: trigger, outcome, targetStatusCode, detail: detail ?? null, occurrence });
@@ -242,7 +251,7 @@ export class QuoteTriggerService {
             storedReason: reason.stored,
             storedReasonIsSentence: reason.storedSentence,
             reasonKind: reason.kind,
-            ...(change ? { occurrence, stillOwed: () => this.#stillOwed(quoteRequestId, change) } : {}),
+            ...(change ? { occurrence, stillOwed: change.stillOwed } : {}),
           },
           caller: options.caller,
         },
@@ -287,13 +296,6 @@ export class QuoteTriggerService {
     return asOutcome(row.opportunityId, recorded.outcome, recorded.targetStatusCode, row.detail ?? undefined);
   }
 
-  /** Whether the quote's record, read now, still owes this very change. */
-  async #stillOwed(quoteRequestId: string, change: ChangeOccurrence): Promise<boolean> {
-    if (!this.deps.readQuote) throw new Error('crm: a change trigger needs readQuote to ask its quote again.');
-    const quote = await this.deps.readQuote(quoteRequestId);
-    const owed = quote ? changeOwedBy(quote) : null;
-    return owed?.trigger === change.trigger && owed.occurrence === change.occurrence;
-  }
 
   async #reason(trigger: string, options: FireOptions): Promise<TriggerReason> {
     const supplied = options.reason?.trim() ? options.reason.trim() : null;
