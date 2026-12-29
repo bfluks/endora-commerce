@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, EyeOff, Plus, RotateCw, Trash2 } from 'lucide-react';
 import {
@@ -43,10 +43,12 @@ import {
   productDisplayName,
   StickyFormActions,
   useConfirmDialog,
+  type LineGroupsEditorLineSlots,
   type ProductBrowserItem,
   type ProductBrowserPick,
   type ProductBrowserRules,
 } from '@endora-commerce/admin-kit/components';
+import { sameMembers, useStableValue } from '../lines/use-stable-value.js';
 import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
 import { AdminZone } from '@endora-commerce/admin-kit/zones';
 import { createPricePrefillQueue, type PricePrefillQueue } from '../lib/price-prefill-queue';
@@ -204,6 +206,25 @@ type BaseDraftState =
 type Row = EditorRow<LineRow>;
 
 const isLine = (row: Row): row is LineRow => !isSeparatorDraft(row);
+
+/**
+ * Issue #3700 — a line as the editor is handed it: its price question's state on the line object
+ * itself, so a price asked or answered redraws that line's row alone (the editor's rows are memoised
+ * on the line). The same object while neither mark changes; the marks never reach the saved draft.
+ */
+type ShownLine = LineRow & { readonly priceResolving?: true; readonly priceFailed?: true };
+type ShownRow = EditorRow<ShownLine>;
+
+/** A line's typed quantity and price, parsed (FR-034). */
+function parsedLineOf(row: LineRow): { row: LineRow; quantity: number | null; price: number | null; priceInvalid: boolean } {
+  const price = parsePrice(row.agreedUnitPrice);
+  return {
+    row,
+    quantity: parsePositiveInt(row.quantityInput),
+    price,
+    priceInvalid: row.agreedUnitPrice.trim() !== '' && price === null,
+  };
+}
 
 /** `fn` applied to every product line of `rows`; separators kept as they are. */
 function mapLines(rows: readonly Row[], fn: (row: LineRow) => LineRow): Row[] {
@@ -1063,12 +1084,7 @@ export function RfqCreatePage(): ReactNode {
   // one blocks both actions rather than being dropped from the request
   // (FR-034). `specs/192-quote-request-draft-share/` (FR-013) — a line with no
   // price yet may be saved; only sharing needs every price (FR-026).
-  const parsedLines = lines.map((row) => ({
-    row,
-    quantity: parsePositiveInt(row.quantityInput),
-    price: parsePrice(row.agreedUnitPrice),
-    priceInvalid: row.agreedUnitPrice.trim() !== '' && parsePrice(row.agreedUnitPrice) === null,
-  }));
+  const parsedLines = lines.map(parsedLineOf);
   const parsedByKey = new Map(parsedLines.map((l) => [l.row.key, l]));
   const linesSavable = parsedLines.every(
     (l) => l.quantity !== null && !l.priceInvalid && l.row.lineDescription.length <= QUOTE_LINE_DESCRIPTION_MAX,
@@ -1091,7 +1107,10 @@ export function RfqCreatePage(): ReactNode {
   // and the amount is said alone, as the section summaries say it.
   // `specs/219-quote-base-document/` — on the base's own channel, the base's currency (research R-08).
   const currency = channelCurrency;
-  const money = (amount: number): string => (currency === null ? format.amount(amount) : format.money(amount, currency));
+  const money = useCallback(
+    (amount: number): string => (currency === null ? format.amount(amount) : format.money(amount, currency)),
+    [currency, format],
+  );
   // Feature 159 — every group needs a name before the request can be created.
   const groupsNamed = groups.every((group) => group.name.trim() !== '');
   const channelChosen = !channelsLoading && !channelsFailed && channelOptions !== null && chosenChannelId !== '';
@@ -1120,7 +1139,7 @@ export function RfqCreatePage(): ReactNode {
   // body: the lines in that order, and each separator's `lineIndex` counted in the lines **sent**
   // before it in its section. Every line is sent (FR-034: an invalid one blocks the create rather
   // than being dropped), so no `sends` rule leaves one out.
-  const knownGroups = new Set(groups.map((group) => group.key));
+  const knownGroups = useMemo(() => new Set(groups.map((group) => group.key)), [groups]);
   const displayRows = [
     ...groups.flatMap((group) => rows.filter((row) => row.groupKey === group.key)),
     ...rows.filter((row) => row.groupKey === null || !knownGroups.has(row.groupKey)),
@@ -1440,6 +1459,233 @@ export function RfqCreatePage(): ReactNode {
       { label: t('common.action.back'), to: openedWith.returnTo }
     : { label: t('rfq.list.title'), to: '/quote-requests' };
 
+  // Issue #3700 — the editor's rows are memoised on the line object and on these callbacks, so a
+  // keystroke in one line redraws that line's rows alone (contracts/admin-ui.md §2a): the row
+  // handlers keep their identity and read the latest screen state when they run, the price marks
+  // travel on the line (`ShownLine`), and what the callbacks read otherwise changes rarely.
+  const liveRowActions = useRef({ setQuantity, setPrice, setDescription, removeRow, retryPrice });
+  useLayoutEffect(() => {
+    liveRowActions.current = { setQuantity, setPrice, setDescription, removeRow, retryPrice };
+  });
+  const rowActions = useMemo(
+    () => ({
+      setQuantity: (key: string, value: string): void => liveRowActions.current.setQuantity(key, value),
+      setPrice: (key: string, value: string): void => liveRowActions.current.setPrice(key, value),
+      setDescription: (key: string, value: string): void => liveRowActions.current.setDescription(key, value),
+      removeRow: (key: string): void => liveRowActions.current.removeRow(key),
+      retryPrice: (key: string, priceFieldId: string): void => liveRowActions.current.retryPrice(key, priceFieldId),
+    }),
+    [],
+  );
+  const pricedRows = useRef(new WeakMap<LineRow, ShownLine>());
+  const shownRows = useMemo(
+    () =>
+      rows.map((row): ShownRow => {
+        if (isSeparatorDraft(row)) return row;
+        const priceResolving = resolving.has(row.key);
+        const priceLoadFailed = priceFailed.has(row.key);
+        if (!priceResolving && !priceLoadFailed) return row;
+        const held = pricedRows.current.get(row);
+        if (held && (held.priceResolving === true) === priceResolving && (held.priceFailed === true) === priceLoadFailed) return held;
+        const shown: ShownLine = {
+          ...row,
+          ...(priceResolving ? { priceResolving: true as const } : {}),
+          ...(priceLoadFailed ? { priceFailed: true as const } : {}),
+        };
+        pricedRows.current.set(row, shown);
+        return shown;
+      }),
+    [rows, resolving, priceFailed],
+  );
+  /** The groups holding a line: a separator elsewhere is hidden from the customer (FR-023). */
+  const groupsWithLines = useStableValue(new Set(lines.map((line) => line.groupKey)), sameMembers);
+  const renderLineDetail = useCallback(
+    (row: ShownRow): ReactNode =>
+      isSeparatorDraft(row) ? null : (
+        <div className={STICKY_DETAIL_CONTENT}>
+          <LineDescriptionField
+            id={`${itemsId}-${row.key}-description`}
+            value={row.lineDescription}
+            onChange={(next): void => rowActions.setDescription(row.key, next)}
+            error={descriptionErrors.get(row.key) ?? null}
+            disabled={busy !== null}
+            lineName={lineLabelOf(row)}
+          />
+        </div>
+      ),
+    [itemsId, rowActions, descriptionErrors, busy],
+  );
+  const renderLine = useCallback(
+    (row: ShownRow, slots: LineGroupsEditorLineSlots): ReactNode => {
+      if (isSeparatorDraft(row)) {
+        const hiddenFromCustomer = row.groupKey !== null && knownGroups.has(row.groupKey) && !groupsWithLines.has(row.groupKey);
+        return (
+          <div className={cn('px-2', STICKY_SPAN_EDIT_CONTENT)}>
+            <SeparatorRow
+              mode="edit"
+              id={`${itemsId}-${row.key}-title`}
+              title={row.title}
+              onTitleChange={(title): void => {
+                setRows((prev) => renameSeparator(prev, row.key, title));
+                setSeparatorErrors((prev) => withoutKey(prev, row.key));
+              }}
+              onRemove={(): void => rowActions.removeRow(row.key)}
+              handle={slots.handle}
+              moveMenu={slots.moveMenu}
+              hiddenFromCustomer={hiddenFromCustomer}
+              error={separatorErrors.get(row.key) ?? null}
+              disabled={busy !== null}
+            />
+          </div>
+        );
+      }
+      const { quantity, price, priceInvalid } = parsedLineOf(row);
+      const rowId = `${itemsId}-${row.key}`;
+      const isResolving = row.priceResolving === true;
+      // Issue #3742 — a price that could not be loaded is not "no price yet": said as a failure.
+      const priceLoadFailed = price === null && !priceInvalid && !isResolving && row.priceFailed === true;
+      // No price yet is allowed on an unshared quote (FR-013): said, not flagged as an error.
+      const priceMissing = price === null && !priceInvalid && !isResolving && !priceLoadFailed;
+      const priceNoteShown = priceMissing || priceInvalid || priceLoadFailed;
+      // `specs/202-product-visibility-rules/` (FR-041) — refused: said in words with an
+      // icon, never by colour alone, and tied to the line's first field.
+      const refused = refusedKeys.has(row.key);
+      const qtyDescribedBy = [quantity === null ? `${rowId}-qty-reason` : null, refused ? `${rowId}-refused` : null]
+        .filter((id): id is string => id !== null)
+        .join(' ');
+      const entry = catalog.entryOf(row.productId, row.carried?.variantId);
+      const lineTotal = quantity !== null && price !== null ? Number(lineAmountHalfUp(price, quantity)) : null;
+      return (
+        <>
+          <LineIdentityCell
+            productId={row.productId}
+            name={row.name}
+            variantLabel={row.carried?.variantLabel}
+            entry={entry}
+            // A product column wide enough for a name beside the thumbnail, however many
+            // attribute columns follow (contracts/admin-ui.md §2a).
+            className="align-top md:min-w-[16rem]"
+            // The handle with the line's menu under it: the menu does not widen the
+            // sticky actions column (contracts/admin-ui.md §2a).
+            leading={<LineMoveControls handle={slots.handle} menu={slots.moveMenu} />}
+            label={
+              <div id={`${rowId}-name`} data-line-name className="font-medium">
+                {row.name}
+                {/* A carried line's variant beside the name, as *Overview* and *Modify* show it. */}
+                {row.carried?.variantLabel ? (
+                  <>
+                    {' '}
+                    <small className="font-normal">({row.carried.variantLabel})</small>
+                  </>
+                ) : null}
+              </div>
+            }
+          >
+            {/* The code picked with the product, until the catalogue answers with its own. */}
+            {entry === null && row.sku !== '' ? <div className="font-mono text-xs text-muted-foreground">{row.sku}</div> : null}
+            {row.carried ? <CarriedLineFacts carried={row.carried} /> : null}
+            {row.carried ? <LineTexts lineNote={row.carried.lineNote} lineDescription={null} /> : null}
+            {showsNoFixedPrice(row, price) ? <NoFixedPriceMarker className="mt-1" /> : null}
+            {refused ? (
+              <p
+                id={`${rowId}-refused`}
+                data-visibility-refused=""
+                className="mt-1 flex items-start gap-1 text-xs font-medium text-destructive"
+              >
+                <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                <span>{tGroups('visibility.line.outside')}</span>
+              </p>
+            ) : null}
+          </LineIdentityCell>
+          <TableCell className="align-top">
+            <Input
+              id={`${rowId}-qty`}
+              // A refused create focuses this field: it clears the sticky bar (WCAG 2.4.11).
+              className={cn('w-20 scroll-mb-32', LINE_NUMBER_FIELD)}
+              type="text"
+              inputMode="numeric"
+              aria-labelledby={`${itemsId}-qty ${rowId}-name`}
+              aria-invalid={quantity === null || refused || undefined}
+              aria-describedby={qtyDescribedBy === '' ? undefined : qtyDescribedBy}
+              value={row.quantityInput}
+              onChange={(e): void => rowActions.setQuantity(row.key, e.target.value)}
+            />
+            {quantity === null ? (
+              <p id={`${rowId}-qty-reason`} className="mt-1 text-xs text-destructive">
+                {t('rfqCreate.line.quantityInvalid')}
+              </p>
+            ) : null}
+          </TableCell>
+          <TableCell className="align-top">
+            <Input
+              id={`${rowId}-price`}
+              className={cn('w-28 scroll-mb-32', LINE_NUMBER_FIELD)}
+              type="number"
+              min={0}
+              step="0.0001"
+              aria-labelledby={`${itemsId}-price ${rowId}-name`}
+              aria-invalid={priceInvalid || undefined}
+              aria-describedby={priceNoteShown ? `${rowId}-price-reason` : undefined}
+              aria-busy={isResolving || undefined}
+              value={row.agreedUnitPrice}
+              onChange={(e): void => rowActions.setPrice(row.key, e.target.value)}
+            />
+            {isResolving ? (
+              <p className="mt-1 text-xs text-muted-foreground">{t('rfqCreate.loading')}</p>
+            ) : priceInvalid ? (
+              <p id={`${rowId}-price-reason`} className="mt-1 text-xs text-destructive">
+                {tGroups('create.line.priceInvalid')}
+              </p>
+            ) : priceLoadFailed ? (
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                {/* Words and an icon, never colour alone (WCAG 1.4.1). */}
+                <p id={`${rowId}-price-reason`} className="flex items-start gap-1 text-xs font-medium text-destructive">
+                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{tGroups('create.line.priceFailed')}</span>
+                </p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  // Named with the line, as its remove button is: one *Try again* per failed row.
+                  aria-labelledby={`${rowId}-retry ${rowId}-name`}
+                  onClick={(): void => rowActions.retryPrice(row.key, `${rowId}-price`)}
+                >
+                  <RotateCw aria-hidden="true" />
+                  <span id={`${rowId}-retry`}>{tGroups('create.line.priceRetry')}</span>
+                </Button>
+              </div>
+            ) : priceMissing ? (
+              <p id={`${rowId}-price-reason`} className="mt-1 text-xs text-muted-foreground">
+                {t('rfqCreate.line.priceMissing')}
+              </p>
+            ) : null}
+          </TableCell>
+          <LineAttributeCells columns={catalog.columns} entry={entry} />
+          <TableCell className={cn('align-top text-right', STICKY_END_BEFORE_ACTIONS_CELL)}>
+            <span className="flex min-h-9 items-center justify-end whitespace-nowrap text-sm font-medium tabular-nums">
+              {lineTotal !== null ? money(lineTotal) : '—'}
+            </span>
+          </TableCell>
+          <TableCell className={cn('align-top', STICKY_ACTIONS_CELL)}>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                aria-label={tGroups('quoteLines.line.remove', { name: lineLabelOf(row) })}
+                title={tGroups('quoteLines.line.remove', { name: lineLabelOf(row) })}
+                onClick={(): void => rowActions.removeRow(row.key)}
+              >
+                <Trash2 aria-hidden="true" />
+              </Button>
+            </div>
+          </TableCell>
+        </>
+      );
+    },
+    [itemsId, knownGroups, groupsWithLines, separatorErrors, busy, rowActions, refusedKeys, catalog, money, t, tGroups],
+  );
+
   // `specs/219-quote-base-document/` (contracts/ui.md §2) — an unknown base, or one out of reach (one
   // answer): said once, and no form.
   if (baseDraft.status === 'notFound') {
@@ -1452,6 +1698,7 @@ export function RfqCreatePage(): ReactNode {
       </div>
     );
   }
+
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -1730,7 +1977,7 @@ export function RfqCreatePage(): ReactNode {
             // the attribute columns, the line total and the row's actions (both sticky right from
             // `md`); the description in a row of its own under its line. Without a group the lines
             // and separators still reorder (FR-020, FR-022).
-            <LineGroupsEditor<Row>
+            <LineGroupsEditor<ShownRow>
               layout="table"
               columnCount={columnCount}
               isSpanning={isSeparatorDraft}
@@ -1771,7 +2018,7 @@ export function RfqCreatePage(): ReactNode {
                 </TableRow>
               }
               groups={groups}
-              lines={rows}
+              lines={shownRows}
               disabled={busy !== null}
               labels={groupLabels}
               createGroupKey={(): string => {
@@ -1812,188 +2059,8 @@ export function RfqCreatePage(): ReactNode {
                 />
               )}
               renderSectionFooter={(section): ReactNode => sectionAdds(section.key)}
-              renderLineDetail={(row): ReactNode =>
-                isSeparatorDraft(row) ? null : (
-                  <div className={STICKY_DETAIL_CONTENT}>
-                    <LineDescriptionField
-                      id={`${itemsId}-${row.key}-description`}
-                      value={row.lineDescription}
-                      onChange={(next): void => setDescription(row.key, next)}
-                      error={descriptionErrors.get(row.key) ?? null}
-                      disabled={busy !== null}
-                      lineName={lineLabelOf(row)}
-                    />
-                  </div>
-                )
-              }
-              renderLine={(row, slots): ReactNode => {
-                  if (isSeparatorDraft(row)) {
-                    const hiddenFromCustomer =
-                      row.groupKey !== null && knownGroups.has(row.groupKey) && !lines.some((line) => line.groupKey === row.groupKey);
-                    return (
-                      <div className={cn('px-2', STICKY_SPAN_EDIT_CONTENT)}>
-                        <SeparatorRow
-                          mode="edit"
-                          id={`${itemsId}-${row.key}-title`}
-                          title={row.title}
-                          onTitleChange={(title): void => {
-                            setRows((prev) => renameSeparator(prev, row.key, title));
-                            setSeparatorErrors((prev) => withoutKey(prev, row.key));
-                          }}
-                          onRemove={(): void => removeRow(row.key)}
-                          handle={slots.handle}
-                          moveMenu={slots.moveMenu}
-                          hiddenFromCustomer={hiddenFromCustomer}
-                          error={separatorErrors.get(row.key) ?? null}
-                          disabled={busy !== null}
-                        />
-                      </div>
-                    );
-                  }
-                  const { quantity, price, priceInvalid } = parsedByKey.get(row.key)!;
-                  const rowId = `${itemsId}-${row.key}`;
-                  const isResolving = resolving.has(row.key);
-                  // Issue #3742 — a price that could not be loaded is not "no price yet": said as a failure.
-                  const priceLoadFailed = price === null && !priceInvalid && !isResolving && priceFailed.has(row.key);
-                  // No price yet is allowed on an unshared quote (FR-013): said, not flagged as an error.
-                  const priceMissing = price === null && !priceInvalid && !isResolving && !priceLoadFailed;
-                  const priceNoteShown = priceMissing || priceInvalid || priceLoadFailed;
-                  // `specs/202-product-visibility-rules/` (FR-041) — refused: said in words with an
-                  // icon, never by colour alone, and tied to the line's first field.
-                  const refused = refusedKeys.has(row.key);
-                  const qtyDescribedBy = [quantity === null ? `${rowId}-qty-reason` : null, refused ? `${rowId}-refused` : null]
-                    .filter((id): id is string => id !== null)
-                    .join(' ');
-                  const entry = catalog.entryOf(row.productId, row.carried?.variantId);
-                  const lineTotal = quantity !== null && price !== null ? Number(lineAmountHalfUp(price, quantity)) : null;
-                  return (
-                    <>
-                      <LineIdentityCell
-                        productId={row.productId}
-                        name={row.name}
-                        variantLabel={row.carried?.variantLabel}
-                        entry={entry}
-                        // A product column wide enough for a name beside the thumbnail, however many
-                        // attribute columns follow (contracts/admin-ui.md §2a).
-                        className="align-top md:min-w-[16rem]"
-                        // The handle with the line's menu under it: the menu does not widen the
-                        // sticky actions column (contracts/admin-ui.md §2a).
-                        leading={<LineMoveControls handle={slots.handle} menu={slots.moveMenu} />}
-                        label={
-                          <div id={`${rowId}-name`} data-line-name className="font-medium">
-                            {row.name}
-                            {/* A carried line's variant beside the name, as *Overview* and *Modify* show it. */}
-                            {row.carried?.variantLabel ? (
-                              <>
-                                {' '}
-                                <small className="font-normal">({row.carried.variantLabel})</small>
-                              </>
-                            ) : null}
-                          </div>
-                        }
-                      >
-                        {/* The code picked with the product, until the catalogue answers with its own. */}
-                        {entry === null && row.sku !== '' ? <div className="font-mono text-xs text-muted-foreground">{row.sku}</div> : null}
-                        {row.carried ? <CarriedLineFacts carried={row.carried} /> : null}
-                        {row.carried ? <LineTexts lineNote={row.carried.lineNote} lineDescription={null} /> : null}
-                        {showsNoFixedPrice(row, price) ? <NoFixedPriceMarker className="mt-1" /> : null}
-                        {refused ? (
-                          <p
-                            id={`${rowId}-refused`}
-                            data-visibility-refused=""
-                            className="mt-1 flex items-start gap-1 text-xs font-medium text-destructive"
-                          >
-                            <EyeOff className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                            <span>{tGroups('visibility.line.outside')}</span>
-                          </p>
-                        ) : null}
-                      </LineIdentityCell>
-                      <TableCell className="align-top">
-                        <Input
-                          id={`${rowId}-qty`}
-                          // A refused create focuses this field: it clears the sticky bar (WCAG 2.4.11).
-                          className={cn('w-20 scroll-mb-32', LINE_NUMBER_FIELD)}
-                          type="text"
-                          inputMode="numeric"
-                          aria-labelledby={`${itemsId}-qty ${rowId}-name`}
-                          aria-invalid={quantity === null || refused || undefined}
-                          aria-describedby={qtyDescribedBy === '' ? undefined : qtyDescribedBy}
-                          value={row.quantityInput}
-                          onChange={(e): void => setQuantity(row.key, e.target.value)}
-                        />
-                        {quantity === null ? (
-                          <p id={`${rowId}-qty-reason`} className="mt-1 text-xs text-destructive">
-                            {t('rfqCreate.line.quantityInvalid')}
-                          </p>
-                        ) : null}
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <Input
-                          id={`${rowId}-price`}
-                          className={cn('w-28 scroll-mb-32', LINE_NUMBER_FIELD)}
-                          type="number"
-                          min={0}
-                          step="0.0001"
-                          aria-labelledby={`${itemsId}-price ${rowId}-name`}
-                          aria-invalid={priceInvalid || undefined}
-                          aria-describedby={priceNoteShown ? `${rowId}-price-reason` : undefined}
-                          aria-busy={isResolving || undefined}
-                          value={row.agreedUnitPrice}
-                          onChange={(e): void => setPrice(row.key, e.target.value)}
-                        />
-                        {isResolving ? (
-                          <p className="mt-1 text-xs text-muted-foreground">{t('rfqCreate.loading')}</p>
-                        ) : priceInvalid ? (
-                          <p id={`${rowId}-price-reason`} className="mt-1 text-xs text-destructive">
-                            {tGroups('create.line.priceInvalid')}
-                          </p>
-                        ) : priceLoadFailed ? (
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                            {/* Words and an icon, never colour alone (WCAG 1.4.1). */}
-                            <p id={`${rowId}-price-reason`} className="flex items-start gap-1 text-xs font-medium text-destructive">
-                              <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                              <span>{tGroups('create.line.priceFailed')}</span>
-                            </p>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              // Named with the line, as its remove button is: one *Try again* per failed row.
-                              aria-labelledby={`${rowId}-retry ${rowId}-name`}
-                              onClick={(): void => retryPrice(row.key, `${rowId}-price`)}
-                            >
-                              <RotateCw aria-hidden="true" />
-                              <span id={`${rowId}-retry`}>{tGroups('create.line.priceRetry')}</span>
-                            </Button>
-                          </div>
-                        ) : priceMissing ? (
-                          <p id={`${rowId}-price-reason`} className="mt-1 text-xs text-muted-foreground">
-                            {t('rfqCreate.line.priceMissing')}
-                          </p>
-                        ) : null}
-                      </TableCell>
-                      <LineAttributeCells columns={catalog.columns} entry={entry} />
-                      <TableCell className={cn('align-top text-right', STICKY_END_BEFORE_ACTIONS_CELL)}>
-                        <span className="flex min-h-9 items-center justify-end whitespace-nowrap text-sm font-medium tabular-nums">
-                          {lineTotal !== null ? money(lineTotal) : '—'}
-                        </span>
-                      </TableCell>
-                      <TableCell className={cn('align-top', STICKY_ACTIONS_CELL)}>
-                        <div className="flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                            aria-label={tGroups('quoteLines.line.remove', { name: lineLabelOf(row) })}
-                            title={tGroups('quoteLines.line.remove', { name: lineLabelOf(row) })}
-                            onClick={(): void => removeRow(row.key)}
-                          >
-                            <Trash2 aria-hidden="true" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </>
-                  );
-                }}
+              renderLineDetail={renderLineDetail}
+              renderLine={renderLine}
             />
           )}
           {groups.length === 0 ? (
