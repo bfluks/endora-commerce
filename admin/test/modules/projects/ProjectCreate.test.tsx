@@ -493,6 +493,17 @@ describe('ProjectCreate — the setting read after the form opened (223 T084)', 
     await userEvent.type(screen.getByLabelText(en('field.valueCurrency')), 'pln');
   };
 
+  it('takes the focus in the amount, before automatic values were known on, as entered by hand: the field stays and keeps it', async () => {
+    const reads = holdSettingReads();
+    await renderForm();
+    const amount = amountInput('field.valueAmount');
+    amount.focus();
+    reads.answer(true);
+    await waitFor(() => expect(choice('manual')).toBeChecked());
+    expect(amountInput('value.edit.amount')).toBe(amount);
+    expect(amount).toHaveFocus();
+  });
+
   it.each([
     { case: 'on: entered by hand', on: true, body: { value: { amount: '1200.00', currency: 'PLN' }, valueOverride: true } },
     { case: 'off: the amount as typed', on: false, body: { value: { amount: '1200.00', currency: 'PLN' } } },
@@ -508,6 +519,21 @@ describe('ProjectCreate — the setting read after the form opened (223 T084)', 
     const sent = postSpy.mock.calls[0]![1] as Record<string, unknown>;
     expect(sent).toMatchObject(body);
     if (!on) expect(sent).not.toHaveProperty('valueOverride');
+  });
+
+  it('is busy while it reads the setting on submit: Create is held and says so', async () => {
+    settingAnswer = settingFails;
+    await renderForm();
+    const reads = holdSettingReads();
+    await fillRequired();
+    await typeValue();
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    await waitFor(() => expect(reads.held()).toBeGreaterThan(0));
+    const create = screen.getByRole('button', { name: en('create.submitting') });
+    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute('aria-busy', 'true');
+    reads.answer(true);
+    await waitFor(() => expect(postSpy).toHaveBeenCalled());
   });
 
   it('locks the value while it reads the setting on submit, keeps the focus in it, and sends what is on screen', async () => {

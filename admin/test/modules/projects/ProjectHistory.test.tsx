@@ -394,6 +394,28 @@ describe('Project change history — names and nested changes (issue #460)', () 
     expect(within(update).queryByText(en('history.value.yes'))).toBeNull();
   });
 
+  it('says an override set with a new amount as set, never as a change while in effect', async () => {
+    entries = [
+      entry(
+        1,
+        'projects.project.update',
+        { valueOverridden: false, valueAmount: '500.00', valueCurrency: 'EUR', version: 3 },
+        { valueOverridden: true, valueAmount: '70.00', valueCurrency: 'PLN', version: 4 },
+      ),
+    ];
+    await renderHistory();
+    const update = entryOf('projects.project.update');
+    expect(update).toHaveTextContent(
+      en('history.valueOverride.set', { value: valueLabel({ amount: '70.00', currency: 'PLN' }) }).replace(/\s+/g, ' '),
+    );
+    expect(update).not.toHaveTextContent(
+      en('history.valueOverride.changed', {
+        before: valueLabel({ amount: '500.00', currency: 'EUR' }),
+        after: valueLabel({ amount: '70.00', currency: 'PLN' }),
+      }).replace(/\s+/g, ' '),
+    );
+  });
+
   it('reads a change of a value not in effect, and an entry older than the override, as a change of the value', async () => {
     entries = [
       entry(1, 'projects.project.update', { valueAmount: '500.00', valueCurrency: 'EUR', version: 3 }, { valueAmount: '70.00', valueCurrency: 'PLN', version: 4 }),
