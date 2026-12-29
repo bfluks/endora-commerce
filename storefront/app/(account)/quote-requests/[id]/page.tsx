@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import {
   acceptRevision,
   convertRfqToOrder,
@@ -244,13 +244,15 @@ export default async function QuoteRequestDetailPage({
       ) : null}
 
       {answered !== null ? (
-        <>
+        // Keyed: a second answer on the same page (*Ask for a change*, then *Reject*) mounts it again,
+        // which is what moves the focus and forgets the new notice.
+        <Fragment key={answered}>
           <FocusOnMount targetId="rfq-answer-notice" />
           <ForgetFlash name="quote-answer" />
           <p id="rfq-answer-notice" role="status" tabIndex={-1} className="b2b-auth__success mt-0 mb-[18px]">
             {t(ANSWERED_KEY[answered])}
           </p>
-        </>
+        </Fragment>
       ) : null}
 
       {/* `specs/199-quote-request-parties/` (FR-007) — who the quote is for, before what it holds. */}
