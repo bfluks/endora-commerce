@@ -92,7 +92,7 @@ vi.mock('../../components/rfq/RfqDetailActions', () => ({ RfqDetailActions: (): 
 
 const { default: Page } = await import('../../app/(account)/quote-requests/[id]/page');
 
-const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }));
 let host: HTMLElement;
 let root: Root;
 beforeEach(() => {
