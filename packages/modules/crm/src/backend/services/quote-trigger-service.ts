@@ -14,9 +14,13 @@ import { CrmQuoteTriggerMapping } from '../entities/crm-quote-trigger-mapping.en
 import { isQuoteLedMode } from '../domain/quote-led-mode.js';
 import { quoteTriggerSentence, quoteTriggerSentenceIn, type QuoteTriggerTranslate } from '../domain/quote-trigger-sentences.js';
 import {
+  changeTriggerOwedBy,
+  isRepeatingQuoteTrigger,
   triggerReason,
   triggersOf,
   triggersOwedBy,
+  type ChangeOccurrence,
+  type ChangeQuoteFacts,
   type QuoteEventKind,
   type TriggerQuoteFacts,
   type TriggerReason,
@@ -24,6 +28,8 @@ import {
 import { isClosedToOrderCausedMove, type OpportunityTransitionService } from './opportunity-transition-service.js';
 import {
   QuoteTriggerAlreadySettled,
+  QuoteTriggerOvertaken,
+  changeTriggerOvertaken,
   quoteTriggerOutcomeCommand,
   repeatsLatestSkip,
   settledQuoteTriggerOutcome,
@@ -40,6 +46,11 @@ export interface QuoteTriggerServiceDeps {
   defaultLanguage: () => Promise<string | null>;
   /** This module's bundle through `_i18n` — the reason sentence's wording (issue #2605). */
   translate: QuoteTriggerTranslate;
+  /**
+   * The quote's record as it is now, `null` when it cannot be read — what a change trigger asks
+   * again under the Opportunity's lock (spec 225, research R-13).
+   */
+  readQuote?: (quoteRequestId: string) => Promise<TriggerQuoteRecord | null>;
   log: { error(context: Record<string, unknown>, message: string): void };
 }
 
@@ -47,7 +58,22 @@ export interface QuoteTriggerServiceDeps {
 export type TriggerQuoteRecord = Pick<
   QuoteRequestRecord,
   'id' | 'sharedWithCustomer' | 'sharedAt' | 'canceledBy' | 'cancellationReason'
->;
+> &
+  Partial<
+    Pick<
+      QuoteRequestRecord,
+      'status' | 'declineReason' | 'beingChanged' | 'changeRequestNumber' | 'awaitingCustomerRevisionAcceptance'
+    >
+  >;
+
+/** What a change trigger answers: an outcome, or that a later or closing trigger overtook it. */
+export type FiredQuoteTrigger = QuoteTriggerOutcome | { outcome: 'overtaken' };
+
+/** The events after which the record may owe a change trigger. */
+const CHANGE_EVENTS: ReadonlySet<QuoteEventKind> = new Set(['modified', 'change_requested', 'change_answered']);
+
+/** How often a trigger is judged again when the Opportunity moved under it. */
+const MAX_REJUDGEMENTS = 3;
 
 export interface FireOptions {
   /** The quote's facts, for the lost reason (FR-044); absent for a registered trigger. */
@@ -82,20 +108,23 @@ export class QuoteTriggerService {
     event: QuoteEventKind,
     quoteRequestId: string,
     load: () => Promise<TriggerQuoteRecord | null>,
-  ): Promise<QuoteTriggerOutcome[]> {
+  ): Promise<FiredQuoteTrigger[]> {
     if (!(await isQuoteLedMode(this.deps.settings))) return [];
     const pair = await this.#pair(quoteRequestId);
     if (!pair) return [];
     const quote = await load();
     if (!quote) return [];
     const facts = triggerFacts(quote);
-    const outcomes: QuoteTriggerOutcome[] = [];
+    const outcomes: FiredQuoteTrigger[] = [];
     let sharedTriggerAt = pair.sharedTriggerAt ?? null;
     for (const trigger of triggersOf(event, facts, { sharedTriggerAt })) {
       const outcome = await this.fire(quote.id, trigger, { quote: facts });
       outcomes.push(outcome);
       if (trigger === 'shared') sharedTriggerAt = new Date();
     }
+    // Spec 225: the event only wakes the handler; the record says which change, if any, is owed.
+    const change = CHANGE_EVENTS.has(event) ? changeOwedBy(quote) : null;
+    if (change) outcomes.push(await this.fireChange(quote.id, change, { quote: facts }));
     return outcomes;
   }
 
@@ -107,28 +136,75 @@ export class QuoteTriggerService {
    */
   async catchUp(
     quote: TriggerQuoteRecord & Pick<QuoteRequestRecord, 'status' | 'payerFixedAt'> & Partial<Pick<QuoteRequestRecord, 'approvedAt'>>,
-  ): Promise<QuoteTriggerOutcome[]> {
+  ): Promise<FiredQuoteTrigger[]> {
     if (!(await isQuoteLedMode(this.deps.settings))) return [];
     const pair = await this.#pair(quote.id);
     if (!pair?.opportunityId) return [];
     const facts = triggerFacts(quote);
-    const owed = triggersOwedBy({
-      ...facts,
-      status: quote.status,
-      payerFixedAt: quote.payerFixedAt ?? null,
-      approvedAt: quote.approvedAt ?? null,
-    });
+    // A change is owed only by an open quote, a closing trigger only by a closed one: never both.
+    const change = changeOwedBy(quote);
+    const owed: Array<{ trigger: string; occurrence: number | null }> = [
+      ...triggersOwedBy({
+        ...facts,
+        status: quote.status,
+        payerFixedAt: quote.payerFixedAt ?? null,
+        approvedAt: quote.approvedAt ?? null,
+      }).map((trigger) => ({ trigger, occurrence: null })),
+      ...(change ? [change] : []),
+    ];
     const em = this.deps.emFactory();
     let from = 0;
     for (let index = 0; index < owed.length; index += 1) {
-      if (await settledQuoteTriggerOutcome(em, pair.opportunityId, owed[index]!)) from = index + 1;
+      const { trigger, occurrence } = owed[index]!;
+      if (await settledQuoteTriggerOutcome(em, pair.opportunityId, trigger, occurrence)) from = index + 1;
     }
-    const outcomes: QuoteTriggerOutcome[] = [];
-    for (const trigger of owed.slice(from)) outcomes.push(await this.fire(quote.id, trigger, { quote: facts }));
+    const outcomes: FiredQuoteTrigger[] = [];
+    for (const { trigger, occurrence } of owed.slice(from)) {
+      outcomes.push(
+        occurrence === null
+          ? await this.fire(quote.id, trigger, { quote: facts })
+          : await this.fireChange(quote.id, { trigger: trigger as ChangeOccurrence['trigger'], occurrence }, { quote: facts }),
+      );
+    }
     return outcomes;
   }
 
   async fire(quoteRequestId: string, trigger: string, options: FireOptions = {}): Promise<QuoteTriggerOutcome> {
+    if (isRepeatingQuoteTrigger(trigger)) throw new Error(`"${trigger}" repeats: it is fired with its occurrence (fireChange).`);
+    return this.#judged(quoteRequestId, trigger, null, options) as Promise<QuoteTriggerOutcome>;
+  }
+
+  /**
+   * One occurrence of a change trigger (spec 225, research R-13). Besides R-06's rules it is
+   * stale — `overtaken`, nothing written — when a closing trigger, a later change request or, for
+   * a request, its answer has settled, or when the quote's record no longer owes it; both are
+   * asked again under the Opportunity's lock.
+   */
+  async fireChange(quoteRequestId: string, change: ChangeOccurrence, options: FireOptions = {}): Promise<FiredQuoteTrigger> {
+    return this.#judged(quoteRequestId, change.trigger, change, options);
+  }
+
+  async #judged(
+    quoteRequestId: string,
+    trigger: string,
+    change: ChangeOccurrence | null,
+    options: FireOptions,
+  ): Promise<FiredQuoteTrigger> {
+    for (let attempt = 1; ; attempt += 1) {
+      const outcome = await this.#fire(quoteRequestId, trigger, change, options);
+      if (outcome !== 'retry') return outcome;
+      if (attempt >= MAX_REJUDGEMENTS) {
+        throw new Error(`crm: quote trigger "${trigger}" of quote ${quoteRequestId} found its opportunity moving on every look`);
+      }
+    }
+  }
+
+  async #fire(
+    quoteRequestId: string,
+    trigger: string,
+    change: ChangeOccurrence | null,
+    options: FireOptions,
+  ): Promise<FiredQuoteTrigger | 'retry'> {
     if (!(await isQuoteLedMode(this.deps.settings))) return { outcome: 'mode_off' };
     const pair = await this.#pair(quoteRequestId);
     if (!pair?.opportunityId) return { outcome: 'no_pairing' };
@@ -136,12 +212,14 @@ export class QuoteTriggerService {
     const opportunity = await em.findOne(CrmOpportunity, { id: pair.opportunityId });
     if (!opportunity) return { outcome: 'no_pairing' };
     const opportunityId = opportunity.id;
+    const occurrence = change?.occurrence ?? null;
 
-    const settled = await settledQuoteTriggerOutcome(em, opportunityId, trigger);
+    const settled = await settledQuoteTriggerOutcome(em, opportunityId, trigger, occurrence);
     if (settled) return asOutcome(opportunityId, settled.outcome, settled.targetStatusCode);
+    if (change && (await changeTriggerOvertaken(em, opportunityId, change))) return { outcome: 'overtaken' };
 
     const row = (outcome: QuoteTriggerOutcomeRow['outcome'], targetStatusCode: string | null, detail?: string) =>
-      this.#record({ opportunityId, quoteRequestId, triggerCode: trigger, outcome, targetStatusCode, detail: detail ?? null });
+      this.#record({ opportunityId, quoteRequestId, triggerCode: trigger, outcome, targetStatusCode, detail: detail ?? null, occurrence });
 
     if (opportunity.closedAt || opportunity.closedKind) return row('ignored_closed', null);
     const mapping = await em.findOne(CrmQuoteTriggerMapping, { triggerCode: trigger });
@@ -164,6 +242,7 @@ export class QuoteTriggerService {
             storedReason: reason.stored,
             storedReasonIsSentence: reason.storedSentence,
             reasonKind: reason.kind,
+            ...(change ? { occurrence, stillOwed: () => this.#stillOwed(quoteRequestId, change) } : {}),
           },
           caller: options.caller,
         },
@@ -172,13 +251,14 @@ export class QuoteTriggerService {
       return { outcome: 'applied', opportunityId, to };
     } catch (error) {
       if (error instanceof QuoteTriggerAlreadySettled) {
-        const now = await settledQuoteTriggerOutcome(this.deps.emFactory(), opportunityId, trigger);
+        const now = await settledQuoteTriggerOutcome(this.deps.emFactory(), opportunityId, trigger, occurrence);
         return now ? asOutcome(opportunityId, now.outcome, now.targetStatusCode) : { outcome: 'no_pairing' };
       }
+      if (error instanceof QuoteTriggerOvertaken) return { outcome: 'overtaken' };
       if (isClosedToOrderCausedMove(error)) return row('ignored_closed', null);
       if (error instanceof HttpError && error.code && error.statusCode < 500) {
         // The same refusal as last time (the catch-up asks again every tick): nothing new to record.
-        if (await repeatsLatestSkip(this.deps.emFactory(), opportunityId, trigger, to, error.code)) {
+        if (await repeatsLatestSkip(this.deps.emFactory(), opportunityId, trigger, to, error.code, occurrence)) {
           return { outcome: 'skipped', opportunityId, code: error.code };
         }
         this.deps.log.error(
@@ -196,13 +276,23 @@ export class QuoteTriggerService {
     return pair && pair.state === 'created' && pair.opportunityId ? pair : null;
   }
 
-  async #record(row: QuoteTriggerOutcomeRow): Promise<QuoteTriggerOutcome> {
-    const written = await this.deps.commandBus.run(quoteTriggerOutcomeCommand(row));
-    if (!written) {
-      const settled = await settledQuoteTriggerOutcome(this.deps.emFactory(), row.opportunityId, row.triggerCode);
+  async #record(row: QuoteTriggerOutcomeRow): Promise<FiredQuoteTrigger | 'retry'> {
+    const recorded = await this.deps.commandBus.run(quoteTriggerOutcomeCommand(row));
+    if (recorded.retry) return 'retry';
+    if (recorded.overtaken) return { outcome: 'overtaken' };
+    if (!recorded.written) {
+      const settled = await settledQuoteTriggerOutcome(this.deps.emFactory(), row.opportunityId, row.triggerCode, row.occurrence ?? null);
       if (settled) return asOutcome(row.opportunityId, settled.outcome, settled.targetStatusCode);
     }
-    return asOutcome(row.opportunityId, row.outcome, row.targetStatusCode, row.detail ?? undefined);
+    return asOutcome(row.opportunityId, recorded.outcome, recorded.targetStatusCode, row.detail ?? undefined);
+  }
+
+  /** Whether the quote's record, read now, still owes this very change. */
+  async #stillOwed(quoteRequestId: string, change: ChangeOccurrence): Promise<boolean> {
+    if (!this.deps.readQuote) throw new Error('crm: a change trigger needs readQuote to ask its quote again.');
+    const quote = await this.deps.readQuote(quoteRequestId);
+    const owed = quote ? changeOwedBy(quote) : null;
+    return owed?.trigger === change.trigger && owed.occurrence === change.occurrence;
   }
 
   async #reason(trigger: string, options: FireOptions): Promise<TriggerReason> {
@@ -229,7 +319,7 @@ export class QuoteTriggerService {
     if (!options.quote) {
       return { stored: sentence, storedSentence: sentence !== null, published: sentence, kind: 'trigger' };
     }
-    return triggerReason(trigger, options.quote, sentence);
+    return triggerReason(trigger, options.quote, sentence, language);
   }
 }
 
@@ -240,7 +330,20 @@ export function triggerFacts(quote: TriggerQuoteRecord): TriggerQuoteFacts {
     sharedAt: quote.sharedAt ?? null,
     canceledBy: quote.canceledBy ?? null,
     cancellationReason: quote.cancellationReason ?? null,
+    declineReason: quote.declineReason ?? null,
   };
+}
+
+/** The change the record owes; a record without the spec 225 fields owes none. */
+function changeOwedBy(quote: TriggerQuoteRecord): ChangeOccurrence | null {
+  if (quote.status === undefined) return null;
+  const facts: ChangeQuoteFacts = {
+    status: quote.status,
+    beingChanged: quote.beingChanged ?? false,
+    changeRequestNumber: quote.changeRequestNumber ?? 0,
+    awaitingCustomerRevisionAcceptance: quote.awaitingCustomerRevisionAcceptance ?? false,
+  };
+  return changeTriggerOwedBy(facts);
 }
 
 function asOutcome(

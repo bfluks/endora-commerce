@@ -24,7 +24,13 @@ import { effectiveOpportunityValue } from '../domain/effective-value.js';
 import { loadOpportunity } from './opportunity-access.js';
 import type { QuoteLedGuard } from './quote-led-guard.js';
 import { isQuoteLedSystem, type QuoteLedSystem } from './quote-led-system.js';
-import { QuoteTriggerAlreadySettled, writeQuoteTriggerOutcome } from './quote-trigger-outcomes.js';
+import {
+  QuoteTriggerAlreadySettled,
+  QuoteTriggerOvertaken,
+  changeTriggerOvertaken,
+  writeQuoteTriggerOutcome,
+} from './quote-trigger-outcomes.js';
+import type { RepeatingQuoteTrigger } from '../domain/quote-triggers.js';
 import { recordValueChange } from './opportunity-audit-state.js';
 import type { OpportunityTransitionGuardRegistry } from './opportunity-transition-guard-registry.js';
 import type { OrderStatusPropagationService } from './order-status-propagation-service.js';
@@ -75,7 +81,17 @@ export interface QuoteTriggerMove {
   /** `storedReason` is the trigger's own sentence, which the history words in its reader's language. */
   storedReasonIsSentence?: boolean | undefined;
   reasonKind: 'customer_rejection' | 'operator_cancellation' | 'trigger';
+  /** A repeating trigger's change request number (spec 225, research R-13). */
+  occurrence?: number | null | undefined;
+  /** For a repeating trigger: whether the quote's record still owes it, asked under the lock. */
+  stillOwed?: (() => Promise<boolean>) | undefined;
 }
+
+/** The transition Command's answer for a change trigger found stale under the lock. */
+const OVERTAKEN: unique symbol = Symbol('overtaken');
+
+/** What the transition Command commits: the write, nothing (evaluate again), or {@link OVERTAKEN}. */
+type TransitionWrite = { number: string; value: string | null; currency: string; pending: string[] } | null | typeof OVERTAKEN;
 
 export interface AppliedOpportunityTransition {
   opportunityId: string;
@@ -256,7 +272,7 @@ export class OpportunityTransitionService {
       emitOpportunityStatusBefore(this.deps.events, event);
 
       // --- 4. the write --------------------------------------------------------
-      const applied = await this.deps.commandBus.run(withCallerOptions({
+      const applied = await this.deps.commandBus.run(withCallerOptions<TransitionWrite>({
         action: 'crm.opportunity.transition',
         objectType: 'crm_opportunity',
         objectId: opportunity.id,
@@ -286,6 +302,15 @@ export class OpportunityTransitionService {
           if (operatorMove && closingMove) await this.deps.quoteLed?.refuseForQuote(em, locked.id, 'closing_stage');
           if (quoteTrigger) {
             if (locked.closedKind || locked.closedAt) throw closedToQuoteTriggerMove(from, to);
+            const occurrence = quoteTrigger.occurrence ?? null;
+            if (occurrence !== null) {
+              if (!quoteTrigger.stillOwed) throw new Error('A repeating quote trigger asks its quote again under the lock.');
+              const fire = { trigger: quoteTrigger.trigger as RepeatingQuoteTrigger, occurrence };
+              // Answered, closed or asked again meanwhile: the card must not land in a stage that has passed.
+              if ((await changeTriggerOvertaken(em, locked.id, fire)) || !(await quoteTrigger.stillOwed())) {
+                return { result: OVERTAKEN, skipAudit: true };
+              }
+            }
             // Settled with the move or not at all: a trigger handled meanwhile moves nothing.
             const settled = await writeQuoteTriggerOutcome(em, {
               opportunityId: locked.id,
@@ -293,6 +318,7 @@ export class OpportunityTransitionService {
               triggerCode: quoteTrigger.trigger,
               outcome: 'applied',
               targetStatusCode: to,
+              occurrence,
             });
             if (!settled) throw new QuoteTriggerAlreadySettled(quoteTrigger.trigger);
           }
@@ -365,6 +391,7 @@ export class OpportunityTransitionService {
         },
       }, request.caller ?? {}));
 
+      if (applied === OVERTAKEN) throw new QuoteTriggerOvertaken(quoteTrigger?.trigger ?? '');
       if (applied === null) {
         if (evaluation < MAX_REEVALUATIONS) continue;
         throw new HttpError(

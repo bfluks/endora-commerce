@@ -12,11 +12,34 @@ import { quoteTriggerOutcomeCommand, type QuoteTriggerOutcomeRow } from './quote
 const OPP = '00000000-0000-4000-8000-0000000000b1';
 const QUOTE = '00000000-0000-4000-8000-0000000000a1';
 
-function emInserting(inserted: boolean): EntityManager {
-  return { execute: async () => (inserted ? [{ id: 'row' }] : []) } as unknown as EntityManager;
+/** The Opportunity as the lock reads it, and the stage the trigger is mapped to. */
+interface Held {
+  readonly status: string;
+  readonly closed: boolean;
+  readonly mapped: string | null;
 }
 
-async function run(row: Partial<QuoteTriggerOutcomeRow> & Pick<QuoteTriggerOutcomeRow, 'outcome'>, inserted = true) {
+function emHolding(inserted: boolean, held: Held): EntityManager & { statements: string[] } {
+  const statements: string[] = [];
+  return {
+    statements,
+    execute: async (sql: string) => {
+      statements.push(sql);
+      if (/for update/.test(sql)) {
+        return [{ status_code: held.status, closed_at: held.closed ? new Date() : null, closed_kind: held.closed ? 'won' : null }];
+      }
+      if (/from "crm_quote_trigger_mappings"/.test(sql)) return held.mapped ? [{ opportunity_status_code: held.mapped }] : [];
+      if (/^\s*insert/.test(sql)) return inserted ? [{ id: 'row' }] : [];
+      return [];
+    },
+  } as unknown as EntityManager & { statements: string[] };
+}
+
+async function run(
+  row: Partial<QuoteTriggerOutcomeRow> & Pick<QuoteTriggerOutcomeRow, 'outcome'>,
+  inserted = true,
+  held: Held = { status: 'won', closed: row.outcome === 'ignored_closed', mapped: row.outcome === 'unmapped' ? null : 'won' },
+) {
   const command = quoteTriggerOutcomeCommand({
     opportunityId: OPP,
     quoteRequestId: QUOTE,
@@ -24,8 +47,9 @@ async function run(row: Partial<QuoteTriggerOutcomeRow> & Pick<QuoteTriggerOutco
     targetStatusCode: 'won',
     ...row,
   });
-  const outcome = await command.run({ em: emInserting(inserted) } as never);
-  return outcome;
+  const em = emHolding(inserted, held);
+  const outcome = await command.run({ em } as never);
+  return Object.assign(outcome, { statements: em.statements });
 }
 
 describe('crm.quote_trigger.outcome — what the history is told', () => {
@@ -47,8 +71,38 @@ describe('crm.quote_trigger.outcome — what the history is told', () => {
   });
 
   it('records nothing for an unmapped trigger, an applied one, or a row already settled', async () => {
-    expect((await run({ outcome: 'unmapped', targetStatusCode: null })).skipAudit).toBe(true);
-    expect((await run({ outcome: 'applied' })).skipAudit).toBe(true);
+    const unmapped = await run({ outcome: 'unmapped', targetStatusCode: null });
+    expect(unmapped).toMatchObject({ skipAudit: true, result: { written: true, outcome: 'unmapped' } });
+    const applied = await run({ outcome: 'applied' });
+    expect(applied).toMatchObject({ skipAudit: true, result: { written: true, outcome: 'applied' } });
     expect((await run({ outcome: 'ignored_closed' }, false)).skipAudit).toBe(true);
+  });
+});
+
+/**
+ * Spec 225, research R-13 — the outcome is judged again under the Opportunity's lock, for every
+ * trigger, so it cannot settle on a stale look.
+ */
+describe('crm.quote_trigger.outcome — judged again under the lock', () => {
+  it('takes the Opportunity for update before it reads or writes an outcome', async () => {
+    const { statements } = await run({ outcome: 'unmapped', targetStatusCode: null }, true, { status: 'new', closed: false, mapped: null });
+    expect(statements[0]).toMatch(/from "crm_opportunities" where "id" = \? for update/);
+    expect(statements.findIndex((sql) => /^\s*insert/.test(sql))).toBeGreaterThan(0);
+  });
+
+  it('an unmapped trigger that finds the Opportunity closed meanwhile is written and audited as ignored_closed', async () => {
+    const outcome = await run({ outcome: 'unmapped', targetStatusCode: null }, true, { status: 'lost', closed: true, mapped: null });
+    expect(outcome.result).toMatchObject({ written: true, outcome: 'ignored_closed', retry: false });
+    expect(outcome.after).toMatchObject({ triggerOutcome: 'ignored_closed' });
+  });
+
+  it.each([
+    ['already at the stage, the card moved away', { outcome: 'applied' as const }, { status: 'being_changed', closed: false, mapped: 'won' }],
+    ['unmapped, a mapping was added', { outcome: 'unmapped' as const, targetStatusCode: null }, { status: 'new', closed: false, mapped: 'won' }],
+    ['closed, the Opportunity reopened', { outcome: 'ignored_closed' as const, targetStatusCode: null }, { status: 'new', closed: false, mapped: 'won' }],
+  ])('writes nothing and asks for a new evaluation when the look no longer holds: %s', async (_name, row, held) => {
+    const outcome = await run(row, true, held);
+    expect(outcome.result).toMatchObject({ written: false, retry: true });
+    expect(outcome.statements.some((sql) => /^\s*insert/.test(sql))).toBe(false);
   });
 });

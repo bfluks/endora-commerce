@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { withSystemScope } from '@endora-commerce/platform/tenancy';
 import {
   setupBackendServer,
@@ -24,6 +24,7 @@ import {
 } from '../../helpers/seed-crm.js';
 import { checkOutBasket, convertQuoteRequestToCart } from '../../helpers/quote-conversion.js';
 import { topUpStock } from '../../helpers/seed-commerce.js';
+import { holdCommand, waitUntilBlocked, type HeldCommand } from '../../helpers/hold-command.js';
 
 /**
  * `specs/209-quote-led-crm/` T035 (US3, FR-040 – FR-048, research R-06) — in quote-led mode a
@@ -444,5 +445,343 @@ describe('crm quote-led mode — the quote’s progress moves its opportunity (U
     } finally {
       await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, true);
     }
+  });
+
+  /**
+   * `specs/225-quote-decline-reasons/` T053 (FR-050, research R-13) — the two change triggers fire
+   * once per change request, by its number; an event only wakes the handler and the quote's record
+   * decides; every outcome is judged again under the Opportunity's lock, so whichever of two
+   * handlers takes it first, the card never ends in *Being changed* once the quote moved on.
+   */
+  describe('the change triggers (spec 225)', () => {
+    const CHANGE_MAPPINGS = { ...SEEDED_MAPPINGS, superseded: 'superseded', change_requested: 'being_changed', change_answered: 'shared' };
+    const holds: HeldCommand[] = [];
+    const hold = (action: string, gates: { before?: boolean; after?: boolean }) => {
+      const held = holdCommand(h, action, gates);
+      holds.push(held);
+      return held;
+    };
+    type Change = { trigger: 'change_requested' | 'change_answered'; occurrence: number };
+    type Triggers = {
+      fire(quoteRequestId: string, trigger: string): Promise<unknown>;
+      fireChange(quoteRequestId: string, change: Change): Promise<unknown>;
+      catchUp(quote: unknown): Promise<unknown>;
+    };
+    const triggers = () => h.container.resolve<Triggers>('crmQuoteTriggerService');
+    const asSystem = <T>(body: () => Promise<T>) => withSystemScope('test: a change trigger', body);
+    const record = (id: string) =>
+      asSystem(() => h.container.resolve<{ findRecord(id: string): Promise<unknown> }>('crmQuoteRequests').findRecord(id));
+    const changeOutcomes = (opportunityId: string) =>
+      sql<{ trigger_code: string; occurrence: number; outcome: string; target_status_code: string | null; detail: string | null }>(
+        `select "trigger_code", "occurrence", "outcome", "target_status_code", "detail" from "crm_quote_change_outcomes"
+          where "opportunity_id" = ? order by "occurred_at", "id"`,
+        [opportunityId],
+      );
+    const changeMoves = async (opportunityId: string) =>
+      (await triggerMoves(opportunityId)).map((move) => move.cause_trigger).filter((trigger) => trigger.startsWith('change_'));
+    const COMMENT = 'S225 change comment: two deliveries';
+
+    async function ask(id: string): Promise<void> {
+      const detail = await h.app.inject({ method: 'GET', url: `/api/v1/quote-requests/${id}`, cookies: CRM_CUSTOMER });
+      const revision = (detail.json() as { data: { currentRevisionNumber: number } }).data.currentRevisionNumber;
+      const res = await h.app.inject({
+        method: 'POST',
+        url: `/api/v1/quote-requests/${id}/request-change`,
+        cookies: CRM_CUSTOMER,
+        payload: { expectedRevisionNumber: revision, comment: COMMENT },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+    }
+    async function sharedQuote(): Promise<{ id: string; opportunityId: string }> {
+      const id = await adminDraft();
+      const opportunityId = (await opportunityOf(id))!;
+      await share(id);
+      await settle(async () => expect(await stageOf(opportunityId)).toBe('shared'));
+      return { id, opportunityId };
+    }
+    async function modeOff(body: () => Promise<void>): Promise<void> {
+      await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, false);
+      try {
+        await body();
+      } finally {
+        await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, true);
+      }
+    }
+    const emitChange = (name: 'rfq.change_requested.v1' | 'rfq.change_answered.v1', rfqId: string, changeRequestNumber: number) =>
+      whenCrmEventSettled(h, name, (payload) => payload['rfqId'] === rfqId, async () =>
+        h.eventBus.emit(name as never, {
+          eventId: crypto.randomUUID(),
+          occurredAt: new Date().toISOString(),
+          rfqId,
+          organizationId: TEST_ORGANIZATION_ID,
+          ...(name === 'rfq.change_requested.v1'
+            ? { customerAccountId: TEST_CUSTOMER_ID, revisionNumber: 1, changeRequestNumber }
+            : { changeRequestNumber, answeredByQuoteRequestId: rfqId }),
+        } as never),
+      );
+
+    beforeAll(async () => {
+      await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, true);
+      await h.container.resolve<{ ensureSeeded(): Promise<string> }>('crmQuoteLedSeedService').ensureSeeded();
+      await setMappings(CHANGE_MAPPINGS);
+    });
+    afterEach(async () => {
+      for (const held of holds.splice(0)) held.restore();
+      await setMappings(CHANGE_MAPPINGS);
+    });
+
+    it('ask, revise, ask, revise moves the card four times, each change by its number, the comment nowhere', async () => {
+      const { id, opportunityId } = await sharedQuote();
+      for (let round = 1; round <= 2; round += 1) {
+        await ask(id);
+        await settle(async () => expect(await stageOf(opportunityId)).toBe('being_changed'));
+        await modify(id, 10 + round);
+        await settle(async () => expect(await stageOf(opportunityId)).toBe('shared'));
+      }
+      expect(await changeMoves(opportunityId)).toEqual(['change_requested', 'change_answered', 'change_requested', 'change_answered']);
+      expect(await changeOutcomes(opportunityId)).toEqual([
+        { trigger_code: 'change_requested', occurrence: 1, outcome: 'applied', target_status_code: 'being_changed', detail: null },
+        { trigger_code: 'change_answered', occurrence: 1, outcome: 'applied', target_status_code: 'shared', detail: null },
+        { trigger_code: 'change_requested', occurrence: 2, outcome: 'applied', target_status_code: 'being_changed', detail: null },
+        { trigger_code: 'change_answered', occurrence: 2, outcome: 'applied', target_status_code: 'shared', detail: null },
+      ]);
+      const history = await triggerMoves(opportunityId);
+      expect(JSON.stringify(history)).not.toContain(COMMENT);
+      const mine = published.filter((event) => event.payload['opportunityId'] === opportunityId);
+      expect(mine.length).toBeGreaterThanOrEqual(4);
+      expect(JSON.stringify(mine)).not.toContain(COMMENT);
+    });
+
+    it('the same event delivered twice moves the card once', async () => {
+      const { id, opportunityId } = await sharedQuote();
+      await ask(id);
+      await settle(async () => expect(await stageOf(opportunityId)).toBe('being_changed'));
+      await emitChange('rfq.change_requested.v1', id, 1);
+      await emitChange('rfq.change_requested.v1', id, 1);
+      expect(await changeMoves(opportunityId)).toEqual(['change_requested']);
+      expect(await changeOutcomes(opportunityId)).toHaveLength(1);
+    });
+
+    it('an answer handled before its request leaves the card answered', async () => {
+      const { id, opportunityId } = await sharedQuote();
+      await modeOff(async () => {
+        await ask(id);
+        await modify(id);
+      });
+      await emitChange('rfq.change_answered.v1', id, 1);
+      expect(await changeOutcomes(opportunityId)).toEqual([
+        { trigger_code: 'change_answered', occurrence: 1, outcome: 'applied', target_status_code: 'shared', detail: null },
+      ]);
+      // The request's handler, as it judged before the answer: stale.
+      await expect(asSystem(() => triggers().fireChange(id, { trigger: 'change_requested', occurrence: 1 }))).resolves.toEqual({
+        outcome: 'overtaken',
+      });
+      await emitChange('rfq.change_requested.v1', id, 1);
+      expect(await stageOf(opportunityId)).toBe('shared');
+      expect(await changeMoves(opportunityId)).toEqual([]);
+      expect(await changeOutcomes(opportunityId)).toHaveLength(1);
+    });
+
+    it('a share of a derived quote that keeps this one open answers the change and moves the card', async () => {
+      const { id, opportunityId } = await sharedQuote();
+      await ask(id);
+      await settle(async () => expect(await stageOf(opportunityId)).toBe('being_changed'));
+      const derived = await whenCrmEventSettled(h, 'rfq.created_by_admin.v1', () => true, async () => {
+        const res = await h.app.inject({
+          method: 'POST',
+          url: '/api/v1/admin/quote-requests',
+          cookies: CRM_ADMIN,
+          payload: {
+            organizationId: TEST_ORGANIZATION_ID,
+            customerAccountId: TEST_CUSTOMER_ID,
+            baseQuoteRequestId: id,
+            baseQuoteOnShare: 'keep_open',
+            items: [{ productId: SEED_PRODUCT_101_ID, quantity: 3, agreedUnitPrice: 11 }],
+          },
+        });
+        expect(res.statusCode, res.body).toBe(201);
+        return (res.json() as { data: { id: string } }).data.id;
+      });
+      await share(derived);
+      await settle(async () => expect(await stageOf(opportunityId)).toBe('shared'));
+      expect(await changeMoves(opportunityId)).toEqual(['change_requested', 'change_answered']);
+    });
+
+    it('an unmapped change trigger moves nothing and is settled', async () => {
+      const { change_requested: _unmapped, ...withoutRequest } = CHANGE_MAPPINGS;
+      await setMappings(withoutRequest);
+      const { id, opportunityId } = await sharedQuote();
+      await ask(id);
+      await settle(async () =>
+        expect(await changeOutcomes(opportunityId)).toEqual([
+          { trigger_code: 'change_requested', occurrence: 1, outcome: 'unmapped', target_status_code: null, detail: null },
+        ]),
+      );
+      await expect(asSystem(() => triggers().fireChange(id, { trigger: 'change_requested', occurrence: 1 }))).resolves.toEqual({
+        outcome: 'unmapped',
+      });
+      expect(await changeOutcomes(opportunityId)).toHaveLength(1);
+      expect(await stageOf(opportunityId)).toBe('shared');
+    });
+
+    it('the sweep applies a missed change only while the record still owes it', async () => {
+      const { id, opportunityId } = await sharedQuote();
+      // Request 1 and its answer, both missed: only the answer is still owed.
+      await modeOff(async () => {
+        await ask(id);
+        await modify(id);
+      });
+      await asSystem(async () => triggers().catchUp(await record(id)));
+      expect(await changeOutcomes(opportunityId)).toEqual([
+        { trigger_code: 'change_answered', occurrence: 1, outcome: 'applied', target_status_code: 'shared', detail: null },
+      ]);
+      expect(await stageOf(opportunityId)).toBe('shared');
+
+      await modeOff(() => ask(id));
+      await asSystem(async () => triggers().catchUp(await record(id)));
+      expect(await stageOf(opportunityId)).toBe('being_changed');
+      expect(await changeMoves(opportunityId)).toEqual(['change_requested']);
+      await asSystem(async () => triggers().catchUp(await record(id)));
+      expect(await changeOutcomes(opportunityId)).toHaveLength(2);
+    });
+
+    it('the same refusal of request 1 is recorded once, and that of request 2 again', async () => {
+      // `shared` → `proposal` is no edge.
+      await setMappings({ ...CHANGE_MAPPINGS, change_requested: 'proposal' });
+      const { id, opportunityId } = await sharedQuote();
+      await ask(id);
+      await settle(async () => expect(await changeOutcomes(opportunityId)).toHaveLength(1));
+      for (let i = 0; i < 2; i += 1) {
+        await expect(asSystem(() => triggers().fireChange(id, { trigger: 'change_requested', occurrence: 1 }))).resolves.toEqual({
+          outcome: 'skipped',
+          opportunityId,
+          code: 'CRM_INVALID_TRANSITION',
+        });
+      }
+      await modify(id);
+      await settle(async () => expect(await changeOutcomes(opportunityId)).toHaveLength(2));
+      await ask(id);
+      await settle(async () => expect(await changeOutcomes(opportunityId)).toHaveLength(3));
+      expect((await changeOutcomes(opportunityId)).filter((row) => row.trigger_code === 'change_requested')).toEqual([
+        { trigger_code: 'change_requested', occurrence: 1, outcome: 'skipped', target_status_code: 'proposal', detail: 'CRM_INVALID_TRANSITION' },
+        { trigger_code: 'change_requested', occurrence: 2, outcome: 'skipped', target_status_code: 'proposal', detail: 'CRM_INVALID_TRANSITION' },
+      ]);
+    });
+
+    describe('interleaved with a stale change_requested, on two connections, both orders', () => {
+      const staleRequest = (id: string) => asSystem(() => triggers().fireChange(id, { trigger: 'change_requested', occurrence: 1 }));
+
+      /** A quote asked to change and declined, both unseen by CRM; the decline's trigger unmapped. */
+      async function declinedUnmapped() {
+        const { rejected: _rejected, ...withoutRejected } = CHANGE_MAPPINGS;
+        await setMappings(withoutRejected);
+        const quote = await sharedQuote();
+        await modeOff(async () => {
+          await ask(quote.id);
+          await customerAct(quote.id, 'reject-revision');
+        });
+        return quote;
+      }
+      const declineOutcome = async (opportunityId: string) =>
+        (await outcomes(opportunityId)).filter((row) => row.trigger_code === 'rejected');
+
+      it('a decline whose trigger is unmapped settles first: the request, waiting on the lock, moves nothing', async () => {
+        const { id, opportunityId } = await declinedUnmapped();
+        const decline = hold('crm.quote_trigger.outcome', { after: true });
+        const declining = asSystem(() => triggers().fire(id, 'rejected'));
+        await decline.atEnd;
+        const requesting = staleRequest(id);
+        await waitUntilBlocked(h.em().fork(), /for update/);
+        decline.commit();
+        await expect(declining).resolves.toEqual({ outcome: 'unmapped' });
+        await expect(requesting).resolves.toEqual({ outcome: 'overtaken' });
+        expect(await stageOf(opportunityId)).toBe('shared');
+        expect(await changeOutcomes(opportunityId)).toEqual([]);
+        expect(await declineOutcome(opportunityId)).toEqual([expect.objectContaining({ outcome: 'unmapped' })]);
+      });
+
+      it('the request takes the lock first: it asks the quote again, moves nothing, and the decline, waiting, settles', async () => {
+        const { id, opportunityId } = await declinedUnmapped();
+        const move = hold('crm.opportunity.transition', { after: true });
+        const requesting = staleRequest(id);
+        await move.atEnd;
+        const declining = asSystem(() => triggers().fire(id, 'rejected'));
+        await waitUntilBlocked(h.em().fork(), /for update/);
+        move.commit();
+        await expect(requesting).resolves.toEqual({ outcome: 'overtaken' });
+        await expect(declining).resolves.toEqual({ outcome: 'unmapped' });
+        expect(await stageOf(opportunityId)).toBe('shared');
+        expect(await changeMoves(opportunityId)).toEqual([]);
+        expect(await declineOutcome(opportunityId)).toEqual([expect.objectContaining({ outcome: 'unmapped' })]);
+      });
+
+      /** A quote asked to change and declined while its Opportunity was already closed. */
+      async function declinedClosed() {
+        const quote = await sharedQuote();
+        await modeOff(async () => {
+          await ask(quote.id);
+          await customerAct(quote.id, 'reject-revision');
+        });
+        await sql(`update "crm_opportunities" set "status_code" = 'lost', "closed_at" = now(), "closed_kind" = 'lost' where "id" = ?`, [
+          quote.opportunityId,
+        ]);
+        return quote;
+      }
+
+      it.each(['the decline first', 'the request first'] as const)(
+        'against a decline ignored because the Opportunity is closed, %s: nothing moves',
+        async (order) => {
+          const { id, opportunityId } = await declinedClosed();
+          const first = hold('crm.quote_trigger.outcome', { after: true });
+          const leading = order === 'the decline first' ? asSystem(() => triggers().fire(id, 'rejected')) : staleRequest(id);
+          await first.atEnd;
+          const trailing = order === 'the decline first' ? staleRequest(id) : asSystem(() => triggers().fire(id, 'rejected'));
+          await waitUntilBlocked(h.em().fork(), /for update/);
+          first.commit();
+          await Promise.all([leading, trailing]);
+          expect(await stageOf(opportunityId)).toBe('lost');
+          expect(await changeMoves(opportunityId)).toEqual([]);
+          expect(await declineOutcome(opportunityId)).toEqual([expect.objectContaining({ outcome: 'ignored_closed' })]);
+          // Settled first, the decline overtakes the request, which writes nothing; first itself, the request is ignored as closed.
+          expect((await changeOutcomes(opportunityId)).map((row) => row.outcome)).toEqual(
+            order === 'the decline first' ? [] : ['ignored_closed'],
+          );
+        },
+      );
+
+      it('an answer that finds the card at its stage settles first: the stale request, waiting, moves nothing', async () => {
+        const { id, opportunityId } = await sharedQuote();
+        await modeOff(async () => {
+          await ask(id);
+          await modify(id);
+        });
+        const answer = hold('crm.quote_trigger.outcome', { after: true });
+        const answering = asSystem(() => triggers().fireChange(id, { trigger: 'change_answered', occurrence: 1 }));
+        await answer.atEnd;
+        const requesting = staleRequest(id);
+        await waitUntilBlocked(h.em().fork(), /for update/);
+        answer.commit();
+        await expect(answering).resolves.toEqual({ outcome: 'applied', opportunityId, to: 'shared' });
+        await expect(requesting).resolves.toEqual({ outcome: 'overtaken' });
+        expect(await stageOf(opportunityId)).toBe('shared');
+        expect(await changeMoves(opportunityId)).toEqual([]);
+      });
+
+      it('the request moves first while the answer judged the card at its stage: the answer, waiting, judges again and moves it back', async () => {
+        const { id, opportunityId } = await sharedQuote();
+        await modeOff(() => ask(id));
+        const move = hold('crm.opportunity.transition', { after: true });
+        const requesting = asSystem(() => triggers().fireChange(id, { trigger: 'change_requested', occurrence: 1 }));
+        await move.atEnd;
+        // The revision answers the request; its handler looks at the card before the move commits.
+        const revising = modify(id);
+        await waitUntilBlocked(h.em().fork(), /for update/);
+        move.commit();
+        await expect(requesting).resolves.toEqual({ outcome: 'applied', opportunityId, to: 'being_changed' });
+        await revising;
+        await settle(async () => expect(await stageOf(opportunityId)).toBe('shared'));
+        expect(await changeMoves(opportunityId)).toEqual(['change_requested', 'change_answered']);
+      });
+    });
   });
 });
