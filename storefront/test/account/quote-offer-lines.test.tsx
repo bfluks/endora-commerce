@@ -77,7 +77,7 @@ const base: RfqDetail = {
 
 const current = vi.hoisted(() => ({ detail: null as unknown, locale: 'en-US' }));
 
-vi.mock('../../lib/session', () => ({ getSessionCookie: async () => 'session' }));
+vi.mock('../../lib/session', () => ({ getSessionCookie: async () => 'session', readQuoteAnswerFlash: async () => null }));
 vi.mock('../../lib/server-context', () => ({
   getServerContext: async () => ({ locale: current.locale, ctx: { locale: current.locale } }),
 }));

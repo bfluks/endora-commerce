@@ -25,7 +25,7 @@ vi.mock('../../lib/actions/cart', () => ({
   getCommerceAbilitiesAction: async () => abilities,
   getCommerceViewerAction: async () => ({ abilities, organizationId: null }),
 }));
-vi.mock('../../lib/session', () => ({ getSessionCookie: async () => 'session' }));
+vi.mock('../../lib/session', () => ({ getSessionCookie: async () => 'session', readQuoteAnswerFlash: async () => null }));
 vi.mock('../../lib/server-context', () => ({
   getServerContext: async () => ({ locale: 'en-US', ctx: { salesChannelCode: 'web' }, modules: [] }),
 }));

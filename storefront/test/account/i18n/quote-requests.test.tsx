@@ -85,7 +85,7 @@ const detail: RfqDetail = {
 
 let rows: RfqSummary[] = [];
 
-vi.mock('../../../lib/session', () => ({ getSessionCookie: async () => 'session-cookie' }));
+vi.mock('../../../lib/session', () => ({ getSessionCookie: async () => 'session-cookie', readQuoteAnswerFlash: async () => null }));
 vi.mock('../../../lib/server-context', () => ({
   getServerContext: async () => ({ locale, ctx: { locale } }),
 }));

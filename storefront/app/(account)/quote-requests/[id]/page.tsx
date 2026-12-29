@@ -8,10 +8,11 @@ import {
   type RfqDetail,
 } from '../../../../lib/api/rfq';
 import type { QuoteDeclineReasonRef } from '@endora-commerce/contracts';
-import { loadDeclineReasonsAction, rejectQuoteAction, requestQuoteChangeAction } from './actions';
+import { loadDeclineReasonsAction, rejectQuoteAction, rejectQuoteFormAction, requestQuoteChangeAction } from './actions';
 import { RfqStatusBadge } from '../../../../components/rfq/RfqStatusBadge';
 import { RfqBeingChangedNotice, RfqClosureNotice } from '../../../../components/rfq/RfqStateNotices';
-import { getSessionCookie } from '../../../../lib/session';
+import { getSessionCookie, readQuoteAnswerFlash, type QuoteAnswerOutcome } from '../../../../lib/session';
+import { ForgetFlash } from '../../../../components/ForgetFlash';
 import { getCommerceViewerAction } from '../../../../lib/actions/cart';
 import { getServerContext } from '../../../../lib/server-context';
 import { StorefrontApiError } from '../../../../lib/api/client';
@@ -37,7 +38,7 @@ import { localeRedirect } from '../../../../lib/i18n/navigation';
 import { QUOTE_REQUEST_ERRORS } from '../../../../lib/quote-requests/quote-request-errors';
 import { quoteRequestErrorText } from '../../../../lib/quote-requests/error-notice';
 import { LocalizedLink } from '../../../../lib/i18n/localized-link';
-import { tForLocale } from '../../../../lib/i18n/messages';
+import { tForLocale, type MessageKey } from '../../../../lib/i18n/messages';
 import { format } from '../../../../lib/i18n/format';
 import { quoteRequestActorRoleLabel, quoteRequestEventLabel } from '../../../../lib/account/labels';
 import { FOLDED_WHEN_NARROW, FoldingTable, SHOWN_WHEN_FOLDED } from '../../../../components/account/FoldingTable';
@@ -129,6 +130,9 @@ export default async function QuoteRequestDetailPage({
   const sp = await searchParams;
   // `specs/199-quote-request-parties/` FR-024 — the code from the URL; a store's name only from the quote.
   const errorText = quoteRequestErrorText(sp, rfq, locale);
+  // `specs/225-quote-decline-reasons/` — the answer window that sent the buyer here is gone with its
+  // trigger: what it did is said once, and the focus lands on it.
+  const answered = errorText === null ? await readQuoteAnswerFlash(rfq.id) : null;
   // 170 (FR-030, FR-040, FR-057) — "place order" fills the basket (`carts.create`);
   // "resubmit" raises a new quote request (`quote_requests.create`).
   const viewer = await getCommerceViewerAction();
@@ -235,6 +239,16 @@ export default async function QuoteRequestDetailPage({
             }}
           >
             {errorText}
+          </p>
+        </>
+      ) : null}
+
+      {answered !== null ? (
+        <>
+          <FocusOnMount targetId="rfq-answer-notice" />
+          <ForgetFlash name="quote-answer" />
+          <p id="rfq-answer-notice" role="status" tabIndex={-1} className="b2b-auth__success mt-0 mb-[18px]">
+            {t(ANSWERED_KEY[answered])}
           </p>
         </>
       ) : null}
@@ -406,6 +420,7 @@ export default async function QuoteRequestDetailPage({
         locale={locale}
         acceptAction={acceptAction}
         rejectAction={rejectQuoteAction}
+        rejectFormAction={rejectQuoteFormAction}
         requestChangeAction={requestQuoteChangeAction}
         declineReasons={declineReasons}
         loadDeclineReasons={loadDeclineReasonsAction}
@@ -469,6 +484,11 @@ export default async function QuoteRequestDetailPage({
  */
 const BASED_ON_ENTRIES: ReadonlySet<string> = new Set(['created', 'shared']);
 
+const ANSWERED_KEY: Record<QuoteAnswerOutcome, MessageKey> = {
+  rejected: 'account.quoteRequest.answered.rejected',
+  'change-requested': 'account.quoteRequest.answered.changeRequested',
+};
+
 /**
  * `specs/225-quote-decline-reasons/` (contracts/ui.md) — what a history entry adds: a change request's
  * comment, and the reason a decline or cancel named. Read by shape: an older backend sends neither.
@@ -518,8 +538,8 @@ function ComparisonBlock({
   if (comparison.diff.length === 0) return null;
   return (
     <div
+      className="bg-accent-soft text-accent"
       style={{
-        background: 'var(--brand-50)',
         border: '1px solid var(--brand-100)',
         borderRadius: 'var(--r-md)',
         padding: 16,

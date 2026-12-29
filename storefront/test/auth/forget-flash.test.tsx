@@ -9,13 +9,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 const deleted: string[] = [];
+const jar = vi.hoisted(() => new Map<string, string>());
 vi.mock('next/headers', () => ({
-  cookies: async () => ({ get: () => undefined, delete: (name: string) => deleted.push(name) }),
+  cookies: async () => ({
+    get: (name: string) => (jar.has(name) ? { name, value: jar.get(name)! } : undefined),
+    delete: (name: string) => deleted.push(name),
+  }),
   headers: async () => new Headers(),
 }));
 
 const { POST } = await import('../../app/api/flash/route');
 const { ForgetFlash } = await import('../../components/ForgetFlash');
+const { readQuoteAnswerFlash } = await import('../../lib/session');
+
+describe('the answer to a quote (spec 225)', () => {
+  const QUOTE = '11111111-2222-4333-8444-555555555555';
+  afterEach(() => jar.clear());
+
+  it.each([
+    [`rejected:${QUOTE}`, 'rejected'],
+    [`change-requested:${QUOTE}`, 'change-requested'],
+    ['rejected:22222222-2222-4333-8444-555555555555', null],
+    [`accepted:${QUOTE}`, null],
+    ['rejected', null],
+  ])('%s reads as %s on the quote', async (value, outcome) => {
+    jar.set('b2b_quote_answer_flash', value);
+    expect(await readQuoteAnswerFlash(QUOTE)).toBe(outcome);
+  });
+});
 
 describe('POST /api/flash', () => {
   beforeEach(() => {
@@ -25,6 +46,7 @@ describe('POST /api/flash', () => {
   it.each([
     ['cart-merge', 'b2b_cart_merge_flash'],
     ['recovery-codes', 'b2b_mfa_recovery_flash'],
+    ['quote-answer', 'b2b_quote_answer_flash'],
   ])('forgets %s', async (name, cookie) => {
     const response = await POST(new Request(`http://shop.test/api/flash?name=${name}`, { method: 'POST' }));
     expect(response.status).toBe(204);

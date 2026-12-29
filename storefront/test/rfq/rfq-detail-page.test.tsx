@@ -86,7 +86,7 @@ const getSalesChannelAccess = vi.hoisted(() => vi.fn());
 const listDeclineReasons = vi.hoisted(() => vi.fn(async () => [] as Array<{ code: string; name: string }>));
 const viewer = vi.hoisted(() => ({ organizationId: 'org-1' as string | null }));
 
-vi.mock('../../lib/session', () => ({ getSessionCookie: async () => SESSION }));
+vi.mock('../../lib/session', () => ({ getSessionCookie: async () => SESSION, readQuoteAnswerFlash: async () => null }));
 vi.mock('../../lib/server-context', () => ({
   getServerContext: async () => ({ locale: 'en-US', ctx: { locale: 'en-US' } }),
 }));

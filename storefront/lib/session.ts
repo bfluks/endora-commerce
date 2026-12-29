@@ -341,9 +341,38 @@ export async function readSignInEmailFlash(): Promise<string> {
   return (await cookies()).get(SIGN_IN_EMAIL_FLASH_COOKIE)?.value ?? '';
 }
 
+const QUOTE_ANSWER_FLASH_COOKIE = 'b2b_quote_answer_flash';
+
+/** `specs/225-quote-decline-reasons/` — what the buyer's answer to a quote did, said once on its page. */
+export type QuoteAnswerOutcome = 'rejected' | 'change-requested';
+
+/** Set by the answer windows' actions before their redirect back to the quote; it lives for a minute. */
+export async function setQuoteAnswerFlash(outcome: QuoteAnswerOutcome, rfqId: string): Promise<void> {
+  const jar = await cookies();
+  jar.set(QUOTE_ANSWER_FLASH_COOKIE, `${outcome}:${rfqId}`, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: await secureCookie(),
+    maxAge: 60,
+  });
+}
+
+/**
+ * What was done to the quote `rfqId`, or `null` — also for another quote's answer. The render only
+ * reads: the page drops the cookie with `ForgetFlash` (`lib/flash.ts`).
+ */
+export async function readQuoteAnswerFlash(rfqId: string): Promise<QuoteAnswerOutcome | null> {
+  const value = (await cookies()).get(QUOTE_ANSWER_FLASH_COOKIE)?.value ?? '';
+  const [outcome, id] = value.split(':');
+  if (id !== rfqId) return null;
+  return outcome === 'rejected' || outcome === 'change-requested' ? outcome : null;
+}
+
 const FLASH_COOKIES: Readonly<Record<Flash, string>> = {
   'cart-merge': CART_MERGE_FLASH_COOKIE,
   'recovery-codes': MFA_RECOVERY_FLASH_COOKIE,
+  'quote-answer': QUOTE_ANSWER_FLASH_COOKIE,
 };
 
 /** Forget a one-time notice that was shown. For a route handler or a server action. */

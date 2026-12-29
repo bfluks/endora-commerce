@@ -89,7 +89,20 @@ const rfq: RfqDetail = {
   version: 1,
 };
 
-vi.mock('../../lib/session', () => ({ getSessionCookie: async () => 'session-cookie' }));
+// `specs/225-quote-decline-reasons/` — what the answer windows send, and the notice their success leaves.
+const answers = vi.hoisted(() => ({
+  session: 'session-cookie' as string | null,
+  calls: [] as unknown[][],
+  flashes: [] as unknown[][],
+  shown: null as string | null,
+  reasonsFail: false,
+  succeed: false,
+}));
+vi.mock('../../lib/session', () => ({
+  getSessionCookie: async () => answers.session,
+  readQuoteAnswerFlash: async () => answers.shown,
+  setQuoteAnswerFlash: async (...args: unknown[]) => void answers.flashes.push(args),
+}));
 vi.mock('../../lib/server-context', () => ({
   getServerContext: async () => ({ locale, ctx: { locale } }),
 }));
@@ -130,9 +143,18 @@ vi.mock('../../lib/api/rfq', async () => {
       return rfq;
     },
     acceptRevision: refuse,
-    rejectRevision: refuse,
-    requestRfqChange: refuse,
-    listDeclineReasons: async () => [],
+    rejectRevision: async (...args: unknown[]) => {
+      answers.calls.push(['rejectRevision', ...args]);
+      return answers.succeed ? rfq : refuse();
+    },
+    requestRfqChange: async (...args: unknown[]) => {
+      answers.calls.push(['requestRfqChange', ...args]);
+      return answers.succeed ? rfq : refuse();
+    },
+    listDeclineReasons: async () => {
+      if (answers.reasonsFail) throw new Error('fetch failed');
+      return [];
+    },
     convertRfqToOrder: refuse,
     resubmitRfq: refuse,
   };
@@ -140,6 +162,7 @@ vi.mock('../../lib/api/rfq', async () => {
 
 const { default: QuickOrderPage } = await import('../../app/(account)/quick-order/page');
 const { default: QuotePage } = await import('../../app/(account)/quote-requests/[id]/page');
+const { loadDeclineReasonsAction } = await import('../../app/(account)/quote-requests/[id]/actions');
 
 const previewState = {
   recognized: [{ line: 1, sku: 'BOLT-1', productId: 'p1', variantId: null, quantity: 4 }],
@@ -199,6 +222,12 @@ beforeEach(() => {
   previewApi.cap = 2_000;
   previewApi.written = [];
   cookiesWritten.length = 0;
+  answers.session = 'session-cookie';
+  answers.calls = [];
+  answers.flashes = [];
+  answers.shown = null;
+  answers.reasonsFail = false;
+  answers.succeed = false;
 });
 
 describe('quick order — a crafted parameter never reaches the page', () => {
@@ -342,7 +371,7 @@ describe('quote request — the actions redirect with a code', () => {
     const windowAction = async (name: string) => {
       const action = actionsOf(await quoteTree()).get(name);
       if (!action) throw new Error(`the quote page hands no ${name}`);
-      return action as (input: Record<string, unknown>) => Promise<unknown>;
+      return action as (input: Record<string, unknown> | null) => Promise<unknown>;
     };
     const input = { rfqId: rfq.id, expectedRevisionNumber: 2, comment: 'Too dear' };
 
@@ -369,6 +398,112 @@ describe('quote request — the actions redirect with a code', () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       try {
         expect(await action(input)).toEqual({ refusal });
+      } finally {
+        error.mockRestore();
+      }
+    });
+
+    it.each([
+      [
+        'rejectQuoteAction',
+        { ...input, reasonCode: 'price_too_high', comment: ' Too dear ' },
+        ['rejectRevision', 'session-cookie', rfq.id, 2, 'Too dear', 'price_too_high'],
+        'rejected',
+      ],
+      ['rejectQuoteAction', { ...input, comment: '  ' }, ['rejectRevision', 'session-cookie', rfq.id, 2, undefined, undefined], 'rejected'],
+      [
+        'requestQuoteChangeAction',
+        { ...input, expectedRevisionNumber: 3, comment: ' Too dear ' },
+        ['requestRfqChange', 'session-cookie', rfq.id, 3, 'Too dear'],
+        'change-requested',
+      ],
+    ])('%s sends %o and, done, returns to the quote that says so once', async (name, sent, call, outcome) => {
+      answers.succeed = true;
+      const action = await windowAction(name);
+      expect(await redirectOf(() => action(sent))).toBe(`/quote-requests/${rfq.id}`);
+      expect(answers.calls).toEqual([call]);
+      expect(answers.flashes).toEqual([[outcome, rfq.id]]);
+    });
+
+    it.each(['rejectQuoteAction', 'requestQuoteChangeAction'])(
+      '%s answers an ended session to the window, which keeps the text',
+      async (name) => {
+        failure = new StorefrontApiError(401, 'UNAUTHORIZED', 'Sign in.');
+        const action = await windowAction(name);
+        expect(await action(input)).toEqual({ refusal: 'signedOut' });
+        answers.session = null;
+        expect(await action(input)).toEqual({ refusal: 'signedOut' });
+        expect(answers.calls).toHaveLength(1);
+      },
+    );
+
+    // A server action is a public endpoint: the id becomes part of the API's path.
+    it.each([
+      ['rejectQuoteAction', { rfqId: '../../orders/11111111-2222-4333-8444-555555555555' }],
+      ['rejectQuoteAction', { rfqId: `${rfq.id}/../../carts` }],
+      ['rejectQuoteAction', { rfqId: 7 }],
+      ['rejectQuoteAction', { expectedRevisionNumber: '2' }],
+      ['rejectQuoteAction', { expectedRevisionNumber: -1 }],
+      ['rejectQuoteAction', { comment: 42 }],
+      ['rejectQuoteAction', { comment: 'x'.repeat(2001) }],
+      ['rejectQuoteAction', { reasonCode: 'not a code' }],
+      ['rejectQuoteAction', { reasonCode: 7 }],
+      ['requestQuoteChangeAction', { rfqId: '../carts' }],
+      ['requestQuoteChangeAction', { expectedRevisionNumber: 2.5 }],
+      ['requestQuoteChangeAction', { comment: ['Too dear'] }],
+      ['requestQuoteChangeAction', { comment: 'x'.repeat(2001) }],
+    ])('%s refuses %o before it asks the API', async (name, change) => {
+      answers.succeed = true;
+      const action = await windowAction(name);
+      expect(await action({ ...input, ...change })).toEqual({ refusal: 'failed' });
+      expect(await action(null)).toEqual({ refusal: 'failed' });
+      expect(answers.calls).toEqual([]);
+    });
+
+    it('the reasons read for the window are null, not an empty list, when they cannot be read', async () => {
+      expect(await loadDeclineReasonsAction()).toEqual([]);
+      answers.reasonsFail = true;
+      expect(await loadDeclineReasonsAction()).toBeNull();
+    });
+
+    it('the quote says once what its answer did, and nothing over a refusal', async () => {
+      answers.shown = 'rejected';
+      const html = renderToString(<>{(await quoteTree()) as React.ReactElement}</>);
+      expect(visibleText(html)).toContain('Offer rejected.');
+      expect(html).toContain('data-focus-target="rfq-answer-notice"');
+      expect(await quoteText({ error: 'VERSION_CONFLICT' })).not.toContain('Offer rejected.');
+      answers.shown = null;
+      expect(await quoteText({})).not.toContain('Offer rejected.');
+    });
+  });
+
+  /** Spec 225 — *Reject* without JavaScript, where its window cannot open: a form, answered by redirects. */
+  describe('the decline without JavaScript (225)', () => {
+    const formAction = async () => {
+      const action = actionsOf(await quoteTree()).get('rejectQuoteFormAction');
+      if (!action) throw new Error('the quote page hands no rejectQuoteFormAction');
+      return action as (data: FormData) => Promise<unknown>;
+    };
+    const fields = { rfqId: rfq.id, expectedRevisionNumber: '2', reasonCode: 'price_too_high', comment: 'Too dear' };
+
+    it('sends the form and returns to the quote', async () => {
+      answers.succeed = true;
+      const action = await formAction();
+      expect(await redirectOf(() => action(form(fields)))).toBe(`/quote-requests/${rfq.id}`);
+      expect(answers.calls).toEqual([['rejectRevision', 'session-cookie', rfq.id, 2, 'Too dear', 'price_too_high']]);
+    });
+
+    it.each([
+      [422, 'RFQ_DECLINE_REASON_REQUIRED', `/quote-requests/${rfq.id}?error=RFQ_DECLINE_REASON_REQUIRED`],
+      [422, 'RFQ_DECLINE_REASON_UNAVAILABLE', `/quote-requests/${rfq.id}?error=RFQ_DECLINE_REASON_UNAVAILABLE`],
+      [500, 'INTERNAL', `/quote-requests/${rfq.id}?error=REJECT_FAILED`],
+      [401, 'UNAUTHORIZED', `/login?next=/quote-requests/${rfq.id}`],
+    ])('answers %s %s with a redirect', async (status, code, to) => {
+      failure = new StorefrontApiError(status, code, 'Sentence from the API.');
+      const action = await formAction();
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        expect(await redirectOf(() => action(form(fields)))).toBe(to);
       } finally {
         error.mockRestore();
       }

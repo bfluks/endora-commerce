@@ -33,6 +33,7 @@ async function byId(fn: string, id: string): Promise<never> {
 vi.mock('../../lib/session', () => ({
   getSessionCookie: async () => 'session',
   getAnonCartCookie: async () => null,
+  readQuoteAnswerFlash: async () => null,
 }));
 vi.mock('../../lib/server-context', () => ({
   getServerContext: async () => ({ locale: 'en-US', ctx: { locale: 'en-US' } }),

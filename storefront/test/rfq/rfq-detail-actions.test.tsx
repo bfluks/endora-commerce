@@ -30,6 +30,7 @@ function render(input: {
   awaitingSeller?: boolean;
   beingChanged?: boolean | undefined;
   declineReasons?: Array<{ code: string; name: string }>;
+  withoutScript?: boolean;
 }): string {
   const gate = rfqValidityGate({
     status: input.status,
@@ -54,6 +55,7 @@ function render(input: {
       declineReasons={input.declineReasons ?? []}
       loadDeclineReasons={async () => input.declineReasons ?? []}
       requestChangeAction={noop}
+      {...(input.withoutScript ? { rejectFormAction: noop } : {})}
       {...(input.canConvert !== undefined ? { canConvert: input.canConvert } : {})}
       {...(input.canResubmit !== undefined ? { canResubmit: input.canResubmit } : {})}
     />,
@@ -306,6 +308,22 @@ describe('the answers to an offer (225)', () => {
     expect(radios(html)).toEqual([]);
     expect(html).not.toContain('role="radiogroup"');
     expect(html).toMatch(/<textarea[^>]*name="reason"/);
+  });
+
+  it('offers Reject without JavaScript as a form with the same fields, the window’s trigger hidden there', () => {
+    const html = render({ status: 'Pending', awaiting: true, expiresAt: FUTURE, declineReasons: REASONS, withoutScript: true });
+    const fallback = /<details[^>]*data-testid="reject-without-script"[^>]*>([\s\S]*?)<\/details>/.exec(html)?.[0] ?? '';
+    expect(fallback).toMatch(/class="[^"]*\[@media\(scripting:none\)\]:block/);
+    expect(fallback).toContain('name="rfqId" value="11111111-2222-4333-8444-555555555555"');
+    expect(fallback).toContain('name="expectedRevisionNumber" value="7"');
+    expect([...fallback.matchAll(/<input[^>]*type="radio"[^>]*>/g)].map((m) => m[0].includes('required=""'))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(fallback).toMatch(/<textarea[^>]*name="comment"/);
+    expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*class="[^"]*\[@media\(scripting:none\)\]:hidden/);
+    expect(render({ status: 'Pending', awaiting: true, expiresAt: FUTURE })).not.toContain('reject-without-script');
   });
 
   it('offers Reject and no Accept on a quote being changed', () => {

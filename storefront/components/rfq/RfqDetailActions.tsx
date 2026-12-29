@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { tForLocale } from '../../lib/i18n/messages';
-import type { QuoteDeclineReasonRef } from '@endora-commerce/contracts';
+import { rejectRevisionSchema, type QuoteDeclineReasonRef } from '@endora-commerce/contracts';
 import type { RfqStatus } from '../../lib/api/rfq';
 import type { RfqValidityGate } from '../../lib/quote-requests/validity';
 import { RfqValidityNotice } from './RfqValidityNotice';
@@ -38,6 +38,8 @@ export interface RfqDetailActionsProps {
   locale: string;
   acceptAction: (formData: FormData) => Promise<void>;
   rejectAction: (input: RfqRejectInput) => Promise<{ refusal: RfqRejectRefusal } | void>;
+  /** The same decline as a form, for a browser without JavaScript, where the window cannot open. */
+  rejectFormAction?: (formData: FormData) => Promise<void>;
   /** `specs/225-quote-decline-reasons/` (FR-030) — the change-request window's action. */
   requestChangeAction: (input: RfqChangeRequestInput) => Promise<{ refusal: RfqChangeRequestRefusal } | void>;
   /** The active decline reasons, in list order; empty = none is asked (FR-010). */
@@ -70,6 +72,7 @@ export interface RfqDetailActionsProps {
 }
 
 const NOTICE_ID = 'rfq-validity-notice';
+const COMMENT_MAX = rejectRevisionSchema.shape.reason.unwrap().maxLength ?? undefined;
 /** Issue #2371 — outside-org refusal note; disabled Place order / Submit again point here. */
 const CONVERT_REFUSAL_ID = 'rfq-convert-refusal-notice';
 const AWAITING_SELLER_ID = 'rfq-awaiting-seller-notice';
@@ -92,6 +95,7 @@ export function RfqDetailActions({
   locale,
   acceptAction,
   rejectAction,
+  rejectFormAction,
   requestChangeAction,
   declineReasons,
   loadDeclineReasons,
@@ -166,7 +170,7 @@ export function RfqDetailActions({
             <input type="hidden" name="expectedRevisionNumber" value={currentRevisionNumber} />
             <button
               type="submit"
-              className="btn btn--dark"
+              className="btn btn--dark min-h-touch"
               disabled={gate.acceptBlocked}
               aria-describedby={gate.acceptBlocked ? NOTICE_ID : undefined}
             >
@@ -196,6 +200,16 @@ export function RfqDetailActions({
             reasons={declineReasons}
             loadReasons={loadDeclineReasons}
             rejectAction={rejectAction}
+            {...(rejectFormAction ? { triggerClassName: 'btn btn--ghost min-h-touch [@media(scripting:none)]:hidden' } : {})}
+          />
+        ) : null}
+        {(awaitingAnswer || changing) && rejectFormAction ? (
+          <RejectWithoutScript
+            rfqId={rfqId}
+            revision={currentRevisionNumber}
+            reasons={declineReasons}
+            locale={locale}
+            action={rejectFormAction}
           />
         ) : null}
 
@@ -247,5 +261,57 @@ export function RfqDetailActions({
         ) : null}
       </div>
     </>
+  );
+}
+
+/**
+ * *Reject* where JavaScript does not run and its window cannot open: the same fields in a disclosure,
+ * shown by the `scripting` media feature only. The page answers a refusal with its sentence.
+ */
+function RejectWithoutScript({
+  rfqId,
+  revision,
+  reasons,
+  locale,
+  action,
+}: {
+  rfqId: string;
+  revision: number;
+  reasons: readonly QuoteDeclineReasonRef[];
+  locale: string;
+  action: (formData: FormData) => Promise<void>;
+}): ReactNode {
+  const t = tForLocale(locale);
+  return (
+    <details className="hidden w-full [@media(scripting:none)]:block" data-testid="reject-without-script">
+      <summary className="btn btn--ghost min-h-touch">{t('quoteRequests.actions.reject')}</summary>
+      <form action={action} className="b2b-stacked b2b-auth__form mt-2 max-w-[520px]">
+        <input type="hidden" name="rfqId" value={rfqId} />
+        <input type="hidden" name="expectedRevisionNumber" value={revision} />
+        {reasons.length > 0 ? (
+          <fieldset className="b2b-auth__field m-0 border-0 p-0">
+            <legend className="mb-1 p-0 font-semibold">{t('account.quoteRequest.decline.reasons')}</legend>
+            {reasons.map((reason) => (
+              <label key={reason.code} className="flex min-h-touch items-center gap-2 [overflow-wrap:anywhere]">
+                <input type="radio" name="reasonCode" value={reason.code} required />
+                {reason.name}
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
+        <div className="b2b-auth__field">
+          <label htmlFor={`${rfqId}-reject-comment`}>{t('account.quoteRequest.decline.comment')}</label>
+          <textarea id={`${rfqId}-reject-comment`} name="comment" rows={4} maxLength={COMMENT_MAX} />
+          <p className="text-[13px] text-muted">
+            {t(reasons.length > 0 ? 'account.quoteRequest.decline.hint' : 'account.quoteRequest.decline.hintComment')}
+          </p>
+        </div>
+        <div>
+          <button type="submit" className="btn btn--danger min-h-touch">
+            {t('account.quoteRequest.decline.confirm')}
+          </button>
+        </div>
+      </form>
+    </details>
   );
 }
