@@ -1891,6 +1891,8 @@ w **CRM → Konfiguracja** (`crm:configure`):
 | Wyzwalacz | Kiedy działa | Etap zakładany przy włączeniu |
 | --- | --- | --- |
 | `shared` | operator udostępnia ofertę albo pierwszy raz odpowiada na zapytanie klienta | *Oferta udostępniona* (otwarty) |
+| `change_requested` | klient prosi o zmianę oferty — raz na każdą prośbę o zmianę | *W trakcie zmian* (otwarty) |
+| `change_answered` | sprzedawca odpowiada na prośbę o zmianę: operator zapisuje nową wersję albo udostępnia ofertę utworzoną na bazie tej, która ją zostawia otwartą — raz na każdą prośbę o zmianę | *Oferta udostępniona* |
 | `accepted` | klient akceptuje albo operator zatwierdza | *Wygrana* |
 | `converted` | z oferty zostaje złożone zamówienie | *Wygrana* |
 | `rejected` | klient odrzuca ofertę | *Przegrana* |
@@ -1905,8 +1907,23 @@ jest zapisywane i pomijane. Wyzwalacz nigdy nie otwiera ponownie zamkniętej sza
 osiągnięty etap zamykający — przez wyzwalacz albo przez mapowanie statusów zamówień — jest
 ostateczny.
 
+**Oba wyzwalacze zmian się powtarzają.** Każdy inny wyzwalacz przesuwa szansę raz; te przesuwają ją
+raz na każdą prośbę o zmianę, według jej numeru: prośba, odpowiedź, kolejna prośba i kolejna
+odpowiedź przesuwają kartę cztery razy. Rozstrzyga stan oferty, a nie kolejność, w jakiej docierają
+powiadomienia: to samo powiadomienie dwa razy przesuwa kartę raz, spóźnione powiadomienie o stanie,
+który minął, niczego nie przesuwa, a karta nigdy nie zostaje w etapie *W trakcie zmian*, gdy na
+ofertę odpowiedziano albo ją zamknięto. Komentarz klienta nie jest pokazywany przy szansie ani
+nigdzie wysyłany; historia nazywa wyzwalacz i ofertę.
+
+**Powód przegranej.** Gdy odrzucenie albo anulowanie zamyka szansę, jej historia zachowuje powód
+odrzucenia oferty w domyślnym języku platformy, a po nim komentarz (*powód – komentarz*), jedno z
+nich, gdy jest tylko jedno, albo zdanie wyzwalacza, gdy nie ma żadnego — przycięte do 2000 znaków z
+wielokropkiem. Przy anulowaniu przez operatora ten sam tekst trafia do pola `reason` zdarzeń
+statusu. Przy odrzuceniu przez klienta i przy ofercie, której zamykający nie został zapisany, `reason`
+jest pusty.
+
 **Pierwsze włączenie zakłada to, czego brakuje**, jeden raz: etapy *Oferta udostępniona*,
-*Wygrana*, *Przegrana*, *Oferta wygasła*, *Zastąpiona* i *Szkic odrzucony*, powyższe mapowanie oraz
+*W trakcie zmian*, *Wygrana*, *Przegrana*, *Oferta wygasła*, *Zastąpiona* i *Szkic odrzucony*, powyższe mapowanie oraz
 przejścia z każdego otwartego etapu, których mapowanie potrzebuje. Etap, który już istnieje pod
 tym samym kodem, jest używany i nie jest zmieniany. Wyłączenie i ponowne włączenie trybu niczego
 nie zakłada, nawet jeśli założony etap usunięto. Etapu, na który wskazuje wyzwalacz, nie można
@@ -1918,6 +1935,24 @@ włączony — zanim ten wyzwalacz doszedł — etap istnieje, ale wyzwalacz poz
 szansa zastąpionej oferty nie przesuwa się, dopóki administrator nie zmapuje go na zakładce
 *Wyzwalacze ofert*. Tak samo jest, gdy istnieje etap o kodzie `superseded` innego rodzaju niż
 *zamknięta — bez wyniku*: zakładanie zostawia wyzwalacz niezmapowany.
+
+**Wyzwalacze zmian w instalacji, która włączyła tryb przed ich powstaniem: zmapuj je ręcznie.**
+Tylko pierwsze włączenie dodaje etap *W trakcie zmian* i mapuje oba wyzwalacze zmian. Tam, gdzie
+tryb był już raz włączony, pozostają niezmapowane: każda prośba o zmianę i każda odpowiedź są
+zapisywane jako niezmapowane, karta się nie przesuwa, a tak zapisana prośba nie zostaje zastosowana
+później. Aby ich używać:
+
+1. W **CRM → Konfiguracja** dodaj otwarty etap, na przykład *W trakcie zmian*.
+2. Dodaj przejścia z etapu *Oferta udostępniona* (i z każdego innego otwartego etapu, w którym karta
+   czeka na klienta) do nowego etapu, a z nowego etapu z powrotem do *Oferta udostępniona* i do
+   etapów zamykających, których używają pozostałe wyzwalacze (*Wygrana*, *Przegrana*, *Oferta
+   wygasła*, *Zastąpiona*): po odpowiedzi klient może zaakceptować, odrzucić albo pozwolić ofercie
+   wygasnąć, a operator może ją anulować, gdy prośba o zmianę czeka.
+3. Na zakładce *Wyzwalacze ofert* zmapuj *Klient poprosił o zmianę* na nowy etap, a *Odpowiedziano
+   na prośbę o zmianę* na *Oferta udostępniona*.
+
+Tak samo jest, gdy istnieje etap o kodzie `being_changed` innego rodzaju niż otwarty: zakładanie
+zostawia *Klient poprosił o zmianę* niezmapowany.
 
 **Oferta utworzona na podstawie innej** (zob. stronę modułu Zapytania ofertowe) dostaje własną szansę,
 jak każda nowa oferta, i nigdy nie dołącza do szansy swojej oferty bazowej. Gdy jej udostępnienie
@@ -1960,8 +1995,26 @@ można utworzyć tylko przy włączonym trybie.
 - Rodzaj etapu w API administracyjnym (`kind` statusu, filtr `state` listy, `closedKind`) może
   mieć wartość `closed`. Klient spotka ją dopiero, gdy operator utworzy taki etap w trybie.
 - `opportunityCommandPort.applyQuoteTrigger(quoteRequestId, trigger)` stosuje wyzwalacz
-  zarejestrowany przez inny moduł i zwraca wynik. Siedem wbudowanych wyzwalaczy działa tylko na
-  podstawie zdarzeń samej oferty.
+  zarejestrowany przez inny moduł i zwraca wynik. Wbudowane wyzwalacze działają tylko na podstawie
+  zdarzeń samej oferty.
+
+### Aktualizacja do wyzwalaczy zmian
+
+Migracja tego wydania dodaje jedną tabelę, `crm_quote_change_outcomes`, w której wyniki obu
+wyzwalaczy zmian są zapisywane osobno dla każdej prośby o zmianę. `crm_quote_trigger_outcomes` się
+nie zmienia, więc poprzednie wydanie działa na nowym schemacie podczas stopniowego wdrażania. Nic
+nie jest uzupełniane wstecz, instalacja, która już włączyła tryb, nie dostaje żadnego etapu ani
+mapowania (zob. wyżej), a żaden proces nie musi być zatrzymany. Dodanie klucza obcego tabeli trzyma
+blokadę `SHARE ROW EXCLUSIVE` na `crm_opportunities` do zatwierdzenia całej partii migracji: zapisy
+szans czekają, odczyty nie. Tabela jest pusta, więc praca pod blokadą trwa milisekundy.
+`lock_timeout` wynoszący 3 sekundy ogranicza czekanie na blokadę: przy zajętej tabeli migracja
+kończy się błędem po 3 sekundach, niczego nie zmienia i można ją uruchomić ponownie.
+
+**Po wycofaniu kodu** poprzednie wydanie pomija prośby o zmianę i odpowiedzi na nie: karta zostaje
+tam, gdzie jest, a zapisane wyniki są zachowane i znów używane po powrocie do tego wydania. Wtedy
+nadrabianie w tle przesuwa kartę dla zmiany, która nadal obowiązuje; zmiana, która minęła, nie
+zostaje zastosowana. **Wycofanie migracji jest odrzucane, dopóki tabela zawiera jakikolwiek wynik**;
+zamiast tego przejdź na nowsze wydanie.
 
 ## Tworzenie zamówienia albo zapytania ofertowego z poziomu szansy
 
