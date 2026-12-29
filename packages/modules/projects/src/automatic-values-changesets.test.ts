@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { manifest } from '@endora-commerce/mod-projects';
+import { manifest } from './manifest.js';
 import { describe, expect, it } from 'vitest';
 
 /**
