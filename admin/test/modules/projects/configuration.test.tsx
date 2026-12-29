@@ -247,4 +247,39 @@ describe('Project configuration — the win reasons', () => {
     expect(postSpy).toHaveBeenCalledWith(API, { defaultName: 'Best price', name: { en: 'Best price', pl: 'Najlepsza cena' } });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
+
+  // Issue #2583 (owner ruling of 2026-12-15) holds for win reasons as for loss reasons.
+  it('names a reason in every enabled language, German included, and keeps one switched off since', async () => {
+    const SPEED = {
+      id: '00000000-0000-4000-8000-0000000223b2',
+      code: 'fast_delivery',
+      defaultName: 'Fast delivery',
+      name: { en: 'Fast delivery', fr: 'Livraison rapide' },
+      label: 'Fast delivery',
+      isSystem: false,
+      archivedAt: null,
+      position: 10,
+    };
+    patchSpy.mockResolvedValue({ data: SPEED });
+    getSpy.mockImplementation(async (path: string) =>
+      path === LANGUAGES_API ? { data: ENABLED.map((code) => ({ code })) } : { data: [SPEED] },
+    );
+    renderProjects(<WinReasonsPage />, { permissions: CONFIGURER, path: `${CONFIGURATION}/win-reasons` });
+    const table = await screen.findByRole('table');
+    expect(
+      await within(table).findByRole('columnheader', { name: en('dictionary.col.name', { language: 'German' }) }),
+    ).toBeTruthy();
+
+    await userEvent.click(within(table).getByRole('button', { name: en('dictionary.actionsFor', { name: 'Fast delivery' }) }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: en('dictionary.rename') }));
+    const dialog = await screen.findByRole('dialog', { name: en('dictionary.renameTitle', { name: 'Fast delivery' }) });
+    const french = await within(dialog).findByLabelText(en('dictionary.field.name', { language: 'French' }));
+    expect((french as HTMLInputElement).value).toBe('Livraison rapide');
+    await userEvent.type(within(dialog).getByLabelText(en('dictionary.field.name', { language: 'German' })), 'Schnelle Lieferung');
+    await userEvent.click(within(dialog).getByRole('button', { name: en('dictionary.save') }));
+    expect(patchSpy).toHaveBeenCalledWith(`${API}/${SPEED.id}`, {
+      defaultName: 'Fast delivery',
+      name: { en: 'Fast delivery', fr: 'Livraison rapide', de: 'Schnelle Lieferung' },
+    });
+  });
 });
