@@ -150,12 +150,12 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 4: backend, the list
 
-- [ ] T019 [S3] Contracts of admin-api.md §2 in `CT/projects.ts` with the error code
+- [x] T019 [S3] Contracts of admin-api.md §2 in `CT/projects.ts` with the error code
   (FR-026, FR-029, FR-033)
-- [ ] T020 [S3] Migration `projects_organization_roles` (DM-2), `P/entities/project-organization-role.entity.ts`,
+- [x] T020 [S3] Migration `projects_organization_roles` (DM-2), `P/entities/project-organization-role.entity.ts`,
   `roleId` on `P/entities/project-organization.entity.ts`. In `BT/integration/projects/migration.test.ts`: up, down
   and up keep Organizations and links; the list is empty (FR-027)
-- [ ] T021 [S3] `P/services/organization-role-service.ts`, the widened unions of `dictionary-service.ts`, the
+- [x] T021 [S3] `P/services/organization-role-service.ts`, the widened unions of `dictionary-service.ts`, the
   routes and the `projects:read` list; a foreign-key refusal becomes "in use". Test: new
   `BT/contract/projects/organization-roles.contract.test.ts` on `dictionary-contract.ts`; a table entry in
   `dictionary-concurrency.test.ts` (FR-026, FR-048)
@@ -165,27 +165,27 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 5: backend, the project
 
-- [ ] T022 [S3] `roles` in `applyOrganizations` and `createProject` of `P/services/project-service.ts`, child action
+- [x] T022 [S3] `roles` in `applyOrganizations` and `createProject` of `P/services/project-service.ts`, child action
   `organization_role_set`, names in `project_value_changes`. **A change of roles alone opens the same locked Command**
   (today it is skipped when the set is unchanged, `project-service.ts:927`): version checked and raised,
   `assertMergeWritable` for the project and the Organization. New `BT/integration/projects/organization-roles.test.ts`:
   kept when unnamed, on the route and on the port; cleared by `null`; archived only where held; a role-only
   change with a stale version, during a merge, and by a caller without `projects:write` is refused; a refused
   request writes nothing (FR-028, FR-029, FR-033, FR-048)
-- [ ] T023 [S3] `role` in `#summaries` of `project-read-service.ts`; one statement for a page of projects,
+- [x] T023 [S3] `role` in `#summaries` of `project-read-service.ts`; one statement for a page of projects,
   asserted in the T022 file (FR-030)
-- [ ] T024 [S3] History keeps the role's old name after a rename. For an Organization out of reach, `withinReach` in
+- [x] T024 [S3] History keeps the role's old name after a rename. For an Organization out of reach, `withinReach` in
   `P/services/history-service.ts` drops the id **and the role name stored beside it**; cases in `history.test.ts` for
   a single change and for a create with two Organizations, and an entry in `audit-sentinels.test.ts` (FR-034)
-- [ ] T025 [P] [S3] Project merge: `P/commands/project-merge-structure.command.ts` fills missing roles; case in
+- [x] T025 [P] [S3] Project merge: `P/commands/project-merge-structure.command.ts` fills missing roles; case in
   `project-merge-participants.test.ts`: both have a role, only the duplicate has one, run in batches of
   one (FR-035)
-- [ ] T026 [P] [S3] Organization merge: `P/commands/project-merge-reassign-organization.command.ts`; the same
+- [x] T026 [P] [S3] Organization merge: `P/commands/project-merge-reassign-organization.command.ts`; the same
   three cases in `organization-merge-participant.test.ts` (FR-035)
-- [ ] T027 [S3] One case in `roles-grant-nothing.test.ts`: a role changes neither visibility nor rights
+- [x] T027 [S3] One case in `roles-grant-nothing.test.ts`: a role changes neither visibility nor rights
   (FR-031, FR-032)
-- [ ] T028 [S3] Off-state: roles refused while off and unchanged after, in `off-state.test.ts` (FR-047)
-- [ ] T029 [S3] OpenAPI baseline (FR-050)
+- [x] T028 [S3] Off-state: roles refused while off and unchanged after, in `off-state.test.ts` (FR-047)
+- [x] T029 [S3] OpenAPI baseline (FR-050)
 
 **Verification**: `be` on the integration files named and `audit-coverage` · `chk off-state-coverage` · `be test/contract/kernel/openapi-baseline.test.ts`
 · `chk merge-participation` · `chk command-coverage` · `chk error-translations`
@@ -194,19 +194,19 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 6: admin, texts, release
 
-- [ ] T030 [P] [S3] `PA/pages/OrganizationRolesPage.tsx`, the tab, the path and the palette action in
+- [x] T030 [P] [S3] `PA/pages/OrganizationRolesPage.tsx`, the tab, the path and the palette action in
   `packages/modules/projects/src/manifest.ts`. A case in `configuration.test.tsx`; the screen and the action
   absent in `AT/modules/projects/off-state.test.tsx`; the entry in
   `BT/contract/projects/palette-actions.test.ts` (FR-026, FR-047, FR-049)
-- [ ] T031 [S3] `PA/components/ProjectOrganizations.tsx` on `OverviewTab.tsx`, outside the declared form. New
+- [x] T031 [S3] `PA/components/ProjectOrganizations.tsx` on `OverviewTab.tsx`, outside the declared form. New
   `AT/modules/projects/ProjectOrganizations.test.tsx`: add, set a role, remove, notice, refusal keeps the
   draft, stale version, reader sees no controls (FR-028, FR-030, FR-032)
-- [ ] T032 [S3] Role choice and notice in `PA/pages/ProjectCreate.tsx`; case in `ProjectCreate.test.tsx`: no
+- [x] T032 [S3] Role choice and notice in `PA/pages/ProjectCreate.tsx`; case in `ProjectCreate.test.tsx`: no
   choice while no role is active, body sent (FR-028, FR-032)
-- [ ] T033 [P] [S3] The role in `PA/zones/OrganizationProjects.tsx`; case in its test (FR-030, SC-004)
-- [ ] T034 [P] [S3] History wording in `ProjectHistory.tsx`; `PI` (FR-034, FR-049)
-- [ ] T035 [P] [S3] `projects.md`, `PLDOC/projects.md`, cache (FR-049)
-- [ ] T036 [S3] (release) Changesets for contracts and mod-projects
+- [x] T033 [P] [S3] The role in `PA/zones/OrganizationProjects.tsx`; case in its test (FR-030, SC-004)
+- [x] T034 [P] [S3] History wording in `ProjectHistory.tsx`; `PI` (FR-034, FR-049)
+- [x] T035 [P] [S3] `projects.md`, `PLDOC/projects.md`, cache (FR-049)
+- [x] T036 [S3] (release) Changesets for contracts and mod-projects
 
 **Verification**: `ad` on the six test files · `chk module-docs` · `be test/contract/projects/palette-actions.test.ts` ·
 `chk admin-surface` · `chk admin-forms` · `chk bundle-pairing` · `chk docs-translations` · `chk release-intent`
@@ -353,31 +353,31 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 11: backend
 
-- [ ] T060 [S3] Contracts of admin-api.md §5 in `CT/projects.ts`: bodies, detail, event, hook data, two error codes, and
+- [x] T060 [S3] Contracts of admin-api.md §5 in `CT/projects.ts`: bodies, detail, event, hook data, two error codes, and
   `ProjectCloseInput`, **which is written by hand** (`CT/projects.ts:1388`) and widened separately. The `lossReasonId`
   cases of `CT/projects.test.ts` and `BT/contract/projects/projects.contract.test.ts`: the old body and the route's `400`
   for a missing reason answer as today (FR-037, FR-038, FR-040)
-- [ ] T061 [S3] Migration `projects_close_reasons` with its trigger and three entities (DM-5), with their merge declarations; in
+- [x] T061 [S3] Migration `projects_close_reasons` with its trigger and three entities (DM-5), with their merge declarations; in
   `migration.test.ts`: down keeps the single reason and leaves no trigger or function (FR-036, FR-041)
-- [ ] T062 [S3] `P/services/win-reason-service.ts` and routes; loss reasons "in use" also through the join table.
+- [x] T062 [S3] `P/services/win-reason-service.ts` and routes; loss reasons "in use" also through the join table.
   New `BT/contract/projects/win-reasons.contract.test.ts` on `dictionary-contract.ts`; the join-table case in
   `loss-reasons.contract.test.ts` (FR-036)
-- [ ] T063 [S3] `close` in `P/services/move-service.ts`, replacing whatever rows are there; the shared "at least one" check in the
+- [x] T063 [S3] `close` in `P/services/move-service.ts`, replacing whatever rows are there; the shared "at least one" check in the
   route. New `BT/integration/projects/close-reasons.test.ts`: two reasons; old single body; both keys united;
   archived refused; win reason required only while one is active; a refusal leaves the project open; a caller
   without `projects:write` is refused (FR-037, FR-038, FR-040, FR-048)
-- [ ] T064 [S3] Reopening clears both sets; history keeps them. In the T063 file, also **the deployed version's statement**: a raw
+- [x] T064 [S3] Reopening clears both sets; history keeps them. In the T063 file, also **the deployed version's statement**: a raw
   update that reopens and clears only `loss_reason_id`, then a close with another reason, shows, counts and
   stores that one only; the same for a won project. An entry in `audit-sentinels.test.ts` (FR-039)
-- [ ] T065 [S3] `lossReasons` and `winReasons` in `#detail`, as a union with the column and only in the matching state; a row
+- [x] T065 [S3] `lossReasons` and `winReasons` in `#detail`, as a union with the column and only in the matching state; a row
   written by raw SQL still shows its reason (FR-039 – FR-041)
-- [ ] T066 [S3] `byReason` in `analytics-service.ts`; case in `analytics.test.ts`: two reasons on one project, old
+- [x] T066 [S3] `byReason` in `analytics-service.ts`; case in `analytics.test.ts`: two reasons on one project, old
   row counted, shares of all lost (FR-042)
-- [ ] T067 [S3] Event, hook data and command port. Cases in `project-command-port.test.ts`: a lost close without a reason is
+- [x] T067 [S3] Event, hook data and command port. Cases in `project-command-port.test.ts`: a lost close without a reason is
   **still `422`** there; closing as completed is refused when a reason is needed (FR-038, FR-050)
-- [ ] T068 [S3] Merge keeps the survivor's reasons, one case in `project-merge.e2e.test.ts`; off-state case in
+- [x] T068 [S3] Merge keeps the survivor's reasons, one case in `project-merge.e2e.test.ts`; off-state case in
   `off-state.test.ts` (FR-047)
-- [ ] T069 [S3] OpenAPI baseline (FR-050)
+- [x] T069 [S3] OpenAPI baseline (FR-050)
 
 **Verification**: `be` on `migration`, `close-reasons`, `audit-sentinels`, `analytics`, `project-merge.e2e`,
 `off-state` (integration) and `win-reasons.contract`, `loss-reasons.contract`, `project-command-port`,
@@ -389,18 +389,18 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 12: admin, texts, release
 
-- [ ] T070 [P] [S3] `PA/pages/WinReasonsPage.tsx`, tab, path, palette action; cases in `configuration.test.tsx`,
+- [x] T070 [P] [S3] `PA/pages/WinReasonsPage.tsx`, tab, path, palette action; cases in `configuration.test.tsx`,
   `AT/modules/projects/off-state.test.tsx` and `palette-actions.test.ts` (FR-036, FR-047, FR-049)
-- [ ] T071 [S3] `CloseProjectDialog.tsx` for both outcomes with the reminder, opened from `StageBar.tsx`. Cases in
+- [x] T071 [S3] `CloseProjectDialog.tsx` for both outcomes with the reminder, opened from `StageBar.tsx`. Cases in
   `ProjectDetail.stage-bar.test.tsx`: several reasons sent; completing without a window when there is
   nothing to ask; reminder lists roles and never blocks; reasons that fail to load (FR-037, FR-038, FR-043)
-- [ ] T072 [S3] All reasons on the project's screen and in `ProjectHistory.tsx`; case in `ProjectHistory.test.tsx`
+- [x] T072 [S3] All reasons on the project's screen and in `ProjectHistory.tsx`; case in `ProjectHistory.test.tsx`
   (FR-039)
-- [ ] T073 [P] [S3] The note on shares in the losses card of `PA/pages/analytics/cards.tsx`; `PI` (FR-042, FR-049)
-- [ ] T074 [P] [S3] `projects.md`, `PLDOC/projects.md`, cache (FR-049)
-- [ ] T075 [S3] (release) Changesets for contracts and mod-projects with *Upgrade note*: a win reason, once created, is required
+- [x] T073 [P] [S3] The note on shares in the losses card of `PA/pages/analytics/cards.tsx`; `PI` (FR-042, FR-049)
+- [x] T074 [P] [S3] `projects.md`, `PLDOC/projects.md`, cache (FR-049)
+- [x] T075 [S3] (release) Changesets for contracts and mod-projects with *Upgrade note*: a win reason, once created, is required
   from integrations too
-- [ ] T076 [S3] (review) Designer pass: keyboard order, focus on the first error, 20 reasons on a narrow screen (SC-005)
+- [x] T076 [S3] (review) Designer pass: keyboard order, focus on the first error, 20 reasons on a narrow screen (SC-005)
 
 **Verification**: `ad` on the four test files · `chk module-docs` · `be test/contract/projects/palette-actions.test.ts` ·
 `chk admin-surface` · `chk bundle-pairing` · `chk docs-translations` · `chk release-intent`

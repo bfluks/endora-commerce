@@ -8,6 +8,7 @@ import {
   MoveProjectBodySchema,
   SetProjectMembersBodySchema,
   SetProjectOrganizationsBodySchema,
+  refineProjectOrganizationRoles,
   UpdateProjectBodySchema,
   type AggregateCommandOptions,
   type CreateProjectBody,
@@ -29,6 +30,7 @@ import type { ProjectAccess } from './project-access.js';
 import { projectRecordOf } from './project-read-port.js';
 import type { ProjectReadService } from './project-read-service.js';
 import type { ProjectService } from './project-service.js';
+import { CLOSE_REASONS_WITHIN_MAX, LOSS_REASON_REQUIRED, lostCloseReasons, namesNoLossReason } from '../domain/close-reasons.js';
 
 /**
  * `projectCommandPort` (`specs/186-aggregate-ports/` US7, issue #1828) — the
@@ -101,7 +103,7 @@ function parseOrRefuse<T>(schema: ZodType<T>, value: unknown): T {
 }
 
 /** The create input the port takes: the admin body without its `extensions` member. */
-const PORT_CREATE_SCHEMA = CreateProjectBodySchema.omit({ extensions: true });
+const PORT_CREATE_SCHEMA = CreateProjectBodySchema.omit({ extensions: true }).superRefine(refineProjectOrganizationRoles);
 
 export class ProjectCommandService implements ProjectCommandPort {
   constructor(private readonly deps: ProjectCommandServiceDeps) {}
@@ -191,6 +193,9 @@ export class ProjectCommandService implements ProjectCommandPort {
   async close(id: string, input: ProjectCloseInput, options: AggregateCommandOptions = {}): Promise<ProjectRecord> {
     const caller = callerOf(options);
     const body = parseOrRefuse(closeInputSchema, input);
+    // `specs/223-project-value-and-parties/` FR-037: a lost close without a reason is still 422 here.
+    if (namesNoLossReason(body)) parseOrRefuse(LOSS_REASON_REQUIRED, body);
+    parseOrRefuse(CLOSE_REASONS_WITHIN_MAX, lostCloseReasons(body));
     const version = parseOrRefuse(expectedVersionSchema, options.expectedVersion);
     const visible = await this.deps.moves.closeProject(id, { ...body, version }, caller);
     return this.#recordAfterWrite(visible.id);

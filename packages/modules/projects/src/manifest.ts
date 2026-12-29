@@ -97,7 +97,7 @@ export const customFieldWrites = [
     kind: 'create',
     method: 'POST',
     path: '/api/v1/admin/projects',
-    body: 'CreateProjectBodySchema',
+    body: 'CreateProjectRequestBodySchema',
   },
   {
     entityType: 'project',
@@ -390,6 +390,11 @@ export const manifest = defineModuleManifest({
     { code: 'PROJECT_COMPLETION_NOT_PERMITTED' },
     { code: 'PROJECT_LOSS_REASON_INVALID' },
     { code: 'PROJECT_MEMBER_INVALID' },
+    // `specs/223-project-value-and-parties/` FR-028 — an unknown Organization role, or an archived one not held.
+    { code: 'PROJECT_ORGANIZATION_ROLE_INVALID' },
+    // `specs/223-project-value-and-parties/` FR-038 — completing: an unknown or archived win reason, or none while one is active.
+    { code: 'PROJECT_WIN_REASON_INVALID' },
+    { code: 'PROJECT_WIN_REASON_REQUIRED' },
     { code: 'PROJECT_STAGE_HAS_TASKS' },
     { code: 'PROJECT_STAGE_GATE_OPEN_TASKS' },
     { code: 'PROJECT_STAGE_TASKS_NOT_RETRYABLE' },
@@ -516,6 +521,30 @@ export const manifest = defineModuleManifest({
       keywordsKey: 'actions.openProjectLossReasons.keywords',
       weight: 345,
     },
+    // `specs/223-project-value-and-parties/` FR-026, FR-049 — the Organization roles tab.
+    {
+      id: 'open-project-organization-roles',
+      labelKey: 'actions.openProjectOrganizationRoles.label',
+      descriptionKey: 'actions.openProjectOrganizationRoles.description',
+      icon: 'Building2',
+      targetRoute: '/projects/settings/organization-roles',
+      requiredPermission: 'projects:configure',
+      keywords: ['project', 'organization', 'roles', 'partner'],
+      keywordsKey: 'actions.openProjectOrganizationRoles.keywords',
+      weight: 348,
+    },
+    // `specs/223-project-value-and-parties/` FR-036, FR-049 — the win reasons tab.
+    {
+      id: 'open-project-win-reasons',
+      labelKey: 'actions.openProjectWinReasons.label',
+      descriptionKey: 'actions.openProjectWinReasons.description',
+      icon: 'ClipboardCheck',
+      targetRoute: '/projects/settings/win-reasons',
+      requiredPermission: 'projects:configure',
+      keywords: ['project', 'win', 'reasons', 'completed'],
+      keywordsKey: 'actions.openProjectWinReasons.keywords',
+      weight: 349,
+    },
     // `specs/192-organization-merge/` US6, FR-082 (Principle XVI) — the merge
     // flow's screen and the merges list, both under `projects:merge`, the code
     // every merge write and the list enforce.
@@ -634,6 +663,10 @@ export const manifest = defineModuleManifest({
           { entity: 'ProjectStageEntry', property: 'projectId', disposition: 'kept' },
           { entity: 'ProjectStageMove', property: 'projectId', disposition: 'kept' },
           { entity: 'ProjectValueChange', property: 'projectId', disposition: 'kept' },
+          // How each was closed: the survivor keeps its own reasons, the loser its own
+          // (`specs/223-project-value-and-parties/` data-model §8, FR-047).
+          { entity: 'ProjectCloseLossReason', property: 'projectId', disposition: 'kept' },
+          { entity: 'ProjectCloseWinReason', property: 'projectId', disposition: 'kept' },
           // The archived loser's own pointer to its survivor (FR-051).
           { entity: 'Project', property: 'mergedIntoProjectId', disposition: 'kept' },
         ],

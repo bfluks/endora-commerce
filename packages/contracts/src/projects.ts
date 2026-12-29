@@ -306,6 +306,53 @@ export const ProjectListQuerySchema = z.object({
 });
 export type ProjectListQuery = z.infer<typeof ProjectListQuerySchema>;
 
+/**
+ * The role an Organization takes in a Project (`specs/223-project-value-and-parties/`
+ * FR-028, FR-029) — `roleId` an Organization role of `GET /projects/organization-roles`,
+ * `null` to take it away. At most one role per Organization: each Organization
+ * is named once.
+ */
+export const ProjectOrganizationRoleInputSchema = z
+  .object({ organizationId: uuid, roleId: uuid.nullable() })
+  .strict();
+export type ProjectOrganizationRoleInput = z.infer<typeof ProjectOrganizationRoleInputSchema>;
+
+/**
+ * `roles` beside `organizationIds` (FR-033): absent, or an Organization absent
+ * from it, and an Organization that stays keeps its role while a new one has
+ * none. An unknown role, or an archived one the Organization does not already
+ * hold on the Project, is refused `422 PROJECT_ORGANIZATION_ROLE_INVALID`.
+ */
+const organizationRolesSchema = z
+  .array(ProjectOrganizationRoleInputSchema)
+  .max(50)
+  .refine((roles) => new Set(roles.map((role) => role.organizationId.toLowerCase())).size === roles.length, {
+    message: 'Each organization may appear once',
+  });
+
+/**
+ * Every Organization `roles` names is one of `organizationIds` — a check of
+ * the whole body, so it is not on the published schemas themselves (a refined
+ * object can no longer be picked from or extended): the route and
+ * `projectCommandPort` apply it with `.superRefine(refineProjectOrganizationRoles)`.
+ */
+export function refineProjectOrganizationRoles(
+  body: { organizationIds: readonly string[]; roles?: readonly ProjectOrganizationRoleInput[] | undefined },
+  ctx: z.RefinementCtx,
+): void {
+  if (!body.roles) return;
+  const named = new Set(body.organizationIds.map((id) => id.toLowerCase()));
+  body.roles.forEach((role, index) => {
+    if (!named.has(role.organizationId.toLowerCase())) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['roles', index, 'organizationId'],
+        message: 'The organization is not one of organizationIds',
+      });
+    }
+  });
+}
+
 /** A Stage written with the Project that holds it (`POST /projects`, `stages`). */
 export const ProjectStageInputSchema = z.object(stageAttributesShape).strict();
 export type ProjectStageInput = z.infer<typeof ProjectStageInputSchema>;
@@ -340,6 +387,8 @@ export const CreateProjectBodySchema = z
     valueOverride: z.boolean().optional(),
     startOn: calendarDateSchema.optional(),
     organizationIds: distinctIds(50),
+    /** `specs/223-project-value-and-parties/` FR-028 — the role of each Organization named; see {@link refineProjectOrganizationRoles}. */
+    roles: organizationRolesSchema.optional(),
     templateId: uuid.optional(),
     members: membersSchema.optional(),
     visibility: projectVisibilitySchema.optional(),
@@ -356,6 +405,16 @@ export const CreateProjectBodySchema = z
   })
   .strict();
 export type CreateProjectBody = z.infer<typeof CreateProjectBodySchema>;
+
+/**
+ * The body `POST /projects` validates with: {@link CreateProjectBodySchema}
+ * refined by {@link refineProjectOrganizationRoles}, so every role is given to
+ * one of `organizationIds`. Published by its own name because the route's
+ * custom-field write declares the schema it validates with
+ * (`specs/conventions/custom-field-writes.md`), and a refined object can no
+ * longer be picked from or extended — derive from `CreateProjectBodySchema`.
+ */
+export const CreateProjectRequestBodySchema = CreateProjectBodySchema.superRefine(refineProjectOrganizationRoles);
 
 /**
  * `PATCH /projects/:id`. Organizations and Members have routes of their own;
@@ -409,9 +468,13 @@ export type UpdateProjectBody = z.infer<typeof UpdateProjectBodySchema>;
 const configurationVersionShape = { configurationVersion: z.number().int().positive().optional() };
 const stageVersionShape = { version: z.number().int().positive().optional() };
 
-/** `PUT /projects/:id/organizations` — the whole set, in one transaction (409 `PROJECT_ORGANIZATION_IN_USE`). */
+/**
+ * `PUT /projects/:id/organizations` — the whole set, in one transaction (409 `PROJECT_ORGANIZATION_IN_USE`).
+ * `roles` (`specs/223-project-value-and-parties/` FR-028, FR-033): a change of roles alone is a
+ * change of the set, held to `configurationVersion` and moving it.
+ */
 export const SetProjectOrganizationsBodySchema = z
-  .object({ organizationIds: distinctIds(50), ...configurationVersionShape })
+  .object({ organizationIds: distinctIds(50), roles: organizationRolesSchema.optional(), ...configurationVersionShape })
   .strict();
 export type SetProjectOrganizationsBody = z.infer<typeof SetProjectOrganizationsBodySchema>;
 
@@ -486,17 +549,38 @@ export const MoveProjectBodySchema = z
   .strict();
 export type MoveProjectBody = z.infer<typeof MoveProjectBodySchema>;
 
+/** The most close reasons one close names (`specs/223-project-value-and-parties/` FR-037, FR-038). */
+export const PROJECT_CLOSE_REASONS_MAX = 50;
+
 /**
  * `POST /projects/:id/close` — discriminated on `outcome`. Completing needs a
- * Stage that permits it and passes its gate; losing is allowed from any Stage,
- * needs a non-archived loss reason and is never gated (FR-005, FR-012).
+ * Stage that permits it and passes its gate; losing is allowed from any Stage
+ * and is never gated (FR-005, FR-012).
+ *
+ * `specs/223-project-value-and-parties/` FR-037 – FR-040, research R-8: a lost
+ * close names one or more non-archived loss reasons — `lossReasonId` as
+ * before, `lossReasonIds` (each once), or both, which are united. "At least
+ * one" is not on this schema, whose options `projectCommandPort` derives with
+ * `.omit`: the route answers `400 VALIDATION_FAILED` at `lossReasonId` and the
+ * port `422` at the same path, as before. A completed close names
+ * `winReasonIds` (each once); while an active win reason exists one is required
+ * (`422 PROJECT_WIN_REASON_REQUIRED`). Ids are compared without regard to case.
  */
 export const CloseProjectBodySchema = z.discriminatedUnion('outcome', [
-  z.object({ outcome: z.literal('completed'), version: z.number().int().positive() }).strict(),
+  z
+    .object({
+      outcome: z.literal('completed'),
+      winReasonIds: distinctIds(PROJECT_CLOSE_REASONS_MAX).optional(),
+      version: z.number().int().positive(),
+    })
+    .strict(),
   z
     .object({
       outcome: z.literal('lost'),
-      lossReasonId: uuid,
+      lossReasonId: uuid.optional(),
+      lossReasonIds: distinctIds(PROJECT_CLOSE_REASONS_MAX)
+        .refine((ids) => ids.length > 0, 'At least one loss reason')
+        .optional(),
       comment: z.string().trim().max(PROJECT_LOSS_COMMENT_MAX).optional(),
       version: z.number().int().positive(),
     })
@@ -657,6 +741,28 @@ export const UpdateProjectRoleBodySchema = z
   .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to change' });
 export type UpdateProjectRoleBody = z.infer<typeof UpdateProjectRoleBodySchema>;
 
+/** `POST /projects/organization-roles` (`specs/223-project-value-and-parties/` FR-026) — as a Project Role. */
+export const CreateProjectOrganizationRoleBodySchema = z.object(dictionaryEntryShape).strict();
+export type CreateProjectOrganizationRoleBody = z.infer<typeof CreateProjectOrganizationRoleBodySchema>;
+
+export const UpdateProjectOrganizationRoleBodySchema = z
+  .object(dictionaryEntryShape)
+  .partial()
+  .strict()
+  .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to change' });
+export type UpdateProjectOrganizationRoleBody = z.infer<typeof UpdateProjectOrganizationRoleBodySchema>;
+
+/** `POST /projects/win-reasons` (`specs/223-project-value-and-parties/` FR-036) — as a loss reason. */
+export const CreateProjectWinReasonBodySchema = z.object(dictionaryEntryShape).strict();
+export type CreateProjectWinReasonBody = z.infer<typeof CreateProjectWinReasonBodySchema>;
+
+export const UpdateProjectWinReasonBodySchema = z
+  .object(dictionaryEntryShape)
+  .partial()
+  .strict()
+  .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to change' });
+export type UpdateProjectWinReasonBody = z.infer<typeof UpdateProjectWinReasonBodySchema>;
+
 export const CreateProjectLossReasonBodySchema = z.object(dictionaryEntryShape).strict();
 export type CreateProjectLossReasonBody = z.infer<typeof CreateProjectLossReasonBodySchema>;
 
@@ -766,6 +872,21 @@ export type ProjectRole = z.infer<typeof ProjectRoleSchema>;
 export const ProjectLossReasonSchema = dictionaryEntrySchema;
 export type ProjectLossReason = z.infer<typeof ProjectLossReasonSchema>;
 
+/** A win reason (`specs/223-project-value-and-parties/` FR-036): the shape of a loss reason. */
+export const ProjectWinReasonSchema = dictionaryEntrySchema;
+export type ProjectWinReason = z.infer<typeof ProjectWinReasonSchema>;
+/**
+ * An Organization role (`specs/223-project-value-and-parties/` FR-026): what an
+ * Organization does in one Project. A label; it grants no permission (FR-031).
+ * The platform seeds none, so `isSystem` is always `false`.
+ */
+export const ProjectOrganizationRoleSchema = dictionaryEntrySchema;
+export type ProjectOrganizationRole = z.infer<typeof ProjectOrganizationRoleSchema>;
+
+/** The role an Organization holds in a Project, named in the reader's language; `archived` while no longer offered. */
+export const ProjectOrganizationRoleRefSchema = z.object({ id: uuid, name: z.string(), archived: z.boolean() });
+export type ProjectOrganizationRoleRef = z.infer<typeof ProjectOrganizationRoleRefSchema>;
+
 export const ProjectCurrentStageSchema = z.object({
   id: uuid,
   name: z.string(),
@@ -781,7 +902,14 @@ export const ProjectSummarySchema = z.object({
   title: z.string(),
   state: projectStateSchema,
   currentStage: ProjectCurrentStageSchema.nullable(),
-  organizations: z.array(z.object({ id: uuid, name: z.string() })),
+  organizations: z.array(
+    z.object({
+      id: uuid,
+      name: z.string(),
+      /** `specs/223-project-value-and-parties/` FR-030 — `null` when it has none. */
+      role: ProjectOrganizationRoleRefSchema.nullable().optional(),
+    }),
+  ),
   /** The value in effect for the reader (FR-010); `null` also while `valueBasis.unavailable`. */
   value: ProjectValueSchema.nullable(),
   /** `specs/223-project-value-and-parties/` — present while automatic values are on. */
@@ -843,7 +971,12 @@ export const ProjectDetailSchema = ProjectSummarySchema.extend({
   viewers: z.array(personSchema),
   template: z.object({ id: uuid, name: z.string() }).nullable(),
   lostStageId: uuid.nullable(),
+  /** The first of `lossReasons`, for a client that reads one (`specs/223-project-value-and-parties/` FR-040). */
   lossReason: z.object({ id: uuid, name: z.string() }).nullable(),
+  /** Every loss reason of a lost Project, in list order (FR-039); empty otherwise. */
+  lossReasons: z.array(z.object({ id: uuid, name: z.string() })).optional(),
+  /** Every win reason of a completed Project, in list order (FR-039); empty otherwise. */
+  winReasons: z.array(z.object({ id: uuid, name: z.string() })).optional(),
   lossComment: z.string().nullable(),
   stages: z.array(ProjectStageSchema),
   moves: z.array(z.object({ fromStageId: uuid, toStageId: uuid })),
@@ -1069,8 +1202,12 @@ export type ProjectVisibilitySettingInfo = z.infer<typeof ProjectVisibilitySetti
 export const ProjectVisibilitySettingResponseSchema = dataEnvelope(ProjectVisibilitySettingSchema);
 export const ProjectRoleResponseSchema = dataEnvelope(ProjectRoleSchema);
 export const ProjectRoleListResponseSchema = dataEnvelope(z.array(ProjectRoleSchema));
+export const ProjectWinReasonResponseSchema = dataEnvelope(ProjectWinReasonSchema);
+export const ProjectWinReasonListResponseSchema = dataEnvelope(z.array(ProjectWinReasonSchema));
 export const ProjectLossReasonResponseSchema = dataEnvelope(ProjectLossReasonSchema);
 export const ProjectLossReasonListResponseSchema = dataEnvelope(z.array(ProjectLossReasonSchema));
+export const ProjectOrganizationRoleResponseSchema = dataEnvelope(ProjectOrganizationRoleSchema);
+export const ProjectOrganizationRoleListResponseSchema = dataEnvelope(z.array(ProjectOrganizationRoleSchema));
 export const ProjectTemplateListResponseSchema = dataEnvelope(z.array(ProjectTemplateSummarySchema));
 export const ProjectTemplateResponseSchema = dataEnvelope(ProjectTemplateDetailSchema);
 // `GET /projects/:id/history` answers `RecordHistoryPageSchema`, and
@@ -1208,6 +1345,15 @@ export const PROJECTS_ERROR_CODES = [
   'PROJECT_LOSS_REASON_INVALID',
   /** A Member or listed person is not an active administrator, or a Role is unknown (FR-008). */
   'PROJECT_MEMBER_INVALID',
+  /**
+   * The Organization role is unknown, or archived and not already held by that
+   * Organization on that Project (`specs/223-project-value-and-parties/` FR-028).
+   */
+  'PROJECT_ORGANIZATION_ROLE_INVALID',
+  /** A win reason named on completing is unknown or archived (`specs/223-project-value-and-parties/` FR-038). */
+  'PROJECT_WIN_REASON_INVALID',
+  /** Completing names no win reason while an active one exists (FR-038). */
+  'PROJECT_WIN_REASON_REQUIRED',
   /** The Template is unknown or archived. */
   'PROJECT_TEMPLATE_NOT_FOUND',
   /** No Project Role or loss reason with that id. */
@@ -1287,8 +1433,12 @@ export interface ProjectClosedEvent extends ProjectsEventEnvelope {
   outcome: ProjectOutcome;
   /** The Stage the Project was closed in. */
   stageId: string;
-  /** The loss reason's code, when lost. */
+  /** The loss reason's code, when lost — the first of `lossReasonCodes`. */
   lossReasonCode?: string;
+  /** Every loss reason's code, in list order, when lost (`specs/223-project-value-and-parties/` FR-037). */
+  lossReasonCodes?: string[];
+  /** Every win reason's code, in list order, when completed with some (FR-038). */
+  winReasonCodes?: string[];
 }
 
 /** Payload of `projects.project.reopened.v1`. */
@@ -1515,10 +1665,22 @@ export const PROJECT_READ_PORT_NOTES_MAX = 100;
  */
 export type ProjectUpdatePatch = Pick<UpdateProjectBody, 'title' | 'description' | 'value' | 'startOn'>;
 
-/** What `ProjectCommandPort.close` is given: `POST …/close`'s body without its `version`. */
+/**
+ * What `ProjectCommandPort.close` is given: `POST …/close`'s body without its
+ * `version`. `specs/223-project-value-and-parties/` FR-037 – FR-040: a lost
+ * close names at least one loss reason through `lossReasonId`, `lossReasonIds`
+ * or both (united) — none is `422 VALIDATION_FAILED` at `lossReasonId`, as
+ * before; a completed close names `winReasonIds`, required while an active win
+ * reason exists (`422 PROJECT_WIN_REASON_REQUIRED`).
+ */
 export type ProjectCloseInput =
-  | { readonly outcome: 'completed' }
-  | { readonly outcome: 'lost'; readonly lossReasonId: string; readonly comment?: string };
+  | { readonly outcome: 'completed'; readonly winReasonIds?: readonly string[] }
+  | {
+      readonly outcome: 'lost';
+      readonly lossReasonId?: string;
+      readonly lossReasonIds?: readonly string[];
+      readonly comment?: string;
+    };
 
 /**
  * Container name: `projectCommandPort`. Owner: `projects` (`specs/186-aggregate-ports/`

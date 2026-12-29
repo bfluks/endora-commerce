@@ -20,6 +20,8 @@ import { Migration20261122T074256ProjectsListSavedViews } from './20261122T07425
 import { Migration20261125T124200ProjectsMergePointer } from './20261125T124200_projects_merge_pointer.js';
 import { Migration20261127T091628ProjectsCommentCustomFieldValues } from './20261127T091628_projects_comment_custom_field_values.js';
 import { Migration20261223T095133ProjectsOrderJoins } from './20261223T095133_projects_order_joins.js';
+import { Migration20261223T095355ProjectsOrganizationRoles } from './20261223T095355_projects_organization_roles.js';
+import { Migration20261223T134924ProjectsCloseReasons } from './20261223T134924_projects_close_reasons.js';
 import { Migration20261227T120512ProjectsCommentsNotesWalkIndex } from './20261227T120512_projects_comments_notes_walk_index.js';
 import { Migration20261228T081925ProjectsComputedValue } from './20261228T081925_projects_computed_value.js';
 import { Migration20261228T115328ProjectsValueOverride } from './20261228T115328_projects_value_override.js';
@@ -35,6 +37,8 @@ export const migrations = [
   Migration20261125T124200ProjectsMergePointer,
   Migration20261127T091628ProjectsCommentCustomFieldValues,
   Migration20261223T095133ProjectsOrderJoins,
+  Migration20261223T095355ProjectsOrganizationRoles,
+  Migration20261223T134924ProjectsCloseReasons,
   Migration20261227T120512ProjectsCommentsNotesWalkIndex,
   Migration20261228T081925ProjectsComputedValue,
   Migration20261228T115328ProjectsValueOverride,
@@ -51,6 +55,8 @@ export {
   Migration20261125T124200ProjectsMergePointer,
   Migration20261127T091628ProjectsCommentCustomFieldValues,
   Migration20261223T095133ProjectsOrderJoins,
+  Migration20261223T095355ProjectsOrganizationRoles,
+  Migration20261223T134924ProjectsCloseReasons,
   Migration20261227T120512ProjectsCommentsNotesWalkIndex,
   Migration20261228T081925ProjectsComputedValue,
   Migration20261228T115328ProjectsValueOverride,

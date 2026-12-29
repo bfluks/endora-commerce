@@ -1,6 +1,6 @@
 import { expect } from 'vitest';
 import type { BackendServerHandle } from '../../helpers/test-server.js';
-import { closeProject, createProject } from '../../integration/projects/helpers.js';
+import { closeProject, createProject, dictionaryIds } from '../../integration/projects/helpers.js';
 import { describeDictionaryContract } from './dictionary-contract.js';
 
 /**
@@ -32,7 +32,16 @@ describeDictionaryContract({
     expect(response.statusCode, response.body).toBe(200);
     return projectId;
   },
-  shown: (project, id) => (project.lossReason?.id === id ? project.lossReason : undefined),
+  shown: (project, id) => project.lossReasons?.find((reason) => reason.id === id),
   useAnew: loseFor,
+  // `specs/223-project-value-and-parties/` FR-037: a reason a lost Project holds beside its
+  // first, in the join table only, is in use as well.
+  alsoUse: async (h, id) => {
+    const project = await createProject(h, { title: 'Lost for two reasons', visibility: 'everyone' });
+    const price = (await dictionaryIds(h, 'project_loss_reasons'))['price']!;
+    const response = await closeProject(h, project.id, { outcome: 'lost', lossReasonIds: [price, id], version: project.version });
+    expect(response.statusCode, response.body).toBe(200);
+    return project.id;
+  },
   archivedRefusal: 'PROJECT_LOSS_REASON_INVALID',
 });

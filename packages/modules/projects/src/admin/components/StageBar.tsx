@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CircleCheck, CircleX, RotateCcw } from 'lucide-react';
 import type { ProjectDetail, ProjectStage, ProjectStageGateOpenTasksDetails } from '@endora-commerce/contracts';
@@ -7,7 +7,7 @@ import { Alert, AlertDescription, Button } from '@endora-commerce/admin-kit/ui';
 import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { projectsApi } from '../api.js';
 import { calendarDateLabel, errorMessage } from '../lib/labels.js';
-import { CloseProjectDialog } from './CloseProjectDialog.js';
+import { CloseProjectDialog, type CloseOutcome } from './CloseProjectDialog.js';
 import { StageDot } from './StageDot.js';
 
 type OpenTask = NonNullable<ProjectStageGateOpenTasksDetails['openTasks']>[number];
@@ -46,9 +46,13 @@ export interface StageBarProps {
   project: ProjectDetail;
   /** Put the server's newer answer on screen. */
   onChange: (project: ProjectDetail) => void;
-  /** Read the Project again, after a refusal that says it has changed. */
-  reload: () => Promise<void>;
+  /** Read the Project again, after a refusal that says it has changed; `false` when that read failed. */
+  reload: () => Promise<boolean | void>;
 }
+
+/** How long the Organizations section is waited for after the reminder's link — a tab may still be loading. */
+const REVEAL_WAIT_MS = 3000;
+const REVEAL_STEP_MS = 25;
 
 /**
  * Where a Project is among its Stages, and what it may do next
@@ -58,8 +62,10 @@ export interface StageBarProps {
  * and the word, not the colour alone — with its deadline, and "overdue" in
  * words when it has passed. **Only what can happen next is offered**: a button
  * per move the Project's workflow permits out of its current Stage, "Close as
- * completed" where that Stage permits completion, "Close as lost" through a
- * dialog that requires a reason, and "Reopen" on a closed Project.
+ * completed" where that Stage permits completion — through the closing window
+ * when there are win reasons to choose or Organization roles to be reminded
+ * of — "Close as lost" through the window, which requires a reason, and
+ * "Reopen" on a closed Project.
  *
  * Every write names the `version` the screen read; a 409 is shown in the
  * server's own words — a guard's reason included — and the Project is read
@@ -78,7 +84,39 @@ export function StageBar(props: StageBarProps): ReactNode {
   const [openTasks, setOpenTasks] = useState<OpenTask[]>([]);
   const [openTaskCount, setOpenTaskCount] = useState(0);
   const [notice, setNotice] = useState('');
-  const [closingAsLost, setClosingAsLost] = useState(false);
+  // The closing window and the outcome it is for (`specs/223-project-value-and-parties/` FR-037, FR-038, FR-043).
+  const [closing, setClosing] = useState<CloseOutcome | null>(null);
+  // The buttons that open the window: focus goes back to them when it closes, even when the
+  // one for completing was disabled during its reads and the browser moved focus to the body.
+  const completeButton = useRef<HTMLButtonElement>(null);
+  const loseButton = useRef<HTMLButtonElement>(null);
+  // Where focus goes when the window closes and its opener is gone (the Project was closed meanwhile).
+  const barHeading = useRef<HTMLHeadingElement>(null);
+  // Bumped when the reminder's link was followed: the Organizations section is scrolled to and
+  // its heading focused once it is on screen — at once on Overview, or after that tab has loaded.
+  const [revealOrganizations, setRevealOrganizations] = useState(0);
+
+  useEffect(() => {
+    if (revealOrganizations === 0) return undefined;
+    const id = `project-organizations-${project.id}`;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let waited = 0;
+    const attempt = (): void => {
+      const heading = document.getElementById(id);
+      if (heading) {
+        heading.scrollIntoView({ block: 'start' });
+        heading.focus({ preventScroll: true });
+        return;
+      }
+      waited += REVEAL_STEP_MS;
+      if (waited <= REVEAL_WAIT_MS) timer = setTimeout(attempt, REVEAL_STEP_MS);
+    };
+    // Runs after the window's own clean-up has returned focus to its opener, so this wins.
+    attempt();
+    return (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [revealOrganizations, project.id]);
 
   const canWrite = project.permissions.canWrite;
   const open = project.state === 'open';
@@ -117,12 +155,34 @@ export function StageBar(props: StageBarProps): ReactNode {
       () => t('stageBar.moved', { stage: stage.name }),
     );
 
-  const complete = (): Promise<void> =>
-    run(
+  /**
+   * Completing opens the window only when there is something to ask or say —
+   * an active win reason, or an active Organization role for the reminder
+   * (`contracts/admin-surfaces.md` §5); a list that cannot be read opens it
+   * too, so it can say so. Otherwise the Project is completed as before.
+   */
+  const complete = async (): Promise<void> => {
+    setBusy('complete');
+    const [winReasons, organizationRoles] = await Promise.allSettled([
+      projectsApi.listWinReasons({ active: true }),
+      projectsApi.listOrganizationRoles({ active: true }),
+    ]);
+    setBusy(null);
+    const nothingToAsk =
+      winReasons.status === 'fulfilled' &&
+      winReasons.value.length === 0 &&
+      organizationRoles.status === 'fulfilled' &&
+      organizationRoles.value.length === 0;
+    if (!nothingToAsk) {
+      setClosing('completed');
+      return;
+    }
+    await run(
       'complete',
       () => projectsApi.close(project.id, { outcome: 'completed', version: project.version }),
       () => t('stageBar.closedNotice'),
     );
+  };
 
   const reopen = (): Promise<void> =>
     run(
@@ -135,7 +195,7 @@ export function StageBar(props: StageBarProps): ReactNode {
 
   return (
     <section aria-labelledby={headingId} className="space-y-4">
-      <h2 id={headingId} className="text-base font-semibold">
+      <h2 id={headingId} ref={barHeading} tabIndex={-1} className="text-base font-semibold outline-none">
         {t('stageBar.heading')}
       </h2>
 
@@ -181,8 +241,18 @@ export function StageBar(props: StageBarProps): ReactNode {
               stage: current?.name ?? '',
             })}
           </p>
-          {project.lossReason ? (
-            <p className="text-muted-foreground">{t('stageBar.lossReason', { reason: project.lossReason.name })}</p>
+          {/* Every reason it was closed for, in list order (FR-039); the one reason of an older answer. */}
+          {(project.lossReasons ?? (project.lossReason ? [project.lossReason] : [])).length > 0 ? (
+            <p className="text-muted-foreground [overflow-wrap:anywhere]">
+              {t('stageBar.lossReason', {
+                reason: (project.lossReasons ?? [project.lossReason!]).map((reason) => reason.name).join(', '),
+              })}
+            </p>
+          ) : null}
+          {(project.winReasons ?? []).length > 0 ? (
+            <p className="text-muted-foreground [overflow-wrap:anywhere]">
+              {t('stageBar.winReason', { reason: project.winReasons!.map((reason) => reason.name).join(', ') })}
+            </p>
           ) : null}
           {project.lossComment ? <p className="whitespace-pre-wrap text-muted-foreground">{project.lossComment}</p> : null}
         </div>
@@ -223,6 +293,7 @@ export function StageBar(props: StageBarProps): ReactNode {
           <div className="flex flex-wrap gap-2 border-t pt-3">
             {current?.completionPermitted ? (
               <Button
+                ref={completeButton}
                 type="button"
                 className={buttonClass}
                 disabled={busy !== null}
@@ -234,11 +305,12 @@ export function StageBar(props: StageBarProps): ReactNode {
               </Button>
             ) : null}
             <Button
+              ref={loseButton}
               type="button"
               variant="outline"
               className={`${buttonClass} text-destructive hover:text-destructive`}
               disabled={busy !== null}
-              onClick={(): void => setClosingAsLost(true)}
+              onClick={(): void => setClosing('lost')}
             >
               <CircleX aria-hidden="true" />
               {t('stageBar.lose')}
@@ -287,13 +359,20 @@ export function StageBar(props: StageBarProps): ReactNode {
         {notice}
       </p>
 
-      {closingAsLost ? (
+      {closing ? (
         <CloseProjectDialog
           project={project}
+          outcome={closing}
           reload={reload}
-          onClose={(): void => setClosingAsLost(false)}
+          returnFocusRef={closing === 'completed' ? completeButton : loseButton}
+          fallbackFocusRef={barHeading}
+          onClose={(): void => setClosing(null)}
+          onShowOrganizations={(): void => {
+            setClosing(null);
+            setRevealOrganizations((count) => count + 1);
+          }}
           onClosed={(closed): void => {
-            setClosingAsLost(false);
+            setClosing(null);
             onChange(closed);
             setNotice(t('stageBar.closedNotice'));
           }}

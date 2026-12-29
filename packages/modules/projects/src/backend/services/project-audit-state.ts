@@ -42,6 +42,10 @@ export const PROJECTS_AUDIT_KEYS: ReadonlySet<string> = new Set([
   // Who and what it is for, by id.
   'organizationId',
   'organizationIds',
+  // `specs/223-project-value-and-parties/` FR-034 — an Organization's role by id, and a
+  // create's roles as Organization id → role id; the names go to the Project's store.
+  'roleId',
+  'organizationRoles',
   'members',
   'viewerIds',
   // What changed, by name, and where the values are.
@@ -73,8 +77,11 @@ export const PROJECTS_AUDIT_KEYS: ReadonlySet<string> = new Set([
   'entryId',
   'notes',
   'note',
-  // Closing: the loss reason by code, the comment by length.
+  // Closing: the loss reason by code, the comment by length; every loss and win reason by
+  // code (`specs/223-project-value-and-parties/` FR-037, FR-038, data-model §7).
   'lossReasonCode',
+  'lossReasonCodes',
+  'winReasonCodes',
   'lossCommentLength',
   // Notes and messages: by id, kind and length.
   'commentId',
@@ -144,7 +151,7 @@ export function taskDefinitionSnapshot(task: ProjectStageTask): Record<string, u
 }
 
 /** The values of a Stage, a task-definition set or an attachment that the audit log may not hold. */
-export type ChildValueState = Pick<ProjectValueState, 'name' | 'taskTitles' | 'fileName'>;
+export type ChildValueState = Pick<ProjectValueState, 'name' | 'taskTitles' | 'fileName' | 'organizationRole'>;
 
 /**
  * Record what a write changed among the values of a Project's child — a

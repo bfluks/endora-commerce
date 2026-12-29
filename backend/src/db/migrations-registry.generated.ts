@@ -501,6 +501,8 @@ import { Migration20261122T074256ProjectsListSavedViews } from '@endora-commerce
 import { Migration20261125T124200ProjectsMergePointer } from '@endora-commerce/mod-projects/migrations';
 import { Migration20261127T091628ProjectsCommentCustomFieldValues } from '@endora-commerce/mod-projects/migrations';
 import { Migration20261223T095133ProjectsOrderJoins } from '@endora-commerce/mod-projects/migrations';
+import { Migration20261223T095355ProjectsOrganizationRoles } from '@endora-commerce/mod-projects/migrations';
+import { Migration20261223T134924ProjectsCloseReasons } from '@endora-commerce/mod-projects/migrations';
 import { Migration20261227T120512ProjectsCommentsNotesWalkIndex } from '@endora-commerce/mod-projects/migrations';
 import { Migration20261228T081925ProjectsComputedValue } from '@endora-commerce/mod-projects/migrations';
 import { Migration20261228T115328ProjectsValueOverride } from '@endora-commerce/mod-projects/migrations';
@@ -1099,6 +1101,8 @@ export const MIGRATION_REGISTRY: readonly MigrationRegistryEntry[] = [
   migration('projects', Migration20261125T124200ProjectsMergePointer),
   migration('projects', Migration20261127T091628ProjectsCommentCustomFieldValues),
   migration('projects', Migration20261223T095133ProjectsOrderJoins),
+  migration('projects', Migration20261223T095355ProjectsOrganizationRoles),
+  migration('projects', Migration20261223T134924ProjectsCloseReasons),
   migration('projects', Migration20261227T120512ProjectsCommentsNotesWalkIndex),
   migration('projects', Migration20261228T081925ProjectsComputedValue),
   migration('projects', Migration20261228T115328ProjectsValueOverride),

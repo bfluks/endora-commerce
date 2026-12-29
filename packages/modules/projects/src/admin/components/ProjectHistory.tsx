@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { ProjectDetail, RecordHistoryEntry } from '@endora-commerce/contracts';
+import { pickOperatorText, type ProjectDetail, type RecordHistoryEntry } from '@endora-commerce/contracts';
 import {
   RecordHistory,
   recordHistoryChanges,
@@ -52,6 +52,9 @@ const LABELLED_FIELDS: ReadonlySet<string> = new Set([
   'tasks',
   'notes',
   'lossReasonCode',
+  // `specs/223-project-value-and-parties/` FR-039 — every reason a close recorded, by code.
+  'lossReasonCodes',
+  'winReasonCodes',
   'lossCommentLength',
   'name',
   'color',
@@ -64,10 +67,15 @@ const LABELLED_FIELDS: ReadonlySet<string> = new Set([
   'startedOn',
   'deadlineOn',
   'deadlineManual',
+  // `specs/223-project-value-and-parties/` FR-034 — an Organization's role, by the names it had then.
+  'organizationRole',
+  'organizationRoles',
 ]);
 
 /** Bookkeeping, and the recorded Stage name a Stage's id stands in for. */
-const SILENT_FIELDS: ReadonlySet<string> = new Set(['version', 'descriptionLength', 'stageName']);
+// `ids`: the records a merge moved (`merge_reassign`, `merge.structure`) — bare
+// ids, which the `/Ids?$/` rule below does not catch, and nothing a reader could use.
+const SILENT_FIELDS: ReadonlySet<string> = new Set(['version', 'descriptionLength', 'stageName', 'ids']);
 
 /**
  * The identifiers this screen names (issue #460). Any other key ending `Id` or
@@ -83,7 +91,30 @@ const NAMED_ID_FIELDS: ReadonlySet<string> = new Set([
 ]);
 
 /** The nested changes, each drawn as lines of its own. */
-const NESTED_FIELDS: ReadonlySet<string> = new Set(['members', 'moves', 'tasks']);
+const NESTED_FIELDS: ReadonlySet<string> = new Set(['members', 'moves', 'tasks', 'organizationRoles']);
+
+/**
+ * The names an Organization's role had when it was given or taken
+ * (`specs/223-project-value-and-parties/` FR-034): stored with the entry, so a
+ * rename later does not rewrite it; `null` is no role.
+ */
+const ORGANIZATION_ROLE = 'organizationRole';
+
+/** A role's stored names: one per admin language, and the name it falls back to. */
+interface StoredRoleNames {
+  name: Record<string, string>;
+  defaultName: string;
+}
+
+function storedRoleNames(raw: unknown): StoredRoleNames | null {
+  const state = asState(raw);
+  if (!state || typeof state.defaultName !== 'string') return null;
+  const names = asState(state.name) ?? {};
+  return {
+    defaultName: state.defaultName,
+    name: Object.fromEntries(Object.entries(names).filter((pair): pair is [string, string] => typeof pair[1] === 'string')),
+  };
+}
 
 /**
  * A custom field's row: `customFieldValues` is one audited object, shown as a
@@ -183,6 +214,9 @@ export function projectHistoryChanges(entry: { before: unknown; after: unknown }
     (Array.isArray(value) && value.every((item) => ['string', 'number'].includes(typeof item)));
   const aboutOneStage = stageOfEntry(entry) !== null;
   const after = withValueJoined(withCustomFieldsSpread(entry.after));
+  // `specs/223-project-value-and-parties/` FR-039: a close that records every reason names its
+  // first again for older readers; the screen shows the list once.
+  const allReasons = asState(entry.after)?.['lossReasonCodes'] !== undefined;
   return recordHistoryChanges({
     before: withValueJoined(withCustomFieldsSpread(entry.before)),
     after,
@@ -202,10 +236,13 @@ export function projectHistoryChanges(entry: { before: unknown; after: unknown }
       return change;
     })
     .filter((change) => !isSilent(change.field))
+    .filter((change) => !(allReasons && change.field === 'lossReasonCode'))
     .filter((change) => !(aboutOneStage && change.field === 'stageId'))
     .filter(
       (change) =>
-        NESTED_FIELDS.has(change.field) || (plain(change.after) && (!('before' in change) || plain(change.before))),
+        NESTED_FIELDS.has(change.field) ||
+        change.field === ORGANIZATION_ROLE ||
+        (plain(change.after) && (!('before' in change) || plain(change.before))),
     );
 }
 
@@ -335,8 +372,8 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
     };
   }, [wantsRoles]);
 
-  // Loss reasons by code, the way a close records one. Read once an entry names one.
-  const wantsLossReasons = carries('lossReasonCode');
+  // Loss reasons by code, the way a close records them. Read once an entry names one.
+  const wantsLossReasons = carries('lossReasonCode') || carries('lossReasonCodes');
   const [lossReasons, setLossReasons] = useState<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
     if (!wantsLossReasons) return undefined;
@@ -353,6 +390,26 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
       alive = false;
     };
   }, [wantsLossReasons]);
+
+  // Win reasons by code (`specs/223-project-value-and-parties/` FR-039), named from the live list
+  // as a loss reason is. Read once an entry names one.
+  const wantsWinReasons = carries('winReasonCodes');
+  const [winReasons, setWinReasons] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    if (!wantsWinReasons) return undefined;
+    let alive = true;
+    projectsApi
+      .listWinReasons()
+      .then((reasons) => {
+        if (alive) setWinReasons(new Map(reasons.map((reason) => [reason.code, reason.label])));
+      })
+      .catch(() => {
+        if (alive) setWinReasons(new Map());
+      });
+    return (): void => {
+      alive = false;
+    };
+  }, [wantsWinReasons]);
 
   /** Everybody this screen can name: whoever acted, then the Project's own people. */
   const people = useMemo(() => {
@@ -399,6 +456,15 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
     const organization = project.organizations.find((candidate) => candidate.id === id);
     return organization?.name ?? t('history.value.formerOrganization');
   };
+  /**
+   * An Organization role by the names stored with the entry, in the reader's language
+   * through `pickOperatorText` (issue #2583); none is said so.
+   */
+  const roleNameOf = (raw: unknown): string => {
+    const names = storedRoleNames(raw);
+    if (!names) return t('organizations.noRole');
+    return pickOperatorText(names.name, language, names.defaultName) || names.defaultName;
+  };
   /** Role names in the reader's alphabetical order; a Role nobody can name any more is left out. */
   const rolesLabel = (ids: readonly unknown[]): string => {
     const names = ids
@@ -422,6 +488,7 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
 
   const renderValue = (field: string, raw: unknown): ReactNode => {
     if (field.startsWith(CUSTOM_FIELD_PREFIX)) return customFieldValueLabel(definitionOf(field), raw, language, words);
+    if (field === ORGANIZATION_ROLE) return roleNameOf(raw);
     if (raw === null || raw === undefined || raw === '') return NO_VALUE;
     if (typeof raw === 'boolean') return t(raw ? 'history.value.yes' : 'history.value.no');
     switch (field) {
@@ -449,6 +516,14 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
         return raw === 'message' || raw === 'note' ? t(`history.value.kind.${raw}`) : humaniseKey(String(raw));
       case 'lossReasonCode':
         return lossReasons.get(String(raw)) ?? humaniseKey(String(raw));
+      case 'lossReasonCodes':
+        return Array.isArray(raw) && raw.length > 0
+          ? raw.map((code) => lossReasons.get(String(code)) ?? humaniseKey(String(code))).join(', ')
+          : NO_VALUE;
+      case 'winReasonCodes':
+        return Array.isArray(raw) && raw.length > 0
+          ? raw.map((code) => winReasons.get(String(code)) ?? humaniseKey(String(code))).join(', ')
+          : NO_VALUE;
       case 'state':
         return t(`state.${String(raw)}`);
       case 'visibility':
@@ -534,7 +609,14 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
     return [...added, ...changed, ...removed];
   };
 
+  /** A create's roles, one line per Organization in the reader's reach — the server left out the rest. */
+  const organizationRoleLines = (change: RecordHistoryChange): string[] =>
+    Object.entries(asState(change.after) ?? {}).map(([organizationId, names]) =>
+      t('history.organizationRoles.given', { organization: organizationName(organizationId), role: roleNameOf(names) }),
+    );
+
   const renderChange = (change: RecordHistoryChange): ReactNode | undefined => {
+    if (change.field === 'organizationRoles') return lines(organizationRoleLines(change));
     if (change.field === 'members') return lines(memberLines(change));
     if (change.field === 'moves') return lines(moveLines(change));
     if (change.field === 'tasks') return lines(taskLines(change));
@@ -554,6 +636,17 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
   };
 
   const renderLead = (entry: RecordHistoryEntry): ReactNode => {
+    // A change of one Organization's role names that Organization once — or, out of the reader's reach, nobody.
+    const roleChange = asState(entry.after);
+    if (roleChange && ORGANIZATION_ROLE in roleChange) {
+      return (
+        <p className="text-sm">
+          {typeof roleChange.organizationId === 'string'
+            ? t('history.lead.organization', { organization: organizationName(roleChange.organizationId) })
+            : t('history.lead.organizationOutOfReach')}
+        </p>
+      );
+    }
     const stage = stageOfEntry(entry);
     return stage === null ? null : <p className="text-sm">{t('history.lead.stage', { stage: stageName(stage) })}</p>;
   };

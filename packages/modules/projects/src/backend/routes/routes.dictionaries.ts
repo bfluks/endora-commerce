@@ -1,9 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import {
   CreateProjectLossReasonBodySchema,
+  CreateProjectOrganizationRoleBodySchema,
   CreateProjectRoleBodySchema,
+  CreateProjectWinReasonBodySchema,
   UpdateProjectLossReasonBodySchema,
+  UpdateProjectOrganizationRoleBodySchema,
   UpdateProjectRoleBodySchema,
+  UpdateProjectWinReasonBodySchema,
 } from '@endora-commerce/contracts';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { DictionaryService } from '../services/dictionary-service.js';
@@ -11,18 +15,25 @@ import type { DictionaryService } from '../services/dictionary-service.js';
 export interface DictionaryRoutesDeps {
   roleService: DictionaryService;
   lossReasonService: DictionaryService;
+  organizationRoleService: DictionaryService;
+  winReasonService: DictionaryService;
   requireAdmin: RequireAdminFactory;
 }
 
 const ROLES = '/api/v1/admin/projects/roles';
 const LOSS_REASONS = '/api/v1/admin/projects/loss-reasons';
+const ORGANIZATION_ROLES = '/api/v1/admin/projects/organization-roles';
+const WIN_REASONS = '/api/v1/admin/projects/win-reasons';
 
 /**
  * Writing Project Roles and loss reasons
- * (`specs/163-projects-and-tasks/contracts/admin-api.md` §2.5, User Story 4):
+ * (`specs/163-projects-and-tasks/contracts/admin-api.md` §2.5, User Story 4),
+ * and Organization roles (`specs/223-project-value-and-parties/` FR-026):
  * add, rename, archive, restore and delete, every one `projects:configure`.
- * The reads — `GET /projects/roles`, `GET /projects/loss-reasons` — are
- * `projects:read` and live with the Project routes whose forms offer them.
+ * Win reasons (FR-036) likewise. The reads — `GET /projects/roles`,
+ * `GET /projects/loss-reasons`, `GET /projects/organization-roles`,
+ * `GET /projects/win-reasons` — are `projects:read` and live with the
+ * Project routes whose forms offer them.
  *
  * An unknown id answers 404 `PROJECT_DICTIONARY_ENTRY_NOT_FOUND`; deleting a
  * seeded row 409 `PROJECT_DICTIONARY_ENTRY_SYSTEM`, a row a Project or a
@@ -42,13 +53,33 @@ export async function registerDictionaryRoutes(app: FastifyInstance, deps: Dicti
     create: CreateProjectLossReasonBodySchema,
     update: UpdateProjectLossReasonBodySchema,
   });
+  registerDictionary(app, ORGANIZATION_ROLES, {
+    service: deps.organizationRoleService,
+    requireAdmin: deps.requireAdmin,
+    create: CreateProjectOrganizationRoleBodySchema,
+    update: UpdateProjectOrganizationRoleBodySchema,
+  });
+  registerDictionary(app, WIN_REASONS, {
+    service: deps.winReasonService,
+    requireAdmin: deps.requireAdmin,
+    create: CreateProjectWinReasonBodySchema,
+    update: UpdateProjectWinReasonBodySchema,
+  });
 }
 
 interface DictionaryRouteSet {
   service: DictionaryService;
   requireAdmin: RequireAdminFactory;
-  create: typeof CreateProjectRoleBodySchema | typeof CreateProjectLossReasonBodySchema;
-  update: typeof UpdateProjectRoleBodySchema | typeof UpdateProjectLossReasonBodySchema;
+  create:
+    | typeof CreateProjectRoleBodySchema
+    | typeof CreateProjectLossReasonBodySchema
+    | typeof CreateProjectOrganizationRoleBodySchema
+    | typeof CreateProjectWinReasonBodySchema;
+  update:
+    | typeof UpdateProjectRoleBodySchema
+    | typeof UpdateProjectLossReasonBodySchema
+    | typeof UpdateProjectOrganizationRoleBodySchema
+    | typeof UpdateProjectWinReasonBodySchema;
 }
 
 /** The five writes of one dictionary under `base`. */

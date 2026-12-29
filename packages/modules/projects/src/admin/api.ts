@@ -7,6 +7,10 @@ import type {
   ProjectDetail,
   ProjectListResponse,
   ProjectLossReason,
+  ProjectOrganizationRole,
+  ProjectWinReason,
+  ProjectOutOfReachAfterWrite,
+  SetProjectOrganizationsBody,
   ProjectMoveResult,
   ProjectRole,
   ProjectStage,
@@ -121,8 +125,8 @@ const OWNER_LISTS = {
   opportunities: '/api/v1/admin/crm/opportunities',
 } as const;
 
-/** The two configuration dictionaries, by their path segment. Both have one shape (`ProjectRole`). */
-export type ProjectDictionaryKind = 'roles' | 'loss-reasons';
+/** The configuration dictionaries, by their path segment. All have one shape (`ProjectRole`). */
+export type ProjectDictionaryKind = 'roles' | 'loss-reasons' | 'organization-roles' | 'win-reasons';
 
 export interface ProjectListParams {
   q?: string;
@@ -199,6 +203,16 @@ export const projectsApi = {
    */
   updateProject(id: string, body: UpdateProjectBody, extensions = ''): Promise<ProjectDetail> {
     return data(apiClient.patch<{ data: ProjectDetail }>(`${BASE}/${id}${extensionsQuery(extensions)}`, body));
+  },
+
+  /**
+   * `PUT /projects/:id/organizations` — the whole set with the roles, against
+   * `configurationVersion` (`specs/223-project-value-and-parties/` FR-028,
+   * FR-033). The Project, or only that it left the caller's reach when the
+   * change took it there.
+   */
+  setOrganizations(id: string, body: SetProjectOrganizationsBody): Promise<ProjectDetail | ProjectOutOfReachAfterWrite> {
+    return data(apiClient.put<{ data: ProjectDetail | ProjectOutOfReachAfterWrite }>(`${BASE}/${id}/organizations`, body));
   },
 
   /** 409 `PROJECT_HAS_LINKS` while records are linked; the Project's Tasks go with it. */
@@ -533,6 +547,26 @@ export const projectsApi = {
     return data(
       apiClient.get<{ data: ProjectLossReason[] }>(`${BASE}/loss-reasons${options.active ? '?active=true' : ''}`),
     );
+  },
+
+  /**
+   * The Organization roles (`specs/223-project-value-and-parties/` FR-026).
+   * `active` leaves archived ones out — what a choice offers; a Project's
+   * screen asks for all, as it still shows an archived role an Organization holds.
+   */
+  listOrganizationRoles(options: { active?: boolean } = {}): Promise<ProjectOrganizationRole[]> {
+    return data(
+      apiClient.get<{ data: ProjectOrganizationRole[] }>(`${BASE}/organization-roles${options.active ? '?active=true' : ''}`),
+    );
+  },
+
+  /**
+   * The win reasons (`specs/223-project-value-and-parties/` FR-036). `active`
+   * leaves archived ones out — what completing offers; the history asks for
+   * all, as it names a reason a closed Project holds.
+   */
+  listWinReasons(options: { active?: boolean } = {}): Promise<ProjectWinReason[]> {
+    return data(apiClient.get<{ data: ProjectWinReason[] }>(`${BASE}/win-reasons${options.active ? '?active=true' : ''}`));
   },
 
   // --- §2.5 Project Roles and loss reasons — writes (User Story 4) -----------

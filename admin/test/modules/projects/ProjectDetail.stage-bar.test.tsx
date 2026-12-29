@@ -5,12 +5,16 @@ import type { ProjectDetail } from '@endora-commerce/contracts';
 import { setMobileViewport } from '../../setup';
 import {
   LOSS_REASONS,
+  ORGANIZATION_ROLES,
   PROJECT_ID,
   REASON_PRICE,
   ROLES,
   STAGE_BUILD,
   STAGE_DESIGN,
   STAGE_HANDOVER,
+  WIN_REASONS,
+  WIN_REASON_SPEED,
+  core,
   detail,
   en,
   renderProjects,
@@ -72,14 +76,20 @@ const { ProjectDetail: ProjectDetailPage } = await import(
 const DETAIL_PATH = `/api/v1/admin/projects/${PROJECT_ID}`;
 
 let current: ProjectDetail = detail();
+let winReasons: typeof WIN_REASONS = [];
+let organizationRoles: typeof ORGANIZATION_ROLES = [];
 
 beforeEach(() => {
   setMobileViewport(false);
   for (const spy of [getSpy, postSpy, putSpy, patchSpy, deleteSpy]) spy.mockReset();
   current = detail();
+  winReasons = [];
+  organizationRoles = [];
   getSpy.mockImplementation((path: string) => {
     if (path === DETAIL_PATH) return Promise.resolve({ data: current });
     if (path === '/api/v1/admin/projects/loss-reasons?active=true') return Promise.resolve({ data: LOSS_REASONS });
+    if (path === '/api/v1/admin/projects/win-reasons?active=true') return Promise.resolve({ data: winReasons });
+    if (path === '/api/v1/admin/projects/organization-roles?active=true') return Promise.resolve({ data: organizationRoles });
     if (path === '/api/v1/admin/projects/roles') return Promise.resolve({ data: ROLES });
     if (path === `${DETAIL_PATH}/stage-history`) return Promise.resolve({ data: [] });
     return Promise.reject(new Error(`unexpected GET ${path}`));
@@ -155,7 +165,7 @@ describe('ProjectDetail — the Stage bar', () => {
     expect(within(bar()).getByRole('button', { name: en('stageBar.lose') })).toBeTruthy();
   });
 
-  it('completes the Project from a Stage that permits it', async () => {
+  it('completes the Project from a Stage that permits it, without a window when there is nothing to ask', async () => {
     current = detail({
       currentStage: { id: STAGE_HANDOVER, name: 'Handover', color: '#10b981', deadlineOn: null, overdue: false },
     });
@@ -164,29 +174,170 @@ describe('ProjectDetail — the Stage bar', () => {
     });
     await renderPage();
     await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
-    expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, { outcome: 'completed', version: 3 });
+    await waitFor(() => expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, { outcome: 'completed', version: 3 }));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(await within(bar()).findByRole('button', { name: en('stageBar.reopen') })).toBeTruthy();
   });
 
-  it('will not close a Project as lost without a loss reason', async () => {
+  it('will not close a Project as lost without a loss reason, and sends the several chosen in list order', async () => {
     postSpy.mockResolvedValue({ data: { ...current, state: 'lost', closedAt: '2026-10-26T10:00:00.000Z', version: 4 } });
     await renderPage();
     await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
     const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const group = await within(dialog).findByRole('group', { name: new RegExp(en('close.reasons')) });
     await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
     expect(within(dialog).getByText(en('close.reasonRequired'))).toBeTruthy();
+    // The first reason takes the focus, so the error is where the keyboard is.
+    expect(within(group).getByRole('checkbox', { name: 'Price' })).toHaveFocus();
     expect(postSpy).not.toHaveBeenCalled();
 
-    await userEvent.selectOptions(await within(dialog).findByLabelText(new RegExp(en('close.reason'))), REASON_PRICE);
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Chose a competitor' }));
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Price' }));
     await userEvent.type(within(dialog).getByLabelText(en('close.comment')), 'Over budget');
     await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
     expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, {
       outcome: 'lost',
-      lossReasonId: REASON_PRICE,
+      lossReasonIds: [REASON_PRICE, LOSS_REASONS[1]!.id],
       comment: 'Over budget',
       version: 3,
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('completing asks for a win reason once one is active, and sends the chosen ones', async () => {
+    current = detail({
+      currentStage: { id: STAGE_HANDOVER, name: 'Handover', color: '#10b981', deadlineOn: null, overdue: false },
+    });
+    winReasons = WIN_REASONS;
+    postSpy.mockResolvedValue({ data: { ...current, state: 'completed', closedAt: '2026-10-26T10:00:00.000Z', version: 4 } });
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    const group = await within(dialog).findByRole('group', { name: new RegExp(en('close.winReasons')) });
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirmCompleted') }));
+    expect(within(dialog).getByText(en('close.winReasonRequired'))).toBeTruthy();
+    expect(postSpy).not.toHaveBeenCalled();
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Fast delivery' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirmCompleted') }));
+    expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, {
+      outcome: 'completed',
+      winReasonIds: [WIN_REASON_SPEED],
+      version: 3,
+    });
+    // No reminder: no Organization role is active.
+    expect(within(dialog).queryByText(en('close.reminder.title'))).toBeNull();
+  });
+
+  it('while an Organization role is active, reminds of the Organizations with their roles and never blocks', async () => {
+    current = detail({
+      currentStage: { id: STAGE_HANDOVER, name: 'Handover', color: '#10b981', deadlineOn: null, overdue: false },
+      organizations: [
+        { id: '00000000-0000-4000-8000-0000000000b1', name: 'Acme', role: { id: ORGANIZATION_ROLES[1]!.id, name: 'Installer', archived: false } },
+        { id: '00000000-0000-4000-8000-0000000000b2', name: 'Beta', role: null },
+      ],
+    });
+    organizationRoles = ORGANIZATION_ROLES;
+    postSpy.mockResolvedValue({ data: { ...current, state: 'completed', closedAt: '2026-10-26T10:00:00.000Z', version: 4 } });
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
+    // No win reason to choose, yet the window opens to remind.
+    const dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    const reminder = await within(dialog).findByRole('region', { name: en('close.reminder.title') });
+    expect(within(reminder).getByText('Installer')).toBeTruthy();
+    expect(within(reminder).getByText(en('organizations.noRole'))).toBeTruthy();
+    expect(within(reminder).getByRole('link', { name: en('close.reminder.link') })).toBeTruthy();
+    const confirm = within(dialog).getByRole('button', { name: en('close.confirmCompleted') });
+    expect(confirm).toBeEnabled();
+    await userEvent.click(confirm);
+    expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, { outcome: 'completed', version: 3 });
+  });
+
+  it('says No organization in the reminder of a Project without one', async () => {
+    current = detail({ organizations: [] });
+    organizationRoles = ORGANIZATION_ROLES;
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const reminder = await within(dialog).findByRole('region', { name: en('close.reminder.title') });
+    expect(within(reminder).getByText(en('close.reminder.none'))).toBeTruthy();
+  });
+
+  it('reasons that fail to load are said, and the server decides', async () => {
+    current = detail({
+      currentStage: { id: STAGE_HANDOVER, name: 'Handover', color: '#10b981', deadlineOn: null, overdue: false },
+    });
+    const listed = getSpy.getMockImplementation()!;
+    getSpy.mockImplementation((path: string) =>
+      path === '/api/v1/admin/projects/win-reasons?active=true' ? Promise.reject(new Error('down')) : listed(path),
+    );
+    postSpy.mockRejectedValueOnce(
+      new ApiError(422, { error: { code: 'PROJECT_WIN_REASON_REQUIRED', message: 'Choose at least one win reason to complete the project.' } }),
+    );
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    expect(await within(dialog).findByText(en('close.winReasonsError'))).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirmCompleted') }));
+    expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, { outcome: 'completed', version: 3 });
+    expect(await within(dialog).findByText('Choose at least one win reason to complete the project.')).toBeTruthy();
+  });
+
+  it('a reason archived meanwhile is read again, taken out and named; the other choices stay', async () => {
+    current = detail({
+      currentStage: { id: STAGE_HANDOVER, name: 'Handover', color: '#10b981', deadlineOn: null, overdue: false },
+    });
+    winReasons = WIN_REASONS;
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    const group = await within(dialog).findByRole('group', { name: new RegExp(en('close.winReasons')) });
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Best price' }));
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Fast delivery' }));
+    winReasons = WIN_REASONS.filter((reason) => reason.id !== WIN_REASON_SPEED);
+    postSpy.mockRejectedValueOnce(
+      new ApiError(422, { error: { code: 'PROJECT_WIN_REASON_INVALID', message: 'Choose a win reason from the list.' } }),
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirmCompleted') }));
+    expect(await within(dialog).findByText(en('close.reasonArchived', { names: 'Fast delivery' }))).toBeTruthy();
+    await waitFor(() => expect(within(group).queryByRole('checkbox', { name: 'Fast delivery' })).toBeNull());
+    expect(within(group).getByRole('checkbox', { name: 'Best price' })).toBeChecked();
+  });
+
+  it('a conflict says so and reads the Project again; the next close is held to the version read', async () => {
+    postSpy.mockRejectedValueOnce(
+      new ApiError(409, { error: { code: 'PROJECT_CHANGED', message: 'The project has changed.' } }),
+    );
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const group = await within(dialog).findByRole('group', { name: new RegExp(en('close.reasons')) });
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Price' }));
+    current = detail({ version: 7 });
+    const readsBefore = getSpy.mock.calls.filter(([path]) => path === DETAIL_PATH).length;
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
+    expect(postSpy).toHaveBeenLastCalledWith(`${DETAIL_PATH}/close`, { outcome: 'lost', lossReasonIds: [REASON_PRICE], version: 3 });
+    expect(await within(dialog).findByText(en('close.changed'))).toBeTruthy();
+    await waitFor(() => expect(getSpy.mock.calls.filter(([path]) => path === DETAIL_PATH).length).toBe(readsBefore + 1));
+    // The choice made stays; the next close is held to the version now on screen.
+    expect(within(group).getByRole('checkbox', { name: 'Price' })).toBeChecked();
+    postSpy.mockResolvedValueOnce({ data: { ...current, state: 'lost', closedAt: '2026-10-26T10:00:00.000Z', version: 8 } });
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
+    expect(postSpy).toHaveBeenLastCalledWith(`${DETAIL_PATH}/close`, { outcome: 'lost', lossReasonIds: [REASON_PRICE], version: 7 });
+  });
+
+  it('shows every reason a closed Project was closed for', async () => {
+    current = detail({
+      state: 'lost',
+      closedAt: '2026-10-25T10:00:00.000Z',
+      lostStageId: STAGE_DESIGN,
+      lossReason: { id: REASON_PRICE, name: 'Price' },
+      lossReasons: [
+        { id: REASON_PRICE, name: 'Price' },
+        { id: LOSS_REASONS[1]!.id, name: 'Chose a competitor' },
+      ],
+    });
+    await renderPage();
+    expect(within(bar()).getByText(en('stageBar.lossReason', { reason: 'Price, Chose a competitor' }))).toBeTruthy();
   });
 
   it('reopens a closed Project', async () => {
@@ -352,5 +503,323 @@ describe('ProjectDetail — the tabs', () => {
     await renderPage({ search: '?tab=stage-history' });
     const panel = await screen.findByRole('tabpanel');
     expect(await within(panel).findByText(en('history.kind.enter', { to: 'Design' }))).toBeTruthy();
+  });
+});
+
+describe('ProjectDetail — the closing window, focus and states (223 fix round)', () => {
+  const HANDOVER = { id: STAGE_HANDOVER, name: 'Handover', color: '#10b981', deadlineOn: null, overdue: false };
+  const organizationsHeading = (): HTMLElement | null => document.getElementById(`project-organizations-${PROJECT_ID}`);
+
+  /** A GET of `path` held until the test settles it. */
+  function holdGet(path: string): { resolve: (data: unknown) => void; reject: (error: unknown) => void } {
+    const listed = getSpy.getMockImplementation()!;
+    let resolve!: (data: unknown) => void;
+    let reject!: (error: unknown) => void;
+    const held = new Promise((ok, fail) => {
+      resolve = (data): void => ok({ data });
+      reject = fail;
+    });
+    getSpy.mockImplementation((asked: string) => (asked === path ? held : listed(asked)));
+    return { resolve, reject };
+  }
+
+  it.each([
+    ['the Overview tab already open', ''],
+    ['another tab open', '?tab=stages'],
+  ])('the reminder link closes the window, scrolls to the Organizations and focuses their heading — %s', async (_, search) => {
+    organizationRoles = ORGANIZATION_ROLES;
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
+    await renderPage({ search });
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const reminder = await within(dialog).findByRole('region', { name: en('close.reminder.title') });
+    await userEvent.click(within(reminder).getByRole('link', { name: en('close.reminder.link') }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(organizationsHeading()));
+    expect(scrolled.mock.contexts).toContain(organizationsHeading());
+    scrolled.mockRestore();
+  });
+
+  it('Escape and Cancel on the completing window return focus to the button that opened it', async () => {
+    current = detail({ currentStage: HANDOVER });
+    winReasons = WIN_REASONS;
+    const reads = holdGet('/api/v1/admin/projects/win-reasons?active=true');
+    await renderPage();
+    const complete = within(bar()).getByRole('button', { name: en('stageBar.complete') });
+    await userEvent.click(complete);
+    // The button is disabled during the reads; a browser then moves focus to the body (jsdom does not).
+    expect(complete).toBeDisabled();
+    complete.blur();
+    reads.resolve(WIN_REASONS);
+    let dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    await within(dialog).findByRole('group', { name: new RegExp(en('close.winReasons')) });
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(complete);
+    await userEvent.click(complete);
+    dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    await userEvent.click(within(dialog).getByRole('button', { name: core('common.action.cancel') }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(complete);
+  });
+
+  it('the lost window starts at the top, not on Comment, and moves to the first reason when the list arrives', async () => {
+    const reasons = holdGet('/api/v1/admin/projects/loss-reasons?active=true');
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const comment = within(dialog).getByLabelText(en('close.comment'));
+    expect(document.activeElement).not.toBe(comment);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    reasons.resolve(LOSS_REASONS);
+    const first = await within(dialog).findByRole('checkbox', { name: 'Price' });
+    await waitFor(() => expect(document.activeElement).toBe(first));
+  });
+
+  it('a list that arrives after the user started typing leaves the focus where it is', async () => {
+    const reasons = holdGet('/api/v1/admin/projects/loss-reasons?active=true');
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const comment = within(dialog).getByLabelText(en('close.comment'));
+    await userEvent.type(comment, 'Budget');
+    reasons.resolve(LOSS_REASONS);
+    await within(dialog).findByRole('checkbox', { name: 'Price' });
+    expect(document.activeElement).toBe(comment);
+  });
+
+  it('a lost close waits for the reasons: the confirm is disabled while they load', async () => {
+    const reasons = holdGet('/api/v1/admin/projects/loss-reasons?active=true');
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const confirm = within(dialog).getByRole('button', { name: en('close.confirm') });
+    expect(confirm).toBeDisabled();
+    await userEvent.click(confirm);
+    expect(postSpy).not.toHaveBeenCalled();
+    reasons.resolve(LOSS_REASONS);
+    await within(dialog).findByRole('checkbox', { name: 'Price' });
+    expect(within(dialog).getByRole('button', { name: en('close.confirm') })).toBeEnabled();
+  });
+
+  it('reasons that failed to load offer Try again; a lost close cannot be sent without them', async () => {
+    const listed = getSpy.getMockImplementation()!;
+    let fail = true;
+    getSpy.mockImplementation((path: string) =>
+      path === '/api/v1/admin/projects/loss-reasons?active=true' && fail ? Promise.reject(new Error('down')) : listed(path),
+    );
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    expect(await within(dialog).findByText(en('close.reasonsError'))).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: en('close.confirm') })).toBeDisabled();
+    fail = false;
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.retryReasons') }));
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Price' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
+    expect(postSpy).toHaveBeenCalledWith(`${DETAIL_PATH}/close`, { outcome: 'lost', lossReasonIds: [REASON_PRICE], version: 3 });
+  });
+
+  it('win reasons that failed to load offer Try again too; completing may still be sent', async () => {
+    current = detail({ currentStage: HANDOVER });
+    const listed = getSpy.getMockImplementation()!;
+    getSpy.mockImplementation((path: string) =>
+      path === '/api/v1/admin/projects/win-reasons?active=true' ? Promise.reject(new Error('down')) : listed(path),
+    );
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    expect(await within(dialog).findByText(en('close.winReasonsError'))).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: en('close.retryReasons') })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: en('close.confirmCompleted') })).toBeEnabled();
+  });
+
+  it('says so when no loss reason is active at all, instead of a refusal nobody explains', async () => {
+    const listed = getSpy.getMockImplementation()!;
+    getSpy.mockImplementation((path: string) =>
+      path === '/api/v1/admin/projects/loss-reasons?active=true' ? Promise.resolve({ data: [] }) : listed(path),
+    );
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    expect(await within(dialog).findByText(en('close.noLossReasons'))).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: en('close.confirm') })).toBeDisabled();
+  });
+
+  it('the missing reason is tied to the group and its first checkbox, says the requirement in words, and takes the focus', async () => {
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const group = await within(dialog).findByRole('group', { name: new RegExp(en('close.reasons')) });
+    expect(group).toHaveAccessibleDescription(new RegExp(en('close.reasonsRequiredHint')));
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
+    const first = within(group).getByRole('checkbox', { name: 'Price' });
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    expect(first).toHaveAttribute('aria-invalid', 'true');
+    expect(first).toHaveAccessibleDescription(new RegExp(en('close.reasonRequired')));
+    expect(group).toHaveAccessibleDescription(new RegExp(en('close.reasonRequired')));
+  });
+
+  it('completing with the reminder only: a win reason added meanwhile is read again, shown, said and focused', async () => {
+    current = detail({ currentStage: HANDOVER });
+    organizationRoles = ORGANIZATION_ROLES;
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.complete') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.titleCompleted') });
+    await within(dialog).findByRole('region', { name: en('close.reminder.title') });
+    expect(within(dialog).queryByRole('group')).toBeNull();
+    winReasons = WIN_REASONS;
+    postSpy.mockRejectedValueOnce(
+      new ApiError(422, { error: { code: 'PROJECT_WIN_REASON_REQUIRED', message: 'Choose at least one win reason to complete the project.' } }),
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirmCompleted') }));
+    const group = await within(dialog).findByRole('group', { name: new RegExp(en('close.winReasons')) });
+    expect(within(dialog).getByText(en('close.winReasonNowRequired'))).toBeTruthy();
+    const first = within(group).getByRole('checkbox', { name: 'Best price' });
+    await waitFor(() => expect(document.activeElement).toBe(first));
+  });
+
+  it('a conflict whose re-read fails says what happened, not that the project was read again', async () => {
+    postSpy.mockRejectedValueOnce(new ApiError(409, { error: { code: 'PROJECT_CHANGED', message: 'The project has changed.' } }));
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Price' }));
+    const listed = getSpy.getMockImplementation()!;
+    getSpy.mockImplementation((path: string) => (path === DETAIL_PATH ? Promise.reject(new Error('down')) : listed(path)));
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
+    expect(await within(dialog).findByText(en('close.changedReadFailed'))).toBeTruthy();
+    expect(within(dialog).queryByText(en('close.changed'))).toBeNull();
+  });
+
+  it('a project somebody else closed meanwhile is said, and the window no longer offers the confirm', async () => {
+    postSpy.mockRejectedValueOnce(new ApiError(409, { error: { code: 'PROJECT_CHANGED', message: 'The project has changed.' } }));
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Price' }));
+    current = detail({ state: 'completed', closedAt: '2026-10-26T10:00:00.000Z', version: 9 });
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
+    expect(await within(dialog).findByText(en('close.closedElsewhere'))).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: en('close.confirm') })).toBeNull();
+  });
+
+  /** A close request held until the test settles it. */
+  function holdClose(): { reject: (error: unknown) => void } {
+    let reject!: (error: unknown) => void;
+    postSpy.mockImplementationOnce(() => new Promise((_, fail) => (reject = fail)));
+    return { reject: (error): void => reject(error) };
+  }
+
+  it.each([
+    ['a request that failed', (): unknown => new Error('down'), en('stageBar.error')],
+    ['a refusal of the server', (): unknown => new ApiError(409, { error: { code: 'PROJECT_STAGE_GATE_OPEN_TASKS', message: 'Open tasks hold the stage.' } }), 'Open tasks hold the stage.'],
+    ['a conflict, read again', (): unknown => new ApiError(409, { error: { code: 'PROJECT_CHANGED', message: 'The project has changed.' } }), en('close.changed')],
+  ])('after %s the focus is on the message in the window, not on the page behind it', async (_, failure, said) => {
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Price' }));
+    const held = holdClose();
+    const confirm = within(dialog).getByRole('button', { name: en('close.confirm') });
+    await userEvent.click(confirm);
+    // The confirm is disabled while the close runs; a browser then moves focus to the body (jsdom does not).
+    expect(confirm).toBeDisabled();
+    confirm.blur();
+    held.reject(failure());
+    const message = (await within(dialog).findByText(said)).closest('[role="alert"]') as HTMLElement;
+    expect(message).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(message));
+    expect(message).toHaveAttribute('tabindex', '-1');
+  });
+
+  it('a reason missing on confirm still takes the focus to the first reason, not to a message', async () => {
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    const first = await within(dialog).findByRole('checkbox', { name: 'Price' });
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
+    await waitFor(() => expect(document.activeElement).toBe(first));
+  });
+
+  it('a project merged into another meanwhile is said in its own words, and the window offers no confirm', async () => {
+    postSpy.mockRejectedValueOnce(new ApiError(409, { error: { code: 'PROJECT_CHANGED', message: 'The project has changed.' } }));
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Price' }));
+    current = detail({ mergedIntoProjectId: '00000000-0000-4000-8000-0000000000ff', version: 9 });
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
+    const said = await within(dialog).findByText(en('close.mergedElsewhere'));
+    expect(within(dialog).queryByRole('button', { name: en('close.confirm') })).toBeNull();
+    expect(within(dialog).queryByText(en('close.changed'))).toBeNull();
+    expect(within(dialog).queryByText(en('close.closedElsewhere'))).toBeNull();
+    await waitFor(() => expect(dialog.contains(document.activeElement) && said.closest('[tabindex="-1"]')?.contains(document.activeElement)).toBe(true));
+  });
+
+  it.each([
+    [
+      'Escape',
+      async (): Promise<void> => {
+        await userEvent.keyboard('{Escape}');
+      },
+    ],
+    [
+      'Cancel',
+      async (): Promise<void> => {
+        await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: core('common.action.cancel') }));
+      },
+    ],
+  ])('closed elsewhere: only the explanation is shown, and %s leaves the focus on the Stage bar heading', async (_, leave) => {
+    postSpy.mockRejectedValueOnce(new ApiError(409, { error: { code: 'PROJECT_MOVE_NOT_PERMITTED', message: 'The move is not allowed.' } }));
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Price' }));
+    current = detail({ state: 'completed', closedAt: '2026-10-26T10:00:00.000Z', version: 9 });
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.confirm') }));
+    const said = await within(dialog).findByText(en('close.closedElsewhere'));
+    await waitFor(() => expect(within(dialog).queryByText('The move is not allowed.')).toBeNull());
+    await waitFor(() => expect(said.closest('[tabindex="-1"]')?.contains(document.activeElement)).toBe(true));
+    await leave();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(within(bar()).getByRole('heading', { name: en('stageBar.heading') }));
+  });
+
+  it('a Try again that fails keeps the focus on Try again; a list that arrives moves it to the first reason', async () => {
+    const listed = getSpy.getMockImplementation()!;
+    let fail = true;
+    getSpy.mockImplementation((path: string) =>
+      path === '/api/v1/admin/projects/loss-reasons?active=true' && fail ? Promise.reject(new Error('down')) : listed(path),
+    );
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    await userEvent.click(await within(dialog).findByRole('button', { name: en('close.retryReasons') }));
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).queryByRole('button', { name: en('close.retryReasons') })));
+    expect(document.activeElement).not.toBe(document.body);
+    fail = false;
+    await userEvent.click(within(dialog).getByRole('button', { name: en('close.retryReasons') }));
+    const first = await within(dialog).findByRole('checkbox', { name: 'Price' });
+    await waitFor(() => expect(document.activeElement).toBe(first));
+  });
+
+  it.each([
+    ['Ctrl', { ctrlKey: true }],
+    ['Cmd', { metaKey: true }],
+    ['Shift', { shiftKey: true }],
+    ['middle', { button: 1 }],
+  ])('a %s click on the reminder link opens another tab: the window and its draft stay', async (_, init) => {
+    organizationRoles = ORGANIZATION_ROLES;
+    await renderPage();
+    await userEvent.click(within(bar()).getByRole('button', { name: en('stageBar.lose') }));
+    const dialog = await screen.findByRole('dialog', { name: en('close.title') });
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Price' }));
+    await userEvent.type(within(dialog).getByLabelText(en('close.comment')), 'Budget');
+    const reminder = await within(dialog).findByRole('region', { name: en('close.reminder.title') });
+    fireEvent.click(within(reminder).getByRole('link', { name: en('close.reminder.link') }), init);
+    expect(screen.getByRole('dialog', { name: en('close.title') })).toBe(dialog);
+    expect(within(dialog).getByRole('checkbox', { name: 'Price' })).toBeChecked();
+    expect(within(dialog).getByLabelText(en('close.comment'))).toHaveValue('Budget');
   });
 });

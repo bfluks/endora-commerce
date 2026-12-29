@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { ProjectSummary } from '@endora-commerce/contracts';
 import {
@@ -249,6 +249,7 @@ export function LossStagesCard({ figure }: { figure: Figure<LossesFigure> }): Re
 export function LossReasonsCard({ figure }: { figure: Figure<LossesFigure> }): ReactNode {
   const t = useTranslation('projects');
   const { language } = useAppLanguage();
+  const sharesNoteId = useId();
   return (
     <FigureCard
       title={t('analytics.lossReasons.title')}
@@ -258,24 +259,30 @@ export function LossReasonsCard({ figure }: { figure: Figure<LossesFigure> }): R
       emptyMessage={t('analytics.losses.empty')}
     >
       {({ data }): ReactNode => (
-        <Table aria-label={t('analytics.lossReasons.title')}>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('analytics.lossReasons.col.reason')}</TableHead>
-              <TableHead className="text-right">{t('analytics.col.lost')}</TableHead>
-              <TableHead className="text-right">{t('analytics.col.share')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data.byReason.map((row) => (
-              <TableRow key={row.lossReasonId}>
-                <TableCell className="[overflow-wrap:anywhere]">{row.name}</TableCell>
-                <TableCell className="text-right tabular-nums">{row.count}</TableCell>
-                <TableCell className="text-right tabular-nums">{percentLabel(row.share, language)}</TableCell>
+        <>
+          <Table aria-label={t('analytics.lossReasons.title')} aria-describedby={sharesNoteId}>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('analytics.lossReasons.col.reason')}</TableHead>
+                <TableHead className="text-right">{t('analytics.col.lost')}</TableHead>
+                <TableHead className="text-right">{t('analytics.col.share')}</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {data.byReason.map((row) => (
+                <TableRow key={row.lossReasonId}>
+                  <TableCell className="[overflow-wrap:anywhere]">{row.name}</TableCell>
+                  <TableCell className="text-right tabular-nums">{row.count}</TableCell>
+                  <TableCell className="text-right tabular-nums">{percentLabel(row.share, language)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {/* `specs/223-project-value-and-parties/` FR-042: a Project lost for several reasons counts under each. */}
+          <p id={sharesNoteId} className="mt-2 text-xs text-muted-foreground">
+            {t('analytics.lossReasons.sharesNote')}
+          </p>
+        </>
       )}
     </FigureCard>
   );

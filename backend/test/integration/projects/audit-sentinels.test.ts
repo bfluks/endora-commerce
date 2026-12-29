@@ -7,7 +7,7 @@ import {
 } from '@endora-commerce/contracts';
 import { expectNoAuditValues } from '@endora-commerce/test-kit/audit';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
-import { removeCrmAssets, seedCrmAsset } from '../../helpers/seed-crm.js';
+import { removeCrmAssets, seedCrmAsset, seedCrmOrganization } from '../../helpers/seed-crm.js';
 import { PROJECTS_AUDIT_KEYS } from '../../../../packages/modules/projects/src/backend/services/project-audit-state.js';
 import {
   callProjects,
@@ -188,7 +188,8 @@ describe('projects — the audit log carries no free text (D-288, #1226)', () =>
       await refresh();
       await ok(
         await callProjects(h, 'POST', `/${project.id}/close`, {
-          payload: { outcome: 'lost', lossReasonId: reasons.other, comment: S.lossComment, version: project.version },
+          // `specs/223-project-value-and-parties/` FR-037: the reasons by the new key.
+          payload: { outcome: 'lost', lossReasonIds: [reasons.other], comment: S.lossComment, version: project.version },
         }),
       );
       await refresh();
@@ -279,6 +280,14 @@ describe('projects — the audit log carries no free text (D-288, #1226)', () =>
     }
   });
 
+  it('the close records its reasons by code, the comment by length only (223 FR-037, data-model §7)', async () => {
+    expect((await entryOf('projects.project.close')).stateAfter).toMatchObject({
+      lossReasonCode: 'other',
+      lossReasonCodes: ['other'],
+      lossCommentLength: S.lossComment.length,
+    });
+  });
+
   it('the history serves the names from the Project’s own store, as older entries carried them', async () => {
     const response = await callProjects(h, 'GET', `/${project.id}/history?limit=100`);
     expect(response.statusCode, response.body).toBe(200);
@@ -312,5 +321,56 @@ describe('projects — the audit log carries no free text (D-288, #1226)', () =>
     expect(response.body).not.toContain('changedFields');
     expect(response.body).not.toContain('valueChangeId');
     expect(response.body).not.toContain('taskTitles');
+  });
+});
+
+/**
+ * `specs/223-project-value-and-parties/` FR-034, data-model §7 — an Organization's
+ * role is audited by id (`roleId`, a create's `organizationRoles`); its names,
+ * free text an operator typed, go to the Project's own store.
+ */
+describe('projects — Organization roles in the audit log carry no name (223)', () => {
+  let h: BackendServerHandle;
+  let projectId = '';
+  const roleIds: string[] = [];
+  const ROLE_FIRST = 'S223-ROLE-FIRST';
+  const ROLE_NEXT = 'S223-ROLE-NEXT';
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+    const organizationId = await seedCrmOrganization(h.em(), 'S223 roles');
+    for (const name of [ROLE_FIRST, ROLE_NEXT]) {
+      const response = await callProjects(h, 'POST', '/organization-roles', {
+        payload: { defaultName: `${name} ${Date.now()}`, name: { en: name, pl: name } },
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      roleIds.push((response.json() as { data: { id: string } }).data.id);
+    }
+    const project = await createProject(h, {
+      title: 'S223 roles',
+      organizationIds: [organizationId],
+      roles: [{ organizationId, roleId: roleIds[0]! }],
+    });
+    projectId = project.id;
+    const changed = await callProjects(h, 'PUT', `/${projectId}/organizations`, {
+      payload: { organizationIds: [organizationId], roles: [{ organizationId, roleId: roleIds[1]! }] },
+    });
+    expect(changed.statusCode, changed.body).toBe(200);
+  });
+
+  afterAll(async () => {
+    await deleteProjects(h, [projectId]);
+    await h.em().getConnection().execute(`delete from "project_organization_roles" where "id" = any(?::uuid[])`, [`{${roleIds.join(',')}}`]);
+    await teardownBackendServer(h);
+  });
+
+  it('a create with a role and a change of role carry no role name, and only keys of PROJECTS_AUDIT_KEYS', async () => {
+    const audited = await h.auditLogService.query({ objectType: 'project', objectId: projectId });
+    expect(audited.map((entry) => entry.action)).toEqual(
+      expect.arrayContaining(['projects.project.create', 'projects.project.organization_role_set']),
+    );
+    expectNoAuditValues(audited, [ROLE_FIRST, ROLE_NEXT]);
+    const keys = new Set(audited.flatMap((entry) => [...Object.keys(entry.stateBefore ?? {}), ...Object.keys(entry.stateAfter ?? {})]));
+    expect([...keys].filter((key) => !PROJECTS_AUDIT_KEYS.has(key)).sort()).toEqual([]);
   });
 });

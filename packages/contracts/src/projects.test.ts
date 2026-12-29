@@ -161,6 +161,30 @@ describe('§2.1 PUT /projects/:id/organizations and /members', () => {
   });
 });
 
+describe('223 §2 Organization roles in POST /projects and PUT /projects/:id/organizations', () => {
+  const refinedSet = projects.SetProjectOrganizationsBodySchema.superRefine(projects.refineProjectOrganizationRoles);
+  const refinedCreate = projects.CreateProjectBodySchema.superRefine(projects.refineProjectOrganizationRoles);
+
+  it.each([
+    ['no roles: an old client', { organizationIds: [UUID_A] }, true],
+    ['a role and a cleared one', { organizationIds: [UUID_A, UUID_B], roles: [{ organizationId: UUID_A, roleId: UUID_C }, { organizationId: UUID_B, roleId: null }] }, true],
+    ['an Organization named twice', { organizationIds: [UUID_A], roles: [{ organizationId: UUID_A, roleId: UUID_C }, { organizationId: UUID_A, roleId: null }] }, false],
+    ['an Organization not in organizationIds', { organizationIds: [UUID_A], roles: [{ organizationId: UUID_B, roleId: UUID_C }] }, false],
+    ['a role that is not an id', { organizationIds: [UUID_A], roles: [{ organizationId: UUID_A, roleId: 'designer' }] }, false],
+  ])('%s', (_case, body, valid) => {
+    expect(refinedSet.safeParse(body).success).toBe(valid);
+    expect(refinedCreate.safeParse({ title: 'With roles', ...body }).success).toBe(valid);
+    // The body the create route validates with, by the name its custom-field write declares.
+    expect(projects.CreateProjectRequestBodySchema.safeParse({ title: 'With roles', ...body }).success).toBe(valid);
+  });
+
+  it('names the offending entry of roles', () => {
+    const parsed = refinedSet.safeParse({ organizationIds: [UUID_A], roles: [{ organizationId: UUID_B, roleId: null }] });
+    expect(parsed.success).toBe(false);
+    expect(parsed.error!.issues.map((issue) => issue.path.join('.'))).toEqual(['roles.0.organizationId']);
+  });
+});
+
 describe('§2.2 Stages', () => {
   it('create: accepts a name and colour with the documented attributes', () => {
     accepts(projects.CreateProjectStageBodySchema, { name: 'Design', color: '#3366ff' });
@@ -293,7 +317,6 @@ describe('§2.2 move, close, reopen', () => {
       comment: 'Went with the competitor',
       version: 4,
     });
-    rejects(projects.CloseProjectBodySchema, { outcome: 'lost', version: 4 });
     rejects(projects.CloseProjectBodySchema, { outcome: 'cancelled', version: 4 });
     rejects(projects.CloseProjectBodySchema, { outcome: 'completed' });
     rejects(projects.CloseProjectBodySchema, {
@@ -302,6 +325,34 @@ describe('§2.2 move, close, reopen', () => {
       comment: 'x'.repeat(2001),
       version: 4,
     });
+  });
+
+  it('close (223 FR-037, FR-038, FR-040): several reasons, each once; the old single body as today', () => {
+    // "At least one loss reason" is asked by the route and the port, not the schema (research R-8).
+    accepts(projects.CloseProjectBodySchema, { outcome: 'lost', version: 4 });
+    accepts(projects.CloseProjectBodySchema, { outcome: 'lost', lossReasonIds: [UUID_A, UUID_B], version: 4 });
+    accepts(projects.CloseProjectBodySchema, { outcome: 'lost', lossReasonId: UUID_A, lossReasonIds: [UUID_A, UUID_B], version: 4 });
+    rejects(projects.CloseProjectBodySchema, { outcome: 'lost', lossReasonIds: [], version: 4 });
+    rejects(projects.CloseProjectBodySchema, { outcome: 'lost', lossReasonIds: [UUID_A, UUID_A.toUpperCase()], version: 4 });
+    rejects(projects.CloseProjectBodySchema, {
+      outcome: 'lost',
+      lossReasonIds: Array.from({ length: 51 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`),
+      version: 4,
+    });
+    accepts(projects.CloseProjectBodySchema, { outcome: 'completed', winReasonIds: [UUID_A, UUID_B], version: 4 });
+    accepts(projects.CloseProjectBodySchema, { outcome: 'completed', winReasonIds: [], version: 4 });
+    rejects(projects.CloseProjectBodySchema, { outcome: 'completed', winReasonIds: [UUID_B, UUID_B], version: 4 });
+    rejects(projects.CloseProjectBodySchema, { outcome: 'completed', lossReasonIds: [UUID_A], version: 4 });
+    rejects(projects.CloseProjectBodySchema, { outcome: 'lost', winReasonIds: [UUID_A], lossReasonId: UUID_A, version: 4 });
+  });
+
+  it('the win reasons list and the close reasons of a Project (223 FR-036, FR-039)', () => {
+    accepts(projects.CreateProjectWinReasonBodySchema, { name: { en: 'Best price' }, defaultName: 'Best price' });
+    rejects(projects.UpdateProjectWinReasonBodySchema, {});
+    expect(projects.ProjectWinReasonSchema).toBe(projects.ProjectLossReasonSchema);
+    const shape = projects.ProjectDetailSchema.shape;
+    expect(shape.lossReasons.safeParse([{ id: UUID_A, name: 'Price' }]).success).toBe(true);
+    expect(shape.winReasons.safeParse(undefined).success).toBe(true);
   });
 
   it('reopen: needs the version', () => {
@@ -409,13 +460,17 @@ describe('§2.5 configuration', () => {
     rejects(projects.UpdateProjectLossReasonBodySchema, { code: 'budget' });
   });
 
-  it('Roles and loss reasons: a name in any translation language, not only English and Polish (issue #2583)', () => {
+  it('Roles, loss reasons, Organization roles and win reasons: a name in any translation language, not only English and Polish (issue #2583)', () => {
     const name = { en: 'Installer', pl: 'Monter', de: 'Monteur', 'de-AT': 'Monteur', fr: 'Installateur' };
     for (const schema of [
       projects.CreateProjectRoleBodySchema,
       projects.UpdateProjectRoleBodySchema,
       projects.CreateProjectLossReasonBodySchema,
       projects.UpdateProjectLossReasonBodySchema,
+      projects.CreateProjectOrganizationRoleBodySchema,
+      projects.UpdateProjectOrganizationRoleBodySchema,
+      projects.CreateProjectWinReasonBodySchema,
+      projects.UpdateProjectWinReasonBodySchema,
     ]) {
       expect(schema.parse({ name, defaultName: 'Installer' }).name).toEqual(name);
       rejects(schema, { name: { x: 'Too short a code' }, defaultName: 'Installer' });
@@ -553,6 +608,8 @@ describe('ports, events and error codes', () => {
       'PROJECT_RECORD_ALREADY_LINKED',
       'PROJECT_LINK_ORGANIZATION_MISMATCH',
       'PROJECT_NOTE_NOT_AUTHOR',
+      'PROJECT_WIN_REASON_INVALID',
+      'PROJECT_WIN_REASON_REQUIRED',
     ]) {
       expect(projects.PROJECTS_ERROR_CODES).toContain(code);
     }

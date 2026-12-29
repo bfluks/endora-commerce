@@ -620,6 +620,46 @@ describe('projects (contract) — §2.1 Projects, §2.2 Stages and moves', () =>
         expect(errorShape(lost.body)).toMatchObject({ code: 'PROJECT_LOSS_REASON_INVALID' });
       }));
 
+    it('POST /close (223 FR-037, FR-040): a lost close naming no reason is 400 VALIDATION_FAILED at lossReasonId, as before', async () =>
+      withTasksOff(async () => {
+        const project = await make();
+        const response = await callProjects(h, 'POST', `/${project.id}/close`, {
+          payload: { outcome: 'lost', version: project.version },
+        });
+        expect(response.statusCode, response.body).toBe(400);
+        expect(errorShape(response.body)).toMatchObject({ code: 'VALIDATION_FAILED' });
+        expect(JSON.stringify(errorShape(response.body))).toContain('lossReasonId');
+        // The old body still answers a ProjectDetail with the one reason and the list of them.
+        const closed = await callProjects(h, 'POST', `/${project.id}/close`, {
+          payload: { outcome: 'lost', lossReasonId: reasons.price, version: project.version },
+        });
+        expect(closed.statusCode, closed.body).toBe(200);
+        expect(ProjectDetailResponseSchema.parse(closed.json()).data).toMatchObject({
+          lossReason: { id: reasons.price, name: 'Price' },
+          lossReasons: [{ id: reasons.price, name: 'Price' }],
+          winReasons: [],
+        });
+      }));
+
+    it('POST /close (223 FR-037): more than 50 loss reasons once lossReasonId is counted with lossReasonIds is 400 at lossReasonIds', async () =>
+      withTasksOff(async () => {
+        const project = await make();
+        const fifty = Array.from({ length: 50 }, () => randomUUID());
+        const response = await callProjects(h, 'POST', `/${project.id}/close`, {
+          payload: { outcome: 'lost', lossReasonId: reasons.price, lossReasonIds: fifty, version: project.version },
+        });
+        expect(response.statusCode, response.body).toBe(400);
+        expect(errorShape(response.body)).toMatchObject({ code: 'VALIDATION_FAILED' });
+        expect(JSON.stringify(errorShape(response.body))).toContain('lossReasonIds');
+        expect((await getProject(h, project.id)).state).toBe('open');
+        // The same id under both keys is one reason: fifty in all is within the limit, and only refused as unknown.
+        const united = await callProjects(h, 'POST', `/${project.id}/close`, {
+          payload: { outcome: 'lost', lossReasonId: fifty[0]!.toUpperCase(), lossReasonIds: fifty, version: project.version },
+        });
+        expect(united.statusCode, united.body).toBe(422);
+        expect(errorShape(united.body)).toMatchObject({ code: 'PROJECT_LOSS_REASON_INVALID' });
+      }));
+
     it('POST /close and /reopen answer a ProjectDetail; reopening an open Project is refused', async () =>
       withTasksOff(async () => {
         const project = await make();

@@ -69,8 +69,18 @@ One window for both outcomes, from the existing `CloseProjectDialog`:
 - **Reminder**, while an Organization role is active: the project's Organizations with their roles, *No
   role* where one is missing, *No Organization* where there is none, and a link to the section. It is
   text, not an error, and never disables the button.
-- If the reasons cannot be loaded the window says so and the server decides.
-- The project shows all its reasons; the losses card says that shares can add up to more than 100 %.
+- While the reasons load a lost close waits; if they cannot be loaded the window says so and offers *Try again*, for
+  both outcomes. A lost close needs a reason chosen from the list read; with no active loss reason at all the window
+  says so. A completion may still be sent after a failure, and the server decides. A *Try again* that fails keeps
+  the focus on *Try again*; the list, once it arrives, gives it to the first reason.
+- After a refused or failed close the focus moves to the message in the window; a missing or newly required reason
+  moves it to the first reason instead. A project closed or merged into another meanwhile shows only its own
+  explanation, which takes the focus, and no confirm; leaving the window then puts the focus on the Stage bar's
+  heading, the button that opened it being gone.
+- The reminder's link, on a plain click, closes the window, scrolls to the Organizations section on the Overview tab
+  and focuses its heading. A click that opens another tab (Ctrl, Cmd, Shift, middle button) leaves the window and its
+  draft as they are.
+- The project shows all its reasons; the losses card says that shares can add up to more than 100%.
 
 ## 6. Accessibility
 

@@ -1,4 +1,4 @@
-import { LockMode } from '@mikro-orm/core';
+import { ForeignKeyConstraintViolationException, LockMode } from '@mikro-orm/core';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   ERROR_CODES,
@@ -12,15 +12,19 @@ import type { CommandBus } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
 import { randomUUID } from 'crypto';
 import type { ProjectLossReason } from '../entities/project-loss-reason.entity.js';
+import type { ProjectOrganizationRole } from '../entities/project-organization-role.entity.js';
+import type { ProjectWinReason } from '../entities/project-win-reason.entity.js';
 import type { ProjectRole as ProjectRoleEntity } from '../entities/project-role.entity.js';
 import { isUuid } from './project-access.js';
 
 /**
- * The two configuration dictionaries of `projects` — Project Roles and loss
+ * The configuration dictionaries of `projects` — Project Roles and loss
  * reasons (`specs/163-projects-and-tasks/`, User Story 4; `data-model.md`
- * §2.1; `contracts/admin-api.md` §2.5). One shape, one set of writes, so one
- * implementation; `role-service.ts` and `loss-reason-service.ts` say which
- * table it writes and what "in use" means for it.
+ * §2.1; `contracts/admin-api.md` §2.5), and Organization roles
+ * (`specs/223-project-value-and-parties/` FR-026). One shape, one set of
+ * writes, so one implementation; `role-service.ts`, `loss-reason-service.ts`,
+ * `organization-role-service.ts` and `win-reason-service.ts` (FR-036) say
+ * which table it writes and what "in use" means for it.
  *
  * Every write is one Command (Constitution XIII) with `objectType`
  * `project_role` or `project_loss_reason` and the actions `<prefix>.create`,
@@ -28,7 +32,8 @@ import { isUuid } from './project-access.js';
  * before the Command; the delete checks again inside it, on the locked row.
  *
  * **Concurrency (issue #453).** A create and a rename take the dictionary's
- * advisory lock (`projects.dictionary:<table>`) first inside their Command,
+ * advisory lock (`projects.dictionary:<table>`) first inside their Command —
+ * an archive and a restore too, before they lock the row —
  * and only then check the name — and, for a create, pick the code and read the
  * next position. Two creates of one name therefore answer `201` and
  * `409 nameTaken`, never a collision on the code's unique index and never a
@@ -52,13 +57,26 @@ import { isUuid } from './project-access.js';
  * applies. Nothing here grants or withdraws a permission (FR-009).
  */
 
-type DictionaryEntity = typeof ProjectRoleEntity | typeof ProjectLossReason;
+/**
+ * The key of a dictionary's advisory lock (`pg_advisory_xact_lock(hashtextextended(key, 0))`):
+ * taken exclusively by its create, rename, archive and restore, and shared by a completion that
+ * asks whether a win reason is active (`move-service.ts`).
+ */
+export function dictionaryLockKey(table: DictionaryDefinition['table']): string {
+  return `projects.dictionary:${table}`;
+}
+
+type DictionaryEntity =
+  | typeof ProjectRoleEntity
+  | typeof ProjectLossReason
+  | typeof ProjectOrganizationRole
+  | typeof ProjectWinReason;
 
 export interface DictionaryDefinition {
   entity: DictionaryEntity;
-  table: 'project_roles' | 'project_loss_reasons';
-  objectType: 'project_role' | 'project_loss_reason';
-  actionPrefix: 'projects.role' | 'projects.loss_reason';
+  table: 'project_roles' | 'project_loss_reasons' | 'project_organization_roles' | 'project_win_reasons';
+  objectType: 'project_role' | 'project_loss_reason' | 'project_organization_role' | 'project_win_reason';
+  actionPrefix: 'projects.role' | 'projects.loss_reason' | 'projects.organization_role' | 'projects.win_reason';
   /** The code an empty slug falls back to. */
   fallbackCode: string;
   /** Whether a Project or a Template uses row `id` — read on the Command's `em`. */
@@ -213,7 +231,14 @@ export class DictionaryService {
         this.#assertDeletable(locked, await this.definition.inUse(scoped, id));
         const before = snapshot(locked);
         scoped.remove(locked);
-        await scoped.flush();
+        try {
+          await scoped.flush();
+        } catch (error) {
+          // A row that names it through a foreign key the question above did
+          // not see: the schema's refusal is the same answer.
+          if (error instanceof ForeignKeyConstraintViolationException) this.#assertDeletable(locked, true);
+          throw error;
+        }
         return { result: null, before, after: null };
       },
     });
@@ -227,7 +252,12 @@ export class DictionaryService {
       objectType,
       objectId: id,
       run: async ({ em: tx }) => {
-        const row = await this.#find(tx as EntityManager, id, true);
+        const scoped = tx as EntityManager;
+        // The dictionary's turn, then the row — the order a create and a rename take. A
+        // completion naming no win reason holds the same turn shared while it asks whether one
+        // is active (`move-service.ts`), so a restore is seen by it or waits for it.
+        await this.#lockDictionary(scoped);
+        const row = await this.#find(scoped, id, true);
         if (!row) throw notFound();
         const wasArchived = row.archivedAt != null;
         if (wasArchived === archived) return { result: null, skipAudit: true };
@@ -258,9 +288,7 @@ export class DictionaryService {
 
   /** The dictionary's advisory lock, held until the Command's transaction ends. */
   async #lockDictionary(em: EntityManager): Promise<void> {
-    await em.execute('select pg_advisory_xact_lock(hashtextextended(?, 0))', [
-      `projects.dictionary:${this.definition.table}`,
-    ]);
+    await em.execute('select pg_advisory_xact_lock(hashtextextended(?, 0))', [dictionaryLockKey(this.definition.table)]);
   }
 
   async #find(em: EntityManager, id: string, lock = false): Promise<Row | null> {

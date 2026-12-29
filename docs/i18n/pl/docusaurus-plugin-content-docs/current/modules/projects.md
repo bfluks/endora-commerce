@@ -37,9 +37,11 @@ przez operatora w ten sam sposób.
 Projekty są w menu bocznym w sekcji **Projekty i zadania → Projekty**
 (`/projects`), dla administratorów, którzy mogą przeglądać projekty. Ich
 konfiguracja to jedna pozycja tej samej sekcji, **Konfiguracja projektów**, dla
-administratorów, którzy mogą konfigurować projekty: trzy karty, **Szablony**
-(`/projects/settings`), **Role** (`/projects/settings/roles`) i **Powody
-utraty** (`/projects/settings/loss-reasons`). Dotychczasowe adresy,
+administratorów, którzy mogą konfigurować projekty: pięć kart, **Szablony**
+(`/projects/settings`), **Role w projekcie** (`/projects/settings/roles`), **Powody
+utraty** (`/projects/settings/loss-reasons`), **Role organizacji**
+(`/projects/settings/organization-roles`) i **Powody wygranej**
+(`/projects/settings/win-reasons`). Dotychczasowe adresy,
 `/projects/templates`, `/projects/roles` i `/projects/loss-reasons`, nadal
 otwierają te same karty. Jest tam też
 **Analityka** (`/projects/analytics`), dla administratorów, którzy mogą
@@ -89,9 +91,12 @@ operator jakieś zdefiniował (zob. *Pola niestandardowe*).
 nimi jest **pasek etapów**: wszystkie etapy w kolejności, z zaznaczonym
 bieżącym, jego termin i tylko to, co projekt może zrobić dalej — przycisk dla
 każdego przejścia dozwolonego przez jego przebieg, *Zamknij jako zrealizowany*
-tam, gdzie bieżący etap pozwala zakończyć projekt, oraz *Zamknij jako
-utracony*, który pyta o powód utraty i opcjonalny komentarz. Zamknięty projekt
-mówi, kiedy i w którym etapie się zakończył, i pozwala go *Otworzyć ponownie*.
+tam, gdzie bieżący etap pozwala zamknąć projekt jako zrealizowany, oraz *Zamknij jako
+utracony*, który pyta o jeden lub kilka powodów utraty i opcjonalny komentarz.
+*Zamknij jako zrealizowany* pyta o powody wygranej, gdy operator prowadzi ich
+listę, a w przeciwnym razie od razu zamyka projekt jako zrealizowany (zob. *Zamykanie projektu*).
+Zamknięty projekt mówi, kiedy i w którym etapie się zakończył, z każdym powodem
+zamknięcia, i pozwala go *Otworzyć ponownie*.
 Gdy w międzyczasie ktoś inny zmienił projekt albo inny moduł odrzuci zmianę,
 ekran mówi dlaczego i pokazuje projekt w obecnym stanie; gdy zmianę odrzuci
 blokada zakończenia, wymienia też otwarte zadania, które ją zatrzymały, każde
@@ -114,10 +119,26 @@ Jego zakładki:
   wpisano, i o tym informuje, a ponowne **Zapisz** zapisuje twoją wartość
   w miejsce cudzej — bez odświeżania strony. Pole dodane do *Przeglądu* przez
   inny moduł zmienia się tak samo.
+  Sekcja **Organizacje** wymienia organizacje projektu, każdą z jej rolą — albo
+  *Bez roli*, chyba że nie ma żadnej roli organizacji — i informuje, gdy ta rola
+  jest zarchiwizowana. Administrator,
+  który może tworzyć i prowadzić projekty, zmienia je na miejscu: ołówek
+  otwiera cały zestaw, w którym dodaje się organizację przez wyszukiwarkę
+  (podpowiada tylko organizacje z Twojego zasięgu), wybiera rolę albo jej brak
+  przy każdej i usuwa organizację; **Zapisz** wysyła cały zestaw naraz. Gdy
+  tylko dodasz organizację, sekcja informuje, że administratorzy bez dostępu do
+  niej nie zobaczą projektu. Odmowa — organizacja, do której wciąż należy
+  podpięty dokument — zachowuje Twoje zmiany i podaje powód; rola zarchiwizowana
+  w międzyczasie nie jest już oferowana. Gdy ktoś inny zmienił projekt
+  wcześniej, sekcja wczytuje go ponownie i nanosi na jego zestaw tylko Twoje
+  zmiany — dodane i usunięte organizacje oraz zmienione role: to, co dodała ta
+  osoba, zostaje, a to, co usunęła, nie wraca, chyba że to Twój dodatek; gdzie
+  rolę tej samej organizacji zmieniła też ta osoba, widać Twoją, z nazwą
+  organizacji, i decyzja należy do Ciebie. Sprawdź i **Zapisz** ponownie.
 - **Etapy** — jeden wiersz na etap, z planowanym czasem trwania, rolami
   odpowiedzialnymi i terminem. *Edytuj* otwiera jeden etap naraz: nazwę, kolor,
   planowany czas trwania, role odpowiedzialne, dni alertów, blokadę zakończenia,
-  informację, czy z danego etapu można zakończyć projekt, oraz termin ustawiony
+  informację, czy z danego etapu można zamknąć projekt jako zrealizowany, oraz termin ustawiony
   ręcznie — wszystko zapisywane jednym przyciskiem *Zapisz* tego etapu; otwarcie
   innego etapu przy niezapisanych zmianach wymaga potwierdzenia. Tutaj dodaje
   się etapy (na końcu), przesuwa je w górę lub w dół i usuwa — usunięcie
@@ -157,7 +178,10 @@ Jego zakładki:
   jak zostały zapisane. Organizacja spoza Twojego zasięgu, do której projekt kiedyś
   należał, nie jest w niej wymieniana. Osoby, organizacje, etapy i role są
   podawane z nazwy, nigdy jako identyfikatory: zmiana członków wymienia, kogo
-  dodano, kogo usunięto i komu zmieniono role; zmiana przebiegu wymienia
+  dodano, kogo usunięto i komu zmieniono role; zmiana roli organizacji podaje
+  organizację oraz rolę przed zmianą i po niej, pod nazwami, jakie rola miała
+  w tamtej chwili, więc późniejsza zmiana nazwy roli nie zmienia historii;
+  zmiana przebiegu wymienia
   przejścia, które dopuściła i wycofała; zmiana zadań etapu wymienia zadania
   dodane, zmienione i usunięte. Osoba, której nie ma już w projekcie, albo etap,
   którego projekt już nie ma, są opisane właśnie tak.
@@ -178,8 +202,8 @@ ma, gdy projektu nie da się odczytać.
 **Na ekranie organizacji** sekcja **Projekty** na karcie **Sprzedaż** wymienia projekty tej organizacji,
 które możesz zobaczyć, od najnowszych — dziesięć najnowszych; gdy jest ich
 więcej, panel podaje, ile ich jest, i prowadzi odnośnikiem *Wszystkie projekty*
-do listy projektów zawężonej do tej organizacji — każdy z numerem jako odnośnikiem, tytułem, stanem i
-bieżącym etapem. Administratorzy, którzy mogą tworzyć projekty, mają tam
+do listy projektów zawężonej do tej organizacji — każdy z numerem jako odnośnikiem, tytułem, rolą
+organizacji w tym projekcie (albo *Bez roli*), stanem i bieżącym etapem. Administratorzy, którzy mogą tworzyć projekty, mają tam
 przycisk *Nowy projekt*, który otwiera formularz z wybraną już organizacją.
 
 **Paleta poleceń** (⌘K / Ctrl+K) proponuje pozycje *Projekty*, *Nowy projekt*,
@@ -204,15 +228,17 @@ kopię i ją otwiera; *Archiwizuj* usuwa szablon z wyboru w *Nowym projekcie*, a
 
 **Tworzenie projektu.** Projekt tworzy się z tytułem i etapami, w kolejności;
 opcjonalnie z opisem, wartością z walutą, datą rozpoczęcia (dzisiejszą, jeśli
-jej nie podano), organizacjami, członkami z ich rolami oraz ustawieniem, kto go
-widzi. Projekt dostaje numer, jest **otwarty** i zaczyna od **pierwszego
+jej nie podano), organizacjami — każdą z rolą, wybieraną obok niej, o ile
+jest dostępna choć jedna rola organizacji — członkami z ich rolami oraz
+ustawieniem, kto go widzi. Gdy wybierzesz organizację, formularz informuje, że
+administratorzy bez dostępu do niej nie zobaczą projektu. Projekt dostaje numer, jest **otwarty** i zaczyna od **pierwszego
 etapu**. Każda wskazana organizacja musi być dostępna dla osoby tworzącej
 projekt, a każdy członek i każda dopisana osoba musi być aktywnym
 administratorem. Członek może pełnić dowolną liczbę ról, także żadnej.
 
 **Etapy.** Każdy etap ma nazwę, kolor, planowany czas trwania w dniach, role
-odpowiedzialne za niego oraz informację, czy z tego etapu można zakończyć
-projekt. Zakończenie jest dozwolone z ostatniego etapu, chyba że etapy mówią
+odpowiedzialne za niego oraz informację, czy z tego etapu można zamknąć
+projekt jako zrealizowany. Jest to dozwolone z ostatniego etapu, chyba że etapy mówią
 inaczej. Etap przechowuje też to, czy jest **blokadą zakończenia** dla swoich
 zadań, oraz własne **zadania etapu** — jedno i drugie opisano niżej w sekcji
 *Zadania etapów i blokada zakończenia* — a także liczby dni przed terminem, w
@@ -238,10 +264,11 @@ planowany czas trwania — zostaje bez zmian, a pasek etapów informuje, że
 ustawiono go ręcznie. Ponowne wejście do etapu rozpoczyna go od nowa.
 
 **Zamykanie.** Projekt zamyka się jako **zrealizowany** z etapu, z którego
-zakończenie jest dozwolone, albo jako **utracony** z dowolnego etapu — z
-powodem utraty z listy i opcjonalnym komentarzem; zapisywany jest etap, w
-którym projekt utracono. Zamknięty projekt można **ponownie otworzyć**: wraca do
-etapu, w którym go zamknięto, a jego wynik zostaje wyczyszczony.
+jest to dozwolone, albo jako **utracony** z dowolnego etapu — z
+jednym lub kilkoma powodami utraty z listy i opcjonalnym komentarzem; zapisywany
+jest etap, w którym projekt utracono. Zamknięty projekt można **ponownie
+otworzyć**: wraca do etapu, w którym go zamknięto, a jego wynik i powody zostają
+wyczyszczone; historia zmian je zachowuje.
 
 **Dwie osoby naraz.** Każde przejście, zamknięcie, ponowne otwarcie i edycja
 wskazuje wersję projektu, na której ją wykonano. Jeśli w międzyczasie ktoś inny
@@ -326,7 +353,7 @@ o który nie można zapytać, nie uznaje się za usunięty.
 *Aranżacja salonu* albo *Roczna umowa ramowa*: domyślny opis, role projektowe
 oraz etapy ze wszystkim, co ma etap projektu — planowanym czasem trwania,
 rolami odpowiedzialnymi, alertami o terminie, blokadą zakończenia, informacją,
-czy z etapu można zakończyć projekt, i zadaniami etapu — a także przebieg
+czy z etapu można zamknąć projekt jako zrealizowany, i zadaniami etapu — a także przebieg
 między nimi. Szablon nie ma organizacji, członków, wartości ani powiązanych
 rekordów.
 
@@ -348,7 +375,7 @@ istnieje.
 można zmieniać bez wpływu na oryginał. **Archiwizacja** szablonu usuwa go z
 wyboru dla nowych projektów; szablon zostaje zachowany i można go przywrócić.
 
-## Role projektowe
+## Role w projekcie
 
 **Rola projektowa** mówi, co członek robi w jednym projekcie — *Handlowiec*,
 *Kierownik Projektu* albo własna rola, na przykład *Projektant*, *Instalator*
@@ -364,7 +391,7 @@ uprawnieniami oraz reguły z sekcji *Kto widzi projekt*. Bycie członkiem
 projektu, w dowolnej roli, jest jednym ze sposobów, by projekt *widzieć*, ale
 nigdy sposobem, by go zmieniać.
 
-**Role** (`/projects/settings/roles`) wymieniają wszystkie role z nazwą w
+Karta **Role w projekcie** (`/projects/settings/roles`) wymienia wszystkie role z nazwą w
 każdym języku włączonym na ekranie Języki. *Handlowiec* i *Kierownik Projektu*
 są dostępne od początku i oznaczone jako **Wbudowana**.
 
@@ -391,14 +418,92 @@ są dostępne od początku i oznaczone jako **Wbudowana**.
 ## Powody utraty
 
 **Powody utraty** (`/projects/settings/loss-reasons`) to powody, z jakich projekt może
-zostać zamknięty jako utracony; jeden z nich trzeba wybrać przy zamykaniu
-projektu. *Cena*, *Wybór konkurencji*, *Anulowany przez klienta*, *Brak
+zostać zamknięty jako utracony; co najmniej jeden z nich trzeba wybrać przy
+zamykaniu projektu. *Cena*, *Wybór konkurencji*, *Anulowany przez klienta*, *Brak
 decyzji* i *Inny powód* są dostępne od początku i oznaczone jako **Wbudowany**.
-Ekran działa tak samo jak *Role projektowe*: powód dodaje się z nazwą w każdym
+Ekran działa tak samo jak *Role w projekcie*: powód dodaje się z nazwą w każdym
 języku, można zmienić jego nazwę, zarchiwizować go i przywrócić, a usunąć taki,
 z którego nie utracono żadnego projektu. Zarchiwizowany powód nie jest już
 oferowany przy zamykaniu projektu i zostaje w projektach utraconych z jego
 powodu.
+
+## Powody wygranej
+
+**Powody wygranej** (`/projects/settings/win-reasons`) to powody, z jakich
+projekt został zrealizowany — *Najlepsza cena*, *Szybka dostawa*, *Stały
+klient*. Lista na początku jest pusta: żaden powód nie jest dostarczany. Ekran
+działa tak samo jak *Powody utraty*: powód dodaje się z nazwą w każdym języku,
+można zmienić jego nazwę, zarchiwizować go i przywrócić, a usunąć taki, z
+którego nie zrealizowano żadnego projektu. Zarchiwizowany powód nie jest już
+oferowany i zostaje w projektach zrealizowanych z jego powodu.
+
+**Gdy jest choć jeden aktywny powód wygranej, zamknięcie projektu jako
+zrealizowanego wymaga co najmniej jednego — także w integracjach.** Dopóki lista
+jest pusta albo każdy powód jest zarchiwizowany, projekt zamyka się jako
+zrealizowany jak dotąd, bez powodu. Integracja, która zamyka projekty jako
+zrealizowane przez API lub `projectCommandPort`, musi wtedy wysyłać
+`winReasonIds`, inaczej zostanie odrzucona (`422 PROJECT_WIN_REASON_REQUIRED`).
+
+## Zamykanie projektu
+
+Jedno okno zamyka projekt w obu przypadkach:
+
+- **Utracony**: aktywne powody utraty jako lista pól wyboru, co najmniej jeden,
+  i opcjonalny komentarz.
+- **Zrealizowany**: aktywne powody wygranej, co najmniej jeden, gdy jakiś jest
+  aktywny. Gdy nie ma czego wybrać ani o czym przypomnieć, *Zamknij jako
+  zrealizowany* zamyka projekt od razu, bez okna.
+- **Przypomnienie**: gdy jest choć jedna aktywna rola organizacji, okno wymienia
+  organizacje projektu z ich rolami — *Bez roli*, gdzie jej brak, *Brak
+  organizacji*, gdy nie ma żadnej — z odnośnikiem do sekcji *Organizacje*. To
+  tylko przypomnienie: nigdy nie blokuje zamknięcia i nie wysyła powiadomienia.
+  Odnośnik zamyka okno i przenosi do tej sekcji na karcie *Przegląd*, z fokusem
+  na jej nagłówku. Otwarty w innej karcie (kliknięcie z Ctrl, Cmd lub Shift
+  albo środkowym przyciskiem) zostawia okno i Twoje wybory bez zmian.
+
+Jeśli w czasie, gdy okno było otwarte, ktoś inny zmienił projekt, okno o tym
+mówi i wczytuje projekt ponownie; Twoje wybory zostają, a kolejne zamknięcie
+dotyczy projektu w obecnym stanie. Jeśli i to wczytanie się nie uda, okno o tym
+mówi: odśwież stronę, zanim zamkniesz projekt. Jeśli ktoś inny w międzyczasie
+zamknął projekt albo scalił go z innym projektem, okno o tym mówi i nie
+proponuje już potwierdzenia; po jego opuszczeniu fokus trafia na nagłówek paska
+etapów. Gdy zamknięcie zostanie odrzucone albo się nie uda, fokus przechodzi na
+komunikat okna. Powód
+zarchiwizowany w międzyczasie zostaje usunięty z wyboru i wymieniony z nazwy;
+pozostałe zostają. Powód wygranej dodany w międzyczasie zostaje pokazany, a
+okno prosi o wybranie powodu.
+
+Powody są wczytywane przy otwarciu okna. Zanim się wczytają, projektu nie można
+zamknąć jako utraconego; jeśli nie udało się ich wczytać, okno o tym mówi i
+proponuje *Spróbuj ponownie*. Zamknięcie jako zrealizowany można wtedy mimo to
+potwierdzić: jeśli powód wygranej jest wymagany, projekt nie zostanie zamknięty,
+a okno o tym poinformuje. Gdy żaden powód utraty nie jest używany, okno mówi, że
+najpierw trzeba go dodać albo przywrócić.
+
+Ekran projektu i jego *Historia zmian* pokazują każdy powód zamknięcia, nazwany
+według bieżącej listy.
+
+## Role organizacji
+
+**Rola organizacji** mówi, co organizacja robi w jednym projekcie —
+*Projektant*, *Wykonawca*, *Generalny wykonawca*. Każda organizacja projektu
+ma najwyżej jedną rolę, a rola jest zawsze opcjonalna. Lista na początku jest
+pusta: platforma nie dostarcza żadnej roli, a dopóki nie dodasz pierwszej,
+*Nowy projekt* i sekcja *Organizacje* nie proponują żadnej roli.
+
+**Role organizacji to wyłącznie etykiety.** Nie nadają ani nie odbierają
+uprawnień, a każda organizacja projektu, z rolą czy bez, liczy się przy tym,
+kto widzi projekt, dokładnie tak jak dotąd (zob. *Kto widzi projekt*).
+
+Ekran **Role organizacji** (`/projects/settings/organization-roles`) działa
+tak samo jak *Role w projekcie*: dodajesz rolę z nazwą w każdym języku,
+zmieniasz jej nazwę, archiwizujesz ją i przywracasz oraz usuwasz rolę, której
+nie używa żaden projekt. Zarchiwizowana rola nie jest już proponowana;
+organizacja, która ją ma, zachowuje ją — oznaczoną jako zarchiwizowana — dopóki
+ktoś nie wybierze innej. Każda zmiana roli organizacji trafia do *Historii
+zmian* projektu z nazwą roli z tamtej chwili. Przy scalaniu dwóch projektów lub
+dwóch organizacji role są przenoszone tak, jak opisują *Scalanie zduplikowanych
+projektów* i *Po scaleniu organizacji*.
 
 ## Kto widzi projekt
 
@@ -457,8 +562,8 @@ włącza ponownie na ekranie **Moduły** panelu administracyjnego
 
 Gdy moduł jest wyłączony:
 
-- pozycje *Projekty*, *Analityka*, *Szablony*, *Role projektowe* i *Powody
-  utraty* oraz wszystkie ich ekrany znikają z panelu administracyjnego, podobnie
+- pozycje *Projekty*, *Analityka*, *Szablony*, *Role w projekcie*, *Powody
+  utraty*, *Role organizacji* i *Powody wygranej* oraz wszystkie ich ekrany znikają z panelu administracyjnego, podobnie
   jak panel *Projekt* na ekranach zamówień, zapytań ofertowych, szans
   sprzedażowych i zadań, panel *Projekty* na ekranie organizacji, pozycje palety
   poleceń i projekty w wyszukiwaniu globalnym;
@@ -493,12 +598,12 @@ sprzed wyłączenia.
 | `projects:read` | Przeglądanie projektów — listy, pojedynczego projektu i jego historii etapów — z zastrzeżeniem obu reguł z sekcji *Kto widzi projekt*; także nazw, z których wybierają filtry listy i pola formularzy (organizacji w granicach swojego dostępu, administratorów). |
 | `projects:write` | Tworzenie, edycja i usuwanie projektów; ustawianie ich organizacji, członków, etapów i przebiegu; przenoszenie, zamykanie i ponowne otwieranie; podpinanie i odpinanie dokumentów — dokument danego rodzaju wymaga też uprawnienia do przeglądania tego rodzaju (zob. *Podpinanie dokumentów*); razem z `tasks:write` dodawanie zadania do projektu, wyjmowanie go z projektu i usuwanie jego zadań. Wymaga `projects:read`. |
 | `projects:see_all` | Wgląd we wszystkie projekty w granicach swojego dostępu, niezależnie od ustawienia modułu i wyboru samego projektu (zob. *Kto widzi projekt*). Wymaga `projects:read`; nigdy nie poszerza dostępu do organizacji. |
-| `projects:configure` | Tworzenie, edycja, duplikowanie, archiwizacja i przywracanie szablonów; dodawanie, zmiana nazwy, archiwizacja, przywracanie i usuwanie ról projektowych i powodów utraty. Wymaga `projects:read`; każdy, kto może przeglądać projekty, może odczytać szablony, role i powody utraty, aby użyć ich w projekcie. |
+| `projects:configure` | Tworzenie, edycja, duplikowanie, archiwizacja i przywracanie szablonów; dodawanie, zmiana nazwy, archiwizacja, przywracanie i usuwanie ról projektowych, powodów utraty, ról organizacji i powodów wygranej. Wymaga `projects:read`; każdy, kto może przeglądać projekty, może odczytać szablony, role i powody utraty, aby użyć ich w projekcie. |
 | `projects:analytics` | Przeglądanie analityki projektów (zob. *Analityka*) — każdy wskaźnik liczony spośród projektów, które możesz zobaczyć. Wymaga `projects:read`. |
 | `projects:merge` | Scalanie zduplikowanego projektu z innym oraz wznawianie i anulowanie takiego scalania (zob. *Scalanie zduplikowanych projektów*). Musisz też widzieć oba projekty i mieć `projects:write`. Wymaga `projects:write`; nie ma go żadna predefiniowana rola. |
 
 Rola projektowa nie jest jednym z tych uprawnień: jej pełnienie nie nadaje
-żadnego uprawnienia (zob. *Role projektowe*).
+żadnego uprawnienia (zob. *Role w projekcie*).
 
 ## Podpinanie dokumentów
 
@@ -955,14 +1060,14 @@ jednego **kierownika projektu**.
 
 | Wskaźnik | Co liczy |
 | --- | --- |
-| **Projekty w okresie** | *Otwarte*: projekty utworzone w okresie. *Zakończone* i *utracone*: projekty zamknięte w nim w jeden lub drugi sposób. *Odsetek zakończonych* to zakończone spośród wszystkich zamkniętych — zakończonych i utraconych. |
-| **Średni czas trwania** | Od utworzenia projektu do jego zamknięcia, w dniach, osobno dla zakończonych i dla utraconych — dla projektów zamkniętych w okresie. |
+| **Projekty w okresie** | *Otwarte*: projekty utworzone w okresie. *Zrealizowane* i *utracone*: projekty zamknięte w nim w jeden lub drugi sposób. *Odsetek zrealizowanych* to zrealizowane spośród wszystkich zamkniętych — zrealizowanych i utraconych. |
+| **Średni czas trwania** | Od utworzenia projektu do jego zamknięcia, w dniach, osobno dla zrealizowanych i dla utraconych — dla projektów zamkniętych w okresie. |
 | **Średni czas na etapie** | Jak długo projekty pozostają na każdym etapie, w dniach. Pobyt trwa od wejścia na etap — przy utworzeniu projektu, przeniesieniu na ten etap albo ponownym otwarciu — do następnego przeniesienia albo zamknięcia. Liczone są pobyty rozpoczęte w okresie, które **już się zakończyły**: etap, na którym projekt nadal jest, nie jest jeszcze liczony. |
 | **Na którym etapie projekty są tracone** | Projekty utracone w okresie, według etapu, na którym były w chwili utraty — od najczęstszego, każdy z udziałem we wszystkich utratach. |
-| **Powody utraty** | Te same projekty według powodu wybranego przy zamknięciu, każdy z udziałem. |
+| **Powody utraty** | Te same projekty według powodów wybranych przy zamknięciu, każdy z udziałem. Projekt utracony z kilku powodów liczy się raz przy każdym z nich, a każdy udział jest liczony od wszystkich utraconych projektów, więc udziały mogą w sumie przekroczyć 100%. |
 | **Wartość utraconych projektów** | Ile były warte projekty utracone w okresie, w każdej walucie osobno. |
 | **Średnia wartość projektu** | Średnia wartość projektów utworzonych w okresie, w każdej walucie osobno, i z ilu projektów jest liczona. |
-| **Kierownicy projektów z największą liczbą zakończonych projektów** | Członkowie z rolą *Kierownik Projektu* w projektach zakończonych w okresie, według liczby zakończonych — najwyżej dziesięciu. |
+| **Kierownicy projektów z największą liczbą zrealizowanych projektów** | Członkowie z rolą *Kierownik Projektu* w projektach zrealizowanych w okresie, według liczby zrealizowanych — najwyżej dziesięciu. |
 | **Najcenniejsze otwarte projekty** | Projekty utworzone w okresie, które są nadal otwarte, pięć najcenniejszych w każdej walucie, każdy z odnośnikiem do projektu. |
 
 Każdy wskaźnik:
@@ -1027,7 +1132,7 @@ Co dzieje się z rekordami duplikatu:
 | Komentarze (notatki i wiadomości) i ich odwołania | Przechodzą do projektu, który zostaje, i pojawiają się w jego wątku w kolejności napisania. Przeczytane wiadomości pozostają przeczytane. |
 | Załączniki | Przechodzą; plik, który projekt, który zostaje, już ma, nie jest dołączany drugi raz. |
 | Podpięte zamówienia, zapytania ofertowe i szanse sprzedaży | Przechodzą — dokument należy do jednego projektu. |
-| Organizacje, członkowie i osoby z dostępem | Dodawane do projektu, który zostaje, tam gdzie ich brakuje; osoba będąca członkiem obu zachowuje rolę z projektu, który zostaje. |
+| Organizacje, członkowie i osoby z dostępem | Dodawane do projektu, który zostaje, tam gdzie ich brakuje, organizacja z rolą, którą miała; osoba będąca członkiem obu zachowuje rolę z projektu, który zostaje. Organizacja obu projektów zachowuje rolę z projektu, który zostaje, albo przejmuje rolę z duplikatu, gdy nie ma żadnej. |
 | Zadania | Przechodzą do projektu, który zostaje, do jego etapu o tej samej nazwie; zadanie z etapu, którego tam nie ma, trafia do bieżącego etapu. |
 | Odwołania do duplikatu w tekstach innych projektów, zadań i szans sprzedaży | Prowadzą do projektu, który zostaje. Same teksty nie są zmieniane: wzmianka o duplikacie jest wyświetlana jako projekt, który zostaje. |
 | Etapy, historia etapów, przejścia, zmiany wartości i alerty o terminach | Zostają przy duplikacie. |
@@ -1075,7 +1180,7 @@ odczytaj projekt ponownie.
 | `GET /api/v1/admin/projects/lookups/organizations` | `projects:read` | `{ data: { id, name }[] }` — organizacje, do których wywołujący ma dostęp, według nazwy (`q`) albo jedna według `id`; najwyżej `limit` (50). |
 | `GET /api/v1/admin/projects/lookups/admin-users` | `projects:read` | `{ data: { id, name, email }[] }` — aktywni administratorzy według imienia i nazwiska lub adresu e-mail (`q`) albo jeden według `id`; najwyżej `limit` (50). |
 | `GET /api/v1/admin/projects/visibility-setting` | `projects:read` | `{ data: { setting, automaticValues } }` — bieżąca wartość ustawienia modułu `projects.visibility` oraz to, czy `projects.automatic_values` jest włączone, żeby *Nowy projekt* oferował *Wpisana ręcznie* tylko wtedy. |
-| `PUT /api/v1/admin/projects/:id/organizations` | `projects:write` | Cały zestaw, z opcjonalnym `configurationVersion`, w jednej transakcji → szczegóły projektu albo `{ data: { id, outOfReach: true } }`, gdy wywołujący ograniczony do części organizacji usunął je wszystkie — projekt jest wewnętrzny i poza jego zasięgiem; `422` `PROJECT_ORGANIZATION_OUT_OF_SCOPE`; `409` `PROJECT_ORGANIZATION_IN_USE` przy usuwaniu organizacji, do której należy podpięty dokument. Dziennik zdarzeń nadal wymienia każdą dodaną i usuniętą organizację (`projects.project.organization_add`, `projects.project.organization_remove`); błąd w połowie zostawia zestaw bez zmian. |
+| `PUT /api/v1/admin/projects/:id/organizations` | `projects:write` | Cały zestaw, z opcjonalnym `configurationVersion`, w jednej transakcji → szczegóły projektu albo `{ data: { id, outOfReach: true } }`, gdy wywołujący ograniczony do części organizacji usunął je wszystkie — projekt jest wewnętrzny i poza jego zasięgiem; `422` `PROJECT_ORGANIZATION_OUT_OF_SCOPE`; `409` `PROJECT_ORGANIZATION_IN_USE` przy usuwaniu organizacji, do której należy podpięty dokument. `roles` (`{ organizationId, roleId }[]`, każda organizacja spośród `organizationIds`) ustawia rolę każdej z nich, a `roleId: null` ją odbiera; organizacja, której `roles` nie wymienia, albo żądanie bez `roles` zachowuje rolę, którą ma. Podana rola musi być dostępna — zarchiwizowana tylko tam, gdzie już jest przypisana — w przeciwnym razie `422` `PROJECT_ORGANIZATION_ROLE_INVALID`; sama zmiana ról podlega `configurationVersion` i go zwiększa. Dziennik zdarzeń nadal wymienia każdą dodaną i usuniętą organizację (`projects.project.organization_add`, `projects.project.organization_remove`) oraz każdą zmianę roli (`projects.project.organization_role_set`); błąd w połowie zostawia zestaw bez zmian. `POST /api/v1/admin/projects` przyjmuje te same `roles`. |
 | `PUT /api/v1/admin/projects/:id/members` | `projects:write` | Cały zestaw członków i ich ról, z opcjonalnym `configurationVersion`; `422` `PROJECT_MEMBER_INVALID`. |
 | `POST /api/v1/admin/projects/:id/stages` | `projects:write` | Z opcjonalnym `configurationVersion` → `201` `{ data: ProjectStage }`, dodany na końcu. Projekt, który ma już 50 etapów, dostaje `422` `PROJECT_STAGE_LIMIT` (`details`: `projectId`, `maximum`); do zgłoszenia #634 była to odpowiedź `422` `VALIDATION_FAILED`. |
 | `PATCH /api/v1/admin/projects/:id/stages/:stageId` | `projects:write` | Dowolny atrybut, z opcjonalnym `version` etapu; `deadlineOn` ustawia termin ręcznie, `null` przywraca termin liczony jako początek + czas trwania. |
@@ -1083,7 +1188,7 @@ odczytaj projekt ponownie.
 | `PUT /api/v1/admin/projects/:id/stages/order` | `projects:write` | Identyfikatory wszystkich etapów w nowej kolejności, z opcjonalnym `configurationVersion`. |
 | `PUT /api/v1/admin/projects/:id/moves` | `projects:write` | Cały przebieg, z opcjonalnym `configurationVersion` → `{ data: { moves, unreachableStageIds, configurationVersion } }` — `configurationVersion`, w którym zapis zostawił projekt. |
 | `POST /api/v1/admin/projects/:id/move` | `projects:write` | `{ toStageId, version }` → `{ data: { project, entry, createdTaskIds, notes } }` — `createdTaskIds` to zadania etapu utworzone przez przejście, `notes` to, co zapisał wpis (`gate_not_applied_tasks_off`, `stage_tasks_skipped`, `tasks_materialize_failed`); `409` `PROJECT_MOVE_NOT_PERMITTED`, `PROJECT_STAGE_GATE_OPEN_TASKS` (`details.openTaskCount`; `details.openTasks`: `{ id, number, title }[]` tylko dla wywołującego z `tasks:read`), `PROJECT_CHANGED` lub `PROJECT_GUARD_REFUSED`. |
-| `POST /api/v1/admin/projects/:id/close` | `projects:write` | `{ outcome: 'completed', version }` albo `{ outcome: 'lost', lossReasonId, comment?, version }`; `409` `PROJECT_COMPLETION_NOT_PERMITTED` albo, przy zakończeniu, `PROJECT_STAGE_GATE_OPEN_TASKS`; `422` `PROJECT_LOSS_REASON_INVALID`. |
+| `POST /api/v1/admin/projects/:id/close` | `projects:write` | `{ outcome: 'completed', winReasonIds?, version }` albo `{ outcome: 'lost', lossReasonId?, lossReasonIds?, comment?, version }` — zamknięcie jako utracony wskazuje co najmniej jeden powód którymkolwiek kluczem, oba są łączone, każdy identyfikator raz (w przeciwnym razie, jak dotąd, `400` `VALIDATION_FAILED` przy `lossReasonId`), łącznie najwyżej 50 (powyżej `400` `VALIDATION_FAILED` przy `lossReasonIds`); `409` `PROJECT_COMPLETION_NOT_PERMITTED` albo, przy zamknięciu jako zrealizowany, `PROJECT_STAGE_GATE_OPEN_TASKS`; `422` `PROJECT_LOSS_REASON_INVALID`, `PROJECT_WIN_REASON_INVALID` albo `PROJECT_WIN_REASON_REQUIRED` przy zamknięciu jako zrealizowany bez powodu wygranej, gdy jakiś jest aktywny. `lossReason` w odpowiedzi to pierwszy z `lossReasons` w kolejności listy; `winReasons` wymienia powody zrealizowanego projektu. |
 | `POST /api/v1/admin/projects/:id/reopen` | `projects:write` | `{ version }` → powrót do etapu, w którym projekt zamknięto. |
 | `GET /api/v1/admin/projects/:id/stage-history` | `projects:read` | Każde wejście do etapu, zamknięcie i ponowne otwarcie, od najstarszych. |
 | `PUT /api/v1/admin/projects/:id/stages/:stageId/tasks` | `projects:write` | `{ tasks: StageTaskDefinition[], version? }` (najwyżej 100; `version` to wersja etapu), zastępuje zadania etapu → `{ data: ProjectStage }`; `422` dla nieznanej roli odpowiedzialnej. |
@@ -1104,11 +1209,11 @@ odczytaj projekt ponownie.
 | `GET /api/v1/admin/projects/:id/history` | `projects:read` | `RecordHistoryPage` — dziennik zmian projektu, od najnowszych, `limit` i nieprzezroczysty `cursor`, sięgający 499 wpisów wstecz (`truncated` na ostatniej stronie, gdy jest ich więcej). Zapis, który zmienił tytuł, wartość lub pola niestandardowe, jest zwracany z nimi przed zmianą i po niej — `title`, `valueAmount` (dwa miejsca po przecinku, tak jak przechowuje ją projekt) / `valueCurrency` i `customFieldValues` zmienionych pól, z własnej tabeli projektu `project_value_changes` — a jego wpis w dzienniku zdarzeń tylko je wymienia (`changedFields` / `changedCustomFields` oraz `valueChangeId`, którego odpowiedź nie zawiera). Ustawienie lub zakończenie wpisania ręcznego niesie też `valueOverridden` przed i po, obok wartości wpisanej ręcznie, podobnie jak zmiana wartości, gdy wpisanie ręczne nadal obowiązuje (`true` po obu stronach) — zapisem projektu lub scaleniem — którą ekran opisuje jako *Wpisana ręcznie, obowiązuje: A → B*; wpis zapisany wcześniej nie ma ani jednego, ani drugiego i czyta się go jako zmianę wartości. Żaden wpis nie zawiera kwoty obliczonej. Ta sama tabela przechowuje to, co wpisy dotyczące elementów projektu nazywają tylko identyfikatorem lub miejscem: `name` etapu (zwracane we wpisach `projects.project.stage_create`, `stage_update` — gdy się zmieniła — i `stage_delete`), tytuły zadań etapu (zwracane jako `title` każdego z `tasks`, według miejsca, gdy się zmieniły) oraz `fileName` załącznika (`projects.project.attachment_add`). Pola niestandardowe, przez wartość lub nazwę, tylko dla posiadacza `custom_fields:read`; żadnej organizacji spoza zasięgu czytelnika ani dokumentu podpięcia, które ją wskazywało. |
 | `GET /api/v1/admin/projects/lookups/mentionable` | `projects:write` | `?projectId=&q=` → `{ data: { id, name, email }[] }` — aktywni administratorzy z `projects:read`, którzy mogą widzieć projekt (bez `projectId` — każdy posiadacz `projects:read`); najwyżej 20. |
 | `GET /api/v1/admin/projects/lookups/documents` | `projects:write` | `?projectId=&q=` → `RecordDocumentLookupResponse` (`{ groups: { kind, items }[] }`, bez opakowania w `data`) — lista `@@`, w schemacie, który odpowiada też `GET /crm/lookups/documents` w CRM; grupa tylko z jej uprawnieniem do odczytu i włączonym modułem, najwyżej 10 w grupie. Zanim projekt powstanie, `organizationIds` (powtarzalny) wskazuje organizacje, których zamówienia i zapytania ofertowe są oferowane — liczą się tylko te w zasięgu wywołującego, a organizacja poza zasięgiem jest pomijana bez słowa; obok `projectId` jest ignorowany. |
-| `GET /api/v1/admin/projects/roles`, `…/loss-reasons` | `projects:read` | Słowniki z polem `label` w języku czytającego; `active=true` pomija zarchiwizowane wiersze. |
-| `POST /api/v1/admin/projects/roles`, `…/loss-reasons` | `projects:configure` | `{ defaultName, name }` (`name`: nazwa dla każdego języka) → `201` `{ data }`. `code` powstaje z `defaultName` — rozdzielany `_`, z `_2`, `_3`…, gdy inny wiersz już go ma — i nigdy się nie zmienia. `409` `PROJECT_DICTIONARY_NAME_TAKEN` dla nazwy domyślnej, którą ma inny wiersz tego samego słownika, bez względu na wielkość liter — także gdy dwa takie żądania przychodzą w tej samej chwili: jedno dodaje wiersz, drugie dostaje `409`, nigdy drugiego wiersza. |
-| `PATCH /api/v1/admin/projects/roles/:id`, `…/loss-reasons/:id` | `projects:configure` | `defaultName` i/lub `name`, które zastępuje nazwy we wszystkich językach → `{ data }`; `404` `PROJECT_DICTIONARY_ENTRY_NOT_FOUND`, `409` `PROJECT_DICTIONARY_NAME_TAKEN`. |
-| `POST …/roles/:id/archive`, `…/restore` (i to samo pod `loss-reasons`) | `projects:configure` | `{ data }`. |
-| `DELETE /api/v1/admin/projects/roles/:id`, `…/loss-reasons/:id` | `projects:configure` | `204`; `409` `PROJECT_DICTIONARY_ENTRY_SYSTEM` dla wiersza wbudowanego, `409` `PROJECT_DICTIONARY_ENTRY_IN_USE` dla wiersza, którego używa projekt lub szablon. Usunięcie roli i zapis, który ją wskazuje (etap, zadania etapu, szablon, nowy projekt lub członkowie projektu), nigdy nie przechodzą oba: drugi z nich czeka na pierwszy, więc albo zapis się udaje, a usunięcie odpowiada `409` `PROJECT_DICTIONARY_ENTRY_IN_USE`, albo usunięcie się udaje, a zapis odpowiada `422` — `PROJECT_MEMBER_INVALID` dla roli członka, w pozostałych przypadkach `VALIDATION_FAILED`. |
+| `GET /api/v1/admin/projects/roles`, `…/loss-reasons`, `…/organization-roles`, `…/win-reasons` | `projects:read` | Słowniki z polem `label` w języku czytającego; `active=true` pomija zarchiwizowane wiersze. |
+| `POST /api/v1/admin/projects/roles`, `…/loss-reasons`, `…/organization-roles`, `…/win-reasons` | `projects:configure` | `{ defaultName, name }` (`name`: nazwa dla każdego języka) → `201` `{ data }`. `code` powstaje z `defaultName` — rozdzielany `_`, z `_2`, `_3`…, gdy inny wiersz już go ma — i nigdy się nie zmienia. `409` `PROJECT_DICTIONARY_NAME_TAKEN` dla nazwy domyślnej, którą ma inny wiersz tego samego słownika, bez względu na wielkość liter — także gdy dwa takie żądania przychodzą w tej samej chwili: jedno dodaje wiersz, drugie dostaje `409`, nigdy drugiego wiersza. |
+| `PATCH /api/v1/admin/projects/roles/:id`, `…/loss-reasons/:id`, `…/organization-roles/:id`, `…/win-reasons/:id` | `projects:configure` | `defaultName` i/lub `name`, które zastępuje nazwy we wszystkich językach → `{ data }`; `404` `PROJECT_DICTIONARY_ENTRY_NOT_FOUND`, `409` `PROJECT_DICTIONARY_NAME_TAKEN`. |
+| `POST …/roles/:id/archive`, `…/restore` (i to samo pod `loss-reasons`, `organization-roles` i `win-reasons`) | `projects:configure` | `{ data }`. |
+| `DELETE /api/v1/admin/projects/roles/:id`, `…/loss-reasons/:id`, `…/organization-roles/:id`, `…/win-reasons/:id` | `projects:configure` | `204`; `409` `PROJECT_DICTIONARY_ENTRY_SYSTEM` dla wiersza wbudowanego, `409` `PROJECT_DICTIONARY_ENTRY_IN_USE` dla wiersza, którego używa projekt lub szablon. Usunięcie roli i zapis, który ją wskazuje (etap, zadania etapu, szablon, nowy projekt lub członkowie projektu), nigdy nie przechodzą oba: drugi z nich czeka na pierwszy, więc albo zapis się udaje, a usunięcie odpowiada `409` `PROJECT_DICTIONARY_ENTRY_IN_USE`, albo usunięcie się udaje, a zapis odpowiada `422` — `PROJECT_MEMBER_INVALID` dla roli członka, w pozostałych przypadkach `VALIDATION_FAILED`. |
 | `GET /api/v1/admin/projects/templates` | `projects:read` | `{ data: ProjectTemplateSummary[] }` według nazwy; `active=true` pomija zarchiwizowane szablony. |
 | `GET /api/v1/admin/projects/templates/:id` | `projects:read` | `{ data: ProjectTemplateDetail }` albo `404` `PROJECT_TEMPLATE_NOT_FOUND`. |
 | `POST /api/v1/admin/projects/templates`, `PUT …/templates/:id` | `projects:configure` | Cały szablon w jednym body (`ProjectTemplateBody`: nazwa, opis, `roleIds`, `stages` — każdy z `key` i swoimi `tasks`, `moves` wskazujące etapy po kluczu — pominięte oznacza przejście każdego etapu do następnego) → `201` / `200` `{ data: ProjectTemplateDetail }`. Klucz, który jest identyfikatorem jednego z etapów szablonu, zachowuje identyfikator tego etapu. Zarchiwizowana rola, której szablon jeszcze nie ma, daje `422` `PROJECT_TEMPLATE_ROLE_ARCHIVED` (`details`: `roleId`; do zgłoszenia #634 `VALIDATION_FAILED`). |
@@ -1120,7 +1225,7 @@ odczytaj projekt ponownie.
 | `GET /api/v1/admin/projects/analytics/losses` | `projects:analytics` | `{ byStage: { stageName, count, share }[], byReason: { lossReasonId, code, name, count, share }[], lostValue: { currency, amount }[] }` dla projektów utraconych w okresie; `name` w języku czytelnika. |
 | `GET /api/v1/admin/projects/analytics/value` | `projects:analytics` | `{ average: { currency, amount, count }[] }` dla projektów utworzonych w okresie. |
 | `GET /api/v1/admin/projects/analytics/top-open` | `projects:analytics` | `ProjectSummary[]` — otwarte projekty utworzone w okresie, po pięć w każdej walucie, według waluty, od najcenniejszego. |
-| `GET /api/v1/admin/projects/analytics/managers` | `projects:analytics` | `{ adminUser: { id, name }, completedCount }[]` — osoby z rolą `project_manager` w projektach zakończonych w okresie, najwyżej dziesięć. |
+| `GET /api/v1/admin/projects/analytics/managers` | `projects:analytics` | `{ adminUser: { id, name }, completedCount }[]` — osoby z rolą `project_manager` w projektach zrealizowanych w okresie, najwyżej dziesięć. |
 
 Każda ścieżka analityki przyjmuje `from` i `to` (`YYYY-MM-DD`, oba włącznie,
 dni w strefie czasowej raportów, `analytics.reporting_time_zone`, którą moduł
@@ -1152,7 +1257,8 @@ Strażnik wyłączonego modułu jest pomijany.
 Po każdym zatwierdzonym zapisie moduł emituje, jeden raz:
 `projects.project.created.v1`, `projects.stage.moved.v1` (z nazwami etapów
 takimi, jakie wtedy były), `projects.project.closed.v1` (z wynikiem, etapem i —
-przy utracie — kodem powodu utraty), `projects.project.reopened.v1` oraz
+przy utracie — kodami powodów utraty: `lossReasonCode` pierwszy, `lossReasonCodes`
+wszystkie; przy zamknięciu jako zrealizowany z powodami — `winReasonCodes`), `projects.project.reopened.v1` oraz
 `projects.record.linked.v1` / `projects.record.unlinked.v1` (z projektem,
 rodzajem dokumentu i jego identyfikatorem). Podpięcie i odpięcie to audytowane
 polecenia `projects.project.link_add` i `.link_remove`.
@@ -1160,7 +1266,8 @@ polecenia `projects.project.link_add` i `.link_remove`.
 Każda zmiana roli projektowej lub powodu utraty to jedno audytowane polecenie —
 `projects.role.create`, `.update`, `.archive`, `.restore`, `.delete` z
 `objectType: 'project_role'` oraz to samo w `projects.loss_reason.*` z
-`objectType: 'project_loss_reason'`.
+`objectType: 'project_loss_reason'` i w `projects.win_reason.*` z
+`objectType: 'project_win_reason'`.
 
 ### Akcje dostępne dla hooków
 
@@ -1185,7 +1292,7 @@ oczekujące i nieudane dostarczenia.
 | `projects.project.organization_add` | `PROJECT_HOOKABLE_ACTIONS.organizationAdd` | `PUT /api/v1/admin/projects/:id/organizations`, `projectCommandPort.setOrganizations` | `projectId`, `targetOrganizationId`, `changed` |
 | `projects.project.organization_remove` | `PROJECT_HOOKABLE_ACTIONS.organizationRemove` | `PUT /api/v1/admin/projects/:id/organizations`, `projectCommandPort.setOrganizations` | `projectId`, `targetOrganizationId`, `changed` |
 | `projects.project.stage_move` | `PROJECT_HOOKABLE_ACTIONS.stageMove` | `POST /api/v1/admin/projects/:id/move`, `projectCommandPort.moveToStage` | `projectId`, `fromStageId`, `toStageId` |
-| `projects.project.close` | `PROJECT_HOOKABLE_ACTIONS.close` | `POST /api/v1/admin/projects/:id/close`, `projectCommandPort.close` | `projectId`, `state` (`completed` albo `lost`), `stageId`, `lossReasonCode` |
+| `projects.project.close` | `PROJECT_HOOKABLE_ACTIONS.close` | `POST /api/v1/admin/projects/:id/close`, `projectCommandPort.close` | `projectId`, `state` (`completed` albo `lost`), `stageId`, `lossReasonCode`, `lossReasonCodes` (utrata) albo `winReasonCodes` (zamknięcie jako zrealizowany) |
 | `projects.project.reopen` | `PROJECT_HOOKABLE_ACTIONS.reopen` | `POST /api/v1/admin/projects/:id/reopen`, `projectCommandPort.reopen` | `projectId`, `stageId`, `previousState` |
 
 Wszystkie osiem oferuje obie fazy, a wiersz kolejki dostarczeń zawiera te same
@@ -1274,7 +1381,7 @@ przy starcie:
   `.note_update`, `.note_delete`, `.message_add`, `.attachment_add`,
   `.attachment_remove`;
 - konfiguracja: `projects.template.*`, `projects.role.*`,
-  `projects.loss_reason.*`;
+  `projects.loss_reason.*`, `projects.organization_role.*`, `projects.win_reason.*`;
 - obsługa alertów o terminach: `projects.stage_alert.*`.
 
 ### Kontekst zadań `project`
@@ -1595,7 +1702,7 @@ audytu, hooki poleceń i wszystko, co następuje po zapisie, jest takie samo:
 | `setOrganizations(id, { organizationIds }, options?)` | `projects.project.organization_add`, `.organization_remove` | `PUT /api/v1/admin/projects/:id/organizations` |
 | `setMembers(id, { members }, options?)` | `projects.project.member_set` | `PUT /api/v1/admin/projects/:id/members` |
 | `moveToStage(id, { toStageId }, options?)` | `projects.project.stage_move` | `POST /api/v1/admin/projects/:id/move` |
-| `close(id, { outcome, lossReasonId?, comment? }, options?)` | `projects.project.close` | `POST /api/v1/admin/projects/:id/close` |
+| `close(id, { outcome, lossReasonId?, lossReasonIds?, comment?, winReasonIds? }, options?)` | `projects.project.close` | `POST /api/v1/admin/projects/:id/close` |
 | `reopen(id, options?)` | `projects.project.reopen` | `POST /api/v1/admin/projects/:id/reopen` |
 | `link(id, { kind, recordId }, options?)` | `projects.project.link_add` | `POST /api/v1/admin/projects/:id/links` |
 | `unlink(id, linkId, options?)` | `projects.project.link_remove` | `DELETE /api/v1/admin/projects/:id/links/:linkId` |
@@ -1684,5 +1791,7 @@ projekty przez nią.
 
 Projekty, w których uczestniczy duplikat, wymieniają w zamian organizację, która zostaje, bez
 powtórzeń, a powiązania z zamówieniami, zapytaniami ofertowymi i szansami sprzedaży duplikatu
-przechodzą razem z nią. Zobacz *Scalanie zduplikowanych organizacji* w dokumentacji modułu
+przechodzą razem z nią. Gdy organizacja, która zostaje, nie ma w takim projekcie roli, przejmuje
+rolę duplikatu; rolę, którą ma, zachowuje. Rola uzyskana w ten sposób trafia do historii zmian
+projektu. Zobacz *Scalanie zduplikowanych organizacji* w dokumentacji modułu
 Organizacje.

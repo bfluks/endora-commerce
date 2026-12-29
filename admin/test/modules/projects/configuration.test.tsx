@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { en, renderProjects } from './projects-fixtures';
 
@@ -12,6 +13,8 @@ import { en, renderProjects } from './projects-fixtures';
  */
 
 const getSpy = vi.fn();
+const postSpy = vi.fn();
+const patchSpy = vi.fn();
 
 vi.mock('@endora-commerce/admin-kit/lib', async () => {
   const actual = await vi.importActual<typeof import('@endora-commerce/admin-kit/lib')>(
@@ -19,7 +22,13 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
   );
   return {
     ...actual,
-    apiClient: { get: (...args: unknown[]) => getSpy(...args), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+    apiClient: {
+      get: (...args: unknown[]) => getSpy(...args),
+      post: (...args: unknown[]) => postSpy(...args),
+      put: vi.fn(),
+      patch: (...args: unknown[]) => patchSpy(...args),
+      delete: vi.fn(),
+    },
   };
 });
 
@@ -28,15 +37,22 @@ const { manifest } = await import('../../../../packages/modules/projects/src/man
 const { TemplatesList } = await import('../../../../packages/modules/projects/src/admin/pages/TemplatesList');
 const { RolesPage } = await import('../../../../packages/modules/projects/src/admin/pages/RolesPage');
 const { LossReasonsPage } = await import('../../../../packages/modules/projects/src/admin/pages/LossReasonsPage');
+const { OrganizationRolesPage } = await import('../../../../packages/modules/projects/src/admin/pages/OrganizationRolesPage');
+const { WinReasonsPage } = await import('../../../../packages/modules/projects/src/admin/pages/WinReasonsPage');
 const { ProjectConfigurationRedirect } = await import(
   '../../../../packages/modules/projects/src/admin/pages/ProjectConfigurationRedirect'
 );
 
 const CONFIGURER = ['projects:read', 'projects:configure'];
 const CONFIGURATION = '/projects/settings';
+const LANGUAGES_API = '/api/v1/admin/i18n/languages';
+/** The languages enabled on the Languages screen, German among them (issue #2583). */
+const ENABLED = ['en', 'pl', 'de'];
 
 beforeEach(() => {
   getSpy.mockReset();
+  postSpy.mockReset();
+  patchSpy.mockReset();
   getSpy.mockImplementation(() => new Promise(() => {}));
 });
 
@@ -62,6 +78,8 @@ describe('Project configuration — one sidebar row', () => {
       `${CONFIGURATION}/templates/:id`,
       `${CONFIGURATION}/roles`,
       `${CONFIGURATION}/loss-reasons`,
+      `${CONFIGURATION}/organization-roles`,
+      `${CONFIGURATION}/win-reasons`,
     ]);
   });
 
@@ -72,6 +90,8 @@ describe('Project configuration — one sidebar row', () => {
       'open-project-templates': CONFIGURATION,
       'open-project-roles': `${CONFIGURATION}/roles`,
       'open-project-loss-reasons': `${CONFIGURATION}/loss-reasons`,
+      'open-project-organization-roles': `${CONFIGURATION}/organization-roles`,
+      'open-project-win-reasons': `${CONFIGURATION}/win-reasons`,
     });
     for (const target of Object.values(targets)) expect(paths.has(target)).toBe(true);
   });
@@ -110,17 +130,156 @@ describe('Project configuration — the tab strip', () => {
     [CONFIGURATION, () => <TemplatesList />, 'configuration.tab.templates'],
     [`${CONFIGURATION}/roles`, () => <RolesPage />, 'configuration.tab.roles'],
     [`${CONFIGURATION}/loss-reasons`, () => <LossReasonsPage />, 'configuration.tab.lossReasons'],
+    [`${CONFIGURATION}/organization-roles`, () => <OrganizationRolesPage />, 'configuration.tab.organizationRoles'],
+    [`${CONFIGURATION}/win-reasons`, () => <WinReasonsPage />, 'configuration.tab.winReasons'],
   ];
 
-  it.each(screens)('%s shows all three tabs with its own selected', (path, ui, labelKey) => {
+  it.each(screens)('%s shows every tab with its own selected', (path, ui, labelKey) => {
     renderProjects(ui(), { permissions: CONFIGURER, path });
     const tabs = within(screen.getByRole('tablist')).getAllByRole('tab');
     expect(tabs.map((tab) => [tab.textContent, tab.getAttribute('href')])).toEqual([
       [en('configuration.tab.templates'), CONFIGURATION],
       [en('configuration.tab.roles'), `${CONFIGURATION}/roles`],
       [en('configuration.tab.lossReasons'), `${CONFIGURATION}/loss-reasons`],
+      [en('configuration.tab.organizationRoles'), `${CONFIGURATION}/organization-roles`],
+      [en('configuration.tab.winReasons'), `${CONFIGURATION}/win-reasons`],
     ]);
     const selected = tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true');
     expect(selected.map((tab) => tab.textContent)).toEqual([en(labelKey)]);
+  });
+});
+
+/**
+ * `specs/223-project-value-and-parties/` FR-026, FR-027 — the Organization roles
+ * tab keeps its own list, which starts empty: the empty state says what a role
+ * is for and adds the first one there.
+ */
+describe('Project configuration — the Organization roles', () => {
+  const API = '/api/v1/admin/projects/organization-roles';
+
+  it('reads its own list and adds the first role to it, not to another dictionary', async () => {
+    getSpy.mockImplementation(async (path: string) =>
+      path === LANGUAGES_API ? { data: ENABLED.map((code) => ({ code })) } : { data: [] },
+    );
+    postSpy.mockImplementation(async (_path: string, body: { defaultName: string; name: Record<string, string> }) => ({
+      data: { id: '00000000-0000-4000-8000-0000000223a1', code: 'installer', label: body.defaultName, isSystem: false, archivedAt: null, position: 10, ...body },
+    }));
+    renderProjects(<OrganizationRolesPage />, { permissions: CONFIGURER, path: `${CONFIGURATION}/organization-roles` });
+    expect(await screen.findByText(en('organizationRoles.empty.description'))).toBeTruthy();
+    expect(getSpy).toHaveBeenCalledWith(`${API}?active=true`);
+
+    await userEvent.click(screen.getByRole('button', { name: en('organizationRoles.add') }));
+    const dialog = await screen.findByRole('dialog', { name: en('organizationRoles.addTitle') });
+    await userEvent.type(await within(dialog).findByLabelText(en('dictionary.field.name', { language: 'English' })), 'Installer');
+    await userEvent.type(within(dialog).getByLabelText(en('dictionary.field.name', { language: 'Polish' })), 'Wykonawca');
+    await userEvent.click(within(dialog).getByRole('button', { name: en('dictionary.save') }));
+    expect(postSpy).toHaveBeenCalledWith(API, { defaultName: 'Installer', name: { en: 'Installer', pl: 'Wykonawca' } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  // Issue #2583 (owner ruling of 2026-12-15) holds for Organization roles as for Project roles:
+  // a field and a column per enabled translation language, and a name stored in a language
+  // switched off since kept.
+  it('names a role in every enabled language, German included, and keeps one switched off since', async () => {
+    const ARCHITECT = {
+      id: '00000000-0000-4000-8000-0000000223a2',
+      code: 'architect',
+      defaultName: 'Architect',
+      name: { en: 'Architect', fr: 'Architecte', de: 'Architekt' },
+      label: 'Architect',
+      isSystem: false,
+      archivedAt: null,
+      position: 10,
+    };
+    patchSpy.mockResolvedValue({ data: ARCHITECT });
+    getSpy.mockImplementation(async (path: string) =>
+      path === LANGUAGES_API ? { data: ENABLED.map((code) => ({ code })) } : { data: [ARCHITECT] },
+    );
+    renderProjects(<OrganizationRolesPage />, { permissions: CONFIGURER, path: `${CONFIGURATION}/organization-roles` });
+    const table = await screen.findByRole('table');
+    expect(
+      await within(table).findByRole('columnheader', { name: en('dictionary.col.name', { language: 'German' }) }),
+    ).toBeTruthy();
+    expect(within(table).getByText('Architekt')).toBeTruthy();
+
+    await userEvent.click(within(table).getByRole('button', { name: en('dictionary.actionsFor', { name: 'Architect' }) }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: en('dictionary.rename') }));
+    const dialog = await screen.findByRole('dialog', { name: en('dictionary.renameTitle', { name: 'Architect' }) });
+    const french = await within(dialog).findByLabelText(en('dictionary.field.name', { language: 'French' }));
+    expect((french as HTMLInputElement).value).toBe('Architecte');
+    const german = within(dialog).getByLabelText(en('dictionary.field.name', { language: 'German' }));
+    await userEvent.clear(german);
+    await userEvent.type(german, 'Architektin');
+    await userEvent.click(within(dialog).getByRole('button', { name: en('dictionary.save') }));
+    expect(patchSpy).toHaveBeenCalledWith(`${API}/${ARCHITECT.id}`, {
+      defaultName: 'Architect',
+      name: { en: 'Architect', fr: 'Architecte', de: 'Architektin' },
+    });
+  });
+});
+
+/**
+ * `specs/223-project-value-and-parties/` FR-036, `contracts/admin-surfaces.md` §2
+ * — the win reasons tab keeps its own list, which starts empty: the empty state
+ * says what a reason is for and that completing a project will then need one,
+ * from integrations too.
+ */
+describe('Project configuration — the win reasons', () => {
+  const API = '/api/v1/admin/projects/win-reasons';
+
+  it('reads its own list, says what changes once a reason exists, and adds the first one to it', async () => {
+    getSpy.mockImplementation(async (path: string) =>
+      path === LANGUAGES_API ? { data: ENABLED.map((code) => ({ code })) } : { data: [] },
+    );
+    postSpy.mockImplementation(async (_path: string, body: { defaultName: string; name: Record<string, string> }) => ({
+      data: { id: '00000000-0000-4000-8000-0000000223b1', code: 'best_price', label: body.defaultName, isSystem: false, archivedAt: null, position: 10, ...body },
+    }));
+    renderProjects(<WinReasonsPage />, { permissions: CONFIGURER, path: `${CONFIGURATION}/win-reasons` });
+    expect(await screen.findByText(en('winReasons.empty.description'))).toBeTruthy();
+    expect(en('winReasons.empty.description')).toMatch(/integration/i);
+    expect(getSpy).toHaveBeenCalledWith(`${API}?active=true`);
+
+    await userEvent.click(screen.getByRole('button', { name: en('winReasons.add') }));
+    const dialog = await screen.findByRole('dialog', { name: en('winReasons.addTitle') });
+    await userEvent.type(await within(dialog).findByLabelText(en('dictionary.field.name', { language: 'English' })), 'Best price');
+    await userEvent.type(within(dialog).getByLabelText(en('dictionary.field.name', { language: 'Polish' })), 'Najlepsza cena');
+    await userEvent.click(within(dialog).getByRole('button', { name: en('dictionary.save') }));
+    expect(postSpy).toHaveBeenCalledWith(API, { defaultName: 'Best price', name: { en: 'Best price', pl: 'Najlepsza cena' } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  // Issue #2583 (owner ruling of 2026-12-15) holds for win reasons as for loss reasons.
+  it('names a reason in every enabled language, German included, and keeps one switched off since', async () => {
+    const SPEED = {
+      id: '00000000-0000-4000-8000-0000000223b2',
+      code: 'fast_delivery',
+      defaultName: 'Fast delivery',
+      name: { en: 'Fast delivery', fr: 'Livraison rapide' },
+      label: 'Fast delivery',
+      isSystem: false,
+      archivedAt: null,
+      position: 10,
+    };
+    patchSpy.mockResolvedValue({ data: SPEED });
+    getSpy.mockImplementation(async (path: string) =>
+      path === LANGUAGES_API ? { data: ENABLED.map((code) => ({ code })) } : { data: [SPEED] },
+    );
+    renderProjects(<WinReasonsPage />, { permissions: CONFIGURER, path: `${CONFIGURATION}/win-reasons` });
+    const table = await screen.findByRole('table');
+    expect(
+      await within(table).findByRole('columnheader', { name: en('dictionary.col.name', { language: 'German' }) }),
+    ).toBeTruthy();
+
+    await userEvent.click(within(table).getByRole('button', { name: en('dictionary.actionsFor', { name: 'Fast delivery' }) }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: en('dictionary.rename') }));
+    const dialog = await screen.findByRole('dialog', { name: en('dictionary.renameTitle', { name: 'Fast delivery' }) });
+    const french = await within(dialog).findByLabelText(en('dictionary.field.name', { language: 'French' }));
+    expect((french as HTMLInputElement).value).toBe('Livraison rapide');
+    await userEvent.type(within(dialog).getByLabelText(en('dictionary.field.name', { language: 'German' })), 'Schnelle Lieferung');
+    await userEvent.click(within(dialog).getByRole('button', { name: en('dictionary.save') }));
+    expect(patchSpy).toHaveBeenCalledWith(`${API}/${SPEED.id}`, {
+      defaultName: 'Fast delivery',
+      name: { en: 'Fast delivery', fr: 'Livraison rapide', de: 'Schnelle Lieferung' },
+    });
   });
 });
