@@ -45,8 +45,15 @@ open quote by its state instead:
   the operator answered with a revision the customer has not accepted yet;
 - **Pending** — a customer's request waiting for the operator's answer.
 
-A closed quote shows its status. The quote's own screen keeps showing the stored status, and the
-list's status filter still offers the stored statuses, *Created from admin* included.
+A closed quote shows its status. The quote's own screen keeps showing the stored status.
+
+The status filter offers the same names, and choosing one lists exactly the quotes that show it. On
+the API it is `status`, one or more values separated by commas: `unshared`, `awaiting_customer`,
+`Pending`, `Approved`, `Completed`, `Canceled`, `Expired` and `Superseded`. `status=Pending` therefore
+leaves out a request that waits for the customer, although its row still answers the stored
+`status: "Pending"`. The *Pending quotes* tile on the home screen counts the same way. The filter no
+longer offers *Created from admin*, but an address or a saved view that carries
+`status=Created from admin` still lists the quotes stored with it, shared or not.
 
 **Origin** is *Admin* for a quote an operator created on the *Create quote request* screen, and
 *Customer* for one raised the buyer's way: the customer's own request, *Submit again*, a basket and
@@ -55,7 +62,9 @@ quick-order build read *Customer* today too**: both take the buyer's path, which
 as the quote's creator. It does not change
 as the quote moves on, so an approved or expired operator's quote is still *Admin*. The origin
 filter beside the status filter narrows the list to either; on the API it is `source=admin` or
-`source=customer`, and each row answers `source`. The **Sharing** filter is under *More filters*.
+`source=customer`, and each row answers `source`. The **Sharing** filter is under *More filters*. It
+asks whether the customer can see the quote at all, so its *Not shared* also lists a closed quote that
+was never shared, for example a canceled draft; the status *Not shared* lists open ones only.
 
 Saved views store the origin filter and the column. A view saved before the column existed keeps
 the columns it was saved with; add the column to it from the column picker and save it again.
@@ -86,7 +95,7 @@ answered an error makes one quote request, not two.
 | `POST /api/v1/quote-requests/:id/reject-revision` | customer | Reject the latest revision with optional reason. |
 | `POST /api/v1/quote-requests/:id/resubmit` | customer | Clone an old Quote Request into a new Pending one at the customer's current prices. Needs `quote_requests.create`. |
 | `POST /api/v1/quote-requests/:id/convert-to-order` | customer | Seed the customer's cart from an Approved RFQ at the agreed unit prices and return the checkout URL. Needs `carts.create`. |
-| `GET /api/v1/admin/quote-requests` | admin | One page of the list, scoped by sales-rep assignment. The server applies `assignmentScope`, `organizationId`, `status`, `q` (business id, organization or customer name, or a whole id), `sharing` (`unshared` or `shared`; absent = both), `source` (`admin` or `customer`; absent = both — see *The admin list: status and origin*), `sort` (`updatedAt` or `total`, `asc` / `desc`) and the page (`page`, `pageSize` up to 200, default 25); `pagination` carries `page`, `pageSize` and `total`. |
+| `GET /api/v1/admin/quote-requests` | admin | One page of the list, scoped by sales-rep assignment. The server applies `assignmentScope`, `organizationId`, `status` (the names the rows show — see *The admin list: status and origin*), `q` (business id, organization or customer name, or a whole id), `sharing` (`unshared` or `shared`; absent = both), `source` (`admin` or `customer`; absent = both — see *The admin list: status and origin*), `sort` (`updatedAt` or `total`, `asc` / `desc`) and the page (`page`, `pageSize` up to 200, default 25); `pagination` carries `page`, `pageSize` and `total`. |
 | `GET /api/v1/admin/quote-requests/:id` | admin | Detail with full actor identity in the event log, and per line the reference price and the customer's proposal — see *Reference price*. |
 | `GET /api/v1/admin/quote-requests/:id/history` | admin | The request's history as readable entries — see *History*. |
 | `GET /api/v1/admin/quote-requests/:id/line-catalog` | admin | The identification data of the quote's lines (product code, thumbnail, attribute cells, kind) — see *Line catalogue*. |

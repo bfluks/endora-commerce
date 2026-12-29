@@ -134,6 +134,74 @@ describe('Admin quote request list — server-side page, filters and sort (issue
     }
   });
 
+  // Issue #3659 — one name per row: choosing it lists that row, and no other name does. The rows are
+  // the ones `rfqListStatus` names (`admin/test/modules/quote_requests/rfq-list-status.test.ts`).
+  describe('narrows by the status a row shows', () => {
+    const NAMES = ['unshared', 'awaiting_customer', 'Pending', 'Approved', 'Completed', 'Canceled', 'Expired', 'Superseded'];
+    const named = (status: string, rest = ''): Promise<ListBody> =>
+      list(`assignmentScope=all&pageSize=200&status=${encodeURIComponent(status)}${rest}`);
+    const store = (id: string, status: string, shared: boolean, awaiting: boolean): Promise<unknown> =>
+      h
+        .em()
+        .getConnection()
+        .execute(
+          `update "quote_requests" set "status" = ?, "shared_with_customer" = ?, "awaiting_customer_revision_acceptance" = ?,
+             "superseded_at" = case when ? = 'Superseded' then now() end where "id" = ?`,
+          [status, shared, awaiting, status, id],
+        );
+
+    it.each([
+      // stored status, shared, awaiting the customer, the name shown
+      ['Created from admin', false, true, 'unshared'],
+      ['Created from admin', true, true, 'awaiting_customer'],
+      ['Created from admin', true, false, 'awaiting_customer'],
+      ['Pending', false, false, 'unshared'],
+      ['Pending', false, true, 'unshared'],
+      ['Pending', true, true, 'awaiting_customer'],
+      ['Pending', true, false, 'Pending'],
+      ['Approved', true, true, 'Approved'],
+      ['Completed', true, false, 'Completed'],
+      ['Canceled', false, false, 'Canceled'],
+      ['Expired', true, true, 'Expired'],
+      ['Superseded', false, false, 'Superseded'],
+    ] as const)('%s, shared %s, awaiting %s is listed under %s alone', async (status, shared, awaiting, shown) => {
+      await store(pendingId, status, shared, awaiting);
+      try {
+        const under: string[] = [];
+        for (const name of NAMES) {
+          const body = await named(name, `&q=${pendingId}`);
+          expect(body.pagination.total, name).toBe(body.data.length);
+          if (body.data.some((r) => r.id === pendingId)) under.push(name);
+        }
+        expect(under).toEqual([shown]);
+      } finally {
+        await store(pendingId, 'Pending', true, false);
+      }
+    });
+
+    it('takes several names, and stays inside the other filters', async () => {
+      const [draft, shared] = [priced[0]!.id, priced[1]!.id];
+      await store(draft, 'Created from admin', false, true);
+      await store(shared, 'Created from admin', true, true);
+      try {
+        const both = (await named('unshared,Pending')).data.map((r) => r.id);
+        expect(both).toEqual(expect.arrayContaining([draft, pendingId]));
+        expect(both).not.toContain(shared);
+        const byAdmin = (await named('unshared,Pending', '&source=admin')).data.map((r) => r.id);
+        expect(byAdmin).toContain(draft);
+        expect(byAdmin).not.toContain(pendingId);
+        expect((await named('unshared', '&sharing=shared')).data).toEqual([]);
+
+        // An address or a saved view from before: the stored status, shared or not.
+        const legacy = (await named('Created from admin')).data.map((r) => r.id);
+        expect(legacy).toEqual(expect.arrayContaining([draft, shared]));
+        expect(legacy).not.toContain(pendingId);
+      } finally {
+        for (const id of [draft, shared]) await store(id, 'Created from admin', true, true);
+      }
+    });
+  });
+
   it('searches the business id on the server', async () => {
     const target = priced[1]!;
     const body = await list(`assignmentScope=all&pageSize=200&q=${encodeURIComponent(target.businessId)}`);

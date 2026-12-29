@@ -132,16 +132,17 @@ describe('RfqAdminService.listAll — one page, filtered in the query (issue #31
     expect(where['$and']).toBeUndefined();
   });
 
-  it('applies status, organization and search in the query', async () => {
+  it('applies organization and search in the query, beside a status filter', async () => {
     const { service, findAndCount, organizations, customerAccounts } = rig();
     await service.listAll(REP, { status: ['Pending', 'Approved'], organizationId: ORG_A, q: 'ac_me' });
     expect(organizations.searchIdsByName).toHaveBeenCalledTimes(1);
     expect(organizations.searchIdsByName).toHaveBeenCalledWith('ac_me');
     expect(customerAccounts.searchIdsByName).toHaveBeenCalledWith('ac_me');
     const [, where] = listCall(findAndCount);
-    expect(where['status']).toEqual({ $in: ['Pending', 'Approved'] });
     expect(where['organizationId']).toBe(ORG_A);
-    const search = (where['$and'] as Array<{ $or?: Array<Record<string, unknown>> }>).find((c) => c.$or)!;
+    const search = (where['$and'] as Array<{ $or?: Array<Record<string, unknown>> }>).find((c) =>
+      c.$or?.some((condition) => 'businessId' in condition),
+    )!;
     // The business id as a literal fragment: `_` is not a wildcard.
     expect(search.$or).toContainEqual({ businessId: { $ilike: '%ac\\_me%' } });
     expect(search.$or).toContainEqual({ organizationId: { $in: [ORG_B] } });

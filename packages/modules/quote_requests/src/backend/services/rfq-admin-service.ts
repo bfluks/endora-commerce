@@ -10,6 +10,7 @@ import {
   type AdminPatchQuoteRequest,
   type QuoteRequest as RfqDto,
   type QuoteRequestHistory,
+  type QuoteRequestListStatusFilter,
   type QuoteRequestSource,
   type QuoteRequestSummary,
   customFieldFilterUnavailable,
@@ -60,7 +61,7 @@ import {
   type QuoteRequestAdminCommandDeps,
   type QuoteRequestOperator,
 } from '../commands/quote-request-admin-commands.js';
-import { QuoteRequest, type QuoteRequestStatus } from '../entities/quote-request.entity.js';
+import { QuoteRequest } from '../entities/quote-request.entity.js';
 import { QuoteRequestEvent } from '../entities/quote-request-event.entity.js';
 import { QuoteRequestItem } from '../entities/quote-request-item.entity.js';
 import { LINE_STORAGE_ORDER } from './line-order.js';
@@ -81,6 +82,7 @@ import { quoteInScope, quoteVisibilitySql, quoteVisibilityWhere, type QuoteVisib
 import { listTotal } from './summarize.js';
 import { quoteRequestAmount } from './quote-amount.js';
 import type { QuoteLineVisibility } from './admin-product-visibility.js';
+import { quoteListStatusWhere } from './list-status-where.js';
 import { normaliseShareValidityDays } from './operator-quote-sharing.js';
 import { makeShareQuoteRequestCommand } from '../commands/share-command.js';
 import { makeSetBaseQuoteChoiceCommand } from '../commands/base-quote-choice-command.js';
@@ -149,7 +151,8 @@ export type AdminAssignmentScope = 'mine' | 'unassigned' | 'all';
 
 export interface AdminListFilter {
   scope?: AdminAssignmentScope;
-  status?: QuoteRequestStatus | QuoteRequestStatus[];
+  /** Issue #3659 — the names the rows show, any of them; see `quoteListStatusWhere`. */
+  status?: QuoteRequestListStatusFilter[];
   organizationId?: string;
   /** `specs/157-custom-fields-list-filters/` — filters on the list-filter Quote Request custom fields. */
   customFieldFilters?: CustomFieldFilters;
@@ -389,9 +392,7 @@ export class RfqAdminService {
     const visible = quoteVisibilityWhere(await this.deps.quoteVisibility.current());
     if (visible !== null) and.push(visible);
     if (filter.organizationId) where['organizationId'] = filter.organizationId;
-    if (filter.status) {
-      where['status'] = Array.isArray(filter.status) ? { $in: filter.status } : filter.status;
-    }
+    if (filter.status && filter.status.length > 0) and.push(quoteListStatusWhere(filter.status));
     if (filter.sharing) where['sharedWithCustomer'] = filter.sharing === 'shared';
     if (filter.payerOrganizationId) where['payerOrganizationId'] = filter.payerOrganizationId;
     if (filter.customerAccountId) where['customerAccountId'] = filter.customerAccountId;

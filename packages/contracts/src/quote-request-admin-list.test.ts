@@ -58,6 +58,13 @@ describe('adminQuoteRequestListQuerySchema (issue #317)', () => {
     ]);
   });
 
+  // Issue #3659 — the filter speaks the names the rows show, which are not all stored statuses.
+  it('reads the names a row shows, and still the stored `Created from admin`', () => {
+    expect(
+      adminQuoteRequestListQuerySchema.parse({ status: 'unshared,awaiting_customer,Pending,Created from admin' }).status,
+    ).toEqual(['unshared', 'awaiting_customer', 'Pending', 'Created from admin']);
+  });
+
   it('treats an empty search as none', () => {
     expect(adminQuoteRequestListQuerySchema.parse({ q: '   ' }).q).toBeUndefined();
   });

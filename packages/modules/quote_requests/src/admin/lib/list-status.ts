@@ -1,10 +1,4 @@
-import type { RfqStatus } from '@endora-commerce/contracts';
-
-/** What the quote request list's Status column shows for one row: one status, never two badges. */
-export type RfqListStatus =
-  | { kind: 'unshared' }
-  | { kind: 'awaitingCustomer' }
-  | { kind: 'status'; status: RfqStatus };
+import type { QuoteRequestListStatus, RfqStatus } from '@endora-commerce/contracts';
 
 /** What {@link rfqListStatus} reads of a list row. */
 export interface RfqListStatusFacts {
@@ -15,15 +9,18 @@ export interface RfqListStatusFacts {
 }
 
 /**
- * The one status the list shows. `Created from admin` says who made the quote, which the Origin
- * column says now, so an open quote is named by where it stands: *Not shared* while the customer
- * cannot see it, *Awaiting customer* while the customer has the next move — every shared
+ * The one status the list shows, never two badges. `Created from admin` says who made the quote,
+ * which the Origin column says now, so an open quote is named by where it stands: *Not shared* while
+ * the customer cannot see it, *Awaiting customer* while the customer has the next move — every shared
  * `Created from admin` quote, whose customer must accept or reject it — and otherwise *Pending*.
  * A closed quote shows its stored status, whatever the two flags say.
+ *
+ * The status filter is the same rule as a query condition, `quoteListStatusWhere` in
+ * `src/backend/services/list-status-where.ts`: a change to one is a change to both.
  */
-export function rfqListStatus(row: RfqListStatusFacts): RfqListStatus {
-  if (row.status !== 'Created from admin' && row.status !== 'Pending') return { kind: 'status', status: row.status };
-  if (row.sharedWithCustomer === false) return { kind: 'unshared' };
-  if (row.status === 'Created from admin' || row.awaitingCustomerRevisionAcceptance) return { kind: 'awaitingCustomer' };
-  return { kind: 'status', status: 'Pending' };
+export function rfqListStatus(row: RfqListStatusFacts): QuoteRequestListStatus {
+  if (row.status !== 'Created from admin' && row.status !== 'Pending') return row.status;
+  if (row.sharedWithCustomer === false) return 'unshared';
+  if (row.status === 'Created from admin' || row.awaitingCustomerRevisionAcceptance) return 'awaiting_customer';
+  return 'Pending';
 }

@@ -31,9 +31,9 @@ import {
   type ResponsiveColumn,
   type SavedViewState,
 } from '@endora-commerce/admin-kit/components';
-import type { CustomFieldFilters } from '@endora-commerce/contracts';
+import type { CustomFieldFilters, QuoteRequestListStatus, QuoteRequestListStatusFilter } from '@endora-commerce/contracts';
 import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
-import { rfqSharingLabels, rfqSourceLabels, rfqStatusLabels } from '../lib/labels.js';
+import { rfqListStatusLabels, rfqListStatusTranslate, rfqSharingLabels, rfqSourceLabels, rfqStatusLabels } from '../lib/labels.js';
 import { rfqListStatus } from '../lib/list-status.js';
 import { useRfqNumberFormat, type RfqNumberFormat } from '../number-format.js';
 /**
@@ -59,7 +59,13 @@ type RfqStatus =
   | 'Expired'
   | 'Superseded';
 
-const RFQ_STATUSES: readonly RfqStatus[] = rfqStatusLabels.values;
+/**
+ * Issue #3659 — the stored status no row shows. The status filter does not offer it, but an address
+ * or a saved view made before still names it, and the server still lists the quotes stored with it.
+ */
+const LEGACY_STATUS = 'Created from admin';
+const isStatusFilter = (value: unknown): value is QuoteRequestListStatusFilter =>
+  value === LEGACY_STATUS || (typeof value === 'string' && rfqListStatusLabels.has(value));
 
 type AssignmentScope = 'mine' | 'unassigned' | 'all';
 /** `specs/192-quote-request-draft-share/` (FR-009) — `''` is both. */
@@ -113,10 +119,11 @@ const PAGE_SIZE_MAX = 200;
 const SEARCH_DEBOUNCE_MS = 300;
 
 const STATUS_VARIANT: Record<
-  RfqStatus,
-  'default' | 'secondary' | 'success' | 'warning' | 'destructive'
+  QuoteRequestListStatus,
+  'default' | 'secondary' | 'success' | 'warning' | 'destructive' | 'outline'
 > = {
-  'Created from admin': 'warning',
+  unshared: 'outline',
+  awaiting_customer: 'warning',
   Pending: 'warning',
   Approved: 'success',
   Completed: 'default',
@@ -298,7 +305,7 @@ export function RfqList(): ReactNode {
 
   const [statusCodes, setStatusCodes] = useState<string[]>(() => {
     const fromUrl = searchParams.get('status');
-    return fromUrl !== null && RFQ_STATUSES.includes(fromUrl as RfqStatus) ? [fromUrl] : [];
+    return isStatusFilter(fromUrl) ? [fromUrl] : [];
   });
   const [sharing, setSharing] = useState<Sharing | ''>(() => {
     const fromUrl = searchParams.get('sharing');
@@ -452,7 +459,14 @@ export function RfqList(): ReactNode {
     resultsRef.current?.focus();
   }, [answered]);
 
-  const statusOptions: MultiSelectOption[] = rfqStatusLabels.options(t);
+  const listStatusT = rfqListStatusTranslate(t, own);
+  const statusLabel = (code: string): string =>
+    code === LEGACY_STATUS ? rfqStatusLabels.label(t, code) : rfqListStatusLabels.label(listStatusT, code);
+  // The legacy status is listed only while it is chosen, so that picking another name keeps it.
+  const statusOptions: MultiSelectOption[] = [
+    ...rfqListStatusLabels.options(listStatusT),
+    ...(statusCodes.includes(LEGACY_STATUS) ? [{ value: LEGACY_STATUS, label: statusLabel(LEGACY_STATUS) }] : []),
+  ];
   const columnLabel = (id: ColumnId): string => {
     const ownKey = OWN_COLUMN_LABEL[id];
     return ownKey !== undefined ? own(ownKey) : t(`rfq.list.column.${id}`);
@@ -471,7 +485,7 @@ export function RfqList(): ReactNode {
   const filterChips: AppliedFilter[] = [
     ...statusCodes.map((code) => ({
       key: `status:${code}`,
-      label: `${t('rfq.list.field.status')}: ${rfqStatusLabels.label(t, code)}`,
+      label: `${t('rfq.list.field.status')}: ${statusLabel(code)}`,
       onRemove: (): void => changeStatusCodes(statusCodes.filter((c) => c !== code)),
     })),
     ...(sharing
@@ -592,9 +606,7 @@ export function RfqList(): ReactNode {
     setContactId(typeof f['customerAccountId'] === 'string' ? f['customerAccountId'] : '');
     setCurrencyInput(typeof f['currency'] === 'string' && CURRENCY_CODE.test(f['currency']) ? f['currency'] : '');
     setStatusCodes(
-      Array.isArray(f['status'])
-        ? f['status'].filter((s): s is RfqStatus => RFQ_STATUSES.includes(s as RfqStatus))
-        : [],
+      Array.isArray(f['status']) ? f['status'].filter(isStatusFilter) : [],
     );
     setSharing(isSharing(f['sharing']) ? f['sharing'] : '');
     setSource(isSource(f['source']) ? f['source'] : '');
@@ -696,16 +708,12 @@ export function RfqList(): ReactNode {
       render: (r) => {
         const shown = rfqListStatus(r);
         // `specs/192-quote-request-draft-share/` (FR-009) — words and an icon, never colour alone.
-        if (shown.kind === 'unshared') {
-          return (
-            <Badge variant="outline" className="gap-1">
-              <EyeOff className="size-3" aria-hidden="true" />
-              {own('share.badge.unshared')}
-            </Badge>
-          );
-        }
-        if (shown.kind === 'awaitingCustomer') return <Badge variant="warning">{t('rfq.list.badge.awaitingCustomer')}</Badge>;
-        return <Badge variant={STATUS_VARIANT[shown.status] ?? 'default'}>{rfqStatusLabels.label(t, shown.status)}</Badge>;
+        return (
+          <Badge variant={STATUS_VARIANT[shown] ?? 'default'} {...(shown === 'unshared' ? { className: 'gap-1' } : {})}>
+            {shown === 'unshared' ? <EyeOff className="size-3" aria-hidden="true" /> : null}
+            {statusLabel(shown)}
+          </Badge>
+        );
       },
     },
     source: {
@@ -847,7 +855,8 @@ export function RfqList(): ReactNode {
           moreFilters={
             <>
               {/* Folded since the Status column names an unshared quote: it leaves room on the
-                  toolbar row for the origin filter. */}
+                  toolbar row for the origin filter. Kept beside the status *Not shared*, which lists
+                  open quotes only: this one also finds a closed quote that was never shared. */}
               <div className="space-y-1">
                 <Label htmlFor={`${filterId}-sharing`}>{own('list.sharing.label')}</Label>
                 <Select

@@ -1049,19 +1049,51 @@ export const ADMIN_QUOTE_REQUEST_LIST_SORTS = ['updatedAt:desc', 'updatedAt:asc'
 export type AdminQuoteRequestListSort = (typeof ADMIN_QUOTE_REQUEST_LIST_SORTS)[number];
 
 /**
+ * The one status a row of the admin list shows, in the order its filter offers them (issue #3659).
+ * An open quote is named by where it stands: `unshared` while the customer cannot see it,
+ * `awaiting_customer` while the customer has the next move, else `Pending`. A closed quote is named
+ * by its stored status. Every quote has exactly one of these names. `Created from admin` is not
+ * among them: it says who made the quote, which `source` answers.
+ */
+export const quoteRequestListStatusSchema = z.enum([
+  'unshared',
+  'awaiting_customer',
+  'Pending',
+  'Approved',
+  'Completed',
+  'Canceled',
+  'Expired',
+  'Superseded',
+]);
+/**
+ * A name of {@link quoteRequestListStatusSchema}.
+ *
+ * @extensible unknown values: show the value as it is.
+ */
+export type QuoteRequestListStatus = z.infer<typeof quoteRequestListStatusSchema>;
+
+/**
+ * What the list's `status` filter takes: the names the rows show, and the stored
+ * `Created from admin` of the addresses and saved views made before issue #3659, which lists the
+ * quotes stored with it, shared or not.
+ */
+const quoteRequestListStatusFilterSchema = z.enum([...quoteRequestListStatusSchema.options, 'Created from admin']);
+export type QuoteRequestListStatusFilter = z.infer<typeof quoteRequestListStatusFilterSchema>;
+
+/**
  * The statuses a list request names, comma-separated or repeated. A value
- * that is not a status is dropped rather than refused, as the list has always
+ * that is not one is dropped rather than refused, as the list has always
  * done; none left is no status filter.
  */
 const adminQuoteRequestListStatusParam = z
   .union([z.string(), z.array(z.string())])
   .optional()
-  .transform((value): RfqStatus[] | undefined => {
+  .transform((value): QuoteRequestListStatusFilter[] | undefined => {
     if (value === undefined) return undefined;
     const statuses = (Array.isArray(value) ? value : [value])
       .flatMap((entry) => entry.split(','))
       .map((entry) => entry.trim())
-      .filter((entry): entry is RfqStatus => rfqStatusSchema.safeParse(entry).success);
+      .filter((entry): entry is QuoteRequestListStatusFilter => quoteRequestListStatusFilterSchema.safeParse(entry).success);
     return statuses.length > 0 ? statuses : undefined;
   });
 

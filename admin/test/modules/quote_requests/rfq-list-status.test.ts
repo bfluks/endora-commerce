@@ -10,27 +10,27 @@ import { rfqListStatus } from '../../../../packages/modules/quote_requests/src/a
 describe('rfqListStatus — the one status the list shows', () => {
   it.each([
     // status, sharedWithCustomer, awaitingCustomerRevisionAcceptance, expected
-    ['Created from admin', false, true, { kind: 'unshared' }],
-    ['Created from admin', true, true, { kind: 'awaitingCustomer' }],
-    ['Created from admin', undefined, true, { kind: 'awaitingCustomer' }],
+    ['Created from admin', false, true, 'unshared'],
+    ['Created from admin', true, true, 'awaiting_customer'],
+    ['Created from admin', undefined, true, 'awaiting_customer'],
     // Never written by a command today; the status still means the customer has the next move.
-    ['Created from admin', true, false, { kind: 'awaitingCustomer' }],
-    ['Pending', true, true, { kind: 'awaitingCustomer' }],
-    ['Pending', true, false, { kind: 'status', status: 'Pending' }],
-    ['Pending', undefined, false, { kind: 'status', status: 'Pending' }],
+    ['Created from admin', true, false, 'awaiting_customer'],
+    ['Pending', true, true, 'awaiting_customer'],
+    ['Pending', true, false, 'Pending'],
+    ['Pending', undefined, false, 'Pending'],
     // An operator can cancel a draft nobody was shown: closed wins over not shared.
-    ['Canceled', false, false, { kind: 'status', status: 'Canceled' }],
-    ['Approved', true, true, { kind: 'status', status: 'Approved' }],
-    ['Completed', true, false, { kind: 'status', status: 'Completed' }],
-    ['Expired', true, true, { kind: 'status', status: 'Expired' }],
-    ['Superseded', false, false, { kind: 'status', status: 'Superseded' }],
-  ] as const)('%s, shared %s, awaiting customer %s → %o', (status, sharedWithCustomer, awaiting, expected) => {
+    ['Canceled', false, false, 'Canceled'],
+    ['Approved', true, true, 'Approved'],
+    ['Completed', true, false, 'Completed'],
+    ['Expired', true, true, 'Expired'],
+    ['Superseded', false, false, 'Superseded'],
+  ] as const)('%s, shared %s, awaiting customer %s → %s', (status, sharedWithCustomer, awaiting, expected) => {
     expect(
       rfqListStatus({
         status,
         awaitingCustomerRevisionAcceptance: awaiting,
         ...(sharedWithCustomer !== undefined ? { sharedWithCustomer } : {}),
       }),
-    ).toEqual(expected);
+    ).toBe(expected);
   });
 });

@@ -1,10 +1,11 @@
-import { defineEnumLabels } from '@endora-commerce/admin-kit/lib';
+import { defineEnumLabels, type EnumTranslate } from '@endora-commerce/admin-kit/lib';
 import type {
   AdminQuoteRequestListQuery,
   QuoteRequestContactEligibility,
   QuoteRequestContactRole,
   QuoteRequestContactStatus,
   QuoteRequestHistoryPartyChange,
+  QuoteRequestListStatus,
   QuoteRequestPartyPayerKind,
   QuoteRequestSource,
   RfqStatus,
@@ -27,6 +28,28 @@ export const rfqStatusLabels = defineEnumLabels<RfqStatus>({
   Expired: 'rfq.status.expired',
   Superseded: 'rfq.status.superseded',
 });
+
+/**
+ * The one status a list row shows (`rfqListStatus`) and the status filter's options, in the same
+ * words (issue #3659). The keys are in two bundles: *Not shared* is this module's own, the rest are
+ * `core`'s. Read through {@link rfqListStatusTranslate}.
+ */
+export const rfqListStatusLabels = defineEnumLabels<QuoteRequestListStatus>({
+  unshared: 'share.badge.unshared',
+  awaiting_customer: 'rfq.list.badge.awaitingCustomer',
+  Pending: 'rfq.status.pending',
+  Approved: 'rfq.status.approved',
+  Completed: 'rfq.status.completed',
+  Canceled: 'rfq.status.canceled',
+  Expired: 'rfq.status.expired',
+  Superseded: 'rfq.status.superseded',
+});
+
+/** Reads a key of {@link rfqListStatusLabels} from the bundle that holds it. */
+export const rfqListStatusTranslate =
+  (core: EnumTranslate, own: EnumTranslate): EnumTranslate =>
+  (key, params) =>
+    key.startsWith('rfq.') ? core(key, params) : own(key, params);
 
 /**
  * `specs/192-quote-request-draft-share/` (FR-009) — the list's sharing filter,

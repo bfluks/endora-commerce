@@ -46,8 +46,15 @@ etapie, więc otwartą ofertę lista nazywa jej stanem:
   na które operator odpowiedział wersją, której klient jeszcze nie zaakceptował;
 - **Oczekujące** — zapytanie klienta czekające na odpowiedź operatora.
 
-Zamknięta oferta pokazuje swój status. Ekran oferty nadal pokazuje zapisany status, a filtr
-statusu na liście nadal oferuje zapisane statusy, w tym *Utworzone przez admina*.
+Zamknięta oferta pokazuje swój status. Ekran oferty nadal pokazuje zapisany status.
+
+Filtr statusu oferuje te same nazwy, a wybór jednej z nich pokazuje dokładnie te oferty, które ją
+mają. W API to `status`, czyli jedna lub więcej wartości rozdzielonych przecinkami: `unshared`,
+`awaiting_customer`, `Pending`, `Approved`, `Completed`, `Canceled`, `Expired` i `Superseded`.
+`status=Pending` pomija więc zapytanie, które czeka na klienta, choć jego wiersz nadal podaje zapisany
+`status: "Pending"`. Tak samo liczy kafelek oczekujących zapytań na stronie głównej. Filtr nie oferuje
+już wartości *Utworzone przez admina*, ale adres lub zapisany widok z `status=Created from admin` nadal
+pokazuje oferty zapisane z tym statusem, udostępnione i nieudostępnione.
 
 **Pochodzenie** to *Administrator* dla oferty utworzonej przez operatora na ekranie *Utwórz
 zapytanie ofertowe* i *Klient* dla oferty złożonej ścieżką kupującego: własnego zapytania klienta,
@@ -58,7 +65,9 @@ oferty. Pochodzenie nie zmienia się
 w dalszym toku, więc zatwierdzona albo wygasła oferta operatora nadal ma pochodzenie
 *Administrator*. Filtr pochodzenia obok filtra statusu zawęża listę do jednych albo drugich; w API
 to `source=admin` lub `source=customer`, a każdy wiersz podaje `source`. Filtr **Udostępnienie**
-jest w sekcji *Więcej filtrów*.
+jest w sekcji *Więcej filtrów*. Pyta o to, czy klient w ogóle widzi ofertę, więc jego
+*Nieudostępnione* pokazuje też zamkniętą ofertę, której nigdy nie udostępniono, na przykład anulowany
+szkic; status *Nieudostępniona* pokazuje tylko otwarte.
 
 Zapisane widoki przechowują filtr pochodzenia i kolumnę. Widok zapisany, zanim kolumna powstała,
 zachowuje kolumny, z którymi go zapisano; dodaj do niego kolumnę w wyborze kolumn i zapisz go
@@ -90,7 +99,7 @@ które odpowiedziało błędem, tworzy jedno zapytanie ofertowe, nie dwa.
 | `POST /api/v1/quote-requests/:id/reject-revision` | klient | Odrzucenie najnowszej wersji z opcjonalnym powodem. |
 | `POST /api/v1/quote-requests/:id/resubmit` | klient | Skopiowanie starego zapytania do nowego, w statusie Pending, według bieżących cen klienta. Wymaga `quote_requests.create`. |
 | `POST /api/v1/quote-requests/:id/convert-to-order` | klient | Wypełnienie koszyka klienta pozycjami zapytania w statusie Approved po uzgodnionych cenach jednostkowych i zwrócenie adresu procesu zamówienia. Wymaga `carts.create`. |
-| `GET /api/v1/admin/quote-requests` | administrator | Jedna strona listy, zawężonej do przypisań opiekuna handlowego. Serwer stosuje `assignmentScope`, `organizationId`, `status`, `q` (numer zapytania, nazwa organizacji lub klienta albo pełny identyfikator), `sharing` (`unshared` lub `shared`; brak = oba), `source` (`admin` lub `customer`; brak = oba — zob. *Lista w panelu: status i pochodzenie*), `sort` (`updatedAt` lub `total`, `asc` / `desc`) i stronicowanie (`page`, `pageSize` do 200, domyślnie 25); `pagination` podaje `page`, `pageSize` i `total`. |
+| `GET /api/v1/admin/quote-requests` | administrator | Jedna strona listy, zawężonej do przypisań opiekuna handlowego. Serwer stosuje `assignmentScope`, `organizationId`, `status` (nazwy, które pokazują wiersze — zob. *Lista w panelu: status i pochodzenie*), `q` (numer zapytania, nazwa organizacji lub klienta albo pełny identyfikator), `sharing` (`unshared` lub `shared`; brak = oba), `source` (`admin` lub `customer`; brak = oba — zob. *Lista w panelu: status i pochodzenie*), `sort` (`updatedAt` lub `total`, `asc` / `desc`) i stronicowanie (`page`, `pageSize` do 200, domyślnie 25); `pagination` podaje `page`, `pageSize` i `total`. |
 | `GET /api/v1/admin/quote-requests/:id` | administrator | Szczegóły z pełną tożsamością wykonawców w dzienniku zdarzeń oraz, dla każdej pozycji, ceną referencyjną i propozycją klienta — zob. *Cena referencyjna*. |
 | `GET /api/v1/admin/quote-requests/:id/history` | administrator | Historia zapytania w postaci czytelnych wpisów — zob. *Historia*. |
 | `GET /api/v1/admin/quote-requests/:id/line-catalog` | administrator | Dane identyfikujące pozycje oferty (kod produktu, miniatura, komórki atrybutów, rodzaj) — zob. *Katalog pozycji*. |
