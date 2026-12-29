@@ -807,6 +807,22 @@ describe('crm quote-led mode — the quote’s progress moves its opportunity (U
         expect(await changeMoves(opportunityId)).toEqual([]);
       });
 
+      it('a closing trigger settled after the request looked and before its lock: the request, still owed by the record, moves nothing', async () => {
+        const { expired: _expired, ...withoutExpired } = CHANGE_MAPPINGS;
+        await setMappings(withoutExpired);
+        const { id, opportunityId } = await sharedQuote();
+        await modeOff(() => ask(id));
+        const move = hold('crm.opportunity.transition', { before: true });
+        const requesting = asSystem(() => triggers().fireChange(id, { trigger: 'change_requested', occurrence: 1 }));
+        await move.atStart;
+        // The record is not closed, so only the settled closing outcome, read under the lock, stops the request.
+        await expect(asSystem(() => triggers().fire(id, 'expired'))).resolves.toEqual({ outcome: 'unmapped' });
+        move.start();
+        await expect(requesting).resolves.toEqual({ outcome: 'overtaken' });
+        expect(await stageOf(opportunityId)).toBe('shared');
+        expect(await changeOutcomes(opportunityId)).toEqual([]);
+      });
+
       /**
        * The request's move written and not committed, the answer judged from the stage before it and
        * its outcome waiting for the lock: what the lock finds decides.

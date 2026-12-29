@@ -17,6 +17,8 @@ interface Held {
   readonly status: string;
   readonly closed: boolean;
   readonly mapped: string | null;
+  /** A settled outcome of the same trigger (and occurrence) already on the Opportunity. */
+  readonly settled?: boolean;
 }
 
 function emHolding(inserted: boolean, held: Held): EntityManager & { statements: string[] } {
@@ -29,6 +31,9 @@ function emHolding(inserted: boolean, held: Held): EntityManager & { statements:
         return [{ status_code: held.status, closed_at: held.closed ? new Date() : null, closed_kind: held.closed ? 'won' : null }];
       }
       if (/from "crm_quote_trigger_mappings"/.test(sql)) return held.mapped ? [{ opportunity_status_code: held.mapped }] : [];
+      if (/^\s*select "outcome", "target_status_code" from/.test(sql)) {
+        return held.settled ? [{ outcome: 'applied', target_status_code: 'won' }] : [];
+      }
       if (/^\s*insert/.test(sql)) return inserted ? [{ id: 'row' }] : [];
       return [];
     },
@@ -109,6 +114,13 @@ describe('crm.quote_trigger.outcome — judged again under the lock', () => {
     const outcome = await run(row, true, held);
     expect(outcome.result).toMatchObject({ written: false, retry: true });
     expect(outcome.statements.some((sql) => /^\s*insert/.test(sql))).toBe(false);
+  });
+
+  it.each([null, 1])('a refusal of a trigger settled meanwhile writes nothing (occurrence %s)', async (occurrence) => {
+    const row = { outcome: 'skipped' as const, detail: 'CRM_INVALID_TRANSITION', judgedFromStatusCode: 'shared', occurrence };
+    const settled = await run(row, true, { status: 'shared', closed: false, mapped: 'won', settled: true });
+    expect(settled).toMatchObject({ skipAudit: true, result: { written: false, settled: true } });
+    expect(settled.statements.some((sql) => /^\s*insert/.test(sql))).toBe(false);
   });
 
   it('a refusal judged from the stage the lock finds is written and audited', async () => {
